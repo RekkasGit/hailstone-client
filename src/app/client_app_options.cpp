@@ -426,6 +426,18 @@ std::vector<std::string> ClientApp::option_choices(std::string_view name) const 
     return out;
 }
 
+int ClientApp::shared_cache_disk_mib() const {
+    const auto now = std::chrono::steady_clock::now();
+    if (shared_cache_disk_at_ && now - *shared_cache_disk_at_ < std::chrono::seconds(2)) return shared_cache_disk_mib_;
+    shared_cache_disk_at_ = now;
+    const auto bytes = SharedFileCache::disk_bytes(shared_cache_dir());
+    constexpr std::uint64_t kMib = std::uint64_t{1} << 20;
+    shared_cache_disk_mib_ =
+        bytes ? static_cast<int>(std::min<std::uint64_t>((*bytes + kMib - 1) / kMib, std::numeric_limits<int>::max()))
+              : -1;
+    return shared_cache_disk_mib_;
+}
+
 std::optional<int> ClientApp::option_value(std::string_view o) const {
     // The game options (game/client_options.h): the character's, so only with a connection.
     if (auto id = game::find_client_option(o)) return conn_ ? std::optional<int>(conn_->client_options().get(*id)) : std::nullopt;
@@ -438,6 +450,11 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
     if (auto d = display_option(o)) return d;
     if (auto v = video_option(o)) return v;
     if (auto i = iso_option(o)) return i;
+    // Hailstone: the shared asset cache (app/shared_memory_options.h), hailstone.ini's, and what this run started with.
+    if (auto v = app::shared_memory_option(config_, o)) return v;
+    if (o == "shared_memory_now") return shared_cache_started_mib_ > 0 ? 1 : 0;
+    if (o == "shared_memory_cache_mb_now") return shared_cache_started_mib_;
+    if (o == "shared_memory_disk_mb") return shared_cache_disk_mib();
     if (o == "pc_names") return pc_names_ ? 1 : 0;
     // Hailstone: the player's own name over its head (game::NameSpriteSwitches), on by default.
     if (o == "own_name") return own_name_ ? 1 : 0;
@@ -571,6 +588,10 @@ void ClientApp::set_option_value(std::string_view o, int v) {
         return;
     }
     if (set_display_option(o, v) || set_video_option(o, v) || set_iso_option(o, v)) return;
+    if (app::set_shared_memory_option(config_, o, v)) { // at the next start
+        config_.save(config_path_);
+        return;
+    }
     if (o == "beep_sound") { // kept by name, so another game folder's list does not move it
         const auto& choices = beep_choices();
         if (v < 0 || v >= static_cast<int>(choices.size())) return;

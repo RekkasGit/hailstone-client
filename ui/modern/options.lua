@@ -1374,6 +1374,42 @@ local function colorsTab()
   if ui.Button("Reset Default Colors") then API.windows.ClickChild(WINDOW, "UserColorDefault") end
 end
 
+-- ---------------------------------------------------------------- Advanced
+-- Hailstone's settings for this computer, every character's (hailstone.ini): the shared asset cache (docs/layout.md
+-- "Shared archive memory", app/shared_memory_options.h), read at start.
+local CACHE_SIZES = { 256, 512, 1024, 2048, 4096, 8192, 16384 }
+
+local function cacheSize(mib)
+  if mib >= 1024 then return string.format("%g GiB", mib / 1024) end
+  return mib .. " MiB"
+end
+
+local function advancedTab()
+  section("Shared Memory", function()
+    check("shared_memory", "Share Asset Memory",
+      "Clients started from this Hailstone folder share some of their asset data in memory (a server's own archives and the character models), so a box set uses less. Takes effect the next time the game starts.")
+    local names = {}
+    for i, mib in ipairs(CACHE_SIZES) do names[i] = cacheSize(mib) end
+    combo("shared_memory_cache_mb", "Cache Size", names,
+      "The disk space the shared cache may take, in this Hailstone folder's cache folder. Takes effect the next time the game starts.",
+      CACHE_SIZES)
+    local on, onNow = API.settings.Option("shared_memory"), API.settings.Option("shared_memory_now")
+    local size, sizeNow = API.settings.Option("shared_memory_cache_mb"), API.settings.Option("shared_memory_cache_mb_now")
+    if on ~= nil and onNow ~= nil and (on ~= onNow or (on ~= 0 and size ~= sizeNow)) then
+      note("Restart the game to change shared memory (now " ..
+        (onNow ~= 0 and ("on, " .. cacheSize(sizeNow)) or "off") .. ").")
+    end
+    local used = API.settings.Option("shared_memory_disk_mb")
+    if used ~= nil then
+      row("Cache on Disk", "The space the shared cache's files take now. Every client started from this folder shares them.",
+        function() ui.Text(used < 0 and "Unknown" or cacheSize(used)) end)
+    end
+    check("shared_memory_clear", "Clear Cache at Next Start",
+      "Deletes the shared cache's files the next time the game starts, before it uses them; they are built again as they are needed. On Windows a file another running client uses stays.")
+    if API.settings.Option("shared_memory_clear") == 1 then note("The cache is cleared the next time the game starts.") end
+  end)
+end
+
 -- The plugins' options (hs.PluginOptions; docs/plugins.md "Plugin windows"), one section per plugin: a switch, or
 -- a slider over the option's range. `options`: this frame's hs.PluginOptions(), which pages() reads once (each call
 -- runs every option's get).
@@ -1409,7 +1445,7 @@ end
 local TABS = {
   { "General", generalTab }, { "Display", displayTab, "section:display" },
   { "Graphics", graphicsTab, "section:graphics" }, { "Audio", audioTab },
-  { "Controls", controlsTab }, { "Chat", chatTab }, { "Colors", colorsTab },
+  { "Controls", controlsTab }, { "Chat", chatTab }, { "Colors", colorsTab }, { "Advanced", advancedTab },
 }
 local restoreSection = ui.GetSetting("options.section")
 if restoreSection == "Interface" then restoreSection = "Display" end
