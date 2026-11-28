@@ -2636,6 +2636,12 @@ excepted), which the caller sets and the client respects.
 - With no policy, stock behaviour remains.
 - It controls UI presentation, not spawn data for scripts or native code; the player and group map stay available.
 
+The native `map_spawn` hook can set `HAILSTONE_MAP_SPAWN_HOVER_LABEL` in `HailstoneMapSpawn.flags` for a
+named marker. With Labels off, the Modern and Gamepad zone maps show the nearest opted-in marker's label on
+mouse hover. The host uses the rendered marker position and the same visibility, layer and height rules as the dot.
+Check the supplied `size` before accessing `flags`: older hosts supply only the original 76-byte prefix, while
+the flag is available in the 80-byte record. A missing or unset flag leaves hover behaviour unchanged.
+
 #### Map policy
 
 `map_policy(out)` (`ui` and `extend`) optionally fills `HailstoneMapPolicy`: `size`, `flags`, an optional

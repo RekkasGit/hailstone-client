@@ -277,6 +277,10 @@ Callbacks run as their registered source, under the intersection of captured and
 
 ## Map overlays
 
+When an interface calls `hs.UI.map.DrawZone`, the optional ninth argument tells the host that the pointer is over
+the interactive map canvas. If Labels are off, a true ninth argument lets the client display a hovered native
+add-on marker's label when the mark opts in. The stock Modern and Gamepad map canvases pass their hover state.
+
 API 1.8 adds `hs.UI.map.RegisterOverlay(draw [, options])`, a drawing layer the client owns for the zone map
 (`hs.DrawZoneMap`) and the minimap (`hs.DrawMinimap`). An add-on draws there whatever copy of `map.lua` or
 `minimap.lua` draws the view, another add-on's included.

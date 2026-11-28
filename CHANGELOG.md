@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Map add-ons can show an individual dot's label on hover with Labels off in the Modern and Gamepad zone maps.
 - Add-ons can depend on each other. A manifest's `requires` and `wants` name other add-ons (`tools/make_addon.py --requires name:version`). Installing one offers each missing add-on afterwards on its own card, from the add-on index or the source the record gives. An add-on whose required add-on does not run waits, starts when that one does and stops with it. Scripts ask `mq.addon(name)` and plugins `addon_version` which add-ons run.
 - Click-item cooldown overlays keep counting through zone changes, including fellowship campsite ports. In Modern, hover over a cooling item in a bag or inventory slot to see the time remaining.
 - Spell and spell gem icons past stock RoF2's sheets now show, on servers whose UI adds more (Project Lazarus's Group Spirit of the Wolf Pack, for one, was blank). The icon sheets are the ones the UI's `EQUI_Animations.xml` lists, as in RoF2.
