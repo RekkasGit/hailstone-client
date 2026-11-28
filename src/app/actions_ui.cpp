@@ -99,7 +99,7 @@ ActionsUi::ActionsUi(Config& config, std::filesystem::path config_path)
 void ActionsUi::reload_keymap() {
     keymap_.release_all(pending_key_releases_);
     cancel_key_capture();
-    cancel_hotbar_bindings();
+    discard_hotbar_bindings();
     keymap_.reset_defaults(config_.get_bool("UseWASDDefault", true));
     keymap_.load(config_);
 }
@@ -143,7 +143,9 @@ std::vector<game::KeyMap::Event> ActionsUi::process_keys(const platform::InputSt
     auto out = std::exchange(pending_key_releases_, {});
     if (process_hotbar_binding_keys(in, out)) return out;
     // InputState represents the end of the frame. Reconstruct modifier transitions to carry a quick chord's
-    // state all the way to hotbar dispatch, even if the modifier was released again in this frame.
+    // state all the way to hotbar dispatch, even if the modifier was released again in this frame. Each key then
+    // goes with the modifiers held when it went down, not those held when the frame ended: a fast Shift+1 tapped
+    // within one frame fired plain 1 before (an input fix, not a RoF2 rule).
     auto down = in.key_down;
     for (auto event = in.key_events.rbegin(); event != in.key_events.rend(); ++event)
         if (!event->repeat && is_modifier(event->code)) down[event->code] = !event->down;
@@ -190,7 +192,7 @@ std::vector<game::KeyMap::Event> ActionsUi::process_keys(const platform::InputSt
 }
 
 void ActionsUi::enter_zone(const std::filesystem::path& hot_buttons_ini) {
-    cancel_hotbar_bindings();
+    discard_hotbar_bindings();
     store_.set_paging_context({});
     std::string who = hot_buttons_ini.string();
     state_.sneaking = state_.hidden = state_.fishing = false;
@@ -203,7 +205,7 @@ void ActionsUi::enter_zone(const std::filesystem::path& hot_buttons_ini) {
     stop_social();
     loaded_for_ = who;
     char_ini_path_ = hot_buttons_ini;
-    char_ini_.load(char_ini_path_, IniFile::ValueWhitespace::Preserve);
+    char_ini_.load(char_ini_path_, kCharIniWhitespace);
     store_.reset_pages();
     store_.load(char_ini_);
     sets_.load(char_ini_);

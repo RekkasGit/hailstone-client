@@ -687,7 +687,7 @@ void ClientApp::leave_character() {
     // The character's UI settings are saved and let go: the next login's character writes its own, never these.
     if (actions_ui_) {
         actions_ui_->save_character(); // its hot buttons' last changes (ActionsUi::save_if_due)
-        actions_ui_->cancel_hotbar_bindings();
+        actions_ui_->discard_hotbar_bindings();
         actions_ui_->hot_buttons().reset_pages();
     }
     layout_for_.clear(); // Even the same character gets a new connection and needs its window visibility restored.

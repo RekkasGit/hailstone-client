@@ -44,6 +44,7 @@ local globalFields = {
   { "rangeCue", State.rangeCues[3], State.rangeCues },
   { "buttonLockOverride", State.buttonLockOverrides[1], State.buttonLockOverrides },
 }
+for _, definition in ipairs(globalFields) do definition.setting = "hud.hotbar.global." .. definition[1] end
 local textFields = {
   { "textSize", 10, 8, 16 }, { "textColor", "#fff3d6" }, { "textAnchor", State.textCorners[1], State.textCorners },
   { "outline", true },
@@ -110,9 +111,23 @@ function State.hardLocked(index)
   return ui.GetSetting("hud.lockLayout." .. State.window(index)) == "1"
 end
 
+-- The setting names, built once: the HUD reads every bar's settings each frame, and new strings each time would be
+-- garbage for the collector.
+local keyNames = {}
 local function keyFor(index, key)
-  if key == "positionLocked" then return "hud.lock." .. State.window(index) end
-  return "hud.hotbar." .. index .. "." .. key
+  local names = keyNames[index]
+  if not names then names = {} keyNames[index] = names end
+  local name = names[key]
+  if not name then
+    name = key == "positionLocked" and ("hud.lock." .. State.window(index)) or ("hud.hotbar." .. index .. "." .. key)
+    names[key] = name
+  end
+  return name
+end
+local textKeys = {}
+for i = 1, #State.textKinds do
+  textKeys[i] = {}
+  for _, definition in ipairs(textFields) do textKeys[i][definition[1]] = "text." .. i .. "." .. definition[1] end
 end
 
 local function loadBar(index)
@@ -137,7 +152,7 @@ local function loadBar(index)
     local style = {}
     for _, definition in ipairs(textFields) do
       local key = definition[1]
-      local saved = ui.GetSetting(keyFor(index, "text." .. i .. "." .. key), "")
+      local saved = ui.GetSetting(keyFor(index, textKeys[i][key]), "")
       style[key] = normalize(saved, definition, textDefaults[kind][key])
       if saved ~= "" then authored["textStyles"] = true end
     end
@@ -185,7 +200,7 @@ function State.settings()
     globals = {}
     for _, definition in ipairs(globalFields) do
       local key, fallback = definition[1], definition[2]
-      globals[key] = normalize(ui.GetSetting("hud.hotbar.global." .. key), definition, fallback)
+      globals[key] = normalize(ui.GetSetting(definition.setting), definition, fallback)
     end
   end
   return globals

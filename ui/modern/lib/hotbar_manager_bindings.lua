@@ -94,11 +94,19 @@ function B.hover(index, button, pointer, clicked)
   chooseTile("hud", index, button, pointer, clicked, hudFrame)
 end
 
+-- The slot's key text; nil when the host gives no bindings (a pack built on Modern runs untrusted: the binding calls
+-- are the built-in interface's alone), so the bar falls back to the window's own key text.
 function B.key(index, button, bindingBank)
-  if not Host then return "" end
+  if not Host then return nil end
   local primary, alternate = Host("read", index, button)
+  if primary == nil then return nil end
   if bindingBank == 2 then return alternate or "" end
-  return primary or ""
+  return primary
+end
+
+-- True when this interface may use the manager's binding and move calls (the built-in interface).
+function B.available()
+  return Host ~= nil and Host("read", 1, 1) ~= nil
 end
 
 local function trimmed(text, width)
@@ -118,7 +126,7 @@ end
 
 local function drawTile(index, width, s, conflicted)
   local name = labelFor(index)
-  local key = B.key(bar, index, bank)
+  local key = B.key(bar, index, bank) or ""
   if key == "" then key = "—" end
   local chosen = index == slot
   if chosen then
@@ -234,7 +242,7 @@ function B.draw(onDone)
       drawTile(index, tileWidth, s, pending)
     end
 
-    local key = B.key(bar, slot, bank)
+    local key = B.key(bar, slot, bank) or ""
     local hidden = slot > State.bar(bar).count and " · Outside the visible HUD slots" or ""
     ui.TextWrapped("Page " .. page .. " · Button " .. slot .. " · " .. labelFor(slot) .. " · " .. (key == "" and "Unbound" or key) .. hidden)
     ui.BeginDisabled(pending or key == "")

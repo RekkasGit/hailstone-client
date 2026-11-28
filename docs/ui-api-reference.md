@@ -10,7 +10,7 @@ does not bypass a function's own caller, screen or server-state checks.
 `API.version`, `API.Supports(module[, member])` and `API.Describe([module[, member]])`
 provide contract version and structural discovery. They confer no permissions.
 
-Coverage: **380/380 method implementation links**, **240/380 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
+Coverage: **380/380 method implementation links**, **245/380 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
 
 Unresolved method implementations: none.
 Unresolved constant implementations: none.
@@ -245,20 +245,20 @@ Unresolved constant implementations: none.
 | Member | Documented signature / binding comment | Existing binding | Required capabilities | Hook policy |
 | --- | --- | --- | --- | --- |
 | `API.hotbars.ActionSpec` | `Exact slot contents for a pending swap, using the same 1-based coordinates as PageInfo.` | `hs.HotBarActionSpec` · [source](../src/app/lua_ui_hotbar.cpp) | none (outer gate) | closed |
-| `API.hotbars.Bindings` | **See binding** | `hs.HotbarBindings` · [source](../src/app/lua_ui_dialogs.cpp) | commands | closed |
+| `API.hotbars.Bindings` | `... = hs.UI.hotbars.Bindings(op, ...)   -- the built-in interface only (nothing for any other): the Hotbar`<br>`Manager's key binding draft. op: "open", "finish", "revert", "clear", "resolve", "heartbeat", "target", "read"`<br>`(a slot's two key texts), "dirty" and "apply".` | `hs.HotbarBindings` · [source](../src/app/lua_ui_dialogs.cpp) | commands | closed |
 | `API.hotbars.Button` | `kind, label [, texture, u0, v0, u1, v1] = hs.HotButton(name, child)   -- what a hotbutton holds: "spell",`<br>`"item", "button" or "empty"` | `hs.HotButton` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.hotbars.Checked` | `checked = hs.HotButtonChecked(name, child)   -- the hotbutton drawn pressed: a pet command that is on (the pet`<br>`window's SyncHotButtonStates)` | `hs.HotButtonChecked` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.hotbars.Click` | `ok = hs.ClickHotButton(name, child [, "left"\|"right"\|"rightheld" [, x, y]])   -- left: uses what the hotbutton`<br>`holds (an empty one: its menu); right: a quick right click (an empty one: its menu); rightheld: the right button`<br>`held 500 ms (its menu). The menu opens at the mouse, or at x, y when given (a pad's slot).` | `hs.ClickHotButton` · [source](../src/app/lua_ui.cpp) | actions | closed |
-| `API.hotbars.Context` | **See binding** | `hs.HotBarContext` · [source](../src/app/lua_ui_hotbar.cpp) | none (outer gate) | closed |
+| `API.hotbars.Context` | `context = hs.UI.hotbars.Context()   -- what the paging rules test now: shift, ctrl, alt, combat, pet, target.` | `hs.HotBarContext` · [source](../src/app/lua_ui_hotbar.cpp) | none (outer gate) | closed |
 | `API.hotbars.Face` | `face = hs.HotButtonFace(name, child)   -- a social's extras, nil for other buttons: {color = {r, g, b}, lua,`<br>`running, enabled, cooldown (0..1 of a sweep left), overlay (corner text), tooltip}` | `hs.HotButtonFace` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
-| `API.hotbars.FlushLayout` | `info = hs.UI.hotbars.PageInfo(bar, page, slot [, into]); all three indices are 1-based.` | `hs.HotBarFlushLayout` · [source](../src/app/lua_ui.cpp) | commands | closed |
+| `API.hotbars.FlushLayout` | `ok = hs.UI.hotbars.FlushLayout()   -- the built-in interface only: the character's stock layout (UI.ini) written`<br>`now; false when it could not be (its changes stay pending).` | `hs.HotBarFlushLayout` · [source](../src/app/lua_ui.cpp) | commands | closed |
 | `API.hotbars.IconSelectionIcon` | `tex, u0, v0, u1, v1 = hs.IconSelectionIcon(n)   -- icon n of the window's type (nothing: none)` | `hs.IconSelectionIcon` · [source](../src/app/lua_ui_hotbar.cpp) | none (outer gate) | closed |
 | `API.hotbars.IconSelectionIcons` | `first, last, selected = hs.IconSelectionIcons()   -- the icon selection window's page: its icons first..last` | `hs.IconSelectionIcons` · [source](../src/app/lua_ui_hotbar.cpp) | none (outer gate) | closed |
 | `API.hotbars.Info` | `info = hs.HotButtonInfo(name, child [, into [, y0, y1]])` | `hs.HotButtonInfo` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.hotbars.Menu` | `ok = hs.HotBarMenu(bar [, x, y])   -- bar 1..10's window menu at x, y (default: the mouse; a pad's bar)` | `hs.HotBarMenu` · [source](../src/app/lua_ui_hotbar.cpp) | none (outer gate) | closed |
-| `API.hotbars.PageInfo` | **See binding** | `hs.HotButtonPageInfo` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
-| `API.hotbars.Paging` | **See binding** | `hs.HotBarPaging` · [source](../src/app/lua_ui_hotbar.cpp) | none (outer gate) | closed |
-| `API.hotbars.SetPaging` | **See binding** | `hs.HotBarSetPaging` · [source](../src/app/lua_ui_hotbar.cpp) | commands | closed |
+| `API.hotbars.PageInfo` | `info = hs.UI.hotbars.PageInfo(bar, page, slot [, into]); all three indices are 1-based.` | `hs.HotButtonPageInfo` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
+| `API.hotbars.Paging` | `rules = hs.UI.hotbars.Paging(bar)   -- Hailstone's paging rules, 1-based pages: defaultPage, shiftPage, ctrlPage,`<br>`altPage, combatPage, petPage (0: off), and basePage (the page picked by hand) and effectivePage (shown now).` | `hs.HotBarPaging` · [source](../src/app/lua_ui_hotbar.cpp) | none (outer gate) | closed |
+| `API.hotbars.SetPaging` | `hs.UI.hotbars.SetPaging(bar, rules)   -- sets the paging rules (Paging's fields), saved to the character's UI.ini.` | `hs.HotBarSetPaging` · [source](../src/app/lua_ui_hotbar.cpp) | commands | closed |
 | `API.hotbars.SetSetting` | `hs.UI.hotbars.SetSetting(bar, name, value): use the same owner as the bar's right-click menu and Gamepad.` | `hs.HotBarSetSetting` · [source](../src/app/lua_ui_hotbar.cpp) | commands | closed |
 | `API.hotbars.Setting` | `value = hs.HotBarSetting(bar, name)   -- bar 1..10's "PercentSize", "ShowKeyMap" or "ShowSpinner"` | `hs.HotBarSetting` · [source](../src/app/lua_ui_hotbar.cpp) | commands | closed |
 | `API.hotbars.State` | `st = hs.HotButtonState(name, child [, y0, y1])   -- a hotbutton's check and cool-down (CHotButtonWnd_UpdateButtonStates,`<br>`game/hot_button_state.h), nil for an empty one: {checked, left (ms of the cool-down left, 0 idle), cooldown (the`<br>`rectangle's fraction, nil idle), top (with y0 / y1: the rectangle's top, as hs.ButtonCoolDown), color = {r, g, b,`<br>`a}, tint = {r, g, b, iconAlpha} (a spell gem's stage, as the gem bar shows it)}` | `hs.HotButtonState` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |

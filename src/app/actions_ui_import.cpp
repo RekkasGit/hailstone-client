@@ -98,7 +98,7 @@ std::optional<std::string> ActionsUi::import_revision(std::string& error) const 
         return std::nullopt;
     }
     IniFile on_disk;
-    on_disk.parse(*bytes, IniFile::ValueWhitespace::Preserve);
+    on_disk.parse(*bytes, kCharIniWhitespace);
     if (on_disk.to_string() != char_ini_.to_string()) {
         error = "The active character's settings changed on disk. Re-enter the character before importing.";
         return std::nullopt;
@@ -111,7 +111,7 @@ bool ActionsUi::ready_for_import(std::string& error) const {
 }
 
 void ActionsUi::reload_imported_actions() {
-    char_ini_.load(char_ini_path_, IniFile::ValueWhitespace::Preserve);
+    char_ini_.load(char_ini_path_, kCharIniWhitespace);
     auto updated = std::make_unique<game::HotButtonStore>(store_);
     updated->load(char_ini_);
     updated->load_lua(lua_socials_dir());
@@ -153,7 +153,7 @@ bool ActionsUi::restore_legacy_import(std::string& error) {
         return false;
     }
     IniFile ini;
-    ini.parse(*backup, IniFile::ValueWhitespace::Preserve);
+    ini.parse(*backup, kCharIniWhitespace);
     auto restored = std::make_unique<game::HotButtonStore>(store_);
     restored->load(ini);
     for (int index = 0; index < game::kSocialPages * game::kSocialButtons; ++index) {

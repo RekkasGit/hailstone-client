@@ -1,3 +1,5 @@
+// The Hotbar Manager's key bindings (docs/dev-ui.md): a draft of the key map the manager's overlay
+// edits slot by slot, its key capture, conflict questions and the per-bank write to the character's settings.
 #include "app/actions_ui.h"
 
 #include <algorithm>
@@ -92,6 +94,11 @@ void ActionsUi::finish_hotbar_bindings(bool keep) {
 }
 
 void ActionsUi::cancel_hotbar_bindings() { hotbar_bindings_.reset(); }
+
+void ActionsUi::discard_hotbar_bindings() {
+    if (hotbar_bindings_dirty()) messages_.push_back({"Your unapplied hotbar key bindings were discarded.", 0xd});
+    hotbar_bindings_.reset();
+}
 
 bool ActionsUi::refresh_hotbar_binding_capture(bool accepts_keys) {
     if (!hotbar_bindings_ || !hotbar_bindings_->checkpoint) return false;
@@ -200,7 +207,13 @@ bool ActionsUi::process_hotbar_binding_keys(const platform::InputState& in, std:
     if (!hotbar_bindings_ || !hotbar_bindings_->checkpoint) return false;
     auto& edit = *hotbar_bindings_;
     keymap_.release_all(out);
-    if (!in.focused || !std::exchange(edit.renewed, false)) {
+    // Losing the window's focus (an alt-tab) ends the capture but keeps what this visit assigned; a frame the overlay
+    // did not renew (it closed) undoes the visit's assignments.
+    if (!in.focused) {
+        finish_hotbar_bindings(true);
+        return true;
+    }
+    if (!std::exchange(edit.renewed, false)) {
         finish_hotbar_bindings(false);
         return true;
     }

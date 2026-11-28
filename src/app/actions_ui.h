@@ -99,6 +99,9 @@ public:
     void open_hotbar_bindings();
     void finish_hotbar_bindings(bool keep);
     void cancel_hotbar_bindings();
+    // The same when the game takes the draft away (a zone change, a key map reload, leaving the character): staged
+    // binding changes not applied yet are dropped, and the player is told so (take_messages()).
+    void discard_hotbar_bindings();
     bool refresh_hotbar_binding_capture(bool accepts_keys);
     bool target_hotbar_binding(int bar, int slot, int bank);
     void clear_hotbar_binding();
@@ -312,6 +315,9 @@ private:
     std::vector<game::KeyMap::Event> pending_key_releases_;
     game::HotButtonStore store_;
     game::HotButtonSets sets_;
+    // How the character's hotbutton file (char_ini_) is read everywhere, its copy on disk compared with it included
+    // (one mode, so a re-read never differs only by whitespace).
+    static constexpr IniFile::ValueWhitespace kCharIniWhitespace = IniFile::ValueWhitespace::Preserve;
     IniFile char_ini_;
     std::filesystem::path char_ini_path_;
     std::string loaded_for_;

@@ -310,8 +310,14 @@ removes the selected binding. Escape cancels the pending assignment or exits bin
 bar appears or fades. Slot borders and square slot backgrounds have their own toggles. **Live preview** adapts to
 the bar's rows, columns and order, and its combat, pet, and target buttons let you try visibility conditions. In
 **Paging**, the first matching temporary rule wins in the order Shift, Ctrl, Alt, combat and pet. Release the
-modifier or leave the state to return to the latest manually selected page. Reducing the visible button count
+modifier or leave the state to return to the latest manually selected page. A Shift, Ctrl or Alt page applies to a
+key press only when that chord (Shift+1, say) is itself bound to the slot. Reducing the visible button count
 preserves the actions and keys of every slot.
+
+The paging rules are a Hailstone extension: RoF2 bars change page only by hand. They are saved per character in the
+bar's UI.ini section (`HotbarStartPage`, `HotbarShiftPage`, `HotbarCtrlPage`, `HotbarAltPage`, `HotbarCombatPage`,
+`HotbarPetPage`), so they apply in every interface pack, the Gamepad pack included, although only the Modern manager
+edits them. A bar with no rules behaves as RoF2's.
 
 **Apply changes** saves the draft to this character. **Revert** restores the last applied values. Hotbar layout
 copies in this manager store the bars' appearance, visibility, paging and positions, separate from full interface

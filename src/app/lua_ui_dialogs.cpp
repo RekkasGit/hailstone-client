@@ -1017,6 +1017,9 @@ int binding_index(lua_State* L, int argument, int count) {
     return value >= 1 && value <= count ? static_cast<int>(value - 1) : -1;
 }
 
+// ... = hs.UI.hotbars.Bindings(op, ...)   -- the built-in interface only (nothing for any other): the Hotbar
+// Manager's key binding draft. op: "open", "finish", "revert", "clear", "resolve", "heartbeat", "target", "read"
+// (a slot's two key texts), "dirty" and "apply".
 int HotbarBindings(lua_State* L) {
     auto& host = *static_cast<UiHost*>(lua_touserdata(L, lua_upvalueindex(1)));
     // Keyboard capture is reserved to the built-in interface even for an add-on with command privileges.

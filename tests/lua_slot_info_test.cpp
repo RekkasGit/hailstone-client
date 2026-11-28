@@ -3,6 +3,8 @@
 // ChildTooltip / ChildArt / GemTint / GemOverlay and hs.BuffOverlay give, and a record passed in is refilled.
 #include <doctest/doctest.h>
 
+#include <fstream>
+
 #include <algorithm>
 #include <filesystem>
 #include <memory>
@@ -433,6 +435,42 @@ local ok = h.SwapActions({move})
 return ok
 )") == "false");
         CHECK(store.at(0, 0, 1).label == "View");
+        lua_close(L);
+    }
+    ImGui::DestroyContext(ctx);
+}
+
+TEST_CASE("Lua hotbar action batches: a social line's trailing blank is not a changed file") {
+    ImGuiContext* ctx = ImGui::CreateContext();
+    {
+        test::ScratchDir scratch("lua_hotbar_action_blank");
+        const auto hotbuttons = scratch.path() / "hotbuttons.ini";
+        {
+            std::ofstream out(hotbuttons, std::ios::binary);
+            out << "[Socials]\nPage1Button1Name=Wave\nPage1Button1Line1=/wave \n";
+        }
+        Config config;
+        app::ActionsUi actions(config, scratch.path() / "hailstone.ini");
+        actions.enter_zone(hotbuttons);
+        actions.hot_buttons().at(0, 0, 1) = {game::HotButtonType::MenuButton, 4, -1, -1, "", 0, "Sit"};
+        app::UiHost host;
+        host.in_game = host.ui_ready = true;
+        host.hot_buttons = &actions.hot_buttons();
+        host.actions = &actions;
+        app::UiApi api(host);
+        lua_State* L = luaL_newstate();
+        luaL_openlibs(L);
+        lua_newtable(L);
+        api.register_functions(L);
+        lua_setglobal(L, "hs");
+        // The file is read keeping the blank; its copy on disk is compared the same way, so the move goes through.
+        CHECK(run(L, R"(
+local h = hs.UI.hotbars
+local move = {from={1,1,2}, to={1,1,3}, fromSpec=h.ActionSpec(1,1,2), toSpec=h.ActionSpec(1,1,3)}
+local ok, err = h.SwapActions({move})
+return tostring(ok) .. (err and (" " .. err) or "")
+)") == "true");
+        CHECK(actions.hot_buttons().at(0, 0, 2).label == "Sit");
         lua_close(L);
     }
     ImGui::DestroyContext(ctx);

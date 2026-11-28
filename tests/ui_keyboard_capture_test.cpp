@@ -400,6 +400,40 @@ TEST_CASE("Hotbar Manager: physical modifiers, explicit clear, reserved key and 
     CHECK_FALSE(actions.process_keys(input, true).empty());
 }
 
+TEST_CASE("Hotbar Manager: an alt-tab keeps the visit's assignments; a key map reload drops them and says so") {
+    test::ScratchDir dir("hotbar_binding_focus");
+    Config config;
+    app::ActionsUi actions(config, dir.path() / "hailstone.ini");
+    const game::KeyCombo f9{0x43};
+    platform::InputState input;
+    actions.open_hotbar_bindings();
+    REQUIRE(actions.target_hotbar_binding(0, 5, 1));
+    REQUIRE(actions.refresh_hotbar_binding_capture(true));
+    input.key_events = {{f9.code, true, false}};
+    CHECK(actions.process_keys(input, true).empty());
+    REQUIRE(actions.hotbar_binding_capture());
+    if (!actions.hotbar_binding_capture()->conflicts.empty())
+        actions.resolve_hotbar_binding(app::ActionsUi::BindingDecision::Move);
+    REQUIRE(actions.hotbar_binding(0, 5, 1) == f9);
+    // The window loses the focus: the capture ends, the assignment stays staged.
+    input.key_events.clear();
+    input.focused = false;
+    REQUIRE(actions.refresh_hotbar_binding_capture(true));
+    CHECK(actions.process_keys(input, true).empty());
+    CHECK_FALSE(actions.hotbar_binding_capture());
+    CHECK(actions.hotbar_binding(0, 5, 1) == f9);
+    CHECK(actions.hotbar_bindings_dirty());
+    (void)actions.take_messages();
+    // The game takes the draft away: dropped, with a line for the player.
+    actions.reload_keymap();
+    CHECK_FALSE(actions.hotbar_bindings_dirty());
+    const auto messages = actions.take_messages();
+    CHECK(std::ranges::any_of(messages, [](const auto& m) { return m.first.find("discarded") != std::string::npos; }));
+    // Nothing staged: nothing to say.
+    actions.reload_keymap();
+    CHECK(actions.take_messages().empty());
+}
+
 TEST_CASE("Hotbar Manager: Keep both preserves shared commands and a new conflict invalidates a draft") {
     test::ScratchDir dir("hotbar_binding_keep");
     Config config;
