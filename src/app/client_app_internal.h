@@ -1116,6 +1116,11 @@ private:
     void remember_window_geometry();
     // Vertical sync, the frame caps and the field of view (apply_settings).
     void apply_frame_options();
+    // The hero's forge filter in force (hailstone.ini display.hero_forge_filter once the Options window has
+    // set it, else the character library's, from the game folder's eqclient.ini), and putting the saved one
+    // on the zone's character library (client_app_zone.cpp, and as the option changes).
+    std::uint32_t hero_forge_filter() const;
+    void apply_hero_forge_filter();
     // Sets game_'s base folder (core/asset_folder_choice.h), running the asset-folder picker when nothing usable is
     // known; false when the player quit it (app/client_app_options.cpp).
     bool choose_asset_folder();
