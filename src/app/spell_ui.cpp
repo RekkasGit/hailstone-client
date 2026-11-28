@@ -8,6 +8,7 @@
 
 #include "core/log.h"
 #include "game/spell_description.h"
+#include "game/spell_display.h"
 #include "game/spells.h"
 #include "net/game_connection.h"
 
@@ -83,6 +84,19 @@ DescriptionPlayer description_player(const net::GameConnection& conn, const game
     return p;
 }
 
+game::SpellDisplay spell_display(const game::SpellData& spell, const net::GameConnection& conn,
+                                 const game::mechanics::Character* character, bool extended) {
+    game::SpellDisplayContext ctx;
+    ctx.strings = &conn.strings();
+    ctx.character = character;
+    ctx.player_level = conn.player_status().level;
+    ctx.player_class = conn.profile() ? static_cast<std::uint8_t>(conn.profile()->class_) : 0;
+    ctx.db_string = [&conn](std::uint32_t id, std::uint32_t type) { return conn.strings().db_string(id, type); };
+    ctx.show_extended_spell_data = extended;
+    ctx.spells = &conn.spell_table();
+    return game::build_spell_display(spell, ctx);
+}
+
 std::string spell_description(const game::SpellData& spell, const game::EqStrings& strings,
                               const DescriptionPlayer& player) {
     // GetSpellDescriptionText @0x4fc170: dbstr kind 6 of the spell's DescriptionIndex.
@@ -156,6 +170,8 @@ void SpellUi::draw(net::GameConnection& conn, const game::mechanics::Character* 
                 wait = std::max(wait, std::max<std::int64_t>(0, end - unix_now) * 1000);
             }
             if (wait > 0) {
+                const auto line = "\nReady in " + game::format_duration(static_cast<std::uint64_t>(wait));
+                v.tooltip.insert(s->name.size(), line);
                 // The gem fills back up over its recast (or the 10 s lock while the server decides).
                 std::int64_t span = std::max<std::int64_t>({static_cast<std::int64_t>(s->recast_time), s->recovery_time, 1000});
                 if (st.casting.casting() || st.pending > 0) span = std::max<std::int64_t>(span, game::kGemLockMs);

@@ -1343,7 +1343,8 @@ int GemOverlay(lua_State* L) {
 // the child out again): the table `into` (kept by the caller from frame to frame) filled, or a new one. Fields: shown
 // (as hs.ChildShown), tooltip, tex, u0, v0, u1, v1 (hs.ChildArt's results, nil past the first when it gives one),
 // tintR, tintG, tintB, tintA (hs.GemTint's), overlay (the cool-down rectangle's fraction, nil while idle) and with it
-// coolR, coolG, coolB, coolA (its colour) and, given y0 and y1, top (hs.GemOverlay's).
+// coolR, coolG, coolB, coolA (its colour) and, given y0 and y1, top (hs.GemOverlay's). left is the cool-down's
+// remaining milliseconds, or 0 while idle.
 int GemInfo(lua_State* L) {
     auto& m = Impl::of(L);
     const bool span = lua_isnumber(L, 4) && lua_isnumber(L, 5);
@@ -1356,11 +1357,13 @@ int GemInfo(lua_State* L) {
     plugin::LuaScratch<Child> box(L);
     Child& c = *box;
     if (w) w->child(m.host, id, c);
-    record::push(L, 3, 16);
+    record::push(L, 3, 17);
     if (c.shown) lua_pushboolean(L, *c.shown);
     else lua_pushnil(L);
     lua_setfield(L, -2, "shown");
     plugin::set_string_field(L, "tooltip", c.tooltip ? c.tooltip->c_str() : ""); // (no new string while unchanged)
+    lua_pushinteger(L, c.gem_overlay ? static_cast<lua_Integer>(c.cool_down_left) : 0);
+    lua_setfield(L, -2, "left");
     set_art_fields(L, push_art(m, L, c.spellicon));
     const std::array<float, 4> t = c.gem_tint.value_or(std::array<float, 4>{1, 1, 1, 1});
     set_number(L, "tintR", t[0]);
