@@ -454,7 +454,7 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
     if (auto v = video_option(o)) return v;
     if (auto i = iso_option(o)) return i;
     // The hero's forge armour shown (game::kHeroForgeArmorFilters, the original Options Display page's nine):
-    // its place in that list, by what the filter in force draws; -1 one that draws as none of them.
+    // its place in that list for the filter in force (game::hero_forge_armor_index; All when none fits).
     if (o == "hero_forge_armor") return game::hero_forge_armor_index(hero_forge_filter());
     if (o == "pc_names") return pc_names_ ? 1 : 0;
     // Hailstone: the player's own name over its head (game::NameSpriteSwitches), on by default.

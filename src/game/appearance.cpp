@@ -60,10 +60,12 @@ namespace hailstone::game {
 			for (std::uint8_t bits : kinds) sig = (sig << 1) | ((f & bits) != 0 ? 1u : 0u);
 			return sig;
 		};
+		for (int i = 0; i < kHeroForgeArmorFilterCount; ++i)
+			if (kHeroForgeArmorFilters[static_cast<std::size_t>(i)] == filter) return i;
 		const std::uint32_t want = signature(filter);
 		for (int i = 0; i < kHeroForgeArmorFilterCount; ++i)
 			if (signature(kHeroForgeArmorFilters[static_cast<std::size_t>(i)]) == want) return i;
-		return -1;
+		return kHeroForgeArmorFilterCount - 1;
 	}
 
 	bool is_pc_model_race(std::uint32_t race) {
