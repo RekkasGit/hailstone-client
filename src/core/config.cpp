@@ -52,6 +52,21 @@ std::string Config::to_string() const {
     return out;
 }
 
+bool Config::refresh() {
+    if (disk_path_.empty()) return false;
+    auto now = read_text_file(disk_path_);
+    if (!now || now == disk_text_) return false;
+    Config merged;
+    merged.parse(*now);
+    for (const std::string& key : changed_) {
+        if (auto v = stored(key)) merged.set(key, *v);
+        else merged.erase(key);
+    }
+    entries_ = std::move(merged.entries_);
+    disk_text_ = std::move(now);
+    return true;
+}
+
 bool Config::save(const std::filesystem::path& path) {
     bool layer_ok = true;
     if (layer_ && !layer_->changed_.empty()) layer_ok = layer_->save(layer_path_);

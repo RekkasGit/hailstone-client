@@ -709,6 +709,16 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 
 ## Items, inventory and commerce
 
+- **Click-item recast timers across a zone change and from the server.** `player` (docs/mechanics.md "Item recast
+  timers").
+  - Now: the profile's zero item timers (EQEmu writes zeros) keep a type timer the server sent this session until the
+    zone-in item headers settle it; OP_ItemRecastDelay sets a type only for a matching cast item, with the ignore
+    byte, or while leaving the zone, and also rewrites carried items of that type; an unlinked item's own timer
+    takes its listed recast at the cast's end, without a recast focus.
+  - Unknown: whether the original keeps any timer through a zone change (it copies the profile), how it handles a
+    server update for an item it is not casting, and whether a focus shortens an unlinked item's timer client side.
+  - Settle: the RoF2 client's zone-in handling of PcBase +0x6a5c and OP_ItemRecastDelay traced with a type the cast
+    item lacks; a stock server capture of an unlinked focused clicky.
 - **Autosplit set outside this installation.** `player` EQEmu saves the character's state but writes zero into the RoF2
   profile's Autosplit byte (`PlayerProfileData +0x52b0` in the native client). Hailstone shows the last choice saved
   locally. Reporting the server's actual state on a new installation or after a change elsewhere needs the server

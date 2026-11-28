@@ -182,14 +182,16 @@ picks the binary (default `build/playprobe`) and `LIVE_SMOKE_LOGS` the log folde
 
 - `zoning.quest`: after each zone-in the client's possessions match the server's; `#goto` moves within a zone.
 - `items.quest`: a summoned item reaches the inventory and stays after a zone-in.
-- `npc.quest`: hail an NPC, trade it an item it hands back, kill an NPC.
+- `npc.quest`: hail an NPC, trade it an item it hands back, kill an NPC. The guards patrol, so a trade the client
+  cancels out of reach is tried again beside the guard, up to 3 trades in all.
 - `combat.quest`: `#spawn` an NPC and give it an item to drop (`#npcloot add`), kill it with auto attack and loot
   the item. The melee step passes only when the server reports our hits (OP_Damage from us to it, or the killing
   blow in OP_Death) and it dies.
 - `spells.quest`: clear the buffs (`#nukebuffs`), memorize Courage, cast it on ourselves, see the buff arrive and
   click it off (OP_BuffRemoveRequest, answered by the server); memorize Yaulp, cast it and wait for the server's fade
   (OP_Buff, about 24 s on); memorize Strike and cast it on a spawned NPC. A cast passes when the server lands the
-  spell (OP_Action from us with its id) without an interrupt or fizzle.
+  spell (OP_Action from us with its id) without an interrupt. A fizzle is the server's dice, not a fault (a low level
+  caster fizzles often), so the step casts again, up to 5 casts in all.
 
 `spells.quest` is played as a second character, `LIVE_SMOKE_CASTER`: a GM cleric of any level on the same account
 (the script scribes its three level 1 spells with `#scribespell` when the book lacks them). Without it the script is

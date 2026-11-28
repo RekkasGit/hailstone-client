@@ -38,6 +38,10 @@ public:
     bool hides(std::string_view line) const;
 
 private:
+    void read();
+    // Before a change: the list as hailstone.ini holds it now, so another client of a box set that changed it since
+    // is not written over (Config::refresh).
+    void sync();
     void changed();
     Config* config_ = nullptr;
     std::function<void()> on_change_;
