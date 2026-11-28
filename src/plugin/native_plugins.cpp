@@ -24,6 +24,7 @@
 #include "core/ascii_case.h"
 #include "core/atomic_file.h"
 #include "core/binary_measurement.h"
+#include "core/frame_sections.h"
 #include "core/log.h"
 #include "core/process_serial.h"
 #include "game/targeting.h"
@@ -269,6 +270,7 @@ struct Loaded {
     void* lib = nullptr; // platform::load_library's
     PluginHostApi table{};
     Hooks::Owner owner = 0;
+    const char* imgui_section = nullptr; // "Plugin <name> imgui" (core/frame_sections.h), with its imgui hooks' time
     std::vector<std::string> tlos;
     game::NameplateCanvasOwner nameplate_owner = 0;
     NativeNameplateFrame* nameplate_frame = nullptr;
@@ -4200,6 +4202,9 @@ void NativePlugins::imgui() {
     for (std::size_t i = 0; i < impl_->loaded.size(); ++i) {
         Loaded& l = *impl_->loaded[i];
         if (!l.update_imgui || !l.can(kCapUi) || !l.imgui_compatible()) continue;
+        if (!l.imgui_section)
+            l.imgui_section = core::frame_sections::named(core::frame_sections::kPluginPrefix, l.name, "imgui");
+        core::frame_sections::Timed timed(l.imgui_section);
         guarded(l, "OnUpdateImGui", [&] { l.update_imgui(); });
     }
 }

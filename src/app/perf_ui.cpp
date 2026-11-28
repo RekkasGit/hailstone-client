@@ -7,7 +7,9 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <numeric>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -143,6 +145,40 @@ std::vector<SectionAverages::Row> SectionAverages::rows() const {
     }
     std::stable_sort(out.begin(), out.end(), [](const Row& a, const Row& b) { return a.avg_ms > b.avg_ms; });
     return out;
+}
+
+bool section_shown(SectionShow show, const char* name) {
+    using core::frame_sections::Kind;
+    const Kind kind = core::frame_sections::kind_of(name ? name : "");
+    switch (show) {
+    case SectionShow::All: return true;
+    case SectionShow::Plugins: return kind == Kind::Plugin;
+    case SectionShow::Scripts: return kind == Kind::Script;
+    case SectionShow::LuaWindows: return kind == Kind::LuaWindow;
+    case SectionShow::Client: return kind == Kind::Client;
+    }
+    return true;
+}
+
+std::optional<float> section_total_ms(SectionShow show, const std::vector<SectionAverages::Row>& rows) {
+    if (show == SectionShow::All || show == SectionShow::Client) return std::nullopt;
+    float total = 0.0f;
+    for (const auto& r : rows) total += r.avg_ms;
+    return total;
+}
+
+void sort_section_rows(std::vector<SectionAverages::Row>& rows, int column, bool ascending) {
+    auto key_less = [column](const SectionAverages::Row& a, const SectionAverages::Row& b) {
+        switch (column) {
+        case 0: return std::string_view(a.name) < std::string_view(b.name);
+        case 2: return a.max_ms < b.max_ms;
+        case 3: return a.avg_bytes < b.avg_bytes;
+        default: return a.avg_ms < b.avg_ms;
+        }
+    };
+    std::stable_sort(rows.begin(), rows.end(), [&](const SectionAverages::Row& a, const SectionAverages::Row& b) {
+        return ascending ? key_less(a, b) : key_less(b, a);
+    });
 }
 
 FrameRates frame_rates(const std::vector<float>& ms, const std::vector<std::uint8_t>& presented,
@@ -387,23 +423,55 @@ void PerfUi::draw(const PerfInputs& in) {
     if (ImGui::CollapsingHeader("Frame sections (avg of the last 60 frames, and the slowest)") &&
         sections_.frames() > 0) {
         static ImGuiTextFilter filter;
+        // The rows of one kind (section_shown), the text filter on top.
+        bool show_changed = false;
+        static constexpr std::pair<const char*, SectionShow> kShows[] = {
+            {"All", SectionShow::All},
+            {"Plugins", SectionShow::Plugins},
+            {"Scripts", SectionShow::Scripts},
+            {"Lua windows", SectionShow::LuaWindows},
+            {"Client", SectionShow::Client},
+        };
+        for (std::size_t i = 0; i < std::size(kShows); ++i) {
+            if (i) ImGui::SameLine();
+            if (ImGui::RadioButton(kShows[i].first, section_show_ == kShows[i].second)) {
+                show_changed = section_show_ != kShows[i].second;
+                section_show_ = kShows[i].second;
+            }
+        }
         ImGui::SetNextItemWidth(-1.0f);
         const bool filter_changed = filter.Draw("Filter##sections");
-        // Worked out twice a second (kSectionsRefresh), and at once for a new filter.
+        // Worked out twice a second (kSectionsRefresh), and at once for a new filter, kind or sort.
         const auto now = Clock::now();
-        if (filter_changed || refresh_due(sections_at_, now, kSectionsRefresh)) {
+        bool refreshed = false;
+        if (filter_changed || show_changed || refresh_due(sections_at_, now, kSectionsRefresh)) {
             section_rows_ = sections_.rows();
-            std::erase_if(section_rows_, [](const SectionAverages::Row& r) { return !filter.PassFilter(r.name); });
+            std::erase_if(section_rows_, [this](const SectionAverages::Row& r) {
+                return !section_shown(section_show_, r.name) || !filter.PassFilter(r.name);
+            });
+            section_total_ms_ = section_total_ms(section_show_, section_rows_);
             sections_at_ = now;
+            refreshed = true;
         }
-        constexpr ImGuiTableFlags kScroll = kTable | ImGuiTableFlags_ScrollY;
+        constexpr ImGuiTableFlags kScroll = kTable | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Sortable;
         if (ImGui::BeginTable("sections", 4, kScroll, ImVec2(0.0f, 260.0f))) {
             ImGui::TableSetupScrollFreeze(0, 1);
+            constexpr ImGuiTableColumnFlags kNumber =
+                ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_PreferSortDescending;
             ImGui::TableSetupColumn("Section");
-            ImGui::TableSetupColumn("avg ms", ImGuiTableColumnFlags_WidthFixed, 60.0f);
-            ImGui::TableSetupColumn("slowest", ImGuiTableColumnFlags_WidthFixed, 60.0f);
-            ImGui::TableSetupColumn("KB/frame", ImGuiTableColumnFlags_WidthFixed, 70.0f);
+            ImGui::TableSetupColumn("avg ms", kNumber | ImGuiTableColumnFlags_DefaultSort, 60.0f);
+            ImGui::TableSetupColumn("slowest", kNumber, 60.0f);
+            ImGui::TableSetupColumn("KB/frame", kNumber, 70.0f);
             ImGui::TableHeadersRow();
+            if (ImGuiTableSortSpecs* specs = ImGui::TableGetSortSpecs(); specs && specs->SpecsDirty) {
+                if (specs->SpecsCount > 0) {
+                    section_sort_column_ = specs->Specs[0].ColumnIndex;
+                    section_sort_ascending_ = specs->Specs[0].SortDirection == ImGuiSortDirection_Ascending;
+                }
+                specs->SpecsDirty = false;
+                refreshed = true;
+            }
+            if (refreshed) sort_section_rows(section_rows_, section_sort_column_, section_sort_ascending_);
             // Only the rows scrolled into view are drawn.
             ImGuiListClipper clipper;
             clipper.Begin(static_cast<int>(section_rows_.size()));
@@ -423,8 +491,13 @@ void PerfUi::draw(const PerfInputs& in) {
             }
             ImGui::EndTable();
         }
-        ImGui::TextDisabled("Updated twice a second.");
+        if (section_total_ms_)
+            ImGui::Text("Together: %.3f ms a frame in %zu rows", static_cast<double>(*section_total_ms_),
+                        section_rows_.size());
+        ImGui::TextDisabled("Updated twice a second. Click a column's header to sort by it.");
         ImGui::TextDisabled("Sections nest: \"Lua UI frame\" holds every \"Lua window\" row and the Lua collector.");
+        ImGui::TextDisabled("\"automation\" holds the Plugin and Script pulse rows, and \"plugins and scripts imgui\"");
+        ImGui::TextDisabled("their imgui rows.");
         ImGui::TextDisabled("KB/frame: what the Lua state allocated in it, most of it garbage for the collector.");
     }
 

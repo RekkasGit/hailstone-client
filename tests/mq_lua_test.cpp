@@ -11,6 +11,7 @@
 
 #include <imgui.h>
 
+#include "core/frame_sections.h"
 #include "core/ini_file.h"
 #include "core/log.h"
 #include "core/sha256.h"
@@ -2734,4 +2735,21 @@ TEST_CASE("MQ Lua: no script may have a Lua social's name") {
     CHECK_FALSE(h.scripts->run("SOCIAL 'Test'", {}, &why));
     h.pulses(1);
     CHECK_FALSE(h.printed_line("ran"));
+}
+
+TEST_CASE("MQ Lua: a running script's pulse is timed into its own performance window row") {
+    Host h;
+    h.write("spin.lua", R"(
+local mq = require('mq')
+while true do mq.delay(1) end
+)");
+    REQUIRE(h.scripts->run("spin", {}));
+    (void)hailstone::core::frame_sections::take();
+    h.pulses(1);
+    bool found = false;
+    for (const auto& [name, ms] : hailstone::core::frame_sections::take())
+        if (std::string(name) == "Script spin pulse") found = ms >= 0.0f;
+    CHECK(found);
+    CHECK(h.scripts->stop("spin"));
+    h.pulses(1);
 }
