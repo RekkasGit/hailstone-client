@@ -117,16 +117,16 @@ TEST_CASE("Character import routes supported INI settings and preserves unmatche
         {{Kind::Barter, "userdata/BART_Varen_main.ini"}, "[Barter]\nWelcome=Welcome\n"},
         {{Kind::HotbarSet, "userdata/HB_7_Varen_main.ini"}, "[HotButtons]\nPage1Button1=Future type\n"},
         {{Kind::Shared, "eqclient.ini"}, "[KeyMaps]\nkeymapping_forward_1=17\nKEYMAP_UNSUPPORTED=Q\n"
-         "[Options]\nLootNoDrop=2\nPetAttacks=1\n[TextColors]\nUser_96_Red=41\n"
+         "[Options]\nLootNoDrop=2\nPetAttacks=1\nReverseSound=0\nAnonymous=1\n[TextColors]\nUser_96_Red=41\n"
          "[Main]\nContextMenus=1\n[Defaults]\nServerFilter=1\nUseWASDDefault=FALSE\nCombatMusic=TrUe\n"
-         "ReverseSound=0\nEnvSounds=TRUE\nSoundVolume=50\nMusic=unchanged\n"},
+         "EnvSounds=TRUE\nSoundVolume=50\nMusic=unchanged\n"},
         {{Kind::Defaults, "defaults.ini"}, "; preserve this exact file\r\n[OldWindow]\r\nYPosWindowed=2  \r\n"},
     };
     CharacterImportFiles current{{"hailstone.ini", "# Native\nKEYMAP_FORWARD=W\nkeymapping_forward_1=42\nother=keep\n"}};
     add_missing(current, sources);
     const auto plan = plan_character_import(sources, current);
     REQUIRE(plan.error.empty());
-    REQUIRE(plan.rows.size() == 22);
+    REQUIRE(plan.rows.size() == 23);
     const auto binding = std::ranges::find_if(plan.rows, [](const auto& row) { return row.label == "KEYMAPPING_FORWARD_1"; });
     REQUIRE(binding != plan.rows.end());
     CHECK(binding->disposition == Disposition::Replace);
@@ -156,6 +156,9 @@ TEST_CASE("Character import routes supported INI settings and preserves unmatche
     CHECK(ini("imported-settings/eqclient.ini").get_string("Main", "ContextMenus") == "1");
     CHECK(ini("imported-settings/eqclient.ini").get_string("Defaults", "SoundVolume") == "50");
     CHECK(ini("imported-settings/eqclient.ini").get_string("Defaults", "Music") == "unchanged");
+    // The server's anonymous / roleplay state is the character's own: kept, never written to its options.
+    CHECK(ini("imported-settings/eqclient.ini").get_string("Options", "Anonymous") == "1");
+    CHECK_FALSE(ini("options.ini").get("Options", "Anonymous"));
     CHECK(next->at("imported-settings/defaults.ini") == sources[6].bytes);
     Config keys;
     keys.parse(next->at("hailstone.ini").value());
@@ -233,7 +236,7 @@ TEST_CASE("Character import keeps unsupported option text and the effective dupl
 TEST_CASE("Character import maps portable display and mouse options within native ranges") {
     const CharacterImportInput source{{Kind::Shared, "eqclient.ini"},
         "[Defaults]\nShowNamesLevel=6\nShowSpellEffects=FALSE\nMousePointerSpeedMod=10\nClipPlane=10\n"
-        "[Options]\nClipPlane=20\nMouseSensitivity=0\nMouseWheelZoom=TRUE\n"};
+        "[Options]\nClipPlane=20\nMouseSensitivity=5\nMouseWheelZoom=TRUE\n"};
     const std::span sources(&source, 1);
     CharacterImportFiles current{{"hailstone.ini", "display.show_names=4\n"}};
     add_missing(current, sources);
@@ -251,9 +254,10 @@ TEST_CASE("Character import maps portable display and mouse options within nativ
     CHECK_FALSE(config.get_bool("display.spell_effects", true));
     CHECK(config.get_int("mouse.pointer_speed", -1) == 10);
     CHECK(config.get_int("display.clip_plane", -1) == 20);
-    CHECK(config.get_int("mouse.sensitivity", -1) == 0);
+    // The original's 1..8 sensitivity slider is not Hailstone's 0..20 scale: kept, not mapped.
+    CHECK_FALSE(config.get("mouse.sensitivity"));
     CHECK(config.get_bool("mouse.wheel_zoom", false));
-    CHECK(next->at("imported-settings/eqclient.ini") == "[Defaults]\nClipPlane=10\n");
+    CHECK(next->at("imported-settings/eqclient.ini") == "[Defaults]\nClipPlane=10\n[Options]\nMouseSensitivity=5\n");
 }
 
 TEST_CASE("Character import keeps out-of-range display and mouse options in the preserved INI") {

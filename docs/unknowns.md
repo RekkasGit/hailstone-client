@@ -1310,6 +1310,15 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 
 ## UI
 
+- **Character INI duplicates and trailing spaces in `/import`.** `trace` (docs/layout.md "Character settings
+  import").
+  - Now: a key written twice in a section takes its last value (as Hailstone's `IniFile` does), and a social command
+    line keeps its trailing spaces.
+  - Unknown: the original's INI cache keeps a key's first value (IniFileCache_Load @0x80b7c0 skips one it has), and
+    Win32's GetPrivateProfileString also returns the first, trimming trailing blanks; whether the original keeps a
+    social line's trailing spaces when it reads the character INI is not confirmed.
+  - Settle: trace how the character INI's [Socials] lines are read (the cache, or GetPrivateProfileString), and a
+    file with a duplicate key imported against the original.
 - **Legacy layout in custom UI packs.** `player`
   - Now: `/import` loads the compatible window and chat layout through `UI.ini`. Pack-specific windows use their own placement.
   - Settle: confirm the equivalent windows and placement rules in each pack.

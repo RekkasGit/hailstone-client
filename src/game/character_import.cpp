@@ -102,6 +102,8 @@ struct IniDocument {
                 if (const auto equals = line.find('='); equals != std::string_view::npos) {
                     const auto key = trim(line.substr(0, equals));
                     if (!key.empty()) {
+                        // The last copy of a key wins, as Hailstone's IniFile reads one; the original's INI cache
+                        // keeps the first (IniFileCache_Load @0x80b7c0; docs/unknowns.md).
                         last.insert_or_assign(field_id(final_section, key), fields.size());
                         fields.push_back({final_section, key, line.substr(equals + 1), begin,
                                           begin + equals + 1, value_end, end});
@@ -216,16 +218,23 @@ std::optional<std::pair<std::string_view, std::string_view>> portable_option(con
         std::string_view section, legacy, native;
         std::optional<int> maximum; // An absent maximum denotes a boolean.
     };
+    // Where the original writes each (eqclient.ini): CombatMusic and EnvSounds by the General page
+    // (COptionsWnd, options_general), ReverseSound to Options by Cmd_reversesound @0x4e81e0, ShowNamesLevel (0..6)
+    // to Defaults by Cmd_shownames @0x4eb0f0, ShowSpellEffects to Defaults by Cmd_showspelleffects @0x4e5780,
+    // MousePointerSpeedMod to Defaults by Cmd_mousespeed @0x4f5130 (held to 0..10 here as the client's own
+    // /mousespeed holds it), ClipPlane (the 0..20 slider) and MouseWheelZoom (a check box) to Options by the
+    // Display and Mouse pages. UseWASDDefault is read from Defaults (ResetKeysToEqDefaults @0x5598d0).
+    // MouseSensitivity is not mapped: the original saves its 1..8 slider (value + 1, MousePageWndNotification
+    // @0x703a30), and Hailstone's mouse.sensitivity is a scale of its own (0..20), so it is kept with the rest.
     static constexpr Mapping kKeys[] = {
         {"Defaults", "UseWASDDefault", "UseWASDDefault", std::nullopt},
         {"Defaults", "CombatMusic", "audio.combat_music", std::nullopt},
-        {"Defaults", "ReverseSound", "audio.reverse_sound", std::nullopt},
+        {"Options", "ReverseSound", "audio.reverse_sound", std::nullopt},
         {"Defaults", "EnvSounds", "audio.environment", std::nullopt},
         {"Defaults", "ShowNamesLevel", "display.show_names", 6},
         {"Defaults", "ShowSpellEffects", "display.spell_effects", std::nullopt},
         {"Defaults", "MousePointerSpeedMod", "mouse.pointer_speed", 10},
         {"Options", "ClipPlane", "display.clip_plane", 20},
-        {"Options", "MouseSensitivity", "mouse.sensitivity", 20},
         {"Options", "MouseWheelZoom", "mouse.wheel_zoom", std::nullopt},
     };
     for (const auto& [section, legacy, native, maximum] : kKeys) {
@@ -341,7 +350,11 @@ std::vector<CharacterImportRow> build_rows(std::span<const CharacterImportInput>
                     std::string section(field.section);
                     std::string key(field.key);
                     auto value = field.value;
-                    if (client_option(field) && !options.contains(key_id(field.section, field.key)))
+                    // Anonymous is the server's state for this character (its spawn record), which
+                    // copy_character_settings keeps as the destination has it: kept with the rest, not applied.
+                    if (iequals(field.section, "Options") && iequals(field.key, "Anonymous"))
+                        row.disposition = Disposition::Preserve;
+                    else if (client_option(field) && !options.contains(key_id(field.section, field.key)))
                         destination = kOptions;
                     else if (chat_option(field))
                         destination = kChat;

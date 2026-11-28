@@ -35,9 +35,12 @@ Social load_social(const IniFile& ini, const std::string& base) {
     if (name.empty() || name.front() == '*') return social;
     social.name = name.substr(0, 15);
     social.color = ini.get_int("Socials", base + "Color", 0);
-    for (int line = 0; line < kSocialLines; ++line)
-        social.lines[static_cast<std::size_t>(line)] =
-            ini.get_string("Socials", base + "Line" + std::to_string(line + 1));
+    // A command line keeps its trailing blanks as the file has them (an imported "/say " stays as written); the
+    // name, colour and every button code drop them (IniFile::get_string), so a blank-only value is empty.
+    for (int line = 0; line < kSocialLines; ++line) {
+        auto text = ini.get("Socials", base + "Line" + std::to_string(line + 1));
+        social.lines[static_cast<std::size_t>(line)] = text ? *text : std::string();
+    }
     return social;
 }
 

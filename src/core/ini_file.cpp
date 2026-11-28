@@ -114,7 +114,11 @@ std::optional<std::string> IniFile::get(std::string_view section, std::string_vi
 
 std::string IniFile::get_string(std::string_view section, std::string_view key, std::string_view fallback) const {
     auto v = get(section, key);
-    return v ? *v : std::string(fallback);
+    if (!v) return std::string(fallback);
+    // A file parsed with ValueWhitespace::Preserve keeps a value's trailing blanks for get(); the readers of names,
+    // labels and button codes see the value as a TrimEnd parse gives it, so a blank-only one stays empty.
+    v->erase(v->find_last_not_of(" \t") + 1);
+    return *v;
 }
 
 int IniFile::get_int(std::string_view section, std::string_view key, int fallback) const {

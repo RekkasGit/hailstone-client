@@ -128,11 +128,8 @@ TEST_CASE("INI import recovers an interrupted multi-file migration only from kno
     REQUIRE(fs::remove(profile.options));
     REQUIRE(has_character_import_backup(profile.backup, profile.destinations()));
 
+    // The Lua guard was checked at the commit and is not in the record: a script added since is left alone.
     REQUIRE(write_file_atomic(profile.lua, "lua added during the interruption"));
-    CHECK_FALSE(restore_character_import(profile.backup, profile.destinations(), error));
-    CHECK(read_text_file(profile.actions) == "new");
-    CHECK(read_text_file(profile.lua) == "lua added during the interruption");
-    REQUIRE(fs::remove(profile.lua));
     REQUIRE(write_file_atomic(profile.options, "unrelated edit"));
     CHECK_FALSE(restore_character_import(profile.backup, profile.destinations(), error));
     CHECK(read_text_file(profile.actions) == "new");
@@ -142,15 +139,18 @@ TEST_CASE("INI import recovers an interrupted multi-file migration only from kno
     REQUIRE(restore_character_import(profile.backup, profile.destinations(), error));
     CHECK(read_text_file(profile.actions) == "old");
     CHECK_FALSE(fs::exists(profile.options));
+    CHECK(read_text_file(profile.lua) == "lua added during the interruption");
     CHECK_FALSE(fs::exists(pending));
 }
 
 TEST_CASE("INI import guards absent Lua files without writing or restoring them") {
     Profile profile;
     REQUIRE(write_file_atomic(profile.actions, "old"));
+    REQUIRE(write_file_atomic(profile.options, "layout"));
     const std::array changes{
         CharacterImportChange{"actions", profile.actions, "old", "new"},
         CharacterImportChange{"lua", profile.lua, std::nullopt, std::nullopt},
+        CharacterImportChange{"options", profile.options, "layout", "layout"},
     };
     std::string error;
     REQUIRE(write_file_atomic(profile.lua, "script added after preview"));
@@ -162,17 +162,17 @@ TEST_CASE("INI import guards absent Lua files without writing or restoring them"
     CHECK_FALSE(fs::exists(profile.lua));
     REQUIRE(has_character_import_backup(profile.backup, profile.destinations()));
 
+    // The guards are checked at the commit only: files the import did not write may change afterwards (a script
+    // added, the layout saving itself) and Restore still puts back the ones it wrote, leaving those alone.
     REQUIRE(write_file_atomic(profile.lua, "script added after import"));
-    CHECK_FALSE(has_character_import_backup(profile.backup, profile.destinations()));
-    CHECK_FALSE(restore_character_import(profile.backup, profile.destinations(), error));
-    CHECK(read_text_file(profile.actions) == "new");
-    CHECK(read_text_file(profile.lua) == "script added after import");
-    REQUIRE(fs::remove(profile.lua));
+    REQUIRE(write_file_atomic(profile.options, "layout moved"));
+    REQUIRE(has_character_import_backup(profile.backup, profile.destinations()));
     std::vector<std::string> ids;
     REQUIRE(restore_character_import(profile.backup, profile.destinations(), error, &ids));
     CHECK(ids == std::vector<std::string>{"actions"});
     CHECK(read_text_file(profile.actions) == "old");
-    CHECK_FALSE(fs::exists(profile.lua));
+    CHECK(read_text_file(profile.lua) == "script added after import");
+    CHECK(read_text_file(profile.options) == "layout moved");
 }
 
 TEST_CASE("INI import rejects corrupt records and preserves old backups after a rejected retry") {

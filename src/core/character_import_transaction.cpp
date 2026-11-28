@@ -1,6 +1,7 @@
 #include "core/character_import_transaction.h"
 
 #include <algorithm>
+#include <iterator>
 #include <cstdint>
 #include <limits>
 #include <set>
@@ -355,7 +356,13 @@ bool commit_character_import(const fs::path& backup_dir, std::span<const Charact
         }
     }
     if (!has_writes) return true;
-    const auto record = backup_bytes(edits);
+    // The record keeps only the files written. A guard (before == after) is checked here and again after the writes,
+    // but not kept: a later change to a file the import did not write (the window layout saving itself) must not
+    // stop Restore of the ones it did.
+    std::vector<CharacterImportChange> written;
+    std::ranges::copy_if(edits, std::back_inserter(written),
+                         [](const CharacterImportChange& change) { return change.before != change.after; });
+    const auto record = backup_bytes(written);
     if (!record || create_file_atomic(pending, *record) != AtomicCreate::Created) {
         error = "Hailstone could not save the import backup.";
         return false;
