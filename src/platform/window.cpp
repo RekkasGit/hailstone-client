@@ -772,6 +772,12 @@ void Window::raise_focused() {
         return;
     }
 #endif
+    // SDL's raise leaves a minimized window where it is on X11 (an iconified window is unmapped, and SDL sends
+    // _NET_ACTIVE_WINDOW only for a mapped one) and on macOS (Cocoa_RaiseWindow skips a miniaturized window), so it
+    // is restored first. Both restore it as it was: maximized stays maximized (X11_RestoreWindow's
+    // window_was_maximized, Cocoa's deminiaturize). Wayland reports no minimized state; there the compositor
+    // decides, and may only mark the window as wanting attention when another program has the focus.
+    if (SDL_GetWindowFlags(window_) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(window_);
     if (!SDL_RaiseWindow(window_)) log::warn("window: could not raise it: {}", SDL_GetError());
 }
 

@@ -588,6 +588,11 @@ public:
         automation_->hooks().add_command(plugin::Hooks::kClient, "/beep", [this](std::string_view args) {
             beep_command(args);
         });
+        // MQ's /foreground: brings the game's window to the front with the focus (Window::raise_focused). It takes
+        // no arguments, as MQ's; it touches only the window, so it needs no permission, as /beep.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/foreground", [this](std::string_view) {
+            window_.raise_focused();
+        });
         // MQ's popups on the game's centre-screen text (mq/popup.h); display only, as /echo.
         static constexpr std::pair<const char*, mq::PopupKind> kPopups[] = {
             {"/popup", mq::PopupKind::Plain},
