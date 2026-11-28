@@ -279,6 +279,45 @@ size of 8 to 10 through a profile switch, a Hailstone extension past RoF2's 0 to
 resets it to 3. Names use up to 48 ASCII letters, numbers,
 spaces, hyphens or underscores and match without regard to case.
 
+#### Modern Hotbar Manager
+
+Open **Hotbar Manager** in the Modern EQ menu or a hotbar's frame menu. Drag its title bar to move the manager.
+The manager remembers its position per character. Selecting a visible bar in the sidebar outlines and labels
+it on the HUD. The preview explains why a selected bar is hidden, and **Visibility settings** takes you to its rules.
+**Place bars** gives each enabled bar and the selected bar a handle, including bars hidden by a condition.
+Drag a bar or its handle and hold Shift to bypass grid snapping. Select a bar in the panel to enter its screen X and Y
+coordinates or use **Nudge** to move it one pixel in each direction. **Done** keeps the placement in the
+manager's draft. **Alignment** also accepts signed offsets from a screen anchor, with center and reset controls.
+
+**Lock all positions** and **Lock all buttons** apply to every bar. The selected bar also has **Lock bar position**
+and **Lock bar buttons**, which are shared with its right-click menu. **Place bars** temporarily bypasses the
+manager's global position lock and respects individual frame locks and the legacy **Lock layout** hard lock.
+In **Global settings**, set **Button lock override** to Shift, Ctrl, or Alt and hold that key while picking up
+or dropping a hotbutton. The override defaults to Off. Hard locks and editing commands such as Clear remain
+protected. Locked and conditionally hidden bars can still be activated with their bound keys.
+
+With the manager open, drop a hotbutton from another game window onto a visible, unlocked bar to place it
+immediately. Moves between hotbar slots are staged for **Apply changes**. To drop onto a slot involved in a
+staged move, apply or revert the move first.
+
+In **Key bindings**, hover or focus a button and press a chord. The selected bar and its corresponding visible
+slot are outlined on the HUD. Other bars keep their positions and visibility.
+The page picker shows the action at that location. Each slot has a Primary and an Alternate assignment shared
+by all ten pages. If a key is already assigned, move it, keep both assignments or cancel. **Clear assignment**
+removes the selected binding. Escape cancels the pending assignment or exits binding mode.
+
+**General Settings**, **Visibility** and **Text Style** control the frame, buttons and labels, including when the
+bar appears or fades. Slot borders and square slot backgrounds have their own toggles. **Live preview** adapts to
+the bar's rows, columns and order, and its combat, pet, and target buttons let you try visibility conditions. In
+**Paging**, the first matching temporary rule wins in the order Shift, Ctrl, Alt, combat and pet. Release the
+modifier or leave the state to return to the latest manually selected page. Reducing the visible button count
+preserves the actions and keys of every slot.
+
+**Apply changes** saves the draft to this character. **Revert** restores the last applied values. Hotbar layout
+copies in this manager store the bars' appearance, visibility, paging and positions, separate from full interface
+Layout Profiles, Hotbutton Sets and key assignments. Loading a layout keeps the current locks. Copies are kept
+in the character's `ui-modern.txt` file.
+
 #### Quest preferences
 
 The modern UI's quest state (tracked IDs, tracker visibility, collapsed quests, journal category and section:

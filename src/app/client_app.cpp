@@ -158,6 +158,11 @@ int ClientApp::run() {
         // events on).
         window_.set_swap_mouse_buttons(conn_ && !conn_->client_option(game::ClientOption::MouseRightHanded));
         update_lap.mark("browser, window");
+        if (actions_ui_) {
+            const bool ready = screen_ == Screen::InGame && player_ready_ && !zone_settling() &&
+                               conn_ && !conn_->waiting_for_port();
+            actions_ui_->update_hotbar_paging(window_.input(), ready ? conn_.get() : nullptr);
+        }
         if (automation_) automation_->frame();
         if (conn_ && screen_ == Screen::InGame && player_ready_ &&
             (conn_->state() == net::ConnectionState::InZone || conn_->state() == net::ConnectionState::Camping))
@@ -186,6 +191,8 @@ int ClientApp::run() {
         // loading screen is then a window over the others (ui::loading_overlay), which takes their presses.
         ui_.set_mouse_locked(ui_mouse_locked(conn_ && screen_ == Screen::InGame, conn_ && conn_->interface_locked(),
                                              zone_settling(), automation_ && automation_->plugin_consent().has_value()));
+        if (actions_ui_ && (screen_ != Screen::InGame || !player_ready_ || zone_settling()))
+            actions_ui_->cancel_hotbar_bindings();
         ui_.new_frame();
         update_lap.mark("gamepad, UI new frame");
         // The boats move first: the player is carried by, and collides with, a boat where it is drawn this frame.
@@ -257,7 +264,8 @@ int ClientApp::run() {
         }
         update_lap.mark("spawn smoothing");
         // Ctrl+Shift+D: the developer windows (info panel, spawn list, "Lua UI") on or off.
-        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_D)) {
+        if (!(actions_ui_ && actions_ui_->hotbar_binding_capture()) &&
+            ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_D)) {
             game_view_.dev_windows = !game_view_.dev_windows;
             if (lua_ui_) lua_ui_->set_show_control(game_view_.dev_windows);
         }

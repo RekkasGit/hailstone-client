@@ -331,17 +331,18 @@ struct LuaUi::Impl {
         for (const auto& [k, v] : values) text += k + '=' + v + '\n';
         return text;
     }
-    static void write_settings(const fs::path& file, const Settings& values) {
-        write_file_atomic(file, settings_text(values));
+    static bool write_settings(const fs::path& file, const Settings& values) {
+        return write_file_atomic(file, settings_text(values));
     }
     void load_settings() {
         settings = read_settings(settings_file);
         plugin_settings.clear();
     }
-    void save_settings_now() {
-        if (settings_dirty) write_settings(settings_file, settings);
-        if (character_dirty && !character_file.empty()) write_settings(character_file, character_settings);
-        settings_dirty = character_dirty = false;
+    bool save_settings_now() {
+        if (settings_dirty) settings_dirty = !write_settings(settings_file, settings);
+        if (character_dirty && !character_file.empty()) character_dirty = !write_settings(character_file, character_settings);
+        if (settings_dirty || character_dirty) settings_changed = Clock::now();
+        return !settings_dirty && !character_dirty;
     }
     void save_settings_if_due() {
         // A slider being dragged changes values every frame: write once it settles.
@@ -358,7 +359,8 @@ struct LuaUi::Impl {
             // Quest identities and open sections belong to this character, never to a shared layout or another
             // character's old global settings. Window geometry still inherits the shared layout as before.
             if (rest.starts_with("tasks.tracked.") || rest.starts_with("tasks.tracker.") ||
-                rest.starts_with("tasks.section.") || rest == "tasks.category") return nullptr;
+                rest.starts_with("tasks.section.") || rest == "tasks.category" ||
+                rest.starts_with("hotbarManager.profile.")) return nullptr;
         }
         auto it = settings.find(key);
         return it == settings.end() ? nullptr : &it->second;
@@ -815,6 +817,12 @@ int lua_set_setting(lua_State* L) {
     if (!nul && g_caller_tag.empty()) saved = ui.set_setting(k, v);
     else if (!nul && !k.starts_with("test.")) saved = ui.set_setting(LuaUi::Impl::plugin_key(g_caller_tag, k), v);
     lua_pushboolean(L, saved);
+    return 1;
+}
+
+// The bundled manager confirms a draft only after the pack settings reach disk.
+int lua_flush_settings(lua_State* L) {
+    lua_pushboolean(L, g_caller_tag.empty() && LuaUi::Impl::of(L).save_settings_now());
     return 1;
 }
 
@@ -1882,6 +1890,7 @@ LuaUi::LuaUi(fs::path scripts, fs::path settings, std::vector<fs::path> approved
              {"base_window", &lua_base_window},
              {"GetSetting", &lua_get_setting},
              {"SetSetting", &lua_set_setting},
+             {"FlushSettings", &lua_flush_settings},
              {"DisableWindow", &lua_disable_window},
              {"Log", &lua_log}}) {
         lua_pushcfunction(L, fn);
@@ -1929,7 +1938,7 @@ bool LuaUi::set_setting(std::string_view key, std::string_view value) {
 bool LuaUi::character_setting(std::string_view key) {
     return layout_setting(key) || layout_profile_setting(key) || key.starts_with("items.") ||
            key.starts_with("tasks.tracked.") || key.starts_with("tasks.tracker.") ||
-           key.starts_with("tasks.section.") || key == "tasks.category";
+           key.starts_with("tasks.section.") || key == "tasks.category" || key.starts_with("hotbarManager.profile.");
 }
 
 void LuaUi::set_character_settings(const fs::path& file) {

@@ -99,6 +99,7 @@ struct InputState {
     std::vector<KeyEvent> key_events;           // this frame's key events in order
 
     GamepadState pad; // the most recently connected gamepad (platform/gamepad.h)
+    bool focused = true;
     // The user gave input this frame: a key, typing, the mouse moved, clicked or wheeled, a pad button or stick, a
     // touch; or a key, mouse button or pad input is held (the AFK keepalive, game/social.h).
     bool user_activity = false;

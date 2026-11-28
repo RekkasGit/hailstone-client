@@ -552,6 +552,10 @@ API 1.13 adds:
 
 Check `API.version.minor >= 13` (or feature-check the method) before relying on them.
 
+Hotbar Manager consumers can read `outOfRange` from `API.hotbars.Info` and `API.hotbars.PageInfo`. It reports
+minimum or maximum distance for a spell gem whose recipient the client knows. It is false for unknown recipients,
+non-spell actions and self or ground-targeted spells. The cue only affects appearance.
+
 ## Service policy and observed identities
 
 The read-only `hs.UI.map.Policy()` result includes `custom_spawns`, `stock_npcs`, `npc_find`, `name`, `revision`,

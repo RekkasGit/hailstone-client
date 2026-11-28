@@ -31,6 +31,7 @@
 #include "app/actions_ui.h"
 #include "app/chat_tab_bar.h"
 #include "app/chat_tabs.h"
+#include "app/lua_ui_hotbar.h"
 #include "app/lua_ui_menu.h"
 #include "app/lua_ui_values.h"
 #include "app/lua_ui_windows.h"
@@ -413,7 +414,8 @@ struct UiApi::Impl {
         std::function<bool(int)> offered;
         if (!host.keep_cpp_windows) offered = [&](int command) { return menu_command_offered(command, replaces); };
         const bool profiles = layout_profiles_ready() && replaces("LayoutProfilesWindow");
-        cascade.load(*host.game, expansions, host.conn ? host.conn->pvp_rules() : 0, offered, profiles);
+        const bool hotbars = host.trusted_ui && replaces("HotbarManagerWindow");
+        cascade.load(*host.game, expansions, host.conn ? host.conn->pvp_rules() : 0, offered, profiles, hotbars);
     }
 
     explicit Impl(UiHost& h) : host(h) {
@@ -960,7 +962,8 @@ int UiAnimation(lua_State* L) {
 bool may_replace(std::string_view name, const UiHost& host) {
     static constexpr std::string_view kPackOnly[] = {
         "PluginConsent", "AddonPolicy", "ServerManagement", "ConfirmationDialogBox", "TradeWnd", "GiveWnd", "QuantityWnd",
-        "BazaarConfirmationWnd", "GroupInvite", "RespawnWnd", "LargeDialogWindow", "TaskSelectWnd", "LayoutProfilesWindow"};
+        "BazaarConfirmationWnd", "GroupInvite", "RespawnWnd", "LargeDialogWindow", "TaskSelectWnd", "LayoutProfilesWindow",
+        "HotbarManagerWindow"};
     if (!host.trusted_ui && (name == "PluginConsent" || name == "AddonPolicy" || name == "ServerManagement")) return false;
     if (ui::lua::LuaUi::caller_tag().empty()) return true;
     return std::find(std::begin(kPackOnly), std::end(kPackOnly), name) == std::end(kPackOnly);
@@ -1652,7 +1655,7 @@ int HotButtonState(lua_State* L) {
     return 1;
 }
 
-// info = hs.HotButtonInfo(name, child [, into [, y0, y1]])   -- what hs.HotButton, hs.HotButtonFace and
+// Info records shared by the live hotbutton and the page-addressed preview. What hs.HotButton, hs.HotButtonFace and
 // hs.HotButtonState give, in one call (each of those works the button out again): the table `into` (kept by the caller
 // from frame to frame) filled, or a new one. Fields: kind, label (hs.HotButton's), tex, u0, v0, u1, v1 (its icon, nil
 // when none); stackCount (total carried for a stackable item link, current stack for an inventory slot, nil
@@ -1661,25 +1664,18 @@ int HotButtonState(lua_State* L) {
 // one: not empty) and with it checked, left, cooldown, top (with y0 / y1), and the spell gem's tint = {r, g, b,
 // iconAlpha} with iconAlpha (nil otherwise). The cool-down's colour is hs.CoolDownColor()'s. The color and tint
 // tables are refilled in place. `unavailable` is true for a Slam binding that the current form cannot use.
-int HotButtonInfoFn(lua_State* L) {
-    auto& m = Impl::of(L);
-    StockWindow* w = m.window(luaL_checkstring(L, 1));
-    const char* child = w ? luaL_checkstring(L, 2) : nullptr;
-    const bool span = lua_isnumber(L, 4) && lua_isnumber(L, 5);
-    const std::int32_t y0 = span ? number_to_int(lua_tonumber(L, 4)) : 0, y1 = span ? number_to_int(lua_tonumber(L, 5)) : 0;
-    // Across the pushes, in one box for every call (plugin::LuaScratch): a bar asks for each button each frame.
-    // Given back before the return.
-    plugin::LuaScratch<std::optional<HotButtonInfo>> box(L);
-    auto& hb = *box;
-    if (w) hb = w->hot_button(m.host, child);
+void push_hot_button_info(lua_State* L, const std::optional<HotButtonInfo>& hb, int into,
+                          std::optional<std::array<std::int32_t, 2>> span = {}) {
     const HotButtonInfo empty;
     const HotButtonInfo& info = hb ? *hb : empty;
-    record::push(L, 3, 25);
+    record::push(L, into, 26);
     // (the strings only when changed: no new ones each frame for a record the caller keeps)
     plugin::set_string_field(L, "kind", info.kind.c_str());
     plugin::set_string_field(L, "label", info.label.c_str());
     lua_pushboolean(L, info.unavailable);
     lua_setfield(L, -2, "unavailable");
+    lua_pushboolean(L, info.out_of_range);
+    lua_setfield(L, -2, "outOfRange");
     if (info.stack_count > 0) {
         lua_pushinteger(L, static_cast<lua_Integer>(info.stack_count));
         lua_setfield(L, -2, "stackCount");
@@ -1739,7 +1735,7 @@ int HotButtonInfoFn(lua_State* L) {
     if (state && hb->cool_down) set_number(L, "cooldown", *hb->cool_down);
     else set_nil(L, "cooldown");
     if (state && hb->cool_down && span) {
-        lua_pushinteger(L, game::spell_gem_overlay_top(*hb->cool_down, y0, y1));
+        lua_pushinteger(L, game::spell_gem_overlay_top(*hb->cool_down, (*span)[0], (*span)[1]));
         lua_setfield(L, -2, "top");
     } else {
         set_nil(L, "top");
@@ -1751,6 +1747,49 @@ int HotButtonInfoFn(lua_State* L) {
         set_nil(L, "tint");
         set_nil(L, "iconAlpha");
     }
+}
+
+// info = hs.HotButtonInfo(name, child [, into [, y0, y1]])
+int HotButtonInfoFn(lua_State* L) {
+    auto& m = Impl::of(L);
+    StockWindow* w = m.window(luaL_checkstring(L, 1));
+    const char* child = w ? luaL_checkstring(L, 2) : nullptr;
+    std::optional<std::array<std::int32_t, 2>> span;
+    if (lua_isnumber(L, 4) && lua_isnumber(L, 5))
+        span = std::array{number_to_int(lua_tonumber(L, 4)), number_to_int(lua_tonumber(L, 5))};
+    // Across the pushes, in one box for every call (plugin::LuaScratch): a bar asks for each button each frame.
+    plugin::LuaScratch<std::optional<HotButtonInfo>> box(L);
+    if (w) *box = w->hot_button(m.host, child);
+    push_hot_button_info(L, *box, 3, span);
+    box.release();
+    return 1;
+}
+
+// info = hs.UI.hotbars.PageInfo(bar, page, slot [, into]); all three indices are 1-based.
+int HotBarFlushLayout(lua_State* L) {
+    auto& model = Impl::of(L);
+    if (!model.host.trusted_ui || !ui::lua::LuaUi::caller_tag().empty()) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
+    model.store_visibility();
+    lua_pushboolean(L, !model.layout.dirty() || model.layout.save());
+    return 1;
+}
+
+int HotButtonPageInfoFn(lua_State* L) {
+    auto& host = Impl::of(L).host;
+    const int bar = held_index(luaL_checkinteger(L, 1));
+    const int page = held_index(luaL_checkinteger(L, 2));
+    const int slot = held_index(luaL_checkinteger(L, 3));
+    if (!host.hot_buttons || bar < 0 || bar >= game::kHotBars || page < 0 || page >= game::kHotPages ||
+        slot < 0 || slot >= game::kHotButtons) return 0;
+    const auto& b = host.hot_buttons->at(bar, page, slot);
+    plugin::LuaScratch<std::optional<HotButtonInfo>> box(L);
+    *box = hot_button_info(host, b, b.empty() || !host.button_label ? b.label : host.button_label(b), false);
+    if (b.icon_type != -1)
+        if (auto icon = hot_button_custom_icon(host, b.icon_type, b.icon_slot)) (*box)->icon = *icon;
+    push_hot_button_info(L, *box, 4);
     box.release();
     return 1;
 }
@@ -2806,6 +2845,9 @@ int CascadeClick(lua_State* L) {
     } else if (cmd && *cmd == kMenuLayoutProfiles) {
         if (m.layout_profiles_ready())
             if (StockWindow* w = m.window("LayoutProfilesWindow")) w->set_shown(m.host, true);
+    } else if (cmd && *cmd == kMenuHotbarManager) {
+        if (m.host.trusted_ui)
+            if (StockWindow* w = m.window("HotbarManagerWindow")) w->set_shown(m.host, true);
     } else if (cmd && *cmd >= kMenuPluginFirst) { // a plugin's entry: its command line, as the plugin
         run_plugin_menu(m.host, static_cast<std::size_t>(*cmd - kMenuPluginFirst));
     } else if (cmd && m.host.run_command) m.host.run_command(*cmd);
@@ -3289,6 +3331,7 @@ void UiApi::clear_layout_profile_undo() {
     m.layout_profile_undo.reset();
     if (std::exchange(m.layout_profile_reloading, false)) m.reload_layout = false;
     show("LayoutProfilesWindow", false);
+    show("HotbarManagerWindow", false);
 }
 
 const std::filesystem::path& UiApi::layout_file() const { return impl_->layout_file; }
@@ -3569,6 +3612,7 @@ void register_stats_api(lua_State* L, UiHost& host);     // app/lua_ui_stats.cpp
 void register_socialedit_api(lua_State* L, UiHost& host); // app/lua_ui_socialedit.cpp
 void register_luasocial_api(lua_State* L, UiHost& host);  // app/lua_ui_luasocial.cpp
 void register_hotbar_api(lua_State* L, UiHost& host);     // app/lua_ui_hotbar.cpp
+void register_hotbar_bindings_api(lua_State* L, UiHost& host); // app/lua_ui_dialogs.cpp
 void register_web_api(lua_State* L, UiHost& host);        // app/lua_ui_web.cpp
 void register_find_api(lua_State* L, UiHost& host);       // app/lua_ui_find.cpp
 void register_server_management_api(lua_State* L, UiHost& host); // app/lua_ui_server_management.cpp
@@ -3648,6 +3692,7 @@ void UiApi::register_functions(lua_State* L) {
     register_socialedit_api(L, impl_->host);
     register_luasocial_api(L, impl_->host);
     register_hotbar_api(L, impl_->host);
+    register_hotbar_bindings_api(L, impl_->host);
     register_web_api(L, impl_->host);
     register_find_api(L, impl_->host);
     register_server_management_api(L, impl_->host);
@@ -3686,7 +3731,8 @@ void UiApi::register_functions(lua_State* L) {
         {"ReplaceWindow", ReplaceWindow}, {"WindowPlaced", WindowPlaced}, {"ShowWindow", ShowWindow}, {"WindowButton", WindowButton},
         {"WindowText", WindowText}, {"ChildShown", ChildShown}, {"WindowList", WindowList}, {"ChildArt", ChildArtFn},
         {"GemTint", GemTint}, {"GemOverlay", GemOverlay}, {"GemInfo", GemInfo}, {"ButtonCoolDown", ButtonCoolDown}, {"CoolDownColor", CoolDownColor}, {"ItemPreview", ItemPreview}, {"ItemPreviewImage", ItemPreviewImage}, {"ItemPreviewControl", ItemPreviewControl}, {"BuffSlot", BuffSlot}, {"BuffOverlay", BuffOverlay}, {"ClickChild", ClickChild}, {"ClickChildAt", ClickChildAt},
-        {"HotButton", HotButton}, {"HotButtonFace", HotButtonFace}, {"HotButtonChecked", HotButtonChecked}, {"HotButtonState", HotButtonState}, {"HotButtonInfo", HotButtonInfoFn}, {"ClickHotButton", ClickHotButton}, {"PickUp", PickUp}, {"PressButtonFrom", PressButtonFrom},
+        {"HotButton", HotButton}, {"HotButtonFace", HotButtonFace}, {"HotButtonChecked", HotButtonChecked}, {"HotButtonState", HotButtonState}, {"HotButtonInfo", HotButtonInfoFn}, {"HotButtonPageInfo", HotButtonPageInfoFn}, {"ClickHotButton", ClickHotButton}, {"PickUp", PickUp}, {"PressButtonFrom", PressButtonFrom},
+        {"HotBarFlushLayout", HotBarFlushLayout},
         {"HoldingButton", HoldingButton}, {"ClearCursorButton", ClearCursorButton}, {"SpellGemClick", SpellGemClick},
         {"SlotItem", SlotItem}, {"ListInfo", ListInfo}, {"ListRow", ListRowFn}, {"ListClick", ListClick},
         {"SetWindowText", SetWindowText}, {"ChildState", ChildState}, {"WindowTitle", WindowTitle},
@@ -3722,7 +3768,7 @@ void UiApi::register_functions(lua_State* L) {
         "InGame", "UiReady", "GameState", "Name", "SlotName", "Item", "ItemIcon", "Money", "Label", "Gauge", "GaugeValues", "HasSlot",
         "AltCurrencies", "UiTexture", "UiImage", "UiAnimation", "ReplaceWindow", "WindowShown", "WindowPlaced", "WindowText", "ChildShown",
         "WindowList", "ChildArt", "GemTint", "GemOverlay", "ButtonCoolDown", "CoolDownColor", "ItemPreviewImage",
-        "BuffSlot", "BuffOverlay", "HotButton", "HotButtonFace", "HotButtonChecked", "HotButtonState", "HotButtonInfo",
+        "BuffSlot", "BuffOverlay", "HotButton", "HotButtonFace", "HotButtonChecked", "HotButtonState", "HotButtonInfo", "HotButtonPageInfo",
         "GemInfo", "HoldingButton", "SlotItem", "ListInfo", "ListRow", "ChildState", "WindowTitle", "ChildGauge",
         "ChildColor", "TabPage", "ItemPreview",
         "ChildTooltip", "DebugScreens", "ChildUnder", "VoiceChat", "ChildRect", "WindowClient", "CursorAttachment",

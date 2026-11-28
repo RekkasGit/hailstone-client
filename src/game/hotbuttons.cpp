@@ -88,9 +88,36 @@ const HotButton& HotButtonStore::at(int bar, int page, int button) const {
     return buttons_[static_cast<std::size_t>((bar * kHotPages + page) * kHotButtons + button)];
 }
 
+int HotButtonStore::page(int bar, const HotBarPagingContext& context) const {
+    const auto& rules = paging_rules(bar);
+    for (std::size_t i = 0; i < rules.overrides.size(); ++i)
+        if (context[i] && rules.overrides[i] >= 0) return rules.overrides[i];
+    return base_page(bar);
+}
+
 void HotButtonStore::set_page(int bar, int page) {
     if (bar < 0 || bar >= kHotBars) return;
     pages_[static_cast<std::size_t>(bar)] = (page % kHotPages + kHotPages) % kHotPages;
+}
+
+void HotButtonStore::step_page(int bar, int steps) {
+    if (bar >= 0 && bar < kHotBars) set_page(bar, base_page(bar) + steps % kHotPages);
+}
+
+void HotButtonStore::set_paging_rules(int bar, const HotBarPagingRules& rules) {
+    if (bar < 0 || bar >= kHotBars) return;
+    HotBarPagingRules& saved = paging_[static_cast<std::size_t>(bar)];
+    const int previous = saved.start;
+    saved.start = std::clamp(rules.start, 0, kHotPages - 1);
+    for (std::size_t i = 0; i < saved.overrides.size(); ++i)
+        saved.overrides[i] = std::clamp(rules.overrides[i], -1, kHotPages - 1);
+    if (saved.start != previous) set_page(bar, saved.start);
+}
+
+void HotButtonStore::reset_pages() {
+    pages_.fill(0);
+    paging_.fill({});
+    paging_context_ = {};
 }
 
 void HotButtonStore::load(const IniFile& ini) {

@@ -10,6 +10,7 @@
 #include <functional>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -500,6 +501,89 @@ return rw, rh, ry, ow, oh, oy
     CHECK(oh > rh);
     CHECK(ry > oy);                            // it sits lower, and the room above it is free
     lua_close(L);
+}
+
+TEST_CASE("Hotbar Manager geometry: preserves inherited columns and lays out each requested row") {
+    const fs::path file = ui_dir() / "modern" / "lib" / "hotbar_layout.lua";
+    std::unique_ptr<lua_State, decltype(&lua_close)> lua(luaL_newstate(), &lua_close);
+    REQUIRE(lua);
+    luaL_openlibs(lua.get());
+    REQUIRE(luaL_dostring(lua.get(), "hs = { UI = {} }") == LUA_OK);
+    REQUIRE(luaL_dofile(lua.get(), file.string().c_str()) == LUA_OK);
+    lua_setglobal(lua.get(), "L");
+    const int rc = luaL_dostring(lua.get(), R"lua(
+local inherited = L.geometry({ scale = 100, gap = 4, rows = 3, legacyColumns = 5, spinner = true }, 12, 1)
+assert(inherited.cols == 5 and inherited.rows == 3 and inherited.pager > 0)
+local x, y = L.cell(inherited, 11)
+assert(x == inherited.left and y == inherited.top + 2 * (inherited.size + inherited.gap))
+
+local sized = L.geometry({ scale = 175, gap = 4, rows = 6, spinner = false }, 10, 1, 240, 400)
+assert(sized.cols == 2 and sized.rows == 6 and sized.height <= 400)
+x, y = L.cell(sized, 10)
+assert(x == sized.left and y == sized.top + 5 * (sized.size + sized.gap))
+x, y = L.cell(sized, 1, true, true)
+assert(x == sized.left and y == sized.top)
+
+x, y = L.origin(9, 800, 600, 300, 50, 2)
+assert(x == 484 and y == 534)
+local bar = { enabled = true, showIn = 'Pet present', targetRule = 'Has target' }
+assert(not L.shown(bar, { pet = true, target = false }))
+assert(L.shown(bar, { pet = true, target = true }))
+bar.enabled = false
+assert(not L.shown(bar, { pet = true, target = true }))
+)lua");
+    REQUIRE_MESSAGE(rc == LUA_OK, (rc == LUA_OK ? "" : lua_tostring(lua.get(), -1)));
+}
+
+TEST_CASE("Hotbar Manager action draft: previews and reverses overlapping swaps across pages and bars") {
+    const fs::path file = ui_dir() / "modern" / "lib" / "hotbar_manager_actions.lua";
+    std::unique_ptr<lua_State, decltype(&lua_close)> lua(luaL_newstate(), &lua_close);
+    REQUIRE(lua);
+    luaL_openlibs(lua.get());
+    REQUIRE(luaL_dostring(lua.get(), R"lua(
+local function key(bar, page, slot) return bar .. ':' .. page .. ':' .. slot end
+local source, otherPage, otherBar = '1:4:2', '1:6:3', '3:2:1'
+slots = { [source] = 'Heal', [otherPage] = 'Root', [otherBar] = '' }
+hs = { UI = { hotbars = {} } }
+hs.UI.hotbars.ActionSpec = function(...) return slots[key(...)] end
+hs.UI.hotbars.SwapActions = function(swaps, validateOnly)
+  for _, move in ipairs(swaps) do
+    local from, to = key(table.unpack(move.from)), key(table.unpack(move.to))
+    if slots[from] ~= move.fromSpec or slots[to] ~= move.toSpec then return false, 'changed slot' end
+  end
+  if not validateOnly then
+    for _, move in ipairs(swaps) do
+      local from, to = key(table.unpack(move.from)), key(table.unpack(move.to))
+      slots[from], slots[to] = slots[to], slots[from]
+    end
+  end
+  return true
+end
+    )lua") == LUA_OK);
+    REQUIRE(luaL_dofile(lua.get(), file.string().c_str()) == LUA_OK);
+    lua_setglobal(lua.get(), "A");
+    const int rc = luaL_dostring(lua.get(), R"lua(
+A.drag(1, 4, 2)
+A.drop(1, 6, 3)
+A.drag(1, 6, 3)
+A.drop(3, 2, 1)
+assert(A.dirty() and A.validate())
+assert(slots['1:4:2'] == 'Heal' and slots['1:6:3'] == 'Root' and slots['3:2:1'] == '')
+local bar, page, slot = A.source(3, 2, 1)
+assert(bar == 1 and page == 4 and slot == 2)
+slots['3:2:1'] = 'Changed'
+assert(not A.apply())
+assert(slots['1:4:2'] == 'Heal' and slots['1:6:3'] == 'Root')
+slots['3:2:1'] = ''
+assert(A.apply())
+assert(slots['1:4:2'] == 'Root' and slots['1:6:3'] == '' and slots['3:2:1'] == 'Heal')
+assert(A.rollback())
+assert(slots['1:4:2'] == 'Heal' and slots['1:6:3'] == 'Root' and slots['3:2:1'] == '')
+assert(A.dirty())
+A.revert()
+assert(not A.dirty() and not A.source(3, 2, 1))
+)lua");
+    REQUIRE_MESSAGE(rc == LUA_OK, (rc == LUA_OK ? "" : lua_tostring(lua.get(), -1)));
 }
 
 // The modern UI's grid snapping (ui/modern/lib/snap.lua): a dragged window's near or far edge goes to the nearest
