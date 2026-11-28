@@ -31,6 +31,7 @@
 - New chat filter **Plugins and Scripts** (Filters menu, after System Messages): every line a plugin or Lua script writes goes to the window you pick, whatever its colour. It stays in the main window until moved.
 - Native add-ons can read an inspected item's base value in copper, including items opened from links and previews.
 - Mana regeneration now uses the server's reported maximum, fixing mana bars that stopped short of full when the client's calculated maximum was lower.
+- A heal or regeneration tick no longer cuts a health pool above RoF2's 10M formula cap down to 10M: the six-second tick's HP ceiling follows the maximum the server sent, as mana already does.
 - Players can ride with classic or Luclin character models. Switching zones no longer drops the mount buff while the rider or mount model is still being built.
 - Choose separate HP, mana, and endurance readouts for group members and HP readouts for pets. Modern puts the choices in the Group and Pet frame menus, and Gamepad puts them under Options > Interface. Current / maximum values appear on servers that supply them. Interfaces read them through `hs.UI.character.GaugeValues` (UI API 1.13).
 - Modern Server Management can edit advisory TLO rules, review add-ons' required and suggested TLOs, and grant individual add-ons access to otherwise denied roots. TLOs are allowed by default.
