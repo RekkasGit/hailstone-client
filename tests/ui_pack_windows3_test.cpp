@@ -1222,6 +1222,526 @@ TEST_CASE("UI packs (modern): Hotbar Manager opens and stages a layout on the na
     CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
 }
 
+TEST_CASE("UI packs (modern): Hotbar Manager moves by its title and remembers its position") {
+    const auto src = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    test::ScratchDir scratch("ui_pack_hotbar_manager_drag");
+    const auto dir = scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(src, dir / "modern", fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ctx(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    Config config;
+    app::ActionsUi actions(config, dir / "hailstone.ini");
+    Session s(dir, "modern");
+    s.host.actions = &actions;
+    s.host.hot_buttons = &actions.hot_buttons();
+    s.lua.set_character_settings(dir / "character-modern.txt");
+    s.lua.set_entry_scripts({"hotbar_manager.lua"});
+    s.api.show("HotbarManagerWindow", true);
+    s.frames(3);
+
+    ImGuiWindow* window = ImGui::FindWindowByName("Hotbar Manager##hotbar-manager");
+    REQUIRE(window);
+    auto drag = [&](ImVec2 from, ImVec2 delta, int mouse_button) {
+        io.AddMousePosEvent(from.x, from.y);
+        s.frames(1);
+        io.AddMouseButtonEvent(mouse_button, true);
+        s.frames(1);
+        for (int i = 1; i <= 8; ++i) {
+            const float progress = static_cast<float>(i) / 8.0f;
+            io.AddMousePosEvent(from.x + delta.x * progress, from.y + delta.y * progress);
+            s.frames(1);
+        }
+        io.AddMouseButtonEvent(mouse_button, false);
+        s.frames(2);
+    };
+
+    const ImVec2 original = window->Pos;
+    drag({original.x + 135.0f, original.y + 18.0f}, {160.0f, 100.0f}, ImGuiMouseButton_Left);
+    const ImVec2 moved = window->Pos;
+    REQUIRE(moved.x > original.x + 100.0f);
+    REQUIRE(moved.y > original.y + 60.0f);
+    const std::string saved = s.lua.setting("hud.pos.HotbarManagerWindow");
+    int saved_x = 0, saved_y = 0;
+    REQUIRE(std::sscanf(saved.c_str(), "%d,%d", &saved_x, &saved_y) == 2);
+    CHECK(static_cast<float>(saved_x) == moved.x);
+    CHECK(static_cast<float>(saved_y) == moved.y);
+
+    drag({moved.x + 135.0f, moved.y + 18.0f}, {-90.0f, -60.0f}, ImGuiMouseButton_Right);
+    drag({moved.x + 60.0f, moved.y + window->Size.y - 22.0f}, {-100.0f, -65.0f}, ImGuiMouseButton_Left);
+    CHECK(window->Pos.x == moved.x);
+    CHECK(window->Pos.y == moved.y);
+    CHECK(s.lua.setting("hud.pos.HotbarManagerWindow") == saved);
+
+    const ImVec2 close_button{moved.x + window->Size.x - 24.0f, moved.y + 18.0f};
+    io.AddMousePosEvent(close_button.x, close_button.y);
+    s.frames(1);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    s.frames(1);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    s.frames(2);
+    REQUIRE_FALSE(window->Active);
+    s.api.show("HotbarManagerWindow", true);
+    s.frames(3);
+    REQUIRE(window->Active);
+    CHECK(window->Pos.x == moved.x);
+    CHECK(window->Pos.y == moved.y);
+
+    s.display_size = {1120.0f, 670.0f};
+    s.frames(3);
+    CHECK(window->Pos.x >= 0.0f);
+    CHECK(window->Pos.y >= 0.0f);
+    CHECK(window->Pos.x + window->Size.x <= s.display_size.x);
+    CHECK(window->Pos.y + window->Size.y <= s.display_size.y);
+    CHECK(s.lua.load_status().errors.empty());
+}
+
+namespace {
+
+// Intercept widget bounds while leaving the native ImGui calls and their return values intact.
+struct HotbarManagerControls {
+    Session& session;
+    lua_State* lua = session.lua.state();
+
+    explicit HotbarManagerControls(Session& current) : session(current) {
+        run(R"lua(
+            hotbarTestRects = {}
+            local function observe(name, controlOnly)
+                local draw = ui[name]
+                ui[name] = function(label, ...)
+                    local results = table.pack(draw(label, ...))
+                    if name ~= 'BeginCombo' or not results[1] then
+                        hotbarTestRects[label] = { ui.GetItemRect(controlOnly) }
+                    end
+                    return table.unpack(results, 1, results.n)
+                end
+            end
+            for _, name in ipairs({ 'Checkbox', 'Button', 'Selectable', 'BeginCombo', 'InputText', 'InputTextWithHint', 'ColorEdit3' }) do
+                observe(name, false)
+            end
+            observe('SliderInt', true)
+        )lua");
+    }
+
+    void run(const char* script) const {
+        const auto status = luaL_dostring(lua, script);
+        REQUIRE_MESSAGE(status == LUA_OK, (status == LUA_OK ? "" : lua_tostring(lua, -1)));
+    }
+
+    std::array<float, 4> rectangle(const char* label) const {
+        CAPTURE(std::string_view(label));
+        lua_getglobal(lua, "hotbarTestRects");
+        lua_getfield(lua, -1, label);
+        REQUIRE(lua_istable(lua, -1));
+        std::array<float, 4> rect{};
+        for (std::size_t i = 0; i < rect.size(); ++i) {
+            lua_rawgeti(lua, -1, static_cast<lua_Integer>(i + 1));
+            rect[i] = static_cast<float>(lua_tonumber(lua, -1));
+            lua_pop(lua, 1);
+        }
+        lua_pop(lua, 2);
+        return rect;
+    }
+
+    void click(const char* label, int edge = 0) const {
+        const auto rect = rectangle(label);
+        const float x = edge < 0 ? rect[0] + 1 : edge > 0 ? rect[2] - 1 : (rect[0] + rect[2]) / 2;
+        auto& io = ImGui::GetIO();
+        io.AddMousePosEvent(x, (rect[1] + rect[3]) / 2);
+        session.frames(1);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        session.frames(1);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        session.frames(2);
+    }
+
+    void enter(const char* label, const char* text, bool accept = true) const {
+        click(label);
+        auto& io = ImGui::GetIO();
+        io.AddKeyEvent(ImGuiMod_Ctrl, true);
+        io.AddKeyEvent(ImGuiKey_A, true);
+        session.frames(1);
+        io.AddKeyEvent(ImGuiKey_A, false);
+        io.AddKeyEvent(ImGuiMod_Ctrl, false);
+        io.AddInputCharactersUTF8(text);
+        session.frames(1);
+        if (accept) {
+            io.AddKeyEvent(ImGuiKey_Enter, true);
+            session.frames(1);
+            io.AddKeyEvent(ImGuiKey_Enter, false);
+            session.frames(1);
+        }
+    }
+};
+
+struct HotbarManagerFixture {
+    test::ScratchDir scratch;
+    const fs::path dir = prepare(scratch.path());
+    const fs::path settings = dir / "character-modern.txt";
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ctx{ImGui::CreateContext(), ImGui::DestroyContext};
+    Config config;
+    app::ActionsUi actions{config, dir / "hailstone.ini"};
+    Session session{dir, "modern"};
+    HotbarManagerControls controls{session};
+
+    explicit HotbarManagerFixture(const std::string& tag) : scratch(tag) {
+        ImGui::GetIO().IniFilename = nullptr;
+        ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        session.host.actions = &actions;
+        session.host.hot_buttons = &actions.hot_buttons();
+        session.lua.set_character_settings(settings);
+        session.lua.set_entry_scripts({"hotbar_manager.lua", "hotbuttons.lua"});
+        session.api.show("HotButtonWnd", true);
+        session.api.show("HotbarManagerWindow", true);
+    }
+
+    static fs::path prepare(const fs::path& dir) {
+        fs::create_directories(dir / "game");
+        const auto src = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+        fs::copy(src, dir / "modern", fs::copy_options::recursive);
+        return dir;
+    }
+
+    std::string saved_settings() const {
+        std::ifstream input(settings);
+        REQUIRE(input);
+        return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    }
+};
+
+} // namespace
+
+TEST_CASE("UI packs (modern): Hotbar Manager Apply writes toolbar and bar edits from mouse clicks") {
+    const auto src = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    test::ScratchDir scratch("ui_pack_hotbar_manager_apply");
+    const auto dir = scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(src, dir / "modern", fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ctx(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    Config config;
+    app::ActionsUi actions(config, dir / "hailstone.ini");
+    Session s(dir, "modern");
+    s.host.actions = &actions;
+    s.host.hot_buttons = &actions.hot_buttons();
+    const auto pack_settings = dir / "character-modern.txt";
+    s.lua.set_character_settings(pack_settings);
+    s.lua.set_entry_scripts({"hotbar_manager.lua", "hotbuttons.lua"});
+    s.api.show("HotButtonWnd", true);
+    s.api.show("HotButtonWnd2", true);
+    s.api.show("HotbarManagerWindow", true);
+
+    HotbarManagerControls controls(s);
+    s.frames(3);
+    controls.click("Lock positions");
+    controls.click("Enabled");
+    controls.click("##hotbar2");
+    controls.click("Visibility");
+    controls.click("##showIn");
+    controls.click("In combat##showIn2");
+    controls.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(S.dirty() and S.settings().positionsLocked and not S.bar(1).enabled)
+        assert(ui.GetSetting('hud.hotbar.global.positionsLocked', '') == '')
+        assert(hs.UI.windows.Shown('HotButtonWnd'))
+        local context = hs.UI.hotbars.Context()
+        assert(not context.combat and S.identify == 2 and S.bar(2).showIn == 'In combat')
+        assert(not S.isShown(S.bar(2), context) and ui.GetSetting('hud.hotbar.2.showIn', '') == '')
+    )lua");
+    ImGuiWindow* bar_two = ImGui::FindWindowByName("Hotbuttons 2###modern.HotButtonWnd2");
+    REQUIRE(bar_two);
+    CHECK(bar_two->Active);
+
+    controls.click("Apply changes");
+    controls.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(not S.dirty())
+        assert(ui.GetSetting('hud.hotbar.global.positionsLocked') == '1')
+        assert(ui.GetSetting('hud.hotbar.2.showIn') == 'In combat')
+        assert(not hs.UI.windows.Shown('HotButtonWnd'))
+        assert(hs.UI.windows.Shown('HotButtonWnd2') and S.identify == nil)
+    )lua");
+    CHECK_FALSE(bar_two->Active);
+    std::ifstream pack_file(pack_settings);
+    REQUIRE(pack_file);
+    const std::string pack_text{std::istreambuf_iterator<char>(pack_file), std::istreambuf_iterator<char>()};
+    CHECK(pack_text.find("hud.hotbar.global.positionsLocked=1\n") != std::string::npos);
+    CHECK(pack_text.find("hud.hotbar.2.showIn=In combat\n") != std::string::npos);
+    IniFile layout;
+    REQUIRE(layout.load(dir / "UI_Test_Server.ini"));
+    CHECK(layout.get_int("HotButtonWnd", "Show", -1) == 0);
+
+    s.api.show("HotbarManagerWindow", false);
+    s.frames(2);
+    s.api.show("HotbarManagerWindow", true);
+    s.frames(3);
+    controls.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(S.mode == 'manager' and not S.dirty())
+        assert(S.settings().positionsLocked and not S.bar(1).enabled and S.bar(2).showIn == 'In combat')
+    )lua");
+    CHECK_FALSE(bar_two->Active);
+    CHECK(s.lua.load_status().errors.empty());
+}
+
+TEST_CASE("UI packs (modern): Hotbar Manager General Settings handles limits, appearance and independent locks") {
+    HotbarManagerFixture f("ui_pack_hotbar_general");
+    auto& ui = f.controls;
+    f.session.frames(3);
+
+    ui.click("Lock positions");
+    ui.click("##scale", -1);
+    ui.click("##count", -1);
+    ui.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        local bar, locks = S.bar(1), S.settings()
+        assert(locks.positionsLocked and not locks.buttonsLocked)
+        assert(bar.scale == 40 and bar.count == 1 and bar.rows == 1)
+        assert(hs.UI.hotbars.Setting(1, 'PercentSize') == 100)
+    )lua");
+    ui.click("Apply changes");
+    ui.run("assert(hs.UI.hotbars.Setting(1, 'PercentSize') == 40)");
+
+    ui.click("Lock positions");
+    ui.click("Lock buttons");
+    ui.click("##scale", 1);
+    ui.click("##count", 1);
+    ui.click("##rows", 1);
+    ui.click("##gap", 1);
+    ui.click("##opacity", -1);
+    for (const char* label : {"Show empty slots", "Show key labels", "Show action names", "Show stack counts",
+                              "Show slot borders", "Show page arrows", "Show bar frame"}) {
+        ui.click(label);
+    }
+    ui.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        local bar, locks = S.bar(1), S.settings()
+        assert(not locks.positionsLocked and locks.buttonsLocked)
+        assert(bar.scale == 175 and bar.count == 12 and bar.rows == 12 and bar.gap == 16 and bar.opacity == 10)
+        assert(not bar.grid and not bar.keys and bar.actionText and not bar.counts)
+        assert(not bar.borders and not bar.spinner and not bar.frame)
+        assert(hs.UI.hotbars.Setting(1, 'PercentSize') == 40 and hs.UI.hotbars.Setting(1, 'ShowSpinner'))
+    )lua");
+    ui.click("Apply changes");
+    ui.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(not S.dirty())
+        assert(hs.UI.hotbars.Setting(1, 'PercentSize') == 175 and not hs.UI.hotbars.Setting(1, 'ShowSpinner'))
+        assert(not hs.UI.hotbars.Setting(1, 'ShowKeyMap'))
+    )lua");
+    IniFile layout;
+    REQUIRE(layout.load(f.dir / "UI_Test_Server.ini"));
+    CHECK(layout.get_int("HotButtonWnd", "PercentSize", 0) == 175);
+    CHECK(layout.get_int("HotButtonWnd", "ShowSpinner", 1) == 0);
+    CHECK(layout.get_int("HotButtonWnd", "ShowKeyMap", 1) == 0);
+    const std::string saved = f.saved_settings();
+    for (const char* line : {"hud.hotbar.1.count=12\n", "hud.hotbar.1.rows=12\n", "hud.hotbar.1.gap=16\n",
+                             "hud.hotbar.1.opacity=10\n", "hud.hotbar.1.grid=0\n", "hud.hotbar.1.actionText=1\n",
+                             "hud.hotbar.1.counts=0\n", "hud.hotbar.1.borders=0\n", "hud.hotbar.1.frame=0\n",
+                             "hud.hotbar.global.positionsLocked=0\n", "hud.hotbar.global.buttonsLocked=1\n"}) {
+        CAPTURE(line);
+        CHECK(saved.find(line) != std::string::npos);
+    }
+}
+
+TEST_CASE("UI packs (modern): Hotbar Manager Alignment applies exact offsets, centering, reset and Revert") {
+    HotbarManagerFixture f("ui_pack_hotbar_alignment");
+    auto& ui = f.controls;
+    f.session.frames(3);
+
+    ui.click("Alignment");
+    ui.click("Lock positions");
+    ui.click("Bottom right");
+    ui.run("assert(dofile('lib/hotbar_manager_state.lua').bar(1).automaticPosition)");
+    ui.click("Lock positions");
+    ui.click("Lock buttons"); // Button protection still permits changing placement.
+    ui.click("Bottom right");
+    ui.enter("##offset1x", "-22");
+    ui.enter("##offset1y", "-35");
+    ui.click("Reverse button order");
+    ui.click("Reverse row growth");
+    ui.click("Snap to grid");
+    ui.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        local bar = S.bar(1)
+        assert(bar.anchor == 9 and bar.x == -22 and bar.y == -35)
+        assert(bar.flipSlots and bar.flipRows and not S.settings().snap)
+        assert(ui.GetSetting('hud.hotbar.1.anchor', '') == '')
+    )lua");
+    ui.click("Apply changes");
+    auto* bar = ImGui::FindWindowByName("Hotbuttons###modern.HotButtonWnd");
+    REQUIRE(bar);
+    CHECK(bar->Pos.x + bar->Size.x == doctest::Approx(f.session.display_size.x - 8 - 22));
+    CHECK(bar->Pos.y + bar->Size.y == doctest::Approx(f.session.display_size.y - 8 - 35));
+    const std::string saved = f.saved_settings();
+    for (const char* line : {"hud.hotbar.1.anchor=9\n", "hud.hotbar.1.x=-22\n", "hud.hotbar.1.y=-35\n",
+                             "hud.hotbar.1.flipSlots=1\n", "hud.hotbar.1.flipRows=1\n", "hud.hotbar.global.snap=0\n"}) {
+        CAPTURE(line);
+        CHECK(saved.find(line) != std::string::npos);
+    }
+
+    ui.click("Center horizontally");
+    ui.run(R"lua(
+        local bar = dofile('lib/hotbar_manager_state.lua').bar(1)
+        assert(bar.anchor == 8 and bar.x == 0 and bar.y == -35)
+    )lua");
+    ui.click("Center vertically");
+    ui.click("Apply changes");
+    CHECK(bar->Pos.x + bar->Size.x / 2 == doctest::Approx(f.session.display_size.x / 2));
+    CHECK(bar->Pos.y + bar->Size.y / 2 == doctest::Approx(f.session.display_size.y / 2));
+
+    ui.click("Reset position");
+    ui.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(S.dirty() and S.bar(1).anchor == 8 and S.bar(1).x == 0 and S.bar(1).y == -8)
+        assert(ui.GetSetting('hud.hotbar.1.anchor') == '5')
+    )lua");
+    ui.click("Revert");
+    ui.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(not S.dirty() and S.bar(1).anchor == 5 and S.bar(1).y == 0)
+    )lua");
+    ui.click("Reset position");
+    ui.click("Apply changes");
+    CHECK(bar->Pos.y + bar->Size.y == doctest::Approx(f.session.display_size.y - 16));
+}
+
+TEST_CASE("UI packs (modern): Hotbar Manager layout copies restore geometry without replacing actions or keys") {
+    HotbarManagerFixture f("ui_pack_hotbar_profile_round_trip");
+    auto& ui = f.controls;
+    auto& action = f.actions.hot_buttons().at(0, 0, 0);
+    action.type = game::HotButtonType::Skill;
+    action.slot = 7;
+    action.label = "Original action";
+    const int slot_command = static_cast<int>(game::KeyCommand::HOT1_1);
+    const game::KeyCombo original_key{0x42, true, false, false};
+    REQUIRE(f.actions.keymap().bind(slot_command, 0, original_key));
+    f.session.frames(3);
+
+    ui.click("##scale", -1);
+    ui.click("Alignment");
+    ui.click("Top right");
+    ui.click("Layout profiles");
+    ui.enter("##profile-name", "Raid layout", false);
+    ui.click("Save copy");
+    ui.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(S.dirty() and S.activeProfile() == 'Raid layout')
+        assert(ui.GetSetting('hotbarManager.profile.active', '') == '')
+    )lua");
+    ui.click("Apply changes");
+    CHECK(f.saved_settings().find("hotbarManager.profile.active=Raid layout\n") != std::string::npos);
+
+    action.label = "Changed after saving the layout";
+    const game::KeyCombo updated_key{0x43, false, true, false};
+    REQUIRE(f.actions.keymap().bind(slot_command, 0, updated_key));
+    ui.click("##profile");
+    ui.click("Modern default##profile1");
+    ui.click("Load layout");
+    ui.click("Apply changes");
+    ui.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(not S.dirty() and S.activeProfile() == 'Modern default')
+        assert(S.bar(1).scale == 100 and S.bar(1).anchor == 8)
+    )lua");
+
+    ui.click("##profile");
+    ui.click("Raid layout##profile2");
+    ui.click("Load layout");
+    ui.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(S.dirty() and S.activeProfile() == 'Raid layout')
+        assert(S.bar(1).scale == 40 and S.bar(1).anchor == 3)
+        assert(hs.UI.hotbars.Setting(1, 'PercentSize') == 100)
+    )lua");
+    ui.click("Apply changes");
+    CHECK(f.saved_settings().find("hud.hotbar.1.anchor=3\n") != std::string::npos);
+    ui.run("assert(hs.UI.hotbars.Setting(1, 'PercentSize') == 40)");
+    CHECK(action.type == game::HotButtonType::Skill);
+    CHECK(action.slot == 7);
+    CHECK(action.label == "Changed after saving the layout");
+    CHECK(f.actions.keymap().binding(slot_command, 0) == updated_key);
+}
+
+TEST_CASE("UI packs (modern): Hotbar Manager text, visibility and global widgets save their own fields") {
+    HotbarManagerFixture f("ui_pack_hotbar_style_controls");
+    auto& ui = f.controls;
+    f.session.frames(3);
+    auto choose = [&](const char* combo, const char* option) {
+        ui.click(combo);
+        ui.click(option);
+    };
+
+    ui.click("Text Style");
+    choose("##textKind", "Action names##textKind2");
+    ui.click("##textSize", 1);
+    choose("##textAnchor", "Bottom right##textAnchor3");
+    ui.click("Text outline");
+    ui.click("Zoom icon art");
+    auto& io = ImGui::GetIO();
+    // Drag the native red channel, within the first third of the RGB editor.
+    const auto rgb = ui.rectangle("##text-color");
+    const float channel_x = rgb[0] + (rgb[2] - rgb[0]) * 0.15f;
+    const float channel_y = (rgb[1] + rgb[3]) / 2;
+    io.AddMousePosEvent(channel_x, channel_y);
+    f.session.frames(1);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    f.session.frames(1);
+    for (int step = 1; step <= 6; ++step) {
+        io.AddMousePosEvent(channel_x - 8 * static_cast<float>(step), channel_y);
+        f.session.frames(1);
+    }
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    f.session.frames(2);
+    ui.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        testedHotbarTextColor = S.bar(1).textStyles['Action names'].textColor
+        assert(testedHotbarTextColor:match('^#%x%xf2fa$') and tonumber(testedHotbarTextColor:sub(2, 3), 16) < 237,
+               'The red channel did not move: ' .. testedHotbarTextColor)
+    )lua");
+
+    ui.click("Visibility");
+    choose("##targetRule", "Has target##targetRule2");
+    ui.click("Click-through");
+    ui.click("Show tooltips");
+    ui.click("Fade while idle");
+    ui.click("##fadeOpacity", -1);
+    ui.click("##fadeDelay", -1);
+    ui.click("Target");
+    ui.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(S.simulation.target and S.isShown(S.bar(1), S.simulation))
+        assert(not S.isShown(S.bar(1), {}))
+    )lua");
+
+    ui.click("Global settings");
+    choose("##grid-spacing", "16 px##grid-spacing3");
+    choose("##tooltipPolicy", "Out of combat##tooltipPolicy2");
+    choose("##rangeCue", "Tint button##rangeCue2");
+    ui.click("Apply changes");
+    const auto saved = f.saved_settings();
+    for (const char* line : {"hud.hotbar.1.text.2.textSize=16\n",
+                             "hud.hotbar.1.text.2.textAnchor=Bottom right\n", "hud.hotbar.1.text.2.outline=0\n",
+                             "hud.hotbar.1.zoom=1\n", "hud.hotbar.1.targetRule=Has target\n", "hud.hotbar.1.clickThrough=1\n",
+                             "hud.hotbar.1.tooltip=0\n", "hud.hotbar.1.fade=1\n", "hud.hotbar.1.fadeOpacity=0\n",
+                             "hud.hotbar.1.fadeDelay=0\n", "hud.hotbar.global.snapSize=16\n",
+                             "hud.hotbar.global.tooltipPolicy=Out of combat\n", "hud.hotbar.global.rangeCue=Tint button\n"}) {
+        CAPTURE(std::string_view(line));
+        CHECK(saved.find(line) != std::string::npos);
+    }
+    ui.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(not S.dirty() and next(S.simulation) == nil)
+        assert(ui.GetSetting('hud.hotbar.1.text.2.textColor') == testedHotbarTextColor)
+        assert(S.bar(1).textStyles['Key labels'].textSize == 10 and S.bar(1).textStyles['Stack counts'].outline)
+    )lua");
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}
+
 TEST_CASE("UI packs (modern): fallback chat appears only without a chat replacement") {
     namespace tabs = app::chat_tabs;
     const auto src = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";

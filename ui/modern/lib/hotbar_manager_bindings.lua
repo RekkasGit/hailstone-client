@@ -75,11 +75,12 @@ local function selectTile(index, button)
 end
 
 -- A stationary pointer and an ImGui navigation focus can name different slots. Only a newly entered target
--- gets to change the selection. Pointer input wins if both targets changed in one frame.
-local function chooseTile(index, button, pointer, clicked, frame)
+-- gets to change the selection. The HUD and the list present separate targets for the same physical slot.
+-- Pointer input wins if both targets changed in one frame.
+local function chooseTile(surface, index, button, pointer, clicked, frame)
   local last = pointer and lastPointer or lastFocus
-  local changed = last.bar ~= index or last.slot ~= button or (last.frame or -2) < frame - 1
-  last.bar, last.slot, last.frame = index, button, frame
+  local changed = last.surface ~= surface or last.bar ~= index or last.slot ~= button or (last.frame or -2) < frame - 1
+  last.surface, last.bar, last.slot, last.frame = surface, index, button, frame
   if clicked or (changed and (pointer or lastPointer.selected ~= frame)) then
     selectTile(index, button)
     if pointer then lastPointer.selected = frame end
@@ -89,7 +90,7 @@ end
 function B.hover(index, button, pointer, clicked)
   if not active then return end
   hudFrame = ui.GetFrameCount()
-  chooseTile(index, button, pointer, clicked, hudFrame)
+  chooseTile("hud", index, button, pointer, clicked, hudFrame)
 end
 
 function B.key(index, button, bindingBank)
@@ -120,15 +121,15 @@ local function drawTile(index, width, s, conflicted)
   if key == "" then key = "—" end
   local chosen = index == slot
   if chosen then
-    ui.PushStyleColor(ui.Col.Button, accent)
-    ui.PushStyleColor(ui.Col.Border, cyan)
+    ui.PushStyleColor(ui.Col.Button, table.unpack(accent))
+    ui.PushStyleColor(ui.Col.Border, table.unpack(cyan))
   end
   local height = 29 * s
   local clicked = ui.Button("##bind-slot-" .. index, width, height)
   local hovered, focused = ui.IsItemHovered(), ui.IsItemFocused()
   local x1, y1, x2 = ui.GetItemRect()
   if chosen then ui.PopStyleColor(2) end
-  if not conflicted and (clicked or hovered or focused) then chooseTile(bar, index, clicked or hovered, clicked, ui.GetFrameCount()) end
+  if not conflicted and (clicked or hovered or focused) then chooseTile("list", bar, index, clicked or hovered, clicked, ui.GetFrameCount()) end
   local _, textHeight = ui.CalcTextSize(name)
   local keyWidth = ui.CalcTextSize(key)
   local textY = y1 + (height - textHeight) * 0.5
@@ -163,12 +164,12 @@ for i = 1, 10 do
 end
 
 local function pushStyle(s)
-  ui.PushStyleColor(ui.Col.WindowBg, surface)
-  ui.PushStyleColor(ui.Col.Border, edge)
-  ui.PushStyleColor(ui.Col.Button, field)
-  ui.PushStyleColor(ui.Col.ButtonHovered, hover)
-  ui.PushStyleColor(ui.Col.ButtonActive, accent)
-  ui.PushStyleColor(ui.Col.FrameBg, field)
+  ui.PushStyleColor(ui.Col.WindowBg, table.unpack(surface))
+  ui.PushStyleColor(ui.Col.Border, table.unpack(edge))
+  ui.PushStyleColor(ui.Col.Button, table.unpack(field))
+  ui.PushStyleColor(ui.Col.ButtonHovered, table.unpack(hover))
+  ui.PushStyleColor(ui.Col.ButtonActive, table.unpack(accent))
+  ui.PushStyleColor(ui.Col.FrameBg, table.unpack(field))
   ui.PushStyleVar(ui.StyleVar.WindowPadding, 14 * s, 11 * s)
   ui.PushStyleVar(ui.StyleVar.WindowRounding, 8 * s)
   ui.PushStyleVar(ui.StyleVar.WindowBorderSize, 1)
@@ -208,7 +209,7 @@ function B.draw(onDone)
     cancelled = ui.Button("Cancel bindings", 100 * s, 28 * s)
     ui.SameLine(0, 5 * s)
     ui.BeginDisabled(pending)
-    ui.PushStyleColor(ui.Col.Button, accent)
+    ui.PushStyleColor(ui.Col.Button, table.unpack(accent))
     finish = ui.Button("Done", 52 * s, 28 * s)
     ui.PopStyleColor()
     ui.EndDisabled()
@@ -246,10 +247,10 @@ function B.draw(onDone)
         end
       end
       local message = capture.key .. " is assigned to " .. table.concat(owners, " and ") .. "."
-      ui.PushStyleColor(ui.Col.Text, warning)
+      ui.PushStyleColor(ui.Col.Text, table.unpack(warning))
       ui.TextWrapped(message)
       ui.PopStyleColor()
-      ui.PushStyleColor(ui.Col.Button, accent)
+      ui.PushStyleColor(ui.Col.Button, table.unpack(accent))
       if ui.Button("Move key here") then Host("resolve", "move") end
       ui.PopStyleColor()
       if w >= 305 * s then ui.SameLine() end

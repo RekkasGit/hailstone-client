@@ -480,6 +480,38 @@ TEST_CASE("Hotbar Manager: Apply validates the character file and leaves other c
     CHECK(actions.hotbar_binding(0, 0, 1) == chord);
 }
 
+TEST_CASE("Hotbar Manager: a failed binding write preserves the live map and allows retry") {
+    test::ScratchDir dir("hotbar_binding_save_retry");
+    const auto settings = dir.path() / "hailstone.ini";
+    REQUIRE(std::filesystem::create_directory(settings)); // a file cannot atomically replace this directory
+    Config config;
+    app::ActionsUi actions(config, settings);
+    const int hot = static_cast<int>(game::KeyCommand::HOT1_1);
+    const game::KeyCombo shift_f12{0x58, true, false, false};
+    actions.open_hotbar_bindings();
+    REQUIRE(actions.target_hotbar_binding(0, 0, 1));
+    platform::InputState input;
+    input.key_down[0x2a] = true;
+    input.key_events = {{shift_f12.code, true, false}};
+    CHECK(actions.process_keys(input, true).empty());
+    actions.finish_hotbar_bindings(true);
+
+    std::string error;
+    CHECK_FALSE(actions.apply_hotbar_bindings(error));
+    CHECK_FALSE(error.empty());
+    CHECK_FALSE(actions.keymap().binding(hot, 1).bound());
+    CHECK(actions.hotbar_binding(0, 0, 1) == shift_f12);
+    CHECK(actions.hotbar_bindings_dirty());
+    REQUIRE(std::filesystem::remove(settings));
+    REQUIRE(actions.apply_hotbar_bindings(error));
+    CHECK(error.empty());
+    CHECK(actions.keymap().binding(hot, 1) == shift_f12);
+    CHECK_FALSE(actions.hotbar_bindings_dirty());
+    Config saved;
+    REQUIRE(saved.load(settings));
+    CHECK(saved.get_int(game::keymapping_key(hot, 1), -1) == shift_f12.to_int());
+}
+
 // F10's hide is the world's only, and a question only the player may answer (the compiled-plugin consent) shows the
 // interface while it waits (app/ui_visibility.h).
 TEST_CASE("UI visibility: F10 hides in the world only, and a waiting consent question shows the interface") {

@@ -3,6 +3,254 @@
 
 #include "ui_pack_session.h"
 
+TEST_CASE("UI packs (modern): Hotbar Manager paging controls preview and save every rule") {
+    const auto source = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    test::ScratchDir scratch("ui_pack_hotbar_paging_controls");
+    const auto dir = scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(source, dir / "modern", fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    Config config;
+    app::ActionsUi actions(config, dir / "hailstone.ini");
+    Session s(dir, "modern");
+    auto& store = actions.hot_buttons();
+    s.host.actions = &actions;
+    s.host.hot_buttons = &store;
+    s.lua.set_character_settings(dir / "character-modern.txt");
+    s.lua.set_entry_scripts({"hotbar_manager.lua"});
+    s.api.show("HotButtonWnd", true);
+    s.api.show("HotbarManagerWindow", true);
+    store.at(0, 6, 0).type = game::HotButtonType::MenuButton;
+    store.at(0, 6, 0).label = "Page seven action";
+
+    auto* lua = s.lua.state();
+    auto check_lua = [lua](const char* script) {
+        if (luaL_dostring(lua, script) != LUA_OK) { FAIL(lua_tostring(lua, -1)); }
+    };
+    check_lua(R"lua(
+        pagingRects = {}
+        local function record(label)
+            local x, y, right, bottom = ui.GetItemRect()
+            pagingRects[label] = { (x + right) / 2, (y + bottom) / 2 }
+        end
+        for _, widget in ipairs({ 'Button', 'Selectable', 'InvisibleButton', 'BeginCombo' }) do
+            local draw = ui[widget]
+            ui[widget] = function(label, ...)
+                local hit = draw(label, ...)
+                if widget ~= 'BeginCombo' or not hit then record(label) end
+                return hit
+            end
+        end
+    )lua");
+    s.frames(3);
+    auto click = [&](const std::string& label) {
+        CAPTURE(label);
+        lua_getglobal(lua, "pagingRects");
+        lua_getfield(lua, -1, label.c_str());
+        REQUIRE(lua_istable(lua, -1));
+        lua_rawgeti(lua, -1, 1);
+        lua_rawgeti(lua, -2, 2);
+        const auto x = static_cast<float>(lua_tonumber(lua, -2));
+        const auto y = static_cast<float>(lua_tonumber(lua, -1));
+        lua_pop(lua, 4);
+        io.AddMousePosEvent(x, y);
+        s.frames(1);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        s.frames(1);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        s.frames(2);
+    };
+    auto choose_page = [&](const std::string& key, int page, bool optional) {
+        click("##" + key);
+        click(std::to_string(page) + "##" + key + std::to_string(page + (optional ? 1 : 0)));
+    };
+
+    click("Paging");
+    choose_page("defaultPage", 4, false);
+    choose_page("shiftPage", 2, true);
+    choose_page("ctrlPage", 3, true);
+    choose_page("altPage", 4, true);
+    choose_page("combatPage", 5, true);
+    choose_page("petPage", 6, true);
+    choose_page("previewPage", 7, false);
+    check_lua(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(S.dirty() and S.previewPage(1, {}) == 7)
+        assert(hs.UI.hotbars.Paging(1).effectivePage == 1)
+        assert(hs.UI.hotbars.PageInfo(1, 7, 1).label == 'Page seven action')
+    )lua");
+    click("##hb_page_next");
+    check_lua("assert(dofile('lib/hotbar_manager_state.lua').previewPage(1, {}) == 8)");
+    click("##hb_page_prev");
+    click("Pet");
+    click("Combat");
+    check_lua(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(S.simulation.combat and S.simulation.pet)
+        assert(S.previewPage(1, S.simulation) == 5)
+    )lua");
+    io.AddKeyEvent(ImGuiMod_Shift, true);
+    s.frames(2);
+    check_lua(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(S.previewPage(1, S.simulation) == 2)
+    )lua");
+    io.AddKeyEvent(ImGuiMod_Shift, false);
+    s.frames(2);
+    click("Apply changes");
+    check_lua(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        local paging = hs.UI.hotbars.Paging(1)
+        assert(not S.dirty() and next(S.simulation) == nil and next(S.previewPages) == nil)
+        assert(paging.defaultPage == 4 and paging.effectivePage == 4)
+        assert(paging.shiftPage == 2 and paging.ctrlPage == 3 and paging.altPage == 4)
+        assert(paging.combatPage == 5 and paging.petPage == 6)
+    )lua");
+    store.reset_pages();
+    s.api.load_layout(dir / "defaults.ini", dir / "UI_Test_Server.ini", {});
+    CHECK(store.base_page(0) == 3);
+    const std::array<int, 5> expected{1, 2, 3, 4, 5};
+    CHECK(store.paging_rules(0).overrides == expected);
+    CHECK(store.at(0, 6, 0).label == "Page seven action");
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}
+
+TEST_CASE("UI packs (modern): Hotbar Manager stages real HUD drags, honors the button lock, and applies swaps") {
+    const auto source = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    test::ScratchDir scratch("ui_pack_hotbar_drag_controls");
+    const auto dir = scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(source, dir / "modern", fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    Config config;
+    app::ActionsUi actions(config, dir / "hailstone.ini");
+    const auto hotbuttons = dir / "hotbuttons.ini";
+    actions.enter_zone(hotbuttons);
+    auto& store = actions.hot_buttons();
+    store.at(0, 0, 0).type = game::HotButtonType::MenuButton;
+    store.at(0, 0, 0).label = "Source";
+    store.at(1, 0, 1).type = game::HotButtonType::MenuButton;
+    store.at(1, 0, 1).label = "Destination";
+    const int first_slot = static_cast<int>(game::KeyCommand::HOT1_1);
+    const auto original_key = actions.keymap().binding(first_slot, 0);
+    Session s(dir, "modern");
+    s.host.actions = &actions;
+    s.host.hot_buttons = &store;
+    int activations = 0;
+    s.host.press_hot_button = [&](int, int, bool) { ++activations; };
+    s.lua.set_character_settings(dir / "character-modern.txt");
+    s.lua.set_entry_scripts({"hotbar_manager.lua", "hotbuttons.lua"});
+    s.lua.set_setting("hud.pos.HotButtonWnd", "32,710");
+    s.lua.set_setting("hud.pos.HotButtonWnd2", "680,710");
+    s.api.show("HotButtonWnd", true);
+    s.api.show("HotButtonWnd2", true);
+    s.api.show("HotbarManagerWindow", true);
+    auto* lua = s.lua.state();
+    auto check_lua = [lua](const char* script) {
+        const auto status = luaL_dostring(lua, script);
+        REQUIRE_MESSAGE(status == LUA_OK, (status == LUA_OK ? "" : lua_tostring(lua, -1)));
+    };
+    check_lua(R"lua(
+        actionRects = {}
+        local function record(key)
+            local x, y, right, bottom = ui.GetItemRect()
+            actionRects[key] = { (x + right) / 2, (y + bottom) / 2 }
+        end
+        local checkbox = ui.Checkbox
+        ui.Checkbox = function(label, ...)
+            local value, changed = checkbox(label, ...)
+            if label == 'Lock buttons' then record(label) end
+            return value, changed
+        end
+        local button = ui.Button
+        ui.Button = function(label, ...)
+            local pressed = button(label, ...)
+            if label == 'Revert' or label == 'Apply changes' then record(label) end
+            return pressed
+        end
+        local invisible = ui.InvisibleButton
+        ui.InvisibleButton = function(label, ...)
+            local pressed = invisible(label, ...)
+            if label:sub(1, 11) == '##HB_Button' then
+                local x = ui.GetWindowPos()
+                record(label .. (x < 500 and '-first' or '-second'))
+            end
+            return pressed
+        end
+    )lua");
+    s.frames(3);
+    auto point = [&](const char* label) {
+        CAPTURE(label);
+        lua_getglobal(lua, "actionRects");
+        lua_getfield(lua, -1, label);
+        REQUIRE(lua_istable(lua, -1));
+        lua_rawgeti(lua, -1, 1);
+        lua_rawgeti(lua, -2, 2);
+        const ImVec2 result(static_cast<float>(lua_tonumber(lua, -2)), static_cast<float>(lua_tonumber(lua, -1)));
+        lua_pop(lua, 4);
+        return result;
+    };
+    auto click = [&](const char* label) {
+        const auto hit = point(label);
+        io.AddMousePosEvent(hit.x, hit.y);
+        s.frames(1);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        s.frames(1);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        s.frames(2);
+    };
+    auto drag = [&] {
+        const auto start = point("##HB_Button1-first");
+        const auto finish = point("##HB_Button2-second");
+        io.AddMousePosEvent(start.x, start.y);
+        s.frames(1);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        s.frames(1);
+        for (int i = 1; i <= 10; ++i) {
+            const float portion = static_cast<float>(i) / 10.0f;
+            io.AddMousePosEvent(start.x + (finish.x - start.x) * portion, start.y + (finish.y - start.y) * portion);
+            s.frames(1);
+        }
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        s.frames(2);
+    };
+    click("Lock buttons");
+    check_lua("assert(dofile('lib/hotbar_manager_state.lua').settings().buttonsLocked)");
+    drag();
+    check_lua("assert(not dofile('lib/hotbar_manager_actions.lua').dirty())");
+    click("Revert");
+
+    drag();
+    check_lua(R"lua(
+        local A = dofile('lib/hotbar_manager_actions.lua')
+        local bar, page, slot = A.source(2, 1, 2)
+        assert(A.dirty() and bar == 1 and page == 1 and slot == 1)
+    )lua");
+    CHECK(store.at(0, 0, 0).label == "Source");
+    CHECK(store.at(1, 0, 1).label == "Destination");
+    CHECK(activations == 0);
+    click("Revert");
+    check_lua("assert(not dofile('lib/hotbar_manager_actions.lua').dirty())");
+    drag();
+    click("Apply changes");
+    check_lua("assert(not dofile('lib/hotbar_manager_actions.lua').dirty())");
+    CHECK(store.at(0, 0, 0).label == "Destination");
+    CHECK(store.at(1, 0, 1).label == "Source");
+    CHECK(actions.keymap().binding(first_slot, 0) == original_key);
+    IniFile saved;
+    REQUIRE(saved.load(hotbuttons));
+    game::HotButtonStore reopened;
+    reopened.load(saved);
+    CHECK(reopened.at(1, 0, 1).label == "Source");
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}
+
 // The modern windows whose per-frame reading was cut down (the reads kept to what changed, the tables made once)
 // draw without script errors when shown.
 TEST_CASE("UI packs (modern): the inventory, loot, trade, raid, guild, merchant, map and their kin draw") {

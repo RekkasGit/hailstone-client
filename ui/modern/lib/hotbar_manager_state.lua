@@ -214,7 +214,7 @@ function State.revert()
   resetCache()
   baseline = snapshot()
   draft = copy(baseline)
-  State.previewPages = {}
+  State.identify, State.simulation, State.previewPages = nil, {}, {}
   changed = false
 end
 

@@ -281,7 +281,8 @@ spaces, hyphens or underscores and match without regard to case.
 
 #### Modern Hotbar Manager
 
-Open **Hotbar Manager** in the Modern EQ menu or a hotbar's frame menu. Selecting a bar in the sidebar outlines
+Open **Hotbar Manager** in the Modern EQ menu or a hotbar's frame menu. Drag its title bar to move the manager.
+The manager remembers its position per character. Selecting a bar in the sidebar outlines
 and labels it on the HUD. **Place bars** gives each enabled bar a handle, including those hidden by a condition.
 Drag a handle or focus it and use the arrow keys. Hold Shift to bypass grid snapping. **Alignment** also accepts
 signed offsets in logical pixels from a screen anchor, with center and reset controls.

@@ -9,6 +9,7 @@ local T = dofile("lib/theme.lua")
 local C = T.color
 
 local WINDOW = "HotbarManagerWindow"
+local POSITION = "hud.pos." .. WINDOW
 local tabs = { "General Settings", "Visibility", "Paging", "Alignment", "Text Style" }
 local kinds = State.textKinds
 local tab, section, textKind = 1, "bar", kinds[1]
@@ -19,6 +20,7 @@ local pages = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "10" }
 local optionalPages = { "None", table.unpack(pages) }
 local gridSizes = { "4 px", "8 px", "16 px" }
 local lastSeen = {}
+local titleDrag
 
 local function rect(x, y, w, h, color, radius)
   ui.DrawRectFilled(x, y, x + w, y + h, color[1], color[2], color[3], color[4] or 1, radius or 0)
@@ -346,6 +348,7 @@ local function navRow(label, selected, width, height)
 end
 
 local function drawSidebar(width, height, s)
+  local rowHeight = math.max(18 * s, math.min(24 * s, (height - 70 * s) / 12 - 2 * s))
   ui.PushStyleVar(ui.StyleVar.WindowPadding, 9 * s, 15 * s)
   ui.PushStyleVar(ui.StyleVar.ItemSpacing, 3 * s, 2 * s)
   if ui.BeginChild("##hotbar-sidebar", width, height, true) then
@@ -355,12 +358,12 @@ local function drawSidebar(width, height, s)
       local x, y = ui.GetCursorScreenPos()
       local available = ui.GetContentRegionAvail()
       local selected = section == "bar" and State.selected == i
-      if navRow("##hotbar" .. i, selected, available, 24 * s) then
+      if navRow("##hotbar" .. i, selected, available, rowHeight) then
         section, State.selected, State.identify = "bar", i, i
       end
       local dot = bar.enabled and C.accent or C.faint
-      if bar.enabled then ui.DrawCircleFilled(x + 8 * s, y + 11 * s, 3 * s, dot[1], dot[2], dot[3], 1)
-      else ui.DrawCircle(x + 8 * s, y + 11 * s, 3 * s, dot[1], dot[2], dot[3], 0.85, 1) end
+      if bar.enabled then ui.DrawCircleFilled(x + 8 * s, y + rowHeight / 2 - s, 3 * s, dot[1], dot[2], dot[3], 1)
+      else ui.DrawCircle(x + 8 * s, y + rowHeight / 2 - s, 3 * s, dot[1], dot[2], dot[3], 0.85, 1) end
       T.Text(x + 20 * s, y + 3 * s, "Hotbar " .. i, selected and C.text or C.muted, T.font.small)
       if bar.enabled then
         local paging = API.hotbars.Paging(i) or {}
@@ -369,8 +372,8 @@ local function drawSidebar(width, height, s)
     end
     ui.Separator()
     ui.TextDisabled("Manage")
-    if navRow("Global settings", section == "global", ui.GetContentRegionAvail(), 22 * s) then section, State.identify = "global", nil end
-    if navRow("Layout profiles", section == "profiles", ui.GetContentRegionAvail(), 22 * s) then section, State.identify = "profiles", nil end
+    if navRow("Global settings", section == "global", ui.GetContentRegionAvail(), rowHeight) then section, State.identify = "global", nil end
+    if navRow("Layout profiles", section == "profiles", ui.GetContentRegionAvail(), rowHeight) then section, State.identify = "profiles", nil end
   end
   ui.EndChild()
   ui.PopStyleVar(2)
@@ -415,8 +418,9 @@ local function drawEditor(width, height, s)
       local firstWidth = columnSpace * 0.525
       local secondWidth = columnSpace - firstWidth
       local context = previewContext()
-      local fieldHeight = math.max(205 * s, height - 180 * s)
-      ui.PushStyleVar(ui.StyleVar.ItemSpacing, 8 * s, 7 * s)
+      local _, availableHeight = ui.GetContentRegionAvail()
+      local fieldHeight = math.min(math.max(205 * s, height - 180 * s), math.max(80 * s, availableHeight - 82 * s))
+      ui.PushStyleVar(ui.StyleVar.ItemSpacing, 8 * s, (fieldHeight < 190 * s and 4 or 7) * s)
       if ui.BeginChild("##first-column", firstWidth, fieldHeight, false) then firstColumn(bar, firstWidth, s, context) end
       ui.EndChild()
       ui.SameLine(0, 20 * s)
@@ -442,6 +446,7 @@ local function close()
   State.finish()
   API.windows.Show(WINDOW, false)
   closing, opened = false, false
+  titleDrag = nil
 end
 
 local function dirty() return State.dirty() or Bindings.dirty() or Actions.dirty() end
@@ -472,8 +477,10 @@ end
 local function footer(x, y, w, s)
   rect(x, y, w, 46 * s, C.title, 7 * s)
   line(x, y, x + w, y)
+  local staged = dirty()
   local text = closing and "Apply or discard your changes before closing." or status
-  if text == "" then text = dirty() and "Unapplied changes · Previewing live" or "Changes preview live before applying." end
+  if staged and (text == "Changes applied." or text == "Changes reverted.") then text = "" end
+  if text == "" then text = staged and "Unapplied changes · Previewing live" or "Changes preview live before applying." end
   local controlsWidth = (closing and 280 or 171) * s
   ui.PushClipRect(x + 14 * s, y, x + w - controlsWidth - 11 * s, y + 45 * s, true)
   T.Text(x + 14 * s, y + 15 * s, text, C.muted, T.font.small)
@@ -486,7 +493,7 @@ local function footer(x, y, w, s)
     ui.SameLine()
     if button("Apply and close", 109 * s, 30 * s, true) and apply() then close() end
   else
-    ui.BeginDisabled(not dirty())
+    ui.BeginDisabled(not staged)
     if button("Revert", 59 * s, 30 * s) then
       Bindings.revert()
       Actions.revert()
@@ -499,13 +506,22 @@ local function footer(x, y, w, s)
   end
 end
 
-local function screenFrame(name, maxWidth, maxHeight, flags, draw)
+local function clampPosition(x, y, w, h, io)
+  return math.floor(math.max(0, math.min(x, io.width - w))),
+         math.floor(math.max(0, math.min(y, io.height - h)))
+end
+
+local function screenFrame(name, maxWidth, maxHeight, draw, positionKey)
   local io = ui.GetIO()
   local s = io.uiScale or 1
   local w = math.min(maxWidth * s, io.width - 24 * s)
   local h = math.min(maxHeight * s, io.height - 24 * s)
   local x = math.floor((io.width - w) / 2)
   local y = math.floor(math.max(8 * s, math.min(io.height * 0.092, io.height - h - 8 * s)))
+  if positionKey then
+    local savedX, savedY = ui.GetSetting(positionKey, ""):match("^(-?%d+),(-?%d+)$")
+    if savedX then x, y = clampPosition(tonumber(savedX), tonumber(savedY), w, h, io) end
+  end
   ui.SetNextWindowPos(x, y, ui.Cond.Always)
   ui.SetNextWindowSize(w, h, ui.Cond.Always)
   local frame = ui.GetFrameCount()
@@ -514,7 +530,7 @@ local function screenFrame(name, maxWidth, maxHeight, flags, draw)
   style.Push()
   ui.PushStyleVar(ui.StyleVar.WindowPadding, 0, 0)
   local visible = ui.Begin(name, nil, ui.WindowFlags.NoSavedSettings | ui.WindowFlags.NoTitleBar | ui.WindowFlags.NoResize |
-    ui.WindowFlags.NoMove | ui.WindowFlags.NoScrollbar | flags)
+    ui.WindowFlags.NoMove | ui.WindowFlags.NoScrollbar)
   if visible then
     ui.PushFont(T.font.small)
     draw(x, y, w, h, s)
@@ -525,11 +541,27 @@ local function screenFrame(name, maxWidth, maxHeight, flags, draw)
   style.Pop()
 end
 
+local function dragTitle(x, y, w, h, s)
+  ui.SetCursorScreenPos(x + 1, y + 1)
+  ui.InvisibleButton("##move-hotbar-manager", w - 43 * s, 38 * s - 2)
+  if not ui.IsItemActive() then
+    titleDrag = nil
+    return
+  end
+  local mx, my = ui.GetMousePos()
+  if not titleDrag then titleDrag = { x = mx - x, y = my - y } end
+  if ui.IsMouseDragging(ui.Mouse.Left) then
+    local nx, ny = clampPosition(mx - titleDrag.x, my - titleDrag.y, w, h, ui.GetIO())
+    if nx ~= x or ny ~= y then ui.SetSetting(POSITION, string.format("%d,%d", nx, ny)) end
+  end
+end
+
 local function drawManager(x, y, w, h, s)
   rect(x, y, w, 38 * s, C.title, 7 * s)
   line(x, y + 38 * s, x + w, y + 38 * s)
   for i = 0, 3 do rect(x + (16 + i % 2 * 7) * s, y + (14 + i // 2 * 7) * s, 5 * s, 5 * s, i == 3 and C.faint or C.accent, s) end
   T.Text(x + 39 * s, y + 9 * s, "Hotbar Manager", C.text, T.font.normal)
+  dragTitle(x, y, w, h, s)
   ui.SetCursorScreenPos(x + w - 37 * s, y + 6 * s)
   if ui.Button("×##close-hotbar-manager", 26 * s, 26 * s) then
     if dirty() then closing = true else close() end
@@ -604,8 +636,8 @@ ui.window("Hotbar Manager", function()
   if State.mode == "bind" then
     Bindings.draw(function() State.mode = "manager" end)
   elseif State.mode == "place" then
-    screenFrame("Place bars##hotbar-placement", 884, 112, 0, drawPlacement)
+    screenFrame("Place bars##hotbar-placement", 884, 112, drawPlacement)
   else
-    screenFrame("Hotbar Manager##hotbar-manager", 884, 546, 0, drawManager)
+    screenFrame("Hotbar Manager##hotbar-manager", 884, 546, drawManager, POSITION)
   end
 end)
