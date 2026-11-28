@@ -1,6 +1,7 @@
 // The shipped UIs over Dear ImGui, part 2 (part 1, tests/ui_pack_windows_test.cpp, says what they cover).
 #include <doctest/doctest.h>
 
+#include "platform/credentials.h"
 #include "ui_pack_session.h"
 
 TEST_CASE("UI packs: clicking the target of target health bar requests and applies the new target") {
@@ -162,6 +163,13 @@ TEST_CASE("UI packs: each draws the login, server select and character select sc
             CHECK(s.api.replaces("LoginScreen"));
             CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
             if (std::string(pack) == "modern") CHECK(ImGui::FindWindowByName("###modern.pregame.login.boxset") != nullptr);
+            // the box set takes the sign-in card's (the gamepad pack: the main page's) place: the screen appearing
+            // again shows the way in
+            s.host.login = nullptr;
+            s.frames(2);
+            s.host.login = &login;
+            s.frames(2);
+            CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
             if (std::string(pack) == "gamepad") {
                 // An unavailable installed descriptor remains in the list, while controller cycling skips it.
                 ui::UiPack unavailable;
@@ -501,6 +509,147 @@ end
             s.frames(2);
             CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
             s.host.char_create_view = nullptr;
+        }
+        ImGui::DestroyContext(ctx);
+    }
+}
+
+// The login screen's ways in (both packs): the first start's steps, the account form, the server, settings and box
+// set cards or pages, and the fix offered beside each kind of error. Each draws without a script error, and the
+// buttons that act ask the client for their actions.
+TEST_CASE("UI packs: the login screen's setup, account, box set and each error's fix, in each pack") {
+    for (const char* pack : {"modern", "gamepad"}) {
+        INFO(pack);
+        const bool modern = std::string(pack) == "modern";
+        fs::path src = fs::path(__FILE__).parent_path().parent_path() / "ui" / pack;
+        hailstone::test::ScratchDir dir_scratch("ui_pack_login_ways_in_test");
+        fs::path dir = dir_scratch.path();
+        fs::create_directories(dir / "game");
+        fs::copy(src, dir / pack, fs::copy_options::recursive);
+        ImGuiContext* ctx = ImGui::CreateContext();
+        ImGui::GetIO().IniFilename = nullptr;
+        ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures; // 1.92: the atlas is built by NewFrame
+        {
+            Session s(dir, pack);
+            s.host.in_game = s.host.ui_ready = false;
+            REQUIRE(luaL_dostring(s.lua.state(), "hs.InGame = function() return false end; hs.UI.session.InGame = hs.InGame") == LUA_OK);
+            platform::MemoryCredentials keyring;
+            ui::LoginView login;
+            login.servers_dir = dir / "servers";
+            login.ui_packs = {{"modern", "Modern", "", "mouse", false, {}}, {"gamepad", "Gamepad", "", "gamepad", false, {}}};
+            login.ui = login.default_ui = pack;
+            login.credentials = &keyring;
+            ServerProfile p;
+            p.id = "alpha";
+            p.name = "Alpha";
+            p.host = "127.0.0.1";
+            p.username = "first";
+            p.accounts = {{"first", "Bob", "World One", {{"Bob", "World One", 12, "WAR"}, {"Al", "World Two", 3, "WIZ"}}, true, true},
+                          {"second", "", "", {{"Cid", "World Two", 50, "SHD/CLR"}}, false, false}};
+            login.profiles = {p};
+            ui::select_profile(login, 0);
+            login.worlds = {"World One", "World Two"};
+            login.game_folders = {{"/games/rof2", false, true}, {"/games/gone", true, false}};
+            login.first_start = true;
+            s.host.login = &login;
+            lua_State* L = s.lua.state();
+            // A button whose label (or id) is CLICK reports a click; every label and id drawn goes in SEEN.
+            REQUIRE(luaL_dostring(L, R"lua(
+CLICK, SEEN = nil, {}
+local button, invisible = ui.Button, ui.InvisibleButton
+ui.Button = function(label, ...)
+  local hit = button(label, ...)
+  SEEN[label] = true
+  if label == CLICK then CLICK = nil; return true end
+  return hit
+end
+ui.InvisibleButton = function(id, ...)
+  local hit = invisible(id, ...)
+  SEEN[id] = true
+  if id == CLICK then CLICK = nil; return true end
+  return hit
+end
+)lua") == LUA_OK);
+            auto no_errors = [] { return ImGui::FindWindowByName("UI errors") == nullptr; };
+            auto shown = [](const char* key) {
+                ImGuiWindow* w = ImGui::FindWindowByName(key);
+                return w && w->Active;
+            };
+            auto seen = [&](const char* label) {
+                return s.lua.run_for_test("", std::string("return SEEN[ [[") + label + "]] ] == true") == "true";
+            };
+            auto click = [&](const char* label) {
+                REQUIRE(luaL_dostring(L, (std::string("CLICK = [[") + label + "]]").c_str()) == LUA_OK);
+                s.frames(2);
+                CHECK_MESSAGE(s.lua.run_for_test("", "return CLICK == nil") == "true", label);
+            };
+            // The screen appearing (again) with test.login set to `test`.
+            auto appear = [&](const char* test) {
+                REQUIRE(luaL_dostring(L, (std::string("ui.SetSetting('test.login', '") + test + "') SEEN = {}").c_str()) == LUA_OK);
+                s.host.login = nullptr;
+                s.frames(2);
+                s.host.login = &login;
+                s.frames(3);
+                CHECK_MESSAGE(no_errors(), test);
+            };
+
+            // The first start opens on the setup's first step; each step draws.
+            s.frames(3);
+            CHECK(no_errors());
+            CHECK(seen(modern ? "Next" : "##setupnext"));
+            for (const char* step : {"setup", "setup2", "setup3"}) appear(step);
+            // The server step's Next saves the server (its folder is made with it).
+            appear("setup2");
+            s.host.login_action.reset();
+            click(modern ? "Next" : "##setupnext");
+            CHECK(s.host.login_action == static_cast<int>(ui::LoginAction::Save));
+            s.host.login_action.reset();
+
+            // Past the first start: the account form, the servers, the settings and the box set.
+            login.first_start = false;
+            for (const char* test : {"account", "servers", "settings", "more", "boxset"}) appear(test);
+            if (modern) {
+                appear("servers");
+                CHECK(shown("###modern.pregame.login.servers"));
+                appear("settings");
+                CHECK(shown("###modern.pregame.login.settings"));
+            }
+            // The box set: the ticked account (its password saved, a keyring there) is ready to play.
+            appear("none");
+            appear("boxset");
+            if (modern) CHECK(shown("###modern.pregame.login.boxset"));
+            CHECK(ui::box_ready(login));
+            click(modern ? "Play 1 account###loginbox" : "##loginbox");
+            CHECK(s.host.login_action == static_cast<int>(ui::LoginAction::LoginBox));
+            s.host.login_action.reset();
+
+            // An error offers its fix: no server answered, the server's settings.
+            appear("none");
+            login.status = {"No login server could be reached.", true, "connect"};
+            s.frames(2);
+            click(modern ? "Check the server's address" : "##statusfix");
+            s.frames(2);
+            CHECK(no_errors());
+            if (modern) CHECK(shown("###modern.pregame.login.servers"));
+            else CHECK(seen("##save")); // the server settings page
+            // The password refused: the password field again, emptied.
+            appear("none");
+            login.password = "wrong";
+            login.status = {"The password is not valid.", true, "account"};
+            s.frames(2);
+            click(modern ? "Type the password again" : "##statusfix");
+            CHECK(login.password.empty());
+            s.frames(2);
+            CHECK(no_errors());
+            // An error of no known kind offers nothing.
+            appear("none");
+            login.status = {"Something else went wrong.", true, ""};
+            s.frames(2);
+            REQUIRE(luaL_dostring(L, "SEEN = {}") == LUA_OK);
+            s.frames(2);
+            CHECK_FALSE(seen(modern ? "Check the server's address" : "##statusfix"));
+            CHECK_FALSE(seen("Type the password again"));
+            login.status = {};
         }
         ImGui::DestroyContext(ctx);
     }

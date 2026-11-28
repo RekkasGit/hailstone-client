@@ -33,10 +33,16 @@ namespace hailstone::ui {
 // World, Create), B goes back, and a text field activated with the pad opens an on-screen keyboard.
 void set_screen_gamepad(bool connected, platform::PadType type);
 
-// Status line shared by the pre-game screens.
+// Status line shared by the pre-game screens. `kind` says what an error is about, so a screen can offer its fix beside
+// it: "connect" (no login server answered), "account" (the server refused the username or password), "" anything
+// else (net::login_error_kind). (A constructor, not an aggregate: the many {text, is_error} lines stay as they are.)
 struct StatusLine {
+    StatusLine() = default;
+    StatusLine(std::string text_, bool is_error_, std::string kind_ = {})
+        : text(std::move(text_)), is_error(is_error_), kind(std::move(kind_)) {}
     std::string text;
     bool is_error = false;
+    std::string kind;
 };
 
 // A required add-on that failed once the character is in the world (docs/plugins.md "Opt-in add-on policies"): the
@@ -217,6 +223,10 @@ struct LoginView {
     // page, which OpenProject opens.
     std::vector<std::string> release_notes;
     std::string project_page;
+    // The login screen's first-start setup (a Hailstone screen: the UI packs' steps through the game files, the
+    // server and the account) until a login has gone through once (login.first_login_done), and only while no saved
+    // server keeps an account (load_login_settings). A successful login clears it (finish_first_start).
+    bool first_start = false;
 };
 
 // Save, Delete (asked again first) and OpenAssets are for the picked server; picking another and New are done
@@ -306,9 +316,13 @@ ServerProfile profile_from_view(const LoginView& view);
 // eqhost.txt) names a login server: that becomes the first profile (profile_from_eqhost_file), as a fresh install's
 // default. Only once: login.eqhost_imported is set then, or when an eqhost.txt is there while the player already has
 // a saved server, so a player who deletes every server does not get it back.
+// It also sets first_start.
 bool load_login_settings(LoginView& view, Config& config,
                          const std::filesystem::path& servers = platform::servers_dir(),
                          const std::filesystem::path& eqhost = {});
+// A login went through: the first-start setup is done for good (login.first_login_done). Returns true when `config`
+// changed and needs saving.
+bool finish_first_start(LoginView& view, Config& config);
 // Saves the view's server (its server.ini and assets folder), lists the profiles again, picks it and names it in
 // login.profile. Nullopt (with the status set) when it cannot be written; test logins are never saved.
 std::optional<ServerProfile> store_login_settings(LoginView& view, Config& config);

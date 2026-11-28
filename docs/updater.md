@@ -12,8 +12,10 @@ Code: `src/app/updater.*` (check, download), `src/app/update_install.*` (install
 
 ## What the player sees
 
-- **The corner.** The login screen's top left corner always shows this build ("Hailstone 0.4.0-alpha") and the
-  updater's word on it (`ui::update_status_text`):
+- **The build.** The login screen always shows this build ("Hailstone 0.4.0-alpha") and the updater's word on it
+  (`ui::update_status_text`). In the Modern pack it is the version button on the top bar: it reads "Update available"
+  when there is one to offer, and its popup holds the rest. In the Gamepad pack it is the top left corner, with the
+  buttons on More options:
   - "Checking for updates...", "Up to date", "Version 0.5.0 is out";
   - "Could not check for updates" (offline, no manifest yet: the reason is only logged);
   - "Not up to date: the update feed went back to 0.6.0 (0.7.0 was out)" (see "A feed that went back");

@@ -879,6 +879,26 @@ Hailstone's own login, server select, character select and creation screens, dra
 - Creation's rules are shared with the ImGui screen (`ui::create_normalize`, `create_set_deity`, `create_stat_up` and the rest in `src/ui/dev_screens.h`). `hs.CharacterCreateDo("randomName")` asks OP_RandomNameGenerator. `hs.CharacterCreateHelp(kind, id)` gives dbstr_us.txt's description (types 8, 9, 14, 15 and 10) and name.
 - Reading a view in a frame replaces the client's screen (`UiApi::replaces("LoginScreen" | "serverselect" | "CharacterListWnd" | "CharacterCreateScreen")`); actions return next frame via `UiHost::login_action`, `server_select_action`, `char_select_action` and `char_create_action`.
 - Only the pack's own windows see these screens: a plugin's window gets nil and its actions do nothing, since the login view holds the password. A pack without these scripts (or `ui.cpp_windows=1`) gets the ImGui screens of `src/ui/dev_screens.cpp`.
+- **The login screen's layout** (Hailstone's, not the original's) does one thing at a time.
+  - **Modern**: a top bar holds the server picker (with Add a server and Manage servers), Box set, Add-ons (counting
+    the suggestions and updates waiting), Settings, this build (a popup with the updater's word, What's new and
+    GitHub) and Quit. Under it one card shows at a time:
+    - the sign-in card: the characters as a list with one Play button, or the account form;
+    - Servers, Settings or Box set;
+    - the add-ons.
+  - **Gamepad**: the same as pages. Main has the character tiles, the server and the interface. The Account page holds
+    the username and password once there are characters. The Box set page has left More options.
+  - **First start** (`view.firstStart`): a Setup with three steps, game files, server and account, with Skip setup.
+    It shows until a login has gone through once (hailstone.ini `login.first_login_done`). It never shows for a player
+    whose saved server already keeps an account (`ui::load_login_settings`, `ui::finish_first_start`). The server step
+    starts from the server the game folder's `eqhost.txt` gave a fresh install, when it gave one.
+  - **An error's fix**: `view.status.kind` is `"connect"` when no login server answered and `"account"` when it
+    refused the password (`net::login_error_kind`). The packs offer the server's settings, or the password field
+    again, under the error.
+  - **`host:port`** typed or pasted in the address (`hs.LoginSet("host", ...)`) puts the port in its own field.
+  - For screenshots, `test.login` in `ui/settings/<pack>.txt` opens a card or page as the screen appears, and again
+    when it changes. Values: `setup` (`setup2`, `setup3`), `account`, `servers` (Modern), `settings` (Modern;
+    `more` too), `boxset`, `addons`; the Gamepad pack also takes `server`, `more`, `notes`, `keys` and `servers`.
 - **Interface per server**: the login screen switches at once to the picked server's interface. `hs.LoginSet("ui", id)` writes only `ui` to a saved server's `server.ini` at once; other fields wait for Save or Log in.
 
 #### `lua_ui_layout.cpp`
