@@ -1588,6 +1588,39 @@ TEST_CASE("Chat windows: a line with a route of its own goes by it, and the chat
     ImGui::DestroyContext(ctx);
 }
 
+TEST_CASE("Chat windows: a routed line follows Other Messages while its own channel is on the main window") {
+    ImGuiContext* ctx = ImGui::CreateContext();
+    hailstone::test::ScratchDir dir_scratch("chat_route_other_test");
+    fs::path dir = dir_scratch.path();
+    fs::create_directories(dir / "game");
+    write_strings(dir / "game");
+    GameDir game(dir / "game");
+    net::GameConnection conn(game);
+    ui::ChatView view;
+    app::UiHost host;
+    host.in_game = host.ui_ready = true;
+    host.game = &game;
+    host.conn = &conn;
+    host.chat = &view;
+    app::UiApi api(host);
+    api.load_layout(dir / "defaults.ini", dir / "UI_Test_Server.ini", {});
+    Lua lua(api);
+    lua.run(kLines + std::string("_G.lines = lines"));
+    CHECK(lua.run("return hs.ChatNewWindow()") == "2");
+    CHECK(lua.run("return hs.ChatNewWindow()") == "3");
+    lua.run("hs.ChatSetFilter(2, 22, true)"); // Other Messages
+    // A stock server's tick of another's DoT, before the player has moved Others' damage over time: with Other.
+    view.add(ui::ChatChannel::System, "a rat has taken 3 damage from Poison Bolt.", 0, 325, {}, false, 78);
+    CHECK(lua.run("return lines(2):find('3 damage', 1, true) ~= nil") == "true");
+    CHECK(lua.run("return lines(1):find('3 damage', 1, true) == nil") == "true");
+    // Moved to a window of its own, it goes there.
+    lua.run("hs.ChatSetFilter(3, 78, true)");
+    view.add(ui::ChatChannel::System, "a rat has taken 4 damage from Poison Bolt.", 0, 325, {}, false, 78);
+    CHECK(lua.run("return lines(3):find('4 damage', 1, true) ~= nil") == "true");
+    CHECK(lua.run("return lines(2):find('4 damage', 1, true) == nil") == "true");
+    ImGui::DestroyContext(ctx);
+}
+
 TEST_CASE("Chat windows: the chat history keeps times and client-message groups, and reads old formats") {
     ImGuiContext* ctx = ImGui::CreateContext();
     hailstone::test::ScratchDir dir_scratch("chat_history_test");

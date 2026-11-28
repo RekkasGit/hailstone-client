@@ -208,6 +208,7 @@ void GameConnection::handle_item(Op op, const AppPacket& p) {
             retain_tributes(kInvTribute, kTributeSlots);
             retain_tributes(kInvGuildTribute, kGuildTributeSlots);
             inventory_.load(std::move(*items));
+            settle_kept_item_recast_timers();
             mark_cursor_origin(CursorOrigin::Unknown); // zone-in contents are not new arrivals
             set_bank_live(with_bank);
             refresh_instrument_state();

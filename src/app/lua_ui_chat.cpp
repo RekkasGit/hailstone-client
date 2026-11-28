@@ -795,10 +795,14 @@ std::uint32_t color_of(const ui::ChatLine& l) {
 int routed_window(const ui::ChatLine& line) {
     // Hailstone: a plugin's or script's own line goes by its own channel, whatever colour it was written in.
     // Hailstone: a line with a route of its own (a stock server's DoT ticks, game::chat_channel_of_message) by that.
-    const auto channel = line.from_code   ? game::kChatChannelCode
-                         : line.route >= 0 ? line.route
-                                           : game::chat_channel_of_color(static_cast<std::int32_t>(color_of(line)));
-    const int window = manager().channel_map[static_cast<std::size_t>(channel)];
+    // While the player has left that channel on the main window (where every channel starts), the line goes where
+    // its colour's channel goes, so a stock server's DoT ticks stay with Other Messages until their own channels are
+    // moved (docs/mechanics.md "Extended chat routing").
+    const auto& map = manager().channel_map;
+    const auto by_color = game::chat_channel_of_color(static_cast<std::int32_t>(color_of(line)));
+    const auto channel = line.from_code ? game::kChatChannelCode : line.route >= 0 ? line.route : by_color;
+    int window = map[static_cast<std::size_t>(channel)];
+    if (!line.from_code && line.route >= 0 && window == 0) window = map[static_cast<std::size_t>(by_color)];
     return used(window) ? window : 0;
 }
 

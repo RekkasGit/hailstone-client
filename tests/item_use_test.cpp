@@ -416,6 +416,11 @@ TEST_CASE("item recast timers: a linked bag clicky's server timer survives a zon
     const auto ready_at = conn.item_recast_type_timer(recast_type);
     CHECK(ready_at >= before + recast_delay);
     CHECK(ready_at <= static_cast<std::uint32_t>(std::time(nullptr)) + recast_delay);
+    // The next zone's inventory carries the type's ready time in the item header, as stock EQEmu sends it.
+    insignia.last_cast_time = ready_at;
+    bag.contents[0].item = insignia;
+    REQUIRE(server.config.characters[0].inventory.back().id == bag.id);
+    server.config.characters[0].inventory.back() = bag;
 
     REQUIRE(rig.until([&] { return server.zone_entries == 2 && conn.state() == ConnectionState::InZone; }));
     CHECK(conn.zone_id() == 1);
@@ -444,6 +449,39 @@ TEST_CASE("item recast timers: a linked bag clicky's server timer survives a zon
     const auto reset_at = conn.item_recast_type_timer(recast_type);
     CHECK(reset_at < ready_at);
     CHECK(conn.item_recast_timer(conn.inventory().at(slot)) == reset_at);
+}
+
+TEST_CASE("item recast timers: a kept timer gives way to the zone-in item header the server cleared") {
+    // Client::ClearItemRecast sends no OP_ItemRecastDelay: the next zone's item header (0) is the only word of it.
+    constexpr std::uint32_t recast_type = 14;
+    const auto slot = ItemSlot::possessions(24, 2);
+    Item insignia = make_item(1100, "Fellowship Registration Insignia", 24);
+    insignia.effects[kEffectClick].effect = 7618;
+    insignia.effects[kEffectClick].extra[2] = 900;
+    insignia.effects[kEffectClick].extra[3] = recast_type;
+    Item bag = make_item(1101, "Backpack", 24);
+    bag.item_class = 1;
+    bag.bag_slots = 4;
+    bag.contents.push_back({2, insignia});
+
+    Rig rig(with_items({bag}));
+    auto& conn = rig.conn;
+    auto& server = rig.server;
+    REQUIRE(rig.to_zone());
+    ByteWriter recast;
+    recast.le<std::uint32_t>(900);
+    recast.le<std::uint32_t>(recast_type);
+    recast.zeros(4);
+    server.request_zone_change(1, 0.0f, 0.0f, 0.0f);
+    server.zone.send_reliable(AppPacket(to_wire(Op::ItemRecastDelay), recast.take()));
+    REQUIRE(rig.until([&] { return conn.item_recast_type_timer(recast_type) != 0; }));
+    REQUIRE(server.zone_entries == 1);
+    REQUIRE(rig.until([&] { return server.zone_entries == 2 && conn.state() == ConnectionState::InZone; }));
+    const Item* arrived = conn.inventory().at(slot);
+    REQUIRE(arrived);
+    CHECK(arrived->last_cast_time == 0);
+    CHECK(conn.item_recast_type_timer(recast_type) == 0);
+    CHECK(conn.item_recast_timer(arrived) == 0);
 }
 
 TEST_CASE("item clicks: CastSpell's attune and CanUseItem checks refuse quietly (@0x43b088, @0x43b0b6)") {
@@ -574,6 +612,49 @@ TEST_CASE("item clicks: the reply casts without OP_CastSpell; the server cast it
     const auto ready_at = conn.item_recast_timer(timed);
     CHECK(ready_at >= before + 90);
     CHECK(ready_at <= static_cast<std::uint32_t>(std::time(nullptr)) + 90);
+}
+
+TEST_CASE("item clicks: a linked item's cast end leaves its timer to the server's OP_ItemRecastDelay") {
+    std::vector<std::string> f(237, "0");
+    f[0] = "500";
+    f[1] = "Test Click";
+    f[9] = "100";
+    f[86] = "254";
+    f[98] = "6";
+    f[213] = "1";
+    f[214] = "1";
+    std::string line;
+    for (std::size_t i = 0; i < f.size(); ++i) line += (i ? "^" : "") + f[i];
+    auto table = std::make_shared<game::SpellTable>();
+    REQUIRE(table->parse(line) == 1);
+    Item linked = make_item(1302, "Linked Clicky", 28);
+    linked.effects[kEffectClick].effect = 500;
+    linked.effects[kEffectClick].type = 1;
+    linked.effects[kEffectClick].extra[1] = 3000; // a 3 s item cast time
+    linked.effects[kEffectClick].extra[2] = 90;
+    linked.effects[kEffectClick].extra[3] = 5; // recast type 5
+    Rig rig(with_items({linked}));
+    auto& conn = rig.conn;
+    REQUIRE(rig.to_zone());
+    conn.set_spell_table_for_test(table);
+    conn.right_click_item(linked.slot);
+    REQUIRE(rig.until([&] { return MockEqServer::count(rig.server.zone_log, Op::ItemVerifyRequest) == 1; }));
+    conn.receive_zone_packet_for_test(encode(ItemVerifyReply{linked.slot, 0, 0}));
+    rig.run_for(std::chrono::milliseconds(30));
+    REQUIRE(conn.spell_state().casting.casting());
+    const Item* timed = conn.inventory().at(linked.slot);
+    REQUIRE(timed);
+    // No full-length timer of its own: a recast focus shortens the server's (Client::SetItemRecastTimer).
+    conn.receive_zone_packet_for_test(encode(MemorizeSpell{game::kItemGem, 500, kMemSpellBar}));
+    CHECK(conn.item_recast_timer(timed) == 0);
+    ByteWriter recast;
+    recast.le<std::uint32_t>(60); // 90 less a 30 s focus
+    recast.le<std::uint32_t>(5);
+    recast.zeros(4);
+    const auto before = static_cast<std::uint32_t>(std::time(nullptr));
+    conn.receive_zone_packet_for_test(AppPacket(to_wire(Op::ItemRecastDelay), recast.take()));
+    CHECK(conn.item_recast_timer(timed) >= before + 60);
+    CHECK(conn.item_recast_timer(timed) <= static_cast<std::uint32_t>(std::time(nullptr)) + 60);
 }
 
 TEST_CASE("auto inventory: worn stacks first, then a worn slot by the class check alone (AutoInventoryCursorItem)") {

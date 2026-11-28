@@ -2331,6 +2331,9 @@ public:
     // PcZoneClient_ResetAllItemRecastTimers @0x583640 (opcode 0x73ac, which EQEmu never sends): the own timers of
     // the 34 possessions slots' items and of the items directly in the bags there, then the 100 type timers.
     void reset_all_item_recast_timers();
+    // Hailstone: the zone-in inventory's item headers settle the type timers init_spells_from_profile kept
+    // through a zone change (docs/mechanics.md "Item recast timers").
+    void settle_kept_item_recast_timers();
     std::uint32_t item_recast_type_timer(std::int32_t type) const {
         return static_cast<std::uint32_t>(type) < item_recast_timers_.size()
                    ? item_recast_timers_[static_cast<std::size_t>(type)].ready : 0;
@@ -3384,6 +3387,7 @@ private:
     struct ItemRecastTimer {
         std::uint32_t ready = 0; // Unix seconds
         bool from_server = false;
+        bool kept = false; // kept through a zone change until the zone-in item headers settle it
     };
     std::array<ItemRecastTimer, 100> item_recast_timers_{}; // PcBase +0x6a5c
     void system(std::uint32_t eqstr, std::vector<std::string> args = {}, std::uint32_t color = 0);

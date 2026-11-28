@@ -45,8 +45,18 @@ std::string key(std::size_t n) { return std::format("chatfilter.name{}", n); }
 
 void ChatTextFilters::load(Config& config) {
     config_ = &config;
+    read();
+}
+
+void ChatTextFilters::sync() {
+    if (config_ && config_->refresh()) read();
+}
+
+void ChatTextFilters::read() {
+    const Config& config = *config_;
     enabled_ = config.get_bool("chatfilter.enabled", true);
     names_.clear();
+    stored_ = 0;
     for (std::size_t n = 1;; ++n) {
         auto v = config.get(key(n));
         if (!v) break;
@@ -71,6 +81,7 @@ void ChatTextFilters::changed() {
 }
 
 void ChatTextFilters::set_enabled(bool on) {
+    sync();
     if (enabled_ == on) return;
     enabled_ = on;
     changed();
@@ -78,6 +89,7 @@ void ChatTextFilters::set_enabled(bool on) {
 
 bool ChatTextFilters::add(std::string_view text) {
     if (text.empty()) return false;
+    sync();
     if (std::any_of(names_.begin(), names_.end(), [&](const std::string& s) { return iequal(s, text); })) return false;
     names_.emplace_back(text);
     changed();
@@ -85,6 +97,7 @@ bool ChatTextFilters::add(std::string_view text) {
 }
 
 bool ChatTextFilters::remove(std::string_view text) {
+    sync();
     auto it = std::find_if(names_.begin(), names_.end(), [&](const std::string& s) { return iequal(s, text); });
     if (it == names_.end()) return false;
     names_.erase(it);
@@ -93,6 +106,7 @@ bool ChatTextFilters::remove(std::string_view text) {
 }
 
 void ChatTextFilters::clear() {
+    sync();
     names_.clear();
     changed();
 }

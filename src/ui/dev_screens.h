@@ -492,7 +492,7 @@ struct ChatLine {
     std::vector<std::string> group_messages; // nonempty when text is the title of a collapsible chat group
     bool group_expanded = false;
     bool from_code = false; // Hailstone: a plugin's or script's own line (net::ChatEvent::from_code)
-    int route = -1;         // Hailstone: the chat channel it goes to instead of its colour's (net::ChatEvent::route)
+    int route = -1;         // Hailstone: the chat channel it goes to instead of its colour's (game::chat_channel_of_message)
 
     std::string group_label() const;
 };

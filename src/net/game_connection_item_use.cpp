@@ -5,12 +5,14 @@
 #include "net/game_connection.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
 #include <format>
 #include <glm/geometric.hpp>
+#include <optional>
 
 #include "core/log.h"
 #include "core/wrap_math.h"
@@ -420,6 +422,32 @@ void GameConnection::reset_all_item_recast_timers() {
         for (auto& c : item->contents) c.item.last_cast_time = 0;
     }
     item_recast_timers_.fill({});
+}
+
+void GameConnection::settle_kept_item_recast_timers() {
+    // Stock EQEmu sends each carried item's ready time for its recast type in the item header (shareddb.cpp
+    // GetInventory, rof2.cpp SerializeItem), and 0 once the server cleared it: Client::ClearItemRecast sends no
+    // OP_ItemRecastDelay. So a carried item of a kept type says what the timer is now; with none, it stays.
+    std::array<std::optional<std::uint32_t>, 100> header{};
+    auto look = [&](const Item& item) {
+        const auto& click = item.effects[kEffectClick];
+        const auto type = click.recast_type();
+        if (click.recast_delay() == 0 || type < 0 || static_cast<std::size_t>(type) >= header.size()) return;
+        auto& h = header[static_cast<std::size_t>(type)];
+        h = std::max(h.value_or(0u), item.last_cast_time);
+    };
+    for (std::int16_t slot = 0; slot <= kSlotCursor; ++slot) {
+        if (const Item* carried = inventory_.at(ItemSlot::possessions(slot))) {
+            look(*carried);
+            for (const auto& child : carried->contents) look(child.item);
+        }
+    }
+    for (std::size_t i = 0; i < item_recast_timers_.size(); ++i) {
+        auto& timer = item_recast_timers_[i];
+        if (!timer.kept) continue;
+        if (header[i]) timer = {*header[i], *header[i] != 0, false};
+        timer.kept = false;
+    }
 }
 
 ItemSlot GameConnection::cast_item_slot() const {

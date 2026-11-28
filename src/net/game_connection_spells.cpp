@@ -142,10 +142,13 @@ void GameConnection::init_spells_from_profile(bool zone_reentry) {
     for (std::size_t i = 0; i < item_recast_timers_.size(); ++i) {
         auto& timer = item_recast_timers_[i];
         const auto reported = i < profile_->item_recast_timers.size() ? profile_->item_recast_timers[i] : 0u;
-        // EQEmu zeros the RoF2 profile's linked item timers. Keep active server timers across a zone
-        // handoff if the new profile has no value for them, and discard locally estimated timers.
+        // Hailstone (a deliberate difference): the original copies the profile's timers. EQEmu sends them as
+        // zeros, so a zero keeps an active timer the server sent this character until the zone-in item headers
+        // settle it (settle_kept_item_recast_timers); a timer only estimated here is dropped.
         if (reported != 0 || !zone_reentry || !timer.from_server || timer.ready <= now_unix)
-            timer = {reported, reported != 0};
+            timer = {reported, reported != 0, false};
+        else
+            timer.kept = true;
     }
     // PcClient_ApplyBaseProfileData @0x5789b0: the discipline and linked spell timers 0..19 as they are.
     spells_.discipline_ready.fill(0);
@@ -756,12 +759,16 @@ public:
     }
     std::uint32_t item_ready_time() override { return item_ ? item_->last_cast_time : 0; }
     void set_item_ready_time(std::uint32_t ready, bool) override {
+        // The original adds the recast seconds to EQ time (ms), not to the inventory's clock; the timer is kept here
+        // on the Unix clock instead (a deliberate difference). Only for an unlinked item (type outside 0..99): for a
+        // linked one EQEmu sends OP_ItemRecastDelay with the recast its focus shortened (Client::SetItemRecastTimer),
+        // which a full-length timer here would outlast. An unlinked item gets no packet, so its timer takes the
+        // listed recast, as the original's instant clicks do; a recast focus is not applied (docs/unknowns.md).
+        if (!item_) return;
+        const auto type = item_->effects[kEffectClick].recast_type();
+        if (type >= 0 && type < 100) return;
         const auto now_unix = static_cast<std::uint32_t>(std::time(nullptr));
-        if (item_ && twist_.item_recast_timer(item_) <= now_unix) {
-            // The spell handler adds recast seconds to its EQ-time argument. Keep that offset on the
-            // inventory's Unix clock and leave an already active server cooldown alone.
-            item_->last_cast_time = now_unix + (ready - eq_now_);
-        }
+        if (twist_.item_recast_timer(item_) <= now_unix) item_->last_cast_time = now_unix + (ready - eq_now_);
     }
     bool is_valid_spell_id(std::int32_t id) override { return game::is_spell_id(static_cast<std::uint32_t>(id)); }
     std::optional<std::pair<std::int32_t, std::int32_t>> spell_times(std::int32_t id) override {

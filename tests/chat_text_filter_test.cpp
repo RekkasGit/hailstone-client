@@ -5,6 +5,7 @@
 
 #include "core/config.h"
 #include "mq/chat_text_filter.h"
+#include "scratch_dir.h"
 
 using hailstone::Config;
 using hailstone::mq::ChatTextFilters;
@@ -72,4 +73,32 @@ TEST_CASE("/filter name: the texts are kept in the shared settings, read back in
     // Every character's: hailstone.ini keeps them, as MacroQuest.ini does.
     CHECK(Config::is_shared_key("chatfilter.name1"));
     CHECK(Config::is_shared_key("chatfilter.enabled"));
+}
+
+TEST_CASE("/filter name: two clients of a box set each keep the other's changes") {
+    hailstone::test::ScratchDir scratch("chat_text_filter_box");
+    const auto file = scratch.path() / "hailstone.ini";
+    Config a, b;
+    a.load(file);
+    b.load(file);
+    ChatTextFilters fa, fb;
+    fa.load(a);
+    fb.load(b);
+    fa.set_on_change([&] { a.save(file); });
+    fb.set_on_change([&] { b.save(file); });
+    // (hailstone.ini trims a value's trailing blanks, as MacroQuest.ini's profile reads do.)
+    CHECK(fa.add("*beams a smile at"));
+    CHECK(fb.add("You give")); // b loaded before a's add, and does not write it over
+    CHECK(fb.names() == std::vector<std::string>{"*beams a smile at", "You give"});
+    CHECK_FALSE(fa.add("you give")); // already listed by b
+    CHECK(fa.remove("*beams a smile at"));
+    fb.set_enabled(false);
+    Config back;
+    back.load(file);
+    ChatTextFilters fback;
+    fback.load(back);
+    CHECK(fback.names() == std::vector<std::string>{"You give"});
+    CHECK_FALSE(fback.enabled());
+    // Config::refresh: nothing new on disk, nothing read.
+    CHECK_FALSE(back.refresh());
 }
