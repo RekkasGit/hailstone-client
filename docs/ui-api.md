@@ -549,12 +549,19 @@ API 1.13 adds:
   `hs.ChatSetTextFiltersOn`, `hs.ChatAddTextFilter` and `hs.ChatRemoveTextFilter`): `/filter name on|off`, `add` and
   `remove`. Adding gives false for an empty text, `"*"` alone (it would hide every line) or one already listed, and removing false for one not listed (case
   ignored). The texts are shared by every character.
+- For the Hotbar Manager, in `hs.UI.hotbars`: `PageInfo(bar, page, slot [, into])` (any page's slot, without turning
+  the bar), `ActionSpec(bar, page, slot)` (a slot's exact contents, to stage a move) and `SwapActions(moves [,
+  validateOnly])` (staged slot moves, checked against those contents and saved at once); `Paging(bar)`,
+  `SetPaging(bar, rules)` and `Context()` (Hailstone's paging rules and the state they test); `SetSetting(bar, name,
+  value)` (a stock bar setting, as the bar's menu sets it); `FlushLayout()` and `ui.FlushSettings()` (the
+  character's layout and pack settings written now); and `Bindings(op, ...)` (the manager's key binding draft).
+  `SetPaging`, `SetSetting` and `FlushLayout` need the commands capability and `SwapActions` the actions one;
+  `FlushLayout`, `ui.FlushSettings` and `Bindings` answer only the built-in interface.
+- The `outOfRange` field of `API.hotbars.Info` and `API.hotbars.PageInfo`: true when a spell gem's known recipient
+  is nearer than its minimum or farther than its maximum range. It is false for unknown recipients, non-spell
+  actions and self or ground-targeted spells. The cue only affects appearance.
 
 Check `API.version.minor >= 13` (or feature-check the method) before relying on them.
-
-Hotbar Manager consumers can read `outOfRange` from `API.hotbars.Info` and `API.hotbars.PageInfo`. It reports
-minimum or maximum distance for a spell gem whose recipient the client knows. It is false for unknown recipients,
-non-spell actions and self or ground-targeted spells. The cue only affects appearance.
 
 ## Service policy and observed identities
 

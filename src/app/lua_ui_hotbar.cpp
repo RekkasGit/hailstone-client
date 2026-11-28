@@ -335,6 +335,8 @@ int HotBarSetSetting(lua_State* L) {
     return 1;
 }
 
+// rules = hs.UI.hotbars.Paging(bar)   -- Hailstone's paging rules, 1-based pages: defaultPage, shiftPage, ctrlPage,
+// altPage, combatPage, petPage (0: off), and basePage (the page picked by hand) and effectivePage (shown now).
 int HotBarPaging(lua_State* L) {
     auto* host = static_cast<UiHost*>(lua_touserdata(L, lua_upvalueindex(1)));
     const int bar = held_index(luaL_checkinteger(L, 1));
@@ -353,6 +355,7 @@ int HotBarPaging(lua_State* L) {
     return 1;
 }
 
+// hs.UI.hotbars.SetPaging(bar, rules)   -- sets the paging rules (Paging's fields), saved to the character's UI.ini.
 int HotBarSetPaging(lua_State* L) {
     auto* host = static_cast<UiHost*>(lua_touserdata(L, lua_upvalueindex(1)));
     const int bar = held_index(luaL_checkinteger(L, 1));
@@ -405,6 +408,7 @@ int HotBarSetPaging(lua_State* L) {
     return 0;
 }
 
+// context = hs.UI.hotbars.Context()   -- what the paging rules test now: shift, ctrl, alt, combat, pet, target.
 int HotBarContext(lua_State* L) {
     auto* host = static_cast<UiHost*>(lua_touserdata(L, lua_upvalueindex(1)));
     lua_createtable(L, 0, 6);

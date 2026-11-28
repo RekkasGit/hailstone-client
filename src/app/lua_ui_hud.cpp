@@ -8,6 +8,9 @@
 #include <chrono>
 #include <cmath>
 #include <ctime>
+#include <iterator>
+#include <utility>
+#include <vector>
 
 #include <imgui.h>
 
@@ -1063,15 +1066,28 @@ private:
 static bool hot_spell_out_of_range(const net::GameConnection& conn, const game::SpellData& spell) {
     // Only cue a known recipient. Types that choose the caster, a ground point or an NPC's owner need their own
     // target resolution. The distance and PC focus cap are the ones used by the cast checks.
-    const bool pet = spell.target_type == game::kTargetPet || spell.target_type == 38;
-    const bool directed = game::target_type_requires_target(spell.target_type) && spell.target_type != 47;
+    const bool pet = spell.target_type == game::kTargetPet || spell.target_type == game::kTargetSummonedPet;
+    const bool directed =
+        game::target_type_requires_target(spell.target_type) && spell.target_type != game::kTargetPetMaster;
     if (conn.zone_change_pending() || (!pet && !directed) || !std::isfinite(spell.range) || spell.range <= 0) return false;
     const auto& world = conn.world();
     const game::Spawn* caster = world.player();
     const game::Spawn* target = find_spawn(world, pet ? conn.pets().focused : conn.target());
     if (!caster || !target) return false;
     const float distance = game::player_distance(&caster->position, &target->position, 0.0f);
-    const float range = std::min(spell.range * 5.0f, spell.range + static_cast<float>(conn.spell_range_focus(spell)));
+    // The focus once a frame per spell: every bar showing the gem asks, and the focus lookup is not free.
+    static int memo_frame = -1;
+    static std::vector<std::pair<std::uint32_t, std::int32_t>> memo;
+    if (memo_frame != ImGui::GetFrameCount()) {
+        memo_frame = ImGui::GetFrameCount();
+        memo.clear();
+    }
+    auto it = std::find_if(memo.begin(), memo.end(), [&](const auto& m) { return m.first == spell.id; });
+    if (it == memo.end()) {
+        memo.emplace_back(spell.id, conn.spell_range_focus(spell));
+        it = std::prev(memo.end());
+    }
+    const float range = std::min(spell.range * 5.0f, spell.range + static_cast<float>(it->second));
     return distance < spell.min_range || distance > range;
 }
 

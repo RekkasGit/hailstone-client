@@ -1765,7 +1765,8 @@ int HotButtonInfoFn(lua_State* L) {
     return 1;
 }
 
-// info = hs.UI.hotbars.PageInfo(bar, page, slot [, into]); all three indices are 1-based.
+// ok = hs.UI.hotbars.FlushLayout()   -- the built-in interface only: the character's stock layout (UI.ini) written
+// now; false when it could not be (its changes stay pending).
 int HotBarFlushLayout(lua_State* L) {
     auto& model = Impl::of(L);
     if (!model.host.trusted_ui || !ui::lua::LuaUi::caller_tag().empty()) {
@@ -1777,6 +1778,7 @@ int HotBarFlushLayout(lua_State* L) {
     return 1;
 }
 
+// info = hs.UI.hotbars.PageInfo(bar, page, slot [, into]); all three indices are 1-based.
 int HotButtonPageInfoFn(lua_State* L) {
     auto& host = Impl::of(L).host;
     const int bar = held_index(luaL_checkinteger(L, 1));

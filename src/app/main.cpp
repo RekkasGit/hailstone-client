@@ -39,7 +39,6 @@
 #include "core/asset_folder.h"
 #include "core/config.h"
 #include "core/game_dir.h"
-#include "ui/ui_textures.h"
 #include "core/log.h"
 #include "core/wipe.h"
 #include "game/scene_fog.h"
@@ -78,6 +77,7 @@
 #include "core/ini_file.h"
 #include "ui/imgui_layer.h"
 #include "ui/item_windows.h"
+#include "ui/ui_textures.h"
 
 namespace {
 

@@ -192,7 +192,7 @@ int ClientApp::run() {
         ui_.set_mouse_locked(ui_mouse_locked(conn_ && screen_ == Screen::InGame, conn_ && conn_->interface_locked(),
                                              zone_settling(), automation_ && automation_->plugin_consent().has_value()));
         if (actions_ui_ && (screen_ != Screen::InGame || !player_ready_ || zone_settling()))
-            actions_ui_->cancel_hotbar_bindings();
+            actions_ui_->discard_hotbar_bindings();
         ui_.new_frame();
         update_lap.mark("gamepad, UI new frame");
         // The boats move first: the player is carried by, and collides with, a boat where it is drawn this frame.

@@ -176,7 +176,7 @@ local function bar(index)
   end
 
   opts.menu = function()
-    if ui.MenuItem("Hotbar Manager") then state.open(index) end
+    if binds.available() and ui.MenuItem("Hotbar Manager") then state.open(index) end
     if ui.MenuItem("Lock bar buttons", config.buttonsLocked) then state.update(index, "buttonsLocked", not config.buttonsLocked) end
     if ui.MenuItem("Lock all positions", settings.positionsLocked) then state.setGlobal("positionsLocked", not settings.positionsLocked) end
     if ui.MenuItem("Lock all buttons", settings.buttonsLocked) then state.setGlobal("buttonsLocked", not settings.buttonsLocked) end

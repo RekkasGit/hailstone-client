@@ -2312,3 +2312,37 @@ end
     }
     ImGui::DestroyContext(ctx);
 }
+
+TEST_CASE("UI packs (modern): an untrusted pack built on Modern keeps the bar's key text and has no Hotbar Manager") {
+    const auto source = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    test::ScratchDir scratch("ui_pack_hotbar_untrusted");
+    const auto dir = scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(source, dir / "modern", fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    Config config;
+    app::ActionsUi actions(config, dir / "hailstone.ini");
+    Session s(dir, "modern");
+    s.host.actions = &actions;
+    s.host.hot_buttons = &actions.hot_buttons();
+    s.frames(1);
+    auto* lua = s.lua.state();
+    auto check_lua = [lua](const char* script) {
+        if (luaL_dostring(lua, script) != LUA_OK) { FAIL(lua_tostring(lua, -1)); }
+    };
+    // The built-in interface: the bindings' text, even an unbound slot's "".
+    check_lua(R"lua(
+        local B = dofile('lib/hotbar_manager_bindings.lua')
+        assert(B.available())
+        assert(type(B.key(1, 1, 1)) == 'string')
+    )lua");
+    // One Hailstone does not ship: no bindings, so the bar falls back to the window's key text (nil, not "").
+    s.host.trusted_ui = false;
+    check_lua(R"lua(
+        local B = dofile('lib/hotbar_manager_bindings.lua')
+        assert(not B.available())
+        assert(B.key(1, 1, 1) == nil and B.key(1, 1, 2) == nil)
+    )lua");
+}

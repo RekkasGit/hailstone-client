@@ -27,7 +27,10 @@ namespace hailstone::game {
 inline constexpr int kHotBars = 10, kHotPages = 10, kHotButtons = 12;
 inline constexpr int kSocialPages = 10, kSocialButtons = 12, kSocialLines = 5;
 
-// The starting and override pages are zero-based. An override of -1 is disabled. The priority follows the
+// Hailstone extension (docs/layout.md "Modern Hotbar Manager"): a bar's starting page and the pages it shows while
+// Shift, Ctrl or Alt is held, in combat or with a pet. RoF2's bars change page only by hand; with the defaults
+// (start 0, no override) a bar behaves as RoF2's. The rules are kept in the character's UI.ini and apply in every
+// pack. The starting and override pages are zero-based. An override of -1 is disabled. The priority follows the
 // context array: Shift, Ctrl, Alt, combat, pet. A manual page remains the base while a rule is active.
 struct HotBarPagingRules {
     int start = 0;

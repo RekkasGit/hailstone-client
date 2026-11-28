@@ -87,7 +87,7 @@ bool ActionsUi::swap_hot_button_actions(std::span<const ActionSwap> moves, bool 
     std::error_code ec;
     const bool existed = std::filesystem::exists(char_ini_path_, ec);
     IniFile disk;
-    if (ec || (existed && !disk.load(char_ini_path_)) || disk.to_string() != char_ini_.to_string()) {
+    if (ec || (existed && !disk.load(char_ini_path_, kCharIniWhitespace)) || disk.to_string() != char_ini_.to_string()) {
         error = "The character's hotbutton file changed. Review the moves after reloading it.";
         return false;
     }
