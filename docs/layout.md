@@ -279,6 +279,32 @@ size of 8 to 10 through a profile switch, a Hailstone extension past RoF2's 0 to
 resets it to 3. Names use up to 48 ASCII letters, numbers,
 spaces, hyphens or underscores and match without regard to case.
 
+#### Modern Hotbar Manager
+
+Open **Hotbar Manager** in the Modern EQ menu or a hotbar's frame menu. Selecting a bar in the sidebar outlines
+and labels it on the HUD. **Place bars** gives each enabled bar a handle, including those hidden by a condition.
+Drag a handle or focus it and use the arrow keys. Hold Shift to bypass grid snapping. **Alignment** also accepts
+signed offsets in logical pixels from a screen anchor, with center and reset controls.
+
+**Lock positions** protects placement during ordinary use. **Place bars** temporarily permits placement edits and
+restores the lock on return. A bar's legacy **Lock layout** remains a separate hard lock. **Lock buttons** protects
+action movement and editing. Locked and conditionally hidden bars can still be activated with their bound keys.
+
+In **Key bindings**, hover or focus a button and press a chord. The corresponding slot is outlined on the HUD.
+The page picker shows the action at that location. Each slot has a Primary and an Alternate assignment shared
+by all ten pages. If a key is already assigned, move it, keep both assignments or cancel. **Clear assignment**
+removes the selected binding. Escape cancels the pending assignment or exits binding mode.
+
+**General Settings**, **Visibility** and **Text Style** control the frame, buttons and labels, including when the
+bar appears or fades. The combat, pet, and target buttons in **Live preview** let you try those conditions. In
+**Paging**, the first matching temporary rule wins in the order Shift, Ctrl, Alt, combat and pet. Release the
+modifier or leave the state to return to the latest manually selected page. Reducing the visible button count
+preserves the actions and keys of every slot.
+
+**Apply changes** saves the draft to this character. **Revert** restores the last applied values. Hotbar layout
+copies in this manager store the bars' appearance, visibility, paging and positions, separate from full interface
+Layout Profiles, Hotbutton Sets and key assignments. Copies are kept in the character's `ui-modern.txt` file.
+
 #### Quest preferences
 
 The modern UI's quest state (tracked IDs, tracker visibility, collapsed quests, journal category and section:

@@ -75,7 +75,7 @@ void ClientApp::key_command(const game::KeyMap::Event& e) {
     // __ExecuteCmd case 32: HOT1_1 .. HOT10_12, CHotButtonWnd::DoHotButton on bar (command - 37) / 12.
     if (cmd >= static_cast<int>(C::HOT1_1) && cmd <= static_cast<int>(C::HOT10_12)) {
         const int i = cmd - static_cast<int>(C::HOT1_1);
-        actions_ui_->hot_button(*conn_, ch, ability_view(), i / 12, i % 12);
+        actions_ui_->hot_button(*conn_, ch, ability_view(), i / 12, i % 12, false, e.key);
         return;
     }
     // Case 33: HOTPAGE1_1 .. HOTPAGE10_10, bar (command - 157) / 10's page.

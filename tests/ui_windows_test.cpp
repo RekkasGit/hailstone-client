@@ -2512,10 +2512,73 @@ TEST_CASE("Hot bar: the modern UI only drags buttons when its layout is unlocked
     CHECK_FALSE(r.t.host.cursor_button);
 
     REQUIRE(r.lua->set_setting("hud.lockLayout.HotButtonWnd", "0"));
+    REQUIRE(r.lua->set_setting("hud.hotbar.global.buttonsLocked", "1"));
+    drag();
+    CHECK(store.current(0, 0).type == game::HotButtonType::MenuButton);
+    CHECK(store.current(0, 1).empty());
+    CHECK_FALSE(r.t.host.cursor_button);
+    REQUIRE(r.lua->set_setting("hud.hotbar.global.buttonsLocked", "0"));
     drag();
     CHECK(store.current(0, 0).empty());
     CHECK(store.current(0, 1).type == game::HotButtonType::MenuButton);
     CHECK_FALSE(r.t.host.cursor_button);
+}
+
+TEST_CASE("Hotbar Manager: an overlapping handle finds and moves the selected hidden bar in a draft") {
+    RolePackRig r("modern", {"hotbuttons.lua"});
+    game::HotButtonStore store;
+    r.t.host.hot_buttons = &store;
+    r.t.api->show("HotButtonWnd", true);
+    r.t.api->show("HotButtonWnd6", false);
+    REQUIRE(r.lua->set_setting("hud.pos.HotButtonWnd", "260,680"));
+    REQUIRE(r.lua->set_setting("hud.pos.HotButtonWnd6", "260,710"));
+    r.frames(3);
+    REQUIRE(r.run(R"lua(
+      H = dofile("lib/hotbar_manager_state.lua")
+      H.begin()
+      H.selected = 6
+      H.beginPlacement()
+      H.setGlobal("positionsLocked", true)
+      H.setGlobal("snap", false)
+      return true
+    )lua") == "true");
+    r.frames(3);
+    ImGuiWindow* handle = ImGui::FindWindowByName("###hotbar_placement_6");
+    REQUIRE(handle);
+    REQUIRE(handle->Active);
+    const auto pos = handle->Pos;
+    auto& io = ImGui::GetIO();
+    io.AddMousePosEvent(pos.x + handle->Size.x / 2, pos.y + handle->Size.y / 2);
+    r.frames(2);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    r.frames(1);
+    io.AddMousePosEvent(io.MousePos.x + 48, io.MousePos.y + 32);
+    r.frames(3);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    r.frames(2);
+    CHECK(handle->Pos.x == doctest::Approx(pos.x + 48));
+    CHECK(handle->Pos.y == doctest::Approx(pos.y + 32));
+    CHECK(r.run("local b = H.bar(6); return H.selected == 6 and b.anchor == 1 and not b.enabled") == "true");
+    CHECK(r.lua->setting("hud.pos.HotButtonWnd6") == "260,710");
+    REQUIRE(r.run("H.endPlacement(false); return H.bar(6).anchor") == "0");
+    r.frames(2);
+    CHECK_FALSE(handle->Active);
+
+    store.current(5, 0) = {game::HotButtonType::MenuButton, 4, -1, -1, "0000000000000000", 0, "Test"};
+    REQUIRE(r.run(R"lua(
+      H.open(6)
+      H.update(6, 'enabled', true)
+      H.update(6, 'opacity', 35)
+      local draw = ui.DrawText
+      ui.DrawText = function(x, y, r, g, b, a, text, ...)
+        if text == 'Hotbar 6' then labelAlpha = ui.GetStyleAlpha() end
+        if text == 'Test' then tileAlpha = ui.GetStyleAlpha() end
+        return draw(x, y, r, g, b, a, text, ...)
+      end
+      return true
+    )lua") == "true");
+    r.frames(2);
+    CHECK(r.run("return labelAlpha == 1 and math.abs(tileAlpha - .35) < .001") == "true");
 }
 
 TEST_CASE("hs.PlaySoundTest: asks the host to play an Individual Sounds option and reports whether it knew it") {

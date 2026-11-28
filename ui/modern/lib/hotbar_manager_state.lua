@@ -1,0 +1,507 @@
+if modernHotbarManagerState then return modernHotbarManagerState end
+
+local API = hs.UI
+local layout = dofile("lib/hotbar_layout.lua")
+local State = { selected = 1 }
+
+State.anchors = { "Top left", "Top center", "Top right", "Middle left", "Center", "Middle right",
+  "Bottom left", "Bottom center", "Bottom right" }
+State.visibility = { "Always", "In combat", "Out of combat", "Pet present", "No pet" }
+State.targets = { "Any target state", "Has target", "No target" }
+State.textKinds = { "Key labels", "Action names", "Stack counts" }
+State.textCorners = { "Top right", "Top left", "Bottom right", "Bottom left" }
+State.tooltipPolicies = { "Always", "Out of combat", "Never" }
+State.rangeCues = { "Hotkey color", "Tint button", "None" }
+
+local SLOT_COUNT, BAR_COUNT = 12, 10
+local PROFILE = "hotbarManager.profile."
+local stock = { scale = "PercentSize", keys = "ShowKeyMap", spinner = "ShowSpinner" }
+local pageFields = { "defaultPage", "shiftPage", "ctrlPage", "altPage", "combatPage", "petPage" }
+local fields = {
+  { "enabled", false }, { "scale", 100, 40, 175 }, { "gap", 4, 0, 16 }, { "count", SLOT_COUNT, 1, SLOT_COUNT },
+  { "rows", 1, 1, SLOT_COUNT }, { "grid", true }, { "keys", true }, { "actionText", false },
+  { "counts", true }, { "frame", true }, { "borders", true }, { "zoom", false }, { "spinner", true },
+  { "tooltip", true }, { "clickThrough", false }, { "opacity", 100, 10, 100 }, { "fade", false },
+  { "fadeOpacity", 35, 0, 100 }, { "fadeDelay", 350, 0, 2000 },
+  { "showIn", State.visibility[1], State.visibility }, { "targetRule", State.targets[1], State.targets },
+  { "defaultPage", 1, 1, 10 }, { "shiftPage", 0, 0, 10 }, { "ctrlPage", 0, 0, 10 }, { "altPage", 0, 0, 10 },
+  { "combatPage", 0, 0, 10 }, { "petPage", 0, 0, 10 }, { "anchor", 0, 0, 9 },
+  { "x", 0, -32000, 32000 }, { "y", 0, -32000, 32000 }, { "flipSlots", false }, { "flipRows", false },
+}
+local globalFields = {
+  { "positionsLocked", false }, { "buttonsLocked", false }, { "snap", true }, { "snapSize", 8, 4, 16 },
+  { "tooltipPolicy", State.tooltipPolicies[1], State.tooltipPolicies },
+  { "rangeCue", State.rangeCues[3], State.rangeCues },
+}
+local textFields = {
+  { "textSize", 10, 8, 16 }, { "textColor", "#fff3d6" }, { "textAnchor", State.textCorners[1], State.textCorners },
+  { "outline", true },
+}
+local textDefaults = {
+  [State.textKinds[1]] = { textSize = 10, textColor = "#fff3d6", textAnchor = "Top right", outline = true },
+  [State.textKinds[2]] = { textSize = 8, textColor = "#edf2fa", textAnchor = "Bottom left", outline = true },
+  [State.textKinds[3]] = { textSize = 10, textColor = "#edf2fa", textAnchor = "Bottom right", outline = true },
+}
+local pageKey = {}
+for _, key in ipairs(pageFields) do pageKey[key] = true end
+local geometryFields = { "scale", "gap", "count", "rows", "spinner", "anchor", "x", "y", "flipSlots", "flipRows" }
+
+local draft, baseline, placement
+local frame, bars, globals = nil, {}, nil
+local changed = false
+
+local function copy(t)
+  local out = {}
+  for k, v in pairs(t) do out[k] = type(v) == "table" and copy(v) or v end
+  return out
+end
+
+local function equal(left, right)
+  for k, v in pairs(left) do
+    local w = right[k]
+    if type(v) == "table" then
+      if type(w) ~= "table" or not equal(v, w) then return false end
+    elseif v ~= w then return false end
+  end
+  for k in pairs(right) do if left[k] == nil then return false end end
+  return true
+end
+
+local function normalize(value, definition, fallback)
+  if value == nil or value == "" then return fallback end
+  if type(fallback) == "boolean" then
+    if value == true or value == 1 or value == "1" then return true end
+    if value == false or value == 0 or value == "0" then return false end
+  elseif type(fallback) == "number" then
+    local number = tonumber(value)
+    if number and number == number then return math.max(definition[3], math.min(definition[4], math.floor(number))) end
+  elseif definition[1] == "textColor" then
+    if type(value) == "string" and value:match("^#%x%x%x%x%x%x$") then return value end
+  else
+    for _, option in ipairs(definition[3]) do if value == option then return value end end
+  end
+  return fallback
+end
+
+local function encoded(value)
+  if type(value) == "boolean" then return value and "1" or "0" end
+  return tostring(value)
+end
+
+function State.window(index)
+  return index == 1 and "HotButtonWnd" or ("HotButtonWnd" .. index)
+end
+
+function State.hardLocked(index)
+  return ui.GetSetting("hud.lockLayout." .. State.window(index)) == "1"
+end
+
+local function keyFor(index, key)
+  return "hud.hotbar." .. index .. "." .. key
+end
+
+local function loadBar(index)
+  local result, authored = { textStyles = {} }, {}
+  local legacy = layout.legacy(index)
+  local paging = API.hotbars.Paging and API.hotbars.Paging(index) or {}
+  for _, definition in ipairs(fields) do
+    local key, default = definition[1], definition[2]
+    local value = legacy[key]
+    if pageKey[key] then value = paging[key] end
+    if value == nil then value = default end
+    local extended = not stock[key] and not pageKey[key] and key ~= "enabled"
+    local saved = extended and ui.GetSetting(keyFor(index, key), "") or ""
+    result[key] = normalize(saved, definition, value)
+    authored[key] = saved ~= ""
+  end
+  if not authored.rows then result.rows = math.ceil(result.count / math.max(1, legacy.columns or SLOT_COUNT)) end
+  result.rows = math.min(result.count, result.rows)
+  if not authored.rows then result.legacyColumns = legacy.columns or SLOT_COUNT end
+  result.automaticPosition = result.anchor == 0 and not authored.x and not authored.y and not legacy.positionSaved
+  for i, kind in ipairs(State.textKinds) do
+    local style = {}
+    for _, definition in ipairs(textFields) do
+      local key = definition[1]
+      local saved = ui.GetSetting(keyFor(index, "text." .. i .. "." .. key), "")
+      style[key] = normalize(saved, definition, textDefaults[kind][key])
+      if saved ~= "" then authored["textStyles"] = true end
+    end
+    result.textStyles[kind] = style
+  end
+  return { values = result, authored = authored }
+end
+
+local function resetCache()
+  frame, bars, globals = nil, {}, nil
+end
+
+local function refresh()
+  local now = ui.GetFrameCount()
+  if frame ~= now then
+    frame, bars, globals = now, {}, nil
+  end
+end
+
+local function live(index)
+  refresh()
+  if not bars[index] then bars[index] = loadBar(index) end
+  return bars[index]
+end
+
+function State.bar(index)
+  return draft and draft.bars[index] or live(index).values
+end
+
+function State.hasOverride(index, key)
+  if draft then
+    if draft.bars[index].automaticPosition and (key == "x" or key == "y") then return false end
+    if key == "rows" and draft.bars[index].legacyColumns == nil then return true end
+    local a, b = draft.bars[index][key], baseline.bars[index][key]
+    if type(a) == "table" and not equal(a, b) then return true end
+    if type(a) ~= "table" and a ~= b then return true end
+  end
+  return live(index).authored[key] or false
+end
+
+function State.settings()
+  if draft then return draft.globals end
+  refresh()
+  if not globals then
+    globals = {}
+    for _, definition in ipairs(globalFields) do
+      local key, fallback = definition[1], definition[2]
+      globals[key] = normalize(ui.GetSetting("hud.hotbar.global." .. key), definition, fallback)
+    end
+  end
+  return globals
+end
+
+local function snapshot()
+  local values = { bars = {}, globals = copy(State.settings()), active = ui.GetSetting(PROFILE .. "active", "Current layout"), profiles = {} }
+  for index = 1, BAR_COUNT do values.bars[index] = copy(live(index).values) end
+  return values
+end
+
+function State.begin()
+  if draft then return end
+  resetCache()
+  baseline = snapshot()
+  draft = copy(baseline)
+  State.mode, State.identify, State.simulation, State.previewPages = "manager", nil, {}, {}
+end
+
+function State.open(index)
+  if not State.mode then State.begin() end
+  if index then State.selected, State.identify = index, index end
+  if State.mode == "manager" then API.windows.Show("HotbarManagerWindow", true) end
+end
+
+function State.finish()
+  draft, baseline, placement = nil, nil, nil
+  changed = false
+  State.mode, State.identify, State.simulation, State.previewPages = nil, nil, nil, nil
+  resetCache()
+end
+
+local function mark()
+  changed = not equal(draft, baseline)
+end
+
+function State.dirty() return changed end
+
+function State.revert()
+  draft = nil
+  resetCache()
+  baseline = snapshot()
+  draft = copy(baseline)
+  State.previewPages = {}
+  changed = false
+end
+
+function State.beginPlacement()
+  placement = { draft = copy(draft), selected = State.selected, identify = State.identify }
+  State.mode = "place"
+end
+
+function State.endPlacement(keep)
+  if keep then
+    State.identify = State.selected
+  else
+    draft = placement.draft
+    State.selected, State.identify = placement.selected, placement.identify
+  end
+  placement = nil
+  State.mode = "manager"
+  mark()
+end
+
+function State.update(index, key, value)
+  if not draft then
+    ui.SetSetting(keyFor(index, key), encoded(value))
+    resetCache()
+    return
+  end
+  local bar = draft.bars[index]
+  if (key == "x" or key == "y") and bar.automaticPosition then
+    local x, y = layout.getPosition(index)
+    bar.x, bar.y = math.floor((x or bar.x) + 0.5), math.floor((y or bar.y) + 0.5)
+    bar.automaticPosition = false
+  end
+  bar[key] = value
+  if key == "count" then bar.rows = math.min(bar.rows, value) end
+  if key == "rows" or key == "count" then bar.legacyColumns = nil end
+  if key == "defaultPage" then State.previewPages[index] = nil end
+  mark()
+end
+
+function State.setText(index, kind, key, value)
+  draft.bars[index].textStyles[kind][key] = value
+  mark()
+end
+
+function State.setGlobal(key, value)
+  if draft then
+    draft.globals[key] = value
+    mark()
+  else
+    ui.SetSetting("hud.hotbar.global." .. key, encoded(value))
+    resetCache()
+  end
+end
+
+function State.setPosition(index, anchor, x, y)
+  if draft then
+    local bar = draft.bars[index]
+    bar.anchor, bar.x, bar.y, bar.automaticPosition = anchor, x, y, false
+    mark()
+  else
+    ui.SetSetting(keyFor(index, "anchor"), anchor)
+    ui.SetSetting(keyFor(index, "x"), x)
+    ui.SetSetting(keyFor(index, "y"), y)
+    resetCache()
+  end
+end
+
+function State.resetPosition(index)
+  -- Bottom center gives every bar a reachable starting point even if it was last saved off screen.
+  State.setPosition(index, 8, 0, -8 - ((index - 1) % 10) * 52)
+end
+
+local function profileId(name)
+  return (name:gsub(".", function(ch) return string.format("%02x", ch:byte()) end))
+end
+
+local function profileName(id)
+  return (id:gsub("%x%x", function(hex) return string.char(tonumber(hex, 16)) end))
+end
+
+local function encodeBar(bar)
+  local parts = {}
+  for _, definition in ipairs(fields) do parts[#parts + 1] = encoded(bar[definition[1]]) end
+  for _, kind in ipairs(State.textKinds) do
+    for _, definition in ipairs(textFields) do parts[#parts + 1] = encoded(bar.textStyles[kind][definition[1]]) end
+  end
+  parts[#parts + 1] = encoded(bar.legacyColumns or 0)
+  parts[#parts + 1] = encoded(bar.automaticPosition)
+  return table.concat(parts, "|")
+end
+
+local function decodeBar(text)
+  local result, parts, n = { textStyles = {} }, {}, 0
+  for value in text:gmatch("[^|]+") do parts[#parts + 1] = value end
+  if #parts ~= #fields + #State.textKinds * #textFields + 2 then return nil end
+  for _, definition in ipairs(fields) do
+    n = n + 1
+    result[definition[1]] = normalize(parts[n], definition, definition[2])
+  end
+  for _, kind in ipairs(State.textKinds) do
+    local style = {}
+    for _, definition in ipairs(textFields) do
+      n = n + 1
+      style[definition[1]] = normalize(parts[n], definition, textDefaults[kind][definition[1]])
+    end
+    result.textStyles[kind] = style
+  end
+  local columns = tonumber(parts[n + 1])
+  if columns and columns >= 1 and columns <= SLOT_COUNT then result.legacyColumns = math.floor(columns) end
+  result.automaticPosition = parts[n + 2] == "1"
+  return result
+end
+
+function State.profileNames()
+  local names = {}
+  for id in ui.GetSetting(PROFILE .. "names", ""):gmatch("%x+") do
+    if #id <= 64 and #id % 2 == 0 then names[#names + 1] = profileName(id) end
+  end
+  for name in pairs(draft.profiles) do names[#names + 1] = name end
+  table.sort(names)
+  return names
+end
+
+function State.activeProfile() return draft.active end
+
+function State.saveProfile(name)
+  name = name:match("^%s*(.-)%s*$")
+  if name == "" or #name > 32 or name:find("[%c]") or name:lower() == "modern default" then return false, "Enter a new layout name." end
+  local names = State.profileNames()
+  for _, current in ipairs(names) do
+    if current:lower() == name:lower() then return false, "A layout with that name already exists." end
+  end
+  if #names >= 32 then return false, "You can save up to 32 hotbar layouts per character." end
+  draft.profiles[name] = copy(draft.bars)
+  draft.active = name
+  mark()
+  return true
+end
+
+function State.loadProfile(name)
+  local saved = draft.profiles[name]
+  local result = {}
+  for index = 1, BAR_COUNT do
+    if name == "Modern default" then
+      local bar = { textStyles = copy(textDefaults) }
+      for _, definition in ipairs(fields) do bar[definition[1]] = definition[2] end
+      bar.enabled, bar.anchor, bar.y, bar.automaticPosition = index == 1, 8, -8 - (index - 1) * 52, false
+      result[index] = bar
+    elseif saved then
+      result[index] = copy(saved[index])
+    else
+      result[index] = decodeBar(ui.GetSetting(PROFILE .. profileId(name) .. "." .. index, ""))
+      if not result[index] then return false, "This saved hotbar layout is incomplete." end
+    end
+  end
+  draft.bars, draft.active = result, name
+  State.previewPages = {}
+  mark()
+  return true
+end
+
+function State.apply(applyBindings)
+  local undo = {}
+  local function put(write, value, previous)
+    local ok, error = write(value)
+    if ok == false then return false, error end
+    undo[#undo + 1] = function() write(previous) end
+    return true
+  end
+  local function setting(key, value)
+    return put(function(v) return ui.SetSetting(key, v) end, encoded(value), ui.GetSetting(key, ""))
+  end
+  local function writeDraft()
+    for index = 1, BAR_COUNT do
+      local before, after = baseline.bars[index], draft.bars[index]
+      local positionChanged = before.automaticPosition ~= after.automaticPosition
+      if State.hardLocked(index) then
+        if positionChanged then return false, "Unlock the layout of Hotbar " .. index .. " before moving it." end
+        for _, key in ipairs(geometryFields) do
+          if before[key] ~= after[key] or (key == "rows" and before.legacyColumns ~= after.legacyColumns) then
+            return false, "Unlock the layout of Hotbar " .. index .. " before applying these changes."
+          end
+        end
+      end
+      local paging = API.hotbars.Paging(index)
+      local proposed = copy(paging or {})
+      local pageChanged = false
+      if positionChanged and after.automaticPosition then
+        if not setting("hud.pos." .. State.window(index), "") then return false, "Could not restore automatic placement." end
+      end
+      for _, definition in ipairs(fields) do
+        local key = definition[1]
+        local coordinate = key == "anchor" or key == "x" or key == "y"
+        if before[key] ~= after[key] or (key == "rows" and before.legacyColumns ~= after.legacyColumns) or (positionChanged and coordinate) then
+          if stock[key] then
+            local label = stock[key]
+            if not put(function(v) return API.hotbars.SetSetting(index, label, v) end, after[key], API.hotbars.Setting(index, label)) then
+              return false, "Could not change " .. label .. " for Hotbar " .. index .. "."
+            end
+          elseif key == "enabled" then
+            local window = State.window(index)
+            put(function(v) API.windows.Show(window, v) end, after[key], API.windows.Shown(window))
+          elseif pageKey[key] then
+            proposed[key], pageChanged = after[key], true
+          elseif key == "rows" and after.legacyColumns then
+            if not setting("hud.perRow." .. State.window(index), after.legacyColumns) or not setting(keyFor(index, key), "") then
+              return false, "Could not restore the saved row layout."
+            end
+          elseif not setting(keyFor(index, key), coordinate and after.automaticPosition and "" or after[key]) then
+            return false, "Could not save Hotbar " .. index .. " settings."
+          end
+        end
+      end
+      if pageChanged then
+        local ok, message = put(function(v)
+          local error = API.hotbars.SetPaging(index, v, v == paging and paging.basePage or nil)
+          return error == nil, error
+        end, proposed, paging)
+        if not ok then return false, message or "Could not save paging rules." end
+      end
+      for j, kind in ipairs(State.textKinds) do
+        for _, definition in ipairs(textFields) do
+          local key = definition[1]
+          local old, new = before.textStyles[kind][key], after.textStyles[kind][key]
+          if old ~= new and not setting(keyFor(index, "text." .. j .. "." .. key), new) then
+            return false, "Could not save hotbar text style."
+          end
+        end
+      end
+    end
+    for key, value in pairs(draft.globals) do
+      if value ~= baseline.globals[key] and not setting("hud.hotbar.global." .. key, value) then
+        return false, "Could not save global hotbar settings."
+      end
+    end
+    if next(draft.profiles) then
+      local names = {}
+      for _, name in ipairs(State.profileNames()) do names[#names + 1] = profileId(name) end
+      for name, profile in pairs(draft.profiles) do
+        local key = PROFILE .. profileId(name)
+        for index, bar in ipairs(profile) do
+          if not setting(key .. "." .. index, encodeBar(bar)) then return false, "Could not save the hotbar layout." end
+        end
+      end
+      if not setting(PROFILE .. "names", table.concat(names, ",")) then return false, "Could not save the layout list." end
+    end
+    if draft.active ~= baseline.active and not setting(PROFILE .. "active", draft.active) then return false, "Could not name the active layout." end
+    if not API.hotbars.FlushLayout() or not ui.FlushSettings() then return false, "Could not save this character's hotbar layout." end
+    return applyBindings()
+  end
+  local ok, message = writeDraft()
+  if not ok then
+    for i = #undo, 1, -1 do undo[i]() end
+    if #undo > 0 then
+      local stockSaved = API.hotbars.FlushLayout()
+      local packSaved = ui.FlushSettings()
+      if not stockSaved or not packSaved then message = (message or "Apply failed.") .. " Could not confirm rollback on disk." end
+    end
+    return false, message
+  end
+  State.revert()
+  return true
+end
+
+function State.previewPage(index, context)
+  local bar = State.bar(index)
+  local base = State.previewPages and State.previewPages[index]
+  local paging = API.hotbars.Paging(index) or {}
+  local io = ui.GetIO()
+  return (io.shift and bar.shiftPage > 0 and bar.shiftPage) or
+    (io.ctrl and bar.ctrlPage > 0 and bar.ctrlPage) or (io.alt and bar.altPage > 0 and bar.altPage) or
+    (context.combat and bar.combatPage > 0 and bar.combatPage) or (context.pet and bar.petPage > 0 and bar.petPage) or
+    base or (State.hasDraftStart(index) and bar.defaultPage) or paging.basePage or bar.defaultPage
+end
+
+function State.hasDraftStart(index)
+  return draft and draft.bars[index].defaultPage ~= baseline.bars[index].defaultPage
+end
+
+function State.isShown(bar, context)
+  if not bar.enabled then return false end
+  local visible = bar.showIn == "Always" or (bar.showIn == "In combat" and context.combat) or
+    (bar.showIn == "Out of combat" and not context.combat) or (bar.showIn == "Pet present" and context.pet) or
+    (bar.showIn == "No pet" and not context.pet)
+  return visible and (bar.targetRule == "Any target state" or (bar.targetRule == "Has target" and context.target) or
+    (bar.targetRule == "No target" and not context.target))
+end
+
+modernHotbarManagerState = State
+return State

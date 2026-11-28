@@ -6,6 +6,7 @@
 #include <cctype>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <ctime>
 
 #include <imgui.h>
@@ -18,6 +19,7 @@
 #include "game/accessibility.h"
 #include "game/combat.h"
 #include "game/combat_ability_menu.h"
+#include "game/distance.h"
 #include "app/lua_ui_hotbar.h"
 #include "app/ui_input.h"
 #include "ui/ui_ini.h"
@@ -801,7 +803,7 @@ void open_hot_button_menu(UiHost& host, int bar, int button, float x, float y) {
     if (!host.hot_buttons || !host.conn) return;
     auto text = [&host](std::uint32_t id) { return host.conn->strings().format(id, {}); };
     const game::HotButton b = host.hot_buttons->current(bar, button);
-    const bool locked = hot_bar_layout_locked(host, bar);
+    const bool locked = hot_bar_buttons_locked(host, bar);
     const bool gem = b.type == game::HotButtonType::SpellGem;
     const std::uint32_t spell = gem ? gem_spell(host, b.slot) : game::kNoSpell;
     const bool has_spell = spell != game::kNoSpell && host.conn->spell_table().get(spell);
@@ -809,7 +811,7 @@ void open_hot_button_menu(UiHost& host, int bar, int button, float x, float y) {
     // The button again when a row is chosen (the menu stays open over frames; the page may have turned).
     auto record = [&host, bar, button]() -> game::HotButton& { return host.hot_buttons->current(bar, button); };
     auto save = [&host, bar, button](const game::HotButton& nb) {
-        if (!host.set_hot_button || hot_bar_layout_locked(host, bar)) return false;
+        if (!host.set_hot_button || hot_bar_buttons_locked(host, bar)) return false;
         host.set_hot_button(bar, button, nb); // the changed flag and SaveHotButtonsToIni
         return true;
     };
@@ -846,7 +848,7 @@ void open_hot_button_menu(UiHost& host, int bar, int button, float x, float y) {
         });
     if (!locked && shown.clear) add(text(game::kStrHbClear), [save] { save(game::HotButton{}); }); // 0x550c50
     // 0x1b60 Change Size: the bar's CQuantityWnd (0x68a170) at the button's centre (here where the menu opened)
-    if (!locked && shown.change_size)
+    if (!hot_bar_layout_locked(host, bar) && shown.change_size)
         add(text(game::kStrHbChangeSize), [&host, bar, x, y] { open_hot_bar_size(host, bar, x, y); });
     // 0x1b5a Assign Icon: CIconSelectionWnd on the button's icon (0x68f330), its Accept (0x28) sets it
     if (!locked && shown.assign_icon)
@@ -864,7 +866,7 @@ void open_hot_button_menu(UiHost& host, int bar, int button, float x, float y) {
             e.max_chars = game::kHotButtonLabelEntryMax;
             e.text = host.hot_button_label ? host.hot_button_label(bar, button) : record().label; // 0x54faf0
             e.done = [&host, bar, record, save](const std::string& t) {
-                if (hot_bar_layout_locked(host, bar)) return;
+                if (hot_bar_buttons_locked(host, bar)) return;
                 game::HotButton r = record();
                 if (game::assign_label(*host.hot_buttons, r, t) && host.actions)
                     host.actions->social_changed(r.slot); // SaveSocialsToIni(0)
@@ -930,8 +932,8 @@ public:
     ~HotButtonWindow() override { unregister_hot_bar_window(bar_, this); }
 
     // CHotButtonWnd::LoadIniInfo: PercentSize, ShowKeyMap, ShowSpinner (app/lua_ui_hotbar.h).
-    void ini_loaded(UiHost&, ui::UiIni& ini, const std::filesystem::path&) override {
-        load_hot_bar_settings(bar_, ini, ui::window_ini_info(screen_).section);
+    void ini_loaded(UiHost& host, ui::UiIni& ini, const std::filesystem::path&) override {
+        load_hot_bar_settings(bar_, ini, ui::window_ini_info(screen_).section, host.hot_buttons);
     }
 
     void child(UiHost& host, std::string_view id, Child& out) override {
@@ -956,11 +958,9 @@ public:
 
     bool click(UiHost& host, std::string_view id, std::string_view button, bool) override {
         if (!host.hot_buttons || button != "left") return false;
-        int page = host.hot_buttons->page(bar_);
-        if (id == "HB_PageUpButton" || id == "HB_PageLeftButton") page = (page + game::kHotPages - 1) % game::kHotPages;
-        else if (id == "HB_PageDownButton" || id == "HB_PageRightButton") page = (page + 1) % game::kHotPages;
+        if (id == "HB_PageUpButton" || id == "HB_PageLeftButton") host.hot_buttons->step_page(bar_, -1);
+        else if (id == "HB_PageDownButton" || id == "HB_PageRightButton") host.hot_buttons->step_page(bar_, 1);
         else return false;
-        host.hot_buttons->set_page(bar_, page);
         return true;
     }
 
@@ -1021,7 +1021,7 @@ public:
         }
         case A::Drop: {
             // 0x552e00: the cursor's hotbutton goes here; what was here goes on the cursor.
-            if (hot_bar_layout_locked(host, bar_) || !host.hot_buttons || !host.set_hot_button) return true;
+            if (hot_bar_buttons_locked(host, bar_) || !host.hot_buttons || !host.set_hot_button) return true;
             host.set_hot_button(bar_, n - 1, *host.cursor_button);
             host.cursor_button.reset();
             if (!b.empty()) {
@@ -1045,7 +1045,7 @@ public:
     std::optional<game::HotButton> pick_up(UiHost& host, std::string_view id, int) override {
         int n = index_after(id, "HB_Button");
         if (!host.hot_buttons || !host.set_hot_button || n < 1 || n > game::kHotButtons ||
-            hot_bar_layout_locked(host, bar_)) return std::nullopt;
+            hot_bar_buttons_locked(host, bar_)) return std::nullopt;
         game::HotButton b = host.hot_buttons->current(bar_, n - 1);
         if (b.empty()) return std::nullopt;
         host.set_hot_button(bar_, n - 1, game::HotButton{});
@@ -1059,7 +1059,22 @@ private:
 
 } // namespace
 
-HotButtonInfo hot_button_info(UiHost& host, const game::HotButton& b, std::string label) {
+static bool hot_spell_out_of_range(const net::GameConnection& conn, const game::SpellData& spell) {
+    // Only cue a known recipient. Types that choose the caster, a ground point or an NPC's owner need their own
+    // target resolution. The distance and PC focus cap are the ones used by the cast checks.
+    const bool pet = spell.target_type == game::kTargetPet || spell.target_type == 38;
+    const bool directed = game::target_type_requires_target(spell.target_type) && spell.target_type != 47;
+    if (conn.zone_change_pending() || (!pet && !directed) || !std::isfinite(spell.range) || spell.range <= 0) return false;
+    const auto& world = conn.world();
+    const game::Spawn* caster = world.player();
+    const game::Spawn* target = find_spawn(world, pet ? conn.pets().focused : conn.target());
+    if (!caster || !target) return false;
+    const float distance = game::player_distance(&caster->position, &target->position, 0.0f);
+    const float range = std::min(spell.range * 5.0f, spell.range + static_cast<float>(conn.spell_range_focus(spell)));
+    return distance < spell.min_range || distance > range;
+}
+
+HotButtonInfo hot_button_info(UiHost& host, const game::HotButton& b, std::string label, bool evaluate_face) {
     HotButtonInfo info;
     if (b.empty()) return info;
     info.label = std::move(label);
@@ -1069,9 +1084,12 @@ HotButtonInfo hot_button_info(UiHost& host, const game::HotButton& b, std::strin
     if (b.type == game::HotButtonType::SpellGem && host.conn) {
         info.kind = "spell";
         const auto& gems = host.conn->spell_state().gems;
-        if (b.slot >= 0 && b.slot < static_cast<int>(gems.size()))
-            if (const auto* s = host.conn->spell_table().get(gems[static_cast<std::size_t>(b.slot)].spell))
+        if (b.slot >= 0 && b.slot < static_cast<int>(gems.size())) {
+            if (const auto* s = host.conn->spell_table().get(gems[static_cast<std::size_t>(b.slot)].spell)) {
                 if (host.textures) info.icon = host.textures->gem_icon(s->spell_icon);
+                info.out_of_range = hot_spell_out_of_range(*host.conn, *s);
+            }
+        }
     } else if (b.type == game::HotButtonType::Social && host.hot_buttons && b.slot >= 0 &&
                b.slot < game::kSocialPages * game::kSocialButtons) {
         const game::Social& s = host.hot_buttons->social(b.slot);
@@ -1079,8 +1097,9 @@ HotButtonInfo hot_button_info(UiHost& host, const game::HotButton& b, std::strin
         if (s.is_lua() && host.scripts) {
             info.lua = true;
             info.running = host.scripts->button_running(b.slot);
-            const mq::ButtonFace& f = host.scripts->button_face(b.slot, s.name, s.lua);
-            if (f.has) {
+            const mq::ButtonFace* face = evaluate_face ? &host.scripts->button_face(b.slot, s.name, s.lua) : nullptr;
+            if (face && face->has) {
+                const auto& f = *face;
                 if (!f.label.empty()) info.label = f.label;
                 if (f.color)
                     info.color = Rgb{static_cast<float>((*f.color >> 16) & 0xff) / 255.0f,

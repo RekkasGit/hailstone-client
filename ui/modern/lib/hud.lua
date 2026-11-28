@@ -183,20 +183,30 @@ end
 local drags = {}
 
 -- Moves frame st (a frameStates entry) by dx, dy: its hud.pos setting, on the grid when snapping.
-local function moveBy(st, dx, dy)
+local function moveGrid(st)
+  if st.moveOpts.moveGrid then return st.moveOpts.moveGrid() end
+  return snap.Grid()
+end
+
+local function writePosition(st, x, y)
+  if st.moveOpts.onMove and st.moveOpts.onMove(x, y, st.W, st.H, st.w, st.h) then return end
+  ui.SetSetting(st.keys.pos, string.format("%d,%d", math.floor(x + 0.5), math.floor(y + 0.5)))
+end
+
+local function moveBy(st, dx, dy, free)
   st.moving = true
   if dx == 0 and dy == 0 then return end
   local key = st.key
-  local g = snap.Grid()
+  local g = not free and moveGrid(st)
   if not g then
     drags[key] = nil
-    ui.SetSetting(st.keys.pos, string.format("%d,%d", math.floor(st.x + dx + 0.5), math.floor(st.y + dy + 0.5)))
+    writePosition(st, st.x + dx, st.y + dy)
     return
   end
   local d = drags[key] or { x = st.x, y = st.y }
   d.x, d.y = d.x + dx, d.y + dy
   drags[key] = d
-  ui.SetSetting(st.keys.pos, string.format("%d,%d", snap.Axis(d.x, st.w, st.W, g), snap.Axis(d.y, st.h, st.H, g)))
+  writePosition(st, snap.Axis(d.x, st.w, st.W, g), snap.Axis(d.y, st.h, st.H, g))
 end
 
 -- After a piece's hit box (T.Hit) on a frame whose pieces cover it (group cards, the menu button): dragging the
@@ -210,6 +220,11 @@ function hud.DragItem()
     pressMoved = true
   end
   return pressMoved
+end
+
+-- Move a focused editor handle by a deliberate step. The handle supplies its own grid or one-pixel step.
+function hud.NudgeItem(dx, dy)
+  if current and not current.locked then moveBy(current, dx, dy, true) end
 end
 
 -- The Options window's window sliders (the UI ini's [Main] GlobalAlpha, GlobalFadeToAlpha, GlobalFadeDelay,
@@ -235,7 +250,8 @@ local fades = {}
 -- A window's opacity this frame: its own Opacity setting times the Options window's Window Transparency, or with
 -- the window's Fades box ticked (hud.fades.<window>) the Fade-to Transparency once the mouse has been away for the
 -- Fade Delay, eased over the Fade Duration either way, as CXWnd::OnProcessFrame fades a window with Fades on.
-local function windowAlpha(key, k, layout)
+local function windowAlpha(key, k, layout, appearance)
+  if appearance and appearance.editing then return 1 end
   local g, now = fadeSettings(), ui.GetTime()
   local f = fades[key]
   if not f then
@@ -243,13 +259,18 @@ local function windowAlpha(key, k, layout)
     fades[key] = f
   end
   local target = g.alpha
-  if Setting(k.fades) == "1" and not layout then
+  local opacity = appearance and appearance.opacity or num(k.alpha, 1.0)
+  local fade = appearance and appearance.fade
+  if fade == nil then fade = Setting(k.fades) == "1" end
+  if fade and not layout then
     local r = f.rect
     local mx, my = ui.GetMousePos()
+    local delay = appearance and appearance.fadeDelay or g.delay
     if not r or (mx >= r[1] and mx < r[3] and my >= r[2] and my < r[4]) then
       f.over = now
-    elseif now - f.over > g.delay then
-      target = g.to
+    elseif now - f.over > delay then
+      target = appearance and appearance.fadeOpacity and opacity > 0
+        and g.alpha * math.min(1, appearance.fadeOpacity / opacity) or g.to
     end
   else
     f.over = now -- the delay starts afresh when Fades is ticked
@@ -257,7 +278,7 @@ local function windowAlpha(key, k, layout)
   local t = g.duration > 0 and math.min(1, (now - f.since) / g.duration) or 1
   local current = f.from + (f.to - f.from) * t
   if target ~= f.to then f.from, f.to, f.since, current = current, target, now, current end
-  return num(k.alpha, 1.0) * current
+  return opacity * current
 end
 
 -- Where a window was drawn this frame, for its fade's mouse-over test next frame.
@@ -305,7 +326,10 @@ local function menu(window, title, opts)
     opts.menu()
   end
   ui.Separator()
-  if ui.MenuItem("Reset position") then pending[window] = "reset" end
+  if ui.MenuItem("Reset position") then
+    if opts.onResetPosition then opts.onResetPosition() end
+    pending[window] = "reset"
+  end
   if ui.MenuItem("Reset size") then
     ui.SetSetting("hud.size." .. window, "")
     ui.SetSetting("hud.scale." .. window, "")
@@ -451,6 +475,14 @@ end
 --   opts.locked() -> true        also lock frame dragging and resizing (the hot bar's layout lock)
 --   opts.inputs = false          the frame never takes the mouse (moved in layout mode only)
 --   opts.hideWhen() -> true      not drawn this frame unless in layout mode (an empty target frame)
+--   opts.showOverride(shown, layout)  decides what to draw independently of the stock window's saved visibility
+--   opts.position(x, y, W, H, w, h, s) -> x, y  overrides the resolved position before clamping the frame
+--   opts.onMove(x, y, W, H, w, h) -> true       stores a new position instead of writing hud.pos
+--   opts.onResetPosition()        clears extra position settings when Reset position is selected
+--   opts.moveGrid() -> g or nil  an alternate drag grid, in screen pixels
+--   opts.appearance               optional opacity, fade, fadeOpacity, fadeDelay (seconds), and editing (full alpha)
+--   opts.editorHandle = true     the body owns all input, including movement through hud.DragItem and hud.NudgeItem
+--   opts.behindEditor = true     keep the focusable HUD behind a separate editing panel
 --   opts.resizable = { minW, minH }   its right and bottom edges and its bottom-right corner change its size
 --                                (hud.size.<window>); a frame without it has no grip (its scale is the menu's)
 --   opts.grow(dw, dh, s) -> dw, dh   with resizable: the size this frame is drawn at, from the size it has (its own or
@@ -472,13 +504,14 @@ function hud.Window(screen, title, opts, body)
   local key = screen or title
   local shown
   if screen then shown = gameShown(screen) else shown = (opts.shown == nil) or opts.shown() end
+  local layout = hud.Unlocked()
+  if opts.showOverride then shown = opts.showOverride(shown, layout) end
   if shown and wasShown[key] == false then opened[key] = true end
   wasShown[key] = shown and true or false
   if not shown then
     opened[key] = nil
     return
   end
-  local layout = hud.Unlocked()
   if opts.hideWhen and not layout and not opened[key] and opts.hideWhen() then return end
   local k = keysOf(key)
   local locked = hud.Locked(key) or (opts.locked and opts.locked()) or false
@@ -510,7 +543,7 @@ function hud.Window(screen, title, opts, body)
   noteFrame(key, w, h, fit, rolled)
 
   -- the place: saved, else the default; kept on screen when the resolution shrinks
-  local saved = Setting(k.pos)
+  local saved = not (opts.useDefaultPosition and opts.useDefaultPosition()) and Setting(k.pos)
   if pending[key] == "reset" or (shared.resetAll and (shared.resetDone or {})[key] ~= shared.resetAll) then
     ui.SetSetting(k.pos, "")
     saved = nil
@@ -537,6 +570,7 @@ function hud.Window(screen, title, opts, body)
   if not x then x, y = defaults.Place(hud.Layout(), key, w, h, (io.uiScale or 1) * hudScale) end
   if not x and opts.place then x, y = opts.place(W, H, w, h, s) end
   if not x then x, y = W / 2 - w / 2, H / 2 - h / 2 end
+  if opts.position then x, y = opts.position(x, y, W, H, w, h, s) end
   x = math.max(0, math.min(x, W - math.min(w, W)))
   y = math.max(0, math.min(y, H - math.min(h, H)))
   local testPos = Setting(k.test)
@@ -550,12 +584,13 @@ function hud.Window(screen, title, opts, body)
   ui.SetNextWindowSize(w, h, ui.Cond.Always)
   local flags = ui.WindowFlags.NoDecoration | ui.WindowFlags.NoBackground | ui.WindowFlags.NoSavedSettings
       | ui.WindowFlags.NoScrollWithMouse | ui.WindowFlags.NoFocusOnAppearing | ui.WindowFlags.NoMove
-  if opts.inputs == false and not layout then flags = flags | ui.WindowFlags.NoInputs end
+  if opts.inputs == false and (opts.editorHandle or not layout) then flags = flags | ui.WindowFlags.NoInputs end
+  if opts.behindEditor then flags = flags | ui.WindowFlags.NoBringToFrontOnFocus end
   -- a rolled up frame is a title bar, and shorter than ImGui's smallest window (its WindowMinSize): it may be one
   -- (its size is set here every frame, so the auto-resize has nothing to do)
   if rolled then flags = flags | ui.WindowFlags.AlwaysAutoResize end
 
-  local alpha = windowAlpha(key, k, layout)
+  local alpha = windowAlpha(key, k, layout, opts.appearance)
   noteRect(key, x, y, w, h)
   style.Push() -- menus and tooltips
   ui.PushStyleVar(ui.StyleVar.WindowPadding, 0, 0)
@@ -565,7 +600,7 @@ function hud.Window(screen, title, opts, body)
   local visible = ui.Begin(windowName(k, title), nil, flags)
   ui.PopStyleVar(3)
   local closeNow = false -- Esc closes it (lib/escape.lua): once its Begin and End are done
-  if opts.onClose or (opts.closable ~= false and screen) then closeNow = esc.Frame(key) end
+  if not opts.editorHandle and (opts.onClose or (opts.closable ~= false and screen)) then closeNow = esc.Frame(key) end
   if visible then
     local wx, wy = ui.GetWindowPos()
     ui.SetWindowFontScale(hudScale * ownScale)
@@ -579,31 +614,33 @@ function hud.Window(screen, title, opts, body)
     end
     st.x, st.y, st.w, st.h, st.W, st.H, st.wx, st.wy = x, y, w, h, W, H, wx, wy
     st.savedPosition = savedPosition
+    st.moveOpts = opts
     st.moving, st.locked = false, locked and not layout
     if not ui.IsMouseDown(ui.Mouse.Left) then st.resize = nil end
     local resizeEdge = opts.resizable and opts.onResize and not rolled and not io.alt and opts.resizeEdge or nil
     local edgeSize = resizeEdge and math.max(2, math.floor(5 * s)) or 0
     -- the frame's own drag handle, under its pieces: the empty spots move it
-    if not locked or layout then
+    if not opts.editorHandle and (not locked or layout) then
       local left = resizeEdge == "left" and edgeSize or 0
       local bottom = resizeEdge == "bottom" and edgeSize or 0
       T.Hit("##move", wx + left, wy, wx + w, wy + h - bottom)
       if ui.IsItemActive() and ui.IsMouseDragging(ui.Mouse.Left) then moveBy(st, io.mouseDX, io.mouseDY) end
     end
     current = st
-    if layout then ui.BeginDisabled(true) end -- in layout mode the pieces let go of the mouse: a drag moves the frame
+    local layoutOverlay = layout and not opts.editorHandle
+    if layoutOverlay then ui.BeginDisabled(true) end -- in layout mode a drag moves the frame
     if opts.panel ~= false then T.Panel(wx, wy, wx + w, wy + h, s, opts.panelOpts) end
     local ok, err = pcall(body, wx, wy, w, h, s)
     if not ok then failure = err end
     if opts.onClose and not layout then hud.CloseX("##hudclose", wx + w - 20 * s, wy + 4 * s, 16 * s, opts.onClose) end
-    if layout then
+    if layoutOverlay then
       ui.EndDisabled()
       local c = T.color.accent
       ui.DrawRectFilled(wx, wy, wx + w, wy + h, c[1], c[2], c[3], 0.10, 6 * s)
       ui.DrawRect(wx, wy, wx + w, wy + h, c[1], c[2], c[3], 0.95, 6 * s, 1.5)
       T.Text(wx + 6 * s, wy + 4 * s, title, c, T.font.small)
     end
-    if not locked or layout then
+    if not opts.editorHandle and (not locked or layout) then
       -- Alt held: one handle over the whole frame, on top of its pieces
       if io.alt and ui.IsMouseHoveringRect(wx, wy, wx + w, wy + h) then
         T.Hit("##altmove", wx, wy, wx + w, wy + h)
@@ -612,7 +649,7 @@ function hud.Window(screen, title, opts, body)
       if st.moving then
         local c = T.color.accent
         ui.DrawRect(wx, wy, wx + w, wy + h, c[1], c[2], c[3], 0.9, 6 * s, 1.5)
-        local g = snap.Grid()
+        local g = moveGrid(st)
         if g then snap.DrawGrid(g, c) end
       end
       if resizeEdge then
@@ -672,12 +709,12 @@ function hud.Window(screen, title, opts, body)
 
     -- right click: the game window's own menu (hs.WindowContextMenu) unless a piece took the click or Alt is held;
     -- else this UI's frame menu
-    if ((io.alt and not T.AltRightClickTaken()) or not T.RightClickTaken()) and ui.IsMouseClicked(ui.Mouse.Right)
+    if not opts.editorHandle and ((io.alt and not T.AltRightClickTaken()) or not T.RightClickTaken()) and ui.IsMouseClicked(ui.Mouse.Right)
         and ui.IsWindowHovered(ui.HoveredFlags.ChildWindows) then
       if opts.frameMenu or io.alt or layout or not (screen and API.menus.WindowContext(screen)) then hud.OpenFrameMenu() end
     end
-    if screen and API.menus.TakeWindow(screen) then hud.OpenFrameMenu() end
-    if ui.BeginPopup("##hudmenu") then
+    if not opts.editorHandle and screen and API.menus.TakeWindow(screen) then hud.OpenFrameMenu() end
+    if not opts.editorHandle and ui.BeginPopup("##hudmenu") then
       menu(key, title, opts)
       ui.EndPopup()
     end

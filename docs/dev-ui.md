@@ -38,6 +38,7 @@ The client uses [Dear ImGui](https://github.com/ocornut/imgui) (v1.93.0, fetched
 ```sh
 build/hailstone/hailstone --ui-demo login           # start on the login screen
 build/hailstone/hailstone --ui-demo game --zone qeynos2 # in-game overlay over the zone viewer
+build/hailstone/hailstone --ui-demo hotbar-manager --zone qeynos2 # Modern manager and sample bars in an offline zone
 build/hailstone/hailstone --ui-demo chars --frames 20 --screenshot chars.png   # to screenshots/chars.png
 build/hailstone/hailstone --ui-demo login --ui-scale 1.5 # override the display scale
 ```
@@ -699,6 +700,11 @@ PlayerWindow, TargetWindow, GroupWindow, BuffWindow, ShortDurationBuffWindow, Ca
 - The bar menu, settings and icon selection are in `lua_ui_hotbar.cpp` (scripts `ui/modern/iconselection.lua`, `ui/gamepad/iconselection.lua`).
 - `hs.HotButtonChecked` is true for a pet command button ("Pet <command>") while that toggle is on (`game/pet_buttons.h`). `hs.HotButtonState` follows CHotButtonWnd_UpdateButtonStates (`game/hot_button_state.h`, `app/lua_ui_button_state.cpp`).
 - The bars and gems read each slot with one call a frame (`hs.HotButtonInfo`, `hs.GemInfo`, `into` refilled in place), since the separate calls each work the slot out again.
+- `hs.UI.hotbars.PageInfo(bar, page, slot [, into])` reads a 1-based slot on a given page using the same record format. The read leaves the active page alone and skips Lua social face evaluation.
+- `hs.UI.hotbars.Paging(bar)` reports the configured starting page and temporary rules together with the manual `basePage` and the `effectivePage` shared by drawing and activation. `SetPaging(bar, rules [, restoreBasePage])` takes `defaultPage`, `shiftPage`, `ctrlPage`, `altPage`, `combatPage`, and `petPage` in priority order for overrides. Use 0 to disable an override. The optional manual page restores the in-session page during rollback. The setter returns an error string on failure. The character's UI ini and named layout snapshots store the rules.
+- The bundled Hotbar Manager uses `hs.UI.hotbars.FlushLayout()` and `ui.FlushSettings()` to confirm that the character's stock and pack settings reached disk. Both return success and keep pending changes on a write failure.
+- `hs.UI.hotbars.Context()` reports the live modifier, combat, pet and target state used in layout and paging previews. `SetSetting(bar, key, value)` changes the stock `PercentSize`, `ShowKeyMap`, or `ShowSpinner` setting through the same owner as the hotbar's menu.
+- `hs.UI.hotbars.ActionSpec(bar, page, slot)` returns the saved action identity at a 1-based coordinate. `SwapActions(moves [, validateOnly])` checks every move's `fromSpec` and `toSpec` against its original `from` and `to` coordinate arrays. It applies the validated sequence with one character file write.
 - `hs.BuffSlot(window, child, true)` adds the counter and limit overlays, worked out only when asked. Item tables carry `cooldown` (CInvSlotWnd_Draw; colour `hs.CoolDownColor()`) and, for a live inventory item, `cooldownLeftMs` (the time left).
 - **Item preview** (CObjectPreviewWnd, `lua_ui_itemdisplay.cpp`, `app/item_preview_view.h`): `hs.ItemPreview()`, `hs.ItemPreviewImage(w, h)`, `hs.ItemPreviewControl`; drawn by `ui/modern/objectpreview.lua` and the gamepad `appearance.lua`; test key `PREVIEW:<slot>[:<bag>]`.
 

@@ -1151,6 +1151,77 @@ TEST_CASE("UI packs (modern): a dialog's corner and edge resize it, neither scal
     ImGui::DestroyContext(ctx);
 }
 
+TEST_CASE("UI packs (modern): Hotbar Manager opens and stages a layout on the native HUD") {
+    const auto src = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    test::ScratchDir scratch("ui_pack_hotbar_manager");
+    const auto dir = scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(src, dir / "modern", fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ctx(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    Config config;
+    app::ActionsUi actions(config, dir / "hailstone.ini");
+    Session s(dir, "modern");
+    s.host.actions = &actions;
+    s.host.hot_buttons = &actions.hot_buttons();
+    s.lua.set_character_settings(dir / "character-modern.txt");
+    s.lua.set_entry_scripts({"hotbar_manager.lua", "hotbuttons.lua"});
+    s.api.show("HotButtonWnd6", true);
+    s.api.show("HotbarManagerWindow", true);
+    s.frames(3);
+    CAPTURE(s.lua.load_status().errors.size());
+    for (const auto& failure : s.lua.load_status().errors) { MESSAGE(failure); }
+    REQUIRE(s.lua.load_status().errors.empty());
+    CHECK(s.api.replaces("HotbarManagerWindow"));
+    CHECK(ImGui::FindWindowByName("Hotbar Manager##hotbar-manager") != nullptr);
+    lua_State* lua = s.lua.state();
+    const char* stage = R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        S.open(6)
+        assert(S.identify == 6 and S.selected == 6)
+        S.update(6, 'count', 6)
+        S.update(6, 'rows', 2)
+        S.setText(6, 'Stack counts', 'textSize', 14)
+        assert(S.dirty() and S.bar(6).count == 6)
+        assert(ui.GetSetting('hud.hotbar.6.count', '') == '')
+        S.beginPlacement()
+        S.setPosition(6, 9, -20, -42)
+    )lua";
+    if (luaL_dostring(lua, stage) != LUA_OK) { FAIL(lua_tostring(lua, -1)); }
+    s.frames(3);
+    CHECK(ImGui::FindWindowByName("Place bars##hotbar-placement") != nullptr);
+    const char* apply = R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        S.endPlacement(false)
+        assert(S.bar(6).anchor == 0)
+        assert(S.saveProfile('Raid bars'))
+        assert(S.apply(function() return true end))
+        assert(not S.dirty())
+        assert(ui.GetSetting('hud.hotbar.6.count') == '6')
+        assert(ui.GetSetting('hud.hotbar.6.rows') == '2')
+        S.update(6, 'count', 12)
+        assert(S.loadProfile('Raid bars'))
+        assert(S.bar(6).count == 6 and S.bar(6).textStyles['Stack counts'].textSize == 14)
+        S.revert()
+        assert(S.bar(6).automaticPosition)
+        S.setPosition(6, 9, -28, -34)
+        assert(S.apply(function() return true end))
+        assert(ui.GetSetting('hud.hotbar.6.anchor') == '9')
+        assert(S.loadProfile('Raid bars') and S.bar(6).automaticPosition)
+        assert(S.apply(function() return true end))
+        assert(ui.GetSetting('hud.hotbar.6.anchor') == '' and ui.GetSetting('hud.hotbar.6.x') == '')
+        ui.SetSetting('hud.lockLayout.HotButtonWnd6', '1')
+        S.update(6, 'rows', 3)
+        local applied, error = S.apply(function() error('Binding commit ran despite the layout lock') end)
+        assert(not applied and error:find('Hotbar 6') and ui.GetSetting('hud.hotbar.6.rows') == '2')
+        S.revert()
+    )lua";
+    if (luaL_dostring(lua, apply) != LUA_OK) { FAIL(lua_tostring(lua, -1)); }
+    s.frames(3);
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}
+
 TEST_CASE("UI packs (modern): fallback chat appears only without a chat replacement") {
     namespace tabs = app::chat_tabs;
     const auto src = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";

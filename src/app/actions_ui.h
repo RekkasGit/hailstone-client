@@ -79,11 +79,35 @@ public:
     // The options window's Keys page (COptionsWnd::KeyboardPageWndNotification / sub_0070abc0): the next key pressed
     // goes to the command's bank (0 Keypress, 1 Alternate); with escape_clears, Escape unbinds it (the original
     // attaches an empty combo for Escape). The binding is saved; a reserved key changes nothing.
-    void capture_key(int command, int bank, bool escape_clears = false) { capture_ = {command, bank, escape_clears}; }
+    void capture_key(int command, int bank, bool escape_clears = false);
     std::pair<int, int> key_capture() const { return {capture_.command, capture_.bank}; }
     void cancel_key_capture() { capture_ = {}; }
     // ResetKeysToDefault: the default bindings (UseWASDDefault), saved.
     void reset_keys();
+    // The manager edits these two banks as one draft, while dispatch keeps using the live map.
+    struct BindingBank {
+        int command = -1;
+        int bank = 0;
+        bool operator==(const BindingBank&) const = default;
+    };
+    enum class BindingDecision { Move, Keep, Cancel };
+    struct BindingCapture {
+        game::KeyCombo key;
+        std::vector<BindingBank> conflicts;
+        std::string message;
+        bool escape = false;
+    };
+    void open_hotbar_bindings();
+    void finish_hotbar_bindings(bool keep);
+    void cancel_hotbar_bindings();
+    bool refresh_hotbar_binding_capture(bool accepts_keys);
+    bool target_hotbar_binding(int bar, int slot, int bank);
+    void clear_hotbar_binding();
+    void resolve_hotbar_binding(BindingDecision decision);
+    const BindingCapture* hotbar_binding_capture() const;
+    const game::KeyCombo& hotbar_binding(int bar, int slot, int bank) const;
+    bool hotbar_bindings_dirty() const;
+    bool apply_hotbar_bindings(std::string& error);
     game::HotButtonStore& hot_buttons() { return store_; }
     // A button put on bar 0..9, button 0..11 of the bar's current page (dropped from the cursor), saved.
     void set_hot_button(int bar, int button, const game::HotButton& b) {
@@ -95,11 +119,26 @@ public:
     // nullopt before a character's file is loaded or out of range), and a bar's page; a change is saved.
     std::optional<std::string> hot_button_spec(int bar, int page, int button) const;
     bool set_hot_button_spec(int bar, int page, int button, const std::string& spec);
+    struct ActionSlot {
+        int bar;
+        int page;
+        int slot;
+        bool operator==(const ActionSlot&) const = default;
+    };
+    struct ActionSwap {
+        ActionSlot from;
+        ActionSlot to;
+        std::string from_spec;
+        std::string to_spec;
+    };
+    // Every slot's original spec must still match before any move is applied.
+    bool swap_hot_button_actions(std::span<const ActionSwap> moves, bool validate_only, std::string& error);
     int hot_bar_page(int bar) const { return bar >= 0 && bar < game::kHotBars ? store_.page(bar) : -1; }
     void set_hot_bar_page(int bar, int page) {
         if (bar < 0 || bar >= game::kHotBars) return;
-        store_.set_page(bar, page); // (not saved: the character file keeps the buttons, no bar's page)
+        store_.set_page(bar, page); // the manual base is local to the play session
     }
+    void update_hotbar_paging(const platform::InputState& input, const net::GameConnection* ready);
     // The Actions window's ability buttons (Abilities 0..5, Combat 0..3): the skill on one (-1 clears it), saved with
     // the character's hot buttons; and a skill's name as the buttons show it.
     void set_ability_button(bool combat, int slot, std::int32_t skill) {
@@ -186,7 +225,7 @@ public:
     // CHotButtonWnd::DoHotButton for bar 0..9, button 0..11 of its current page (game/hot_button_press.h);
     // `mouse`: a left click on the button (items of types 5 and 13 then do nothing).
     void hot_button(net::GameConnection& conn, const game::mechanics::Character* ch, const AbilityView& view, int bar,
-                    int button, bool mouse = false);
+                    int button, bool mouse = false, const game::KeyCombo& physical_key = {});
     // 0x54fc10: a right click on a hot button (the socials' stop and cooldown; items' right click).
     void hot_button_right_click(net::GameConnection& conn, int bar, int button);
     void set_hooks(HotButtonHooks h) { hooks_ = std::move(h); }
@@ -306,6 +345,17 @@ private:
         int bank = 0;
         bool escape_clears = false;
     } capture_;
+    struct HotbarBindings {
+        game::KeyMap baseline;
+        game::KeyMap draft;
+        std::optional<game::KeyMap> checkpoint;
+        BindingBank target;
+        BindingCapture capture;
+        bool renewed = false;
+        bool accepts_keys = false;
+    };
+    std::optional<HotbarBindings> hotbar_bindings_;
+    bool process_hotbar_binding_keys(const platform::InputState& in, std::vector<game::KeyMap::Event>& out);
     std::uint32_t key_category_ = 0; // 0 = all
     std::vector<std::pair<std::string, std::uint32_t>> messages_;
     bool attack_toggle_ = false;
