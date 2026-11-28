@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- `/autoinventory`, the Auto button and a drop on the inventory doll top up the stacks of the same item in your inventory and bags before they take a free slot. What does not fit goes to a new stack in a free slot, or stays on the cursor when there is none.
 - The `cache/plugins` folder no longer collects a copy of every build or update of a plugin: when a plugin loads, its older copies there are removed. On Windows a copy another running window still has loaded stays until a later load.
 - A new **Advanced** tab in the Options window, in both interfaces, sets the shared asset memory that a box set's clients started from one Hailstone folder can use: turn it on, pick the cache's size, see how much disk it takes, and ask for the cache to be cleared at the next start. These were `hailstone.ini` settings only. They are every character's and take effect at the next start.
 - MacroQuest's `/foreground` brings the game's window to the front with the focus, restoring it first if it is minimized, on Windows, Linux and macOS. On Wayland the desktop may only flag the window instead while another program has the focus.

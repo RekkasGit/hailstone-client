@@ -709,6 +709,16 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 
 ## Items, inventory and commerce
 
+- **Auto-inventory into pack stacks.** `player` (docs/mechanics.md "Auto-inventory").
+  - Now: after the worn stacks, a cursor stack tops up the stacks of the same item in general slots 23..32, then in
+    the bags in slot order (full stacks skipped), before an empty worn slot or a free slot; the order is the bank's
+    (CBankWnd_AutoBankCursor @0x6288e0).
+  - Unknown: whether AutoInventoryCursorItem or PcZoneClient_AutoInventoryOrDropItem merge into pack stacks, in what
+    order (general slots then bags, or slot by slot with each bag's contents), and whether that comes before or after
+    an empty worn slot (ammo with an empty ammo slot and a stack in a quiver).
+  - Settle: AutoInventoryCursorItem @004fe090 and PcZoneClient_AutoInventoryOrDropItem read in the RoF2 client, or
+    a capture of its OP_MoveItem with stacks in a general slot and a bag.
+
 - **Click-item recast timers across a zone change and from the server.** `player` (docs/mechanics.md "Item recast
   timers").
   - Now: the profile's zero item timers (EQEmu writes zeros) keep a type timer the server sent this session until the

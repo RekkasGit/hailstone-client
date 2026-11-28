@@ -688,6 +688,172 @@ TEST_CASE("auto inventory: worn stacks first, then a worn slot by the class chec
     CHECK_FALSE(conn.inventory().cursor());
 }
 
+namespace {
+
+// The standard character's Rations (1002, a stack limit of 20) sit in general slot 1 with 5; these are more of them.
+Item rations(std::int16_t slot, std::uint32_t count) {
+    Item r = make_item(1002, "Rations", slot, count);
+    r.item_type = kItemTypeFood;
+    r.cast_time_ = 30;
+    return r;
+}
+
+Item pack_bag(std::int16_t slot, std::vector<Item> inside) {
+    Item bag = make_item(600, "Backpack", slot);
+    bag.item_class = 1;
+    bag.bag_slots = 8;
+    bag.bag_size = 4;
+    bag.equip_slots = 0;
+    for (auto& it : inside) {
+        const auto at = static_cast<std::int16_t>(it.slot.sub);
+        it.slot = ItemSlot::possessions(slot, at);
+        bag.contents.push_back({static_cast<std::uint32_t>(at), it});
+    }
+    return bag;
+}
+
+Item in_bag(Item it, std::int16_t at) {
+    it.slot.sub = at;
+    return it;
+}
+
+std::vector<MoveItem> moves_sent(const MockEqServer& server) {
+    std::vector<MoveItem> moves;
+    for (const auto& p : server.zone_log)
+        if (from_wire(p.opcode) == Op::MoveItem)
+            if (auto mv = decode_move_item(p)) moves.push_back(*mv);
+    return moves;
+}
+
+std::uint32_t count_at(GameConnection& conn, const ItemSlot& slot) {
+    const Item* it = conn.inventory().at(slot);
+    return it ? it->stack_count : 0;
+}
+
+MockConfig stack_config(std::uint32_t general1_count, std::vector<Item> extra) {
+    MockConfig c = with_items(std::move(extra));
+    c.characters[0].inventory[1].stack_count = general1_count;
+    return c;
+}
+
+} // namespace
+
+TEST_CASE("auto inventory: a stack tops up a stack of the same item in the packs") {
+    Rig rig(stack_config(5, {rations(kSlotCursor, 10)}));
+    auto& conn = rig.conn;
+    REQUIRE(rig.to_zone());
+    REQUIRE(conn.inventory().cursor());
+    CHECK(conn.auto_inventory());
+    REQUIRE(rig.until([&] { return MockEqServer::count(rig.server.zone_log, Op::MoveItem) >= 1; }));
+    rig.run_for(std::chrono::milliseconds(30));
+    const auto moves = moves_sent(rig.server);
+    REQUIRE(moves.size() == 1);
+    CHECK(moves[0].from.slot == kSlotCursor);
+    CHECK(moves[0].to.same(ItemSlot::possessions(kSlotGeneral1)));
+    CHECK(moves[0].count == 10);
+    CHECK(count_at(conn, ItemSlot::possessions(kSlotGeneral1)) == 15);
+    CHECK_FALSE(conn.inventory().cursor());
+}
+
+TEST_CASE("auto inventory: a stack fills several stacks, general slots first, then the bags in slot order") {
+    Item bag = pack_bag(kSlotGeneral1 + 1, {in_bag(rations(0, 18), 0), in_bag(rations(0, 19), 1)});
+    Rig rig(stack_config(5, {bag, rations(kSlotCursor, 18)}));
+    auto& conn = rig.conn;
+    REQUIRE(rig.to_zone());
+    CHECK(conn.auto_inventory());
+    REQUIRE(rig.until([&] { return MockEqServer::count(rig.server.zone_log, Op::MoveItem) >= 3; }));
+    rig.run_for(std::chrono::milliseconds(30));
+    const auto moves = moves_sent(rig.server);
+    REQUIRE(moves.size() == 3);
+    CHECK(moves[0].to.same(ItemSlot::possessions(kSlotGeneral1)));
+    CHECK(moves[0].count == 15);
+    CHECK(moves[1].to.same(ItemSlot::possessions(kSlotGeneral1 + 1, 0)));
+    CHECK(moves[1].count == 2);
+    CHECK(moves[2].to.same(ItemSlot::possessions(kSlotGeneral1 + 1, 1)));
+    CHECK(moves[2].count == 1);
+    CHECK(count_at(conn, ItemSlot::possessions(kSlotGeneral1)) == 20);
+    CHECK(count_at(conn, ItemSlot::possessions(kSlotGeneral1 + 1, 0)) == 20);
+    CHECK(count_at(conn, ItemSlot::possessions(kSlotGeneral1 + 1, 1)) == 20);
+    CHECK_FALSE(conn.inventory().cursor());
+}
+
+TEST_CASE("auto inventory: a full stack is skipped") {
+    Item bag = pack_bag(kSlotGeneral1 + 1, {in_bag(rations(0, 10), 0)});
+    Rig rig(stack_config(20, {bag, rations(kSlotCursor, 5)}));
+    auto& conn = rig.conn;
+    REQUIRE(rig.to_zone());
+    CHECK(conn.auto_inventory());
+    REQUIRE(rig.until([&] { return MockEqServer::count(rig.server.zone_log, Op::MoveItem) >= 1; }));
+    rig.run_for(std::chrono::milliseconds(30));
+    const auto moves = moves_sent(rig.server);
+    REQUIRE(moves.size() == 1);
+    CHECK(moves[0].to.same(ItemSlot::possessions(kSlotGeneral1 + 1, 0)));
+    CHECK(moves[0].count == 5);
+    CHECK(count_at(conn, ItemSlot::possessions(kSlotGeneral1)) == 20);
+    CHECK(count_at(conn, ItemSlot::possessions(kSlotGeneral1 + 1, 0)) == 15);
+}
+
+TEST_CASE("auto inventory: what the stacks cannot take goes to a new stack in a free slot") {
+    Rig rig(stack_config(15, {rations(kSlotCursor, 12)}));
+    auto& conn = rig.conn;
+    REQUIRE(rig.to_zone());
+    CHECK(conn.auto_inventory());
+    REQUIRE(rig.until([&] { return MockEqServer::count(rig.server.zone_log, Op::MoveItem) >= 2; }));
+    rig.run_for(std::chrono::milliseconds(30));
+    const auto moves = moves_sent(rig.server);
+    REQUIRE(moves.size() == 2);
+    CHECK(moves[0].to.same(ItemSlot::possessions(kSlotGeneral1)));
+    CHECK(moves[0].count == 5);
+    CHECK(moves[1].from.slot == kSlotCursor);
+    CHECK(moves[1].to.same(ItemSlot::possessions(kSlotGeneral1 + 1)));
+    CHECK(moves[1].count == 0); // the rest, moved whole
+    CHECK(count_at(conn, ItemSlot::possessions(kSlotGeneral1)) == 20);
+    CHECK(count_at(conn, ItemSlot::possessions(kSlotGeneral1 + 1)) == 7);
+    CHECK_FALSE(conn.inventory().cursor());
+}
+
+TEST_CASE("auto inventory: with no free slot, what the stacks cannot take stays on the cursor") {
+    std::vector<Item> extra;
+    for (std::int16_t s = kSlotGeneral1 + 1; s <= kSlotGeneral10; ++s) {
+        Item rock = make_item(2000u + static_cast<std::uint32_t>(s), "Rock", s);
+        rock.equip_slots = 0;
+        extra.push_back(rock);
+    }
+    extra.push_back(rations(kSlotCursor, 12));
+    Rig rig(stack_config(15, std::move(extra)));
+    auto& conn = rig.conn;
+    REQUIRE(rig.to_zone());
+    CHECK_FALSE(conn.auto_inventory());
+    REQUIRE(rig.until([&] { return MockEqServer::count(rig.server.zone_log, Op::MoveItem) >= 1; }));
+    rig.run_for(std::chrono::milliseconds(30));
+    const auto moves = moves_sent(rig.server);
+    REQUIRE(moves.size() == 1);
+    CHECK(moves[0].to.same(ItemSlot::possessions(kSlotGeneral1)));
+    CHECK(moves[0].count == 5);
+    CHECK(count_at(conn, ItemSlot::possessions(kSlotGeneral1)) == 20);
+    REQUIRE(conn.inventory().cursor());
+    CHECK(conn.inventory().cursor()->stack_count == 7);
+}
+
+TEST_CASE("auto inventory: an item that does not stack takes a free slot beside one of its kind") {
+    Item lantern = make_item(3000, "Lantern", kSlotGeneral1 + 1);
+    lantern.equip_slots = 0;
+    Item held = lantern;
+    held.slot = ItemSlot::possessions(kSlotCursor);
+    Rig rig(with_items({lantern, held}));
+    auto& conn = rig.conn;
+    REQUIRE(rig.to_zone());
+    CHECK(conn.auto_inventory());
+    REQUIRE(rig.until([&] { return MockEqServer::count(rig.server.zone_log, Op::MoveItem) >= 1; }));
+    rig.run_for(std::chrono::milliseconds(30));
+    const auto moves = moves_sent(rig.server);
+    REQUIRE(moves.size() == 1);
+    CHECK(moves[0].to.same(ItemSlot::possessions(kSlotGeneral1 + 2)));
+    CHECK(moves[0].count == 0);
+    CHECK(count_at(conn, ItemSlot::possessions(kSlotGeneral1 + 1)) == 1);
+    CHECK_FALSE(conn.inventory().cursor());
+}
+
 TEST_CASE("the inventory doll: a held item is auto-inventoried (CInventoryWnd::HandleLButtonUp)") {
     Item held;
     held.id = 1001;
