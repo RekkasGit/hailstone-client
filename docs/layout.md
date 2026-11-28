@@ -282,14 +282,19 @@ spaces, hyphens or underscores and match without regard to case.
 #### Modern Hotbar Manager
 
 Open **Hotbar Manager** in the Modern EQ menu or a hotbar's frame menu. Drag its title bar to move the manager.
-The manager remembers its position per character. Selecting a bar in the sidebar outlines
-and labels it on the HUD. **Place bars** gives each enabled bar a handle, including those hidden by a condition.
+The manager remembers its position per character. Selecting a visible bar in the sidebar outlines and labels
+it on the HUD. The preview explains why a selected bar is hidden, and **Visibility settings** takes you to its rules.
+**Place bars** gives each enabled bar and the selected bar a handle, including bars hidden by a condition.
 Drag a handle or focus it and use the arrow keys. Hold Shift to bypass grid snapping. **Alignment** also accepts
 signed offsets in logical pixels from a screen anchor, with center and reset controls.
 
 **Lock positions** protects placement during ordinary use. **Place bars** temporarily permits placement edits and
 restores the lock on return. A bar's legacy **Lock layout** remains a separate hard lock. **Lock buttons** protects
 action movement and editing. Locked and conditionally hidden bars can still be activated with their bound keys.
+
+With the manager open, drop a hotbutton from another game window onto a visible, unlocked bar to place it
+immediately. Moves between hotbar slots are staged for **Apply changes**. To drop onto a slot involved in a
+staged move, apply or revert the move first.
 
 In **Key bindings**, hover or focus a button and press a chord. The corresponding slot is outlined on the HUD.
 The page picker shows the action at that location. Each slot has a Primary and an Alternate assignment shared

@@ -41,7 +41,8 @@ function A.drag(bar, page, slot)
 end
 
 local function original(key)
-  if originals[key] == nil then originals[key] = Hotbars.ActionSpec(table.unpack(address(key))) end
+  -- An unmapped slot may have changed through an ordinary cursor drop since its last staged move.
+  if not remapped[key] then originals[key] = Hotbars.ActionSpec(table.unpack(address(key))) end
   return originals[key]
 end
 

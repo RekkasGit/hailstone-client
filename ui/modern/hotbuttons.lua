@@ -29,7 +29,7 @@ local function bar(index)
     end
   end
 
-  local config, settings, geometry, context, placing, binding, identified, barLabel, padding, blocked
+  local config, settings, geometry, context, placing, binding, shown, identified, barLabel, padding
   local bindSlot, bindPage, bindBank
   local opts = { resizable = { 40, 40 } }
   local appearance = {}
@@ -72,9 +72,8 @@ local function bar(index)
   opts.showOverride = function(stockShown, layoutMode)
     if state.mode == "bind" then return binding end
     if placing then return config.enabled or state.selected == index end
-    if identified then return true end
     if not state.mode and not stockShown then return false end
-    return (layoutMode and config.enabled) or layout.shown(config, context)
+    return (layoutMode and config.enabled) or shown
   end
   opts.position = function(x, y, W, H, w, h, s)
     if config.anchor == 0 then
@@ -222,7 +221,7 @@ local function bar(index)
       local pageLabel = API.windows.Text(window, "HB_HorizontalCurrentPageLabel")
       page = tonumber(pageLabel) or 1
     end
-    local normalInput = not placing and not binding and not blocked and not config.clickThrough and not hud.Unlocked()
+    local normalInput = not placing and not binding and not config.clickThrough and not hud.Unlocked()
     local previewActions = state.mode == "manager"
     tiles.pager(g, page, x, y, w, h, s, normalInput and stepPage or nil)
     local holding = normalInput and API.cursor.HoldingButton()
@@ -236,9 +235,10 @@ local function bar(index)
       local id = tiles.ids[i]
       local dx, dy = layout.cell(g, i, config.flipSlots, config.flipRows)
       local bx, by = x + dx * s, y + dy * s
-      local info
+      local info, sourceBar
       if state.mode and API.hotbars.PageInfo then
-        local sourceBar, sourcePage, sourceSlot = actions.source(index, page, i)
+        local sourcePage, sourceSlot
+        sourceBar, sourcePage, sourceSlot = actions.source(index, page, i)
         if sourceBar or binding then
           info = API.hotbars.PageInfo(sourceBar or index, sourcePage or page, sourceSlot or i, t.info)
         end
@@ -270,25 +270,33 @@ local function bar(index)
           if info.social and info.tooltip ~= "" then ui.SetTooltip(info.tooltip)
           elseif info.label ~= "" then ui.SetTooltip(info.label) end
         end
+        if previewActions and not dragLocked and not holding and info.kind ~= "empty" and
+              ui.IsItemActive() and ui.IsMouseDragging(ui.Mouse.Left) then actions.drag(index, page, i) end
+        local moving = previewActions and not holding and not dragLocked and actions.dragging()
+        local overDrop = not dragLocked and (holding or moving) and
+            ui.IsMouseHoveringRect(bx, by, bx + sz, by + sz) and
+            ui.IsWindowHovered(ui.HoveredFlags.ChildWindows | ui.HoveredFlags.AllowWhenBlockedByActiveItem)
+        local drop = overDrop and ui.IsMouseReleased(ui.Mouse.Left)
         if previewActions then
-          if not dragLocked and not holding and info.kind ~= "empty" and ui.IsItemActive() and
-                ui.IsMouseDragging(ui.Mouse.Left) then actions.drag(index, page, i) end
-          if not dragLocked and actions.dragging() then
+          if holding and not dragLocked and (overDrop or hovered) then
+            if sourceBar then
+              ui.SetTooltip("Apply or revert the pending button move first.")
+            elseif drop or clicked then
+              API.hotbars.Click(window, id, "left")
+            end
+          elseif moving then
             local from = actions.originIs(index, page, i)
-            local over = ui.IsMouseHoveringRect(bx, by, bx + sz, by + sz) and
-                ui.IsWindowHovered(ui.HoveredFlags.ChildWindows | ui.HoveredFlags.AllowWhenBlockedByActiveItem)
-            if over and ui.IsMouseReleased(ui.Mouse.Left) then
+            if drop then
               actions.drop(index, page, i)
-            elseif over or from then
+            elseif overDrop or from then
               ui.DrawRect(bx, by, bx + sz, by + sz, C.accent[1], C.accent[2], C.accent[3], 1, 5 * s, 2 * s)
-              if over and not from then ui.SetTooltip("Move to " .. label .. " · Page " .. page .. " · Button " .. i) end
+              if overDrop and not from then
+                ui.SetTooltip("Move to " .. label .. " · Page " .. page .. " · Button " .. i)
+              end
             end
           end
         else
           local pickedUp = not dragLocked and T.DragFrom(window, id)
-          local drop = holding and not dragLocked and ui.IsMouseReleased(ui.Mouse.Left) and
-            ui.IsMouseHoveringRect(bx, by, bx + sz, by + sz) and
-            ui.IsWindowHovered(ui.HoveredFlags.ChildWindows | ui.HoveredFlags.AllowWhenBlockedByActiveItem)
           if drop or (clicked and not pickedUp and (not holding or not dragLocked) and
                 (info.kind ~= "empty" or config.grid or holding)) then API.hotbars.Click(window, id, "left") end
           if ui.IsItemClicked(ui.Mouse.Right) and not ui.GetIO().alt then
@@ -311,13 +319,13 @@ local function bar(index)
     if state.mode == "bind" and binds.target then bindBar, bindSlot, bindPage, bindBank = binds.target()
     else bindSlot, bindPage, bindBank = nil, nil, nil end
     binding = bindBar == index
-    identified = state.mode == "manager" and state.identify == index
-    blocked = identified and not layout.shown(config, context)
+    shown = layout.shown(config, context)
+    identified = shown and state.mode == "manager" and state.identify == index
     barLabel = placing or identified
     padding = barLabel and EDIT_LABEL_HEIGHT or 0
     opts.panel = false
-    opts.inputs = not placing and (binding or (not blocked and not config.clickThrough))
-    opts.editorHandle = state.mode ~= nil or blocked
+    opts.inputs = not placing and (binding or not config.clickThrough)
+    opts.editorHandle = state.mode ~= nil
     opts.behindEditor = state.mode == "manager" or binding
     appearance.editing = placing or binding
     appearance.opacity = state.hasOverride(index, "opacity") and config.opacity / 100 or nil

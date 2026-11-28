@@ -494,14 +494,7 @@ function State.hasDraftStart(index)
   return draft and draft.bars[index].defaultPage ~= baseline.bars[index].defaultPage
 end
 
-function State.isShown(bar, context)
-  if not bar.enabled then return false end
-  local visible = bar.showIn == "Always" or (bar.showIn == "In combat" and context.combat) or
-    (bar.showIn == "Out of combat" and not context.combat) or (bar.showIn == "Pet present" and context.pet) or
-    (bar.showIn == "No pet" and not context.pet)
-  return visible and (bar.targetRule == "Any target state" or (bar.targetRule == "Has target" and context.target) or
-    (bar.targetRule == "No target" and not context.target))
-end
+State.isShown = layout.shown
 
 modernHotbarManagerState = State
 return State

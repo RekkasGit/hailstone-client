@@ -322,13 +322,17 @@ local function drawPreview(bar, context, width, s)
     ui.SetCursorPos(8 * s, 5 * s)
     ui.Text("Live preview")
     ui.SameLine()
-    local visible = State.isShown(bar, context)
-    ui.TextDisabled("· Page " .. page .. " / 10" .. (visible and "" or " · Hidden in this state"))
+    local reason = Layout.hiddenReason(bar, context)
+    local visibility = reason and ((bar.enabled and " · Hidden · " or " · ") .. reason) or ""
+    ui.TextDisabled("· Page " .. page .. " / 10" .. visibility)
     if tab == 2 or tab == 3 then
       for _, key in ipairs({ "combat", "pet", "target" }) do
         ui.SameLine()
         if button(key:sub(1, 1):upper() .. key:sub(2), 0, 20 * s, context[key]) then State.simulation[key] = not context[key] end
       end
+    elseif reason and bar.enabled then
+      ui.SameLine()
+      if button("Visibility settings", 0, 20 * s) then tab = 2 end
     end
     ui.SetCursorPos(4 * s, 27 * s)
     local px, py = ui.GetCursorScreenPos()

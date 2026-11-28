@@ -88,13 +88,19 @@ function L.origin(anchor, screenW, screenH, w, h, uiScale)
       margin + math.max(0, screenH - h - 2 * margin) * row / 2
 end
 
-function L.shown(bar, context)
-  if not bar.enabled then return false end
+function L.hiddenReason(bar, context)
+  if not bar.enabled then return "Disabled" end
   local show, target = bar.showIn, bar.targetRule
-  if show == "In combat" and not context.combat or show == "Out of combat" and context.combat then return false end
-  if show == "Pet present" and not context.pet or show == "No pet" and context.pet then return false end
-  if target == "Has target" and not context.target or target == "No target" and context.target then return false end
-  return true
+  if show == "In combat" and not context.combat then return "In combat only" end
+  if show == "Out of combat" and context.combat then return "Out of combat only" end
+  if show == "Pet present" and not context.pet then return "Requires a pet" end
+  if show == "No pet" and context.pet then return "Only shown without a pet" end
+  if target == "Has target" and not context.target then return "Requires a target" end
+  if target == "No target" and context.target then return "Only shown without a target" end
+end
+
+function L.shown(bar, context)
+  return L.hiddenReason(bar, context) == nil
 end
 
 -- Combat, pet ownership and target presence come from the game's current session, independently of what other

@@ -118,7 +118,7 @@ TEST_CASE("UI packs (modern): Hotbar Manager paging controls preview and save ev
     CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
 }
 
-TEST_CASE("UI packs (modern): Hotbar Manager stages real HUD drags, honors the button lock, and applies swaps") {
+TEST_CASE("UI packs (modern): Hotbar Manager separates stock cursor drops from staged HUD swaps") {
     const auto source = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
     test::ScratchDir scratch("ui_pack_hotbar_drag_controls");
     const auto dir = scratch.path();
@@ -142,12 +142,17 @@ TEST_CASE("UI packs (modern): Hotbar Manager stages real HUD drags, honors the b
     Session s(dir, "modern");
     s.host.actions = &actions;
     s.host.hot_buttons = &store;
+    s.host.set_hot_button = [&](int bar, int slot, const game::HotButton& button) {
+        actions.set_hot_button(bar, slot, button);
+    };
     int activations = 0;
     s.host.press_hot_button = [&](int, int, bool) { ++activations; };
     s.lua.set_character_settings(dir / "character-modern.txt");
-    s.lua.set_entry_scripts({"hotbar_manager.lua", "hotbuttons.lua"});
+    s.lua.set_entry_scripts({"actions.lua", "hotbar_manager.lua", "hotbuttons.lua"});
+    s.lua.set_setting("hud.pos.ActionsWindow", "32,200");
     s.lua.set_setting("hud.pos.HotButtonWnd", "32,710");
     s.lua.set_setting("hud.pos.HotButtonWnd2", "680,710");
+    s.api.show("ActionsWindow", true);
     s.api.show("HotButtonWnd", true);
     s.api.show("HotButtonWnd2", true);
     s.api.show("HotbarManagerWindow", true);
@@ -174,12 +179,19 @@ TEST_CASE("UI packs (modern): Hotbar Manager stages real HUD drags, honors the b
             if label == 'Revert' or label == 'Apply changes' then record(label) end
             return pressed
         end
-        local invisible = ui.InvisibleButton
+        local invisible, pushId = ui.InvisibleButton, ui.PushID
+        local pushedId
+        ui.PushID = function(id, ...)
+            pushedId = id
+            return pushId(id, ...)
+        end
         ui.InvisibleButton = function(label, ...)
             local pressed = invisible(label, ...)
             if label:sub(1, 11) == '##HB_Button' then
                 local x = ui.GetWindowPos()
                 record(label .. (x < 500 and '-first' or '-second'))
+            elseif label == '##tile' and pushedId == 'AMP_SitButton' then
+                record(pushedId)
             end
             return pressed
         end
@@ -205,9 +217,9 @@ TEST_CASE("UI packs (modern): Hotbar Manager stages real HUD drags, honors the b
         io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
         s.frames(2);
     };
-    auto drag = [&] {
-        const auto start = point("##HB_Button1-first");
-        const auto finish = point("##HB_Button2-second");
+    auto drag = [&](const char* source_label, const char* destination_label) {
+        const auto start = point(source_label);
+        const auto finish = point(destination_label);
         io.AddMousePosEvent(start.x, start.y);
         s.frames(1);
         io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
@@ -221,12 +233,37 @@ TEST_CASE("UI packs (modern): Hotbar Manager stages real HUD drags, honors the b
         s.frames(2);
     };
     click("Lock buttons");
-    check_lua("assert(dofile('lib/hotbar_manager_state.lua').settings().buttonsLocked)");
-    drag();
+    check_lua(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(S.mode == 'manager' and S.settings().buttonsLocked)
+    )lua");
+    drag("AMP_SitButton", "##HB_Button3-first");
+    REQUIRE(s.host.cursor_button);
+    CHECK(s.host.cursor_button->type == game::HotButtonType::MenuButton);
+    CHECK(s.host.cursor_button->slot == static_cast<int>(game::MenuButton::Sit));
+    CHECK(store.at(0, 0, 2).empty());
+    check_lua("hs.UI.cursor.ClearButton()");
+    drag("##HB_Button1-first", "##HB_Button2-second");
     check_lua("assert(not dofile('lib/hotbar_manager_actions.lua').dirty())");
     click("Revert");
 
-    drag();
+    // A held mouse drag from a separate gameplay window deposits directly into the live store.
+    drag("AMP_SitButton", "##HB_Button3-first");
+    CHECK_FALSE(s.host.cursor_button);
+    CHECK(store.at(0, 0, 2).type == game::HotButtonType::MenuButton);
+    CHECK(store.at(0, 0, 2).slot == static_cast<int>(game::MenuButton::Sit));
+    check_lua("assert(not dofile('lib/hotbar_manager_actions.lua').dirty())");
+
+    // Test clicking with an already attached cursor action, including stock replacement of a filled entry.
+    check_lua("assert(hs.UI.cursor.PickUp('ActionsWindow', 'AMP_WhoButton'))");
+    click("##HB_Button3-first");
+    CHECK(store.at(0, 0, 2).type == game::HotButtonType::MenuButton);
+    CHECK(store.at(0, 0, 2).slot == static_cast<int>(game::MenuButton::Who));
+    REQUIRE(s.host.cursor_button);
+    CHECK(s.host.cursor_button->slot == static_cast<int>(game::MenuButton::Sit));
+    check_lua("hs.UI.cursor.ClearButton()");
+
+    drag("##HB_Button1-first", "##HB_Button2-second");
     check_lua(R"lua(
         local A = dofile('lib/hotbar_manager_actions.lua')
         local bar, page, slot = A.source(2, 1, 2)
@@ -235,9 +272,26 @@ TEST_CASE("UI packs (modern): Hotbar Manager stages real HUD drags, honors the b
     CHECK(store.at(0, 0, 0).label == "Source");
     CHECK(store.at(1, 0, 1).label == "Destination");
     CHECK(activations == 0);
+
+    // Unwind an independent pair while the main swap stays pending. These slots can accept stock drops again.
+    drag("##HB_Button3-first", "##HB_Button4-first");
+    drag("##HB_Button4-first", "##HB_Button3-first");
+    check_lua(R"lua(
+        local A = dofile('lib/hotbar_manager_actions.lua')
+        assert(A.dirty() and A.source(1, 1, 3) == nil and A.source(1, 1, 4) == nil)
+    )lua");
+    drag("AMP_SitButton", "##HB_Button2-second");
+    REQUIRE(s.host.cursor_button);
+    CHECK(store.at(1, 0, 1).label == "Destination");
+    click("##HB_Button4-first");
+    CHECK_FALSE(s.host.cursor_button);
+    CHECK(store.at(0, 0, 3).slot == static_cast<int>(game::MenuButton::Sit));
+    drag("##HB_Button4-first", "##HB_Button3-first");
+    check_lua("assert(dofile('lib/hotbar_manager_actions.lua').validate())");
     click("Revert");
     check_lua("assert(not dofile('lib/hotbar_manager_actions.lua').dirty())");
-    drag();
+    CHECK(store.at(0, 0, 3).slot == static_cast<int>(game::MenuButton::Sit));
+    drag("##HB_Button1-first", "##HB_Button2-second");
     click("Apply changes");
     check_lua("assert(not dofile('lib/hotbar_manager_actions.lua').dirty())");
     CHECK(store.at(0, 0, 0).label == "Destination");
@@ -248,6 +302,11 @@ TEST_CASE("UI packs (modern): Hotbar Manager stages real HUD drags, honors the b
     game::HotButtonStore reopened;
     reopened.load(saved);
     CHECK(reopened.at(1, 0, 1).label == "Source");
+    CHECK(reopened.at(0, 0, 2).type == game::HotButtonType::MenuButton);
+    CHECK(reopened.at(0, 0, 2).slot == static_cast<int>(game::MenuButton::Who));
+    CHECK(reopened.at(0, 0, 3).type == game::HotButtonType::MenuButton);
+    CHECK(reopened.at(0, 0, 3).slot == static_cast<int>(game::MenuButton::Sit));
+    CHECK(activations == 0);
     CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
 }
 

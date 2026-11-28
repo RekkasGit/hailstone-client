@@ -1308,6 +1308,7 @@ struct HotbarManagerControls {
     explicit HotbarManagerControls(Session& current) : session(current) {
         run(R"lua(
             hotbarTestRects = {}
+            hotbarTestText = {}
             local function observe(name, controlOnly)
                 local draw = ui[name]
                 ui[name] = function(label, ...)
@@ -1322,6 +1323,11 @@ struct HotbarManagerControls {
                 observe(name, false)
             end
             observe('SliderInt', true)
+            local textDisabled = ui.TextDisabled
+            ui.TextDisabled = function(text, ...)
+                hotbarTestText[text] = ui.GetFrameCount()
+                return textDisabled(text, ...)
+            end
         )lua");
     }
 
@@ -1414,47 +1420,63 @@ struct HotbarManagerFixture {
 } // namespace
 
 TEST_CASE("UI packs (modern): Hotbar Manager Apply writes toolbar and bar edits from mouse clicks") {
-    const auto src = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
-    test::ScratchDir scratch("ui_pack_hotbar_manager_apply");
-    const auto dir = scratch.path();
-    fs::create_directories(dir / "game");
-    fs::copy(src, dir / "modern", fs::copy_options::recursive);
-    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ctx(ImGui::CreateContext(), ImGui::DestroyContext);
-    ImGuiIO& io = ImGui::GetIO();
-    io.IniFilename = nullptr;
-    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
-    Config config;
-    app::ActionsUi actions(config, dir / "hailstone.ini");
-    Session s(dir, "modern");
-    s.host.actions = &actions;
-    s.host.hot_buttons = &actions.hot_buttons();
-    const auto pack_settings = dir / "character-modern.txt";
-    s.lua.set_character_settings(pack_settings);
-    s.lua.set_entry_scripts({"hotbar_manager.lua", "hotbuttons.lua"});
-    s.api.show("HotButtonWnd", true);
-    s.api.show("HotButtonWnd2", true);
-    s.api.show("HotbarManagerWindow", true);
-
-    HotbarManagerControls controls(s);
+    HotbarManagerFixture f("ui_pack_hotbar_manager_apply");
+    auto& s = f.session;
+    const auto& controls = f.controls;
+    s.api.show("HotButtonWnd2", false);
     s.frames(3);
+    auto bar_two_visible = [] {
+        const ImGuiWindow* bar = ImGui::FindWindowByName("Hotbuttons 2###modern.HotButtonWnd2");
+        return bar && bar->Active;
+    };
+    auto reopen = [&] {
+        s.api.show("HotbarManagerWindow", false);
+        s.frames(2);
+        s.api.show("HotbarManagerWindow", true);
+        s.frames(3);
+    };
+
     controls.click("Lock positions");
     controls.click("Enabled");
+    controls.click("##hotbar2");
+    controls.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(S.selected == 2 and not S.bar(2).enabled and S.bar(2).showIn == 'Always')
+        assert(not hs.UI.windows.Shown('HotButtonWnd2'))
+        assert(hotbarTestText['· Page 1 / 10 · Disabled'] == ui.GetFrameCount())
+    )lua");
+    CHECK_FALSE(bar_two_visible());
+    controls.click("Enabled");
+    controls.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(S.dirty() and S.bar(2).enabled and S.bar(2).showIn == 'Always')
+        assert(hs.UI.windows.Shown('HotButtonWnd') and not hs.UI.windows.Shown('HotButtonWnd2'))
+        assert(ui.GetSetting('hud.hotbar.global.positionsLocked', '') == '')
+    )lua");
+    CHECK(bar_two_visible());
+    controls.click("Apply changes");
+    CHECK(bar_two_visible());
+    reopen();
+    CHECK(bar_two_visible());
+    controls.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(not S.dirty() and S.settings().positionsLocked)
+        assert(not S.bar(1).enabled and S.bar(2).enabled and S.bar(2).showIn == 'Always')
+        assert(not hs.UI.windows.Shown('HotButtonWnd') and hs.UI.windows.Shown('HotButtonWnd2'))
+    )lua");
+
     controls.click("##hotbar2");
     controls.click("Visibility");
     controls.click("##showIn");
     controls.click("In combat##showIn2");
     controls.run(R"lua(
         local S = dofile('lib/hotbar_manager_state.lua')
-        assert(S.dirty() and S.settings().positionsLocked and not S.bar(1).enabled)
-        assert(ui.GetSetting('hud.hotbar.global.positionsLocked', '') == '')
-        assert(hs.UI.windows.Shown('HotButtonWnd'))
         local context = hs.UI.hotbars.Context()
-        assert(not context.combat and S.identify == 2 and S.bar(2).showIn == 'In combat')
+        assert(S.dirty() and S.selected == 2 and S.bar(2).enabled and S.bar(2).showIn == 'In combat')
+        assert(not context.combat and hs.UI.windows.Shown('HotButtonWnd2'))
         assert(not S.isShown(S.bar(2), context) and ui.GetSetting('hud.hotbar.2.showIn', '') == '')
     )lua");
-    ImGuiWindow* bar_two = ImGui::FindWindowByName("Hotbuttons 2###modern.HotButtonWnd2");
-    REQUIRE(bar_two);
-    CHECK(bar_two->Active);
+    CHECK_FALSE(bar_two_visible());
 
     controls.click("Apply changes");
     controls.run(R"lua(
@@ -1464,27 +1486,42 @@ TEST_CASE("UI packs (modern): Hotbar Manager Apply writes toolbar and bar edits 
         assert(ui.GetSetting('hud.hotbar.2.showIn') == 'In combat')
         assert(not hs.UI.windows.Shown('HotButtonWnd'))
         assert(hs.UI.windows.Shown('HotButtonWnd2') and S.identify == nil)
+        assert(hotbarTestText['· Page 1 / 10 · Hidden · In combat only'] == ui.GetFrameCount())
     )lua");
-    CHECK_FALSE(bar_two->Active);
-    std::ifstream pack_file(pack_settings);
-    REQUIRE(pack_file);
-    const std::string pack_text{std::istreambuf_iterator<char>(pack_file), std::istreambuf_iterator<char>()};
+    CHECK_FALSE(bar_two_visible());
+    const std::string pack_text = f.saved_settings();
     CHECK(pack_text.find("hud.hotbar.global.positionsLocked=1\n") != std::string::npos);
     CHECK(pack_text.find("hud.hotbar.2.showIn=In combat\n") != std::string::npos);
     IniFile layout;
-    REQUIRE(layout.load(dir / "UI_Test_Server.ini"));
+    REQUIRE(layout.load(f.dir / "UI_Test_Server.ini"));
     CHECK(layout.get_int("HotButtonWnd", "Show", -1) == 0);
+    CHECK(layout.get_int("HotButtonWnd2", "Show", -1) == 1);
 
-    s.api.show("HotbarManagerWindow", false);
-    s.frames(2);
-    s.api.show("HotbarManagerWindow", true);
-    s.frames(3);
+    reopen();
     controls.run(R"lua(
         local S = dofile('lib/hotbar_manager_state.lua')
         assert(S.mode == 'manager' and not S.dirty())
         assert(S.settings().positionsLocked and not S.bar(1).enabled and S.bar(2).showIn == 'In combat')
     )lua");
-    CHECK_FALSE(bar_two->Active);
+    controls.click("##hotbar2");
+    CHECK_FALSE(bar_two_visible());
+    controls.click("Place bars");
+    CHECK(bar_two_visible());
+    controls.click("Cancel placement");
+    CHECK_FALSE(bar_two_visible());
+
+    controls.click("Enabled");
+    controls.run("assert(hotbarTestText['· Page 1 / 10 · Disabled'] == ui.GetFrameCount())");
+    controls.click("Enabled");
+    CHECK_FALSE(bar_two_visible());
+    controls.run("assert(hotbarTestText['· Page 1 / 10 · Hidden · In combat only'] == ui.GetFrameCount())");
+    controls.click("Visibility settings");
+    controls.click("##showIn");
+    controls.click("Always##showIn1");
+    CHECK(bar_two_visible());
+    controls.click("Revert");
+    CHECK_FALSE(bar_two_visible());
+    controls.run("assert(ui.GetSetting('hud.hotbar.2.showIn') == 'In combat')");
     CHECK(s.lua.load_status().errors.empty());
 }
 
