@@ -124,6 +124,7 @@ add_library(hailstone_engine STATIC
   src/core/version.cpp
   src/core/ed25519.cpp
   src/core/update_manifest.cpp
+  src/core/addon_dependency.cpp
   src/core/addon_manifest.cpp
   src/core/addon_index.cpp
   src/core/changelog.cpp
@@ -352,6 +353,7 @@ add_library(hailstone_engine STATIC
   src/app/login_token_session.cpp
   src/app/updater.cpp
   src/app/update_install.cpp
+  src/app/addon_dependency_gate.cpp
   src/app/addon_install.cpp
   src/app/addon_manager.cpp
   src/app/addon_suggest.cpp
@@ -1158,9 +1160,11 @@ if(HAILSTONE_BUILD_TESTS)
     tests/zip_read_test.cpp
     tests/http_get_test.cpp
     tests/updater_test.cpp
+    tests/addon_dependency_test.cpp
     tests/addon_manifest_test.cpp
     tests/addon_index_test.cpp
     tests/changelog_test.cpp
+    tests/addon_dependency_gate_test.cpp
     tests/addon_install_test.cpp
     tests/addon_requirements_test.cpp
     tests/connection_frontend_test.cpp

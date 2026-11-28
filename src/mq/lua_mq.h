@@ -51,6 +51,12 @@ struct ManagedScript {
 
 struct ScriptEnv {
     plugin::Hooks* hooks = nullptr;
+    // Why an add-on of this name may not start now, "" it may: a dependency it requires does not run
+    // (app/addon_dependency_gate.h). `fresh` is set when the player was not told already. Empty: nothing waits.
+    std::function<std::string(std::string_view name, bool& fresh)> start_blocked;
+    // An add-on that runs now, by name: its installed version, "" for one put in by hand; nullopt when none of that
+    // name runs (app/addon_dependency_gate.h; addon_version, mq.addon). Empty: none known.
+    std::function<std::optional<std::string>(std::string_view name)> addon_version;
     const plugin::Policy* policy = nullptr;
     const Registry* registry = nullptr;
     std::function<const Context&()> context;

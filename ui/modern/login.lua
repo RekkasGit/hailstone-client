@@ -458,9 +458,14 @@ local function offerCard(o, s, bh)
   if o.description ~= "" then ui.TextWrapped(o.description) end
   if o.autoload then ui.TextWrapped("Starts automatically when enabled. Manage it from My add-ons.") end
   if o.installedVersion ~= "" then P.Faint("Installed now: " .. o.installedVersion) end
+  if (o.neededBy or "") ~= "" then P.Faint(o.neededBy .. " names it: install it only if you want it too.") end
   if o.kind ~= "tool" and o.kind ~= "upscaler" and o.kind ~= "ui" then
     ui.Text("It asks to:")
     bullets(o.caps, s)
+  end
+  if o.needs and #o.needs > 0 then
+    ui.Text("Other add-ons:")
+    bullets(o.needs, s)
   end
   P.Faint(o.key ~= "" and ("Signed with key " .. o.key .. ": later versions must carry the same key.")
     or "Not signed: later versions come from whoever controls the repository.")

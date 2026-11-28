@@ -854,9 +854,13 @@ TEST_CASE("hs.LoginScreen: the add-on manager's view and its actions (docs/addon
     offer.blocked = "needs Hailstone 9.0.0 or newer";
     offer.caps = {"read the game state"};
     offer.autoload = true;
+    offer.needs = {"Needs buffcore: installed.", "Can use mapmarks: offered after this one, from owner/mapmarks."};
+    offer.needed_by = "app";
     v.addons.offer = offer;
     CHECK(ui("return hs.LoginScreen().addons.offer.blocked") == "needs Hailstone 9.0.0 or newer");
     CHECK(ui("return hs.LoginScreen().addons.offer.autoload") == "true");
+    CHECK(ui("local o = hs.LoginScreen().addons.offer return #o.needs .. ' ' .. o.needs[1] .. ' ' .. o.neededBy") ==
+          "2 Needs buffcore: installed. app");
     CHECK(ui("return hs.LoginDo('addonInstall')") == "false");
     v.addons.offer->blocked.clear();
     CHECK(ui("return hs.LoginDo('addonInstall')") == "true");
