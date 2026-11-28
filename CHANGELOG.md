@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Server Management's command descriptions cover new casting, item and chat filter syntax. Blocked commands such as `/invoke` can no longer run Window methods while expanding their arguments. Lua Social Dry Run also skips Window actions.
 - Gamepad: the focused item's summary shows how long a cooling clicky has left ("Ready in 2m 5s"), as Modern's tooltip does.
 - `/filter name add *` is refused: a `*` alone would hide every chat line.
 - Linux: a group-writable install folder counts as private only when no other account has your private group as its primary group, too.

@@ -2342,6 +2342,11 @@ RoF2 behavior on supporting Hailstone clients. The client checks slash commands 
 add-on calls, including abbreviations, aliases and nested commands. Rules also cover Hailstone extensions,
 registered add-on commands, and the `/pause` and `/timer` social directives. Blocking `/target`, for example,
 blocks regular targeting by name and extended spawn searches through that command. EQEmu handles `#` commands.
+Rules apply to the whole command. The Stock rows for `/cast`, `/useitem`, and `/filter` therefore also cover
+casting by spell name, using an item by name or ID, and filtering chat by text.
+Once the command name is known, the policy is checked before macro expressions in its arguments can act.
+For example, denying `/invoke` also prevents its Window methods from running through `/docommand` or `/squelch`.
+The Lua Social Editor's Dry Run previews the command text and skips Window actions during macro expansion or TLO calls.
 
 ```ini
 [commands]
@@ -2365,7 +2370,7 @@ The built-in groups are:
 |---|---|
 | `non_rof2` | Hailstone's built-in extended commands |
 | `movement_automation` | `/nav`, `/afollow`, `/moveto`, `/stick`, `/face`, `/look`, `/keypress` |
-| `command_helpers` | `/docommand`, `/echo`, `/loadcfg`, `/noparse`, `/squelch`, `/timed` |
+| `command_helpers` | `/beep`, `/ctrlkey`, `/docommand`, `/echo`, `/invoke`, `/loadcfg`, `/nomodkey`, `/noparse`, `/popcustom`, `/popup`, `/popupecho`, `/shiftkey`, `/squelch`, `/timed` |
 | `addon_commands` | Commands registered by add-ons |
 
 Use `default = deny` and `allow` or `allow_groups` for an allowlist. Without command rules, all commands retain

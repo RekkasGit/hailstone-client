@@ -157,20 +157,27 @@ TEST_CASE("server files: command policy denies actual dispatch after aliases, re
     FakeServer files;
     files.files["hailstone.cfg"] = R"(
 [commands]
-block = /face, /who, /say, /finditem, /raidnotes
+block = /face, /who, /say, /finditem, /raidnotes, /invoke
 blocked_message = "Ask a GM in #Support; mention %T."
 )";
     serve_files(rig, files);
 
     mq::Registry registry;
+    mq::register_game_tlos(registry);
     mq::Context context;
     context.conn = &rig.conn;
     context.registry = &registry;
+    int window_actions = 0;
+    context.window_act = [&](std::string_view, std::string_view, std::string_view) {
+        ++window_actions;
+        return true;
+    };
     mq::CommandEnv command_env;
     command_env.hooks = &hooks;
     command_env.registry = &registry;
     command_env.context = [&]() -> const mq::Context& { return context; };
     command_env.run = [&](const std::string& line) { rig.conn.send_command(line); };
+    command_env.allow_server_command = [&](std::string_view name) { return rig.conn.allow_server_command(name); };
     int face = 0, facepick = 0, finditem = 0, addon = 0;
     command_env.face = [&](double, bool) { ++face; };
     auto mq_commands = std::make_unique<mq::Commands>(std::move(command_env));
@@ -211,6 +218,28 @@ blocked_message = "Ask a GM in #Support; mention %T."
     CHECK(facepick == 0);
     CHECK(finditem == 0);
     CHECK(addon == 0);
+
+    // A Window method runs as its expression is evaluated. The command must be allowed even before expansion.
+    for (const char* line : {"/invoke ${Window[InventoryWindow].DoOpen}",
+                             "/docommand /squelch /INVOKE ${Window[InventoryWindow].DoOpen}",
+                             "/docommand /timed 1 /invoke ${Window[InventoryWindow].DoOpen}",
+                             "${If[1,/invoke,/echo]} ${Window[InventoryWindow].DoOpen}",
+                             "/wh ${Window[InventoryWindow].DoOpen}",
+                             "/advi\t${Window[InventoryWindow].DoOpen}",
+                             "'${Window[InventoryWindow].DoOpen}"}) {
+        CAPTURE(line);
+        rig.conn.send_command(line);
+        CHECK(test::has_line(rig.chat(), notice));
+        CHECK(window_actions == 0);
+    }
+    {
+        plugin::CallerScope scope(plugin::kCapRead | plugin::kCapActions, "script");
+        rig.conn.send_command("/invoke ${Window[InventoryWindow].DoOpen}");
+        CHECK(test::has_line(rig.chat(), notice));
+        CHECK(window_actions == 0);
+    }
+    rig.conn.send_command("/docommand /echo ${Window[InventoryWindow].DoOpen}");
+    CHECK(window_actions == 1);
 
     // A blocked extension cannot turn into a different command when its hook is absent.
     mq_commands.reset();
