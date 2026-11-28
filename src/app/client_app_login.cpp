@@ -1248,7 +1248,9 @@ void ClientApp::update_connection() {
         // Hailstone: MacroQuest's /filter name hides a game line by its text (not a plugin's or script's, which MQ's
         // dsp_chat detour never sees). Hidden from the chat windows only, a deliberate difference: MQ drops it before
         // plugins' OnIncomingChat and the EQ log too, so a filter could silently stop a plugin; here they had it.
-        if (!c->from_code && !c->unfiltered && c->group.empty() && automation_ && automation_->chat_text_filters().hides(c->text)) continue;
+        if (automation_ &&
+            automation_->chat_text_filters().hides_game_line(c->text, c->from_code, c->unfiltered, !c->group.empty()))
+            continue;
         if (c->group.empty())
             game_view_.chat.add(chat_channel(c->kind), std::move(c->text), c->rgb, c->color, std::move(c->peer),
                                 c->from_code,
