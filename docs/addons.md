@@ -394,8 +394,8 @@ of its own, one after another:
 - **Cancel** goes on to the next card. The add-on stays installed, and waits (below). Looking at another link ends the
   chain.
 
-Neither an update nor the player's own card for an add-on that is installed already opens the chain again: its row
-says what is missing.
+An update the check finds (auto-update, **Update** on a row) opens no cards: the row says what is missing, and the
+add-on's card (its link again) offers it.
 
 **Running.** An add-on whose `requires` are not met does not start:
 
