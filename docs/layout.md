@@ -480,10 +480,13 @@ So a hostile server's `../` or absolute name cannot reach files outside these fo
 ## Servers
 
 The login screen lists the saved servers (`core/server_profile.h`, `src/ui/dev_screens.h`), with the last one used
-(`login.profile`) picked; New, Save and Delete edit the list.
+(`login.profile`) picked; New, Save and Delete edit the list (the Modern pack's Servers card, the Gamepad pack's
+Server settings).
 
-- A server has a name, an address and port, and the username when "Remember username" is ticked. The password is
-  never saved.
+- A server has a name, an address and port, and its accounts when "Remember me" is ticked. A password is never in a
+  file: with "Save my password" it goes to the system keyring.
+- `login.first_login_done` (hailstone.ini) is set by the first login that goes through; until then, and while no
+  saved server keeps an account, the login screen opens on its first-start setup.
 - The folder id is made once from the name, so renaming keeps the folder.
 - The Assets row opens the server's `assets/` folder, where the player may add files beside the downloaded ones.
 

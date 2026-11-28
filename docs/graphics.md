@@ -2722,7 +2722,8 @@ labels.
    whatever this and `display.max_fps` say. The loop's rate is how often plugins' `OnPulse` and the scripts run, so a
    box set's background windows run theirs at least 30 times a second.
 5. `display.texture_folder`: indexed at start, its files read as each zone loads. Set by the Options window's
-   Textures section, the login screen's More options (both packs; from the next start) and Hailstone Texture Studio.
+   Textures section, the login screen's Settings (Modern) or More options (Gamepad; both from the next start) and
+   Hailstone Texture Studio.
 
 ## Roadmap
 

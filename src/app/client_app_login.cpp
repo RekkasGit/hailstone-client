@@ -706,6 +706,7 @@ void ClientApp::update_login() {
         // The server took the password: now it is kept, when the account saves it (a box window's already is).
         if (!token_login_active_ && opts_.auto_user.empty() && opts_.account.empty())
             ui::save_login_password(login_view_);
+        if (ui::finish_first_start(login_view_, config_)) config_.save(config_path_);
         // And it leaves the fields: nothing needs it again (a saved one comes back from the keyring on the login
         // screen, return_to_login), and a crash dump or bug report from in game must not hold it.
         core::wipe(login_view_.password);
@@ -772,8 +773,10 @@ void ClientApp::update_login() {
     }
     case net::LoginState::Failed: {
         std::string error = login_->error();
+        const char* kind = net::login_error_kind(login_->error_id());
         login_.reset();
         back_to_login(error, true);
+        login_view_.status.kind = kind; // (the screen offers the fix beside it: the server's settings, the password)
         break;
     }
     default:
