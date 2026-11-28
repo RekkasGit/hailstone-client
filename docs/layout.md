@@ -132,7 +132,7 @@ The paths come from `src/platform/paths.h`:
 - `HAILSTONE_DATA_DIR`, when set, names another folder. An EverQuest folder named there (or given to
   `platform::use_data_dir`) is refused at start as below (`platform::given_data_dir_problem`).
 
-No settings are read from outside the folder (no `~/.config`, no `%APPDATA%`) or imported from another folder.
+Hailstone's settings live in this folder. The configured game data folder supplies legacy defaults and is the source of explicit `/import` migrations.
 
 #### When the folder cannot hold the settings
 
@@ -622,6 +622,8 @@ files are in `servers/<profile>/characters/<world>/<name>/` (`core/character_fil
 | `hailstone-windows.ini` | Hailstone: Dear ImGui's own window places, sizes and tables while the character is in the world: the plugins' and scripts' windows (E3's under HSMono). A character's first entry starts from the shared file's places; the shared file is used again at character select. Each box window's character keeps its own |
 | `hotbuttons.ini` | the original's character ini (`<name>_<server>.ini`): hot buttons and socials, and the blocked buff lists (see below) |
 | `BZR.ini` | trader prices |
+| `BART.ini` | barter buy lines and welcome text |
+| `HB_<n>.ini` | saved hotbar sets |
 | `AddressBook.txt` | the mail address book |
 | `IgnoreList.txt` | the mail ignore list (the address book's Ignore button), the same format |
 | `GuildNotes.txt` | the guild window's personal notes ("%08X %s %s" lines) |
@@ -638,17 +640,28 @@ from when it has none.
 
 #### Character settings import
 
-Use `/import` while playing the character that should receive the settings. Select a source character and world from
-the configured game data folder, then choose socials or hotbar buttons. The dialog lists detected layout, trader,
-barter, and saved hotbar files for reference.
+Use `/import` while playing the character that should receive the settings. Select the source character and world
+from the configured game data folder. **Import all** selects every setting. **Preview import** starts with the same
+selection and lets you clear a setting or an entire file.
 
-The preview shows additions, matching slots, and skips with reasons. It displays social commands for review and
-skips unsupported commands, occupied slots (including scripted socials), and unresolved action references. Applying
-fills only the reviewed empty slots. Imported socials run when activated in play. The source files are read-only.
+| Source INI | Active character files |
+|---|---|
+| `<name>_<server>.ini` | `hotbuttons.ini` for socials, hotbars, abilities, loadouts, blocked buffs and other character data |
+| `UI_<name>_<server>.ini` | `UI.ini` for the compatible window and chat layout |
+| `BZR_<name>_<server>.ini` and `userdata/BART_<name>_<server>.ini` | `BZR.ini` and `BART.ini` for trader prices and barter settings |
+| `userdata/HB_<n>_<name>_<server>.ini` | `HB_<n>.ini` for saved hotbar sets |
+| `eqclient.ini` | `chat.ini`, `options.ini`, and the character's `hailstone.ini` for supported filters, colors, game, display, audio and mouse preferences, and key bindings |
 
-Hailstone saves the previous `hotbuttons.ini` under `import-backups/` in the active character's directory before
-updating the settings. **Restore backup** in the import window is available while the current settings match a
-saved import revision. Edits after an import prevent that backup from overwriting them.
+Character and layout INIs also supply their relevant game options. Original values without a Hailstone mapping,
+including legacy interface defaults, are retained in `imported-settings/` or in the corresponding character INI.
+Modern and Gamepad use their own window placement for pack-specific windows. Blocked buff settings are read on zone-in.
+Social commands and hotbar values are copied as written, including unfamiliar commands and unresolved references.
+Social commands run when you activate their buttons in play. The source files are read-only.
+
+Both import paths show the existing and incoming values for selected replacements. **Confirm overwrite and import**
+authorizes those replacements, including any scripted social occupying an imported slot. Hailstone backs up affected
+files under `import-backups/` before writing. **Restore backup** brings back the previous setup while the affected
+files still match the imported revision. Changes made after the preview require a new review.
 
 ## Builds and installs
 

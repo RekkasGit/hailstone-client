@@ -318,6 +318,7 @@ add_library(hailstone_engine STATIC
   src/core/server_profile.cpp
   src/core/character_files.cpp
   src/core/character_import_source.cpp
+  src/core/character_import_transaction.cpp
   src/core/atomic_file.cpp
   src/core/config.cpp
   src/core/ini_file.cpp
@@ -1242,6 +1243,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/settings_files_test.cpp
     tests/character_files_test.cpp
     tests/character_import_source_test.cpp
+    tests/character_import_transaction_test.cpp
     tests/character_import_test.cpp
     tests/character_import_ui_test.cpp
     tests/actions_ui_import_test.cpp

@@ -48,6 +48,7 @@ struct HotButton {
     std::int32_t item_id = 0;    // +0x20
     std::string label;           // +0x24, up to 63 characters
     bool empty() const { return type == HotButtonType::None; }
+    bool operator==(const HotButton&) const = default;
 };
 
 struct Social {

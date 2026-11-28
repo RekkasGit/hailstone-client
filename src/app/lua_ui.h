@@ -581,7 +581,10 @@ public:
     void load_layout(const std::filesystem::path& defaults, const std::filesystem::path& file,
                      const std::filesystem::path& seed);
     // Writes the character's file when a window moved or was shown or hidden.
-    void save_layout();
+    bool save_layout();
+    std::string character_layout_settings() const;
+    void reload_imported_layout();
+    void reload_chat_colors();
     void clear_layout_profile_undo();
     // The character's UI ini load_layout read (empty before one).
     const std::filesystem::path& layout_file() const;
