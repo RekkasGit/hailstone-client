@@ -56,13 +56,15 @@ bool appearance_new_armor_filtered(const Appearance& a, std::uint32_t filter);
 // appearances the filter draws alike compare equal and share a dressing.
 void resolve_new_armor_filter(Appearance& a, std::uint32_t filter);
 // The original Options Display page's hero's forge ("new armor") choices as ActorNewArmorFilter masks, in the
-// page's order: None, Me, My Group, My Raid, All PCs, Me + NPCs, Group + NPCs, Raid + NPCs, All. Cumulative
-// bits (1 self, 2 group, 4 raid, 8 every player, 0x10 NPCs): a wider choice's mask carries the narrower ones'.
-inline constexpr std::uint32_t kHeroForgeArmorFilters[] = {0u, 1u, 3u, 7u, 15u, 17u, 19u, 23u, 31u};
+// page's order: None, Me, My Group, My Raid, All PCs, Me + NPCs, Group + NPCs, Raid + NPCs, All. The original's
+// table kArmorFilters @0xb39298 (read from the RoF2 eqgame.exe), stored and saved as it is. Bits: 1 self, 2 group,
+// 4 raid, 8 every player, 0x10 NPCs; 8 alone covers the narrower player bits, so All PCs is 8 and All is 24.
+inline constexpr std::uint32_t kHeroForgeArmorFilters[] = {0u, 1u, 3u, 7u, 8u, 17u, 19u, 23u, 24u};
 inline constexpr int kHeroForgeArmorFilterCount = 9;
-// Which of the nine a filter draws as (by what the local player, a group member, a raid member, another player
-// and an NPC each show under it, so eqclient.ini's default 24, which shows every player and NPC, reads as
-// All); -1 when it draws as none of them (an NPCs-only mask, say).
+// Which of the nine a filter is: COptionsWnd::SyncDisplayPage's FilterChoice @0x701a20 takes the entry equal to
+// it, else the last (All). Hailstone (an extension) first also matches a filter that draws as one of them (what
+// the local player, a group member, a raid member, another player and an NPC each show under it), so a mask an
+// earlier build saved (15, 31) or one written by hand still reads as the choice it draws as.
 int hero_forge_armor_index(std::uint32_t filter);
 
 // The unserializer's fold (@00591acb): for a PC-model race a TextureType
