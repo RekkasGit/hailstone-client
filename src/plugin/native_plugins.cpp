@@ -15,6 +15,7 @@
 #include <optional>
 #include <span>
 #include <sstream>
+#include <string_view>
 #include <system_error>
 #include <type_traits>
 #include <unordered_set>
@@ -28,6 +29,7 @@
 #include "core/binary_measurement.h"
 #include "core/frame_sections.h"
 #include "core/log.h"
+#include "core/path_utf8.h"
 #include "core/process_serial.h"
 #include "game/targeting.h"
 #include "net/item_packets.h"
@@ -3570,6 +3572,34 @@ std::size_t NativePlugins::bulk_buffers_for_test() const {
 }
 
 namespace {
+// Hailstone's own cleanup of cache/plugins: every build or update of a plugin is copied there under its own name
+// (<16 hex of its SHA-256>_<file name>, as load() names it), and none was ever removed. Once `keep` is loaded, the
+// copies of the same file name with another hash go. One another running Hailstone (a box set's window) has loaded is
+// safe to remove on POSIX, which keeps the file it mapped; Windows refuses to remove a loaded DLL, and the failure is
+// ignored, so that copy goes at a later load. Only regular files of that exact form, never anything else in the folder.
+std::size_t remove_other_copies(const fs::path& keep) {
+    constexpr std::size_t kHexLength = 16;
+    const std::u8string own = keep.filename().u8string();
+    if (own.size() <= kHexLength + 1 || own[kHexLength] != u8'_') return 0;
+    const std::u8string_view file_name = std::u8string_view(own).substr(kHexLength + 1);
+    auto is_hex = [](char8_t c) { return (c >= u8'0' && c <= u8'9') || (c >= u8'a' && c <= u8'f'); };
+    std::size_t removed = 0;
+    std::error_code ec;
+    for (fs::directory_iterator it(keep.parent_path(), ec), end; !ec && it != end; it.increment(ec)) {
+        const std::u8string name = it->path().filename().u8string();
+        if (name == own || name.size() != own.size() || name[kHexLength] != u8'_' ||
+            std::u8string_view(name).substr(kHexLength + 1) != file_name ||
+            !std::all_of(name.begin(), name.begin() + kHexLength, is_hex))
+            continue;
+        std::error_code status_ec;
+        if (!it->is_regular_file(status_ec) || it->is_symlink(status_ec)) continue;
+        std::error_code remove_ec;
+        if (fs::remove(it->path(), remove_ec)) ++removed;
+        else if (remove_ec) log::debug("plugin cache: {} stays: {}", path_utf8(it->path()), remove_ec.message());
+    }
+    return removed;
+}
+
 // Takes a plugin out of the client: its ShutdownPlugin (when `shutdown`), everything it registered, then its library.
 void discard(NativePlugins::Impl& m, std::unique_ptr<Loaded> l, bool shutdown) {
     l->unload_pending = true; l->active = false;
@@ -3662,6 +3692,8 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
     std::string load_error;
     p.lib = platform::load_library(copy, &load_error);
     if (!p.lib) return refuse(std::format("{} did not load: {}", name, load_error));
+    if (const std::size_t removed = remove_other_copies(copy))
+        log::info("plugin {}: removed {} copies of its earlier builds from the plugin cache", name, removed);
     auto abi = sdk_symbol<std::uint32_t (*)()>(p.lib, "abi");
     auto set_host = sdk_symbol<void (*)(const PluginHostApi*)>(p.lib, "set_host");
     if (!abi || !set_host) {

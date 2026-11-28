@@ -562,6 +562,37 @@ TEST_CASE("native plugins: binary measurement uses the admitted library copy and
     CHECK(h.printed_line("[Probe] binary thread 0"));
 }
 
+TEST_CASE("native plugins: a load removes the plugin cache's copies of the same file's other builds") {
+    Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
+    h.approve(plugin::kCapAll);
+    const fs::path cache = h.world.dir / "cache";
+    fs::create_directories(cache);
+    const std::string file = h.file.filename().string();
+    auto plant = [&](const std::string& name) {
+        std::ofstream(cache / name, std::ios::binary) << "an earlier build";
+        return cache / name;
+    };
+    const fs::path older = plant("0123456789abcdef_" + file);
+    const fs::path oldest = plant("fedcba9876543210_" + file);
+    const fs::path other_plugin = plant("0123456789abcdef_Other" + file);
+    const fs::path not_hex = plant("0123456789abcdeg_" + file);
+    const fs::path unrelated = plant("readme.txt");
+    const fs::path folder = cache / ("00000000000000aa_" + file);
+    fs::create_directories(folder);
+
+    REQUIRE(h.plugins->load("HostProbe"));
+    const fs::path loaded = cache / (to_hex(h.hash()).substr(0, 16) + "_" + file);
+    CHECK(fs::exists(loaded));
+    CHECK_FALSE(fs::exists(older));
+    CHECK_FALSE(fs::exists(oldest));
+    // Only <16 hex>_<the same file name>, and only files. (No upper-case name: on Windows and macOS it would be the
+    // same file as the lower-case one.)
+    CHECK(fs::exists(other_plugin));
+    CHECK(fs::exists(not_hex));
+    CHECK(fs::exists(unrelated));
+    CHECK(fs::is_directory(folder));
+}
+
 TEST_CASE("native plugins: map policy validates copied hooks, prefixes, capabilities and callback recursion") {
     Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
     h.approve(plugin::kCapAll); REQUIRE(h.plugins->load("HostProbe"));

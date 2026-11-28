@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-
+- The `cache/plugins` folder no longer collects a copy of every build or update of a plugin: when a plugin loads, its older copies there are removed. On Windows a copy another running window still has loaded stays until a later load.
 - A new **Advanced** tab in the Options window, in both interfaces, sets the shared asset memory that a box set's clients started from one Hailstone folder can use: turn it on, pick the cache's size, see how much disk it takes, and ask for the cache to be cleared at the next start. These were `hailstone.ini` settings only. They are every character's and take effect at the next start.
 - MacroQuest's `/foreground` brings the game's window to the front with the focus, restoring it first if it is minimized, on Windows, Linux and macOS. On Wayland the desktop may only flag the window instead while another program has the focus.
 - The performance window's Frame sections table times each plugin and each Lua script on its own: its pulse and its ImGui windows, by name HSMono gives each of its C# scripts (E3 among them) a row of its own beneath it, timed only when the script actually ran, not while it waits on a delay. Two new columns say in how many of the last 60 frames a row ran and what it cost in those. Buttons above the table show just the plugins, the scripts, the Lua windows or the client's own rows, with their time added up, and a click on a column sorts by it. Plugins can add such rows for their own parts with the SDK's new `frame_section`.
