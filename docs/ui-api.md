@@ -540,6 +540,15 @@ API 1.13 adds:
   the UI's.
 - The `unavailable` field of `hs.UI.hotbars.Info` (flat `hs.HotButtonInfo`): true for a Slam binding the current
   form cannot use, so the interface can dim it.
+- The `cooldownLeftMs` field of an item record (`hs.Item`, `hs.BagSlotItem`, `hs.SlotItem`): a live inventory
+  item's recast time left in milliseconds, beside `cooldown`; both are absent while the item is not cooling.
+- `hs.UI.chat.TextFilters()` (flat `hs.ChatTextFilters`): MacroQuest's `/filter name` texts, as `on, texts`. A
+  game chat line that starts with a text (case ignored), or contains one that starts with `*` (the rest, case kept),
+  is hidden from the chat windows while `on` is true.
+- `hs.UI.chat.SetTextFiltersOn(on)`, `hs.UI.chat.AddTextFilter(text)` and `hs.UI.chat.RemoveTextFilter(text)` (flat
+  `hs.ChatSetTextFiltersOn`, `hs.ChatAddTextFilter` and `hs.ChatRemoveTextFilter`): `/filter name on|off`, `add` and
+  `remove`. Adding gives false for an empty text or one already listed, and removing false for one not listed (case
+  ignored). The texts are shared by every character.
 
 Check `API.version.minor >= 13` (or feature-check the method) before relying on them.
 

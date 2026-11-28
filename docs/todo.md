@@ -667,6 +667,9 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 
 ## 3. UI
 
+- [ ] The C++ spell windows' icons (`ui/spell_windows.cpp` `SpellIconCache`) read stock RoF2's 7 `spells01..07.tga`
+  from `uifiles/default` only; the Lua packs' (`UiTextures::spell_icon`) take as many sheets as the UI's
+  `A_SpellIcons` lists, so a server UI with more sheets shows its later icons in the packs only.
 - [x] **Accessibility** (presentation, so Hailstone's own, not a RoF2 rule; docs/dev-ui.md "Accessibility").
   - [x] Colour Vision (deuteranopia, protanopia, tritanopia): the con colours everywhere `game::con_rgb` reaches, and
     the packs' health, good and bad colours. Con Labels for the target.

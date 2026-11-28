@@ -263,6 +263,11 @@ struct ChatEvent {
     // Hailstone: a plugin or script wrote it while its code ran (plugin::caller_name()); the chat windows route such
     // a line to its own channel (game::kChatChannelCode), not by its colour.
     bool from_code = false;
+    // The string id of a line from OP_FormattedMessage (0 for any other), which the chat windows route a few by
+    // (game::chat_channel_of_message).
+    std::uint32_t string_id = 0;
+    // Hailstone: never hidden by /filter name's texts (its own replies, as MacroQuest's never go through its filter).
+    bool unfiltered = false;
 };
 
 // Something the client plays a sound for (audio/; the wave each gets is
@@ -2322,12 +2327,16 @@ public:
     std::uint32_t item_recast_timer(const Item* item) const;
     // PcZoneClient_SetItemRecastTimer @0x5805b0: now + delay into the item's own (+0x30 marked changed) and, for a
     // type 0..99, the type's.
-    void set_item_recast_timer(Item* item, std::int32_t delay, std::int32_t type);
+    void set_item_recast_timer(Item* item, std::int32_t delay, std::int32_t type, bool from_server = false);
     // PcZoneClient_ResetAllItemRecastTimers @0x583640 (opcode 0x73ac, which EQEmu never sends): the own timers of
     // the 34 possessions slots' items and of the items directly in the bags there, then the 100 type timers.
     void reset_all_item_recast_timers();
+    // Hailstone: the zone-in inventory's item headers settle the type timers init_spells_from_profile kept
+    // through a zone change (docs/mechanics.md "Item recast timers").
+    void settle_kept_item_recast_timers();
     std::uint32_t item_recast_type_timer(std::int32_t type) const {
-        return static_cast<std::uint32_t>(type) < item_recast_timers_.size() ? item_recast_timers_[static_cast<std::size_t>(type)] : 0;
+        return static_cast<std::uint32_t>(type) < item_recast_timers_.size()
+                   ? item_recast_timers_[static_cast<std::size_t>(type)].ready : 0;
     }
     // CharacterBase vtable +0 GetGameFeature (PcClient::GetGameFeature_ @0x5784e0): the membership's entry
     // (OP_SendMembership; FreeToPlayClient +0xc + 4 x feature). Before OP_SendMembership the original reads
@@ -2794,6 +2803,8 @@ public:
     // A line in the chat windows as dsp_chat shows it (`color`: the chat colour index, 0 the default), and one from
     // the string table.
     void show_chat(std::string text, std::uint32_t color = 0) { chat(ChatEvent::Kind::System, std::move(text), 0, color); }
+    // The same, never hidden by /filter name (ChatEvent::unfiltered).
+    void show_chat_unfiltered(std::string text, std::uint32_t color = 0);
     void show_eqstr(std::uint32_t eqstr, std::vector<std::string> args = {}, std::uint32_t color = 0) {
         system(eqstr, std::move(args), color);
     }
@@ -3128,7 +3139,7 @@ private:
     // `client_codes`: the client's own line keeps the MQ colour codes it wrote (client_message).
     void chat(ChatEvent::Kind kind, std::string text, std::uint32_t rgb = 0, std::uint32_t color = 0,
               std::string peer = {}, std::optional<std::string> display_text = std::nullopt, bool filter = true,
-              bool client_codes = false);
+              bool client_codes = false, std::uint32_t string_id = 0);
     bool prepare_chat(ChatEvent& event, std::optional<std::string> display_text, bool filter,
                       bool group_member = false, bool client_codes = false);
     void enqueue_chat(ChatEvent event);
@@ -3276,7 +3287,7 @@ private:
     // PcClient_RefreshWornSlotVisual's instrument bit (0x5923f0): the local player's PlayerState bit 0x10, set when
     // the primary or secondary hand holds an instrument (item types 23..26).
     void refresh_instrument_state();
-    void init_spells_from_profile();
+    void init_spells_from_profile(bool zone_reentry = false);
     void update_spells();
     void update_spells_at(std::int64_t now); // one step of update_spells, at `now` (now_ms()'s clock)
     // DoPassageOfTime's 1 s and 6 s blocks (game/passage_of_time.h), once a frame in a zone.
@@ -3373,7 +3384,12 @@ private:
     void useitem_command(const std::string& args); // Cmd_useitem
     ItemPreview item_preview_;
     Marketplace marketplace_;
-    std::array<std::uint32_t, 100> item_recast_timers_{}; // PcBase +0x6a5c: the item recast timers by type (time(0))
+    struct ItemRecastTimer {
+        std::uint32_t ready = 0; // Unix seconds
+        bool from_server = false;
+        bool kept = false; // kept through a zone change until the zone-in item headers settle it
+    };
+    std::array<ItemRecastTimer, 100> item_recast_timers_{}; // PcBase +0x6a5c
     void system(std::uint32_t eqstr, std::vector<std::string> args = {}, std::uint32_t color = 0);
     void send_tell(const std::string& name, const std::string& text);
     void who_command(const std::string& args);

@@ -1712,7 +1712,8 @@ Other (22), and keeps 99 user colours (User_1..99). Checked: `CChatWindowManager
   to 95, 397 to Non Melee Hits (40), 398..408 to 97..107. 355, 381 and 384..387 go to Other. (The original sends
   them all to Other in user colour 0's RGB: `GetUserDefinedColor` reads index 0 past 98.)
 - Every colour up to 354 goes where the original sends it: `Chat::NonMelee` (283) to Non Melee Hits,
-  `Chat::DotDamage` (325) and colours below 256 to Other, 348 to Emotes, 349 to Guild.
+  `Chat::DotDamage` (325) and colours below 256 to Other (stock EQEmu's DoT ticks excepted, below), 348 to
+  Emotes, 349 to Guild.
 - The client's own lines keep the original's colours (environmental hits 0x10a / 0x149 / 0x117, deaths 0x116, randoms
   0x11f, interruptions 289, considers); none is extended.
 - The Filters menu is InitContextMenu's for channels 0..56; the extended channels are in an Extended (server) submenu
@@ -1726,8 +1727,18 @@ Other (22), and keeps 99 user colours (User_1..99). Checked: `CChatWindowManager
   goes there whatever its colour. Its item is in the Filters menu after System Messages, so the Filters menu's ALL
   moves it too. It starts on the main window, so nothing moves until the player moves it.
 
-Stock EQEmu sends no colour above 340 (`common/eq_constants.h` `Chat`), so on a stock server everything routes as in
-the original; the extension has no switch. The names and meanings of 355..408 are not confirmed (docs/unknowns.md
+- A stock server's damage over time ticks (a deliberate difference): EQEmu sends each in `Chat::DotDamage` (325),
+  which the original routes to Other, as an OP_FormattedMessage of one of three strings (`zone/attack.cpp`, the buff
+  tick in `Mob::CommonDamage`). Those go by their string instead (`game::chat_channel_of_message`): 9072
+  (YOUR_HIT_DOT) to Your damage over time (77), 13327 (OTHER_HIT_DOT) to Others' damage over time (78), 12954
+  (YOU_TAKE_DOT) to Damage over time received (100), so the Extended (server) Damage Over Time items work on a stock
+  server. The line keeps colour 325, and the chat history keeps the route (`325:77` in its colour column). While
+  such a channel is on the main window, where every channel starts, its lines go where Other Messages (22) goes, so
+  nothing moves until the player moves the Damage Over Time items; choosing the main window for them means following
+  Other Messages.
+
+Stock EQEmu sends no colour above 340 (`common/eq_constants.h` `Chat`), so on a stock server everything else routes as
+in the original; the extension has no switch. The names and meanings of 355..408 are not confirmed (docs/unknowns.md
 "Chat").
 
 ## Chat keys, the PvP rule set, trade and group invites
@@ -2003,13 +2014,29 @@ last_cast_time).
   0..99; -1 has none). Setting it writes now + delay to both.
 - CastSpell refuses a clicky with 236 while now < that timer; it sets the timer at once for an instant item (cast time
   <= 100 ms).
-- OP_ItemRecastDelay (cast item valid, or the packet's ignore byte) sets the timer; OP_MemorizeSpell 3 sets the cast
-  item's timer = recast + the client time offset, in client-time ms.
+- OP_ItemRecastDelay (cast item valid, or the packet's ignore byte) sets the timer. Hailstone's differences
+  (deliberate, docs/unknowns.md): the cast item counts only when its recast type is the packet's; during zone
+  departure the packet sets a linked type even without a cast item, since a teleport click can queue the zone change
+  ahead of it; and a server update also rewrites carried items of that type, so an older item timestamp cannot keep
+  the group cooling after the server shortens it.
+- Zone-in: the original copies the profile's 100 type timers; EQEmu writes them as zeros. Hailstone (a deliberate
+  difference) keeps a type timer the server sent this session through a zero until the zone-in inventory arrives.
+  Then each carried item of that type settles it: its header last_cast_time (the latest, if several) is the server's
+  ready time, as stock EQEmu sends it, and 0 once the server cleared it (`Client::ClearItemRecast` sends no
+  OP_ItemRecastDelay), so a cleared timer does not come back. With no such item carried, the kept timer stays.
+  Entering from character select starts with no timers.
+- OP_MemorizeSpell 3 for the item gem starts the cast item's own timer at its listed recast when no timer is active.
+  The original adds the seconds to EQ time (ms); Hailstone keeps it on the Unix clock (a deliberate difference), and
+  only for an unlinked item (type outside 0..99). A linked item's comes from the server's OP_ItemRecastDelay, which
+  carries the recast its focus shortened, so a full-length local timer would outlast it. Spell gem timers stay in
+  client-time milliseconds.
 
 The inventory slot draw (every item slot: `hs.Item` / `hs.BagSlotItem` / `hs.SlotItem` give `cooldown`; inventory hot
 buttons) takes the time left (timer - now). When the button has no cool-down, or its cool-down differs from that time
-by 1000 ms or more, the draw restarts it (or stops it once the time is up).
-The potion belt starts a slot's only while its button has none and the timer is ahead.
+by 1000 ms or more, the draw restarts it (or stops it once the time is up). A shared cooldown can be longer than
+an item's listed delay, so the drawing interval is at least the time remaining. The potion belt starts a slot's
+only while its button has none and the timer is ahead. Modern inventory and bag tooltips show the remaining time
+for active slots through `cooldownLeftMs` on the item record.
 
 #### Item preview
 
