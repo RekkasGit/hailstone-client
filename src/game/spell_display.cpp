@@ -17,6 +17,8 @@ namespace hailstone::game {
 
 namespace {
 
+// Hailstone extension (ShowExtendedSpellData, on by default): CSpellDisplayWnd::SetSpell shows only the duration,
+// level, skill, mana, cast time, timer index (0x317) and description (0x213b). These lines come after them.
 std::string extended_spell_data(const SpellData& spell, const SpellDisplayContext& ctx) {
     std::string text;
     if (spell.recovery_time > 0) text += std::format("Recovery: {:.2f} sec<BR>", spell.recovery_time / 1000.0);
@@ -26,6 +28,7 @@ std::string extended_spell_data(const SpellData& spell, const SpellDisplayContex
 
     SpellEffectTextContext effects;
     effects.spells = ctx.spells;
+    effects.level = ctx.player_level > 0 ? ctx.player_level : effects.level; // values as at the reader's level
     effects.rof2_stacking = true;
     effects.skill_name = [&ctx](std::int32_t skill) {
         if (!ctx.strings || skill < 0) return std::string();

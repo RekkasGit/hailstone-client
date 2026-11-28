@@ -229,7 +229,7 @@ local function body(x, y, w, h, s)
     T.HoverFx(gx, gy, right, gy + sz, s, 6)
     if hovered and tip and tip ~= "" then
       local left = info.left or 0
-        ui.SetTooltip(left > 0 and (tip .. "\nRecast in " .. T.LongDuration(left + 999)) or tip)
+      ui.SetTooltip(left > 0 and (tip .. "\nRecast in " .. T.LongDuration(left + 999)) or tip)
     end
     if T.DragFrom(WINDOW, g.id) then clicked = false end
     if clicked then API.spells.GemClick(g.id, "left") end

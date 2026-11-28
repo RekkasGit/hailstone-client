@@ -358,8 +358,8 @@ Each entry names the window and what is particular to it; the `hs.*` calls behin
   - Spell sets: load, edit, delete, New set or From gems. The twelve-slot editor takes drags, double-clicks or the spell's menu and saves without memorizing; a spell dropped on a set's card joins that set.
   - A gem strip takes drags; only an empty gem takes a spell, as StartSpellMemorization without replace (`hs.SpellBookMemorize` refuses a full one). The spell bar takes them too; its book button's right click lists the sets.
 
-- **SpellDisplayWindow**: Modern and Gamepad share the Spell Info window. **Show extended spell data** is on by
-  default and saved per character. Find it under **Options > Display > Interface** in Modern and **Options >
+- **SpellDisplayWindow**: Modern and Gamepad share the Spell Info window. **Show extended spell data** (a Hailstone
+  extension: the original's window shows none of these lines) is on by default and saved per character. Find it under **Options > Display > Interface** in Modern and **Options >
   Interface** in Gamepad. It adds recovery and recast times, range and area range, effect slots, and landing and
   wear-off messages when present. Spell details in the books use the same setting.
 

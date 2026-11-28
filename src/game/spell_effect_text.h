@@ -37,7 +37,8 @@ struct SpellEffectTextContext {
     std::function<std::string(std::int32_t faction)> faction_name;
     // The level the value ranges run up to: ParseSpellEffect's `level`, 100 by default as ShowSpellSlotInfo calls it.
     std::int32_t level = 100;
-    // Spell Info uses the RoF2 slot and threshold when the stacking effect encodes a slot in the formula.
+    // Spell Info reads a stacking effect (SPA 148 / 149) whose formula is 201..212 as slot formula - 200 with the
+    // threshold in max_value, as EQEmu's CheckStackConflict does (zone/spells.cpp); not checked against the RoF2 client.
     bool rof2_stacking = false;
 };
 

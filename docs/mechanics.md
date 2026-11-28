@@ -914,8 +914,12 @@ hides the book unless it was open before, mode 2 goes on, else the cast window r
 - `can_use_memorized_spell_slot`: gems < 8, then g - 8 < the SPA 326 total. No profile or profile +0x340c: all.
 - The click needs now > gem timer and now > recovery; the tint needs not casting, a valid spell, now >= both and the
   linked timer ready. The focus reuse mod only shortens the overlay's total.
-- Hovering a memorized gem shows a countdown while its recast overlay is active. Both shipped packs read it from
-  the same display timer as the overlay (`hs.UI.spells.GemInfo`'s `left` field, in milliseconds).
+- Hailstone: hovering a memorized gem shows a countdown ("Recast in") while its recast overlay is active. Both
+  shipped packs and the C++ spell bar read it from the same display timer as the overlay (`hs.UI.spells.GemInfo`'s
+  `left` field, in milliseconds), so the global recovery alone shows none.
+- Hailstone: **Show extended spell data** (per character, on by default) adds recovery and recast times, range, area
+  range, each effect slot (MacroQuest's ParseSpellEffect text) and the landing and wear-off messages to Spell Info and
+  the books' details. CSpellDisplayWnd::SetSpell shows none of them.
 
 A gem click that cannot cast while a bard song plays stops the song (ClearBardTwist, StopCurrentSpellCast(0): "Your
 song ends.") instead of "You haven't recovered yet..."; the next click casts. Songs stay cast after landing (EQEmu's

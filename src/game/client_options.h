@@ -84,7 +84,8 @@ enum class ClientOption : std::uint8_t {
                              // kTargetGroupBuffUnset when missing
     // Hailstone options
     HideCorpses,             // Hailstone HideCorpses (/hidecorpses, kept per character)
-    ShowExtendedSpellData,   // Hailstone ShowExtendedSpellData
+    ShowExtendedSpellData,   // Hailstone ShowExtendedSpellData (per character, on by default): Spell Info and the books'
+                             // details add recovery, recast, range, effect slots and messages (game/spell_display.h)
     Count
 };
 
