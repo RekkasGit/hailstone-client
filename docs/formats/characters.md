@@ -492,6 +492,13 @@ UpdateNewArmorSlot.
 They are made when the spawn arrives and again when the group or raid changes; a change the active filter does not
 see rebuilds nothing.
 
+The filter starts as the game folder's `eqclient.ini` `[Defaults] ActorNewArmorFilter` (default 24: every player
+and NPC shown). Options > Display > "Hero's Forge Armor" (both packs) offers the original Display page's nine
+choices — None, Me, My Group, My Raid, All PCs, Me + NPCs, Group + NPCs, Raid + NPCs, All
+(`game::kHeroForgeArmorFilters`) — and keeps the picked mask in `hailstone.ini` (`display.hero_forge_filter`),
+over the `eqclient.ini` value from then on. The window opens on the choice that draws as the filter in force does
+(`game::hero_forge_armor_index`); a change takes effect at once, re-dressing the spawns it draws differently.
+
 `OP_Illusion` applies decoded Drakkin heritage, tattoo and detail changes. Zero resets a feature and the omitted-value
 sentinel keeps it.
 
@@ -524,7 +531,11 @@ illusion (docs/unknowns.md).
   drawn as 2.
 - **Robes:** chest 10–16. Arms and wrists then show the chest's material. On a Luclin model they also take the chest's
   tint and hero's forge flag, and a Froglok's legs do the same (`PlayerClient::HandleMaterialEx` @0x594e50;
-  `game::luclin_armor_slot`).
+  `game::luclin_armor_slot`). A worn robe also suppresses the arms, wrists, legs and feet pieces in
+  `ApplyArmorTexture` / `UpdateNewArmorSlot` (the robe mesh covers them) — but only while the chest is drawn as a
+  robe: with a hero's forge chest piece shown instead, the other slots' forge pieces show (`robe_worn` in
+  src/game/actor_look.cpp; seen live on EZ Server, where monk chests of robe material 16 with a full forge set showed the
+  forge chest over bare arms and legs, where the original shows the forge arms and legs).
 
 #### Classic (WLD) dressing
 
@@ -629,7 +640,9 @@ shields, among them most of the fixed list's, but not IT11004..11012 or 11014..1
 #### Tints
 
 RGB 0 becomes white, so black means untinted. Armour colours are `RGB | 0xff000000`; hero's forge pieces are
-untinted. Classic models draw `lit × Tint.rgb`.
+untinted, and so is the body slot under a piece that is shown. A piece the filter hides, or with no tag for the
+model, leaves the slot to its own armour and its tint (the legs have no classic piece to fall back on, so the
+body material itself is the pants there). A Luclin body variant with no Luclin material definition resolves by name through the other archives' definitions (male Half Elf plate shins: `HAMLG0303_MDF` exists only as a classic BMP definition in `global_chr`). Classic models draw `lit × Tint.rgb`.
 
 #### Drakkin and other new models of classic races
 
