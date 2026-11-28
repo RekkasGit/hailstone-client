@@ -13,7 +13,7 @@
 namespace hailstone { class GameDir; }
 namespace hailstone::render { class VkContext; }
 namespace hailstone::net { class GameConnection; }
-namespace hailstone::game { struct SpellData; class EqStrings; }
+namespace hailstone::game { struct SpellData; struct SpellDisplay; class EqStrings; }
 namespace hailstone::game::mechanics { class Character; }
 
 namespace hailstone::app {
@@ -44,6 +44,8 @@ struct DescriptionPlayer {
     std::uint8_t class_id = 0;
 };
 DescriptionPlayer description_player(const net::GameConnection& conn, const game::mechanics::Character* character);
+game::SpellDisplay spell_display(const game::SpellData& spell, const net::GameConnection& conn,
+                                 const game::mechanics::Character* character, bool extended);
 
 // Which of SpellUi's C++ windows draw this frame: each is off while its Lua window stands in for it
 // (ui::lua::replaces), and the book also needs to be open. SpellUi::draw builds a window's view (names, tooltips,

@@ -62,7 +62,7 @@ std::shared_ptr<game::SpellTable> spells() {
     };
     auto table = std::make_shared<game::SpellTable>();
     // 300: permanent (duration formula 50), a poison counter of 5 (SPA 36) and 3 hits (the limit overlay)
-    REQUIRE(table->parse(line("200", "Minor Healing", {}) + "\n" + line("201", "Courage", {}) + "\n" +
+    REQUIRE(table->parse(line("200", "Minor Healing", {}) + "\n" + line("201", "Courage", {{15, "120000"}}) + "\n" +
                          line("300", "Venom", {{16, "50"}, {20, "5"}, {86, "36"}, {175, "1"}, {176, "3"}})) == 3);
     return table;
 }
@@ -212,6 +212,21 @@ TEST_CASE("Lua slot reads: hs.HotButtonInfo, hs.GemInfo and hs.BuffSlot's overla
         CHECK(run(L, "return hs.GemInfo('CastSpellWnd', 'CSPW_Spell1').tooltip") == "Courage");
         CHECK(run(L, "return hs.GemInfo('CastSpellWnd', 'CSPW_Spell11').shown") == "false");
         CHECK(run(L, "return hs.GemInfo('CastSpellWnd', 'CSPW_Spell1').top") == "nil"); // no span given
+
+        // The spell bar's refresh after casting supplies the gem's remaining milliseconds, including the
+        // server's recast reduction. Reading into the same table after the spell becomes ready clears it.
+        conn.receive_zone_packet_for_test(net::encode(net::MemorizeSpell{1, 201, net::kMemSpellBar, 30000}));
+        api.begin_frame();
+        CHECK(run(L, R"lua(
+local rec = hs.GemInfo('CastSpellWnd', 'CSPW_Spell1', gemrec, 100, 140)
+return rec == gemrec and rec.overlay ~= nil and rec.left > 60000 and rec.left <= 90000
+)lua") == "true");
+        conn.receive_zone_packet_for_test(net::encode(net::MemorizeSpell{1, 201, net::kMemSpellBar, 120000}));
+        api.begin_frame();
+        CHECK(run(L, R"lua(
+local rec = hs.GemInfo('CastSpellWnd', 'CSPW_Spell1', gemrec, 100, 140)
+return rec.tooltip == 'Courage' and rec.overlay == nil and rec.left == 0
+)lua") == "true");
 
         for (int i = 0; i < game::kLongBuffSlots; ++i) {
             INFO(i);

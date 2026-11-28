@@ -18,6 +18,7 @@
 #include <imgui.h>
 
 #include "app/actions_ui.h"
+#include "app/spell_ui.h"
 #include "app/ui_input.h"
 #include "core/path_utf8.h"
 #include "game/coords.h"
@@ -498,16 +499,12 @@ private:
     const game::SpellDisplay* display(UiHost& host) {
         const game::SpellData* s = spell(host);
         if (!s) return nullptr;
-        if (!cached_ || cached_id_ != s->id) {
-            const auto& c = *host.conn;
-            game::SpellDisplayContext ctx;
-            ctx.strings = &c.strings();
-            ctx.character = host.character;
-            ctx.player_level = c.player_status().level;
-            ctx.player_class = c.profile() ? static_cast<std::uint8_t>(c.profile()->class_) : 0;
-            ctx.db_string = [&c](std::uint32_t id, std::uint32_t type) { return c.strings().db_string(id, type); };
-            cached_ = game::build_spell_display(*s, ctx);
+        const auto& c = *host.conn;
+        const bool extended = c.client_option(game::ClientOption::ShowExtendedSpellData);
+        if (!cached_ || cached_id_ != s->id || cached_extended_ != extended) {
+            cached_ = spell_display(*s, c, host.character, extended);
             cached_id_ = s->id;
+            cached_extended_ = extended;
         }
         return &*cached_;
     }
@@ -515,6 +512,7 @@ private:
     int n_;
     std::optional<game::SpellDisplay> cached_;
     std::uint32_t cached_id_ = 0;
+    bool cached_extended_ = false;
 };
 
 

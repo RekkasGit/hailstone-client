@@ -82,7 +82,9 @@ enum class ClientOption : std::uint8_t {
     TargetGroupBuff,         // Defaults TargetGroupBuff (/targetgroupbuff writes "0" / "1"; DoMainLoop @0x53d936 reads it
                              // with GetEQClientInt, default "*NULL*", and sends its atoi unless it starts with '*'):
                              // kTargetGroupBuffUnset when missing
+    // Hailstone options
     HideCorpses,             // Hailstone HideCorpses (/hidecorpses, kept per character)
+    ShowExtendedSpellData,   // Hailstone ShowExtendedSpellData
     Count
 };
 

@@ -604,6 +604,7 @@ public:
         out.gem_tint = tint_of(*s, g);
         out.gem_overlay = overlay_[static_cast<std::size_t>(g)];
         out.gem_overlay_color = cool_down_color();
+        if (out.gem_overlay) out.cool_down_left = gem_cool_down_left(g);
     }
 
     // A spell gem hot button (type 7) shows its gem as the bar does: the same stages and cool-down (its own
