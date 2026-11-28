@@ -21,6 +21,7 @@
 #include "game/quantity_dialog.h"
 #include "net/game_connection.h"
 #include "plugin/lua_keep.h"
+#include "ui/lua/lua_host.h"
 #include "ui/ui_ini.h"
 
 namespace hailstone::app {
@@ -60,6 +61,14 @@ std::string text(UiHost& host, std::uint32_t id, std::vector<std::string> args =
 std::string screen_of(int bar) { return bar == 0 ? "HotButtonWnd" : "HotButtonWnd" + std::to_string(bar + 1); }
 
 std::string layout_lock_key(int bar) { return "hud.lockLayout." + screen_of(bar); }
+std::string position_lock_key(int bar) { return "hud.lock." + screen_of(bar); }
+std::string button_lock_key(int bar) { return "hud.hotbar." + std::to_string(bar + 1) + ".buttonsLocked"; }
+constexpr std::string_view all_positions_lock = "hud.hotbar.global.positionsLocked";
+constexpr std::string_view all_buttons_lock = "hud.hotbar.global.buttonsLocked";
+
+bool lock_enabled(const UiHost& host, std::string_view key) {
+    return host.layout_setting && host.layout_setting(key) == "1";
+}
 
 // CHotButtonWnd::StoreIniInfo: PercentSize, ShowKeyMap and ShowSpinner ("%d") into the character's UI ini.
 void store(int bar) {
@@ -474,7 +483,8 @@ int HotBarSwapActions(lua_State* L) {
         lua_pushstring(L, text);
         return 2;
     };
-    if (!host || !host->in_game || !host->actions) return bad("Hotbutton moves are unavailable.");
+    if (!host || !host->in_game || !host->actions || !host->trusted_ui || !ui::lua::LuaUi::caller_tag().empty())
+        return bad("Hotbutton moves are unavailable.");
     const std::size_t count = lua_rawlen(L, 1);
     if (count > game::kHotBars * game::kHotPages * game::kHotButtons) return bad("Too many pending hotbutton moves.");
     plugin::LuaScratch<std::vector<ActionsUi::ActionSwap>> plan(L);
@@ -490,6 +500,8 @@ int HotBarSwapActions(lua_State* L) {
             plan.release();
             return bad("A pending hotbutton move had invalid slot coordinates.");
         }
+        // The manager checks soft button locks and the override when the draft drag happens. Apply may come later,
+        // after the key was released. A legacy hard lock still vetoes changes to either affected bar.
         if (hot_bar_layout_locked(*host, move.from.bar) || hot_bar_layout_locked(*host, move.to.bar)) {
             plan.release();
             return bad("Unlock the affected bars before applying hotbutton moves.");
@@ -560,12 +572,17 @@ void unregister_hot_bar_window(int bar, StockWindow* window) {
 }
 
 bool hot_bar_layout_locked(const UiHost& host, int bar) {
-    return host.layout_setting && host.layout_setting(layout_lock_key(bar)) == "1";
+    return lock_enabled(host, layout_lock_key(bar));
 }
 
-bool hot_bar_buttons_locked(const UiHost& host, int bar) {
-    return hot_bar_layout_locked(host, bar) ||
-           (host.layout_setting && host.layout_setting("hud.hotbar.global.buttonsLocked") == "1");
+bool hot_bar_buttons_locked(const UiHost& host, int bar, bool allow_modifier) {
+    if (hot_bar_layout_locked(host, bar)) return true;
+    if (!lock_enabled(host, all_buttons_lock) && !lock_enabled(host, button_lock_key(bar))) return false;
+    if (!allow_modifier) return true;
+    const std::string modifier = host.layout_setting("hud.hotbar.global.buttonLockOverride");
+    const UiKeys keys = ui_keys();
+    return !((modifier == "Shift" && keys.shift) || (modifier == "Ctrl" && keys.ctrl) ||
+             (modifier == "Alt" && keys.alt));
 }
 
 void open_hot_bar_size(UiHost& host, int bar, float x, float y) {
@@ -673,12 +690,19 @@ void open_hot_bar_menu(UiHost& host, int bar, float x, float y, bool layout_lock
     // menu (0x5536b0) never read it. This lock also keeps the buttons in their slots; off, the bar is as the original's.
     if (layout_lock && host.set_layout_setting) {
         rows.push_back(separator());
-        UiHost::MenuRow lock = row("Lock layout", [&host, bar] {
-            if (!host.set_layout_setting) return;
-            host.set_layout_setting(layout_lock_key(bar), hot_bar_layout_locked(host, bar) ? "0" : "1");
-        });
-        lock.check = locked;
-        rows.push_back(std::move(lock));
+        auto add_lock = [&](std::string label, std::string key) {
+            UiHost::MenuRow lock = row(std::move(label), [&host, key] {
+                if (host.set_layout_setting)
+                    host.set_layout_setting(key, lock_enabled(host, key) ? "0" : "1");
+            });
+            lock.check = lock_enabled(host, key);
+            rows.push_back(std::move(lock));
+        };
+        add_lock("Lock bar position", position_lock_key(bar));
+        add_lock("Lock bar buttons", button_lock_key(bar));
+        add_lock("Lock all positions", std::string(all_positions_lock));
+        add_lock("Lock all buttons", std::string(all_buttons_lock));
+        add_lock("Lock layout", layout_lock_key(bar));
     }
     // 0x1a90 Open New Bar (0x68b6f0): enabled while a bar is hidden; shows the first (its Show stored)
     int hidden = -1;

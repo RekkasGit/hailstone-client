@@ -302,7 +302,7 @@ local function menu(window, title, opts)
   ui.TextDisabled(title)
   ui.Separator()
   local own = ui.GetSetting("hud.lock." .. window) == "1"
-  if ui.MenuItem("Lock this frame", own) then ui.SetSetting("hud.lock." .. window, own and "0" or "1") end
+  if ui.MenuItem(opts.lockLabel or "Lock this frame", own) then ui.SetSetting("hud.lock." .. window, own and "0" or "1") end
   local all = ui.GetSetting("hud.locked") == "1"
   if ui.MenuItem("Lock all frames", all) then ui.SetSetting("hud.locked", all and "0" or "1") end
   local layout = hud.Unlocked()
@@ -467,7 +467,7 @@ end
 --   opts.panel = false           no panel behind the body (the body draws its own pieces)
 --   opts.menu()                  extra rows for the right-click menu
 --   opts.frameMenu = true        use the frame menu on an unhandled right click, including without Alt
---   opts.locked() -> true        also lock frame dragging and resizing (the hot bar's layout lock)
+--   opts.locked() -> true        override the stored frame lock with the caller's effective lock (hotbar draft)
 --   opts.inputs = false          the frame never takes the mouse (moved in layout mode only)
 --   opts.hideWhen() -> true      not drawn this frame unless in layout mode (an empty target frame)
 --   opts.showOverride(shown, layout)  decides what to draw independently of the stock window's saved visibility
@@ -479,6 +479,7 @@ end
 --   opts.editorHandle = true     the body owns the frame's input while editing
 --   opts.behindEditor = true     keep the focusable HUD behind a separate editing panel
 --   opts.excludeFromLayout      the editor revealed a frame that should not take up room in the default layout
+--   opts.altMove = false         the body's hovered control takes the Alt-drag instead of the frame overlay
 --   opts.resizable = { minW, minH }   its right and bottom edges and its bottom-right corner change its size
 --                                (hud.size.<window>); a frame without it has no grip (its scale is the menu's)
 --   opts.grow(dw, dh, s) -> dw, dh   with resizable: the size this frame is drawn at, from the size it has (its own or
@@ -486,7 +487,8 @@ end
 --   opts.onResize(nw, nh)        with resizable: the drag changes the frame's own layout instead of hud.size (the hot
 --                                bars' buttons per row); opts.size must then give the frame its size from that layout.
 --                                Such a drag is not snapped to the grid (the frame rounds the size its own way)
---                                The default grips also pass dx, dy (mouse displacement from drag start).
+--                                The default grips also pass dx, dy and startW, startH (the press size in design
+--                                pixels), which do not change when a reflow changes the current rectangle.
 --   opts.resizeEdge = "left" or "bottom"   with resizable and onResize: one grip in the frame's padding
 --   opts.onResetSize()           clears extra size settings when Reset size is selected
 --   opts.onClose()               a frame that can be put away (not a HUD piece): an X in its top right corner calls it
@@ -510,7 +512,8 @@ function hud.Window(screen, title, opts, body)
   end
   if opts.hideWhen and not layout and not opened[key] and opts.hideWhen() then return end
   local k = keysOf(key)
-  local locked = hud.Locked(key) or (opts.locked and opts.locked()) or false
+  local locked = hud.Locked(key)
+  if opts.locked then locked = opts.locked() end
   local rolled = opts.rollup and hud.Rolled(key) or false
   opts.rolled = rolled -- (the body's own: this frame's, as the frame is drawn)
 
@@ -610,6 +613,7 @@ function hud.Window(screen, title, opts, body)
     end
     st.x, st.y, st.w, st.h, st.W, st.H, st.wx, st.wy = x, y, w, h, W, H, wx, wy
     st.savedPosition = savedPosition
+    st.scale = s
     st.moveOpts = opts
     st.moving, st.locked = false, locked and not layout
     if not ui.IsMouseDown(ui.Mouse.Left) then st.resize = nil end
@@ -638,7 +642,7 @@ function hud.Window(screen, title, opts, body)
     end
     if not opts.editorHandle and (not locked or layout) then
       -- Alt held: one handle over the whole frame, on top of its pieces
-      if io.alt and ui.IsMouseHoveringRect(wx, wy, wx + w, wy + h) then
+      if io.alt and opts.altMove ~= false and ui.IsMouseHoveringRect(wx, wy, wx + w, wy + h) then
         T.Hit("##altmove", wx, wy, wx + w, wy + h)
         if ui.IsItemActive() and ui.IsMouseDragging(ui.Mouse.Left) then moveBy(st, io.mouseDX, io.mouseDY) end
       end
@@ -667,7 +671,7 @@ function hud.Window(screen, title, opts, body)
         if not setSize then
           setSize = function(nw, nh, grid, dx, dy)
             local o = st.sizeOpts
-            if o.onResize then o.onResize(nw, nh, dx, dy)
+            if o.onResize then o.onResize(nw, nh, dx, dy, st.resize.w / st.scale, st.resize.h / st.scale)
             else ui.SetSetting(st.keys.size, string.format(grid and "%.3f,%.3f" or "%.0f,%.0f", nw, nh)) end
           end
           st.setSize = setSize

@@ -3,6 +3,84 @@
 
 #include "ui_pack_session.h"
 
+TEST_CASE("UI packs (modern): live hotbar resize settles with a stationary pointer and preserves layout ownership") {
+    const auto source = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    test::ScratchDir scratch("ui_pack_hotbar_live_resize");
+    const auto dir = scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(source, dir / "modern", fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    game::HotButtonStore store;
+    Session s(dir, "modern");
+    s.host.hot_buttons = &store;
+    s.lua.set_character_settings(dir / "character-modern.txt");
+    s.lua.set_entry_scripts({"hotbuttons.lua"});
+    REQUIRE(s.lua.set_setting("hud.pos.HotButtonWnd", "160,230"));
+    REQUIRE(s.lua.set_setting("hud.perRow.HotButtonWnd", "12"));
+    s.api.show("HotButtonWnd", true);
+    s.frames(3);
+    auto bar = [] {
+        const auto* w = ImGui::FindWindowByName("Hotbuttons###modern.HotButtonWnd");
+        REQUIRE(w);
+        REQUIRE(w->Active);
+        return w;
+    };
+    auto press = [&](ImVec2 point) {
+        io.AddMousePosEvent(point.x, point.y);
+        s.frames(2);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        s.frames(1);
+    };
+    auto release = [&] {
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        s.frames(3);
+    };
+
+    const auto* w = bar();
+    const ImVec2 legacy_pos = w->Pos;
+    const ImVec2 start{w->Pos.x + w->Size.x - 3.0f, w->Pos.y + w->Size.y - 3.0f};
+    press(start);
+    // The width of six legacy columns and a height nearest three rows used to fight after every reflow.
+    io.AddMousePosEvent(start.x - 288.0f, start.y + 104.0f);
+    for (int frame = 0; frame < 10; ++frame) {
+        s.frames(1);
+        CHECK(s.lua.setting("hud.perRow.HotButtonWnd") == "6");
+        CHECK(s.lua.setting("hud.hotbar.1.rows").empty());
+        CHECK(bar()->Pos.x == legacy_pos.x);
+        CHECK(bar()->Pos.y == legacy_pos.y);
+    }
+    release();
+    CHECK(s.lua.setting("hud.pos.HotButtonWnd") == "160,230");
+    CHECK(s.lua.setting("hud.perRow.HotButtonWnd") == "6");
+
+    REQUIRE(s.lua.set_setting("hud.hotbar.1.count", "10"));
+    REQUIRE(s.lua.set_setting("hud.hotbar.1.rows", "2"));
+    REQUIRE(s.lua.set_setting("hud.hotbar.1.anchor", "1"));
+    REQUIRE(s.lua.set_setting("hud.hotbar.1.x", "222"));
+    REQUIRE(s.lua.set_setting("hud.hotbar.1.y", "200"));
+    s.frames(2);
+    w = bar();
+    const ImVec2 authored_pos = w->Pos;
+    const ImVec2 bottom{w->Pos.x + w->Size.x / 2.0f, w->Pos.y + w->Size.y - 3.0f};
+    press(bottom);
+    // Ten slots can have exactly six authored rows. Dividing through an intermediate column count loses this shape.
+    io.AddMousePosEvent(bottom.x, bottom.y + 220.0f);
+    s.frames(6);
+    CHECK(s.lua.setting("hud.hotbar.1.rows") == "6");
+    CHECK(s.lua.setting("hud.perRow.HotButtonWnd") == "6");
+    release();
+    CHECK(s.lua.setting("hud.hotbar.1.rows") == "6");
+    CHECK(s.lua.setting("hud.hotbar.1.anchor") == "1");
+    CHECK(s.lua.setting("hud.hotbar.1.x") == "222");
+    CHECK(s.lua.setting("hud.hotbar.1.y") == "200");
+    CHECK(bar()->Pos.x == authored_pos.x);
+    CHECK(bar()->Pos.y == authored_pos.y);
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}
+
 TEST_CASE("UI packs (modern): Hotbar Manager paging controls preview and save every rule") {
     const auto source = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
     test::ScratchDir scratch("ui_pack_hotbar_paging_controls");
@@ -170,7 +248,7 @@ TEST_CASE("UI packs (modern): Hotbar Manager separates stock cursor drops from s
         local checkbox = ui.Checkbox
         ui.Checkbox = function(label, ...)
             local value, changed = checkbox(label, ...)
-            if label == 'Lock buttons' then record(label) end
+            if label == 'Lock all buttons' then record(label) end
             return value, changed
         end
         local button = ui.Button
@@ -232,7 +310,7 @@ TEST_CASE("UI packs (modern): Hotbar Manager separates stock cursor drops from s
         io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
         s.frames(2);
     };
-    click("Lock buttons");
+    click("Lock all buttons");
     check_lua(R"lua(
         local S = dofile('lib/hotbar_manager_state.lua')
         assert(S.mode == 'manager' and S.settings().buttonsLocked)

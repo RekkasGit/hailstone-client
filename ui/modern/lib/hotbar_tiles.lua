@@ -88,9 +88,11 @@ local function styledText(text, x, y, size, s, st, fallback, anchor, colorOverri
   ui.PopFont()
 end
 
-local function drawFace(tile, info, x, y, size, s, textBottom, style)
+local function drawFace(tile, info, x, y, size, s, textBottom, style, background)
   local label, face = info.label, info.social
-  ui.DrawRectFilled(x + 1, y + 1, x + size - 1, y + size - 1, C.accent[1], C.accent[2], C.accent[3], 0.10, 6 * s)
+  if background then
+    ui.DrawRectFilled(x + 1, y + 1, x + size - 1, y + size - 1, C.accent[1], C.accent[2], C.accent[3], 0.10, 6 * s)
+  end
   ui.PushClipRect(x, y, x + size, textBottom, true)
   local lines, count, lineHeight = wrapLabel(tile.wrap, label, size - 4 * s)
   local countShown = math.min(count, 3)
@@ -132,7 +134,8 @@ function M.tile(tile, info, bar, x, y, size, s, key, rangeCue, showEmpty)
   end
   local x1, y1 = x + size, y + size
   local inset, radius = C.inset, math.min(size / 2, 6 * s)
-  ui.DrawRectFilled(x, y, x1, y1, inset[1], inset[2], inset[3], empty and 0.42 or 0.85, radius)
+  local background = bar.slotBackground ~= false
+  if background then ui.DrawRectFilled(x, y, x1, y1, inset[1], inset[2], inset[3], empty and 0.42 or 0.85, radius) end
   ui.PushClipRect(x, y, x1, y1, true)
   if tex then
     local p = math.min(size / 3, 1.5 * s)
@@ -143,7 +146,7 @@ function M.tile(tile, info, bar, x, y, size, s, key, rangeCue, showEmpty)
     end
     ui.DrawImage(tex, x + p, y + p, x1 - p, y1 - p, u0, v0, u1, v1, 1, 1, 1, info.iconAlpha or 1)
   elseif not empty and label ~= "" then
-    drawFace(tile, info, x, y, size, s, textBottom, bar.actionText and styles["Action names"])
+    drawFace(tile, info, x, y, size, s, textBottom, bar.actionText and styles["Action names"], background)
   end
   if info.cooldown then
     local top = y + size * info.cooldown
@@ -211,8 +214,7 @@ function M.pager(g, page, x, y, w, h, s, select)
   end
 end
 
-function M.preview(bar, index, page, x, y, availableW, s, selectPage, keyOf, rangeCue, context)
-  local g = L.geometry(bar, bar.count, s, availableW)
+function M.preview(bar, g, index, page, x, y, s, selectPage, keyOf, rangeCue, context)
   local w, h = g.width * s, g.height * s
   ui.PushStyleVar(ui.StyleVar.Alpha, ui.GetStyleAlpha() * bar.opacity / 100)
   if bar.frame then T.Panel(x, y, x + w, y + h, s, { radius = 5 }) end

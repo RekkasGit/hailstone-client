@@ -69,7 +69,6 @@ local function bar(index)
   local label = "Hotbar " .. index
   local perRowKey = "hud.perRow." .. window
   local lockKey = "hud.lockLayout." .. window
-  local function layoutLocked() return ui.GetSetting(lockKey) == "1" end
 
   local slotTiles = tiles.new()
   for i = 1, SLOT_COUNT do
@@ -83,10 +82,10 @@ local function bar(index)
 
   local config, settings, geometry, context, placing, bindingMode, binding, shown, identified, barLabel, canPlace
   local bindSlot, bindPage, bindBank
-  local opts = { resizable = { 40, 40 } }
+  local opts = { resizable = { 40, 40 }, lockLabel = "Lock bar position" }
   local appearance = {}
   local handleName = "###hotbar_placement_" .. index
-  local handleDrag
+  local handleDrag, resizeScale
 
   local function setShape(columns)
     if config.legacyColumns and not state.mode then
@@ -98,27 +97,37 @@ local function bar(index)
 
   opts.size = function(s)
     local io = ui.GetIO()
+    resizeScale = s
     geometry = layout.geometry(config, config.count, s, io.width, io.height)
     return geometry.width, geometry.height
   end
 
-  opts.onResize = function(w, h)
-    local g = geometry
-    local byWidth = math.abs(w - g.width) >= math.abs(h - g.height)
-    local columns
-    if byWidth then
-      local pager = g.vertical and 0 or g.pager
-      columns = math.floor((w - pager - 14 + g.gap) / (g.size + g.gap) + 0.5)
-    else
-      local pager = g.vertical and g.pager or 0
-      local rows = math.max(1, math.floor((h - pager - 14 + g.gap) / (g.size + g.gap) + 0.5))
-      columns = math.ceil(config.count / rows)
+  opts.onResize = function(w, h, dx, dy, startW, startH)
+    -- Resolve the axis from the pointer, not the rectangle left by the previous frame's reflow. Use the press
+    -- rectangle on the other axis to break ties when several arrangements have the same width or height.
+    local horizontal = math.abs(dx) >= math.abs(dy)
+    local main, other = horizontal and w or h, horizontal and startH or startW
+    local io = ui.GetIO()
+    local legacy = config.legacyColumns ~= nil
+    local candidate = { scale = config.scale, gap = config.gap, spinner = config.spinner, rows = 1 }
+    local shape, mainDist, otherDist = nil, math.huge, math.huge
+    for i = 1, config.count do
+      if legacy then candidate.legacyColumns = i else candidate.rows = i end
+      local size = layout.geometry(candidate, config.count, resizeScale, io.width, io.height)
+      local primary = math.abs((horizontal and size.width or size.height) - main)
+      local secondary = math.abs((horizontal and size.height or size.width) - other)
+      if primary < mainDist or primary == mainDist and secondary < otherDist then
+        shape, mainDist, otherDist = i, primary, secondary
+      end
     end
-    columns = math.max(1, math.min(config.count, columns))
-    if columns ~= g.cols then setShape(columns) end
+    if legacy then
+      if shape ~= geometry.cols then setShape(shape) end
+    elseif shape ~= config.rows then
+      state.update(index, "rows", shape)
+    end
   end
 
-  opts.locked = function() return layoutLocked() or (not placing and settings.positionsLocked) end
+  opts.locked = function() return state.positionLocked(index, placing) end
   opts.showOverride = function(stockShown, layoutMode)
     if bindingMode then return binding or shown end
     if placing then return config.enabled or state.selected == index end
@@ -168,6 +177,11 @@ local function bar(index)
 
   opts.menu = function()
     if ui.MenuItem("Hotbar Manager") then state.open(index) end
+    if ui.MenuItem("Lock bar buttons", config.buttonsLocked) then state.update(index, "buttonsLocked", not config.buttonsLocked) end
+    if ui.MenuItem("Lock all positions", settings.positionsLocked) then state.setGlobal("positionsLocked", not settings.positionsLocked) end
+    if ui.MenuItem("Lock all buttons", settings.buttonsLocked) then state.setGlobal("buttonsLocked", not settings.buttonsLocked) end
+    local hardLock = state.hardLocked(index)
+    if ui.MenuItem("Lock layout", hardLock) then ui.SetSetting(lockKey, hardLock and "0" or "1") end
     ui.BeginDisabled(opts.locked())
     ui.SetNextItemWidth(180)
     if config.legacyColumns then
@@ -302,7 +316,8 @@ local function bar(index)
     local previewActions = state.mode == "manager"
     tiles.pager(g, page, x, y, w, h, s, normalInput and stepPage or nil)
     local holding = normalInput and API.cursor.HoldingButton()
-    local dragLocked = settings.buttonsLocked or layoutLocked()
+    local dragLocked = state.buttonsLocked(index, true)
+    local altOwnsButton = not dragLocked and ui.GetIO().alt and state.buttonsLocked(index)
     local tooltips = config.tooltip and settings.tooltipPolicy ~= "Never" and
          (settings.tooltipPolicy ~= "Out of combat" or not context.combat)
     local sz = g.size * s
@@ -342,6 +357,7 @@ local function bar(index)
           ui.PopStyleVar()
         end
       elseif normalInput then
+        if altOwnsButton and ui.IsMouseHoveringRect(bx, by, bx + sz, by + sz) then opts.altMove = false end
         local clicked = hitSlot(i, bx, by, sz, false)
         local item, hovered = ui.GetItemID(), ui.IsItemHovered()
         if info.kind ~= "empty" or config.grid then T.HoverFx(bx, by, bx + sz, by + sz, s, 6) end
@@ -402,9 +418,10 @@ local function bar(index)
     shown = layout.shown(config, context)
     identified = shown and state.mode == "manager" and state.identify == index
     barLabel = placing or identified
-    canPlace = placing and not hud.Locked(window) and not layoutLocked()
+    canPlace = placing and not state.positionLocked(index, true)
     if not canPlace then handleDrag = nil end
     opts.panel = false
+    opts.altMove = nil
     opts.inputs = canPlace or (not placing and (binding or (not bindingMode and not config.clickThrough)))
     opts.editorHandle = state.mode ~= nil
     opts.behindEditor = state.mode == "manager" or placing or bindingMode

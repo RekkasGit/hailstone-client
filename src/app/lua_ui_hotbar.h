@@ -39,8 +39,8 @@ void unregister_hot_bar_window(int bar, StockWindow* window);
 // The Modern bar's per-character layout lock, independent of the HUD's frame locks. Hailstone's: the original's window
 // lock does not protect a bar's buttons (open_hot_bar_menu).
 bool hot_bar_layout_locked(const UiHost& host, int bar);
-// The manager's button lock protects action assignments independently of frame placement and sizing.
-bool hot_bar_buttons_locked(const UiHost& host, int bar);
+// Button locks protect assignments. Only pickup and drop may pass allow_modifier to honor the configured shortcut.
+bool hot_bar_buttons_locked(const UiHost& host, int bar, bool allow_modifier = false);
 
 // The bar's window menu (CHotButtonWnd's ContextMenuID) at x, y. `layout_lock` adds the Modern Lock layout row;
 // hs.HotBarMenu, used by the gamepad pack, omits it.

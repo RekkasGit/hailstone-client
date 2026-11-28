@@ -193,7 +193,7 @@ local function firstColumn(bar, width, s, context)
   elseif tab == 4 then
     columnTitle("Screen anchor")
     local hardLock = State.hardLocked(State.selected)
-    local locked = State.settings().positionsLocked or hardLock
+    local locked = State.positionLocked(State.selected)
     ui.BeginDisabled(locked)
     for i, label in ipairs(State.anchors) do
       if i % 3 ~= 1 then ui.SameLine() end
@@ -234,6 +234,7 @@ local function secondColumn(bar, width, s)
     toggle("Show action names", "actionText", bar, update)
     toggle("Show stack counts", "counts", bar, update)
     toggle("Show slot borders", "borders", bar, update)
+    toggle("Show slot backgrounds", "slotBackground", bar, update)
     ui.BeginDisabled(State.hardLocked(State.selected))
     toggle("Show page arrows", "spinner", bar, update)
     ui.EndDisabled()
@@ -262,7 +263,7 @@ local function secondColumn(bar, width, s)
     toggle("Reverse button order", "flipSlots", bar, update)
     toggle("Reverse row growth", "flipRows", bar, update)
     ui.EndDisabled()
-    ui.BeginDisabled(globals.positionsLocked or hardLock)
+    ui.BeginDisabled(State.positionLocked(State.selected))
     if button("Center horizontally", 136 * s, 25 * s) then reposition("x", bar) end
     if width >= 255 * s then ui.SameLine() end
     if button("Center vertically", 112 * s, 25 * s) then reposition("y", bar) end
@@ -284,6 +285,7 @@ local function drawGlobal(width, s)
   if grid then State.setGlobal("snapSize", ({ 4, 8, 16 })[grid]) end
   ui.Spacing()
   columnTitle("Button behavior")
+  option("Button lock override", "buttonLockOverride", globals, State.buttonLockOverrides, width, s, State.setGlobal)
   option("Tooltips", "tooltipPolicy", globals, State.tooltipPolicies, width, s, State.setGlobal)
   option("Out-of-range cue", "rangeCue", globals, State.rangeCues, width, s, State.setGlobal)
 end
@@ -316,35 +318,46 @@ local function drawProfiles(width, s)
   ui.TextWrapped("Layout profiles store hotbar appearance and positions. Key assignments and actions stay with the character.")
 end
 
-local function drawPreview(bar, context, width, s)
+local function drawPreview(bar, geometry, context, width, height, s)
   local page = State.previewPage(State.selected, context)
   local x, y = ui.GetCursorScreenPos()
-  local _, available = ui.GetContentRegionAvail()
-  local height = math.max(76 * s, math.min(140 * s, available))
   rect(x, y, width, height, C.inset, 5 * s)
   ui.DrawRect(x, y, x + width, y + height, C.frameBorder[1], C.frameBorder[2], C.frameBorder[3], 0.58, 5 * s, 1)
-  if ui.BeginChild("##live-preview", width, height, false) then
+  if ui.BeginChild("##live-preview", width, height, false, ui.WindowFlags.NoScrollbar | ui.WindowFlags.NoScrollWithMouse) then
+    local function inlineIfFits(text, padding)
+      local _, _, right = ui.GetItemRect()
+      if right + ui.CalcTextSize(text) + padding * s <= x + width then ui.SameLine() end
+    end
     ui.SetCursorPos(8 * s, 5 * s)
     ui.Text("Live preview")
-    ui.SameLine()
     local reason = Layout.hiddenReason(bar, context)
     local visibility = reason and ((bar.enabled and " · Hidden · " or " · ") .. reason) or ""
-    ui.TextDisabled("· Page " .. page .. " / 10" .. visibility)
+    local summary = "· Page " .. page .. " / 10" .. visibility
+    inlineIfFits(summary, 16)
+    ui.TextDisabled(summary)
     if tab == 2 or tab == 3 then
       for _, key in ipairs({ "combat", "pet", "target" }) do
-        ui.SameLine()
-        if button(key:sub(1, 1):upper() .. key:sub(2), 0, 20 * s, context[key]) then State.simulation[key] = not context[key] end
+        local label = key:sub(1, 1):upper() .. key:sub(2)
+        inlineIfFits(label, 23)
+        if button(label, 0, 20 * s, context[key]) then State.simulation[key] = not context[key] end
       end
     elseif reason and bar.enabled then
-      ui.SameLine()
+      inlineIfFits("Visibility settings", 23)
       if button("Visibility settings", 0, 20 * s) then tab = 2 end
     end
-    ui.SetCursorPos(4 * s, 27 * s)
-    local px, py = ui.GetCursorScreenPos()
-    local _, barHeight = Tiles.preview(bar, State.selected, page, px, py, width - 10 * s, s * 0.82,
-      function(delta) setPreviewPage(page + delta) end, Bindings.key, State.settings().rangeCue, context)
-    ui.SetCursorPos(4 * s, 27 * s)
-    ui.Dummy(1, barHeight)
+    local _, headerBottom = ui.GetCursorPos()
+    local tileTop = math.max(27 * s, headerBottom)
+    local scale = math.min(s * 0.82, (width - 8 * s) / geometry.width, (height - tileTop - 4 * s) / geometry.height)
+    if scale > 0 then
+      ui.SetCursorPos(4 * s, tileTop)
+      local px, py = ui.GetCursorScreenPos()
+      ui.SetWindowFontScale(scale / s)
+      local _, barHeight = Tiles.preview(bar, geometry, State.selected, page, px, py, scale,
+        function(delta) setPreviewPage(page + delta) end, Bindings.key, State.settings().rangeCue, context)
+      ui.SetWindowFontScale(1)
+      ui.SetCursorPos(4 * s, tileTop)
+      ui.Dummy(1, barHeight)
+    end
   end
   ui.EndChild()
 end
@@ -400,7 +413,16 @@ local function drawEditor(width, height, s)
       ui.PushFont(T.font.normal)
       ui.Text("Hotbar " .. State.selected)
       ui.PopFont()
-      ui.SetCursorScreenPos(headingX + available - 74 * s, headingY)
+      local wideHeader = available >= 402 * s
+      if wideHeader then ui.SetCursorScreenPos(headingX + available - 326 * s, headingY) end
+      toggle("Lock bar position", "positionLocked", bar, update)
+      if available >= 240 * s then ui.SameLine() end
+      toggle("Lock bar buttons", "buttonsLocked", bar, update)
+      if wideHeader then
+        ui.SetCursorScreenPos(headingX + available - 74 * s, headingY)
+      else
+        ui.SameLine()
+      end
       toggle("Enabled", "enabled", bar, update)
       ui.Dummy(0, 3 * s)
       local tabWidth = 0
@@ -428,15 +450,22 @@ local function drawEditor(width, height, s)
       local secondWidth = columnSpace - firstWidth
       local context = previewContext()
       local _, availableHeight = ui.GetContentRegionAvail()
-      local fieldHeight = math.min(math.max(205 * s, height - 180 * s), math.max(80 * s, availableHeight - 82 * s))
-      ui.PushStyleVar(ui.StyleVar.ItemSpacing, 8 * s, (fieldHeight < 190 * s and 4 or 7) * s)
+      local io = ui.GetIO()
+      local geometry = Layout.geometry(bar, bar.count, hud.WindowScale(State.window(State.selected)), io.width, io.height)
+      local fitWidth = math.min(s * 0.82, (available - 8 * s) / geometry.width)
+      local desiredHeight = math.max(76 * s, math.ceil(geometry.height * fitWidth + 34 * s))
+      local controlsHeight = math.min(186 * s, availableHeight * 0.54)
+      local previewHeight = math.min(desiredHeight, math.max(76 * s, availableHeight - controlsHeight - 7 * s))
+      local fieldHeight = math.max(1, availableHeight - previewHeight - 7 * s)
+      ui.PushStyleVar(ui.StyleVar.ItemSpacing, 8 * s, (fieldHeight < 215 * s and 4 or 7) * s)
       if ui.BeginChild("##first-column", firstWidth, fieldHeight, false) then firstColumn(bar, firstWidth, s, context) end
       ui.EndChild()
       ui.SameLine(0, 20 * s)
       if ui.BeginChild("##second-column", secondWidth, fieldHeight, false) then secondColumn(bar, secondWidth, s) end
       ui.EndChild()
       ui.PopStyleVar()
-      drawPreview(bar, context, available, s)
+      local _, previewRoom = ui.GetContentRegionAvail()
+      drawPreview(bar, geometry, context, available, math.max(1, math.min(previewHeight, previewRoom)), s)
     else
       ui.PushFont(T.font.normal)
       ui.Text(section == "global" and "Global settings" or "Layout profiles")
@@ -580,9 +609,9 @@ local function drawManager(x, y, w, h, s)
   line(x, y + 85 * s, x + w, y + 85 * s)
   ui.SetCursorScreenPos(x + 13 * s, y + 50 * s)
   local globals = State.settings()
-  toggle("Lock positions", "positionsLocked", globals, State.setGlobal)
+  toggle("Lock all positions", "positionsLocked", globals, State.setGlobal)
   ui.SameLine(0, 12 * s)
-  toggle("Lock buttons", "buttonsLocked", globals, State.setGlobal)
+  toggle("Lock all buttons", "buttonsLocked", globals, State.setGlobal)
   ui.SetCursorScreenPos(x + w - 205 * s, y + 46 * s)
   if button("Place bars", 87 * s, 30 * s) then
     placementInputs = {}
@@ -623,10 +652,6 @@ local function nudgeButton(label, direction, s)
   return clicked
 end
 
-local function placementLocked(index)
-  return State.hardLocked(index) or hud.Locked(State.window(index))
-end
-
 local function drawPlacement(x, y, w, h, s)
   State.placementRect = { x = x, y = y, w = w, h = h }
   T.Text(x + 13 * s, y + 13 * s, "Place bars", C.text, T.font.normal)
@@ -636,7 +661,7 @@ local function drawPlacement(x, y, w, h, s)
   local done = button("Done##place", 60 * s, 30 * s, true)
   ui.SetCursorScreenPos(x + 13 * s, y + 47 * s)
   ui.PushTextWrapPos(w - 13 * s)
-  if placementLocked(State.selected) then
+  if State.positionLocked(State.selected, true) then
     ui.TextWrapped("This bar is locked. Unlock it from its frame menu or select another bar.")
   else
     ui.TextWrapped("Drag a bar or its label. Hold Shift to bypass snapping.")
@@ -656,7 +681,7 @@ local function drawPlacement(x, y, w, h, s)
 
   local index = State.selected
   local px, py, bw, bh = Layout.getPosition(index)
-  ui.BeginDisabled(placementLocked(index) or not bw)
+  ui.BeginDisabled(State.positionLocked(index, true) or not bw)
   ui.SetCursorScreenPos(x + 13 * s, y + (compact and 116 or 111) * s)
   local nx = placementField("x", px, 60 * s)
   ui.SameLine(0, 12 * s)

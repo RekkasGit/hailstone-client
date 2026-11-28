@@ -12,6 +12,7 @@ State.textKinds = { "Key labels", "Action names", "Stack counts" }
 State.textCorners = { "Top right", "Top left", "Bottom right", "Bottom left" }
 State.tooltipPolicies = { "Always", "Out of combat", "Never" }
 State.rangeCues = { "Hotkey color", "Tint button", "None" }
+State.buttonLockOverrides = { "Off", "Shift", "Ctrl", "Alt" }
 
 local SLOT_COUNT, BAR_COUNT = 12, 10
 local PROFILE = "hotbarManager.profile."
@@ -28,10 +29,20 @@ local fields = {
   { "combatPage", 0, 0, 10 }, { "petPage", 0, 0, 10 }, { "anchor", 0, 0, 9 },
   { "x", 0, -32000, 32000 }, { "y", 0, -32000, 32000 }, { "flipSlots", false }, { "flipRows", false },
 }
+-- Existing named layouts store the base fields positionally, followed by text styles and placement metadata.
+-- Append new fields after that complete record so a profile saved before the new controls remains readable.
+local profileBaseFieldCount = #fields
+local profileExtensionFields = {
+  { "slotBackground", true },
+}
+for _, definition in ipairs(profileExtensionFields) do fields[#fields + 1] = definition end
+fields[#fields + 1] = { "positionLocked", false }
+fields[#fields + 1] = { "buttonsLocked", false }
 local globalFields = {
   { "positionsLocked", false }, { "buttonsLocked", false }, { "snap", true }, { "snapSize", 8, 4, 16 },
   { "tooltipPolicy", State.tooltipPolicies[1], State.tooltipPolicies },
   { "rangeCue", State.rangeCues[3], State.rangeCues },
+  { "buttonLockOverride", State.buttonLockOverrides[1], State.buttonLockOverrides },
 }
 local textFields = {
   { "textSize", 10, 8, 16 }, { "textColor", "#fff3d6" }, { "textAnchor", State.textCorners[1], State.textCorners },
@@ -100,6 +111,7 @@ function State.hardLocked(index)
 end
 
 local function keyFor(index, key)
+  if key == "positionLocked" then return "hud.lock." .. State.window(index) end
   return "hud.hotbar." .. index .. "." .. key
 end
 
@@ -177,6 +189,18 @@ function State.settings()
     end
   end
   return globals
+end
+
+function State.positionLocked(index, placing)
+  return State.hardLocked(index) or ui.GetSetting("hud.locked") == "1" or State.bar(index).positionLocked or
+         (not placing and State.settings().positionsLocked)
+end
+
+function State.buttonsLocked(index, allowModifier)
+  if State.hardLocked(index) then return true end
+  local settings = State.settings()
+  if not settings.buttonsLocked and not State.bar(index).buttonsLocked then return false end
+  return not allowModifier or not ui.GetIO()[settings.buttonLockOverride:lower()]
 end
 
 local function snapshot()
@@ -316,20 +340,23 @@ end
 
 local function encodeBar(bar)
   local parts = {}
-  for _, definition in ipairs(fields) do parts[#parts + 1] = encoded(bar[definition[1]]) end
+  for i = 1, profileBaseFieldCount do parts[#parts + 1] = encoded(bar[fields[i][1]]) end
   for _, kind in ipairs(State.textKinds) do
     for _, definition in ipairs(textFields) do parts[#parts + 1] = encoded(bar.textStyles[kind][definition[1]]) end
   end
   parts[#parts + 1] = encoded(bar.legacyColumns or 0)
   parts[#parts + 1] = encoded(bar.automaticPosition)
+  for _, definition in ipairs(profileExtensionFields) do parts[#parts + 1] = encoded(bar[definition[1]]) end
   return table.concat(parts, "|")
 end
 
 local function decodeBar(text)
   local result, parts, n = { textStyles = {} }, {}, 0
   for value in text:gmatch("[^|]+") do parts[#parts + 1] = value end
-  if #parts ~= #fields + #State.textKinds * #textFields + 2 then return nil end
-  for _, definition in ipairs(fields) do
+  local baseSize = profileBaseFieldCount + #State.textKinds * #textFields + 2
+  if #parts < baseSize or #parts > baseSize + #profileExtensionFields then return nil end
+  for i = 1, profileBaseFieldCount do
+    local definition = fields[i]
     n = n + 1
     result[definition[1]] = normalize(parts[n], definition, definition[2])
   end
@@ -344,6 +371,9 @@ local function decodeBar(text)
   local columns = tonumber(parts[n + 1])
   if columns and columns >= 1 and columns <= SLOT_COUNT then result.legacyColumns = math.floor(columns) end
   result.automaticPosition = parts[n + 2] == "1"
+  for i, definition in ipairs(profileExtensionFields) do
+    result[definition[1]] = normalize(parts[baseSize + i], definition, definition[2])
+  end
   return result
 end
 
@@ -388,6 +418,8 @@ function State.loadProfile(name)
       result[index] = decodeBar(ui.GetSetting(PROFILE .. profileId(name) .. "." .. index, ""))
       if not result[index] then return false, "This saved hotbar layout is incomplete." end
     end
+    result[index].positionLocked = draft.bars[index].positionLocked
+    result[index].buttonsLocked = draft.bars[index].buttonsLocked
   end
   draft.bars, draft.active = result, name
   State.previewPages = {}

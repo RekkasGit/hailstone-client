@@ -2461,6 +2461,92 @@ TEST_CASE("Hot bar: Lock layout is separate from frame locks") {
     CHECK(find_row("Lock layout") == nullptr);
 }
 
+TEST_CASE("Hotbar Manager locks: native menu settings, protected actions and temporary drag overrides") {
+    test::ScratchDir scratch("hotbar_independent_locks");
+    std::ofstream(scratch.path() / "eqstr_us.txt")
+        << "EQST0002\n7661 Activate\n7662 Clear\n7664 Assign Icon\n8028 Clear current hotbuttons\n";
+    GameDir game(scratch.path());
+    Harness t(game);
+    game::HotButtonStore store;
+    t.host.hot_buttons = &store;
+    t.host.set_hot_button = [&](int bar, int slot, const game::HotButton& button) { store.current(bar, slot) = button; };
+    std::map<std::string, std::string, std::less<>> settings;
+    t.host.layout_setting = [&](std::string_view key) {
+        auto it = settings.find(key);
+        return it == settings.end() ? std::string() : it->second;
+    };
+    t.host.set_layout_setting = [&](std::string_view key, std::string_view value) {
+        settings[std::string(key)] = std::string(value);
+    };
+    auto menu_row = [&](std::string_view label) -> const app::UiHost::MenuRow* {
+        if (t.host.menus.empty()) return nullptr;
+        const auto& rows = t.host.menus[0].rows;
+        auto found = std::ranges::find_if(rows, [=](const auto& row) { return row.text == label; });
+        return found == rows.end() ? nullptr : &*found;
+    };
+    for (const auto& [label, saved] : {std::pair{"Lock bar position", "hud.lock.HotButtonWnd2"},
+                                      std::pair{"Lock bar buttons", "hud.hotbar.2.buttonsLocked"},
+                                      std::pair{"Lock all positions", "hud.hotbar.global.positionsLocked"},
+                                      std::pair{"Lock all buttons", "hud.hotbar.global.buttonsLocked"}}) {
+        CAPTURE(label);
+        REQUIRE(t.api->context_menu("HotButtonWnd2", 10, 10));
+        const auto* row = menu_row(label);
+        REQUIRE(row);
+        CHECK_FALSE(row->check);
+        CHECK(t.api->menu_click(0, static_cast<int>(row - t.host.menus[0].rows.data())));
+        CHECK(settings[saved] == "1");
+        REQUIRE(t.api->context_menu("HotButtonWnd2", 10, 10));
+        REQUIRE(menu_row(label));
+        CHECK(menu_row(label)->check);
+    }
+    settings["hud.hotbar.global.buttonsLocked"] = "0";
+    CHECK_FALSE(app::hot_bar_buttons_locked(t.host, 0));
+    CHECK(app::hot_bar_buttons_locked(t.host, 1));
+
+    std::unique_ptr<lua_State, decltype(&lua_close)> lua(luaL_newstate(), lua_close);
+    REQUIRE(lua);
+    lua_newtable(lua.get());
+    t.api->register_functions(lua.get());
+    lua_setglobal(lua.get(), "hs");
+    auto pickup = [&] {
+        REQUIRE(luaL_dostring(lua.get(), "return hs.PickUp('HotButtonWnd2', 'HB_Button1')") == LUA_OK);
+        const bool picked = lua_toboolean(lua.get(), -1) != 0;
+        lua_pop(lua.get(), 1);
+        return picked;
+    };
+    auto& io = ImGui::GetIO();
+    game::HotButton action;
+    action.type = game::HotButtonType::MenuButton;
+    action.label = "Move this action";
+    store.current(1, 0) = action;
+    io.KeyShift = true;
+    CHECK_FALSE(pickup()); // no default override
+
+    for (std::string_view modifier : {"Shift", "Ctrl", "Alt"}) {
+        CAPTURE(modifier);
+        settings["hud.hotbar.global.buttonLockOverride"] = modifier;
+        store.current(1, 0) = action;
+        store.current(1, 1) = {};
+        io.KeyShift = io.KeyCtrl = io.KeyAlt = false;
+        CHECK_FALSE(pickup());
+        io.KeyShift = modifier == "Shift";
+        io.KeyCtrl = modifier == "Ctrl";
+        io.KeyAlt = modifier == "Alt";
+        REQUIRE(pickup());
+        CHECK(store.current(1, 0).empty());
+        REQUIRE(t.api->click_hot_button("HotButtonWnd2", "HB_Button2", "left"));
+        CHECK(store.current(1, 1).label == action.label);
+        CHECK_FALSE(t.host.cursor_button);
+    }
+
+    REQUIRE(t.api->context_menu("HotButtonWnd2", 10, 10));
+    REQUIRE(menu_row("Clear current hotbuttons"));
+    CHECK_FALSE(menu_row("Clear current hotbuttons")->enabled);
+    settings["hud.lockLayout.HotButtonWnd2"] = "1";
+    store.current(1, 0) = action;
+    CHECK_FALSE(pickup()); // Alt is still held, but a hard layout lock always wins.
+}
+
 TEST_CASE("Hot bar: the modern UI only drags buttons when its layout is unlocked") {
     game::HotButtonStore store;
     store.current(0, 0).type = game::HotButtonType::MenuButton;
@@ -2524,6 +2610,23 @@ TEST_CASE("Hot bar: the modern UI only drags buttons when its layout is unlocked
     CHECK(store.current(0, 0).empty());
     CHECK(store.current(0, 1).type == game::HotButtonType::MenuButton);
     CHECK_FALSE(r.t.host.cursor_button);
+
+    // The Alt drag belongs to the button on a locked bar, even if its position is unlocked.
+    store.current(0, 0) = store.current(0, 1);
+    store.current(0, 1) = {};
+    REQUIRE(r.lua->set_setting("hud.hotbar.1.buttonsLocked", "1"));
+    REQUIRE(r.lua->set_setting("hud.hotbar.global.buttonLockOverride", "Alt"));
+    const auto original_position = r.lua->setting("hud.pos.HotButtonWnd");
+    auto& io = ImGui::GetIO();
+    io.AddKeyEvent(ImGuiMod_Alt, true);
+    r.frames(2);
+    drag();
+    io.AddKeyEvent(ImGuiMod_Alt, false);
+    r.frames(2);
+    CHECK(store.current(0, 0).empty());
+    CHECK(store.current(0, 1).type == game::HotButtonType::MenuButton);
+    CHECK_FALSE(r.t.host.cursor_button);
+    CHECK(r.lua->setting("hud.pos.HotButtonWnd") == original_position);
 }
 
 TEST_CASE("Hotbar Manager: an overlapping handle finds and moves the selected hidden bar in a draft") {

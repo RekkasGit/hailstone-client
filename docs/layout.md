@@ -289,9 +289,12 @@ Drag a bar or its handle and hold Shift to bypass grid snapping. Select a bar in
 coordinates or use **Nudge** to move it one pixel in each direction. **Done** keeps the placement in the
 manager's draft. **Alignment** also accepts signed offsets from a screen anchor, with center and reset controls.
 
-**Lock positions** protects placement during ordinary use. **Place bars** temporarily permits placement edits and
-restores the lock on return. A bar's legacy **Lock layout** remains a separate hard lock. **Lock buttons** protects
-action movement and editing. Locked and conditionally hidden bars can still be activated with their bound keys.
+**Lock all positions** and **Lock all buttons** apply to every bar. The selected bar also has **Lock bar position**
+and **Lock bar buttons**, which are shared with its right-click menu. **Place bars** temporarily bypasses the
+manager's global position lock and respects individual frame locks and the legacy **Lock layout** hard lock.
+In **Global settings**, set **Button lock override** to Shift, Ctrl, or Alt and hold that key while picking up
+or dropping a hotbutton. The override defaults to Off. Hard locks and editing commands such as Clear remain
+protected. Locked and conditionally hidden bars can still be activated with their bound keys.
 
 With the manager open, drop a hotbutton from another game window onto a visible, unlocked bar to place it
 immediately. Moves between hotbar slots are staged for **Apply changes**. To drop onto a slot involved in a
@@ -304,14 +307,16 @@ by all ten pages. If a key is already assigned, move it, keep both assignments o
 removes the selected binding. Escape cancels the pending assignment or exits binding mode.
 
 **General Settings**, **Visibility** and **Text Style** control the frame, buttons and labels, including when the
-bar appears or fades. The combat, pet, and target buttons in **Live preview** let you try those conditions. In
+bar appears or fades. Slot borders and square slot backgrounds have their own toggles. **Live preview** adapts to
+the bar's rows, columns and order, and its combat, pet, and target buttons let you try visibility conditions. In
 **Paging**, the first matching temporary rule wins in the order Shift, Ctrl, Alt, combat and pet. Release the
 modifier or leave the state to return to the latest manually selected page. Reducing the visible button count
 preserves the actions and keys of every slot.
 
 **Apply changes** saves the draft to this character. **Revert** restores the last applied values. Hotbar layout
 copies in this manager store the bars' appearance, visibility, paging and positions, separate from full interface
-Layout Profiles, Hotbutton Sets and key assignments. Copies are kept in the character's `ui-modern.txt` file.
+Layout Profiles, Hotbutton Sets and key assignments. Loading a layout keeps the current locks. Copies are kept
+in the character's `ui-modern.txt` file.
 
 #### Quest preferences
 

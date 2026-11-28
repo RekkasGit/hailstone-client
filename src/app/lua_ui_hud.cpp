@@ -1021,7 +1021,7 @@ public:
         }
         case A::Drop: {
             // 0x552e00: the cursor's hotbutton goes here; what was here goes on the cursor.
-            if (hot_bar_buttons_locked(host, bar_) || !host.hot_buttons || !host.set_hot_button) return true;
+            if (hot_bar_buttons_locked(host, bar_, true) || !host.hot_buttons || !host.set_hot_button) return true;
             host.set_hot_button(bar_, n - 1, *host.cursor_button);
             host.cursor_button.reset();
             if (!b.empty()) {
@@ -1045,7 +1045,7 @@ public:
     std::optional<game::HotButton> pick_up(UiHost& host, std::string_view id, int) override {
         int n = index_after(id, "HB_Button");
         if (!host.hot_buttons || !host.set_hot_button || n < 1 || n > game::kHotButtons ||
-            hot_bar_buttons_locked(host, bar_)) return std::nullopt;
+            hot_bar_buttons_locked(host, bar_, true)) return std::nullopt;
         game::HotButton b = host.hot_buttons->current(bar_, n - 1);
         if (b.empty()) return std::nullopt;
         host.set_hot_button(bar_, n - 1, game::HotButton{});

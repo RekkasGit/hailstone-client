@@ -1335,7 +1335,8 @@ struct HotbarManagerControls {
 
     void run(const char* script) const {
         const auto status = luaL_dostring(lua, script);
-        REQUIRE_MESSAGE(status == LUA_OK, (status == LUA_OK ? "" : lua_tostring(lua, -1)));
+        const char* error = status == LUA_OK ? "" : lua_tostring(lua, -1);
+        REQUIRE_MESSAGE(status == LUA_OK, error);
     }
 
     std::array<float, 4> rectangle(const char* label) const {
@@ -1436,6 +1437,133 @@ struct HotbarManagerFixture {
 
 } // namespace
 
+TEST_CASE("UI packs (modern): Hotbar Manager fits every preview slot in HUD order") {
+    struct RestoreScale {
+        float previous = ui::ui_scale();
+        ~RestoreScale() { ui::set_ui_scale(previous); }
+    } restore_scale;
+    ui::set_ui_scale(1.5f);
+    HotbarManagerFixture f("ui_pack_hotbar_preview_fit");
+    auto& s = f.session;
+    s.display_size = {1280, 720};
+    REQUIRE(s.lua.set_setting("hud.perRow.HotButtonWnd", "5"));
+    f.controls.run(R"lua(
+        local begin, finish, stroke = ui.BeginChild, ui.EndChild, ui.DrawRect
+        local children, preview = {}, nil
+        ui.BeginChild = function(id, width, height, ...)
+            local visible = begin(id, width, height, ...)
+            children[#children + 1] = id
+            if id == '##live-preview' then
+                local x, y = ui.GetWindowPos()
+                preview = { x = x, y = y, width = width, height = height, frame = ui.GetFrameCount(), slots = {} }
+            end
+            return visible
+        end
+        ui.EndChild = function()
+            children[#children] = nil
+            return finish()
+        end
+        ui.DrawRect = function(x, y, right, bottom, r, g, b, alpha, ...)
+            if children[#children] == '##live-preview' and (alpha == 0.40 or alpha == 0.68) then
+                preview.slots[#preview.slots + 1] = {x, y, right, bottom}
+            end
+            return stroke(x, y, right, bottom, r, g, b, alpha, ...)
+        end
+        local S = dofile('lib/hotbar_manager_state.lua')
+        local L = dofile('lib/hotbar_layout.lua')
+        local hud = dofile('lib/hud.lua')
+        function checkHotbarPreview(expectedRows, expectedColumns)
+            local b, io = S.bar(1), ui.GetIO()
+            local geometry = L.geometry(b, b.count, hud.WindowScale(S.window(1)), io.width, io.height)
+            assert(geometry.rows == expectedRows and geometry.cols == expectedColumns)
+            assert(preview.frame == ui.GetFrameCount() and #preview.slots == b.count, 'preview must draw all slots')
+            local first = preview.slots[1]
+            local scale = (first[3] - first[1] + 1) / geometry.size
+            local firstX, firstY = L.cell(geometry, 1, b.flipSlots, b.flipRows)
+            for index, bounds in ipairs(preview.slots) do
+                local dx, dy = L.cell(geometry, index, b.flipSlots, b.flipRows)
+                assert(math.abs(bounds[1] - first[1] - (dx - firstX) * scale) < 0.25)
+                assert(math.abs(bounds[2] - first[2] - (dy - firstY) * scale) < 0.25)
+                assert(bounds[1] >= preview.x and bounds[2] >= preview.y and
+                       bounds[3] <= preview.x + preview.width and bounds[4] <= preview.y + preview.height,
+                       'Preview clips slot ' .. index)
+            end
+        end
+    )lua");
+    s.frames(3);
+    f.controls.run("checkHotbarPreview(3, 5)");
+    f.controls.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        S.update(1, 'rows', 1)
+    )lua");
+    s.frames(2);
+    f.controls.run("checkHotbarPreview(1, 12)");
+    f.controls.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        S.update(1, 'rows', 5)
+        S.update(1, 'flipSlots', true)
+        S.update(1, 'flipRows', true)
+    )lua");
+    s.frames(2);
+    f.controls.run("checkHotbarPreview(5, 3)");
+    f.controls.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        S.update(1, 'rows', 12)
+        S.update(1, 'scale', 175)
+        S.update(1, 'gap', 16)
+        S.update(1, 'flipRows', false)
+    )lua");
+    s.frames(2);
+    f.controls.run("checkHotbarPreview(12, 1)");
+    CHECK(s.lua.load_status().errors.empty());
+}
+
+TEST_CASE("UI packs (modern): Hotbar Manager applies global and selected-bar locks independently") {
+    HotbarManagerFixture f("ui_pack_hotbar_locks");
+    auto& s = f.session;
+    const auto& controls = f.controls;
+    s.api.show("HotButtonWnd2", true);
+    s.frames(3);
+    controls.click("Lock bar position");
+    controls.click("Lock bar buttons");
+    controls.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(S.bar(1).positionLocked and S.bar(1).buttonsLocked)
+        assert(S.positionLocked(1) and S.buttonsLocked(1))
+        assert(not S.positionLocked(2) and not S.buttonsLocked(2))
+        assert(not S.settings().positionsLocked and not S.settings().buttonsLocked)
+    )lua");
+    controls.click("Lock all positions");
+    controls.click("Lock all buttons");
+    controls.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(not S.bar(2).positionLocked and not S.bar(2).buttonsLocked)
+        assert(S.positionLocked(2) and S.buttonsLocked(2))
+        assert(S.positionLocked(1, true) and not S.positionLocked(2, true))
+    )lua");
+    controls.click("Global settings");
+    controls.click("##buttonLockOverride");
+    controls.click("Shift##buttonLockOverride2");
+    controls.click("Apply changes");
+    s.api.show("HotbarManagerWindow", false);
+    s.frames(3);
+    controls.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(S.mode == nil and S.bar(1).positionLocked and S.bar(1).buttonsLocked)
+        assert(not S.bar(2).positionLocked and not S.bar(2).buttonsLocked)
+        assert(S.positionLocked(2) and S.buttonsLocked(2))
+        assert(S.settings().buttonLockOverride == 'Shift')
+    )lua");
+    const auto saved = f.saved_settings();
+    for (const char* configuration : {"hud.lock.HotButtonWnd=1", "hud.hotbar.1.buttonsLocked=1",
+                                      "hud.hotbar.global.positionsLocked=1", "hud.hotbar.global.buttonsLocked=1",
+                                      "hud.hotbar.global.buttonLockOverride=Shift"}) {
+        CAPTURE(configuration);
+        CHECK(saved.find(std::string(configuration) + "\n") != std::string::npos);
+    }
+    CHECK(s.lua.load_status().errors.empty());
+}
+
 TEST_CASE("UI packs (modern): Hotbar Manager Apply writes toolbar and bar edits from mouse clicks") {
     HotbarManagerFixture f("ui_pack_hotbar_manager_apply");
     auto& s = f.session;
@@ -1453,7 +1581,7 @@ TEST_CASE("UI packs (modern): Hotbar Manager Apply writes toolbar and bar edits 
         s.frames(3);
     };
 
-    controls.click("Lock positions");
+    controls.click("Lock all positions");
     controls.click("Enabled");
     controls.click("##hotbar2");
     controls.run(R"lua(
@@ -1788,7 +1916,7 @@ TEST_CASE("UI packs (modern): Hotbar Manager General Settings handles limits, ap
     auto& ui = f.controls;
     f.session.frames(3);
 
-    ui.click("Lock positions");
+    ui.click("Lock all positions");
     ui.click("##scale", -1);
     ui.click("##count", -1);
     ui.run(R"lua(
@@ -1801,8 +1929,8 @@ TEST_CASE("UI packs (modern): Hotbar Manager General Settings handles limits, ap
     ui.click("Apply changes");
     ui.run("assert(hs.UI.hotbars.Setting(1, 'PercentSize') == 40)");
 
-    ui.click("Lock positions");
-    ui.click("Lock buttons");
+    ui.click("Lock all positions");
+    ui.click("Lock all buttons");
     ui.click("##scale", 1);
     ui.click("##count", 1);
     ui.click("##rows", 1);
@@ -1849,11 +1977,11 @@ TEST_CASE("UI packs (modern): Hotbar Manager Alignment applies exact offsets, ce
     f.session.frames(3);
 
     ui.click("Alignment");
-    ui.click("Lock positions");
+    ui.click("Lock all positions");
     ui.click("Bottom right");
     ui.run("assert(dofile('lib/hotbar_manager_state.lua').bar(1).automaticPosition)");
-    ui.click("Lock positions");
-    ui.click("Lock buttons"); // Button protection still permits changing placement.
+    ui.click("Lock all positions");
+    ui.click("Lock all buttons"); // Button protection still permits changing placement.
     ui.click("Bottom right");
     ui.enter("##offset1x", "-22");
     ui.enter("##offset1y", "-35");
@@ -1918,6 +2046,7 @@ TEST_CASE("UI packs (modern): Hotbar Manager layout copies restore geometry with
     f.session.frames(3);
 
     ui.click("##scale", -1);
+    ui.click("Show slot backgrounds");
     ui.click("Alignment");
     ui.click("Top right");
     ui.click("Layout profiles");
@@ -1941,7 +2070,7 @@ TEST_CASE("UI packs (modern): Hotbar Manager layout copies restore geometry with
     ui.run(R"lua(
         local S = dofile('lib/hotbar_manager_state.lua')
         assert(not S.dirty() and S.activeProfile() == 'Modern default')
-        assert(S.bar(1).scale == 100 and S.bar(1).anchor == 8)
+        assert(S.bar(1).scale == 100 and S.bar(1).anchor == 8 and S.bar(1).slotBackground)
     )lua");
 
     ui.click("##profile");
@@ -1950,16 +2079,130 @@ TEST_CASE("UI packs (modern): Hotbar Manager layout copies restore geometry with
     ui.run(R"lua(
         local S = dofile('lib/hotbar_manager_state.lua')
         assert(S.dirty() and S.activeProfile() == 'Raid layout')
-        assert(S.bar(1).scale == 40 and S.bar(1).anchor == 3)
+        assert(S.bar(1).scale == 40 and S.bar(1).anchor == 3 and not S.bar(1).slotBackground)
         assert(hs.UI.hotbars.Setting(1, 'PercentSize') == 100)
     )lua");
     ui.click("Apply changes");
     CHECK(f.saved_settings().find("hud.hotbar.1.anchor=3\n") != std::string::npos);
+    CHECK(f.saved_settings().find("hud.hotbar.1.slotBackground=0\n") != std::string::npos);
     ui.run("assert(hs.UI.hotbars.Setting(1, 'PercentSize') == 40)");
+
+    // Saved layout keys encode the title as hex. The old format had 46 values and no slot background flag.
+    const std::string prefix = "hotbarManager.profile.";
+    const std::string raid_id = "52616964206c61796f7574";     // Raid layout
+    const std::string legacy_id = "4c6567616379206c61796f7574"; // Legacy layout
+    for (int bar = 1; bar <= 10; ++bar) {
+        const std::string key_end = "." + std::to_string(bar);
+        const std::string record = f.session.lua.setting(prefix + raid_id + key_end);
+        const auto end = record.rfind('|');
+        REQUIRE(end != std::string::npos);
+        const auto previous = record.substr(0, end);
+        REQUIRE(std::ranges::count(previous, '|') == 45);
+        REQUIRE(f.session.lua.set_setting(prefix + legacy_id + key_end, previous));
+    }
+    REQUIRE(f.session.lua.set_setting(prefix + "names", raid_id + "," + legacy_id));
+    ui.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        S.update(1, 'positionLocked', true)
+        S.update(1, 'buttonsLocked', true)
+    )lua");
+    f.session.frames(2);
+    ui.click("##profile");
+    ui.click("Legacy layout##profile2");
+    ui.click("Load layout");
+    ui.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(S.activeProfile() == 'Legacy layout' and S.bar(1).slotBackground)
+        assert(S.bar(1).scale == 40 and S.bar(1).anchor == 3)
+        assert(S.bar(1).positionLocked and S.bar(1).buttonsLocked)
+    )lua");
+    ui.click("Apply changes");
+    CHECK(f.saved_settings().find("hud.hotbar.1.slotBackground=1\n") != std::string::npos);
     CHECK(action.type == game::HotButtonType::Skill);
     CHECK(action.slot == 7);
     CHECK(action.label == "Changed after saving the layout");
     CHECK(f.actions.keymap().binding(slot_command, 0) == updated_key);
+}
+
+TEST_CASE("UI packs (modern): Hotbar slot backgrounds toggle square fills independently on the HUD and preview") {
+    HotbarManagerFixture f("ui_pack_hotbar_slot_background");
+    auto& s = f.session;
+    const auto& controls = f.controls;
+    REQUIRE(s.lua.set_setting("hud.pos.HotButtonWnd", "40,780"));
+    REQUIRE(s.lua.set_setting("hud.hotbar.1.count", "2"));
+    REQUIRE(s.lua.set_setting("hud.hotbar.1.rows", "1"));
+    auto& action = f.actions.hot_buttons().at(0, 0, 0);
+    action.type = game::HotButtonType::MenuButton;
+    action.slot = static_cast<int>(game::MenuButton::Who);
+    action.label = "Test";
+    controls.run(R"lua(
+        local colors = dofile('lib/theme.lua').color
+        local filled, border, text = ui.DrawRectFilled, ui.DrawRect, ui.DrawText
+        local frame, paints
+        local function probe(y)
+            local now = ui.GetFrameCount()
+            if frame ~= now then
+                frame, paints = now, {}
+                for _, area in ipairs({ 'hud', 'preview' }) do
+                    paints[area] = { filled = 0, empty = 0, tint = 0, borders = 0, labels = 0 }
+                end
+            end
+            return paints[y >= 775 and 'hud' or 'preview']
+        end
+        local function square(x0, y0, x1, y1) return math.abs(x1 - x0 - (y1 - y0)) < .01 end
+        local function same(color, r, g, b) return color[1] == r and color[2] == g and color[3] == b end
+        ui.DrawRectFilled = function(x0, y0, x1, y1, r, g, b, a, ...)
+            if square(x0, y0, x1, y1) then
+                local p = probe(y0)
+                if same(colors.inset, r, g, b) then
+                    if a == .85 then p.filled = p.filled + 1 end
+                    if a == .42 then p.empty = p.empty + 1 end
+                elseif a == .10 and same(colors.accent, r, g, b) then
+                    p.tint = p.tint + 1
+                end
+            end
+            return filled(x0, y0, x1, y1, r, g, b, a, ...)
+        end
+        ui.DrawRect = function(x0, y0, x1, y1, r, g, b, a, ...)
+            if square(x0, y0, x1, y1) and (a == .40 or a == .68) and same(colors.frameBorder, r, g, b) then
+                local p = probe(y0)
+                p.borders = p.borders + 1
+            end
+            return border(x0, y0, x1, y1, r, g, b, a, ...)
+        end
+        ui.DrawText = function(x, y, r, g, b, a, label, ...)
+            if label == 'Test' then
+                local p = probe(y)
+                p.labels = p.labels + 1
+            end
+            return text(x, y, r, g, b, a, label, ...)
+        end
+        function checkSlotPaint(expected)
+            for _, area in ipairs({ 'hud', 'preview' }) do
+                local p = paints[area]
+                assert(p.filled == expected and p.empty == expected and p.tint == expected,
+                    ('%s fill counts %d/%d/%d, expected %d'):format(area, p.filled, p.empty, p.tint, expected))
+                assert(p.borders == 2 and p.labels > 0, area .. ' lost a slot border or action label')
+            end
+        end
+    )lua");
+    s.frames(3);
+    controls.run("checkSlotPaint(1)");
+    controls.click("Show slot backgrounds");
+    controls.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        local bar = S.bar(1)
+        assert(S.dirty() and not bar.slotBackground and bar.grid and bar.borders and bar.frame)
+        assert(ui.GetSetting('hud.hotbar.1.slotBackground', '') == '')
+        checkSlotPaint(0)
+    )lua");
+    controls.click("Revert");
+    controls.run("checkSlotPaint(1)");
+    controls.click("Show slot backgrounds");
+    controls.click("Apply changes");
+    controls.run("checkSlotPaint(0)");
+    CHECK(f.saved_settings().find("hud.hotbar.1.slotBackground=0\n") != std::string::npos);
+    CHECK(s.lua.load_status().errors.empty());
 }
 
 TEST_CASE("UI packs (modern): Hotbar Manager text, visibility and global widgets save their own fields") {
