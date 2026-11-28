@@ -695,12 +695,17 @@ Character and layout INIs also supply their relevant game options. Original valu
 including legacy interface defaults, are retained in `imported-settings/` or in the corresponding character INI.
 Modern and Gamepad use their own window placement for pack-specific windows. Blocked buff settings are read on zone-in.
 Social commands and hotbar values are copied as written, including unfamiliar commands and unresolved references.
-Social commands run when you activate their buttons in play. The source files are read-only.
+Social commands run when you activate their buttons in play; a command line keeps its trailing spaces, while button
+codes, labels and names are read without them, so a blank-only value is an empty slot. Under **Import all** an empty
+slot in the source is copied too and clears the button in that slot. The original's sensitivity slider
+(`MouseSensitivity`, 1..8) is not Hailstone's mouse sensitivity scale and the anonymous / roleplay state is the
+server's, so those two are kept in `imported-settings/` rather than applied. The source files are read-only.
 
 Both import paths show the existing and incoming values for selected replacements. **Confirm overwrite and import**
 authorizes those replacements, including any scripted social occupying an imported slot. Hailstone backs up affected
-files under `import-backups/` before writing. **Restore backup** brings back the previous setup while the affected
-files still match the imported revision. Changes made after the preview require a new review.
+files under `import-backups/` before writing. **Restore backup** brings back the files the import wrote while those
+still match the imported revision; a later change to a file it only checked (the window layout saving itself, a Lua
+social added to an imported slot) does not stop it. Changes made after the preview require a new review.
 
 ## Builds and installs
 
