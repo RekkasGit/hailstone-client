@@ -156,7 +156,7 @@ the clean name.
 | `Gender` | string | `male`, `female` or `neuter` |
 | `Type` | string | `PC`, `NPC`, `Pet`, `Mercenary` or `Corpse` |
 | `Deity`, `BodyType` | int | the body type is the spawn record's first property (11: untargetable) |
-| `Guild` | int | guild id; NULL for none |
+| `Guild` | string | the guild's name from the server's guild list; NULL for no guild and for a guild the client has no name for |
 | `PctHPs` | int | health percent |
 | `CurrentHPs`, `MaxHPs` | int | for others the server sends only a percent, so these are the percent and 100 (`Me` has real values) |
 | `PctMana`, `PctEndurance` | int | known only for group members; NULL otherwise |
@@ -211,6 +211,7 @@ character's name.
 | Member | Gives | What |
 |---|---|---|
 | `Name`, `Level`, `Class`, `Race`, `Deity` | | from the player's profile |
+| `GuildID` | int | the player's guild id; -1 for none (`Guild` gives the name) |
 | `PctHPs`, `CurrentHPs`, `MaxHPs` | int | real values, the items' HP included (as the windows show them) |
 | `PctMana`, `CurrentMana`, `MaxMana` | int | |
 | `PctEndurance`, `CurrentEndurance`, `MaxEndurance` | int | |
