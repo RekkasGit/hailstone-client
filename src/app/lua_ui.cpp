@@ -3265,9 +3265,19 @@ void UiApi::load_layout(const std::filesystem::path& defaults, const std::filesy
     log::info("ui: window places from {} (defaults {})", file.string(), defaults.string());
 }
 
-void UiApi::save_layout() {
+bool UiApi::save_layout() {
     impl_->store_visibility();
-    impl_->layout.save();
+    return !impl_->layout.dirty() || impl_->layout.save();
+}
+
+std::string UiApi::character_layout_settings() const {
+    return impl_->layout.file().to_string();
+}
+
+void UiApi::reload_imported_layout() {
+    auto& m = *impl_;
+    clear_layout_profile_undo();
+    load_layout(m.layout_defaults, m.layout_file, m.layout_seed);
 }
 
 void UiApi::clear_layout_profile_undo() {

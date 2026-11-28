@@ -56,6 +56,7 @@
 
 #include "app/character_import_ui.h"
 #include "core/character_import_source.h"
+#include "game/character_import.h"
 
 #include "assets/character.h"
 #include "assets/sky.h"
@@ -918,8 +919,11 @@ private:
     void close_character_import();
     bool character_import_target_active() const;
     CharacterImportUi::Preview preview_character_import(const CharacterImportUi::Choice& choice);
-    CharacterImportUi::Result apply_character_import();
+    CharacterImportUi::Result apply_character_import(const CharacterImportUi::Selection& selection);
     CharacterImportUi::Result restore_character_import();
+    bool has_character_import_restore() const;
+    void refresh_imported_settings(std::span<const std::string> ids);
+    std::string character_import_market_error(std::string_view id) const;
     void xtarget_command(const std::string& args); // /xtarget (client_app_commands.cpp)
     // /channel, /url, /www and /outputfile (app/client_app_info.cpp).
     bool client_info_command(std::string_view handler, const std::string& args);
@@ -1533,10 +1537,11 @@ private:
     MarketUi market_ui_;                // duel, inspect, bazaar and mail debug windows (app/market_ui.h)
     std::unique_ptr<ActionsUi> actions_ui_; // key map, hot bar, Actions window, skills (app/actions_ui.h)
     struct PendingCharacterImport {
-        ActionsUi::ImportPreview preview;
-        game::CharacterImportOptions options;
+        game::CharacterImportPlan plan;
+        game::CharacterImportFiles current;
         std::size_t source;
-        std::string bytes;
+        std::vector<CharacterImportInput> inputs;
+        bool inherited_layout = false;
     };
     CharacterImportUi character_import_ui_;
     std::vector<CharacterImportSource> character_import_sources_;

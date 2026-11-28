@@ -25,6 +25,22 @@ std::string key(int page, int button) {
     return "Page" + std::to_string(page + 1) + "Button" + std::to_string(button + 1);
 }
 
+HotButton load_button(const std::string& value) {
+    return value.empty() || value.front() == '*' ? HotButton{} : parse_hot_button(value);
+}
+
+Social load_social(const IniFile& ini, const std::string& base) {
+    Social social;
+    const std::string name = ini.get_string("Socials", base + "Name");
+    if (name.empty() || name.front() == '*') return social;
+    social.name = name.substr(0, 15);
+    social.color = ini.get_int("Socials", base + "Color", 0);
+    for (int line = 0; line < kSocialLines; ++line)
+        social.lines[static_cast<std::size_t>(line)] =
+            ini.get_string("Socials", base + "Line" + std::to_string(line + 1));
+    return social;
+}
+
 } // namespace
 
 std::string hot_button_section(int bar) { return bar == 0 ? "HotButtons" : "HotButtons" + std::to_string(bar + 1); }
@@ -82,21 +98,11 @@ void HotButtonStore::load(const IniFile& ini) {
         for (int page = 0; page < kHotPages; ++page)
             for (int button = 0; button < kHotButtons; ++button) {
                 // A missing key reads as "*" (the default at 0x9c572c) and leaves the button empty.
-                std::string v = ini.get_string(hot_button_section(bar), key(page, button), "*");
-                at(bar, page, button) = v.empty() || v[0] == '*' ? HotButton{} : parse_hot_button(v);
+                at(bar, page, button) = load_button(ini.get_string(hot_button_section(bar), key(page, button)));
             }
     for (int page = 0; page < kSocialPages; ++page)
-        for (int button = 0; button < kSocialButtons; ++button) {
-            Social& s = social(page * kSocialButtons + button);
-            std::string base = key(page, button);
-            std::string name = ini.get_string("Socials", base + "Name", "*");
-            s = Social{};
-            if (name.empty() || name[0] == '*') continue;
-            s.name = name.substr(0, 15);
-            s.color = ini.get_int("Socials", base + "Color", 0);
-            for (int l = 0; l < kSocialLines; ++l)
-                s.lines[static_cast<std::size_t>(l)] = ini.get_string("Socials", base + "Line" + std::to_string(l + 1));
-        }
+        for (int button = 0; button < kSocialButtons; ++button)
+            social(page * kSocialButtons + button) = load_social(ini, key(page, button));
     for (int i = 0; i < 6; ++i) abilities[static_cast<std::size_t>(i)] = ini.get_int("Abilities", "Ability" + std::to_string(i + 1), -1);
     for (int i = 0; i < 4; ++i)
         combat_skills[static_cast<std::size_t>(i)] = ini.get_int("CombatSkills", "CombatSkill" + std::to_string(i + 1), -1);
@@ -110,14 +116,20 @@ void HotButtonStore::save(IniFile& ini) const {
         for (int page = 0; page < kHotPages; ++page)
             for (int button = 0; button < kHotButtons; ++button) {
                 const HotButton& b = at(bar, page, button);
+                const auto section = hot_button_section(bar);
+                const auto name = key(page, button);
+                // A save for another slot must keep the original encoding of an imported button.
+                if (b == load_button(ini.get_string(section, name))) continue;
                 // SaveHotButtonsToIni writes empty buttons as an empty string; dropping the key reads back the same.
-                if (b.empty()) ini.erase(hot_button_section(bar), key(page, button));
-                else ini.set(hot_button_section(bar), key(page, button), format_hot_button(b));
+                if (b.empty()) ini.erase(section, name);
+                else ini.set(section, name, format_hot_button(b));
             }
     for (int page = 0; page < kSocialPages; ++page)
         for (int button = 0; button < kSocialButtons; ++button) {
             const Social& s = social(page * kSocialButtons + button);
             std::string base = key(page, button);
+            const auto previous = load_social(ini, base);
+            if (s.name == previous.name && s.color == previous.color && s.lines == previous.lines) continue;
             if (s.empty()) {
                 ini.erase("Socials", base + "Name");
                 ini.erase("Socials", base + "Color");

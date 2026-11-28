@@ -589,7 +589,7 @@ changes, not flashes), and the packs' small pulses (a trade's accept, a new tell
 
 - **LoadskinWnd** (`/loadskin`): this client's user interfaces, Keep your layout.
 - **LayoutCopyWindow** (`/copylayout`), **VideoModesWindow** (EQ menu; the modern Options' Resolution list does the same).
-- **Import character settings** (`/import`) shows the source files, category selection, slot preview, and confirmation for apply or restore.
+- **Import character settings** (`/import`) lists the source INIs, offers direct import or a preview with per-file and per-setting checkboxes, and requires confirmation before replacing existing values or restoring a backup.
 - **NameChangeWnd** / **NameChangePetWnd** / **NameChangeMercWnd** (`/changename`, `/changepetname`, `/changemercname`): one script, `namechange.lua`.
 
 ### Other shared windows

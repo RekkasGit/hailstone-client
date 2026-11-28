@@ -1238,6 +1238,26 @@ void GameConnection::load_client_options() {
     open_chat_log("eqlog");
 }
 
+void GameConnection::reload_imported_options(bool chat, bool options, bool trader, bool barter) {
+    if (options) {
+        const game::ClientOptions before = client_options_;
+        load_client_options();
+        // These are the options with live effects beyond updating the local setting.
+        for (const auto id : {game::ClientOption::HideCorpses, game::ClientOption::MailForwarding})
+            if (const int previous = before.get(id); previous != client_options_.get(id))
+                apply_client_option(id, previous);
+    }
+    if (chat) {
+        load_chat_filters();
+        send_server_filter();
+    }
+    if (trader && trader_.window_open && !trader_.trader) {
+        trader_prices_.load(own_files().trader_prices());
+        load_trader_slots();
+    }
+    if (barter && barter_window_.open && !barter_window_.buyer_mode) barter_load_ini();
+}
+
 void GameConnection::copy_character_settings(const std::filesystem::path& from_dir, bool chat, bool options) {
     CharacterFiles own = own_files();
     if (own.empty() || from_dir.empty()) return;

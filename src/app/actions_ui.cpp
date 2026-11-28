@@ -97,6 +97,8 @@ ActionsUi::ActionsUi(Config& config, std::filesystem::path config_path)
 }
 
 void ActionsUi::reload_keymap() {
+    keymap_.release_all(pending_key_releases_);
+    cancel_key_capture();
     keymap_.reset_defaults(config_.get_bool("UseWASDDefault", true));
     keymap_.load(config_);
 }
@@ -196,7 +198,7 @@ void ActionsUi::enter_zone(const std::filesystem::path& hot_buttons_ini) {
     stop_social();
     loaded_for_ = who;
     char_ini_path_ = hot_buttons_ini;
-    char_ini_.load(char_ini_path_);
+    char_ini_.load(char_ini_path_, IniFile::ValueWhitespace::Preserve);
     store_.load(char_ini_);
     sets_.load(char_ini_);
     store_.load_lua(lua_socials_dir());

@@ -35,7 +35,7 @@ constexpr ExtendedCommand kExtended[] = {
     {"/exchange", "Move an item from your packs into a worn slot."},
     {"/face", "Turn toward a target, coordinate, or heading.", kMovement},
     {"/finditem", "Search items across your inventory.", {}, "/advi"},
-    {"/import", "Import eligible socials and hot buttons."},
+    {"/import", "Import character settings from the game data folder."},
     {"/invoke", "Read a line's ${...} for its window methods.", kHelpers},
     {"/itemnotify", "Click an inventory slot, bag slot or item by name."},
     {"/layoutprofiles", "Open named layout profiles."},
