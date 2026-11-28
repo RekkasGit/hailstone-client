@@ -1323,10 +1323,12 @@ struct HotbarManagerControls {
                 observe(name, false)
             end
             observe('SliderInt', true)
-            local textDisabled = ui.TextDisabled
-            ui.TextDisabled = function(text, ...)
-                hotbarTestText[text] = ui.GetFrameCount()
-                return textDisabled(text, ...)
+            for _, name in ipairs({ 'TextDisabled', 'TextWrapped' }) do
+                local draw = ui[name]
+                ui[name] = function(text, ...)
+                    hotbarTestText[text] = ui.GetFrameCount()
+                    return draw(text, ...)
+                end
             end
         )lua");
     }
@@ -1379,6 +1381,21 @@ struct HotbarManagerControls {
             io.AddKeyEvent(ImGuiKey_Enter, false);
             session.frames(1);
         }
+    }
+
+    void drag(ImVec2 from, ImVec2 delta) const {
+        auto& io = ImGui::GetIO();
+        io.AddMousePosEvent(from.x, from.y);
+        session.frames(1);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        session.frames(1);
+        for (int step = 1; step <= 8; ++step) {
+            const float progress = static_cast<float>(step) / 8.0f;
+            io.AddMousePosEvent(from.x + delta.x * progress, from.y + delta.y * progress);
+            session.frames(1);
+        }
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        session.frames(2);
     }
 };
 
@@ -1522,6 +1539,247 @@ TEST_CASE("UI packs (modern): Hotbar Manager Apply writes toolbar and bar edits 
     controls.click("Revert");
     CHECK_FALSE(bar_two_visible());
     controls.run("assert(ui.GetSetting('hud.hotbar.2.showIn') == 'In combat')");
+    CHECK(s.lua.load_status().errors.empty());
+}
+
+TEST_CASE("UI packs (modern): Place bars preserves live positions and lets the mouse move absolute and anchored bars") {
+    HotbarManagerFixture f("ui_pack_hotbar_placement_coordinates");
+    auto& s = f.session;
+    const auto& controls = f.controls;
+    REQUIRE(s.lua.set_setting("hud.pos.HotButtonWnd", "96,670"));
+    REQUIRE(s.lua.set_setting("hud.hotbar.2.anchor", "9"));
+    REQUIRE(s.lua.set_setting("hud.hotbar.2.x", "-40"));
+    REQUIRE(s.lua.set_setting("hud.hotbar.2.y", "-62"));
+    REQUIRE(s.lua.set_setting("hud.hotbar.global.snap", "0"));
+    REQUIRE(s.lua.set_setting("hud.hotbar.global.positionsLocked", "1"));
+    s.api.show("HotButtonWnd2", true);
+    s.frames(3);
+    controls.run(R"lua(
+        local layout = dofile('lib/hotbar_layout.lua')
+        initialBarX, initialBarY = {}, {}
+        for index = 1, 2 do
+            initialBarX[index], initialBarY[index] = layout.getPosition(index)
+            assert(initialBarX[index] and initialBarY[index])
+        end
+        function checkPlacement(index, dx, dy)
+            local x, y = layout.getPosition(index)
+            assert(math.abs(x - initialBarX[index] - dx) < 1.1 and math.abs(y - initialBarY[index] - dy) < 1.1,
+                   ('Hotbar %d offset was (%s, %s), expected (%d, %d)'):format(index, x - initialBarX[index],
+                                                                                 y - initialBarY[index], dx, dy))
+        end
+    )lua");
+
+    auto move_bar = [&](const char* handle_name, ImVec2 delta) {
+        const auto* handle = ImGui::FindWindowByName(handle_name);
+        REQUIRE(handle);
+        REQUIRE(handle->Active);
+        controls.drag({handle->Pos.x + handle->Size.x / 2, handle->Pos.y + handle->Size.y / 2}, delta);
+    };
+    controls.click("Place bars");
+    controls.run("checkPlacement(1, 0, 0) checkPlacement(2, 0, 0)");
+    move_bar("###hotbar_placement_1", {72, 40});
+    controls.run("checkPlacement(1, 72, 40) checkPlacement(2, 0, 0)");
+    controls.click("Cancel placement");
+    controls.run("checkPlacement(1, 0, 0) checkPlacement(2, 0, 0)");
+
+    controls.click("Place bars");
+    const auto* bar_one = ImGui::FindWindowByName("Hotbuttons###modern.HotButtonWnd");
+    REQUIRE(bar_one);
+    REQUIRE(bar_one->Active);
+    controls.drag({bar_one->Pos.x + 50, bar_one->Pos.y + bar_one->Size.y / 2}, {72, 40});
+    move_bar("###hotbar_placement_2", {-48, -48});
+    controls.run("checkPlacement(1, 72, 40) checkPlacement(2, -48, -48)");
+    controls.click("Done##place");
+    controls.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(S.mode == 'manager' and S.dirty() and S.settings().positionsLocked)
+        assert(S.bar(1).anchor == 1 and S.bar(2).anchor == 9)
+        assert(ui.GetSetting('hud.pos.HotButtonWnd') == '96,670')
+        assert(ui.GetSetting('hud.hotbar.1.anchor', '') == '')
+        assert(ui.GetSetting('hud.hotbar.2.x') == '-40' and ui.GetSetting('hud.hotbar.2.y') == '-62')
+        checkPlacement(1, 72, 40) checkPlacement(2, -48, -48)
+    )lua");
+    controls.click("Apply changes");
+    controls.run(R"lua(
+        assert(not dofile('lib/hotbar_manager_state.lua').dirty())
+        assert(tonumber(ui.GetSetting('hud.hotbar.2.x')) == -88 and tonumber(ui.GetSetting('hud.hotbar.2.y')) == -110)
+        checkPlacement(1, 72, 40) checkPlacement(2, -48, -48)
+    )lua");
+    const std::string saved = f.saved_settings();
+    for (const char* key : {"hud.hotbar.1.anchor", "hud.hotbar.2.anchor", "hud.hotbar.2.x", "hud.hotbar.2.y"}) {
+        CAPTURE(key);
+        CHECK(saved.find(std::string(key) + "=" + s.lua.setting(key) + "\n") != std::string::npos);
+    }
+    CHECK(s.lua.load_status().errors.empty());
+}
+
+TEST_CASE("UI packs (modern): binding keeps the HUD stable and outlines only the selected hotbar slot") {
+    HotbarManagerFixture f("ui_pack_hotbar_binding_hud");
+    auto& s = f.session;
+    const auto& controls = f.controls;
+    REQUIRE(s.lua.set_setting("hud.pos.HotButtonWnd", "48,700"));
+    REQUIRE(s.lua.set_setting("hud.pos.HotButtonWnd2", "680,700"));
+    REQUIRE(s.lua.set_setting("hud.hotbar.1.count", "4"));
+    REQUIRE(s.lua.set_setting("hud.hotbar.1.rows", "2"));
+    s.api.show("HotButtonWnd2", true);
+    f.actions.hot_buttons().at(1, 0, 0).type = game::HotButtonType::MenuButton;
+    int activations = 0;
+    s.host.press_hot_button = [&](int, int, bool) { ++activations; };
+    controls.run(R"lua(
+        local draw = ui.DrawRect
+        ui.DrawRect = function(x, y, right, bottom, r, g, b, a, rounding, thickness)
+            if a == 1 and thickness == 2 and math.abs(right - x - (bottom - y)) < 0.01 then
+                local frame = ui.GetFrameCount()
+                if bindingRingsFrame ~= frame then bindingRings, bindingRingsFrame = {}, frame end
+                bindingRings[#bindingRings + 1] = { x, y }
+            end
+            return draw(x, y, right, bottom, r, g, b, a, rounding, thickness)
+        end
+        function expectBindingRing(bar, slot)
+            local state = dofile('lib/hotbar_manager_state.lua')
+            local layout = dofile('lib/hotbar_layout.lua')
+            local selected, selectedSlot = dofile('lib/hotbar_manager_bindings.lua').target()
+            assert(selected == bar and selectedSlot == slot)
+            assert(bindingRingsFrame == ui.GetFrameCount() and #bindingRings == 1)
+            local x, y = layout.getPosition(bar)
+            local config = state.bar(bar)
+            local tileX, tileY = layout.cell(layout.geometry(config, config.count, 1), slot, config.flipSlots, config.flipRows)
+            assert(bindingRings[1][1] == x + tileX and bindingRings[1][2] == y + tileY)
+        end
+    )lua");
+    s.frames(3);
+    const auto* bar_one = ImGui::FindWindowByName("Hotbuttons###modern.HotButtonWnd");
+    const auto* bar_two = ImGui::FindWindowByName("Hotbuttons 2###modern.HotButtonWnd2");
+    REQUIRE(bar_one);
+    REQUIRE(bar_two);
+    const ImVec4 first{bar_one->Pos.x, bar_one->Pos.y, bar_one->Size.x, bar_one->Size.y};
+    const ImVec4 second{bar_two->Pos.x, bar_two->Pos.y, bar_two->Size.x, bar_two->Size.y};
+    auto check_bounds = [](const ImGuiWindow& bar, const ImVec4& base) {
+        REQUIRE(bar.Active);
+        CHECK(bar.Pos.x == base.x);
+        CHECK(bar.Pos.y == base.y);
+        CHECK(bar.Size.x == base.z);
+        CHECK(bar.Size.y == base.w);
+    };
+
+    controls.click("Key bindings");
+    controls.click("##bind-slot-3");
+    check_bounds(*bar_one, first);
+    check_bounds(*bar_two, second);
+    controls.run("expectBindingRing(1, 3)");
+
+    controls.click("##bind-slot-12");
+    check_bounds(*bar_one, first);
+    controls.run(R"lua(
+        local bar, slot = dofile('lib/hotbar_manager_bindings.lua').target()
+        local frame = ui.GetFrameCount()
+        assert(bar == 1 and slot == 12 and bindingRingsFrame ~= frame)
+        local explained = false
+        for text, frameDrawn in pairs(hotbarTestText) do
+            if frameDrawn == frame and text:find('Outside the visible HUD slots', 1, true) then explained = true end
+        end
+        assert(explained)
+    )lua");
+    controls.click("##bind-slot-3");
+
+    // Visible non-target bars are passive while the binding picker owns input.
+    auto& io = ImGui::GetIO();
+    io.AddMousePosEvent(second.x + 56, second.y + 28);
+    s.frames(2);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    s.frames(1);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    s.frames(2);
+    controls.run("expectBindingRing(1, 3)");
+    CHECK(activations == 0);
+
+    controls.click("##hotbar-binding-bar");
+    controls.click("Hotbar 2##select-bar2");
+    controls.click("##bind-slot-3");
+    check_bounds(*bar_one, first);
+    check_bounds(*bar_two, second);
+    controls.run("expectBindingRing(2, 3)");
+    controls.click("Done");
+    check_bounds(*bar_one, first);
+    check_bounds(*bar_two, second);
+    controls.run("assert(bindingRingsFrame ~= ui.GetFrameCount())");
+    CHECK(s.lua.load_status().errors.empty());
+}
+
+TEST_CASE("UI packs (modern): Place bars edits and nudges exact screen pixels at fractional scale") {
+    struct ScaleRestore {
+        float previous = ui::ui_scale();
+        ~ScaleRestore() { ui::set_ui_scale(previous); }
+    } restore_scale;
+    ui::set_ui_scale(1.25f);
+    HotbarManagerFixture f("ui_pack_hotbar_placement_pixels");
+    auto& s = f.session;
+    const auto& controls = f.controls;
+    s.display_size = {1920, 1080};
+    REQUIRE(s.lua.set_setting("hud.hotbar.global.snap", "1"));
+    REQUIRE(s.lua.set_setting("hud.hotbar.2.anchor", "9"));
+    REQUIRE(s.lua.set_setting("hud.hotbar.2.x", "-32"));
+    REQUIRE(s.lua.set_setting("hud.hotbar.2.y", "-64"));
+    s.api.show("HotButtonWnd2", true);
+    s.frames(3);
+    controls.run(R"lua(
+        local layout = dofile('lib/hotbar_layout.lua')
+        pixelStartX, pixelStartY = layout.getPosition(2)
+        function expectHotbarPixels(x, y)
+            local actualX, actualY = layout.getPosition(2)
+            assert(actualX == x and actualY == y,
+                ('Hotbar was at (%s, %s), expected (%s, %s)'):format(actualX, actualY, x, y))
+        end
+    )lua");
+    auto select_bar_two = [&] {
+        controls.click("##placement-bar");
+        controls.click("Hotbar 2##placement-bar2");
+        controls.run(R"lua(
+            local S = dofile('lib/hotbar_manager_state.lua')
+            assert(S.selected == 2 and S.settings().snap and S.bar(2).anchor == 9)
+        )lua");
+    };
+
+    controls.click("Place bars");
+    select_bar_two();
+    controls.click("→##nudge-right");
+    controls.run("expectHotbarPixels(pixelStartX + 1, pixelStartY)");
+    controls.click("↓##nudge-down");
+    controls.run("expectHotbarPixels(pixelStartX + 1, pixelStartY + 1)");
+    controls.click("←##nudge-left");
+    controls.run("expectHotbarPixels(pixelStartX, pixelStartY + 1)");
+    controls.click("↑##nudge-up");
+    controls.run("expectHotbarPixels(pixelStartX, pixelStartY)");
+
+    controls.enter("##place-x2", "720");
+    controls.run("expectHotbarPixels(720, pixelStartY)");
+    controls.enter("##place-y2", "760", false);
+    controls.click("##place-x2"); // An edited field commits on focus loss as well as Enter.
+    controls.run("expectHotbarPixels(720, 760)");
+    controls.click("Cancel placement");
+    controls.run("expectHotbarPixels(pixelStartX, pixelStartY)");
+
+    controls.click("Place bars");
+    select_bar_two();
+    controls.enter("##place-x2", "720");
+    controls.enter("##place-y2", "760", false);
+    controls.click("Done##place");
+    controls.run(R"lua(
+        local S = dofile('lib/hotbar_manager_state.lua')
+        assert(S.mode == 'manager' and S.dirty() and S.bar(2).anchor == 9)
+        assert(ui.GetSetting('hud.hotbar.2.x') == '-32' and ui.GetSetting('hud.hotbar.2.y') == '-64')
+        expectHotbarPixels(720, 760)
+    )lua");
+    controls.click("Apply changes");
+    const auto saved = f.saved_settings();
+    CHECK(saved.find("hud.hotbar.2.anchor=9\n") != std::string::npos);
+    CHECK(saved.find("hud.hotbar.2.x=-32\n") == std::string::npos);
+    CHECK(saved.find("hud.hotbar.2.y=-64\n") == std::string::npos);
+    s.api.show("HotbarManagerWindow", false);
+    s.frames(2);
+    s.api.show("HotbarManagerWindow", true);
+    s.frames(3);
+    controls.run("expectHotbarPixels(720, 760)");
     CHECK(s.lua.load_status().errors.empty());
 }
 

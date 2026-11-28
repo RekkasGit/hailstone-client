@@ -193,11 +193,11 @@ local function writePosition(st, x, y)
   ui.SetSetting(st.keys.pos, string.format("%d,%d", math.floor(x + 0.5), math.floor(y + 0.5)))
 end
 
-local function moveBy(st, dx, dy, free)
+local function moveBy(st, dx, dy)
   st.moving = true
   if dx == 0 and dy == 0 then return end
   local key = st.key
-  local g = not free and moveGrid(st)
+  local g = moveGrid(st)
   if not g then
     drags[key] = nil
     writePosition(st, st.x + dx, st.y + dy)
@@ -220,11 +220,6 @@ function hud.DragItem()
     pressMoved = true
   end
   return pressMoved
-end
-
--- Move a focused editor handle by a deliberate step. The handle supplies its own grid or one-pixel step.
-function hud.NudgeItem(dx, dy)
-  if current and not current.locked then moveBy(current, dx, dy, true) end
 end
 
 -- The Options window's window sliders (the UI ini's [Main] GlobalAlpha, GlobalFadeToAlpha, GlobalFadeDelay,
@@ -481,8 +476,9 @@ end
 --   opts.onResetPosition()        clears extra position settings when Reset position is selected
 --   opts.moveGrid() -> g or nil  an alternate drag grid, in screen pixels
 --   opts.appearance               optional opacity, fade, fadeOpacity, fadeDelay (seconds), and editing (full alpha)
---   opts.editorHandle = true     the body owns all input, including movement through hud.DragItem and hud.NudgeItem
+--   opts.editorHandle = true     the body owns the frame's input while editing
 --   opts.behindEditor = true     keep the focusable HUD behind a separate editing panel
+--   opts.excludeFromLayout      the editor revealed a frame that should not take up room in the default layout
 --   opts.resizable = { minW, minH }   its right and bottom edges and its bottom-right corner change its size
 --                                (hud.size.<window>); a frame without it has no grip (its scale is the menu's)
 --   opts.grow(dw, dh, s) -> dw, dh   with resizable: the size this frame is drawn at, from the size it has (its own or
@@ -540,7 +536,7 @@ function hud.Window(screen, title, opts, body)
   local w, h = math.floor(dw * s + 0.5), math.floor(dh * s + 0.5)
   local W, H = io.width, io.height
   shared.windows[key] = true
-  noteFrame(key, w, h, fit, rolled)
+  if not opts.excludeFromLayout then noteFrame(key, w, h, fit, rolled) end
 
   -- the place: saved, else the default; kept on screen when the resolution shrinks
   local saved = not (opts.useDefaultPosition and opts.useDefaultPosition()) and Setting(k.pos)

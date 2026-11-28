@@ -4,6 +4,7 @@ if modernHotbarManagerBindings then return modernHotbarManagerBindings end
 local API = hs.UI
 local Host = API.hotbars.Bindings
 local Actions = dofile("lib/hotbar_manager_actions.lua")
+local State = dofile("lib/hotbar_manager_state.lua")
 local B = {}
 local active, focusOnOpen, hudFrame = false, false, -2
 local bar, slot, page, bank = 1, 1, 1, 1
@@ -234,7 +235,8 @@ function B.draw(onDone)
     end
 
     local key = B.key(bar, slot, bank)
-    ui.TextWrapped("Page " .. page .. " · Button " .. slot .. " · " .. labelFor(slot) .. " · " .. (key == "" and "Unbound" or key))
+    local hidden = slot > State.bar(bar).count and " · Outside the visible HUD slots" or ""
+    ui.TextWrapped("Page " .. page .. " · Button " .. slot .. " · " .. labelFor(slot) .. " · " .. (key == "" and "Unbound" or key) .. hidden)
     ui.BeginDisabled(pending or key == "")
     if ui.Button("Clear assignment", 0, 27 * s) then Host("clear") end
     ui.EndDisabled()

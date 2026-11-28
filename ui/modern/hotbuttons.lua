@@ -9,7 +9,59 @@ local actions = dofile("lib/hotbar_manager_actions.lua")
 local snap = dofile("lib/snap.lua")
 local T, C = hud.T, hud.T.color
 local SLOT_COUNT = 12
-local EDIT_LABEL_HEIGHT = 27
+local labelFrame, labels = -1, {}
+
+local function clamp(value, low, high) return math.min(math.max(value, low), high) end
+
+local function overlaps(a, b)
+  return a.x < b.x + b.w and a.x + a.w > b.x and a.y < b.y + b.h and a.y + a.h > b.y
+end
+
+-- The labels never change the size or position of the bar that owns them. Shift them aside if other labels
+-- or the placement controls occupy the preferred rectangle.
+local function labelPosition(x, y, w, h, labelW, labelH, s, inPlacement)
+  local io = ui.GetIO()
+  local gap = math.max(1, math.floor(4 * s + 0.5))
+  local maxX, maxY = io.width - labelW, io.height - labelH
+  local above, below = y - labelH - gap, y + h + gap
+  local preferredY = above >= 0 and above or below <= maxY and below or y
+  local preferred = { x = clamp(x, 0, maxX), y = clamp(preferredY, 0, maxY), w = labelW, h = labelH }
+  if not inPlacement then return preferred.x, preferred.y end
+
+  local frame = ui.GetFrameCount()
+  if frame ~= labelFrame then labelFrame, labels = frame, {} end
+  local toolbar = state.placementRect
+  local function free(candidate)
+    if toolbar and overlaps(candidate, toolbar) then return false end
+    for _, other in ipairs(labels) do if overlaps(candidate, other) then return false end end
+    return true
+  end
+  local result = preferred
+  if not free(preferred) then
+    local xs = {preferred.x, clamp(x + w - labelW, 0, maxX), 0, maxX}
+    local ys = {preferred.y, clamp(above, 0, maxY), clamp(below, 0, maxY), clamp(y, 0, maxY), 0, maxY}
+    local function addEdges(other)
+      xs[#xs + 1] = clamp(other.x - labelW - gap, 0, maxX)
+      xs[#xs + 1] = clamp(other.x + other.w + gap, 0, maxX)
+      ys[#ys + 1] = clamp(other.y - labelH - gap, 0, maxY)
+      ys[#ys + 1] = clamp(other.y + other.h + gap, 0, maxY)
+    end
+    for _, other in ipairs(labels) do addEdges(other) end
+    if toolbar then addEdges(toolbar) end
+    local distance = math.huge
+    for _, cy in ipairs(ys) do
+      for _, cx in ipairs(xs) do
+        local score = math.abs(cx - preferred.x) + math.abs(cy - preferred.y)
+        if score < distance then
+          local candidate = { x = cx, y = cy, w = labelW, h = labelH }
+          if free(candidate) then result, distance = candidate, score end
+        end
+      end
+    end
+  end
+  labels[#labels + 1] = result
+  return result.x, result.y
+end
 
 local function bar(index)
   local window = layout.window(index)
@@ -29,11 +81,12 @@ local function bar(index)
     end
   end
 
-  local config, settings, geometry, context, placing, binding, shown, identified, barLabel, padding
+  local config, settings, geometry, context, placing, bindingMode, binding, shown, identified, barLabel, canPlace
   local bindSlot, bindPage, bindBank
   local opts = { resizable = { 40, 40 } }
   local appearance = {}
   local handleName = "###hotbar_placement_" .. index
+  local handleDrag
 
   local function setShape(columns)
     if config.legacyColumns and not state.mode then
@@ -45,11 +98,8 @@ local function bar(index)
 
   opts.size = function(s)
     local io = ui.GetIO()
-    local count = binding and SLOT_COUNT or config.count
-    geometry = layout.geometry(config, count, s, io.width, io.height - padding * s)
-    local width = geometry.width
-    if barLabel then width = math.max(width, 117) end
-    return width, geometry.height + padding
+    geometry = layout.geometry(config, config.count, s, io.width, io.height)
+    return geometry.width, geometry.height
   end
 
   opts.onResize = function(w, h)
@@ -70,21 +120,25 @@ local function bar(index)
 
   opts.locked = function() return layoutLocked() or (not placing and settings.positionsLocked) end
   opts.showOverride = function(stockShown, layoutMode)
-    if state.mode == "bind" then return binding end
+    if bindingMode then return binding or shown end
     if placing then return config.enabled or state.selected == index end
     if not state.mode and not stockShown then return false end
     return (layoutMode and config.enabled) or shown
   end
-  opts.position = function(x, y, W, H, w, h, s)
+  opts.position = function(x, y, W, H, w, h)
     if config.anchor == 0 then
+      if binding and not shown and config.automaticPosition then
+        -- An unslotted hidden bar must stay out of the stock stack, with its preview clear of the picker.
+        return layout.origin(9, W, H, w, h, ui.GetIO().uiScale or 1)
+      end
       if state.hasOverride(index, "x") then x = config.x end
       if state.hasOverride(index, "y") then y = config.y end
     else
       local uiScale = ui.GetIO().uiScale or 1
-      x, y = layout.origin(config.anchor, W, H, geometry.width * s, geometry.height * s, uiScale)
-      x, y = x + config.x * uiScale, y + config.y * uiScale
+      x, y = layout.origin(config.anchor, W, H, w, h, uiScale)
+      x, y = math.floor(x + config.x * uiScale + 1e-7), math.floor(y + config.y * uiScale + 1e-7)
     end
-    return x, y - padding * s
+    return x, y
   end
 
   opts.useDefaultPosition = function()
@@ -95,14 +149,7 @@ local function bar(index)
     if not state.mode and config.anchor == 0 and not state.hasOverride(index, "x") and not state.hasOverride(index, "y") then
       return false
     end
-    local s = hud.WindowScale(window)
-    local uiScale = ui.GetIO().uiScale or 1
-    local anchor = config.anchor == 0 and 1 or config.anchor
-    x = math.max(0, math.min(x, W - w))
-    y = math.max(0, math.min(y, H - h)) + padding * s
-    local ox, oy = layout.origin(anchor, W, H, geometry.width * s, geometry.height * s, uiScale)
-    local round = function(v) return math.floor(v + 0.5) end
-    state.setPosition(index, anchor, round((x - ox) / uiScale), round((y - oy) / uiScale))
+    state.moveTo(index, x, y, W, H, w, h, ui.GetIO().uiScale or 1)
     return true
   end
 
@@ -144,68 +191,98 @@ local function bar(index)
     return ui.InvisibleButton(tiles.hits[i], sz, sz, ui.ButtonFlags.EnableNav)
   end
 
-  local function identify(x, y, w, s)
-    local active = state.selected == index or identified
-    local canMove = placing and not hud.Locked(window) and not layoutLocked()
-    local bx, by = x + 1, y + 1
-    local text = label .. (canMove and " · Move" or placing and " · Locked" or "")
-    local tw = T.TextSize(text, T.font.small)
-    local bw, bh = math.min(w, tw + 14 * s), 22 * s
-    if placing then
-      -- Only the labeled handles own pointer input. Overlapping bar footprints remain transparent to these
-      -- handles, so a handle can be reached even when it falls on top of another bar's tiles.
-      ui.SetNextWindowPos(bx, by, ui.Cond.Always)
-      ui.SetNextWindowSize(bw, bh, ui.Cond.Always)
-      ui.PushStyleVar(ui.StyleVar.WindowPadding, 0, 0)
-      ui.PushStyleVar(ui.StyleVar.WindowMinSize, 1, 1)
-      ui.PushStyleVar(ui.StyleVar.WindowBorderSize, 0)
-      local flags = ui.WindowFlags.NoDecoration | ui.WindowFlags.NoBackground | ui.WindowFlags.NoMove |
-           ui.WindowFlags.NoSavedSettings | ui.WindowFlags.NoFocusOnAppearing | ui.WindowFlags.NoScrollWithMouse
-      local visible = ui.Begin(handleName, nil, flags)
-      ui.PopStyleVar(3)
-      if not visible then ui.End(); return end
-      ui.SetCursorPos(0, 0)
-      local clicked = ui.InvisibleButton("##place_hotbar", bw, bh, ui.ButtonFlags.EnableNav)
-      local focused = ui.IsItemFocused()
-      if clicked or ui.IsItemActive() or focused then state.selected = index end
-      if canMove then
-        local moving = ui.IsItemActive() and ui.IsMouseDragging(ui.Mouse.Left)
-        if moving then
-          hud.DragItem()
-          local grid = opts.moveGrid()
-          if grid then snap.DrawGrid(grid, C.accent) end
-        end
-        if focused then
-          ui.CaptureKeyboard()
-          local step = opts.moveGrid() or (ui.GetIO().uiScale or 1)
-          local dx, dy = 0, 0
-          if ui.IsKeyPressed(ui.Key.LeftArrow) then dx = -step end
-          if ui.IsKeyPressed(ui.Key.RightArrow) then dx = step end
-          if ui.IsKeyPressed(ui.Key.UpArrow) then dy = -step end
-          if ui.IsKeyPressed(ui.Key.DownArrow) then dy = step end
-          if dx ~= 0 or dy ~= 0 then hud.NudgeItem(dx, dy) end
-        end
-      elseif ui.IsItemHovered() then
-        ui.SetTooltip("Unlock this frame’s layout to move it.")
-      end
+  local function placementInput(source, clicked, x, y, w, h)
+    local io = ui.GetIO()
+    local active, focused = ui.IsItemActive(), ui.IsItemFocused()
+    if clicked or active or focused then state.selected = index end
+    if not canPlace then return end
+
+    local down, released = ui.IsMouseDown(ui.Mouse.Left), ui.IsMouseReleased(ui.Mouse.Left)
+    local mx, my = ui.GetMousePos()
+    if active and down and not handleDrag then
+      handleDrag = { source = source, x = x, y = y, mouseX = mx, mouseY = my }
     end
-    local fill = active and C.titleActive or C.title
-    ui.DrawRectFilled(bx, by, bx + bw, by + bh, fill[1], fill[2], fill[3], 0.98, 4 * s)
-    ui.DrawRect(bx, by, bx + bw, by + bh, C.accent[1], C.accent[2], C.accent[3], active and 0.9 or 0.45, 4 * s, 1)
-    T.Text(bx + 7 * s, by + 3 * s, text, C.text, T.font.small)
-    if placing then ui.End() end
+    -- Use the bar's original rectangle and the full pointer displacement. A label may change sides near an
+    -- edge or jump aside when it meets another label; its window position is never a drag input.
+    local drag = handleDrag
+    if drag and drag.source == source then
+      if active and ui.IsMouseDragging(ui.Mouse.Left) then drag.moved = true end
+      if drag.moved and (active or released) then
+        local tx, ty = drag.x + mx - drag.mouseX, drag.y + my - drag.mouseY
+        local grid = opts.moveGrid()
+        if grid then
+          tx, ty = snap.Axis(tx, w, io.width, grid), snap.Axis(ty, h, io.height, grid)
+          snap.DrawGrid(grid, C.accent)
+        end
+        if tx ~= drag.lastX or ty ~= drag.lastY then
+          state.moveTo(index, tx, ty, io.width, io.height, w, h, io.uiScale or 1)
+          drag.lastX, drag.lastY = tx, ty
+        end
+      end
+      if not down then handleDrag = nil end
+    end
+    if focused then
+      ui.CaptureKeyboard()
+      local step = opts.moveGrid() or 1
+      local dx, dy = 0, 0
+      if ui.IsKeyPressed(ui.Key.LeftArrow) then dx = -step end
+      if ui.IsKeyPressed(ui.Key.RightArrow) then dx = step end
+      if ui.IsKeyPressed(ui.Key.UpArrow) then dy = -step end
+      if ui.IsKeyPressed(ui.Key.DownArrow) then dy = step end
+      if dx ~= 0 or dy ~= 0 then state.moveTo(index, x + dx, y + dy, io.width, io.height, w, h, io.uiScale or 1) end
+    end
+  end
+
+  local function identify(x, y, w, h, s)
+    local io = ui.GetIO()
+    local text = label .. (canPlace and " · Move" or placing and " · Locked" or "")
+    local tw = T.TextSize(text, T.font.small)
+    local bw = math.min(io.width, math.ceil(tw + 14 * s))
+    local bh = math.min(io.height, math.ceil(22 * s))
+    local bx, by = labelPosition(x, y, w, h, bw, bh, s, placing)
+    local flags = ui.WindowFlags.NoDecoration | ui.WindowFlags.NoBackground | ui.WindowFlags.NoMove |
+         ui.WindowFlags.NoSavedSettings | ui.WindowFlags.NoFocusOnAppearing | ui.WindowFlags.NoScrollWithMouse
+    if not placing then flags = flags | ui.WindowFlags.NoInputs end
+    ui.SetNextWindowPos(math.floor(bx), math.floor(by), ui.Cond.Always)
+    ui.SetNextWindowSize(bw, bh, ui.Cond.Always)
+    ui.PushStyleVar(ui.StyleVar.WindowPadding, 0, 0)
+    ui.PushStyleVar(ui.StyleVar.WindowMinSize, 1, 1)
+    ui.PushStyleVar(ui.StyleVar.WindowBorderSize, 0)
+    local visible = ui.Begin(handleName, nil, flags)
+    ui.PopStyleVar(3)
+    if visible then
+      bx, by = ui.GetWindowPos()
+      ui.SetWindowFontScale(s / (io.uiScale or 1))
+      if placing then
+        ui.SetCursorPos(0, 0)
+        local clicked = ui.InvisibleButton("##place_hotbar", bw, bh, ui.ButtonFlags.EnableNav)
+        placementInput("label", clicked, x, y, w, h)
+        if not canPlace and ui.IsItemHovered() then ui.SetTooltip("Unlock this frame’s layout to move it.") end
+      end
+      local active = state.selected == index or identified
+      local fill = active and C.titleActive or C.title
+      ui.DrawRectFilled(bx, by, bx + bw, by + bh, fill[1], fill[2], fill[3], 0.98, 4 * s)
+      ui.DrawRect(bx, by, bx + bw, by + bh, C.accent[1], C.accent[2], C.accent[3], active and 0.9 or 0.45, 4 * s, 1)
+      T.Text(bx + 7 * s, by + 3 * s, text, C.text, T.font.small)
+      ui.SetWindowFontScale(1)
+    end
+    ui.End()
   end
 
   local function body(x, y, w, h, s)
     if barLabel then
       ui.PushStyleVar(ui.StyleVar.Alpha, 1)
-      identify(x, y, w, s)
+      identify(x, y, w, h, s)
       ui.PopStyleVar()
     end
-    y, h = y + padding * s, h - padding * s
     local g = geometry
-    layout.recordPosition(index, x, y)
-    if config.frame or placing or binding then T.Panel(x, y, x + w, y + h, s, { radius = 6 }) end
+    layout.recordPosition(index, x, y, w, h)
+    if canPlace then
+      ui.SetCursorPos(0, 0)
+      local clicked = ui.InvisibleButton("##place_body", w, h, ui.ButtonFlags.EnableNav)
+      placementInput("body", clicked, x, y, w, h)
+    end
+    if config.frame or placing then T.Panel(x, y, x + w, y + h, s, { radius = 6 }) end
     if placing or binding or identified then
       local color = C.accent
       local selected = index == state.selected or binding or identified
@@ -221,7 +298,7 @@ local function bar(index)
       local pageLabel = API.windows.Text(window, "HB_HorizontalCurrentPageLabel")
       page = tonumber(pageLabel) or 1
     end
-    local normalInput = not placing and not binding and not config.clickThrough and not hud.Unlocked()
+    local normalInput = not placing and not bindingMode and not config.clickThrough and not hud.Unlocked()
     local previewActions = state.mode == "manager"
     tiles.pager(g, page, x, y, w, h, s, normalInput and stepPage or nil)
     local holding = normalInput and API.cursor.HoldingButton()
@@ -252,7 +329,7 @@ local function bar(index)
         end
         if key == nil then key = API.windows.Text(window, id) end
       end
-      tiles.tile(t, info, config, bx, by, sz, s, key, settings.rangeCue, placing or binding)
+      tiles.tile(t, info, config, bx, by, sz, s, key, settings.rangeCue, placing or (binding and bindSlot == i))
 
       if binding then
         local clicked = hitSlot(i, bx, by, sz, true)
@@ -260,7 +337,9 @@ local function bar(index)
           binds.hover(index, i, ui.IsItemHovered(), clicked)
         end
         if bindSlot == i then
+          ui.PushStyleVar(ui.StyleVar.Alpha, 1)
           ui.DrawRect(bx, by, bx + sz, by + sz, C.accent[1], C.accent[2], C.accent[3], 1, 5 * s, 2 * s)
+          ui.PopStyleVar()
         end
       elseif normalInput then
         local clicked = hitSlot(i, bx, by, sz, false)
@@ -315,19 +394,22 @@ local function bar(index)
     actions.tick()
     config, settings, context = state.bar(index), state.settings(), layout.context()
     placing = state.mode == "place"
+    bindingMode = state.mode == "bind"
     local bindBar
-    if state.mode == "bind" and binds.target then bindBar, bindSlot, bindPage, bindBank = binds.target()
-    else bindSlot, bindPage, bindBank = nil, nil, nil end
+    if bindingMode and binds.target then bindBar, bindSlot, bindPage, bindBank = binds.target() end
     binding = bindBar == index
+    if not binding then bindSlot, bindPage, bindBank = nil, nil, nil end
     shown = layout.shown(config, context)
     identified = shown and state.mode == "manager" and state.identify == index
     barLabel = placing or identified
-    padding = barLabel and EDIT_LABEL_HEIGHT or 0
+    canPlace = placing and not hud.Locked(window) and not layoutLocked()
+    if not canPlace then handleDrag = nil end
     opts.panel = false
-    opts.inputs = not placing and (binding or not config.clickThrough)
+    opts.inputs = canPlace or (not placing and (binding or (not bindingMode and not config.clickThrough)))
     opts.editorHandle = state.mode ~= nil
-    opts.behindEditor = state.mode == "manager" or binding
-    appearance.editing = placing or binding
+    opts.behindEditor = state.mode == "manager" or placing or bindingMode
+    opts.excludeFromLayout = (placing or binding) and not shown
+    appearance.editing = placing or (binding and not shown)
     appearance.opacity = state.hasOverride(index, "opacity") and config.opacity / 100 or nil
     appearance.fadeOpacity = state.hasOverride(index, "fadeOpacity") and config.fadeOpacity / 100 or nil
     appearance.fadeDelay = state.hasOverride(index, "fadeDelay") and config.fadeDelay / 1000 or nil

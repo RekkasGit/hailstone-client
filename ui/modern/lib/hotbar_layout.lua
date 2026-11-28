@@ -115,15 +115,15 @@ function L.context()
   return context
 end
 
-function L.recordPosition(index, x, y)
+function L.recordPosition(index, x, y, w, h)
   local point = lastPosition[index] or {}
-  point.x, point.y = x, y
+  point.x, point.y, point.w, point.h = x, y, w, h
   lastPosition[index] = point
 end
 
 function L.getPosition(index)
   local position = lastPosition[index]
-  if position then return position.x, position.y end
+  if position then return position.x, position.y, position.w, position.h end
 end
 
 modernHotbarLayout = L

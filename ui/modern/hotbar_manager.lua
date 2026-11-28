@@ -4,6 +4,7 @@ local Layout = dofile("lib/hotbar_layout.lua")
 local Tiles = dofile("lib/hotbar_tiles.lua")
 local Bindings = dofile("lib/hotbar_manager_bindings.lua")
 local Actions = dofile("lib/hotbar_manager_actions.lua")
+local hud = dofile("lib/hud.lua")
 local style = dofile("lib/style.lua")
 local T = dofile("lib/theme.lua")
 local C = T.color
@@ -15,12 +16,14 @@ local kinds = State.textKinds
 local tab, section, textKind = 1, "bar", kinds[1]
 local status, profileName, selectedProfile = "", "", nil
 local closing, opened, testOpened = false, false, false
-local offsets = {}
+local offsets, placementInputs = {}, {}
 local pages = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "10" }
 local optionalPages = { "None", table.unpack(pages) }
 local gridSizes = { "4 px", "8 px", "16 px" }
 local lastSeen = {}
 local titleDrag
+local barNames = {}
+for i = 1, 10 do barNames[i] = "Hotbar " .. i end
 
 local function rect(x, y, w, h, color, radius)
   ui.DrawRectFilled(x, y, x + w, y + h, color[1], color[2], color[3], color[4] or 1, radius or 0)
@@ -133,13 +136,15 @@ local function offset(label, key, bar, width, s)
   fieldLabel(label, width, s)
   ui.SetNextItemWidth(-1)
   local storage = State.selected .. key
-  local field = offsets[storage] or tostring(bar[key])
+  local field = offsets[storage] or tostring(math.floor(bar[key] * 100 + 0.5) / 100):gsub("%.0$", "")
   local changed
   field, changed = ui.InputText("##offset" .. storage, field, 8, ui.InputTextFlags.CharsDecimal)
   if changed then offsets[storage] = field end
   if ui.IsItemDeactivatedAfterEdit() or (ui.IsItemActive() and ui.IsKeyPressed(ui.Key.Enter)) then
     local value = tonumber(field)
-    if value then update(key, math.floor(math.max(-32000, math.min(32000, value)))) end
+    if value and offsets[storage] then
+      update(key, math.max(-32000, math.min(32000, value)))
+    end
     offsets[storage] = nil
   end
 end
@@ -579,7 +584,10 @@ local function drawManager(x, y, w, h, s)
   ui.SameLine(0, 12 * s)
   toggle("Lock buttons", "buttonsLocked", globals, State.setGlobal)
   ui.SetCursorScreenPos(x + w - 205 * s, y + 46 * s)
-  if button("Place bars", 87 * s, 30 * s) then State.beginPlacement() end
+  if button("Place bars", 87 * s, 30 * s) then
+    placementInputs = {}
+    State.beginPlacement()
+  end
   ui.SameLine()
   if button("Key bindings", 99 * s, 30 * s, true) then
     if Bindings.open(State.selected) then State.mode = "bind"
@@ -596,22 +604,90 @@ local function drawManager(x, y, w, h, s)
   footer(x, y + h - 46 * s, w, s)
 end
 
-local function drawPlacement(x, y, w, _, s)
+local function placementField(axis, position, width)
+  ui.Text(axis:upper())
+  ui.SameLine()
+  local id = "##place-" .. axis .. State.selected
+  ui.SetNextItemWidth(width)
+  local field, changed = ui.InputText(id, placementInputs[id] or tostring(position or 0), 8, ui.InputTextFlags.CharsDecimal)
+  if changed then placementInputs[id] = field end
+  if ui.IsItemDeactivatedAfterEdit() or (ui.IsItemActive() and ui.IsKeyPressed(ui.Key.Enter)) then
+    placementInputs[id] = nil
+    return tonumber(field)
+  end
+end
+
+local function nudgeButton(label, direction, s)
+  local clicked = button(label .. "##nudge-" .. direction, 26 * s, 26 * s)
+  if ui.IsItemHovered() then ui.SetTooltip("Move " .. direction .. " 1 pixel") end
+  return clicked
+end
+
+local function placementLocked(index)
+  return State.hardLocked(index) or hud.Locked(State.window(index))
+end
+
+local function drawPlacement(x, y, w, h, s)
+  State.placementRect = { x = x, y = y, w = w, h = h }
   T.Text(x + 13 * s, y + 13 * s, "Place bars", C.text, T.font.normal)
   ui.SetCursorScreenPos(x + w - 218 * s, y + 10 * s)
-  if button("Cancel placement", 135 * s, 30 * s) then State.endPlacement(false) end
+  local cancel = button("Cancel placement", 135 * s, 30 * s)
   ui.SameLine()
-  if button("Done##place", 60 * s, 30 * s, true) then State.endPlacement(true) end
+  local done = button("Done##place", 60 * s, 30 * s, true)
   ui.SetCursorScreenPos(x + 13 * s, y + 47 * s)
   ui.PushTextWrapPos(w - 13 * s)
-  ui.TextWrapped("Drag a bar label or focus it and use the arrow keys. Hold Shift to bypass snapping.")
+  if placementLocked(State.selected) then
+    ui.TextWrapped("This bar is locked. Unlock it from its frame menu or select another bar.")
+  else
+    ui.TextWrapped("Drag a bar or its label. Hold Shift to bypass snapping.")
+  end
   ui.PopTextWrapPos()
-  ui.SetCursorScreenPos(x + 13 * s, y + 76 * s)
-  toggle("Snap to grid", "snap", State.settings(), State.setGlobal)
+  local compact = w < 372 * s
+  ui.SetCursorScreenPos(x + 13 * s, y + (compact and 85 or 76) * s)
+  ui.Text("Bar")
+  ui.SameLine()
+  local selected = choose("placement-bar", State.selected, barNames, 118 * s)
+  if selected and selected ~= State.selected then
+    State.selected = selected
+    placementInputs = {}
+  end
   ui.SameLine(0, 13 * s)
-  local b = State.bar(State.selected)
-  ui.Text("Hotbar " .. State.selected .. " · " .. b.x .. ", " .. b.y .. " px")
-  if State.mode == "place" and ui.IsKeyPressed(ui.Key.Escape) then State.endPlacement(false) end
+  toggle("Snap to grid", "snap", State.settings(), State.setGlobal)
+
+  local index = State.selected
+  local px, py, bw, bh = Layout.getPosition(index)
+  ui.BeginDisabled(placementLocked(index) or not bw)
+  ui.SetCursorScreenPos(x + 13 * s, y + (compact and 116 or 111) * s)
+  local nx = placementField("x", px, 60 * s)
+  ui.SameLine(0, 12 * s)
+  local ny = placementField("y", py, 60 * s)
+  ui.SameLine()
+  ui.TextDisabled("px")
+  if compact then
+    ui.SetCursorScreenPos(x + 13 * s, y + 147 * s)
+  else
+    ui.SameLine(0, 18 * s)
+  end
+  ui.Text("Nudge")
+  ui.SameLine()
+  local left = nudgeButton("←", "left", s)
+  ui.SameLine(0, 4 * s)
+  local up = nudgeButton("↑", "up", s)
+  ui.SameLine(0, 4 * s)
+  local down = nudgeButton("↓", "down", s)
+  ui.SameLine(0, 4 * s)
+  local right = nudgeButton("→", "right", s)
+  ui.EndDisabled()
+  if bw and (nx or ny or left or up or down or right) then
+    local io = ui.GetIO()
+    nx = (nx or px) + (right and 1 or 0) - (left and 1 or 0)
+    ny = (ny or py) + (down and 1 or 0) - (up and 1 or 0)
+    State.moveTo(index, nx, ny, io.width, io.height, bw, bh, s)
+  end
+  if cancel or done or ui.IsKeyPressed(ui.Key.Escape) then
+    State.endPlacement(done and not cancel)
+    placementInputs = {}
+  end
 end
 
 ui.window("Hotbar Manager", function()
@@ -640,7 +716,9 @@ ui.window("Hotbar Manager", function()
   if State.mode == "bind" then
     Bindings.draw(function() State.mode = "manager" end)
   elseif State.mode == "place" then
-    screenFrame("Place bars##hotbar-placement", 884, 112, drawPlacement)
+    local io = ui.GetIO()
+    local compact = io.width < 396 * (io.uiScale or 1)
+    screenFrame("Place bars##hotbar-placement", 884, compact and 185 or 151, drawPlacement)
   else
     screenFrame("Hotbar Manager##hotbar-manager", 884, 546, drawManager, POSITION)
   end

@@ -74,7 +74,10 @@ local function normalize(value, definition, fallback)
     if value == false or value == 0 or value == "0" then return false end
   elseif type(fallback) == "number" then
     local number = tonumber(value)
-    if number and number == number then return math.max(definition[3], math.min(definition[4], math.floor(number))) end
+    if number and number == number then
+      if definition[1] ~= "x" and definition[1] ~= "y" then number = math.floor(number) end
+      return math.max(definition[3], math.min(definition[4], number))
+    end
   elseif definition[1] == "textColor" then
     if type(value) == "string" and value:match("^#%x%x%x%x%x%x$") then return value end
   else
@@ -200,6 +203,7 @@ function State.finish()
   draft, baseline, placement = nil, nil, nil
   changed = false
   State.mode, State.identify, State.simulation, State.previewPages = nil, nil, nil, nil
+  State.placementRect = nil
   resetCache()
 end
 
@@ -231,6 +235,7 @@ function State.endPlacement(keep)
     State.selected, State.identify = placement.selected, placement.identify
   end
   placement = nil
+  State.placementRect = nil
   State.mode = "manager"
   mark()
 end
@@ -280,6 +285,20 @@ function State.setPosition(index, anchor, x, y)
     ui.SetSetting(keyFor(index, "y"), y)
     resetCache()
   end
+end
+
+-- Translate physical screen pixels to the bar's anchor offsets. A one-pixel move
+-- can require a fractional offset at the current UI scale.
+function State.moveTo(index, x, y, W, H, w, h, scale)
+  if State.hardLocked(index) then return end
+  local px, py = layout.getPosition(index)
+  x = math.max(0, math.min(math.floor(x + 0.5), W - w))
+  y = math.max(0, math.min(math.floor(y + 0.5), H - h))
+  if x == px and y == py then return end
+  local anchor = math.max(1, State.bar(index).anchor)
+  local ox, oy = layout.origin(anchor, W, H, w, h, scale)
+  x, y = (x - ox) / scale, (y - oy) / scale
+  State.setPosition(index, anchor, math.tointeger(x) or x, math.tointeger(y) or y)
 end
 
 function State.resetPosition(index)

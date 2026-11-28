@@ -285,8 +285,9 @@ Open **Hotbar Manager** in the Modern EQ menu or a hotbar's frame menu. Drag its
 The manager remembers its position per character. Selecting a visible bar in the sidebar outlines and labels
 it on the HUD. The preview explains why a selected bar is hidden, and **Visibility settings** takes you to its rules.
 **Place bars** gives each enabled bar and the selected bar a handle, including bars hidden by a condition.
-Drag a handle or focus it and use the arrow keys. Hold Shift to bypass grid snapping. **Alignment** also accepts
-signed offsets in logical pixels from a screen anchor, with center and reset controls.
+Drag a bar or its handle and hold Shift to bypass grid snapping. Select a bar in the panel to enter its screen X and Y
+coordinates or use **Nudge** to move it one pixel in each direction. **Done** keeps the placement in the
+manager's draft. **Alignment** also accepts signed offsets from a screen anchor, with center and reset controls.
 
 **Lock positions** protects placement during ordinary use. **Place bars** temporarily permits placement edits and
 restores the lock on return. A bar's legacy **Lock layout** remains a separate hard lock. **Lock buttons** protects
@@ -296,7 +297,8 @@ With the manager open, drop a hotbutton from another game window onto a visible,
 immediately. Moves between hotbar slots are staged for **Apply changes**. To drop onto a slot involved in a
 staged move, apply or revert the move first.
 
-In **Key bindings**, hover or focus a button and press a chord. The corresponding slot is outlined on the HUD.
+In **Key bindings**, hover or focus a button and press a chord. The selected bar and its corresponding visible
+slot are outlined on the HUD. Other bars keep their positions and visibility.
 The page picker shows the action at that location. Each slot has a Primary and an Alternate assignment shared
 by all ten pages. If a key is already assigned, move it, keep both assignments or cancel. **Clear assignment**
 removes the selected binding. Escape cancels the pending assignment or exits binding mode.
