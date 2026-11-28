@@ -87,7 +87,7 @@ Unresolved constant implementations: none.
 | Member | Documented signature / binding comment | Existing binding | Required capabilities | Hook policy |
 | --- | --- | --- | --- | --- |
 | `API.chat.Activate` | `hs.ChatActivate(slot)   -- the window's tab that is up becomes the active window (where Enter and the chat keys go)` | `hs.ChatActivate` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |
-| `API.chat.AddTextFilter` | `added = hs.ChatAddTextFilter(text)   -- Hailstone: /filter name add; false for an empty text or one listed already` | `hs.ChatAddTextFilter` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |
+| `API.chat.AddTextFilter` | `added = hs.ChatAddTextFilter(text)   -- Hailstone: /filter name add; false for an empty text, "*" alone or one listed already` | `hs.ChatAddTextFilter` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |
 | `API.chat.Clear` | `hs.ChatClear(slot [, tab])   -- empties the selected tab or the given tab position.` | `hs.ChatClear` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |
 | `API.chat.CloseTab` | `hs.ChatCloseTab(slot, tab)   -- closes one tab and returns its channels to Main Chat` | `hs.ChatCloseTab` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |
 | `API.chat.CloseWindow` | `hs.ChatCloseWindow(slot)   -- closes a window (not the main one) with its tabs` | `hs.ChatCloseWindow` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |

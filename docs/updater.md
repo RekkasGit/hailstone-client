@@ -231,7 +231,8 @@ shared `journal.txt`, nor removes `previous/` while another rolls back from it:
 The lock is also not given when a folder on the path to the lock file could be changed by someone else, and the
 process then acts as if another one held it. A folder is accepted when it belongs to this user or to root and nobody
 else can write to it, when it is sticky (like `/tmp`), or when only its owner and the owner's own private group can
-write to it. That group is one named like the user with no other member, which is what the default umask 002 gives a
+write to it. That group is one named like the user with no other member, neither listed in it nor having it as
+their primary group, which is what the default umask 002 gives a
 new folder on Debian, Ubuntu and Fedora. A folder anyone can write to, or that a shared group can write to, is refused.
 
 **Every Hailstone running from the folder holds `update/running.lock` shared** (`claim_running`): from its start

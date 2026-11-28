@@ -2035,8 +2035,8 @@ The inventory slot draw (every item slot: `hs.Item` / `hs.BagSlotItem` / `hs.Slo
 buttons) takes the time left (timer - now). When the button has no cool-down, or its cool-down differs from that time
 by 1000 ms or more, the draw restarts it (or stops it once the time is up). A shared cooldown can be longer than
 an item's listed delay, so the drawing interval is at least the time remaining. The potion belt starts a slot's
-only while its button has none and the timer is ahead. Modern inventory and bag tooltips show the remaining time
-for active slots through `cooldownLeftMs` on the item record.
+only while its button has none and the timer is ahead. Modern inventory and bag tooltips and the Gamepad pack's item summary show the
+remaining time for active slots through `cooldownLeftMs` on the item record.
 
 #### Item preview
 

@@ -25,7 +25,10 @@ public:
     bool enabled() const { return enabled_; }
     void set_enabled(bool on);
     const std::vector<std::string>& names() const { return names_; }
-    // False for an empty text, or one already listed (case ignored, MQ's _stricmp).
+    // False for an empty text, or one already listed (case ignored, MQ's _stricmp). Hailstone (a deliberate difference)
+    // also refuses "*" alone, which MQ takes and which then hides every game line (every_line).
+    static bool every_line(std::string_view text) { return text == "*"; }
+
     bool add(std::string_view text);
     // False when no listed text matches (case ignored).
     bool remove(std::string_view text);
@@ -36,6 +39,12 @@ public:
     // MQ's match: a text starting with '*' hides a line that contains the rest (strstr, case kept); any other a line
     // that starts with it (_strnicmp, ASCII case ignored). Nothing while off.
     bool hides(std::string_view line) const;
+    // The client's step before the chat windows (client_app_login.cpp): only a game line is hidden. Not a plugin's or
+    // script's (`from_code`, which MQ's dsp_chat detour never sees), not the client's own /filter replies
+    // (`unfiltered`), and not a collapsible group of client messages (`grouped`).
+    bool hides_game_line(std::string_view line, bool from_code, bool unfiltered, bool grouped) const {
+        return !from_code && !unfiltered && !grouped && hides(line);
+    }
 
 private:
     void read();
