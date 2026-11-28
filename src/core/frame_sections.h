@@ -99,6 +99,11 @@ inline Kind kind_of(std::string_view name) {
     return Kind::Client;
 }
 
+// A plugin's part ("Plugin <name>/<part>", the SDK's frame_section): inside the plugin's own rows, so not added again.
+inline bool is_plugin_part(std::string_view name) {
+    return name.starts_with(kPluginPrefix) && name.find('/', kPluginPrefix.size()) != std::string_view::npos;
+}
+
 // The interned section "<prefix><name> <what>" (a plugin's or a script's pulse or imgui).
 inline const char* named(std::string_view prefix, std::string_view name, std::string_view what) {
     std::string s;

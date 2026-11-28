@@ -3,12 +3,14 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <array>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <format>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -271,6 +273,8 @@ struct Loaded {
     PluginHostApi table{};
     Hooks::Owner owner = 0;
     const char* imgui_section = nullptr; // "Plugin <name> imgui" (core/frame_sections.h), with its imgui hooks' time
+    // frame_section's rows, "Plugin <name>/<part>", by part (kMaxPluginSections of them; the rest share "(more)").
+    std::map<std::string, const char*, std::less<>> part_sections;
     std::vector<std::string> tlos;
     game::NameplateCanvasOwner nameplate_owner = 0;
     NativeNameplateFrame* nameplate_frame = nullptr;
@@ -930,6 +934,33 @@ void* h_ui_font(void* h, std::int32_t kind, std::int32_t index) {
     if (!l.can(kCapUi) || !l.imgui_compatible() || !l.host->env.ui_font) return nullptr;
     if (kind != HAILSTONE_UI_FONT_EQ) return nullptr;
     return l.host->env.ui_font(UiFontKind::Eq, index);
+}
+
+// The performance window's rows of a plugin's parts (h_frame_section): each name is kept for good
+// (core/frame_sections.h intern), so a plugin has this many.
+constexpr std::size_t kMaxPluginSections = 32;
+constexpr std::size_t kMaxPluginSectionName = 64;
+
+int h_frame_section(void* h, const char* name, float ms) {
+    Loaded& l = Loaded::of(h);
+    if (!name || !std::isfinite(ms) || ms < 0.0f) return 0;
+    std::size_t n = 0;
+    for (; n <= kMaxPluginSectionName && name[n]; ++n)
+        if (name[n] < 0x20 || name[n] > 0x7e) return 0;
+    if (n == 0 || n > kMaxPluginSectionName) return 0;
+    const std::string_view part(name, n);
+    auto it = l.part_sections.find(part);
+    if (it == l.part_sections.end()) {
+        const std::string_view key = l.part_sections.size() < kMaxPluginSections ? part : std::string_view("(more)");
+        it = l.part_sections.find(key);
+        if (it == l.part_sections.end()) {
+            std::string row(core::frame_sections::kPluginPrefix);
+            row.append(l.name).append("/").append(key);
+            it = l.part_sections.emplace(std::string(key), core::frame_sections::intern(row)).first;
+        }
+    }
+    core::frame_sections::add(it->second, std::min(ms, 60000.0f));
+    return 1;
 }
 
 // ---- ABI 2: the server extension
@@ -3800,6 +3831,7 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
     p.table.write_chat_group = main_only<h_write_chat_group>;
     p.table.ui_icon = main_only<h_ui_icon>;
     p.table.ui_font = main_only<h_ui_font>;
+    p.table.frame_section = main_only<h_frame_section>;
     Hooks& hooks = *m.env.hooks;
     Loaded* lp = &p;
     // Each callback runs with the plugin's capabilities and counts as the plugin being busy (no unloading under it).

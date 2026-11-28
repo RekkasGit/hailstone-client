@@ -131,6 +131,7 @@ std::vector<SectionAverages::Row> SectionAverages::rows() const {
             Row& r = row(name);
             r.avg_ms += ms; // the sums until the division below
             r.max_ms = std::max(r.max_ms, ms);
+            ++r.frames; // (a name is in a frame's sections once: frame_sections::add adds up)
         }
         for (const auto& [name, b] : frame.bytes) {
             Row& r = row(name);
@@ -140,6 +141,7 @@ std::vector<SectionAverages::Row> SectionAverages::rows() const {
     }
     const auto n = static_cast<float>(std::max<std::size_t>(1, history_.size()));
     for (Row& r : out) {
+        r.run_ms = r.frames ? r.avg_ms / static_cast<float>(r.frames) : 0.0f;
         r.avg_ms /= n;
         r.avg_bytes /= n;
     }
@@ -163,7 +165,8 @@ bool section_shown(SectionShow show, const char* name) {
 std::optional<float> section_total_ms(SectionShow show, const std::vector<SectionAverages::Row>& rows) {
     if (show == SectionShow::All || show == SectionShow::Client) return std::nullopt;
     float total = 0.0f;
-    for (const auto& r : rows) total += r.avg_ms;
+    for (const auto& r : rows)
+        if (!core::frame_sections::is_plugin_part(r.name)) total += r.avg_ms;
     return total;
 }
 
@@ -171,8 +174,10 @@ void sort_section_rows(std::vector<SectionAverages::Row>& rows, int column, bool
     auto key_less = [column](const SectionAverages::Row& a, const SectionAverages::Row& b) {
         switch (column) {
         case 0: return std::string_view(a.name) < std::string_view(b.name);
-        case 2: return a.max_ms < b.max_ms;
-        case 3: return a.avg_bytes < b.avg_bytes;
+        case 2: return a.run_ms < b.run_ms;
+        case 3: return a.max_ms < b.max_ms;
+        case 4: return a.frames < b.frames;
+        case 5: return a.avg_bytes < b.avg_bytes;
         default: return a.avg_ms < b.avg_ms;
         }
     };
@@ -454,13 +459,15 @@ void PerfUi::draw(const PerfInputs& in) {
             refreshed = true;
         }
         constexpr ImGuiTableFlags kScroll = kTable | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Sortable;
-        if (ImGui::BeginTable("sections", 4, kScroll, ImVec2(0.0f, 260.0f))) {
+        if (ImGui::BeginTable("sections", 6, kScroll, ImVec2(0.0f, 260.0f))) {
             ImGui::TableSetupScrollFreeze(0, 1);
             constexpr ImGuiTableColumnFlags kNumber =
                 ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_PreferSortDescending;
             ImGui::TableSetupColumn("Section");
             ImGui::TableSetupColumn("avg ms", kNumber | ImGuiTableColumnFlags_DefaultSort, 60.0f);
+            ImGui::TableSetupColumn("per run", kNumber, 60.0f);
             ImGui::TableSetupColumn("slowest", kNumber, 60.0f);
+            ImGui::TableSetupColumn("ran", kNumber, 45.0f);
             ImGui::TableSetupColumn("KB/frame", kNumber, 70.0f);
             ImGui::TableHeadersRow();
             if (ImGuiTableSortSpecs* specs = ImGui::TableGetSortSpecs(); specs && specs->SpecsDirty) {
@@ -484,8 +491,12 @@ void PerfUi::draw(const PerfInputs& in) {
                     ImGui::TableSetColumnIndex(1);
                     ImGui::Text("%.3f", static_cast<double>(r.avg_ms));
                     ImGui::TableSetColumnIndex(2);
-                    ImGui::Text("%.3f", static_cast<double>(r.max_ms));
+                    ImGui::Text("%.3f", static_cast<double>(r.run_ms));
                     ImGui::TableSetColumnIndex(3);
+                    ImGui::Text("%.3f", static_cast<double>(r.max_ms));
+                    ImGui::TableSetColumnIndex(4);
+                    ImGui::Text("%zu", r.frames);
+                    ImGui::TableSetColumnIndex(5);
                     if (r.has_bytes) ImGui::Text("%.1f", static_cast<double>(r.avg_bytes) / 1024.0);
                 }
             }
@@ -495,6 +506,8 @@ void PerfUi::draw(const PerfInputs& in) {
             ImGui::Text("Together: %.3f ms a frame in %zu rows", static_cast<double>(*section_total_ms_),
                         section_rows_.size());
         ImGui::TextDisabled("Updated twice a second. Click a column's header to sort by it.");
+        ImGui::TextDisabled("per run: the average in the frames it ran; ran: in how many of the %zu.", sections_.frames());
+        ImGui::TextDisabled("\"Plugin <name>/<part>\" rows (a plugin's scripts) are inside the plugin's own rows.");
         ImGui::TextDisabled("Sections nest: \"Lua UI frame\" holds every \"Lua window\" row and the Lua collector.");
         ImGui::TextDisabled("\"automation\" holds the Plugin and Script pulse rows, and \"plugins and scripts imgui\"");
         ImGui::TextDisabled("their imgui rows.");

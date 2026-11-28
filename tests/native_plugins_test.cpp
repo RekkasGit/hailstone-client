@@ -8,9 +8,11 @@
 #include <deque>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <thread>
 #include <stdexcept>
 
+#include "core/frame_sections.h"
 #include "core/sha256.h"
 #include "core/binary_measurement.h"
 #include "net/item_packets.h"
@@ -1470,6 +1472,23 @@ TEST_CASE("native plugins: ui_font gives EverQuest's fonts 0 to 10, with the 'ui
     REQUIRE(h.plugins->load("HostProbe"));
     h.run("/probeuifont");
     CHECK(h.printed_line("[Probe] ui font: eq 4 null, eq 11 null, kind null, thread null"));
+}
+
+TEST_CASE("native plugins: frame_section charges a plugin's parts to rows of its own, 32 names at most") {
+    namespace fsec = core::frame_sections;
+    Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
+    h.approve(plugin::kCapCommands); // no capability needed
+    REQUIRE(h.plugins->load("HostProbe"));
+    (void)fsec::take();
+    h.run("/probesection");
+    CHECK(h.printed_line("[Probe] section: first 1, again 1, bad 0, thread 0, more 33"));
+    std::map<std::string, float> rows;
+    for (const auto& [name, ms] : fsec::take()) rows[name] += ms;
+    CHECK(rows["Plugin HostProbe/alpha"] == doctest::Approx(2.0f)); // the same name in a frame adds up
+    CHECK(rows.count("Plugin HostProbe/part30") == 1);              // "alpha" and part0..part30: 32 names
+    CHECK(rows.count("Plugin HostProbe/part31") == 0);
+    CHECK(rows["Plugin HostProbe/(more)"] == doctest::Approx(0.5f)); // part31 and part32
+    CHECK(fsec::kind_of("Plugin HostProbe/alpha") == fsec::Kind::Plugin);
 }
 
 TEST_CASE("native plugins: write_chat_group writes bounded local chat without chat permission") {

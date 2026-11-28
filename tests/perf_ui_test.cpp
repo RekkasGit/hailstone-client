@@ -73,6 +73,11 @@ TEST_CASE("perf: section averages are per frame over the last frames, longest fi
     CHECK(rows[1].name == a);
     CHECK(rows[1].avg_ms == doctest::Approx(2.0f));
     CHECK(rows[1].max_ms == doctest::Approx(3.0f));
+    // b ran in 2 of the 3 frames: 4.5 ms in each, as against 3 over all of them.
+    CHECK(rows[0].frames == 2);
+    CHECK(rows[0].run_ms == doctest::Approx(4.5f));
+    CHECK(rows[1].frames == 3);
+    CHECK(rows[1].run_ms == doctest::Approx(2.0f));
 }
 
 TEST_CASE("perf: section averages carry the bytes each section allocated a frame") {
@@ -261,6 +266,12 @@ TEST_CASE("perf: the sections table shows one kind, totals the kinds that do not
     const std::vector<Row> plugins = {rows[0], rows[4]};
     REQUIRE(section_total_ms(SectionShow::Plugins, plugins));
     CHECK(*section_total_ms(SectionShow::Plugins, plugins) == doctest::Approx(2.25f));
+    // A plugin's parts are inside its own rows: not added again.
+    const std::vector<Row> with_parts = {rows[0], {"Plugin hsmono/e3 pulse", 1.5f, 3.0f}};
+    CHECK(*section_total_ms(SectionShow::Plugins, with_parts) == doctest::Approx(2.0f));
+    CHECK(hailstone::core::frame_sections::is_plugin_part("Plugin hsmono/e3 pulse"));
+    CHECK_FALSE(hailstone::core::frame_sections::is_plugin_part("Plugin hsmono pulse"));
+    CHECK_FALSE(hailstone::core::frame_sections::is_plugin_part("Lua window MQ2Nav/Settings"));
     CHECK_FALSE(section_total_ms(SectionShow::All, rows));
     CHECK_FALSE(section_total_ms(SectionShow::Client, rows));
 
@@ -273,9 +284,9 @@ TEST_CASE("perf: the sections table shows one kind, totals the kinds that do not
     sort_section_rows(sorted, 1, false);
     CHECK(order(sorted).front() == "draw_ui");
     CHECK(order(sorted).back() == "Plugin hsmono imgui");
-    sort_section_rows(sorted, 2, false);
-    CHECK(order(sorted).front() == "Script e3 pulse");
     sort_section_rows(sorted, 3, false);
+    CHECK(order(sorted).front() == "Script e3 pulse");
+    sort_section_rows(sorted, 5, false);
     CHECK(order(sorted).front() == "Lua window Target");
     sort_section_rows(sorted, 0, true);
     CHECK(order(sorted) == std::vector<std::string>{"Lua window Target", "Plugin hsmono imgui", "Plugin hsmono pulse",

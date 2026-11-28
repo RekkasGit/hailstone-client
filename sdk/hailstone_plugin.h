@@ -1269,6 +1269,15 @@ typedef struct PluginHostApi {
      * client's thread or on a thread using lend_thread. Added later in ABI 4: test HAILSTONE_HOST_HAS(host, ui_font)
      * first. */
     void* (*ui_font)(void* host, int32_t kind, int32_t index);
+    /* Performance. Charges `ms` milliseconds of this frame to the row "Plugin <this plugin>/<name>" of the client's
+     * performance window (its Frame sections table), for work the plugin does for parts of its own: a script host's
+     * scripts, say (HSMono's "e3 pulse"). The row sits inside the plugin's own "Plugin <name> pulse" or "... imgui"
+     * row, which the client times itself. Call it only for work that ran: a frame without the row counts as one in
+     * which that part did nothing, and the table shows in how many frames it ran. `name` is 1 to 64 bytes of
+     * printable ASCII; the same name in one frame adds up. A plugin has up to 32 names; the time of more goes to
+     * "Plugin <this plugin>/(more)". Returns 1 counted, 0 for a bad name or time (negative, not finite), or off the
+     * client's thread. Needs no capability. Added later in ABI 4: test HAILSTONE_HOST_HAS(host, frame_section) first. */
+    int (*frame_section)(void* host, const char* name, float ms);
 } PluginHostApi;
 /* What use_ability and ability_state take: the kinds of ability the Ability Book lists. The values are stable. */
 enum HS_AbilityKinds {

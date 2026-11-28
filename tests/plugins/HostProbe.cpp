@@ -6,6 +6,7 @@
 //   /probeuiicon      asks ui_icon for a spell and a gem icon, a missing cell, another kind, a short struct and
 //                     from another thread
 //   /probeuifont      asks ui_font for EQ fonts 4 and 11, another kind, and from another thread
+//   /probesection     frame_section: "alpha" twice, bad names and times, from another thread, and 33 more names
 //   /probethrow    lets an exception out (not a std::exception); so do ${Probe.Throw} and OnUpdateImGui
 //   /probestate n  web_state(tab 1) with a struct whose size says n bytes, as a plugin built with a shorter one
 //   /probemessage n  web_message(tab 1) into a buffer of n bytes (0: no buffer)
@@ -42,6 +43,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -95,6 +97,8 @@ static_assert(offsetof(PluginHostApi, write_chat_group) ==
 static_assert(offsetof(PluginHostApi, ui_icon) ==
               offsetof(PluginHostApi, write_chat_group) + sizeof(PluginHostApi::caps));
 static_assert(offsetof(PluginHostApi, ui_font) == offsetof(PluginHostApi, ui_icon) + sizeof(PluginHostApi::caps));
+static_assert(offsetof(PluginHostApi, frame_section) ==
+              offsetof(PluginHostApi, ui_font) + sizeof(PluginHostApi::caps));
 
 namespace {
 
@@ -154,6 +158,22 @@ void probe_ui_font(void*, const char*) {
     std::thread([&] { off_thread = host->ui_font(host->host, HAILSTONE_UI_FONT_EQ, 4); }).join();
     WriteChatf("[Probe] ui font: eq 4 %s, eq 11 %s, kind %s, thread %s", eq4 ? "set" : "null", eq11 ? "set" : "null",
                kind ? "set" : "null", off_thread ? "set" : "null");
+}
+
+void probe_section(void*, const char*) {
+    if (!HAILSTONE_HOST_HAS(host, frame_section)) return;
+    const int first = host->frame_section(host->host, "alpha", 1.5f);
+    const int again = host->frame_section(host->host, "alpha", 0.5f);
+    const int bad = host->frame_section(host->host, "", 1.0f) + host->frame_section(host->host, nullptr, 1.0f) +
+                    host->frame_section(host->host, "tab\there", 1.0f) +
+                    host->frame_section(host->host, std::string(65, 'x').c_str(), 1.0f) +
+                    host->frame_section(host->host, "alpha", -1.0f) +
+                    host->frame_section(host->host, "alpha", std::numeric_limits<float>::quiet_NaN());
+    int off_thread = -1;
+    std::thread([&] { off_thread = host->frame_section(host->host, "alpha", 1.0f); }).join();
+    int more = 0;
+    for (int i = 0; i < 33; ++i) more += host->frame_section(host->host, ("part" + std::to_string(i)).c_str(), 0.25f);
+    WriteChatf("[Probe] section: first %d, again %d, bad %d, thread %d, more %d", first, again, bad, off_thread, more);
 }
 
 void probe_chat_group(void*, const char*) {
@@ -1261,6 +1281,7 @@ HAILSTONE_API void InitializePlugin(void) {
     AddCommand("/probechatgroup", probe_chat_group, nullptr);
     AddCommand("/probeuiicon", probe_ui_icon, nullptr);
     AddCommand("/probeuifont", probe_ui_font, nullptr);
+    AddCommand("/probesection", probe_section, nullptr);
     AddCommand("/probestate", probe_state, nullptr);
     AddCommand("/probemessage", probe_message, nullptr);
     AddCommand("/probetcp", probe_tcp, nullptr);

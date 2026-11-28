@@ -1135,6 +1135,31 @@ if (HAILSTONE_HOST_HAS(host, write_chat_group)) {
 }
 ```
 
+#### Timing a plugin's parts
+
+The performance window times each plugin's pulse and ImGui calls itself ("Plugin <name> pulse" and "... imgui",
+docs/dev-ui.md). `frame_section` (added later in ABI 4) adds rows of the plugin's own beneath them, for the parts it
+runs: a script host's scripts, say. `host->frame_section(host->host, "e3 pulse", ms)` charges `ms` milliseconds of
+this frame to "Plugin <this plugin>/e3 pulse". It needs no capability and works on the client's thread only.
+
+- Call it only for work that ran. A frame without the row counts as one in which that part did nothing, and the
+  table's "ran" column says in how many frames it had time, "per run" its average in those. So a script that waits
+  (MacroQuest's `mq_Delay`) and is not called shows as waiting, not as cheap.
+- The same name twice in a frame adds up. A name is 1 to 64 bytes of printable ASCII.
+- A plugin has up to 32 names; the time of any more goes to "Plugin <this plugin>/(more)".
+- It returns 1 when counted, 0 for a bad name or time (negative, not finite) or off the client's thread.
+- The rows are inside the plugin's own, so the Plugins total does not add them again.
+
+HSMono reports each C# script's `OnPulse` and `OnUpdateImGui` this way ("Plugin HSMono/e3 pulse").
+
+```cpp
+const auto started = std::chrono::steady_clock::now();
+run_script(script);
+if (HAILSTONE_HOST_HAS(host, frame_section))
+    host->frame_section(host->host, "e3 pulse",
+                        std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - started).count());
+```
+
 #### Extended spell IDs
 
 The optional `HailstoneHooks::spell_id_limit()` asks for an inclusive wire ceiling above 45,000 for the server
