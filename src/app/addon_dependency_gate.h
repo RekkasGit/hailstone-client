@@ -35,14 +35,14 @@ public:
     // already waiting for this reason, so the host tells the player once rather than at every zone-in.
     std::string blocked(std::string_view name, const Running& running, bool* fresh = nullptr);
 
-    // Whether a waiting add-on's dependencies all run now: the rules should be run again. A waiting name that now
-    // runs, or whose record is gone, stops waiting.
+    // Whether a waiting add-on's dependencies all run now: the rules should be run again (once: it stops waiting, and
+    // blocked() puts it back if it must). A waiting name that now runs, or whose record is gone, stops waiting too.
     bool ready(const Running& running);
 
     // The running add-ons with a required dependency that no longer runs, each with why, to stop.
     std::vector<std::pair<std::string, std::string>> orphaned(const Running& running) const;
 
-    // The names waiting, each with why (the add-on manager's rows).
+    // The names waiting, each with why.
     const std::vector<std::pair<std::string, std::string>>& waiting() const { return waiting_; }
 
     // The running version of `name`: its installed version, or "" when it runs as a hand-installed copy; nullopt

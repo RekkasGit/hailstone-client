@@ -1,7 +1,8 @@
 #pragma once
 
-// Add-on dependencies (docs/addons.md "Dependencies"): a manifest's `requires` and `wants` records, and which
-// installed add-ons may start, in what order. A Hailstone feature with no original counterpart.
+// Add-on dependencies (docs/addons.md "Dependencies"): a manifest's `requires` and `wants` records, and whether one
+// is met by what is installed. A Hailstone feature with no original counterpart. What waits for what while the client
+// runs is app/addon_dependency_gate.h.
 //
 //   requires buffcore                      needed, any version
 //   requires buffcore 1.2.0                needed, that version or later
@@ -15,7 +16,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include "core/version.h"
@@ -41,15 +41,14 @@ std::string addon_dependency_text(const AddonDependency& dep);
 struct AddonNode {
     std::string name;
     std::optional<Version> version; // nullopt: unknown (put in by hand)
-    bool runnable = true;           // false: switched off, refused or blocked for a reason of its own
     std::vector<AddonDependency> dependencies;
 };
 
 enum class AddonDependencyProblem {
     Missing,    // not present
     TooOld,     // older than the record asks, or of unknown version when the record names one
-    NotRunning, // present but not started (switched off, refused, or blocked by its own dependency)
-    Cycle,      // the add-on needs itself through its dependencies
+    NotRunning, // not running now (app/addon_dependency_gate.h)
+    Cycle,      // the add-on names itself (a damaged installed.txt: a manifest that does is refused)
 };
 
 struct AddonUnmet {
@@ -57,19 +56,10 @@ struct AddonUnmet {
     AddonDependencyProblem problem = AddonDependencyProblem::Missing;
 };
 
-// The first problem with `dep` against what is present, or nullopt when it is met as far as being installed goes
-// (NotRunning and Cycle are plan_addon_start's).
+// The first problem with `dep` against what is present (Missing or TooOld), or nullopt when it is met as far as being
+// installed goes.
 std::optional<AddonDependencyProblem> addon_dependency_unmet(const AddonDependency& dep,
                                                              const std::vector<AddonNode>& present);
-
-struct AddonStartPlan {
-    std::vector<std::string> order;                           // the add-ons that may start, dependencies first
-    std::vector<std::pair<std::string, AddonUnmet>> blocked;  // runnable ones that may not, with the first reason
-};
-
-// Which runnable add-ons may start and in what order. A required dependency must be present, new enough and itself
-// startable; a wanted one only orders. Names compare without case, as add-on names do. Ties go by name.
-AddonStartPlan plan_addon_start(const std::vector<AddonNode>& nodes);
 
 // The player's words for a problem ("needs buffcore 1.2.0 or later").
 std::string addon_unmet_text(const AddonDependency& dep, AddonDependencyProblem problem);

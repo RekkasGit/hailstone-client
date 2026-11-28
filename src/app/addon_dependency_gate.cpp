@@ -70,11 +70,14 @@ std::string AddonDependencyGate::blocked(std::string_view name, const Running& r
 
 bool AddonDependencyGate::ready(const Running& running) {
     bool any = false;
+    // One let go stops waiting at once: the rules' next try puts it back if it must still wait, and one the rules
+    // no longer start (refused for a reason of its own) does not run them again every frame.
     std::erase_if(waiting_, [&](const auto& w) {
         const Entry* e = find(w.first);
         if (!e || running(w.first)) return true;
-        if (!unmet(*e, running)) any = true;
-        return false;
+        if (unmet(*e, running)) return false;
+        any = true;
+        return true;
     });
     return any;
 }

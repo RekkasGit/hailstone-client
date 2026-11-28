@@ -366,14 +366,14 @@ std::vector<AddonOfferNeed> AddonManager::offer_needs(const AddonManifest& m) {
         for (const auto& r : status_.addons)
             if ((r.state == AddonState::Downloading || r.state == AddonState::Ready) &&
                 (r.addon.kind == AddonKind::Script || r.addon.kind == AddonKind::Plugin))
-                present.push_back({r.addon.name, parse_version(r.new_version), true, {}});
+                present.push_back({r.addon.name, parse_version(r.new_version), {}});
         index = status_.index;
     }
     const auto installed = read_installed_addons(env_.data_dir);
     for (const auto& a : installed)
         if (a.kind == AddonKind::Script || a.kind == AddonKind::Plugin)
-            present.push_back({a.name, parse_version(a.version), true, {}});
-    for (const auto& h : manual_addons({env_.data_dir}, installed)) present.push_back({h.name, std::nullopt, true, {}});
+            present.push_back({a.name, parse_version(a.version), {}});
+    for (const auto& h : manual_addons({env_.data_dir}, installed)) present.push_back({h.name, std::nullopt, {}});
 
     for (const auto& dep : m.dependencies) {
         AddonOfferNeed need;

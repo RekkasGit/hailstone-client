@@ -57,12 +57,14 @@ TEST_CASE("addon_dependency_gate: an add-on waits for what it requires, once tol
     CHECK(gate.waiting()[0].first == "app");
     CHECK_FALSE(gate.ready(run.fn()));
 
-    // A wanted one does not hold it back.
+    // A wanted one does not hold it back. Let go once: the rules may refuse it for a reason of their own, and are not
+    // run again each frame for it.
     run.names.insert("buffcore");
     CHECK(gate.ready(run.fn()));
-    CHECK(gate.blocked("app", run.fn(), &fresh).empty());
     CHECK(gate.waiting().empty());
     CHECK_FALSE(gate.ready(run.fn()));
+    CHECK(gate.blocked("app", run.fn(), &fresh).empty());
+    CHECK(gate.waiting().empty());
 
     CHECK(gate.running_version("buffcore", run.fn()) == "1.3.0");
     CHECK_FALSE(gate.running_version("app", run.fn()));

@@ -478,8 +478,8 @@ void ClientApp::update_addons() {
     std::vector<AddonNode> present;
     for (const auto& a : installed_for_notes)
         if (a.kind == AddonKind::Script || a.kind == AddonKind::Plugin)
-            present.push_back({a.name, parse_version(a.version), true, {}});
-    for (const ManualAddon& m : manual_addons_) present.push_back({m.name, std::nullopt, true, {}});
+            present.push_back({a.name, parse_version(a.version), {}});
+    for (const ManualAddon& m : manual_addons_) present.push_back({m.name, std::nullopt, {}});
     auto dependency_note = [&](const InstalledAddon& addon) {
         std::string note;
         for (const auto& dep : addon.dependencies)

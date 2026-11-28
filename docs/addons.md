@@ -418,8 +418,7 @@ says what is missing.
 **My add-ons.** A row says what its add-on still needs ("It needs buffcore 1.2.0 or later, and does not start until
 it is") and what needs it ("Needed by app: they stop without it"), so the player sees it before a removal.
 
-A loop of `requires` never starts (each waits for the other). The resolver that orders a start and finds loops
-(`plan_addon_start`) is tested on its own; the client's start goes through the waiting described above.
+A loop of `requires` never starts: each waits for the other.
 
 ## UI packs
 
@@ -657,7 +656,7 @@ login screen first appears. In the Modern pack `test.addontab=store` (or `mine`)
 | | |
 |---|---|
 | `core/addon_manifest.*` | the manifest |
-| `core/addon_dependency.*` | `requires` and `wants`: the records, what is unmet, the start order and loops |
+| `core/addon_dependency.*` | `requires` and `wants`: the records, and what is unmet against what is installed |
 | `app/addon_dependency_gate.*` | while the client runs: what waits for a dependency, what stops with one, `mq.addon` / `addon_version` |
 | `core/addon_source.*` | GitHub links, the manifest's addresses, the hosts a download may end on |
 | `core/binary_header.*` | a library's or a program's format and architecture |
