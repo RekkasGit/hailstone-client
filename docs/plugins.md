@@ -240,6 +240,7 @@ Lua 5.5 state and runs as a coroutine resumed once a frame; `mq.delay` yields to
 | `mq.getAllSpawns()`, `mq.getFilteredSpawns(fn)` | spawn values |
 | `mq.pickle(path, table)`, `dofile(path)` / `loadfile(path)` | settings files under `mq.configDir`; see "Settings files" below |
 | `mq.luaDir`, `mq.configDir` | |
+| `mq.addon(name)` | the version of the add-on of that name (a script or a plugin) that runs now, `""` for one put in by hand, or nil (docs/addons.md "Dependencies") |
 | `print(...)`, `printf(fmt, ...)` | the chat window |
 | `require('mq')`, `require('ImGui')`, `require('mymodule')` | modules next to the script or in the script folders; see "Modules" below |
 | `ImGui.*`, `ImGuiWindowFlags`, `ImGuiCond`, `ImGuiCol`, ..., `ImVec2`, `ImVec4` | MQ's ImGui names and argument orders over the client's `ui` functions |
@@ -753,6 +754,11 @@ Host functions:
   Hailstone's folder (`${MacroQuest.Path[config]}`, Lua's `mq.configDir`), shared by every plugin and script. Made
   on demand and written as `config_dir` writes its folder; 0 when the client has none. Needs no capability. Added
   later in ABI 4: test `HAILSTONE_HOST_HAS(host, get_scripts_config_dir)` first;
+- `host->addon_version(host->host, name, out, size)`: whether another add-on (a script or a plugin, by name) runs now,
+  and its installed version (`""` for one put in by hand), cut to fit; 1 when it runs, 0 when not. An add-on that
+  `requires` another starts only while that one runs; this is how one that only `wants` another finds out
+  (docs/addons.md "Dependencies"). Needs no capability. Added later in ABI 4: test
+  `HAILSTONE_HOST_HAS(host, addon_version)` first;
 - `host->world_placement_start`, `world_placement_get` and `world_placement_cancel`: a one-shot ground aim for the
   player (needs `ui` and `extend`; see "Mouse-aimed ground placement"). Added later in ABI 4: test
   `HAILSTONE_HOST_HAS` for all three first;

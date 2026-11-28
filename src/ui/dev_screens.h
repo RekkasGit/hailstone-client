@@ -94,6 +94,8 @@ struct AddonOfferView {
     std::string blocked;           // why it cannot be installed ("" it can)
     std::vector<std::string> caps; // what it asks to do, in plain words
     bool autoload = false;        // managed Lua addon: activate automatically when the rules allow it
+    std::vector<std::string> needs; // its requires and wants, a sentence each (docs/addons.md "Dependencies")
+    std::string needed_by;        // offered because this add-on, just installed, names it ("" the player's own card)
 };
 // A suggested add-on (app/addon_suggest.h, docs/addons.md "Suggested add-ons"): the picked server has an add-on of
 // its own the player does not have.

@@ -796,9 +796,13 @@ local function addonsPage(v, x0, y, x1, w)
       .. (o.installedVersion ~= "" and ("  ·  installed now: " .. o.installedVersion) or ""), x0, y, x1)
     y = lines(o.description, x0, y, x1)
     if o.autoload then y = lines("Starts automatically when enabled. Manage it from My add-ons.", x0, y, x1) end
+    if (o.neededBy or "") ~= "" then
+      y = lines(o.neededBy .. " names it: install it only if you want it too.", x0, y, x1)
+    end
     if o.kind ~= "tool" and o.kind ~= "upscaler" and o.kind ~= "ui" then
       y = lines("It asks to: " .. table.concat(o.caps, "; ") .. ".", x0, y, x1, false, 4)
     end
+    if o.needs and #o.needs > 0 then y = lines(table.concat(o.needs, " "), x0, y, x1, false, 4) end
     y = lines(o.key ~= "" and ("Signed with key " .. o.key .. ": later versions must carry it.")
       or "Not signed: later versions come from whoever controls the repository.", x0, y, x1)
     if o.kind == "ui" then

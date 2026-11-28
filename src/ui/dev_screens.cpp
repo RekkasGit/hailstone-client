@@ -467,9 +467,15 @@ LoginAction addons_window(AddonsView& a, bool busy, bool* open) {
         if (!o.description.empty()) ImGui::TextWrapped("%s", o.description.c_str());
         if (o.autoload) ImGui::TextWrapped("Starts automatically when enabled. Manage it from My add-ons.");
         if (!o.installed_version.empty()) ImGui::Text("Installed now: %s", o.installed_version.c_str());
+        if (!o.needed_by.empty())
+            ImGui::TextDisabled("%s names it: install it only if you want it too.", o.needed_by.c_str());
         if (o.kind != "tool" && o.kind != "upscaler" && o.kind != "ui") {
             ImGui::TextUnformatted("It asks to:");
             list(o.caps);
+        }
+        if (!o.needs.empty()) {
+            ImGui::TextUnformatted("Other add-ons:");
+            list(o.needs);
         }
         ImGui::TextWrapped("%s", o.key.empty() ? "Not signed: later versions are taken from whoever controls the "
                                                  "repository."

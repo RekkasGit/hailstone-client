@@ -300,6 +300,8 @@ signature <128 hex digits>
 | `caps` | what it needs (docs/plugins.md "Capabilities"); required, and the ceiling below; a tool's and an upscaler's are `none` |
 | `required_tlos` | TLO roots a script or native plugin needs for its main function, or `none` |
 | `suggested_tlos` | TLO roots for features the add-on can turn off or work without, or `none` |
+| `requires <name> [<version>] [<source>]` | optional, once for each: another add-on it needs ("Dependencies" below) |
+| `wants <name> [<version>] [<source>]` | optional, once for each: another add-on it can use, and works without |
 | `notes` | optional: its release notes |
 | `package <platform> <size> <sha256> <file>` | a script has one, for `any`; a plugin, a tool or an upscaler one per platform it is built for (`linux-x64`, `windows-x64`, `macos-arm64` ...); see the note below |
 | `key`, `signature` | optional, together: Ed25519 over every byte before the `signature` line, which ends the file |
@@ -331,7 +333,7 @@ tools/make_addon.py --name autoloot --kind script --version 1.3.0 --caps read,ev
     --required-tlos Me,Target --suggested-tlos Spawn \
     --dir path/to/autoloot --author "Some One" --description "Loots what you tell it to." --out release/
 tools/make_addon.py --name MQ2Hud --kind plugin --version 2.0.0 --caps read,ui \
-    --required-tlos Me --suggested-tlos none \
+    --required-tlos Me --suggested-tlos none --requires buffcore:1.2.0 --wants mapmarks@owner/mapmarks \
     --platform linux-x64=build-linux/MQ2Hud --platform windows-x64=build-win/MQ2Hud --out release/
 build/hailstone_sign keygen <secret-key-file>                  # once; keep it off GitHub
 build/hailstone_sign sign <secret-key-file> release/hailstone-addon.txt
@@ -344,7 +346,8 @@ build/hailstone_sign sign <secret-key-file> release/hailstone-addon.txt
   - the TLO roots given in `--required-tlos` and `--suggested-tlos`. Both are optional. One that is left out prints
     a warning and writes no line, so Server Management shows that list as unknown; give `none` to declare an empty
     list;
-  - one `--platform` a platform (a second would overwrite the first's zip and leave two package lines).
+  - one `--platform` a platform (a second would overwrite the first's zip and leave two package lines);
+  - each `--requires` and `--wants`, `NAME[:VERSION][@SOURCE]`, as the client reads the records ("Dependencies").
 - It leaves out files and folders whose name starts with `.`, stores a link as what it points to only when that lies
   inside the package's folder, and refuses an `--out` inside a package's folder, where old zips would be packed.
 - Its zips are reproducible (sorted, dated 1980-01-01), so an unchanged package keeps its hash.
@@ -357,6 +360,66 @@ repository that holds only a README and the releases (the manifest and the packa
 The Project Triune plugin is released that way (projecthailstone/hailstone-projecttriune-addon); the NMS plugin and
 the Auto Combat script from their own repositories. Each has its own `tools/release.sh` that builds, packs, signs and
 uploads (this repository has none).
+
+## Dependencies
+
+A script or a plugin can name other add-ons in its manifest:
+
+```text
+requires buffcore                      it needs buffcore, any version
+requires buffcore 1.2.0                ... that version or later
+requires buffcore 1.2.0 owner/buffcore ... and where to get it when the add-on index does not list it
+wants mapmarks owner/mapmarks          it can use mapmarks, and works without it
+```
+
+- **The record:** the name; a version (SemVer, as `version`) when an older one will not do; a source
+  (`owner/repo`, `owner/repo@tag`, `owner/repo#branch` or a GitHub link) only for an add-on the index does not list.
+  At most 16 records, each name once, never the add-on's own. Only a script or a plugin has them, and only a script
+  or a plugin meets one: a tool, an upscaler or a UI pack neither needs nor counts as another add-on.
+- **Older clients** skip the records (unknown records are skipped), so they install the add-on without the others.
+  An add-on that cannot work without them sets `min_client` to the first Hailstone that reads them, or checks at run
+  time (below).
+- **The signature** covers them, like every record.
+
+**Installing.** The install card lists them, each as installed (or being installed) and new enough, offered after
+this one, or not to be found ("install it yourself"). After **Install**, each one not yet there is offered on a card
+of its own, one after another:
+
+- Its own card: what it asks to do, its own signature, its own **Install** or **Cancel**. Installing one never
+  approves anything for another.
+- From the add-on index first, held to the index's name and key as a suggestion is; else from the record's source,
+  as a pasted link; else not offered.
+- Each name once in a chain, at most 32 cards. One that cannot be fetched is skipped, and why is said at the end.
+- Its own dependencies join the chain.
+- **Cancel** goes on to the next card. The add-on stays installed, and waits (below). Looking at another link ends the
+  chain.
+
+Neither an update nor the player's own card for an add-on that is installed already opens the chain again: its row
+says what is missing.
+
+**Running.** An add-on whose `requires` are not met does not start:
+
+- A required add-on must be running (as a script or a compiled plugin, by name) and, when the record names a version,
+  installed by the manager at that version or later. A copy put in by hand has no version: it meets a record without
+  one.
+- One refused waits. The chat says why once (`[Lua] app waits: it needs buffcore, which is not running`, or `[Plugin]
+  ...`), and again whenever the player starts it by name. As soon as what it waits for runs, the server's and the
+  player's rules are applied again, and it starts if they let it: the order in which the rules start things does not
+  matter, nor whether a script needs a plugin or a plugin a script.
+- One whose required add-on stops (unloaded, stopped, refused by a new rule) is stopped too (`[Add-ons] app stops: it
+  needs buffcore, which is not running`), and the ones that need it in turn. One the server requires stays, as
+  NativePlugins and the script host keep it.
+- A `wants` never holds anything back. The add-on asks at run time: `mq.addon('mapmarks')` in a script, the host's
+  `addon_version` in a plugin (docs/plugins.md). Each gives the version of the add-on of that name that runs now
+  (`""` for one put in by hand), or nil / 0 when none runs.
+- Nothing here grants anything: what the dependency may do is its own, and the rules still decide whether either may
+  run on this server.
+
+**My add-ons.** A row says what its add-on still needs ("It needs buffcore 1.2.0 or later, and does not start until
+it is") and what needs it ("Needed by app: they stop without it"), so the player sees it before a removal.
+
+A loop of `requires` never starts (each waits for the other). The resolver that orders a start and finds loops
+(`plan_addon_start`) is tested on its own; the client's start goes through the waiting described above.
 
 ## UI packs
 
@@ -514,7 +577,8 @@ The signature proves each version comes from whoever holds the key, not merely w
 ```
 addons/
   installed.txt   each add-on: name, kind, source, version, the caps accepted, its key, auto-update (`autoupdate 0|1`), author,
-                  description, notes, and every file it put in with its size and SHA-256
+                  description, notes, its TLO lists, its `requires` and `wants` as the manifest gave them, and every
+                  file it put in with its size and SHA-256
   installed.bak.txt installed.txt's copy, written with it (a lost or damaged record is read from it)
   checked.txt     when the last check at start ran (addons.check_hours)
   index.txt       the add-on index as last fetched (Suggested add-ons); index-checked.txt, when
@@ -593,6 +657,8 @@ login screen first appears. In the Modern pack `test.addontab=store` (or `mine`)
 | | |
 |---|---|
 | `core/addon_manifest.*` | the manifest |
+| `core/addon_dependency.*` | `requires` and `wants`: the records, what is unmet, the start order and loops |
+| `app/addon_dependency_gate.*` | while the client runs: what waits for a dependency, what stops with one, `mq.addon` / `addon_version` |
 | `core/addon_source.*` | GitHub links, the manifest's addresses, the hosts a download may end on |
 | `core/binary_header.*` | a library's or a program's format and architecture |
 | `core/addon_index.*` | the add-on index and which of its add-ons a login's worlds are for |
@@ -611,8 +677,8 @@ cannot install another.
 
 ## Tests and what is not checked
 
-Tests: `tests/addon_*_test.cpp` (manifest, install, manager against GitHub in memory, index and store, upscaler,
-tool, requirements, upscaler policy), plus `tests/plugin_policy_test.cpp`, `tests/lua_ui_pregame_test.cpp`,
+Tests: `tests/addon_*_test.cpp` (manifest, dependencies, install, manager against GitHub in memory, index and store,
+upscaler, tool, requirements, upscaler policy), `tests/test_make_addon_*.py`, plus `tests/plugin_policy_test.cpp`, `tests/lua_ui_pregame_test.cpp`,
 `tests/ui_pack_windows*_test.cpp` and `tests/dev_ui_test.cpp`.
 
 Not checked yet:
@@ -624,3 +690,5 @@ Not checked yet:
 - **Suggested add-ons live.** Checked in memory and drawn in tests; a first login to a real server that lists a
   suggested world has not been tried.
 - **macOS.** No plugin add-on has been installed there.
+- **Dependencies live.** The records, the cards one after another and the waiting are checked in memory and with the
+  test hosts; no add-on with a `requires` has been released or installed from GitHub yet.
