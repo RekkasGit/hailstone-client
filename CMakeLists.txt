@@ -91,6 +91,11 @@ option(HAILSTONE_BROWSER "Build the in-game browser's helper on CEF" ${HAILSTONE
 # The clang-cl build did not crash there; it takes the same flag.
 if(MSVC)
   string(REPLACE "/EHsc" "/EHs" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+  # Toolset 14.40 (VS 17.10) made std::mutex's constructor constexpr, and code built that way crashes in _Mtx_lock
+  # (0xc0000005 in MSVCP140.dll, before any window or log) when the system's msvcp140.dll is older than 14.40, even
+  # with a newer redistributable listed as installed (issue #250). Microsoft's switch keeps the old constructor. It is
+  # set before the dependencies so SDL3 and the rest, which share the one msvcp140.dll, are built the same way.
+  add_compile_definitions(_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
   # The Visual Studio generator hands cl.exe a project's files in one call; /MP compiles them in parallel. Ninja and
   # clang-cl compile one file per call, so it changes nothing there.
   if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
@@ -1142,6 +1147,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/visual_surface_patch_test.cpp
     tests/bag_move_test.cpp
     tests/bard_song_animation_test.cpp
+    tests/build_settings_test.cpp
     tests/byte_io_test.cpp
     tests/env_test.cpp
     tests/sdk_old_names_test.cpp

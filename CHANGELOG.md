@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Windows: Hailstone no longer closes at start, without a window or a log, when the system's `MSVCP140.dll` is older than the Visual C++ 2022 version 17.10 one, as an older installer can leave it even with a newer redistributable installed.
 - Click-item cooldown overlays keep counting through zone changes, including fellowship campsite ports. In Modern, hover over a cooling item in a bag or inventory slot to see the time remaining.
 - Spell and spell gem icons past stock RoF2's sheets now show, on servers whose UI adds more (Project Lazarus's Group Spirit of the Wolf Pack, for one, was blank). The icon sheets are the ones the UI's `EQUI_Animations.xml` lists, as in RoF2.
 - MacroQuest's `/filter name` hides chat lines by their text: `/filter name add *beams a smile at` hides every line with "beams a smile at" in it, and a text without the `*` hides lines that start with it. `/filter name remove`, `on` and `off` work as in MacroQuest, and the Options window's Chat page lists the texts to add or remove. Plugins and scripts still see the hidden lines, so E3's events keep working. The texts are shared by every character.
