@@ -1,4 +1,5 @@
 #include "app/automation.h"
+#include "app/addon_dependency_gate.h"
 
 #include <chrono>
 #include <set>
@@ -65,6 +66,36 @@ struct Automation::Impl {
     std::unique_ptr<mq::Commands> commands;
     std::unique_ptr<mq::ScriptHost> scripts;
     std::unique_ptr<plugin::NativePlugins> plugins;
+    // The installed add-ons' dependencies (app/addon_dependency_gate.h): what waits for another to run.
+    AddonDependencyGate dependencies;
+    std::set<std::string> kept_orphans; // running without a dependency, but not stopped (the server requires them)
+    bool running(std::string_view name) const {
+        return (plugins && plugins->loaded(name)) || (scripts && scripts->running(name));
+    }
+    std::string start_blocked(std::string_view name, bool& fresh) {
+        return dependencies.blocked(name, [this](std::string_view n) { return running(n); }, &fresh);
+    }
+    // Once a frame: a waiting add-on whose dependencies now run is started by the rules, and one whose dependency
+    // stopped stops too.
+    void check_dependencies() {
+        const auto is_running = [this](std::string_view n) { return running(n); };
+        // Stopping one can orphan another that needs it: a few passes settle a chain. One the server requires stays
+        // (NativePlugins::unload says so once) and is not tried again while it runs.
+        std::erase_if(kept_orphans, [&](const std::string& n) { return !running(n); });
+        for (int pass = 0; pass < 8; ++pass) {
+            bool stopped = false;
+            for (const auto& [name, why] : dependencies.orphaned(is_running)) {
+                if (kept_orphans.contains(name)) continue;
+                print("[Add-ons] " + name + " stops: it " + why, 0);
+                if (plugins->loaded(name)) plugins->unload(name);
+                else scripts->stop(name);
+                if (!running(name)) stopped = true;
+                else kept_orphans.insert(name);
+            }
+            if (!stopped) break;
+        }
+        if (dependencies.ready(is_running)) recheck();
+    }
     std::set<std::string> autoskill_holds; // the scripts holding autoskill off
     std::uint32_t policy_serial = 0;
     bool had_policy = false;
@@ -336,6 +367,10 @@ Automation::Automation(AutomationEnv env) : impl_(std::make_unique<Impl>()) {
         return a && a->kind == AddonKind::Plugin;
     };
     se.started = [&m](const std::string& script) { m.cfg_now.push_back(script + "-AutoExec"); };
+    se.start_blocked = [&m](std::string_view name, bool& fresh) { return m.start_blocked(name, fresh); };
+    se.addon_version = [&m](std::string_view name) {
+        return m.dependencies.running_version(name, [&m](std::string_view n) { return m.running(n); });
+    };
     fs::create_directories(se.dirs.front(), ec);
     m.scripts = std::make_unique<mq::ScriptHost>(se);
 
@@ -378,6 +413,8 @@ Automation::Automation(AutomationEnv env) : impl_(std::make_unique<Impl>()) {
     ne.config_dir = m.env.data_dir / "plugins";
     ne.scripts_config_dir = se.config_dir; // the scripts' settings folder, as MacroQuest.Path[config]
     ne.loaded = [&m](const std::string& name) { m.cfg_now.push_back(name + "-AutoExec"); };
+    ne.start_blocked = se.start_blocked;
+    ne.addon_version = se.addon_version;
     fs::create_directories(ne.dirs.front(), ec);
     m.plugins = std::make_unique<plugin::NativePlugins>(ne);
 }
@@ -393,6 +430,8 @@ void Automation::set_addon_ceilings(std::vector<plugin::Ceiling> ceilings) {
     Impl& m = *impl_;
     m.registry_ceilings = std::move(ceilings);
     m.enforcement_identities_ready = false;
+    // installed.txt changed with them: the dependencies are the new records' before anything starts again.
+    m.dependencies.set_installed(read_installed_addons(m.env.data_dir));
     if (!m.policy.current() || !m.policy.current()->addons.enabled)
         m.policy.set_ceilings(m.registry_ceilings);
     m.recheck();
@@ -411,6 +450,7 @@ bool Automation::required_addons_ready(std::string* problem) const {
 
 void Automation::refresh_managed_addons() {
     impl_->scripts->set_managed_addons(managed_addon_scripts(impl_->env.data_dir));
+    impl_->dependencies.set_installed(read_installed_addons(impl_->env.data_dir));
 }
 
 plugin::Hooks& Automation::hooks() { return impl_->hooks; }
@@ -477,6 +517,7 @@ void Automation::frame() {
     if (connection) mq::update_map_filter_target_path(m.map_filters, *connection, m.map_filter_target_path, now);
     m.hooks.pulse();
     m.scripts->pulse();
+    m.check_dependencies();
     m.run_cfgs();
 }
 

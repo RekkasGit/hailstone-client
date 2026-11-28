@@ -289,6 +289,8 @@ void emit_addons(Out& o, const ui::AddonsView& a) {
         o.boolean("autoload", of.autoload);
         o.str("blocked", of.blocked);
         emit_strings(o, "caps", of.caps);
+        emit_strings(o, "needs", of.needs);
+        o.str("neededBy", of.needed_by);
         o.close("offer");
     }
     o.table();
@@ -502,7 +504,8 @@ void emit_login(Out& o, const ui::LoginView& v) {
 //     server (the picked server's name), suggestions {name ("" a server's suggestion), source, text, fromServer,
 //       required} (the picked server's offered add-ons: docs/addons.md "Suggested add-ons"),
 //     offer {name, kind, version, author, description, source, page, notes, key
-//     (the signing key's start, "" unsigned), installedVersion, blocked (why not, "" it can), caps (in words)},
+//     (the signing key's start, "" unsigned), installedVersion, blocked (why not, "" it can), caps (in words),
+//     needs (its requires and wants, a sentence each), neededBy (the add-on just installed that names it, "" none)},
 //     rows {name, kind ("script"/"plugin"/"tool"/"upscaler"), group ("installed", "manual", "server"), version, source, page, author,
 //     description, state, stateText, newVersion, caps, newCaps, modified, note, autoUpdate, signed, canUpdate,
 //     canRemove, canStart (an installed tool: hs.LoginDo "addonStart"), folder, consent (the server's compiled plugins: "allowed", "denied", "unasked"; else "")}.

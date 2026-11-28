@@ -61,6 +61,9 @@ struct Host {
     std::unique_ptr<mq::Commands> commands;
     std::unique_ptr<plugin::NativePlugins> plugins;
     fs::path file;
+    // What the app's dependency gate answers (app/addon_dependency_gate.h): why a name waits, and who runs.
+    std::function<std::string(std::string_view, bool&)> blocked;
+    std::function<std::optional<std::string>(std::string_view)> addon_version;
 
     // own_folder: the binary in the plugin's own folder, plugins/MQ2Example/, not directly in plugins/.
     // `built`: the plugin to put in the folder (the example; tests/plugins/HostProbe.cpp ...).
@@ -124,6 +127,12 @@ struct Host {
             return st;
         };
         ne.ability_bulk = [this] { return ability_rows; };
+        ne.start_blocked = [this](std::string_view name, bool& fresh) {
+            return blocked ? blocked(name, fresh) : std::string();
+        };
+        ne.addon_version = [this](std::string_view name) {
+            return addon_version ? addon_version(name) : std::optional<std::string>();
+        };
         // The client's own filled-in description, as client_app_internal.h gives it (no character sheet here).
         ne.spell_description = [this](const game::SpellData& s) {
             if (!world.conn) return std::string();
@@ -2884,4 +2893,52 @@ TEST_CASE("native plugins: get_ability_data_bulk, its layout, truncation and the
     CHECK(disconnected.printed_line("[Probe] abilities 0 bytes"));
     CHECK(disconnected.printed_line("[Probe] abilities past the end 0"));
     disconnected.world.conn = std::move(conn);
+}
+
+TEST_CASE("native plugins: one whose dependency does not run waits, told once unless asked for by name") {
+    Host h;
+    h.approve(plugin::kCapRead);
+    int asked = 0;
+    bool waiting = true;
+    h.blocked = [&](std::string_view name, bool& fresh) -> std::string {
+        CHECK(name == "MQ2Example");
+        fresh = ++asked == 1;
+        return waiting ? "needs buffcore, which is not running" : "";
+    };
+    std::string why;
+    CHECK_FALSE(h.plugins->load("MQ2Example", &why));
+    CHECK(why == "MQ2Example waits: it needs buffcore, which is not running");
+    CHECK(h.printed_line("[Plugin] MQ2Example waits: it needs buffcore, which is not running"));
+    CHECK_FALSE(h.plugins->loaded("MQ2Example"));
+    // The player asks again: told again, though it is not fresh.
+    h.printed.clear();
+    CHECK_FALSE(h.plugins->load("MQ2Example"));
+    CHECK(h.printed_line("[Plugin] MQ2Example waits: it needs buffcore, which is not running"));
+    // The rules' own load is quiet once told.
+    h.printed.clear();
+    h.plugins->policy_changed({"*"});
+    CHECK_FALSE(h.plugins->loaded("MQ2Example"));
+    CHECK_FALSE(h.printed_line("[Plugin] MQ2Example waits: it needs buffcore, which is not running"));
+    waiting = false;
+    h.plugins->policy_changed({"*"});
+    CHECK(h.plugins->loaded("MQ2Example"));
+}
+
+TEST_CASE("native plugins: addon_version says which add-on runs, and its version") {
+    Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
+    h.approve(plugin::kCapCommands);
+    h.addon_version = [](std::string_view name) -> std::optional<std::string> {
+        if (name == "buffcore") return std::string("1.2.0");
+        if (name == "byhand") return std::string();
+        return std::nullopt;
+    };
+    REQUIRE(h.plugins->load("HostProbe"));
+    h.run("/probeaddon buffcore");
+    CHECK(h.printed_line("[Probe] addon 1 '1.2' 1 '1.2.0' null 0"));
+    h.run("/probeaddon byhand");
+    CHECK(h.printed_line("[Probe] addon 1 '' 1 '' null 0"));
+    h.run("/probeaddon nothere");
+    CHECK(h.printed_line("[Probe] addon 0 '' 0 '' null 0"));
+    h.run("/probeaddon " + std::string(40, 'a')); // longer than any add-on's name
+    CHECK(h.printed_line("[Probe] addon 0 '' 0 '' null 0"));
 }
