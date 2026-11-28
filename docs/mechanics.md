@@ -2325,6 +2325,11 @@ Hailstone caps the mana predicted by the six-second tick at the maximum from the
 Until the server sends a maximum, the tick uses the client formula. Mana vitals supplied by a server extension still
 take priority. The Character diagnostics still compare the client formula with the server's reported maximum.
 
+Hailstone lets the HP predicted by the six-second tick reach a maximum past RoF2's 10M formula cap the same way: a
+maximum the server sends in `OP_HPUpdate` raises ModifyCurHP's ceiling when it is the larger, so a heal at full
+health keeps the pool the server gave whole. A stock maximum (at most the formula's 10M) clamps as the original's
+does.
+
 #### Held buff countdowns
 
 A countdown is held while:
