@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Bug reports no longer show your server's address. They name the server by its saved name, and every saved server's address, and any LAN address in the logs (192.168.x.x and the other private ranges), is written `<server>` or `<lan>`.
 - Saving a note on the crash report window no longer freezes the window while the report is written again.
 - Installing or removing an add-on no longer freezes the login screen while its files move: a large UI pack or tool on a slow disk could stall it for seconds. Remove and the add-on switches wait meanwhile, and a login started then waits for the install to finish.
 - An add-on that ships a file with the same name as one already in its folder that it did not put there (a hand-installed plugin's settings, say) no longer deletes that file: it is kept in `addons/kept-<time>/<name>/`.

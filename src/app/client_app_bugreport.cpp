@@ -85,6 +85,14 @@ void ClientApp::add_private_names(BugReport& r) const {
     std::sort(names.begin(), names.end());
     names.erase(std::unique(names.begin(), names.end()), names.end());
     r.home = platform::home_dir();
+    // Every saved server's address and this login's: a private server's is the player's own (written <server>).
+    std::vector<std::string>& hosts = r.hosts;
+    for (const ServerProfile& p : list_profiles()) hosts.push_back(p.host);
+    for (const ServerProfile& p : login_view_.profiles) hosts.push_back(p.host);
+    hosts.push_back(server_profile_.host);
+    hosts.push_back(opts_.auto_host);
+    std::sort(hosts.begin(), hosts.end());
+    hosts.erase(std::unique(hosts.begin(), hosts.end()), hosts.end());
 }
 
 void ClientApp::poll_crash_note() {
@@ -115,10 +123,9 @@ void ClientApp::fill_bug_report(BugReport& r) {
         {"GPU", vk_.gpu_description()},
         {"Display", std::format("{}x{}, {:.0f} fps", vk_.swapchain_extent().width, vk_.swapchain_extent().height, fps_)},
         {"UI", ui_name_},
-        {"Server", server_profile_.name.empty() || server_profile_.name == server_profile_.host
-                       ? std::format("{}:{}", server_profile_.host, server_profile_.port)
-                       : std::format("{} ({}:{})", server_profile_.name, server_profile_.host,
-                                     server_profile_.port)},
+        // Its name, not its address: the report is posted in public. One with no name of its own shows its host,
+        // which the redaction (BugReport::hosts) writes <server>.
+        {"Server", server_profile_.name.empty() ? server_profile_.host : server_profile_.name},
         {"World", char_view_.server_name},
     };
     if (conn_) {
