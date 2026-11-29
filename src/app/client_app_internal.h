@@ -17,7 +17,7 @@
 #include "app/addon_suggest.h"
 #include "app/ability_bulk.h"
 #include "app/window_icon.h"
-#include "app/box_refocus.h"
+#include "app/box_launcher.h"
 #include "app/window_desc.h"
 #include "app/automation.h"
 #include "app/progress_ui.h"
@@ -820,9 +820,25 @@ private:
     void start_login();
     void start_token_login(bool named_server, const std::filesystem::path& eqhost);
     void start_session_login();
-    // The login screen's Log in box: saves the server, starts a Hailstone for each box account after the first
-    // (--server --account --character) and logs this window in to the first (client_app_login.cpp).
-    void start_box_login();
+    // The box sets (client_app_box.cpp). start_box_set plays the login screen's picked set: saves the server, then
+    // logs this window in to its first entry (unless the set keeps this window as the launcher) and queues the
+    // rest, each a Hailstone of its own (--server --account --character --world --box-child).
+    void start_box_set();
+    void box_sets_changed();
+    void box_copy_settings();
+    void box_copy_undo();
+    void box_save_passwords();
+    // Once a frame: the launch's windows (their processes, their status files), the next start, the panel's view
+    // and its buttons; on the login screen, which accounts' windows run.
+    void update_box_launch();
+    void start_box_window(std::size_t i, Clock::time_point now);
+    void box_launch_action(ui::BoxLaunchAction action, int index);
+    // Once a frame in a box window: its status file and the launcher's commands; its login tried again.
+    void update_box_child();
+    BoxStatus own_box_status() const;
+    // A box window's login the login server did not answer (net::login_error_kind `kind`): tried again after a
+    // growing wait. False when it is not (not a box window, another error, or tried enough).
+    bool box_login_retry(std::string_view kind);
     // --account: the saved account's keyring password, then start_login(); else the login screen says why.
     void start_account_login();
     // The login screen's Characters list: logs in to the picked character's account (its saved password, or the
@@ -1445,7 +1461,23 @@ private:
     Clock::time_point server_hint_at_{};
     std::vector<std::string> worlds_noted_; // the worlds the login server listed, as set_listed_worlds() last had them
     platform::ChildProcesses box_clients_; // the box set's other windows
-    BoxRefocus box_refocus_;               // takes the focus back once they have opened (app/box_refocus.h)
+    // The box set launched from this window (app/box_launcher.h, client_app_box.cpp): its queue, its server, the
+    // folder of its windows' status files (core/box_status.h), and the view its panel shows.
+    BoxLauncher box_launcher_;
+    std::string box_server_id_;
+    std::filesystem::path box_dir_;
+    Clock::time_point box_poll_at_{};
+    Clock::time_point box_online_at_{};
+    ui::BoxLaunchView box_launch_view_;
+    // A box window's own side (--box-child --account): its status file, what it wrote last and when, when it last
+    // looked for a command, and its login's retries when the login server does not answer.
+    std::filesystem::path box_child_dir_;
+    BoxStatus box_child_written_;
+    Clock::time_point box_child_beat_at_{};
+    Clock::time_point box_child_cmd_at_{};
+    std::optional<Clock::time_point> box_retry_at_;
+    int box_retries_ = 0;
+    bool box_entering_ = false; // its character was entered: loading until the zone is in
     platform::ChildProcesses tools_;       // the tool add-ons the player started (left running when Hailstone quits)
     // The updater (app/client_app_update.cpp, docs/updater.md): null when updates are off for this run.
     std::unique_ptr<Updater> updater_;

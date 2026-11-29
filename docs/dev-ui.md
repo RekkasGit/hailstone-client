@@ -894,12 +894,35 @@ Hailstone's own login, server select, character select and creation screens, dra
 - **The login screen's layout** (Hailstone's, not the original's) does one thing at a time.
   - **Modern**: a top bar holds the server picker (with Add a server and Manage servers), Box set, Add-ons (counting
     the suggestions and updates waiting), Settings, this build (a popup with the updater's word, What's new and
-    GitHub) and Quit. Under it one card shows at a time:
-    - the sign-in card: the characters as a list with one Play button, or the account form;
-    - Servers, Settings or Box set;
-    - the add-ons.
+    GitHub) and Quit. Under it is the sign-in card: the characters as a list with one Play button, or the account
+    form. Servers, Settings, Box set, the add-ons or What's new open as a panel beside it, so the characters stay in reach
+    and no window covers another; a screen too narrow for both (each card may give up 15% of its width) shows the
+    panel in the card's place.
   - **Gamepad**: the same as pages. Main has the character tiles, the server and the interface. The Account page holds
     the username and password once there are characters. The Box set page has left More options.
+  - **Box set** (both packs; `view.boxSets`, `hs.LoginDo("box...")`, docs/layout.md "Box sets"): a server keeps named
+    sets, picked from a combo (New, rename, copy, export to the clipboard, import, delete). Modern's card has four tabs:
+    - *Characters*: the set's accounts in order with what each plays (a character, or character select), a tag, whether
+      it is on and starts minimized. Search, a tag filter, a selection that turns several rows on or off, tags or
+      minimizes them, a right click moves a row, and which ones are online already (another Hailstone window
+      plays them on this computer).
+    - *Options*: start spacing, either *Wait until ready* (start the next window once fewer than `max_loading` are
+      still logging in or entering the world; a window slower than three minutes stops holding the queue) or a fixed
+      delay in seconds; whether this window plays the first account; arrange the windows in a grid over the displays;
+      the started windows' background frame rate; start a crashed window again (three times at most); and open the
+      in-game Box Set window.
+    - *Copy settings*: one character's window layout, hot buttons and socials, chat, options, client settings and Lua
+      scripts (any of them) to any of the set's other characters, while logged out. Every copy backs up first; Undo
+      puts the last one back.
+    - *Playing*: the launch below.
+
+    A password missing from the keyring is named under Play, with one field that saves the same password for several
+    accounts. A connection that fails while a started window logs in is tried again up to 8 times, waiting 5 seconds
+    and doubling to a minute; a refused password is not.
+  - **The launch** (`hs.BoxLaunch`, `hs.BoxLaunchDo`; app/box_launcher.h): each window's state (waiting, logging in,
+    entering the world, in the world, at the login screen, closed, crashed), Focus, Close, Skip and Start again, with
+    Stop (start no more) and Close all. It shows on the Playing tab and in BoxLaunchWnd (the EQ menu's Box Set row),
+    which opens by itself in the world while windows still wait. Started windows open without taking the focus.
   - **First start** (`view.firstStart`): a Setup with three steps, game files, server and account, with Skip setup.
     It shows until a login has gone through once (hailstone.ini `login.first_login_done`). It never shows for a player
     whose saved server already keeps an account (`ui::load_login_settings`, `ui::finish_first_start`). The server step
@@ -910,7 +933,7 @@ Hailstone's own login, server select, character select and creation screens, dra
   - **`host:port`** typed or pasted in the address (`hs.LoginSet("host", ...)`) puts the port in its own field.
   - For screenshots, `test.login` in `ui/settings/<pack>.txt` opens a card or page as the screen appears, and again
     when it changes. Values: `setup` (`setup2`, `setup3`), `account`, `servers` (Modern), `settings` (Modern;
-    `more` too), `boxset`, `addons`; the Gamepad pack also takes `server`, `more`, `notes`, `keys` and `servers`.
+    `more` too), `boxset` (Modern: `boxoptions`, `boxcopy`, and `boxplay`, which also plays the set), `addons`; the Gamepad pack also takes `server`, `more`, `notes`, `keys` and `servers`.
 - **Interface per server**: the login screen switches at once to the picked server's interface. `hs.LoginSet("ui", id)` writes only `ui` to a saved server's `server.ini` at once; other fields wait for Save or Log in.
 
 #### `lua_ui_layout.cpp`

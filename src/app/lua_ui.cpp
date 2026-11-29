@@ -2843,6 +2843,8 @@ int CascadeClick(lua_State* L) {
         if (m.host.conn) m.host.conn->set_bug_report_open(true);
     } else if (cmd && *cmd == kMenuScripts) {
         if (StockWindow* w = m.window("ScriptsWnd")) w->set_shown(m.host, true);
+    } else if (cmd && *cmd == kMenuBoxSet) {
+        if (StockWindow* w = m.window("BoxLaunchWnd")) w->set_shown(m.host, true);
     } else if (cmd && *cmd == kMenuWebBrowser) {
         if (StockWindow* w = m.window("BrowserWnd")) w->set_shown(m.host, true);
     } else if (cmd && *cmd == kMenuLayoutProfiles) {
