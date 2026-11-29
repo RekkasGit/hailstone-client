@@ -2049,7 +2049,9 @@ void draw_zone_view(MapState& s, UiHost& h, const ZoneView& zv) {
     const auto in_clip = [&](ImVec2 p) {
         return p.x >= clip_min.x && p.x < clip_max.x && p.y >= clip_min.y && p.y < clip_max.y;
     };
-    const bool hover_markers = zv.hovered && !zv.labels && in_clip(mouse);
+    // Not while a button is held: the canvas pans or drags then, and the tooltip would follow the pointer.
+    const bool hover_markers = zv.hovered && !zv.labels && in_clip(mouse) && !ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+                               !ImGui::IsMouseDown(ImGuiMouseButton_Right) && !ImGui::IsMouseDown(ImGuiMouseButton_Middle);
     const float hit_radius = std::max(5.0f, 2.5f * w);
     float best_distance = hit_radius * hit_radius;
     const SpawnMark* hovered_mark = nullptr;
@@ -2167,10 +2169,11 @@ int DrawMinimap(lua_State* L) {
     return 5;
 }
 
-// scale, cx, cy = hs.DrawZoneMap(x0, y0, x1, y1, zoom [, cx, cy [, labels [, hovered]]])   -- north up in the rectangle.
-// Zoom 1 fits the whole zone (its lines' extent). More zooms in around (cx, cy), in map units (default: zone middle).
-// With labels off, pass hovered=true while the canvas owns the pointer to show opted-in marker labels on hover.
-// Returns screen pixels per map unit, the zone's middle (for panning and centring) and the player's map position if present.
+// scale, cx, cy = hs.DrawZoneMap(x0, y0, x1, y1, zoom [, cx, cy [, labels [, hovered]]])   -- the map in that
+// rectangle, north up: zoom 1 fits the whole zone (its lines' extent), more zooms in around (cx, cy), a point in map
+// units (default: the zone's middle). Hailstone: `hovered` (the pointer is on the canvas) shows, with labels off, the
+// label of a plugin mark that asks for it. Returns the screen pixels per map unit and the zone's middle (for panning
+// and centring), and with the player: its map position.
 int DrawZoneMap(lua_State* L) {
     MapState& s = *state_of(L);
     UiHost& h = *host_of(L);

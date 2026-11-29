@@ -861,6 +861,11 @@ TEST_CASE("Map spawns: a zone map with labels off shows the nearest eligible NPC
     REQUIRE(dot > 0);
     ImGui::GetIO().AddMousePosEvent(rat.x, rat.y);
     CHECK(tooltip("false, true") == "Rat!");
+    // Not while a button is held (the canvas pans or drags).
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    CHECK(tooltip("false, true").empty());
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    CHECK(tooltip("false, true") == "Rat!");
     CHECK(tooltip("false, false").empty());
     CHECK(tooltip("false").empty());
     CHECK(tooltip("true, true").empty());

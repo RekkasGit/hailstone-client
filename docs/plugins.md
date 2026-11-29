@@ -1093,12 +1093,21 @@ requests and no player vanilla mode (the settings stay saved for other servers).
 (for example `IT63`) when the client has not received an item name; Hailstone does not invent one. `map_spawn` is still asked for every other
 spawn each time a map draws (the minimap: only inside its circle) and shows those it answers for, with a colour, a map
 layer (layer switches and height filter apply) and a label, prefilled from the con colour and name. A Lua plugin's
-`map_spawn(spawn)` answers true for the defaults, or a table with `color`, `layer` and `label`. Plugin marks are
+`map_spawn(spawn)` answers true for the defaults, or a table with `color`, `layer`, `label` and `hover_label`. Plugin
+marks are
 independent of `/mapfilter`: hiding a spawn type with `/mapfilter` does not hide a mark supplied by `map_spawn`.
 Vanilla mode is the exception: it hides every map mark and does not call `map_spawn`. A server's `map_visible` denial
 wins over both `/mapfilter` and plugin spawn marks; its spawn-only hook does not cover ground objects. `/mapfilter`'s
 marks for living NPCs (NPC, Named, custom searches) also follow the map policy as the packs' Find overlays do (see
 "Map policy").
+
+Hailstone: a mark can ask for its label on hover. With the map's Labels off, the Modern and Gamepad zone maps show
+the label of the opted-in mark nearest the mouse pointer, at the mark's drawn position and under the same
+visibility, layer and height rules as its dot (not the minimap). A native plugin sets `HAILSTONE_MAP_SPAWN_HOVER_LABEL`
+in `HailstoneMapSpawn.flags`, a Lua plugin `hover_label = true` (only a boolean counts). The record is 80 bytes:
+`size` (offset 0), `color` (4), `layer` (8), `label[64]` (12) and `flags` (76). A host before this one hands over only
+the first 76 bytes, so write `flags` only when the `size` given is 80 or more; the host reads it only when the
+returned `size` is. A missing or clear flag leaves the map as it was.
 
 #### Activity, order and compatibility
 
@@ -2667,12 +2676,6 @@ excepted), which the caller sets and the client respects.
 - An active guide rechecks before observing its destination's position and retires its trail on denial.
 - With no policy, stock behaviour remains.
 - It controls UI presentation, not spawn data for scripts or native code; the player and group map stay available.
-
-The native `map_spawn` hook can set `HAILSTONE_MAP_SPAWN_HOVER_LABEL` in `HailstoneMapSpawn.flags` for a
-named marker. With Labels off, the Modern and Gamepad zone maps show the nearest opted-in marker's label on
-mouse hover. The host uses the rendered marker position and the same visibility, layer and height rules as the dot.
-Check the supplied `size` before accessing `flags`: older hosts supply only the original 76-byte prefix, while
-the flag is available in the 80-byte record. A missing or unset flag leaves hover behaviour unchanged.
 
 #### Map policy
 
