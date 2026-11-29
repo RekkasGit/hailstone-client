@@ -1,6 +1,7 @@
 // net/server_files.h and net/server_files_packets.h: the server's client files, brought into a profile's folder.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <deque>
 #include <filesystem>
@@ -226,10 +227,15 @@ blocked_message = "Ask a GM in #Support; mention %T."
                              "${If[1,/invoke,/echo]} ${Window[InventoryWindow].DoOpen}",
                              "/wh ${Window[InventoryWindow].DoOpen}",
                              "/advi\t${Window[InventoryWindow].DoOpen}",
-                             "'${Window[InventoryWindow].DoOpen}"}) {
+                             "'${Window[InventoryWindow].DoOpen}",
+                             "/invoke${Window[InventoryWindow].DoOpen}",
+                             "/docommand\t/invoke ${Window[InventoryWindow].DoOpen}",
+                             "/docommand /invoke${Window[InventoryWindow].DoOpen}"}) {
         CAPTURE(line);
         rig.conn.send_command(line);
-        CHECK(test::has_line(rig.chat(), notice));
+        // rig.chat() drains the queue: one notice for this line, not one left from an earlier one.
+        const auto lines = rig.chat();
+        CHECK(std::count_if(lines.begin(), lines.end(), [&](const net::ChatEvent& e) { return e.text == notice; }) == 1);
         CHECK(window_actions == 0);
     }
     {

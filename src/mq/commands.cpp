@@ -503,15 +503,17 @@ Commands::~Commands() {
 bool Commands::allow_macro_prefix(const net::GameConnection& connection, std::string_view prefix) {
     // Window methods can act during expansion, before the dispatcher checks the expanded command. Check each
     // completed verb first, including verbs already expanded and commands inside wrappers that parse their line.
+    // `prefix` is the expanded text up to a `${`, so a word that runs to its end is complete: `/invoke${...}` is
+    // /invoke. Spaces and tabs both end a word.
     while (!prefix.empty()) {
-        const auto start = prefix.find_first_not_of(' ');
+        const auto start = prefix.find_first_not_of(" \t");
         if (start == std::string_view::npos) return true;
         prefix.remove_prefix(start);
-        const auto end = prefix.find(' ');
+        const auto end = prefix.find_first_of(" \t");
         const auto word = prefix.substr(0, end);
-        if (word.starts_with('/') && end != std::string_view::npos &&
-            (env_.hooks->has_command(word) || plugin::known_extended_command(word))) {
+        if (word.starts_with('/') && (env_.hooks->has_command(word) || plugin::known_extended_command(word))) {
             if (!env_.allow_server_command(word)) return false;
+            if (end == std::string_view::npos) return true;
             if (iequals(word, "/docommand") || iequals(word, "/squelch") || iequals(word, "/noparse") ||
                 iequals(word, "/nomodkey") || iequals(word, "/shiftkey") || iequals(word, "/ctrlkey")) {
                 prefix.remove_prefix(end + 1);
@@ -529,7 +531,6 @@ bool Commands::allow_macro_prefix(const net::GameConnection& connection, std::st
         const auto stock = prefix.substr(stock_start);
         if (!stock.starts_with('/') && !stock.starts_with('\'') && !stock.starts_with(':')) return true;
         const auto stock_end = stock.starts_with('/') ? stock.find_first_of(" \t\x12") : 1;
-        if (stock_end == std::string_view::npos) return true;
         const auto command = game::parse_command_line(stock.substr(0, stock_end), connection.player_is_gm(),
                                                       &connection.strings());
         if (plugin::known_extended_command(command.word) && !env_.allow_server_command(command.word)) return false;

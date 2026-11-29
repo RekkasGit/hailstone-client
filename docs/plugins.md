@@ -2382,6 +2382,11 @@ Rules apply to the whole command. The Stock rows for `/cast`, `/useitem`, and `/
 casting by spell name, using an item by name or ID, and filtering chat by text.
 Once the command name is known, the policy is checked before macro expressions in its arguments can act.
 For example, denying `/invoke` also prevents its Window methods from running through `/docommand` or `/squelch`.
+The Window methods that act are held to the command they stand for, whichever line reads them: a
+`.Child[...].LeftMouseUp` or `.RightMouseUp` click to `/notify`, a `DoOpen` or `DoClose` to `/invoke`. So with
+`/notify` blocked, `/echo ${Window[...].Child[...].LeftMouseUp}` or a bare `${...}` line does not click either.
+Any other read stays allowed while its line's command is: to keep scripts from reading windows at all, block the
+`Window` TLO (`[tlos]`, `block = Window`).
 The Lua Social Editor's Dry Run previews the command text and skips Window actions during macro expansion or TLO calls.
 
 ```ini
