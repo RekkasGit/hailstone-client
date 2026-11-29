@@ -216,6 +216,9 @@ void GameConnection::send_command(const std::string& typed) {
         return;
     }
     case game::CommandLine::Kind::Text:
+        // Hailstone (server command rules): plain text is said, so it follows the /say rule, as the ' shortcut does.
+        // EQEmu's own # commands travel as said text but are the server's (game::said_text_follows_say_rule).
+        if (game::said_text_follows_say_rule(cl.text) && !allow_server_command("/say")) return;
         // InterpretCmd's default channel: the chat window's (say here).
         say_to_channel(8, cl.text);
         return;
@@ -606,7 +609,8 @@ void GameConnection::emote_command(const std::string& args) {
     // CEverQuest::Emote @0x51f400: channel 22 (SendNewText converts the codes), echoed as "<name> <text>" (colour
     // 0x13a), which dsp_chat converts as a whole line.
     send_channel(22, {}, expand_chat_text(text));
-    chat(ChatEvent::Kind::Emote, expand_chat_text(character_ + " " + text, false), 0, 0x13a);
+    // An add-on's /emote echoes as a typed one does: hooks see the caller, the chat windows route it as an emote.
+    echo_channel_chat(ChatEvent::Kind::Emote, expand_chat_text(character_ + " " + text, false), 0x13a);
 }
 
 void GameConnection::social_emote(const game::SocialEmote& e, const std::string& args) {
@@ -652,7 +656,7 @@ void GameConnection::social_emote(const game::SocialEmote& e, const std::string&
         a.speed = 10;
         send_zone(encode(a));
     }
-    if (!text.echo.empty()) chat(ChatEvent::Kind::Emote, text.echo);
+    if (!text.echo.empty()) echo_channel_chat(ChatEvent::Kind::Emote, text.echo, 0); // as /emote's echo
 }
 
 // ---------------------------------------------------------------- chat in
