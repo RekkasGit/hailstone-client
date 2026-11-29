@@ -18,7 +18,8 @@
 //   open NAME           near NAME, then /open (an adventure chest NPC)
 //   loot ITEMID         loots ITEMID from the nearest corpse
 //   give NAME ITEMID    near NAME, then trades it ITEMID from the inventory; a trade the client cancels (a patrolling
-//                       NPC walked out of reach) is tried again beside it, up to 3 trades in all
+//                       NPC walked out of reach) is tried again beside it, up to 3 trades in all; a walking NPC is met 1.5 s
+//                       ahead on its way and followed while the trade is open
 //   click ITEMID        uses ITEMID from the inventory
 //   pickup              moves to the nearest ground spawn and picks it up (then auto-inventories it)
 //   journal             prints the task journal
@@ -323,7 +324,7 @@ private:
                 // reach: go beside it again, once, before opening the trade.
                 reapproached_ = true;
                 moved_ = false;
-                conn.say(goto_text(conn.world().spawns.at(target_).position + glm::vec3(3.0f, 0.0f, 0.0f)));
+                conn.say(goto_text(beside(conn.world().spawns.at(target_))));
                 phase_ = 6;
             } else if (phase_ == 7) {
                 if (!moved_) return;
@@ -337,9 +338,15 @@ private:
                 std::printf("  QUEST: the trade was cancelled; giving again (try %d of %d)\n", give_tries_ + 1,
                             kGiveTries + 1);
                 moved_ = false;
-                conn.say(goto_text(conn.world().spawns.at(target_).position + glm::vec3(3.0f, 0.0f, 0.0f)));
+                conn.say(goto_text(beside(conn.world().spawns.at(target_))));
                 phase_ = 7;
                 wait_until_ = now + std::chrono::milliseconds(1500);
+            } else if ((phase_ == 4 || phase_ == 5) && conn.trade() && conn.world().spawns.count(target_) &&
+                       glm::distance(conn.world().spawns.at(target_).position, pos_) > 10.0f) {
+                // The trade is open and a patrolling NPC walks on: keep beside it (the client cancels a trade whose
+                // partner is out of reach, checked every 500 ms), then carry on with the same phase.
+                conn.say(goto_text(beside(conn.world().spawns.at(target_))));
+                wait_until_ = now + std::chrono::milliseconds(300);
             } else if (phase_ == 3) {
                 conn.give_to(target_);
                 phase_ = 4;
@@ -871,10 +878,21 @@ private:
             if (d < best) { best = d; target_ = id; }
         }
         if (!target_) return false;
-        const auto& s = w.spawns.at(target_);
         moved_ = false;
-        conn.say(goto_text(s.position + glm::vec3(3.0f, 0.0f, 0.0f)));
+        conn.say(goto_text(beside(w.spawns.at(target_))));
         return true;
+    }
+
+    // Where to stand by a spawn: beside it, and for one that walks (a patrolling guard), 1.5 s ahead on its way,
+    // so it walks to us rather than off while we trade. The lead is capped so a stale velocity cannot throw us far.
+    static glm::vec3 beside(const game::Spawn& s) {
+        glm::vec3 lead(0.0f);
+        if (!s.stalled && !s.is_corpse) {
+            lead = s.velocity * 30.0f; // 30 ticks of 50 ms
+            float len = glm::length(lead);
+            if (len > 20.0f) lead *= 20.0f / len;
+        }
+        return s.position + lead + glm::vec3(3.0f, 0.0f, 0.0f);
     }
 
     // world (x, y, z) -> "#goto" with the server's x y z.
