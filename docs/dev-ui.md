@@ -932,7 +932,7 @@ Hailstone's own login, server select, character select and creation screens, dra
   - **`host:port`** typed or pasted in the address (`hs.LoginSet("host", ...)`) puts the port in its own field.
   - For screenshots, `test.login` in `ui/settings/<pack>.txt` opens a card or page as the screen appears, and again
     when it changes. Values: `setup` (`setup2`, `setup3`), `account`, `servers` (Modern), `settings` (Modern;
-    `more` too), `boxset` (Modern: `boxoptions`, `boxcopy`), `addons`; the Gamepad pack also takes `server`, `more`, `notes`, `keys` and `servers`.
+    `more` too), `boxset` (Modern: `boxoptions`, `boxcopy`, and `boxplay`, which also plays the set), `addons`; the Gamepad pack also takes `server`, `more`, `notes`, `keys` and `servers`.
 - **Interface per server**: the login screen switches at once to the picked server's interface. `hs.LoginSet("ui", id)` writes only `ui` to a saved server's `server.ini` at once; other fields wait for Save or Log in.
 
 #### `lua_ui_layout.cpp`

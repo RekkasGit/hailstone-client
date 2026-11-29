@@ -1822,7 +1822,7 @@ local function appear(view)
   st.panel = nil
   st.setup = view.firstStart and { step = 1 } or nil
   st.mode = #view.characters > 0 and "characters" or "account"
-  -- testing: test.login = addons, boxset (boxoptions, boxcopy: its tabs), servers, settings, notes, account or setup (and setup2, setup3) in
+  -- testing: test.login = addons, boxset (boxoptions, boxcopy: its tabs; boxplay plays the set), servers, settings, notes, account or setup (and setup2, setup3) in
   -- ui/settings/modern.txt opens that card as the screen first appears, and again when the screen appears after the
   -- setting changed, for screenshots and the tests
   local test = ui.GetSetting("test.login") or ""
@@ -1834,6 +1834,10 @@ local function appear(view)
     elseif test == "boxoptions" or test == "boxcopy" then
       st.panel = "boxset"
       box.tab = test == "boxoptions" and "options" or "copy"
+    elseif test == "boxplay" then -- (a live box set run with no mouse)
+      st.panel = "boxset"
+      box.tab = "launch"
+      API.pregame.LoginDo("boxPlay")
     elseif test == "more" then st.panel = "settings" -- (the old More options' name, for older screenshot scripts)
     elseif test == "account" then st.mode = "account"
     elseif test:match("^setup") then st.setup = { step = tonumber(test:sub(6)) or 1 } end
