@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Name plates cost less each frame in crowded places such as the Bazaar.
 - After leaving a zone with boats, an NPC in the next zone standing where a boat's deck had been no longer slides along with an unrelated spawn.
 - Answering a server's add-on prompt while zoning in no longer drops you at the zone's safe point with the loading screen gone early: the zone now always loads before you enter it.
 - Dragging a slider in the Options window (graphics, lights, sound, isometric camera) no longer stutters: the setting still applies at once, but `hailstone.ini` is written once you let go instead of on every frame of the drag.

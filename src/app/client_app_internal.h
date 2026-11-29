@@ -1416,6 +1416,7 @@ private:
     };
     std::vector<PlateEntry> plates_;
     std::size_t plate_count_ = 0;
+    std::string plate_market_prefix_; // draw_nameplates: a player's market words, its storage kept from plate to plate
     std::vector<game::PlateBox> plate_boxes_;
     std::vector<float> plate_alpha_;
     std::vector<std::size_t> plate_order_;
