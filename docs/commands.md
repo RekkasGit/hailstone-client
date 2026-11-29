@@ -477,6 +477,9 @@ These are not in Options > Keys.
 - **Mouse wheel** zooms between first person and the camera behind you.
 - **Right click** a player to open a menu (Hailstone's: the original opened a trader's shop, a buyer's barter
   window, or inspected the player); right click an item to use it.
+- **Hold the right button** on an item to see its display, or **Alt + left click** it: an inventory or bag slot, or
+  any window's item slot. Neither picks the item up. **Alt + left click** a buff icon (yours, the target's or your
+  pet's) for its Spell Info, which a right click offers in the buff's menu.
 - **Hold the left button** on an inventory or bag item, or drag it off the slot, and let go over a hot bar to make
   a hot button for it. With Shift or Ctrl held, the button is for the slot instead of the item.
 - In the map: wheel to zoom, drag to pan, right click for "Find a path here".
