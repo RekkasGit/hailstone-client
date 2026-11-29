@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- `/useitem` with the name or id of an augment (such as a clickable augment in your charm) uses it, as in MacroQuest: the item it sits in is used, worn or in a bag, and the server casts the augment's click. It did nothing before. Augments in items inside bags are found too.
 - MacroQuest's `/itemnotify loot4 rightmouseup` (and under `/shiftkey`) loots that slot of the loot window straight into your inventory, as a right click on it does. It did nothing, so scripts such as E3 could not loot with it.
 - Plugins: `get_spawns_data_bulk` flags a corpse as dead, as `${Spawn.Dead}` does, so HSMono scripts such as E3 see an NPC that died as dead. Corpses were flagged as feigning death instead, and a corpse sent at zone-in as standing.
 - Buff stacking follows the server: a spell's empty effect slots no longer end the stacking comparison, as EQEmu does. MacroQuest's `${Spell[...].StacksTarget}`, `StacksWith`, `WillLand` and `WillLandPet` said a buff would land that the server then refused, for spells with empty slots before a real effect, such as Spiritual Vitality over Project Lazarus's Brell's Unshakable Barricade. The client's own guess of where a landing buff goes follows the same rule. Options, General, **Server Buff Stacking** (on by default) switches it off for the original client's rule.
