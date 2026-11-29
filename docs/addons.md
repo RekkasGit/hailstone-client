@@ -434,6 +434,8 @@ speaking, targeting), as the built-in ones do. It does not get what only `ui/mod
 - The login and server select screens are drawn by the built-in interface under it (its base, else Modern), so it
   never sees the typed or saved password, nor the add-on manager's installs, removals and approvals.
 - It cannot answer the server's compiled-plugin question, which the client draws itself.
+- It is not the player in the in-game browser: its pages are public sites only, in tabs and a cookie folder of their
+  own, and it cannot see or run code in the player's tabs (docs/browser.md "Who may open pages").
 
 An interface put in `ui/` by hand is treated the same way; the install card says so. Same-kind updates keep it, and an
 addon cannot change its kind in place.
