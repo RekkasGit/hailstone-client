@@ -10,7 +10,7 @@ does not bypass a function's own caller, screen or server-state checks.
 `API.version`, `API.Supports(module[, member])` and `API.Describe([module[, member]])`
 provide contract version and structural discovery. They confer no permissions.
 
-Coverage: **384/384 method implementation links**, **249/384 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
+Coverage: **384/384 method implementation links**, **252/384 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
 
 Unresolved method implementations: none.
 Unresolved constant implementations: none.
@@ -458,10 +458,10 @@ called it, by priority and registration order.
 | Member | Documented signature / binding comment | Existing binding | Required capabilities | Hook policy |
 | --- | --- | --- | --- | --- |
 | `API.scripts.List` | `list, info = hs.Scripts([rescan])` | `hs.Scripts` · [source](../src/app/lua_ui_scripts.cpp) | none (outer gate) | closed |
-| `API.scripts.Pause` | **See binding** | `hs.ScriptPause` · [source](../src/app/lua_ui_scripts.cpp) | none (outer gate) | closed |
+| `API.scripts.Pause` | `ok = hs.ScriptPause(name): pauses the player's running script, or resumes it when paused.` | `hs.ScriptPause` · [source](../src/app/lua_ui_scripts.cpp) | none (outer gate) | closed |
 | `API.scripts.Run` | `ok, why = hs.ScriptRun(name [, args]): the arguments split as /lua run's are ("quoted words" one).` | `hs.ScriptRun` · [source](../src/app/lua_ui_scripts.cpp) | none (outer gate) | closed |
-| `API.scripts.SetAutorun` | **See binding** | `hs.SetScriptAutorun` · [source](../src/app/lua_ui_scripts.cpp) | none (outer gate) | closed |
-| `API.scripts.Stop` | **See binding** | `hs.ScriptStop` · [source](../src/app/lua_ui_scripts.cpp) | none (outer gate) | closed |
+| `API.scripts.SetAutorun` | `ok = hs.SetScriptAutorun(name, on): the script in or out of the character's autorun list (false before one).` | `hs.SetScriptAutorun` · [source](../src/app/lua_ui_scripts.cpp) | none (outer gate) | closed |
+| `API.scripts.Stop` | `ok = hs.ScriptStop(name): stops the player's running script; false for one not running (or plugin code).` | `hs.ScriptStop` · [source](../src/app/lua_ui_scripts.cpp) | none (outer gate) | closed |
 
 ## serverManagement
 
