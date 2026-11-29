@@ -482,6 +482,83 @@ A line a script or plugin runs is checked against its permissions before and aft
 compiled plugin's command-line rewrite (`command_line` in its hook table) cannot turn an allowed line into a forbidden
 one.
 
+### Actors
+
+`require('actors')` is MacroQuest's Lua actors module: scripts send each other messages, in one client and between
+the Hailstone clients on the machine. Every script may use it (no permission); what a handler does is held to its
+script's permissions as anything else it does.
+
+| | |
+|---|---|
+| `actors.register([name,] handler)` | A dropbox: the mailbox `lua:<script>` or `lua:<script>:<name>`. `nil` when the mailbox is taken. |
+| `dropbox:send([header,] value [, on_reply])` | Sends `value` from the dropbox. With `on_reply` it is a call: `on_reply(status, message)` gets the reply, or why there is none. |
+| `actors.send([header,] value [, on_reply])` | The same from no dropbox. A call from no dropbox fails at once with `RoutingFailed`, as in MQ. |
+| `dropbox:unregister()` | The mailbox goes. |
+| `handler(message)` | `message()` or `message.content` is the value; `message.sender` the sender's `uuid`, `pid`, `mailbox`, `account`, `server`, `character` and `absolute_mailbox = true`; `message:reply([status,] value)` answers a call; `message:send(value)` sends a new message to the sender. |
+| `actors.ResponseStatus` | `ConnectionClosed` (-1, the client called went away), `NoConnection` (-2, unused), `RoutingFailed` (-3, nothing has the address), `AmbiguousRecipient` (-4, a call matched more than one). |
+| `actors.iter()` | The script's own dropboxes. MQ's walks every script's. |
+
+**The header.** `mailbox`, `absolute_mailbox`, `script`, `uuid`, `pid`, `name`, `account`, `server`, `character`.
+A field left out matches every client, so one send is a tell and a broadcast at once:
+
+- `{}` goes to the same dropbox in every client, the sender's included.
+- `{script = 'x'}` goes to `lua:x`, and `{script = 'x', mailbox = 'm'}` to `lua:x:m`. `{mailbox = 'm'}` goes to
+  `lua:<this script>:m`.
+- `{mailbox = 'lua:x:m', absolute_mailbox = true}` goes to that exact name.
+- `character`, `server` and `account` choose the clients, in any case. `name` names an application, and no client
+  is one.
+
+**Who a client is.** Its login name (the account), the server as the character select screen names it, and the
+character. A client logging in has an empty character until it zones in.
+
+**Mailboxes.** A message goes to the mailbox of that exact name, in any case. A call must also be the only mailbox
+whose name ends with it, and must match exactly one client.
+
+**Values.** Values go as MQ's do:
+
+- numbers as doubles, so 3 arrives as 3.0;
+- booleans and strings unchanged;
+- tables by their string keys and their whole-number keys 0..4294967295.
+
+Other keys, and values that are functions, userdata or threads, are left out. A table that holds itself, or one
+nested deeper than 32 tables, more than 100,000 values or 16 MB, is an error for the send.
+
+**Handlers** run at the start of the script's next pulse, up to 1000 a pulse. A paused script's wait for it to go on.
+A handler cannot wait: `mq.delay` there is an error ("an actor handler cannot wait"). A handler's error is a chat
+line, and the script runs on, as in MQ. `mq.exit` in a handler ends the script.
+
+**Between clients.** Each client publishes on a ZeroMQ socket bound to a free loopback port, and writes a presence
+file, `actors/<uuid>.peer`, holding its process, port, account, server and character. The file is written when the
+client starts and again when one of those changes; nothing rewrites it to say the client is still there.
+
+- **Liveness.** While it runs, a client holds an OS lock on `actors/<uuid>.lock`, which the system lets go when the
+  process ends, a crash included. A `.peer` whose lock no one holds is a client gone: the first client to see it
+  removes both files, and calls waiting on it get `ConnectionClosed`. A client that ends removes its own.
+- **Finding the others.** Every client reads the others' files each second and subscribes to them. There is no hub,
+  so a client that crashes takes only itself out.
+- **Its own thread.** The sockets and the files are handled on a network thread of the client's own. The game's
+  thread only queues messages for it and takes what it received, so a slow disk or a virus scan of the folder
+  cannot hold up a frame. The thread sleeps in ZeroMQ until a message comes or one is queued, waking once a second
+  to read the folder.
+
+**Limits.**
+
+- Only the clients on this machine take part: other machines cannot connect.
+- Any program you run can read the presence files and listen in, as it can read the rest of Hailstone's folder.
+- A message sent before another client has subscribed does not reach it. ZeroMQ connects in the background, within
+  about a second of the new client's first presence file.
+- `hailstone.ini` `actors.network = off` keeps a client's scripts to themselves.
+- A build made with `-DHAILSTONE_ACTORS_ZMQ=OFF` has no mesh at all.
+
+**Hailstone changes** from MQ:
+
+- an empty table arrives as `{}` (MQ's is nil);
+- `unregister` removes the mailbox at once (MQ's lives on until the collector takes the dropbox);
+- a dropbox stays until `unregister` or the script's end, whether or not the script keeps it (MQ's goes when it is
+  collected);
+- the call limits: 10,000 calls waiting for a reply in a client, after which a new call fails with `RoutingFailed`,
+  and 10,000 messages queued for a script (MQ has neither).
+
 ## Lua plugins
 
 The `hailstone` module (`require('hailstone')`, or the global `hailstone`) lets a script extend the client as a

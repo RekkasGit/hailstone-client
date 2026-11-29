@@ -499,6 +499,8 @@ public:
         aenv.script_autoload = config_.get("scripts.autoload").value_or("");
         aenv.connection = [this] { return conn_.get(); };
         aenv.server_name = [this] { return char_view_.server_name; };
+        aenv.actors_network = config_.get("actors.network").value_or("local") != "off";
+        aenv.account_name = [this] { return login_view_.username; };
         aenv.server_profile = [this] { return server_profile_.id; };
         aenv.profile_name = [this] { return server_profile_.name; };
         // The .cfg files' server and character layers (app/autoexec.h): the folders the character's files use.
