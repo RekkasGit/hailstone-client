@@ -1728,10 +1728,13 @@ Other (22), and keeps 99 user colours (User_1..99). Checked: `CChatWindowManager
 - The extended user colours follow the original's rows on the Options Colors page, with Hailstone's defaults; Reset
   Default Colors resets them. `/usercolor` keeps 1..99 (100 a no-op).
 
-- Channel 108, Plugins and Scripts (`game::kChatChannelCode`), is not reached by a colour: a line a plugin or script
-  wrote while its code ran (`plugin::caller_name()` set: `mq.print`, `/echo`, `WriteChatf`, a command's own reply)
-  goes there whatever its colour. Its item is in the Filters menu after System Messages, so the Filters menu's ALL
-  moves it too. It starts on the main window, so nothing moves until the player moves it.
+- Channel 108, Plugins and Scripts (`game::kChatChannelCode`), takes lines written by add-ons through `mq.print`,
+  `/echo`, `WriteChatf` or a command's own reply, whatever their colour. Its item is in the Filters menu after
+  System Messages, so the Filters menu's ALL moves it too. It starts on the main window, so nothing moves until
+  the player moves it.
+- When an add-on sends a message to a channel such as raid, group, guild or say, the client's immediate echo follows
+  the same filter as the command typed by hand. For example, the local echo of an add-on's `/rsay` appears in the
+  sender's raid chat tab. Chat hooks retain the echo's add-on origin.
 
 - A stock server's damage over time ticks (a deliberate difference): EQEmu sends each in `Chat::DotDamage` (325),
   which the original routes to Other, as an OP_FormattedMessage of one of three strings (`zone/attack.cpp`, the buff

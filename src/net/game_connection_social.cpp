@@ -533,11 +533,11 @@ void GameConnection::say_to_channel(std::uint32_t channel, const std::string& te
     // server's copy of our own line is dropped on arrival (msg_new_text).
     const std::string said = expand_chat_text(text);
     send_channel(channel, {}, said);
-    // the echo colours: 307 say, 309 group, 310 guild, 311 ooc, 312 auction, 313 shout (raid has none: 327)
+    // The echo colours: 307 say, 309 group, 310 guild, 311 ooc, 312 auction, 313 shout. Raid shares colour 327.
     std::uint32_t c = color_of_channel(channel);
     std::uint32_t echo_color = c == 256 ? 307 : c >= 258 && c <= 262 ? c + 51 : c;
     if (std::uint32_t echo = game::own_chat_echo(channel))
-        chat(kind_of_channel(channel), fmt_eq(strings_, echo, {said}), 0, echo_color);
+        echo_channel_chat(kind_of_channel(channel), fmt_eq(strings_, echo, {said}), echo_color);
 }
 
 void GameConnection::say_command(const std::string& text) {
@@ -561,7 +561,7 @@ void GameConnection::say_command(const std::string& text) {
     send_channel(8, t->second.name, said);
     std::int32_t graft = 0;
     with_character([&](game::mechanics::Character& ch) { graft = ch.total_effect(0x4b, true, 0, true, true); });
-    if (graft == 0) chat(ChatEvent::Kind::Say, fmt_eq(strings_, 13086, {said}), 0, 0x133);
+    if (graft == 0) echo_channel_chat(ChatEvent::Kind::Say, fmt_eq(strings_, 13086, {said}), 0x133);
 }
 
 void GameConnection::send_tell(const std::string& name, const std::string& text) {
