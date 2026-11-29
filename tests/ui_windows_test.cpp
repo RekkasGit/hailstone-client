@@ -1067,20 +1067,26 @@ TEST_CASE("Modern Player: Always show cast bar keeps the cast row and frame heig
     RolePackRig r("modern", {"player.lua"});
     REQUIRE(r.run(R"lua(
       local load, menuItem, gauge, label = dofile, ui.MenuItem, hs.Gauge, hs.Label
+      castMenuLabel = 'Always show cast bar'
       dofile = function(path)
         local module = load(path)
         if path == 'lib/hud.lua' then
-          local bar = module.T.Bar
+          local bar, text = module.T.Bar, module.T.Text
           module.T.Bar = function(key, x0, y0, x1, y1, scale, fraction, ...)
             if key == 'player.cast' then castTrackDrawn, castFraction = true, fraction end
             return bar(key, x0, y0, x1, y1, scale, fraction, ...)
+          end
+          module.T.Text = function(x, y, value, ...)
+            if value == 'Pulsing' then drewPulsing = true end
+            if value == 'Fixture Song' then drewFixtureSong = true end
+            return text(x, y, value, ...)
           end
         end
         return module
       end
       ui.MenuItem = function(name, checked, ...)
         local clicked = menuItem(name, checked, ...)
-        if name == 'Always show cast bar' then
+        if name == castMenuLabel then
           local x0, y0, x1, y1 = ui.GetItemRect()
           castMenuX, castMenuY, castMenuChecked = (x0 + x1) / 2, (y0 + y1) / 2, checked
         end
@@ -1102,6 +1108,7 @@ TEST_CASE("Modern Player: Always show cast bar keeps the cast row and frame heig
     profile.name = "Soloist";
     profile.class_ = 8;
     r.t.conn.set_profile_for_test(profile);
+    net::GameConnectionTestAccess::state(r.t.conn) = net::ConnectionState::InZone;
     r.t.api->show("PlayerWindow", true);
     auto table = std::make_shared<game::SpellTable>();
     REQUIRE(table->parse(mq_test::spell_line({{0, "717"}, {1, "Fixture Song"}, {13, "600000"}})) == 1);
@@ -1109,7 +1116,8 @@ TEST_CASE("Modern Player: Always show cast bar keeps the cast row and frame heig
     auto& cast = net::GameConnectionTestAccess::spells(r.t.conn).casting;
 
     const auto draw = [&](const char* expected) {
-        REQUIRE(r.run("castTrackDrawn, castFraction, castGaugeRead, castLabel = nil, nil, nil, nil; return true") == "true");
+        REQUIRE(r.run("castTrackDrawn, castFraction, castGaugeRead, castLabel, drewPulsing, drewFixtureSong = nil; "
+                      "return true") == "true");
         r.frames(2);
         CHECK(r.run(expected) == "true");
         const auto* frame = ImGui::FindWindowByName("###modern.PlayerWindow");
@@ -1134,8 +1142,9 @@ TEST_CASE("Modern Player: Always show cast bar keeps the cast row and frame heig
     cast = {};
     CHECK(draw(hidden) == idle_height);
 
-    const auto click_menu = [&](bool checked) {
-        REQUIRE(r.run("castMenuX, castMenuY, castMenuChecked = nil, nil, nil; return true") == "true");
+    const auto click_menu = [&](std::string_view label, bool checked) {
+        REQUIRE(r.run(std::format("castMenuX, castMenuY, castMenuChecked = nil; castMenuLabel = '{}'; return true",
+                                  label)) == "true");
         auto& io = ImGui::GetIO();
         const auto* frame = ImGui::FindWindowByName("###modern.PlayerWindow");
         REQUIRE(frame);
@@ -1159,7 +1168,7 @@ TEST_CASE("Modern Player: Always show cast bar keeps the cast row and frame heig
         r.frames(2);
     };
 
-    click_menu(false);
+    click_menu("Always show cast bar", false);
     CHECK(r.lua->setting("player.alwaysShowCastBar") == "1");
     r.lua->set_character_settings(r.scratch.path() / "character.txt"); // flush the shared settings before reopening
     {
@@ -1172,8 +1181,21 @@ TEST_CASE("Modern Player: Always show cast bar keeps the cast row and frame heig
     cast = {};
     CHECK(draw(empty) == cast_height);
 
-    click_menu(true);
+    click_menu("Always show cast bar", true);
     CHECK(r.lua->setting("player.alwaysShowCastBar") == "0");
+    CHECK(draw(hidden) == idle_height);
+
+    cast.spell = 717;
+    cast.eta_ms = net::GameConnection::now_ms() - 1;
+    cast.song_pulse_start_ms = cast.eta_ms;
+    CHECK(r.run("local id, name = hs.UI.character.PulsingSong(); return id == 717 and name == 'Fixture Song'") == "true");
+    CHECK(draw(hidden) == idle_height);
+    click_menu("Show pulsing bard songs", false);
+    CHECK(r.lua->setting("player.showPulsingSongs") == "1");
+    CHECK(draw("return castTrackDrawn and castFraction == 1 and drewPulsing and drewFixtureSong "
+               "and not castGaugeRead") == cast_height);
+    cast = {};
+    CHECK(r.run("return hs.UI.character.PulsingSong() == nil") == "true");
     CHECK(draw(hidden) == idle_height);
 }
 

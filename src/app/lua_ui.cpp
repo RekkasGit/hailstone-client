@@ -804,6 +804,20 @@ int GaugeValues(lua_State* L) {
     return 3;
 }
 
+// spellId, name = hs.PulsingSong()
+// The local bard's repeating song after the initial cast. Returns nil outside that phase.
+int PulsingSong(lua_State* L) {
+    const auto& host = Impl::of(L).host;
+    const auto* song = host.conn && host.in_game ? host.conn->pulsing_song(net::GameConnection::now_ms()) : nullptr;
+    if (!song) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushinteger(L, song->id);
+    lua_pushstring(L, song->name.c_str());
+    return 2;
+}
+
 // ok = hs.ClickSlot(slot, bagSlot|nil, "left"|"leftheld"|"right"|right-button phase [, outside])
 // The game's slot logic: a left click picks up, drops, swaps or splits (Shift whole stack, Ctrl one; the original
 // on the button's release, HandleLButtonUp), with Alt held it shows the item's display instead (the right button
@@ -3739,7 +3753,7 @@ void UiApi::register_functions(lua_State* L) {
         {"InGame", InGame}, {"UiReady", UiReady}, {"GameState", GameState}, {"Name", Name}, {"SlotName", SlotName},
         {"ClassName", ClassName}, {"ClassNamesRevision", ClassNamesRevision},
         {"Item", Item}, {"ItemIcon", ItemIcon}, {"Money", Money}, {"Label", Label}, {"Gauge", Gauge},
-        {"GaugeValues", GaugeValues},
+        {"GaugeValues", GaugeValues}, {"PulsingSong", PulsingSong},
         {"ClickSlot", ClickSlot}, {"HasSlot", HasSlot}, {"AltCurrencies", AltCurrencies}, {"UiTexture", UiTexture}, {"UiImage", UiImage}, {"UiAnimation", UiAnimation},
         {"ReplaceWindow", ReplaceWindow}, {"WindowPlaced", WindowPlaced}, {"ShowWindow", ShowWindow}, {"WindowButton", WindowButton},
         {"WindowText", WindowText}, {"ChildShown", ChildShown}, {"WindowList", WindowList}, {"ChildArt", ChildArtFn},
@@ -3778,7 +3792,8 @@ void UiApi::register_functions(lua_State* L) {
     // The functions that only read: the rest may change what a window's lists hold, so each drops the lists read
     // this frame (Impl::list) before it runs. A function missing here costs only a list built again.
     static constexpr std::string_view kReads[] = {
-        "InGame", "UiReady", "GameState", "Name", "SlotName", "Item", "ItemIcon", "Money", "Label", "Gauge", "GaugeValues", "HasSlot",
+        "InGame", "UiReady", "GameState", "Name", "SlotName", "Item", "ItemIcon", "Money", "Label", "Gauge", "GaugeValues",
+        "PulsingSong", "HasSlot",
         "AltCurrencies", "UiTexture", "UiImage", "UiAnimation", "ReplaceWindow", "WindowShown", "WindowPlaced", "WindowText", "ChildShown",
         "WindowList", "ChildArt", "GemTint", "GemOverlay", "ButtonCoolDown", "CoolDownColor", "ItemPreviewImage",
         "BuffSlot", "BuffOverlay", "HotButton", "HotButtonFace", "HotButtonChecked", "HotButtonState", "HotButtonInfo", "HotButtonPageInfo",

@@ -1734,6 +1734,7 @@ public:
     void stop_song();
     // BardCastBard for the profile's class: the spell is sung (a song) by this character.
     bool bard_song(const game::SpellData& s) const;
+    const game::SpellData* pulsing_song(std::int64_t now) const;
     // EQPlayer::GetMount for the local player: the mount the link seats it on (game/mounts.h), 0 none.
     std::uint32_t mount_id() const;
     // Cmd_dismount @0x4eac50 (/dismount): frozen (stand state 102) 6159; without a mount 13285; else "Dismounting."
@@ -3375,6 +3376,7 @@ private:
     void spell_message(std::uint32_t eqstr, std::vector<std::string> args = {}, std::uint32_t color = 0);
     // StopSpellCast(3, spell) (kNoSpell: the spell being cast); a bard song goes through bard_song_stopped.
     void stop_spell_cast(std::uint32_t spell = game::kNoSpell);
+    void track_bard_song_pulse();
     // StopSpellCast's bard song part (game_connection_ability_commands.cpp) for `reason` (0 the client's stop).
     void bard_song_stopped(std::uint32_t reason);
     void restart_bard_twist(std::uint8_t reason);
