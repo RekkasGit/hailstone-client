@@ -688,7 +688,7 @@ local COPY_PARTS = {
   { 4, "Chat", "Chat filters and colours" },
   { 8, "Game options", "The Options window's game settings" },
   { 16, "Client settings and keys", "Graphics, sound, mouse and key bindings kept for the character" },
-  { 32, "Scripts", "The Lua scripts started for the character" },
+  { 32, "Lua scripts' autorun", "Which Lua scripts start by themselves for the character (the Scripts window's Autorun); the scripts and their own settings are shared already" },
 }
 local BG_FPS = { { 0, "Each window's own setting" }, { 30, "30 frames a second" }, { 10, "10 frames a second" },
   { 5, "5 frames a second" }, { -1, "Nothing (only the focused window draws)" } }

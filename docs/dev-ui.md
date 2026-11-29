@@ -912,7 +912,7 @@ Hailstone's own login, server select, character select and creation screens, dra
       the started windows' background frame rate; start a crashed window again (three times at most); and open the
       in-game Box Set window.
     - *Copy settings*: one character's window layout, hot buttons and socials, chat, options, client settings and Lua
-      scripts (any of them) to any of the set's other characters, while logged out. Every copy backs up first; Undo
+      scripts' autorun (any of them) to any of the set's other characters, while logged out. Every copy backs up first; Undo
       puts the last one back.
     - *Playing*: the launch below.
 
