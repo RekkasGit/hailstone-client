@@ -188,7 +188,8 @@ picks the binary (default `build/playprobe`) and `LIVE_SMOKE_LOGS` the log folde
   of reach is tried again beside the guard, up to 3 trades in all.
 - `combat.quest`: `#spawn` an NPC and give it an item to drop (`#npcloot add`), kill it with auto attack and loot
   the item. The melee step passes only when the server reports our hits (OP_Damage from us to it, or the killing
-  blow in OP_Death) and it dies.
+  blow in OP_Death) and it dies. An NPC flees at low HP faster than the runner's `#goto` can follow, so one that
+  runs after our hits landed is finished with `#damage` beside it.
 - `spells.quest`: clear the buffs (`#nukebuffs`), memorize Courage, cast it on ourselves, see the buff arrive and
   click it off (OP_BuffRemoveRequest, answered by the server); memorize Yaulp, cast it and wait for the server's fade
   (OP_Buff, about 24 s on); memorize Strike and cast it on a spawned NPC. A cast passes when the server lands the

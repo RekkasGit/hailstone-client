@@ -35,7 +35,7 @@
 //   expect-at SLOT SUB ITEMID   possessions slot SLOT (bag slot SUB, -1 the slot itself) holds ITEMID (0: empty)
 //   melee NAME          near NAME, then auto attack it (facing it, following it) until it dies: checks that our hits
 //                       landed (OP_Damage from us to it, or OP_Death's killing blow) and it died; reports the lowest
-//                       HP the server showed
+//                       HP the server showed; one that flees after our hits landed is finished with #damage
 //   memorize SPELLID GEM   memorizes SPELLID from the book into gem GEM (1-based), forgetting it first where it is
 //                       already memorized, so the memorize always runs: checks that the gem holds it
 //   cast GEM [NAME]     casts gem GEM on NAME (near it first) or, without one, on ourselves: checks that the server
@@ -683,9 +683,17 @@ private:
         glm::vec3 d = foe.position - pos_;
         d.z = 0.0f;
         if (glm::length(d) > 10.0f) {
-            // It moved off (an NPC flees at low HP): go beside it again.
+            // It moved off (an NPC flees at low HP): go beside it again. Once our hits have landed, chasing it
+            // proves nothing more and a #goto lags its run (a 60 HP dummy fled at 22% and outran the step's 120 s),
+            // so finish it with #damage there, which leaves the corpse in reach for a loot step.
             moved_ = false;
             conn.say(goto_text(foe.position + glm::vec3(3.0f, 0.0f, 0.0f)));
+            if (hits_ > 0) {
+                std::printf("  QUEST: %s fled after %d hits; finishing it with #damage\n", name.c_str(), hits_);
+                conn.set_auto_attack(false);
+                conn.set_target(target_);
+                conn.say("#damage 2000000000");
+            }
             phase_ = 4;
             return;
         }
