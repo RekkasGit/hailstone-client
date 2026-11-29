@@ -237,3 +237,49 @@ TEST_CASE("item moves while casting: nothing leaves a slot but the cursor during
     CHECK_FALSE(conn.inventory().cursor());
     CHECK(conn.inventory().at(empty_slot));
 }
+
+TEST_CASE("item moves while casting: with cast_put_down off, every slot click does nothing, as in RoF2") {
+    std::uint8_t player_class = 2;
+    bool song = false;
+    SUBCASE("a cleric's spell") {}
+    SUBCASE("a bard's song") {
+        player_class = 8;
+        song = true;
+    }
+    constexpr std::uint32_t kSpell = 6810;
+    MockConfig config = MockConfig::standard();
+    config.characters[0].class_ = player_class;
+    config.characters[0].inventory.push_back(item(13005, "Potion", 25, "0000000000000020"));
+    Rig rig(std::move(config));
+    auto& conn = rig.conn;
+    REQUIRE(rig.to_zone());
+    clear_cursor_coin(conn);
+    conn.set_cast_put_down(false);
+    auto table = std::make_shared<game::SpellTable>();
+    REQUIRE(table->parse(spell_line({{0, std::to_string(kSpell)}, {1, "Test Verse"}, {111, "10"}})) == 1);
+    conn.set_spell_table_for_test(table);
+    const net::ItemSlot potion_slot = net::ItemSlot::possessions(25);
+    const net::ItemSlot empty_slot = net::ItemSlot::possessions(26);
+
+    // Picked up before the cast.
+    conn.click_slot(potion_slot, false, false);
+    REQUIRE(rig.until([&] { return moves(rig) == 1; }));
+    REQUIRE(conn.inventory().cursor());
+    A::spells(conn).casting.spell = kSpell;
+    while (conn.poll_chat()) {}
+    conn.click_slot(empty_slot, false, false);
+    rig.run_for(std::chrono::milliseconds(50));
+    if (!song) {
+        // CInvSlot::HandleLButtonUp @0x695670: the put-down does nothing either, and says nothing.
+        CHECK(moves(rig) == 1);
+        CHECK(conn.inventory().cursor());
+        CHECK_FALSE(conn.inventory().at(empty_slot));
+        CHECK_FALSE(conn.poll_chat());
+        A::spells(conn).casting.spell = game::kNoSpell;
+        conn.click_slot(empty_slot, false, false);
+    }
+    // A bard's song lets it through (BardCastBard @0x432960); after the cast, it goes down.
+    REQUIRE(rig.until([&] { return moves(rig) == 2; }));
+    CHECK_FALSE(conn.inventory().cursor());
+    CHECK(conn.inventory().at(empty_slot));
+}

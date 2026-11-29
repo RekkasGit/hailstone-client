@@ -503,6 +503,13 @@ public:
     // Hailstone (option cast_animation_fallback): the added proc cast stage's animation for a spell without a
     // casting animation (game::spell_cast_animation).
     void set_cast_animation_fallback(bool on) { cast_animation_fallback_ = on; }
+    // Hailstone (option pack_stacks_first): auto_inventory tops up the part stacks in the packs before an empty worn
+    // slot, a deliberate difference from RoF2 (see top_up_pack_stacks). Off: RoF2's order.
+    void set_pack_stacks_first(bool on) { pack_stacks_first_ = on; }
+    // Hailstone (option cast_put_down): while a spell that is not a bard song is cast, a slot click may still put
+    // down or swap the cursor item and only a pickup is refused, with a line (move_blocked_by_cast), a deliberate
+    // difference from RoF2. Off: RoF2's, every left click on a slot does nothing then, silently (click_slot).
+    void set_cast_put_down(bool on) { cast_put_down_ = on; }
     void reground() { world_.reground(); }
     // The player's FeetWet (+0xa1), BodyWet (+0xa2) and fly mode (Spawn::local_fly_mode) from this frame's
     // movement, on its spawn.
@@ -3678,6 +3685,8 @@ private:
     bool attack_until_xtarget_clear_ = false;
     bool fast_camp_ = false;
     bool cast_animation_fallback_ = true; // set_cast_animation_fallback
+    bool pack_stacks_first_ = true; // set_pack_stacks_first
+    bool cast_put_down_ = true; // set_cast_put_down
     // The spell whose landing animation the zone was last told of (OP_Animation), and until when (now_ms()) a landing
     // of it on another target sends none: an area spell or a group song lands on each target with an OP_Action of its
     // own, and the animation is one.

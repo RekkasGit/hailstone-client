@@ -791,6 +791,8 @@ worn stacks, then an empty worn slot, and only then calls PcZoneClient_AutoInven
 the stacks in the general slots in slot order, then in each bag that takes the item (merging only, @0x7e58a0, repeated
 by @0x7e5ee0 while a merge was partial), before it looks for a free general slot and then a free bag slot. So arrows
 with an empty ammo slot and a part stack in a quiver fill the ammo slot in RoF2 and top up the quiver in Hailstone.
+The option `pack_stacks_first` (hailstone.ini `game.pack_stacks_first`, Options > General "Auto-inventory Fills Pack
+Stacks First", on by default) switches it: off, the steps run in RoF2's order (1, 3, 2, 4).
 
 Each top-up is OP_MoveItem {cursor, slot, count moved}, which EQEmu's SwapItem merges; the last move is a whole one
 (count 0). Without a free slot what is left stays on the cursor, and `/autoinventory` says eqstr 5290.
@@ -808,6 +810,12 @@ the player's own bard song (`bard_song`), no OP_MoveItem goes out from a slot ot
 `spellend_timer` runs and the spell is not a bard song). A pickup says "You can't pick up items while casting."
 (Hailstone's line); a split, a stack merge or a move made for the player (sort, scripts) does nothing. A drop or swap
 from the cursor goes on, unlike RoF2's, as does OP_MoveMultipleItems, which EQEmu does not test.
+
+The option `cast_put_down` (hailstone.ini `game.cast_put_down`, Options > General "Put Down Items While Casting", on
+by default) switches the slot click: off, `click_slot` does RoF2's test first and a left click on any slot it handles
+(a pickup, a put-down or swap, a trade or a corpse slot) does nothing, silently, during such a cast
+(`bard_cast_bard` on the player's class). The right click (`right_click_item_original`) already has RoF2's test in
+RoF2's place, after the Alt preview and the bazaar route. Moves made for the player keep the guard above either way.
 
 #### Server moves
 

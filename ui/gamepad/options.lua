@@ -402,18 +402,26 @@ local PAGES = {
   end },
   { "Game", function()
     local rows = {}
+    -- A third field true marks a Hailstone extension (Modern's tooltip for it starts "Hailstone:"): the tag after its
+    -- label.
     for _, o in ipairs({ { "Anonymous", "anonymous" }, { "Roleplaying", "roleplaying" }, { "Show my helm", "show_helm" },
         { "Autosplit coin", "loot_autosplit" }, { "Guild invites", "guild_invites" }, { "Confirm Loot All", "loot_all_confirm" },
         { "Fast item destroy", "fast_item_destroy" }, { "Pet window pops up", "pet_window_popup" },
-        { "Auto-duck", "allow_auto_duck" }, { "Auto-stand", "allow_auto_stand" }, { "Ride while illusioned", "illusion_mounts" },
-        { "Proc cast animations", "cast_animation_fallback" },
+        { "Auto-duck", "allow_auto_duck" }, { "Auto-stand", "allow_auto_stand" },
+        { "Ride while illusioned", "illusion_mounts", true },
+        { "Proc cast animations", "cast_animation_fallback", true },
+        { "Auto-inventory fills pack stacks first", "pack_stacks_first", true },
+        { "Put down items while casting", "cast_put_down", true },
         { "Use tell windows", "use_tell_windows" },
-        { "Attack until XTarget clear", "attack_until_xtarget_clear" },
-        { "Auto Target Attackers", "auto_target_xtarget" }, { "Face target on attack", "face_on_attack" },
+        { "Attack until XTarget clear", "attack_until_xtarget_clear", true },
+        { "Auto Target Attackers", "auto_target_xtarget", true }, { "Face target on attack", "face_on_attack", true },
         { "Red-con attack guard", "red_con_attack_guard" },
-        { "Fast camp", "fast_camp" } }) do
+        { "Fast camp", "fast_camp", true } }) do
       local x = optionRow(o[1], o[2], "bool")
-      if x then rows[#rows + 1] = x end
+      if x then
+        x.ext = o[3] == true
+        rows[#rows + 1] = x
+      end
     end
     local x = optionRow("Loot No Drop items", "loot_no_drop", { "Always", "Not usable", "Never" })
     if x then rows[#rows + 1] = x end
