@@ -322,6 +322,9 @@ add_library(hailstone_engine STATIC
   src/core/asset_folder_choice.cpp
   src/core/server_profile.cpp
   src/core/character_files.cpp
+  src/core/box_sets.cpp
+  src/core/box_status.cpp
+  src/core/character_copy.cpp
   src/core/character_import_source.cpp
   src/core/character_import_transaction.cpp
   src/core/atomic_file.cpp
@@ -356,6 +359,8 @@ add_library(hailstone_engine STATIC
   src/app/bug_report.cpp
   src/app/startup_error.cpp
   src/app/login_launch.cpp
+  src/app/box_launcher.cpp
+  src/app/client_app_box.cpp
   src/app/login_token_session.cpp
   src/app/updater.cpp
   src/app/update_install.cpp
@@ -1203,7 +1208,8 @@ if(HAILSTONE_BUILD_TESTS)
     tests/mq_combat_test.cpp
     tests/automation_test.cpp
     tests/autoexec_test.cpp
-    tests/box_refocus_test.cpp
+    tests/box_launcher_test.cpp
+    tests/box_sets_test.cpp
     tests/mq_lua_test.cpp
     tests/mq_script_path_test.cpp
     tests/mq_event_pattern_test.cpp
@@ -1250,6 +1256,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/layout_extras_test.cpp
     tests/settings_files_test.cpp
     tests/character_files_test.cpp
+    tests/character_copy_test.cpp
     tests/character_import_source_test.cpp
     tests/character_import_transaction_test.cpp
     tests/character_import_test.cpp

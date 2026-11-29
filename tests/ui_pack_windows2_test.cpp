@@ -844,14 +844,38 @@ end
                 appear("settings");
                 CHECK(shown("###modern.pregame.login.settings"));
             }
-            // The box set: the ticked account (its password saved, a keyring there) is ready to play.
+            // The box set: the old ticks made the first set; its account (its password saved, a keyring there) is
+            // ready to play. Each tab draws, and so does a launch's.
             appear("none");
             appear("boxset");
             if (modern) CHECK(shown("###modern.pregame.login.boxset"));
+            REQUIRE(login.box.sets.sets.size() == 1);
+            CHECK(login.box.sets.sets[0].name == "Box set");
             CHECK(ui::box_ready(login));
-            click(modern ? "Play 1 account###loginbox" : "##loginbox");
-            CHECK(s.host.login_action == static_cast<int>(ui::LoginAction::LoginBox));
+            click(modern ? "Play Box set (1)###loginbox" : "##loginbox");
+            CHECK(s.host.login_action == static_cast<int>(ui::LoginAction::BoxPlay));
             s.host.login_action.reset();
+            if (modern)
+                for (const char* tab : {"boxoptions", "boxcopy"}) {
+                    appear("none");
+                    appear(tab);
+                    CHECK(shown("###modern.pregame.login.boxset"));
+                }
+            ui::BoxLaunchView launch;
+            launch.set = "Box set";
+            launch.queued = true;
+            launch.rows = {{"first", "Bob", "World One", "", "inWorld", "", true, true, 1},
+                           {"second", "Cid", "World Two", "tanks", "crashed", "Closed with error 3", false, false, 1},
+                           {"third", "", "", "", "waiting", "", false, false, 0}};
+            s.host.box_launch = &launch;
+            appear("none");
+            appear(modern ? "boxset" : "boxlaunch");
+            CHECK(seen(modern ? "Stop" : "##blstop"));
+            click(modern ? "Stop" : "##blstop");
+            REQUIRE(s.host.box_launch_action);
+            CHECK(s.host.box_launch_action->first == static_cast<int>(ui::BoxLaunchAction::Stop));
+            s.host.box_launch_action.reset();
+            s.host.box_launch = nullptr;
 
             // An error offers its fix: no server answered, the server's settings.
             appear("none");
@@ -2015,7 +2039,7 @@ local rows = {
   "Alternate Advancement", "Buffs", "Short Duration Buffs", "Buffs (Short Duration)", "Leadership", "Skills",
   "Blocked Buffs", "Blocked Pet Buffs", "Auras",
   "Miscellaneous", "Bazaar Search", "Barter Search", "Tribute", "PvP Stats", "Mail", "Mercenaries",
-  "Inventory", "Options", "Help", "Everquest Help", "Lua Scripts", "Web Browser", "Report a Bug", "Camp & Quit",
+  "Inventory", "Options", "Help", "Everquest Help", "Box Set", "Lua Scripts", "Web Browser", "Report a Bug", "Camp & Quit",
   "Marketplace", "Real Estate", "Manage", "Plot Search", "Real Estate Items", "Plugins",
 }
 local missing = {}

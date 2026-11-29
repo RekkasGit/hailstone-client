@@ -67,6 +67,8 @@ hailstone/
     plugin_approvals.txt     the player's answers to the server's compiled plugins, by SHA-256 (plugin/consent.h;
                              docs/plugins.md "The server's compiled plugins ask first"); never the server's to write
     server_files.txt         the files downloaded from the server: SHA-256, size, path (net/server_files.h)
+    boxsets.ini              the server's box sets, their options and characters (core/box_sets.h; "Box sets" below)
+    copy-backups/<stamp>/    what each copy of a character's settings replaced, for its Undo (core/character_copy.h)
     .download/               a download that has not finished; moved into place when every file has come
     maps/                    map edits made on this server, for all its worlds; maps added by hand for it
     zone_links.txt           how the zones connect, for the map's zone finder: "s <from> <to>" from the server's
@@ -119,7 +121,8 @@ hailstone/
                              the compiled Vulkan pipelines, cache/navmesh/<server>/<zone>.navmesh the zones'
                              navigation meshes (docs/navigation.md), cache/terrain/<server>/<zone>.bin the land's
                              worn terrain round a zone (docs/graphics.md "Horizon hills"; the viewer's under
-                             cache/terrain/viewer/). Up to 0.7 the neighbour zones, the world atlas and the distant
+                             cache/terrain/viewer/), cache/box/<server>/ a running box set's status and command files
+                             ("Box sets" below). Up to 0.7 the neighbour zones, the world atlas and the distant
                              copies kept cache/horizon/, cache/atlas/ and cache/proxies/ here; nothing reads them
                              now, and they are not removed (delete them by hand, or the whole cache/)
     assets/v1/pfs/           the shared asset cache, when on ("Shared archive memory" below)
@@ -643,6 +646,36 @@ item icons, the game menu and spell particles. Zones read their files as they lo
 The server list shows each world's name and whether it can be joined, never its player count: no UI pack is given the
 count (`hs.ServerSelect`). A test login's transient profile keeps a `worlds.ini` too, but no `server.ini`, so it stays
 out of the list.
+
+#### Box sets
+
+A server keeps any number of box sets in `servers/<profile>/boxsets.ini` (`core/box_sets.h`): `[Boxsets] last=` the
+set the screen shows, and a `[Set:<name>]` section per set with `pacing` (`ready` or `delay`), `delay` (seconds, at most
+600), `max_loading` (1 to 64), `launcher`, `arrange`, `background_fps` (0 the window's own setting, -1 paused) and
+`relaunch`, then `entryN=account|world|character|tag|flags` in order (`flags` holds `off` and `min`). A set has at
+most 512 entries. No password is ever in the file or in an export: each account's password stays in the system
+keyring. Until the file is first written, the accounts ticked for the old single box set (each account's `box` in `server.ini`) show
+as one set called "Box set".
+
+While a set plays, the window that started it and each window it started talk through files in
+`cache/box/<server>/`:
+
+- `<account>.status`: `[Box] state, character, note, beat`, written by the started window when its state changes and
+  every 5 seconds (`core/box_status.h`). A status older than 20 seconds counts as gone.
+- `<account>.cmd`: `focus` or `quit` from the starting window, read and removed once.
+
+A copy of a character's settings (the Box set's Copy settings) backs up every file it replaces or adds first, under
+`servers/<profile>/copy-backups/<date>-<time>/`, with a `manifest.txt` naming the characters written and their files.
+Undo puts the last copy's files back and removes the ones it added. The parts and their files are:
+
+| Part | Files |
+|---|---|
+| Window layout | `UI.ini`, `hailstone-windows.ini`, `ui-<pack>.txt` |
+| Hot buttons and socials | `hotbuttons.ini`, `HB_<n>.ini` |
+| Chat | `chat.ini` |
+| Options | `options.ini` |
+| Client settings and keys | the character's `hailstone.ini` |
+| Lua scripts | `scripts.ini` |
 
 #### Deleting a server
 
