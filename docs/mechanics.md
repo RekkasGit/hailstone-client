@@ -586,9 +586,9 @@ OP_DisciplineTimer; the client never starts a stock timer itself.
 /discipline, the combat abilities window and hot buttons all call doCombatAbility through its address, so a server
 extension's `before_combat_ability` / `after_combat_ability` hooks run for each (for example reuse timers past 20).
 
-Reuse is shared by timer id, id 0 included: a timer marks every ability using that id. Ability tiles and discipline
-hot buttons show a faded red fill and a seconds countdown from that shared deadline; a shorter ability's overlay
-stays full until the shared wait fits its own reuse (a presentation fix).
+Reuse is shared by timer id, id 0 included: a timer marks every ability using that id. The Combat Abilities window
+shows a faded red fill and a countdown. Discipline hot buttons show a compact countdown from the same deadline.
+A shorter ability's overlay stays full until the shared wait fits its own reuse (a presentation fix).
 
 While a discipline is active, gauge 26 gives remaining ticks x 1000 / `CharacterZoneClient::SpellDuration`(spell,
 level, false), 0 when that is not positive, capped at 1000. Checked: gauge 26 helper @0x761600,

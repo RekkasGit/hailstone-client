@@ -5,6 +5,77 @@
 
 #include "ui_pack_session.h"
 
+TEST_CASE("UI packs: hotbar cooldown labels switch from minutes to rounded hours") {
+    const auto ui_source = fs::path(__FILE__).parent_path().parent_path() / "ui";
+    constexpr std::pair<int, std::string_view> cases[] = {
+        {999, ""}, {1000, "1"}, {59'000, "59"}, {60'001, "2m"},
+        {7'199'999, "120m"}, {7'200'000, "2h"}, {8'999'999, "2h"}, {9'000'000, "3h"},
+        {1341 * 60'000, "22h"}, {1394 * 60'000, "23h"},
+    };
+    for (const auto& [pack, entry, screen, window_name] : {
+             std::tuple{"modern", "hotbuttons.lua", "HotButtonWnd", "Hotbuttons###modern.HotButtonWnd"},
+             std::tuple{"gamepad", "hotbars.lua", "HotButtonWnd2", "Hot Bar 2"},
+             std::tuple{"gamepad", "crossbar.lua", "HotButtonWnd", "Cross Hotbar"}}) {
+        CAPTURE(std::string_view(entry));
+        test::ScratchDir scratch("ui_pack_hotbar_cooldown_labels");
+        const auto dir = scratch.path();
+        fs::create_directories(dir / "game");
+        fs::copy(ui_source / pack, dir / pack, fs::copy_options::recursive);
+        std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+        auto& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        Config gamepad_config;
+        app::Gamepad gamepad(gamepad_config, {});
+        Session s(dir, pack);
+        s.host.gamepad = &gamepad;
+        s.lua.set_entry_scripts({entry});
+        REQUIRE(s.lua.set_setting("hud.pos.HotButtonWnd", "160,230"));
+        s.api.show(screen, true);
+        auto* lua = s.lua.state();
+        lua_pushstring(lua, screen);
+        lua_setglobal(lua, "cooldownScreen");
+        const auto setup = luaL_dostring(lua, R"lua(
+            cooldownLeft, cooldownLabel = 0, ''
+            local info, setting, draw = hs.HotButtonInfo, hs.HotBarSetting, ui.DrawText
+            hs.HotButtonInfo = function(window, id, ...)
+                local value = info(window, id, ...)
+                if window == cooldownScreen and id == 'HB_Button1' then
+                    value.kind, value.label, value.cooldown, value.left = 'item', '', 0.5, cooldownLeft
+                end
+                return value
+            end
+            hs.HotBarSetting = function(bar, name)
+                if name == 'ShowSpinner' then return false end
+                return setting(bar, name)
+            end
+            ui.DrawText = function(x, y, r, g, b, a, text, ...)
+                if text:match('^%d') then cooldownLabel = text end
+                return draw(x, y, r, g, b, a, text, ...)
+            end
+        )lua");
+        INFO((setup == LUA_OK ? "" : lua_tostring(lua, -1)));
+        REQUIRE(setup == LUA_OK);
+        s.frames(3);
+        const auto* window = ImGui::FindWindowByName(window_name);
+        REQUIRE(window);
+        REQUIRE(window->Active);
+        for (const auto& [remaining, label] : cases) {
+            CAPTURE(remaining);
+            lua_pushinteger(lua, remaining);
+            lua_setglobal(lua, "cooldownLeft");
+            lua_pushliteral(lua, "");
+            lua_setglobal(lua, "cooldownLabel");
+            s.frames(1);
+            lua_getglobal(lua, "cooldownLabel");
+            REQUIRE(lua_isstring(lua, -1));
+            CHECK(std::string_view(lua_tostring(lua, -1)) == label);
+            lua_pop(lua, 1);
+        }
+        CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+    }
+}
+
 TEST_CASE("UI packs (modern): live hotbar resize settles with a stationary pointer and preserves layout ownership") {
     const auto source = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
     test::ScratchDir scratch("ui_pack_hotbar_live_resize");
