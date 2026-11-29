@@ -167,6 +167,7 @@ add_library(hailstone_engine STATIC
   src/plugin/native_nameplates.cpp
   src/plugin/world_geometry.cpp
   src/render/world_geometry_renderer.cpp
+  src/render/world_decal_renderer.cpp
   src/plugin/plugin_tcp.cpp
   src/plugin/ui_bridge.cpp
   src/plugin/lua_value.cpp
@@ -857,6 +858,8 @@ hailstone_add_shaders(hailstone_shaders
   shaders/spell_fx.frag
   shaders/target_ring.vert
   shaders/target_ring.frag
+  shaders/world_decal.vert
+  shaders/world_decal.frag
   shaders/world_geometry.vert
   shaders/world_geometry.frag
   shaders/underwater.vert

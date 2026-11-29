@@ -542,8 +542,17 @@ const std::vector<plugin::OwnedWorldBatch>& Automation::world_batches() const {
     return impl_->plugins ? impl_->plugins->world_batches() : empty;
 }
 
+const std::vector<plugin::OwnedWorldDecal>& Automation::world_decals() const {
+    static const std::vector<plugin::OwnedWorldDecal> empty;
+    return impl_->plugins ? impl_->plugins->world_decals() : empty;
+}
+
 void Automation::world_recorded(std::size_t batch, std::uint32_t vertices) {
     if (impl_->plugins) impl_->plugins->world_recorded(batch, vertices);
+}
+
+void Automation::world_decal_recorded(std::size_t index) {
+    if (impl_->plugins) impl_->plugins->world_decal_recorded(index);
 }
 
 void Automation::world_finish(bool submitted, bool presented) {

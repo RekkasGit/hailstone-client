@@ -30,6 +30,7 @@
 #include "app/server_links.h"
 #include "app/world_geometry_queries.h"
 #include "render/world_geometry_renderer.h"
+#include "render/world_decal_renderer.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1605,6 +1606,8 @@ private:
     assets::CharacterArchiveCache characters_{true};
     std::unique_ptr<render::ActorRenderer> actor_renderer_; // character models; boxes for the rest
     std::unique_ptr<render::WorldGeometryRenderer> world_geometry_renderer_;
+    std::unique_ptr<render::WorldDecalRenderer> world_decal_renderer_;
+    std::vector<std::size_t> world_decals_recorded_;
     std::uint32_t world_epoch_ = 1, world_collision_revision_ = 1, world_floor_generation_ = 0;
     std::uint64_t world_animation_time_ = 0;
     WorldSceneKey world_scene_;
