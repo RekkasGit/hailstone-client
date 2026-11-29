@@ -273,6 +273,7 @@ struct Script {
     int press_commands = 0;
     bool face_eval = false;                              // the face runs: no commands
     std::vector<std::string>* dry = nullptr;             // a dry run: the commands are noted here, not sent
+    const Context* dry_context = nullptr;                // the dry run's TLO reads without window actions
     std::uint32_t presses = 0;
     ButtonFace face;
     std::int64_t face_at = 0;

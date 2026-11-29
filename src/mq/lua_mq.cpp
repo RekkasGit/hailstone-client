@@ -194,7 +194,10 @@ int l_setmetatable(lua_State* L) {
     return lua_gettop(L);
 }
 
-const Context& ctx_of(lua_State* L) { return Script::of(L).host->env.context(); }
+const Context& ctx_of(lua_State* L) {
+    const Script& script = Script::of(L);
+    return script.dry_context ? *script.dry_context : script.host->env.context();
+}
 
 const Registry& reg_of(lua_State* L) { return *Script::of(L).host->env.registry; }
 
@@ -2703,7 +2706,10 @@ ButtonDryRun ScriptHost::dry_run_button(const ButtonPress& p) {
     s->press_commands = out.rules.press_commands;
     s->commands_left = out.rules.mode == plugin::ButtonMode::Press && out.rules.press_commands > 0 ? out.rules.press_commands : -1;
     s->runaway_ms = kPressMs;
+    Context dry_context = m.env.context();
+    dry_context.window_act = {};
     s->dry = &out.lines;
+    s->dry_context = &dry_context;
     ++s->busy;
     {
         plugin::CallerScope scope(s->caps, s->name);
@@ -2721,6 +2727,7 @@ ButtonDryRun ScriptHost::dry_run_button(const ButtonPress& p) {
     }
     --s->busy;
     s->dry = nullptr;
+    s->dry_context = nullptr;
     s->commands_left = -1;
     s->runaway_ms = s->host->runaway_ms();
     s->caps = caps;
