@@ -540,7 +540,7 @@ Everything is checked before anything is written; any failure refuses the whole 
 | The name | not another add-on's, not already in `scripts/` or `plugins/`, not `config` for a script; see the note below |
 | The client | `min_client` against `release_version()`; a plugin, a tool or an upscaler needs a package for `update_platform()` |
 | The signature | unsigned add-ons are refused when `addons.allow_unsigned` is off |
-| The package | its size and SHA-256 against the manifest (a larger download is cut off at once) |
+| The package | its size and SHA-256 against the manifest (a larger download is cut off at once); the manifest's size at most what the kind may unpack to plus 16 MiB for the zip's headers, so a manifest cannot fill the disk |
 | The zip | `core/zip_read`: names that stay in the folder, the zip-bomb cut-off, CRC-32; at most 4096 files and 64 MiB (a script) or 512 MiB (a plugin, a tool or an upscaler) unpacked; no two names that differ only in case |
 | What it holds | what a server may send into the same folder; see the note below |
 | The Lua | every `.lua` compiles as text (`luaL_loadbufferx(..., "t")`, not run): syntax errors and precompiled chunks are refused at the install |

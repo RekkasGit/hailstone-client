@@ -34,8 +34,8 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr std::size_t kMaxFiles = 4096;
-constexpr std::uint64_t kMaxScriptBytes = 64ull * 1024 * 1024;   // all of a script's files, unpacked
-constexpr std::uint64_t kMaxPluginBytes = 512ull * 1024 * 1024;  // all of a plugin's files, unpacked
+constexpr std::uint64_t kMaxScriptBytes = kAddonMaxScriptBytes; // all of a script's files, unpacked
+constexpr std::uint64_t kMaxPluginBytes = kAddonMaxPluginBytes; // all of a plugin's files, unpacked
 constexpr std::uint64_t kMaxLuaFile = 4ull * 1024 * 1024;        // one Lua file, read whole to compile it
 constexpr std::uint64_t kMaxLibrary = 256ull * 1024 * 1024;      // the plugin's library, read whole for its header
 constexpr std::string_view kRegistryHeader = "hailstone-addons 1";
