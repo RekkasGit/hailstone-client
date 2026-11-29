@@ -777,6 +777,28 @@ A drop on a worn slot then checks the class only (6611). An Attuneable item with
 `can_use_item`: class, then deity 6857, level 136, race 6856 (skipped for type 20), prestige; refusals print for a
 player. Auto-inventory equips only what passes it.
 
+Auto-inventory (`GameConnection::auto_inventory`, AutoInventoryCursorItem @004fe090; `/autoinventory`, the doll, the
+Auto button):
+
+1. A stack tops up the worn slots holding the same item that take it (class check), in slot order.
+2. Hailstone: it then tops up the stacks of the same item (`game::can_stack_with`) in general slots 23..32, then in
+   each bag that takes it (`bag_fit`), slot by slot; a full stack is skipped. The original's step here is not
+   confirmed (docs/unknowns.md); the order is the bank's (CBankWnd_AutoBankCursor).
+3. A common item that is not an unattuned Attuneable goes into the first empty worn slot that takes it.
+4. Else the first free general slot, else the first free slot of a bag with room.
+
+Each top-up is OP_MoveItem {cursor, slot, count moved}, which EQEmu's SwapItem merges; the last move is a whole one
+(count 0). Without a free slot what is left stays on the cursor, and `/autoinventory` says eqstr 5290.
+
+#### Item moves while casting
+
+Hailstone's (`GameConnection::move_blocked_by_cast`): while a spell is being cast that is not the player's own bard
+song (`bard_song`), no OP_MoveItem goes out from a slot other than the cursor. EQEmu's `Handle_OP_MoveItem` kicks a
+player for one ("Inventory desync": a source of server slot 0..32 or above 39 while `spellend_timer` runs and the spell
+is not a bard song). A pickup says "You can't pick up items while casting."; a split, a stack merge or a move made for
+the player (sort, scripts) does nothing. A drop or swap from the cursor goes on, as does OP_MoveMultipleItems, which
+EQEmu does not test. Whether the original refuses these moves is not confirmed (docs/unknowns.md).
+
 #### Server moves
 
 - `plan_move_item_apply`: a server OP_MoveItem moves only Possessions <-> Possessions: a swap, MoveItemCount onto a
@@ -1183,6 +1205,8 @@ Also Hailstone's own: selected rows can be sold, donated as tribute, destroyed o
   code sees or can answer, so it appears even when an interface draws no ConfirmationDialogBox and no script can press
   its Yes. Options' Fast Item Destroy skips the client's
   question, as it does the single item's.
+- A job that stops with its own item on the cursor puts it back whole in the slot it came from while that slot is free
+  (so a late tribute answer still finds its serial); anything else on the cursor is auto-inventoried.
 
 The window shows beforehand how many items each action takes. A job stops, with a chat line and the cursor put away,
 if the items change under it. The selection records each item's ID, serial and quantity, which must still match, so a

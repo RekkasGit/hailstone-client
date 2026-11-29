@@ -535,6 +535,7 @@ void GameConnection::refresh_instrument_state() {
 bool GameConnection::move_item(const ItemSlot& from, const ItemSlot& to, std::uint32_t count) {
     // CInvSlotMgr::MoveItem @00698d80: swap locally, then tell the server. MoveItem itself plays nothing; the
     // item-moved wave belongs to its callers (item_moved_sound).
+    if (move_blocked_by_cast(from, to)) return false;
     if (!inventory_.swap(from, to)) return false;
     // Hailstone: an item this swap leaves on the cursor is the player's own pickup.
     if ((from.same(cursor_slot()) || to.same(cursor_slot())) && inventory_.cursor())
@@ -560,6 +561,17 @@ bool GameConnection::move_item(const ItemSlot& from, const ItemSlot& to, std::ui
         }
     }
     return true;
+}
+
+bool GameConnection::move_blocked_by_cast(const ItemSlot& from, const ItemSlot& to) const {
+    // Hailstone: EQEmu's Client::Handle_OP_MoveItem kicks the player ("Inventory desync") for an OP_MoveItem whose
+    // source is not the cursor (server slots 0..32, or above 39: bags, bank, world) while a spell that is not a bard
+    // song is being cast. Its OP_MoveMultipleItems has no such test. Whether the original client refuses these moves
+    // itself is not traced (docs/unknowns.md), so the client never sends one: the safe side of the server's test
+    // (any cast that is not our own bard song counts).
+    if (!spells_.casting.casting() || from.same(to) || from.same(cursor_slot())) return false;
+    const game::SpellData* s = spell_table_ ? spell_table_->get(spells_.casting.spell) : nullptr;
+    return !(s && bard_song(*s));
 }
 
 void GameConnection::item_moved_sound(SoundCue::Context context) {
@@ -624,6 +636,11 @@ void GameConnection::click_slot(const ItemSlot& slot, bool shift, bool ctrl) {
     if (!held) {
         // Pick up (step 4).
         if (!there) return;
+        if (move_blocked_by_cast(slot, cursor)) {
+            // Hailstone's own line (the original's answer, if it has one, is not traced: docs/unknowns.md).
+            chat(ChatEvent::Kind::System, "You can't pick up items while casting.");
+            return;
+        }
         if (there->stackable()) {
             // CQuantityWnd::Open(max = min(StackCount, MaxStackSize), start max, min 0, useKeys)
             // (game/quantity_dialog.h): Shift takes all, Ctrl one, a stack of one goes at once;
@@ -732,6 +749,7 @@ void GameConnection::finish_quantity(std::uint32_t quantity) {
     Item* item = inventory_.at(q.slot);
     if (!item) return;
     const ItemSlot cursor = cursor_slot();
+    if (move_blocked_by_cast(q.slot, cursor)) return; // a cast begun while the dialog was open
     if (quantity < item->stack_count) {
         // The clone goes into the cursor slot without a check (an item already there is
         // overwritten).
@@ -813,7 +831,8 @@ void GameConnection::destroy_held() {
 bool GameConnection::auto_inventory(bool* equipped) {
     // AutoInventoryCursorItem @004fe090: a stack first merges into the worn slots (0..22) holding the same item that
     // CanItemGoInEquipSlot takes, when CharacterZoneClient::CanUseItem(item, 0, 0) (the class check) passes
-    // (Send_OP_MoveItem; done when all of it went); then a common item that is not an unattuned Attuneable goes into
+    // (Send_OP_MoveItem; done when all of it went); Hailstone then tops up the stacks in the packs (top_up_pack_stacks,
+    // unconfirmed against the original); then a common item that is not an unattuned Attuneable goes into
     // the first empty worn slot taking it with the same class check; else the first free general slot, else the
     // first bag with room (PcZoneClient_AutoInventoryOrDropItem).
     if (equipped) *equipped = false;
@@ -837,6 +856,8 @@ bool GameConnection::auto_inventory(bool* equipped) {
             held = inventory_.cursor();
         }
     }
+    if (held->stackable() && top_up_pack_stacks()) return true;
+    held = inventory_.cursor();
     if (held->item_class == 0 && !(held->attuneable && !held->attuned)) {
         for (std::int16_t s = 0; s < kEquipmentSlots; ++s) {
             ItemSlot to = ItemSlot::possessions(s);
@@ -851,6 +872,36 @@ bool GameConnection::auto_inventory(bool* equipped) {
         }
     }
     return stow_cursor_in_packs();
+}
+
+bool GameConnection::top_up_pack_stacks() {
+    // Unconfirmed (docs/unknowns.md, "Auto-inventory into pack stacks"): the original's merge into stacks in the
+    // general slots and bags has not been read. A stack topping up the stacks already carried before it takes a free
+    // slot is the reported behaviour; the order is the one CBankWnd_AutoBankCursor @0x6288e0 uses for the bank (see
+    // auto_bank_cursor), taken here as the safest match: the stacks in the general slots in slot order, then those in
+    // each bag (one the item may go in, game::bag_fit) in slot order; a full stack is skipped. Each merge is the same
+    // OP_MoveItem {cursor, slot, count moved} as the worn slots' (EQEmu's SwapItem merges a partial count into a stack
+    // of the same item).
+    if (state_ != ConnectionState::InZone) return false;
+    const ItemSlot cursor = cursor_slot();
+    const Item* held = inventory_.cursor();
+    if (!held || !held->stackable()) return false;
+    auto merge_into = [&](const ItemSlot& to) {
+        const Item* there = inventory_.at(to);
+        if (!there || !game::can_stack_with(*held, *there) || there->stack_count >= there->max_stack) return false;
+        if (merge_stacks(cursor, to) == kMergeAll) return true;
+        held = inventory_.cursor();
+        return false;
+    };
+    for (std::int16_t s = kSlotGeneral1; s <= kSlotGeneral10; ++s)
+        if (merge_into(ItemSlot::possessions(s))) return true;
+    for (std::int16_t s = kSlotGeneral1; s <= kSlotGeneral10; ++s) {
+        const Item* bag = inventory_.at(ItemSlot::possessions(s));
+        if (!bag || !bag->is_bag() || game::bag_fit(*bag, *held) != 1) continue;
+        for (std::int16_t i = 0; i < bag->bag_slots; ++i)
+            if (merge_into(ItemSlot::possessions(s, i))) return true;
+    }
+    return false;
 }
 
 bool GameConnection::stow_cursor_in_packs() {

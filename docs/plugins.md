@@ -461,7 +461,7 @@ filters, docs/commands.md), `/keypress <command> [hold|release]` (the game's
 key command names: `forward`, `jump`, `hot1_1`, ...), `/squelch <cmd>`, `/docommand <cmd>`, `/noparse <cmd>`, `/timed <deciseconds> <cmd>`, `/nomodkey`, `/shiftkey` and
 `/ctrlkey <cmd>`, `/itemnotify`, `/notify <window> <child> <notification> [value]`, `/doortarget`, `/memspell`,
 `/click`, `/makemevisible`, `/removelev`, `/removeaura`, `/removebuff [-pet|-both] <name>`, `/removepetbuff <name>`,
-`/beep [sound]`, `/popup <text>`, `/popcustom` and `/popupecho [colour] [seconds] <text>` (a hold of at most 60 s),
+`/beep [sound]`, `/foreground`, `/popup <text>`, `/popcustom` and `/popupecho [colour] [seconds] <text>` (a hold of at most 60 s),
 `/invoke ${...}` (reads its line for the window methods), `/lua ...`, `/plugin ...` (docs/commands.md). `/nav` (MQ2Nav's commands), `/moveto` and `/stick` are built in (`docs/navigation.md`).
 
 `${...}` is parsed in every command line, typed or scripted, except:
@@ -1139,6 +1139,31 @@ if (HAILSTONE_HOST_HAS(host, write_chat_group)) {
         host->write_chat(host->host, rows[i], 0);
     }
 }
+```
+
+#### Timing a plugin's parts
+
+The performance window times each plugin's pulse and ImGui calls itself ("Plugin <name> pulse" and "... imgui",
+docs/dev-ui.md). `frame_section` (added later in ABI 4) adds rows of the plugin's own beneath them, for the parts it
+runs: a script host's scripts, say. `host->frame_section(host->host, "e3 pulse", ms)` charges `ms` milliseconds of
+this frame to "Plugin <this plugin>/e3 pulse". It needs no capability and works on the client's thread only.
+
+- Call it only for work that ran. A frame without the row counts as one in which that part did nothing, and the
+  table's "ran" column says in how many frames it had time, "per run" its average in those. So a script that waits
+  (MacroQuest's `mq_Delay`) and is not called shows as waiting, not as cheap.
+- The same name twice in a frame adds up. A name is 1 to 64 bytes of printable ASCII.
+- A plugin has up to 32 names; the time of any more goes to "Plugin <this plugin>/(more)".
+- It returns 1 when counted, 0 for a bad name or time (negative, not finite) or off the client's thread.
+- The rows are inside the plugin's own, so the Plugins total does not add them again.
+
+HSMono reports each C# script's `OnPulse` and `OnUpdateImGui` this way ("Plugin HSMono/e3 pulse").
+
+```cpp
+const auto started = std::chrono::steady_clock::now();
+run_script(script);
+if (HAILSTONE_HOST_HAS(host, frame_section))
+    host->frame_section(host->host, "e3 pulse",
+                        std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - started).count());
 ```
 
 #### Extended spell IDs
@@ -2047,7 +2072,9 @@ A player who copies the same files into a UI pack makes them the pack's own, wit
 #### How plugins load
 
 - The client hashes the file, checks the server's rules, and loads **a copy of exactly the hashed bytes** from
-  `cache/plugins/`, so the file cannot be swapped between the check and the load.
+  `cache/plugins/`, so the file cannot be swapped between the check and the load. The copy is named
+  `<16 hex of its SHA-256>_<file name>`; once it has loaded, the copies of the same file name's other builds are
+  removed. On Windows a copy another running client has loaded cannot be removed and stays until a later load.
 - On Windows a plugin's (and an upscaler provider's) own imports are looked for beside the copy, in Hailstone's
   folder and in System32, never in the current folder or PATH; the client sets the same for every library loaded by
   name alone (`SetDefaultDllDirectories`, `platform::restrict_dll_search`). A plugin that needs a DLL of its own loads

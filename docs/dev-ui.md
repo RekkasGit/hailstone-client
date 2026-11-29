@@ -349,7 +349,7 @@ Each entry names the window and what is particular to it; the `hs.*` calls behin
   - the side panel's Find page is Hailstone's Find window (`app/lua_ui_find.cpp`, docs/navigation.md "Find"); its NPCs button marks the listed NPCs on the map.
   - `/mapfilter` draws MQ2Map-style spawn and ground marks directly in the shared C++ map view, on the large map and minimap; there are no pack-owned filter controls.
 
-- **Bag1..36** (`bags.lua`): rows of up to five. Resizable (Hailstone's): a set size (`hud.size.Bag<n>`) fits as many slots to a row as its width holds.
+- **Pack1..10, BankPack1..24, SharedBankPack1..2** (`bags.lua`): one window per bag slot (Pack<n> is general slot 22 + n, BankPack<n> bank slot n - 1, SharedBankPack<n> shared bank slot n - 1), so a bag always opens in its slot's window, with the place, size and Esc setting it was left with; a larger bank needs only longer lists. A bag whose slot is picked up or swapped for another bag closes. Rows of up to five. Resizable (Hailstone's): a set size (`hud.size.Bag<n>`) fits as many slots to a row as its width holds.
 
 - **ExtendedTargetWnd** (`lib/xtarget.lua`, which takes a plugin's part on each row, docs/plugins.md): filled / available slots, a row for every server slot (empty ones faint) with its role unless an auto hater, six rows tall until resized. Right-click adds Hailstone's Auto expand (`hud.expand.ExtendedTargetWnd`), which grows the frame down to the last filled slot.
 
@@ -932,7 +932,7 @@ NameChangeWnd, NameChangePetWnd and NameChangeMercWnd over `net/game_connection_
 
 #### Other lua_ui files
 
-- `lua_ui_items.cpp`: InventoryWindow, Bag1..Bag36, WorldContainer (the open tradeskill object, as a container or by Experiment; the plain fallback shows only without a pack's window), LootWnd, MerchantWnd, BankWnd / BigBankWnd, TradeWnd, GiveWnd.
+- `lua_ui_items.cpp`: InventoryWindow, the bag windows (Pack<n>, BankPack<n>, SharedBankPack<n>), WorldContainer (the open tradeskill object, as a container or by Experiment; the plain fallback shows only without a pack's window), LootWnd, MerchantWnd, BankWnd / BigBankWnd, TradeWnd, GiveWnd.
 - `lua_ui_chat.cpp`: the 32 chat windows, channel routing, the chat menu and [ChatManager] keys, tabs, in the eqclient.ini user colours.
 - `lua_ui_menu.{h,cpp}`: the cascade menu (Hailstone's layout, or a server's `uifiles/default/CascadeMenu.txt`; docs/layout.md). EQMainWnd is in `lua_ui.cpp`.
 - `lua_ui_progress.cpp`: SkillsWindow, TrainWindow, AAWindow, TaskWnd, TaskSelectWnd.
@@ -993,6 +993,12 @@ Ctrl+Shift+P, `/perf`, or `ui.perf_window=1`. It shows frame times, the main loo
 **Log hitches** (`ui.perf_log_hitches=1`) logs every frame over 2.5 times the typical frame time (20 ms at least) as `perf: hitch ...`, phases longest first, then sections of 1 ms or more (`; in it: ...`). The typical frame time is a running average of the frames that were not hitches; after 30 hitches in a row it starts again from the latest frame, so a lasting drop in frame rate (a heavier zone, a slower power state) is not logged as a hitch every frame.
 
 **Frame sections** are laps marked by the main loop and `LuaUi::frame` (`core/frame_sections.h`): the Update, UI and Record phases' main calls (Update: connection, automation, world objects, player, spawn smoothing), the Record phase's cover and water maps, each Lua window and the map views' parts, the script scan and Lua GC. The "Frame sections" table shows each one's 60-frame average and slowest frame, with a filter (`app::SectionAverages`).
+
+Plugins and scripts have rows of their own. Each native plugin's pulse hooks (its `OnPulse` among them) are "Plugin <name> pulse", and its `OnUpdateImGui` and ImGui hooks are "Plugin <name> imgui". A Lua script's resume is "Script <name> pulse", and its `mq.imgui` windows are "Script <name> imgui". The client's own pulse hooks are "Hooks <owner> pulse". A plugin can time its own parts beneath its rows (the SDK's `frame_section`, docs/plugins.md "Timing a plugin's parts"): HSMono gives each C# script's `OnPulse` and `OnUpdateImGui` as "Plugin HSMono/<script> pulse" and "... imgui", only in the frames the script was called (not while `mq_Delay` holds it). The pulse rows are inside "automation", and the imgui rows inside "plugins and scripts imgui". Work a plugin does on its own threads is not counted.
+
+Buttons above the filter pick the rows of one kind by their names' prefixes (`core::frame_sections::kind_of`): All, Plugins, Scripts, Lua windows (`Lua window ...`) or Client (every other row). The text filter applies on top, so Plugins with `hsmono` shows HSMono's two rows. With Plugins, Scripts or Lua windows picked, a line under the table gives the rows' averages added up; the kinds' rows do not nest, so the sum is their time together (a plugin's parts, inside its own rows, are not added).
+
+Besides the average over every frame, the table gives "per run", the average in the frames the row had time, and "ran", how many of the 60 frames those were. A script that waits most frames has a low average, a small "ran" and its real cost in "per run". A click on a column's header sorts by it; the average, longest first, is the default.
 
 - With `display.parallel_record` (docs/graphics.md "Worker threads"), per-renderer laps are "... queued" and time only set-up and queuing; recording is in "scene record (opaque)" and "scene record". Off, they are "... draw".
 - The table is rebuilt twice a second (`app::kSectionsRefresh`) and on a filter change, drawing only rows in view: rebuilding every frame cost the time it measured.

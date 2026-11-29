@@ -339,6 +339,13 @@ TEST_CASE("command catalog: stock aliases, extended commands, and live add-on re
     }
     CHECK(plugin::canonical_command_name("/clickthrough") == "/clickthrough");
     CHECK(find("/nomodkey")->groups == std::vector<std::string>{"non_rof2", "command_helpers"});
+    // MQ's /foreground is the client's own, a helper as /beep is, and not RoF2's /follow or /fontface by prefix.
+    const auto foreground = find("/foreground");
+    REQUIRE(foreground != rows.end());
+    CHECK(foreground->origin == plugin::CommandOrigin::Extended);
+    CHECK(foreground->groups == std::vector<std::string>{"non_rof2", "command_helpers"});
+    CHECK(plugin::canonical_command_name("/foreground") == "/foreground");
+    CHECK_FALSE(groups.allowed("/foreground", 250));
     CHECK(plugin::parse_server_cfg("[commands]\nblock_groups = addon_commands\n").commands.allowed("/itemnotify"));
     // PR 228's: /notify and the buff commands are built in, not RoF2's /note or /removeaura taken by prefix.
     for (const char* name : {"/notify", "/removebuff", "/removepetbuff"}) {

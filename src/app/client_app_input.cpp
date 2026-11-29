@@ -232,15 +232,15 @@ void ClientApp::key_command(const game::KeyMap::Event& e) {
         break;
     // __ExecuteCmd cases 115..117: CInvSlotMgr_OpenAllBags, CloseAllBags and their toggle (0x6989e0).
     case C::OPEN_INV_BAGS:
-        if (ui_api_ && ui_api_->replaces("Bag1")) ui_api_->open_all_bags();
+        if (ui_api_ && ui_api_->replaces("Pack1")) ui_api_->open_all_bags();
         else if (item_ui_) item_ui_->open_all_bags(*conn_);
         break;
     case C::CLOSE_INV_BAGS:
-        if (ui_api_ && ui_api_->replaces("Bag1")) ui_api_->close_all_bags();
+        if (ui_api_ && ui_api_->replaces("Pack1")) ui_api_->close_all_bags();
         else if (item_ui_) item_ui_->close_all_bags(*conn_);
         break;
     case C::TOGGLE_INV_BAGS:
-        if (ui_api_ && ui_api_->replaces("Bag1")) ui_api_->toggle_all_bags();
+        if (ui_api_ && ui_api_->replaces("Pack1")) ui_api_->toggle_all_bags();
         else if (item_ui_) item_ui_->toggle_all_bags(*conn_);
         break;
     case C::SPELLBOOK: if (spell_ui_) spell_ui_->toggle_book(); break;
@@ -301,7 +301,7 @@ void ClientApp::key_command(const game::KeyMap::Event& e) {
         break;
     // __ExecuteCmd case 163 (0x698d60): the bank's and the shared bank's bags open or close.
     case C::CMD_TOGGLE_BANK_BAGS:
-        if (ui_api_ && ui_api_->replaces("Bag1")) ui_api_->toggle_all_bank_bags();
+        if (ui_api_ && ui_api_->replaces("Pack1")) ui_api_->toggle_all_bank_bags();
         break;
     default: break;
     }

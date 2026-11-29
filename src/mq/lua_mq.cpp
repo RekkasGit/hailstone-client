@@ -20,6 +20,7 @@
 #include <imgui_internal.h>
 #include <lua.hpp>
 
+#include "core/frame_sections.h"
 #include "core/ini_file.h"
 #include "core/log.h"
 #include "core/saturate.h"
@@ -1911,6 +1912,14 @@ void ScriptHost::Impl::reap() {
     }
 }
 
+namespace {
+// The script's "Script <name> pulse" row, named the first time it runs.
+const char* pulse_section(Script& s) {
+    if (!s.pulse_section) s.pulse_section = core::frame_sections::named(core::frame_sections::kScriptPrefix, s.name, "pulse");
+    return s.pulse_section;
+}
+} // namespace
+
 void ScriptHost::pulse() {
     Impl& m = *impl_;
     Impl::Walk walk(m);
@@ -1920,6 +1929,7 @@ void ScriptHost::pulse() {
     for (std::size_t i = 0; i < count; ++i) {
         Script& s = *m.scripts[i];
         if (s.stop_requested || s.status != Script::Status::Running || !s.co) continue;
+        core::frame_sections::Timed timed(pulse_section(s));
         if (s.main_done) { // a plugin whose main chunk returned: only its binds' threads
             ++s.busy;
             plugin::CallerScope scope(s.caps, s.name, s.tlo_caller);
@@ -1972,6 +1982,7 @@ void ScriptHost::pulse() {
     for (auto& [social, sp] : m.buttons) {
         Script& s = *sp;
         if (s.stop_requested || s.threads.empty()) continue;
+        core::frame_sections::Timed timed(pulse_section(s));
         ++s.busy;
         plugin::CallerScope scope(s.caps, s.name);
         m.resume_threads(s);
@@ -2026,6 +2037,9 @@ void ScriptHost::imgui() {
 
 void ScriptHost::Impl::draw_windows(Script& s) {
     if (s.stop_requested || s.windows.empty() || (s.caps & plugin::kCapUi) == 0) return;
+    if (!s.imgui_section)
+        s.imgui_section = core::frame_sections::named(core::frame_sections::kScriptPrefix, s.name, "imgui");
+    core::frame_sections::Timed timed(s.imgui_section);
     ++s.busy;
     plugin::CallerScope scope(s.caps, s.name, s.tlo_caller);
     // A draw function may destroy or make windows (its own too): this frame draws the ones there were, those still

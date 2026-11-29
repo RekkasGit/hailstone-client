@@ -330,7 +330,8 @@ public:
     // A slider dragged to `value` (CSliderWnd::SetValue, then the window's notification 0xe).
     virtual bool set_slider(UiHost&, std::string_view id, int value) { (void)id, (void)value; return false; }
     virtual std::optional<int> tab_page(UiHost&, std::string_view id) { (void)id; return std::nullopt; }
-    // Container windows ("Bag1".."Bag36"): the bag's name and slot count, an item in it, a click on a slot.
+    // Container windows (Pack<n>, BankPack<n>, SharedBankPack<n>, WorldContainer): the bag's name and slot count, an
+    // item in it, a click on a slot.
     virtual std::optional<std::pair<std::string, int>> bag_info(UiHost&) { return std::nullopt; }
     virtual const net::Item* bag_item(UiHost&, int index) { (void)index; return nullptr; }
     // A container window's bag: its slot (null for other windows).
@@ -521,6 +522,12 @@ void prune_bag_windows(net::GameConnection& conn);
 // The CMD_TOGGLE_BANK_BAGS key: the windows of the bags in the bank and the shared bank (open only while the bank
 // window shows).
 void toggle_all_bank_bags(UiHost& host);
+// The bag windows, one per slot a bag opens from (Hailstone's names): Pack1..Pack10 for general slots 23..32,
+// BankPack1..BankPack24 for bank slots 0..23, SharedBankPack1..SharedBankPack2 for the shared bank's 0..1.
+// bag_window_place: the window's place in that list (0 for Pack1), -1 for another name.
+int bag_window_place(std::string_view name);
+// Whether `name` is one of them.
+inline bool is_bag_window(std::string_view name) { return bag_window_place(name) >= 0; }
 
 // CEverQuest::GetDeityDesc: a deity's name (app/lua_ui_itemdisplay.cpp).
 std::string deity_desc(const net::GameConnection& c, std::uint32_t deity);

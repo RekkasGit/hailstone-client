@@ -719,8 +719,13 @@ void register_spawn() {
         auto it = others.find(s.id);
         return it == others.end() ? V::nil() : spell_value(c, it->second.spell);
     });
-    spawn_member("Guild", [](const Context&, const game::Spawn& s, std::string_view) {
-        return s.guild_id == 0xffffffffu ? V::nil() : V::integer(s.guild_id);
+    // MQ2SpawnType's Guild: a string, the guild's name (GetGuildByID). No guild (0 or -1, 0xffffffff here) and a
+    // guild the client has no name for (MQ drops EQ's "Unknown Guild") are NULL.
+    spawn_member("Guild", [](const Context& c, const game::Spawn& s, std::string_view) -> V {
+        if (s.guild_id == 0 || s.guild_id == 0xffffffffu) return V::nil();
+        std::string name = c.conn->guild().name_of(s.guild_id);
+        if (name.empty() || iequals(name, "Unknown Guild")) return V::nil();
+        return V::string(std::move(name));
     });
     spawn_member("Deity", [](const Context&, const game::Spawn& s, std::string_view) { return V::integer(s.deity); });
     spawn_member("BodyType", [](const Context&, const game::Spawn& s, std::string_view) { return V::integer(s.body_type); });
@@ -747,6 +752,12 @@ void register_character() {
     });
     me_member("Deity", [](const Context&, const GameConnection& c, std::string_view) {
         return c.profile() ? V::integer(c.profile()->deity) : V::nil();
+    });
+    // MQ2CharacterType's GuildID: pLocalPC->GuildID as an int64, always set; no guild is -1 (0xffffffff here), the
+    // value MQ's spawn search copies from it and tests as none.
+    me_member("GuildID", [](const Context&, const GameConnection& c, std::string_view) {
+        const auto id = c.guild().guild_id;
+        return V::integer(id == 0xffffffffu ? -1 : static_cast<std::int64_t>(id));
     });
     // Cur_HP and Max_HP, the items' HP included (GameConnection::own_hp), as the windows show them.
     me_member("PctHPs", [](const Context&, const GameConnection& c, std::string_view) {
@@ -1276,8 +1287,10 @@ std::optional<WindowChild> child_state(const Context& c, const Value& v, bool ro
 // Whether stock window `name` shows, from the connection's state where the window only mirrors it (MacroQuest's
 // scripts ask the UI what the client knows: ${Window[CastingWindow].Open} for "casting"). These answer with no UI
 // at all (a headless client) and agree with the stock windows' own shown() (app/lua_ui_*.cpp). pack1..pack10 are
-// TRUE while that slot holds a bag: a Hailstone bag's slots can be clicked with its window closed (/itemnotify),
-// which is what a script opens it for. Nothing for any other name.
+// MQ's container windows: with a UI (Context::window_open) its answer, whether that bag's window shows
+// (game::canonical_window: Pack<n>), as MQ's FindMQ2Window finds the container showing the bag; FALSE without a bag.
+// Without a UI, TRUE while that slot holds a bag: a Hailstone bag's slots can be clicked with its window closed
+// (/itemnotify), which is what a script opens it for. Nothing for any other name.
 std::optional<bool> game_window_open(const Context& c, std::string_view name) {
     if (!c.conn) return std::nullopt;
     const GameConnection& k = *c.conn;
@@ -1302,7 +1315,9 @@ std::optional<bool> game_window_open(const Context& c, std::string_view name) {
         std::int64_t n = 0;
         if (!parse_int(name.substr(4), n) || n < 1 || n > net::kSlotGeneral10 - net::kSlotGeneral1 + 1) return std::nullopt;
         const net::Item* it = k.inventory().at(net::ItemSlot::possessions(static_cast<std::int16_t>(net::kSlotGeneral1 + n - 1)));
-        return it && it->is_bag();
+        if (!it || !it->is_bag()) return false;
+        if (c.window_open) return std::nullopt; // the UI's: whether the bag's window shows
+        return true;
     }
     return std::nullopt;
 }
