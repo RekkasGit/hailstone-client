@@ -569,6 +569,24 @@ TEST_CASE("native plugins: binary measurement uses the admitted library copy and
     CHECK(h.printed_line("[Probe] binary thread 0"));
 }
 
+TEST_CASE("native plugins: map mark hover labels require a full record and explicit opt-in") {
+    Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
+    h.approve(plugin::kCapAll);
+    REQUIRE(h.plugins->load("HostProbe"));
+    const auto& client = *h.world.conn;
+    const auto& rat = client.world().spawns.at(10);
+    for (const int format : {10, 11, 12, 13}) {
+        CAPTURE(format);
+        h.run("/probemapset 1 " + std::to_string(format));
+        const auto mark = client.server_ext().map_spawn(client, rat, {});
+        REQUIRE(mark.has_value());
+        CHECK(mark->rgb == 0x123456u);
+        CHECK(mark->layer == 2);
+        CHECK(mark->label == "Probe mark");
+        CHECK(mark->hover_label == (format == 11));
+    }
+}
+
 TEST_CASE("native plugins: map policy validates copied hooks, prefixes, capabilities and callback recursion") {
     Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
     h.approve(plugin::kCapAll); REQUIRE(h.plugins->load("HostProbe"));

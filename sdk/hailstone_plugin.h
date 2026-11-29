@@ -671,11 +671,15 @@ typedef struct HailstoneMerchantSellContext {
 } HailstoneMerchantSellContext;
 
 /* How a spawn shows on the game's maps (HailstoneHooks.map_spawn). */
+#define HAILSTONE_MAP_SPAWN_HOVER_LABEL 1u
 typedef struct HailstoneMapSpawn {
     uint32_t size;
     uint32_t color; /* 0xRRGGBB */
     int32_t layer;  /* the map's layer 0..3: its layer switches hide it */
     char label[64]; /* shown as the map shows its labels; "" the dot alone */
+    /* HAILSTONE_MAP_SPAWN_HOVER_LABEL shows the label on zone-map hover with Labels off.
+     * Only write flags when the caller supplies the 80-byte record. */
+    uint32_t flags;
 } HailstoneMapSpawn;
 
 /* Optional map presentation ownership. No provider/zero flags keeps stock behavior.
