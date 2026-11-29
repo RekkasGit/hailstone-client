@@ -564,7 +564,13 @@ API 1.13 adds:
   `FlushLayout`, `ui.FlushSettings` and `Bindings` answer only the built-in interface.
 - The `outOfRange` field of `API.hotbars.Info` and `API.hotbars.PageInfo`: true when a spell gem's known recipient
   is nearer than its minimum or farther than its maximum range. It is false for unknown recipients, non-spell
-  actions and self or ground-targeted spells. The cue only affects appearance.
+  actions and self or ground-targeted spells. The cue only affects appearance. It is worked out only once the pack
+  has called `hs.UI.hotbars.CheckRange(true)` in the same frame (flat `hs.HotBarCheckRange`; every frame starts with
+  it off), so a pack whose cue is off pays nothing for it; otherwise it is false.
+- `hs.UI.hotbars.SettingsRevision()` (flat `hs.HotBarSettingsRevision`): a number that changes whenever something a
+  bar's settings are read from changes: the pack's settings (`ui.SetSetting`, a character's file loaded), the
+  character's UI.ini and the paging rules. A pack that keeps what it read reads again only when it changed; a bar's
+  shown state is the window's own and is not counted.
 
 Check `API.version.minor >= 13` (or feature-check the method) before relying on them.
 

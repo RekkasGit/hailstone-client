@@ -87,6 +87,10 @@ struct UiHost {
     plugin::WebAccess* web = nullptr;
     std::function<std::uint32_t(std::string_view plugin)> plugin_caps;
     game::HotButtonStore* hot_buttons = nullptr;
+    // Whether hs.UI.hotbars.Info and PageInfo work out a spell gem's outOfRange: off at each frame's start
+    // (UiApi::begin_frame), on for the rest of the frame once the pack asks (hs.UI.hotbars.CheckRange), so a pack
+    // whose range cue is off pays nothing for it.
+    bool hot_range_check = false;
     // The Lua UI's layout settings (ui.GetSetting/SetSetting, "hud." keys): read and set, so a client menu can change
     // one (the hot bar's Lock layout). Empty without a Lua UI.
     std::function<std::string(std::string_view key)> layout_setting;

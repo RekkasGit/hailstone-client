@@ -195,6 +195,45 @@ TEST_CASE("UI packs (modern): Hotbar Manager binds the highlighted HUD slot thro
     CHECK_FALSE(actions.hotbar_bindings_dirty());
 }
 
+// Modern's hot bars keep the settings they read between frames (lib/hotbar_manager_state.lua) and read them again
+// only once the host's settings revision moves (hs.UI.hotbars.SettingsRevision); shown or hidden is asked each time.
+TEST_CASE("UI packs (modern): hot bar settings are read again only after a change") {
+    test::ScratchDir scratch("ui_pack_hotbar_settings_revision");
+    const auto dir = scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern", dir / "modern", fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ctx(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    game::HotButtonStore store;
+    Session s(dir, "modern");
+    s.host.hot_buttons = &store;
+    s.frames(1);
+    lua_State* L = s.lua.state();
+    auto run = [&](const char* code) {
+        INFO(code);
+        if (luaL_dostring(L, code) != LUA_OK) FAIL(lua_tostring(L, -1));
+        const bool ok = lua_toboolean(L, -1) != 0;
+        lua_settop(L, 0);
+        return ok;
+    };
+    CHECK(run(R"lua(
+        State = dofile('lib/hotbar_manager_state.lua')
+        first = State.bar(1)
+        return first.gap == 4
+    )lua"));
+    s.frames(3); // the HUD draws: nothing changes, so the record read before is the one kept
+    CHECK(run("return rawequal(State.bar(1), first) and State.settings().rangeCue == 'None'"));
+    CHECK(run("ui.SetSetting('hud.hotbar.1.gap', '9') second = State.bar(1) return second.gap == 9 and not rawequal(second, first)"));
+    s.frames(2);
+    CHECK(run("return rawequal(State.bar(1), second)"));
+    CHECK(run("ui.SetSetting('hud.hotbar.global.rangeCue', 'Tint button') return State.settings().rangeCue == 'Tint button'"));
+    s.api.show("HotButtonWnd", true);
+    CHECK(run("return State.bar(1).enabled == true"));
+    s.api.show("HotButtonWnd", false);
+    CHECK(run("return State.bar(1).enabled == false"));
+}
+
 TEST_CASE("UI packs: clicking the target of target health bar requests and applies the new target") {
     using namespace std::chrono_literals;
 

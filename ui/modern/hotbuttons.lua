@@ -321,6 +321,8 @@ local function bar(index)
     local tooltips = config.tooltip and settings.tooltipPolicy ~= "Never" and
          (settings.tooltipPolicy ~= "Out of combat" or not context.combat)
     local sz = g.size * s
+    -- outOfRange is worked out only while a cue shows it (each draw asks again: the host turns it off every frame)
+    if API.hotbars.CheckRange then API.hotbars.CheckRange(settings.rangeCue ~= "None") end
 
     for i = 1, g.count do
       local t = slotTiles[i]
