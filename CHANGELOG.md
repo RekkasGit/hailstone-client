@@ -7,6 +7,7 @@
 - Gamepad: while a Hotbar Manager paging rule (Shift, Ctrl, Alt, combat or pet page) turns a hot bar, its page shows in the accent colour with the reason on hover, and a line above the cross hotbar says which page shows and why.
 - Gamepad: the Options page tags Hailstone's own options with a dim "Hailstone" after the label (Show extended spell data, the name plate and targeting extras and others), as Modern's tooltips say.
 - `/import`'s preview and overwrite lists stay quick with very large INI files: only the rows in view are drawn.
+- Luclin models: under a robe worn with a hero's forge id, the sleeves follow the chest as it is drawn. With the hero's forge armour filter on they keep the robe's dye (they were left undyed), and a forge chest drawn as plain armour no longer dresses them as robe sleeves.
 - A modifier chord pressed and released within one frame (a quick Shift+1) now fires the chord's binding, not the plain key's.
 - Unapplied Hotbar Manager key bindings survive an alt-tab; a zone change still drops them, now with a message saying so.
 - Gamepad: the focused item's summary shows how long a cooling clicky has left ("Ready in 2m 5s"), as Modern's tooltip does.
