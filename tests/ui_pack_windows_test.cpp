@@ -146,7 +146,9 @@ TEST_CASE("UI packs (gamepad): real window chrome fits resized viewports and exp
         for (int desired : {1720, 1500}) {
             REQUIRE(s.lua.run_for_test("", "desiredWidth=" + std::to_string(desired) + " return true") == "true");
             for (const auto [width, height] : {std::pair{1920.0f,1080.0f}, {720.0f,700.0f}, {1280.0f,360.0f}, {1920.0f,1080.0f}}) {
-                CAPTURE(desired); CAPTURE(width); CAPTURE(height);
+                CAPTURE(desired);
+                CAPTURE(width);
+                CAPTURE(height);
                 frame(width, height); frame(width, height); check_bounds(width, height);
                 const auto* w = ImGui::FindWindowByName("Geometry"); REQUIRE(w);
                 if (width == 1920) {
@@ -158,7 +160,8 @@ TEST_CASE("UI packs (gamepad): real window chrome fits resized viewports and exp
             }
         }
         for (const auto [x,y] : {std::pair{-10000, -10000}, {0,0}, {10000,10000}}) {
-            CAPTURE(x); CAPTURE(y);
+            CAPTURE(x);
+            CAPTURE(y);
             REQUIRE(s.lua.run_for_test("", "requestX="+std::to_string(x)+" requestY="+std::to_string(y)+" return true") == "true");
             frame(720,700); frame(720,700); check_bounds(720,700);
             const auto* w = ImGui::FindWindowByName("Geometry"); REQUIRE(w);
@@ -194,7 +197,9 @@ TEST_CASE("UI packs (gamepad): stock Raid and Map stay inside narrow and short n
         CHECK(s.lua.load_status().error_count == 0);
     };
     for (const auto [w,h] : {std::pair{720.0f,700.0f}, {1280.0f,360.0f}}) {
-        CAPTURE(w); CAPTURE(h); frame(w,h); frame(w,h);
+        CAPTURE(w);
+        CAPTURE(h);
+        frame(w,h); frame(w,h);
         REQUIRE(s.lua.run_for_test("", "return hs.UI.windows.ListClick('RaidWindow','RAID_PlayerList',0,'left')") == "true");
         frame(w,h); frame(w,h);
         for (const char* name : {"Raid", "Map"}) {
