@@ -173,7 +173,9 @@ A dev build's `build/hailstone/` is portable too, so deleting the build folder d
 `hailstone.ini`, `server.ini` and the characters' files are written to a temporary file that is synced and renamed
 over the old one (`core/atomic_file.h`, `platform/durable_file.h`), so a crash or power cut leaves the old file or the
 new one. Each save waits for the disk, so nothing saves every frame: the UI's and hot buttons' settings save on a
-change, at most every few seconds.
+change, at most every few seconds. The Options window's settings apply at once and reach `hailstone.ini` half a
+second after the last change (three seconds at most while a slider keeps moving), and at once on quit or when a
+character's settings take over (`app/config_save_debounce.h`).
 
 - A failed save is logged (on Windows, where an open file refuses the replace, after a few retries).
 - Two clients may share `hailstone.ini`: when the file changed since a client read it, that client writes only the

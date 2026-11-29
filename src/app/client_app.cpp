@@ -98,6 +98,7 @@ int ClientApp::run() {
         const float frame_ms = std::chrono::duration<float, std::milli>(now - last).count(); // --bench: uncapped
         float dt = std::min(std::chrono::duration<float>(now - last).count(), 0.1f);
         last = now;
+        if (config_save_.take_due(now)) config_.save(config_path_); // the Options window's changes, once they stop
         if (dt > 0.0f) fps = fps * 0.95f + (1.0f / dt) * 0.05f;
         double t = std::chrono::duration<double>(now - start).count();
         if (!bench_left_at && bench.add(screen_ == Screen::InGame && player_ready_ && !zone_settling(), t, frame_ms)) {
@@ -1098,6 +1099,7 @@ int ClientApp::run() {
     }
     if (ui_api_) ui_api_->save_layout();
     show_zone_client_messages(false);
+    flush_config();
     save_chat_history(true);
     if (!opts_.window_size_given) {
         // The game window's place for the next start (window_desc); not a --window-size run's.

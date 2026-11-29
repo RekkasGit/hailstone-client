@@ -958,60 +958,60 @@ bool ClientApp::set_display_option(std::string_view name, int value) {
         const render::GraphicsTier tier = render::detect_graphics_tier(graphics_profile());
         config_.set(render::kGraphicsTierKey, render::graphics_tier_name(tier));
         render::apply_graphics_tier(config_, tier);
-        config_.save(config_path_);
+        save_config_soon();
         apply_settings();
         return true;
     }
     if (name == "find_trail_style") {
         config_.set_int("display.find_trail_style", static_cast<int>(game::normalize_find_trail_style(value)));
-        config_.save(config_path_);
+        save_config_soon();
         return true;
     }
     if (name == "grass") {
         // CAdvancedDisplayOptionsWnd's +0x22c: ShowGrass, the scene's flora (virtual +0xb8), saved.
         grass_ = value != 0;
         config_.set_bool("display.grass", grass_);
-        config_.save(config_path_);
+        save_config_soon();
         return true;
     }
     if (name == "flora_distance") {
         flora_reach_ = std::clamp(static_cast<float>(value), render::kFloraReach, render::kMaxFloraReach);
         config_.set_int("display.flora_distance", static_cast<int>(std::lround(flora_reach_)));
-        config_.save(config_path_);
+        save_config_soon();
         return true;
     }
     if (name == "grass_density") {
         grass_density_ = render::grass_density_percent(value);
         config_.set_int("display.grass_density", grass_density_);
-        config_.save(config_path_);
+        save_config_soon();
         return true;
     }
     if (name == "horizon_hills") {
         // The distant hills round an outdoor zone (render/horizon.h).
         horizon_hills_ = value != 0;
         config_.set_bool("display.horizon_hills", horizon_hills_);
-        config_.save(config_path_);
+        save_config_soon();
         return true;
     }
     if (name == "zone_fog") {
         // The fog bank past an outdoor zone's edge (render/zone_fog.h).
         edge_fog_ = value != 0;
         config_.set_bool("display.zone_fog", edge_fog_);
-        config_.save(config_path_);
+        save_config_soon();
         return true;
     }
     if (name == "volumetric_clouds") {
         // The modern sky's clouds marched through the air, or its painted layer and patches (render/sky_renderer.h).
         volumetric_clouds_ = value != 0;
         config_.set_bool("display.volumetric_clouds", volumetric_clouds_);
-        config_.save(config_path_);
+        save_config_soon();
         return true;
     }
     if (name == "lamp_light_distance") {
         lamp_light_distance_ = std::clamp(value, static_cast<int>(render::kMinLampLightDistance),
                                           static_cast<int>(render::kMaxLampLightDistance));
         config_.set_int("display.lamp_light_distance", lamp_light_distance_);
-        config_.save(config_path_);
+        save_config_soon();
         return true;
     }
     if (name == "light_tweaks") {
@@ -1027,7 +1027,7 @@ bool ClientApp::set_display_option(std::string_view name, int value) {
                                static_cast<int>(game::kMaxCarriedReach * 100.0f))
                   : std::clamp(value, 0, static_cast<int>(game::kMaxCarriedLight * 100.0f));
         config_.set_int("display." + std::string(name), v);
-        config_.save(config_path_);
+        save_config_soon();
         return true;
     }
     if (name == "infravision_strength" || name == "ultravision_strength" || name == "ambient_light" ||
@@ -1040,18 +1040,18 @@ bool ClientApp::set_display_option(std::string_view name, int value) {
         strength = std::clamp(value, 0, &strength == &baked_lamp_light_ ? static_cast<int>(render::kMaxBakedLamps * 100.0f)
                                                                          : 100);
         config_.set_int("display." + std::string(name), strength);
-        config_.save(config_path_);
+        save_config_soon();
         return true;
     }
     if (name == "tree_detail") {
         tree_detail_ = std::clamp(value, 50, 200);
         config_.set_int("display.tree_detail", tree_detail_);
-        config_.save(config_path_);
+        save_config_soon();
         return true;
     }
     if (name == "ground_npcs") {
         config_.set_bool("display.ground_npcs", value != 0);
-        config_.save(config_path_);
+        save_config_soon();
         if (conn_) conn_->set_ground_npcs(value != 0);
         return true;
     }
@@ -1059,21 +1059,21 @@ bool ClientApp::set_display_option(std::string_view name, int value) {
     if (name == "target_ring_cues" || name == "target_ring_xray") {
         (name == "target_ring_cues" ? ring_cues_ : ring_xray_) = value != 0;
         config_.set_bool("display." + std::string(name), value != 0);
-        config_.save(config_path_);
+        save_config_soon();
         return true;
     }
     if (name == "shadow_clip_plane") {
         // CAdvancedDisplayOptionsWnd's slider: CDisplay_SetShadowClipPlane, saved as ShadowClipPlane.
         shadow_clip_plane_ = std::clamp(value, 0, 100);
         config_.set_int("display.shadow_clip_plane", shadow_clip_plane_);
-        config_.save(config_path_);
+        save_config_soon();
         return true;
     }
     for (std::string_view kind : {"spell", "environment", "actor"})
         if (name.starts_with(kind) && name.substr(kind.size()) == "_particle_density") {
             // SetDensity: choices 0..3 are 0, 0.25, 0.5, 1; others leave it.
             if (value >= 0 && value <= 3) set_particle_density(kind, game::particle_density_value(value));
-            config_.save(config_path_);
+            save_config_soon();
             return true;
         }
     for (std::size_t i = 0; i < kSpellFxSourceOptions.size(); ++i)
@@ -1083,7 +1083,7 @@ bool ClientApp::set_display_option(std::string_view name, int value) {
             config_.set_int(std::format("display.{}", name), choice);
             if (spell_particles_)
                 spell_particles_->set_source_density(static_cast<game::SpellFxSource>(i), game::particle_density_value(choice));
-            config_.save(config_path_);
+            save_config_soon();
             return true;
         }
     if (const auto* r = slider_range(name)) {
@@ -1141,7 +1141,7 @@ void ClientApp::lighting_command(std::string_view args) {
         return;
     }
     config_.set("display.lighting", std::string(render::lighting_mode_name(lighting_mode_)));
-    config_.save(config_path_);
+    save_config_soon();
     apply_scene_options(); // the automatic tonemap follows the mode
     if (conn_)
         conn_->ui_message(lighting_mode_ == render::LightingMode::Modern
