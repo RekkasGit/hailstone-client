@@ -284,9 +284,9 @@ updater and the add-on manager otherwise run as usual.
    `-DHAILSTONE_BROWSER=ON`, on a clean checkout of the release commit (docs/ci.md):
    - Linux x64 in the `hailstone-linux-build:24.04` container (`tools/docker/linux.Dockerfile`), so it runs on
      Ubuntu 24.04 and newer;
-   - Linux arm64 in the same container built for arm64, under QEMU on an x64 machine (`tools/docker/build.sh
-     linux-arm64`, docs/ci.md "Builds in containers"). Its tests are best run natively on an arm64 machine
-     (`--no-test`, then copy the build folder there), as they run slowly under QEMU;
+   - Linux arm64 in the same container built for arm64, natively on an arm64 machine over SSH
+     (`tools/docker/remote_build.sh HOST linux-arm64`, docs/ci.md "Builds on another machine"), which runs its tests
+     there too; or under QEMU on an x64 machine (`tools/docker/build.sh linux-arm64`, slow, the tests most of all);
    - Windows x64 with MSVC under Wine (`tools/docker/msvc_build.sh`, docs/ci.md "MSVC under Wine");
    - macOS arm64 is on hold (docs/plan.md, 0.9) and not part of a release for now. When a test build is wanted, the
      macOS workflow makes it on the release commit (`gh workflow run macos.yml -f ref=<commit>`, docs/ci.md "macOS
