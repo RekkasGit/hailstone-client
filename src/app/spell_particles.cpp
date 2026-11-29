@@ -127,7 +127,7 @@ SpellParticles::SpellParticles(render::VkContext& vk, const GameDir& game, const
         if (blood)
             renderer_->set_texture_reader([name = blood->texture, bytes = blood->bytes](const std::string& wanted) {
                 return GameDir::normalize(wanted) == name ? std::optional(*bytes) : std::nullopt;
-            });
+            }, true); // its own shared, immutable copy: safe on the loader's thread
         log::info("spell particles: {} emitter definitions, {} effects, density {:.2f}, opacity {:.2f}",
                   particles_.definitions().size(), effects_.size(), settings_.density, settings_.opacity);
     }
