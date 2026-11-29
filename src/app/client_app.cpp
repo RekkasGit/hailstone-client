@@ -228,8 +228,9 @@ int ClientApp::run() {
                     return static_cast<std::uint8_t>(zone_->regions.lookup(p).flags & 0xff);
                 };
             // Another spawn an update puts on a boat's deck rides it (game/boats.h).
+            // Only once the player is in this zone: while it loads, vehicles_ can still be the last zone's.
             game::WorldState::VehicleFn vehicle_under;
-            if (!vehicles_.empty())
+            if (!vehicles_.empty() && screen_ == Screen::InGame && player_ready_)
                 vehicle_under = [this](const glm::vec3& p) {
                     ZoneMoveWorld decks(nullptr, nullptr, nullptr);
                     decks.set_vehicles(&vehicles_);

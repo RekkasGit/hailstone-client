@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- After leaving a zone with boats, an NPC in the next zone standing where a boat's deck had been no longer slides along with an unrelated spawn.
 - Answering a server's add-on prompt while zoning in no longer drops you at the zone's safe point with the loading screen gone early: the zone now always loads before you enter it.
 - Dragging a slider in the Options window (graphics, lights, sound, isometric camera) no longer stutters: the setting still applies at once, but `hailstone.ini` is written once you let go instead of on every frame of the drag.
 - Hailstone's licence is the GNU GPL, version 2 only. It said "version 2 or later", but the client includes MacroQuest code, which is under version 2 only, so "or later" could not apply to it. The plugin SDK stays MIT and add-ons may still use any licence.

@@ -382,6 +382,16 @@ void ClientApp::unload_zone() {
     }
     actor_library_.reset();
     if (nav_) nav_->zone_unloaded();
+    // The emitters' texture reader holds the library too: let it go with the zone, not at the next zone's first
+    // frame, so the old zone's character archives are not held through the next load (or after a camp).
+    if (actor_emitters_) actor_emitters_->set_texture_reader({}, true);
+    emitter_reader_library_.reset();
+    // The last zone's boats and NPC walls: spawn ids are used again in the next zone, where a spawn standing under an
+    // old deck would otherwise ride whatever spawn now has the boat's id (WorldState::smooth's vehicle_under).
+    vehicles_.clear();
+    vehicles_spare_.clear();
+    vehicle_models_.clear();
+    npc_bodies_.clear();
     cancel_iso_clicks(); // the old zone's spawn, door or point must not be clicked in the next one
     collision_.reset();
     world_visual_collision_.reset();
