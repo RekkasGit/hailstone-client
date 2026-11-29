@@ -1,9 +1,12 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
+
+#include "ui/clipped_rows.h"
 
 namespace hailstone::app {
 
@@ -70,6 +73,7 @@ private:
         std::size_t first;
         std::size_t end;
         bool expanded;
+        ui::ClippedRows rows;  // the file's table draws only the rows in view
     };
 
     struct Counts {
@@ -85,7 +89,7 @@ private:
     void show(Page page);
     void draw_source();
     void draw_review();
-    void draw_overwrite() const;
+    void draw_overwrite();
     void draw_footer(const Callbacks& callbacks);
     bool start_preview(const Callbacks& callbacks);
     Counts counts() const;
@@ -105,6 +109,9 @@ private:
     std::vector<Group> groups_;
     std::vector<bool> included_;
     Result result_;
+    // Bumped on every page change: a page's lists measure their rows again.
+    std::uint64_t revision_ = 0;
+    ui::ClippedRows overwrite_rows_;
 };
 
 } // namespace hailstone::app

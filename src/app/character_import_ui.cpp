@@ -1,5 +1,7 @@
 #include "app/character_import_ui.h"
 
+#include <cstdint>
+
 #include <algorithm>
 #include <string_view>
 #include <utility>
@@ -8,6 +10,47 @@
 
 namespace hailstone::app {
 namespace {
+
+// The cursor before a table, for clipped_rows: the list's top and the width its text wraps in.
+struct ListTop {
+    float y;
+    float width;
+};
+
+ListTop list_top() { return {ImGui::GetCursorScreenPos().y, ImGui::GetContentRegionAvail().x}; }
+
+// Draws the table's rows 0 .. count-1 (after its headers) through `clip`, so a long preview draws only the rows in
+// view. draw_row(i, visible) fills row i, already in its first column (`visible` is that column's TableNextColumn).
+// Call between the headers and EndTable, then finish_clipped_rows after EndTable.
+template <class DrawRow>
+void clipped_rows(ui::ClippedRows& clip, const ListTop& top, std::uint64_t revision, std::size_t count,
+                  DrawRow&& draw_row) {
+    clip.begin(count, top.width, ImGui::GetFontSize(), revision);
+    // A few lines past the view, so nothing next to its edge pops in late.
+    const float margin = ImGui::GetTextLineHeightWithSpacing() * 4.0f;
+    const float view_top = ImGui::GetWindowPos().y - top.y - margin;
+    const float view_bottom = ImGui::GetWindowPos().y + ImGui::GetWindowHeight() - top.y + margin;
+    const ui::ClippedRows::Range range = clip.visible(view_top, view_bottom);
+    const auto spacer = [&](float height) {
+        ImGui::TableNextRow(ImGuiTableRowFlags_None, height);
+        ImGui::TableNextColumn();
+        clip.gap_top(ImGui::GetCursorScreenPos().y - top.y);
+    };
+    const std::size_t lead = ui::ClippedRows::lead_spacers(range.first);
+    for (std::size_t i = 0; i < lead; ++i) spacer(range.before / static_cast<float>(lead));
+    for (std::size_t i = range.first; i < range.end; ++i) {
+        ImGui::TableNextRow();
+        const bool visible = ImGui::TableNextColumn();
+        clip.row_top(i, ImGui::GetCursorScreenPos().y - top.y);
+        draw_row(i, visible);
+    }
+    if (range.end < count) spacer(range.after);
+}
+
+// After EndTable: the table's bottom ends its last drawn row (row tops are taken inside the cell padding).
+void finish_clipped_rows(ui::ClippedRows& clip, const ListTop& top) {
+    clip.end(ImGui::GetItemRectMax().y + ImGui::GetStyle().CellPadding.y - top.y);
+}
 
 void literal(std::string_view text) {
     if (text.empty()) return;
@@ -69,6 +112,7 @@ void CharacterImportUi::show(Page page) {
     }
     page_ = page;
     reset_scroll_ = true;
+    ++revision_;
 }
 
 void CharacterImportUi::draw_source() {
@@ -127,7 +171,7 @@ bool CharacterImportUi::start_preview(const Callbacks& callbacks) {
     groups_.clear();
     for (std::size_t i = 0; i < preview_.rows.size(); ++i) {
         if (i == 0 || preview_.rows[i].group != preview_.rows[i - 1].group)
-            groups_.push_back({i, i + 1, groups_.empty()});
+            groups_.push_back({i, i + 1, groups_.empty(), {}});
         else
             groups_.back().end = i + 1;
     }
@@ -185,6 +229,7 @@ void CharacterImportUi::draw_review() {
                                                            ImGuiTreeNodeFlags_SpanAvailWidth,
                                            "%s", preview_.rows[group.first].group.c_str());
 
+        const ListTop top = list_top();
         if (group.expanded &&
             ImGui::BeginTable("##import-preview", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
             ImGui::TableSetupColumn("Use", ImGuiTableColumnFlags_WidthFixed);
@@ -192,10 +237,10 @@ void CharacterImportUi::draw_review() {
             ImGui::TableSetupColumn("Incoming", ImGuiTableColumnFlags_WidthStretch, 1.8f);
             ImGui::TableSetupColumn("Result", ImGuiTableColumnFlags_WidthStretch, 0.8f);
             ImGui::TableHeadersRow();
-            for (std::size_t i = group.first; i < group.end; ++i) {
+            clipped_rows(group.rows, top, revision_, group.end - group.first, [&](std::size_t n, bool visible) {
+                const std::size_t i = group.first + n;
                 const auto& row = preview_.rows[i];
-                ImGui::TableNextRow();
-                if (ImGui::TableNextColumn()) {
+                if (visible) {
                     ImGui::PushID(static_cast<int>(i));
                     bool use = included_[i];
                     if (ImGui::Checkbox("##include-setting", &use)) included_[i] = use;
@@ -205,26 +250,29 @@ void CharacterImportUi::draw_review() {
                 if (ImGui::TableNextColumn()) setting_value(row.incoming);
                 if (ImGui::TableNextColumn())
                     ImGui::TextUnformatted(included_[i] ? outcome_label(row.outcome) : "Skip");
-            }
+            });
             ImGui::EndTable();
+            finish_clipped_rows(group.rows, top);
         }
         ImGui::PopID();
     }
 }
 
-void CharacterImportUi::draw_overwrite() const {
+void CharacterImportUi::draw_overwrite() {
     ImGui::SeparatorText("Overwrite existing settings?");
     literal("These settings will be replaced. Hailstone saves a backup before importing.");
+    std::vector<std::size_t> shown;
+    for (std::size_t i = 0; i < preview_.rows.size(); ++i)
+        if (included_[i] && preview_.rows[i].outcome == Outcome::Replace) shown.push_back(i);
+    const ListTop top = list_top();
     if (ImGui::BeginTable("##import-overwrite", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
         ImGui::TableSetupColumn("Setting", ImGuiTableColumnFlags_WidthStretch, 1.15f);
         ImGui::TableSetupColumn("Current", ImGuiTableColumnFlags_WidthStretch, 1.0f);
         ImGui::TableSetupColumn("Incoming", ImGuiTableColumnFlags_WidthStretch, 1.0f);
         ImGui::TableHeadersRow();
-        for (std::size_t i = 0; i < preview_.rows.size(); ++i) {
-            const auto& row = preview_.rows[i];
-            if (!included_[i] || row.outcome != Outcome::Replace) continue;
-            ImGui::TableNextRow();
-            if (ImGui::TableNextColumn()) {
+        clipped_rows(overwrite_rows_, top, revision_, shown.size(), [&](std::size_t n, bool visible) {
+            const auto& row = preview_.rows[shown[n]];
+            if (visible) {
                 literal(row.label);
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
                 literal(row.group);
@@ -232,8 +280,9 @@ void CharacterImportUi::draw_overwrite() const {
             }
             if (ImGui::TableNextColumn()) setting_value(row.current);
             if (ImGui::TableNextColumn()) setting_value(row.incoming);
-        }
+        });
         ImGui::EndTable();
+        finish_clipped_rows(overwrite_rows_, top);
     }
 }
 

@@ -101,6 +101,9 @@ local function gamepadRow(label, name, lo, hi, step, fmt)
   end }
 end
 
+-- The tag after an extension's label (a row's `ext`).
+local EXT_TAG = "Hailstone"
+
 local function optionRow(label, name, choices, values)
   local v = API.settings.Option(name)
   if v == nil then return nil end
@@ -330,18 +333,23 @@ local PAGES = {
       { 0, 75, 100, 125, 150, 175, 200, 250 })
     if r then rows[#rows + 1] = r end
     rows[#rows + 1] = { section = "section:nameplates" }
-    for _, o in ipairs({ { "Player names", "pc_names" }, { "My name", "own_name" }, { "NPC names", "npc_names" },
-        { "Con-coloured NPC names", "con_name_colour" }, { "Bracket Invis vs. Undead", "show_invis_undead" }, { "Highlight target name", "target_plate_highlight" }, { "Target name through walls", "target_plate_through_walls" }, { "Fade overlapping names", "plate_overlap_fade" }, { "Target ring", "show_target_ring" },
-        { "Target ring cues", "target_ring_cues" }, { "Target ring through models", "target_ring_xray" },
-        { "Target skips pets", "tab_skip_pets" }, { "Target through walls and doors", "tab_target_through_walls" },
-        { "Target off-screen", "tab_target_offscreen" }, { "Gem replaces spell", "replace_gem_spell" },
-        { "Show extended spell data", "show_extended_spell_data" }, { "Buff timers", "show_buff_timer" }, { "Song timers", "show_song_timer" },
-        { "Compare items with what you wear", "item_compare" }, { "Upgrade / downgrade verdict", "item_compare_verdict" },
-        { "Context menus", "context_menus" }, { "Player right-click menu", "player_menu" },
-        { "Right-click to consider", "right_click_consider" }, { "More hot button states", "hotbutton_extras" },
-        { "Offer layouts to new characters", "offer_layout_copy" } }) do
+    -- A third field true marks a Hailstone extension (Modern's tooltip for it starts "Hailstone:"); the row shows a
+    -- Hailstone tag after its label, since Gamepad rows have no tooltips.
+    for _, o in ipairs({ { "Player names", "pc_names", true }, { "My name", "own_name", true }, { "NPC names", "npc_names" },
+        { "Con-coloured NPC names", "con_name_colour", true }, { "Bracket Invis vs. Undead", "show_invis_undead" }, { "Highlight target name", "target_plate_highlight", true }, { "Target name through walls", "target_plate_through_walls", true }, { "Fade overlapping names", "plate_overlap_fade", true }, { "Target ring", "show_target_ring", true },
+        { "Target ring cues", "target_ring_cues", true }, { "Target ring through models", "target_ring_xray", true },
+        { "Target skips pets", "tab_skip_pets", true }, { "Target through walls and doors", "tab_target_through_walls", true },
+        { "Target off-screen", "tab_target_offscreen", true }, { "Gem replaces spell", "replace_gem_spell", true },
+        { "Show extended spell data", "show_extended_spell_data", true }, { "Buff timers", "show_buff_timer" }, { "Song timers", "show_song_timer" },
+        { "Compare items with what you wear", "item_compare", true }, { "Upgrade / downgrade verdict", "item_compare_verdict", true },
+        { "Context menus", "context_menus", true }, { "Player right-click menu", "player_menu", true },
+        { "Right-click to consider", "right_click_consider" }, { "More hot button states", "hotbutton_extras", true },
+        { "Offer layouts to new characters", "offer_layout_copy", true } }) do
       local x = optionRow(o[1], o[2], "bool")
-      if x then rows[#rows + 1] = x end
+      if x then
+        x.ext = o[3] == true
+        rows[#rows + 1] = x
+      end
     end
     -- The name plates' text (game/nameplate_style.h).
     local faces = API.settings.OptionChoices("plate_font_face")
@@ -616,7 +624,12 @@ ui.window("Options", function()
       local focusedRow = W.list("page" .. page, lists[page], #rows, visible, 56, cw, function(i, rx0, ry0, rx1, ry1, focused)
         local r = rows[i]
         if r.note then drawNoticeRow(r, rx0, ry0, rx1, ry1, focused) return end
-        T.textIn(rx0 + T.px(18), ry0, rx0 + cw * 0.5, ry1, r[1], r.disabled and C.dim or C.text, 0)
+        local lw = T.textIn(rx0 + T.px(18), ry0, rx0 + cw * 0.5, ry1, r[1], r.disabled and C.dim or C.text, 0)
+        if r.ext then -- a Hailstone extension, not an original setting
+          T.font(18)
+          T.textIn(rx0 + T.px(30) + lw, ry0, rx0 + cw * 0.5, ry1, EXT_TAG, C.dim, 0)
+          T.unfont()
+        end
         local vx1 = rx1 - T.px(18)
         local midY = (ry0 + ry1) / 2
         local geo = rowGeometry[i] or {}

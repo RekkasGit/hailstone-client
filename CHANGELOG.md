@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Gamepad: the Options page tags Hailstone's own options with a dim "Hailstone" after the label (Show extended spell data, the name plate and targeting extras and others), as Modern's tooltips say.
+- `/import`'s preview and overwrite lists stay quick with very large INI files: only the rows in view are drawn.
 - A modifier chord pressed and released within one frame (a quick Shift+1) now fires the chord's binding, not the plain key's.
 - Unapplied Hotbar Manager key bindings survive an alt-tab; a zone change still drops them, now with a message saying so.
 - Gamepad: the focused item's summary shows how long a cooling clicky has left ("Ready in 2m 5s"), as Modern's tooltip does.
