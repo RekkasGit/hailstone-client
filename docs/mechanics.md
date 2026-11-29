@@ -1255,9 +1255,14 @@ are kept, with a message to refresh by zoning.
 
 #### Right click and use
 
-`right_click_item` is a quick right click; the held button shows the item display. Hailstone's: a left click with
-Alt held shows it too, instead of the pick-up the original makes on the button's release (`hs.ClickSlot`,
-`hs.BagSlotClick` and `hs.ClickChild` read the modifier; the packs report the click as the held button).
+`right_click_item` is a quick right click; the held button shows the item display. A left click with Alt held
+shows it too, as in the original: CInvSlot::HandleLButtonUp @0x695670 tests Alt (`GetKeyboardFlags & 0xc`) and calls
+`CItemDisplayManager::ShowItem` instead of a pick-up, after its inspect-container and bank-limit returns and before
+the bazaar route, the item-pending check and the cast check (`hs.ClickSlot`, `hs.BagSlotClick` and `hs.ClickChild`
+read the modifier; the packs report the click as the held button). Alt + left on another player's inspected item or
+on a bank slot past the open window's count does nothing, as there. Alt + left click on a buff shows its spell: the
+buff window (@0x641810, to `CSpellDisplayManager::ShowSpell` through @0x641190), the target window's buffs
+(@0x769ac0) and the pet window's (@0x710800, `ShowBuffSpellInfo`).
 
 - Nothing while IsItemPending, for an invalid slot, the inspect container or a bank slot past the window's count.
 - Alt is the item preview; Ctrl + Shift on a trader's slot selects it.

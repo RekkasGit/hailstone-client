@@ -1063,6 +1063,13 @@ public:
         auto s = slot_of(id);
         return s && host.conn ? host.conn->inventory().at(*s) : nullptr;
     }
+    // A bank slot past the open bank's count takes no Alt + left click (InvSlot_IsBankSlotBeyondLimit @00694140).
+    bool alt_left_shows(UiHost& host, std::string_view id) override {
+        auto s = slot_of(id);
+        if (!s) return true;
+        if (!shown(host)) return false;
+        return s->type != net::kInvBank || s->slot < host.conn->bank()->slots;
+    }
     bool click(UiHost& host, std::string_view id, std::string_view button, bool outside) override {
         if (!shown(host)) return false;
         auto& c = *host.conn;

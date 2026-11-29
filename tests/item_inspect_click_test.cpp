@@ -115,16 +115,32 @@ TEST_CASE("item inspect: a left click with Alt shows the item's display, not a p
     CHECK(run(L, "return hs.ClickSlot(25, nil, 'left')") == "true"); // put it back
     CHECK(conn.inventory().cursor() == nullptr);
 
-    // Any stock window's item child: the bank's first slot, filled from the zone-in inventory.
+    // Any stock window's item child: the bank's first slot, filled from the zone-in inventory. With the bank closed
+    // its slots take nothing (CInvSlot::HandleLButtonUp @0x695670 returns before the Alt test for a bank slot past
+    // the open window's count, InvSlot_IsBankSlotBeyondLimit @00694140).
     REQUIRE(conn.inventory().at(bank_slot) != nullptr);
     ImGui::GetIO().KeyAlt = true;
     CHECK(run(L, "return hs.ClickChild('BankWnd', 'BW_BankSlot0', 'left')") == "true");
-    REQUIRE(inspected.size() == 3);
-    CHECK(inspected.back() == 5019);
+    CHECK(inspected.size() == 2);
     // Without Alt the child is the window's own to handle (the bank is not open here, so it takes nothing).
     ImGui::GetIO().KeyAlt = false;
     CHECK(run(L, "return hs.ClickChild('BankWnd', 'BW_BankSlot0', 'left')") == "false");
+    CHECK(inspected.size() == 2);
+
+    // At a banker the open window's slot shows its item; the other bank window (the 16-slot one, not the one open
+    // for this account's 24) does not.
+    rig.server.add_spawn(make_spawn("Banker", 60, 1, 1, 5.0f, 5.0f, 3.0f));
+    REQUIRE(rig.until([&] { return conn.world().spawns.count(60) == 1; }));
+    REQUIRE(conn.activate_bank(60));
+    REQUIRE(conn.bank()->slots == 24);
+    ImGui::GetIO().KeyAlt = true;
+    CHECK(run(L, "return hs.ClickChild('BigBankWnd', 'BIGB_BankSlot0', 'left')") == "true");
+    REQUIRE(inspected.size() == 3);
+    CHECK(inspected.back() == 5019);
+    CHECK(run(L, "return hs.ClickChild('BankWnd', 'BW_BankSlot0', 'left')") == "true");
     CHECK(inspected.size() == 3);
+    CHECK(conn.inventory().cursor() == nullptr);
+    ImGui::GetIO().KeyAlt = false;
 
     lua_close(L);
     ImGui::DestroyContext(ctx);

@@ -820,8 +820,8 @@ int PulsingSong(lua_State* L) {
 
 // ok = hs.ClickSlot(slot, bagSlot|nil, "left"|"leftheld"|"right"|right-button phase [, outside])
 // The game's slot logic: a left click picks up, drops, swaps or splits (Shift whole stack, Ctrl one; the original
-// on the button's release, HandleLButtonUp), with Alt held it shows the item's display instead (the right button
-// held does the same); "leftheld", the left button held on the slot, puts a hotbutton for it on the cursor
+// on the button's release, HandleLButtonUp), with Alt held it shows the item's display instead, as the original's
+// HandleLButtonUp @0x695670 does (ShowItem; the right button held does the same); "leftheld", the left button held on the slot, puts a hotbutton for it on the cursor
 // (item_left_held; false when none went there); the right button (a quick release, "rightup") uses the item:
 // inspect, open a bag, cast a clicky.
 // The last ImGui item (the child's hit box the script just tested) as the clicked child's screen rectangle.
@@ -1142,10 +1142,14 @@ int ClickChild(lua_State* L) {
     std::string child = child_arg;
     bool outside = lua_toboolean(L, 4) != 0;
     // An item slot of any window (loot, bank, trade, merchant, inspect, ...): the held right button shows the
-    // item; a quick right click the window does nothing with shows it too, and so does a left click with Alt held.
+    // item; a quick right click the window does nothing with shows it too, and so does a left click with Alt held
+    // (CInvSlot::HandleLButtonUp @0x695670), except where the original returns before its Alt test.
     const net::Item* item = w ? w->slot_item(m.host, child) : nullptr;
     bool ok = false;
-    if (item && (button == "rightheld" || (button == "left" && ImGui::GetIO().KeyAlt))) {
+    const bool alt_left = button == "left" && ImGui::GetIO().KeyAlt;
+    if (alt_left && item && !w->alt_left_shows(m.host, child)) {
+        ok = true; // the original returns before its Alt test there: no display, no pick-up
+    } else if (item && (button == "rightheld" || alt_left)) {
         inspect_held(m.host, item);
         ok = true;
     } else {
