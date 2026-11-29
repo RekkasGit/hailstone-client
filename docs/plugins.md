@@ -557,7 +557,8 @@ chunk returns.
 Item data (the inspected item, not necessarily in inventory) gives `id`, `name`, `icon`, `lore`, `value` (copper),
 `stackCount`, `damage`, `delay`, `itemType` and `favor` (old names `stack_count` and `item_type` kept), and the effect
 spell IDs `scrollSpell`, `focusSpell`, `procSpell`, `wornSpell` and `clickSpell` (0: none) for `spell(id)` or
-`hs.SpellDetails(id)`. An ID can name a spell the local spell file lacks.
+`hs.SpellDetails(id)`. An ID can name a spell the local spell file lacks. `procRate` is the proc's rate modifier as
+the server sends it (0: no proc).
 
 #### Lua plugin folders
 
