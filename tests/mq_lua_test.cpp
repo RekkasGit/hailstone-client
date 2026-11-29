@@ -11,6 +11,7 @@
 
 #include <imgui.h>
 
+#include "core/frame_sections.h"
 #include "core/ini_file.h"
 #include "core/log.h"
 #include "core/sha256.h"
@@ -2158,8 +2159,15 @@ while true do mq.doevents() mq.delay(10) end
 TEST_CASE("Lua socials: a dry run does nothing but note commands and waits") {
     Host h(0);
     allow_buttons(h, plugin::ButtonMode::Full, plugin::kCapAll & ~plugin::kCapPackets);
+    int window_actions = 0;
+    h.ctx.window_act = [&](std::string_view, std::string_view, std::string_view) {
+        ++window_actions;
+        return true;
+    };
     auto d = h.scripts->dry_run_button(press(R"(
 mq.cmd('/sit')
+mq.cmd('/invoke ${Window[InventoryWindow].DoOpen}')
+mq.TLO.Window('InventoryWindow').DoClose()
 print('bind', pcall(mq.bind, '/drybind', function() end))
 print('event', pcall(mq.event, 'e', '#*#', function() end))
 print('window', pcall(mq.imgui.init, 'w', function() end))
@@ -2168,8 +2176,10 @@ print('ability', pcall(hailstone.use_ability, 'skill', 'Taunt'))
 print('read', mq.TLO.Me.Level())
 )"));
     CHECK(d.ok);
-    REQUIRE(d.lines.size() == 1);
+    REQUIRE(d.lines.size() == 2);
     CHECK(d.lines[0] == "/sit");
+    CHECK(d.lines[1] == "/invoke NULL");
+    CHECK(window_actions == 0);
     CHECK(h.sent.empty());
     for (const char* what : {"bind false", "event false", "window false", "pickle false", "ability false"}) {
         INFO(what);
@@ -2186,8 +2196,12 @@ print('read', mq.TLO.Me.Level())
         written |= it->path().filename() == "dry.lua";
     CHECK_FALSE(written);
     // A real press still does it.
-    CHECK(h.scripts->press_button(press("mq.bind('/drybind', function() end)")));
+    CHECK(h.scripts->press_button(press(R"(
+mq.bind('/drybind', function() end)
+mq.TLO.Window('InventoryWindow').DoOpen()
+)")));
     CHECK(h.hooks.has_command("/drybind"));
+    CHECK(window_actions == 1);
 }
 
 TEST_CASE("MQ Lua: caps_of is list()'s caps for a running or paused script, 0 for any other name") {
@@ -2743,6 +2757,23 @@ TEST_CASE("MQ Lua: no script may have a Lua social's name") {
     CHECK_FALSE(h.scripts->run("SOCIAL 'Test'", {}, &why));
     h.pulses(1);
     CHECK_FALSE(h.printed_line("ran"));
+}
+
+TEST_CASE("MQ Lua: a running script's pulse is timed into its own performance window row") {
+    Host h;
+    h.write("spin.lua", R"(
+local mq = require('mq')
+while true do mq.delay(1) end
+)");
+    REQUIRE(h.scripts->run("spin", {}));
+    (void)hailstone::core::frame_sections::take();
+    h.pulses(1);
+    bool found = false;
+    for (const auto& [name, ms] : hailstone::core::frame_sections::take())
+        if (std::string(name) == "Script spin pulse") found = ms >= 0.0f;
+    CHECK(found);
+    CHECK(h.scripts->stop("spin"));
+    h.pulses(1);
 }
 
 TEST_CASE("MQ Lua: a script whose dependency does not run waits, told once unless asked for by name") {

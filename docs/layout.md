@@ -185,8 +185,9 @@ name, a line break or `]` does. The saved list is compared in that form.
 
 ### Shared archive memory
 
-Clients started from the same data folder can share the bytes of some immutable assets in RAM. It is off by default;
-to turn it on, add to the main `hailstone.ini` and restart each client:
+Clients started from the same data folder can share the bytes of some immutable assets in RAM. It is off by default.
+To turn it on, use the Options window's **Advanced** tab (Share Asset Memory and Cache Size, in both UI packs), or add
+to the main `hailstone.ini`, then restart each client:
 
 ```ini
 assets.shared_memory=auto
@@ -211,6 +212,12 @@ than 250 ms.
 A client trims the cache to the budget (finished and abandoned temporary files) on first use and before an insertion
 would pass it, least recently used first, skipping files it maps. On Windows a file another client maps stays; on
 Linux and macOS its space returns when the readers let go. The cache can be deleted while no client runs.
+
+The Advanced tab also shows the space the cache's files take now, and **Clear Cache at Next Start** sets
+`assets.shared_memory_clear=1`. At the next start, before the cache is used and whether it is on or not, the client
+deletes the cache's files (finished and temporary) and removes the key, whatever the outcome, so a clear runs once. A file
+another running client maps stays on Windows; on Linux and macOS only its name goes, as with a trim. The log says
+whether all of it went (`app/shared_memory_options.h`, `SharedFileCache::clear`).
 
 The performance window (Ctrl+Shift+P) shows the mapped backing and the cache's hit, build, fallback and eviction
 counts (mapped bytes are address space, not resident memory). Design and measurements:

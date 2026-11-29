@@ -29,8 +29,11 @@
 #include "core/game_dir.h"
 #include "net/game_connection.h"
 #include "platform/local_time.h"
+#include "plugin/hooks.h"
 #include "plugin/policy.h"
 #include "ui/dev_screens.h"
+#include "mock_server/harness.h"
+#include "mq_test_world.h"
 #include "scratch_dir.h"
 
 using namespace hailstone;
@@ -1275,6 +1278,119 @@ TEST_CASE("Chat windows: Plugins and Scripts takes every line a plugin or script
         CHECK(at("Plugins and Scripts") + 1 == at("Chat Channel"));
     }
     ImGui::DestroyContext(ctx);
+}
+
+TEST_CASE("Chat windows: raid echoes from add-on commands stay in Raid") {
+    plugin::Hooks hooks;
+    auto options = test::quick_options();
+    options.hooks = &hooks;
+    test::Rig rig(test::MockConfig::standard(), options);
+    REQUIRE(rig.to_zone());
+    net::GameConnectionTestAccess::raid(rig.conn).active = true;
+    rig.chat();
+
+    const auto owner = hooks.new_owner("raid echo test");
+    std::vector<plugin::ChatLine> observed;
+    hooks.on_chat(owner, [&](plugin::ChatLine& line) {
+        observed.push_back(line);
+        return plugin::Flow::Continue;
+    });
+
+    ImGuiContext* ctx = ImGui::CreateContext();
+    {
+        ui::ChatView view;
+        app::UiHost host;
+        host.in_game = host.ui_ready = true;
+        host.game = &rig.game;
+        host.conn = &rig.conn;
+        host.chat = &view;
+        app::UiApi api(host);
+        const auto& dir = rig.dir.path();
+        api.load_layout(dir / "defaults.ini", dir / "UI_Test_Server.ini", {});
+        Lua lua(api);
+        lua.run(kLines + std::string("_G.lines = lines"));
+        REQUIRE(lua.run("return hs.ChatNewWindow('Raid')") == "2");
+        REQUIRE(lua.run("return hs.ChatNewWindow('Scripts')") == "3");
+        lua.run(std::format("hs.ChatSetFilter(2, {}, true); hs.ChatClear(2)", game::chat_channel_of_color(327)));
+        lua.run(std::format("hs.ChatSetFilter(3, {}, true); hs.ChatClear(3)", game::kChatChannelCode));
+
+        auto check_echo = [&](const std::string& expected_body) {
+            const auto echo = rig.conn.poll_chat();
+            REQUIRE(echo);
+            CHECK(echo->kind == net::ChatEvent::Kind::Raid);
+            CHECK(echo->color == 327);
+            CHECK(echo->text == "You tell your raid, '" + expected_body + "'");
+            CHECK_FALSE(echo->from_code);
+            CHECK_FALSE(rig.conn.poll_chat());
+            view.add(ui::ChatChannel::Raid, echo->text, echo->rgb, echo->color, echo->peer, echo->from_code);
+        };
+
+        rig.conn.send_command("/rsay Typed raid line");
+        check_echo("Typed raid line");
+        const std::string announcement = "Loot roll open for " + game::make_item_link(1001, "Cloth Cap", false);
+        {
+            plugin::CallerScope scope(plugin::kCapChat, "Dicewatch");
+            rig.conn.send_command("/rsay " + announcement);
+            check_echo(announcement);
+            rig.conn.ui_message("Dicewatch diagnostic", 0, 327);
+        }
+        const auto diagnostic = rig.conn.poll_chat();
+        REQUIRE(diagnostic);
+        CHECK(diagnostic->from_code);
+        view.add(ui::ChatChannel::System, diagnostic->text, diagnostic->rgb, diagnostic->color, diagnostic->peer,
+                 diagnostic->from_code);
+
+        REQUIRE(observed.size() == 3);
+        CHECK_FALSE(observed[0].from_code);
+        CHECK(observed[1].from_code);
+        CHECK(observed[1].origin_caps == plugin::kCapChat);
+        CHECK(lua.run("return lines(2)") == "You tell your raid, 'Typed raid line'|You tell your raid, 'Loot roll open for Cloth Cap'");
+        CHECK(lua.run("return lines(3)") == "Dicewatch diagnostic");
+    }
+    ImGui::DestroyContext(ctx);
+}
+
+TEST_CASE("Chat windows: emote echoes from add-on commands are emotes, not the add-on's lines") {
+    plugin::Hooks hooks;
+    auto options = test::quick_options();
+    options.hooks = &hooks;
+    test::Rig rig(test::MockConfig::standard(), options);
+    REQUIRE(rig.to_zone());
+    rig.chat();
+
+    const auto owner = hooks.new_owner("emote echo test");
+    std::vector<plugin::ChatLine> observed;
+    hooks.on_chat(owner, [&](plugin::ChatLine& line) {
+        observed.push_back(line);
+        return plugin::Flow::Continue;
+    });
+
+    // The echo routes as an emote (not Plugins and Scripts, channel 108); hooks still see the add-on's origin.
+    auto check_echo = [&](const std::string& contains) {
+        const auto echo = rig.conn.poll_chat();
+        REQUIRE(echo);
+        CAPTURE(echo->text);
+        CHECK(echo->kind == net::ChatEvent::Kind::Emote);
+        CHECK(echo->text.find(contains) != std::string::npos);
+        CHECK_FALSE(echo->from_code);
+        CHECK_FALSE(rig.conn.poll_chat());
+        REQUIRE_FALSE(observed.empty());
+        CHECK(observed.back().from_code);
+        CHECK(observed.back().origin_caps == plugin::kCapChat);
+    };
+    {
+        plugin::CallerScope scope(plugin::kCapChat, "Dicewatch");
+        rig.conn.send_command("/emote rolls the bones");
+        check_echo("rolls the bones");
+        rig.conn.send_command("/wave"); // its text is the string table's (a placeholder without the game folder)
+        check_echo("");
+    }
+    // Typed, the same echo has no add-on origin either way.
+    rig.conn.send_command("/emote stretches");
+    const auto typed = rig.conn.poll_chat();
+    REQUIRE(typed);
+    CHECK_FALSE(typed->from_code);
+    CHECK_FALSE(observed.back().from_code);
 }
 
 TEST_CASE("Chat windows: each tab keeps its own timestamp format; one without follows the old shared setting") {

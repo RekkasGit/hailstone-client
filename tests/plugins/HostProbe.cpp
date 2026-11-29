@@ -6,6 +6,7 @@
 //   /probeuiicon      asks ui_icon for a spell and a gem icon, a missing cell, another kind, a short struct and
 //                     from another thread
 //   /probeuifont      asks ui_font for EQ fonts 4 and 11, another kind, and from another thread
+//   /probesection     frame_section: "alpha" twice, bad names and times, from another thread, and 33 more names
 //   /probethrow    lets an exception out (not a std::exception); so do ${Probe.Throw} and OnUpdateImGui
 //   /probestate n  web_state(tab 1) with a struct whose size says n bytes, as a plugin built with a shorter one
 //   /probemessage n  web_message(tab 1) into a buffer of n bytes (0: no buffer)
@@ -43,6 +44,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -98,6 +100,8 @@ static_assert(offsetof(PluginHostApi, ui_icon) ==
 static_assert(offsetof(PluginHostApi, ui_font) == offsetof(PluginHostApi, ui_icon) + sizeof(PluginHostApi::caps));
 static_assert(offsetof(PluginHostApi, addon_version) ==
               offsetof(PluginHostApi, ui_font) + sizeof(PluginHostApi::caps));
+static_assert(offsetof(PluginHostApi, frame_section) ==
+              offsetof(PluginHostApi, addon_version) + sizeof(PluginHostApi::caps));
 
 namespace {
 
@@ -157,6 +161,22 @@ void probe_ui_font(void*, const char*) {
     std::thread([&] { off_thread = host->ui_font(host->host, HAILSTONE_UI_FONT_EQ, 4); }).join();
     WriteChatf("[Probe] ui font: eq 4 %s, eq 11 %s, kind %s, thread %s", eq4 ? "set" : "null", eq11 ? "set" : "null",
                kind ? "set" : "null", off_thread ? "set" : "null");
+}
+
+void probe_section(void*, const char*) {
+    if (!HAILSTONE_HOST_HAS(host, frame_section)) return;
+    const int first = host->frame_section(host->host, "alpha", 1.5f);
+    const int again = host->frame_section(host->host, "alpha", 0.5f);
+    const int bad = host->frame_section(host->host, "", 1.0f) + host->frame_section(host->host, nullptr, 1.0f) +
+                    host->frame_section(host->host, "tab\there", 1.0f) +
+                    host->frame_section(host->host, std::string(65, 'x').c_str(), 1.0f) +
+                    host->frame_section(host->host, "alpha", -1.0f) +
+                    host->frame_section(host->host, "alpha", std::numeric_limits<float>::quiet_NaN());
+    int off_thread = -1;
+    std::thread([&] { off_thread = host->frame_section(host->host, "alpha", 1.0f); }).join();
+    int more = 0;
+    for (int i = 0; i < 33; ++i) more += host->frame_section(host->host, ("part" + std::to_string(i)).c_str(), 0.25f);
+    WriteChatf("[Probe] section: first %d, again %d, bad %d, thread %d, more %d", first, again, bad, off_thread, more);
 }
 
 void probe_chat_group(void*, const char*) {
@@ -656,6 +676,28 @@ void probe_raid_move(void*, const char* args) {
 std::uint32_t map_flags = 0;
 std::uint64_t map_revision = 0;
 int map_format = 0;
+struct OldMapSpawn {
+    std::uint32_t size, color;
+    std::int32_t layer;
+    char label[64];
+};
+static_assert(sizeof(OldMapSpawn) == 76 && offsetof(HailstoneMapSpawn, flags) == sizeof(OldMapSpawn));
+int map_spawn(const HailstoneSpawn* spawn, HailstoneMapSpawn* out) {
+    if (!spawn || spawn->id != 10 || !out || out->size < sizeof(OldMapSpawn) ||
+        map_format < 10 || map_format > 13) return 0;
+    const OldMapSpawn legacy{sizeof(OldMapSpawn), 0x123456, 2, "Probe mark"};
+    if (map_format == 10) {
+        std::memcpy(out, &legacy, sizeof(legacy));
+        return 1;
+    }
+    if (out->size < sizeof(*out)) return 0;
+    out->color = legacy.color;
+    out->layer = legacy.layer;
+    std::memcpy(out->label, legacy.label, sizeof(out->label));
+    out->flags = map_format == 13 ? 2u : HAILSTONE_MAP_SPAWN_HOVER_LABEL;
+    if (map_format == 12) out->size = sizeof(legacy); // a short record cannot enable the tail
+    return 1;
+}
 struct OldMapPolicy72 { std::uint32_t size, flags; char name[64]; };
 struct OldMapPolicy80 { OldMapPolicy72 prefix; std::uint64_t revision; };
 static_assert(sizeof(OldMapPolicy72)==72 && alignof(OldMapPolicy72)==4);
@@ -1276,6 +1318,7 @@ HAILSTONE_API void InitializePlugin(void) {
     AddCommand("/probechatgroup", probe_chat_group, nullptr);
     AddCommand("/probeuiicon", probe_ui_icon, nullptr);
     AddCommand("/probeuifont", probe_ui_font, nullptr);
+    AddCommand("/probesection", probe_section, nullptr);
     AddCommand("/probestate", probe_state, nullptr);
     AddCommand("/probemessage", probe_message, nullptr);
     AddCommand("/probetcp", probe_tcp, nullptr);
@@ -1373,6 +1416,7 @@ HAILSTONE_API int OnPacket(int, int, HailstonePacket* packet) {
 HAILSTONE_API const HailstoneHooks* hailstone_plugin_hooks(void) {
     static HailstoneHooks hooks{};
     hooks.size = sizeof(hooks);
+    hooks.map_spawn = map_spawn;
     hooks.map_policy = map_policy;
     hooks.item_description_append = probe_item_description;
     return &hooks;

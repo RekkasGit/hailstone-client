@@ -709,6 +709,13 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 
 ## Items, inventory and commerce
 
+- **A tradeskill window whose bag left its slot.** `player`
+  - Now: a tradeskill window showing a bag closes once the slot no longer holds that bag (picked up or swapped), as
+    the bag's own window does.
+  - Unknown: what CTradeskillWnd does when its container is picked up or swapped.
+  - Settle: CTradeskillWnd's container checks read in the RoF2 client, or the original seen with a sewing kit
+    swapped out of its slot while the window shows it.
+
 - **Click-item recast timers across a zone change and from the server.** `player` (docs/mechanics.md "Item recast
   timers").
   - Now: the profile's zero item timers (EQEmu writes zeros) keep a type timer the server sent this session until the

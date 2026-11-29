@@ -461,7 +461,7 @@ filters, docs/commands.md), `/keypress <command> [hold|release]` (the game's
 key command names: `forward`, `jump`, `hot1_1`, ...), `/squelch <cmd>`, `/docommand <cmd>`, `/noparse <cmd>`, `/timed <deciseconds> <cmd>`, `/nomodkey`, `/shiftkey` and
 `/ctrlkey <cmd>`, `/itemnotify`, `/notify <window> <child> <notification> [value]`, `/doortarget`, `/memspell`,
 `/click`, `/makemevisible`, `/removelev`, `/removeaura`, `/removebuff [-pet|-both] <name>`, `/removepetbuff <name>`,
-`/beep [sound]`, `/popup <text>`, `/popcustom` and `/popupecho [colour] [seconds] <text>` (a hold of at most 60 s),
+`/beep [sound]`, `/foreground`, `/popup <text>`, `/popcustom` and `/popupecho [colour] [seconds] <text>` (a hold of at most 60 s),
 `/invoke ${...}` (reads its line for the window methods), `/lua ...`, `/plugin ...` (docs/commands.md). `/nav` (MQ2Nav's commands), `/moveto` and `/stick` are built in (`docs/navigation.md`).
 
 `${...}` is parsed in every command line, typed or scripted, except:
@@ -1093,12 +1093,21 @@ requests and no player vanilla mode (the settings stay saved for other servers).
 (for example `IT63`) when the client has not received an item name; Hailstone does not invent one. `map_spawn` is still asked for every other
 spawn each time a map draws (the minimap: only inside its circle) and shows those it answers for, with a colour, a map
 layer (layer switches and height filter apply) and a label, prefilled from the con colour and name. A Lua plugin's
-`map_spawn(spawn)` answers true for the defaults, or a table with `color`, `layer` and `label`. Plugin marks are
+`map_spawn(spawn)` answers true for the defaults, or a table with `color`, `layer`, `label` and `hover_label`. Plugin
+marks are
 independent of `/mapfilter`: hiding a spawn type with `/mapfilter` does not hide a mark supplied by `map_spawn`.
 Vanilla mode is the exception: it hides every map mark and does not call `map_spawn`. A server's `map_visible` denial
 wins over both `/mapfilter` and plugin spawn marks; its spawn-only hook does not cover ground objects. `/mapfilter`'s
 marks for living NPCs (NPC, Named, custom searches) also follow the map policy as the packs' Find overlays do (see
 "Map policy").
+
+Hailstone: a mark can ask for its label on hover. With the map's Labels off, the Modern and Gamepad zone maps show
+the label of the opted-in mark nearest the mouse pointer, at the mark's drawn position and under the same
+visibility, layer and height rules as its dot (not the minimap). A native plugin sets `HAILSTONE_MAP_SPAWN_HOVER_LABEL`
+in `HailstoneMapSpawn.flags`, a Lua plugin `hover_label = true` (only a boolean counts). The record is 80 bytes:
+`size` (offset 0), `color` (4), `layer` (8), `label[64]` (12) and `flags` (76). A host before this one hands over only
+the first 76 bytes, so write `flags` only when the `size` given is 80 or more; the host reads it only when the
+returned `size` is. A missing or clear flag leaves the map as it was.
 
 #### Activity, order and compatibility
 
@@ -1139,6 +1148,31 @@ if (HAILSTONE_HOST_HAS(host, write_chat_group)) {
         host->write_chat(host->host, rows[i], 0);
     }
 }
+```
+
+#### Timing a plugin's parts
+
+The performance window times each plugin's pulse and ImGui calls itself ("Plugin <name> pulse" and "... imgui",
+docs/dev-ui.md). `frame_section` (added later in ABI 4) adds rows of the plugin's own beneath them, for the parts it
+runs: a script host's scripts, say. `host->frame_section(host->host, "e3 pulse", ms)` charges `ms` milliseconds of
+this frame to "Plugin <this plugin>/e3 pulse". It needs no capability and works on the client's thread only.
+
+- Call it only for work that ran. A frame without the row counts as one in which that part did nothing, and the
+  table's "ran" column says in how many frames it had time, "per run" its average in those. So a script that waits
+  (MacroQuest's `mq_Delay`) and is not called shows as waiting, not as cheap.
+- The same name twice in a frame adds up. A name is 1 to 64 bytes of printable ASCII.
+- A plugin has up to 32 names; the time of any more goes to "Plugin <this plugin>/(more)".
+- It returns 1 when counted, 0 for a bad name or time (negative, not finite) or off the client's thread.
+- The rows are inside the plugin's own, so the Plugins total does not add them again.
+
+HSMono reports each C# script's `OnPulse` and `OnUpdateImGui` this way ("Plugin HSMono/e3 pulse").
+
+```cpp
+const auto started = std::chrono::steady_clock::now();
+run_script(script);
+if (HAILSTONE_HOST_HAS(host, frame_section))
+    host->frame_section(host->host, "e3 pulse",
+                        std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - started).count());
 ```
 
 #### Extended spell IDs
@@ -2047,7 +2081,9 @@ A player who copies the same files into a UI pack makes them the pack's own, wit
 #### How plugins load
 
 - The client hashes the file, checks the server's rules, and loads **a copy of exactly the hashed bytes** from
-  `cache/plugins/`, so the file cannot be swapped between the check and the load.
+  `cache/plugins/`, so the file cannot be swapped between the check and the load. The copy is named
+  `<16 hex of its SHA-256>_<file name>`; once it has loaded, the copies of the same file name's other builds are
+  removed. On Windows a copy another running client has loaded cannot be removed and stays until a later load.
 - On Windows a plugin's (and an upscaler provider's) own imports are looked for beside the copy, in Hailstone's
   folder and in System32, never in the current folder or PATH; the client sets the same for every library loaded by
   name alone (`SetDefaultDllDirectories`, `platform::restrict_dll_search`). A plugin that needs a DLL of its own loads
@@ -2341,7 +2377,18 @@ The server opts into this extension by setting command rules in `hailstone.cfg`.
 RoF2 behavior on supporting Hailstone clients. The client checks slash commands from chat, ordinary socials and
 add-on calls, including abbreviations, aliases and nested commands. Rules also cover Hailstone extensions,
 registered add-on commands, and the `/pause` and `/timer` social directives. Blocking `/target`, for example,
-blocks regular targeting by name and extended spawn searches through that command. EQEmu handles `#` commands.
+blocks regular targeting by name and extended spawn searches through that command. Chat text with no command is
+said, so `/say`'s rule covers it too, before any `${...}` in it runs. EQEmu handles `#` commands, which stay allowed.
+Rules apply to the whole command. The Stock rows for `/cast`, `/useitem`, and `/filter` therefore also cover
+casting by spell name, using an item by name or ID, and filtering chat by text.
+Once the command name is known, the policy is checked before macro expressions in its arguments can act.
+For example, denying `/invoke` also prevents its Window methods from running through `/docommand` or `/squelch`.
+The Window methods that act are held to the command they stand for, whichever line reads them: a
+`.Child[...].LeftMouseUp` or `.RightMouseUp` click to `/notify`, a `DoOpen` or `DoClose` to `/invoke`. So with
+`/notify` blocked, `/echo ${Window[...].Child[...].LeftMouseUp}` or a bare `${...}` line does not click either.
+Any other read stays allowed while its line's command is: to keep scripts from reading windows at all, block the
+`Window` TLO (`[tlos]`, `block = Window`).
+The Lua Social Editor's Dry Run previews the command text and skips Window actions during macro expansion or TLO calls.
 
 ```ini
 [commands]
@@ -2365,7 +2412,7 @@ The built-in groups are:
 |---|---|
 | `non_rof2` | Hailstone's built-in extended commands |
 | `movement_automation` | `/nav`, `/afollow`, `/moveto`, `/stick`, `/face`, `/look`, `/keypress` |
-| `command_helpers` | `/docommand`, `/echo`, `/loadcfg`, `/noparse`, `/squelch`, `/timed` |
+| `command_helpers` | `/beep`, `/ctrlkey`, `/docommand`, `/echo`, `/invoke`, `/loadcfg`, `/nomodkey`, `/noparse`, `/popcustom`, `/popup`, `/popupecho`, `/shiftkey`, `/squelch`, `/timed` |
 | `addon_commands` | Commands registered by add-ons |
 
 Use `default = deny` and `allow` or `allow_groups` for an allowlist. Without command rules, all commands retain

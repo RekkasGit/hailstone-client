@@ -375,6 +375,7 @@ add_library(hailstone_engine STATIC
   src/app/item_preview_view.cpp
   src/app/item_ui.cpp
   src/app/perf_ui.cpp
+  src/app/shared_memory_options.cpp
   src/app/frame_bench.cpp
   src/app/stats_ui.cpp
   src/app/actions_ui.cpp
@@ -1143,6 +1144,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/gpu_asset_view_probe_test.cpp
     tests/shared_file_test.cpp
     tests/shared_cache_test.cpp
+    tests/shared_memory_options_test.cpp
     tests/shared_cache_store_test.cpp
     tests/shared_character_models_test.cpp
     tests/test_main.cpp
@@ -1368,6 +1370,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/hot_button_drag_test.cpp
     tests/ui_keyboard_capture_test.cpp
     tests/inventory_hot_button_test.cpp
+    tests/bag_windows_test.cpp
     tests/pet_hot_buttons_test.cpp
     tests/lua_slot_info_test.cpp
     tests/social_editor_test.cpp

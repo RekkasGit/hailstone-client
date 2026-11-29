@@ -260,8 +260,7 @@ struct ChatEvent {
     std::string peer; // the player the line is from: a tell's other player (the sender, or whom we told), a channel's
                       // speaker (Hailstone: the modern chat's name links)
     std::vector<std::string> group; // the group's plain text rows. When nonempty, text is its title.
-    // Hailstone: a plugin or script wrote it while its code ran (plugin::caller_name()); the chat windows route such
-    // a line to its own channel (game::kChatChannelCode), not by its colour.
+    // Hailstone: the chat windows route a plugin's or script's own output to game::kChatChannelCode.
     bool from_code = false;
     // The string id of a line from OP_FormattedMessage (0 for any other), which the chat windows route a few by
     // (game::chat_channel_of_message).
@@ -504,6 +503,13 @@ public:
     // Hailstone (option cast_animation_fallback): the added proc cast stage's animation for a spell without a
     // casting animation (game::spell_cast_animation).
     void set_cast_animation_fallback(bool on) { cast_animation_fallback_ = on; }
+    // Hailstone (option pack_stacks_first): auto_inventory tops up the part stacks in the packs before an empty worn
+    // slot, a deliberate difference from RoF2 (see top_up_pack_stacks). Off: RoF2's order.
+    void set_pack_stacks_first(bool on) { pack_stacks_first_ = on; }
+    // Hailstone (option cast_put_down): while a spell that is not a bard song is cast, a slot click may still put
+    // down or swap the cursor item and only a pickup is refused, with a line (move_blocked_by_cast), a deliberate
+    // difference from RoF2. Off: RoF2's, every left click on a slot does nothing then, silently (click_slot).
+    void set_cast_put_down(bool on) { cast_put_down_ = on; }
     void reground() { world_.reground(); }
     // The player's FeetWet (+0xa1), BodyWet (+0xa2) and fly mode (Spawn::local_fly_mode) from this frame's
     // movement, on its spawn.
@@ -1921,13 +1927,19 @@ public:
     // The inventory window's Destroy button (CInventoryWnd::DestroyHeld @0x692340, game/item_options.h): with Fast
     // Item Destroy the cursor's item or coin goes at once, else it asks first (2043 / 2061, 10 s).
     void destroy_held();
-    // Puts the cursor item into the first free general slot or bag slot; false when it stays on the cursor.
+    // Puts the cursor item away (AutoInventoryCursorItem): a stack tops up the worn stacks, then the stacks in the
+    // general slots and bags (top_up_pack_stacks; RoF2 does that after the empty worn slot, a deliberate difference);
+    // then an empty worn slot, else the first free general slot or bag
+    // slot. False when some or all of it stays on the cursor.
     // `equipped`, when given, tells whether the item went into a worn slot (its stack merged into one, or it was put
     // on): the callers' own item-moved wave is then an equip sound too.
     bool auto_inventory(bool* equipped = nullptr);
     // auto_inventory's last steps only: the first free general slot, else the first bag with room; never a worn slot
     // (Hailstone's bulk withdraw, which is not the original's and must not equip what it takes from the bank).
     bool stow_cursor_in_packs();
+    // auto_inventory's merge into the stacks of the same item in the general slots, then in the bags, in slot order
+    // (OP_MoveItem with the count moved each time; full stacks skipped). True when all of it went.
+    bool top_up_pack_stacks();
     // Hailstone: the items marked Keep (game/kept_items.h; the Advanced Inventory window), kept per character in
     // kept_items.txt (read at enter_world, written at each change). A kept item, or a bag holding one, is not
     // destroyed, dropped on the ground, put in a trade or a give, sold to a merchant or sent by parcel: each of those
@@ -3141,6 +3153,7 @@ private:
     void chat(ChatEvent::Kind kind, std::string text, std::uint32_t rgb = 0, std::uint32_t color = 0,
               std::string peer = {}, std::optional<std::string> display_text = std::nullopt, bool filter = true,
               bool client_codes = false, std::uint32_t string_id = 0);
+    void echo_channel_chat(ChatEvent::Kind kind, std::string text, std::uint32_t color);
     bool prepare_chat(ChatEvent& event, std::optional<std::string> display_text, bool filter,
                       bool group_member = false, bool client_codes = false);
     void enqueue_chat(ChatEvent event);
@@ -3275,8 +3288,11 @@ private:
     void forget_group_vital(std::uint32_t spawn_id);
     void note_pet_spawn(const game::Spawn& s);
     void forget_pet_spawn(std::uint32_t spawn_id);
-    // False when the inventory refused the swap (nothing moved, nothing sent).
+    // False when the inventory refused the swap, or move_blocked_by_cast refused it (nothing moved, nothing sent).
     bool move_item(const ItemSlot& from, const ItemSlot& to, std::uint32_t count);
+    // Hailstone: an OP_MoveItem out of any slot but the cursor while a spell that is not a bard song is being cast,
+    // which EQEmu's zone answers by kicking the player (see the definition).
+    bool move_blocked_by_cast(const ItemSlot& from, const ItemSlot& to) const;
     // The item-moved wave 0x92 (game::kSoundItemMoved), 2D: queued by the callers that play it in the original.
     // `context`: ItemWorn when the move touched a worn slot (worn_context), given by each caller.
     void item_moved_sound(SoundCue::Context context = SoundCue::Context::None);
@@ -3669,6 +3685,8 @@ private:
     bool attack_until_xtarget_clear_ = false;
     bool fast_camp_ = false;
     bool cast_animation_fallback_ = true; // set_cast_animation_fallback
+    bool pack_stacks_first_ = true; // set_pack_stacks_first
+    bool cast_put_down_ = true; // set_cast_put_down
     // The spell whose landing animation the zone was last told of (OP_Animation), and until when (now_ms()) a landing
     // of it on another target sends none: an area spell or a group song lands on each target with an OP_Action of its
     // own, and the animation is one.

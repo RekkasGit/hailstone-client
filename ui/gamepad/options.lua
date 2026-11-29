@@ -402,18 +402,26 @@ local PAGES = {
   end },
   { "Game", function()
     local rows = {}
+    -- A third field true marks a Hailstone extension (Modern's tooltip for it starts "Hailstone:"): the tag after its
+    -- label.
     for _, o in ipairs({ { "Anonymous", "anonymous" }, { "Roleplaying", "roleplaying" }, { "Show my helm", "show_helm" },
         { "Autosplit coin", "loot_autosplit" }, { "Guild invites", "guild_invites" }, { "Confirm Loot All", "loot_all_confirm" },
         { "Fast item destroy", "fast_item_destroy" }, { "Pet window pops up", "pet_window_popup" },
-        { "Auto-duck", "allow_auto_duck" }, { "Auto-stand", "allow_auto_stand" }, { "Ride while illusioned", "illusion_mounts" },
-        { "Proc cast animations", "cast_animation_fallback" },
+        { "Auto-duck", "allow_auto_duck" }, { "Auto-stand", "allow_auto_stand" },
+        { "Ride while illusioned", "illusion_mounts", true },
+        { "Proc cast animations", "cast_animation_fallback", true },
+        { "Auto-inventory fills pack stacks first", "pack_stacks_first", true },
+        { "Put down items while casting", "cast_put_down", true },
         { "Use tell windows", "use_tell_windows" },
-        { "Attack until XTarget clear", "attack_until_xtarget_clear" },
-        { "Auto Target Attackers", "auto_target_xtarget" }, { "Face target on attack", "face_on_attack" },
+        { "Attack until XTarget clear", "attack_until_xtarget_clear", true },
+        { "Auto Target Attackers", "auto_target_xtarget", true }, { "Face target on attack", "face_on_attack", true },
         { "Red-con attack guard", "red_con_attack_guard" },
-        { "Fast camp", "fast_camp" } }) do
+        { "Fast camp", "fast_camp", true } }) do
       local x = optionRow(o[1], o[2], "bool")
-      if x then rows[#rows + 1] = x end
+      if x then
+        x.ext = o[3] == true
+        rows[#rows + 1] = x
+      end
     end
     local x = optionRow("Loot No Drop items", "loot_no_drop", { "Always", "Not usable", "Never" })
     if x then rows[#rows + 1] = x end
@@ -526,6 +534,26 @@ local PAGES = {
     else
       rows[1] = { "This client has no Individual Sounds", "" }
     end
+    return rows
+  end },
+  -- Hailstone's settings for this computer, every character's (hailstone.ini): the shared asset cache (docs/layout.md
+  -- "Shared archive memory", app/shared_memory_options.h), read at start.
+  { "Advanced", function()
+    local rows = {}
+    local sizes, names = { 256, 512, 1024, 2048, 4096, 8192, 16384 }, {}
+    local function size(mib) return mib >= 1024 and string.format("%g GiB", mib / 1024) or (mib .. " MiB") end
+    for i, mib in ipairs(sizes) do names[i] = size(mib) end
+    local list = table.pack(
+      optionRow("Share asset memory (next start)", "shared_memory", "bool"),
+      optionRow("Shared cache size (next start)", "shared_memory_cache_mb", names, sizes),
+      optionRow("Clear the cache at next start", "shared_memory_clear", "bool")
+    )
+    -- table.pack counts the nil rows (options this client lacks) too, so none past them is dropped. Every row here is
+    -- a Hailstone extension (the tag after its label).
+    for i = 1, list.n do if list[i] then list[i].ext = true; rows[#rows + 1] = list[i] end end
+    local used = API.settings.Option("shared_memory_disk_mb")
+    if used ~= nil then rows[#rows + 1] = { "Cache on disk", used < 0 and "Unknown" or size(used), ext = true } end
+    if #rows == 0 then rows[1] = { "This client has no advanced options", "" } end
     return rows
   end },
   -- The plugins' options (hs.PluginOptions; docs/plugins.md "Plugin windows"): a switch, or left / right over its range.

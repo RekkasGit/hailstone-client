@@ -412,7 +412,7 @@ TEST_CASE("UI packs (modern): the inventory, loot, trade, raid, guild, merchant,
         lua_State* L = s.lua.state();
         s.frames(2);
         for (const char* screen : {"InventoryWindow", "LootWnd", "TradeWnd", "RaidWindow", "GuildManagementWnd",
-                                   "MerchantWnd", "MapViewWnd", "AuraWindow", "PotionBeltWnd", "Bag1",
+                                   "MerchantWnd", "MapViewWnd", "AuraWindow", "PotionBeltWnd", "Pack1",
                                    "MarketplaceWnd", "PointMerchantWnd", "MMTW_MerchantWnd", "MMGW_ManageWnd",
                                    "MIW_InfoWnd", "SpellDisplayWindow"}) {
             INFO(screen);
@@ -1462,12 +1462,12 @@ TEST_CASE("UI packs (modern): a resized bag window lays its slots out to its wid
         lua_State* L = s.lua.state();
         REQUIRE(luaL_dostring(L, R"(
             bagClicked = nil
-            hs.BagInfo = function(win) if win == 'Bag1' then return 'Test Bag', 10, false, 'inventory', 23 end end
+            hs.BagInfo = function(win) if win == 'Pack1' then return 'Test Bag', 10, false, 'inventory', 23 end end
             hs.BagSlotItem = function() return nil end
             local WindowShown = hs.WindowShown -- (the game opens a bag window only on a bag it has)
-            hs.WindowShown = function(win) if win == 'Bag1' then return true end return WindowShown(win) end
+            hs.WindowShown = function(win) if win == 'Pack1' then return true end return WindowShown(win) end
             hs.BagSlotClick = function(win, i, button) if button == 'left' then bagClicked = i end end
-            ui.SetSetting('test.pos.Bag1', '100,100')
+            ui.SetSetting('test.pos.Pack1', '100,100')
         )") == LUA_OK);
         s.frames(3);
         REQUIRE(luaL_dostring(L, "return ui.GetIO().uiScale or 1") == LUA_OK);
@@ -1475,7 +1475,7 @@ TEST_CASE("UI packs (modern): a resized bag window lays its slots out to its wid
         lua_settop(L, 0);
         auto window = [] {
             for (ImGuiWindow* win : ImGui::GetCurrentContext()->Windows) {
-                if (std::string_view(win->Name).ends_with("###modern.Bag1") && win->WasActive) return win;
+                if (std::string_view(win->Name).ends_with("###modern.Pack1") && win->WasActive) return win;
             }
             return static_cast<ImGuiWindow*>(nullptr);
         };
@@ -1510,7 +1510,7 @@ TEST_CASE("UI packs (modern): a resized bag window lays its slots out to its wid
         CHECK(click(4, 0) == 4);
         CHECK(click(0, 1) == 5);
         // wide: one row of ten, the window no taller than that needs and still all of it
-        REQUIRE(luaL_dostring(L, "ui.SetSetting('hud.size.Bag1', '560,60')") == LUA_OK);
+        REQUIRE(luaL_dostring(L, "ui.SetSetting('hud.size.Pack1', '560,60')") == LUA_OK);
         s.frames(3);
         CHECK(click(7, 0) == 7);
         CHECK(click(0, 1) == -1);
@@ -1519,7 +1519,7 @@ TEST_CASE("UI packs (modern): a resized bag window lays its slots out to its wid
         CHECK(win->Pos.y + win->Size.y >= bottomOfRows(1));
         CHECK(win->Pos.y + win->Size.y < bottomOfRows(2));
         // narrow (below its least width): four to a row, three rows, the window grown to hold them
-        REQUIRE(luaL_dostring(L, "ui.SetSetting('hud.size.Bag1', '100,60')") == LUA_OK);
+        REQUIRE(luaL_dostring(L, "ui.SetSetting('hud.size.Pack1', '100,60')") == LUA_OK);
         s.frames(3);
         CHECK(click(3, 0) == 3);
         CHECK(click(1, 2) == 9);

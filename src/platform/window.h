@@ -165,7 +165,8 @@ public:
     // Whether the window has the keyboard focus.
     bool focused() const;
     // Brings the window to the front with the focus, past Windows' rule against a background program doing so (it
-    // otherwise only flashes the taskbar button), and keeps it as it was: maximized, windowed or full screen.
+    // otherwise only flashes the taskbar button), and keeps it as it was: maximized, windowed or full screen. A
+    // minimized window is restored first. On Wayland the compositor decides; it may only mark the window as urgent.
     void raise_focused();
 
     // Fullscreen: the window's mode, and switching it (Fullscreen uses the display mode closest to `size`, or the

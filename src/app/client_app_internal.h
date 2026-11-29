@@ -142,6 +142,7 @@
 #include "app/item_ui.h"
 #include "app/item_preview_view.h"
 #include "app/perf_ui.h"
+#include "app/shared_memory_options.h"
 #include "app/stats_ui.h"
 #include "app/actions_ui.h"
 #include "app/world_objects.h"
@@ -305,10 +306,25 @@ public:
             return;
         }
         apply_classic_folder();
+        // The clear the Options window's Advanced tab asked for, before anything maps the cache (and whether it is on
+        // this run or not).
+        switch (app::clear_shared_cache_if_asked(config_, shared_cache_dir())) {
+        case app::SharedCacheClear::NotAsked: break;
+        case app::SharedCacheClear::Cleared:
+            log::info("shared asset cache: cleared, as the Options window asked");
+            config_.save(config_path_);
+            break;
+        case app::SharedCacheClear::NotAll:
+            log::warn("shared asset cache: not all of it could be cleared (another client is using it, or its folder "
+                      "is not private); the rest stays");
+            config_.save(config_path_);
+            break;
+        }
         if (auto shared = SharedFileCache::configured(config_.get_string("assets.shared_memory", "off"),
                                                       config_.get_int("assets.shared_memory_cache_mb", 1024),
-                                                      platform::cache_dir() / "assets" / "v1" / "pfs")) {
+                                                      shared_cache_dir())) {
             log::info("shared asset cache: on, {} MiB disk budget", shared->budget_bytes >> 20);
+            shared_cache_started_mib_ = static_cast<int>(shared->budget_bytes >> 20);
             game_.set_shared_file_cache(std::make_shared<SharedFileCache>(std::move(*shared)));
         }
         // A new install's graphics settings for this computer (render/graphics_tier.h), before they are first read.
@@ -588,6 +604,11 @@ public:
         // MQ's /beep: a sound only, as /echo writes only (beep_command).
         automation_->hooks().add_command(plugin::Hooks::kClient, "/beep", [this](std::string_view args) {
             beep_command(args);
+        });
+        // MQ's /foreground: brings the game's window to the front with the focus (Window::raise_focused). It takes
+        // no arguments, as MQ's; it touches only the window, so it needs no permission, as /beep.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/foreground", [this](std::string_view) {
+            window_.raise_focused();
         });
         // MQ's popups on the game's centre-screen text (mq/popup.h); display only, as /echo.
         static constexpr std::pair<const char*, mq::PopupKind> kPopups[] = {
@@ -1085,6 +1106,15 @@ private:
     // MQ's window methods read in a line (mq::Context::window_act): a click goes as /notify sends it, DoOpen and
     // DoClose show or hide the stock window.
     bool window_act(std::string_view window, std::string_view child, std::string_view action);
+    // The shared asset cache's folder (docs/layout.md "Shared archive memory").
+    static std::filesystem::path shared_cache_dir() { return platform::cache_dir() / "assets" / "v1" / "pfs"; }
+    // The disk budget this run's cache started with, in MiB; 0 while it is off.
+    int shared_cache_started_mib_ = 0;
+    // The Advanced tab's shared_memory_disk_mb: the cache's files, in MiB rounded up (-1 when the folder cannot be
+    // read), read again at most every 2 seconds, as the tab asks each frame (client_app_options.cpp).
+    int shared_cache_disk_mib() const;
+    mutable std::optional<std::chrono::steady_clock::time_point> shared_cache_disk_at_;
+    mutable int shared_cache_disk_mib_ = 0;
     // /beep [sound]: the chosen Beep sound, a game sound by name, or MQ's tone (client_app_options.cpp).
     void beep_command(std::string_view args);
     static constexpr const char* kBeepTone = "Tone"; // option_choices("beep_sound")[0]

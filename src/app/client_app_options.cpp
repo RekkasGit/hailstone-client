@@ -441,6 +441,18 @@ std::vector<std::string> ClientApp::option_choices(std::string_view name) const 
     return out;
 }
 
+int ClientApp::shared_cache_disk_mib() const {
+    const auto now = std::chrono::steady_clock::now();
+    if (shared_cache_disk_at_ && now - *shared_cache_disk_at_ < std::chrono::seconds(2)) return shared_cache_disk_mib_;
+    shared_cache_disk_at_ = now;
+    const auto bytes = SharedFileCache::disk_bytes(shared_cache_dir());
+    constexpr std::uint64_t kMib = std::uint64_t{1} << 20;
+    shared_cache_disk_mib_ =
+        bytes ? static_cast<int>(std::min<std::uint64_t>((*bytes + kMib - 1) / kMib, std::numeric_limits<int>::max()))
+              : -1;
+    return shared_cache_disk_mib_;
+}
+
 std::optional<int> ClientApp::option_value(std::string_view o) const {
     // The game options (game/client_options.h): the character's, so only with a connection.
     if (auto id = game::find_client_option(o)) return conn_ ? std::optional<int>(conn_->client_options().get(*id)) : std::nullopt;
@@ -456,6 +468,11 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
     // The hero's forge armour shown (game::kHeroForgeArmorFilters, the original Options Display page's nine):
     // its place in that list for the filter in force (game::hero_forge_armor_index; All when none fits).
     if (o == "hero_forge_armor") return game::hero_forge_armor_index(hero_forge_filter());
+    // Hailstone: the shared asset cache (app/shared_memory_options.h), hailstone.ini's, and what this run started with.
+    if (auto v = app::shared_memory_option(config_, o)) return v;
+    if (o == "shared_memory_now") return shared_cache_started_mib_ > 0 ? 1 : 0;
+    if (o == "shared_memory_cache_mb_now") return shared_cache_started_mib_;
+    if (o == "shared_memory_disk_mb") return shared_cache_disk_mib();
     if (o == "pc_names") return pc_names_ ? 1 : 0;
     // Hailstone: the player's own name over its head (game::NameSpriteSwitches), on by default.
     if (o == "own_name") return own_name_ ? 1 : 0;
@@ -463,6 +480,12 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
     if (o == "illusion_mounts") return config_.get_bool("game.illusion_mounts", true) ? 1 : 0;
     // Hailstone: a proc's cast animation for a spell without one (game::spell_cast_animation), on by default.
     if (o == "cast_animation_fallback") return config_.get_bool("game.cast_animation_fallback", true) ? 1 : 0;
+    // Hailstone: auto-inventory tops up pack stacks before an empty worn slot (GameConnection::set_pack_stacks_first),
+    // on by default; off is RoF2's order.
+    if (o == "pack_stacks_first") return config_.get_bool("game.pack_stacks_first", true) ? 1 : 0;
+    // Hailstone: a slot click may put down or swap while casting (GameConnection::set_cast_put_down), on by default;
+    // off is RoF2's, every slot click does nothing during the cast.
+    if (o == "cast_put_down") return config_.get_bool("game.cast_put_down", true) ? 1 : 0;
     // Hailstone: the right-click menu on other players (game::opens_player_menu), on by default.
     if (o == "player_menu") return player_menu_ ? 1 : 0;
     if (o == "right_click_consider") return right_click_consider_ ? 1 : 0;
@@ -589,6 +612,10 @@ void ClientApp::set_option_value(std::string_view o, int v) {
         return;
     }
     if (set_display_option(o, v) || set_video_option(o, v) || set_iso_option(o, v)) return;
+    if (app::set_shared_memory_option(config_, o, v)) { // at the next start
+        config_.save(config_path_);
+        return;
+    }
     if (o == "beep_sound") { // kept by name, so another game folder's list does not move it
         const auto& choices = beep_choices();
         if (v < 0 || v >= static_cast<int>(choices.size())) return;
@@ -753,6 +780,18 @@ void ClientApp::set_option_value(std::string_view o, int v) {
         config_.set_bool("game.cast_animation_fallback", v != 0);
         config_.save(config_path_);
         if (conn_) conn_->set_cast_animation_fallback(v != 0);
+        return;
+    }
+    if (o == "pack_stacks_first") {
+        config_.set_bool("game.pack_stacks_first", v != 0);
+        config_.save(config_path_);
+        if (conn_) conn_->set_pack_stacks_first(v != 0);
+        return;
+    }
+    if (o == "cast_put_down") {
+        config_.set_bool("game.cast_put_down", v != 0);
+        config_.save(config_path_);
+        if (conn_) conn_->set_cast_put_down(v != 0);
         return;
     }
     if (o == "player_menu") {
@@ -956,6 +995,8 @@ void ClientApp::apply_connection_settings() {
     conn_->set_ground_npcs(config_.get_bool("display.ground_npcs", true));
     conn_->set_illusion_mounts(config_.get_bool("game.illusion_mounts", true));
     conn_->set_cast_animation_fallback(config_.get_bool("game.cast_animation_fallback", true));
+    conn_->set_pack_stacks_first(config_.get_bool("game.pack_stacks_first", true));
+    conn_->set_cast_put_down(config_.get_bool("game.cast_put_down", true));
 }
 
 void ClientApp::use_character_settings(const std::filesystem::path& character_dir) {

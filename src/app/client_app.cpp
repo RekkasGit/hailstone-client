@@ -293,7 +293,10 @@ int ClientApp::run() {
         window_.set_text_input(std::exchange(web_text_input_, false) && ui_.visible()); // a page that has the keys (app/lua_ui_web.cpp)
         settle_frame_.ui = true; // UI maintenance ran; loading/settling presentations are always visible
         if (screen_ == Screen::InGame && zone_settling() && !loading_under_question_) ui::loading_overlay(loading_view_);
+        // Its own rows: the scripts' and plugins' windows (and theirs inside it, "Script ..." and "Plugin ...").
+        lap.mark("market confirmation, loading overlay");
         if (automation_ && ui_.visible()) automation_->imgui(game_view_.dev_windows);
+        lap.mark("plugins and scripts imgui");
         if (ui_.visible()) addon_policy_window();
         // A permanent action asked under an interface Hailstone does not ship: the client's own question, drawn
         // whether or not the interface draws ConfirmationDialogBox (UiHost::client_confirm).
@@ -317,6 +320,7 @@ int ClientApp::run() {
                                  link_death_since_
                                      ? std::chrono::duration<double>(Clock::now() - *link_death_since_).count()
                                      : -1.0);
+        lap.mark("client questions, input script");
         {
             PerfInputs perf;
             if (zone_renderer_) perf.zone = &zone_renderer_->stats();

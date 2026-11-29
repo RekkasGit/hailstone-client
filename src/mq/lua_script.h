@@ -219,6 +219,9 @@ struct Script {
     int runs = 0;                 // the ScriptRuns alive now (each in a host frame, so each ends)
     lua_State* resumed = nullptr; // the host's thread it resumes now: the only one preempt_hook yields
     plugin::Hooks::Owner owner = 0;
+    // "Script <name> pulse" and "... imgui" (core/frame_sections.h): the performance window's rows for its time.
+    const char* pulse_section = nullptr;
+    const char* imgui_section = nullptr;
     Clock::time_point slice_start{};
     // The runaway limit fired in this slice (raise_runaway): from then on every instruction of the script, and every
     // pcall, xpcall or coroutine.resume it returns to, raises the same error again, so code that catches it cannot
@@ -273,6 +276,7 @@ struct Script {
     int press_commands = 0;
     bool face_eval = false;                              // the face runs: no commands
     std::vector<std::string>* dry = nullptr;             // a dry run: the commands are noted here, not sent
+    const Context* dry_context = nullptr;                // the dry run's TLO reads without window actions
     std::uint32_t presses = 0;
     ButtonFace face;
     std::int64_t face_at = 0;

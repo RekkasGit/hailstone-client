@@ -777,6 +777,46 @@ A drop on a worn slot then checks the class only (6611). An Attuneable item with
 `can_use_item`: class, then deity 6857, level 136, race 6856 (skipped for type 20), prestige; refusals print for a
 player. Auto-inventory equips only what passes it.
 
+Auto-inventory (`GameConnection::auto_inventory`, AutoInventoryCursorItem @004fe090; `/autoinventory`, the doll, the
+Auto button):
+
+1. A stack tops up the worn slots holding the same item that take it (class check), in slot order.
+2. It then tops up the stacks of the same item (`game::can_stack_with`) in general slots 23..32, then in each bag
+   that takes it (`bag_fit`), slot by slot; a full stack is skipped.
+3. A common item that is not an unattuned Attuneable goes into the first empty worn slot that takes it.
+4. Else the first free general slot, else the first free slot of a bag with room.
+
+Hailstone: steps 2 and 3 are in the other order from RoF2's, a deliberate difference. AutoInventoryCursorItem fills the
+worn stacks, then an empty worn slot, and only then calls PcZoneClient_AutoInventoryOrDropItem @0x586710, which tops up
+the stacks in the general slots in slot order, then in each bag that takes the item (merging only, @0x7e58a0, repeated
+by @0x7e5ee0 while a merge was partial), before it looks for a free general slot and then a free bag slot. So arrows
+with an empty ammo slot and a part stack in a quiver fill the ammo slot in RoF2 and top up the quiver in Hailstone.
+The option `pack_stacks_first` (hailstone.ini `game.pack_stacks_first`, Options > General "Auto-inventory Fills Pack
+Stacks First", on by default) switches it: off, the steps run in RoF2's order (1, 3, 2, 4).
+
+Each top-up is OP_MoveItem {cursor, slot, count moved}, which EQEmu's SwapItem merges; the last move is a whole one
+(count 0). Without a free slot what is left stays on the cursor, and `/autoinventory` says eqstr 5290.
+
+#### Item moves while casting
+
+RoF2: CInvSlot::HandleLButtonUp @0x695670 and HandleRButtonUp @0x697250 ignore every click on an inventory slot,
+with no message, while a spell is being cast that CharacterZoneClient::BardCastBard @0x432960 does not exempt (tested
+after the Ctrl / Shift shortcuts, the Inspect and bank-limit checks, the bazaar route and the item-pending check). A
+put-down or swap from the cursor does nothing either.
+
+Hailstone's (`GameConnection::move_blocked_by_cast`), a deliberate difference: while a spell is being cast that is not
+the player's own bard song (`bard_song`), no OP_MoveItem goes out from a slot other than the cursor. EQEmu's
+`Handle_OP_MoveItem` kicks a player for one ("Inventory desync": a source of server slot 0..32 or above 39 while
+`spellend_timer` runs and the spell is not a bard song). A pickup says "You can't pick up items while casting."
+(Hailstone's line); a split, a stack merge or a move made for the player (sort, scripts) does nothing. A drop or swap
+from the cursor goes on, unlike RoF2's, as does OP_MoveMultipleItems, which EQEmu does not test.
+
+The option `cast_put_down` (hailstone.ini `game.cast_put_down`, Options > General "Put Down Items While Casting", on
+by default) switches the slot click: off, `click_slot` does RoF2's test first and a left click on any slot it handles
+(a pickup, a put-down or swap, a trade or a corpse slot) does nothing, silently, during such a cast
+(`bard_cast_bard` on the player's class). The right click (`right_click_item_original`) already has RoF2's test in
+RoF2's place, after the Alt preview and the bazaar route. Moves made for the player keep the guard above either way.
+
 #### Server moves
 
 - `plan_move_item_apply`: a server OP_MoveItem moves only Possessions <-> Possessions: a swap, MoveItemCount onto a
@@ -1183,6 +1223,8 @@ Also Hailstone's own: selected rows can be sold, donated as tribute, destroyed o
   code sees or can answer, so it appears even when an interface draws no ConfirmationDialogBox and no script can press
   its Yes. Options' Fast Item Destroy skips the client's
   question, as it does the single item's.
+- A job that stops with its own item on the cursor puts it back whole in the slot it came from while that slot is free
+  (so a late tribute answer still finds its serial); anything else on the cursor is auto-inventoried.
 
 The window shows beforehand how many items each action takes. A job stops, with a chat line and the cursor put away,
 if the items change under it. The selection records each item's ID, serial and quantity, which must still match, so a
@@ -1728,10 +1770,14 @@ Other (22), and keeps 99 user colours (User_1..99). Checked: `CChatWindowManager
 - The extended user colours follow the original's rows on the Options Colors page, with Hailstone's defaults; Reset
   Default Colors resets them. `/usercolor` keeps 1..99 (100 a no-op).
 
-- Channel 108, Plugins and Scripts (`game::kChatChannelCode`), is not reached by a colour: a line a plugin or script
-  wrote while its code ran (`plugin::caller_name()` set: `mq.print`, `/echo`, `WriteChatf`, a command's own reply)
-  goes there whatever its colour. Its item is in the Filters menu after System Messages, so the Filters menu's ALL
-  moves it too. It starts on the main window, so nothing moves until the player moves it.
+- Channel 108, Plugins and Scripts (`game::kChatChannelCode`), takes lines written by add-ons through `mq.print`,
+  `/echo`, `WriteChatf` or a command's own reply, whatever their colour. Its item is in the Filters menu after
+  System Messages, so the Filters menu's ALL moves it too. It starts on the main window, so nothing moves until
+  the player moves it.
+- When an add-on sends a message to a channel such as raid, group, guild or say, the client's immediate echo follows
+  the same filter as the command typed by hand. For example, the local echo of an add-on's `/rsay` appears in the
+  sender's raid chat tab. An add-on's `/emote` and social emotes (`/wave`, `/bow` ...) echo the same way, in the
+  emote filter's window. Chat hooks retain the echo's add-on origin.
 
 - A stock server's damage over time ticks (a deliberate difference): EQEmu sends each in `Chat::DotDamage` (325),
   which the original routes to Other, as an OP_FormattedMessage of one of three strings (`zone/attack.cpp`, the buff

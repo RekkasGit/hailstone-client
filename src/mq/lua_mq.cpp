@@ -20,6 +20,7 @@
 #include <imgui_internal.h>
 #include <lua.hpp>
 
+#include "core/frame_sections.h"
 #include "core/ini_file.h"
 #include "core/log.h"
 #include "core/saturate.h"
@@ -194,7 +195,10 @@ int l_setmetatable(lua_State* L) {
     return lua_gettop(L);
 }
 
-const Context& ctx_of(lua_State* L) { return Script::of(L).host->env.context(); }
+const Context& ctx_of(lua_State* L) {
+    const Script& script = Script::of(L);
+    return script.dry_context ? *script.dry_context : script.host->env.context();
+}
 
 const Registry& reg_of(lua_State* L) { return *Script::of(L).host->env.registry; }
 
@@ -1908,6 +1912,14 @@ void ScriptHost::Impl::reap() {
     }
 }
 
+namespace {
+// The script's "Script <name> pulse" row, named the first time it runs.
+const char* pulse_section(Script& s) {
+    if (!s.pulse_section) s.pulse_section = core::frame_sections::named(core::frame_sections::kScriptPrefix, s.name, "pulse");
+    return s.pulse_section;
+}
+} // namespace
+
 void ScriptHost::pulse() {
     Impl& m = *impl_;
     Impl::Walk walk(m);
@@ -1917,6 +1929,7 @@ void ScriptHost::pulse() {
     for (std::size_t i = 0; i < count; ++i) {
         Script& s = *m.scripts[i];
         if (s.stop_requested || s.status != Script::Status::Running || !s.co) continue;
+        core::frame_sections::Timed timed(pulse_section(s));
         if (s.main_done) { // a plugin whose main chunk returned: only its binds' threads
             ++s.busy;
             plugin::CallerScope scope(s.caps, s.name, s.tlo_caller);
@@ -1969,6 +1982,7 @@ void ScriptHost::pulse() {
     for (auto& [social, sp] : m.buttons) {
         Script& s = *sp;
         if (s.stop_requested || s.threads.empty()) continue;
+        core::frame_sections::Timed timed(pulse_section(s));
         ++s.busy;
         plugin::CallerScope scope(s.caps, s.name);
         m.resume_threads(s);
@@ -2023,6 +2037,9 @@ void ScriptHost::imgui() {
 
 void ScriptHost::Impl::draw_windows(Script& s) {
     if (s.stop_requested || s.windows.empty() || (s.caps & plugin::kCapUi) == 0) return;
+    if (!s.imgui_section)
+        s.imgui_section = core::frame_sections::named(core::frame_sections::kScriptPrefix, s.name, "imgui");
+    core::frame_sections::Timed timed(s.imgui_section);
     ++s.busy;
     plugin::CallerScope scope(s.caps, s.name, s.tlo_caller);
     // A draw function may destroy or make windows (its own too): this frame draws the ones there were, those still
@@ -2703,7 +2720,10 @@ ButtonDryRun ScriptHost::dry_run_button(const ButtonPress& p) {
     s->press_commands = out.rules.press_commands;
     s->commands_left = out.rules.mode == plugin::ButtonMode::Press && out.rules.press_commands > 0 ? out.rules.press_commands : -1;
     s->runaway_ms = kPressMs;
+    Context dry_context = m.env.context();
+    dry_context.window_act = {};
     s->dry = &out.lines;
+    s->dry_context = &dry_context;
     ++s->busy;
     {
         plugin::CallerScope scope(s->caps, s->name);
@@ -2721,6 +2741,7 @@ ButtonDryRun ScriptHost::dry_run_button(const ButtonPress& p) {
     }
     --s->busy;
     s->dry = nullptr;
+    s->dry_context = nullptr;
     s->commands_left = -1;
     s->runaway_ms = s->host->runaway_ms();
     s->caps = caps;

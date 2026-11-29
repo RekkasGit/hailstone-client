@@ -6,6 +6,7 @@
 #include "core/build_info.h"
 #include "manual_clock.h"
 #include "game/doors.h"
+#include "game/window_notify.h"
 #include "mq/commands.h"
 #include "mq/parse.h"
 #include "plugin/hooks.h"
@@ -206,6 +207,47 @@ TEST_CASE("TLO: FeetWet and Levitating, the player's from its own movement") {
     w.spawns[10].local_fly_mode = 2; // not the player's: not read
     w.spawns[10].fly_mode = 0;
     CHECK(f.p("${Spawn[id 10].Levitating}") == "FALSE");
+}
+
+TEST_CASE("TLO: Spawn.Guild is the guild's name, a string, as MQ2SpawnType gives it") {
+    Fixture f;
+    auto& w = net::GameConnectionTestAccess::world(*f.world.conn);
+    auto& guild = net::GameConnectionTestAccess::guild(*f.world.conn);
+    guild.names[233] = "Hailstone Testers";
+    // A guild the client knows by name (OP_GuildsList): the name, with the string's members.
+    w.spawns[12].guild_id = 233;
+    CHECK(f.p("${Spawn[id 12].Guild}") == "Hailstone Testers");
+    CHECK(f.p("${Spawn[id 12].Guild.Equal[Hailstone Testers]}") == "TRUE");
+    CHECK(f.p("${Spawn[id 12].Guild.Equal[233]}") == "FALSE");
+    CHECK(f.p("${Spawn[id 12].Guild.Length}") == "17");
+    CHECK(f.p("${Group.Member[Groupie].Guild}") == "Hailstone Testers");
+    // The player's own spawn, through Me.
+    w.spawns[1].guild_id = 233;
+    CHECK(f.p("${Me.Guild}") == "Hailstone Testers");
+    // An id the guild list has no name for, and EQ's placeholder name: NULL, not the number.
+    w.spawns[12].guild_id = 488;
+    CHECK(f.p("${Spawn[id 12].Guild}") == "NULL");
+    CHECK(f.p("${Spawn[id 12].Guild.Equal[488]}") == "NULL");
+    guild.names[488] = "Unknown Guild";
+    CHECK(f.p("${Spawn[id 12].Guild}") == "NULL");
+    // No guild: 0xffffffff (MQ's -1) and 0.
+    w.spawns[12].guild_id = 0xffffffffu;
+    CHECK(f.p("${Spawn[id 12].Guild}") == "NULL");
+    w.spawns[12].guild_id = 0;
+    guild.names[0] = "Nobody";
+    CHECK(f.p("${Spawn[id 12].Guild}") == "NULL");
+}
+
+TEST_CASE("TLO: Me.GuildID is the player's guild id, -1 for none, as MQ2CharacterType gives it") {
+    Fixture f;
+    auto& guild = net::GameConnectionTestAccess::guild(*f.world.conn);
+    guild.guild_id = 0xffffffffu;
+    CHECK(f.p("${Me.GuildID}") == "-1");
+    guild.guild_id = 233;
+    CHECK(f.p("${Me.GuildID}") == "233");
+    CHECK(f.p("${Math.Calc[${Me.GuildID}+1]}") == "234.00");
+    guild.guild_id = 0;
+    CHECK(f.p("${Me.GuildID}") == "0");
 }
 
 TEST_CASE("TLO: spells, gems and buffs") {
@@ -605,8 +647,16 @@ TEST_CASE("TLO: Group, items, Zone and the rest") {
     CHECK(f.p("${Me.FreeInventory}") == "11"); // 8 empty general slots + 3 in the bag
     CHECK(f.p("${Cursor}") == "NULL");
     CHECK(f.p("${Window[InventoryWindow].Open} ${Window[BankWnd].Open}") == "TRUE FALSE");
-    // pack1..10: TRUE while the slot holds a bag (its slots work with the window closed).
+    // pack1..10 are MQ's container windows: with a UI, TRUE only while the bag's window (Pack<n>) shows; FALSE
+    // without a bag. Without a UI, TRUE while the slot holds a bag (its slots work with the window closed).
+    CHECK(f.p("${Window[pack2].Open} ${Window[pack1].Open} ${Window[pack11].Open}") == "FALSE FALSE FALSE");
+    f.ctx.window_open = [](std::string_view w) {
+        return w == "InventoryWindow" || game::canonical_window(w) == "Pack2" || game::canonical_window(w) == "Pack1";
+    };
+    CHECK(f.p("${Window[pack2].Open} ${Window[PACK2].Open} ${Window[pack1].Open}") == "TRUE TRUE FALSE");
+    f.ctx.window_open = nullptr;
     CHECK(f.p("${Window[pack2].Open} ${Window[pack1].Open} ${Window[pack11].Open}") == "TRUE FALSE FALSE");
+    f.ctx.window_open = [](std::string_view w) { return w == "InventoryWindow"; };
     CHECK(f.p("${EverQuest.GameState} ${EverQuest.Server}") == "INGAME TestServer");
     // MacroQuest.Path[config] is the scripts' settings folder; MQ's other names stay NULL until settled.
     CHECK(f.p("${MacroQuest.Path[config]}") == "NULL"); // no folder given

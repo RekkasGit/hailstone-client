@@ -277,6 +277,11 @@ Callbacks run as their registered source, under the intersection of captured and
 
 ## Map overlays
 
+API 1.13 gives `hs.UI.map.DrawZone` (flat `hs.DrawZoneMap`) a ninth argument, `hovered`: true while the pointer
+is over the map canvas. With Labels off, the zone map then shows the label of the plugin mark under the pointer when
+that mark asks for it (docs/plugins.md "Spawns on the maps"). The Modern and Gamepad maps pass their hover state; an
+older host ignores the argument.
+
 API 1.8 adds `hs.UI.map.RegisterOverlay(draw [, options])`, a drawing layer the client owns for the zone map
 (`hs.DrawZoneMap`) and the minimap (`hs.DrawMinimap`). An add-on draws there whatever copy of `map.lua` or
 `minimap.lua` draws the view, another add-on's included.
@@ -567,6 +572,9 @@ API 1.13 adds:
   actions and self or ground-targeted spells. The cue only affects appearance. It is worked out only once the pack
   has called `hs.UI.hotbars.CheckRange(true)` in the same frame (flat `hs.HotBarCheckRange`; every frame starts with
   it off), so a pack whose cue is off pays nothing for it; otherwise it is false.
+- The ninth argument of `hs.UI.map.DrawZone` (flat `hs.DrawZoneMap`), `hovered`: true while the pointer is over
+  the map canvas, so that with Labels off a plugin mark that asks for it shows its label on hover (see "Map
+  overlays").
 - `hs.UI.hotbars.SettingsRevision()` (flat `hs.HotBarSettingsRevision`): a number that changes whenever something a
   bar's settings are read from changes: the pack's settings (`ui.SetSetting`, a character's file loaded), the
   character's UI.ini and the paging rules. A pack that keeps what it read reads again only when it changed; a bar's
