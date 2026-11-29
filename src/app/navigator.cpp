@@ -32,6 +32,13 @@ constexpr float kSpawnArriveHeight = 15.0f;
 constexpr float kStickStraight = 40.0f;
 // How far on along the path a swimmer aims its pitch (Navigator::swim_pitch).
 constexpr float kSwimAhead = 4.0f;
+// /afollow's view of the spawn's feet: across where it is drawn, in height where its last update put it. A moving
+// remote spawn is landed on the floor at each step whatever its fly mode (WorldState::smooth), so a levitating
+// one's height is only in its updates (Spawn::update_z); its position alone, the trail would follow the ground.
+glm::vec3 afollow_feet(const game::Spawn& s) {
+    const float z = std::isfinite(s.update_z) ? s.update_z : s.position.z;
+    return {s.position.x, s.position.y, z - s.heights.avatar_height};
+}
 // An unsticking strafe is held back when the floor this far to either side is more than kStrafeDrop under the feet
 // (looked for from kStrafeStepUp over them).
 constexpr float kStrafeProbe = 4.0f;
@@ -202,6 +209,10 @@ bool Navigator::plan(const glm::vec3& from) {
         follower_.replace(std::move(points), !goal_.flat);
     else
         follower_.start(std::move(points), goal_.distance, !goal_.flat);
+    // /afollow's trail is walked flat (a levitating spawn's points are in the air), but its points in the water keep
+    // their height: the swim goes to the depth the spawn swam at, not over it.
+    if (goal_.trail) follower_.set_height_rule([this](const glm::vec3& p) { return wet_point(p); });
+    else follower_.set_height_rule(nullptr);
     // A spawn may float above the floor the path ends on (levitating, a flyer): the walk ends up to kSpawnArriveHeight
     // under or over it, where a point's walk keeps the corners' 8.
     if (goal_.kind == GoalKind::Spawn) follower_.set_arrive_height(kSpawnArriveHeight);
@@ -431,7 +442,7 @@ std::string Navigator::afollow(std::uint32_t id, const nav::AFollowOptions& opti
     chosen.options = options;
     chosen.options.distance = std::max(options.distance, 1.0f);
     chosen.label = s->name;
-    const glm::vec3 at = s->position - glm::vec3(0.0f, 0.0f, s->heights.avatar_height);
+    const glm::vec3 at = afollow_feet(*s);
     chosen.trail.push_back({at, false});
     chosen.last_leader = at;
     chosen.dirty = true;
@@ -509,7 +520,7 @@ nav::SteerOutput Navigator::afollow_frame(const Frame& f) {
     if (!a.leader_gone) {
         if (afollow_current()) {
             const game::Spawn* s = env_.spawn(a.spawn);
-            const glm::vec3 at = s->position - glm::vec3(0.0f, 0.0f, s->heights.avatar_height);
+            const glm::vec3 at = afollow_feet(*s);
             const float moved = a.last_leader ? glm::distance(at, *a.last_leader) : kAFollowSpacing;
             if (moved >= kAFollowSpacing) {
                 const bool warp = moved > kAFollowWarp || (!a.trail.empty() && a.trail.back().after_warp);
@@ -572,7 +583,7 @@ nav::SteerOutput Navigator::afollow_frame(const Frame& f) {
             follower_.stop();
             goal_ = {};
         }
-        return {};
+        return afollow_depth(f);
     }
     // The walk: the trail up to a warp, finished where the distance to the spawn is reached (its gap from the trail's
     // last point taken off).
@@ -627,6 +638,12 @@ nav::SteerOutput Navigator::afollow_frame(const Frame& f) {
     last_finish_.clear();
     nav::SteerOutput out = walk_frame(f);
     if (!afollow_) return out;
+    // Levitating: the spawn's trail is the height it sank to (its move-down key), so the walk sinks to it too, by
+    // the same key, rather than floating on over it and catching on what the spawn passed under. A levitating body
+    // cannot rise (the physics' push up is nothing), so only lower is acted on.
+    if (out.active && f.levitating && !f.swimming && goal_.kind != GoalKind::None &&
+        follower_.next() < follower_.points().size())
+        out.move_down = follower_.ahead(f.feet, kAFollowSinkAhead).z < f.feet.z - kAFollowSink;
     // Trail points the walk has passed (those before its next corner) are off the trail.
     if (goal_.kind != GoalKind::None) {
         const auto& fp = follower_.points();
@@ -639,6 +656,31 @@ nav::SteerOutput Navigator::afollow_frame(const Frame& f) {
     } else if (!last_finish_.empty()) {
         afollow_.reset(); // no way on, stuck: said already
     }
+    return out;
+}
+
+// Hailstone's choices. Swimming, as /follow's held swim (game::follow_swim_step): near enough across, the swim still
+// goes to the spawn's depth, straight up or down where it is, so a follower holding at the surface does not leave a
+// spawn that dived (or one that came up) at another depth. Out of breath, swim_pitch heads up whatever the spawn's
+// depth. Levitating: the move-down key while the spawn is lower (it cannot rise to one that is higher).
+nav::SteerOutput Navigator::afollow_depth(const Frame& f) const {
+    nav::SteerOutput out;
+    if (!afollow_current()) return out;
+    const game::Spawn* s = env_.spawn(afollow_->spawn);
+    const glm::vec3 leader = afollow_feet(*s);
+    if (f.levitating && !f.swimming) {
+        out.move_down = leader.z < f.feet.z - kAFollowSink;
+        return out;
+    }
+    if (!f.swimming) return out;
+    if (!wet_point(leader) || std::abs(leader.z - f.feet.z) <= kAFollowDepth) return out;
+    // Aimed straight over or under the feet: swim_pitch's steep pitch for a column, and its surface and air rules.
+    const auto pitch = swim_pitch(f, glm::vec3(f.feet.x, f.feet.y, leader.z), std::nullopt);
+    if (!pitch || *pitch == 0.0f) return out;
+    out.active = true;
+    out.yaw = std::atan2(leader.y - f.feet.y, leader.x - f.feet.x);
+    out.pitch = pitch;
+    out.vertical_only = true;
     return out;
 }
 
@@ -1401,6 +1443,10 @@ nav::SteerOutput Navigator::walk_frame(const Frame& f) {
 
 bool Navigator::water_at(const glm::vec3& p) const { return regions_ && regions_->lookup(p).is_water(); }
 
+bool Navigator::wet_point(const glm::vec3& p) const {
+    return water_at(p + glm::vec3(0.0f, 0.0f, 2.0f)) || water_at(p - glm::vec3(0.0f, 0.0f, 1.5f));
+}
+
 int Navigator::safe_strafe(const Frame& f, const nav::SteerOutput& out) const {
     // An unsticking strafe never steps off a ledge (a walkway over a pit): with a drop beside the walk on either
     // side, it only jumps. Both sides are tested, so it holds whichever way the strafe keys turn the heading.
@@ -1427,8 +1473,7 @@ std::optional<float> Navigator::swim_pitch(const Frame& f, const glm::vec3& aim,
     if (swim_needs_air(f)) return kUp;
     float d = glm::length(glm::vec2(aim - f.feet));
     float dz = aim.z - f.feet.z;
-    // A corner is in the water when there is water over it (the bottom) or just under it (the surface).
-    bool aim_wet = water_at(aim + glm::vec3(0.0f, 0.0f, 2.0f)) || water_at(aim - glm::vec3(0.0f, 0.0f, 1.5f));
+    bool aim_wet = wet_point(aim);
     if (regions_ && !aim_wet && d < kShoreReach) return kClimbOut;
     if (along) {
         d = glm::length(glm::vec2(*along - f.feet));

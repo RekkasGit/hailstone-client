@@ -395,7 +395,18 @@ line it took.
 
 - It holds still once the trail left, and the gap to the spawn, is within the distance, and walks on as the spawn
   moves away. A point near the player further along the trail (the spawn came back past) cuts off the loop before it.
-- The trail is walked on the flat: a levitating spawn's points are reached from under it.
+- The trail is walked on the flat: a levitating spawn's points are reached from under it. Its points in the water
+  are not (`PathFollower::set_height_rule`): a swimmer reaches them within 8 of their depth, as a walk over the mesh
+  reaches its corners, so it dives where the spawn dived rather than swimming over it.
+- Near enough across while swimming, it still goes to the spawn's depth (feet to feet, within 1): straight up or
+  down on the spot, without moving forward, as `/follow`'s held swim does (`SteerOutput::vertical_only`). Out of
+  breath, it heads up first.
+- Levitating, it holds the move-down key (`SteerOutput::move_down`) while the trail 4 on is more than 2 under the
+  feet, or, holding near enough across, the spawn is: a spawn that sank by that key is followed at its height,
+  not floated over. A levitating body cannot rise, so a trail or spawn above is left alone.
+- The trail's heights are the spawn's updates' (`Spawn::update_z`), not where it is drawn: a moving remote spawn is
+  landed on the floor at each step whatever its fly mode (`WorldState::smooth`, as the original's landing check),
+  so a levitating one drawn on the ground still leaves its trail at the height it floats at.
 - The spawn gone (dead, zoned, out of range): the trail is walked to its end, zone lines included, then the follow
   ends with a chat line.
 - The spawn warped (it moved more than 100 at once: a gate, a summon, a teleporter): the trail is walked to where it

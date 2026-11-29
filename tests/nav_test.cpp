@@ -266,6 +266,33 @@ TEST_CASE("nav: a corner or an end over or under the character is not reached by
     CHECK(s.state() == nav::FollowState::Arrived);
 }
 
+TEST_CASE("nav: a flat walk's points its height rule picks are still reached only at their height") {
+    // /afollow's trail: flat, but its points in the water (here, under z 0) keep their depth.
+    auto wet = [](const glm::vec3& p) { return p.z < 0.0f; };
+    nav::PathFollower f;
+    f.start({{0, 0, 0}, {10, 0, 0}, {20, 0, -20}, {30, 0, -20}}, 2.0f, false);
+    f.set_height_rule(wet);
+    f.step({10, 0, 5}, 0.0);
+    CHECK(f.next() == 2); // a dry corner: reached across, 5 over it
+    f.step({20, 0, 0}, 0.1);
+    CHECK(f.next() == 2); // a wet one: not by swimming 20 over it
+    f.step({20, 0, -15}, 0.2);
+    CHECK(f.next() == 3); // within 8 of its depth
+    f.step({30, 0, 0}, 0.3);
+    CHECK(f.state() == nav::FollowState::Moving); // nor the wet end from the surface
+    f.step({30, 0, -18}, 0.4);
+    CHECK(f.state() == nav::FollowState::Arrived);
+    // Kept by a fresh path to the same goal.
+    f.start({{0, 0, 0}, {20, 0, -20}, {30, 0, -20}}, 2.0f, false);
+    f.replace({{0, 0, 0}, {20, 0, -20}, {30, 0, -20}}, false);
+    f.step({20, 0, 0}, 1.0);
+    CHECK(f.next() == 1);
+    // Without the rule, flat is flat.
+    f.set_height_rule(nullptr);
+    f.step({20, 0, 0}, 1.1);
+    CHECK(f.next() == 2);
+}
+
 TEST_CASE("nav: a spawn walk's end may be up to its own height allowance over the feet; a corner keeps 8") {
     // The end 12 over the feet (a levitating spawn): past the 8 a corner allows, so no arrival by default...
     nav::PathFollower p;
@@ -1334,6 +1361,69 @@ TEST_CASE("nav: /afollow walks a gone spawn's trail to its end, then ends; a wal
     CHECK(h.nav.status().afollow_spawn == 0);
 }
 
+TEST_CASE("nav: /afollow levitating holds the move-down key while the trail or the spawn is lower") {
+    StickHarness h;
+    h.nav.zone_loaded(h.collision, nullptr, {});
+    h.mob.position = {20, 60, 5}; // levitating, sunk to 5 over the floor
+    REQUIRE(h.nav.afollow(7, {10.0f, true}).empty());
+    auto frame = [&](const glm::vec3& feet, bool levitating) {
+        app::Navigator::Frame f;
+        f.feet = feet;
+        f.now = h.now += 0.05;
+        f.levitating = levitating;
+        return h.nav.frame(f);
+    };
+    // Walking the trail, floating far over it: forward, and down.
+    nav::SteerOutput o = frame({20, 20, 40}, true);
+    CHECK(o.active);
+    CHECK(o.forward);
+    CHECK(o.move_down);
+    // At its height: not down (a levitating body cannot rise, so higher is not acted on either).
+    o = frame({20, 20, 5}, true);
+    CHECK(o.forward);
+    CHECK_FALSE(o.move_down);
+    // Not levitating: never.
+    o = frame({20, 20, 40}, false);
+    CHECK_FALSE(o.move_down);
+    // Near enough across: held, and still down to the spawn's height.
+    o = frame({20, 55, 20}, true);
+    CHECK_FALSE(o.active);
+    CHECK(o.move_down);
+    o = frame({20, 55, 6}, true);
+    CHECK_FALSE(o.move_down);
+    h.mob.position.z = 30; // over the player: nothing (no way up)
+    CHECK_FALSE(frame({20, 55, 20}, true).move_down);
+}
+
+TEST_CASE("nav: /afollow takes a levitating spawn's height from its updates, not from where the steps landed it") {
+    // A moving remote spawn is landed on the floor at each step (WorldState::smooth), whatever its fly mode: its
+    // position says 0 while its last update said it floats at 20. Followed at 20, nothing sinks.
+    StickHarness h;
+    h.nav.zone_loaded(h.collision, nullptr, {});
+    h.mob.position = {20, 60, 0};
+    h.mob.update_z = 20.0f;
+    REQUIRE(h.nav.afollow(7, {10.0f, true}).empty());
+    auto frame = [&](const glm::vec3& feet) {
+        app::Navigator::Frame f;
+        f.feet = feet;
+        f.now = h.now += 0.05;
+        f.levitating = true;
+        return h.nav.frame(f);
+    };
+    nav::SteerOutput o = frame({20, 20, 20});
+    CHECK(o.forward);
+    CHECK_FALSE(o.move_down);
+    for (int i = 0; i < 4; ++i) { // it walks on, still at 20 by its updates, landed at 0 by the steps
+        h.mob.position.y += 6.0f;
+        o = frame({20, 20, 20});
+        CHECK_FALSE(o.move_down);
+    }
+    CHECK_FALSE(frame({20, 80, 20}).move_down); // holding beside it
+    // Its updates say it sank: down after it.
+    h.mob.update_z = 8.0f;
+    CHECK(frame({20, 80, 20}).move_down);
+}
+
 TEST_CASE("nav: /afollow waits where the spawn warped, and goes on once the player warps too") {
     StickHarness h;
     h.nav.zone_loaded(h.collision, nullptr, {});
@@ -2263,6 +2353,50 @@ TEST_CASE("nav: water: the look pitch while swimming") {
     // Deeper, the same corner is risen to.
     f.feet = {50, 20, -15};
     CHECK(*nav.swim_pitch(f, {60, 20, -1}) > 0.3f);
+}
+
+TEST_CASE("nav: /afollow in the water holds near the spawn across but swims up or down to its depth") {
+    WaterScene w;
+    game::CollisionMesh collision = w.scene.collision();
+    game::Spawn mob;
+    mob.id = 7;
+    mob.name = "a_fish01";
+    mob.is_npc = true;
+    mob.position = {60, 20, -25}; // feet at -25 (no avatar height here), down in the trench
+    app::Navigator::Env env;
+    env.spawn = [&mob](std::uint32_t id) -> const game::Spawn* { return id == mob.id ? &mob : nullptr; };
+    app::Navigator nav{std::move(env)};
+    nav.zone_loaded(collision, &w.regions, {});
+    REQUIRE(nav.afollow(7, {10.0f, true}).empty());
+    app::Navigator::Frame f;
+    f.feet = {55, 20, -5}; // 5 across: near enough, but 20 over it
+    f.swimming = true;
+    f.head_under = true;
+    nav::SteerOutput o = nav.frame(f);
+    CHECK(o.active);
+    CHECK(o.vertical_only);
+    CHECK_FALSE(o.forward);
+    REQUIRE(o.pitch);
+    CHECK(*o.pitch < -1.0f); // straight down
+    // Deeper than it: up.
+    f.feet = {55, 20, -35};
+    o = nav.frame(f);
+    CHECK(o.vertical_only);
+    REQUIRE(o.pitch);
+    CHECK(*o.pitch > 1.0f);
+    // At its depth: held, nothing steered.
+    f.feet = {55, 20, -25.5f};
+    CHECK_FALSE(nav.frame(f).active);
+    // Out of breath: up, whatever its depth.
+    f.feet = {55, 20, -5};
+    f.air = 0.2f;
+    o = nav.frame(f);
+    REQUIRE(o.pitch);
+    CHECK(*o.pitch > 0.9f);
+    // Not swimming (the spawn's depth cannot be swum to): left alone.
+    f.air = 1.0f;
+    f.swimming = false;
+    CHECK_FALSE(nav.frame(f).active);
 }
 
 TEST_CASE("nav: links: a drop into water that comes up near the ledge goes both ways, landing on the floor under it") {

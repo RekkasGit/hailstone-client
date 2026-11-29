@@ -901,7 +901,10 @@ void ClientApp::update_player(float dt) {
                 mk.strafe_left = steer.strafe < 0;
                 mk.strafe_right = steer.strafe > 0;
                 if (steer.pitch) pitch_ = *steer.pitch;
+                if (steer.vertical_only && steer.pitch)
+                    mk.follow_swim = game::mechanics::SwimSteering{*steer.pitch * 256.0f / glm::pi<float>(), true};
             }
+            if (steer.move_down) mk.move_down = true;
         }
         abilities_test(mk);
         melee_test(mk);
