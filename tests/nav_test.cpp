@@ -1401,7 +1401,7 @@ TEST_CASE("nav: /afollow takes a levitating spawn's height from its updates, not
     StickHarness h;
     h.nav.zone_loaded(h.collision, nullptr, {});
     h.mob.position = {20, 60, 0};
-    h.mob.update_z = 20.0f;
+    h.mob.update_position = glm::vec3(20, 60, 20);
     REQUIRE(h.nav.afollow(7, {10.0f, true}).empty());
     auto frame = [&](const glm::vec3& feet) {
         app::Navigator::Frame f;
@@ -1415,13 +1415,73 @@ TEST_CASE("nav: /afollow takes a levitating spawn's height from its updates, not
     CHECK_FALSE(o.move_down);
     for (int i = 0; i < 4; ++i) { // it walks on, still at 20 by its updates, landed at 0 by the steps
         h.mob.position.y += 6.0f;
+        h.mob.update_position->y += 6.0f;
         o = frame({20, 20, 20});
         CHECK_FALSE(o.move_down);
     }
     CHECK_FALSE(frame({20, 80, 20}).move_down); // holding beside it
     // Its updates say it sank: down after it.
-    h.mob.update_z = 8.0f;
+    h.mob.update_position->z = 8.0f;
     CHECK(frame({20, 80, 20}).move_down);
+}
+
+TEST_CASE("nav: /afollow's trail is where the spawn's updates put it, not where the steps between them ran on to") {
+    // Seen in game with a swimmer: the steps between updates moved it on far faster than it went (up to 35 ahead),
+    // and each update snapped it back. The trail keeps to the updates: no points ahead of it, none doubling back.
+    StickHarness h;
+    h.nav.zone_loaded(h.collision, nullptr, {});
+    h.mob.position = {20, 40, 0};
+    h.mob.update_position = h.mob.position;
+    REQUIRE(h.nav.afollow(7, {10.0f, true}).empty());
+    float furthest = 0.0f;
+    for (int u = 0; u < 6; ++u) {
+        h.mob.update_position->y += 2.0f; // the update: 2 on (south of the wall, x 20)
+        h.mob.position = *h.mob.update_position;
+        for (int i = 0; i < 4; ++i) {
+            h.mob.position.y += 8.0f; // the steps run on
+            h.frame();
+            furthest = std::max(furthest, h.feet.y);
+        }
+    }
+    CHECK(h.mob.update_position->y == doctest::Approx(52.0f));
+    for (int i = 0; i < 100; ++i) { // no more updates: it is drawn on ahead still
+        h.frame();
+        furthest = std::max(furthest, h.feet.y);
+    }
+    CHECK(furthest <= 52.0f + 1.0f); // never sent past where it was
+    CHECK(h.nav.status().afollow_length <= 10.0f + 1.0f);
+    CHECK_FALSE(h.nav.status().afollow_waiting_warp);
+}
+
+TEST_CASE("nav: /afollow waiting where the spawn warped goes on once the spawn itself is back near") {
+    StickHarness h;
+    h.nav.zone_loaded(h.collision, nullptr, {});
+    h.mob.position = {20, 40, 0};
+    REQUIRE(h.nav.afollow(7, {5.0f, true}).empty());
+    for (int i = 0; i < 40; ++i) {
+        h.mob.position.y += 0.5f;
+        h.frame();
+    }
+    // Far off (a jump past 100), then back towards the player by another way, and beside it.
+    h.mob.position = {80, 200, 0};
+    for (int i = 0; i < 200; ++i) h.frame();
+    REQUIRE(h.nav.status().afollow_waiting_warp);
+    // Before, the wait held for as long as the trail's first point after the warp was far, the spawn beside the
+    // player or not (seen in game: a follower stayed put while its leader swam past it).
+    float furthest = 0.0f;
+    for (float y = 195.0f; y >= 70.0f; y -= 5.0f) {
+        h.mob.position = {80, y, 0};
+        h.frame();
+        furthest = std::max(furthest, h.feet.y);
+    }
+    CHECK_FALSE(h.nav.status().afollow_waiting_warp);
+    for (int i = 0; i < 800 && h.nav.status().afollow_length > 5.0f; ++i) {
+        h.frame();
+        furthest = std::max(furthest, h.feet.y);
+    }
+    CHECK(h.nav.status().afollow_length <= 5.0f);
+    CHECK(furthest < 150.0f); // joined where the trail came near, not walked out to where it warped to
+    CHECK(h.nav.status().afollow_spawn == 7);
 }
 
 TEST_CASE("nav: /afollow debug's trace logs the player's own place, and while following the spawn and the walk") {

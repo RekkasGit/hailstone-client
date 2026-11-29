@@ -404,13 +404,17 @@ line it took.
 - Levitating, it holds the move-down key (`SteerOutput::move_down`) while the trail 4 on is more than 2 under the
   feet, or, holding near enough across, the spawn is: a spawn that sank by that key is followed at its height,
   not floated over. A levitating body cannot rise, so a trail or spawn above is left alone.
-- The trail's heights are the spawn's updates' (`Spawn::update_z`), not where it is drawn: a moving remote spawn is
-  landed on the floor at each step whatever its fly mode (`WorldState::smooth`, as the original's landing check),
-  so a levitating one drawn on the ground still leaves its trail at the height it floats at.
+- The trail is where the spawn's position updates put it (`Spawn::update_position`), not where it is drawn. Between
+  updates `WorldState::smooth` moves a remote spawn on and lands a moving grounded one on the floor; a swimmer it
+  moves on at the ground's speed, seen in game up to 35 ahead of where it was and snapped back at each update. From
+  the drawn place, the trail ran ahead of the spawn and doubled back, and a snap of more than 100 was taken for a
+  warp.
 - The spawn gone (dead, zoned, out of range): the trail is walked to its end, zone lines included, then the follow
   ends with a chat line.
 - The spawn warped (it moved more than 100 at once: a gate, a summon, a teleporter): the trail is walked to where it
-  warped, and the player waits there until it warps too (moves more than 100 at once) or the spawn comes within 100.
+  warped, and the player waits there until it warps too (moves more than 100 at once), the trail's first point after
+  the warp comes within 100 of it, or the spawn itself does. The last joins the trail since the warp where it passes
+  nearest the player.
 - `/afollow off`, the player's own movement keys, a `/nav`, `/moveto` or `/stick`, or a zone change end it.
 - These are Hailstone's choices: MQ2AdvPath was the guide, not the source.
 
@@ -425,7 +429,7 @@ time to the millisecond (as E3 stamps its chat) and the frame's own clock, what 
 `nav`, `stick`, or for a follow `walk`, `walk start`, `walk grow`, `walk replan`, `hold`, `hold depth`, `hold sink`,
 `wait warp`, `paused`, `sitting`, `cannot move`), the player's feet, velocity (units per physics tick), swimming, head
 under water, air and levitation. While following it adds the spawn's feet as the trail takes them (`leader`, the height
-from its updates) and as drawn (`drawn_z`), its fly mode, how far it is across and in height and whether it is in the
+from its last update) and as drawn (`drawn`), its fly mode, how far it is across and in height and whether it is in the
 water; the trail's length left, the distance and the trail's points; the walk's next corner (its index, how far across
 and in height, in the water or not, the height of the point a little on that the swim pitches at, the arrival distance,
 the follower's state and whether it is stuck); and the steering (yaw and pitch in degrees, forward, up or down only,

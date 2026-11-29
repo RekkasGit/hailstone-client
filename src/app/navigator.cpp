@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <ctime>
+#include <limits>
 #include <format>
 #include <system_error>
 
@@ -34,12 +35,13 @@ constexpr float kSpawnArriveHeight = 15.0f;
 constexpr float kStickStraight = 40.0f;
 // How far on along the path a swimmer aims its pitch (Navigator::swim_pitch).
 constexpr float kSwimAhead = 4.0f;
-// /afollow's view of the spawn's feet: across where it is drawn, in height where its last update put it. A moving
-// remote spawn is landed on the floor at each step whatever its fly mode (WorldState::smooth), so a levitating
-// one's height is only in its updates (Spawn::update_z); its position alone, the trail would follow the ground.
+// /afollow's view of the spawn's feet: where its last position update put it (Spawn::update_position), not where
+// the steps between updates moved it on (WorldState::smooth). Those land a moving spawn on the floor, so a
+// levitating one's trail would follow the ground, and they move a swimmer on at the ground's speed: seen in game,
+// up to 35 ahead of where it was, snapping back at each update, so the trail ran ahead of it and doubled back, and
+// one snap of more than kAFollowWarp was taken for a warp. Hailstone's choice.
 glm::vec3 afollow_feet(const game::Spawn& s) {
-    const float z = std::isfinite(s.update_z) ? s.update_z : s.position.z;
-    return {s.position.x, s.position.y, z - s.heights.avatar_height};
+    return s.update_position.value_or(s.position) - glm::vec3(0.0f, 0.0f, s.heights.avatar_height);
 }
 // An unsticking strafe is held back when the floor this far to either side is more than kStrafeDrop under the feet
 // (looked for from kStrafeStepUp over them).
@@ -570,7 +572,24 @@ nav::SteerOutput Navigator::afollow_frame(const Frame& f) {
         a.dirty = true;
     }
     if (!a.trail.empty() && a.trail.front().after_warp) {
-        if (glm::length(glm::vec2(a.trail.front().at - f.feet)) <= kAFollowWarp) {
+        // The spawn itself back within kAFollowWarp (it came back, or went less far than its trail says): the trail
+        // since the warp is joined where it passes nearest the feet.
+        bool leader_near = false;
+        if (!a.leader_gone && afollow_current())
+            leader_near = glm::length(glm::vec2(afollow_feet(*env_.spawn(a.spawn)) - f.feet)) <= kAFollowWarp;
+        if (leader_near) {
+            std::size_t nearest = 0;
+            float best = std::numeric_limits<float>::max();
+            for (std::size_t i = 0; i < a.trail.size(); ++i) {
+                const float d = glm::length(glm::vec2(a.trail[i].at - f.feet));
+                if (d < best) {
+                    best = d;
+                    nearest = i;
+                }
+            }
+            a.trail.erase(a.trail.begin(), a.trail.begin() + static_cast<std::ptrdiff_t>(nearest));
+        }
+        if (leader_near || glm::length(glm::vec2(a.trail.front().at - f.feet)) <= kAFollowWarp) {
             for (TrailPoint& p : a.trail) p.after_warp = false;
             a.dirty = true;
         } else {
@@ -746,9 +765,10 @@ void Navigator::trace_frame(const Frame& f, const nav::SteerOutput& out) {
         const AFollow& a = *afollow_;
         if (const game::Spawn* s = afollow_current() ? env_.spawn(a.spawn) : nullptr) {
             const glm::vec3 at = afollow_feet(*s);
-            line += std::format(" | leader=({:.1f}, {:.1f}, {:.1f}) drawn_z={:.1f} fly={} across={:.1f} dz={:.1f} "
-                                "wet={:d}",
-                                at.x, at.y, at.z, s->position.z - s->heights.avatar_height, s->fly_mode,
+            const glm::vec3 drawn = s->position - glm::vec3(0.0f, 0.0f, s->heights.avatar_height);
+            line += std::format(" | leader=({:.1f}, {:.1f}, {:.1f}) drawn=({:.1f}, {:.1f}, {:.1f}) fly={} across={:.1f} "
+                                "dz={:.1f} wet={:d}",
+                                at.x, at.y, at.z, drawn.x, drawn.y, drawn.z, s->fly_mode,
                                 glm::length(glm::vec2(at - f.feet)), at.z - f.feet.z, wet_point(at));
         } else {
             line += " | leader gone";

@@ -1129,7 +1129,7 @@ void GameConnection::set_spawn_motion(game::Spawn& s, const Motion& m) {
     // A boat keeps its drawn pose and fades the correction in (game/boats.h).
     if (game::is_vehicle_race(s.race, s.gender)) game::vehicle_note_update(s, updated, m.heading);
     s.position = updated;
-    s.update_z = updated.z;
+    s.update_position = updated;
     s.heading = m.heading;
     s.velocity = game::server_to_world({m.delta_x, m.delta_y, m.delta_z});
     s.speed_run = m.speed_run;
