@@ -1621,6 +1621,15 @@ Checked: PlayerZoneClient::ChangePosition @0x5a0bc0's StopMoving.
 The local player's body loses them the same way, and loses SpeedRun when a stun starts (the mount's too;
 `GameConnection::speed_stops`). Checked: CharacterZoneClient::StunMe @0x4432c0.
 
+#### Short movements by other players
+
+Hailstone eases a remote player's drawn position toward its predicted position. A quick tap can arrive as a single
+changed position with zero motion. A grounded player on foot can use the eased horizontal movement to play a step
+while settling toward a position update within 12 units of its drawn pose. The animation uses a capped speed for a
+walk or backward walk, depending on the direction. A minimum horizontal correction of 0.18 units filters position
+jitter of one packet increment on each axis. Physics, network reports and footstep timing use the regular movement
+state.
+
 #### Stalled spawns
 
 A deliberate difference. A spawn other than the player and its mount that stays within 0.25 of one place for a
