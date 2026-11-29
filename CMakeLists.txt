@@ -323,6 +323,7 @@ add_library(hailstone_engine STATIC
   src/core/server_profile.cpp
   src/core/character_files.cpp
   src/core/character_import_source.cpp
+  src/core/character_import_transaction.cpp
   src/core/atomic_file.cpp
   src/core/config.cpp
   src/core/ini_file.cpp
@@ -372,6 +373,7 @@ add_library(hailstone_engine STATIC
   src/app/frame_bench.cpp
   src/app/stats_ui.cpp
   src/app/actions_ui.cpp
+  src/app/actions_ui_hotbar_bindings.cpp
   src/app/actions_ui_sets.cpp
   src/app/actions_ui_import.cpp
   src/app/character_import_ui.cpp
@@ -1248,6 +1250,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/settings_files_test.cpp
     tests/character_files_test.cpp
     tests/character_import_source_test.cpp
+    tests/character_import_transaction_test.cpp
     tests/character_import_test.cpp
     tests/character_import_ui_test.cpp
     tests/actions_ui_import_test.cpp

@@ -914,6 +914,12 @@ hides the book unless it was open before, mode 2 goes on, else the cast window r
 - `can_use_memorized_spell_slot`: gems < 8, then g - 8 < the SPA 326 total. No profile or profile +0x340c: all.
 - The click needs now > gem timer and now > recovery; the tint needs not casting, a valid spell, now >= both and the
   linked timer ready. The focus reuse mod only shortens the overlay's total.
+- Hailstone: hovering a memorized gem shows a countdown ("Recast in") while its recast overlay is active. Both
+  shipped packs and the C++ spell bar read it from the same display timer as the overlay (`hs.UI.spells.GemInfo`'s
+  `left` field, in milliseconds), so the global recovery alone shows none.
+- Hailstone: **Show extended spell data** (per character, on by default) adds recovery and recast times, range, area
+  range, each effect slot (MacroQuest's ParseSpellEffect text) and the landing and wear-off messages to Spell Info and
+  the books' details. CSpellDisplayWnd::SetSpell shows none of them.
 
 A gem click that cannot cast while a bard song plays stops the song (ClearBardTwist, StopCurrentSpellCast(0): "Your
 song ends.") instead of "You haven't recovered yet..."; the next click casts. Songs stay cast after landing (EQEmu's
@@ -2324,6 +2330,11 @@ updates overwrite the pools whenever they come; the ticks move them on in betwee
 Hailstone caps the mana predicted by the six-second tick at the maximum from the player's latest `OP_ManaUpdate`.
 Until the server sends a maximum, the tick uses the client formula. Mana vitals supplied by a server extension still
 take priority. The Character diagnostics still compare the client formula with the server's reported maximum.
+
+Hailstone lets the HP predicted by the six-second tick reach a maximum past RoF2's 10M formula cap the same way: a
+maximum the server sends in `OP_HPUpdate` raises ModifyCurHP's ceiling when it is the larger, so a heal at full
+health keeps the pool the server gave whole. A stock maximum (at most the formula's 10M) clamps as the original's
+does.
 
 #### Held buff countdowns
 

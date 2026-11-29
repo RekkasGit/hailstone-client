@@ -77,6 +77,7 @@
 #include "core/ini_file.h"
 #include "ui/imgui_layer.h"
 #include "ui/item_windows.h"
+#include "ui/ui_textures.h"
 
 namespace {
 
@@ -347,7 +348,7 @@ void usage() {
         "                     (0 cast, 2 impact) on every model every 3 s, on their spell points, at full\n"
         "                     density and opacity\n"
         "  --ui-demo SCREEN   developer UI demo: login, servers, chars, nochars, loading, game, items,\n"
-        "                     client-chat or client-chat-expanded\n"
+        "                     client-chat, client-chat-expanded, or hotbar-manager\n"
         "  --ui-scale S       UI scale (default: the display's content scale)\n"
         "  --no-audio         never open an audio device (sound settings: audio.* in hailstone.ini)\n"
         "  --validation       enable the Vulkan validation layer\n"
@@ -967,7 +968,12 @@ int main(int argc, char** argv) {
                       zone->bounds_max.x, zone->bounds_max.y, zone->bounds_max.z);
         }
 
-        platform::Window window({});
+        platform::WindowDesc window_desc;
+        if (opts.ui_demo && opts.window_size_given) {
+            window_desc.width = opts.window_width;
+            window_desc.height = opts.window_height;
+        }
+        platform::Window window(window_desc);
         app::apply_window_icon(window);
         render::VkContext vk(window, opts.validation, render::load_upscaler_setting(opts.upscaler_name, platform::upscalers_dir(),
                                                                                  platform::cache_dir() / "upscalers"));
@@ -1193,10 +1199,15 @@ int main(int argc, char** argv) {
         // Item icons for the demo's items screen; destroyed before the ImGui layer.
         std::unique_ptr<GameDir> icon_game;
         std::unique_ptr<ui::ItemIconCache> item_icons;
+        std::unique_ptr<ui::UiTextures> hotbar_textures;
         if (ui_demo && !opts.game_dir.empty()) {
             icon_game = std::make_unique<GameDir>(open_game_dir(opts.game_dir, opts.classic_dir));
             item_icons = std::make_unique<ui::ItemIconCache>(vk, *icon_game);
             ui_demo->set_item_icons(item_icons.get());
+            if (ui_demo->hotbar_demo()) {
+                hotbar_textures = std::make_unique<ui::UiTextures>(vk, *icon_game);
+                ui_demo->set_hotbar_textures(hotbar_textures.get());
+            }
         }
 
         // The zone's ambient sounds and music at the camera (audio/), the viewer's --time as the time of day.
@@ -1290,7 +1301,7 @@ int main(int argc, char** argv) {
             if (ui_layer) {
                 ui_layer->new_frame();
                 ui_demo->draw({dt, opts.zone, camera.position.x, camera.position.y, camera.position.z,
-                               glm::degrees(camera.yaw)});
+                               glm::degrees(camera.yaw), &window.input()});
                 if (ui_demo->quit_requested()) break;
             }
 

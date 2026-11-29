@@ -3,6 +3,197 @@
 
 #include "platform/credentials.h"
 #include "ui_pack_session.h"
+#include "platform/window.h"
+
+TEST_CASE("UI packs (modern): Hotbar Manager binds the highlighted HUD slot through the native controls") {
+    constexpr int bar = 5, page = 6, slot = 3;
+    const int command = static_cast<int>(game::KeyCommand::HOT1_1) + bar * game::kHotButtons + slot;
+    const int forward = static_cast<int>(game::KeyCommand::FORWARD);
+    const game::KeyCombo w{0x11};
+    test::ScratchDir scratch("ui_pack_hotbar_binding_controls");
+    const auto dir = scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern", dir / "modern", fs::copy_options::recursive);
+
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ctx(ImGui::CreateContext(), ImGui::DestroyContext);
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+
+    const auto settings_path = dir / "hailstone.ini";
+    const auto character_settings = dir / "character-hailstone.ini";
+    Config config;
+    REQUIRE(config.save(settings_path));
+    REQUIRE(config.attach_character(character_settings));
+    app::ActionsUi actions(config, settings_path);
+    REQUIRE(actions.keymap().binding(forward, 0) == w);
+    REQUIRE_FALSE(actions.keymap().binding(command, 1).bound());
+    auto& action = actions.hot_buttons().at(bar, page, slot);
+    action.type = game::HotButtonType::MenuButton;
+    action.label = "Off-page test action";
+
+    Session s(dir, "modern");
+    s.host.actions = &actions;
+    s.host.hot_buttons = &actions.hot_buttons();
+    s.lua.set_character_settings(dir / "character-modern.txt");
+    s.lua.set_setting("hud.hotbar.6.anchor", "8");
+    s.api.show("HotButtonWnd6", true);
+    s.lua.set_entry_scripts({"hotbar_manager.lua", "hotbuttons.lua"});
+    lua_State* lua = s.lua.state();
+    auto run = [&](const char* code) {
+        if (luaL_dostring(lua, code) != LUA_OK) FAIL(lua_tostring(lua, -1));
+    };
+    run(R"lua(
+        BindQA = { items = {}, outlines = {} }
+        local function measure(id, x, y, right, bottom)
+            BindQA.items[id] = {(x + right) / 2, (y + bottom) / 2}
+        end
+        for _, name in ipairs({'Button', 'InvisibleButton', 'BeginCombo', 'Selectable'}) do
+            local draw = ui[name]
+            ui[name] = function(id, ...)
+                local result = draw(id, ...)
+                measure(id, ui.GetItemRect())
+                return result
+            end
+        end
+        local wrapped = ui.TextWrapped
+        ui.TextWrapped = function(text)
+            if text:match('^Page %d+ ') then BindQA.readout = text end
+            wrapped(text)
+        end
+        local rect = ui.DrawRect
+        ui.DrawRect = function(x, y, right, bottom, r, g, b, a, radius, width)
+            if a == 1 and width and width >= 1.9 * ui.GetIO().uiScale then
+                BindQA.outlines[#BindQA.outlines + 1] = {(x + right) / 2, (y + bottom) / 2}
+            end
+            rect(x, y, right, bottom, r, g, b, a, radius, width)
+        end
+        dofile('lib/hotbar_manager_state.lua').open(6)
+    )lua");
+
+    auto draw = [&](int count = 1) {
+        for (int i = 0; i < count; ++i) {
+            run("BindQA.items, BindQA.outlines, BindQA.readout = {}, {}, nil");
+            s.frames(1);
+        }
+        for (const auto& error : s.lua.load_status().errors) MESSAGE(error);
+        REQUIRE(s.lua.load_status().errors.empty());
+    };
+    auto center = [&](const char* id) {
+        CAPTURE(id);
+        lua_getglobal(lua, "BindQA");
+        lua_getfield(lua, -1, "items");
+        lua_getfield(lua, -1, id);
+        REQUIRE(lua_istable(lua, -1));
+        lua_rawgeti(lua, -1, 1);
+        lua_rawgeti(lua, -2, 2);
+        const ImVec2 result{static_cast<float>(lua_tonumber(lua, -2)), static_cast<float>(lua_tonumber(lua, -1))};
+        lua_pop(lua, 5);
+        return result;
+    };
+    auto hover = [&](const char* id) {
+        const auto p = center(id);
+        io.AddMousePosEvent(p.x, p.y);
+        draw(2);
+    };
+    auto click = [&](const char* id) {
+        hover(id);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        draw();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        draw(2);
+    };
+    auto press = [&](std::uint8_t code) {
+        platform::InputState input;
+        input.key_events = {{code, true, false}};
+        const auto events = actions.process_keys(input, true);
+        CHECK(std::none_of(events.begin(), events.end(), [](const auto& event) { return event.down; }));
+        draw(2);
+    };
+    auto choose_alternate = [&] {
+        click("##hotbar-binding-bank");
+        click("Alternate##select-bank2");
+    };
+
+    draw(4);
+    click("Key bindings");
+    constexpr const char* overlay = "Key bindings##HotbarManagerBindings";
+    auto* binding_window = ImGui::FindWindowByName(overlay);
+    REQUIRE(binding_window);
+    REQUIRE(binding_window->Active);
+    click("##hotbar-binding-page");
+    click("7##select-page7");
+    choose_alternate();
+    hover("##HB_Button4");
+    run(R"lua(
+        local bar, slot, page, bank = dofile('lib/hotbar_manager_bindings.lua').target()
+        assert(bar == 6 and slot == 4 and page == 7 and bank == 2)
+        assert(BindQA.readout:find('Off-page test action', 1, true))
+        local hit = BindQA.items['##HB_Button4']
+        local outlined = false
+        for _, item in ipairs(BindQA.outlines) do
+            outlined = outlined or (math.abs(hit[1] - item[1]) < 2 and math.abs(hit[2] - item[2]) < 2)
+        end
+        assert(outlined, 'the HUD must outline the selected slot')
+    )lua");
+    CHECK(actions.hot_bar_page(bar) == 0);
+
+    ImGui::SetFocusID(binding_window->GetID("##bind-slot-5"), binding_window);
+    draw(2);
+    run("assert(select(2, dofile('lib/hotbar_manager_bindings.lua').target()) == 5)");
+    hover("##bind-slot-4");
+    run("assert(select(2, dofile('lib/hotbar_manager_bindings.lua').target()) == 4)");
+    press(w.code);
+    REQUIRE(actions.hotbar_binding_capture());
+    CHECK_FALSE(actions.hotbar_binding_capture()->conflicts.empty());
+    click("Cancel assignment");
+    CHECK_FALSE(actions.hotbar_binding(bar, slot, 1).bound());
+    press(w.code);
+    click("Keep both");
+    CHECK(actions.hotbar_binding(bar, slot, 1) == w);
+    CHECK(actions.keymap().binding(forward, 0) == w);
+    click("Clear assignment");
+    CHECK_FALSE(actions.hotbar_binding(bar, slot, 1).bound());
+    press(w.code);
+    click("Move key here");
+    CHECK(actions.hotbar_binding(bar, slot, 1) == w);
+    CHECK_FALSE(actions.keymap().binding(command, 1).bound());
+    click("Done");
+    CHECK(actions.hotbar_bindings_dirty());
+    CHECK_FALSE(binding_window->Active);
+    click("Apply changes");
+    CHECK_FALSE(actions.hotbar_bindings_dirty());
+    CHECK(actions.keymap().binding(command, 1) == w);
+    CHECK_FALSE(actions.keymap().binding(forward, 0).bound());
+    Config saved;
+    REQUIRE(saved.load(character_settings));
+    CHECK(saved.get_int(game::keymapping_key(command, 1), -1) == w.to_int());
+
+    click("Key bindings");
+    choose_alternate();
+    hover("##bind-slot-4");
+    click("Clear assignment");
+    click("Done");
+    REQUIRE(actions.hotbar_bindings_dirty());
+    click("Revert");
+    CHECK_FALSE(actions.hotbar_bindings_dirty());
+    CHECK(actions.hotbar_binding(bar, slot, 1) == w);
+
+    click("Key bindings");
+    choose_alternate();
+    hover("##bind-slot-4");
+    click("Clear assignment");
+    click("Cancel bindings");
+    CHECK_FALSE(actions.hotbar_bindings_dirty());
+    CHECK(actions.hotbar_binding(bar, slot, 1) == w);
+
+    click("Key bindings");
+    press(0x01); // Escape is consumed by the real capture before it can reach the game.
+    CHECK_FALSE(binding_window->Active);
+    CHECK_FALSE(actions.hotbar_binding_capture());
+    CHECK_FALSE(actions.hotbar_bindings_dirty());
+}
 
 TEST_CASE("UI packs: clicking the target of target health bar requests and applies the new target") {
     using namespace std::chrono_literals;
@@ -1142,6 +1333,78 @@ TEST_CASE("UI packs (modern): the spell book's Memorize replaces the spell of a 
             } else {
                 CHECK_FALSE(conn.spell_state().memorizing.has_value());
             }
+        }
+        ImGui::DestroyContext(ctx);
+    }
+}
+
+TEST_CASE("UI packs: the inventory appearance control opens Set Appearance") {
+    for (const std::string_view pack : {"modern", "gamepad"}) {
+        INFO(pack);
+        const bool gamepad = pack == "gamepad";
+        hailstone::test::ScratchDir scratch("ui_pack_inventory_appearance");
+        const auto dir = scratch.path();
+        const auto source = fs::path(__FILE__).parent_path().parent_path() / "ui";
+        fs::create_directories(dir / "game");
+        fs::copy(source / pack, dir / pack, fs::copy_options::recursive);
+        std::ofstream(dir / "UI_Test_Server.ini") << "[Tips]\nShowTips=0\nShowTOTD=0\n";
+
+        ImGuiContext* ctx = ImGui::CreateContext();
+        auto& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+        io.BackendFlags |= ImGuiBackendFlags_HasGamepad | ImGuiBackendFlags_RendererHasTextures;
+        {
+            hailstone::test::Rig rig;
+            REQUIRE(rig.to_zone());
+            Session s(dir, std::string(pack));
+            s.host.conn = &rig.conn;
+            auto* L = s.lua.state();
+            REQUIRE(luaL_dostring(L, R"lua(
+local invisible = ui.InvisibleButton
+ui.InvisibleButton = function(id, ...)
+  local clicked = invisible(id, ...)
+  if id == "##IW_FacePick" or id == "##facepick" then
+    local x0, y0, x1, y1 = ui.GetItemRect()
+    appearanceButton = {ui.GetItemID(), (x0 + x1) / 2, (y0 + y1) / 2}
+  end
+  return clicked
+end
+)lua") == LUA_OK);
+            s.api.show("TipWindow", false);
+            s.api.show("InventoryWindow", true);
+            s.frames(30); // past the gamepad's settling time after inventory takes focus
+            CHECK_FALSE(s.api.shown("PlayerCustomizationWnd"));
+            REQUIRE(luaL_dostring(L, "return table.unpack(assert(appearanceButton))") == LUA_OK);
+            const auto button_id = static_cast<ImGuiID>(lua_tointeger(L, -3));
+            const auto x = static_cast<float>(lua_tonumber(L, -2));
+            const auto y = static_cast<float>(lua_tonumber(L, -1));
+            lua_settop(L, 0);
+            REQUIRE(button_id != 0);
+
+            if (gamepad) {
+                auto* inventory = ImGui::FindWindowByName("Inventory");
+                REQUIRE(inventory);
+                ImGui::FocusWindow(inventory);
+                ImGui::SetFocusID(button_id, inventory);
+                ImGui::SetNavCursorVisible(true);
+                s.frames(1);
+                io.AddKeyEvent(ImGuiKey_GamepadFaceDown, true);
+                s.frames(1);
+                io.AddKeyEvent(ImGuiKey_GamepadFaceDown, false);
+            } else {
+                io.AddMousePosEvent(x, y);
+                s.frames(1);
+                io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+                s.frames(1);
+                io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+            }
+            s.frames(2);
+            CHECK(s.api.shown("InventoryWindow"));
+            CHECK(s.api.shown("PlayerCustomizationWnd"));
+            auto* appearance = ImGui::FindWindowByName(gamepad ? "Set Appearance" : "###modern.PlayerCustomizationWnd");
+            CHECK((appearance && appearance->Active));
+            CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
         }
         ImGui::DestroyContext(ctx);
     }

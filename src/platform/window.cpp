@@ -246,6 +246,7 @@ bool Window::poll_events() {
     input_.pad.released.fill(false);
     pointer_.wheel = 0.0f;
     bool activity = false;
+    bool focus_lost = false;
     auto key_event = [this](std::uint8_t code, bool down, bool repeat) {
         input_.key_events.push_back({code, down, repeat});
         if (down && !repeat && !input_.key_down[code]) input_.key_pressed[code] = true;
@@ -367,6 +368,7 @@ bool Window::poll_events() {
                 key_event(code, ev.type == SDL_EVENT_KEY_DOWN, ev.key.repeat);
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
+            focus_lost = true;
             // Keys released while unfocused never report: let them all go.
             for (std::size_t c = 0; c < kKeyCodes; ++c)
                 if (input_.key_down[c]) {
@@ -381,6 +383,7 @@ bool Window::poll_events() {
     }
     pushed_text_.clear(); // the queue is empty: every pushed text event has been read (and copied by its reader)
 
+    input_.focused = !focus_lost && focused();
     const bool* keys = SDL_GetKeyboardState(nullptr);
     for (std::size_t i = 0; i < input_.down.size(); ++i) {
         input_.down[i] = keys[kScancodes[i]];

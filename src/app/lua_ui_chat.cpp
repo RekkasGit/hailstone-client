@@ -2810,6 +2810,11 @@ void restore_chat_history(UiHost& host, const std::filesystem::path& file) {
 
 void chat_open_tell(const std::string& name) { open_tell(name); }
 
+void UiApi::reload_chat_colors() {
+    state().colors_loaded = false;
+    ++state().colors;
+}
+
 void save_chat_history(bool ending) {
     ChatState& s = state();
     UiHost* h = s.host;
