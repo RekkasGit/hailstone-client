@@ -2907,6 +2907,61 @@ SHA-256, and FNV-1a64 with bit 63 cleared.
   admission. Owners come from the host, never the add-on.
 - Resubmit every batch each frame. Unloading, deactivation and permission loss retire owned geometry.
 
+#### Projected ground shapes
+
+A frame may also advertise `HAILSTONE_WORLD_DECALS`. The optional `submit_decal` callback is appended to
+`HailstoneWorldFrame` and keeps its original prefix intact. Test the frame's size, capability bit and callback,
+then call it only during your `world_frame` hook, on the client thread:
+
+```c
+if ((frame->capabilities & HAILSTONE_WORLD_DECALS) &&
+    frame->size >= offsetof(HailstoneWorldFrame, submit_decal) + sizeof(frame->submit_decal) &&
+    frame->submit_decal) {
+    HailstoneWorldDecal decal = {0};
+    decal.size = sizeof(decal);
+    decal.epoch = frame->epoch;
+    decal.frame = frame->frame;
+    decal.tag = 1;
+    decal.revision = 1;
+    decal.shape = HAILSTONE_WORLD_DECAL_CIRCLE;
+    decal.flags = HAILSTONE_WORLD_DECAL_FILL | HAILSTONE_WORLD_DECAL_OUTLINE;
+    decal.origin[0] = floor_x;
+    decal.origin[1] = floor_y;
+    decal.origin[2] = floor_z;
+    decal.forward[0] = 1.0f;
+    decal.radius = 12.0f;
+    decal.min_z = floor_z - 2.0f;
+    decal.max_z = floor_z + 2.0f;
+    decal.edge_width = 0.3f;
+    decal.fill[0] = decal.edge[0] = 1.0f;
+    decal.fill[3] = 0.25f;
+    decal.edge[3] = 0.9f;
+    frame->submit_decal(host->host, &decal);
+}
+```
+
+- Supply zone-file axes, a unit XY forward vector, dimensions in world units and cone half-angle in radians.
+  The box is centred, the cross combines two perpendicular centred boxes, and the cone starts at the
+  origin and opens along forward. Donuts and cones can specify an inner radius. Use a tight absolute Z band
+  around the intended surface, resolved with a floor or drawn-anchor query when appropriate.
+- The Vulkan pass projects onto visible opaque or masked world surfaces inside that band. It uses slope
+  and overhang checks to discard steep walls and undersides. Transparent water does not supply this depth
+  and characters are drawn afterward. A world surface outside the band or a character drawn in front can
+  occlude the marker. A band that includes more than one floor allows either floor to receive the shape
+  where visible. With MSAA the pass reads the existing sample-zero depth resolve.
+- Blend uses straight-alpha sRGB colours, with separate fill and antialiased edge. The striped flag patterns
+  the fill and progress runs from 0 at the start to 1 at impact. Size and placement are producer inputs.
+- Per frame, at most 128 shape attempts are accepted for validation across all producers. Coordinate bounds
+  match world geometry. Dimensions and vertical span are capped at 4096 and outline width at 64 world units.
+  Tags are nonzero and unique within the producer and frame across decals, lines and triangles.
+- A return of 1 means the host copied the descriptor. The matching batch receipt carries the tag and revision
+  with zero vertices. A recorded decal means the draw was recorded. It is a projection on the current view
+  and provides neither a terrain coverage certificate nor evidence of pixels reaching the player. Use an
+  independent cue for instructions that need to survive occlusion or an unavailable frame.
+- An older add-on can keep using the original frame prefix and world mesh calls. An add-on built against the
+  extended header should accept a frame through the end of `view_projection` and only access the new field
+  after the checks above.
+
 #### Mouse-aimed ground placement
 
 Check `HAILSTONE_WORLD_PLACEMENT` through `world_capabilities` to identify the placement SDK layout, then

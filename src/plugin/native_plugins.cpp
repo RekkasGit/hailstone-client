@@ -79,7 +79,8 @@ static_assert(sizeof(HailstoneFollowProfile) == 56 && sizeof(HailstoneMountProfi
 static_assert(sizeof(HailstoneFollowStatus) == 24 && offsetof(HailstoneFollowStatus, target_incarnation) == 16);
 static_assert(sizeof(HailstoneBinaryMeasurement) == 56 && offsetof(HailstoneBinaryMeasurement, sha256) == 24);
 static_assert(sizeof(HailstoneMerchantSellContext) == 32);
-static_assert(sizeof(HailstoneWorldFrame) == 136 && offsetof(HailstoneWorldFrame, now_ms) == 24);
+static_assert(offsetof(HailstoneWorldFrame, submit_decal) == 136 && offsetof(HailstoneWorldFrame, now_ms) == 24);
+static_assert(sizeof(void*) != 8 || sizeof(HailstoneWorldFrame) == 144);
 static_assert(sizeof(HailstoneWorldAnchor) == 32 && sizeof(HailstoneWorldVertex) == 28);
 static_assert(sizeof(HailstoneWorldSurfacePatch) == 64 && sizeof(HailstoneWorldSurfacePatchResult) == 576 &&
               offsetof(HailstoneWorldSurfacePatchResult, region_xy) == 64);
@@ -169,6 +170,7 @@ struct NativePlugins::Impl {
     Hooks::Owner owner = 0;
     std::vector<std::unique_ptr<Loaded>> loaded;
     WorldGeometryHost world_geometry;
+    Hooks::Owner world_callback_owner = 0;
     WorldPlacementHost world_placement;
     std::vector<Hooks::Owner> world_owners;
     std::vector<Info> failures; // the last load error by name
@@ -1806,6 +1808,13 @@ int h_world_anchor(void* h, std::uint64_t frame, std::uint32_t epoch,
 int h_world_submit(void* h, const HailstoneWorldSubmission* submission) {
     auto& l = Loaded::of(h);
     return world_allowed(l) && l.host->world_geometry.submit(l.owner, submission) ? 1 : 0;
+}
+
+int h_world_submit_decal(void* h, const HailstoneWorldDecal* decal) {
+    if (on_lent_thread()) return 0;
+    auto& l = Loaded::of(h);
+    return l.host->world_callback_owner == l.owner && world_allowed(l) &&
+        l.host->world_geometry.submit_decal(l.owner, decal) ? 1 : 0;
 }
 
 int h_world_placement_start(void* h) {
@@ -3479,6 +3488,7 @@ void NativePlugins::world_frame(HailstoneWorldFrame frame, WorldQueries queries)
     auto& m = *impl_;
     if (m.world_geometry.active()) world_unavailable();
     m.world_owners.clear();
+    if (frame.capabilities & HAILSTONE_WORLD_DECALS) frame.submit_decal = main_only<h_world_submit_decal>;
     m.world_geometry.begin(frame, std::move(queries));
     if (!m.world_geometry.active()) return;
     std::vector<Hooks::Owner> candidates;
@@ -3490,10 +3500,12 @@ void NativePlugins::world_frame(HailstoneWorldFrame frame, WorldQueries queries)
         auto* l = it->get();
         const auto context = m.world_geometry.frame();
         l->world_ready = true;
+        m.world_callback_owner = owner;
         const bool ok = guarded(*l, "world_frame", [&] {
             l->hooks.world_frame(&context);
             return true;
         });
+        m.world_callback_owner = 0;
         if (ok && world_allowed(*l)) m.world_owners.push_back(owner);
         else {
             l->world_ready = false;
@@ -3507,8 +3519,16 @@ const std::vector<OwnedWorldBatch>& NativePlugins::world_batches() const {
     return impl_->world_geometry.batches();
 }
 
+const std::vector<OwnedWorldDecal>& NativePlugins::world_decals() const {
+    return impl_->world_geometry.decals();
+}
+
 void NativePlugins::world_recorded(std::size_t batch, std::uint32_t vertices) {
     impl_->world_geometry.recorded(batch, vertices);
+}
+
+void NativePlugins::world_decal_recorded(std::size_t index) {
+    impl_->world_geometry.recorded_decal(index);
 }
 
 void NativePlugins::world_finish(bool submitted, bool presented) {
