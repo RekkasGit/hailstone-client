@@ -490,6 +490,7 @@ int GameConnection::spell_landing_slot(std::uint32_t spell, std::optional<std::u
         ctx.mana = static_cast<std::int32_t>(profile_->mana);
         ctx.now_ms = static_cast<std::uint32_t>(now_ms());
         ctx.pvp_rules = pvp_rules_;
+        ctx.emu_stacking = emu_stacking_;
         slot = game::buff_landing_slot(spell, ctx);
     });
     return slot;
@@ -1559,6 +1560,7 @@ void GameConnection::land_spell_on_me(const Action& a, std::int64_t now) {
     ctx.velocity = velocity_;
     ctx.now_ms = static_cast<std::uint32_t>(now);
     ctx.pvp_rules = pvp_rules_;
+    ctx.emu_stacking = emu_stacking_;
     ctx.faded_counter_spas = faded_counter_spas_;
     if (new_zone_) ctx.zone_type = new_zone_->time_type;
     game::HitLandingResult r = game::land_spell(
