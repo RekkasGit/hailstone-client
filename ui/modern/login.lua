@@ -657,129 +657,584 @@ local function settingsCard(view, s, bh)
 end
 
 -- ---------------------------------------------------------------- the box set
--- What an account plays in a box login: its character (and that one's world), else character select on a world.
+-- The server's box sets (view.boxSets, core/box_sets.h): named lists of characters that log in together, each in a
+-- Hailstone window of its own. Tabs: Characters (the set's entries: who plays what, tags, a selection to act on),
+-- Options (how the windows start), Copy settings (one character's to many) and, while a set plays from here,
+-- Launch (hs.BoxLaunch). Every edit is saved at once (hs.LoginDo "box...").
+local BL = dofile("lib/boxlaunch.lua")
+
 local function characterLabel(c)
   local who = c.level > 0 and string.format("  \194\183  %d %s", c.level, c.classes) or ""
   return c.name .. who .. "  \194\183  " .. c.world
 end
+local box = {
+  tab = nil,        -- the tab to select next frame
+  filter = "",      -- the Characters tab's search
+  tag = "",         -- its tag filter ("" all)
+  sel = {},         -- selected entries, by account (lower case)
+  newTag = "",      -- the tag the selection gets
+  rename = nil,     -- the set's name while it is renamed
+  newName = "",     -- a new set's name
+  copyFrom = nil,   -- the account whose character's settings are copied
+  copyParts = 63,   -- core/character_copy.h CopyPart bits
+  copyTo = "all",   -- "all", "tag" or "selected"
+  copyTag = "",
+  password = "",    -- the password saved for the accounts without one
+  launchSeen = nil, -- the launch the Launch tab last opened for
+}
+local COPY_PARTS = {
+  { 1, "Window layout", "The windows' places and sizes, the chat windows, the UI's per-character settings" },
+  { 2, "Hot buttons and socials", "The hot bars, socials, abilities, saved hotbar sets and blocked buffs" },
+  { 4, "Chat", "Chat filters and colours" },
+  { 8, "Game options", "The Options window's game settings" },
+  { 16, "Client settings and keys", "Graphics, sound, mouse and key bindings kept for the character" },
+  { 32, "Scripts", "The Lua scripts started for the character" },
+}
+local BG_FPS = { { 0, "Each window's own setting" }, { 30, "30 frames a second" }, { 10, "10 frames a second" },
+  { 5, "5 frames a second" }, { -1, "Nothing (only the focused window draws)" } }
 
-local function boxPlays(a)
-  if a.character ~= "" then
-    for _, c in ipairs(a.characters) do
-      if c.name == a.character and (a.world == "" or c.world == a.world) then return characterLabel(c) end
-    end
-    return a.character
-  end
-  return a.world ~= "" and ("Character select on " .. a.world) or "Character select, the world played last"
+local function lower(s) return (s or ""):lower() end
+
+local function accountOf(view, name)
+  for _, a in ipairs(view.accounts) do if lower(a.username) == lower(name) then return a end end
 end
 
-local function boxPlaysPicker(view, a, width)
+local function entryLabel(e)
+  if e.character ~= "" then return e.character end
+  return e.world ~= "" and ("Character select on " .. e.world) or "Character select"
+end
+
+-- What an entry plays: its account's characters, or character select on a world.
+local function playsPicker(view, i, e, width)
+  local a = accountOf(view, e.username)
   ui.SetNextItemWidth(width)
-  if ui.BeginCombo("##plays", boxPlays(a), ui.ComboFlags.HeightLarge) then
-    for j, c in ipairs(a.characters) do
+  if ui.BeginCombo("##plays", entryLabel(e), ui.ComboFlags.HeightLarge) then
+    for j, c in ipairs(a and a.characters or {}) do
       ui.PushID(j)
-      if ui.Selectable(characterLabel(c), c.name == a.character and c.world == a.world) then
-        API.pregame.LoginDo("character", a.username, c.name)
+      if ui.Selectable(characterLabel(c), c.name == e.character and c.world == e.world) then
+        API.pregame.LoginDo("boxEntrySet", i, "world", c.world)
+        API.pregame.LoginDo("boxEntrySet", i, "character", c.name)
       end
       ui.PopID()
     end
-    if #a.characters > 0 then ui.Separator() end
+    if a and #a.characters > 0 then ui.Separator() end
     ui.TextDisabled("Pick at character select:")
-    if ui.Selectable("  on the world played last", a.character == "" and a.world == "") then
-      API.pregame.LoginDo("world", a.username, "")
-      API.pregame.LoginDo("character", a.username, "")
+    if ui.Selectable("  on the world played last", e.character == "" and e.world == "") then
+      API.pregame.LoginDo("boxEntrySet", i, "world", "")
     end
     for _, w in ipairs(view.worlds) do
       ui.PushID(w)
-      if ui.Selectable("  on " .. w, a.character == "" and a.world == w) then
-        API.pregame.LoginDo("world", a.username, w)
-        API.pregame.LoginDo("character", a.username, "") -- (the world alone picks its character: none here)
+      if ui.Selectable("  on " .. w, e.character == "" and e.world == w) then
+        API.pregame.LoginDo("boxEntrySet", i, "world", w)
       end
       ui.PopID()
     end
-    if #view.worlds == 0 then ui.TextDisabled("  (the worlds show once this server has listed them)") end
     ui.EndCombo()
   end
 end
 
-local function boxSetCard(view, s, bh)
-  P.Title("Box set", "Several accounts at once, each in its own window", s)
-  wrapped("Tick the accounts to play. The first plays in this window; each other opens a Hailstone window of its own "
-    .. "and enters its character.", C.muted)
-  ui.Dummy(0, 4 * s)
-  ui.BeginDisabled(view.busy)
-  local first = nil -- the first ticked account: it plays in this window
-  for _, a in ipairs(view.accounts) do if a.box and not first then first = a.username end end
-  local forget = nil
+local function selectedList(set)
+  local out = {}
+  for i, e in ipairs(set.entries) do if box.sel[lower(e.username)] then out[#out + 1] = i end end
+  return out
+end
+
+local function matches(e)
+  if box.tag ~= "" and e.tag ~= box.tag then return false end
+  if box.filter == "" then return true end
+  local f = lower(box.filter)
+  return lower(e.character):find(f, 1, true) or lower(e.username):find(f, 1, true) or lower(e.tag):find(f, 1, true)
+end
+
+local function tagsOf(set)
+  local seen, out = {}, {}
+  for _, e in ipairs(set.entries) do
+    if e.tag ~= "" and not seen[e.tag] then
+      seen[e.tag] = true
+      out[#out + 1] = e.tag
+    end
+  end
+  table.sort(out)
+  return out
+end
+
+-- The set picker and what is done to a set (new, rename, duplicate, export, import, delete).
+local function boxSetHeader(view, set, s)
+  ui.SetNextItemWidth(260 * s)
+  if ui.BeginCombo("##boxsets", set and set.name or "No set yet", ui.ComboFlags.HeightLarge) then
+    for i, bs in ipairs(view.boxSets) do
+      ui.PushID(i)
+      local on = 0
+      for _, e in ipairs(bs.entries) do if e.on then on = on + 1 end end
+      if ui.Selectable(string.format("%s  (%d)", bs.name, on), i == view.boxSet) then
+        API.pregame.LoginDo("boxSetPick", i)
+        box.sel = {}
+      end
+      ui.PopID()
+    end
+    ui.EndCombo()
+  end
+  P.Tip("The set to play and edit")
+  ui.SameLine()
+  if ui.Button("New") then
+    box.newName = ""
+    ui.OpenPopup("##boxnew")
+  end
+  P.Tip("A new, empty set")
+  ui.SameLine()
+  ui.BeginDisabled(not set)
+  if ui.Button("More...") then ui.OpenPopup("##boxmore") end
+  ui.EndDisabled()
+  P.Tip("Rename, copy, export or delete this set; import a set")
+  if not set then
+    ui.SameLine()
+    if ui.Button("Import") then
+      local text = ui.GetClipboardText() or ""
+      if not API.pregame.LoginDo("boxImport", text) then box.importFailed = true end
+    end
+    P.Tip("Add a set copied from another computer (its export, on the clipboard)")
+  end
+
+  if ui.BeginPopup("##boxnew") then
+    P.Muted("The new set's name")
+    ui.SetNextItemWidth(240 * s)
+    if ui.IsWindowAppearing() then ui.SetKeyboardFocusHere() end
+    local text, enter = ui.InputTextWithHint("##newname", "Raid, Group A ...", box.newName, 64, ENTER)
+    box.newName = text
+    if (ui.Button("Make it") or enter) then
+      API.pregame.LoginDo("boxSetNew", box.newName ~= "" and box.newName or "New set")
+      box.sel = {}
+      box.tab = "characters"
+      ui.CloseCurrentPopup()
+    end
+    ui.EndPopup()
+  end
+  local deleteAsk = false
+  if ui.BeginPopup("##boxmore") then
+    if box.rename == nil and ui.IsWindowAppearing() then box.rename = set and set.name or "" end
+    P.Muted("Name")
+    ui.SetNextItemWidth(220 * s)
+    local text, enter = ui.InputText("##rename", box.rename or "", 64, ENTER)
+    box.rename = text
+    ui.SameLine()
+    if (ui.Button("Rename") or enter) and box.rename ~= "" then
+      if API.pregame.LoginDo("boxSetRename", box.rename) then ui.CloseCurrentPopup() end
+    end
+    ui.Separator()
+    if ui.Selectable("Make a copy of this set") then API.pregame.LoginDo("boxSetDuplicate") end
+    if ui.Selectable("Export (copy it to the clipboard)") then ui.SetClipboardText(view.boxExport) end
+    P.Tip("Its characters and options as text, to paste on another computer (no passwords)")
+    if ui.Selectable("Import a set from the clipboard") then
+      if not API.pregame.LoginDo("boxImport", ui.GetClipboardText() or "") then box.importFailed = true end
+    end
+    ui.Separator()
+    if ui.Selectable("Delete this set...") then deleteAsk = true end
+    ui.EndPopup()
+  else
+    box.rename = nil
+  end
+  if deleteAsk then ui.OpenPopup("##boxdelete") end
+  if P.Confirm("##boxdelete", string.format("Delete the set %s?", set and set.name or ""),
+      "Only the set: the accounts, characters and their settings stay.", "Delete", s) then
+    API.pregame.LoginDo("boxSetDelete")
+    box.sel = {}
+  end
+  if box.importFailed then
+    box.importFailed = nil
+    box.importNote = "The clipboard holds no box set (copy one with Export first)."
+  end
+end
+
+-- The Characters tab: the set's entries, a search, tags, a selection, adding accounts.
+local function boxCharacters(view, set, s, bh)
+  -- adding: the saved accounts not in the set yet
+  local missing = {}
   for _, a in ipairs(view.accounts) do
-    ui.PushID(a.username)
-    local x0, y0 = ui.GetCursorScreenPos()
-    local w = ui.GetContentRegionAvail()
-    ui.Indent(10 * s)
-    ui.Dummy(0, 2 * s)
-    ui.BeginDisabled(not a.canBox)
-    local v, changed = ui.Checkbox("##box", a.box)
-    if changed then API.pregame.LoginDo("box", a.username, v) end
-    ui.EndDisabled()
-    ui.SameLine()
-    local x, y = ui.GetCursorPos()
-    ui.SetCursorPos(x, y + 2 * s)
-    ui.PushFont(T.font.large)
-    ui.TextColored(C.text[1], C.text[2], C.text[3], 1, a.username)
-    ui.PopFont()
-    -- what the tick does now, at the row's right
-    local _, py = ui.GetItemRect()
-    local pill, col
-    if not a.canBox then pill, col = "needs a saved password", C.gold
-    elseif a.box then pill, col = a.username == first and "this window" or "new window", C.accent end
-    if pill then
-      ui.PushFont(T.font.tiny)
-      local pw = ui.CalcTextSize(pill) + 12 * s
-      ui.PopFont()
-      P.Pill(x0 + w - pw - 10 * s, py + 3 * s, pill, col, s)
+    local inSet = false
+    for _, e in ipairs(set.entries) do if lower(e.username) == lower(a.username) then inSet = true end end
+    if not inSet then missing[#missing + 1] = a end
+  end
+  ui.SetNextItemWidth(170 * s)
+  ui.BeginDisabled(#missing == 0)
+  if ui.BeginCombo("##boxadd", #missing == 0 and "Every account is in" or "Add an account", ui.ComboFlags.HeightLarge) then
+    if ui.Selectable(string.format("Add all %d", #missing)) then
+      for _, a in ipairs(missing) do API.pregame.LoginDo("boxEntryAdd", a.username) end
     end
-    if a.canBox then
-      P.Muted("Plays")
-      ui.SameLine()
-      boxPlaysPicker(view, a, ui.GetContentRegionAvail() - P.ButtonsWidth(FORGET, s) - 18 * s)
-      P.Tip("The character this account enters; or pick it yourself at character select")
-    else
-      ui.PushTextWrapPos(x0 + w - 10 * s - ui.GetWindowPos())
-      P.Faint("Log in with it once with Remember me and Save my password ticked.")
-      ui.PopTextWrapPos()
+    ui.Separator()
+    for _, a in ipairs(missing) do
+      ui.PushID(a.username)
+      if ui.Selectable(a.username .. (a.character ~= "" and ("  \194\183  " .. a.character) or "")) then
+        API.pregame.LoginDo("boxEntryAdd", a.username)
+      end
+      ui.PopID()
     end
-    ui.SameLine()
-    if ui.SmallButton("Forget") then forget = a.username end
-    P.Tip("Forget this account and its saved password")
-    ui.Unindent(10 * s)
-    ui.Dummy(0, 2 * s)
-    local _, y1 = ui.GetCursorScreenPos()
-    local B = a.box and C.accent or C.frameBorder
-    ui.DrawRect(x0, y0, x0 + w, y1 - 2 * s, B[1], B[2], B[3], a.box and 0.6 or 1, 6 * s, 1)
-    ui.Dummy(0, 4 * s)
-    ui.PopID()
+    ui.EndCombo()
   end
   ui.EndDisabled()
+  P.Tip("One account plays one character at a time, so a set holds each account once. An account is saved here "
+    .. "once you log in with it with Remember me ticked.")
+  ui.SameLine()
+  ui.SetNextItemWidth(170 * s)
+  box.filter = ui.InputTextWithHint("##boxfilter", "Search", box.filter, 64)
+  local tags = tagsOf(set)
+  if #tags > 0 then
+    ui.SameLine()
+    ui.SetNextItemWidth(130 * s)
+    if ui.BeginCombo("##boxtag", box.tag == "" and "All tags" or box.tag) then
+      if ui.Selectable("All tags", box.tag == "") then box.tag = "" end
+      for _, t in ipairs(tags) do if ui.Selectable(t, box.tag == t) then box.tag = t end end
+      ui.EndCombo()
+    end
+  end
+
+  -- what the selection gets
+  local sel = selectedList(set)
+  if #sel > 0 then
+    P.Muted(string.format("%d selected:", #sel))
+    ui.SameLine()
+    if ui.SmallButton("Play") then API.pregame.LoginDo("boxEntriesSet", sel, "on", true) end
+    P.Tip("They log in when the set plays")
+    ui.SameLine()
+    if ui.SmallButton("Leave out") then API.pregame.LoginDo("boxEntriesSet", sel, "on", false) end
+    P.Tip("They stay in the set but do not log in")
+    ui.SameLine()
+    if ui.SmallButton("Minimized") then API.pregame.LoginDo("boxEntriesSet", sel, "minimized", true) end
+    ui.SameLine()
+    if ui.SmallButton("Not minimized") then API.pregame.LoginDo("boxEntriesSet", sel, "minimized", false) end
+    ui.SameLine()
+    ui.SetNextItemWidth(90 * s)
+    box.newTag = ui.InputTextWithHint("##newtag", "Tag", box.newTag, 32)
+    ui.SameLine()
+    if ui.SmallButton("Tag") then API.pregame.LoginDo("boxEntriesSet", sel, "tag", box.newTag) end
+    P.Tip("Give them this tag (empty: none). Tags pick who settings are copied to, and filter the list.")
+    ui.SameLine()
+    if ui.SmallButton("Remove") then
+      API.pregame.LoginDo("boxEntriesSet", sel, "remove")
+      box.sel = {}
+    end
+    ui.SameLine()
+    if ui.SmallButton("Clear") then box.sel = {} end
+  end
+
+  local _, lh = ui.CalcTextSize("Ag")
+  local rowH = lh + 12 * s
+  local height = math.min(#set.entries + 1, 12) * rowH + 6 * s
+  local flags = ui.TableFlags.RowBg | ui.TableFlags.BordersInnerH | ui.TableFlags.SizingFixedFit | ui.TableFlags.ScrollY
+  local menuAt, forget = nil, nil
+  if #set.entries == 0 then
+    ui.Dummy(0, 6 * s)
+    wrapped("No characters yet: add the accounts that play together.", C.muted)
+  elseif ui.BeginTable("##boxentries", 5, flags, 0, height) then
+    ui.TableSetupScrollFreeze(0, 1)
+    ui.TableSetupColumn("##sel", ui.TableColumnFlags.WidthFixed, 22 * s)
+    ui.TableSetupColumn("Plays", ui.TableColumnFlags.WidthStretch)
+    ui.TableSetupColumn("Account", ui.TableColumnFlags.WidthFixed, 120 * s)
+    ui.TableSetupColumn("Tag", ui.TableColumnFlags.WidthFixed, 80 * s)
+    ui.TableSetupColumn("##state", ui.TableColumnFlags.WidthFixed, 150 * s)
+    ui.TableHeadersRow()
+    local first = true -- the first entry that is on plays in this window (unless this window is the launcher)
+    for i, e in ipairs(set.entries) do
+      local plays = e.on and first and not set.launcher
+      if e.on then first = false end
+      if matches(e) then
+        ui.PushID(i)
+        ui.TableNextRow()
+        ui.TableNextColumn()
+        local key = lower(e.username)
+        local v, changed = ui.Checkbox("##sel", box.sel[key] == true)
+        if changed then box.sel[key] = v or nil end
+        ui.TableNextColumn()
+        local on, onChanged = ui.Checkbox("##on", e.on)
+        if onChanged then API.pregame.LoginDo("boxEntrySet", i, "on", on) end
+        P.Tip(e.on and "Logs in when the set plays" or "Left out: stays in the set, does not log in")
+        ui.SameLine()
+        playsPicker(view, i, e, -1)
+        ui.TableNextColumn()
+        ui.Text(e.username)
+        if ui.BeginPopupContextItem("##row") then
+          if ui.MenuItem("Move up", false, i > 1) then API.pregame.LoginDo("boxEntryMove", i, i - 1) end
+          if ui.MenuItem("Move down", false, i < #set.entries) then API.pregame.LoginDo("boxEntryMove", i, i + 1) end
+          if ui.MenuItem("Move to the top", false, i > 1) then API.pregame.LoginDo("boxEntryMove", i, 1) end
+          if ui.MenuItem("Start minimized", e.minimized) then
+            API.pregame.LoginDo("boxEntrySet", i, "minimized", not e.minimized)
+          end
+          ui.Separator()
+          if ui.MenuItem("Take out of the set") then API.pregame.LoginDo("boxEntryRemove", i) end
+          if ui.MenuItem("Forget the account...") then forget = e.username end
+          ui.EndPopup()
+        end
+        P.Tip("Right click: move, minimized, take out, forget")
+        ui.TableNextColumn()
+        ui.SetNextItemWidth(-1)
+        local tag, tagEnter = ui.InputTextWithHint("##tag", "", e.tag, 32, ENTER)
+        if tagEnter or (ui.IsItemDeactivatedAfterEdit() and tag ~= e.tag) then
+          API.pregame.LoginDo("boxEntrySet", i, "tag", tag)
+        end
+        ui.TableNextColumn()
+        local pill, col
+        if not e.saved then pill, col = "not a saved account", C.danger
+        elseif not e.passwordSaved then pill, col = "no saved password", C.gold
+        elseif e.online then pill, col = "playing now", C.good
+        elseif plays then pill, col = "this window", C.accent
+        elseif e.on and e.minimized then pill, col = "minimized", C.muted end
+        if pill then
+          local x, y = ui.GetCursorScreenPos()
+          local pw, ph = P.Pill(x, y + 3 * s, pill, col, s)
+          ui.Dummy(pw, ph)
+        end
+        ui.PopID()
+      end
+    end
+    ui.EndTable()
+  end
   if forget then
     forgetName = forget
     ui.OpenPopup("##forgetaccount")
   end
-  ui.Dummy(0, 2 * s)
-  local n = view.boxCount
-  local playLabel = n == 0 and "Tick the accounts to play" or n == 1 and "Play 1 account" or string.format("Play %d accounts", n)
-  if P.Primary(playLabel .. "###loginbox", -1, bh * 1.2, view.boxReady and not view.busy) then
-    API.pregame.LoginDo("loginBox")
-    st.panel = nil
-  end
-  P.Status(view.status, view.busy, s)
-  P.AlignRight(P.ButtonsWidth(CLOSE, s))
-  if ui.Button("Close") then st.panel = nil end
-
-  -- (in this card: the question opens from its Forget buttons)
   if P.Confirm("##forgetaccount", string.format("Forget %s on this server?", forgetName or ""),
-      "Its saved password leaves the system keyring.", "Forget", s) and forgetName then
+      "Its saved password leaves the system keyring, and it leaves every box set.", "Forget", s) and forgetName then
     API.pregame.LoginDo("forget", forgetName)
   end
+end
+
+-- The Options tab: how the set's windows start.
+local function boxOptions(view, set, s)
+  if beginDetails("##boxopts", s, 170) then
+  detail("Space the logins", s, function()
+    ui.SetNextItemWidth(-1)
+    if ui.BeginCombo("##pacing", set.pacing == "ready" and "Wait until windows are ready" or "A fixed delay") then
+      if ui.Selectable("Wait until windows are ready", set.pacing == "ready") then
+        API.pregame.LoginDo("boxSetOption", "pacing", "ready")
+      end
+      P.Tip("The next window starts once fewer than the limit are logging in or loading. Best for big sets.")
+      if ui.Selectable("A fixed delay", set.pacing == "delay") then API.pregame.LoginDo("boxSetOption", "pacing", "delay") end
+      ui.EndCombo()
+    end
+  end)
+  if set.pacing == "ready" then
+    detail("Loading at once", s, function()
+      ui.SetNextItemWidth(-1)
+      local n, changed = ui.SliderInt("##maxloading", set.maxLoading, 1, 16)
+      if changed then API.pregame.LoginDo("boxSetOption", "maxLoading", n) end
+      P.Tip("How many windows may be logging in or loading a zone at the same time")
+    end)
+  end
+  detail(set.pacing == "ready" and "Seconds apart at least" or "Seconds between windows", s, function()
+    ui.SetNextItemWidth(-1)
+    local n, changed = ui.SliderInt("##delay", set.delay, 0, 60)
+    if changed then API.pregame.LoginDo("boxSetOption", "delay", n) end
+  end)
+  detail("This window", s, function()
+    ui.SetNextItemWidth(-1)
+    if ui.BeginCombo("##launcher", set.launcher and "Stays here and starts the others" or "Plays the first character") then
+      if ui.Selectable("Plays the first character", not set.launcher) then
+        API.pregame.LoginDo("boxSetOption", "launcher", false)
+      end
+      if ui.Selectable("Stays here and starts the others", set.launcher) then
+        API.pregame.LoginDo("boxSetOption", "launcher", true)
+      end
+      P.Tip("This window stays at the login screen showing every window's progress; each character gets a window")
+      ui.EndCombo()
+    end
+  end)
+  detail("Background windows draw", s, function()
+    local now = BG_FPS[1][2]
+    for _, o in ipairs(BG_FPS) do if o[1] == set.backgroundFps then now = o[2] end end
+    ui.SetNextItemWidth(-1)
+    if ui.BeginCombo("##bgfps", now) then
+      for _, o in ipairs(BG_FPS) do
+        if ui.Selectable(o[2], o[1] == set.backgroundFps) then API.pregame.LoginDo("boxSetOption", "backgroundFps", o[1]) end
+      end
+      ui.EndCombo()
+    end
+    P.Tip("While another window has the focus. Fewer frames leave the computer more room for many windows; the "
+      .. "game still runs in each.")
+  end)
+  ui.EndTable()
+  end
+  local v, changed = ui.Checkbox("Lay the windows out in a grid over the screens", set.arrange)
+  if changed then API.pregame.LoginDo("boxSetOption", "arrange", v) end
+  P.Tip("Each window gets a place in a grid over every display, sized to fit them all")
+  v, changed = ui.Checkbox("Start a window again when it crashes (three times at most)", set.relaunch)
+  if changed then API.pregame.LoginDo("boxSetOption", "relaunch", v) end
+end
+
+-- The Copy settings tab: one character's settings to many.
+local function boxCopy(view, set, s)
+  wrapped("Copy one character's settings to others in this set. Their files are backed up first: Undo puts them "
+    .. "back. Characters playing now are left out.", C.muted)
+  ui.Dummy(0, 2 * s)
+  local fromIndex, from = nil, nil
+  for i, e in ipairs(set.entries) do
+    if e.character ~= "" and box.copyFrom and lower(e.username) == lower(box.copyFrom) then fromIndex, from = i, e end
+  end
+  if beginDetails("##boxcopy", s, 110) then
+  detail("From", s, function()
+    ui.SetNextItemWidth(-1)
+    if ui.BeginCombo("##from", from and (from.character .. "  \194\183  " .. from.username) or "Pick a character",
+        ui.ComboFlags.HeightLarge) then
+      for _, e in ipairs(set.entries) do
+        if e.character ~= "" then
+          ui.PushID(e.username)
+          if ui.Selectable(e.character .. "  \194\183  " .. e.username, from == e) then box.copyFrom = e.username end
+          ui.PopID()
+        end
+      end
+      ui.EndCombo()
+    end
+  end)
+  local tags = tagsOf(set)
+  local sel = selectedList(set)
+  detail("To", s, function()
+    local label = box.copyTo == "tag" and ("The characters tagged " .. (box.copyTag ~= "" and box.copyTag or "..."))
+      or box.copyTo == "selected" and string.format("The selected characters (%d)", #sel)
+      or "Every other character in the set"
+    ui.SetNextItemWidth(-1)
+    if ui.BeginCombo("##to", label) then
+      if ui.Selectable("Every other character in the set", box.copyTo == "all") then box.copyTo = "all" end
+      for _, t in ipairs(tags) do
+        if ui.Selectable("The characters tagged " .. t, box.copyTo == "tag" and box.copyTag == t) then
+          box.copyTo, box.copyTag = "tag", t
+        end
+      end
+      if ui.Selectable(string.format("The selected characters (%d)", #sel), box.copyTo == "selected") then
+        box.copyTo = "selected"
+      end
+      ui.EndCombo()
+    end
+  end)
+  ui.EndTable()
+  end
+  P.Muted("What")
+  for k, p in ipairs(COPY_PARTS) do
+    if k % 2 == 0 then ui.SameLine(280 * s) end
+    local on = (box.copyParts & p[1]) ~= 0
+    local v, changed = ui.Checkbox(p[2], on)
+    if changed then box.copyParts = v and (box.copyParts | p[1]) or (box.copyParts & ~p[1]) end
+    P.Tip(p[3])
+  end
+  -- the targets
+  local to, playing, unset = {}, 0, 0
+  for i, e in ipairs(set.entries) do
+    local picked = box.copyTo == "all" or (box.copyTo == "tag" and e.tag == box.copyTag)
+      or (box.copyTo == "selected" and box.sel[lower(e.username)])
+    if picked and i ~= fromIndex then
+      if e.character == "" then unset = unset + 1
+      elseif e.online then playing = playing + 1
+      else to[#to + 1] = i end
+    end
+  end
+  ui.Dummy(0, 4 * s)
+  local note = {}
+  if playing > 0 then note[#note + 1] = string.format("%d playing now", playing) end
+  if unset > 0 then note[#note + 1] = string.format("%d with no character picked", unset) end
+  if #note > 0 then P.Faint("Left out: " .. table.concat(note, ", ")) end
+  local ok = fromIndex ~= nil and #to > 0 and box.copyParts ~= 0 and not view.boxLaunching
+  local goLabel = fromIndex and string.format("Copy to %d character%s", #to, #to == 1 and "" or "s") or "Copy"
+  if P.Primary(goLabel .. "###boxcopygo", 0, 0, ok) then
+    ui.OpenPopup("##boxcopyask")
+  end
+  if view.boxCopyBackup ~= "" then
+    ui.SameLine()
+    if ui.Button("Undo the last copy") then API.pregame.LoginDo("boxCopyUndo") end
+    P.Tip("Puts back what the last copy replaced: " .. view.boxCopyBackup)
+  end
+  if P.Confirm("##boxcopyask", string.format("Replace the settings of %d character%s?", #to, #to == 1 and "" or "s"),
+      "With " .. (from and from.character or "") .. "'s. Their files are backed up first.", "Copy", s) then
+    API.pregame.LoginDo("boxCopy", fromIndex, to, box.copyParts)
+  end
+end
+
+-- The accounts the set needs a password for: one password saved for all of them.
+local function boxPasswords(view, s)
+  if #view.boxMissing == 0 then box.password = "" return end
+  if not view.canSavePasswords then
+    wrapped(NO_KEYRING_NOTE, C.gold)
+    return
+  end
+  local names = table.concat(view.boxMissing, ", ")
+  if #names > 120 then names = names:sub(1, 117) .. "..." end
+  wrapped(string.format("%d account%s with no saved password: %s", #view.boxMissing,
+    #view.boxMissing == 1 and "" or "s", names), C.gold)
+  ui.SetNextItemWidth(220 * s)
+  local text, enter = ui.InputTextWithHint("##boxpass", "Their password", box.password, 128,
+    ui.InputTextFlags.Password | ENTER)
+  box.password = text
+  ui.SameLine()
+  if (ui.Button(string.format("Save for %d", #view.boxMissing)) or enter) and box.password ~= "" then
+    API.pregame.LoginDo("boxPasswords", box.password, view.boxMissing)
+    box.password = ""
+  end
+  P.Tip("Saved in your system's keyring for each of them, as Save my password does. Accounts that use different "
+    .. "passwords: log in with each once instead.")
+end
+
+local function boxSetCard(view, s, bh)
+  P.Title("Box sets", "Characters that play together, each in its own window", s)
+  local set = view.boxSets[view.boxSet]
+  boxSetHeader(view, set, s)
+  if box.importNote then
+    P.Faint(box.importNote)
+    if ui.IsMouseClicked(ui.Mouse.Left) then box.importNote = nil end
+  end
+  ui.Dummy(0, 2 * s)
+  local launch = API.pregame.BoxLaunch()
+  if launch and box.launchSeen ~= launch.set then
+    box.launchSeen = launch.set
+    box.tab = "launch"
+  elseif not launch then
+    box.launchSeen = nil
+  end
+  if set or launch then
+    if ui.BeginTabBar("##boxtabs") then
+      local function tab(id, label)
+        local flags = box.tab == id and ui.TabItemFlags.SetSelected or 0
+        return ui.BeginTabItem(label .. "###" .. id, flags)
+      end
+      if set and tab("characters", string.format("Characters (%d)", #set.entries)) then
+        boxCharacters(view, set, s, bh)
+        ui.EndTabItem()
+      end
+      if set and tab("options", "Options") then
+        boxOptions(view, set, s)
+        ui.EndTabItem()
+      end
+      if set and tab("copy", "Copy settings") then
+        boxCopy(view, set, s)
+        ui.EndTabItem()
+      end
+      if launch and tab("launch", string.format("Playing (%d/%d)", launch.inWorld, #launch.rows)) then
+        BL.Summary(launch, s)
+        BL.Buttons(launch, s)
+        BL.Table(launch, s, math.min(#launch.rows + 1, 12) * (select(2, ui.CalcTextSize("Ag")) + 10 * s))
+        ui.EndTabItem()
+      end
+      box.tab = nil
+      ui.EndTabBar()
+    end
+  else
+    wrapped("A box set is a list of characters that log in together, each in a Hailstone window of its own. Make one "
+      .. "with New, or import one copied from another computer.", C.muted)
+  end
+  if set then
+    ui.Dummy(0, 2 * s)
+    boxPasswords(view, s)
+  end
+  P.Status(view.boxStatus.text ~= "" and view.boxStatus or nil, false, s)
+  if set then
+    local playLabel = view.boxLaunching and "A box set is playing"
+      or view.boxCount == 0 and "Tick the characters to play"
+      or string.format("Play %s (%d)", set.name, view.boxCount)
+    if P.Primary(playLabel .. "###loginbox", -1, bh * 1.2, view.boxReady and not view.busy) then
+      API.pregame.LoginDo("boxPlay")
+      if not set.launcher then st.panel = nil else box.tab = "launch" end
+    end
+    if not view.boxReady and not view.boxLaunching and #view.boxMissing > 0 then
+      P.Tip("Save the passwords above first")
+    end
+  end
+  P.AlignRight(P.ButtonsWidth(CLOSE, s))
+  if ui.Button("Close") then st.panel = nil end
 end
 
 -- ---------------------------------------------------------------- add-ons
@@ -1347,7 +1802,7 @@ local SIGN_IN = { key = "login", draw = signInCard, w = 440 }
 local CARDS = {
   servers = { key = "login.servers", draw = serversCard, w = 620 },
   settings = { key = "login.settings", draw = settingsCard, w = 480 },
-  boxset = { key = "login.boxset", draw = boxSetCard, w = 560 },
+  boxset = { key = "login.boxset", draw = boxSetCard, w = 760 },
   addons = { key = "login.addons", draw = addonsCard, w = 520 },
   notes = { key = "login.notes", draw = notesCard, w = 560 },
 }
@@ -1367,7 +1822,7 @@ local function appear(view)
   st.panel = nil
   st.setup = view.firstStart and { step = 1 } or nil
   st.mode = #view.characters > 0 and "characters" or "account"
-  -- testing: test.login = addons, boxset, servers, settings, notes, account or setup (and setup2, setup3) in
+  -- testing: test.login = addons, boxset (boxoptions, boxcopy: its tabs), servers, settings, notes, account or setup (and setup2, setup3) in
   -- ui/settings/modern.txt opens that card as the screen first appears, and again when the screen appears after the
   -- setting changed, for screenshots and the tests
   local test = ui.GetSetting("test.login") or ""
@@ -1376,6 +1831,9 @@ local function appear(view)
     if test == "addons" then API.pregame.LoginSet("addonsOpen", true)
     elseif test == "boxset" or test == "servers" or test == "settings" or test == "notes" then
       st.panel = test
+    elseif test == "boxoptions" or test == "boxcopy" then
+      st.panel = "boxset"
+      box.tab = test == "boxoptions" and "options" or "copy"
     elseif test == "more" then st.panel = "settings" -- (the old More options' name, for older screenshot scripts)
     elseif test == "account" then st.mode = "account"
     elseif test:match("^setup") then st.setup = { step = tonumber(test:sub(6)) or 1 } end

@@ -270,6 +270,8 @@ local descriptors = {
   {"PluginMenuClick", "plugins", "MenuClick", "function", 0, false},
   {"PluginOptions", "plugins", "Options", "function", 0, false},
   {"SetPluginOption", "plugins", "SetOption", "function", 0, false},
+  {"BoxLaunch", "pregame", "BoxLaunch", "function", 0, false},
+  {"BoxLaunchDo", "pregame", "BoxLaunchDo", "function", 0, false},
   {"CharacterCreate", "pregame", "CharacterCreate", "function", 0, false},
   {"CharacterCreateDo", "pregame", "CharacterCreateDo", "function", 0, false},
   {"CharacterCreateHelp", "pregame", "CharacterCreateHelp", "function", 0, false},
