@@ -469,7 +469,8 @@ entries join More through `hs.PluginMenu` (docs/plugins.md "Plugin windows").
 
 Gamepad rows have no tooltips, so an option that is Hailstone's own rather than the original's (Modern's tooltip for
 it starts "Hailstone:") shows a dim **Hailstone** tag after its label: on the Interface page, the name plate,
-targeting, spell, item comparison, context menu, hot button and layout options.
+targeting, spell, item comparison, context menu, hot button and layout options, and every row of the Advanced page
+(the shared asset cache).
 
 ### Colour palettes
 

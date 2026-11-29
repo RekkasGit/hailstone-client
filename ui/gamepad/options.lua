@@ -540,10 +540,11 @@ local PAGES = {
       optionRow("Shared cache size (next start)", "shared_memory_cache_mb", names, sizes),
       optionRow("Clear the cache at next start", "shared_memory_clear", "bool")
     )
-    -- table.pack counts the nil rows (options this client lacks) too, so none past them is dropped.
-    for i = 1, list.n do if list[i] then rows[#rows + 1] = list[i] end end
+    -- table.pack counts the nil rows (options this client lacks) too, so none past them is dropped. Every row here is
+    -- a Hailstone extension (the tag after its label).
+    for i = 1, list.n do if list[i] then list[i].ext = true; rows[#rows + 1] = list[i] end end
     local used = API.settings.Option("shared_memory_disk_mb")
-    if used ~= nil then rows[#rows + 1] = { "Cache on disk", used < 0 and "Unknown" or size(used) } end
+    if used ~= nil then rows[#rows + 1] = { "Cache on disk", used < 0 and "Unknown" or size(used), ext = true } end
     if #rows == 0 then rows[1] = { "This client has no advanced options", "" } end
     return rows
   end },

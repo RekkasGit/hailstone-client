@@ -566,9 +566,15 @@ bool GameConnection::move_item(const ItemSlot& from, const ItemSlot& to, std::ui
 bool GameConnection::move_blocked_by_cast(const ItemSlot& from, const ItemSlot& to) const {
     // Hailstone: EQEmu's Client::Handle_OP_MoveItem kicks the player ("Inventory desync") for an OP_MoveItem whose
     // source is not the cursor (server slots 0..32, or above 39: bags, bank, world) while a spell that is not a bard
-    // song is being cast. Its OP_MoveMultipleItems has no such test. Whether the original client refuses these moves
-    // itself is not traced (docs/unknowns.md), so the client never sends one: the safe side of the server's test
-    // (any cast that is not our own bard song counts).
+    // song is being cast. Its OP_MoveMultipleItems has no such test. The client never sends one: the safe side of the
+    // server's test (any cast that is not our own bard song counts). This guards the moves made for the player too
+    // (merges, splits, sorts, scripts), which the original has no counterpart for.
+    // Hailstone: a deliberate difference from RoF2 for the slot click (click_slot). CInvSlot::HandleLButtonUp
+    // @0x695670 and HandleRButtonUp @0x697250 ignore every click on an inventory slot, silently, while CastingData
+    // holds a valid spell that CharacterZoneClient::BardCastBard @0x432960 does not exempt (tested after the Ctrl /
+    // Shift shortcuts, the Inspect and bank-limit checks, the bazaar route and the item-pending check): a put-down or
+    // swap from the cursor does nothing either. Hailstone refuses only a pickup, with a line of its own, and lets a
+    // put-down or swap from the cursor through, which the server takes.
     if (!spells_.casting.casting() || from.same(to) || from.same(cursor_slot())) return false;
     const game::SpellData* s = spell_table_ ? spell_table_->get(spells_.casting.spell) : nullptr;
     return !(s && bard_song(*s));
@@ -637,7 +643,8 @@ void GameConnection::click_slot(const ItemSlot& slot, bool shift, bool ctrl) {
         // Pick up (step 4).
         if (!there) return;
         if (move_blocked_by_cast(slot, cursor)) {
-            // Hailstone's own line (the original's answer, if it has one, is not traced: docs/unknowns.md).
+            // Hailstone: a deliberate difference from RoF2, whose slot click does nothing at all here, silently
+            // (move_blocked_by_cast). This line is Hailstone's own.
             chat(ChatEvent::Kind::System, "You can't pick up items while casting.");
             return;
         }
@@ -832,7 +839,7 @@ bool GameConnection::auto_inventory(bool* equipped) {
     // AutoInventoryCursorItem @004fe090: a stack first merges into the worn slots (0..22) holding the same item that
     // CanItemGoInEquipSlot takes, when CharacterZoneClient::CanUseItem(item, 0, 0) (the class check) passes
     // (Send_OP_MoveItem; done when all of it went); Hailstone then tops up the stacks in the packs (top_up_pack_stacks,
-    // unconfirmed against the original); then a common item that is not an unattuned Attuneable goes into
+    // a deliberate difference in order, see there); then a common item that is not an unattuned Attuneable goes into
     // the first empty worn slot taking it with the same class check; else the first free general slot, else the
     // first bag with room (PcZoneClient_AutoInventoryOrDropItem).
     if (equipped) *equipped = false;
@@ -875,11 +882,15 @@ bool GameConnection::auto_inventory(bool* equipped) {
 }
 
 bool GameConnection::top_up_pack_stacks() {
-    // Unconfirmed (docs/unknowns.md, "Auto-inventory into pack stacks"): the original's merge into stacks in the
-    // general slots and bags has not been read. A stack topping up the stacks already carried before it takes a free
-    // slot is the reported behaviour; the order is the one CBankWnd_AutoBankCursor @0x6288e0 uses for the bank (see
-    // auto_bank_cursor), taken here as the safest match: the stacks in the general slots in slot order, then those in
-    // each bag (one the item may go in, game::bag_fit) in slot order; a full stack is skipped. Each merge is the same
+    // RoF2 tops up the pack stacks too, in this order: PcZoneClient_AutoInventoryOrDropItem @0x586710 repeats
+    // @0x7e5ee0 -> @0x7e58a0 while a merge was partial, which for a stackable item runs ItemContainer_MergeStacks over
+    // general slots 23..last in slot order, then (merging only) into each bag that takes the item, and only then
+    // looks for a free general slot, then a free bag slot. The stacks in the general slots in slot order, then those
+    // in each bag (one the item may go in, game::bag_fit) in slot order; a full stack is skipped.
+    // Hailstone: a deliberate difference from RoF2 in when this runs. AutoInventoryCursorItem @0x4fe090 fills the
+    // worn stacks, then puts a common item in the first empty worn slot, and calls @0x586710 only after that; Hailstone
+    // tops up the pack stacks before the empty worn slot (arrows with an empty ammo slot and a part stack in a quiver
+    // go to the quiver, where RoF2 fills the ammo slot). Each merge is the same
     // OP_MoveItem {cursor, slot, count moved} as the worn slots' (EQEmu's SwapItem merges a partial count into a stack
     // of the same item).
     if (state_ != ConnectionState::InZone) return false;

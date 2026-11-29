@@ -1395,11 +1395,11 @@ end
 local function advancedTab()
   section("Shared Memory", function()
     check("shared_memory", "Share Asset Memory",
-      "Clients started from this Hailstone folder share some of their asset data in memory (a server's own archives and the character models), so a box set uses less. Takes effect the next time the game starts.")
+      "Hailstone: Clients started from this Hailstone folder share some of their asset data in memory (a server's own archives and the character models), so a box set uses less. Takes effect the next time the game starts.")
     local names = {}
     for i, mib in ipairs(CACHE_SIZES) do names[i] = cacheSize(mib) end
     combo("shared_memory_cache_mb", "Cache Size", names,
-      "The disk space the shared cache may take, in this Hailstone folder's cache folder. Takes effect the next time the game starts.",
+      "Hailstone: The disk space the shared cache may take, in this Hailstone folder's cache folder. Takes effect the next time the game starts.",
       CACHE_SIZES)
     local on, onNow = API.settings.Option("shared_memory"), API.settings.Option("shared_memory_now")
     local size, sizeNow = API.settings.Option("shared_memory_cache_mb"), API.settings.Option("shared_memory_cache_mb_now")
@@ -1409,11 +1409,11 @@ local function advancedTab()
     end
     local used = API.settings.Option("shared_memory_disk_mb")
     if used ~= nil then
-      row("Cache on Disk", "The space the shared cache's files take now. Every client started from this folder shares them.",
+      row("Cache on Disk", "Hailstone: The space the shared cache's files take now. Every client started from this folder shares them.",
         function() ui.Text(used < 0 and "Unknown" or cacheSize(used)) end)
     end
     check("shared_memory_clear", "Clear Cache at Next Start",
-      "Deletes the shared cache's files the next time the game starts, before it uses them; they are built again as they are needed. On Windows a file another running client uses stays.")
+      "Hailstone: Deletes the shared cache's files the next time the game starts, before it uses them; they are built again as they are needed. On Windows a file another running client uses stays.")
     if API.settings.Option("shared_memory_clear") == 1 then note("The cache is cleared the next time the game starts.") end
   end)
 end

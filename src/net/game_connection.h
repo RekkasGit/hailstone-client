@@ -1921,7 +1921,8 @@ public:
     // Item Destroy the cursor's item or coin goes at once, else it asks first (2043 / 2061, 10 s).
     void destroy_held();
     // Puts the cursor item away (AutoInventoryCursorItem): a stack tops up the worn stacks, then the stacks in the
-    // general slots and bags (top_up_pack_stacks); then an empty worn slot, else the first free general slot or bag
+    // general slots and bags (top_up_pack_stacks; RoF2 does that after the empty worn slot, a deliberate difference);
+    // then an empty worn slot, else the first free general slot or bag
     // slot. False when some or all of it stays on the cursor.
     // `equipped`, when given, tells whether the item went into a worn slot (its stack merged into one, or it was put
     // on): the callers' own item-moved wave is then an equip sound too.
