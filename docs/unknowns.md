@@ -345,6 +345,18 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 
 ## Movement and collision
 
+- **A remote swimmer between updates.** `player`
+  - Was: `step_remote_spawn` stepped every remote spawn with the ground's acceleration and friction (0.8, 0.625). A
+    swimmer's SpeedRun is sized for the water's (0.02 to 0.025, 0.9 to 0.94), so it was moved on about 8.5 times too
+    fast: seen in game (`/afollow debug`), up to 35 ahead of where it was, snapping back at each update.
+  - Now (Hailstone's choice, the safest found): a player whose body is in a liquid (BodyWet 5 to 10) is stepped with
+    that liquid's coefficients, as the local body is. NPCs keep the ground's: EQEmu works out their animation field
+    for the ground. The swim-zone coefficients (0.02, 0.85) and the push's pitch are not taken: the update carries no
+    pitch, and the horizontal push is the whole SpeedRun.
+  - Unknown: what the original's Step takes for another spawn that swims (GetEnvCoefficients for a remote body, a swim
+    zone, an NPC in water).
+  - Settles it: the analysis of Step for a remote spawn in a water region, or a capture of a swimmer seen by the
+    original client. `/afollow` does not depend on it (its trail is the updates' places).
 - **Collision radius.** `player`
   - Now: collision sweeps and the ceiling query use a stand-in radius (0.475 x avatar height, 1.78 for a human).
   - Static inspection of the native actor callback resolves an explicit volume override, or a model radius with stored

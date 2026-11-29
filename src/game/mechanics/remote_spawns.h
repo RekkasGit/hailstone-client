@@ -124,6 +124,12 @@ struct RemoteBody {
 // velocity x dt. So the velocity starts at the update's deltas and settles at
 // 0.8 x speed_run / (1 - c) per tick. Ice, gravity and the landing check are
 // the caller's (the vertical speed is left alone).
-void step_remote_spawn(RemoteBody& body, float elapsed_ms, bool npc);
+// Hailstone (docs/unknowns.md "A remote swimmer between updates"): a player
+// (not an NPC) whose `body_wet` is a liquid (5 to 10) is stepped with that
+// liquid's acceleration and friction (liquid_coefficients) instead, as the
+// local body is. Its SpeedRun is what its own client swims by, sized for those;
+// with the ground's it ran on about 8.5 times too fast and snapped back at each
+// update. An NPC's is the server's, worked out for the ground, so it keeps them.
+void step_remote_spawn(RemoteBody& body, float elapsed_ms, bool npc, std::uint8_t body_wet = 0);
 
 } // namespace hailstone::game::mechanics

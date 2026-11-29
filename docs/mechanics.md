@@ -1625,7 +1625,9 @@ of the floor: it stays at the height its updates give.
 #### Stopping
 
 Another spawn steps on with its last update's SpeedRun and turn rate while the update is at most 12 s old
-(AdvanceSpawn). A stand state of sitting (110), looting (105) or lying (115) clears both, so it slides to a stop.
+(AdvanceSpawn). Hailstone's choice (docs/unknowns.md "A remote swimmer between updates"): a player whose body is in
+a liquid is stepped with that liquid's acceleration and friction, as the local body is, not the ground's, which ran a
+swimmer on about 8.5 times too fast between updates; an NPC keeps the ground's. A stand state of sitting (110), looting (105) or lying (115) clears both, so it slides to a stop.
 Checked: PlayerZoneClient::ChangePosition @0x5a0bc0's StopMoving.
 
 The local player's body loses them the same way, and loses SpeedRun when a stun starts (the mount's too;

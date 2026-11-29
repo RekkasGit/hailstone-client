@@ -160,7 +160,7 @@ void WorldState::smooth(float dt, double now, const FloorFn& floor, const Region
             const glm::vec3 feet_probe_offset(0.0f, 0.0f, s.heights.avatar_height - 0.25f);
             for (float ms : steps) {
                 const glm::vec3 before = b.position;
-                mechanics::step_remote_spawn(b, ms, s.is_npc);
+                mechanics::step_remote_spawn(b, ms, s.is_npc, s.body_wet);
                 // DoCollisionMovement resets +0x24 when moving, and actor hits set it again. A still spawn keeps
                 // its last contact. Riders and NoCollide bodies do not run this sweep. The current remote
                 // predictor leaves vertical integration to server updates, but a vertical move still probes.
