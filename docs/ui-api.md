@@ -534,6 +534,8 @@ server's. Flat `hs` bindings use the same guarded closures as the namespaced met
 
 API 1.13 adds:
 
+- `procRate` and `procLevel` on `hs.DisplayItemData(n)`'s record: the proc's rate modifier (signed) and the level the
+  wearer needs for it to proc, both 0 without a proc.
 - `hs.UI.character.GaugeValues(eqType[, petIndex[, requestExact]])` (flat `hs.GaugeValues`): a group member's HP,
   mana or endurance, or a pet's HP, as `current, maximum, percent`, each nil when the server sent no such reading.
 - `hs.UI.chat.Timestamps(slot)` and `hs.UI.chat.SetTimestamps(slot, format)` (flat `hs.ChatTimestamps` and

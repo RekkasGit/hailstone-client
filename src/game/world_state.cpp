@@ -21,8 +21,11 @@ namespace hailstone::game {
 
 Spawn::AnimationMotion Spawn::animation_motion(bool allow_correction) const {
     const AnimationMotion physical{stalled ? glm::vec3(0.0f) : velocity, stalled ? 0.0f : speed_run};
-    // A brief tap can arrive as just a new position with zero motion. Use the correction the viewer actually sees
-    // for a short step, while the packet's speeds still drive prediction, actions and footstep timing.
+    // Hailstone (a deliberate difference, docs/mechanics.md "Short movements by other players"): a brief tap can arrive
+    // as just a new position with zero motion. The original snaps the spawn there standing (unpack_physics @0x4ee6c0,
+    // Handle_OP_ClientUpdate @0x4b3d00 pick the clip from the update's speeds); here the correction the viewer sees
+    // plays a short step, while the packet's speeds still drive prediction, actions and footstep timing. The
+    // thresholds below are Hailstone's own.
     const glm::vec2 drawn = display_correction_velocity;
     if (!allow_correction || drawn == glm::vec2(0.0f) || is_npc || is_corpse || mount_id || rider_id || on_vehicle ||
         stand_state != kStandStateStanding || (player_state & 0x20) || colliding_type == 6 ||
@@ -39,8 +42,8 @@ Spawn::AnimationMotion Spawn::animation_motion(bool allow_correction) const {
     const glm::vec2 forward(mechanics::heading_cos(display_heading), mechanics::heading_sin(display_heading));
     const float speed = glm::length(drawn);
     const bool backward = glm::dot(forward, drawn) < -kBackwardAlignment * speed;
-    const float walk_speed = std::min(speed, kMaxWalkVelocity);
-    return {glm::vec3(drawn * (walk_speed / speed), 0.0f), backward ? -walk_speed : 0.0f};
+    const float step_speed = std::min(speed, kMaxWalkVelocity);
+    return {glm::vec3(drawn * (step_speed / speed), 0.0f), backward ? -step_speed : 0.0f};
 }
 
 bool Spawn::has_property(std::uint32_t property) const {

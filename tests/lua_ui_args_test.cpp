@@ -135,6 +135,8 @@ TEST_CASE("hs API: bad arguments are Lua errors before anything is made; odd num
         displays[0].effects[net::kEffectProc].extra[4] = 15; // no proc spell: the rate is not read
         displays[1].effects[net::kEffectProc].extra[4] = 25;
         CHECK(run(L, "return hs.DisplayItemData(1).procRate .. ' ' .. hs.DisplayItemData(2).procRate") == "0 25");
+        displays[1].effects[net::kEffectProc].extra[4] = static_cast<std::uint32_t>(-50); // a negative modifier
+        CHECK(run(L, "return hs.DisplayItemData(2).procRate") == "-50");
         displays[0].effects[net::kEffectProc].level2 = 30; // no proc spell: the level is not read
         displays[1].effects[net::kEffectProc].level2 = 45;
         displays[1].effects[net::kEffectProc].level = 60; // the caster level, not the required one

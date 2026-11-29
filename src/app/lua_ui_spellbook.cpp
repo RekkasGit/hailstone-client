@@ -279,7 +279,8 @@ int DisplayItemData(lua_State* L) {
     set_int(L, "focusSpell", spell_id(net::kEffectFocus));
     set_int(L, "procSpell", spell_id(net::kEffectProc));
     const auto& proc = item.effects[net::kEffectProc];
-    set_int(L, "procRate", proc.present() ? static_cast<lua_Integer>(proc.proc_rate()) : 0); // the item's proc rate modifier
+    // The item's proc rate modifier: RoF2's ItemSpells ProcRate (+0x1c) and EQEmu's field are signed.
+    set_int(L, "procRate", proc.present() ? static_cast<std::int32_t>(proc.proc_rate()) : 0);
     set_int(L, "procLevel", proc.present() ? proc.level2 : 0); // the level the proc needs (level is its caster level)
     set_int(L, "wornSpell", spell_id(net::kEffectWorn));
     set_int(L, "clickSpell", spell_id(net::kEffectClick));

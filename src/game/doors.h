@@ -42,7 +42,9 @@ inline constexpr std::uint8_t kSwitchClosed = 0;
 inline constexpr std::uint8_t kSwitchOpen = 1;
 inline constexpr std::uint8_t kSwitchOpening = 2;
 inline constexpr std::uint8_t kSwitchClosing = 3;
-inline constexpr std::uint8_t kSwitchTriggered = 4; // a trap that went off; resets after 60 s
+// Set by the server (OP_MoveDoor) to pause a trap's motion and touch damage. Nothing resets it locally: it stays until
+// the server restores the switch.
+inline constexpr std::uint8_t kSwitchTriggered = 4;
 
 // What an OP_SpawnDoor record carries (net/door_packets.h DoorRecord, in game terms).
 struct DoorSpawn {
