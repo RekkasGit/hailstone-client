@@ -23,7 +23,10 @@
 #include "mq/chat_text_filter.h"
 #include "mq/map_filter.h"
 #include "mq/tlo.h"
+#include "net/actor_bus.h"
+#include "net/actor_mesh.h"
 #include "net/game_connection.h"
+#include "platform/process.h"
 #include "plugin/native_plugins.h"
 #include "plugin/policy.h"
 #include "plugin/ui_bridge.h"
@@ -64,6 +67,7 @@ struct Automation::Impl {
     mq::ChatTextFilters chat_text_filters;
     mq::MapFilterTargetPathState map_filter_target_path;
     std::unique_ptr<mq::Commands> commands;
+    std::unique_ptr<net::actors::Bus> actors; // (before scripts: it outlives them)
     std::unique_ptr<mq::ScriptHost> scripts;
     std::unique_ptr<plugin::NativePlugins> plugins;
     // The installed add-ons' dependencies (app/addon_dependency_gate.h): what waits for another to run.
@@ -332,8 +336,23 @@ Automation::Automation(AutomationEnv env) : impl_(std::make_unique<Impl>()) {
         else m.cfg_zone_pending = true;
     });
 
+    // The actors' post office: the other clients on this machine through the mesh (presence files under
+    // <data>/actors), or this client's scripts alone when it is off or cannot start.
+    std::unique_ptr<net::actors::Network> actor_network;
+    if (m.env.actors_network && !m.env.data_dir.empty()) {
+        net::actors::MeshOptions mesh;
+        mesh.dir = m.env.data_dir / "actors";
+        std::string why;
+        actor_network = net::actors::MeshNetwork::open(std::move(mesh), why);
+        if (!actor_network) log::warn("actors: scripts reach only this client: {}", why);
+    }
+    m.actors = std::make_unique<net::actors::Bus>(net::actors::new_uuid(),
+                                                  static_cast<std::uint32_t>(platform::process_id()),
+                                                  std::move(actor_network));
+
     std::error_code ec;
     mq::ScriptEnv se;
+    se.actors = m.actors.get();
     se.hooks = &m.hooks;
     se.policy = &m.policy;
     se.registry = &m.registry;
@@ -520,6 +539,10 @@ void Automation::frame() {
     m.map_filters.set_suspended(connection && !connection->server_command_allowed("/mapfilter"));
     if (connection) mq::update_map_filter_target_path(m.map_filters, *connection, m.map_filter_target_path, now);
     m.hooks.pulse();
+    // Who this client is to the others' scripts (MQ's GetClientIdentification: login name, server, character).
+    m.actors->set_client(m.env.account_name ? m.env.account_name() : std::string(),
+                         m.env.server_name ? m.env.server_name() : std::string(),
+                         connection ? connection->character_name() : std::string());
     m.scripts->pulse();
     m.check_dependencies();
     m.run_cfgs();

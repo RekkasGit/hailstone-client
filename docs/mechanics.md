@@ -974,14 +974,23 @@ keepcasting), so this is how a bard changes songs (`GameConnection::cast_gem`).
 2. A copy of the same spell is refreshed in place (a lower level refused unless SPA 444; SPA 67 / 101 / 113
    refuse), except a stackable DoT from another caster, which takes a slot of the same spell from a missing
    caster or the character itself, else the first empty one.
-3. Each existing buff is compared slot by slot: SPA 254 ends, a new SPA 45 refuses, the SPAs ignored by stacking skip,
-   SPA 446..449 refuse a smaller base; then the rules of SPA 0/1/10/161/162/332/416/444/450..452, then click-off, SPA
+3. Each existing buff is compared slot by slot: SPA 254 ends (but see `emu_stacking` below), a new SPA 45 refuses,
+   the SPAs ignored by stacking skip, SPA 446..449 refuse a smaller base; then the rules of SPA 0/1/10/161/162/332/416/444/450..452, then click-off, SPA
    58/156, SPA 101 and the special spell ids. Finally calc_affect_change old vs new decides overwrite / block / take
    the detrimental slot.
 4. Else the open effect slot (songs from max - 21, the last slot for a discipline) and, for a beneficial spell, the
    first droppable buff.
 
 Buffs of an unknown spell are cleared on the way. GetEffect gives slot 0 for an index outside 0..96.
+
+A deliberate change from RoF2, option `emu_stacking` (hailstone.ini `game.emu_stacking`, Options > General "Server
+Buff Stacking", on by default): in steps 1 and 3 an SPA 254 is an empty effect slot that is passed over, as EQEmu's
+Mob::CheckStackConflict does, instead of the end of the spell's effects. The server decides whether a buff lands, and
+spells whose files leave empty slots before a real effect otherwise disagree with it: Project Lazarus's Brell's
+Unshakable Barricade has 254 in slots 1 to 3 and max HP (SPA 69) in slot 4, so the original never compares it with
+Spiritual Vitality's max HP in slot 4 and says Spiritual Vitality lands, which the server refuses. It applies to the
+landing prediction and to MQ's `Spell.WillLand`, `StacksWith`, `StacksTarget` and `WillLandPet`
+(`AffectQueries::skip_blank_effects`). Off, the original's rule, which the recorded vectors check.
 
 Its only caller is the hit-by-spell path (`game/hit_landing.*`): no stacking is checked before a cast. The client
 predicts where a buff lands when OP_Action 231 arrives (`HitLandingResult::placed_buffs`), and the server's OP_Buff

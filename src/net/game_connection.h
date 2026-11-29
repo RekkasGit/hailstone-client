@@ -1779,6 +1779,11 @@ public:
     // FindAffectSlot's slot for the spell on the player (game::buff_landing_slot): over the player's buffs, or with
     // `existing` over buffs holding only that spell (MQ's WillStackWith); -1 when it would not land.
     int spell_landing_slot(std::uint32_t spell, std::optional<std::uint32_t> existing = std::nullopt) const;
+    // Hailstone (option emu_stacking, on by default; docs/mechanics.md "Where a buff lands"): the stacking rules pass
+    // over an empty effect slot (SPA 254) as EQEmu does, where RoF2 stops comparing, for the landing prediction and
+    // the MQ stacking reads alike (game::HitLandingContext::emu_stacking).
+    void set_emu_stacking(bool on) { invalidate_character(); emu_stacking_ = on; }
+    bool emu_stacking() const { return emu_stacking_; }
     // the items' spell shielding, without RoF2's cap of 35 (a server may allow more), and spell damage
     // (CharacterZoneClient's SpellShieldBonus and SpellDamageBonus).
     std::int32_t spell_shield_bonus() const;
@@ -3684,6 +3689,7 @@ private:
     bool auto_attack_ = false;
     bool attack_until_xtarget_clear_ = false;
     bool fast_camp_ = false;
+    bool emu_stacking_ = true;
     bool cast_animation_fallback_ = true; // set_cast_animation_fallback
     bool pack_stacks_first_ = true; // set_pack_stacks_first
     bool cast_put_down_ = true; // set_cast_put_down

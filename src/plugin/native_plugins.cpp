@@ -1619,9 +1619,13 @@ int h_get_spawns_data_bulk(void* h, unsigned char* data, int32_t datamax)
         if ((spawn.player_state & 0x0C) != 0)           flags |= HS_BULK_SPAWN_AGGRESSIVE; // this is checking 0x4 and 0x8 at the same time.
         if (spawn.anon == 1)                            flags |= HS_BULK_SPAWN_ANON;
         if (spawn.buyer)                                flags |= HS_BULK_SPAWN_BUYER;
-        if (spawn.stand_state == STANDSTATE_DEAD)       flags |= HS_BULK_SPAWN_DEAD;
-        if (spawn.stand_state == STANDSTATE_DUCK)       flags |= HS_BULK_SPAWN_DUCKING;
-        if (spawn.stand_state == STANDSTATE_FEIGN)      flags |= HS_BULK_SPAWN_FEIGNING;
+        // Dead as ${Spawn.Dead} gives it: a corpse, which is what a spawn becomes when it dies (OP_Death, or a
+        // spawn record of a corpse). Its stand state is EQEmu's death appearance, 115, the same value as feigning,
+        // so a corpse has no posture flags; 120 (MQ's STANDSTATE_DEAD) is dead too.
+        const bool corpse = spawn.is_corpse;
+        if (corpse || spawn.stand_state == STANDSTATE_DEAD) flags |= HS_BULK_SPAWN_DEAD;
+        if (!corpse && spawn.stand_state == STANDSTATE_DUCK)  flags |= HS_BULK_SPAWN_DUCKING;
+        if (!corpse && spawn.stand_state == STANDSTATE_FEIGN) flags |= HS_BULK_SPAWN_FEIGNING;
         if (spawn.gm)                                   flags |= HS_BULK_SPAWN_GM;
         if (spawn.summoned)                             flags |= HS_BULK_SPAWN_SUMMONED;
         if (spawn.fly_mode == 2)                        flags |= HS_BULK_SPAWN_LEVITATION;
@@ -1630,8 +1634,8 @@ int h_get_spawns_data_bulk(void* h, unsigned char* data, int32_t datamax)
         if (std::fabs(spawn.speed_run) > 0.0f)          flags |= HS_BULK_SPAWN_MOVING;
         if (game::Spawn::IsNamed(&spawn))               flags |= HS_BULK_SPAWN_NAMED;
         if (spawn.anon == 2)                            flags |= HS_BULK_SPAWN_ROLEPLAYING;
-        if (spawn.stand_state == STANDSTATE_SIT)        flags |= HS_BULK_SPAWN_SITTING;
-        if (spawn.stand_state == STANDSTATE_STAND)      flags |= HS_BULK_SPAWN_STANDING;
+        if (!corpse && spawn.stand_state == STANDSTATE_SIT)   flags |= HS_BULK_SPAWN_SITTING;
+        if (!corpse && spawn.stand_state == STANDSTATE_STAND) flags |= HS_BULK_SPAWN_STANDING;
         if ((spawn.player_state & 0x20) != 0)           flags |= HS_BULK_SPAWN_STUNNED;
         if (spawn.targetable)                           flags |= HS_BULK_SPAWN_TARGETABLE;
         if (spawn.trader)                               flags |= HS_BULK_SPAWN_TRADER;

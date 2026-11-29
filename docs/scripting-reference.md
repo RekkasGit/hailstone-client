@@ -193,6 +193,7 @@ the clean name.
 | `Mezzed`, `Charmed`, `Feared`, `Rooted`, `Snared`, `Slowed`, `Silenced`, `Poisoned`, `Diseased`, `Cursed`, `Corrupted` | `buff` | the buff that puts it in that state; NULL when none does (below) |
 | `Aggressive` | bool | its PlayerState has 4 or 8, as MQ tests it |
 | `Primary`, `Secondary` | int | the model number of what it holds in the primary and secondary hand |
+| `Equipment[slot]` | int | the model number worn in a slot, 0 when bare: `head`, `chest`, `arms`, `wrists`, `hands`, `legs`, `feet`, `primary`, `offhand`, or 0..8; NULL for another slot |
 | `Body` | `body` | its body type, by name (`Humanoid`, `Undead`, ...) |
 | `Mount` | `spawn` | the mount it rides; NULL when none |
 

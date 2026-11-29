@@ -107,6 +107,9 @@ hailstone/
   bug-reports/               the bug and crash reports to post (hailstone-bug-<time>.zip, hailstone-crash-<time>.zip;
                              the newest 30 kept)
   screenshots/               the screenshot key's pictures, and where a relative --screenshot FILE goes
+  actors/                    <uuid>.peer and <uuid>.lock, one pair per running client: the scripts' actors find
+                             each other by them (docs/plugins.md "Actors"). The .lock is held while the client
+                             runs; a pair whose lock no one holds (a crash) is removed by the next client to see it
   addons/                    the add-on manager's (docs/addons.md): installed.txt (each add-on installed from GitHub,
                              its source, version, accepted capabilities, key and files) and its copy
                              installed.bak.txt, its downloads, an
