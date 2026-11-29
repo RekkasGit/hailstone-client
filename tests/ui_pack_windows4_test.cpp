@@ -1638,11 +1638,40 @@ end
             ImGui::GetIO().AddMouseButtonEvent(1, false);
             s.frames(1);
         };
+        auto pressLeft = [&](ImVec2 at) {
+            auto& io = ImGui::GetIO();
+            io.AddMousePosEvent(at.x, at.y);
+            io.AddMouseButtonEvent(0, true);
+            s.frames(1);
+        };
+        auto hover = [&](ImVec2 at) {
+            ImGui::GetIO().AddMousePosEvent(at.x, at.y);
+            s.frames(1);
+        };
+        auto releaseLeft = [&] {
+            ImGui::GetIO().AddMouseButtonEvent(0, false);
+            s.frames(1);
+        };
         auto closeMenu = [&] {
             ImGui::ClosePopupsExceptModals();
             s.frames(1);
             run("menuPick, menuPicked, menuLabels = nil, nil, {}");
         };
+        // Alt + left click shows the buff's spell display, not its menu
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Alt, true);
+        hover(centre("targetIcon")); // the icon's hit box is under the frame's own: hover it before the click
+        pressLeft(centre("targetIcon"));
+        CHECK(run("return tostring(shownSpell)") == "11");
+        releaseLeft();
+        hover(centre("petIcon"));
+        pressLeft(centre("petIcon"));
+        CHECK(run("return tostring(shownSpell)") == "11");
+        releaseLeft();
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Alt, false);
+        CHECK(run("return tostring(next(menuLabels) == nil)") == "true");
+        // back off the icons, so the first-hover clicks below start as they did
+        ImGui::GetIO().AddMousePosEvent(-1000, -1000);
+        s.frames(2);
         // the target's buff: Spell Info, and the frame's menu stays shut
         run("menuPick = 'Spell Info'");
         press(centre("targetIcon"));
@@ -1730,6 +1759,8 @@ TEST_CASE("UI packs (modern): buff tray options preserve the default layout and 
         run(R"lua(
 hs.ShowWindow('BuffWindow', true)
 hs.ShowWindow('ShortDurationBuffWindow', true)
+shownSpell = nil
+hs.ShowSpell = function(id) shownSpell = id end
 ui.SetSetting('hud.pos.BuffWindow', '600,160')
 ui.SetSetting('hud.pos.ShortDurationBuffWindow', '600,480')
 ui.SetSetting('hud.perRow.BuffWindow', 3)
@@ -1838,6 +1869,17 @@ return tostring(pitch == 38 and a[3] - a[1] == 34 and b[1] - c[1] == pitch and a
   and d[3] - d[1] == 26 and d[1] - e[1] == 30 and d[2] == e[2])
 )lua") == "true");
         CHECK(title() == "Spirit of Wolf");
+        // Alt + left click on an icon shows its spell display, without opening the buff menu
+        run("shownSpell, menuRows = nil, {}");
+        point_at_buff();
+        io.AddKeyEvent(ImGuiMod_Alt, true);
+        io.AddMouseButtonEvent(0, true);
+        s.frames(1);
+        io.AddMouseButtonEvent(0, false);
+        io.AddKeyEvent(ImGuiMod_Alt, false);
+        s.frames(2);
+        CHECK(run("return tostring(shownSpell)") == "11");
+        CHECK(run("return tostring(next(menuRows) == nil)") == "true");
         CHECK(run(R"lua(
 local buffs, songs = trayText.BuffWindow, trayText.ShortDurationBuffWindow
 return tostring(buffs['1m'] and songs['1m'] and not buffs['Spirit of Wolf'] and not songs['Chorus of the Singing Grove']

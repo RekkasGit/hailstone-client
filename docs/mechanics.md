@@ -1255,7 +1255,9 @@ are kept, with a message to refresh by zoning.
 
 #### Right click and use
 
-`right_click_item` is a quick right click; the held button shows the item display.
+`right_click_item` is a quick right click; the held button shows the item display. Hailstone's: a left click with
+Alt held shows it too, instead of the pick-up the original makes on the button's release (`hs.ClickSlot`,
+`hs.BagSlotClick` and `hs.ClickChild` read the modifier; the packs report the click as the held button).
 
 - Nothing while IsItemPending, for an invalid slot, the inspect container or a bank slot past the window's count.
 - Alt is the item preview; Ctrl + Shift on a trader's slot selects it.
