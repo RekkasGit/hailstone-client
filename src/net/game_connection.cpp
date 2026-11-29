@@ -265,6 +265,14 @@ void GameConnection::chat(ChatEvent::Kind kind, std::string text, std::uint32_t 
     enqueue_chat(std::move(event));
 }
 
+void GameConnection::echo_channel_chat(ChatEvent::Kind kind, std::string text, std::uint32_t color) {
+    ChatEvent event{kind, std::move(text), 0, color, {}, {}};
+    if (!prepare_chat(event, std::nullopt, true)) return;
+    // Hooks see the command's caller. The client writes the echo and routes it by its channel colour.
+    event.from_code = false;
+    enqueue_chat(std::move(event));
+}
+
 void GameConnection::show_chat_unfiltered(std::string text, std::uint32_t color) {
     ChatEvent event{ChatEvent::Kind::System, std::move(text), 0, color, {}, {}};
     event.unfiltered = true;
