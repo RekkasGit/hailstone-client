@@ -10,7 +10,7 @@ does not bypass a function's own caller, screen or server-state checks.
 `API.version`, `API.Supports(module[, member])` and `API.Describe([module[, member]])`
 provide contract version and structural discovery. They confer no permissions.
 
-Coverage: **384/384 method implementation links**, **249/384 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
+Coverage: **385/385 method implementation links**, **250/385 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
 
 Unresolved method implementations: none.
 Unresolved constant implementations: none.
@@ -79,6 +79,7 @@ Unresolved constant implementations: none.
 | `API.character.Label` | `text [, r, g, b] = hs.Label(eqType [, markInvisibility])`<br>`The text a game label with this EQType shows. markInvisibility (Hailstone): the name plate's "(Name)" / "[Name]"`<br>`on the player's (1) and target's (28) names, for a spawn the player sees; the original's labels show them plain.` | `hs.Label` · [source](../src/app/lua_ui.cpp) | none (outer gate) | plain-capabilities |
 | `API.character.Money` | `plat, gold, silver, copper = hs.Money()` | `hs.Money` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.character.Name` | `hs.Name() -> character name or nil` | `hs.Name` · [source](../src/app/lua_ui.cpp) | none (outer gate) | plain-capabilities |
+| `API.character.PulsingSong` | `spellId, name = hs.PulsingSong()`<br>`The local bard's repeating song after the initial cast. Returns nil outside that phase.` | `hs.PulsingSong` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.character.Stats` | **See binding** | `hs.CharacterStats` · [source](../src/app/lua_ui_stats.cpp) | none (outer gate) | closed |
 | `API.character.WhoResults` | `count, players = hs.WhoResults()   -- the last /who reply (GameConnection::last_who): how many replies have come`<br>`(0: none yet), and its players as { name, level, class, race (ids), raceName, guild, zone (short name, "" when the`<br>`reply leaves it out), anonymous (format 5024), roleplay (5023), afk, linkdead, trader, buyer, offline (the flag`<br>`bits), line (the player's line as the chat window printed it) }. The gamepad pack's Who window lists the reply.` | `hs.WhoResults` · [source](../src/app/lua_ui_social.cpp) | none (outer gate) | closed |
 

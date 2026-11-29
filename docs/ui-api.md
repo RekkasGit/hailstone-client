@@ -582,6 +582,11 @@ API 1.13 adds:
 
 Check `API.version.minor >= 13` (or feature-check the method) before relying on them.
 
+API 1.14 adds `hs.UI.character.PulsingSong()` (flat `hs.PulsingSong`). It returns `spellId, name` for the local
+bard's repeating song after the initial cast, or nil during the initial cast, after the song ends, and outside the
+zone. Feature-check with `API.Supports("character", "PulsingSong")`. The spell-bar refresh can confirm the start of
+pulsing. When the server omits that refresh, the client uses the cast ETA for an eligible song it is still tracking.
+
 ## Service policy and observed identities
 
 The read-only `hs.UI.map.Policy()` result includes `custom_spawns`, `stock_npcs`, `npc_find`, `name`, `revision`,
