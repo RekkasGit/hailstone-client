@@ -1304,6 +1304,16 @@ TEST_CASE("TLO: spawns' Aggressive, Primary, Secondary and Body; the group's Pre
     rat.appearance.material[7] = 10001;
     rat.appearance.material[8] = 200;
     CHECK(f.p("${Spawn[10].Primary} ${Spawn[10].Secondary}") == "10001 200");
+    // Equipment: by MQ's slot names (any case) and numbers 0..8, MQ's leading digits of a number; NULL otherwise.
+    rat.appearance.material[0] = 3;
+    CHECK(f.p("${Spawn[10].Equipment[primary]} ${Spawn[10].Equipment[OFFHAND]} ${Spawn[10].Equipment[7]}") ==
+          "10001 200 10001");
+    CHECK(f.p("${Spawn[10].Equipment[head]} ${Spawn[10].Equipment[chest]} ${Spawn[10].Equipment[0]}") == "3 0 3");
+    CHECK(f.p("${Spawn[10].Equipment[7.9]} ${Spawn[10].Equipment[.5]}") == "10001 3");
+    CHECK(f.p("${Spawn[10].Equipment[9]} ${Spawn[10].Equipment[-1]} ${Spawn[10].Equipment[charm]}") ==
+          "NULL NULL NULL");
+    CHECK(f.p("${Spawn[10].Equipment}") == "NULL");
+    CHECK(f.p("${Target.Equipment[primary]}") == "10001"); // (the target is spawn 10)
     rat.body_type = 1;
     CHECK(f.p("${Spawn[10].Body} ${Spawn[10].Body.Name} ${Spawn[10].Body.ID}") == "Humanoid Humanoid 1");
     CHECK(f.p("${Spawn[10].Body.Name.NotEqual[Undead]}") == "TRUE");
