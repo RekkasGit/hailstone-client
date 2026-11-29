@@ -1640,12 +1640,17 @@ The local player's body loses them the same way, and loses SpeedRun when a stun 
 
 #### Short movements by other players
 
-Hailstone eases a remote player's drawn position toward its predicted position. A quick tap can arrive as a single
+A deliberate difference. Hailstone eases a remote player's drawn position toward its predicted position. A quick tap can arrive as a single
 changed position with zero motion. A grounded player on foot can use the eased horizontal movement to play a step
 while settling toward a position update within 12 units of its drawn pose. The animation uses a capped speed for a
 walk or backward walk, depending on the direction. A minimum horizontal correction of 0.18 units filters position
 jitter of one packet increment on each axis. Physics, network reports and footstep timing use the regular movement
 state.
+
+The original plays no step there: unpack_physics @0x4ee6c0 and Handle_OP_ClientUpdate @0x4b3d00 snap the spawn to the
+update and choose its clip from the update's speeds, so a tap with zero motion pops into place standing. The 12-unit
+reach, the 0.18 filter, the 1.5 speed cap and the 45 degree backward cone are Hailstone's own. It changes only looks,
+so it has no option (as with stalled spawns).
 
 #### Stalled spawns
 
