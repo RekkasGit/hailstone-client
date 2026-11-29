@@ -111,6 +111,13 @@ void WorldObjects::set_zone(const assets::Zone* zone, std::shared_ptr<const asse
     object_actors_.clear();
     object_transforms_.clear();
     prepared_ = false;
+    if (zone_) {
+        // The archives <zone>_assets.txt names and Resources/OnDemandResources.txt, read now, during the zone's load,
+        // rather than by the first model_for that misses the zone's own objects: a door, a dropped container or a
+        // placed item that appears in play would otherwise read and parse them on the frame thread.
+        load_zone_assets();
+        load_on_demand_index();
+    }
 }
 
 void WorldObjects::reset_game_files() {
@@ -528,6 +535,8 @@ void WorldObjects::update(const net::GameConnection& conn) {
         instances_.push_back({ghost_->model->gpu, ghost_->transform, Objects::make_motion_key(4, 0)});
         add_object_emitters(*ghost_);
     }
+    // By id for object_transform's search; a vector kept from frame to frame, so the refill allocates nothing.
+    std::ranges::sort(object_transforms_, {}, &std::pair<std::uint32_t, glm::mat4>::first);
 }
 
 void WorldObjects::note_flora(const Placed& p) {
@@ -535,8 +544,6 @@ void WorldObjects::note_flora(const Placed& p) {
     const glm::vec2 c(p.center);
     flora_changes_.emplace_back(c - p.bound, c + p.bound);
 }
-    // By id for object_transform's search; a vector kept from frame to frame, so the refill allocates nothing.
-    std::ranges::sort(object_transforms_, {}, &std::pair<std::uint32_t, glm::mat4>::first);
 
 std::function<bool(const glm::vec3&)> WorldObjects::flora_cover(glm::vec2 lo, glm::vec2 hi) const {
     std::vector<glm::vec3> tris, drawn, surfaces; // 3 a triangle, in the world
