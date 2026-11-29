@@ -292,6 +292,10 @@ struct Script {
     // Owns the class names it set (hailstone.set_class_name; game/eq_names.h), taken back with its `extend` or its end.
     std::uint64_t class_names_owner = core::next_process_identity();
     std::optional<game::CharacterVitals> vitals;
+    // The registry references of the functions it gave the UI, by name (hailstone.ui_function, hailstone.option's get
+    // and set): the same name again lets go of the old ones, which the UI dropped. What is left goes with the state.
+    std::map<std::string, int, std::less<>> ui_function_refs;
+    std::map<std::string, std::pair<int, int>, std::less<>> option_refs;
     bool registered = false;
     bool main_done = false;
 
