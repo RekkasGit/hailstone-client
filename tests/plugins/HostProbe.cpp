@@ -101,7 +101,7 @@ static_assert(offsetof(PluginHostApi, ui_font) == offsetof(PluginHostApi, ui_ico
 static_assert(offsetof(PluginHostApi, addon_version) ==
               offsetof(PluginHostApi, ui_font) + sizeof(PluginHostApi::caps));
 static_assert(offsetof(PluginHostApi, frame_section) ==
-              offsetof(PluginHostApi, ui_font) + sizeof(PluginHostApi::caps));
+              offsetof(PluginHostApi, addon_version) + sizeof(PluginHostApi::caps));
 
 namespace {
 
