@@ -1,6 +1,8 @@
 // The shipped UIs over Dear ImGui, part 4 (part 1, tests/ui_pack_windows_test.cpp, says what they cover).
 #include <doctest/doctest.h>
 
+#include <cmath>
+
 #include "ui_pack_session.h"
 
 TEST_CASE("UI packs (modern): live hotbar resize settles with a stationary pointer and preserves layout ownership") {
@@ -1282,8 +1284,14 @@ TEST_CASE("UI packs: Options changes the Find trail style, Tab targeting and res
                     elseif label == "##tab_target_offscreen" then record("Target off-screen") end
                     return value, changed
                 end
+                tags = {}
                 ui.DrawText = function(...)
                     local label = select(7, ...)
+                    if label == "Hailstone" then -- the Gamepad tag after an extension's label
+                        local _, y = ...
+                        local _, h = ui.CalcTextSize(label)
+                        tags[#tags + 1] = y + h / 2
+                    end
                     local key = notices[label] or buttons[label]
                     if key or label == "Interface" or label == "Find trail" or label == "Bracket Invis vs. Undead"
                         or label == "Target through walls and doors" or label == "Target off-screen" then
@@ -1394,6 +1402,25 @@ TEST_CASE("UI packs: Options changes the Find trail style, Tab targeting and res
             click(point("Bracket Invis vs. Undead"));
             CHECK(changes["show_invis_undead"] == std::vector<int>{1, 0, 1});
 
+            if (std::string_view(pack) == "gamepad") {
+                // Gamepad rows have no tooltips: Hailstone's own options carry a tag after their label, the
+                // original's do not.
+                auto tagged = [&](float y) {
+                    bool found = false;
+                    lua_getglobal(L, "tags");
+                    for (lua_Integer i = 1, n = static_cast<lua_Integer>(lua_rawlen(L, -1)); i <= n && !found; ++i) {
+                        lua_rawgeti(L, -1, i);
+                        found = std::fabs(static_cast<float>(lua_tonumber(L, -1)) - y) < 4.0f;
+                        lua_pop(L, 1);
+                    }
+                    lua_pop(L, 1);
+                    return found;
+                };
+                REQUIRE(luaL_dostring(L, "tags = {}") == LUA_OK);  // this frame's rows only
+                s.frames(1);
+                CHECK(tagged(point("Target through walls and doors").y));
+                CHECK_FALSE(tagged(point("Bracket Invis vs. Undead").y));
+            }
             CHECK_FALSE(changes.contains("tab_target_through_walls"));
             CHECK_FALSE(changes.contains("tab_target_offscreen"));
             click(point("Target through walls and doors"));

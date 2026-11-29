@@ -465,6 +465,12 @@ a dated note as /note does.
 A server plugin may bring gamepad windows of its own (its `ui/gamepad/`, documented in its own repository). Its
 entries join More through `hs.PluginMenu` (docs/plugins.md "Plugin windows").
 
+### Options page
+
+Gamepad rows have no tooltips, so an option that is Hailstone's own rather than the original's (Modern's tooltip for
+it starts "Hailstone:") shows a dim **Hailstone** tag after its label: on the Interface page, the name plate,
+targeting, spell, item comparison, context menu, hot button and layout options.
+
 ### Colour palettes
 
 `lib/palettes.lua`; Options > Interface > Colour palette, the setting `palette` in `ui/settings/gamepad.txt`.
