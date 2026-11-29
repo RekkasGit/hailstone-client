@@ -77,16 +77,59 @@ TEST_CASE("OP_WearChange follows the client's slot rules") {
     CHECK(game::is_robe(10));
     CHECK_FALSE(game::is_robe(17));
 
-    // Luclin models (HandleMaterialEx): arms and wrists take the chest's armour under a robe, a Froglok's legs too.
-    CHECK(game::luclin_armor_slot(robe, 5, game::kSlotArms) == game::kSlotChest);
-    CHECK(game::luclin_armor_slot(robe, 5, game::kSlotWrists) == game::kSlotChest);
-    CHECK(game::luclin_armor_slot(robe, 5, game::kSlotHands) == game::kSlotHands);
-    CHECK(game::luclin_armor_slot(robe, 5, game::kSlotLegs) == game::kSlotLegs);
-    CHECK(game::luclin_armor_slot(robe, 330, game::kSlotLegs) == game::kSlotChest);
-    CHECK(game::luclin_armor_slot(robe, 5, game::kSlotChest) == game::kSlotChest);
+    // Luclin models (HandleMaterialEx): under a robe the arms and wrists, and a Froglok's legs, take the chest's
+    // record: the material the chest was drawn in, its recorded tint and its forge id as the chest step left it.
+    robe.tint[1] = 0x112233;
+    robe.tint[2] = 0x445566;
+    const auto dress = [](const game::Appearance& ap, std::uint32_t race, int slot, bool filtered = false) {
+        return game::luclin_slot_dress(ap, race, slot, filtered, static_cast<std::int32_t>(ap.material[1]), ap.tint[1]);
+    };
+    for (int slot : {game::kSlotArms, game::kSlotWrists}) {
+        const game::LuclinSlotDress d = dress(robe, 5, slot);
+        CHECK(d.from_chest);
+        CHECK(d.material == 12);
+        CHECK(d.tint == 0x112233u);
+        CHECK_FALSE(d.no_tint);
+    }
+    CHECK_FALSE(dress(robe, 5, game::kSlotHands).from_chest);
+    CHECK_FALSE(dress(robe, 5, game::kSlotLegs).from_chest);
+    CHECK(dress(robe, 330, game::kSlotLegs).from_chest);
+    CHECK_FALSE(dress(robe, 330, game::kSlotFeet).from_chest);
+    const game::LuclinSlotDress chest = dress(robe, 5, game::kSlotChest);
+    CHECK_FALSE(chest.from_chest);
+    CHECK(chest.material == 12);
     game::Appearance tunic;
     tunic.material[1] = 3;
-    CHECK(game::luclin_armor_slot(tunic, 5, game::kSlotArms) == game::kSlotArms);
+    tunic.material[2] = 4;
+    tunic.tint[2] = 0x778899;
+    const game::LuclinSlotDress arms = dress(tunic, 5, game::kSlotArms);
+    CHECK_FALSE(arms.from_chest);
+    CHECK(arms.material == 4);
+    CHECK(arms.tint == 0x778899u);
+
+    // A forge id with the filter clear: the slot is drawn in its new armour type, untinted; filtered, as sent.
+    game::Appearance forge = tunic;
+    forge.hero_forge[2] = 7;
+    forge.new_armor_type[2] = 9;
+    CHECK(dress(forge, 5, game::kSlotArms).material == 9);
+    CHECK(dress(forge, 5, game::kSlotArms).no_tint);
+    CHECK(dress(forge, 5, game::kSlotArms, true).material == 4);
+    CHECK_FALSE(dress(forge, 5, game::kSlotArms, true).no_tint);
+
+    // The sleeves read the chest as drawn, not as sent: a robe-material chest drawn as its forge piece (type 0 from
+    // EQEmu) is no robe, and a chest drawn as a robe type is one, the sleeves untinted by its forge id unless filtered.
+    game::Appearance forge_chest = robe;
+    forge_chest.hero_forge[1] = 5;
+    CHECK_FALSE(game::luclin_slot_dress(forge_chest, 5, game::kSlotArms, false, 0, 0).from_chest);
+    forge_chest.material[1] = 2;
+    const game::LuclinSlotDress sleeve = game::luclin_slot_dress(forge_chest, 5, game::kSlotArms, false, 14, 0xabc);
+    CHECK(sleeve.from_chest);
+    CHECK(sleeve.material == 14);
+    CHECK(sleeve.tint == 0xabcu);
+    CHECK(sleeve.no_tint);
+    CHECK_FALSE(game::luclin_slot_dress(forge_chest, 5, game::kSlotArms, true, 14, 0xabc).no_tint);
+    // A chest whose swap failed without the no-tint flag is recorded as 0: no robe.
+    CHECK_FALSE(game::luclin_slot_dress(robe, 5, game::kSlotArms, false, 0, 0).from_chest);
 }
 
 TEST_CASE("a secondary is a shield by its model number, not its textures (CDisplay::IsShield)") {

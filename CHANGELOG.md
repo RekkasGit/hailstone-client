@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Luclin models: under a robe worn with a hero's forge id, the sleeves follow the chest as it is drawn. With the hero's forge armour filter on they keep the robe's dye (they were left undyed), and a forge chest drawn as plain armour no longer dresses them as robe sleeves.
 - A modifier chord pressed and released within one frame (a quick Shift+1) now fires the chord's binding, not the plain key's.
 - Unapplied Hotbar Manager key bindings survive an alt-tab; a zone change still drops them, now with a message saying so.
 - Gamepad: the focused item's summary shows how long a cooling clicky has left ("Ready in 2m 5s"), as Modern's tooltip does.

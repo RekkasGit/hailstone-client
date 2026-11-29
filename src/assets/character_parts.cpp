@@ -546,22 +546,14 @@ void CharacterLibrary::dress_luclin(const CharacterModel& model, const game::App
     game::find_eye_materials(look, env); // UpdateDAGPointers, when the actor is made
     // ActorClient::SwapAllBodyMaterials @0x40bf80: every body slot from material 0 to the material recorded for it,
     // untinted when its record's +0xc (the hero's forge id) is set. PlayerClient::HandleMaterialEx @0x594e50 made
-    // that record: with a forge id and the filter clear the slot is drawn in the record's +0x10 new armour type
-    // (0 from EQEmu) and untinted; filtered, the id is dropped, so the slot keeps its own material and tint. Under
-    // a robe the sleeves (and a Froglok's legs) are the chest's dye record, its material and its id as sent
-    // (game::luclin_armor_slot).
+    // that record, slot by slot in order, so a robe's sleeves read the chest as already drawn (game::luclin_slot_dress).
     if (a.texture == game::kNoTexture)
         for (std::int32_t slot = 1; slot <= 6; ++slot) {
-            const int from = game::luclin_armor_slot(a, look.race, slot);
-            auto s = static_cast<std::size_t>(from);
-            std::uint32_t material = a.material[s];
-            bool no_tint = a.hero_forge[s] != 0;
-            if (from == slot) {
-                no_tint = no_tint && !look.new_armor_filtered;
-                if (no_tint) material = a.new_armor_type[s];
-            }
-            game::swap_body_material(look, env, slot, 0, static_cast<std::int32_t>(material), a.tint[s], 0,
-                                     a.class_id, no_tint ? 1u : 0u);
+            const game::LuclinSlotDress d = game::luclin_slot_dress(a, static_cast<std::uint32_t>(look.race), slot,
+                                                                    look.new_armor_filtered, look.armor[1].material,
+                                                                    look.tint[1]);
+            game::swap_body_material(look, env, slot, 0, static_cast<std::int32_t>(d.material), d.tint, 0,
+                                     a.class_id, d.no_tint ? 1u : 0u);
         }
     // PlayerClient_DressSpawn @0x595c70: SwapFace(face, 0, class) on the fresh
     // model (only with a face when the body texture is fixed); then the

@@ -94,12 +94,22 @@ inline bool is_robe(std::uint32_t chest_material) { return chest_material >= 10 
 // The head is bare unless show_helm (SwapHead @00594210).
 std::uint32_t effective_material(const Appearance& a, int slot);
 
-// PlayerClient::HandleMaterialEx @0x594e50 (RefreshEquipSlot) on a Luclin
-// model: under a robe (chest +0xf44 10..16) the arms and wrists, and a
-// Froglok's (330) legs, are dressed with the chest's material, its tint
-// (+0xf00) and its hero's forge flag. The slot whose armour body slot `slot`
-// (1-6) is dressed with.
-int luclin_armor_slot(const Appearance& a, std::uint32_t race, int slot);
+// How PlayerClient::HandleMaterialEx @0x594e50 (RefreshEquipSlot) dresses body slot `slot` (1-6) of a Luclin model.
+// With a hero's forge id and the filter clear (`filtered` false) the slot is drawn in its +0x10 new armour type
+// (EQEmu sends 0) and untinted; filtered, the id is dropped and the slot keeps its own material and tint. Under a
+// robe the arms and wrists, and a Froglok's (330) legs, are dressed with the actor's chest record instead (its
+// ActorEquipment.Chest, PlayerClient +0xf44): `chest_drawn`, the material ActorClient::SwapBodyMaterial @0x4099f0
+// recorded when it drew the chest (so a forge chest's new armour type, not the material as sent), the chest's
+// recorded tint `chest_tint` (ArmorColor[1], +0xf00) and the chest's forge id as the chest's own step left it
+// (ArmorSlots_SetNewArmorId @0x58b480: 0 when filtered). The chest must already be dressed.
+struct LuclinSlotDress {
+    std::uint32_t material = 0;
+    std::uint32_t tint = 0;
+    bool no_tint = false;
+    bool from_chest = false; // dressed with the chest's record (a robe's sleeves)
+};
+LuclinSlotDress luclin_slot_dress(const Appearance& a, std::uint32_t race, int slot, bool filtered,
+                                  std::int32_t chest_drawn, std::uint32_t chest_tint);
 
 // 0x40a5b0 (ActorBase, @0x40a5b0): the head material ids 0xf0 / 0xf1 of
 // the old models by the actor's race and gender (female: gender 1): 0xf0 is a

@@ -532,9 +532,11 @@ illusion (docs/unknowns.md).
   be a look only this player sees, and only until the next zone.
 - **Heads.** The head of a PC-model race shows its armour only with spawn bit 23 (show_helm) set. Head material 7 is
   drawn as 2.
-- **Robes:** chest 10–16. Arms and wrists then show the chest's material. On a Luclin model they also take the chest's
-  tint and hero's forge flag, and a Froglok's legs do the same (`PlayerClient::HandleMaterialEx` @0x594e50;
-  `game::luclin_armor_slot`). A worn robe also suppresses the arms, wrists, legs and feet pieces in
+- **Robes:** chest 10–16. Arms and wrists then show the chest's material. On a Luclin model they, and a Froglok's legs,
+  are dressed with the actor's chest record (`PlayerClient::HandleMaterialEx` @0x594e50; `game::luclin_slot_dress`):
+  the material the chest was drawn in, which `ActorClient::SwapBodyMaterial` @0x4099f0 recorded (a forge chest's new
+  armour type, not the material as sent), the chest's recorded tint, and the chest's hero's forge id as the chest's
+  own step left it (none when filtered), so they are untinted with it. The robe test there reads that record too. A worn robe also suppresses the arms, wrists, legs and feet pieces in
   `ApplyArmorTexture` / `UpdateNewArmorSlot` (the robe mesh covers them). Their robe test reads the chest material
   `SwapBodyMaterial` recorded, which `HandleMaterialEx` chose: on a Luclin or new-style model a chest with a hero's
   forge id and the filter clear is drawn in the record's +0x10 new armour type (EQEmu sends 0), so a robe-material
