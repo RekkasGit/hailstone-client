@@ -1768,7 +1768,8 @@ Other (22), and keeps 99 user colours (User_1..99). Checked: `CChatWindowManager
   the player moves it.
 - When an add-on sends a message to a channel such as raid, group, guild or say, the client's immediate echo follows
   the same filter as the command typed by hand. For example, the local echo of an add-on's `/rsay` appears in the
-  sender's raid chat tab. Chat hooks retain the echo's add-on origin.
+  sender's raid chat tab. An add-on's `/emote` and social emotes (`/wave`, `/bow` ...) echo the same way, in the
+  emote filter's window. Chat hooks retain the echo's add-on origin.
 
 - A stock server's damage over time ticks (a deliberate difference): EQEmu sends each in `Chat::DotDamage` (325),
   which the original routes to Other, as an OP_FormattedMessage of one of three strings (`zone/attack.cpp`, the buff

@@ -2377,7 +2377,8 @@ The server opts into this extension by setting command rules in `hailstone.cfg`.
 RoF2 behavior on supporting Hailstone clients. The client checks slash commands from chat, ordinary socials and
 add-on calls, including abbreviations, aliases and nested commands. Rules also cover Hailstone extensions,
 registered add-on commands, and the `/pause` and `/timer` social directives. Blocking `/target`, for example,
-blocks regular targeting by name and extended spawn searches through that command. EQEmu handles `#` commands.
+blocks regular targeting by name and extended spawn searches through that command. Chat text with no command is
+said, so `/say`'s rule covers it too, before any `${...}` in it runs. EQEmu handles `#` commands, which stay allowed.
 Rules apply to the whole command. The Stock rows for `/cast`, `/useitem`, and `/filter` therefore also cover
 casting by spell name, using an item by name or ID, and filtering chat by text.
 Once the command name is known, the policy is checked before macro expressions in its arguments can act.
