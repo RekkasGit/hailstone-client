@@ -550,7 +550,8 @@ Everything is checked before anything is written; any failure refuses the whole 
 **The name.** Not another add-on's (any case), nor a folder or file already in `scripts/` or `plugins/` (by hand or
 with Hailstone), whichever kind the add-on is: a script never takes a plugin's name, nor a plugin a script's, since the
 player would not tell their windows apart. A script may not be named `config`. A `plugins/<name>/` that holds no
-library (only a plugin's leftover settings) is not taken: the install goes in beside those files.
+library (only a plugin's leftover settings) is not taken: the install goes in beside those files, and any of them the
+package replaces is kept aside (see Files).
 
 **What it holds.** No programs but a plugin's library, Lua only in a script or in a plugin's `ui/`, no hidden or
 device names.
@@ -586,7 +587,8 @@ addons/
   previous/<name>/ what an install or a removal is moving out, until it has finished
   journal.txt     an install's or a removal's moves, one a line, and a line once installed.txt is saved
   installed.prev.txt installed.txt as it was before an install or a removal rewrote it, until that has finished
-  kept-<time>/    what an undo found in previous/ that the journal did not name (never removed by the client)
+  kept-<time>/    what an undo found in previous/ that the journal did not name, and in kept-<time>/<name>/ the
+                  player's files an install replaced (never removed by the client)
   install.lock    held by the one Hailstone that unpacks, installs, removes or records add-ons in this folder
 scripts/<name>/   an installed script
 plugins/<name>/   an installed plugin
@@ -599,6 +601,9 @@ ui-addons/<addon>/ an installed interface add-on (its ui/<pack>/ folders, UI pac
   The player's other files there stay (a plugin's settings beside it, `host->config_dir`; notes), as do empty folders
   other than those the update emptied or where a file now goes. A folder that still holds the player's files stops the
   update.
+- **A file the add-on did not put there is never removed.** When an install or an update ships a file of the same
+  name as one already in the folder that no earlier version of the add-on shipped (a hand install's `MQ2Foo.ini`, say),
+  the add-on's file goes in and the player's is moved to `addons/kept-<time>/<name>/`, with a warning in the log.
 - **A removal** takes out the add-on's files and record. The player's files stay; the folder goes once empty.
 - **A cut-off install or removal** (the client died between moves) is undone at the next start from the journal.
 - **One Hailstone at a time** unpacks, installs, removes or writes `installed.txt` in a folder: each takes
