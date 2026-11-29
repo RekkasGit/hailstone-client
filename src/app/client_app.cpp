@@ -1099,8 +1099,8 @@ int ClientApp::run() {
         update_zone_settle();
     }
     if (ui_api_) ui_api_->save_layout();
-    show_zone_client_messages(false);
     flush_config();
+    show_zone_client_messages(false);
     save_chat_history(true);
     if (!opts_.window_size_given) {
         // The game window's place for the next start (window_desc); not a --window-size run's.
@@ -1347,8 +1347,7 @@ void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, co
             spell_bolts_->take_cues(*conn_, cues, bolt_now);
         spell_particles_->set_guide_line(guide_.line());
         spell_particles_->set_paths_visible(ui_.visible());
-        spell_particles_->set_find_trail_style(game::normalize_find_trail_style(
-            config_.get_int("display.find_trail_style", 0)));
+        spell_particles_->set_find_trail_style(find_trail_style_);
         spell_particles_->update(*conn_, cues, effect_packets, actor_renderer_.get(), dt);
         spell_particles_->request_textures();
         if (spell_bolts_)
@@ -1368,14 +1367,18 @@ void ClientApp::update_level_effects(net::GameConnection& conn) {
     if (!actor_emitters_ || !actor_renderer_ || !spell_particles_) return;
     const render::ActorRenderer* actors = actor_renderer_.get();
     SpellParticles* points = spell_particles_.get();
-    actor_emitters_->set_point_world([actors, points](std::uint32_t id, int point, glm::mat4& world) {
-        const auto m = points->spell_point_world(*actors, id, point);
-        if (m) world = *m;
-        return m.has_value();
-    });
-    actor_emitters_->set_floor([this](const glm::vec3& p) -> std::optional<float> {
-        return collision_ ? collision_->floor_below(p, 0.0f) : std::nullopt;
-    });
+    // Set again only when what they reach is made again (a zone's load), not every frame.
+    if (level_effects_wired_ != std::tuple{actor_emitters_.get(), actors, points}) {
+        level_effects_wired_ = {actor_emitters_.get(), actors, points};
+        actor_emitters_->set_point_world([actors, points](std::uint32_t id, int point, glm::mat4& world) {
+            const auto m = points->spell_point_world(*actors, id, point);
+            if (m) world = *m;
+            return m.has_value();
+        });
+        actor_emitters_->set_floor([this](const glm::vec3& p) -> std::optional<float> {
+            return collision_ ? collision_->floor_below(p, 0.0f) : std::nullopt;
+        });
+    }
     for (const auto& cue : cues)
         actor_emitters_->start_effect({cue.spawn_id, cue.effect_id, cue.slot, cue.flag});
     actor_emitters_->prune_effects([&conn](std::uint32_t id) { return conn.world().spawns.contains(id); });

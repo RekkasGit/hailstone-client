@@ -898,6 +898,7 @@ void ClientApp::detect_graphics_at_first_start() {
 }
 
 void ClientApp::apply_settings() {
+    find_trail_style_ = game::normalize_find_trail_style(config_.get_int("display.find_trail_style", 0));
     // display.lighting = modern (docs/graphics.md) | smooth (the classic, per pixel) | classic (the original's look);
     // /lighting switches.
     lighting_mode_ = render::parse_lighting_mode(config_.get_string("display.lighting", "modern"))
@@ -1002,8 +1003,8 @@ void ClientApp::apply_connection_settings() {
 void ClientApp::use_character_settings(const std::filesystem::path& character_dir) {
     std::filesystem::path file = character_dir.empty() ? std::filesystem::path() : CharacterFiles{character_dir}.settings();
     if (file == config_.character_path()) return;
-    // A box window's size and place are its character's (set_display_per_character): kept for the character it leaves,
     flush_config(); // the Options window's last change belongs to the settings being left
+    // A box window's size and place are its character's (set_display_per_character): kept for the character it leaves,
     // as a quit keeps them, before it goes.
     if (opts_.box_child && !config_.character_path().empty() && !opts_.window_size_given) {
         remember_window_geometry();

@@ -1779,6 +1779,10 @@ private:
     void update_flora_cover();
     std::function<bool(const glm::vec3&)> flora_cover(glm::vec2 lo, glm::vec2 hi) const;
     render::SceneLighting frame_lighting_{}; // this frame's lighting, for the flames' haze and depth terms
+    // display.find_trail_style as set (apply_settings, set_display_option), not read from the config every frame.
+    game::FindTrailStyle find_trail_style_ = game::FindTrailStyle::Navigation;
+    // update_level_effects: the emitters, actor renderer and spell points its callbacks were last set with.
+    std::tuple<const void*, const void*, const void*> level_effects_wired_{};
     std::unique_ptr<SpellParticles> spell_particles_;       // spell stage particles (app/spell_particles.h)
     std::unique_ptr<SpellBolts> spell_bolts_;               // the modern lighting's bolts and comets (app/spell_bolts.h)
     std::unique_ptr<render::TargetRingRenderer> target_ring_renderer_; // the target ring, made on first use

@@ -375,13 +375,13 @@ void ClientApp::unload_zone() {
     sky_renderer_.reset();
     if (actor_renderer_) actor_kept_ = actor_renderer_->release_kept();
     actor_renderer_.reset();
+    level_effects_wired_ = {}; // its callbacks reached the renderer (update_level_effects)
     ui_host_.char_library = nullptr; // its library went with it (update_ui_host sets it again)
     for (auto& slot : previews_) {
         slot.view.reset();
         slot.serial = 0xffffffffu;
     }
     actor_library_.reset();
-    if (nav_) nav_->zone_unloaded();
     // The emitters' texture reader holds the library too: let it go with the zone, not at the next zone's first
     // frame, so the old zone's character archives are not held through the next load (or after a camp).
     if (actor_emitters_) actor_emitters_->set_texture_reader({}, true);
@@ -392,6 +392,7 @@ void ClientApp::unload_zone() {
     vehicles_spare_.clear();
     vehicle_models_.clear();
     npc_bodies_.clear();
+    if (nav_) nav_->zone_unloaded();
     cancel_iso_clicks(); // the old zone's spawn, door or point must not be clicked in the next one
     collision_.reset();
     world_visual_collision_.reset();
@@ -973,7 +974,8 @@ bool ClientApp::set_display_option(std::string_view name, int value) {
         return true;
     }
     if (name == "find_trail_style") {
-        config_.set_int("display.find_trail_style", static_cast<int>(game::normalize_find_trail_style(value)));
+        find_trail_style_ = game::normalize_find_trail_style(value);
+        config_.set_int("display.find_trail_style", static_cast<int>(find_trail_style_));
         save_config_soon();
         return true;
     }
@@ -1131,7 +1133,7 @@ bool ClientApp::set_display_option(std::string_view name, int value) {
     } else {
         return false;
     }
-    config_.save(config_path_);
+    save_config_soon();
     apply_scene_options();
     return true;
 }
@@ -1151,7 +1153,7 @@ void ClientApp::lighting_command(std::string_view args) {
         return;
     }
     config_.set("display.lighting", std::string(render::lighting_mode_name(lighting_mode_)));
-    save_config_soon();
+    config_.save(config_path_);
     apply_scene_options(); // the automatic tonemap follows the mode
     if (conn_)
         conn_->ui_message(lighting_mode_ == render::LightingMode::Modern
