@@ -71,7 +71,10 @@ void ActionsUi::capture_key(int command, int bank, bool escape_clears) {
 void ActionsUi::open_hotbar_bindings() {
     cancel_key_capture();
     if (!hotbar_bindings_) {
-        auto& edit = hotbar_bindings_.emplace();
+        // Assigned, not emplace(): Clang takes HotbarBindings (a nested struct with default member initializers) for
+        // one with no default constructor there.
+        hotbar_bindings_ = HotbarBindings{};
+        auto& edit = *hotbar_bindings_;
         edit.baseline = keymap_;
         edit.draft = keymap_;
     }
