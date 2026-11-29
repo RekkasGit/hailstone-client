@@ -1617,9 +1617,10 @@ feet = z - AvatarHeight everywhere:
 A change of the player's AvatarHeight keeps its z (the feet move). At zone-in the player's position is its
 OP_ZoneEntry record's, raised by 2 up to four times while outside the world's regions, else the zone's safe point.
 
-Remote spawns: a moving spawn in flymode 0 is kept at floor + AvatarHeight; one at rest settles onto a floor at most 5
-below or above it (`WorldState::smooth`), so an NPC a poor server map leaves higher stays in the air (see "Grounding
-NPCs").
+Remote spawns: a moving spawn in flymode 0 (or 3) is kept at floor + AvatarHeight; one at rest in flymode 0 settles
+onto a floor at most 5 below or above it (`WorldState::smooth`), so an NPC a poor server map leaves higher stays in the
+air (see "Grounding NPCs"). A flying or levitating spawn (flymode 1, 2, 4 or 5), moving or at rest, is only kept out
+of the floor: it stays at the height its updates give.
 
 #### Stopping
 

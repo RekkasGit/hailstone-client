@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Another player who levitates is drawn at the height they float at while they move. They were drawn on the ground while moving and jumped up to their height when they stopped.
 - `/afollow` in water keeps to the depth the one you follow swims at. Its trail's points in the water are reached at their depth, not by swimming over them, and when you are near enough across you still swim straight up or down to their depth. Before, you could stay at the surface while they dived. Levitating, `/afollow` holds the move-down key while the trail ahead, or the one you follow, is lower than you, so you sink with a leader who sinks instead of floating over them and catching on what they passed under.
 - `/useitem` with the name or id of an augment (such as a clickable augment in your charm) uses it, as in MacroQuest: the item it sits in is used, worn or in a bag, and the server casts the augment's click. It did nothing before. Augments in items inside bags are found too.
 - MacroQuest's `/itemnotify loot4 rightmouseup` (and under `/shiftkey`) loots that slot of the loot window straight into your inventory, as a right click on it does. It did nothing, so scripts such as E3 could not loot with it.

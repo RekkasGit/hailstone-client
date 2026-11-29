@@ -176,16 +176,20 @@ void WorldState::smooth(float dt, double now, const FloorFn& floor, const Region
                 // CollisionPass's landing check (LandingAndFallCheck) runs with every step, so a spawn stands at
                 // floor + AvatarHeight (feet = z - AvatarHeight) at rest too: the server places NPCs with its own
                 // per-race offsets (EQEmu's GetZOffset: 0.7 x 0.2 x size for a dwarf), not the client's AvatarHeight.
-                // Gravity takes a grounded spawn down to the floor; a flying or levitating one is only kept out of it.
-                // A spawn at rest settles only onto a floor within kRestSettleReach; farther (an EQEmu map that puts it
-                // in the air) it stays at the server's z, unless ground_npcs draws it lower.
+                // Gravity takes a grounded spawn (fly mode 0, or 3 as ground_npcs counts it) down to the floor; a
+                // flying or levitating one is only kept out of it, moving or not (its hover holds it where its updates
+                // put it: landed, a levitating player hugged the ground while it moved and rose when it stopped). A
+                // grounded spawn at rest settles only onto a floor within kRestSettleReach; farther (an EQEmu map that
+                // puts it in the air) it stays at the server's z, unless ground_npcs draws it lower.
                 if (floor) {
                     const bool moved = b.position != before;
                     landed_floor = std::numeric_limits<float>::quiet_NaN(); // only the last step's landing counts
                     if (auto f = floor(b.position)) {
                         const float z = *f + s.heights.avatar_height;
-                        const bool settle = moved || (s.fly_mode == 0 ? std::fabs(z - b.position.z) <= kRestSettleReach
-                                                                     : z > b.position.z);
+                        const bool grounded = s.fly_mode == 0 || s.fly_mode == 3;
+                        const bool settle = (moved && grounded) ||
+                                            (s.fly_mode == 0 ? std::fabs(z - b.position.z) <= kRestSettleReach
+                                                             : z > b.position.z);
                         // At the surface a player can have their body above water with their feet still in it.
                         // Keep their reported depth if the floor would put their body underwater. On a shallow
                         // bank with only the feet wet, the player can still settle onto the floor.
