@@ -261,7 +261,8 @@ bool door_blocks_movement(const Door& d) {
 bool door_can_be_used(const Door& d, std::optional<std::int32_t> player_skill) {
     if (d.type == 0x36 || d.type == 0x37 || d.type == 0x38 || !d.usable || !d.visible) return false;
     if (d.type == 0x9e) return true; // a book (OP_ReadBook in the original)
-    // EQSwitch::UseSwitch tests GetSwitchDamage before rejecting moving switches.
+    // EQSwitch::UseSwitch @0x511d70 refuses a moving switch (state 2 or 3) unless it is type 0x9d or GetSwitchDamage
+    // @0x50f4d0 is nonzero; then, for a PC user, EQSwitch_IsTrapNoDisarmSkill @0x50fb00 refuses a trap below 1 skill.
     const bool trap = switch_damage(d.type) != 0;
     const bool moving = d.state == kSwitchOpening || d.state == kSwitchClosing;
     if (moving && !trap && d.type != 0x9d) return false;

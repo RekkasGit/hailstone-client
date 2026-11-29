@@ -1361,8 +1361,10 @@ A click reaches up to the player's height plus 20 units in 3D from the player to
 its own reach checks for scripted clicks. Activations without a pick point measure to the switch origin and add the
 model's radius to the reach. First-person picking excludes the active view actor, including the Eye.
 
-`UseSwitch` accepts clicks on damaging switches while they are moving. A player needs at least one point of adjusted
-Disarm Traps skill to use them, even when an Eye supplies the click position. The server resolves the click. A server
+`UseSwitch` (`EQSwitch::UseSwitch` @0x511d70) accepts clicks on damaging switches while they are moving (a switch in
+state 2 or 3 is refused unless it is type 0x9d or `GetSwitchDamage` @0x50f4d0 is nonzero). A player needs at least one
+point of adjusted Disarm Traps skill to use them (`EQSwitch_IsTrapNoDisarmSkill` @0x50fb00, tested when the original
+user is a PC), even when an Eye supplies the click position. The server resolves the click. A server
 can put the switch into state 4 with `OP_MoveDoor` to pause its motion and touch damage until it restores the switch.
 
 A left click in the world with a lockpick or key (item types 12, 0x21, 0x27) on the cursor goes to ClickedSwitch
