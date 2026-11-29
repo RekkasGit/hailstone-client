@@ -682,7 +682,7 @@ Undo puts the last copy's files back and removes the ones it added. The parts an
 | Chat | `chat.ini` |
 | Options | `options.ini` |
 | Client settings and keys | the character's `hailstone.ini` |
-| Lua scripts | `scripts.ini` |
+| Lua scripts' autorun | `scripts.ini` |
 
 #### Deleting a server
 
