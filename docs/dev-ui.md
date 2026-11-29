@@ -893,10 +893,10 @@ Hailstone's own login, server select, character select and creation screens, dra
 - **The login screen's layout** (Hailstone's, not the original's) does one thing at a time.
   - **Modern**: a top bar holds the server picker (with Add a server and Manage servers), Box set, Add-ons (counting
     the suggestions and updates waiting), Settings, this build (a popup with the updater's word, What's new and
-    GitHub) and Quit. Under it one card shows at a time:
-    - the sign-in card: the characters as a list with one Play button, or the account form;
-    - Servers, Settings or Box set;
-    - the add-ons.
+    GitHub) and Quit. Under it is the sign-in card: the characters as a list with one Play button, or the account
+    form. Servers, Settings, Box set, the add-ons or What's new open as a panel beside it, so the characters stay in reach
+    and no window covers another; a screen too narrow for both (each card may give up 15% of its width) shows the
+    panel in the card's place.
   - **Gamepad**: the same as pages. Main has the character tiles, the server and the interface. The Account page holds
     the username and password once there are characters. The Box set page has left More options.
   - **First start** (`view.firstStart`): a Setup with three steps, game files, server and account, with Skip setup.

@@ -3,7 +3,9 @@
 --   the top bar     Hailstone, the server played on (a list of the saved ones, Add a server, Manage servers), then
 --                   Box set, Add-ons (with what waits there), Settings, this build (the updater's word on it, What's
 --                   new) and Quit
---   the card        one card in the middle of the screen, and only one:
+--   the cards       the sign-in card (Setup, Characters or Account) in the middle of the screen, and a panel (Servers,
+--                   Settings, Box set or Add-ons) beside it when one is open; a screen too narrow for both shows the
+--                   panel in the card's place:
 --                     Setup         the first start (view.firstStart: no login has gone through yet): the game
 --                                   files, the server (the one eqhost.txt named, when it did) and the account, a
 --                                   step each
@@ -17,6 +19,7 @@
 --                     Box set       the accounts that log in together, each in a window of its own, and what each
 --                                   plays
 --                     Add-ons       the store and the add-ons installed (docs/addons.md)
+--                     What's new    this release's notes (from this build's popup)
 -- An error says what to do about it beside it: a server that does not answer offers its settings, a refused password
 -- the field again (status.kind). Everything the client's own screen (ui/dev_screens.cpp login_screen) offers is here.
 local API = hs.UI
@@ -33,7 +36,6 @@ local st = {
   setup = nil,        -- the first start's steps: { step = 1..3 }, nil when not setting up
   focusPass = false,  -- the password field takes the keyboard next frame
   focusUser = false,  -- the username field does
-  notes = false,      -- What's new to open at the bar's level next frame
   tested = nil,       -- test.login as last applied
   notesTested = false,-- test.whatsnew applied
   packAtStart = nil,  -- the texture pack as the screen first showed it (a change is read at the next start)
@@ -1164,7 +1166,8 @@ local function aboutPopup(view, s)
   ui.Dummy(0, 2 * s)
   ui.BeginDisabled(#a.notes == 0)
   if ui.Button("What's new") then
-    st.notes = true
+    st.panel = "notes"
+    API.pregame.LoginSet("addonsOpen", false)
     ui.CloseCurrentPopup()
   end
   ui.EndDisabled()
@@ -1178,17 +1181,12 @@ local function aboutPopup(view, s)
   ui.EndPopup()
 end
 
-local function notesPopup(view, s)
+-- What's new: a panel beside the sign-in card, as the others are, not a popup over it.
+local function notesCard(view, s)
   local a = view.about
   local io = ui.GetIO()
-  local w = math.min(640 * s, io.width - 40 * s)
-  ui.SetNextWindowSize(w, 0, ui.Cond.Always)
-  ui.PushStyleVar(ui.StyleVar.WindowPadding, 16 * s, 14 * s)
-  local open = ui.BeginPopup("##whatsnew")
-  ui.PopStyleVar()
-  if not open then return end
   P.Heading("What's new in Hailstone " .. a.version)
-  ui.BeginChild("##notes", 0, math.min(460 * s, io.height * 0.6), false)
+  ui.BeginChild("##notes", 0, math.max(120 * s, math.min(460 * s, io.height - 300 * s)), false)
   ui.PushTextWrapPos(0)
   for _, line in ipairs(a.notes) do
     ui.TextColored(C.accent[1], C.accent[2], C.accent[3], 1, "\194\183")
@@ -1206,8 +1204,7 @@ local function notesPopup(view, s)
     ui.SameLine()
   end
   P.AlignRight(P.ButtonsWidth(CLOSE, s))
-  if ui.Button("Close") or ui.IsKeyPressed(ui.Key.Escape) then ui.CloseCurrentPopup() end
-  ui.EndPopup()
+  if ui.Button("Close") then st.panel = nil end
 end
 
 -- ---------------------------------------------------------------- the top bar
@@ -1287,7 +1284,10 @@ local function topBar(view, s)
   P.AlignRight(width)
   ui.BeginDisabled(view.busy)
   if box then
-    if ui.Button(boxLabel .. "###box") then st.panel = st.panel ~= "boxset" and "boxset" or nil end
+    if ui.Button(boxLabel .. "###box") then
+      st.panel = st.panel ~= "boxset" and "boxset" or nil
+      API.pregame.LoginSet("addonsOpen", false)
+    end
     P.Tip("Log in several accounts at once, each in its own window")
     flow(addonsLabel, s)
   end
@@ -1325,13 +1325,8 @@ local function topBar(view, s)
   -- testing: test.whatsnew = 1 in ui/settings/modern.txt opens What's new once, for screenshots and the tests
   if not st.notesTested and #about.notes > 0 and T.Setting("test.whatsnew") == "1" then
     st.notesTested = true
-    st.notes = true
+    st.panel = "notes"
   end
-  if st.notes then
-    st.notes = false
-    ui.OpenPopup("##whatsnew")
-  end
-  notesPopup(view, s)
 end
 
 -- ---------------------------------------------------------------- the screen
@@ -1354,6 +1349,7 @@ local CARDS = {
   settings = { key = "login.settings", draw = settingsCard, w = 480 },
   boxset = { key = "login.boxset", draw = boxSetCard, w = 560 },
   addons = { key = "login.addons", draw = addonsCard, w = 520 },
+  notes = { key = "login.notes", draw = notesCard, w = 560 },
 }
 local BAR_OPTS = { padX = 12, padY = 8, alpha = 0.82 }
 
@@ -1371,14 +1367,15 @@ local function appear(view)
   st.panel = nil
   st.setup = view.firstStart and { step = 1 } or nil
   st.mode = #view.characters > 0 and "characters" or "account"
-  -- testing: test.login = addons, boxset, servers, settings, account or setup (and setup2, setup3) in
+  -- testing: test.login = addons, boxset, servers, settings, notes, account or setup (and setup2, setup3) in
   -- ui/settings/modern.txt opens that card as the screen first appears, and again when the screen appears after the
   -- setting changed, for screenshots and the tests
   local test = ui.GetSetting("test.login") or ""
   if test ~= st.tested then
     st.tested = test
     if test == "addons" then API.pregame.LoginSet("addonsOpen", true)
-    elseif test == "boxset" or test == "servers" or test == "settings" then st.panel = test
+    elseif test == "boxset" or test == "servers" or test == "settings" or test == "notes" then
+      st.panel = test
     elseif test == "more" then st.panel = "settings" -- (the old More options' name, for older screenshot scripts)
     elseif test == "account" then st.mode = "account"
     elseif test:match("^setup") then st.setup = { step = tonumber(test:sub(6)) or 1 } end
@@ -1398,6 +1395,7 @@ ui.window("Login", function()
   if st.mode == nil then st.mode = #view.characters > 0 and "characters" or "account" end
   if st.panel == "boxset" and not canBox(view) then st.panel = nil end
   if (st.panel == "servers") and view.transient then st.panel = nil end
+  if st.panel == "notes" and #view.about.notes == 0 then st.panel = nil end
   -- Escape closes the card on top (not while a field has the keyboard)
   local io = ui.GetIO()
   if st.panel and not io.typing and ui.IsKeyPressed(ui.Key.Escape) then st.panel = nil end
@@ -1410,11 +1408,26 @@ ui.window("Login", function()
   local _, barH = P.Size(BAR.key, 0, 48 * s)
   local top = margin + barH + gap
 
-  -- one card: the add-ons, a panel, or the sign-in card
-  local c = view.addons.open and CARDS.addons or CARDS[st.panel] or SIGN_IN
-  local w = math.max(1, math.min(c.w * s, io.width - 2 * margin))
-  local _, h = P.Size(c.key, w, 420 * s)
-  local x = (io.width - w) / 2
-  local y = math.max(top, (io.height - h) / 2)
-  drawCard(c, view, s, bh, x, y, w, math.max(1, io.height - margin - y))
+  -- The sign-in card, with the add-ons or a panel beside it when the screen is wide enough for both (each may give up
+  -- a little of its width for that); a narrower screen shows the add-ons or the panel in the card's place.
+  local panel = view.addons.open and CARDS.addons or CARDS[st.panel]
+  local room = io.width - 2 * margin
+  local maxH = function(y) return math.max(1, io.height - margin - y) end
+  local fit = panel and room / ((SIGN_IN.w + panel.w) * s + gap) or 0
+  if panel and fit >= 0.85 then
+    fit = math.min(1, fit)
+    local w1, w2 = SIGN_IN.w * s * fit, panel.w * s * fit
+    local _, h1 = P.Size(SIGN_IN.key, w1, 420 * s)
+    local _, h2 = P.Size(panel.key, w2, 420 * s)
+    local x = (io.width - w1 - gap - w2) / 2
+    local y = math.max(top, (io.height - math.max(h1, h2)) / 2)
+    drawCard(SIGN_IN, view, s, bh, x, y, w1, maxH(y))
+    drawCard(panel, view, s, bh, x + w1 + gap, y, w2, maxH(y))
+  else
+    local c = panel or SIGN_IN
+    local w = math.max(1, math.min(c.w * s, room))
+    local _, h = P.Size(c.key, w, 420 * s)
+    local y = math.max(top, (io.height - h) / 2)
+    drawCard(c, view, s, bh, (io.width - w) / 2, y, w, maxH(y))
+  end
 end)
