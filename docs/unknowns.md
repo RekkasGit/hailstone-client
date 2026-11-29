@@ -1003,6 +1003,17 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 
 ## Characters and models
 
+- **A material name in both the Luclin and the classic archives.** `trace` (docs/formats/characters.md "Tints").
+  - Now: a Luclin body variant resolves to its Luclin definition, and only on a miss to a classic one of the same
+    name (`CharacterTables::other_materials`).
+  - Unknown: which definition the graphics DLL's single by-name table keeps when both exist (load order may decide).
+  - Settle: the DLL's resource insert for a duplicate name, or a model whose Luclin and classic definitions differ.
+- **The sleeves' dye record under a hero's forge chest.** `player` (docs/formats/characters.md "Robes").
+  - Now: under a robe-material chest the sleeves (and a Froglok's legs) take the chest's material and forge id as
+    sent, even when the chest itself is drawn as its forge piece (`game::luclin_armor_slot`).
+  - Unknown: whether `HandleMaterialEx`'s source for them (PlayerClient +0xf44) holds the chest record as sent or
+    as swapped; nothing in the handler writes +0xf30.
+  - Settle: the writer of PlayerClient +0xf30..+0xfa4 on the Luclin path.
 - **Held-model tint index.** `trace` `PlayerClient::SetHeldModel`'s OP_WearChange carries `ItemBase_GetPaletteTintIndex`
   (item definition +0x570) of the primary (slot 7) or secondary (slot 8) item. Which serialised item field fills
   +0x570 is not traced, so Hailstone sends 0 (stock EQEmu also sends 0 for the spawn's tint indexes). Tracing the
@@ -1333,6 +1344,19 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - Settle: the arguments of the BuildStringFromEQSTR and dsp_chat calls between 0x4c7d39 and 0x4c7ff6.
 
 ## UI
+
+- **Character INI duplicates and trailing spaces in `/import`.** `trace` (docs/layout.md "Character settings
+  import").
+  - Now: a key written twice in a section takes its last value (as Hailstone's `IniFile` does), and a social command
+    line keeps its trailing spaces.
+  - Unknown: the original's INI cache keeps a key's first value (IniFileCache_Load @0x80b7c0 skips one it has), and
+    Win32's GetPrivateProfileString also returns the first, trimming trailing blanks; whether the original keeps a
+    social line's trailing spaces when it reads the character INI is not confirmed.
+  - Settle: trace how the character INI's [Socials] lines are read (the cache, or GetPrivateProfileString), and a
+    file with a duplicate key imported against the original.
+- **Legacy layout in custom UI packs.** `player`
+  - Now: `/import` loads the compatible window and chat layout through `UI.ini`. Pack-specific windows use their own placement.
+  - Settle: confirm the equivalent windows and placement rules in each pack.
 
 - **Quest Journal and Quest Tracker** `player` (modern).
   - Not checked live: quest updates across zoning, timed quest expiry, shared roster updates and membership actions,

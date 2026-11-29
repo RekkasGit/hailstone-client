@@ -1851,7 +1851,6 @@ TEST_CASE("UI packs (modern): login Add-ons opens within narrow and short viewpo
         lua_State* L = s.lua.state();
         // Observe the real button bounds. The button only reports a click when it receives mouse input.
         REQUIRE(luaL_dostring(L, R"lua(
-            ui.SetSetting('test.login', 'boxset')
             local button, lastFrame = ui.Button, -1
             ui.Button = function(label, ...)
                 local clicked = button(label, ...)
@@ -1897,23 +1896,23 @@ TEST_CASE("UI packs (modern): login Add-ons opens within narrow and short viewpo
             REQUIRE(window);
             CHECK(ImRect(0, 0, s.display_size.x, s.display_size.y).Contains(window->Rect()));
         };
+        // One card at a time under the top bar: the sign-in card, or the add-ons in its place. The bar's Add-ons
+        // button counts what waits there (the four suggestions).
         constexpr char login_key[] = "###modern.pregame.login";
-        constexpr char box_key[] = "###modern.pregame.login.boxset";
-        constexpr char quick_key[] = "###modern.pregame.login.quick";
+        constexpr char bar_key[] = "###modern.pregame.login.bar";
         constexpr char addons_key[] = "###modern.pregame.login.addons";
+        constexpr char addons_button[] = "Add-ons (4)###addons";
 
         s.frames(4);
         fits(active(login_key));
-        REQUIRE(active(box_key));
-        REQUIRE(active(quick_key));
-        click("Add-ons");
+        fits(active(bar_key));
+        CHECK(active(bar_key)->Rect().Max.y <= active(login_key)->Pos.y);
+        click(addons_button);
         REQUIRE(login.addons.open);
         auto* addons = active(addons_key);
         fits(addons);
         CHECK(addons->Rect().GetCenter().x == doctest::Approx(640.0f).epsilon(0.003));
         CHECK_FALSE(active(login_key));
-        CHECK_FALSE(active(box_key));
-        CHECK_FALSE(active(quick_key));
         CHECK(button_rect("Close").Max.y <= addons->Pos.y + 112);
         click("Close");
         CHECK_FALSE(login.addons.open);
@@ -1947,7 +1946,8 @@ TEST_CASE("UI packs (modern): login Add-ons opens within narrow and short viewpo
         s.display_size = ImVec2(380, 680);
         s.frames(4);
         fits(active(login_key));
-        click("Add-ons");
+        fits(active(bar_key)); // (its buttons wrap to a second line)
+        click(addons_button);
         REQUIRE(login.addons.open);
         fits(active(addons_key));
         click("Close");
@@ -1955,13 +1955,11 @@ TEST_CASE("UI packs (modern): login Add-ons opens within narrow and short viewpo
 
         s.display_size = ImVec2(1900, 900);
         s.frames(4);
-        click("Add-ons");
+        click(addons_button);
         addons = active(addons_key);
-        login_window = active(login_key);
         fits(addons);
-        fits(login_window);
-        CHECK(login_window->Rect().Max.x < addons->Pos.x);
-        CHECK(addons->Pos.y == login_window->Pos.y);
+        CHECK(addons->Rect().GetCenter().x == doctest::Approx(950.0f).epsilon(0.003));
+        CHECK_FALSE(active(login_key));
     }
     ImGui::DestroyContext(ctx);
 }

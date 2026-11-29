@@ -56,6 +56,7 @@
 
 #include "app/character_import_ui.h"
 #include "core/character_import_source.h"
+#include "game/character_import.h"
 
 #include "assets/character.h"
 #include "assets/sky.h"
@@ -941,8 +942,11 @@ private:
     void close_character_import();
     bool character_import_target_active() const;
     CharacterImportUi::Preview preview_character_import(const CharacterImportUi::Choice& choice);
-    CharacterImportUi::Result apply_character_import();
+    CharacterImportUi::Result apply_character_import(const CharacterImportUi::Selection& selection);
     CharacterImportUi::Result restore_character_import();
+    bool has_character_import_restore() const;
+    void refresh_imported_settings(std::span<const std::string> ids);
+    std::string character_import_market_error(std::string_view id) const;
     void xtarget_command(const std::string& args); // /xtarget (client_app_commands.cpp)
     // /channel, /url, /www and /outputfile (app/client_app_info.cpp).
     bool client_info_command(std::string_view handler, const std::string& args);
@@ -1148,6 +1152,11 @@ private:
     void remember_window_geometry();
     // Vertical sync, the frame caps and the field of view (apply_settings).
     void apply_frame_options();
+    // The hero's forge filter in force (hailstone.ini display.hero_forge_filter once the Options window has
+    // set it, else the character library's, from the game folder's eqclient.ini), and putting the saved one
+    // on the zone's character library (client_app_zone.cpp, and as the option changes).
+    std::uint32_t hero_forge_filter() const;
+    void apply_hero_forge_filter();
     // Sets game_'s base folder (core/asset_folder_choice.h), running the asset-folder picker when nothing usable is
     // known; false when the player quit it (app/client_app_options.cpp).
     bool choose_asset_folder();
@@ -1565,10 +1574,11 @@ private:
     MarketUi market_ui_;                // duel, inspect, bazaar and mail debug windows (app/market_ui.h)
     std::unique_ptr<ActionsUi> actions_ui_; // key map, hot bar, Actions window, skills (app/actions_ui.h)
     struct PendingCharacterImport {
-        ActionsUi::ImportPreview preview;
-        game::CharacterImportOptions options;
+        game::CharacterImportPlan plan;
+        game::CharacterImportFiles current;
         std::size_t source;
-        std::string bytes;
+        std::vector<CharacterImportInput> inputs;
+        bool inherited_layout = false;
     };
     CharacterImportUi character_import_ui_;
     std::vector<CharacterImportSource> character_import_sources_;
@@ -1818,7 +1828,7 @@ private:
     // vertical direction, its speed (0..20, 10 the stock 0.0025 radians a pixel) and the wheel's camera zoom.
     bool mouse_invert_y_ = false, mouse_wheel_zoom_ = true;
     int mouse_sensitivity_ = 10;
-    int background_fps_ = 0; // display.background_fps: the frame cap while another window has the focus (0 none)
+    int background_fps_ = kBackgroundFpsDefault; // display.background_fps: the frame cap while unfocused (0 as max_fps)
     // MousePointerSpeedMod (/mousespeed, mouse.pointer_speed): the cursor's speed (platform::Window::set_pointer_speed);
     // test runs (--input-script, --auto-user) never take the desktop's cursor.
     void set_pointer_speed(int speed) {

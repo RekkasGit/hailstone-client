@@ -2769,6 +2769,7 @@ public:
     // as an Options window change. The anonymous / roleplay flags stay this character's. The original keeps these in
     // the one eqclient.ini that every character shares, so it has nothing to copy.
     void copy_character_settings(const std::filesystem::path& from_dir, bool chat, bool options);
+    void reload_imported_options(bool chat, bool options, bool trader, bool barter);
     // An option changed for this session only, neither saved nor acted on (/indicator's TargetIndicator flag).
     void set_client_option_for_session(game::ClientOption id, int value) { client_options_.set(id, value); }
     // The General and Display pages' boxes that show the character's own state rather than an ini value

@@ -164,9 +164,24 @@ void ClientApp::apply_frame_options() {
     // --max-fps first; -1 (kMaxFpsAuto) is auto.
     const int max_fps = max_fps_arg_ ? *max_fps_arg_ : config_.get_int("display.max_fps", 0);
     opts_.max_fps = max_fps == kMaxFpsAuto ? kMaxFpsAuto : std::max(0, max_fps); // as read before auto came
-    background_fps_ = background_fps_setting(config_.get_int("display.background_fps", 0));
+    background_fps_ = background_fps_setting(config_.get_int("display.background_fps", kBackgroundFpsDefault));
     float fov = config_float("display.fov", 0.0f);
     (iso() ? iso_saved_fov_ : camera_.fov_units) = fov > 0.0f ? fov : game::kStockFovUnits;
+}
+
+std::uint32_t ClientApp::hero_forge_filter() const {
+    // Once the Options window has set it, hailstone.ini's mask is the one in force; until then the character
+    // library's (the game folder eqclient.ini's ActorNewArmorFilter, default 24), so a filter the original
+    // client saved there still governs, and the window opens showing what is actually drawn.
+    const int saved = config_.get_int("display.hero_forge_filter", -1);
+    if (saved >= 0) return static_cast<std::uint32_t>(saved) & static_cast<std::uint32_t>(game::kNewArmorAllBits);
+    return actor_library_ ? actor_library_->new_armor_filter() : 24u;
+}
+
+void ClientApp::apply_hero_forge_filter() {
+    if (!actor_library_) return;
+    if (config_.get_int("display.hero_forge_filter", -1) < 0) return; // never set here: the library's stands
+    actor_library_->set_new_armor_filter(hero_forge_filter());
 }
 
 void ClientApp::apply_video_options() {
@@ -455,6 +470,9 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
     if (o == "shared_memory_now") return shared_cache_started_mib_ > 0 ? 1 : 0;
     if (o == "shared_memory_cache_mb_now") return shared_cache_started_mib_;
     if (o == "shared_memory_disk_mb") return shared_cache_disk_mib();
+    // The hero's forge armour shown (game::kHeroForgeArmorFilters, the original Options Display page's nine):
+    // its place in that list for the filter in force (game::hero_forge_armor_index; All when none fits).
+    if (o == "hero_forge_armor") return game::hero_forge_armor_index(hero_forge_filter());
     if (o == "pc_names") return pc_names_ ? 1 : 0;
     // Hailstone: the player's own name over its head (game::NameSpriteSwitches), on by default.
     if (o == "own_name") return own_name_ ? 1 : 0;
@@ -724,6 +742,14 @@ void ClientApp::set_option_value(std::string_view o, int v) {
         target_plate_highlight_ = v != 0;
         config_.set_bool("display.target_plate_highlight", v != 0);
         config_.save(config_path_);
+        return;
+    }
+    if (o == "hero_forge_armor") {
+        if (v < 0 || v >= game::kHeroForgeArmorFilterCount) return;
+        config_.set_int("display.hero_forge_filter",
+                        static_cast<int>(game::kHeroForgeArmorFilters[static_cast<std::size_t>(v)]));
+        config_.save(config_path_);
+        apply_hero_forge_filter();
         return;
     }
     if (o == "pc_names" || o == "npc_names") {

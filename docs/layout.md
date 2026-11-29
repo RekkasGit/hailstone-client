@@ -135,7 +135,7 @@ The paths come from `src/platform/paths.h`:
 - `HAILSTONE_DATA_DIR`, when set, names another folder. An EverQuest folder named there (or given to
   `platform::use_data_dir`) is refused at start as below (`platform::given_data_dir_problem`).
 
-No settings are read from outside the folder (no `~/.config`, no `%APPDATA%`) or imported from another folder.
+Hailstone's settings live in this folder. The configured game data folder supplies legacy defaults and is the source of explicit `/import` migrations.
 
 #### When the folder cannot hold the settings
 
@@ -288,6 +288,51 @@ The game window keeps its current size when a profile is applied. A chat window 
 size of 8 to 10 through a profile switch, a Hailstone extension past RoF2's 0 to 7; as in RoF2, the next start
 resets it to 3. Names use up to 48 ASCII letters, numbers,
 spaces, hyphens or underscores and match without regard to case.
+
+#### Modern Hotbar Manager
+
+Open **Hotbar Manager** in the Modern EQ menu or a hotbar's frame menu. Drag its title bar to move the manager.
+The manager remembers its position per character. Selecting a visible bar in the sidebar outlines and labels
+it on the HUD. The preview explains why a selected bar is hidden, and **Visibility settings** takes you to its rules.
+**Place bars** gives each enabled bar and the selected bar a handle, including bars hidden by a condition.
+Drag a bar or its handle and hold Shift to bypass grid snapping. Select a bar in the panel to enter its screen X and Y
+coordinates or use **Nudge** to move it one pixel in each direction. **Done** keeps the placement in the
+manager's draft. **Alignment** also accepts signed offsets from a screen anchor, with center and reset controls.
+
+**Lock all positions** and **Lock all buttons** apply to every bar. The selected bar also has **Lock bar position**
+and **Lock bar buttons**, which are shared with its right-click menu. **Place bars** temporarily bypasses the
+manager's global position lock and respects individual frame locks and the legacy **Lock layout** hard lock.
+In **Global settings**, set **Button lock override** to Shift, Ctrl, or Alt and hold that key while picking up
+or dropping a hotbutton. The override defaults to Off. Hard locks and editing commands such as Clear remain
+protected. Locked and conditionally hidden bars can still be activated with their bound keys.
+
+With the manager open, drop a hotbutton from another game window onto a visible, unlocked bar to place it
+immediately. Moves between hotbar slots are staged for **Apply changes**. To drop onto a slot involved in a
+staged move, apply or revert the move first.
+
+In **Key bindings**, hover or focus a button and press a chord. The selected bar and its corresponding visible
+slot are outlined on the HUD. Other bars keep their positions and visibility.
+The page picker shows the action at that location. Each slot has a Primary and an Alternate assignment shared
+by all ten pages. If a key is already assigned, move it, keep both assignments or cancel. **Clear assignment**
+removes the selected binding. Escape cancels the pending assignment or exits binding mode.
+
+**General Settings**, **Visibility** and **Text Style** control the frame, buttons and labels, including when the
+bar appears or fades. Slot borders and square slot backgrounds have their own toggles. **Live preview** adapts to
+the bar's rows, columns and order, and its combat, pet, and target buttons let you try visibility conditions. In
+**Paging**, the first matching temporary rule wins in the order Shift, Ctrl, Alt, combat and pet. Release the
+modifier or leave the state to return to the latest manually selected page. A Shift, Ctrl or Alt page applies to a
+key press only when that chord (Shift+1, say) is itself bound to the slot. Reducing the visible button count
+preserves the actions and keys of every slot.
+
+The paging rules are a Hailstone extension: RoF2 bars change page only by hand. They are saved per character in the
+bar's UI.ini section (`HotbarStartPage`, `HotbarShiftPage`, `HotbarCtrlPage`, `HotbarAltPage`, `HotbarCombatPage`,
+`HotbarPetPage`), so they apply in every interface pack, the Gamepad pack included, although only the Modern manager
+edits them. A bar with no rules behaves as RoF2's.
+
+**Apply changes** saves the draft to this character. **Revert** restores the last applied values. Hotbar layout
+copies in this manager store the bars' appearance, visibility, paging and positions, separate from full interface
+Layout Profiles, Hotbutton Sets and key assignments. Loading a layout keeps the current locks. Copies are kept
+in the character's `ui-modern.txt` file.
 
 #### Quest preferences
 
@@ -490,10 +535,13 @@ So a hostile server's `../` or absolute name cannot reach files outside these fo
 ## Servers
 
 The login screen lists the saved servers (`core/server_profile.h`, `src/ui/dev_screens.h`), with the last one used
-(`login.profile`) picked; New, Save and Delete edit the list.
+(`login.profile`) picked; New, Save and Delete edit the list (the Modern pack's Servers card, the Gamepad pack's
+Server settings).
 
-- A server has a name, an address and port, and the username when "Remember username" is ticked. The password is
-  never saved.
+- A server has a name, an address and port, and its accounts when "Remember me" is ticked. A password is never in a
+  file: with "Save my password" it goes to the system keyring.
+- `login.first_login_done` (hailstone.ini) is set by the first login that goes through; until then, and while no
+  saved server keeps an account, the login screen opens on its first-start setup.
 - The folder id is made once from the name, so renaming keeps the folder.
 - The Assets row opens the server's `assets/` folder, where the player may add files beside the downloaded ones.
 
@@ -632,6 +680,8 @@ files are in `servers/<profile>/characters/<world>/<name>/` (`core/character_fil
 | `hailstone-windows.ini` | Hailstone: Dear ImGui's own window places, sizes and tables while the character is in the world: the plugins' and scripts' windows (E3's under HSMono). A character's first entry starts from the shared file's places; the shared file is used again at character select. Each box window's character keeps its own |
 | `hotbuttons.ini` | the original's character ini (`<name>_<server>.ini`): hot buttons and socials, and the blocked buff lists (see below) |
 | `BZR.ini` | trader prices |
+| `BART.ini` | barter buy lines and welcome text |
+| `HB_<n>.ini` | saved hotbar sets |
 | `AddressBook.txt` | the mail address book |
 | `IgnoreList.txt` | the mail ignore list (the address book's Ignore button), the same format |
 | `GuildNotes.txt` | the guild window's personal notes ("%08X %s %s" lines) |
@@ -648,17 +698,33 @@ from when it has none.
 
 #### Character settings import
 
-Use `/import` while playing the character that should receive the settings. Select a source character and world from
-the configured game data folder, then choose socials or hotbar buttons. The dialog lists detected layout, trader,
-barter, and saved hotbar files for reference.
+Use `/import` while playing the character that should receive the settings. Select the source character and world
+from the configured game data folder. **Import all** selects every setting. **Preview import** starts with the same
+selection and lets you clear a setting or an entire file.
 
-The preview shows additions, matching slots, and skips with reasons. It displays social commands for review and
-skips unsupported commands, occupied slots (including scripted socials), and unresolved action references. Applying
-fills only the reviewed empty slots. Imported socials run when activated in play. The source files are read-only.
+| Source INI | Active character files |
+|---|---|
+| `<name>_<server>.ini` | `hotbuttons.ini` for socials, hotbars, abilities, loadouts, blocked buffs and other character data |
+| `UI_<name>_<server>.ini` | `UI.ini` for the compatible window and chat layout |
+| `BZR_<name>_<server>.ini` and `userdata/BART_<name>_<server>.ini` | `BZR.ini` and `BART.ini` for trader prices and barter settings |
+| `userdata/HB_<n>_<name>_<server>.ini` | `HB_<n>.ini` for saved hotbar sets |
+| `eqclient.ini` | `chat.ini`, `options.ini`, and the character's `hailstone.ini` for supported filters, colors, game, display, audio and mouse preferences, and key bindings |
 
-Hailstone saves the previous `hotbuttons.ini` under `import-backups/` in the active character's directory before
-updating the settings. **Restore backup** in the import window is available while the current settings match a
-saved import revision. Edits after an import prevent that backup from overwriting them.
+Character and layout INIs also supply their relevant game options. Original values without a Hailstone mapping,
+including legacy interface defaults, are retained in `imported-settings/` or in the corresponding character INI.
+Modern and Gamepad use their own window placement for pack-specific windows. Blocked buff settings are read on zone-in.
+Social commands and hotbar values are copied as written, including unfamiliar commands and unresolved references.
+Social commands run when you activate their buttons in play; a command line keeps its trailing spaces, while button
+codes, labels and names are read without them, so a blank-only value is an empty slot. Under **Import all** an empty
+slot in the source is copied too and clears the button in that slot. The original's sensitivity slider
+(`MouseSensitivity`, 1..8) is not Hailstone's mouse sensitivity scale and the anonymous / roleplay state is the
+server's, so those two are kept in `imported-settings/` rather than applied. The source files are read-only.
+
+Both import paths show the existing and incoming values for selected replacements. **Confirm overwrite and import**
+authorizes those replacements, including any scripted social occupying an imported slot. Hailstone backs up affected
+files under `import-backups/` before writing. **Restore backup** brings back the files the import wrote while those
+still match the imported revision; a later change to a file it only checked (the window layout saving itself, a Lua
+social added to an imported slot) does not stop it. Changes made after the preview require a new review.
 
 ## Builds and installs
 

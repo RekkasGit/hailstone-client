@@ -334,7 +334,8 @@ local PAGES = {
         { "Con-coloured NPC names", "con_name_colour" }, { "Bracket Invis vs. Undead", "show_invis_undead" }, { "Highlight target name", "target_plate_highlight" }, { "Target name through walls", "target_plate_through_walls" }, { "Fade overlapping names", "plate_overlap_fade" }, { "Target ring", "show_target_ring" },
         { "Target ring cues", "target_ring_cues" }, { "Target ring through models", "target_ring_xray" },
         { "Target skips pets", "tab_skip_pets" }, { "Target through walls and doors", "tab_target_through_walls" },
-        { "Target off-screen", "tab_target_offscreen" }, { "Gem replaces spell", "replace_gem_spell" }, { "Buff timers", "show_buff_timer" }, { "Song timers", "show_song_timer" },
+        { "Target off-screen", "tab_target_offscreen" }, { "Gem replaces spell", "replace_gem_spell" },
+        { "Show extended spell data", "show_extended_spell_data" }, { "Buff timers", "show_buff_timer" }, { "Song timers", "show_song_timer" },
         { "Compare items with what you wear", "item_compare" }, { "Upgrade / downgrade verdict", "item_compare_verdict" },
         { "Context menus", "context_menus" }, { "Player right-click menu", "player_menu" },
         { "Right-click to consider", "right_click_consider" }, { "More hot button states", "hotbutton_extras" },
@@ -439,6 +440,9 @@ local PAGES = {
       optionRow("Infravision strength", "infravision_strength", { 0, 100, 10, " %" }),
       optionRow("Ultravision strength", "ultravision_strength", { 0, 100, 10, " %" }),
       optionRow("Max camera zoom", "max_camera_distance", { 10, 150, 10, " units" }),
+      -- the original Display page's hero's forge ("new armor") list: whose forge armour is drawn
+      optionRow("Hero's Forge armor", "hero_forge_armor",
+        { "None", "Me", "My Group", "My Raid", "All PCs", "Me + NPCs", "Group + NPCs", "Raid + NPCs", "All" }),
       optionRow("Ground floating NPCs", "ground_npcs", "bool"),
       -- the texture pack (display.texture_folder, from the next start): Off, then each folder of textures/
       optionRow("Texture pack (next start)", "texture_pack", API.settings.OptionChoices("texture_pack"))

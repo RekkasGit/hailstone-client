@@ -186,16 +186,25 @@ UI_METHOD("UiHookRegister", "hooks", "Register", plugin::kCapUi | plugin::kCapRe
 UI_METHOD("UiHookRemove", "hooks", "Remove", 0)
 
 // hotbars
+UI_METHOD("HotBarActionSpec", "hotbars", "ActionSpec", 0)
+UI_METHOD("HotbarBindings", "hotbars", "Bindings", kCapCommands)
 UI_METHOD("HotButton", "hotbars", "Button", 0)
 UI_METHOD("HotButtonChecked", "hotbars", "Checked", 0)
 UI_METHOD("ClickHotButton", "hotbars", "Click", kCapActions)
+UI_METHOD("HotBarContext", "hotbars", "Context", 0)
 UI_METHOD("HotButtonFace", "hotbars", "Face", 0)
+UI_METHOD("HotBarFlushLayout", "hotbars", "FlushLayout", kCapCommands)
 UI_METHOD("IconSelectionIcon", "hotbars", "IconSelectionIcon", 0)
 UI_METHOD("IconSelectionIcons", "hotbars", "IconSelectionIcons", 0)
 UI_METHOD("HotButtonInfo", "hotbars", "Info", 0)
 UI_METHOD("HotBarMenu", "hotbars", "Menu", 0)
+UI_METHOD("HotButtonPageInfo", "hotbars", "PageInfo", 0)
+UI_METHOD("HotBarPaging", "hotbars", "Paging", 0)
+UI_METHOD("HotBarSetPaging", "hotbars", "SetPaging", kCapCommands)
+UI_METHOD("HotBarSetSetting", "hotbars", "SetSetting", kCapCommands)
 UI_METHOD("HotBarSetting", "hotbars", "Setting", kCapCommands)
 UI_METHOD("HotButtonState", "hotbars", "State", 0)
+UI_METHOD("HotBarSwapActions", "hotbars", "SwapActions", kCapActions)
 
 // interfaces
 UI_METHOD("InterfaceList", "interfaces", "List", 0)

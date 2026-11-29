@@ -93,8 +93,8 @@ struct Child {
     // CButtonWnd's cool-down (SetCoolDown, drawn by vtable +0x16c @0x8970a0): its rectangle's fraction (the part
     // gone, at most 0.87; game/spell_gem.h ButtonCoolDown), none when idle.
     std::optional<double> cool_down;
-    // Optional timing detail from the window (combat ability buttons): milliseconds left and the ability's
-    // focus-adjusted reuse. A shared timer can exceed this ability's reuse; 64 bits keep seconds * 1000 exact.
+    // Optional timing detail from the window: milliseconds left (spell gems and combat ability buttons) and the
+    // ability's focus-adjusted reuse. A shared timer can exceed that reuse; 64 bits keep seconds * 1000 exact.
     std::uint64_t cool_down_left = 0, cool_down_duration = 0;
     bool under = false; // the window draws it in its own Draw, under its children (CTargetWnd::Draw)
 };
@@ -137,10 +137,11 @@ struct HotButtonInfo {
     std::uint32_t cool_down_left = 0;
     std::optional<std::array<float, 4>> gem_tint;
     bool unavailable = false; // a saved Slam button in a form that cannot Slam
+    bool out_of_range = false; // a targeted spell gem with a tracked target outside its range
 };
 
 // What a hotbutton shows: its kind, text (`label`) and icon (a spell gem's spell, an inventory slot's item).
-HotButtonInfo hot_button_info(UiHost& host, const game::HotButton& b, std::string label);
+HotButtonInfo hot_button_info(UiHost& host, const game::HotButton& b, std::string label, bool evaluate_face = true);
 // Whether the current form can use Slam (a saved Slam button is dimmed otherwise) / whether the skill picker lists
 // it (game/mechanics/abilities.h can_slam / has_innate_slam).
 bool slam_available(const UiHost& host);

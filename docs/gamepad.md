@@ -151,8 +151,11 @@ The Gamepad UI draws its own pre-game screens (`ui/gamepad/login.lua`, `serverse
 `charcreate.lua` over `hs.LoginScreen` and the rest, docs/dev-ui.md).
 
 - **Login** starts on Continue as's character tiles: A plays one (asking for a password not saved). LB / RB change
-  the server. Y opens More options (box set, game files, add-ons, About Hailstone with What's new, music, Quit).
-  Start logs in (or opens the keys on the first empty field). B goes back from a page.
+  the server. With characters, the username and password are a page away (Log in with another account). Y opens More
+  options (the box set's page, game files, add-ons, About Hailstone with What's new, music, Quit). Start logs in (or
+  opens the keys on the first empty field); on the Box set page it plays the ticked accounts. B goes back from a page.
+  A first start opens on Setup's three steps (game files, server, account). An error that has a fix (no server
+  answered, a refused password) shows its button under the status.
 - **Server select**: A plays the focused world, Y marks it a favourite (or unmarks it), B goes back.
 - **Character select**: the focused character is the one the scene shows. A or Start enters the world, X creates,
   Y deletes (asked first), B goes back.
@@ -281,6 +284,7 @@ there is none:
 
 **Inventory and equipment**: a slot grid. A picks up and moves an item, Y shows its details.
 
+- Focus **Change Appearance** below the character sheet and press A to open the appearance editor.
 - Holding an item: X puts it away, RB drops it, LB destroys it with the game's confirmation (with Fast Item Destroy
   on, the window's own Yes / No comes first, since LB pages elsewhere).
 - With nothing held, LB puts the focused item on a hot button through the slot picker, as a link that follows it.

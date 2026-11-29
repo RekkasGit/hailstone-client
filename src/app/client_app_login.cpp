@@ -685,7 +685,11 @@ void ClientApp::back_to_login(std::string message, bool is_error) {
 
 void ClientApp::leave_character() {
     // The character's UI settings are saved and let go: the next login's character writes its own, never these.
-    if (actions_ui_) actions_ui_->save_character(); // its hot buttons' last changes (ActionsUi::save_if_due)
+    if (actions_ui_) {
+        actions_ui_->save_character(); // its hot buttons' last changes (ActionsUi::save_if_due)
+        actions_ui_->discard_hotbar_bindings();
+        actions_ui_->hot_buttons().reset_pages();
+    }
     layout_for_.clear(); // Even the same character gets a new connection and needs its window visibility restored.
     ui_character_dir_.clear();
     if (ui_api_) ui_api_->clear_layout_profile_undo();
@@ -706,6 +710,7 @@ void ClientApp::update_login() {
         // The server took the password: now it is kept, when the account saves it (a box window's already is).
         if (!token_login_active_ && opts_.auto_user.empty() && opts_.account.empty())
             ui::save_login_password(login_view_);
+        if (ui::finish_first_start(login_view_, config_)) config_.save(config_path_);
         // And it leaves the fields: nothing needs it again (a saved one comes back from the keyring on the login
         // screen, return_to_login), and a crash dump or bug report from in game must not hold it.
         core::wipe(login_view_.password);
@@ -772,8 +777,10 @@ void ClientApp::update_login() {
     }
     case net::LoginState::Failed: {
         std::string error = login_->error();
+        const char* kind = net::login_error_kind(login_->error_id());
         login_.reset();
         back_to_login(error, true);
+        login_view_.status.kind = kind; // (the screen offers the fix beside it: the server's settings, the password)
         break;
     }
     default:

@@ -510,7 +510,11 @@ game::ActorLook look_of(const CharacterModel& model, const game::Appearance& a, 
     look.heritage = static_cast<std::int32_t>(a.drakkin_heritage);
     look.tattoo = static_cast<std::int32_t>(a.drakkin_tattoo);
     look.details = static_cast<std::int32_t>(a.drakkin_details);
-    look.new_armor_filtered = game::appearance_new_armor_filtered(a, data ? data->new_armor_filter : 0u);
+    // An appearance the renderer resolved (game::resolve_new_armor_filter) says shown or hidden in its bits, under
+    // the filter it was keyed by; a worker dressing it after the filter changed must not mix the two. Only an
+    // unresolved one (character select, previews) is read under the filter in force.
+    look.new_armor_filtered = a.new_armor_bits != game::kNewArmorAllBits &&
+                              game::appearance_new_armor_filtered(a, data ? data->new_armor_filter() : 0u);
     return look;
 }
 
@@ -540,14 +544,24 @@ void CharacterLibrary::dress_luclin(const CharacterModel& model, const game::App
     game::ActorLook look = detail::look_of(model, a, appearance_data());
     look.luclin_model = true;
     game::find_eye_materials(look, env); // UpdateDAGPointers, when the actor is made
-    // ActorClient::SwapAllBodyMaterials @0x40bf80: every body slot from
-    // material 0, untinted with a hero's forge piece. Under a robe the sleeves
-    // are the chest's (game::luclin_armor_slot).
+    // ActorClient::SwapAllBodyMaterials @0x40bf80: every body slot from material 0 to the material recorded for it,
+    // untinted when its record's +0xc (the hero's forge id) is set. PlayerClient::HandleMaterialEx @0x594e50 made
+    // that record: with a forge id and the filter clear the slot is drawn in the record's +0x10 new armour type
+    // (0 from EQEmu) and untinted; filtered, the id is dropped, so the slot keeps its own material and tint. Under
+    // a robe the sleeves (and a Froglok's legs) are the chest's dye record, its material and its id as sent
+    // (game::luclin_armor_slot).
     if (a.texture == game::kNoTexture)
         for (std::int32_t slot = 1; slot <= 6; ++slot) {
-            auto s = static_cast<std::size_t>(game::luclin_armor_slot(a, look.race, slot));
-            game::swap_body_material(look, env, slot, 0, static_cast<std::int32_t>(a.material[s]), a.tint[s], 0,
-                                     a.class_id, a.hero_forge[s] != 0 ? 1u : 0u);
+            const int from = game::luclin_armor_slot(a, look.race, slot);
+            auto s = static_cast<std::size_t>(from);
+            std::uint32_t material = a.material[s];
+            bool no_tint = a.hero_forge[s] != 0;
+            if (from == slot) {
+                no_tint = no_tint && !look.new_armor_filtered;
+                if (no_tint) material = a.new_armor_type[s];
+            }
+            game::swap_body_material(look, env, slot, 0, static_cast<std::int32_t>(material), a.tint[s], 0,
+                                     a.class_id, no_tint ? 1u : 0u);
         }
     // PlayerClient_DressSpawn @0x595c70: SwapFace(face, 0, class) on the fresh
     // model (only with a face when the body texture is fixed); then the

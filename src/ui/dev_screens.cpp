@@ -1401,12 +1401,23 @@ bool load_login_settings(LoginView& view, Config& config, const std::filesystem:
             }
         }
     }
+    // (a player with saved accounts from before the setup existed never sees it)
+    view.first_start = !config.get_bool("login.first_login_done", false) &&
+                       std::none_of(view.profiles.begin(), view.profiles.end(),
+                                    [](const ServerProfile& p) { return !p.accounts.empty(); });
     int index = view.profiles.empty() ? -1 : 0;
     if (auto id = config.get("login.profile"))
         if (const ServerProfile* p = find_profile(view.profiles, *id))
             index = static_cast<int>(p - view.profiles.data());
     select_profile(view, index);
     return changed;
+}
+
+bool finish_first_start(LoginView& view, Config& config) {
+    view.first_start = false;
+    if (config.get_bool("login.first_login_done", false)) return false;
+    config.set_bool("login.first_login_done", true);
+    return true;
 }
 
 std::optional<ServerProfile> store_login_settings(LoginView& view, Config& config) {

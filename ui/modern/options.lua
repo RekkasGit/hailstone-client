@@ -426,6 +426,12 @@ local function displayTab()
       BG_FPS)
   end)
   section("View", function()
+    -- The original Display page's hero's forge ("new armor") list: whose forge armour is drawn. Hailstone keeps
+    -- the choice in hailstone.ini over the game folder eqclient.ini's ActorNewArmorFilter, which governs until
+    -- this is first changed; the window opens on the choice that draws as the filter in force does.
+    combo("hero_forge_armor", "Hero's Forge Armor",
+      { "None", "Me", "My Group", "My Raid", "All PCs", "Me + NPCs", "Group + NPCs", "Raid + NPCs", "All" },
+      "Whose Hero's Forge armor is shown. Changes at once.")
     local fov = API.settings.Option("fov")
     if fov ~= nil then
       row("Field of View", "Degrees across the screen. The original's is 63.", function()
@@ -563,6 +569,8 @@ local function displayTab()
       "Hailstone: the NPC target keys (Tab, F8) also select nearby NPCs outside the camera view, including behind you, as the original does.")
     check("replace_gem_spell", "Drop Replaces a Memorized Spell",
       "Hailstone: a spell dragged from the spell book onto a gem that holds another spell memorizes in its place. Off, forget the old spell first, as in the original.")
+    check("show_extended_spell_data", "Show extended spell data",
+      "Hailstone: the Spell Info window and the books' spell details also show recovery and recast times, range, each effect slot and the landing and wear-off messages. Off, only what the original shows.")
     check("hotbutton_extras", "More Hot Button States",
       "Hailstone: hot buttons of the Actions window's skills show their timers, Melee Attack lights while auto attack is on, Sit while sitting.")
     check("offer_layout_copy", "Offer Layouts to New Characters",
