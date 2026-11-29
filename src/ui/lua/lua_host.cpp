@@ -27,6 +27,7 @@
 #include "core/log.h"
 #include "core/lua_keep.h"
 #include "ui/layout_profile.h"
+#include "ui/settings_revision.h"
 
 namespace hailstone::ui::lua {
 
@@ -337,6 +338,7 @@ struct LuaUi::Impl {
     void load_settings() {
         settings = read_settings(settings_file);
         plugin_settings.clear();
+        bump_settings_revision();
     }
     bool save_settings_now() {
         if (settings_dirty) settings_dirty = !write_settings(settings_file, settings);
@@ -440,6 +442,7 @@ struct LuaUi::Impl {
             settings_dirty = true;
         }
         settings_changed = Clock::now();
+        bump_settings_revision();
         return true;
     }
     // A plugin's window keeps its own switch (ui.DisableWindow): its key under the plugin's prefix.
@@ -1948,6 +1951,7 @@ void LuaUi::set_character_settings(const fs::path& file) {
     m.character_file = file;
     m.character_settings = file.empty() ? Impl::Settings{} : Impl::read_settings(file);
     m.plugin_settings.clear(); // (counted again)
+    bump_settings_revision();
 }
 
 void LuaUi::copy_character_layout(const fs::path& from) {
@@ -1962,6 +1966,7 @@ void LuaUi::copy_character_layout(const fs::path& from) {
     m.character_settings = std::move(copied);
     m.plugin_settings.clear(); // (counted again)
     m.character_dirty = true;
+    bump_settings_revision();
     m.save_settings_now();
 }
 
@@ -1986,6 +1991,7 @@ bool LuaUi::apply_layout_profile_settings(std::string_view snapshot) {
     if (!write_file_atomic(m.character_file, Impl::settings_text(updated))) return false;
     m.character_settings = std::move(updated);
     m.character_dirty = false;
+    bump_settings_revision();
     return true;
 }
 

@@ -165,8 +165,10 @@ local function resetCache()
   frame, bars, globals = nil, {}, nil
 end
 
+-- What the bars' settings are read from (the pack's settings, the character's UI.ini, the paging rules) moves the
+-- host's settings revision, so they are read again only after a change, not every frame. A host without it: each frame.
 local function refresh()
-  local now = ui.GetFrameCount()
+  local now = API.hotbars.SettingsRevision and API.hotbars.SettingsRevision() or ui.GetFrameCount()
   if frame ~= now then
     frame, bars, globals = now, {}, nil
   end
@@ -174,8 +176,14 @@ end
 
 local function live(index)
   refresh()
-  if not bars[index] then bars[index] = loadBar(index) end
-  return bars[index]
+  local entry = bars[index]
+  if not entry then
+    entry = loadBar(index)
+    bars[index] = entry
+  end
+  -- Shown or hidden is the window's own state (its key, /windows), which the revision does not follow.
+  entry.values.enabled = API.windows.Shown(State.window(index)) == true
+  return entry
 end
 
 function State.bar(index)

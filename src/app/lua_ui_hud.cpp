@@ -1104,7 +1104,7 @@ HotButtonInfo hot_button_info(UiHost& host, const game::HotButton& b, std::strin
         if (b.slot >= 0 && b.slot < static_cast<int>(gems.size())) {
             if (const auto* s = host.conn->spell_table().get(gems[static_cast<std::size_t>(b.slot)].spell)) {
                 if (host.textures) info.icon = host.textures->gem_icon(s->spell_icon);
-                info.out_of_range = hot_spell_out_of_range(*host.conn, *s);
+                if (host.hot_range_check) info.out_of_range = hot_spell_out_of_range(*host.conn, *s);
             }
         }
     } else if (b.type == game::HotButtonType::Social && host.hot_buttons && b.slot >= 0 &&

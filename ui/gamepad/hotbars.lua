@@ -17,6 +17,7 @@ local API = hs.UI
 local T = dofile("lib/theme.lua")
 local W = dofile("lib/window.lua")
 local CH = dofile("lib/child.lua") -- (testing: CH.testOpen)
+local PG = dofile("lib/paging.lua")
 local C = T.C
 local BUTTONS = 12
 
@@ -191,6 +192,8 @@ local function bar(n)
         -- left click on the number: horizontal / vertical
         local page = API.windows.Text(window, "HB_HorizontalCurrentPageLabel")
         if not page or page == "" then page = API.windows.Text(window, "HB_VerticalCurrentPageLabel") or "" end
+        -- a paging rule holding (lib/paging.lua): the page in the accent colour, and why on hover
+        local _, ruled = PG.override(n)
         local wx, wy = ui.GetWindowPos()
         local third = size / 3
         for k, a in ipairs(PAGE) do
@@ -207,10 +210,13 @@ local function bar(n)
             if clicked then API.windows.ClickChild(window, a[1], "left") end
           else
             T.font(16)
-            T.textIn(cx0, cy0, cx0 + cw, cy0 + chh, page, hov and C.accent or C.text, 0.5)
+            T.textIn(cx0, cy0, cx0 + cw, cy0 + chh, page, (hov or ruled) and C.accent or C.text, 0.5)
             T.unfont()
             if clicked then ui.SetSetting(key, vertical and "0" or "1") end
-            if hov then ui.SetTooltip(vertical and "Lay the bar out across" or "Lay the bar out downward") end
+            if hov then
+              local layout = vertical and "Lay the bar out across" or "Lay the bar out downward"
+              ui.SetTooltip(ruled and (ruled .. "\n" .. layout) or layout)
+            end
           end
           if hov and ui.IsMouseClicked(ui.Mouse.Right) and API.hotbars.Menu then
             API.hotbars.Menu(n, cx0 + cw / 2, cy0 + chh / 2)

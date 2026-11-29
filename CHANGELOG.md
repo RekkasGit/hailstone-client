@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Gamepad: while a Hotbar Manager paging rule (Shift, Ctrl, Alt, combat or pet page) turns a hot bar, its page shows in the accent colour with the reason on hover, and a line above the cross hotbar says which page shows and why.
 - A modifier chord pressed and released within one frame (a quick Shift+1) now fires the chord's binding, not the plain key's.
 - Unapplied Hotbar Manager key bindings survive an alt-tab; a zone change still drops them, now with a message saying so.
 - Gamepad: the focused item's summary shows how long a cooling clicky has left ("Ready in 2m 5s"), as Modern's tooltip does.

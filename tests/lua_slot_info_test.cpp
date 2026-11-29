@@ -203,12 +203,19 @@ TEST_CASE("Lua slot reads: hs.HotButtonInfo, hs.GemInfo and hs.BuffSlot's overla
         CHECK(run(L, "return hs.HotButtonInfo('HotButtonWnd', 'HB_Button1').social") == "true");
         CHECK(run(L, "return hs.HotButtonInfo('HotButtonWnd', 'HB_Button3').iconAlpha ~= nil") == "true");
         constexpr auto range_cue = "return hs.HotButtonInfo('HotButtonWnd', 'HB_Button3').outOfRange";
-        CHECK(run(L, range_cue) == "false"); // a missing target cannot prove the spell is out of range
         auto& world = conn.world_for_test();
         world.target_id = 8;
         world.spawns[world.player_id].position = {0, 0, 0};
         auto& target = world.spawns[world.target_id];
         target.position = {100, 0, 0};
+        CHECK(run(L, range_cue) == "false"); // not asked for this frame (hs.HotBarCheckRange): not worked out
+        CHECK(run(L, "hs.HotBarCheckRange(true) return hs.HotButtonPageInfo(1, 1, 3).outOfRange") == "true");
+        api.begin_frame(); // each frame starts with the check off
+        CHECK(run(L, range_cue) == "false");
+        REQUIRE(run(L, "hs.HotBarCheckRange(true) return 'ok'") == "ok");
+        world.target_id = 0;
+        CHECK(run(L, range_cue) == "false"); // a missing target cannot prove the spell is out of range
+        world.target_id = 8;
         CHECK(run(L, range_cue) == "true");
         target.position = {50, 0, 100}; // at the horizontal range boundary, as the cast distance is measured
         CHECK(run(L, range_cue) == "false");
@@ -335,11 +342,22 @@ assert(h.PageInfo(6, 0, 1) == nil and h.PageInfo(6, 5, 13) == nil)
 assert(h.Info('HotButtonWnd6', 'HB_Button1').label == 'Starting action')
 return h.Paging(6).effectivePage
 )") == "1");
+        // The settings revision moves with each change the bars' settings are read from, and only then.
+        const std::string rev0 = run(L, "return hs.UI.hotbars.SettingsRevision()");
+        CHECK(run(L, "return hs.UI.hotbars.SettingsRevision()") == rev0);
         CHECK(run(L, R"(
 return hs.UI.hotbars.SetPaging(6, {
   defaultPage = 5, shiftPage = 2, ctrlPage = 3, altPage = 0, combatPage = 7, petPage = 10
 })
 )") == "nil");
+        const std::string rev1 = run(L, "return hs.UI.hotbars.SettingsRevision()");
+        CHECK(rev1 != rev0);
+        CHECK(run(L, "return hs.UI.hotbars.SettingsRevision()") == rev1);
+        CHECK(run(L, "hs.SetUiIni('Main', 'GlobalFadeDelay', '1500') return 'ok'") == "ok");
+        const std::string rev2 = run(L, "return hs.UI.hotbars.SettingsRevision()");
+        CHECK(rev2 != rev1);
+        CHECK(run(L, "hs.SetUiIni('Main', 'GlobalFadeDelay', '1500') return 'ok'") == "ok"); // the same value
+        CHECK(run(L, "return hs.UI.hotbars.SettingsRevision()") == rev2);
         CHECK(run(L, "return hs.UI.hotbars.Paging(6).basePage") == "5");
         store.set_paging_context({true, true, true, true, true});
         CHECK(run(L, "return hs.UI.hotbars.Paging(6).effectivePage") == "2");

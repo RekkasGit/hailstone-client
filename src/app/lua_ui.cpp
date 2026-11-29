@@ -3241,6 +3241,7 @@ UiApi::~UiApi() {
 void UiApi::begin_frame() {
     Impl& m = *impl_;
     ++m.frame;
+    m.host.hot_range_check = false;
     if (m.reload_layout) { // a copied layout (__CopyLayout's unk_ApplyWindowPositions)
         m.reload_layout = false;
         load_layout(m.layout_defaults, m.layout_file, m.layout_seed);

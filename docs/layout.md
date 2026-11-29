@@ -317,7 +317,9 @@ preserves the actions and keys of every slot.
 The paging rules are a Hailstone extension: RoF2 bars change page only by hand. They are saved per character in the
 bar's UI.ini section (`HotbarStartPage`, `HotbarShiftPage`, `HotbarCtrlPage`, `HotbarAltPage`, `HotbarCombatPage`,
 `HotbarPetPage`), so they apply in every interface pack, the Gamepad pack included, although only the Modern manager
-edits them. A bar with no rules behaves as RoF2's.
+edits them. The Gamepad pack shows a bar's page in the accent colour while a rule holds, with the reason on hover,
+and a line above the cross hotbar names each of its bars a rule has turned, since the pad's page keys and the arrows
+change the page picked by hand, not the one shown. A bar with no rules behaves as RoF2's.
 
 **Apply changes** saves the draft to this character. **Revert** restores the last applied values. Hotbar layout
 copies in this manager store the bars' appearance, visibility, paging and positions, separate from full interface
