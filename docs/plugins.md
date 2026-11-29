@@ -717,7 +717,7 @@ any compiler. It follows MacroQuest's plugin shape: export the callbacks you nee
 On macOS the client loads only `.dylib`; CMake names a `MODULE` library `.so` there, so set
 `CMAKE_SHARED_MODULE_SUFFIX` to `.dylib` (or the target's `SUFFIX`).
 
-**Licence.** The client is GPL-2.0-or-later, but `sdk/` is MIT (`sdk/LICENSE`). NOTICE.md's plugin and add-on
+**Licence.** The client is GPL-2.0-only, but `sdk/` is MIT (`sdk/LICENSE`). NOTICE.md's plugin and add-on
 exception lets a plugin built against it, or a script using the `mq` module and `hs.*`, use any licence, closed ones
 included. A plugin that copies the client's own code (anything outside `sdk/`) is covered by the GPL.
 

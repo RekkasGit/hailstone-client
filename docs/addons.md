@@ -264,7 +264,7 @@ index repository's `tools/sign.sh`, `hailstone_sign sign`, with a `hailstone_sig
 
 ## Licence
 
-An add-on may use any licence, closed ones included. The client is GPL-2.0-or-later, but its plugin SDK (`sdk/`) is
+An add-on may use any licence, closed ones included. The client is GPL-2.0-only, but its plugin SDK (`sdk/`) is
 MIT. NOTICE.md's plugin and add-on exception covers plugins built against it, and scripts and UI packs that use the
 documented Lua interfaces. An add-on that copies the client's own code (outside `sdk/`) is covered by the GPL.
 

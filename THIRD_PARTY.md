@@ -1,6 +1,6 @@
 # Third-party code and references
 
-Hailstone itself is GPL-2.0-or-later; its plugin SDK (`sdk/`) is MIT (NOTICE.md). Everything listed here keeps its own
+Hailstone itself is GPL-2.0-only (it includes MacroQuest code, below); its plugin SDK (`sdk/`) is MIT (NOTICE.md). Everything listed here keeps its own
 licence. All of it is compatible with GPL version 2 except MoltenVK (Apache-2.0). MoltenVK is not compiled in: it is a
 separate library shipped beside the macOS binary, with its licence.
 
