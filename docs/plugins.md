@@ -1170,12 +1170,21 @@ requests and no player vanilla mode (the settings stay saved for other servers).
 (for example `IT63`) when the client has not received an item name; Hailstone does not invent one. `map_spawn` is still asked for every other
 spawn each time a map draws (the minimap: only inside its circle) and shows those it answers for, with a colour, a map
 layer (layer switches and height filter apply) and a label, prefilled from the con colour and name. A Lua plugin's
-`map_spawn(spawn)` answers true for the defaults, or a table with `color`, `layer` and `label`. Plugin marks are
+`map_spawn(spawn)` answers true for the defaults, or a table with `color`, `layer`, `label` and `hover_label`. Plugin
+marks are
 independent of `/mapfilter`: hiding a spawn type with `/mapfilter` does not hide a mark supplied by `map_spawn`.
 Vanilla mode is the exception: it hides every map mark and does not call `map_spawn`. A server's `map_visible` denial
 wins over both `/mapfilter` and plugin spawn marks; its spawn-only hook does not cover ground objects. `/mapfilter`'s
 marks for living NPCs (NPC, Named, custom searches) also follow the map policy as the packs' Find overlays do (see
 "Map policy").
+
+Hailstone: a mark can ask for its label on hover. With the map's Labels off, the Modern and Gamepad zone maps show
+the label of the opted-in mark nearest the mouse pointer, at the mark's drawn position and under the same
+visibility, layer and height rules as its dot (not the minimap). A native plugin sets `HAILSTONE_MAP_SPAWN_HOVER_LABEL`
+in `HailstoneMapSpawn.flags`, a Lua plugin `hover_label = true` (only a boolean counts). The record is 80 bytes:
+`size` (offset 0), `color` (4), `layer` (8), `label[64]` (12) and `flags` (76). A host before this one hands over only
+the first 76 bytes, so write `flags` only when the `size` given is 80 or more; the host reads it only when the
+returned `size` is. A missing or clear flag leaves the map as it was.
 
 #### Activity, order and compatibility
 
@@ -2447,6 +2456,16 @@ RoF2 behavior on supporting Hailstone clients. The client checks slash commands 
 add-on calls, including abbreviations, aliases and nested commands. Rules also cover Hailstone extensions,
 registered add-on commands, and the `/pause` and `/timer` social directives. Blocking `/target`, for example,
 blocks regular targeting by name and extended spawn searches through that command. EQEmu handles `#` commands.
+Rules apply to the whole command. The Stock rows for `/cast`, `/useitem`, and `/filter` therefore also cover
+casting by spell name, using an item by name or ID, and filtering chat by text.
+Once the command name is known, the policy is checked before macro expressions in its arguments can act.
+For example, denying `/invoke` also prevents its Window methods from running through `/docommand` or `/squelch`.
+The Window methods that act are held to the command they stand for, whichever line reads them: a
+`.Child[...].LeftMouseUp` or `.RightMouseUp` click to `/notify`, a `DoOpen` or `DoClose` to `/invoke`. So with
+`/notify` blocked, `/echo ${Window[...].Child[...].LeftMouseUp}` or a bare `${...}` line does not click either.
+Any other read stays allowed while its line's command is: to keep scripts from reading windows at all, block the
+`Window` TLO (`[tlos]`, `block = Window`).
+The Lua Social Editor's Dry Run previews the command text and skips Window actions during macro expansion or TLO calls.
 
 ```ini
 [commands]
@@ -2470,7 +2489,7 @@ The built-in groups are:
 |---|---|
 | `non_rof2` | Hailstone's built-in extended commands |
 | `movement_automation` | `/nav`, `/afollow`, `/moveto`, `/stick`, `/face`, `/look`, `/keypress` |
-| `command_helpers` | `/docommand`, `/echo`, `/loadcfg`, `/noparse`, `/squelch`, `/timed` |
+| `command_helpers` | `/beep`, `/ctrlkey`, `/docommand`, `/echo`, `/invoke`, `/loadcfg`, `/nomodkey`, `/noparse`, `/popcustom`, `/popup`, `/popupecho`, `/shiftkey`, `/squelch`, `/timed` |
 | `addon_commands` | Commands registered by add-ons |
 
 Use `default = deny` and `allow` or `allow_groups` for an allowlist. Without command rules, all commands retain

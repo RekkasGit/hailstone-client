@@ -603,6 +603,7 @@ add_library(hailstone_engine STATIC
   src/ui/lua/lua_imgui.cpp
   src/ui/lua/lua_code_editor.cpp
   src/ui/code_syntax.cpp
+  src/ui/clipped_rows.cpp
   src/ui/ui_textures.cpp
   src/ui/ui_packs.cpp
   src/ui/ui_ini.cpp
@@ -1266,6 +1267,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/character_import_transaction_test.cpp
     tests/character_import_test.cpp
     tests/character_import_ui_test.cpp
+    tests/clipped_rows_test.cpp
     tests/actions_ui_import_test.cpp
     tests/client_options_test.cpp
     tests/buff_overlays_test.cpp

@@ -2888,6 +2888,39 @@ return "ok"
     CHECK(run_gamepad_lib_script(kScript, "ui_pack_gamepad_stml_tables_test") == "ok");
 }
 
+// The Gamepad pack says when a paging rule (set in Modern's Hotbar Manager) has turned a bar (lib/paging.lua): the
+// first rule that holds, in the host's order, the page it shows and the page picked by hand; nothing without one.
+TEST_CASE("UI packs (gamepad): a paging rule's page is shown with its reason") {
+    constexpr const char* kScript = R"lua(
+local function check(ok, what) if not ok then error(what, 2) end end
+local paging = { defaultPage = 1, shiftPage = 0, ctrlPage = 0, altPage = 0, combatPage = 3, petPage = 0,
+  basePage = 2, effectivePage = 2 }
+local asked = 0
+local real = hs
+hs = { UI = { hotbars = {
+  Paging = function(bar) asked = bar return paging end,
+  Context = function() return { combat = true } end,
+} } }
+local P = dofile("lib/paging.lua")
+hs = real
+check(P.override(4, { combat = false }) == nil, "no rule holds")
+check(asked == 4, "the bar asked")
+paging.effectivePage = 3
+local page, why = P.override(4, { combat = true })
+check(page == 3, "the rule's page")
+check(why == "Hot bar 4: page 3 in combat (a paging rule from the Modern Hotbar Manager); your page is 2", why)
+check(rawequal(why, select(2, P.override(4, { combat = true }))), "the note is kept")
+check(select(2, P.override(4)) == why, "the context asked for when not given")
+paging.shiftPage, paging.effectivePage = 5, 5
+page, why = P.override(4, { shift = true, combat = true })
+check(page == 5 and why:find("while Shift is held", 1, true), "Shift comes before combat")
+paging.combatPage, paging.shiftPage = 0, 0
+check(P.override(4, { shift = true, combat = true }) == nil, "rules that are off never hold")
+return "ok"
+)lua";
+    CHECK(run_gamepad_lib_script(kScript, "ui_pack_gamepad_paging_test") == "ok");
+}
+
 // The gamepad bag grids' cell ids (lib/items.lua I.cellId) are the strings they were, made once.
 TEST_CASE("UI packs (gamepad): bag grid cell ids are kept") {
     constexpr const char* kScript = R"lua(

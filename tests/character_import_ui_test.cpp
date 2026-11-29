@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include <memory>
+#include <string>
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -184,4 +185,34 @@ TEST_CASE("Character import dialog disables apply when all settings are skipped"
     ui.toggle_file(2);
     ui.activate("Apply import");
     CHECK(ui.applications == 0);
+}
+
+TEST_CASE("Character import dialog draws only the preview rows in view") {
+    ImportDialog ui;
+    ui.rows.clear();
+    for (int i = 0; i < 300; ++i) {
+        // Every third value wraps, so the rows differ in height.
+        std::string value = i % 3 == 0 ? std::string(200, 'x') + " " + std::string(200, 'y') : "1";
+        ui.rows.push_back({"eqclient.ini", "[Options] Setting " + std::to_string(i), std::move(value), {},
+                           CharacterImportUi::Outcome::Add});
+    }
+    ui.activate("Preview import");
+    REQUIRE(ui.previews == 1);
+    ui.frame();
+    const float content = ImportDialog::body()->ContentSize.y;
+    CHECK(content > ImportDialog::body()->Size.y * 4.0f);
+
+    // A row far below the view is not drawn, so it cannot be toggled; the list keeps its height.
+    ui.toggle_row(0, 299);
+    CHECK(ImportDialog::body()->ContentSize.y == doctest::Approx(content).epsilon(0.001));
+
+    ImGui::SetScrollY(ImportDialog::body(), ImportDialog::body()->ScrollMax.y);
+    ui.frame();
+    ui.frame();
+    CHECK(ImportDialog::body()->ContentSize.y == doctest::Approx(content).epsilon(0.001));
+    ui.toggle_row(0, 299);
+    ui.activate("Apply import");
+    REQUIRE(ui.applications == 1);
+    CHECK(ui.selection.rows.size() == 299);
+    CHECK(ui.selection.rows.back() == 298);
 }

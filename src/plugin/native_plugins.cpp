@@ -70,6 +70,7 @@ static_assert(HAILSTONE_CAP_READ == kCapRead && HAILSTONE_CAP_COMMANDS == kCapCo
               HAILSTONE_CAP_EVENTS == kCapEvents && HAILSTONE_CAP_UI == kCapUi && HAILSTONE_CAP_PACKETS == kCapPackets &&
               HAILSTONE_CAP_EXTEND == kCapExtend && HAILSTONE_CAP_LOGIN == kCapLogin && HAILSTONE_CAP_NET == kCapNet &&
               HAILSTONE_CAP_WEB == kCapWeb);
+static_assert(offsetof(HailstoneMapSpawn, flags) == 76 && sizeof(HailstoneMapSpawn) == 80);
 static_assert(offsetof(HailstoneMapPolicy, revision)==72 && offsetof(HailstoneMapPolicy, context)==80 &&
               offsetof(HailstoneMapPolicy, npc_find_mode)==88 && sizeof(HailstoneMapPolicy)==96);
 // The add-on service records' sizes as released (docs/plugins.md "Server add-on services"): a field moved or added
@@ -625,7 +626,8 @@ public:
         copy_name(m.label, defaults.label);
         if (!run(h().map_spawn, &spawn, &m)) return std::nullopt;
         m.label[sizeof m.label - 1] = '\0';
-        return game::MapSpawnMark{m.color & 0xffffffu, std::clamp(m.layer, 0, 3), m.label};
+        const bool hover_label = m.size >= sizeof(m) && (m.flags & HAILSTONE_MAP_SPAWN_HOVER_LABEL) != 0;
+        return game::MapSpawnMark{m.color & 0xffffffu, std::clamp(m.layer, 0, 3), m.label, hover_label};
     }
     std::optional<std::string> combat_effect_label(const net::GameConnection&) const override {
         if (!l_ || !h().combat_effect_label) return std::nullopt;

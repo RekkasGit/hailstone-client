@@ -679,6 +679,28 @@ void probe_raid_move(void*, const char* args) {
 std::uint32_t map_flags = 0;
 std::uint64_t map_revision = 0;
 int map_format = 0;
+struct OldMapSpawn {
+    std::uint32_t size, color;
+    std::int32_t layer;
+    char label[64];
+};
+static_assert(sizeof(OldMapSpawn) == 76 && offsetof(HailstoneMapSpawn, flags) == sizeof(OldMapSpawn));
+int map_spawn(const HailstoneSpawn* spawn, HailstoneMapSpawn* out) {
+    if (!spawn || spawn->id != 10 || !out || out->size < sizeof(OldMapSpawn) ||
+        map_format < 10 || map_format > 13) return 0;
+    const OldMapSpawn legacy{sizeof(OldMapSpawn), 0x123456, 2, "Probe mark"};
+    if (map_format == 10) {
+        std::memcpy(out, &legacy, sizeof(legacy));
+        return 1;
+    }
+    if (out->size < sizeof(*out)) return 0;
+    out->color = legacy.color;
+    out->layer = legacy.layer;
+    std::memcpy(out->label, legacy.label, sizeof(out->label));
+    out->flags = map_format == 13 ? 2u : HAILSTONE_MAP_SPAWN_HOVER_LABEL;
+    if (map_format == 12) out->size = sizeof(legacy); // a short record cannot enable the tail
+    return 1;
+}
 struct OldMapPolicy72 { std::uint32_t size, flags; char name[64]; };
 struct OldMapPolicy80 { OldMapPolicy72 prefix; std::uint64_t revision; };
 static_assert(sizeof(OldMapPolicy72)==72 && alignof(OldMapPolicy72)==4);
@@ -1397,6 +1419,7 @@ HAILSTONE_API int OnPacket(int, int, HailstonePacket* packet) {
 HAILSTONE_API const HailstoneHooks* hailstone_plugin_hooks(void) {
     static HailstoneHooks hooks{};
     hooks.size = sizeof(hooks);
+    hooks.map_spawn = map_spawn;
     hooks.map_policy = map_policy;
     hooks.item_description_append = probe_item_description;
     return &hooks;

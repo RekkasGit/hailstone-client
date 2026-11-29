@@ -22,6 +22,7 @@
 #include "net/game_connection.h"
 #include "plugin/lua_keep.h"
 #include "ui/lua/lua_host.h"
+#include "ui/settings_revision.h"
 #include "ui/ui_ini.h"
 
 namespace hailstone::app {
@@ -403,8 +404,25 @@ int HotBarSetPaging(lua_State* L) {
         return 1;
     }
     host->hot_buttons->set_paging_rules(bar, rules);
+    ui::bump_settings_revision();
     if (restore_base >= 1 && restore_base <= game::kHotPages)
         host->hot_buttons->set_page(bar, static_cast<int>(restore_base) - 1);
+    return 0;
+}
+
+// n = hs.UI.hotbars.SettingsRevision()   -- Hailstone: a count that moves whenever anything the bars' settings are
+// read from changes (the pack's settings, the character's UI ini, the paging rules; ui/settings_revision.h). A pack
+// that keeps the settings it read reads them again only when it moved.
+int HotBarSettingsRevision(lua_State* L) {
+    lua_pushinteger(L, static_cast<lua_Integer>(ui::settings_revision() & 0x7fffffffffffffffu));
+    return 1;
+}
+
+// hs.UI.hotbars.CheckRange(on)   -- Hailstone: whether Info and PageInfo give a spell gem's outOfRange for the rest of
+// this frame (off at each frame's start: UiHost::hot_range_check).
+int HotBarCheckRange(lua_State* L) {
+    auto* host = static_cast<UiHost*>(lua_touserdata(L, lua_upvalueindex(1)));
+    if (host) host->hot_range_check = lua_toboolean(L, 1) != 0;
     return 0;
 }
 
@@ -563,6 +581,7 @@ void load_hot_bar_settings(int bar, ui::UiIni& ini, std::string_view section, ga
             rules.overrides[i] = read_saved_page(ini.file(), section, kOverridePages[i], 0);
         buttons->set_paging_rules(bar, rules);
     }
+    ui::bump_settings_revision();
 }
 
 void register_hot_bar_window(int bar, StockWindow* window) {
@@ -752,7 +771,9 @@ void register_hotbar_api(lua_State* L, UiHost& h) {
                                    {"HotBarSetting", HotBarSetting}, {"HotBarSetSetting", HotBarSetSetting},
                                    {"HotBarPaging", HotBarPaging}, {"HotBarSetPaging", HotBarSetPaging},
                                    {"HotBarActionSpec", HotBarActionSpec}, {"HotBarSwapActions", HotBarSwapActions},
-                                   {"HotBarContext", HotBarContext}, {"HotBarMenu", HotBarMenu}, {nullptr, nullptr}};
+                                   {"HotBarContext", HotBarContext}, {"HotBarMenu", HotBarMenu},
+                                   {"HotBarSettingsRevision", HotBarSettingsRevision},
+                                   {"HotBarCheckRange", HotBarCheckRange}, {nullptr, nullptr}};
     lua_pushlightuserdata(L, &h);
     luaL_setfuncs(L, fns, 1);
 }

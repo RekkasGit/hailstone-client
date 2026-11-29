@@ -709,29 +709,12 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 
 ## Items, inventory and commerce
 
-- **Item moves while casting.** `player` (docs/mechanics.md "Item moves while casting").
-  - Now: during a cast that is not the player's own bard song, no OP_MoveItem leaves a slot other than the cursor:
-    a pickup says "You can't pick up items while casting." (Hailstone's line), and moves made for the player (a
-    split, a stack merge, a sort) do nothing. EQEmu's Handle_OP_MoveItem kicks the player for such a move.
-  - Unknown: whether the original refuses these moves itself, with what message, and whether its test is the
-    cast's own state or the server's (a move just after the bar ends client side can still meet the server's cast).
-  - Settle: CInvSlot::HandleLButtonUp @0x695670 and Send_OP_MoveItem read in the RoF2 client for a cast in progress.
 - **A tradeskill window whose bag left its slot.** `player`
   - Now: a tradeskill window showing a bag closes once the slot no longer holds that bag (picked up or swapped), as
     the bag's own window does.
   - Unknown: what CTradeskillWnd does when its container is picked up or swapped.
   - Settle: CTradeskillWnd's container checks read in the RoF2 client, or the original seen with a sewing kit
     swapped out of its slot while the window shows it.
-
-- **Auto-inventory into pack stacks.** `player` (docs/mechanics.md "Auto-inventory").
-  - Now: after the worn stacks, a cursor stack tops up the stacks of the same item in general slots 23..32, then in
-    the bags in slot order (full stacks skipped), before an empty worn slot or a free slot; the order is the bank's
-    (CBankWnd_AutoBankCursor @0x6288e0).
-  - Unknown: whether AutoInventoryCursorItem or PcZoneClient_AutoInventoryOrDropItem merge into pack stacks, in what
-    order (general slots then bags, or slot by slot with each bag's contents), and whether that comes before or after
-    an empty worn slot (ammo with an empty ammo slot and a stack in a quiver).
-  - Settle: AutoInventoryCursorItem @004fe090 and PcZoneClient_AutoInventoryOrDropItem read in the RoF2 client, or
-    a capture of its OP_MoveItem with stacks in a general slot and a bag.
 
 - **Click-item recast timers across a zone change and from the server.** `player` (docs/mechanics.md "Item recast
   timers").
@@ -1008,12 +991,6 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
     name (`CharacterTables::other_materials`).
   - Unknown: which definition the graphics DLL's single by-name table keeps when both exist (load order may decide).
   - Settle: the DLL's resource insert for a duplicate name, or a model whose Luclin and classic definitions differ.
-- **The sleeves' dye record under a hero's forge chest.** `player` (docs/formats/characters.md "Robes").
-  - Now: under a robe-material chest the sleeves (and a Froglok's legs) take the chest's material and forge id as
-    sent, even when the chest itself is drawn as its forge piece (`game::luclin_armor_slot`).
-  - Unknown: whether `HandleMaterialEx`'s source for them (PlayerClient +0xf44) holds the chest record as sent or
-    as swapped; nothing in the handler writes +0xf30.
-  - Settle: the writer of PlayerClient +0xf30..+0xfa4 on the Luclin path.
 - **Held-model tint index.** `trace` `PlayerClient::SetHeldModel`'s OP_WearChange carries `ItemBase_GetPaletteTintIndex`
   (item definition +0x570) of the primary (slot 7) or secondary (slot 8) item. Which serialised item field fills
   +0x570 is not traced, so Hailstone sends 0 (stock EQEmu also sends 0 for the spawn's tint indexes). Tracing the

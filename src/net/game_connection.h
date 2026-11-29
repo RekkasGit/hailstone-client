@@ -260,8 +260,7 @@ struct ChatEvent {
     std::string peer; // the player the line is from: a tell's other player (the sender, or whom we told), a channel's
                       // speaker (Hailstone: the modern chat's name links)
     std::vector<std::string> group; // the group's plain text rows. When nonempty, text is its title.
-    // Hailstone: a plugin or script wrote it while its code ran (plugin::caller_name()); the chat windows route such
-    // a line to its own channel (game::kChatChannelCode), not by its colour.
+    // Hailstone: the chat windows route a plugin's or script's own output to game::kChatChannelCode.
     bool from_code = false;
     // The string id of a line from OP_FormattedMessage (0 for any other), which the chat windows route a few by
     // (game::chat_channel_of_message).
@@ -1927,7 +1926,8 @@ public:
     // Item Destroy the cursor's item or coin goes at once, else it asks first (2043 / 2061, 10 s).
     void destroy_held();
     // Puts the cursor item away (AutoInventoryCursorItem): a stack tops up the worn stacks, then the stacks in the
-    // general slots and bags (top_up_pack_stacks); then an empty worn slot, else the first free general slot or bag
+    // general slots and bags (top_up_pack_stacks; RoF2 does that after the empty worn slot, a deliberate difference);
+    // then an empty worn slot, else the first free general slot or bag
     // slot. False when some or all of it stays on the cursor.
     // `equipped`, when given, tells whether the item went into a worn slot (its stack merged into one, or it was put
     // on): the callers' own item-moved wave is then an equip sound too.
@@ -3151,6 +3151,7 @@ private:
     void chat(ChatEvent::Kind kind, std::string text, std::uint32_t rgb = 0, std::uint32_t color = 0,
               std::string peer = {}, std::optional<std::string> display_text = std::nullopt, bool filter = true,
               bool client_codes = false, std::uint32_t string_id = 0);
+    void echo_channel_chat(ChatEvent::Kind kind, std::string text, std::uint32_t color);
     bool prepare_chat(ChatEvent& event, std::optional<std::string> display_text, bool filter,
                       bool group_member = false, bool client_codes = false);
     void enqueue_chat(ChatEvent event);

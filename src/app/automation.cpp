@@ -309,6 +309,10 @@ Automation::Automation(AutomationEnv env) : impl_(std::make_unique<Impl>()) {
         else log::info("{}", game::strip_mq_colors(t));
     };
     ce.run = [&m](const std::string& l) { m.run(l); };
+    ce.allow_server_command = [&m](std::string_view name) {
+        auto* connection = m.conn();
+        return !connection || connection->allow_server_command(name);
+    };
     ce.set_target = [&m](std::uint32_t id) {
         if (net::GameConnection* c = m.conn()) c->set_target(id);
     };

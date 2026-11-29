@@ -222,6 +222,7 @@ function M.preview(bar, g, index, page, x, y, s, selectPage, keyOf, rangeCue, co
   previewTiles[index] = tiles
   M.pager(g, page, x, y, w, h, s, selectPage)
   local cue = (not context or context.target) and rangeCue
+  if API.hotbars.CheckRange then API.hotbars.CheckRange(cue ~= nil and cue ~= false and cue ~= "None") end
   for i = 1, g.count do
     local dx, dy = L.cell(g, i, bar.flipSlots, bar.flipRows)
     local sourceBar, sourcePage, sourceSlot = actions.source(index, page, i)

@@ -90,6 +90,11 @@ Button names use Xbox labels. The UI shows each pad's own glyphs (`hs.gamepad.gl
 | Back | cursor mode toggle | |
 | Back + Start | toggle the chat input (an on-screen keyboard in the gamepad pack) | |
 
+A hot bar paging rule (a Hailstone extension set in the Modern pack's Hotbar Manager, docs/layout.md) holds in this
+pack too. While one holds, the bar's page shows in the accent colour with the reason on hover, and a line above the
+cross hotbar names each of its bars the rule has turned. D-pad left / right still change the page picked by hand,
+which shows again once the rule stops holding.
+
 The **cross hotbar** has 3 sets of 8 slots: D-pad left, up, right, down, then X, Y, B, A. By default they are hot
 bars 1, 2 and 3, buttons 1–8 (LT, RT, LT+RT). A slot fires `ActionsUi::hot_button(bar, button)` as a hot button key
 does, so the hot bar windows show and edit the same buttons.
@@ -459,6 +464,13 @@ a dated note as /note does.
 
 A server plugin may bring gamepad windows of its own (its `ui/gamepad/`, documented in its own repository). Its
 entries join More through `hs.PluginMenu` (docs/plugins.md "Plugin windows").
+
+### Options page
+
+Gamepad rows have no tooltips, so an option that is Hailstone's own rather than the original's (Modern's tooltip for
+it starts "Hailstone:") shows a dim **Hailstone** tag after its label: on the Interface page, the name plate,
+targeting, spell, item comparison, context menu, hot button and layout options, and every row of the Advanced page
+(the shared asset cache).
 
 ### Colour palettes
 
