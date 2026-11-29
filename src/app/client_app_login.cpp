@@ -56,6 +56,7 @@ void ClientApp::start_token_login(bool named_server, const std::filesystem::path
     ui_selection_error_.clear(); // the launcher starts a new login context
     server_profile_ = std::move(profile);
     token_login_active_ = true;
+    if (addons_) addons_->wait_moves(); // an add-on install under way finishes before anything of it may load
     login_ = std::make_unique<net::LoginClient>();
     login_->start_token(server_profile_.host, static_cast<std::uint16_t>(server_profile_.port),
                          opts_.login_launch.ticket);
@@ -78,6 +79,7 @@ void ClientApp::start_session_login() {
     login_view_.save_password = false;
     login_view_.busy = true;
     login_view_.status = {"Signing in with session...", false};
+    if (addons_) addons_->wait_moves(); // an add-on install under way finishes before anything of it may load
     login_ = std::make_unique<net::LoginClient>();
     login_->start_token(profile.host, static_cast<std::uint16_t>(profile.port), renewed.ticket);
     apply_server_profile(profile);
@@ -103,6 +105,7 @@ void ClientApp::start_login() {
     login_view_.busy = true;
     apply_server_profile(profile);
     use_ui_pack(profile.ui);
+    if (addons_) addons_->wait_moves(); // an add-on install under way finishes before anything of it may load
     login_ = std::make_unique<net::LoginClient>();
     login_->start(profile.host, static_cast<std::uint16_t>(profile.port), login_view_.username,
                   login_view_.password);

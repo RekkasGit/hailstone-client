@@ -1496,7 +1496,7 @@ local function addonsCard(view, s, bh, standalone)
     P.AlignRight(P.ButtonsWidth(CLOSE, s))
     if ui.Button("Close") then API.pregame.LoginSet("addonsOpen", false) end
   end
-  P.Status(a.status, a.inspecting, s)
+  P.Status(a.status, a.inspecting or a.moving, s)
   if a.offer then
     offerCard(a.offer, s, bh)
     ui.Dummy(0, 4 * s)

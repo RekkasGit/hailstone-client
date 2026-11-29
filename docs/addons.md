@@ -86,7 +86,10 @@ login left it:
 
 **When files change.** A download is checked and unpacked on a worker thread. Its files move into place only at the
 login screen, with no login under way and no box set window running. Nothing runs at the login screen and plugins load
-from copies in `cache/plugins/`, so an install never changes a file under a running script or plugin. One downloaded
+from copies in `cache/plugins/`, so an install never changes a file under a running script or plugin. The moves of an
+install or a removal (one synced rename per file, twice) run on a thread of their own, so the screen keeps drawing:
+meanwhile the card says what is being installed or removed, Remove and the switches wait, and a login or a box set
+started then waits for the moves to finish before it goes on. Quitting waits for them too. One downloaded
 in the world waits for the next login screen, or the next start; it is not downloaded twice.
 
 The box set's other windows (started with `--box-child`) neither check, download nor install add-ons: the first

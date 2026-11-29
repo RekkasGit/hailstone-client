@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Installing or removing an add-on no longer freezes the login screen while its files move: a large UI pack or tool on a slow disk could stall it for seconds. Remove and the add-on switches wait meanwhile, and a login started then waits for the install to finish.
 - An add-on that ships a file with the same name as one already in its folder that it did not put there (a hand-installed plugin's settings, say) no longer deletes that file: it is kept in `addons/kept-<time>/<name>/`.
 - An add-on manifest that gives a package larger than its kind may unpack to (64 MiB for a script or UI pack, 512 MiB for a plugin, tool or upscaler, plus room for the zip's headers) is refused before anything is downloaded, so it cannot fill the disk.
 - Hailstone's licence is the GNU GPL, version 2 only. It said "version 2 or later", but the client includes MacroQuest code, which is under version 2 only, so "or later" could not apply to it. The plugin SDK stays MIT and add-ons may still use any licence.
