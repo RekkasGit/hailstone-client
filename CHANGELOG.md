@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Saving a note on the crash report window no longer freezes the window while the report is written again.
 - Installing or removing an add-on no longer freezes the login screen while its files move: a large UI pack or tool on a slow disk could stall it for seconds. Remove and the add-on switches wait meanwhile, and a login started then waits for the install to finish.
 - An add-on that ships a file with the same name as one already in its folder that it did not put there (a hand-installed plugin's settings, say) no longer deletes that file: it is kept in `addons/kept-<time>/<name>/`.
 - An add-on manifest that gives a package larger than its kind may unpack to (64 MiB for a script or UI pack, 512 MiB for a plugin, tool or upscaler, plus room for the zip's headers) is refused before anything is downloaded, so it cannot fill the disk.
