@@ -209,14 +209,22 @@ TEST_CASE("shared_file: an ordinary-folder lock works where a private one is ref
 
 #if !defined(_WIN32)
 namespace {
-// True when this user's primary group is a user-private one: named like the user, with no other members.
+// True when this user's primary group is a user-private one: named like the user, with no other members (listed or
+// by primary group).
 bool own_group_is_private() {
     const passwd* user = ::getpwuid(::geteuid());
     const struct group* group = ::getgrgid(::getegid());
     if (!user || !group || std::string(group->gr_name) != user->pw_name) return false;
     for (char** member = group->gr_mem; member && *member; ++member)
         if (std::string(*member) != user->pw_name) return false;
-    return true;
+    const uid_t me = ::geteuid();
+    const gid_t gid = ::getegid();
+    bool shared = false;
+    ::setpwent();
+    while (const passwd* account = ::getpwent())
+        if (account->pw_uid != me && account->pw_gid == gid) shared = true;
+    ::endpwent();
+    return !shared;
 }
 }  // namespace
 
@@ -251,6 +259,18 @@ TEST_CASE("shared_file: a world-writable folder is refused for a lock") {
                                                 platform::LockFolder::Ordinary));
 }
 #endif
+
+TEST_CASE("shared_file: a user's private group has no other member, listed or by primary group") {
+    using Accounts = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
+    const Accounts alone{{0, 0}, {1000, 1000}, {1001, 1001}};
+    CHECK(platform::user_private_group("ann", 1000, "ann", 1000, {}, alone));
+    CHECK(platform::user_private_group("ann", 1000, "ann", 1000, {"ann"}, alone));
+    CHECK_FALSE(platform::user_private_group("ann", 1000, "users", 1000, {}, alone));     // not named like her
+    CHECK_FALSE(platform::user_private_group("ann", 1000, "ann", 1000, {"bob"}, alone));  // a listed member
+    // Bob's primary group is hers: a member the group's list does not show.
+    CHECK_FALSE(platform::user_private_group("ann", 1000, "ann", 1000, {}, Accounts{{1000, 1000}, {1001, 1000}}));
+    CHECK_FALSE(platform::user_private_group("", 1000, "", 1000, {}, alone));
+}
 
 TEST_CASE("shared_file: shared and exclusive locks are scoped and stable") {
     test::ScratchDir scratch("shared_lock");

@@ -48,6 +48,9 @@ struct Host {
     std::int64_t clock = 0;
     std::unique_ptr<mq::Commands> commands;
     std::unique_ptr<mq::ScriptHost> scripts;
+    // What the app's dependency gate answers (app/addon_dependency_gate.h): why a name waits, and who runs.
+    std::function<std::string(std::string_view, bool&)> blocked;
+    std::function<std::optional<std::string>(std::string_view)> addon_version;
 
     explicit Host(std::uint32_t unlisted_caps = plugin::kCapAll, plugin::WebAccess* web = nullptr,
                   std::int64_t runaway_ms = 0) {
@@ -84,6 +87,12 @@ struct Host {
         se.now_ms = [this] { return clock; };
         se.web = web;
         se.runaway_ms = runaway_ms;
+        se.start_blocked = [this](std::string_view name, bool& fresh) {
+            return blocked ? blocked(name, fresh) : std::string();
+        };
+        se.addon_version = [this](std::string_view name) {
+            return addon_version ? addon_version(name) : std::optional<std::string>();
+        };
         scripts = std::make_unique<mq::ScriptHost>(se);
     }
     ~Host() {
@@ -2752,4 +2761,52 @@ while true do mq.delay(1) end
     CHECK(found);
     CHECK(h.scripts->stop("spin"));
     h.pulses(1);
+}
+
+TEST_CASE("MQ Lua: a script whose dependency does not run waits, told once unless asked for by name") {
+    Host h;
+    h.write("app.lua", "print('app runs')\n");
+    int asked = 0;
+    bool waiting = true;
+    h.blocked = [&](std::string_view name, bool& fresh) -> std::string {
+        CHECK(name == "app");
+        fresh = ++asked == 1;
+        return waiting ? "needs buffcore, which is not running" : "";
+    };
+    std::string why;
+    CHECK_FALSE(h.scripts->run("App", {}, &why));
+    CHECK(why == "app waits: it needs buffcore, which is not running");
+    CHECK(h.printed_line("[Lua] app waits: it needs buffcore, which is not running"));
+    h.printed.clear();
+    CHECK_FALSE(h.scripts->run("app", {})); // asked by name: told again
+    CHECK(h.printed_line("[Lua] app waits: it needs buffcore, which is not running"));
+    h.printed.clear();
+    h.scripts->policy_changed({"app"}); // the rules' start: quiet once told
+    CHECK_FALSE(h.scripts->running("app"));
+    CHECK(h.printed.empty());
+    waiting = false;
+    h.scripts->policy_changed({"app"});
+    CHECK(h.scripts->running("app"));
+}
+
+TEST_CASE("MQ Lua: mq.addon gives the running add-on's version, or nil") {
+    Host h;
+    h.addon_version = [](std::string_view name) -> std::optional<std::string> {
+        if (name == "buffcore") return std::string("1.2.0");
+        if (name == "byhand") return std::string();
+        return std::nullopt;
+    };
+    h.write("ask.lua", R"lua(
+local mq = require('mq')
+print('buffcore ' .. tostring(mq.addon('buffcore')))
+print('byhand [' .. tostring(mq.addon('byhand')) .. ']')
+print('none ' .. tostring(mq.addon('none')))
+print('bad ' .. tostring(pcall(mq.addon)))
+)lua");
+    REQUIRE(h.scripts->run("ask", {}));
+    h.pulses(1);
+    CHECK(h.printed_line("buffcore 1.2.0"));
+    CHECK(h.printed_line("byhand []"));
+    CHECK(h.printed_line("none nil"));
+    CHECK(h.printed_line("bad false"));
 }

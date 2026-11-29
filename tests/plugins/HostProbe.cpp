@@ -30,6 +30,7 @@
 //   strings and effect lines after each
 //   /probecommand <name>  command_exists with the rest of the line as it is, when the host table has it
 //   /probescriptsdir  get_scripts_config_dir, when the host table has it
+//   /probeaddon <name>  addon_version for that name into 4 bytes and into 64, when the host table has it
 //   /probespellsbyname [n] name  get_spells_by_name_data_bulk for that name the same way, printed as /probespells
 //   does
 //   /<name>buf ... (the plugin's own name, lower case, so two copies loaded at once each have theirs): the bulk
@@ -97,6 +98,8 @@ static_assert(offsetof(PluginHostApi, write_chat_group) ==
 static_assert(offsetof(PluginHostApi, ui_icon) ==
               offsetof(PluginHostApi, write_chat_group) + sizeof(PluginHostApi::caps));
 static_assert(offsetof(PluginHostApi, ui_font) == offsetof(PluginHostApi, ui_icon) + sizeof(PluginHostApi::caps));
+static_assert(offsetof(PluginHostApi, addon_version) ==
+              offsetof(PluginHostApi, ui_font) + sizeof(PluginHostApi::caps));
 static_assert(offsetof(PluginHostApi, frame_section) ==
               offsetof(PluginHostApi, ui_font) + sizeof(PluginHostApi::caps));
 
@@ -917,6 +920,18 @@ void probe_scripts_dir(void*, const char*) {
     WriteChatf("[Probe] scripts dir %d %s", n, n > 0 ? dir : "");
 }
 
+void probe_addon(void*, const char* line) {
+    if (!HAILSTONE_HOST_HAS(host, addon_version)) {
+        WriteChatf("[Probe] addon: not in this client");
+        return;
+    }
+    char small[4] = "xxx", big[64] = "x";
+    const int a = host->addon_version(host->host, line, small, sizeof small);
+    const int b = host->addon_version(host->host, line, big, sizeof big);
+    const int null_name = host->addon_version(host->host, nullptr, big + 32, 32);
+    WriteChatf("[Probe] addon %d '%s' %d '%s' null %d", a, a ? small : "", b, b ? big : "", null_name);
+}
+
 // /probelendinner: run by /probelend nested through do_command, a callback inside a host call the client's thread
 // makes while this plugin lends: lend_thread refuses there (a lent thread could not call the host until it returns).
 int g_inner_lend = -1;
@@ -1314,6 +1329,7 @@ HAILSTONE_API void InitializePlugin(void) {
     AddCommand("/probespells", probe_spells, nullptr);
     AddCommand("/probecommand", probe_command, nullptr);
     AddCommand("/probescriptsdir", probe_scripts_dir, nullptr);
+    AddCommand("/probeaddon", probe_addon, nullptr);
     AddCommand("/probelend", probe_lend, nullptr);
     AddCommand("/probelendafter", probe_lend_after, nullptr);
     AddCommand("/probelendinner", probe_lend_inner, nullptr);

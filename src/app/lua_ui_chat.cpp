@@ -2278,7 +2278,7 @@ int ChatSetTextFiltersOn(lua_State* L) {
     return 0;
 }
 
-// added = hs.ChatAddTextFilter(text)   -- Hailstone: /filter name add; false for an empty text or one listed already
+// added = hs.ChatAddTextFilter(text)   -- Hailstone: /filter name add; false for an empty text, "*" alone or one listed already
 int ChatAddTextFilter(lua_State* L) {
     UiHost* h = state().host;
     std::size_t length = 0;

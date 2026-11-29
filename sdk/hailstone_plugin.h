@@ -1269,6 +1269,13 @@ typedef struct PluginHostApi {
      * client's thread or on a thread using lend_thread. Added later in ABI 4: test HAILSTONE_HOST_HAS(host, ui_font)
      * first. */
     void* (*ui_font)(void* host, int32_t kind, int32_t index);
+    /* Another add-on that runs now, a script or a compiled plugin, by name (any case): writes its installed version as
+     * its manifest gave it ("" for one put in by hand) to `out`, NUL-terminated and cut to fit, and returns 1; 0 when
+     * none of that name runs. An add-on whose manifest `requires` another starts only once that one runs and stops
+     * with it; one it only `wants` it checks here (docs/addons.md "Dependencies"). Needs no capability. Call on the
+     * client's thread or on a thread using lend_thread. Added later in ABI 4: test HAILSTONE_HOST_HAS(host,
+     * addon_version) first. */
+    int (*addon_version)(void* host, const char* name, char* out, size_t out_size);
     /* Performance. Charges `ms` milliseconds of this frame to the row "Plugin <this plugin>/<name>" of the client's
      * performance window (its Frame sections table), for work the plugin does for parts of its own: a script host's
      * scripts, say (HSMono's "e3 pulse"). The row sits inside the plugin's own "Plugin <name> pulse" or "... imgui"

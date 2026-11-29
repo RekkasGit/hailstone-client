@@ -965,6 +965,23 @@ int h_frame_section(void* h, const char* name, float ms) {
     return 1;
 }
 
+int h_addon_version(void* h, const char* name, char* out, std::size_t out_size) {
+    const Loaded& l = Loaded::of(h);
+    if (!name || !l.host->env.addon_version) return 0;
+    // An add-on's name is at most 32 bytes (addon_name_ok): a longer or unterminated one names nothing.
+    std::size_t len = 0;
+    while (len <= 32 && name[len] != '\0') ++len;
+    if (len == 0 || len > 32) return 0;
+    const auto version = l.host->env.addon_version(std::string_view(name, len));
+    if (!version) return 0;
+    if (out && out_size > 0) {
+        const std::size_t n = std::min(version->size(), out_size - 1);
+        std::memcpy(out, version->data(), n);
+        out[n] = '\0';
+    }
+    return 1;
+}
+
 // ---- ABI 2: the server extension
 
 // A struct the plugin passes for the client to fill: it gets what both know (its `size`, the client's sizeof).
@@ -3667,6 +3684,11 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
             return refuse(name + " is not loaded: you did not allow it on this server", false);
         }
     }
+    if (m.env.start_blocked) {
+        bool fresh = false;
+        if (std::string waits = m.env.start_blocked(name, fresh); !waits.empty())
+            return refuse(name + " waits: it " + waits, fresh || asker != Asker::Rules);
+    }
 
     // Load a copy of the bytes that were hashed. Never rewritten in place: another Hailstone (a box set's other
     // windows) may have this very file loaded, and changing its bytes under it crashes it. One with the right bytes
@@ -3864,6 +3886,7 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
     p.table.ui_icon = main_only<h_ui_icon>;
     p.table.ui_font = main_only<h_ui_font>;
     p.table.frame_section = main_only<h_frame_section>;
+    p.table.addon_version = main_only<h_addon_version>;
     Hooks& hooks = *m.env.hooks;
     Loaded* lp = &p;
     // Each callback runs with the plugin's capabilities and counts as the plugin being busy (no unloading under it).

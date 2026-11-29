@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <atomic>
 #include <limits>
+#include <map>
+#include <mutex>
 #include <random>
 #include <string>
 #include <string_view>
@@ -136,22 +138,40 @@ bool directory_at(const std::filesystem::path& path, bool private_leaf, UserSecu
     return ok;
 }
 #else
-// True when `gid` is the owner's own user-private group: named like the user, with no other members.
-// Most Linux distributions give every user such a group and default to umask 002, so a user's
-// own folders are group-writable even though nobody else can write to them.
+// True when `gid` is the owner's own user-private group (user_private_group). Most Linux distributions give every
+// user such a group and default to umask 002, so a user's own folders are group-writable even though nobody else can
+// write to them. The answer is kept per owner and group: the account scan reads the whole user database.
 bool private_group_of_owner(uid_t uid, gid_t gid) {
-    std::vector<char> user_buffer(16384);
-    passwd user{};
-    passwd* user_found = nullptr;
-    if (::getpwuid_r(uid, &user, user_buffer.data(), user_buffer.size(), &user_found) != 0 || !user_found) return false;
-    std::vector<char> group_buffer(16384);
-    struct group entry{};
-    struct group* group_found = nullptr;
-    if (::getgrgid_r(gid, &entry, group_buffer.data(), group_buffer.size(), &group_found) != 0 || !group_found) return false;
-    if (std::string_view(entry.gr_name) != std::string_view(user.pw_name)) return false;
-    for (char** member = entry.gr_mem; member && *member; ++member)
-        if (std::string_view(*member) != std::string_view(user.pw_name)) return false;
-    return true;
+    static std::mutex mutex;
+    static std::map<std::pair<uid_t, gid_t>, bool> known;
+    std::lock_guard lock(mutex);
+    if (auto it = known.find({uid, gid}); it != known.end()) return it->second;
+    auto answer = [&]() -> bool {
+        std::vector<char> user_buffer(16384);
+        passwd user{};
+        passwd* user_found = nullptr;
+        if (::getpwuid_r(uid, &user, user_buffer.data(), user_buffer.size(), &user_found) != 0 || !user_found)
+            return false;
+        std::vector<char> group_buffer(16384);
+        struct group entry{};
+        struct group* group_found = nullptr;
+        if (::getgrgid_r(gid, &entry, group_buffer.data(), group_buffer.size(), &group_found) != 0 || !group_found)
+            return false;
+        std::vector<std::string> members;
+        for (char** member = entry.gr_mem; member && *member; ++member) members.emplace_back(*member);
+        // Every account's primary group: another account in this group is a member gr_mem does not list. getpwent
+        // has no reentrant form everywhere; the mutex keeps this file's callers apart.
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> accounts;
+        ::setpwent();
+        while (const passwd* account = ::getpwent())
+            accounts.emplace_back(static_cast<std::uint32_t>(account->pw_uid), static_cast<std::uint32_t>(account->pw_gid));
+        ::endpwent();
+        return user_private_group(user.pw_name, static_cast<std::uint32_t>(uid), entry.gr_name,
+                                  static_cast<std::uint32_t>(gid), members, accounts);
+    };
+    const bool ok = answer();
+    known.emplace(std::make_pair(uid, gid), ok);
+    return ok;
 }
 
 bool directory_at(const std::filesystem::path& path, bool private_leaf) {
@@ -433,6 +453,15 @@ PublishResult CacheTempFile::publish(const std::filesystem::path& destination) {
 #endif
     path_.clear();
     return PublishResult::Published;
+}
+
+bool user_private_group(std::string_view user, std::uint32_t uid, std::string_view group, std::uint32_t gid,
+                        const std::vector<std::string>& members,
+                        const std::vector<std::pair<std::uint32_t, std::uint32_t>>& accounts) {
+    if (user.empty() || group != user) return false;
+    if (std::any_of(members.begin(), members.end(), [&](const std::string& m) { return m != user; })) return false;
+    return std::none_of(accounts.begin(), accounts.end(),
+                        [&](const auto& a) { return a.first != uid && a.second == gid; });
 }
 
 bool prepare_private_cache_directory(const std::filesystem::path& path) {

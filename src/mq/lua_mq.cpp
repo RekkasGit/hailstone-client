@@ -14,6 +14,7 @@
 #include <map>
 #include <sstream>
 #include <system_error>
+#include <utility>
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -438,6 +439,21 @@ int l_cmd(lua_State* L) {
         s.host->env.run(std::string(given, len));
     });
     return 0;
+}
+
+// mq.addon(name): the version of the add-on of that name that runs now ("" one put in by hand), or nil
+// (docs/addons.md "Dependencies").
+int l_addon(lua_State* L) {
+    const char* name = luaL_checkstring(L, 1);
+    const Script& s = Script::of(L);
+    const auto& version_of = s.host->env.addon_version;
+    const auto version = version_of ? version_of(name) : std::nullopt;
+    if (!version) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushlstring(L, version->data(), version->size());
+    return 1;
 }
 
 int l_gettime(lua_State* L) {
@@ -1613,7 +1629,8 @@ bool ScriptHost::Impl::open_state(Script& sc, std::string& why) {
              {"_cmd", l_cmd}, {"gettime", l_gettime}, {"_delay_ms", l_delay_ms}, {"parse", l_parse},
              {"exit", l_exit}, {"event", l_event}, {"unevent", l_unevent}, {"flushevents", l_flushevents},
              {"_next_event", l_next_event}, {"bind", l_bind}, {"unbind", l_unbind},
-             {"getAllSpawns", l_get_all_spawns}, {"_write_config", l_write_config}, {"_dry", l_dry}}) {
+             {"getAllSpawns", l_get_all_spawns}, {"_write_config", l_write_config}, {"_dry", l_dry},
+             {"addon", l_addon}}) {
         lua_pushcfunction(L, fn);
         lua_setfield(L, -2, n);
     }
@@ -1669,7 +1686,10 @@ bool ScriptHost::Impl::open_state(Script& sc, std::string& why) {
 }
 
 bool ScriptHost::run(const std::string& name, const std::vector<std::string>& args, std::string* why) {
-    return run_file(name, args, why, false);
+    const bool before = std::exchange(impl_->asked_by_name, true);
+    const bool started = run_file(name, args, why, false);
+    impl_->asked_by_name = before;
+    return started;
 }
 
 bool ScriptHost::run_file(const std::string& name, const std::vector<std::string>& args, std::string* why,
@@ -1714,6 +1734,16 @@ bool ScriptHost::run_file(const std::string& name, const std::vector<std::string
     if (caps == 0)
         return refuse(std::format("{} may not run: {} may not give it anything it would do", key,
                                   plugin::caller_name()));
+    if (m.env.start_blocked) {
+        bool fresh = false;
+        if (std::string waits = m.env.start_blocked(key, fresh); !waits.empty()) {
+            // The rules try again at each zone-in: the player hears it once, unless it was asked for by name.
+            const std::string waiting = key + " waits: it " + waits;
+            if (why) *why = waiting;
+            if (fresh || m.asked_by_name) m.say("[Lua] " + waiting);
+            return false;
+        }
+    }
 
     auto s = std::make_unique<Script>();
     Script& sc = *s;

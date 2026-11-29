@@ -91,6 +91,11 @@ option(HAILSTONE_BROWSER "Build the in-game browser's helper on CEF" ${HAILSTONE
 # The clang-cl build did not crash there; it takes the same flag.
 if(MSVC)
   string(REPLACE "/EHsc" "/EHs" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+  # Toolset 14.40 (VS 17.10) made std::mutex's constructor constexpr, and code built that way crashes in _Mtx_lock
+  # (0xc0000005 in MSVCP140.dll, before any window or log) when the system's msvcp140.dll is older than 14.40, even
+  # with a newer redistributable listed as installed (issue #250). Microsoft's switch keeps the old constructor. It is
+  # set before the dependencies so SDL3 and the rest, which share the one msvcp140.dll, are built the same way.
+  add_compile_definitions(_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
   # The Visual Studio generator hands cl.exe a project's files in one call; /MP compiles them in parallel. Ninja and
   # clang-cl compile one file per call, so it changes nothing there.
   if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
@@ -124,6 +129,7 @@ add_library(hailstone_engine STATIC
   src/core/version.cpp
   src/core/ed25519.cpp
   src/core/update_manifest.cpp
+  src/core/addon_dependency.cpp
   src/core/addon_manifest.cpp
   src/core/addon_index.cpp
   src/core/changelog.cpp
@@ -352,6 +358,7 @@ add_library(hailstone_engine STATIC
   src/app/login_token_session.cpp
   src/app/updater.cpp
   src/app/update_install.cpp
+  src/app/addon_dependency_gate.cpp
   src/app/addon_install.cpp
   src/app/addon_manager.cpp
   src/app/addon_suggest.cpp
@@ -1144,6 +1151,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/visual_surface_patch_test.cpp
     tests/bag_move_test.cpp
     tests/bard_song_animation_test.cpp
+    tests/build_settings_test.cpp
     tests/byte_io_test.cpp
     tests/env_test.cpp
     tests/sdk_old_names_test.cpp
@@ -1160,9 +1168,11 @@ if(HAILSTONE_BUILD_TESTS)
     tests/zip_read_test.cpp
     tests/http_get_test.cpp
     tests/updater_test.cpp
+    tests/addon_dependency_test.cpp
     tests/addon_manifest_test.cpp
     tests/addon_index_test.cpp
     tests/changelog_test.cpp
+    tests/addon_dependency_gate_test.cpp
     tests/addon_install_test.cpp
     tests/addon_requirements_test.cpp
     tests/connection_frontend_test.cpp

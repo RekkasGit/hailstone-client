@@ -2145,6 +2145,68 @@ TEST_CASE("Modern bag tooltip shows the carried item's remaining recast") {
     ImGui::DestroyContext(ctx);
 }
 
+TEST_CASE("Gamepad item summary shows the carried item's remaining recast") {
+    test::ScratchDir scratch("ui_pack_item_recast_gamepad_test");
+    const auto dir = scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(fs::path(__FILE__).parent_path().parent_path() / "ui" / "gamepad", dir / "gamepad",
+             fs::copy_options::recursive);
+
+    net::Item clicky;
+    clicky.id = 1002;
+    clicky.name = "Test Clicky";
+    clicky.effects[net::kEffectClick].effect = 123;
+    clicky.effects[net::kEffectClick].extra[2] = 900;
+    clicky.effects[net::kEffectClick].extra[3] = 14;
+    net::Item bag;
+    bag.id = 1001;
+    bag.name = "Test Bag";
+    bag.slot = net::ItemSlot::possessions(net::kSlotGeneral1);
+    bag.item_class = 1;
+    bag.bag_slots = 4;
+    bag.contents.push_back({0, clicky});
+    auto config = test::MockConfig::standard();
+    config.characters[0].inventory.push_back(std::move(bag));
+    test::Rig rig(std::move(config));
+    REQUIRE(rig.to_zone());
+
+    ImGuiContext* ctx = ImGui::CreateContext();
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    {
+        Session s(dir, "gamepad");
+        s.host.conn = &rig.conn;
+        lua_State* L = s.lua.state();
+        REQUIRE(luaL_dostring(L, R"(
+            test_items = dofile("lib/items.lua")
+            function test_ready()
+              local item = hs.Item(23, 0)
+              assert(item and item.name == "Test Clicky")
+              local line
+              for _, f in ipairs(test_items.facts(item)) do
+                if f[1]:match("^Ready in ") then line = f[1] end
+              end
+              return line or "none"
+            end)") == LUA_OK);
+        auto ready = [&] {
+            REQUIRE(luaL_dostring(L, "return test_ready()") == LUA_OK);
+            std::string out = lua_tostring(L, -1);
+            lua_settop(L, 0);
+            return out;
+        };
+        CHECK(ready() == "none");
+        rig.conn.set_item_recast_timer(nullptr, 150, 14);
+        CHECK(ready().starts_with("Ready in 2m "));
+        rig.conn.set_item_recast_timer(nullptr, 40, 14);
+        const std::string short_wait = ready();
+        CHECK(short_wait.starts_with("Ready in "));
+        CHECK(short_wait.find('m') == std::string::npos);
+        rig.conn.reset_all_item_recast_timers();
+        CHECK(ready() == "none");
+    }
+    ImGui::DestroyContext(ctx);
+}
+
 // Hailstone's item comparison (docs/item-compare.md): a linked item's display says what wearing it would change,
 // in both packs, and the Options switch turns it off.
 TEST_CASE("UI packs: the item display compares the item with what you wear") {

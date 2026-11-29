@@ -34,6 +34,9 @@ TEST_CASE("/filter name: add, remove, on and off answer as MacroQuest's") {
     CHECK(filter_name_command(f, "add *beams a smile at") == Lines{"Started filtering on: *beams a smile at"});
     CHECK(filter_name_command(f, "ADD *Beams A Smile At") == Lines{"Name '*Beams A Smile At' is already being filtered."});
     CHECK(filter_name_command(f, "add") == Lines{"Add what?"});
+    // Hailstone refuses a '*' alone, which would hide every game line.
+    CHECK(filter_name_command(f, "add *") == Lines{"A * alone would hide every line: add the text to look for after it."});
+    CHECK_FALSE(f.add("*"));
     CHECK(filter_name_command(f, "add   You give ") == Lines{"Started filtering on: You give "});
     CHECK(filter_name_command(f, "") ==
           Lines{"Names currently filtered:", "---------------------------", "   *beams a smile at", "   You give "});
@@ -65,6 +68,7 @@ TEST_CASE("/filter name: the texts are kept in the shared settings, read back in
     CHECK(c.get_string("chatfilter.name1") == "*beams a smile at");
     CHECK(c.get_string("chatfilter.name2") == "You receive ");
     CHECK_FALSE(c.get("chatfilter.name3")); // the third, gone with the removal
+    c.set("chatfilter.name3", "*");         // written by hand: never read, as it would hide every line
     CHECK_FALSE(c.get_bool("chatfilter.enabled", true));
     ChatTextFilters back;
     back.load(c);
@@ -101,4 +105,17 @@ TEST_CASE("/filter name: two clients of a box set each keep the other's changes"
     CHECK_FALSE(fback.enabled());
     // Config::refresh: nothing new on disk, nothing read.
     CHECK_FALSE(back.refresh());
+}
+
+TEST_CASE("/filter name: the client hides only game lines") {
+    ChatTextFilters f;
+    REQUIRE(f.add("*beams a smile at"));
+    const std::string line = "Bob beams a smile at a rat.";
+    CHECK(f.hides_game_line(line, false, false, false));
+    CHECK_FALSE(f.hides_game_line(line, true, false, false));  // a plugin's or script's own line
+    CHECK_FALSE(f.hides_game_line(line, false, true, false));  // the client's /filter reply
+    CHECK_FALSE(f.hides_game_line(line, false, false, true));  // a client-message group
+    CHECK_FALSE(f.hides_game_line("Bob waves.", false, false, false));
+    f.set_enabled(false);
+    CHECK_FALSE(f.hides_game_line(line, false, false, false));
 }

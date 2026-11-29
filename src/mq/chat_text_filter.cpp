@@ -62,7 +62,7 @@ void ChatTextFilters::read() {
         if (!v) break;
         stored_ = n;
         // MacroQuest.ini's "NOBODY" is its example's placeholder (gbWriteAllConfig), never a filter.
-        if (!v->empty() && *v != "NOBODY" &&
+        if (!v->empty() && *v != "NOBODY" && !every_line(*v) &&
             std::none_of(names_.begin(), names_.end(), [&](const std::string& s) { return iequal(s, *v); }))
             names_.push_back(*v);
     }
@@ -88,7 +88,7 @@ void ChatTextFilters::set_enabled(bool on) {
 }
 
 bool ChatTextFilters::add(std::string_view text) {
-    if (text.empty()) return false;
+    if (text.empty() || every_line(text)) return false;
     sync();
     if (std::any_of(names_.begin(), names_.end(), [&](const std::string& s) { return iequal(s, text); })) return false;
     names_.emplace_back(text);
@@ -148,6 +148,7 @@ std::vector<std::string> filter_name_command(ChatTextFilters& filters, std::stri
         }
     } else if (iequal(word, "add")) {
         if (rest.empty()) out.emplace_back("Add what?");
+        else if (ChatTextFilters::every_line(rest)) out.emplace_back("A * alone would hide every line: add the text to look for after it.");
         else if (!filters.add(rest)) out.push_back(std::format("Name '{}' is already being filtered.", rest));
         else out.push_back(std::format("Started filtering on: {}", rest));
     } else {

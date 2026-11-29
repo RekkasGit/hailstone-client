@@ -547,7 +547,7 @@ API 1.13 adds:
   is hidden from the chat windows while `on` is true.
 - `hs.UI.chat.SetTextFiltersOn(on)`, `hs.UI.chat.AddTextFilter(text)` and `hs.UI.chat.RemoveTextFilter(text)` (flat
   `hs.ChatSetTextFiltersOn`, `hs.ChatAddTextFilter` and `hs.ChatRemoveTextFilter`): `/filter name on|off`, `add` and
-  `remove`. Adding gives false for an empty text or one already listed, and removing false for one not listed (case
+  `remove`. Adding gives false for an empty text, `"*"` alone (it would hide every line) or one already listed, and removing false for one not listed (case
   ignored). The texts are shared by every character.
 
 Check `API.version.minor >= 13` (or feature-check the method) before relying on them.

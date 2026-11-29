@@ -81,6 +81,9 @@ struct ScriptHost::Impl {
     ScriptEnv env;
     plugin::Hooks::Owner owner = 0;
     std::vector<std::unique_ptr<Script>> scripts;
+    // Set while ScriptHost::run starts one by name (the player, or a script or plugin's /lua run), not the rules: a
+    // start that must wait for a dependency is then always told.
+    bool asked_by_name = false;
     std::vector<std::pair<std::string, Sha256Digest>> required;
     // What required_addons_ready answered, and what it answered from: it is asked each frame, and works it out again
     // (the policy's identity checks for each script and module) only when the rules or the running scripts change.
