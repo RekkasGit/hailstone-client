@@ -332,6 +332,10 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 - [ ] The 0x2C loader in EQGraphicsDX9.dll: the fields read past and the polygon flags word (unknowns.md, World rendering).
 
 ### Items and commerce
+- [x] **No OP_MoveItem from an inventory or bag slot while casting** (EQEmu kicks for it; docs/mechanics.md "Item moves while casting"). Tests: `tests/bag_windows_test.cpp`.
+- [ ] **Check the original's item moves while casting**: whether RoF2 refuses them and with what message (docs/unknowns.md "Item moves while casting").
+- [x] **A window per bag slot (Pack<n>, BankPack<n>, SharedBankPack<n>); a swapped bag closes its window** (docs/dev-ui.md "Pack1..10"). Tests: `tests/bag_windows_test.cpp`, `tests/inventory_bags_key_test.cpp`.
+- [ ] **Check the original's tradeskill window when its bag leaves its slot** (docs/unknowns.md "A tradeskill window whose bag left its slot").
 - [ ] **Autosplit across installations.** Read an authoritative server value when the server can distinguish it from the stock RoF2 placeholder (docs/unknowns.md).
 - [ ] **A bag sub-slot past the bag's own BagSlots.** Settle what the original does with an item placed there (docs/unknowns.md "Items, inventory and commerce"); `game::Inventory` keeps it for now.
 - [x] Evolving-item Final Result inspection: native action-4 request, ordinary read-only item reply, received progress updates and a focusable gamepad action.

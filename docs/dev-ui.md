@@ -347,7 +347,7 @@ Each entry names the window and what is particular to it; the `hs.*` calls behin
   - the side panel's Find page is Hailstone's Find window (`app/lua_ui_find.cpp`, docs/navigation.md "Find"); its NPCs button marks the listed NPCs on the map.
   - `/mapfilter` draws MQ2Map-style spawn and ground marks directly in the shared C++ map view, on the large map and minimap; there are no pack-owned filter controls.
 
-- **Bag1..36** (`bags.lua`): rows of up to five. Resizable (Hailstone's): a set size (`hud.size.Bag<n>`) fits as many slots to a row as its width holds.
+- **Pack1..10, BankPack1..24, SharedBankPack1..2** (`bags.lua`): one window per bag slot (Pack<n> is general slot 22 + n, BankPack<n> bank slot n - 1, SharedBankPack<n> shared bank slot n - 1), so a bag always opens in its slot's window, with the place, size and Esc setting it was left with; a larger bank needs only longer lists. A bag whose slot is picked up or swapped for another bag closes. Rows of up to five. Resizable (Hailstone's): a set size (`hud.size.Bag<n>`) fits as many slots to a row as its width holds.
 
 - **ExtendedTargetWnd** (`lib/xtarget.lua`, which takes a plugin's part on each row, docs/plugins.md): filled / available slots, a row for every server slot (empty ones faint) with its role unless an auto hater, six rows tall until resized. Right-click adds Hailstone's Auto expand (`hud.expand.ExtendedTargetWnd`), which grows the frame down to the last filled slot.
 
@@ -900,7 +900,7 @@ NameChangeWnd, NameChangePetWnd and NameChangeMercWnd over `net/game_connection_
 
 #### Other lua_ui files
 
-- `lua_ui_items.cpp`: InventoryWindow, Bag1..Bag36, WorldContainer (the open tradeskill object, as a container or by Experiment; the plain fallback shows only without a pack's window), LootWnd, MerchantWnd, BankWnd / BigBankWnd, TradeWnd, GiveWnd.
+- `lua_ui_items.cpp`: InventoryWindow, the bag windows (Pack<n>, BankPack<n>, SharedBankPack<n>), WorldContainer (the open tradeskill object, as a container or by Experiment; the plain fallback shows only without a pack's window), LootWnd, MerchantWnd, BankWnd / BigBankWnd, TradeWnd, GiveWnd.
 - `lua_ui_chat.cpp`: the 32 chat windows, channel routing, the chat menu and [ChatManager] keys, tabs, in the eqclient.ini user colours.
 - `lua_ui_menu.{h,cpp}`: the cascade menu (Hailstone's layout, or a server's `uifiles/default/CascadeMenu.txt`; docs/layout.md). EQMainWnd is in `lua_ui.cpp`.
 - `lua_ui_progress.cpp`: SkillsWindow, TrainWindow, AAWindow, TaskWnd, TaskSelectWnd.

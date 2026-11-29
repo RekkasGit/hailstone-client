@@ -2112,7 +2112,7 @@ TEST_CASE("Modern bag tooltip shows the carried item's remaining recast") {
         lua_State* L = s.lua.state();
         REQUIRE(luaL_dostring(L, R"(
             assert(hs.ClickSlot(23, nil, "right"))
-            assert(hs.BagSlotItem("Bag1", 0).name == "Test Clicky")
+            assert(hs.BagSlotItem("Pack1", 0).name == "Test Clicky")
             local items = dofile("lib/items.lua")
             local text = ui.Text
             ui.Text = function(t, ...)
@@ -2121,7 +2121,7 @@ TEST_CASE("Modern bag tooltip shows the carried item's remaining recast") {
             end
             ui.window("Bag tooltip test", function()
               test_ready = nil
-              items.Tooltip(hs.BagSlotItem("Bag1", 0), "Bag")
+              items.Tooltip(hs.BagSlotItem("Pack1", 0), "Bag")
             end))") == LUA_OK);
         auto seen = [&](const char* check) {
             REQUIRE(luaL_dostring(L, check) == LUA_OK);
@@ -2133,13 +2133,13 @@ TEST_CASE("Modern bag tooltip shows the carried item's remaining recast") {
         rig.conn.set_item_recast_timer(nullptr, 150, 14);
         s.frames(2);
         CHECK(seen("return test_ready and test_ready:match('^Ready in 2m %d+s$')"));
-        CHECK(seen("return hs.BagSlotItem('Bag1', 0).cooldownLeftMs > 0"));
+        CHECK(seen("return hs.BagSlotItem('Pack1', 0).cooldownLeftMs > 0"));
         rig.conn.set_item_recast_timer(nullptr, 40, 14);
         s.frames(2);
         CHECK(seen("return test_ready and test_ready:match('^Ready in %d+s$')"));
         rig.conn.reset_all_item_recast_timers();
         s.frames(2);
-        CHECK(seen("return test_ready == nil and hs.BagSlotItem('Bag1', 0).cooldownLeftMs == nil"));
+        CHECK(seen("return test_ready == nil and hs.BagSlotItem('Pack1', 0).cooldownLeftMs == nil"));
         CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
     }
     ImGui::DestroyContext(ctx);

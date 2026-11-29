@@ -1287,8 +1287,10 @@ std::optional<WindowChild> child_state(const Context& c, const Value& v, bool ro
 // Whether stock window `name` shows, from the connection's state where the window only mirrors it (MacroQuest's
 // scripts ask the UI what the client knows: ${Window[CastingWindow].Open} for "casting"). These answer with no UI
 // at all (a headless client) and agree with the stock windows' own shown() (app/lua_ui_*.cpp). pack1..pack10 are
-// TRUE while that slot holds a bag: a Hailstone bag's slots can be clicked with its window closed (/itemnotify),
-// which is what a script opens it for. Nothing for any other name.
+// MQ's container windows: with a UI (Context::window_open) its answer, whether that bag's window shows
+// (game::canonical_window: Pack<n>), as MQ's FindMQ2Window finds the container showing the bag; FALSE without a bag.
+// Without a UI, TRUE while that slot holds a bag: a Hailstone bag's slots can be clicked with its window closed
+// (/itemnotify), which is what a script opens it for. Nothing for any other name.
 std::optional<bool> game_window_open(const Context& c, std::string_view name) {
     if (!c.conn) return std::nullopt;
     const GameConnection& k = *c.conn;
@@ -1313,7 +1315,9 @@ std::optional<bool> game_window_open(const Context& c, std::string_view name) {
         std::int64_t n = 0;
         if (!parse_int(name.substr(4), n) || n < 1 || n > net::kSlotGeneral10 - net::kSlotGeneral1 + 1) return std::nullopt;
         const net::Item* it = k.inventory().at(net::ItemSlot::possessions(static_cast<std::int16_t>(net::kSlotGeneral1 + n - 1)));
-        return it && it->is_bag();
+        if (!it || !it->is_bag()) return false;
+        if (c.window_open) return std::nullopt; // the UI's: whether the bag's window shows
+        return true;
     }
     return std::nullopt;
 }

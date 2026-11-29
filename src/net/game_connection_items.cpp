@@ -535,6 +535,7 @@ void GameConnection::refresh_instrument_state() {
 bool GameConnection::move_item(const ItemSlot& from, const ItemSlot& to, std::uint32_t count) {
     // CInvSlotMgr::MoveItem @00698d80: swap locally, then tell the server. MoveItem itself plays nothing; the
     // item-moved wave belongs to its callers (item_moved_sound).
+    if (move_blocked_by_cast(from, to)) return false;
     if (!inventory_.swap(from, to)) return false;
     // Hailstone: an item this swap leaves on the cursor is the player's own pickup.
     if ((from.same(cursor_slot()) || to.same(cursor_slot())) && inventory_.cursor())
@@ -560,6 +561,17 @@ bool GameConnection::move_item(const ItemSlot& from, const ItemSlot& to, std::ui
         }
     }
     return true;
+}
+
+bool GameConnection::move_blocked_by_cast(const ItemSlot& from, const ItemSlot& to) const {
+    // Hailstone: EQEmu's Client::Handle_OP_MoveItem kicks the player ("Inventory desync") for an OP_MoveItem whose
+    // source is not the cursor (server slots 0..32, or above 39: bags, bank, world) while a spell that is not a bard
+    // song is being cast. Its OP_MoveMultipleItems has no such test. Whether the original client refuses these moves
+    // itself is not traced (docs/unknowns.md), so the client never sends one: the safe side of the server's test
+    // (any cast that is not our own bard song counts).
+    if (!spells_.casting.casting() || from.same(to) || from.same(cursor_slot())) return false;
+    const game::SpellData* s = spell_table_ ? spell_table_->get(spells_.casting.spell) : nullptr;
+    return !(s && bard_song(*s));
 }
 
 void GameConnection::item_moved_sound(SoundCue::Context context) {
@@ -624,6 +636,11 @@ void GameConnection::click_slot(const ItemSlot& slot, bool shift, bool ctrl) {
     if (!held) {
         // Pick up (step 4).
         if (!there) return;
+        if (move_blocked_by_cast(slot, cursor)) {
+            // Hailstone's own line (the original's answer, if it has one, is not traced: docs/unknowns.md).
+            chat(ChatEvent::Kind::System, "You can't pick up items while casting.");
+            return;
+        }
         if (there->stackable()) {
             // CQuantityWnd::Open(max = min(StackCount, MaxStackSize), start max, min 0, useKeys)
             // (game/quantity_dialog.h): Shift takes all, Ctrl one, a stack of one goes at once;
@@ -732,6 +749,7 @@ void GameConnection::finish_quantity(std::uint32_t quantity) {
     Item* item = inventory_.at(q.slot);
     if (!item) return;
     const ItemSlot cursor = cursor_slot();
+    if (move_blocked_by_cast(q.slot, cursor)) return; // a cast begun while the dialog was open
     if (quantity < item->stack_count) {
         // The clone goes into the cursor slot without a check (an item already there is
         // overwritten).

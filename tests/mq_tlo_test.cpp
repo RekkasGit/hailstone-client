@@ -6,6 +6,7 @@
 #include "core/build_info.h"
 #include "manual_clock.h"
 #include "game/doors.h"
+#include "game/window_notify.h"
 #include "mq/commands.h"
 #include "mq/parse.h"
 #include "plugin/hooks.h"
@@ -646,8 +647,16 @@ TEST_CASE("TLO: Group, items, Zone and the rest") {
     CHECK(f.p("${Me.FreeInventory}") == "11"); // 8 empty general slots + 3 in the bag
     CHECK(f.p("${Cursor}") == "NULL");
     CHECK(f.p("${Window[InventoryWindow].Open} ${Window[BankWnd].Open}") == "TRUE FALSE");
-    // pack1..10: TRUE while the slot holds a bag (its slots work with the window closed).
+    // pack1..10 are MQ's container windows: with a UI, TRUE only while the bag's window (Pack<n>) shows; FALSE
+    // without a bag. Without a UI, TRUE while the slot holds a bag (its slots work with the window closed).
+    CHECK(f.p("${Window[pack2].Open} ${Window[pack1].Open} ${Window[pack11].Open}") == "FALSE FALSE FALSE");
+    f.ctx.window_open = [](std::string_view w) {
+        return w == "InventoryWindow" || game::canonical_window(w) == "Pack2" || game::canonical_window(w) == "Pack1";
+    };
+    CHECK(f.p("${Window[pack2].Open} ${Window[PACK2].Open} ${Window[pack1].Open}") == "TRUE TRUE FALSE");
+    f.ctx.window_open = nullptr;
     CHECK(f.p("${Window[pack2].Open} ${Window[pack1].Open} ${Window[pack11].Open}") == "TRUE FALSE FALSE");
+    f.ctx.window_open = [](std::string_view w) { return w == "InventoryWindow"; };
     CHECK(f.p("${EverQuest.GameState} ${EverQuest.Server}") == "INGAME TestServer");
     // MacroQuest.Path[config] is the scripts' settings folder; MQ's other names stay NULL until settled.
     CHECK(f.p("${MacroQuest.Path[config]}") == "NULL"); // no folder given

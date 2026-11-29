@@ -539,8 +539,11 @@ client):
 - `TradeWnd` (with a player), `GiveWnd` (with an NPC);
 - `ConfirmationDialogBox`, `LargeDialogWindow`, `TaskSelectWnd`, `RespawnWnd`, `ProgressionSelectionWnd`,
   `TaskTemplateSelectWnd`;
-- `pack1`..`pack10`: TRUE while that slot holds a bag. A Hailstone bag's slots can be clicked with its window closed,
-  which is what a script opens it for.
+- `pack1`..`pack10`, as MacroQuest's: the window of the bag in that general slot (`Pack1`..`Pack10`), TRUE while it
+  shows, FALSE without a bag or with its window closed. With no UI loaded, TRUE while the slot holds a bag (its
+  slots can be clicked with the window closed, which is what a script opens it for).
+- `bank1`..`bank24` (the window of the bag in that bank slot, `BankPack<n>`) and `enviro` (the open world container's,
+  `WorldContainer`), as MacroQuest's. `/notify` takes these names too.
 
 Any other name asks the client's stock windows (their own open state, kept whether or not anything is drawn), and
 is FALSE for a window the client does not have.
@@ -1230,7 +1233,7 @@ send a request. `OpenTask` changes the journal selection and visibility, not tas
 | ClickSlot | (slot, bagSlot\|nil, "left"\|"leftheld"\|"right"\|phase [, outside]) → ok | Game slot logic: pick up, drop, swap, split, use | actions |
 | HasSlot | (slot, bagSlot\|nil) → bool | ClickSlot can act there now: in game, a possessions slot 0..33, and with bagSlot a place inside the bag that general slot holds (empty places count) | — |
 | SlotItem | (name, child) → item\|nil | Item in a window's item slot (loot, bank, trade…; `MerchantWnd` `ItemList:<row>` a merchant's row, `ItemDisplayWindow` `Hailstone_Item` the shown item) | — |
-| BagInfo | (bagWindow) → name, slots, combine, where, slot \| nil | "Bag1".."Bag36" or "WorldContainer". where: "inventory", "bank" or "other" | — |
+| BagInfo | (bagWindow) → name, slots, combine, where, slot \| nil | "Pack1".."Pack10" (general slots 23..32), "BankPack1".."BankPack24", "SharedBankPack1".."SharedBankPack2" or "WorldContainer". where: "inventory", "bank" or "other" | — |
 | BagSlotItem | (bagWindow, index) → item\|nil | Item in a bag slot (0-based) | — |
 | BagSlotClick | (bagWindow, index [, button [, outside]]) → ok | Slot logic on a bag slot | actions |
 | PlaceClick | (place, "left"\|"open") → ok | Slot logic at a place string "i:29:3" / "b:0:2" | actions |

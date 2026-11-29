@@ -442,7 +442,7 @@ TEST_CASE("hs API: slots, indexes and combo choices past their range are refused
         CHECK(run(L, "hs.ListClick('LFGuildWnd', 'GSFP_SearchResultList', 4294967296, 'left', math.mininteger, "
                      "math.maxinteger) hs.PickUp('ActionsWindow', 'AMP_WhoButton', math.mininteger) "
                      "hs.CascadeClick(math.mininteger, math.maxinteger) return 'ok'") == "ok");
-        CHECK(run(L, "return hs.BagSlotItem('Bag1', 4294967296)") == "nil");
+        CHECK(run(L, "return hs.BagSlotItem('Pack1', 4294967296)") == "nil");
         lua_close(L);
     }
     ImGui::DestroyContext(ctx);

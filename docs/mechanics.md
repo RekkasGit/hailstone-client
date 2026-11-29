@@ -790,6 +790,15 @@ Auto button):
 Each top-up is OP_MoveItem {cursor, slot, count moved}, which EQEmu's SwapItem merges; the last move is a whole one
 (count 0). Without a free slot what is left stays on the cursor, and `/autoinventory` says eqstr 5290.
 
+#### Item moves while casting
+
+Hailstone's (`GameConnection::move_blocked_by_cast`): while a spell is being cast that is not the player's own bard
+song (`bard_song`), no OP_MoveItem goes out from a slot other than the cursor. EQEmu's `Handle_OP_MoveItem` kicks a
+player for one ("Inventory desync": a source of server slot 0..32 or above 39 while `spellend_timer` runs and the spell
+is not a bard song). A pickup says "You can't pick up items while casting."; a split, a stack merge or a move made for
+the player (sort, scripts) does nothing. A drop or swap from the cursor goes on, as does OP_MoveMultipleItems, which
+EQEmu does not test. Whether the original refuses these moves is not confirmed (docs/unknowns.md).
+
 #### Server moves
 
 - `plan_move_item_apply`: a server OP_MoveItem moves only Possessions <-> Possessions: a swap, MoveItemCount onto a

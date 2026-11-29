@@ -3279,8 +3279,11 @@ private:
     void forget_group_vital(std::uint32_t spawn_id);
     void note_pet_spawn(const game::Spawn& s);
     void forget_pet_spawn(std::uint32_t spawn_id);
-    // False when the inventory refused the swap (nothing moved, nothing sent).
+    // False when the inventory refused the swap, or move_blocked_by_cast refused it (nothing moved, nothing sent).
     bool move_item(const ItemSlot& from, const ItemSlot& to, std::uint32_t count);
+    // Hailstone: an OP_MoveItem out of any slot but the cursor while a spell that is not a bard song is being cast,
+    // which EQEmu's zone answers by kicking the player (see the definition).
+    bool move_blocked_by_cast(const ItemSlot& from, const ItemSlot& to) const;
     // The item-moved wave 0x92 (game::kSoundItemMoved), 2D: queued by the callers that play it in the original.
     // `context`: ItemWorn when the move touched a worn slot (worn_context), given by each caller.
     void item_moved_sound(SoundCue::Context context = SoundCue::Context::None);

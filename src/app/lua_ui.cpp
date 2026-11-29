@@ -974,14 +974,14 @@ int ReplaceWindow(lua_State* L) {
     bool shown = w && (m.host.ui_ready || w->pre_game()) && w->shown(m.host);
     lua_pushboolean(L, shown);
     // Windows made from one screen several times: the chat windows ("Chat1".."Chat32", ChatWindow) and the
-    // containers ("Bag1".."Bag36", ContainerWindow; each further one 20 pixels down and right: where CContainerMgr
-    // puts a bag that has no saved place is not known, docs/unknowns.md).
+    // containers (Pack<n>, BankPack<n>, SharedBankPack<n>: ContainerWindow; each further one in that list 20 pixels
+    // down and right: where CContainerMgr puts a bag that has no saved place is not known, docs/unknowns.md).
     std::string_view screen = name;
     int cascade = 0;
     if (name.rfind("Chat", 0) == 0 && name.size() > 4 && std::isdigit(static_cast<unsigned char>(name[4]))) screen = "ChatWindow";
-    if (name.rfind("Bag", 0) == 0 && name.size() > 3 && std::isdigit(static_cast<unsigned char>(name[3]))) {
+    if (const int place = bag_window_place(name); place >= 0) {
         screen = "ContainerWindow";
-        cascade = (std::atoi(name.c_str() + 3) - 1) * 20;
+        cascade = place * 20;
     }
     // The item displays ("ItemDisplayWindow", "ItemDisplayWindow#2" ..): CItemDisplayManager::CreateWindowInstance
     // @006a1ae0 moves each new one 20 pixels down and right per display made before it, then loads its UI ini place.
@@ -1861,8 +1861,9 @@ int SlotItem(lua_State* L) {
 }
 
 // name, slots, combine, where = hs.BagInfo(bagWindow)   -- the bag's name, how many slots its window has, whether it
-// is a tradeskill container, where it is ("inventory", "bank", "other") and its slot there; bagWindow "Bag1".."Bag36"
-// or "WorldContainer" (the open tradeskill object in the zone)
+// is a tradeskill container, where it is ("inventory", "bank", "other") and its slot there; bagWindow "Pack1".."Pack10"
+// (general slots 23..32), "BankPack1".."BankPack24", "SharedBankPack1".."SharedBankPack2" or "WorldContainer" (the
+// open tradeskill object in the zone)
 int BagInfo(lua_State* L) {
     auto& m = Impl::of(L);
     StockWindow* w = m.window(luaL_checkstring(L, 1));
@@ -1907,7 +1908,7 @@ const char* mode_name(net::GameConnection::ItemJobMode m) {
                              : "sort";
 }
 
-// err = hs.SortItems(where, mode [, options])   -- where: "inventory", "bank" or a bag window ("Bag3"); mode: "sort",
+// err = hs.SortItems(where, mode [, options])   -- where: "inventory", "bank" or a bag window ("Pack3"); mode: "sort",
 // "stack" (fill partial stacks from the later ones) or "tidy" (items into their filtered bags); options: { locked =
 // { place, ... } (left alone), filters = { [bag place] = category } (hs.Item's category names) }. nil when it started
 // (or had nothing to do), else why not
@@ -3254,7 +3255,7 @@ void UiApi::load_layout(const std::filesystem::path& defaults, const std::filesy
     m.last_shown.clear();
     for (auto& w : m.windows) {
         const std::string& name = w->screen();
-        if (name.rfind("Bag", 0) == 0) continue;
+        if (is_bag_window(name)) continue;
         const ui::WindowIniInfo& info = m.ini_info(name);
         if (!(info.flags & 0x100)) continue;
         w->set_shown(m.host, m.layout.shown(info).value_or((info.flags & 0x200) != 0)); // bInitVisibility
