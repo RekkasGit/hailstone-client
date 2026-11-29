@@ -759,6 +759,7 @@ void ClientApp::update_player(float dt) {
             if (const game::Spawn* me = conn_->world().player())
                 nf.levitating = me->local_fly_mode == 2 || me->local_fly_mode == 5; // (its own movement's mode)
             nf.head_under = assets::is_water_type(motion_head_wet_);
+            nf.velocity = last_velocity_;
             nf.air = movement_.max_air_supply() > 0
                          ? std::clamp(static_cast<float>(movement_.air_supply()) / static_cast<float>(movement_.max_air_supply()),
                                       0.0f, 1.0f)

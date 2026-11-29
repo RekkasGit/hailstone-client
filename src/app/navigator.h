@@ -95,6 +95,7 @@ public:
         bool levitating = false; // fly mode 2 or 5: a point below is reached across (PathFollower::set_levitating)
         bool head_under = false; // the eyes are under water (HeadWet): no air
         float air = 1.0f;      // the air left, of the most (1 when unknown)
+        glm::vec3 velocity{0.0f}; // the body's last velocity (units per physics tick): for the trace alone
     };
     // Once a frame: what to steer (inactive: leave the movement alone).
     nav::SteerOutput frame(const Frame& f);
@@ -158,6 +159,10 @@ public:
     void unstick(std::string_view why) override;
     std::string afollow(std::uint32_t id, const nav::AFollowOptions& options) override;
     void afollow_off(std::string_view why) override;
+    void set_afollow_trace(bool on) override;
+    bool afollow_trace() const override { return trace_; }
+    // The trace's line at most this often, but at once when the mode, the walk's corner, a jump or a strafe changes.
+    static constexpr double kTraceSeconds = 0.2;
     // /afollow's trail: a point each time the spawn has moved this far from the last (MQ2AdvPath's spacing); a move
     // further than kAFollowWarp from one frame to the next is a warp (a gate, a summon, a teleporter), not a walk.
     static constexpr float kAFollowSpacing = 5.0f;
@@ -247,6 +252,8 @@ private:
     // /afollow holding near enough across: swimming, up or down on the spot to the spawn's depth (inactive when at
     // it, or the spawn is not in the water); levitating, the move-down key while the spawn is lower.
     nav::SteerOutput afollow_depth(const Frame& f) const;
+    // set_afollow_trace's line for this frame, when one is due.
+    void trace_frame(const Frame& f, const nav::SteerOutput& out);
     // A walk, /stick or /afollow that needs to move a player who sits stands them up (SteerOutput::stand), as MQ2Nav
     // and MQ2MoveUtils, which move by the forward key, do with Allow Auto Stand on; asked at most once a second, so
     // a stand the game refuses (mesmerized) is not sent every frame.
@@ -320,6 +327,13 @@ private:
     bool paused_ = false;
     double stand_asked_at_ = -1e9; // when stand_up last asked (Frame::now)
     bool overlay_ = false;
+    // The trace (set_afollow_trace): what afollow_frame did this frame (a literal), and what the last line showed.
+    bool trace_ = false;
+    std::string_view afollow_mode_ = "walk";
+    std::string_view trace_mode_;
+    std::size_t trace_next_ = 0;
+    int trace_strafe_ = 0;
+    double trace_at_ = -1e9;
     glm::vec3 feet_{0.0f};
     double now_ = 0.0;
     double replan_at_ = 0.0;

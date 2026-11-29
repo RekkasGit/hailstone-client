@@ -1,7 +1,9 @@
 #include "app/navigator.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <ctime>
 #include <format>
 #include <system_error>
 
@@ -501,7 +503,9 @@ float Navigator::afollow_left(const glm::vec3& feet) const {
 // it warped, and the player waits there until it warps too, or the spawn comes within kAFollowWarp. Hailstone's
 // choices: what MQ2AdvPath does in each case is only a guide.
 nav::SteerOutput Navigator::afollow_frame(const Frame& f) {
+    afollow_mode_ = "walk";
     if (f.player_input) {
+        afollow_mode_ = "keys";
         afollow_off("You are no longer following anything.");
         return {};
     }
@@ -533,8 +537,14 @@ nav::SteerOutput Navigator::afollow_frame(const Frame& f) {
             a.dirty = true;
         }
     }
-    if (paused_) return {};
-    if (!f.can_move && !f.sitting) return {};
+    if (paused_) {
+        afollow_mode_ = "paused";
+        return {};
+    }
+    if (!f.can_move && !f.sitting) {
+        afollow_mode_ = "cannot move";
+        return {};
+    }
     // A point near the feet further along (the spawn came back past the player) cuts off the loop before it; never
     // across a warp.
     {
@@ -543,6 +553,9 @@ nav::SteerOutput Navigator::afollow_frame(const Frame& f) {
         for (std::size_t i = 1; i < look && a.trail[i].after_warp == a.trail.front().after_warp; ++i)
             if (glm::length(glm::vec2(a.trail[i].at - f.feet)) <= 3.0f) near = i;
         if (near) {
+            if (trace_)
+                log::info("afollow trace: trail cut by {} (a later point within 3 across of the feet, {:.1f} under it)",
+                          *near, f.feet.z - a.trail[*near].at.z);
             a.trail.erase(a.trail.begin(), a.trail.begin() + static_cast<std::ptrdiff_t>(*near));
             a.dirty = true;
         }
@@ -561,6 +574,7 @@ nav::SteerOutput Navigator::afollow_frame(const Frame& f) {
             for (TrailPoint& p : a.trail) p.after_warp = false;
             a.dirty = true;
         } else {
+            afollow_mode_ = "wait warp";
             a.waiting_warp = true;
             if (goal_.kind != GoalKind::None) {
                 follower_.stop();
@@ -573,9 +587,13 @@ nav::SteerOutput Navigator::afollow_frame(const Frame& f) {
     const float left = afollow_left(f.feet);
     const float want = a.leader_gone || warp_ahead ? 1.0f : a.options.distance;
     // Sitting: stood up only to go after it; near enough, left sitting (a player meditating at the leader's side).
-    if (!f.can_move) return a.trail.empty() || left <= want ? nav::SteerOutput{} : stand_up(f);
+    if (!f.can_move) {
+        afollow_mode_ = "sitting";
+        return a.trail.empty() || left <= want ? nav::SteerOutput{} : stand_up(f);
+    }
     if (a.trail.empty() || left <= want) {
         if (a.leader_gone) {
+            afollow_mode_ = "gone";
             afollow_off(std::format("[AFollow] {} is gone.", a.label));
             return {};
         }
@@ -583,7 +601,9 @@ nav::SteerOutput Navigator::afollow_frame(const Frame& f) {
             follower_.stop();
             goal_ = {};
         }
-        return afollow_depth(f);
+        nav::SteerOutput held = afollow_depth(f);
+        afollow_mode_ = held.vertical_only ? "hold depth" : held.move_down ? "hold sink" : "hold";
+        return held;
     }
     // The walk: the trail up to a warp, finished where the distance to the spawn is reached (its gap from the trail's
     // last point taken off).
@@ -607,6 +627,7 @@ nav::SteerOutput Navigator::afollow_frame(const Frame& f) {
         g.distance = arrive;
         g.point = pts.back();
         g.via.assign(pts.begin(), pts.end() - 1);
+        afollow_mode_ = "walk start";
         const std::string err = begin(std::move(g));
         if (!afollow_) return {};
         if (!err.empty()) {
@@ -622,9 +643,11 @@ nav::SteerOutput Navigator::afollow_frame(const Frame& f) {
         const bool grows = in_trail != pts.end() && follower_.state() == nav::FollowState::Moving &&
                            static_cast<std::size_t>(pts.end() - in_trail) >= fp.size() - follower_.next();
         if (grows) {
+            afollow_mode_ = "walk grow";
             const auto have = static_cast<std::ptrdiff_t>(fp.size() - follower_.next());
             follower_.extend(std::vector<glm::vec3>(in_trail + have, pts.end()));
         } else {
+            afollow_mode_ = "walk replan";
             goal_.point = pts.back();
             goal_.via.assign(pts.begin(), pts.end() - 1);
             plan(f.feet);
@@ -682,6 +705,74 @@ nav::SteerOutput Navigator::afollow_depth(const Frame& f) const {
     out.pitch = pitch;
     out.vertical_only = true;
     return out;
+}
+
+void Navigator::set_afollow_trace(bool on) {
+    trace_ = on;
+    trace_mode_ = {};
+    trace_at_ = -1e9;
+    log::info("afollow trace: {}", on ? "on" : "off");
+}
+
+// One line: when (the local wall clock, so the logs of several clients line up; and the frame's own clock), what the
+// navigation did, the player's own place and motion, and while following, the spawn, the trail, the walk's next
+// corner and the steering. Heights are feet; yaw and pitch in degrees; "across" is flat distance.
+void Navigator::trace_frame(const Frame& f, const nav::SteerOutput& out) {
+    const std::string_view mode = afollow_ ? afollow_mode_
+                                  : stick_ ? std::string_view("stick")
+                                  : goal_.kind != GoalKind::None ? std::string_view("nav")
+                                                                 : std::string_view("idle");
+    const bool walking = goal_.kind != GoalKind::None && follower_.next() < follower_.points().size();
+    const std::size_t next = walking ? follower_.next() : 0;
+    const bool changed = mode != trace_mode_ || next != trace_next_ || out.jump || out.strafe != trace_strafe_;
+    if (!changed && f.now - trace_at_ < kTraceSeconds) return;
+    trace_mode_ = mode;
+    trace_next_ = next;
+    trace_strafe_ = out.strafe;
+    trace_at_ = f.now;
+    constexpr float kDeg = 180.0f / 3.14159265f;
+    // Local time, as E3's own chat stamps it.
+    const auto wall = std::chrono::system_clock::now();
+    const std::time_t tt = std::chrono::system_clock::to_time_t(wall);
+    char clock[16] = "?";
+    if (const std::tm* tm = std::localtime(&tt)) std::strftime(clock, sizeof clock, "%H:%M:%S", tm);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(wall.time_since_epoch()).count() % 1000;
+    std::string line = std::format(
+        "afollow trace: {}.{:03} t={:.3f} {} feet=({:.1f}, {:.1f}, {:.1f}) v=({:.2f}, {:.2f}, {:.2f}) swim={:d} "
+        "head_under={:d} air={:.0f} lev={:d}",
+        clock, ms, f.now, mode, f.feet.x, f.feet.y, f.feet.z, f.velocity.x, f.velocity.y, f.velocity.z, f.swimming,
+        f.head_under, f.air * 100.0f, f.levitating);
+    if (afollow_) {
+        const AFollow& a = *afollow_;
+        if (const game::Spawn* s = afollow_current() ? env_.spawn(a.spawn) : nullptr) {
+            const glm::vec3 at = afollow_feet(*s);
+            line += std::format(" | leader=({:.1f}, {:.1f}, {:.1f}) drawn_z={:.1f} fly={} across={:.1f} dz={:.1f} "
+                                "wet={:d}",
+                                at.x, at.y, at.z, s->position.z - s->heights.avatar_height, s->fly_mode,
+                                glm::length(glm::vec2(at - f.feet)), at.z - f.feet.z, wet_point(at));
+        } else {
+            line += " | leader gone";
+        }
+        line += std::format(" | left={:.1f} want={:.1f} trail={}", afollow_left(f.feet), a.options.distance,
+                            a.trail.size());
+        if (!a.trail.empty())
+            line += std::format(" first=({:.1f}, {:.1f}, {:.1f})", a.trail.front().at.x, a.trail.front().at.y,
+                                a.trail.front().at.z);
+    }
+    if (walking) {
+        static constexpr std::string_view kStates[] = {"idle", "moving", "arrived", "needs path", "failed"};
+        const glm::vec3& c = follower_.points()[next];
+        const glm::vec3 along = follower_.ahead(f.feet, kSwimAhead);
+        line += std::format(" | next={}/{} corner=({:.1f}, {:.1f}, {:.1f}) across={:.1f} dz={:.1f} wet={:d} "
+                            "along_dz={:.1f} arrive={:.1f} {}{}",
+                            next, follower_.points().size(), c.x, c.y, c.z, glm::length(glm::vec2(c - f.feet)),
+                            c.z - f.feet.z, wet_point(c), along.z - f.feet.z, follower_.arrive_distance(),
+                            kStates[static_cast<std::size_t>(follower_.state())], follower_.stuck() ? " stuck" : "");
+    }
+    line += std::format(" | steer active={:d} yaw={:.0f} pitch={} fwd={:d} vonly={:d} down={:d} jump={:d} strafe={}",
+                        out.active, out.yaw * kDeg, out.pitch ? std::format("{:.0f}", *out.pitch * kDeg) : "-",
+                        out.forward, out.vertical_only, out.move_down, out.jump, out.strafe);
+    log::info("{}", line);
 }
 
 float Navigator::stick_distance() const {
@@ -1141,9 +1232,9 @@ nav::SteerOutput Navigator::frame(const Frame& f) {
     now_ = f.now;
     follower_.set_levitating(f.levitating && !f.swimming); // (in water, the swim's own pitch takes it there)
     if (zone_) zone_->update(f.feet);
-    if (stick_) return stick_frame(f);
-    if (afollow_) return afollow_frame(f);
-    return walk_frame(f);
+    nav::SteerOutput out = stick_ ? stick_frame(f) : afollow_ ? afollow_frame(f) : walk_frame(f);
+    if (trace_) trace_frame(f, out);
+    return out;
 }
 
 nav::SteerOutput Navigator::stand_up(const Frame& f) {

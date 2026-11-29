@@ -1424,6 +1424,44 @@ TEST_CASE("nav: /afollow takes a levitating spawn's height from its updates, not
     CHECK(frame({20, 80, 20}).move_down);
 }
 
+TEST_CASE("nav: /afollow debug's trace logs the player's own place, and while following the spawn and the walk") {
+    hailstone::test::ScratchDir logs("afollow_trace");
+    const std::filesystem::path log_file = logs.path() / "trace.log";
+    auto logged = [&] {
+        log::close_file();
+        std::ifstream in(log_file);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        REQUIRE(log::open_file(log_file));
+        return text;
+    };
+    REQUIRE(log::open_file(log_file));
+    StickHarness h;
+    h.nav.zone_loaded(h.collision, nullptr, {});
+    // Off: nothing.
+    h.frame();
+    CHECK(logged().find("afollow trace: ") == std::string::npos);
+    // On, following nothing (a leader's own log): its place.
+    h.nav.set_afollow_trace(true);
+    CHECK(h.nav.afollow_trace());
+    h.frame();
+    CHECK(logged().find(" idle feet=(20.0, 20.0, 0.0)") != std::string::npos);
+    // Following: the spawn, the trail, the walk's corner and the steering.
+    REQUIRE(h.nav.afollow(7, {5.0f, true}).empty());
+    for (int i = 0; i < 20; ++i) {
+        h.mob.position.y += 0.5f;
+        h.frame();
+    }
+    const std::string text = logged();
+    CHECK(text.find(" | leader=(20.0, ") != std::string::npos);
+    CHECK(text.find(" want=5.0 trail=") != std::string::npos);
+    CHECK(text.find(" | next=") != std::string::npos);
+    CHECK(text.find(" | steer active=1 ") != std::string::npos);
+    h.nav.set_afollow_trace(false);
+    CHECK_FALSE(h.nav.afollow_trace());
+    CHECK(logged().find("afollow trace: off") != std::string::npos);
+    log::close_file();
+}
+
 TEST_CASE("nav: /afollow waits where the spawn warped, and goes on once the player warps too") {
     StickHarness h;
     h.nav.zone_loaded(h.collision, nullptr, {});
@@ -1488,6 +1526,9 @@ struct FakeNav : nav::NavControl {
         return {};
     }
     void afollow_off(std::string_view) override { calls.push_back({"afollow_off"}); }
+    bool trace = false; // set_afollow_trace's
+    void set_afollow_trace(bool on) override { trace = on; }
+    bool afollow_trace() const override { return trace; }
     void stop(std::string_view) override { calls.push_back({"stop"}); }
     void set_paused(bool p) override { paused = p; }
     nav::NavStatus status() const override {
@@ -2028,6 +2069,22 @@ TEST_CASE("nav: /afollow's words, as E3 sends them, and the AdvPath TLO") {
     CHECK(h.printed.back().starts_with("[AFollow]"));
     h.run("/afollow sideways");
     CHECK(h.printed.back().starts_with("Usage: /afollow"));
+    // debug: the trace, on and off, switched alone; it starts no follow.
+    const std::size_t before_debug = h.nav.calls.size();
+    h.run("/afollow debug");
+    CHECK(h.nav.trace);
+    CHECK(h.printed.back().starts_with("[AFollow] Debug trace on"));
+    h.run("/afollow debug");
+    CHECK_FALSE(h.nav.trace);
+    h.run("/afollow debug on");
+    h.run("/afollow debug on");
+    CHECK(h.nav.trace);
+    h.run("/afollow debug off");
+    CHECK_FALSE(h.nav.trace);
+    CHECK(h.printed.back() == "[AFollow] Debug trace off.");
+    h.run("/afollow debug maybe");
+    CHECK(h.printed.back() == "Usage: /afollow debug [on|off]");
+    CHECK(h.nav.calls.size() == before_debug);
     CHECK(h.nav.calls.size() == n);
     h.run("/afollow off");
     n = h.nav.calls.size();

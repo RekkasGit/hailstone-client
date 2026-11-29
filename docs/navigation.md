@@ -419,6 +419,19 @@ spawn, `/afollow off` stops, `/afollow pause` and `unpause` hold and release it.
 and `door` / `nodoor` (whether it opens doors in its way; `door` at first) are kept for the follows after them, and
 each also starts a follow of the target (E3 sends `/afollow on nodoor <distance>`). `/afollow help` lists them.
 
+`/afollow debug [on|off]` (Hailstone's; alone, it switches) writes a trace to the log, `afollow trace:` lines, five
+times a second and at once when the mode, the walk's next corner, a jump or a strafe changes. Each line has the local
+time to the millisecond (as E3 stamps its chat) and the frame's own clock, what the navigation is doing (`idle`,
+`nav`, `stick`, or for a follow `walk`, `walk start`, `walk grow`, `walk replan`, `hold`, `hold depth`, `hold sink`,
+`wait warp`, `paused`, `sitting`, `cannot move`), the player's feet, velocity (units per physics tick), swimming, head
+under water, air and levitation. While following it adds the spawn's feet as the trail takes them (`leader`, the height
+from its updates) and as drawn (`drawn_z`), its fly mode, how far it is across and in height and whether it is in the
+water; the trail's length left, the distance and the trail's points; the walk's next corner (its index, how far across
+and in height, in the water or not, the height of the point a little on that the swim pitches at, the arrival distance,
+the follower's state and whether it is stuck); and the steering (yaw and pitch in degrees, forward, up or down only,
+move-down, jump, strafe). A trail cut short by a later point near the feet is logged as well. Switched on for the
+leader too (it follows nothing), its own place goes in its log, so the two can be laid side by side. Not saved.
+
 `${AdvPath}` (TRUE), `.Active` (TRUE), `.State` (1 following, else 0), `.Status` (0 off, 1 on, 2 paused),
 `.Following`, `.Paused`, `.WaitingWarp`, `.Waypoints` (the trail's points left), `.Length` (its flat length, with the
 gap to the spawn), `.Monitor` (the spawn followed); `.Playing` and `.Recording` are FALSE. Not yet: MQ2AdvPath's
