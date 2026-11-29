@@ -2,6 +2,7 @@
 
 #include "game/doors.h"
 
+#include "game/clicks.h"
 #include "game/collision_callbacks.h"
 #include "game/mechanics/switches.h"
 
@@ -257,12 +258,14 @@ bool door_blocks_movement(const Door& d) {
     return door_has_actor(d) && collision_filter_movement(f, false) != 0;
 }
 
-bool door_can_be_used(const Door& d) {
+bool door_can_be_used(const Door& d, std::optional<std::int32_t> player_skill) {
     if (d.type == 0x36 || d.type == 0x37 || d.type == 0x38 || !d.usable || !d.visible) return false;
     if (d.type == 0x9e) return true; // a book (OP_ReadBook in the original)
-    // GetSwitchDamage is 0 for every type in RoF2 records without trap data.
-    bool moving = d.state == kSwitchOpening || d.state == kSwitchClosing;
-    if (d.type != 0x9d && moving) return false;
+    // EQSwitch::UseSwitch tests GetSwitchDamage before rejecting moving switches.
+    const bool trap = switch_damage(d.type) != 0;
+    const bool moving = d.state == kSwitchOpening || d.state == kSwitchClosing;
+    if (moving && !trap && d.type != 0x9d) return false;
+    if (trap && player_skill && *player_skill < 1) return false;
     if (d.state == kSwitchOpen && d.param == -2) return false;
     return true;
 }

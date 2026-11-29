@@ -1073,6 +1073,68 @@ TEST_CASE("mock server: a portcullis moves only on the zone's door packets") {
     CHECK(door.z == gate.z);
 }
 
+TEST_CASE("mock server: a moving environmental trap can be disarmed and rearmed by the zone") {
+    constexpr std::uint8_t trap_types[] = {130, 140}; // swinging axe and crushing block
+    for (auto type : trap_types) {
+        CAPTURE(type);
+        ManualClock clock;
+        auto options = quick_options();
+        options.session.clock = clock.source();
+        Rig rig(MockConfig::standard(), options);
+        auto& conn = rig.conn;
+        auto& server = rig.server;
+        REQUIRE(rig.to_zone());
+        clock.hold();
+        const auto at = conn.world().player()->position;
+        DoorRecord trap;
+        trap.door_id = 3;
+        trap.name = "TESTTRAP";
+        trap.open_type = type;
+        trap.state_at_spawn = game::kSwitchOpen;
+        trap.invert_state = game::kSwitchOpen;
+        trap.x = at.y;
+        trap.y = at.x;
+        trap.z = at.z;
+        server.zone.send_reliable(encode_spawn_doors({trap}));
+        REQUIRE(rig.until([&] { return conn.door(trap.door_id) != nullptr; }));
+        const auto& door = *conn.door(trap.door_id);
+        clock.advance(100ms);
+        rig.step();
+        REQUIRE(door.state == game::kSwitchOpening);
+
+        CHECK_FALSE(conn.click_door(trap.door_id, 0.0f, -1, 0));
+        REQUIRE(conn.click_door(trap.door_id, 0.0f, -1, 1));
+        REQUIRE(rig.until([&] { return MockEqServer::count(server.zone_log, Op::ClickDoor) == 1; }));
+        const auto sent = std::find_if(server.zone_log.begin(), server.zone_log.end(),
+                                       [](const AppPacket& p) { return is_op(p, Op::ClickDoor); });
+        const auto click = decode_click_door(*sent);
+        REQUIRE(click);
+        CHECK(click->door_id == trap.door_id);
+        CHECK(click->player_id == conn.world().player_id);
+        CHECK(click->item_id == 0xffffffffu);
+        CHECK(click->pick_skill == 1);
+
+        server.zone.send_reliable(encode(MoveDoor{trap.door_id, game::kSwitchTriggered}));
+        REQUIRE(rig.until([&] { return conn.door_moves_seen() == 1; }));
+        const float z = door.z;
+        const float angle = door.door_angle;
+        for (int i = 0; i < 30; ++i) {
+            clock.advance(500ms);
+            rig.step();
+        }
+        CHECK(door.state == game::kSwitchTriggered);
+        CHECK(door.z == z);
+        CHECK(door.door_angle == angle);
+
+        server.zone.send_reliable(encode(MoveDoor{trap.door_id, trap.invert_state}));
+        REQUIRE(rig.until([&] { return conn.door_moves_seen() == 2; }));
+        clock.advance(100ms);
+        rig.step();
+        CHECK(door.state != game::kSwitchTriggered);
+        CHECK((door.z != z || door.door_angle != angle));
+    }
+}
+
 TEST_CASE("mock server: stationary portals still await the zone's travel request") {
     Rig rig;
     auto& conn = rig.conn;

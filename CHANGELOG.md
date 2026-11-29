@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Characters trained in Disarm Traps can click moving environmental traps to disarm them, including the Solusek axe and crushing block.
 - A server's command rules that block `/say` now also hold chat typed without a command, which goes to say; EQEmu's `#` commands still go through.
 - An add-on's `/emote` and social emotes (`/wave`, `/bow` ...) now echo in the window your emote filter picks, like the add-on's raid or group announcements, instead of Plugins and Scripts.
 - Chat shows your own raid announcements from Dicewatch and other add-ons in the tab assigned to raid chat. Group, guild and say announcements from add-ons follow their channel filters too.
