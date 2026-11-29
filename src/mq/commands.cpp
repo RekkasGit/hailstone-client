@@ -529,7 +529,12 @@ bool Commands::allow_macro_prefix(const net::GameConnection& connection, std::st
         const auto stock_start = prefix.find_first_not_of(" \t");
         if (stock_start == std::string_view::npos) return true;
         const auto stock = prefix.substr(stock_start);
-        if (!stock.starts_with('/') && !stock.starts_with('\'') && !stock.starts_with(':')) return true;
+        if (!stock.starts_with('/') && !stock.starts_with('\'') && !stock.starts_with(':')) {
+            // Plain text is said (GameConnection::send_command), so the /say rule holds before its ${...} runs.
+            const auto plain = game::parse_command_line(stock, connection.player_is_gm(), &connection.strings());
+            return plain.kind != game::CommandLine::Kind::Text || !game::said_text_follows_say_rule(plain.text) ||
+                   env_.allow_server_command("/say");
+        }
         const auto stock_end = stock.starts_with('/') ? stock.find_first_of(" \t\x12") : 1;
         const auto command = game::parse_command_line(stock.substr(0, stock_end), connection.player_is_gm(),
                                                       &connection.strings());

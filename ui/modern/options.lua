@@ -362,6 +362,10 @@ local function generalTab()
       "Hailstone: buff stacking checks (Spell.StacksTarget, WillLand and where a landing buff goes) pass over a spell's empty effect slots as the EQEmu server does. Off: as in the original, an empty slot ends the comparison, so a buff may be shown to stack that the server refuses.")
     check("cast_animation_fallback", "Proc Cast Animations",
       "Hailstone: a spell that lands without a cast (a weapon or item proc) and has no cast animation of its own plays the heal or the nuke cast animation, by whether it is beneficial. Off: nothing plays for such a spell.")
+    check("pack_stacks_first", "Auto-inventory Fills Pack Stacks First",
+      "Hailstone: auto-inventory tops up part stacks in your packs before an empty worn slot, so arrows join the stack in your quiver. Off: as in the original, an empty worn slot that takes the item comes first.")
+    check("cast_put_down", "Put Down Items While Casting",
+      "Hailstone: while you cast a spell (not a bard song), a click on an inventory slot still puts down or swaps the item on your cursor; only picking one up is refused, with a message. Off: as in the original, a click on an inventory slot does nothing while you cast.")
     bit("click_through", 1, "Click Through Self", "Click through yourself.")
     bit("click_through", 2, "Click Through Pets", "Click through pets.")
     bit("click_through", 4, "Click Through Mercs", "Click through mercenaries.")

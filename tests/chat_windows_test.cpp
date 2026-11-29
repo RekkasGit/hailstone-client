@@ -1350,6 +1350,49 @@ TEST_CASE("Chat windows: raid echoes from add-on commands stay in Raid") {
     ImGui::DestroyContext(ctx);
 }
 
+TEST_CASE("Chat windows: emote echoes from add-on commands are emotes, not the add-on's lines") {
+    plugin::Hooks hooks;
+    auto options = test::quick_options();
+    options.hooks = &hooks;
+    test::Rig rig(test::MockConfig::standard(), options);
+    REQUIRE(rig.to_zone());
+    rig.chat();
+
+    const auto owner = hooks.new_owner("emote echo test");
+    std::vector<plugin::ChatLine> observed;
+    hooks.on_chat(owner, [&](plugin::ChatLine& line) {
+        observed.push_back(line);
+        return plugin::Flow::Continue;
+    });
+
+    // The echo routes as an emote (not Plugins and Scripts, channel 108); hooks still see the add-on's origin.
+    auto check_echo = [&](const std::string& contains) {
+        const auto echo = rig.conn.poll_chat();
+        REQUIRE(echo);
+        CAPTURE(echo->text);
+        CHECK(echo->kind == net::ChatEvent::Kind::Emote);
+        CHECK(echo->text.find(contains) != std::string::npos);
+        CHECK_FALSE(echo->from_code);
+        CHECK_FALSE(rig.conn.poll_chat());
+        REQUIRE_FALSE(observed.empty());
+        CHECK(observed.back().from_code);
+        CHECK(observed.back().origin_caps == plugin::kCapChat);
+    };
+    {
+        plugin::CallerScope scope(plugin::kCapChat, "Dicewatch");
+        rig.conn.send_command("/emote rolls the bones");
+        check_echo("rolls the bones");
+        rig.conn.send_command("/wave"); // its text is the string table's (a placeholder without the game folder)
+        check_echo("");
+    }
+    // Typed, the same echo has no add-on origin either way.
+    rig.conn.send_command("/emote stretches");
+    const auto typed = rig.conn.poll_chat();
+    REQUIRE(typed);
+    CHECK_FALSE(typed->from_code);
+    CHECK_FALSE(observed.back().from_code);
+}
+
 TEST_CASE("Chat windows: each tab keeps its own timestamp format; one without follows the old shared setting") {
     ImGuiContext* ctx = ImGui::CreateContext();
     test::ScratchDir scratch("chat_tab_timestamps");

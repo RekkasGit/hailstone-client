@@ -483,6 +483,12 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
     if (o == "emu_stacking") return config_.get_bool("game.emu_stacking", true) ? 1 : 0;
     // Hailstone: a proc's cast animation for a spell without one (game::spell_cast_animation), on by default.
     if (o == "cast_animation_fallback") return config_.get_bool("game.cast_animation_fallback", true) ? 1 : 0;
+    // Hailstone: auto-inventory tops up pack stacks before an empty worn slot (GameConnection::set_pack_stacks_first),
+    // on by default; off is RoF2's order.
+    if (o == "pack_stacks_first") return config_.get_bool("game.pack_stacks_first", true) ? 1 : 0;
+    // Hailstone: a slot click may put down or swap while casting (GameConnection::set_cast_put_down), on by default;
+    // off is RoF2's, every slot click does nothing during the cast.
+    if (o == "cast_put_down") return config_.get_bool("game.cast_put_down", true) ? 1 : 0;
     // Hailstone: the right-click menu on other players (game::opens_player_menu), on by default.
     if (o == "player_menu") return player_menu_ ? 1 : 0;
     if (o == "right_click_consider") return right_click_consider_ ? 1 : 0;
@@ -785,6 +791,18 @@ void ClientApp::set_option_value(std::string_view o, int v) {
         if (conn_) conn_->set_cast_animation_fallback(v != 0);
         return;
     }
+    if (o == "pack_stacks_first") {
+        config_.set_bool("game.pack_stacks_first", v != 0);
+        config_.save(config_path_);
+        if (conn_) conn_->set_pack_stacks_first(v != 0);
+        return;
+    }
+    if (o == "cast_put_down") {
+        config_.set_bool("game.cast_put_down", v != 0);
+        config_.save(config_path_);
+        if (conn_) conn_->set_cast_put_down(v != 0);
+        return;
+    }
     if (o == "player_menu") {
         player_menu_ = v != 0;
         config_.set_bool("mouse.player_menu", player_menu_);
@@ -987,6 +1005,8 @@ void ClientApp::apply_connection_settings() {
     conn_->set_illusion_mounts(config_.get_bool("game.illusion_mounts", true));
     conn_->set_emu_stacking(config_.get_bool("game.emu_stacking", true));
     conn_->set_cast_animation_fallback(config_.get_bool("game.cast_animation_fallback", true));
+    conn_->set_pack_stacks_first(config_.get_bool("game.pack_stacks_first", true));
+    conn_->set_cast_put_down(config_.get_bool("game.cast_put_down", true));
 }
 
 void ClientApp::use_character_settings(const std::filesystem::path& character_dir) {

@@ -821,6 +821,48 @@ TEST_CASE("auto inventory: a stack fills several stacks, general slots first, th
     CHECK_FALSE(conn.inventory().cursor());
 }
 
+TEST_CASE("auto inventory: pack stacks before an empty worn slot, or after it as in RoF2 (option pack_stacks_first)") {
+    bool rof2 = false;
+    SUBCASE("Hailstone's order (the default)") {}
+    SUBCASE("RoF2's order") { rof2 = true; }
+    CAPTURE(rof2);
+    // Arrows with the ammo slot empty and a part stack in the packs.
+    Item packed;
+    packed.id = 8005;
+    packed.name = "Field Point Arrow";
+    packed.item_type = 27;
+    packed.max_stack = 100;
+    packed.stack_count = 50;
+    packed.classes = 0xffff;
+    packed.equip_slots = 1u << kSlotAmmo;
+    packed.slot = ItemSlot::possessions(kSlotGeneral1 + 2);
+    Item held = packed;
+    held.stack_count = 15;
+    held.slot = ItemSlot::possessions(kSlotCursor);
+    Rig rig(with_items({packed, held}));
+    auto& conn = rig.conn;
+    REQUIRE(rig.to_zone());
+    conn.set_pack_stacks_first(!rof2);
+    REQUIRE(conn.inventory().cursor());
+    CHECK(conn.auto_inventory());
+    REQUIRE(rig.until([&] { return MockEqServer::count(rig.server.zone_log, Op::MoveItem) >= 1; }));
+    rig.run_for(std::chrono::milliseconds(30));
+    const auto moves = moves_sent(rig.server);
+    REQUIRE(moves.size() == 1);
+    if (rof2) {
+        // AutoInventoryCursorItem @0x4fe090: the empty worn slot before PcZoneClient_AutoInventoryOrDropItem's merges.
+        CHECK(moves[0].to.same(ItemSlot::possessions(kSlotAmmo)));
+        CHECK(count_at(conn, ItemSlot::possessions(kSlotAmmo)) == 15);
+        CHECK(count_at(conn, ItemSlot::possessions(kSlotGeneral1 + 2)) == 50);
+    } else {
+        CHECK(moves[0].to.same(ItemSlot::possessions(kSlotGeneral1 + 2)));
+        CHECK(moves[0].count == 15);
+        CHECK(count_at(conn, ItemSlot::possessions(kSlotGeneral1 + 2)) == 65);
+        CHECK_FALSE(conn.inventory().at(ItemSlot::possessions(kSlotAmmo)));
+    }
+    CHECK_FALSE(conn.inventory().cursor());
+}
+
 TEST_CASE("auto inventory: a full stack is skipped") {
     Item bag = pack_bag(kSlotGeneral1 + 1, {in_bag(rations(0, 10), 0)});
     Rig rig(stack_config(20, {bag, rations(kSlotCursor, 5)}));

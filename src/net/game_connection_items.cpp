@@ -594,6 +594,16 @@ SoundCue::Context GameConnection::worn_context(const ItemSlot& from, const ItemS
 
 void GameConnection::click_slot(const ItemSlot& slot, bool shift, bool ctrl) {
     if (state_ != ConnectionState::InZone || pstatus_.dead) return;
+    // With option cast_put_down off (set_cast_put_down), RoF2's test: CInvSlot::HandleLButtonUp @0x695670 does
+    // nothing, silently, while CastingData holds a valid spell CharacterZoneClient::BardCastBard @0x432960 does not
+    // let through (on the player's class), for every slot it handles: a pickup, a put-down or swap, a trade or a
+    // corpse slot. Its earlier steps (the Ctrl+Shift and Alt shortcuts, the Inspect and bank-limit checks, the bazaar
+    // route) take no action here or none that this click makes; the merchant, trade and corpse steps come after it.
+    if (!cast_put_down_ && spells_.casting.casting()) {
+        // A spell id the table lacks fails IsValidSpellID, which skips the test (as right_click_item_original does).
+        const game::SpellData* s = spell_table_ ? spell_table_->get(spells_.casting.spell) : nullptr;
+        if (s && !bard_cast_bard(*s, visible_class())) return;
+    }
     if (slot.type == kInvCorpse) {
         loot_item(slot.slot, false, shift, ctrl);
         return;
@@ -863,7 +873,10 @@ bool GameConnection::auto_inventory(bool* equipped) {
             held = inventory_.cursor();
         }
     }
-    if (held->stackable() && top_up_pack_stacks()) return true;
+    // Hailstone (option pack_stacks_first, set_pack_stacks_first): the pack stacks before the empty worn slot. Off,
+    // RoF2's order: AutoInventoryCursorItem @0x4fe090 tries the empty worn slot first and tops up the pack stacks in
+    // PcZoneClient_AutoInventoryOrDropItem @0x586710, after it.
+    if (pack_stacks_first_ && held->stackable() && top_up_pack_stacks()) return true;
     held = inventory_.cursor();
     if (held->item_class == 0 && !(held->attuneable && !held->attuned)) {
         for (std::int16_t s = 0; s < kEquipmentSlots; ++s) {
@@ -878,6 +891,7 @@ bool GameConnection::auto_inventory(bool* equipped) {
             return true;
         }
     }
+    if (!pack_stacks_first_ && held->stackable() && top_up_pack_stacks()) return true;
     return stow_cursor_in_packs();
 }
 

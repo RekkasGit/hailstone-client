@@ -230,7 +230,10 @@ blocked_message = "Ask a GM in #Support; mention %T."
                              "'${Window[InventoryWindow].DoOpen}",
                              "/invoke${Window[InventoryWindow].DoOpen}",
                              "/docommand\t/invoke ${Window[InventoryWindow].DoOpen}",
-                             "/docommand /invoke${Window[InventoryWindow].DoOpen}"}) {
+                             "/docommand /invoke${Window[InventoryWindow].DoOpen}",
+                             // Plain text is said: /say is blocked, so its ${...} does not run.
+                             "plain text ${Window[InventoryWindow].DoOpen}",
+                             "/docommand plain text ${Window[InventoryWindow].DoOpen}"}) {
         CAPTURE(line);
         rig.conn.send_command(line);
         // rig.chat() drains the queue: one notice for this line, not one left from an earlier one.
@@ -255,18 +258,36 @@ blocked_message = "Ask a GM in #Support; mention %T."
     rig.conn.send_command("/facepick");
     CHECK(facepick == 1);
 
-    // Command permission leaves plain chat and EQEmu's own text commands to their existing paths.
+    // Plain chat is said, so the /say rule holds it too; EQEmu's own # commands still go to the server.
     rig.conn.send_command("ordinary chat");
+    CHECK(test::has_line(rig.chat(), notice));
     rig.conn.send_command("#help");
     REQUIRE(rig.until([&] {
-        bool chat = false, server_command = false;
-        for (const auto& packet : rig.server.zone_log) {
-            if (auto msg = net::decode_channel_message(packet)) {
-                chat |= msg->message == "ordinary chat";
-                server_command |= msg->message == "#help";
-            }
-        }
-        return chat && server_command;
+        for (const auto& packet : rig.server.zone_log)
+            if (auto msg = net::decode_channel_message(packet); msg && msg->message == "#help") return true;
+        return false;
+    }));
+    for (const auto& packet : rig.server.zone_log)
+        if (auto msg = net::decode_channel_message(packet)) CHECK(msg->message != "ordinary chat");
+}
+
+TEST_CASE("server files: plain chat goes to say while /say is allowed") {
+    test::ScratchDir profile("server_command_plain_say");
+    auto options = test::quick_options();
+    options.server_files_dir = profile.path();
+    test::Rig rig(test::MockConfig::standard(), options);
+    FakeServer files;
+    files.files["hailstone.cfg"] = "[commands]\nblock = /face\n";
+    serve_files(rig, files);
+    REQUIRE(rig.to_zone());
+    REQUIRE(rig.conn.server_rules());
+    REQUIRE(rig.conn.server_rules()->commands.enabled);
+    rig.chat();
+    rig.conn.send_command("ordinary chat");
+    REQUIRE(rig.until([&] {
+        for (const auto& packet : rig.server.zone_log)
+            if (auto msg = net::decode_channel_message(packet); msg && msg->message == "ordinary chat") return true;
+        return false;
     }));
 }
 
