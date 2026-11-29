@@ -401,6 +401,9 @@ void probe_spawns(void*, const char* args) {
 
         WriteChatf("[Probe] spawn %d: level %d, class %d, race %d, hp %d%%, con %d, name %s", rec->id, rec->level,
             rec->classID, rec->raceID, rec->pctHPs, rec->conColorID, name.c_str());
+        WriteChatf("[Probe] spawn %d posture: dead %d, feigning %d, standing %d", rec->id,
+            (rec->flags & HS_BULK_SPAWN_DEAD) ? 1 : 0, (rec->flags & HS_BULK_SPAWN_FEIGNING) ? 1 : 0,
+            (rec->flags & HS_BULK_SPAWN_STANDING) ? 1 : 0);
     }
     WriteChatf("[Probe] spawns %u, player %.2f %.2f %.2f, %zu bytes left", header->spawnCount,
         header->playerX, header->playerY, header->playerZ, size - at);

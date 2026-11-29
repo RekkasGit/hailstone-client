@@ -95,7 +95,14 @@ GameConnection::SlotRightClick GameConnection::right_click_item_original(const I
     if (static_cast<std::uint16_t>(slot.type) > 0x17 || slot.slot == -1) return SlotRightClick::None;
     if (slot.type == kInvInspect) return SlotRightClick::None;
     if (slot.type == kInvBank && slot.slot >= (bank_ ? bank_->slots : 16)) return SlotRightClick::None; // InvSlot_IsBankSlotBeyondLimit
-    const Item* item = inventory_.at(slot);
+    // The slot's item: a corpse slot's is the loot window's (the open corpse's items are not in the inventory).
+    const Item* item = nullptr;
+    if (slot.type == kInvCorpse) {
+        if (loot_ && loot_->open)
+            if (auto f = loot_->items.find(slot.slot); f != loot_->items.end()) item = &f->second;
+    } else {
+        item = inventory_.at(slot);
+    }
     // Alt (keyboard flags 0xc): the item preview, Send_OP_ItemPreviewRequest @0x6fff10 and the window shown.
     if (keys.alt) {
         if (!item) return SlotRightClick::None;

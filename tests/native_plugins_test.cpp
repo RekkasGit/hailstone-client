@@ -1963,6 +1963,21 @@ TEST_CASE("native plugins: get_spawns_data_bulk, laid out as docs/plugins.md say
     CHECK(h.printed_line("[Probe] spawn 13: level 3, class 1, race 1, hp 80%, con 6, name a_rat02"));
     // Every record's strings framed right: nothing left over.
     CHECK(h.printed_line("[Probe] spawns 5, player 0.00 0.00 0.00, 0 bytes left"));
+    // Dead: a corpse (13, the test world's), whatever its stand state; standing only for the living.
+    CHECK(h.printed_line("[Probe] spawn 1 posture: dead 0, feigning 0, standing 1"));
+    CHECK(h.printed_line("[Probe] spawn 13 posture: dead 1, feigning 0, standing 0"));
+    // An NPC that died: the corpse at EQEmu's death appearance (115, the feigning value) is dead, not feigning; a
+    // living spawn at 115 is feigning; 120 (MQ's STANDSTATE_DEAD) is dead.
+    auto& spawns = net::GameConnectionTestAccess::world(*h.world.conn).spawns;
+    spawns[10].is_corpse = true;
+    spawns[10].stand_state = 115;
+    spawns[11].stand_state = 115;
+    spawns[12].stand_state = 120;
+    h.printed.clear();
+    h.run("/probespawns");
+    CHECK(h.printed_line("[Probe] spawn 10 posture: dead 1, feigning 0, standing 0"));
+    CHECK(h.printed_line("[Probe] spawn 11 posture: dead 0, feigning 1, standing 0"));
+    CHECK(h.printed_line("[Probe] spawn 12 posture: dead 1, feigning 0, standing 0"));
     // Below 4096 bytes nothing; at 4112 (the header and the 4096 kept free) one record, then it stops.
     h.printed.clear();
     h.run("/probespawns 4095");
