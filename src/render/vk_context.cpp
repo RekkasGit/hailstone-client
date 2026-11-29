@@ -1808,7 +1808,10 @@ std::optional<FrameInfo> VkContext::begin_frame_commands() {
         resize_pending_ = true;
         return std::nullopt;
     }
-    if (r != VK_SUBOPTIMAL_KHR) vk_check(r, "vkAcquireNextImageKHR");
+    // Suboptimal still gives an image to draw this frame; the swapchain is made again before the next, as present and
+    // the generated frame's acquire already do (a platform may report it here and present VK_SUCCESS).
+    if (r == VK_SUBOPTIMAL_KHR) resize_pending_ = true;
+    else vk_check(r, "vkAcquireNextImageKHR");
 
     vk_check(vkResetFences(device_, 1, &f.in_flight), "vkResetFences");
     vk_check(vkResetCommandBuffer(f.cmd, 0), "vkResetCommandBuffer");

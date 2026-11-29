@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The window's picture is set up again when the graphics driver reports it no longer matches the window as a frame starts (a rotated or moved display), not only when the frame is shown.
 - The game-folder picker shown at start no longer keeps a processor core busy while it is minimized or with vertical sync off.
 - `/nav`, `${Navigation.PathExists}` and `${Navigation.PathLength}` towards a place the mesh has no way to no longer search the zone's whole mesh each time; a macro that asks every pulse no longer makes the game hitch.
 - Hailstone's licence is the GNU GPL, version 2 only. It said "version 2 or later", but the client includes MacroQuest code, which is under version 2 only, so "or later" could not apply to it. The plugin SDK stays MIT and add-ons may still use any licence.
