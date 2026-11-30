@@ -1544,6 +1544,8 @@ int BuffSlot(lua_State* L) {
     const bool overlays = lua_toboolean(L, 3) != 0;
     const bool removal_details = lua_toboolean(L, 4) != 0;
     const bool presentation = lua_toboolean(L, 5) != 0;
+    std::size_t previous_size = 0;
+    const char* previous = lua_type(L, 6) == LUA_TSTRING ? lua_tolstring(L, 6, &previous_size) : nullptr;
     const unsigned mask = (overlays ? kBuffCounterOverlay | kBuffLimitOverlay : 0u) |
                           (presentation ? kBuffPresentationDetails : 0u);
     auto b = w ? w->buff(m.host, child, mask) : std::nullopt;
@@ -1553,8 +1555,6 @@ int BuffSlot(lua_State* L) {
     }
     lua_pushinteger(L, b->spell);
     lua_pushinteger(L, b->ms_left);
-    std::size_t previous_size = 0;
-    const char* previous = lua_type(L, 6) == LUA_TSTRING ? lua_tolstring(L, 6, &previous_size) : nullptr;
     if (previous && b->name == std::string_view(previous, previous_size)) lua_pushvalue(L, 6);
     else lua_pushlstring(L, b->name.data(), b->name.size());
     lua_pushboolean(L, b->beneficial);
@@ -2530,10 +2530,14 @@ int UiIniGet(lua_State* L) {
     auto& m = Impl::of(L);
     const char* section = luaL_checkstring(L, 1);
     const char* key = luaL_checkstring(L, 2);
-    auto& v = plugin::lua_keep<std::optional<std::string>>(L); // (across the push: lua_keep.h)
+    // Modern's HUD reads the four fade settings once per frame. Keep the optional value across the push in the
+    // state's scratch box so the first HUD window does not produce four temporary userdata objects.
+    plugin::LuaScratch<std::optional<std::string>> value(L);
+    auto& v = *value;
     plugin::cxx_guard(L, [&] { v = m.layout.get(section, key); });
     if (v) lua_pushlstring(L, v->data(), v->size());
     else lua_pushnil(L);
+    value.release();
     return 1;
 }
 
