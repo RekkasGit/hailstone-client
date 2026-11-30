@@ -825,6 +825,26 @@ assert(preview and preview.bars.health and preview.bars.rage == nil, "the previe
     for (const std::string& failure : run_modern(check)) CHECK_MESSAGE(false, failure);
 }
 
+// Show pulsing bard songs (a Hailstone extension) on a customised Player or Cast starts from the stock Player menu's
+// setting and follows it, until the manager sets it for that frame.
+TEST_CASE("UI modern unit frames: the pulsing bard songs toggle starts from the stock setting") {
+    const char* check = R"lua(
+local F = dofile("lib/unit_frames.lua")
+settings["player.showPulsingSongs"] = "1"
+assert(F.Edit("Player", "showXp", false) and F.Edit("Cast", "castMode", "Always"))
+assert(F.Get("Player").showPulsingSongs == true and F.Get("Cast").showPulsingSongs == true, "starts from the menu")
+frame = frame + 1
+settings["player.showPulsingSongs"] = "0"
+assert(F.Get("Player").showPulsingSongs == false, "follows the menu while unset")
+assert(F.Edit("Cast", "showPulsingSongs", false), "an explicit choice is kept")
+frame = frame + 1
+settings["player.showPulsingSongs"] = "1"
+assert(F.Get("Player").showPulsingSongs == true and F.Get("Cast").showPulsingSongs == false,
+  "a choice made in the manager sticks, even one that matched the menu")
+)lua";
+    for (const std::string& failure : run_modern(check)) CHECK_MESSAGE(false, failure);
+}
+
 // With Snap to grid on, dragging a resizable frame's corner puts its right and bottom edges on the nearest grid line,
 // or flush with the screen's edge when that is nearer, with the grid shown (lib/hud.lua over lib/snap.lua). A frame
 // that lays itself out from the drag (opts.onResize: the hot bars, whole buttons) gets the mouse's size unsnapped

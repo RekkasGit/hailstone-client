@@ -24,6 +24,14 @@ F.labels = { health = "Health", mana = "Mana", endurance = "Endurance", pet = "P
 F.editor = { frame = "Party", all = true, category = "Bars", resource = "health" }
 
 local storage, legacyStorage = "hud.unitFrames.v2", "unitFrames.v1"
+-- Show pulsing bard songs (a Hailstone extension: RoF2's CastingWindow shows only during the cast itself) starts
+-- from the stock Player menu's setting, so customising Player or Cast keeps what the player chose there.
+local PULSING_SETTING = "player.showPulsingSongs"
+local function fieldDefault(field)
+  if field.key == "showPulsingSongs" then return T.Setting(PULSING_SETTING) == "1" end
+  return field.value
+end
+
 local colorDefaults = { health = "#e63d4d", mana = "#478fff", endurance = "#f7c242", pet = "#5cd68a",
   totHealth = "#e63d4d", aggro = "#5cd68a", cast = "#609cdd" }
 local placement = { "Main stack", "Above main", "Below main", "Split row", "Left rail", "Right rail",
@@ -175,6 +183,7 @@ local function extras(frame)
       choice("dockMode", "Cast position", "Attached", { "Attached", "Detached" }),
       choice("castMode", "Show cast bar", "Stock", { "Stock", "Casting", "Always", "Never" }),
       toggle("showCastName", "Spell name", true), toggle("showCastTime", "Time remaining", true),
+      toggle("showPulsingSongs", "Show pulsing bard songs", false),
     }
   end
   if frame == "Extended Targets" then
@@ -197,7 +206,9 @@ local function extras(frame)
       toggle("showCombat", "Combat indicator", true), toggle("showRest", "Rest timer", true),
       toggle("showAutoAttack", "Auto-attack glow", true),
       choice("castMode", "Cast bar", "Stock", { "Stock", "Casting", "Always", "Never" }),
-      toggle("showCastName", "Cast spell name", true), integer("castHeight", "Cast bar height", 17, 8, 40),
+      toggle("showCastName", "Cast spell name", true),
+      toggle("showPulsingSongs", "Show pulsing bard songs", false),
+      integer("castHeight", "Cast bar height", 17, 8, 40),
       integer("castWidth", "Cast bar width (%)", 100, 25, 100),
       color("castColor", "Cast fill color", "#6652ab"),
       table.unpack(effectFields(false)),
@@ -533,7 +544,10 @@ end
 
 local setting, records, configs = nil, {}, {}
 local draft, draftBase
+local pulsingDefault
 local function reload()
+  local pulsing = T.Setting(PULSING_SETTING)
+  if pulsing ~= pulsingDefault then pulsingDefault, configs = pulsing, {} end
   local raw = T.Setting(storage)
   -- The settings API has no delete operation. An empty value restores inheritance after a failed first save.
   if not raw or raw == "" then raw = T.Setting(legacyStorage) or "" end
@@ -575,7 +589,7 @@ local function valueOf(frame, record, key)
     v = presetValues(frame, record.preset)[key]
     if v ~= nil then return v end
   end
-  return field.value
+  return fieldDefault(field)
 end
 
 local function registerAddon(desc)
@@ -732,8 +746,9 @@ local function edit(values, frame, key, value)
   if field.dynamic and not canLink(frame, v, values, key) then return false end
   local record = values[frame] or { preset = F.presets[1], edits = {} }
   local inherited = presetValues(frame, record.preset)[key]
-  if inherited == nil then inherited = field.value end
-  if v == inherited then record.edits[key] = nil else record.edits[key] = v end
+  if inherited == nil then inherited = fieldDefault(field) end
+  -- A choice made here sticks, even one that matches the stock setting it starts from.
+  if v == inherited and key ~= "showPulsingSongs" then record.edits[key] = nil else record.edits[key] = v end
   values[frame] = (record.preset ~= F.presets[1] or next(record.edits)) and record or nil
   return true
 end
