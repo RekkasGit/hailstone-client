@@ -745,8 +745,9 @@ std::vector<std::string> run_modern(const char* chunk) {
 
 TEST_CASE("UI modern unit frames: a failed draft save restores the previous layout") {
     const char* check = R"lua(
-local storage, legacy = "hud.unitFrames.v2", "unitFrames.v1"
-settings[legacy] = "Target;Value Ledger;width=318;"
+local storage = "hud.unitFrames.v2"
+local original = "2:Target;Value Ledger;width=318;"
+settings[storage] = original
 local addonKey = "addon:72616964/roster"
 local addonSaved = { preset = "Twin Rails" }
 local native = ui.SetSetting
@@ -779,14 +780,14 @@ end
 
 local F = dofile("lib/unit_frames.lua")
 F.BeginDraft()
-assert(F.Value("Target", "width") == 318, "the original layout comes from legacy settings")
+assert(F.Value("Target", "width") == 318, "the original layout is read")
 assert(F.StagePreset("Target", "Gilded Frames", true))
 local ok, reason = F.ApplyDraft()
 assert(not ok and reason:find("to disk", 1, true), "Apply reports disk failure")
-assert(flushes == 2 and diskBuiltin == "" and diskAddon.preset == "Twin Rails" and diskAddon.width == nil,
+assert(flushes == 2 and diskBuiltin == original and diskAddon.preset == "Twin Rails" and diskAddon.width == nil,
   "rollback flushes the previous built-in and add-on settings")
 assert(F.Value("Target", "width") == 318 and F.Preset("Target") == "Value Ledger",
-  "the restored built-in layout still inherits legacy settings")
+  "the restored built-in layout is the original")
 assert(F.Preset(addonKey) == "Twin Rails" and F.DraftPreset(addonKey) == "Gilded Frames",
   "the failed Apply leaves the draft in place")
 

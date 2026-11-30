@@ -23,7 +23,7 @@ F.labels = { health = "Health", mana = "Mana", endurance = "Endurance", pet = "P
   totHealth = "Target of Target HP", aggro = "Aggro", cast = "Cast progress" }
 F.editor = { frame = "Party", all = true, category = "Bars", resource = "health" }
 
-local storage, legacyStorage = "hud.unitFrames.v2", "unitFrames.v1"
+local storage = "hud.unitFrames.v2"
 -- Show pulsing bard songs (a Hailstone extension: RoF2's CastingWindow shows only during the cast itself) starts
 -- from the stock Player menu's setting, so customising Player or Cast keeps what the player chose there.
 local PULSING_SETTING = "player.showPulsingSongs"
@@ -549,9 +549,7 @@ local pulsingDefault
 local function reload()
   local pulsing = T.Setting(PULSING_SETTING)
   if pulsing ~= pulsingDefault then pulsingDefault, configs = pulsing, {} end
-  local raw = T.Setting(storage)
-  -- The settings API has no delete operation. An empty value restores inheritance after a failed first save.
-  if not raw or raw == "" then raw = T.Setting(legacyStorage) or "" end
+  local raw = T.Setting(storage) or ""
   if raw ~= setting then
     local fresh = decode(raw)
     for _, frame in ipairs(F.frames) do records[frame], configs[frame] = fresh[frame], nil end
