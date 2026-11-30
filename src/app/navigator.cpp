@@ -6,6 +6,7 @@
 #include <ctime>
 #include <limits>
 #include <format>
+#include <iterator>
 #include <system_error>
 
 #include <imgui.h>
@@ -753,7 +754,6 @@ void Navigator::trace_frame(const Frame& f, const nav::SteerOutput& out) {
     trace_next_ = next;
     trace_strafe_ = out.strafe;
     trace_at_ = f.now;
-    constexpr float kDeg = 180.0f / 3.14159265f;
     // Local time, as E3's own chat stamps it.
     const auto wall = std::chrono::system_clock::now();
     const std::time_t tt = std::chrono::system_clock::to_time_t(wall);
@@ -785,6 +785,8 @@ void Navigator::trace_frame(const Frame& f, const nav::SteerOutput& out) {
     }
     if (walking) {
         static constexpr std::string_view kStates[] = {"idle", "moving", "arrived", "needs path", "failed"};
+        static_assert(std::size(kStates) == static_cast<std::size_t>(nav::FollowState::Failed) + 1,
+                      "a name for each FollowState");
         const glm::vec3& c = follower_.points()[next];
         const glm::vec3 along = follower_.ahead(f.feet, kSwimAhead);
         line += std::format(" | next={}/{} corner=({:.1f}, {:.1f}, {:.1f}) across={:.1f} dz={:.1f} wet={:d} "
@@ -794,7 +796,8 @@ void Navigator::trace_frame(const Frame& f, const nav::SteerOutput& out) {
                             kStates[static_cast<std::size_t>(follower_.state())], follower_.stuck() ? " stuck" : "");
     }
     line += std::format(" | steer active={:d} yaw={:.0f} pitch={} fwd={:d} vonly={:d} down={:d} jump={:d} strafe={}",
-                        out.active, out.yaw * kDeg, out.pitch ? std::format("{:.0f}", *out.pitch * kDeg) : "-",
+                        out.active, glm::degrees(out.yaw),
+                        out.pitch ? std::format("{:.0f}", glm::degrees(*out.pitch)) : "-",
                         out.forward, out.vertical_only, out.move_down, out.jump, out.strafe);
     log::info("{}", line);
 }
