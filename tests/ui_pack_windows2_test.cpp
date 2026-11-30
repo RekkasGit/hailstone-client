@@ -2294,6 +2294,22 @@ TEST_CASE("UI packs: the web browser window and hs.Web* with a browser") {
             CHECK(web.tabs("plugin:Plug").size() == 1);
             CHECK(web.tabs("").empty()); // the pack's own window sees none of the plugin's tabs
             s.lua.set_folders({});
+
+            // An interface Hailstone does not ship (UiHost::trusted_ui): its code browses as "interface", not as the
+            // player: no private hosts, no system browser, and none of the player's tabs.
+            const std::uint32_t player_tab = web.open("", plugin::kCapAll, "https://example.org/", 64, 48);
+            REQUIRE(player_tab != 0);
+            s.host.trusted_ui = false;
+            run("local id, why = hs.WebOpen('http://192.168.1.1/'); assert(id == nil and why:find('private'), why)");
+            run("UI_TAB = hs.WebOpen('https://example.org/', 64, 48); assert(UI_TAB)");
+            run("assert(#hs.WebTabs() == 1 and hs.WebTabs()[1] == UI_TAB)");
+            run(("assert(not hs.WebEval(" + std::to_string(player_tab) + ", '1') and hs.WebState(" +
+                 std::to_string(player_tab) + ") == nil)").c_str());
+            run("assert(hs.WebOpenExternal('https://example.org/') == false)");
+            CHECK(web.tabs(plugin::kInterfaceWebOwner).size() == 1);
+            CHECK(web.tabs("") == std::vector<std::uint32_t>{player_tab});
+            s.host.trusted_ui = true;
+            run("assert(#hs.WebTabs() == 1 and hs.WebTabs()[1] ~= UI_TAB)"); // the player's again
             browser.shutdown();
         }
         ImGui::DestroyContext(ctx);
