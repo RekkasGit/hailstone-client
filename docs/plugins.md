@@ -2014,6 +2014,55 @@ the place of a window it took over).
 - At most 1024 keys per plugin, each at most 256 bytes, values at most 16 KiB. Past that `ui.SetSetting` returns
   false; an existing key can still change.
 
+#### Unit Frame Manager
+
+The Modern pack lists add-on frames alongside Player, Target, Party, Cast, and Extended Targets.
+Register a descriptor from an approved add-on's UI folder, then read the player's choices by the same local ID
+when drawing. The add-on supplies its data and rendering. The manager supplies the controls, preset and saved
+layout. A frame can opt out of all-frame presets with `follow_presets = false`.
+
+```lua
+local id = 'raid-roster'
+local registered = ui.managed_frame_register and ui.managed_frame_register(id, {
+    title = 'Raid Roster',
+    kind = 'raid',
+    resources = { 'health', 'mana', 'endurance' },
+    follow_presets = true,
+    options = {
+        { key = 'group-labels', label = 'Group labels', kind = 'toggle', value = true },
+        { key = 'sort', label = 'Member sort', kind = 'choice', value = 'Group', options = { 'Group', 'Name' } },
+        { key = 'accent', label = 'Accent', kind = 'color', value = '#6DA7E8' },
+    },
+})
+
+ui.window('MyAddon Raid Roster', function()
+    local frame = registered and ui.managed_frame_settings(id) or {}
+    if frame.hidden then return end
+    local group_labels = frame['extra.group-labels'] ~= false
+    local sort = frame['extra.sort'] or 'Group'
+    local accent = frame['extra.accent'] or '#6DA7E8'
+    -- Draw your roster using these choices and the common frame fields.
+end)
+```
+
+- `ui.managed_frame_register(id, descriptor)` returns true on success. Use a stable, lowercase ID of up to 48
+  ASCII letters, digits, hyphens or underscores, starting with a letter or digit. IDs are scoped to the add-on.
+  Each add-on can register 16 frames, and the UI host can list 128 in all.
+- `kind` accepts `unit`, `party`, `raid`, `list` or `cast`. The manager uses `resources` to decide which bar
+  options to offer. Choose a unique set of relevant resources when registering.
+- `options` adds up to 24 inputs to the frame's Extras. `toggle` takes a boolean `value`. `integer` takes an
+  integer `value` with inclusive `low` and `high` bounds. `choice` takes an `options` array of unique strings and
+  a `value` from that array. `color` takes `#RRGGBB` or `#RRGGBBAA`. The corresponding settings use `extra.<key>`.
+- `ui.managed_frame_settings(id)` returns a fresh, flat table of saved settings, with an empty table for the
+  untouched layout and `nil` if the frame is inactive. Settings are character-specific and travel with named
+  layout profiles. Missing extra fields use the defaults in the descriptor.
+- `ui.managed_frame_unregister(id)` immediately removes a frame from the manager and returns true if it was active.
+  Script reload and add-on unload also remove their registrations. Saved preferences return when the same add-on
+  registers the same ID again.
+- `ui.managed_frames()` lists the caller's descriptors. The pack can list all frames and use the emitted opaque
+  `key` with `ui.managed_frame_settings(key)` or `ui.managed_frame_set_settings(key, values)`. Only the pack can
+  store or reset managed settings. The setter replaces the flat table with primitives, or clears it with `nil`.
+
 #### What plugin windows may call
 
 Reading the game and drawing need no capability beyond `ui`. An `hs` function that acts needs the plugin's capability

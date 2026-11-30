@@ -1,0 +1,45 @@
+#pragma once
+
+#include <cstddef>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+#include <lua.hpp>
+
+namespace hailstone::ui::lua::managed_frame {
+
+inline constexpr std::string_view kSettingsPrefix = "hud.unitframes.managed.";
+inline constexpr std::size_t kFramesPerOwner = 16;
+inline constexpr std::size_t kFramesTotal = 128;
+
+using Value = std::variant<bool, lua_Integer, lua_Number, std::string>;
+using Settings = std::map<std::string, Value, std::less<>>;
+
+struct Option {
+    std::string key, label, kind;
+    Value value = false;
+    lua_Integer low = 0, high = 0;
+    std::vector<std::string> choices;
+};
+
+struct Descriptor {
+    std::string id, owner, key, source, title, kind;
+    std::vector<std::string> resources;
+    bool follow_presets = true;
+    std::vector<Option> options;
+};
+
+std::string key(std::string_view owner, std::string_view id);
+std::string_view id_at(lua_State* L, int index);
+bool read_descriptor(lua_State* L, int index, Descriptor& out);
+void push_descriptor(lua_State* L, const Descriptor& frame);
+bool read_settings(lua_State* L, int index, const Descriptor& frame, Settings& out);
+Settings decode_settings(std::string_view encoded, const Descriptor& frame);
+std::optional<std::string> encode_settings(const Settings& settings);
+void push_settings(lua_State* L, const Settings& settings);
+
+} // namespace hailstone::ui::lua::managed_frame

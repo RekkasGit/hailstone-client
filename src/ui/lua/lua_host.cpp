@@ -2,6 +2,7 @@
 // file access and no debugging console (Hailstone can be inspected directly).
 #include "ui/lua/lua_host.h"
 #include "ui/lua/lua_gc_live.h"
+#include "ui/lua/managed_frame.h"
 
 #include <algorithm>
 #include <chrono>
@@ -126,6 +127,7 @@ struct LuaUi::Impl {
     fs::path settings_file;
     std::vector<Script> scripts;
     std::vector<Window> windows;
+    std::map<std::string, managed_frame::Descriptor, std::less<>> managed_frames;
     std::string running_file, running_tag; // the script loading or the window drawing (ui.window's file)
     std::string drawing_tag; // the tag of the layer drawing (ui.base_window)
     std::shared_ptr<void> callback_lifetime=std::make_shared<int>(0);
@@ -540,6 +542,7 @@ struct LuaUi::Impl {
     void load_file(Script& s) {
         callback_generations[s.file]=std::make_shared<int>(0);
         maintain_callbacks();
+        std::erase_if(managed_frames, [&](const auto& entry) { return entry.second.source == s.file; });
         // Drop the windows this file registered before; the reloaded script registers them again.
         for (std::size_t i = 0; i < windows.size();) {
             if (windows[i].file == s.file) {
@@ -569,6 +572,7 @@ struct LuaUi::Impl {
             if (status == LUA_OK) status = lua_pcall(L, 0, 0, 0);
         }
         if (status != LUA_OK) {
+            std::erase_if(managed_frames, [&](const auto& entry) { return entry.second.source == s.file; });
             report(s, lua_tostring(L, -1));
             lua_pop(L, 1);
         }
@@ -604,6 +608,7 @@ struct LuaUi::Impl {
     // Drops a script and the windows it registered.
     void unload_file(const std::string& file) {
         callback_generations.erase(file);
+        std::erase_if(managed_frames, [&](const auto& entry) { return entry.second.source == file; });
         for (std::size_t i = 0; i < windows.size();) {
             if (windows[i].file == file) {
                 luaL_unref(L, LUA_REGISTRYINDEX, windows[i].draw_ref);
@@ -775,7 +780,8 @@ namespace {
 // Keys a plugin's code may not read or write as given: the pack's test hooks (test.click.<window> clicks a window's
 // children, test.show opens windows), other owners' settings, and the windows' switches.
 bool plugin_reserved(std::string_view key) {
-    return key.starts_with("test.") || key.starts_with("plugin.") || key.starts_with("enabled.");
+    return key.starts_with("test.") || key.starts_with("plugin.") || key.starts_with("enabled.") ||
+           key.starts_with(managed_frame::kSettingsPrefix);
 }
 
 // value = ui.GetSetting(key [, default])   -- a saved string, or default. A plugin's code reads its own key
@@ -818,7 +824,8 @@ int lua_set_setting(lua_State* L) {
     const bool nul = k.find('\0') != std::string_view::npos || v.find('\0') != std::string_view::npos;
     bool saved = false;
     if (!nul && g_caller_tag.empty()) saved = ui.set_setting(k, v);
-    else if (!nul && !k.starts_with("test.")) saved = ui.set_setting(LuaUi::Impl::plugin_key(g_caller_tag, k), v);
+    else if (!nul && !k.starts_with("test.") && !k.starts_with(managed_frame::kSettingsPrefix))
+        saved = ui.set_setting(LuaUi::Impl::plugin_key(g_caller_tag, k), v);
     lua_pushboolean(L, saved);
     return 1;
 }
@@ -855,6 +862,93 @@ int lua_disable_window(lua_State* L) {
         ui.set_setting(LuaUi::Impl::plugin_key(tag, "enabled." + name), "0");
     }
     return 0;
+}
+
+int lua_managed_frame_register(lua_State* L) {
+    auto& ui = LuaUi::Impl::of(L);
+    const auto id = managed_frame::id_at(L, 1);
+    const auto& owner = g_caller_tag;
+    lua_pushboolean(L, [&] {
+        if (id.empty() || owner.empty() || !ui.folder_dir(owner) || ui.managed_frames.size() >= managed_frame::kFramesTotal)
+            return false;
+        auto key = managed_frame::key(owner, id);
+        if (ui.managed_frames.contains(key)) return false;
+        const auto mine = std::count_if(ui.managed_frames.begin(), ui.managed_frames.end(),
+                                       [&](const auto& entry) { return entry.second.owner == owner; });
+        if (static_cast<std::size_t>(mine) >= managed_frame::kFramesPerOwner) return false;
+        managed_frame::Descriptor frame;
+        if (!managed_frame::read_descriptor(L, 2, frame)) return false;
+        frame.id = id;
+        frame.owner = owner;
+        frame.key = key;
+        if (ui.running_tag == owner) frame.source = ui.running_file;
+        ui.managed_frames.emplace(std::move(key), std::move(frame));
+        return true;
+    }());
+    return 1;
+}
+
+int lua_managed_frame_unregister(lua_State* L) {
+    auto& ui = LuaUi::Impl::of(L);
+    const auto id = managed_frame::id_at(L, 1);
+    const auto& owner = g_caller_tag;
+    const bool removed = !id.empty() && !owner.empty() && ui.folder_dir(owner) &&
+                         ui.managed_frames.erase(managed_frame::key(owner, id)) != 0;
+    lua_pushboolean(L, removed);
+    return 1;
+}
+
+int lua_managed_frames(lua_State* L) {
+    const auto& frames = LuaUi::Impl::of(L).managed_frames;
+    lua_newtable(L);
+    lua_Integer i = 0;
+    for (const auto& [key, frame] : frames) {
+        if (!g_caller_tag.empty() && frame.owner != g_caller_tag) continue;
+        managed_frame::push_descriptor(L, frame);
+        lua_rawseti(L, -2, ++i);
+    }
+    return 1;
+}
+
+const managed_frame::Descriptor* managed_frame_argument(lua_State* L) {
+    const auto& frames = LuaUi::Impl::of(L).managed_frames;
+    if (lua_type(L, 1) != LUA_TSTRING) return nullptr;
+    if (!g_caller_tag.empty()) {
+        const auto id = managed_frame::id_at(L, 1);
+        if (id.empty()) return nullptr;
+        const auto it = frames.find(managed_frame::key(g_caller_tag, id));
+        return it == frames.end() ? nullptr : &it->second;
+    }
+    std::size_t length = 0;
+    const auto* key = lua_tolstring(L, 1, &length);
+    const auto it = frames.find(std::string_view(key, length));
+    return it == frames.end() ? nullptr : &it->second;
+}
+
+int lua_managed_frame_settings(lua_State* L) {
+    if (const auto* frame = managed_frame_argument(L)) {
+        const auto& ui = LuaUi::Impl::of(L);
+        const auto* encoded = ui.get_setting(std::string(managed_frame::kSettingsPrefix) + frame->key);
+        managed_frame::push_settings(L, encoded ? managed_frame::decode_settings(*encoded, *frame) : managed_frame::Settings{});
+    } else {
+        lua_pushnil(L);
+    }
+    return 1;
+}
+
+int lua_managed_frame_set_settings(lua_State* L) {
+    lua_pushboolean(L, [&] {
+        if (!g_caller_tag.empty()) return false;
+        const auto* frame = managed_frame_argument(L);
+        if (!frame) return false;
+        managed_frame::Settings settings;
+        if (!managed_frame::read_settings(L, 2, *frame, settings)) return false;
+        const auto encoded = managed_frame::encode_settings(settings);
+        if (!encoded) return false;
+        auto& ui = LuaUi::Impl::of(L);
+        return ui.set_setting(std::string(managed_frame::kSettingsPrefix) + frame->key, *encoded);
+    }());
+    return 1;
 }
 
 // ui.window(name, draw): registers (or replaces) a window drawn by calling draw() each frame. A plugin's window
@@ -1706,7 +1800,7 @@ void LuaUi::Impl::make_env(const std::string& tag) {
     lua_setfield(L, layer, "hs");
     lua_pop(L, 1);
 
-    // ui: its constant tables read-only, ui.window as the folder, the rest the UI's own (they act on ImGui only).
+    // ui: its constant tables read-only, registrations and their queries bound to the folder's owner.
     lua_rawgeti(L, LUA_REGISTRYINDEX, ui_ref);
     const int real_ui = lua_gettop(L);
     lua_newtable(L);
@@ -1721,10 +1815,13 @@ void LuaUi::Impl::make_env(const std::string& tag) {
         }
         lua_pop(L, 1);
     }
-    lua_getfield(L, real_ui, "window");
-    lua_pushvalue(L, tag_at);
-    lua_pushcclosure(L, &call_as, 2);
-    lua_setfield(L, ui_layer, "window");
+    for (const char* name : {"window", "managed_frame_register", "managed_frame_unregister", "managed_frames",
+                             "managed_frame_settings", "managed_frame_set_settings"}) {
+        lua_getfield(L, real_ui, name);
+        lua_pushvalue(L, tag_at);
+        lua_pushcclosure(L, &call_as, 2);
+        lua_setfield(L, ui_layer, name);
+    }
     lua_createtable(L, 0, 1); // the rest as push_in gives it (a pack's Lua function in ui: its ui.SetSetting cache)
     lua_pushvalue(L, real_ui);
     lua_pushvalue(L, S);
@@ -1891,6 +1988,11 @@ LuaUi::LuaUi(fs::path scripts, fs::path settings, std::vector<fs::path> approved
     for (auto [name, fn] : std::initializer_list<std::pair<const char*, lua_CFunction>>{
              {"window", &lua_window},
              {"base_window", &lua_base_window},
+             {"managed_frame_register", &lua_managed_frame_register},
+             {"managed_frame_unregister", &lua_managed_frame_unregister},
+             {"managed_frames", &lua_managed_frames},
+             {"managed_frame_settings", &lua_managed_frame_settings},
+             {"managed_frame_set_settings", &lua_managed_frame_set_settings},
              {"GetSetting", &lua_get_setting},
              {"SetSetting", &lua_set_setting},
              {"FlushSettings", &lua_flush_settings},
@@ -2185,6 +2287,7 @@ void LuaUi::set_folders(std::vector<Folder> folders) {
         if(found==folders.end()) {
             impl_->callback_generations.erase("@owner:"+old.tag);
             for(const auto& script:impl_->scripts)if(script.tag==old.tag)impl_->callback_generations.erase(script.file);
+            std::erase_if(impl_->managed_frames, [&](const auto& entry) { return entry.second.owner == old.tag; });
         }
     }
     impl_->folders = std::move(folders);

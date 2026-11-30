@@ -1145,6 +1145,12 @@ TEST_CASE("UI HUD frames: the player and group frames follow the game from frame
         const auto vitals = slurp(ui_dir() / "modern" / "lib" / "vitals.lua");
         REQUIRE(luaL_loadbuffer(L, vitals.data(), vitals.size(), "lib/vitals.lua") == LUA_OK);
         lua_setglobal(L, "load_vitals");
+        const auto unit_frames = slurp(ui_dir() / "modern" / "lib" / "unit_frames.lua");
+        REQUIRE(luaL_loadbuffer(L, unit_frames.data(), unit_frames.size(), "lib/unit_frames.lua") == LUA_OK);
+        lua_setglobal(L, "load_unit_frames");
+        const auto cast = slurp(ui_dir() / "modern" / "lib" / "player_cast.lua");
+        REQUIRE(luaL_loadbuffer(L, cast.data(), cast.size(), "lib/player_cast.lua") == LUA_OK);
+        lua_setglobal(L, "load_player_cast");
         const char* stubs = R"lua(
 local any
 local function self() return any end
@@ -1205,6 +1211,8 @@ dofile = function(name)
   if name == "lib/hud.lua" then return hud end
   if name == "lib/theme.lua" then return T end
   if name == "lib/vitals.lua" then return load_vitals() end
+  if name == "lib/unit_frames.lua" then return load_unit_frames() end
+  if name == "lib/player_cast.lua" then return load_player_cast() end
   return any
 end
 function frame()
