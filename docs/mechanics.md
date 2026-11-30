@@ -1640,9 +1640,14 @@ feet = z - AvatarHeight everywhere:
 A change of the player's AvatarHeight keeps its z (the feet move). At zone-in the player's position is its
 OP_ZoneEntry record's, raised by 2 up to four times while outside the world's regions, else the zone's safe point.
 
-Remote spawns: a moving spawn in flymode 0 is kept at floor + AvatarHeight; one at rest settles onto a floor at most 5
-below or above it (`WorldState::smooth`), so an NPC a poor server map leaves higher stays in the air (see "Grounding
-NPCs").
+Remote spawns: a moving spawn in flymode 0 (or 3) is kept at floor + AvatarHeight; one at rest in flymode 0 settles
+onto a floor at most 5 below or above it (`WorldState::smooth`), so an NPC a poor server map leaves higher stays in
+the air (see "Grounding NPCs"). A flying or levitating spawn (flymode 1, 2 or 5), moving or at rest, is only kept out
+of the floor: it stays at the height its updates give, as the original's Step gives it no gravity (GetEnvCoefficients
+@0x8d09d0 takes gravity in flymode 0, or for a spawn whose +0x90 race check holds). Hailstone's choice: a floating one
+(flymode 4) is kept so too. The original's GetEnvCoefficients puts a mode-4 body's z at the physics manager's floor
+query from 10 under it (or its FloorHeight) at every Step, moving or not; what that answers for another spawn is not
+traced (docs/unknowns.md "Floating spawns").
 
 #### Stopping
 
@@ -1650,8 +1655,25 @@ Another spawn steps on with its last update's SpeedRun and turn rate while the u
 (AdvanceSpawn). A stand state of sitting (110), looting (105) or lying (115) clears both, so it slides to a stop.
 Checked: PlayerZoneClient::ChangePosition @0x5a0bc0's StopMoving.
 
+In a liquid, a player in fly mode 0, 2 or 5 is stepped with that liquid's acceleration and friction, as the local
+body is; with the ground's, a swimmer ran on about 8.5 times too fast between updates. An NPC keeps the ground's, and
+so does a player in fly mode 1, 3 or 4 (the air's, the same numbers). Checked: Step @0x8d11a0 calls
+GetEnvCoefficients @0x8d09d0 for every spawn; a body in fly mode 0 (+4, PlayerPhysics_SetFlyMode @0x8d0910) in a
+liquid takes the liquid's unless it is an NPC (type 1) for which vf9 @0x59dfe0 holds, and it holds for every spawn
+but the controlled player; levitating (2, 5), a player takes the liquid's and an NPC that is not a mount race the
+air's. Hailstone leaves out zone 222's own water (0.02 and 0.85 for BodyWet 5), a levitating mount-race NPC's liquid,
+and, as for every remote spawn, the run push's vertical part (sin(pitch) x SpeedRun, vf3 @0x8d2040): the vertical
+speed is left to the updates.
+
 The local player's body loses them the same way, and loses SpeedRun when a stun starts (the mount's too;
 `GameConnection::speed_stops`). Checked: CharacterZoneClient::StunMe @0x4432c0.
+
+A deliberate change (hailstone.ini `game.send_stop_at_once`, on by default): the position update that says the player
+stopped (its SpeedRun back to 0 from a moving one) goes out at once, not at the next 280 ms slot the original keeps to
+(DoMainLoop @0x53e0c1). Other clients step the player on at its last SpeedRun until an update says otherwise, so they
+saw it run up to 280 ms past where it stopped and then put it back (seen in game with `/afollow`). The glide to a stop
+after it keeps the interval. Off, the stop waits for its slot as the original's does. It only helps for a player on
+Hailstone; one on the original client still runs past its stop when seen from here.
 
 #### Short movements by other players
 

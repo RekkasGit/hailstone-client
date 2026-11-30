@@ -850,7 +850,10 @@ bool GameConnection::ok_to_transact() const { return game::is_ok_to_transact(tra
 
 void GameConnection::alt_currency_reclaim(std::uint32_t currency, std::uint32_t count, bool put_in) {
     if (state_ != ConnectionState::InZone || (!put_in && count == 0)) return;
-    send_zone(encode_alt_currency_reclaim(currency, count, put_in));
+    // The original sends a listed entry's own words (FUN_007f7f50 on the point table), so one not listed sends nothing.
+    auto a = alt_currencies_.find(currency);
+    if (a == alt_currencies_.end()) return;
+    send_zone(encode_alt_currency_reclaim(a->second.entry, put_in ? 0 : count, put_in));
 }
 
 bool GameConnection::open_point_merchant(std::uint32_t npc) {

@@ -60,7 +60,7 @@ follow the RoF2 client; the ones Hailstone adds are marked as Hailstone's. For t
 | `/usercolor` | Chat colours: no argument shows the help page. |
 | `/chatfontsize <0..10>` | The active chat window's font size. |
 | `/clearchat`, `/clearallchat` | Empty the active chat window, or all of them. |
-| `/log [on\|off] [name]` | Log chat to a file in the character's folder. |
+| `/log [on\|off] [name]` | Log chat to a file in the character's folder: `eqlog_<character>_<server>.txt`, or `<name>_<character>_<server>.txt`, as the original names it (docs/layout.md). |
 | `/secondslog [on\|off]` | Kept as a setting; nothing reads it, as in the original. |
 
 ## Information
@@ -271,7 +271,7 @@ one, the server's add-on rules decide whether it may.
 | `/lua run <script> [args...]`, `/lua stop [script]`, `/lua pause [script]`, `/lua list` | Lua scripts. |
 | `/plugin list`, `/plugin <name> [load\|unload]` | Compiled plugins. |
 | `/nav ...` | Walk along the navigation mesh: `/nav target`, `/nav id <#>`, `/nav loc <y> <x> <z>`, `/nav door <name> [click]`, `/nav stop`, `/nav status`, `/nav option ...`, `/nav help`. |
-| `/afollow [on] [<distance>] [door\|nodoor] [spawn <id>]`, `/afollow off \| pause \| unpause \| help` | Follow the target (or a spawn) along the way it walks, holding within the distance (10 at first); your movement keys stop it (docs/navigation.md). |
+| `/afollow [on] [<distance>] [door\|nodoor] [spawn <id>]`, `/afollow off \| pause \| unpause \| help`, `/afollow debug [on\|off]` | Follow the target (or a spawn) along the way it walks, holding within the distance (10 at first); your movement keys stop it. `debug` writes a trace of the follow (and of your own place) to the log (docs/navigation.md). |
 | `/moveto loc <y> <x> [z] \| id [#] \| dist <n> \| off` | Walk in a straight line, without the mesh; it stops within 10 unless `dist` (or `mdist`, also inline after `loc` or `id`) set another distance. |
 | `/stick [<distance>] [behind] [id <#>]`, `/stick off`, `/stick pause`, `/stick unpause` | Stay with the target or a spawn. MQ2MoveUtils' `hold`, `snaproll`, `uw`, `delaystrafe`, `moveback` and `imsafe` are taken too (docs/navigation.md). |
 | `/target ...`, `/face ...` | Target or face by MacroQuest's spawn search (`/target` is above). |

@@ -88,8 +88,10 @@ hailstone/
                              bank.dat (the bank and shared bank as last seen, which the Advanced Inventory lists
                              while the server has not sent the bank; game/bank_snapshot.h);
                              ui-<pack>.txt, the UI's window layout for this character (places, sizes, scales,
-                             opacity, locks: the `hud.*` settings);
-                             eqlog.txt (or /log on <name>: <name>.txt), the chat log; plugin-config/<plugin>/ a
+                             opacity, locks: the `hud.*` settings; the chat windows' tab sizes,
+                             `chat.tabFont.*`);
+                             eqlog_<character>_<server>.txt (or /log on <name>: <name>_<character>_<server>.txt),
+                             the chat log; plugin-config/<plugin>/ a
                              plugin's files for the character (character_config_dir; the NMS plugin's itemrules.ini);
                              /outputfile's dumps (the original writes them in the game folder), under any name
                              but those of the settings files above (any case; a chat log's name is allowed, as in
@@ -724,7 +726,7 @@ files are in `servers/<profile>/characters/<world>/<name>/` (`core/character_fil
 | `GuildNotes.txt` | the guild window's personal notes ("%08X %s %s" lines) |
 | `chat.ini` | chat filters and user colours |
 | `options.ini` | the game options (Options window, /hidecorpses, /lootnodrop, /trackplayers, /log ...) |
-| `<name>.txt` | the chat log (/log; `eqlog` unless named). Kept open while logging, each line written through at once; `/log off` closes it |
+| `<name>_<character>_<server>.txt` | the chat log (/log; `eqlog` unless named), named as the original names it so log parsers read the player and the server from the name. `<server>` is the server's short name (`__ServerName`), from the world's OP_LogServer before a character is chosen, so a session writes one file; Hailstone uses the login's server name when the server sent none. Hailstone: written by a thread of its own, not the frame; a line after a quiet second goes out at once, the lines after it together a second later, so a parser reading the file is at most a second behind (the original writes and flushes each line). A plugin's or a script's own lines (`print`, `/echo`, `WriteChatf`) are not in it. Kept open while logging; `/log off` closes it once its lines are out |
 
 The blocked buff lists in `hotbuttons.ini` are `[BlockedSpells]` `BlockedSpellID0..29` and `[BlockedPetSpells]`
 `BlockedPetSpellID0..29`, -1 for an empty slot, sent to the server at each zone-in.

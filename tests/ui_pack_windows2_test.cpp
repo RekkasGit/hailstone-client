@@ -1,6 +1,7 @@
 // The shipped UIs over Dear ImGui, part 2 (part 1, tests/ui_pack_windows_test.cpp, says what they cover).
 #include <doctest/doctest.h>
 
+#include "core/frame_sections.h"
 #include "platform/credentials.h"
 #include "ui_pack_session.h"
 #include "platform/window.h"
@@ -232,6 +233,44 @@ TEST_CASE("UI packs (modern): hot bar settings are read again only after a chang
     CHECK(run("return State.bar(1).enabled == true"));
     s.api.show("HotButtonWnd", false);
     CHECK(run("return State.bar(1).enabled == false"));
+}
+
+TEST_CASE("UI packs (modern): the hidden Box Set window makes no garbage each frame while the launch is unchanged") {
+    // It runs each frame in the world, shown or not, to open itself while windows wait: hs.BoxLaunch with the last
+    // view's revision answers true while nothing changed, so the view (a table a row) is not built again each frame.
+    test::ScratchDir scratch("ui_pack_boxlaunch_revision");
+    const auto dir = scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern", dir / "modern", fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ctx(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    ui::BoxLaunchView launch;
+    launch.set = "Box set";
+    for (int i = 0; i < 6; ++i)
+        launch.rows.push_back({"user" + std::to_string(i), "Char" + std::to_string(i), "World", "", "inWorld", "",
+                               i == 0, true, 1});
+    Session s(dir, "modern");
+    s.host.box_launch = &launch;
+    // What the window allocated over `n` frames (frame_sections' "Lua window Box Set", as the Performance window).
+    auto window_bytes = [&](int n) {
+        core::frame_sections::take_bytes();
+        std::size_t total = 0;
+        for (int i = 0; i < n; ++i) {
+            s.frames(1);
+            for (const auto& [name, bytes] : core::frame_sections::take_bytes())
+                if (std::string_view(name) == "Lua window Box Set") total += bytes;
+        }
+        return total;
+    };
+    s.frames(3); // the first view, and the window's own first-frame state
+    CHECK_FALSE(s.api.shown("BoxLaunchWnd"));
+    const std::size_t unchanged = window_bytes(10);
+    s.host.box_launch = nullptr; // no launch: hs.BoxLaunch answers nil, which allocates nothing
+    s.frames(2);
+    const std::size_t none = window_bytes(10);
+    INFO("unchanged launch: " << unchanged << " bytes, no launch: " << none << " bytes, over 10 frames");
+    CHECK(unchanged <= none + 256);
 }
 
 TEST_CASE("UI packs: clicking the target of target health bar requests and applies the new target") {
@@ -1503,6 +1542,10 @@ TEST_CASE("UI packs: the inventory's alternate currencies draw, and a row select
             REQUIRE(luaL_dostring(L, "hs.ListClick('InventoryWindow', 'AltCurr_PointList', 0, 'left') "
                                      "return (hs.ChildState('InventoryWindow', 'AltCurr_CreateItemButton'))") == LUA_OK);
             CHECK(lua_toboolean(L, -1)); // 31, held: Claim is on
+            lua_settop(L, 0);
+            // Reclaim is on for a currency with an item, none of it carried (CInventoryWnd 0x690100)
+            REQUIRE(luaL_dostring(L, "return (hs.ChildState('InventoryWindow', 'AltCurr_ReclaimButton'))") == LUA_OK);
+            CHECK(lua_toboolean(L, -1));
             lua_settop(L, 0);
             s.frames(2);
             CHECK(ImGui::FindWindowByName("UI errors") == nullptr);

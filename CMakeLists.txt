@@ -275,6 +275,7 @@ add_library(hailstone_engine STATIC
   src/net/game_connection_rewards.cpp
   src/net/game_connection_achievements.cpp
   src/net/social_packets.cpp
+  src/net/chat_log.cpp
   src/net/chat_server.cpp
   src/net/actor_bus.cpp
   src/net/actor_mesh.cpp
@@ -1396,6 +1397,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/frame_pace_test.cpp
     tests/config_save_debounce_test.cpp
     tests/zone_entry_test.cpp
+    tests/alt_currency_reclaim_test.cpp
     tests/alt_currency_ui_test.cpp
     tests/useful_npcs_test.cpp
     tests/guide_path_test.cpp

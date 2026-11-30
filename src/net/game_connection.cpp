@@ -239,13 +239,16 @@ bool GameConnection::prepare_chat(ChatEvent& event, std::optional<std::string> d
     }
     if (group_member && !valid_chat_group_text(event.text, kChatGroupMaxRowBytes)) return false;
     // Hit modes change presentation only: logs and incoming-chat parsers retain the complete sentence.
+    // Hailstone: a plugin's or a script's own line (print, /echo, WriteChatf) stays out of the chat log, which holds
+    // what the game said, as a log parser expects; the client's own log still has it.
+    const bool chat_log = chat_logging() && !event.from_code;
     if (event.text.find(game::kMqColorCode) == std::string::npos) {
         log::info("chat: {}", event.text);
-        if (chat_logging()) write_chat_log(event.text); // dsp_chat's OutputTextToLog (Log on)
+        if (chat_log) write_chat_log(event.text); // dsp_chat's OutputTextToLog (Log on)
     } else {
         const std::string plain = game::strip_mq_colors(event.text); // the logs are plain text
         log::info("chat: {}", plain);
-        if (chat_logging()) write_chat_log(plain);
+        if (chat_log) write_chat_log(plain);
     }
     if (display_text) event.text = std::move(*display_text);
     return true;
@@ -752,9 +755,11 @@ void GameConnection::handle_world(const AppPacket& p) {
         // WorldAuthenticationHandler::OnRoutePacket: the rule set dword at +4 goes to 0xdcee70 (and 0xddfd2c), the
         // byte at +8 to 0xdcee74. Its readers: con levels, AllowedToAttack, casting, HitBySpell, resists, steal, bind
         // wound, invites, the death coin rule and the PvP windows.
+        // worldshortname (+0x24) goes to __ServerName (0xe15e10, 0x562f69): the chat log's and mail's server name.
         if (auto l = decode_log_server(p)) {
             pvp_rules_ = l->pvp;
             spell_scribe_allowed_ = l->spell_scribe;
+            server_short_name_ = l->world_short_name;
             log::info("world: PvP rule set {}", pvp_rules_);
         }
         break;
@@ -1139,6 +1144,7 @@ void GameConnection::set_spawn_motion(game::Spawn& s, const Motion& m) {
     // A boat keeps its drawn pose and fades the correction in (game/boats.h).
     if (game::is_vehicle_race(s.race, s.gender)) game::vehicle_note_update(s, updated, m.heading);
     s.position = updated;
+    s.update_position = updated;
     s.heading = m.heading;
     s.velocity = game::server_to_world({m.delta_x, m.delta_y, m.delta_z});
     s.speed_run = m.speed_run;
@@ -1430,7 +1436,12 @@ void GameConnection::aggro_lock_toggle() {
 void GameConnection::finish_zone_in() {
     bool entered = state_ != ConnectionState::InZone;
     state_ = ConnectionState::InZone;
-    if (entered) last_position_send_ = options_.session.clock ? options_.session.clock() : Clock::now();
+    if (entered) {
+        last_position_send_ = options_.session.clock ? options_.session.clock() : Clock::now();
+        // The new zone has had no update from the player: a stop is not news there (send_stop_at_once), so zoning
+        // while running does not send one at once, ahead of the first update's interval.
+        last_sent_animation_ = 0;
+    }
     status_.clear();
     report_state_ = 1; // Cmd_report's 0xddf640, set at each zone-in (the 0x345d step)
     // ProcessGame's zone-in after a death (CEverQuest +0x39580, set by 0x531730): the death tip, once.
@@ -2729,7 +2740,16 @@ void GameConnection::send_position(bool force, glm::vec3 position, bool reliable
     send_eye_position(force);
     const auto now = options_.session.clock ? options_.session.clock() : Clock::now();
     const auto interval = motion_dirty_ ? kPositionInterval : kStationaryPositionInterval;
-    if (!force && now - last_position_send_ < interval) return;
+    // PackPlayerPositionUpdate @0x4dd360: the animation field is SpeedRun (+0x7c, clamped to -12.8..12.7) x 40,
+    // truncated (__ftol2_sse); other clients unpack it x 0.025 as the spawn's SpeedRun (its walk / run animation).
+    // A ridden mount's (the controlled spawn's) goes out under the rider's id (DoMainLoop @0x53e28b).
+    // While the Eye has the controls, SpeedRun belongs to its frame. The passive player has no run speed.
+    // Sending the Eye's speed under the player's ID makes observers extrapolate movement for the caster.
+    const float speed_run = std::clamp(world_.eye_id ? 0.0f : speed_run_, -12.8f, 12.7f);
+    const auto animation = static_cast<std::int32_t>(speed_run * 40.0f);
+    // A deliberate change (set_send_stop_at_once): a stop is not held for the interval.
+    const bool stopped = send_stop_at_once_ && animation == 0 && last_sent_animation_ != 0;
+    if (!force && !stopped && now - last_position_send_ < interval) return;
     // DoMainLoop: the sequence is the position tracker's sample count, then sample 2 is recorded.
     ClientPositionUpdate u;
     u.sequence = position_tracker_.sequence();
@@ -2759,14 +2779,9 @@ void GameConnection::send_position(bool force, glm::vec3 position, bool reliable
     u.motion.delta_x = v.x;
     u.motion.delta_y = v.y;
     u.motion.delta_z = v.z;
-    // PackPlayerPositionUpdate @0x4dd360: the animation field is SpeedRun (+0x7c, clamped to -12.8..12.7) x 40,
-    // truncated (__ftol2_sse); other clients unpack it x 0.025 as the spawn's SpeedRun (its walk / run animation).
-    // A ridden mount's (the controlled spawn's) goes out under the rider's id (DoMainLoop @0x53e28b).
-    // While the Eye has the controls, SpeedRun belongs to its frame. The passive player has no run speed.
-    // Sending the Eye's speed under the player's ID makes observers extrapolate movement for the caster.
-    const float speed_run = std::clamp(world_.eye_id ? 0.0f : speed_run_, -12.8f, 12.7f);
-    u.motion.animation = static_cast<std::int32_t>(speed_run * 40.0f);
+    u.motion.animation = animation;
     send_zone(encode(u), reliable);
+    last_sent_animation_ = animation;
     last_position_send_ = now;
     last_sent_position_ = position;
     last_sent_heading_ = heading_;

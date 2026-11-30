@@ -2111,7 +2111,7 @@ bool LuaUi::layout_setting(std::string_view key) { return key.starts_with("hud."
 
 static bool layout_profile_setting(std::string_view key) {
     return (LuaUi::layout_setting(key) && key != "hud.unlocked" && !layout_profile_manager_setting(key)) ||
-           key == "chat.timestamps" || key.starts_with("hotbar.vertical.");
+           key == "chat.timestamps" || key.starts_with("chat.tabFont.") || key.starts_with("hotbar.vertical.");
 }
 
 std::string LuaUi::setting(std::string_view key) const {

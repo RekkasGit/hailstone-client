@@ -88,6 +88,7 @@
 #include "game/world_state.h"
 #include "game/zoning.h"
 #include "game/position_tracker.h"
+#include "net/chat_log.h"
 #include "net/login.h"
 #include "net/opcodes.h"
 #include "net/adventure_packets.h"
@@ -1377,7 +1378,9 @@ public:
         std::uint32_t amount = 0;
     };
     const std::map<std::uint32_t, AltCurrency>& alt_currencies() const { return alt_currencies_; }
-    // Reclaim: the cursor's currency item into the count (put_in), or `count` of it out onto the cursor.
+    // Reclaim (put_in): every item of the currency the player carries back into its count; the server takes them
+    // from the worn, general and bag slots and the cursor (EQEmu Handle_OP_AltCurrencyReclaim's NukeItem). Else
+    // `count` of it out onto the cursor as items. Sent for a listed currency only, with its entry's words.
     void alt_currency_reclaim(std::uint32_t currency, std::uint32_t count, bool put_in);
     // The inventory's Alt. Currency page: the currency picked in its list (0 none) and Display Missing (the ones at
     // 0 listed too). Kept here, not in the window, so a script's /notify picks and uses the same with or without a UI.
@@ -2860,6 +2863,12 @@ public:
     void set_fast_camp(bool on) { fast_camp_ = on; }
     bool fast_camp() const { return fast_camp_; }
     bool client_fast_camp_blocked() const;
+    // A deliberate change (hailstone.ini `game.send_stop_at_once`, on by default; docs/mechanics.md "Stopping"): the
+    // update that says the player stopped (its SpeedRun back to 0 from a moving one) goes out at once rather than at
+    // the next 280 ms slot. Other clients step the player on at its last SpeedRun until an update says otherwise, so
+    // they saw it run up to 280 ms past where it stopped, and then put it back.
+    void set_send_stop_at_once(bool on) { send_stop_at_once_ = on; }
+    bool send_stop_at_once() const { return send_stop_at_once_; }
     // The player's air supply (PcBase AirSupply, kept by the app's ProcessAirSupply), which the saves carry.
     void set_air_supply(std::int32_t air) { air_supply_ = air; }
     void disconnect();
@@ -3112,7 +3121,7 @@ public:
     // The built-in lists the address book shows beside its entries: "Guild" (the guild's other members) and "Group"
     // (the group's other members), when there are any.
     std::vector<game::MailAddressEntry> mail_builtin_lists() const;
-    // __ServerName as mail addresses carry it (the chat login's short name).
+    // __ServerName: the server's short name from OP_LogServer, as mail addresses and the chat log's name carry it.
     std::string mail_server() const;
     // Our own mail address ("SOE.EQ.<server>.<name>", the composition window's From).
     std::string mail_own_address() const { return game::mail_qualify_address(character_, mail_server()); }
@@ -3472,14 +3481,9 @@ private:
     std::function<bool(std::string_view, const std::string&)> client_commands_;
     std::string safelock_;
     std::filesystem::path chat_log_path_;
-    // The open log and the path it was opened for: one open per file, not per line (a raid's hundreds of lines a
-    // second). Reopened when /log names another file; closed when /log goes off.
-    // A C file (platform::open_c_file): not passed on to the browser helper, which would hold it open.
-    struct CloseChatLog {
-        void operator()(std::FILE* f) const noexcept;
-    };
-    std::unique_ptr<std::FILE, CloseChatLog> chat_log_;
-    std::filesystem::path chat_log_open_path_;
+    std::string server_short_name_; // __ServerName, OP_LogServer's worldshortname (+0x24)
+    // Writes the log's lines on a thread of its own (net/chat_log.h); made at the first line.
+    std::unique_ptr<ChatLogWriter> chat_log_;
     bool seconds_log_ = false;
     float distance_to(std::uint32_t spawn_id) const;
     bool is_ignored(const std::string& name) const;
@@ -3684,6 +3688,8 @@ private:
     std::chrono::steady_clock::time_point last_heading_mark_{};
     glm::vec3 last_sent_position_{0.0f};
     float last_sent_heading_ = 0.0f;
+    std::int32_t last_sent_animation_ = 0; // the last OP_ClientUpdate's animation field (SpeedRun x 40)
+    bool send_stop_at_once_ = true;
 
     bool running_ = true; // __RunWalkState (the original starts running)
 

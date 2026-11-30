@@ -900,8 +900,9 @@ with MacroQuest's colour codes, as `WriteChatColor` takes them: BEL (`\a` in C, 
 | `\a#rrggbb` | that colour (six hex digits) |
 | `\ax` | back to the colour before the last code |
 
-- The chat windows draw them as STML colours, as MacroQuest's `MQToSTML` does; the chat log, the client's log and
-  copied text get the line without them.
+- The chat windows draw them as STML colours, as MacroQuest's `MQToSTML` does; the client's log and copied text get
+  the line without them. A plugin's or a script's own lines (`print`, `/echo`, `WriteChatf`) are not written to the
+  chat log (`/log`), which holds only what the game said.
 - Each code but `\ax` starts a colour and `\ax` ends the last one started. Unlike MacroQuest, an `\ax` with no colour
   started does nothing (MacroQuest's would end the line's own colour), and colours still started at the end of the
   line end there.
