@@ -10,7 +10,8 @@ local ids, hits = {}, {}
 local noShadow = { 0, 0, 0, 0 }
 local noStyles, previewPanel = {}, { radius = 5 }
 local previewTiles = {}
-local colorCache, colorCount = {}, 0
+local COLOR_LIMIT = 128
+local colorCache, colorOrder, nextColor = {}, {}, 1
 
 for i = 1, BUTTONS do
   ids[i], hits[i] = "HB_Button" .. i, "##HB_Button" .. i
@@ -67,10 +68,10 @@ local function textColor(hex, default)
   local value = #hex == 7 and tonumber(hex:sub(2), 16)
   if not value then return default end
   rgb = { ((value >> 16) & 255) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255, 1 }
-  if colorCount < 128 then
-    colorCache[hex] = rgb
-    colorCount = colorCount + 1
-  end
+  local oldest = colorOrder[nextColor]
+  if oldest then colorCache[oldest] = nil end
+  colorOrder[nextColor], colorCache[hex] = hex, rgb
+  nextColor = nextColor % COLOR_LIMIT + 1
   return rgb
 end
 

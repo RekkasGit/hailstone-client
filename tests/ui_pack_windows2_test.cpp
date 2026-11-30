@@ -360,6 +360,57 @@ TEST_CASE("UI packs (modern): switching warmed hotbar pages keeps slot records a
     CHECK(bar->second < 128 * samples);
 }
 
+TEST_CASE("UI packs (modern): a hotbar colour still draws without allocation after many edits") {
+    test::ScratchDir scratch("ui_pack_hotbar_colour_cache");
+    const auto dir = scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern", dir / "modern", fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ctx(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+
+    game::HotButtonStore store;
+    Session s(dir, "modern");
+    s.host.hot_buttons = &store;
+    s.lua.set_entry_scripts({"hotbuttons.lua"});
+    s.api.show("HotButtonWnd", true);
+    auto* L = s.lua.state();
+    REQUIRE(luaL_dostring(L, R"lua(
+        local draw = ui.DrawText
+        hs.HotbarBindings = function() return 'Shift+E', '' end
+        ui.DrawText = function(x, y, r, g, b, a, label, ...)
+            if label == 'S+E' and a == 1 then colourR, colourG, colourB = r, g, b end
+            return draw(x, y, r, g, b, a, label, ...)
+        end
+    )lua") == LUA_OK);
+    constexpr const char* colour = "hud.hotbar.1.text.1.textColor";
+    for (unsigned i = 0; i < 140; ++i) {
+        char hex[8];
+        std::snprintf(hex, sizeof(hex), "#%06x", 0x800000u + i);
+        REQUIRE(s.lua.set_setting(colour, hex));
+        s.frames(1);
+    }
+    REQUIRE(s.lua.set_setting(colour, "#08d0b1"));
+    s.frames(20);
+    REQUIRE(luaL_dostring(L, R"lua(
+        assert(math.abs(colourR - 8/255) < 0.0001)
+        assert(math.abs(colourG - 208/255) < 0.0001)
+        assert(math.abs(colourB - 177/255) < 0.0001)
+    )lua") == LUA_OK);
+
+    namespace sections = core::frame_sections;
+    sections::take();
+    sections::take_bytes();
+    constexpr int samples = 60;
+    s.frames(samples);
+    REQUIRE(s.lua.load_status().errors.empty());
+    const auto rows = sections::take_bytes();
+    sections::take();
+    const auto bar = std::ranges::find_if(rows, [](const auto& row) { return std::string_view(row.first) == "Lua window Hotbuttons"; });
+    REQUIRE(bar != rows.end());
+    CHECK(bar->second < 128 * samples);
+}
+
 TEST_CASE("UI packs: clicking the target of target health bar requests and applies the new target") {
     using namespace std::chrono_literals;
 
