@@ -85,7 +85,7 @@ TEST_CASE("Alt. currency Reclaim: every carried item of the picked currency, not
     // 33: no item, so Reclaim is off (CInventoryWnd 0x690100) and a press sends nothing
     CHECK(run(L, "return hs.ListClick(" + inv_wnd + ", " + list + ", 2, 'left')") == "true");
     CHECK(run(L, enabled) == "false");
-    run(L, reclaim); // the window takes the click (ClickChild's true) but sends nothing; checked below
+    CHECK(run(L, "return " + reclaim) == "false");
     // 32: on with none of its items carried, as the original's
     CHECK(run(L, "return hs.ListClick(" + inv_wnd + ", " + list + ", 1, 'left')") == "true");
     CHECK(run(L, enabled) == "true");
