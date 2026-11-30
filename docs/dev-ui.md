@@ -403,10 +403,14 @@ In a group, right-click a member's name in the Group window, or your own in the 
 
 Rules: docs/mechanics.md "Group roles". The controls use the GroupWindow / PlayerWindow models (`app/lua_ui_hud.cpp`) and the `OP_GroupRoles` sender `/grouproles` uses. `ui.StyleVar.WindowMinSize` is bound for windows under ImGui's 32 px default.
 
-#### Group invite and Auto-Inventory
+#### Group invite, Auto-Inventory and unit frame children
 
 - **Group invite** (`groupinvite.lua`, Hailstone): a popup in the upper middle while an invitation waits, showing the inviter (GroupWindow's `Hailstone_Inviter`) with Accept and Decline (FollowButton, DeclineButton). Its X dismisses that invitation.
 - **Auto-Inventory** (Hailstone, not the original's): a button in the inventory and bank windows (`Hailstone_AutoInventory` on InventoryWindow, BankWnd / BigBankWnd), enabled while the cursor holds an item. It runs `/autoinventory`: a worn slot that takes it, a free general slot, else a bag; "no open slots" otherwise.
+- **Unit frame children** (Hailstone, not the original's; the Unit Frame Manager's frames read them, `app/lua_ui_hud.cpp`, `app/lua_ui_player.cpp`):
+  - GroupWindow `Hailstone_PartyMember1` .. `Hailstone_PartyMember5` (the n-th other member): text `class,level,flags,distance,owner`. Class and level are the visible spawn's (0 for an anonymous or unseen one); `flags` is a sum of 1 leader, 2 mercenary, 4 offline, 8 linkdead, 16 the current target; `distance` is in units with one decimal, -1 when the member is not in view; `owner` is a mercenary's owner, empty otherwise. No text with no such member.
+  - CastingWindow `Hailstone_CastTimeRemaining`: the cast's time left in milliseconds as text, empty when not casting or with no cast time known.
+  - ExtendedTargetWnd `ETW_UnitFrameAggroPct<n>` (slot n from 0): our share of the slot's hate as `"<pct>%"`, only once the server has sent it for that slot (`ETW_AggroPct<n>` shows the stock label).
 
 The groups below are redone too, each window a resizable dialog (or frame) over its game window's children, with a helper library per group.
 
