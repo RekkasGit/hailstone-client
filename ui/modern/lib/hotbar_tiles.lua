@@ -36,7 +36,10 @@ local function wrapLabel(wrap, page, label, width)
     wrap[page] = cache
   end
   local full = T.TextSize(label, T.font.tiny)
-  if cache.label == label and cache.width == width and cache.full == full then return cache.lines, cache.count, cache.height end
+  local fontRevision = ui.GetIO().fontRevision
+  if cache.label == label and cache.width == width and cache.full == full and cache.fontRevision == fontRevision then
+    return cache.lines, cache.count, cache.height
+  end
   local lines, count, line = cache.lines, 0, ""
   local first, last = label:find("%S+")
   while first do
@@ -54,6 +57,7 @@ local function wrapLabel(wrap, page, label, width)
   for i = count + 1, #lines do lines[i] = nil end
   local _, height = T.TextSize("Ag", T.font.tiny)
   cache.label, cache.width, cache.full, cache.count, cache.height = label, width, full, count, height
+  cache.fontRevision = fontRevision
   return lines, count, height
 end
 
