@@ -127,6 +127,8 @@ function tray.LiveItems(window, modernCounters)
     source = { records = {}, items = {} }
     sources[window] = source
   end
+  -- After a period without reads, the same spell may be a new application in the same slot.
+  local consecutive = source.frame == frame - 1
   local items, count = source.items, 0
   for slot = 1, Config.Capacity(window) do
     local id = slots[slot].id
@@ -140,7 +142,7 @@ function tray.LiveItems(window, modernCounters)
       end
       local tex, u0, v0, u1, v1 = API.windows.ChildArt(window, id, "decal")
       -- Server corrections and differing duration bonuses can outlast a locally calculated spell duration.
-      b.totalMs = math.max(b.spell == spell and b.totalMs or 0, ms or 0, totalMs or 0)
+      b.totalMs = math.max(consecutive and b.spell == spell and b.totalMs or 0, ms or 0, totalMs or 0)
       b.spell, b.ms, b.name, b.good, b.fade = spell, ms, name or "", good, fade or 1
       b.counter, b.counterType, b.limit = counter, counterType, limit
       if counter and cr then

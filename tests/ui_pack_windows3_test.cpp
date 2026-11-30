@@ -158,6 +158,16 @@ TEST_CASE("UI packs (modern): Buff and Song bars reuse the Lua records of stable
         assert(C.Live(buffs).names and C.Live(songs).progress)
     )lua");
     measured("applied presets", 384, 64);
+    s.api.show("BuffWindow", false);
+    s.frames(2);
+    buffs[0].tics = 8;
+    buffs[0].received_ms = net::GameConnection::now_ms();
+    s.api.show("BuffWindow", true);
+    s.frames(2);
+    run(R"lua(
+        local first = modern_buff_tray.LiveItems("BuffWindow", true)[1]
+        assert(first and first.spell == 7000 and first.totalMs == 48000)
+    )lua");
     s.api.show("BuffSongBarManagerWindow", true);
     measured("manager Design preview open", 384, 512);
     const auto* manager = ImGui::FindWindowByName("Buff & Song Bar Manager##hailstone");
