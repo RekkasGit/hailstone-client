@@ -268,7 +268,7 @@ public:
         }
         else if (id == "DoneButton" || id == "IW_DoneButton") open_ = false;
         else if (id == "AltCurr_DisplayMissingButton") c.set_alt_currency_show_missing(!c.alt_currency_show_missing());
-        else if (id == "AltCurr_ReclaimButton") alt_currency_reclaim_button(host);
+        else if (id == "AltCurr_ReclaimButton") return alt_currency_reclaim_button(host); // false: refused, not sent
         else if (id == "AltCurr_CreateItemButton") alt_currency_create_button(host);
         else if (int m = index_after(id, "IW_Money"); m >= 0 && m < 4)
             inventory_money_click(host, m, merchant_);
