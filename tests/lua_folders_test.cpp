@@ -87,8 +87,8 @@ TEST_CASE("Lua UI: managed frame registration, ownership, profiles, and source r
                 {key='accent', label='Accent', kind='color', value='#2020FFFF'},
             },
         }))
-        raw_blocked = ui.GetSetting('hud.unitframes.managed.' .. ui.managed_frames()[1].key) == nil
-        raw_write_blocked = not ui.SetSetting('hud.unitframes.managed.' .. ui.managed_frames()[1].key, 'fake')
+        raw_blocked = ui.GetSetting('hud.unitFrames.managed.' .. ui.managed_frames()[1].key) == nil
+        raw_write_blocked = not ui.SetSetting('hud.unitFrames.managed.' .. ui.managed_frames()[1].key, 'fake')
         assert(not ui.managed_frame_register('roster', {title='Duplicate', kind='unit'}))
         assert(not ui.managed_frame_register('invalid\nkey', {title='New', kind='unit'}))
         assert(not ui.managed_frame_register('invalid', {title='New', kind='unknown'}))

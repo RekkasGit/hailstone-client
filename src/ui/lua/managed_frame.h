@@ -14,7 +14,7 @@
 
 namespace hailstone::ui::lua::managed_frame {
 
-inline constexpr std::string_view kSettingsPrefix = "hud.unitframes.managed.";
+inline constexpr std::string_view kSettingsPrefix = "hud.unitFrames.managed.";
 inline constexpr std::size_t kFramesPerOwner = 16;
 inline constexpr std::size_t kFramesTotal = 128;
 
