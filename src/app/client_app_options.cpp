@@ -566,7 +566,11 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
     if (o == "face_on_attack") return config_.get_bool("combat.face_on_attack", true) ? 1 : 0;
     if (o == "red_con_attack_guard") return config_.get_bool("combat.red_con_attack_guard", false) ? 1 : 0;
     // Hailstone: a camp logs out at once (net::GameConnection::set_fast_camp), off by default.
-    if (o == "fast_camp") return config_.get_bool("game.fast_camp", false) ? 1 : 0;
+    if (o == "fast_camp_blocked") return conn_ && conn_->client_fast_camp_blocked() ? 1 : 0;
+    if (o == "fast_camp") {
+        if (conn_ && conn_->client_fast_camp_blocked()) return 0;
+        return config_.get_bool("game.fast_camp", false) ? 1 : 0;
+    }
     if (o == "clip_plane") return opts_.clip_plane;
     if (o == "max_camera_distance") return static_cast<int>(std::lround(max_camera_distance_));
     if (o == "mouse_invert_y") return mouse_invert_y_ ? 1 : 0;
@@ -690,6 +694,7 @@ void ClientApp::set_option_value(std::string_view o, int v) {
         return;
     }
     if (o == "fast_camp") {
+        if (conn_ && conn_->client_fast_camp_blocked()) return;
         config_.set_bool("game.fast_camp", v != 0);
         save_config_soon();
         if (conn_) conn_->set_fast_camp(v != 0);

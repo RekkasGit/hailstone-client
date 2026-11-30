@@ -525,7 +525,8 @@ void GameConnection::update() {
     path_tick();
     save_tick();
     if (state_ == ConnectionState::Camping && camp_started_ != Clock::time_point{} &&
-        (fast_camp_ || Clock::now() - camp_started_ >= std::chrono::seconds(30))) {
+        (Clock::now() - camp_started_ >= std::chrono::seconds(30) ||
+         (fast_camp_ && !camp_client_fast_camp_blocked_ && !client_fast_camp_blocked()))) {
         // DoPassageOfTime ("I have completed camping"): OP_Logout, then up to 3 s for the zone to drop the link.
         // EQEmu's Handle_OP_Logout drops it at once (its OP_LogoutReply has no RoF2 opcode and is not sent).
         // fast_camp: at the first update after OP_Camp (not the original's; set_fast_camp).

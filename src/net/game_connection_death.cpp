@@ -480,6 +480,7 @@ void GameConnection::camp() {
         set_sitting(true);
         if (!sitting()) return system(12291);
     }
+    camp_client_fast_camp_blocked_ = client_fast_camp_blocked();
     send_save(0x21); // Save(0, 1, 0x21)
     send_zone(encode_camp(camp_kind_));
     state_ = ConnectionState::Camping;

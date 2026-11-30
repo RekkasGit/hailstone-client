@@ -1052,12 +1052,16 @@ The `set_flag` rules:
 | focus effects over the player's classes: SPA 411, an AA's classes, and no Bard / pure melee focus filter | `focus_classes` |
 | Backstab with a piercer in either hand, not only the primary | `backstab_either_hand` |
 | an adventure recruiter's Request from a player in no group or raid | `solo_adventure` |
+| disable the built-in Fast Camp shortcut | `HAILSTONE_FLAG_BLOCK_CLIENT_FAST_CAMP` (native) |
 
 - "The player's classes" are the mask from `set_player_classes`, else the profile's class.
 - `backstab_either_hand` is for a server whose backstab uses the better hand.
 - `solo_adventure` is for a server that takes solo adventures: stock EQEmu drops such a request unanswered, so without
   it the client stops the request with its own line.
 - Clients older than a switch ignore it.
+- `HAILSTONE_FLAG_BLOCK_CLIENT_FAST_CAMP` applies while the extension is active. It leaves the saved player
+  preference in place. A camp that started under the restriction keeps its countdown if the extension stops.
+  The Options packs can read `hs.UI.settings.Option("fast_camp_blocked")`.
 
 #### Class names
 

@@ -511,6 +511,7 @@ enum { HAILSTONE_IN = 0, HAILSTONE_OUT = 1 };
                                                * primary (an older client ignores the bit) */
 #define HAILSTONE_FLAG_SOLO_ADVENTURE 0x200u /* an adventure recruiter takes a request from a player in no group or raid
                                          * (an older client ignores the bit) */
+#define HAILSTONE_FLAG_BLOCK_CLIENT_FAST_CAMP 0x400u /* disable the client's immediate camp shortcut */
 
 /* One of the player's pets (set_pet_list). */
 typedef struct HailstonePet {

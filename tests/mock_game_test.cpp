@@ -1617,6 +1617,45 @@ TEST_CASE("mock server: fast camp sends OP_Logout right after OP_Camp and ends t
     CHECK(!conn.link_death());
 }
 
+TEST_CASE("mock server: a server extension can block the client fast camp shortcut") {
+    struct CampPolicy : game::ServerExtension {
+        bool blocked = true;
+        bool block_client_fast_camp(const GameConnection&) const override { return blocked; }
+    };
+    auto policy = std::make_shared<CampPolicy>();
+    auto options = quick_options();
+    options.plugins = policy;
+    Rig rig(MockConfig::standard(), std::move(options));
+    REQUIRE(rig.to_zone());
+    rig.conn.set_fast_camp(true);
+    REQUIRE(rig.conn.client_fast_camp_blocked());
+    rig.conn.camp();
+    REQUIRE(rig.until([&] { return rig.server.camp_requests == 1; }));
+    CHECK(rig.conn.state() == ConnectionState::Camping);
+    CHECK(rig.server.logouts == 0);
+    CHECK(rig.conn.fast_camp());
+
+    SUBCASE("the normal countdown can finish") {
+        GameConnectionTestAccess::expire_camp(rig.conn);
+    }
+    SUBCASE("retiring the restriction keeps this countdown and restores the shortcut for the next camp") {
+        policy->blocked = false;
+        CHECK_FALSE(rig.conn.client_fast_camp_blocked());
+        rig.step();
+        rig.conn.say("Still camping");
+        REQUIRE(rig.until([&] { return MockEqServer::count(rig.server.zone_log, Op::ChannelMessage) == 1; }));
+        CHECK(rig.conn.state() == ConnectionState::Camping);
+        CHECK(rig.server.logouts == 0);
+        rig.conn.set_sitting(false);
+        REQUIRE(rig.conn.state() == ConnectionState::InZone);
+        rig.conn.camp();
+    }
+    REQUIRE(rig.until([&] { return rig.server.logouts == 1; }));
+    REQUIRE(rig.until_state(ConnectionState::Disconnected));
+    REQUIRE(rig.conn.camped_out());
+    CHECK_FALSE(rig.conn.link_death());
+}
+
 TEST_CASE("mock server: /camp on a mount camps from the saddle; getting off cancels it") {
     // Send_OP_Camp @0x5317a0 refuses a mounted player (12291 standing, 12292 sitting). Hailstone's deliberate
     // difference (docs/mechanics.md "Camp"): the camp goes ahead on a mount without sitting, and holds while mounted.
