@@ -5,12 +5,12 @@
 
 #include "ui_pack_session.h"
 
-TEST_CASE("UI packs: hotbar cooldown labels switch from minutes to rounded hours") {
+TEST_CASE("UI packs: hotbar cooldown labels switch from minutes to hours, rounding up") {
     const auto ui_source = fs::path(__FILE__).parent_path().parent_path() / "ui";
     constexpr std::pair<int, std::string_view> cases[] = {
         {999, ""}, {1000, "1"}, {59'000, "59"}, {60'001, "2m"},
-        {7'199'999, "120m"}, {7'200'000, "2h"}, {8'999'999, "2h"}, {9'000'000, "3h"},
-        {1341 * 60'000, "22h"}, {1394 * 60'000, "23h"},
+        {7'199'999, "120m"}, {7'200'000, "120m"}, {7'200'001, "3h"}, {8'999'999, "3h"}, {10'800'000, "3h"},
+        {10'800'001, "4h"}, {1341 * 60'000, "23h"}, {1394 * 60'000, "24h"},
     };
     for (const auto& [pack, entry, screen, window_name] : {
              std::tuple{"modern", "hotbuttons.lua", "HotButtonWnd", "Hotbuttons###modern.HotButtonWnd"},
