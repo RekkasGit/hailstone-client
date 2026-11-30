@@ -424,6 +424,22 @@ TEST_CASE("Lua UI: a plugin's window covers the pack's of the same name; ui.base
         CHECK(folder_global(lua, "plug", "plug_draws") == "1");
         CHECK(global(L, "pack_draws") == "nil");
 
+        // Adding a window to a listed folder, then only changing folder priority, each changes the cover.
+        std::ofstream(other / "pet.lua") << "ui.window('Pet', function() draws = (draws or 0) + 1 end)\n";
+        lua.rescan_for_test();
+        reset();
+        frame();
+        CHECK(folder_global(lua, "other", "draws") == "1");
+        CHECK(folder_global(lua, "plug", "plug_draws") == "nil");
+        CHECK(global(L, "pack_draws") == "nil");
+
+        lua.set_folders({{"other", other}, {"plug", plug}});
+        reset();
+        frame();
+        CHECK(folder_global(lua, "other", "draws") == "1");
+        CHECK(folder_global(lua, "plug", "plug_draws") == "1");
+        CHECK(global(L, "pack_draws") == "nil");
+
         // The plugin goes: the pack's (reloaded) returns.
         lua.set_folders({});
         reset();

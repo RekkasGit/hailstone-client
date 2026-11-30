@@ -253,7 +253,7 @@ local function customVitals(cfg)
   frame.effectDock = effectDock(cfg, innerWidth, left)
   local dock = frame.effectDock
   local dockWidth = dock and dock.side and dock.width + dock.spacing or 0
-  frame.vitals = UF.Layout(cfg, bars, math.max(1, innerWidth - left - dockWidth))
+  frame.vitals = UF.LiveLayout(cfg, bars, math.max(1, innerWidth - left - dockWidth), frame.vitals)
   frame.health = frame.vitals.rects.health
   frame.healthFraction = bars[1].fraction
   local nameRow = header and (UF.NameText(cfg, true, frame.health) or frame.roleMask ~= 0 or frame.headerText ~= "")

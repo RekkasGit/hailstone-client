@@ -85,6 +85,7 @@ local INVITED_BUTTONS = { { "FollowButton", "Accept", true, "##FollowButton" }, 
 local GROUP_BUTTONS = { { "InviteButton", "Invite", nil, "##InviteButton" }, { "DisbandButton", "Disband", nil, "##DisbandButton" } }
 local BUTTON_OPTS = {}
 local customRows, customCards = {}, {}
+local memberLayouts = {}
 local selfRow = { i = 0 }
 local SELF_SLOT = { gauge = "PlayerHP", petGauge = "PetHP", hit = "##GroupSelf" }
 
@@ -217,7 +218,8 @@ local function customSize(cfg, s)
     local layout, readouts
     if m then
       local bars = customBars(cfg, m)
-      layout = UF.Layout(cfg, bars, width - 2 * padding)
+      layout = UF.LiveLayout(cfg, bars, width - 2 * padding, memberLayouts[m.i])
+      memberLayouts[m.i] = layout
       local captions = {}
       for _, bar in ipairs(bars) do
         local caption = UF.HeaderText(cfg, bar)

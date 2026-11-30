@@ -1126,7 +1126,13 @@ local function rect(layout, row, x, y, width, inset, column)
   return r.finish
 end
 
-function F.Layout(c, entries, width)
+local function visibleBar(c, entry)
+  local b = c.bars[entry.id]
+  if b and b.show ~= "Never" and entry.fraction ~= nil
+      and (b.show ~= "Below full" or entry.fraction < 1) then return b end
+end
+
+function F.Layout(c, entries, width, liveRows)
   local totalWidth = math.max(1, width or c.width - c.padding * 2)
   local layout = { width = totalWidth, barWidth = totalWidth, height = 0, rects = {}, rows = {} }
   local lanes = {}
@@ -1136,11 +1142,11 @@ function F.Layout(c, entries, width)
     return l
   end
   local health
-  for _, entry in ipairs(entries) do
-    local b = c.bars[entry.id]
-    if b and b.show ~= "Never" and entry.fraction ~= nil
-        and (b.show ~= "Below full" or entry.fraction < 1) then
+  for i, entry in ipairs(entries) do
+    local b = visibleBar(c, entry)
+    if b then
       local row = { entry = entry, settings = b, height = b.height, caption = F.Readout(c, entry) }
+      if liveRows then row.id, liveRows[i] = entry.id, row end
       if entry.id == "health" then health = row end
       layout.rows[#layout.rows + 1] = row
     end
@@ -1245,6 +1251,33 @@ function F.Layout(c, entries, width)
     end
   end
   return layout
+end
+
+local function refreshLiveRows(c, entries, rows)
+  for i, entry in ipairs(entries) do
+    local row = rows[i]
+    if visibleBar(c, entry) then
+      if not row or row.id ~= entry.id then return false end
+      local caption = F.Readout(c, entry)
+      if (not row.caption) ~= (not caption) then return false end
+      row.entry, row.caption = entry, caption
+    elseif row then
+      return false
+    end
+  end
+  return true
+end
+
+-- F.Get replaces a saved config when its settings change. Until then, bar positions depend only on width,
+-- resource order and visibility, and whether each row has a caption. Fractions and caption text are live.
+function F.LiveLayout(c, entries, width, layout)
+  width = math.max(1, width or c.width - c.padding * 2)
+  if layout and layout.config == c and layout.width == width and layout.entryCount == #entries
+      and refreshLiveRows(c, entries, layout.liveRows) then return layout end
+  local rows = {}
+  local result = F.Layout(c, entries, width, rows)
+  result.config, result.entryCount, result.liveRows = c, #entries, rows
+  return result
 end
 
 function F.Panel(c, x, y, w, h, s, opts)
