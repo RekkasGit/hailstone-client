@@ -1414,9 +1414,10 @@ TEST_CASE("nav: /afollow levitating holds the move-down key while the trail or t
 }
 
 TEST_CASE("nav: /afollow takes a levitating spawn's height from its updates, not from where the steps landed it") {
-    // A moving remote spawn is landed on the floor at each step (WorldState::smooth), whatever its fly mode: its
+    // A player's height is its updates' (the drawn one can lag or lead them between updates): here its drawn
     // position says 0 while its last update said it floats at 20. Followed at 20, nothing sinks.
     StickHarness h;
+    h.mob.is_npc = false;
     h.nav.zone_loaded(h.collision, nullptr, {});
     h.mob.position = {20, 60, 0};
     h.mob.update_position = glm::vec3(20, 60, 20);
@@ -1447,6 +1448,7 @@ TEST_CASE("nav: /afollow's trail is where the spawn's updates put it, not where 
     // Seen in game with a swimmer: the steps between updates moved it on far faster than it went (up to 35 ahead),
     // and each update snapped it back. The trail keeps to the updates: no points ahead of it, none doubling back.
     StickHarness h;
+    h.mob.is_npc = false;
     h.nav.zone_loaded(h.collision, nullptr, {});
     h.mob.position = {20, 40, 0};
     h.mob.update_position = h.mob.position;
@@ -1469,6 +1471,43 @@ TEST_CASE("nav: /afollow's trail is where the spawn's updates put it, not where 
     CHECK(furthest <= 52.0f + 1.0f); // never sent past where it was
     CHECK(h.nav.status().afollow_length <= 10.0f + 1.0f);
     CHECK_FALSE(h.nav.status().afollow_waiting_warp);
+}
+
+TEST_CASE("nav: /afollow's trail of an NPC is where it is drawn: its updates come about every 5 s while it moves") {
+    // EQEmu's MobMovementManager sends a moving NPC's update when it starts and then only every 5 s: at 25 a second,
+    // 125 apart, which the trail would take for a warp. Its drawn place is followed, without a stop.
+    StickHarness h;
+    h.nav.zone_loaded(h.collision, nullptr, {});
+    h.mob.update_position = h.mob.position;
+    REQUIRE(h.nav.afollow(7, {10.0f, true}).empty());
+    Route route;
+    bool waited = false;
+    for (int i = 1; i < 2000 && route.step(h.mob, 25.0f, 0.05f); ++i) {
+        if (i % 100 == 0) h.mob.update_position = h.mob.position; // every 5 s
+        h.frame();
+        waited |= h.nav.status().afollow_waiting_warp;
+    }
+    CHECK_FALSE(waited);
+    for (int i = 0; i < 400 && h.nav.status().afollow_length > 10.0f; ++i) h.frame();
+    CHECK(h.nav.status().afollow_length <= 10.0f);
+    CHECK(h.feet.x > 55.0f); // round the wall after it
+    CHECK(h.nav.status().afollow_spawn == 7);
+}
+
+TEST_CASE("nav: /afollow's trail of a player on a boat is where it is drawn, carried by the boat") {
+    // A rider standing on the deck sends no update while the boat carries it (game/boats.h): its last update's place
+    // stays where it boarded, its drawn one follows the boat.
+    StickHarness h;
+    h.mob.is_npc = false;
+    h.mob.on_vehicle = 3;
+    h.nav.zone_loaded(h.collision, nullptr, {});
+    h.mob.update_position = h.mob.position;
+    REQUIRE(h.nav.afollow(7, {10.0f, true}).empty());
+    Route route;
+    for (int i = 0; i < 2000 && route.step(h.mob, 10.0f, 0.05f); ++i) h.frame();
+    for (int i = 0; i < 400 && h.nav.status().afollow_length > 10.0f; ++i) h.frame();
+    CHECK(h.nav.status().afollow_length <= 10.0f);
+    CHECK(h.feet.x > 55.0f);
 }
 
 TEST_CASE("nav: /afollow waiting where the spawn warped goes on once the spawn itself is back near") {

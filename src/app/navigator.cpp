@@ -35,13 +35,17 @@ constexpr float kSpawnArriveHeight = 15.0f;
 constexpr float kStickStraight = 40.0f;
 // How far on along the path a swimmer aims its pitch (Navigator::swim_pitch).
 constexpr float kSwimAhead = 4.0f;
-// /afollow's view of the spawn's feet: where its last position update put it (Spawn::update_position), not where
-// the steps between updates moved it on (WorldState::smooth). Those land a moving spawn on the floor, so a
-// levitating one's trail would follow the ground, and they move a swimmer on at the ground's speed: seen in game,
-// up to 35 ahead of where it was, snapping back at each update, so the trail ran ahead of it and doubled back, and
-// one snap of more than kAFollowWarp was taken for a warp. Hailstone's choice.
+// /afollow's view of the spawn's feet. A player's is where its last position update put it (Spawn::update_position),
+// not where the steps between updates moved it on (WorldState::smooth): seen in game, before a swimmer was stepped
+// at the water's pace, those ran it up to 35 ahead of where it was and snapped it back at each update, so the trail
+// ran ahead of it and doubled back, and one snap of more than kAFollowWarp was taken for a warp. An NPC's (a pet's
+// too) is where it is drawn: EQEmu sends a moving NPC's update when it starts, when its speed changes, and otherwise
+// only every 5 s (MobMovementManager), so between updates the steps are where it is, and its updates alone would
+// jump the trail by up to a warp. A rider's (Spawn::on_vehicle) too: it is drawn following the boat, which its own
+// updates do not. Hailstone's choice.
 glm::vec3 afollow_feet(const game::Spawn& s) {
-    return s.update_position.value_or(s.position) - glm::vec3(0.0f, 0.0f, s.heights.avatar_height);
+    const glm::vec3 at = s.is_npc || s.on_vehicle != 0 ? s.position : s.update_position.value_or(s.position);
+    return at - glm::vec3(0.0f, 0.0f, s.heights.avatar_height);
 }
 // An unsticking strafe is held back when the floor this far to either side is more than kStrafeDrop under the feet
 // (looked for from kStrafeStepUp over them).
