@@ -224,12 +224,16 @@ TEST_CASE("inventory hot button: held on a slot, dropped on a bar") {
     ImGui::GetIO().KeyAlt = false;
 
     // Shift or Ctrl are not the original's flags: still the item link.
+    // Each onto an empty button: a drop onto a full one puts the old button on the cursor.
+    int index = 5;
     for (bool* key : {&ImGui::GetIO().KeyShift, &ImGui::GetIO().KeyCtrl}) {
         *key = true;
         CHECK(run(L, "return hs.ClickSlot(25, nil, 'leftheld')") == "true");
-        CHECK(run(L, "return hs.ClickHotButton('HotButtonWnd', 'HB_Button6', 'left')") == "true");
-        CHECK(store.current(0, 5).type == game::HotButtonType::ItemLink);
+        CHECK(run(L, "return hs.ClickHotButton('HotButtonWnd', 'HB_Button" + std::to_string(index + 1) + "', 'left')") == "true");
+        CHECK(store.current(0, index).type == game::HotButtonType::ItemLink);
+        CHECK(run(L, "return hs.HoldingButton()") == "false");
         *key = false;
+        ++index;
     }
 
     // An item on the cursor: no hotbutton (CCursorAttachment::RemoveAttachment), and the click still picks up.
