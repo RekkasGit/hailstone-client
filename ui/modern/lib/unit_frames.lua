@@ -534,7 +534,9 @@ end
 local setting, records, configs = nil, {}, {}
 local draft, draftBase
 local function reload()
-  local raw = T.Setting(storage) or T.Setting(legacyStorage) or ""
+  local raw = T.Setting(storage)
+  -- The settings API has no delete operation. An empty value restores inheritance after a failed first save.
+  if not raw or raw == "" then raw = T.Setting(legacyStorage) or "" end
   if raw ~= setting then
     local fresh = decode(raw)
     for _, frame in ipairs(F.frames) do records[frame], configs[frame] = fresh[frame], nil end
@@ -648,20 +650,40 @@ function F.Frames()
   return result
 end
 
-local function commit(nextRecords)
+local function commit(nextRecords, durable)
   local rollbacks = {}
+  local previous = T.Setting(storage)
+  local wroteBuiltins = false
+  local function rollback(message, flush)
+    local restored = true
+    if wroteBuiltins and ui.SetSetting(storage, previous or "") == false then restored = false end
+    for i = #rollbacks, 1, -1 do
+      local change = rollbacks[i]
+      if not ui.managed_frame_set_settings(change.frame, change.value) then restored = false end
+    end
+    if not restored then message = message .. " Some previous settings could not be restored." end
+    if flush and not ui.FlushSettings() then message = message .. " Could not confirm rollback on disk." end
+    return false, message
+  end
   for frame in pairs(additions) do
     if not equivalent(records[frame], nextRecords[frame]) then
+      local old = ui.managed_frame_settings(frame)
       if not ui.managed_frame_set_settings(frame, flatten(frame, nextRecords[frame])) then
-        for _, change in ipairs(rollbacks) do ui.managed_frame_set_settings(change.frame, change.value) end
-        return false, "A managed add-on window could not save its settings."
+        return rollback("A managed add-on window could not save its settings.")
       end
-      rollbacks[#rollbacks + 1] = { frame = frame, value = flatten(frame, records[frame]) }
+      rollbacks[#rollbacks + 1] = { frame = frame, value = old }
     end
   end
   local raw = encode(nextRecords)
+  if raw ~= previous then
+    if ui.SetSetting(storage, raw) == false then return rollback("Could not save unit frame settings.") end
+    wroteBuiltins = true
+  end
+  -- Only Apply draft needs a synchronous save. A frame moved in layout mode still saves after it settles.
+  if durable and type(ui.FlushSettings) == "function" and not ui.FlushSettings() then
+    return rollback("Could not write unit frame settings to disk.", true)
+  end
   setting, records, configs = raw, nextRecords, {}
-  ui.SetSetting(storage, raw)
   return true
 end
 
@@ -835,7 +857,7 @@ function F.ApplyDraft()
       nextRecords[frame] = clone(data[frame])
     end
   end
-  local ok, err = commit(nextRecords)
+  local ok, err = commit(nextRecords, true)
   if ok then F.BeginDraft() end
   return ok, err
 end

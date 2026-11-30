@@ -743,6 +743,68 @@ std::vector<std::string> run_modern(const char* chunk) {
 
 } // namespace
 
+TEST_CASE("UI modern unit frames: a failed draft save restores the previous layout") {
+    const char* check = R"lua(
+local storage, legacy = "hud.unitFrames.v2", "unitFrames.v1"
+settings[legacy] = "Target;Value Ledger;width=318;"
+local addonKey = "addon:72616964/roster"
+local addonSaved = { preset = "Twin Rails" }
+local native = ui.SetSetting
+local rejectBuiltin = false
+ui.SetSetting = function(key, value)
+  if rejectBuiltin and key == storage then return false end
+  native(key, value)
+  return true
+end
+ui.managed_frames = function()
+  return {{ key = addonKey, title = "Raid Roster", kind = "raid", resources = { "health" }, follow_presets = true }}
+end
+ui.managed_frame_settings = function(key)
+  assert(key == addonKey)
+  return addonSaved
+end
+ui.managed_frame_set_settings = function(key, value)
+  assert(key == addonKey)
+  addonSaved = value or {}
+  return true
+end
+local flushes, failFlush = 0, true
+local diskBuiltin, diskAddon
+ui.FlushSettings = function()
+  flushes = flushes + 1
+  if failFlush then failFlush = false; return false end
+  diskBuiltin, diskAddon = settings[storage], addonSaved
+  return true
+end
+
+local F = dofile("lib/unit_frames.lua")
+F.BeginDraft()
+assert(F.Value("Target", "width") == 318, "the original layout comes from legacy settings")
+assert(F.StagePreset("Target", "Gilded Frames", true))
+local ok, reason = F.ApplyDraft()
+assert(not ok and reason:find("to disk", 1, true), "Apply reports disk failure")
+assert(flushes == 2 and diskBuiltin == "" and diskAddon.preset == "Twin Rails" and diskAddon.width == nil,
+  "rollback flushes the previous built-in and add-on settings")
+assert(F.Value("Target", "width") == 318 and F.Preset("Target") == "Value Ledger",
+  "the restored built-in layout still inherits legacy settings")
+assert(F.Preset(addonKey) == "Twin Rails" and F.DraftPreset(addonKey) == "Gilded Frames",
+  "the failed Apply leaves the draft in place")
+
+rejectBuiltin = true
+ok, reason = F.ApplyDraft()
+assert(not ok and reason:find("unit frame settings", 1, true), "Apply reports a rejected built-in setting")
+assert(flushes == 2 and addonSaved.preset == "Twin Rails" and addonSaved.width == nil,
+  "a rejected built-in setting restores the add-on settings without a disk write")
+rejectBuiltin = false
+assert(F.ApplyDraft(), "the same draft can be retried")
+assert(flushes == 3 and diskBuiltin:find("Gilded Frames", 1, true) and diskAddon.preset == "Gilded Frames")
+assert(F.DraftChanges() == 0)
+assert(F.Move("Target", 12, 24) and F.Position("Target").y == 24)
+assert(flushes == 3, "direct frame movement still defers saving")
+)lua";
+    for (const std::string& failure : run_modern(check)) CHECK_MESSAGE(false, failure);
+}
+
 // With Snap to grid on, dragging a resizable frame's corner puts its right and bottom edges on the nearest grid line,
 // or flush with the screen's edge when that is nearer, with the grid shown (lib/hud.lua over lib/snap.lua). A frame
 // that lays itself out from the drag (opts.onResize: the hot bars, whole buttons) gets the mouse's size unsnapped

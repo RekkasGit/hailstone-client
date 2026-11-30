@@ -158,6 +158,18 @@ TEST_CASE("Lua UI: managed frame registration, ownership, profiles, and source r
             for i = 1, 257 do oversized['field' .. i] = true end
             assert(not ui.managed_frame_set_settings(raid_key, oversized))
             assert(next(ui.managed_frame_settings(alt_key)) == nil)
+            assert(ui.managed_frame_publish_rect('Player', -10, 20.5, 210, 60))
+            assert(not ui.managed_frame_publish_rect('Player', 0/0, 20, 100, 100))
+            assert(not ui.managed_frame_publish_rect('Player', 10, math.huge, 100, 100))
+            assert(not ui.managed_frame_publish_rect('Player', 10, 20, 0, 100))
+            assert(not ui.managed_frame_publish_rect('Player', 10, 20, 100, -1))
+            assert(not ui.managed_frame_publish_rect('Player', 1e308, 0, 1e308, 100))
+            assert(not ui.managed_frame_publish_rect('Player', 10, 20, '100', 100))
+            assert(not ui.managed_frame_publish_rect(raid_key, 10, 20, 100, 100))
+            assert(not ui.managed_frame_publish_rect('Not registered', 10, 20, 100, 100))
+            local x, y, w, h = ui.managed_frame_rect('Player')
+            assert(x == -10 and y == 20.5 and w == 210 and h == 60)
+            assert(ui.managed_frame_rect(raid_key) == nil)
         )lua");
 
         CHECK(folder_global(lua, "plugin:raid", "raw_blocked") == "true");
@@ -165,6 +177,9 @@ TEST_CASE("Lua UI: managed frame registration, ownership, profiles, and source r
         CHECK(run_in(lua, "plugin:raid", R"lua(
             local own = ui.managed_frames()
             local active = ui.managed_frame_settings('roster')
+            assert(ui.managed_frame_publish_rect('roster', 40, 100, 340, 210))
+            assert(not ui.managed_frame_publish_rect(raid_key, 10, 20, 100, 100))
+            assert(ui.managed_frame_rect('roster') == 40 and ui.managed_frame_rect('Player') == -10)
             return #own == 1 and own[1].owner == 'plugin:raid' and active.width == 214
                 and active.opacity == .85 and active.preset == 'Class Blocks' and active['extra.columns'] == 7
                 and active['extra.group-labels'] == false and active['extra.accent'] == '#336699CC'
@@ -172,10 +187,28 @@ TEST_CASE("Lua UI: managed frame registration, ownership, profiles, and source r
         )lua") == "true");
         CHECK(run_in(lua, "script:alt", R"lua(
             local own = ui.managed_frames()
+            assert(not ui.managed_frame_publish_rect('Player', 10, 20, 100, 100))
+            assert(not ui.managed_frame_publish_rect(raid_key, 10, 20, 100, 100))
+            assert(not ui.managed_frame_publish_rect('unknown', 10, 20, 100, 100))
+            assert(ui.managed_frame_publish_rect('roster', 70, 200, 500, 500))
+            local x, y, w, h = ui.managed_frame_rect(raid_key)
+            assert(x == 40 and y == 100 and w == 340 and h == 210)
+            assert(ui.managed_frame_rect('roster') == 70)
             return #own == 1 and own[1].owner == 'script:alt' and next(ui.managed_frame_settings('roster')) == nil
                 and ui.managed_frame_settings(raid_key) == nil and not ui.managed_frame_set_settings(raid_key, {width=1})
                 and not ui.managed_frame_unregister(raid_key)
         )lua") == "true");
+
+        load(lua);
+        check_pack(lua, R"lua(
+            assert(ui.managed_frame_rect('Player') == -10)
+            assert(ui.managed_frame_rect(raid_key) == 40 and ui.managed_frame_rect(alt_key) == 70)
+        )lua");
+        load(lua);
+        check_pack(lua, R"lua(
+            assert(ui.managed_frame_rect('Player') == nil)
+            assert(ui.managed_frame_rect(raid_key) == nil and ui.managed_frame_rect(alt_key) == nil)
+        )lua");
 
         const auto snapshot = lua.capture_layout_profile_settings();
         lua.set_character_settings(other_profile);
@@ -186,23 +219,41 @@ TEST_CASE("Lua UI: managed frame registration, ownership, profiles, and source r
         lua.set_character_settings(profile);
         check_pack(lua, "assert(ui.managed_frame_settings(raid_key).width == 214)");
 
-        CHECK(run_in(lua, "script:alt", "return ui.managed_frame_unregister('roster')") == "true");
-        check_pack(lua, "assert(#ui.managed_frames() == 1 and ui.managed_frame_settings(alt_key) == nil)");
+        CHECK(run_in(lua, "script:alt", R"lua(
+            assert(ui.managed_frame_publish_rect('roster', 70, 200, 500, 500))
+            return ui.managed_frame_unregister('roster')
+        )lua") == "true");
+        check_pack(lua, R"lua(
+            assert(#ui.managed_frames() == 1 and ui.managed_frame_settings(alt_key) == nil)
+            assert(ui.managed_frame_rect(alt_key) == nil)
+        )lua");
 
         const auto written = fs::last_write_time(source);
-        std::ofstream(source) << "assert(ui.managed_frame_register('roster', {title='Wrong', kind='unit'})); error('failed reload')";
+        std::ofstream(source) << R"lua(
+            assert(ui.managed_frame_register('roster', {title='Wrong', kind='unit'}))
+            assert(ui.managed_frame_publish_rect('roster', 40, 100, 340, 210))
+            error('failed reload')
+        )lua";
         fs::last_write_time(source, written + std::chrono::seconds(2));
         lua.set_folders({both[0]});
         load(lua);
-        check_pack(lua, "assert(#ui.managed_frames() == 0 and ui.managed_frame_settings(raid_key) == nil)");
+        check_pack(lua, R"lua(
+            assert(#ui.managed_frames() == 0 and ui.managed_frame_settings(raid_key) == nil)
+            assert(ui.managed_frame_rect(raid_key) == nil)
+        )lua");
 
         std::ofstream(source) << raid_script;
         fs::last_write_time(source, written + std::chrono::seconds(4));
         lua.set_folders(both);
         load(lua);
         check_pack(lua, "assert(#ui.managed_frames() == 2 and ui.managed_frame_settings(raid_key).width == 214)");
+        CHECK(run_in(lua, "plugin:raid", "return ui.managed_frame_publish_rect('roster', 40, 100, 340, 210)") == "true");
+        check_pack(lua, "assert(ui.managed_frame_rect(raid_key) == 40)");
         lua.set_folders({both[1]});
-        check_pack(lua, "assert(#ui.managed_frames() == 1 and ui.managed_frame_settings(raid_key) == nil)");
+        check_pack(lua, R"lua(
+            assert(#ui.managed_frames() == 1 and ui.managed_frame_settings(raid_key) == nil)
+            assert(ui.managed_frame_rect(raid_key) == nil)
+        )lua");
     }
     {
         const auto modern = fs::path(HAILSTONE_SOURCE_DIR) / "ui" / "modern";

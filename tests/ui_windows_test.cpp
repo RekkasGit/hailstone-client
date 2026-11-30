@@ -1482,6 +1482,27 @@ TEST_CASE("Unit Frame Manager: the stock Target restores con, HP, Target of Targ
     REQUIRE(tw);
     CHECK(tw->Pos.x == doctest::Approx(pw->Pos.x));
     CHECK(tw->Pos.y == doctest::Approx(pw->Pos.y + pw->Size.y + 8));
+
+    const auto addon = r.scratch.path() / "anchored-addon";
+    fs::create_directory(addon);
+    std::ofstream(addon / "frame.lua") << R"lua(
+      assert(ui.managed_frame_register('fixture', {title = 'Attachment Fixture', kind = 'unit'}))
+      ui.window('Attachment Fixture', function()
+        assert(ui.managed_frame_publish_rect('fixture', 310, 180, 160, 40))
+      end)
+    )lua";
+    r.lua->set_folders({{"plugin:attachment-fixture", addon}});
+    r.frames(2);
+    REQUIRE(r.run(R"lua(
+      fixtureKey = assert(ui.managed_frames()[1]).key
+      return dofile('lib/unit_frames.lua').Edit('Target', 'attach', fixtureKey)
+    )lua") == "true");
+    r.frames(2);
+    CHECK(tw->Pos.x == doctest::Approx(310));
+    CHECK(tw->Pos.y == doctest::Approx(228));
+    r.lua->set_folders({});
+    r.frames(2);
+    CHECK(r.run("return ui.managed_frame_rect(fixtureKey) == nil") == "true");
 }
 
 TEST_CASE("Modern Group and Pet: each resource has a saved readout mode") {

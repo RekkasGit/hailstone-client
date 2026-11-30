@@ -5,7 +5,9 @@
 #include "ui/lua/managed_frame.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstdint>
 #include <fstream>
@@ -108,6 +110,7 @@ constexpr int kGcLuaMajorMul = 1000;
 constexpr int kGcMinorMul = 20; // Lua's default (LUAI_GENMINORMUL): a minor collection each 20 % the heap grows
 // A major collection this long or longer is logged.
 constexpr float kGcMajorLogMs = 8.0f;
+constexpr std::array<std::string_view, 5> kBuiltinManagedFrames{"Player", "Target", "Party", "Cast", "Extended Targets"};
 // The live heap is what the cycle found reachable (gc_live_bytes), not the heap when it ended: a sweep spread over
 // many frames ends with all the garbage the windows made meanwhile, which only the next cycle frees. Counted as
 // live, it raised both thresholds, so the next sweep was longer and its garbage more: a night with the Triune loot
@@ -128,6 +131,8 @@ struct LuaUi::Impl {
     std::vector<Script> scripts;
     std::vector<Window> windows;
     std::map<std::string, managed_frame::Descriptor, std::less<>> managed_frames;
+    std::array<std::optional<managed_frame::Rect>, kBuiltinManagedFrames.size()> managed_builtin_rects;
+    std::uint64_t managed_frame_stamp = 0;
     std::string running_file, running_tag; // the script loading or the window drawing (ui.window's file)
     std::string drawing_tag; // the tag of the layer drawing (ui.base_window)
     std::shared_ptr<void> callback_lifetime=std::make_shared<int>(0);
@@ -910,8 +915,8 @@ int lua_managed_frames(lua_State* L) {
     return 1;
 }
 
-const managed_frame::Descriptor* managed_frame_argument(lua_State* L) {
-    const auto& frames = LuaUi::Impl::of(L).managed_frames;
+managed_frame::Descriptor* managed_frame_argument(lua_State* L) {
+    auto& frames = LuaUi::Impl::of(L).managed_frames;
     if (lua_type(L, 1) != LUA_TSTRING) return nullptr;
     if (!g_caller_tag.empty()) {
         const auto id = managed_frame::id_at(L, 1);
@@ -949,6 +954,54 @@ int lua_managed_frame_set_settings(lua_State* L) {
         return ui.set_setting(std::string(managed_frame::kSettingsPrefix) + frame->key, *encoded);
     }());
     return 1;
+}
+
+std::optional<managed_frame::Rect>* managed_frame_rect_slot(lua_State* L, bool publish) {
+    if (lua_type(L, 1) != LUA_TSTRING) return nullptr;
+    auto& ui = LuaUi::Impl::of(L);
+    std::size_t length = 0;
+    const char* key = lua_tolstring(L, 1, &length);
+    const std::string_view id(key, length);
+    const auto builtin = std::find(kBuiltinManagedFrames.begin(), kBuiltinManagedFrames.end(), id);
+    if (builtin != kBuiltinManagedFrames.end()) {
+        if (publish && !g_caller_tag.empty()) return nullptr;
+        return &ui.managed_builtin_rects[static_cast<std::size_t>(builtin - kBuiltinManagedFrames.begin())];
+    }
+    if (!publish) {
+        const auto descriptor = ui.managed_frames.find(id);
+        if (descriptor != ui.managed_frames.end()) return &descriptor->second.rect;
+    }
+    if (!g_caller_tag.empty()) {
+        if (auto* descriptor = managed_frame_argument(L)) return &descriptor->rect;
+    }
+    return nullptr;
+}
+
+int lua_managed_frame_publish_rect(lua_State* L) {
+    auto* slot = managed_frame_rect_slot(L, true);
+    lua_pushboolean(L, [&] {
+        if (!slot) return false;
+        managed_frame::Rect rect;
+        for (std::size_t i = 0; i < rect.xywh.size(); ++i) {
+            const int index = 2 + static_cast<int>(i);
+            if (lua_type(L, index) != LUA_TNUMBER) return false;
+            rect.xywh[i] = lua_tonumber(L, index);
+            if (!std::isfinite(rect.xywh[i])) return false;
+        }
+        const auto [x, y, w, h] = rect.xywh;
+        if (w <= 0 || h <= 0 || !std::isfinite(x + w) || !std::isfinite(y + h)) return false;
+        rect.frame = LuaUi::Impl::of(L).managed_frame_stamp;
+        *slot = rect;
+        return true;
+    }());
+    return 1;
+}
+
+int lua_managed_frame_rect(lua_State* L) {
+    const auto* slot = managed_frame_rect_slot(L, false);
+    if (!slot || !*slot || LuaUi::Impl::of(L).managed_frame_stamp - (*slot)->frame > 1) return 0;
+    for (const auto value : (*slot)->xywh) lua_pushnumber(L, value);
+    return 4;
 }
 
 // ui.window(name, draw): registers (or replaces) a window drawn by calling draw() each frame. A plugin's window
@@ -1816,7 +1869,8 @@ void LuaUi::Impl::make_env(const std::string& tag) {
         lua_pop(L, 1);
     }
     for (const char* name : {"window", "managed_frame_register", "managed_frame_unregister", "managed_frames",
-                             "managed_frame_settings", "managed_frame_set_settings"}) {
+                             "managed_frame_settings", "managed_frame_set_settings",
+                             "managed_frame_publish_rect", "managed_frame_rect"}) {
         lua_getfield(L, real_ui, name);
         lua_pushvalue(L, tag_at);
         lua_pushcclosure(L, &call_as, 2);
@@ -1993,6 +2047,8 @@ LuaUi::LuaUi(fs::path scripts, fs::path settings, std::vector<fs::path> approved
              {"managed_frames", &lua_managed_frames},
              {"managed_frame_settings", &lua_managed_frame_settings},
              {"managed_frame_set_settings", &lua_managed_frame_set_settings},
+             {"managed_frame_publish_rect", &lua_managed_frame_publish_rect},
+             {"managed_frame_rect", &lua_managed_frame_rect},
              {"GetSetting", &lua_get_setting},
              {"SetSetting", &lua_set_setting},
              {"FlushSettings", &lua_flush_settings},
@@ -2297,6 +2353,7 @@ void LuaUi::set_folders(std::vector<Folder> folders) {
 
 void LuaUi::frame(bool draw) {
     Impl& m = *impl_;
+    ++m.managed_frame_stamp;
     lua_State* L = m.L;
     core::frame_sections::Lap lap;
     core::lua_scratch_new_generation(); // (no Lua runs here: a scratch box still held was left by a raise)

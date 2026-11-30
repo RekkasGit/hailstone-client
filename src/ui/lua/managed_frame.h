@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
@@ -26,11 +28,17 @@ struct Option {
     std::vector<std::string> choices;
 };
 
+struct Rect {
+    std::array<lua_Number, 4> xywh{};
+    std::uint64_t frame = 0;
+};
+
 struct Descriptor {
     std::string id, owner, key, source, title, kind;
     std::vector<std::string> resources;
     bool follow_presets = true;
     std::vector<Option> options;
+    std::optional<Rect> rect;
 };
 
 std::string key(std::string_view owner, std::string_view id);

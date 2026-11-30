@@ -2041,7 +2041,16 @@ ui.window('MyAddon Raid Roster', function()
     local group_labels = frame['extra.group-labels'] ~= false
     local sort = frame['extra.sort'] or 'Group'
     local accent = frame['extra.accent'] or '#6DA7E8'
-    -- Draw your roster using these choices and the common frame fields.
+    local visible = ui.Begin('Raid Roster##myaddon')
+    if visible then
+        -- Draw your roster using these choices and the common frame fields.
+        if registered and ui.managed_frame_publish_rect then
+            local x, y = ui.GetWindowPos()
+            local width, height = ui.GetWindowSize()
+            ui.managed_frame_publish_rect(id, x, y, width, height)
+        end
+    end
+    ui.End()
 end)
 ```
 
@@ -2059,6 +2068,13 @@ end)
 - `ui.managed_frame_unregister(id)` immediately removes a frame from the manager and returns true if it was active.
   Script reload and add-on unload also remove their registrations. Saved preferences return when the same add-on
   registers the same ID again.
+- `ui.managed_frame_publish_rect(id, x, y, width, height)` publishes the drawn frame's rectangle in screen pixels.
+  Register the local ID first and publish each frame while it is visible. Other managed frames can use that rectangle
+  as an anchor.
+- `ui.managed_frame_rect(key)` returns the recently published `x, y, width, height` for an attachment target.
+  Use the `attach` key returned by `ui.managed_frame_settings` when the attachment is a frame. The call returns
+  no values once a frame stops publishing or is removed. The add-on applies the configured anchor and design-pixel
+  offsets when placing its own window.
 - `ui.managed_frames()` lists the caller's descriptors. The pack can list all frames and use the emitted opaque
   `key` with `ui.managed_frame_settings(key)` or `ui.managed_frame_set_settings(key, values)`. Only the pack can
   store or reset managed settings. The setter replaces the flat table with primitives, or clears it with `nil`.
