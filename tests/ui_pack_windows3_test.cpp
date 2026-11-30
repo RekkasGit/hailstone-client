@@ -260,6 +260,48 @@ TEST_CASE("UI packs: the server plugins' question draws above the loading cover 
     }
 }
 
+TEST_CASE("UI packs (modern): closed spell lists and server plugin prompt claim their windows without allocating") {
+    test::ScratchDir scratch("ui_pack_closed_dialog_allocations");
+    const auto dir = scratch.path();
+    const auto src = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    fs::create_directories(dir / "game");
+    fs::copy(src, dir / "modern", fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    Session s(dir, "modern");
+    s.lua.set_entry_scripts({"blockedbuff.lua", "blockedpetbuff.lua", "pluginconsent.lua"});
+    s.host.plugin_consent = [] { return std::optional<plugin::ConsentPrompt>{}; };
+    s.frames(12);
+
+    for (const char* name : {"BlockedBuffWnd", "BlockedPetBuffWnd", "PluginConsent"}) {
+        CHECK(s.api.replaces(name));
+        CHECK_FALSE(s.api.shown(name));
+    }
+    core::frame_sections::current_bytes().clear();
+    s.frames(30);
+    const auto sections = core::frame_sections::take_bytes();
+    for (const std::string_view name : {"Lua window Blocked Spells", "Lua window Blocked Pet Spells",
+                                        "Lua window Server Plugins"}) {
+        CAPTURE(name);
+        const auto row = std::find_if(sections.begin(), sections.end(), [name](const auto& e) { return e.first == name; });
+        REQUIRE(row != sections.end());
+        CHECK(row->second == 0);
+    }
+
+    s.api.show("BlockedBuffWnd", true);
+    s.api.show("BlockedPetBuffWnd", true);
+    s.frames(3);
+    const auto* own = ImGui::FindWindowByName("Blocked Spells###modern.BlockedBuffWnd");
+    const auto* pet = ImGui::FindWindowByName("Blocked Pet Spells###modern.BlockedPetBuffWnd");
+    REQUIRE(own);
+    REQUIRE(pet);
+    CHECK(own->WasActive);
+    CHECK(pet->WasActive);
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+    core::frame_sections::current_bytes().clear();
+}
+
 // A required add-on that failed in the world (docs/plugins.md "Opt-in add-on policies"): each pack draws the Server
 // add-ons warning in the client's place ("AddonPolicy" replaced) only while there is one, with a close box, and its
 // Retry calls the client's with that failure's serial; no Retry where the failure cannot be retried.
