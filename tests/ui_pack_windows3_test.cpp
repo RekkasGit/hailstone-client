@@ -131,7 +131,9 @@ TEST_CASE("UI packs (modern): Buff and Song bars reuse the Lua records of stable
         const auto buff_bytes = measured_window("Lua window Buffs");
         const auto song_bytes = measured_window("Lua window Songs");
         const auto manager_bytes = measured_window("Lua window Buff & Song Bar Manager");
-        CAPTURE(buff_bytes, song_bytes, manager_bytes);
+        CAPTURE(buff_bytes);
+        CAPTURE(song_bytes);
+        CAPTURE(manager_bytes);
         CHECK(buff_bytes < kFrames * tray_limit);
         CHECK(song_bytes < kFrames * tray_limit);
         CHECK(manager_bytes < kFrames * manager_limit);
@@ -143,7 +145,7 @@ TEST_CASE("UI packs (modern): Buff and Song bars reuse the Lua records of stable
     measured("both trays closed", 64, 64);
     s.api.show("BuffWindow", true);
     s.api.show("ShortDurationBuffWindow", true);
-    measured("visible legacy layout with 16 buffs and eight songs", 384, 64);
+    measured("visible legacy layout with 16 buffs and eight songs", 128, 64);
     const auto* buff_tray = ImGui::FindWindowByName("###modern.BuffWindow");
     const auto* song_tray = ImGui::FindWindowByName("###modern.ShortDurationBuffWindow");
     REQUIRE(buff_tray);
@@ -157,7 +159,7 @@ TEST_CASE("UI packs (modern): Buff and Song bars reuse the Lua records of stable
         assert(C.Write(songs, C.Preset(songs, "Full-Width Countdown")))
         assert(C.Live(buffs).names and C.Live(songs).progress)
     )lua");
-    measured("applied presets", 384, 64);
+    measured("applied presets", 128, 64);
     s.api.show("BuffWindow", false);
     s.frames(2);
     buffs[0].tics = 8;
@@ -169,7 +171,7 @@ TEST_CASE("UI packs (modern): Buff and Song bars reuse the Lua records of stable
         assert(first and first.spell == 7000 and first.totalMs == 48000)
     )lua");
     s.api.show("BuffSongBarManagerWindow", true);
-    measured("manager Design preview open", 384, 512);
+    measured("manager Design preview open", 128, 256);
     const auto* manager = ImGui::FindWindowByName("Buff & Song Bar Manager##hailstone");
     REQUIRE(manager);
     CHECK(manager->Active);
@@ -178,7 +180,7 @@ TEST_CASE("UI packs (modern): Buff and Song bars reuse the Lua records of stable
     s.lua.set_setting("test.buffManager.demo", "1");
     s.lua.set_setting("test.buffManager.view", "presets");
     s.api.show("BuffSongBarManagerWindow", true);
-    measured("manager Presets gallery open", 384, 512);
+    measured("manager Presets gallery open", 128, 256);
     CHECK(manager->Active);
     run(R"lua(
         local C = dofile("lib/buffconfig.lua")
