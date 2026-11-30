@@ -192,7 +192,17 @@ function C.Normalize(window, config, out)
   return out
 end
 
-local function setting(window) return "hud.buffManager.settings." .. window end
+local legacyFields = { "icon", "perRow", "buffNames", "buffLayout", "buffSlotBadges", "showEmptySlots",
+  "showSlotNumbers", "buffHideTime", "buffBackground", "buffTitleBar", "buffResize", "lock", "size" }
+local settings, legacyKeys = {}, {}
+for _, window in ipairs(C.Windows) do
+  settings[window] = "hud.buffManager.settings." .. window
+  local keys = {}
+  for _, field in ipairs(legacyFields) do keys[field] = "hud." .. field .. "." .. window end
+  legacyKeys[window] = keys
+end
+
+local function setting(window) return settings[window] or ("hud.buffManager.settings." .. window) end
 
 function C.HasCustom(window) return ui.GetSetting(setting(window), "") ~= "" end
 
@@ -202,23 +212,36 @@ local function legacy_counters(window)
   return API.settings.Option(stem .. "counters") ~= 0, API.settings.Option(stem .. "limit_use") ~= 0
 end
 
-local function from_legacy(window, cures, hits)
-  local function old(key) return ui.GetSetting("hud." .. key .. "." .. window, "") end
+local function read_legacy(window, values)
+  local keys = legacyKeys[window]
+  local changed = false
+  for _, field in ipairs(legacyFields) do
+    local key = keys and keys[field] or ("hud." .. field .. "." .. window)
+    local value = ui.GetSetting(key, "", values[field])
+    if values[field] ~= value then
+      changed = true
+      values[field] = value
+    end
+  end
+  return changed
+end
+
+local function from_legacy(window, values, cures, hits)
   local cfg = C.Default(window)
-  cfg.iconSize = tonumber(old("icon")) or cfg.iconSize
-  cfg.wrap = tonumber(old("perRow")) or cfg.wrap
-  cfg.names = old("buffNames") == "1"
+  cfg.iconSize = tonumber(values.icon) or cfg.iconSize
+  cfg.wrap = tonumber(values.perRow) or cfg.wrap
+  cfg.names = values.buffNames == "1"
   cfg.direction = "reverse"
-  if old("buffLayout") == "vertical" then cfg.layout = cfg.names and "list" or "rail" end
-  cfg.slotNumbers = old("buffSlotBadges") == "1"
+  if values.buffLayout == "vertical" then cfg.layout = cfg.names and "list" or "rail" end
+  cfg.slotNumbers = values.buffSlotBadges == "1"
   if cfg.slotNumbers then cfg.slotPlace = "leading" end
-  cfg.emptySlots, cfg.tooltipSlot = old("showEmptySlots") == "1", old("showSlotNumbers") == "1"
-  if old("buffHideTime") == "1" then cfg.timer = "off" end
+  cfg.emptySlots, cfg.tooltipSlot = values.showEmptySlots == "1", values.showSlotNumbers == "1"
+  if values.buffHideTime == "1" then cfg.timer = "off" end
   if cfg.names and cfg.layout == "grid" then cfg.timerOutside = "below" end
-  cfg.background, cfg.title = old("buffBackground") == "1", old("buffTitleBar") == "1"
-  cfg.allowResize = old("buffResize") == "1"
-  cfg.locked = old("lock") == "1"
-  local width = tonumber(old("size"):match("^(%d+),%d+$"))
+  cfg.background, cfg.title = values.buffBackground == "1", values.buffTitleBar == "1"
+  cfg.allowResize = values.buffResize == "1"
+  cfg.locked = values.lock == "1"
+  local width = tonumber(values.size:match("^(%d+),%d+$"))
   if width and width > 0 then
     if cfg.layout == "list" then cfg.width = width - cfg.padding * 2
     elseif cfg.layout == "grid" then cfg.wrap = math.max(1, (width - cfg.padding * 2 + cfg.gap) // (cfg.iconSize + cfg.gap)) end
@@ -242,7 +265,11 @@ end
 
 function C.Read(window)
   local saved = ui.GetSetting(setting(window), "")
-  if saved == "" then return from_legacy(window, legacy_counters(window)) end
+  if saved == "" then
+    local values = {}
+    read_legacy(window, values)
+    return from_legacy(window, values, legacy_counters(window))
+  end
   return decode(window, saved)
 end
 
@@ -251,12 +278,13 @@ local live = {}
 function C.Live(window)
   local revision = API.hotbars.SettingsRevision()
   local cache = live[window]
-  if not cache then cache = {}; live[window] = cache end
+  if not cache then cache = { legacy = {} }; live[window] = cache end
   if cache.revision ~= revision then
     cache.revision = revision
-    local saved = ui.GetSetting(setting(window), "")
-    if saved == "" or cache.saved ~= saved then cache.config = nil end
+    local saved = ui.GetSetting(setting(window), "", cache.saved)
+    if cache.saved ~= saved then cache.config = nil end
     cache.saved = saved
+    if saved == "" and read_legacy(window, cache.legacy) then cache.config = nil end
   end
   if cache.saved ~= "" then
     if not cache.config then cache.config = decode(window, cache.saved) end
@@ -264,7 +292,7 @@ function C.Live(window)
   end
   local cures, hits = legacy_counters(window)
   if not cache.config or cache.cures ~= cures or cache.hits ~= hits then
-    cache.config = from_legacy(window, cures, hits)
+    cache.config = from_legacy(window, cache.legacy, cures, hits)
     cache.config.legacy = true
     cache.cures, cache.hits = cures, hits
   end

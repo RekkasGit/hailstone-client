@@ -328,8 +328,14 @@ hs.GemInfo = function(_, id, info)
   info.shown = id == 'CSPW_Spell0'
   if info.shown then
     info.tex, info.tooltip, info.left = testSpellIcon, 'Courage', fake.recast
+    info.overlay = fake.recast > 0 and 0.625 or nil
   end
   return info
+end
+local placeOverlay = hs.GemOverlay
+hs.GemOverlay = function(win, id, y0, y1, fraction)
+  gemFraction = fraction
+  return placeOverlay(win, id, y0, y1, fraction)
 end
 local setTooltip = ui.SetTooltip
 ui.SetTooltip = function(text)
@@ -340,12 +346,14 @@ end
         r.s->frames(3);
         r.mouse_to(r.centre(std::string_view(pack) == "modern" ? "##CSPW_Spell0" : "##gem"));
         CHECK(r.truth("gemTooltip == 'Courage\\nRecast in 1m 02s'"));
+        CHECK(r.truth("gemFraction == 0.625"));
         r.run("fake.recast = 1");
         r.s->frames(2);
         CHECK(r.truth("gemTooltip == 'Courage\\nRecast in 1s'"));
-        r.run("fake.recast = 0");
+        r.run("fake.recast = 0; gemFraction = nil");
         r.s->frames(2);
         CHECK(r.truth("gemTooltip == 'Courage'"));
+        CHECK(r.truth("gemFraction == nil"));
         CHECK(r.no_errors());
     }
 }

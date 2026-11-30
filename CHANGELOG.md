@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Modern Buff and Song bars skip hidden trays and reuse layout and preview data, reducing Lua allocations while the effects are unchanged.
+- Modern Buff and Song bars skip hidden trays and reuse layout, preview data and shortened labels. Unrelated UI settings changes leave their cached layouts intact.
+- The spell bars reuse cooldown data from their spell gems when drawing the recast shading.
 - Modern has a **Buff & Song Bar Manager** in the EQ menu and both trays' frame menus. Set each tray's layout, element positions, timers, status colors and counters independently, preview thirteen presets, and style full-width duration bars with spell-status fills and separate text colors over the filled and empty portions.
 - The bazaar search results, the point merchants' goods and dragging an item out of an inventory slot use Alt as the modifier, as RoF2 does: Alt + click inspects or previews, and Alt + drag puts a hot button for the slot instead of the item on the cursor. They took Shift or Ctrl by mistake.
 - `/useitem` with the name or id of an augment (such as a clickable augment in your charm) uses it, as in MacroQuest: the item it sits in is used, worn or in a bag, and the server casts the augment's click. It did nothing before. Augments in items inside bags are found too.

@@ -200,9 +200,8 @@ local function body(x, y, w, h, s)
     g.icon.alpha = ia
     T.Icon(gx, gy, sz, s, tex, info.u0, info.v0, info.u1, info.v1, ring, g.icon)
     if tex then
-      -- the refresh: the game's cool-down rectangle, from `top` to the bottom (hs.GemOverlay only while there is
-      -- one: its top is worked out from where the tile is)
-      local top = info.overlay and API.spells.GemOverlay(WINDOW, g.id, gy, gy + sz)
+      -- Place the refresh rectangle with the same fraction read by GemInfo and the game's pixel rounding.
+      local top = info.overlay and API.spells.GemOverlay(WINDOW, g.id, gy, gy + sz, info.overlay)
       if top and top < gy + sz then
         ui.DrawRectFilled(gx, math.max(top, gy), gx + sz, gy + sz, 0, 0, 0, 0.62, 6 * s)
         ui.DrawLine(gx + 2 * s, math.max(top, gy), gx + sz - 2 * s, math.max(top, gy), C.accent[1], C.accent[2], C.accent[3], 0.9, 1.5 * s)

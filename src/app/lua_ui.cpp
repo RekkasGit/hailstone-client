@@ -1342,12 +1342,19 @@ int GemTint(lua_State* L) {
     return 4;
 }
 
-// top, r, g, b, a = hs.GemOverlay(name, child, y0, y1)   -- a spell gem's cool-down rectangle (CSpellGemWnd::Draw):
+// top, r, g, b, a = hs.GemOverlay(name, child, y0, y1 [, fraction])   -- a spell gem's cool-down rectangle (CSpellGemWnd::Draw):
 // from `top` to y1 in the colour given; nil while the gem has none
+// Pass GemInfo's overlay fraction from the same gem and frame to place it without reading the child again.
 int GemOverlay(lua_State* L) {
     std::optional<double> overlay;
     std::uint32_t argb = 0;
-    { // the Child gone before the checks below (a failed one longjmps past its destructor)
+    const double fraction = lua_type(L, 5) == LUA_TNUMBER ? lua_tonumber(L, 5) : -1.0;
+    if (fraction >= 0.0 && fraction <= 1.0) {
+        luaL_checkstring(L, 1);
+        luaL_checkstring(L, 2);
+        overlay = fraction;
+        argb = cool_down_color();
+    } else { // the Child gone before the checks below (a failed one longjmps past its destructor)
         StockWindow* w = nullptr;
         Child c = Impl::of(L).child(L, w);
         overlay = c.gem_overlay;

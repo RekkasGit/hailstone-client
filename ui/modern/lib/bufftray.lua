@@ -94,6 +94,23 @@ local function fitText(text, width, px, fixed)
   return T.Fit(text, width * math.max(1, baseHeight) / px, FONT)
 end
 
+-- A fitted long label needs several temporary strings. Keep the last result for each slot and text element.
+local function fitCell(d, slot, role, text, width, px, fixed)
+  -- The dots can make a fitted string two bytes longer than its source. Lua interns strings up to 40 bytes.
+  if #text <= 38 then return fitText(text, width, px, fixed) end
+  local cached = d.fitted[slot]
+  if not cached then cached = {}; d.fitted[slot] = cached end
+  local fit = cached[role]
+  if not fit then fit = {}; cached[role] = fit end
+  if fit.source ~= text or fit.width ~= width or fit.px ~= px or fit.fixed ~= fixed
+      or fit.fontHeight ~= d.fontHeight or fit.uiScale ~= d.uiScale then
+    fit.value = fitText(text, width, px, fixed)
+    fit.source, fit.width, fit.px, fit.fixed = text, width, px, fixed
+    fit.fontHeight, fit.uiScale = d.fontHeight, d.uiScale
+  end
+  return fit.value
+end
+
 local function textGlyph(x, y, text, px, r, g, b, a, sr, sg, sb, sa)
   local gx, gy = round(x), round(y)
   if sr then ui.DrawText(gx + 1, gy + 1, sr, sg, sb, sa, text, px) end
@@ -350,7 +367,7 @@ end
 
 local function newDrawScratch()
   local d = { parts = {}, partPool = {}, leading = {}, trailing = {}, selected = {},
-    icon = {}, panel = {}, ribbon = {}, sample = {}, templates = {},
+    icon = {}, panel = {}, ribbon = {}, sample = {}, templates = {}, fitted = {},
     durations = { short = {}, long = {}, seconds = {}, clock = {} } }
   d.trackToken = function(key)
     if key == "slot" then return slots[d.trackSlot].label end
@@ -404,7 +421,8 @@ local function drawTrack(b, c, s, x, y, w, h, leftInset, rightInset, fraction, c
   local rightWidth = right ~= "" and math.min(textSize(right, px, false) + 4 * s, (endX - left) / 2) or 0
   local mainEnd = endX - rightWidth
   if endX <= left then return end
-  name, right = fitText(name, mainEnd - left, px, false), fitText(right, rightWidth, px, false)
+  name = fitCell(d, b.slot, "trackName", name, mainEnd - left, px, false)
+  right = fitCell(d, b.slot, "trackRight", right, rightWidth, px, false)
   local dx, dy = offset(c, "trackText", s)
   local ty = y + (h - px) / 2 + dy
   local nameX, rightX = placeX(left, mainEnd, align) + dx, endX + dx
@@ -481,10 +499,10 @@ local function partWidth(part, s)
   return part.key == "slot" and math.max(w, 16 * s) or w
 end
 
-local function partAt(part, c, s, x, y, maxW, align)
+local function partAt(part, c, s, x, y, maxW, align, d, slot)
   local dx, dy = offset(c, part.key, s)
   local a, px = c.opacity / 100, part.size * s
-  local value = fitText(part.value, maxW - (part.bg and 4 * s or 0), px, part.fixed)
+  local value = fitCell(d, slot, part.fitKey or part.key, part.value, maxW - (part.bg and 4 * s or 0), px, part.fixed)
   if value == "" then return end
   local bw = math.min(maxW, partWidth(part, s))
   if align == "center" then x = x - bw / 2 elseif align == "right" then x = x - bw end
@@ -494,7 +512,8 @@ local function partAt(part, c, s, x, y, maxW, align)
   textAt(textX, y, value, part.color or C.text, px, a, part.bg and "center" or align, part.fixed, not part.bg)
 end
 
-local function drawLineParts(parts, position, c, s, x, right, y, height, centered, selected)
+local function drawLineParts(parts, position, c, s, x, right, y, height, centered, d, slot)
+  local selected = d.selected
   local count, name, fixed = 0, nil, 0
   for _, part in ipairs(parts) do
     if part.at == position then
@@ -511,16 +530,16 @@ local function drawLineParts(parts, position, c, s, x, right, y, height, centere
   if name then
     local align = c.nameAlign == "auto" and (centered and "center" or "left") or c.nameAlign
     local nameEnd = math.max(x, right - fixed)
-    partAt(name, c, s, placeX(x, nameEnd, align), y + (height - name.size * s) / 2, nameEnd - x, align)
+    partAt(name, c, s, placeX(x, nameEnd, align), y + (height - name.size * s) / 2, nameEnd - x, align, d, slot)
   end
   local side = name and math.max(x, right - fixed + 3 * s) or centered and math.max(x, (x + right - fixed) / 2) or x
   if #selected == 1 and not name and position == "inline" and not centered and selected[1].key == "timer" then
     local part = selected[1]
-    partAt(part, c, s, right, y + (height - part.size * s) / 2, right - x, "right")
+    partAt(part, c, s, right, y + (height - part.size * s) / 2, right - x, "right", d, slot)
     return
   end
   for _, part in ipairs(selected) do
-    partAt(part, c, s, side, y + (height - part.size * s) / 2, math.max(0, right - side), "left")
+    partAt(part, c, s, side, y + (height - part.size * s) / 2, math.max(0, right - side), "left", d, slot)
     side = side + partWidth(part, s) + 3 * s
   end
 end
@@ -532,9 +551,13 @@ local function drawLegacyRibbon(parts, c, s, x, y, w, h, d, slot)
   end
   if not name then return end
   local labels = d.ribbon[slot]
-  if not labels then labels = { first = {key = "name"}, second = {key = "name"} }; d.ribbon[slot] = labels end
+  if not labels then
+    labels = { first = {key = "name", fitKey = "ribbonFirst"}, second = {key = "name", fitKey = "ribbonSecond"} }
+    d.ribbon[slot] = labels
+  end
   local size = name.size * s
-  if labels.source ~= name.value or labels.width ~= w or labels.size ~= size then
+  if labels.source ~= name.value or labels.width ~= w or labels.size ~= size
+      or labels.fontHeight ~= d.fontHeight or labels.uiScale ~= d.uiScale then
     local first, second = name.value, nil
     if textSize(first, size, false) > w then
       local split
@@ -546,19 +569,20 @@ local function drawLegacyRibbon(parts, c, s, x, y, w, h, d, slot)
     end
     labels.first.value, labels.second.value = first, second
     labels.source, labels.width, labels.size = name.value, w, size
+    labels.fontHeight, labels.uiScale = d.fontHeight, d.uiScale
   end
   local first, second = labels.first, labels.second
   local height = (second.value and 2 or 1) * (name.size + 1) + (timer and timer.size + 1 or 0)
   local top = y + (h - height * s) / 2
   first.size, first.color = name.size, name.color
-  partAt(first, c, s, x, top, w, "left")
+  partAt(first, c, s, x, top, w, "left", d, slot)
   top = top + (name.size + 1) * s
   if second.value then
     second.size, second.color = name.size, name.color
-    partAt(second, c, s, x, top, w, "left")
+    partAt(second, c, s, x, top, w, "left", d, slot)
     top = top + (name.size + 1) * s
   end
-  if timer then partAt(timer, c, s, x, top, w, "left") end
+  if timer then partAt(timer, c, s, x, top, w, "left", d, slot) end
 end
 
 local function sideParts(parts, at, s, list)
@@ -574,15 +598,15 @@ local function sideParts(parts, at, s, list)
   return w
 end
 
-local function drawSides(parts, c, s, x, y, h)
+local function drawSides(parts, c, s, x, y, h, d, slot)
   for _, part in ipairs(parts) do
     local w = partWidth(part, s)
-    partAt(part, c, s, x, y + (h - part.size * s) / 2, w, "left")
+    partAt(part, c, s, x, y + (h - part.size * s) / 2, w, "left", d, slot)
     x = x + w + 3 * s
   end
 end
 
-local function drawIcon(b, parts, c, s, x, y, icon, warning, ring, options)
+local function drawIcon(b, parts, c, s, x, y, icon, warning, ring, d)
   if icon <= 0 then return end
   local r, a = c.iconRadius * s, c.opacity / 100
   local dx, dy = offset(c, "icon", s)
@@ -592,6 +616,7 @@ local function drawIcon(b, parts, c, s, x, y, icon, warning, ring, options)
   else
     local tex, u0, v0, u1, v1 = iconArt(b)
     local faded = a * (c.legacy and (0.2 + 0.8 * (b.fade or 1)) or 1)
+    local options = d.icon
     options.alpha, options.wellAlpha, options.radius = faded, a, c.iconRadius
     T.Icon(x, y, icon, s, tex, u0, v0, u1, v1, nil, options)
     if c.highlight then
@@ -619,7 +644,7 @@ local function drawIcon(b, parts, c, s, x, y, icon, warning, ring, options)
       if at == "icon-bl" or at == "icon-br" or at == "icon-bottom" then py = y + icon - part.size * s end
       if at == "icon-center" or at == "icon-bottom" then px, align = x + icon / 2, "center" end
       if at == "icon-center" then py = y + (icon - part.size * s) / 2 end
-      partAt(part, c, s, px, py, icon, align)
+      partAt(part, c, s, px, py, icon, align, d, b.slot)
     end
   end
 end
@@ -666,9 +691,9 @@ local function drawCell(b, c, g, x, y, w, h, s, sampleFill, interactive, d)
         under and rightW + (endIcon and icon + iconGap or 0) or 0, fraction, trackColor, d)
     end
   end
-  drawSides(d.leading, c, s, x, g.list and contentY or iconY, g.list and contentH or icon)
-  drawSides(d.trailing, c, s, x + w - rightW, g.list and contentY or iconY, g.list and contentH or icon)
-  drawIcon(b, parts, c, s, iconX, iconY, icon, warning, ring, d.icon)
+  drawSides(d.leading, c, s, x, g.list and contentY or iconY, g.list and contentH or icon, d, b.slot)
+  drawSides(d.trailing, c, s, x + w - rightW, g.list and contentY or iconY, g.list and contentH or icon, d, b.slot)
+  drawIcon(b, parts, c, s, iconX, iconY, icon, warning, ring, d)
   if g.legacyRibbon then
     drawLegacyRibbon(parts, c, s, contentX, contentY, contentW - 5 * s, contentH, d, b.slot)
   else
@@ -677,7 +702,7 @@ local function drawCell(b, c, g, x, y, w, h, s, sampleFill, interactive, d)
     for _, region in ipairs(TEXT_REGIONS) do
       local lh = (g.lineHeights[region] or 0) * s
       if lh > 0 then
-        drawLineParts(parts, region, c, s, contentX, contentX + contentW, textY, lh, not g.list, d.selected)
+        drawLineParts(parts, region, c, s, contentX, contentX + contentW, textY, lh, not g.list, d, b.slot)
         textY = textY + lh
       end
     end
@@ -722,6 +747,8 @@ local function draw(window, configuration, items, count, x, y, w, h, s, g, sampl
     end
   end
   ui.PushFont(FONT)
+  local _, fontHeight = ui.CalcTextSize("Ag")
+  d.fontHeight, d.uiScale = fontHeight, ui.GetIO().uiScale
   drawHeader(x, y, w, h, s, window, c, g, count, interactive)
   local limit = math.min(#items, g.cols * g.rows)
   local reverse = c.direction == "reverse"
@@ -747,6 +774,8 @@ function tray.Preview(window, config, items, x, y, width, height, sampleFill, op
   local preview = previews[window]
   if not preview then
     preview = { config = {}, rows = {}, occupied = {}, geometry = { lineHeights = {} }, draw = newDrawScratch() }
+    preview.fits = setmetatable({}, {__mode = "k"})
+    preview.defaultFit = {}
     previews[window] = preview
   end
   local c = Config.Normalize(window, config, preview.config)
@@ -760,6 +789,9 @@ function tray.Preview(window, config, items, x, y, width, height, sampleFill, op
   local w, h = g.width * s, g.height * s
   if opts.align == "right" then x = x + width - w elseif opts.align ~= "left" then x = x + (width - w) / 2 end
   if opts.valign == "bottom" then y = y + height - h elseif opts.valign ~= "top" then y = y + (height - h) / 2 end
+  local fit = config and preview.fits[config] or nil
+  if config and not fit then fit = {}; preview.fits[config] = fit end
+  preview.draw.fitted = fit or preview.defaultFit
   draw(window, c, rows, #items, x, y, w, h, s, g, sampleFill, false, preview.draw)
   return x, y, w, h
 end

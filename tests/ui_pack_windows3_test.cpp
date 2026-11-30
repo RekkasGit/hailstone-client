@@ -93,7 +93,7 @@ TEST_CASE("UI packs (modern): Buff and Song bars reuse the Lua records of stable
         std::vector<std::string> columns(237, "0");
         for (int c = 86; c <= 97; ++c) columns[static_cast<std::size_t>(c)] = "254";
         columns[0] = std::to_string(spell);
-        columns[1] = "An artificial spell with a deliberately long name " + std::to_string(i);
+        columns[1] = "A long protective enchantment for a mountain encampment " + std::to_string(i);
         columns[16] = "3";
         columns[17] = "600";
         columns[83] = "1";
@@ -115,11 +115,14 @@ TEST_CASE("UI packs (modern): Buff and Song bars reuse the Lua records of stable
         REQUIRE_MESSAGE(rc == LUA_OK, (rc == LUA_OK ? "" : lua_tostring(lua, -1)));
     };
     constexpr int kFrames = 60;
-    auto measured = [&](const char* phase, std::size_t tray_limit, std::size_t manager_limit) {
+    auto measured = [&](const char* phase, std::size_t tray_limit, std::size_t manager_limit, bool edit_unrelated = false) {
         INFO(phase);
         s.frames(20);
         core::frame_sections::current_bytes().clear();
-        s.frames(kFrames);
+        for (int frame = 0; frame < kFrames; ++frame) {
+            if (edit_unrelated) s.lua.set_setting("hud.audit.unrelated", std::to_string(frame));
+            s.frames(1);
+        }
         const auto sections = core::frame_sections::take_bytes();
         auto measured_window = [&](std::string_view name) {
             const auto found = std::find_if(sections.begin(), sections.end(), [name](const auto& row) {
@@ -146,6 +149,7 @@ TEST_CASE("UI packs (modern): Buff and Song bars reuse the Lua records of stable
     s.api.show("BuffWindow", true);
     s.api.show("ShortDurationBuffWindow", true);
     measured("visible legacy layout with 16 buffs and eight songs", 128, 64);
+    measured("legacy layout while unrelated settings change", 128, 64, true);
     const auto* buff_tray = ImGui::FindWindowByName("###modern.BuffWindow");
     const auto* song_tray = ImGui::FindWindowByName("###modern.ShortDurationBuffWindow");
     REQUIRE(buff_tray);
@@ -160,6 +164,18 @@ TEST_CASE("UI packs (modern): Buff and Song bars reuse the Lua records of stable
         assert(C.Live(buffs).names and C.Live(songs).progress)
     )lua");
     measured("applied presets", 128, 64);
+    run(R"lua(
+        local C = dofile("lib/buffconfig.lua")
+        local buffs, songs = table.unpack(C.Windows)
+        local list, bars = C.Read(buffs), C.Read(songs)
+        list.width, bars.width = 350, 390
+        bars.trackText, bars.trackTemplate = "custom", "{slot} {name} while the enchantment timer reads {time}"
+        assert(C.Write(buffs, list) and C.Write(songs, bars))
+        local liveList, liveBars = C.Live(buffs), C.Live(songs)
+        ui.SetSetting("hud.audit.unrelated", "before")
+        assert(C.Live(buffs) == liveList and C.Live(songs) == liveBars)
+    )lua");
+    measured("clipped names and countdown text while unrelated settings change", 128, 64, true);
     s.api.show("BuffWindow", false);
     s.frames(2);
     buffs[0].tics = 8;
