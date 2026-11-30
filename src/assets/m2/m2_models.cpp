@@ -1,8 +1,10 @@
 #include "assets/m2/m2_models.h"
 
+#include <charconv>
 #include <cmath>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <system_error>
 #include <unordered_map>
@@ -158,9 +160,59 @@ std::optional<Mesh> load_m2ref_mesh(const std::filesystem::path& path, std::stri
     } else {
         mesh = load_m2_mesh(path.parent_path() / ref->file, error, ref->texture);
     }
-    if (mesh) scale_and_turn(*mesh, ref->scale, ref->turn);
+    if (mesh) place_by_ref(*mesh, *ref);
     return mesh;
 }
+
+// The items/ folder of the texture pack, indexed: IT<n>.m2ref and IT<n>.m2 by number, with each .m2ref's kind.
+struct ItemIndex {
+    std::uint64_t generation = 0; // the pack's (TextureOverrides::generation) it was made for
+    std::optional<std::filesystem::path> folder;
+    std::map<std::uint32_t, std::filesystem::path> files;
+    std::map<std::uint32_t, HeldKind> kinds;
+};
+
+std::mutex item_index_mutex;
+std::shared_ptr<const ItemIndex> item_index_now;
+
+// The index for the pack in use, made again each time the pack is set (TextureOverrides::generation).
+
+std::shared_ptr<const ItemIndex> item_index() {
+    const std::uint64_t generation = texture_overrides().generation();
+    std::lock_guard lock(item_index_mutex);
+    if (item_index_now && item_index_now->generation == generation) return item_index_now;
+    const std::filesystem::path pack = texture_overrides().folder();
+    auto index = std::make_shared<ItemIndex>();
+    index->generation = generation;
+
+    if (!pack.empty()) index->folder = folder_in(pack, "items");
+    if (index->folder) {
+        std::error_code ec;
+        for (std::filesystem::directory_iterator it(*index->folder, ec), end; !ec && it != end; it.increment(ec)) {
+            if (!it->is_regular_file(ec)) continue;
+            const std::string name = path_utf8(it->path().filename());
+            const std::uint32_t n = m2_item_number(name);
+            if (n == 0) continue;
+            const bool ref = lower(name).ends_with(".m2ref");
+            // An .m2ref is the one used when both are there: it says how the .m2 is placed.
+            auto [slot, fresh] = index->files.try_emplace(n, it->path());
+            if (!fresh && ref) slot->second = it->path();
+            if (!ref) continue;
+            if (const auto bytes = read_file(it->path())) {
+                std::string why;
+                if (const auto parsed = parse_m2ref(as_text(*bytes), &why)) {
+                    if (parsed->kind != HeldKind::Default) index->kinds[n] = parsed->kind;
+                } else {
+                    log::warn("items/{}: {}", name, why);
+                }
+            }
+        }
+        log::info("items/: {} item models", index->files.size());
+    }
+    item_index_now = index;
+    return index;
+}
+
 
 } // namespace
 
@@ -188,10 +240,28 @@ std::optional<M2Ref> parse_m2ref(std::string_view text, std::string* error) {
             ref.scale = *v;
         } else if (key == "texture") {
             ref.texture = std::string(value);
-        } else if (key == "turn") {
+        } else if (key == "turn" || key == "roll" || key == "tilt") {
             const auto v = finite_float_from_text<float>(value);
-            if (!v) return fail(number, "turn is not a number");
-            ref.turn = *v;
+            if (!v) return fail(number, key + " is not a number");
+            (key == "turn" ? ref.turn : key == "roll" ? ref.roll : ref.tilt) = *v;
+        } else if (key == "offset") {
+            std::string_view rest = value;
+            for (int i = 0; i < 3; ++i) {
+                rest = trim(rest);
+                const auto end = std::min(rest.find_first_of(" \t"), rest.size());
+                const auto v = finite_float_from_text<float>(rest.substr(0, end));
+                if (!v) return fail(number, "offset is not three numbers");
+                ref.offset[i] = *v;
+                rest.remove_prefix(end);
+            }
+            if (!trim(rest).empty()) return fail(number, "offset is not three numbers");
+        } else if (key == "kind") {
+            const std::string k = lower(value);
+            if (k == "other") ref.kind = HeldKind::Other;
+            else if (k == "blade") ref.kind = HeldKind::Blade;
+            else if (k == "shield") ref.kind = HeldKind::Shield;
+            else if (k == "whip") ref.kind = HeldKind::Whip;
+            else return fail(number, "kind is not other, blade, shield or whip");
         } else {
             return fail(number, "unknown key " + key);
         }
@@ -255,6 +325,72 @@ void scale_and_turn(Mesh& mesh, float scale, float turn_degrees) {
         v.position = glm::vec3(turn * glm::vec4(v.position * scale, 1.0f));
         v.normal = normals * v.normal;
     }
+}
+
+void place_by_ref(Mesh& mesh, const M2Ref& ref) {
+    if (ref.scale == 1.0f && ref.roll == 0.0f && ref.tilt == 0.0f && ref.turn == 0.0f && ref.offset == glm::vec3(0.0f))
+        return;
+    const glm::mat4 turns = glm::rotate(glm::mat4(1.0f), glm::radians(ref.turn), glm::vec3(0.0f, 0.0f, 1.0f)) *
+                            glm::rotate(glm::mat4(1.0f), glm::radians(ref.tilt), glm::vec3(0.0f, 1.0f, 0.0f)) *
+                            glm::rotate(glm::mat4(1.0f), glm::radians(ref.roll), glm::vec3(1.0f, 0.0f, 0.0f));
+    const glm::mat3 normals(turns);
+    for (Vertex& v : mesh.vertices) {
+        v.position = glm::vec3(turns * glm::vec4(v.position * ref.scale, 1.0f)) + ref.offset;
+        v.normal = normals * v.normal;
+    }
+}
+
+std::uint32_t m2_item_number(std::string_view file_name) {
+    const std::string name = lower(file_name);
+    std::string_view stem = name;
+    if (stem.ends_with(".m2ref")) stem.remove_suffix(6);
+    else if (stem.ends_with(".m2")) stem.remove_suffix(3);
+    else return 0;
+    if (!stem.starts_with("it") || stem.size() < 3) return 0;
+    stem.remove_prefix(2);
+    std::uint32_t n = 0;
+    const auto [end, ec] = std::from_chars(stem.data(), stem.data() + stem.size(), n);
+    if (ec != std::errc{} || end != stem.data() + stem.size()) return 0;
+    return n;
+}
+
+std::optional<ExtraItemModel> m2_item_model(std::uint32_t number) {
+    const auto index = item_index();
+    const auto it = index->files.find(number);
+    if (it == index->files.end()) return std::nullopt;
+    std::string why;
+    std::optional<Mesh> mesh = lower(path_utf8(it->second.filename())).ends_with(".m2ref")
+                                   ? load_m2ref_mesh(it->second, &why)
+                                   : load_m2_mesh(it->second, &why);
+    if (!mesh) {
+        log::warn("items/{}: {}", path_utf8(it->second.filename()), why);
+        return std::nullopt;
+    }
+    mesh->name = "IT" + std::to_string(number);
+    return ExtraItemModel{std::move(*mesh)};
+}
+
+std::optional<std::vector<std::byte>> m2_item_file(std::string_view name) {
+    if (!lower(name).ends_with(".blp")) return std::nullopt;
+    const auto index = item_index();
+    if (index->files.empty()) return std::nullopt;
+    if (const auto archives = mpq_archives()) {
+        try {
+            if (auto bytes = archives->read(name)) return bytes;
+        } catch (const std::exception& e) {
+            log::warn("item texture {}: {}", name, e.what());
+        }
+    }
+    if (index->folder)
+        if (auto path = file_in(*index->folder, base_name(name))) return read_file(*path);
+    return std::nullopt;
+}
+
+HeldKind m2_held_kind(std::uint32_t number) {
+    if (number < 1) return HeldKind::Default;
+    const auto index = item_index();
+    const auto it = index->kinds.find(number);
+    return it == index->kinds.end() ? HeldKind::Default : it->second;
 }
 
 std::optional<LoadedModel> load_m2_file(const std::filesystem::path& path, std::string* error) {
@@ -361,8 +497,11 @@ void m2_zone_hook(Zone& zone) {
 }
 
 bool register_m2_models() {
-    static const bool registered = register_model_loader(".m2", load_m2_file) &&
-                                   register_model_loader(".m2ref", load_m2ref_file) && register_zone_hook(m2_zone_hook);
+    static const bool registered =
+        register_model_loader(".m2", load_m2_file) && register_model_loader(".m2ref", load_m2ref_file) &&
+        register_zone_hook(m2_zone_hook) &&
+        register_item_model_source(ItemModelSource{m2_item_model, m2_item_file, m2_held_kind});
+
     return registered;
 }
 

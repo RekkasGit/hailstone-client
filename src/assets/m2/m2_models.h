@@ -22,7 +22,9 @@
 
 #include <glm/glm.hpp>
 
+#include "assets/item_model_hooks.h"
 #include "assets/model_overrides.h"
+
 
 namespace hailstone::assets {
 
@@ -32,12 +34,22 @@ namespace hailstone::assets {
 //   turn = <degrees>     (about the up axis, counter-clockwise seen from above; 0 when not given)
 //   texture = <a BLP>    (for the model's replaceable textures, the slots the game's data tables would fill: an
 //                         item's or a creature's skin; without it those batches are left out)
+//   roll = <degrees>     (about the forward axis, x; 0 when not given)
+//   tilt = <degrees>     (about the left axis, y; 0 when not given)
+//   offset = <x> <y> <z> (added after the scale and the turns; 0 0 0 when not given)
+//   kind = <how it is held>  (item models only: other, blade, shield or whip; not given: the game's rules for the
+//                         number decide)
+// The model is scaled, then rolled, tilted and turned in that order, then moved by the offset.
 struct M2Ref {
     std::string model;          // a name in the archives, or empty
     std::filesystem::path file; // a file relative to the .m2ref's folder, or empty
     float scale = 1.0f;
     float turn = 0.0f;
+    float roll = 0.0f;
+    float tilt = 0.0f;
+    glm::vec3 offset{0.0f};
     std::string texture; // a name in the archives, or a file beside the models; empty: none
+    HeldKind kind = HeldKind::Default;
 };
 std::optional<M2Ref> parse_m2ref(std::string_view text, std::string* error = nullptr);
 
@@ -59,12 +71,25 @@ std::optional<LoadedModel> load_m2ref_file(const std::filesystem::path& path, st
 
 // Scales `mesh` by `scale` and turns it `turn_degrees` about the up axis (counter-clockwise seen from above).
 void scale_and_turn(Mesh& mesh, float scale, float turn_degrees);
+// Places `mesh` as `ref` says: scale, roll, tilt, turn, then the offset.
+void place_by_ref(Mesh& mesh, const M2Ref& ref);
+
+// Item models (docs/m2wmo.md "Item models", assets/item_model_hooks.h): in the texture pack's items/ folder,
+// IT<n>.m2ref or IT<n>.m2 (any case) is the model of item model number n. Its textures are read as a zone's are:
+// the archive folder, else a file of that name in items/. The folder is read again each time the pack is set.
+
+std::optional<ExtraItemModel> m2_item_model(std::uint32_t number);
+std::optional<std::vector<std::byte>> m2_item_file(std::string_view name);
+HeldKind m2_held_kind(std::uint32_t number);
+// The item model number of a file name "IT<n>.m2ref" or "IT<n>.m2" (any case), or 0.
+std::uint32_t m2_item_number(std::string_view file_name);
 
 // The zone hook (assets/zone_hooks.h): adds placements.txt's objects to `zone`, then gives it the BLP textures its
 // drawn objects name and its archives lack. Any problem is logged; the zone loads either way.
 void m2_zone_hook(Zone& zone);
 
-// Registers the two loaders and the zone hook; once, any number of calls. False when a list was full.
+// Registers the two loaders, the zone hook and the item model source; once, any number of calls. False when a list
+// was full.
 bool register_m2_models();
 
 } // namespace hailstone::assets

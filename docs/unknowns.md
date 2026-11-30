@@ -1685,7 +1685,21 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - Now: those batches are left out and logged; a model with nothing left is not used.
   - Settle: the layers' texture coordinate and blend combos, a modulate pass in the renderers, and the tables that
     give replaceable textures.
+- **Item model numbers from 1,000,000,000.** `player` (`assets/m2/m2_models.h` m2_item_model, docs/m2wmo.md "Item
+  models")
+  - Unknown: that EQEmu sends an `idfile` of `IT1000000000` as that number in the spawn and wear-change packets
+    (thought to go through a signed integer, so no higher than 2,147,483,647); and that a stock RoF2 client holds
+    nothing, and does nothing worse, for a number it has no model for.
+  - Now: the documented range is 1,000,000,000 to 2,147,483,647; Hailstone parses the number into 32 bits, and a
+    number past them is no model.
+  - Settle: an item of that `idfile` on a test server, seen by a stock RoF2 client and by Hailstone.
+- **An M2 item's size in the hand.** `player` (`assets/m2/m2_models.h`)
+  - Unknown: what scale fits a 3.3.5-era weapon or shield to a hand. Its one-handed sword is 1.6 yards long, the
+    game's IT1 2.75 units; at scale 2 the sword looked right on a human in the model viewer.
+  - Now: each `items/IT<n>.m2ref` gives its scale, 1 when it gives none.
+  - Settle: a scale chosen by eye for each kind of item, on several races.
 - **The alpha key's threshold.** `player` (`assets/m2/m2.cpp`)
+
   - Unknown: the alpha below which an M2's alpha-key texel (blend 1) is cut.
   - Now: Masked's, 0.5.
   - Settle: the original's alpha reference for that blend.

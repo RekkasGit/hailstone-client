@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "assets/item_model_hooks.h"
 #include "assets/model_overrides.h"
 #include "assets/texture.h"
 #include "assets/texture_overrides.h"
@@ -201,7 +202,49 @@ TEST_CASE("zone hooks: each runs in order on the zone; one that throws does not 
     CHECK(zone_hook_count() == before);
 }
 
+namespace item_source {
+
+std::optional<ExtraItemModel> find(std::uint32_t number) {
+    if (number == 1000000007u) throw std::runtime_error("broken");
+    if (number != 1000000005u) return std::nullopt;
+    ExtraItemModel m;
+    m.mesh.vertices.resize(3);
+    m.mesh.indices = {0, 1, 2};
+    return m;
+}
+std::optional<std::vector<std::byte>> read(std::string_view name) {
+    if (name != "item.tex") return std::nullopt;
+    return std::vector<std::byte>{std::byte{7}};
+}
+HeldKind kind(std::uint32_t number) {
+    if (number == 1000000007u) throw std::runtime_error("broken");
+    return number == 1000000005u ? HeldKind::Shield : HeldKind::Default;
+}
+
+} // namespace item_source
+
+TEST_CASE("item model sources: the first to answer gives the model, its files and how it is held") {
+    const std::size_t before = item_model_source_count();
+    CHECK_FALSE(register_item_model_source(ItemModelSource{}));
+    REQUIRE(register_item_model_source(ItemModelSource{item_source::find, item_source::read, item_source::kind}));
+    const auto model = find_extra_item_model(1000000005u);
+    REQUIRE(model);
+    CHECK(model->mesh.indices.size() == 3);
+    CHECK_FALSE(find_extra_item_model(1000000006u));
+    CHECK_FALSE(find_extra_item_model(1000000007u)); // a source that throws is logged and skipped
+    CHECK(read_extra_item_file("item.tex") == std::vector<std::byte>{std::byte{7}});
+    CHECK_FALSE(read_extra_item_file("other.tex"));
+    CHECK(extra_held_kind(1000000005u) == HeldKind::Shield);
+    CHECK(extra_held_kind(1000000007u) == HeldKind::Default);
+    // A source with only a model: no files, no say in how it is held.
+    REQUIRE(register_item_model_source(ItemModelSource{item_source::find, nullptr, nullptr}));
+    CHECK(extra_held_kind(1000000006u) == HeldKind::Default);
+    truncate_item_model_sources_for_tests(before);
+    CHECK_FALSE(find_extra_item_model(1000000005u));
+}
+
 TEST_CASE("extensions: every name built in is unique, and configuring twice is harmless") {
+
     const auto names = extensions::names();
     for (std::size_t i = 0; i < names.size(); ++i)
         for (std::size_t j = i + 1; j < names.size(); ++j) CHECK(names[i] != names[j]);

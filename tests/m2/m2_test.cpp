@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include "assets/character.h"
+#include "assets/item_model_hooks.h"
 #include "assets/m2/m2.h"
 #include "assets/m2/m2_models.h"
 #include "assets/model_overrides.h"
@@ -20,6 +22,8 @@
 #include "assets/texture_overrides.h"
 #include "assets/zone.h"
 #include "core/byte_io.h"
+#include "game/appearance.h"
+#include "game/sound_rules.h"
 #include "mpq/mpq_writer.h"
 #include "scratch_dir.h"
 
@@ -478,6 +482,116 @@ TEST_CASE("M2: an .m2ref's texture fills the replaceable slots") {
     REQUIRE(model->mesh.parts.size() == 1);
     CHECK(model->mesh.materials[model->mesh.parts[0].material].frames == std::vector<std::string>{"Skins\\Red.blp"});
     CHECK(parse_m2ref("model = a.m2\ntexture = b.blp\n")->texture == "b.blp");
+}
+
+TEST_CASE("M2: an .m2ref's roll, tilt, offset and kind") {
+    std::string why;
+    auto ref = parse_m2ref("file = a.m2\nroll = 90\ntilt = -45.5\noffset = 1 -2 3.5\nkind = Shield\n", &why);
+    REQUIRE_MESSAGE(ref, why);
+    CHECK(ref->roll == 90.0f);
+    CHECK(ref->tilt == -45.5f);
+    CHECK(ref->offset == glm::vec3(1, -2, 3.5f));
+    CHECK(ref->kind == HeldKind::Shield);
+    CHECK(parse_m2ref("file = a.m2\n")->kind == HeldKind::Default);
+    CHECK_FALSE(parse_m2ref("file = a.m2\noffset = 1 2\n", &why));
+    CHECK(why.find("offset") != std::string::npos);
+    CHECK_FALSE(parse_m2ref("file = a.m2\noffset = 1 2 3 4\n"));
+    CHECK_FALSE(parse_m2ref("file = a.m2\nkind = spoon\n", &why));
+    CHECK(why.find("kind") != std::string::npos);
+
+    // Scale, then roll about x, tilt about y, turn about z, then the offset: (1, 0, 0) tilted a quarter goes to
+    // (0, 0, -1); rolled a quarter, (0, 1, 0) goes to (0, 0, 1).
+    Mesh mesh;
+    Vertex a, b;
+    a.position = {1, 0, 0};
+    b.position = {0, 1, 0};
+    mesh.vertices = {a, b};
+    M2Ref place;
+    place.scale = 2.0f;
+    place.tilt = 90.0f;
+    place.roll = 90.0f;
+    place.offset = {10, 0, 0};
+    place_by_ref(mesh, place);
+    CHECK(mesh.vertices[0].position.x == doctest::Approx(10.0f));
+    CHECK(mesh.vertices[0].position.z == doctest::Approx(-2.0f));
+    // (0, 1, 0) rolled to (0, 0, 1), then tilted to (1, 0, 0), times 2, plus the offset.
+    CHECK(mesh.vertices[1].position.x == doctest::Approx(12.0f));
+    CHECK(mesh.vertices[1].position.y == doctest::Approx(0.0f).epsilon(1e-5));
+    CHECK(mesh.vertices[1].position.z == doctest::Approx(0.0f).epsilon(1e-5));
+}
+
+TEST_CASE("M2: item models from the pack's items folder: the mesh, its textures and how it is held") {
+    REQUIRE(register_m2_models());
+    CHECK(m2_item_number("IT1000000000.m2ref") == 1000000000u);
+    CHECK(m2_item_number("it63.M2") == 63u);
+    CHECK(m2_item_number("IT63.glb") == 0u);
+    CHECK(m2_item_number("IT.m2") == 0u);
+    CHECK(m2_item_number("IT6x.m2") == 0u);
+    CHECK(m2_item_number("IT99999999999.m2") == 0u); // past 32 bits
+    CHECK(m2_item_number("sword.m2") == 0u);
+
+    test::ScratchDir dir("m2_items");
+    const auto items = dir.path() / "Items"; // any case
+    write_bytes(items / "sword.m2", make_m2(crate()));
+    write_bytes(items / "sword00.skin", crate_skin({batch(0, 0, 0)}));
+    write_bytes(items / "crate.blp", test::mpq_bytes("BLP2 item texture"));
+    write_text(items / "IT1000000000.m2ref", "file = sword.m2\nscale = 2\nkind = blade\n");
+    write_text(items / "it1000000001.M2REF", "file = sword.m2\nkind = shield\n");
+    write_bytes(items / "IT1000000002.m2", make_m2(crate()));
+    write_bytes(items / "IT100000000200.skin", crate_skin({batch(0, 0, 0)}));
+    write_text(items / "IT1000000003.m2ref", "file = missing.m2\n");
+
+    texture_overrides().set_folder(dir.path());
+    const auto blade = find_extra_item_model(1000000000u);
+    REQUIRE(blade);
+    CHECK(blade->mesh.name == "IT1000000000");
+    CHECK(blade->mesh.front_ccw);
+    CHECK(blade->mesh.indices.size() == 6);
+    CHECK(blade->mesh.vertices[1].position.x == doctest::Approx(2.0f)); // scaled
+    CHECK(find_extra_item_model(1000000002u)); // a loose .m2 with its skin
+    CHECK_FALSE(find_extra_item_model(1000000003u)); // its model is missing: logged, nothing
+    CHECK_FALSE(find_extra_item_model(1000000004u));
+    // The texture the model names, from the file of that name in items/.
+    CHECK(read_extra_item_file("World\\Crates\\Crate.blp") == test::mpq_bytes("BLP2 item texture"));
+    CHECK_FALSE(read_extra_item_file("World\\Crates\\Other.blp"));
+
+    // kind steers the game's rules for the number; without one they decide as before.
+    CHECK(extra_held_kind(1000000000u) == HeldKind::Blade);
+    CHECK(game::held_type(1000000000u) == 2);
+    CHECK(game::held_type(1000000001u) == 3);
+    CHECK(game::is_shield_model(1000000001u, nullptr));
+    CHECK_FALSE(game::is_shield_model(1000000000u, nullptr));
+    CHECK(game::held_type(1000000002u) == 1);
+    CHECK(game::held_type(5u) == 2);
+    CHECK(game::is_shield_model(200u, nullptr));
+
+    // The character library holds it as an item model of that number, its texture read through the source.
+    CharacterLibrary lib;
+    CHECK(lib.has_item(1000000000u));
+    const auto held = lib.item_mesh(1000000000u);
+    REQUIRE(held);
+    CHECK(held->eqg);
+    CHECK(held->mesh.indices.size() == 6);
+    CHECK(held->mesh.vertices[0].weights == glm::vec4(1, 0, 0, 0));
+    CHECK(lib.read_file("World\\Crates\\Crate.blp") == test::mpq_bytes("BLP2 item texture"));
+    CHECK_FALSE(lib.item_mesh(1000000004u));
+    CHECK_FALSE(lib.has_item(1000000004u));
+    // A low number is a replacement of the game's model of it.
+    write_text(items / "IT63.m2ref", "file = sword.m2\nkind = shield\n");
+    texture_overrides().set_folder({});
+    texture_overrides().set_folder(dir.path());
+    CharacterLibrary replaced;
+    CHECK(replaced.has_item(63u));
+    REQUIRE(replaced.item_mesh(63u));
+    CHECK(replaced.item_mesh(63u)->eqg);
+    CHECK(game::is_shield_model(63u, nullptr));
+
+
+    // Another pack (here none): the folder is read again, and nothing is supplied.
+    texture_overrides().set_folder({});
+    CHECK_FALSE(find_extra_item_model(1000000000u));
+    CHECK(extra_held_kind(1000000001u) == HeldKind::Default);
+    CHECK_FALSE(game::is_shield_model(1000000001u, nullptr));
 }
 
 // HAILSTONE_MPQ_DIR: a real archive folder. Every model it lists (HAILSTONE_M2_SAMPLE=<n>: n of them, spread over the

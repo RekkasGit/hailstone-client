@@ -15,8 +15,9 @@ It is built in unless CMake is given `-DHAILSTONE_M2WMO=OFF`. It needs bzip2, wh
 | MPQ archives: reading, and a folder's search order | done |
 | BLP textures ([formats/blp.md](formats/blp.md)), decoded wherever a texture is | done |
 | Static M2 models ([formats/m2.md](formats/m2.md)), versions 264 and 272: in place of zone objects, and added | done |
+| Item models: weapons and shields in hand, on the ground and in the item preview ("Item models") | done |
 | WMO models | next |
-| Animated M2, weapons and shields, characters | later |
+| Animated M2, characters | later |
 
 ## Settings
 
@@ -62,6 +63,10 @@ overrides"):
   turn is in degrees, counter-clockwise seen from above. Each model file is loaded once and drawn at each of its
   places. An added object is drawn only: nothing collides with it.
 
+An `.m2ref` may also move the model: `roll = <degrees>` about the forward axis (x), `tilt = <degrees>` about the left
+axis (y) and `offset = <x> <y> <z>`. The model is scaled, rolled, tilted and turned in that order, then moved by the
+offset.
+
 A model's units are its own: scale sets its size in the zone. The models of a 3.3.5-era data folder are in yards. Its
 trees at scale 3 stand well over the zone's own (docs/unknowns.md); authors choose the scale for each model.
 
@@ -78,6 +83,40 @@ The static mesh, a part a batch. Layers drawn over others, replaceable textures 
 out ([formats/m2.md](formats/m2.md) "What is drawn"). What is left out is logged when the model loads. A model left
 with nothing to draw, such as a character model whose skin comes from the game's tables, is not used.
 
+## Item models
+
+An item's model is the number in its `idfile` (`IT63` is 63), which the item, spawn and wear-change packets carry. In
+the texture pack's `items/` folder, `IT<n>.m2ref` or `IT<n>.m2` (with its skin beside it; names in any case) is drawn
+for that number: held in a hand, dropped on the ground and in the item preview. It comes before the game's own model
+of the number, so a low number (`IT63`) replaces the game's model of it everywhere it is shown. Numbers from
+1,000,000,000 up are the pack's alone: the game's archives are not searched for them.
+
+
+```
+# items/IT1000000000.m2ref
+model = Item\ObjectComponents\Weapon\Sword_1H_AhnQiraj_D_01.m2
+texture = Item\ObjectComponents\Weapon\Sword_1H_AhnQiraj_D_01.blp   # items' skins are replaceable: name one
+scale = 2
+kind = blade      # how it is held: other, blade, shield or whip
+```
+
+- **New items take numbers from 1,000,000,000 to 2,147,483,647.** EQEmu's items go no higher than about 100,000, so
+  a model there never takes the place of one the game has. A server owner gives a new item `idfile` `IT1000000000`
+  and up. Above 2,147,483,647 the number does not fit the signed integer the server is thought to turn `idfile`
+  into (docs/unknowns.md). A player without the model (a stock RoF2 client, or Hailstone without the pack) holds
+  nothing in that hand.
+- **kind** says how the item is held where the game's rules go by the model number: `shield` puts a secondary on
+  the shield point and gives a shield's block sound; `blade`, `whip` and `other` give those swing and block sounds.
+  Without it the game's rules for the number decide (for a new number: held as a weapon, not a shield).
+- **The grip is the origin**, as for the game's own item models. A 3.3.5-era data folder's weapons lie as the game's
+  do: the blade along x from the grip, a shield's face across y. Its one-handed sword at scale 2 is a little longer
+  than the game's IT1. `roll`, `tilt`, `turn` and `offset` fit any other model to the hand.
+- **Textures** are read as a zone's are: the archive folder, else a file of that name in `items/`.
+
+The folder is read again each time the texture pack is set (at start, when a character's settings set it, when it
+is changed), so a model added to it shows from then on. A character already drawn keeps the model it was drawn
+with until it is dressed again (its look changes, or the zone loads again).
+
 ## Looking inside
 
 `mpqdump` (built with the extension) lists, finds and extracts files:
@@ -89,8 +128,8 @@ mpqdump PATH check                reads every listed file of every archive; coun
 mpqdump PATH find NAME            which archive NAME is read from
 mpqdump PATH extract NAME [OUT]   writes the file to OUT, or to its own name here
 mpqdump PATH texture NAME [OUT.png]  decodes a texture (BLP, DDS ...): its format, and its first level as a PNG
-mpqdump PATH model NAME [OUT.glb]    reads an M2 and its skin: the static mesh, what is left out, how its faces
-                                     wind; with OUT.glb the mesh as a binary glTF
+mpqdump PATH model NAME [OUT.glb]    reads an M2 and its skin: its bounds, the static mesh, what is left out, how
+                                     its faces wind; with OUT.glb the mesh as a binary glTF
 mpqdump --locale deDE PATH ...    a folder's other locale
 ```
 
@@ -130,3 +169,9 @@ The M2s of the three folders, all read in 6, 11 and 30 seconds:
 In the zone viewer (`qeynos2`, with a data folder of its own and a test pack), M2 models drew in place of the zone's
 trees and at the places `placements.txt` gives, textured from the archive folder, standing on the ground where
 their places put them.
+
+In the model viewer (`--model HUM/pri=1000000000/sec=1000000001`, with a test pack), a human held the folder's
+one-handed sword in the right hand and its buckler on the shield point, both textured from the archive folder, beside
+one holding the game's IT1 and IT200. Not checked: the items in other poses and races, on the ground, in the item
+preview, or against a server.
+

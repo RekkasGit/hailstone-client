@@ -413,6 +413,7 @@ add_library(hailstone_engine STATIC
   src/assets/flora.cpp
   src/assets/zone_flora.cpp
   src/assets/zone_hooks.cpp
+  src/assets/item_model_hooks.cpp
   src/assets/animation_track.cpp
   src/assets/character_memory.cpp
   src/assets/character.cpp

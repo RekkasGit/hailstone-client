@@ -25,6 +25,7 @@
 #include <unordered_set>
 
 #include "assets/eqg_character.h"
+#include "assets/item_model_hooks.h"
 #include "assets/wld_particles.h"
 #include "core/game_dir.h"
 #include "core/ini_file.h"
@@ -1132,8 +1133,12 @@ std::optional<std::vector<std::byte>> CharacterLibrary::read_file(std::string_vi
     if (!index) {
         if (eqg_)
             if (auto data = eqg_->read_file(name)) return data;
-        return own_ ? own_->read_file(name) : std::nullopt;
+        if (own_)
+            if (auto data = own_->read_file(name)) return data;
+        // The textures of an extension's item models (assets/item_model_hooks.h).
+        return read_extra_item_file(name);
     }
+
     return archives_[*index]->archive->read(name);
 }
 

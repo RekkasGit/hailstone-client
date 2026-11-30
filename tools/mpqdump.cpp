@@ -135,6 +135,17 @@ int show_model(const std::vector<std::byte>& m2, const std::optional<std::vector
     for (const M2Texture& t : model->textures)
         std::printf("  texture type %u: %s\n", t.type,
                     t.file.empty() ? "(given by the game's tables)" : t.file.c_str());
+    if (!model->vertices.empty()) {
+        // Where its rest pose lies, to choose an .m2ref's scale, turns and offset (an item's grip is the origin).
+        glm::vec3 lo = model->vertices[0].position, hi = lo;
+        for (const M2Vertex& v : model->vertices) {
+            lo = glm::min(lo, v.position);
+            hi = glm::max(hi, v.position);
+        }
+        std::printf("  bounds: x %.3f .. %.3f, y %.3f .. %.3f, z %.3f .. %.3f\n", lo.x, hi.x, lo.y, hi.y, lo.z,
+                    hi.z);
+    }
+
     if (!skin_bytes) {
         std::fprintf(stderr, "mpqdump: no skin file\n");
         return 1;

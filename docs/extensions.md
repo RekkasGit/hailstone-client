@@ -43,6 +43,8 @@ one whose hooks match nothing, draws and runs as before.
 | Texture decoder | `assets/texture.h` `register_texture_decoder` | `decode_texture` and `describe_texture`, after DDS, PNG and BMP and before TGA (which has no magic) |
 | Model loader | `assets/model_overrides.h` `register_model_loader` | Replacement models: `models/<zone>/<actor>.<extension>` in the texture pack, read as a `.glb` is ([graphics.md](graphics.md) "Model overrides") |
 | Zone hook | `assets/zone_hooks.h` `register_zone_hook` | At the end of every `load_zone`, after the model overrides, on the loading thread |
+| Item model source | `assets/item_model_hooks.h` `register_item_model_source` | When a character library builds item model IT<n> (held, dropped on the ground, in the item preview), before the game's own archives; when it reads a file its archives lack (the model's textures); and where `game::held_type` and `game::is_shield_model` key on the number, which a source's kind overrides |
+
 
 Each list holds up to 8 entries. A hook's output is the engine's own types (an `Image`, a `Mesh`, a `Zone`'s
 placements), so the renderer never knows where it came from. A hook must be safe to call from several threads,
