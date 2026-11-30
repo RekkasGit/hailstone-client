@@ -2389,6 +2389,9 @@ faces = on                ; button faces (default on)
 autoskill = on            ; the Ability Book's autoskill (default on). Off: its switch is greyed out and a
                           ; running autoskill stops
 
+[camping]
+client_fast_camp = on     ; allow the client's built-in Fast Camp shortcut (default on)
+
 [map]
 vanilla = off            ; only the map background, without labels, marks, routes or overlays (default off).
                           ; Navigation keeps working; the minimap's ring, north marker, controls and clock stay

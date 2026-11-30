@@ -462,6 +462,10 @@ void GameConnection::camp_command(const std::string& args) {
     camp();
 }
 
+bool GameConnection::client_fast_camp_blocked() const {
+    return (server_rules_ && !server_rules_->client_fast_camp) || server_ext().block_client_fast_camp(*this);
+}
+
 void GameConnection::camp() {
     if (pstatus_.stand_state == 0x66) return;
     if (state_ == ConnectionState::Camping) {

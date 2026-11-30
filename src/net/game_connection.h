@@ -2859,7 +2859,7 @@ public:
     // a logout before that leaves the character link dead in the zone for Zone:ClientLinkdeadMS (90 s by default).
     void set_fast_camp(bool on) { fast_camp_ = on; }
     bool fast_camp() const { return fast_camp_; }
-    bool client_fast_camp_blocked() const { return server_ext().block_client_fast_camp(*this); }
+    bool client_fast_camp_blocked() const;
     // The player's air supply (PcBase AirSupply, kept by the app's ProcessAirSupply), which the saves carry.
     void set_air_supply(std::int32_t air) { air_supply_ = air; }
     void disconnect();
