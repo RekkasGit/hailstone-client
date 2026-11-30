@@ -275,8 +275,12 @@ local function generalTab()
     check("anonymous", "Anonymous", "Hides your class, level and zone from /who and your guild's roster.")
     check("roleplaying", "Roleplaying", "Shows others that you are roleplaying.")
     check("show_helm", "Show My Helm", "Toggle whether your helm is visible or not.")
-    check("fast_camp", "Fast Camp",
-      "Hailstone: camping logs out at once instead of after 30 seconds. On most servers your character then stays in the zone, link dead, for about 90 seconds.")
+    if API.settings.Option("fast_camp_blocked") == 1 then
+      row("Fast Camp", nil, function() ui.Text("Disabled on this server") end, "fast_camp")
+    else
+      check("fast_camp", "Fast Camp",
+        "Hailstone: camping logs out at once instead of after 30 seconds. On most servers your character then stays in the zone, link dead, for about 90 seconds.")
+    end
     check("loot_autosplit", "Autosplit", "Splits the coin you loot with your group.")
   end)
   section("Combat", function()

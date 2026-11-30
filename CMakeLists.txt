@@ -382,6 +382,7 @@ add_library(hailstone_engine STATIC
   src/app/item_ui.cpp
   src/app/perf_ui.cpp
   src/app/shared_memory_options.cpp
+  src/app/fast_camp_option.cpp
   src/app/frame_bench.cpp
   src/app/stats_ui.cpp
   src/app/actions_ui.cpp

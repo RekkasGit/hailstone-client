@@ -525,7 +525,8 @@ void GameConnection::update() {
     path_tick();
     save_tick();
     if (state_ == ConnectionState::Camping && camp_started_ != Clock::time_point{} &&
-        (fast_camp_ || Clock::now() - camp_started_ >= std::chrono::seconds(30))) {
+        (Clock::now() - camp_started_ >= std::chrono::seconds(30) ||
+         (fast_camp_ && !camp_client_fast_camp_blocked_ && !client_fast_camp_blocked()))) {
         // DoPassageOfTime ("I have completed camping"): OP_Logout, then up to 3 s for the zone to drop the link.
         // EQEmu's Handle_OP_Logout drops it at once (its OP_LogoutReply has no RoF2 opcode and is not sent).
         // fast_camp: at the first update after OP_Camp (not the original's; set_fast_camp).
@@ -1279,7 +1280,7 @@ void GameConnection::finish_server_files() {
     maybe_request_client_spawn();
 }
 
-// A transient login reads access and command policy. A saved profile uses the full policy and keeps its folder for
+// A transient login reads access, command, TLO and camping policy. A saved profile uses the full policy and keeps its folder for
 // plugin settings (server_config_dir), including on a server without the Hailstone script.
 bool GameConnection::update_server_rules() {
     plugin::Rules rules;
@@ -1301,9 +1302,11 @@ bool GameConnection::update_server_rules() {
         else if (synced) {
             rules.commands = std::move(received.commands);
             rules.tlos = std::move(received.tlos);
+            rules.client_fast_camp = received.client_fast_camp;
         }
     }
-    const bool transient_policy = rules.commands.enabled || !rules.tlos.default_allow || !rules.tlos.block.empty();
+    const bool transient_policy = rules.commands.enabled || !rules.tlos.default_allow || !rules.tlos.block.empty() ||
+                                  !rules.client_fast_camp;
     log::info("server rules: {}", rules.configured ? std::format("{} ({} scripts and plugins of its own)", plugin::kServerCfgName,
                                                                  rules.server_files.size())
                                                    : std::string(transient_policy ? "client policy (transient login)"

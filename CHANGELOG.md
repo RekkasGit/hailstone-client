@@ -2,6 +2,7 @@
 
 ## Unreleased
 - Right-clicking a corpse you cannot loot, such as one out of range, considers it and shows its decay timer in chat, as RoF2 does. Hailstone adds a switch for it, **Right-Click Corpse Consider** in the Interface options, on by default.
+- Server Management and server add-ons can disable the client's Fast Camp shortcut while preserving players' saved settings. A Lua add-on uses `hailstone.set_flag("block_fast_camp")`.
 - The bazaar search results, the point merchants' goods and dragging an item out of an inventory slot use Alt as the modifier, as RoF2 does: Alt + click inspects or previews, and Alt + drag puts a hot button for the slot instead of the item on the cursor. They took Shift or Ctrl by mistake.
 - `/useitem` with the name or id of an augment (such as a clickable augment in your charm) uses it, as in MacroQuest: the item it sits in is used, worn or in a bag, and the server casts the augment's click. It did nothing before. Augments in items inside bags are found too.
 - MacroQuest's `/itemnotify loot4 rightmouseup` (and under `/shiftkey`) loots that slot of the loot window straight into your inventory, as a right click on it does. It did nothing, so scripts such as E3 could not loot with it.

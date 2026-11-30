@@ -419,6 +419,9 @@ local PAGES = {
         { "Red-con attack guard", "red_con_attack_guard" },
         { "Fast camp", "fast_camp", true } }) do
       local x = optionRow(o[1], o[2], "bool")
+      if x and o[2] == "fast_camp" and API.settings.Option("fast_camp_blocked") == 1 then
+        x[2], x[3], x.disabled = "Disabled on this server", nil, true
+      end
       if x then
         x.ext = o[3] == true
         rows[#rows + 1] = x

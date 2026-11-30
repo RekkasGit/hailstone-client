@@ -424,6 +424,15 @@ TEST_CASE("Modern Server Management uses authorized snapshots and submits only r
         };
         session.host.save_server_management = [&](std::string_view revision, const auto& edits) {
             ++saves;
+            if (saves == 4) {
+                CHECK(revision == "46");
+                REQUIRE(edits.size() == 1);
+                CHECK(edits.front().section == "camping");
+                CHECK(edits.front().key == "client_fast_camp");
+                CHECK(edits.front().value == "off");
+                snapshot.saving = true;
+                return true;
+            }
             CHECK(revision == (saves == 1 ? "43" : saves == 2 ? "44" : "45"));
             REQUIRE(edits.size() == (saves <= 2 ? 2 : 1));
             if (saves <= 2) {
@@ -518,6 +527,20 @@ assert(draftModel.get(prefixDraft, "commands.gm") == "/TARG:205" and resolves ==
 
 local button, input, select, color, invisibleButton, header =
   ui.Button, ui.InputTextWithHint, ui.Selectable, ui.TextColored, ui.InvisibleButton, ui.CollapsingHeader
+local beginCombo, endCombo = ui.BeginCombo, ui.EndCombo
+local fastCampCombo
+ui.BeginCombo = function(id, preview, ...)
+  if editFastCamp and id == "##camping.client_fast_camp" then
+    assert(preview == "On")
+    fastCampCombo = true
+    return true
+  end
+  return beginCombo(id, preview, ...)
+end
+ui.EndCombo = function()
+  if fastCampCombo then fastCampCombo, editFastCamp = false, nil return end
+  endCombo()
+end
 ui.Button = function(label, ...)
   local clicked = button(label, ...)
   if clickManagement == label then clickManagement = nil return true end
@@ -541,6 +564,7 @@ ui.CollapsingHeader = function(label, ...)
   return open or (label == "Command lists" and managementGmList ~= nil)
 end
 ui.Selectable = function(label, ...)
+  if fastCampCombo then return label == "Off" end
   local clicked = select(label, ...)
   if label == visitManagement then visitManagement = nil return true end
   return clicked
@@ -557,6 +581,7 @@ ui.TextColored = function(r, g, b, a, text)
   if text == "GM 253+" then managementUpdatedRuleSeen = true end
   if text == "GM 204+" then managementPrefixSeen = true end
   if text == "GM 205+" then managementCanonicalSeen = true end
+  if text == "Client Fast Camp" then managementFastCampReviewSeen = true end
   if text == "Review changes" then managementReviewSeen = true end
   if text == "This policy restricts /camp, /quit, /exit, /servermanagement. Review these rules before saving." then
     if managementReviewSeen then managementReviewWarningSeen = true else managementWarningSeen = true end
@@ -693,6 +718,18 @@ clickManagement = 'Save policy##sm'
         snapshot.fields[1].value = "/nav:253, /targ:205";
         session.frames(2);
         CHECK(full_snapshots == 5);
+        REQUIRE(luaL_dostring(L, R"lua(
+visitManagement = "Client & gameplay"
+editFastCamp = true
+clickManagement = "Review changes##sm"
+)lua") == LUA_OK);
+        session.frames(2);
+        REQUIRE(luaL_dostring(L, R"lua(
+assert(editFastCamp == nil and managementFastCampReviewSeen)
+clickManagement = "Save policy##sm"
+)lua") == LUA_OK);
+        session.frames(2);
+        CHECK(saves == 4);
         session.host.trusted_ui = false;
         session.frames(2);
         CHECK_FALSE(visible());
@@ -700,7 +737,7 @@ clickManagement = 'Save policy##sm'
 assert(not hs.UI.serverManagement.Available())
 assert(not hs.UI.serverManagement.Save("46", {}))
 )lua") == LUA_OK);
-        CHECK(saves == 3);
+        CHECK(saves == 4);
         CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
     }
     ImGui::DestroyContext(ctx);

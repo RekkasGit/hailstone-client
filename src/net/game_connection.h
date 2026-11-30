@@ -2859,6 +2859,7 @@ public:
     // a logout before that leaves the character link dead in the zone for Zone:ClientLinkdeadMS (90 s by default).
     void set_fast_camp(bool on) { fast_camp_ = on; }
     bool fast_camp() const { return fast_camp_; }
+    bool client_fast_camp_blocked() const;
     // The player's air supply (PcBase AirSupply, kept by the app's ProcessAirSupply), which the saves carry.
     void set_air_supply(std::int32_t air) { air_supply_ = air; }
     void disconnect();
@@ -4357,6 +4358,7 @@ private:
     void update_pet_presence();
 
     std::chrono::steady_clock::time_point camp_started_{};
+    bool camp_client_fast_camp_blocked_ = false;
     int camp_notices_ = 0;          // 12684 lines shown (one per 5 s)
     std::uint32_t camp_kind_ = 0;   // 0xdd2664 (Cmd_camp)
     std::optional<std::uint32_t> camped_out_;
