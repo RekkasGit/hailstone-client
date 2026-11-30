@@ -1112,6 +1112,7 @@ int ClientApp::run() {
     retire_world_geometry();
     if (automation_) automation_->shutdown();
     if (conn_) conn_->disconnect();
+    end_box_child();
     vk_.wait_idle();
     audio_.reset();
     return 0;

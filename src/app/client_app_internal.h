@@ -838,6 +838,7 @@ private:
     void box_launch_action(ui::BoxLaunchAction action, int index);
     // Once a frame in a box window: its status file and the launcher's commands; its login tried again.
     void update_box_child();
+    void end_box_child(); // a box window leaving: its status file goes, so no one counts it as playing
     BoxStatus own_box_status() const;
     // A box window's login the login server did not answer (net::login_error_kind `kind`): tried again after a
     // growing wait. False when it is not (not a box window, another error, or tried enough).
