@@ -28,11 +28,12 @@ struct UiDemo::ModernPreview {
     UiApi api{host};
     ui::lua::LuaUi lua;
     bool verified = false;
-    bool hotbars;
+    DemoScreen screen;
 
-    ModernPreview(ui::ChatView& view, const std::filesystem::path& scratch, bool demo_hotbars = false)
-        : lua(platform::ui_packs_dir() / "modern", scratch / "modern.txt"), hotbars(demo_hotbars) {
+    ModernPreview(ui::ChatView& view, const std::filesystem::path& scratch, DemoScreen start)
+        : lua(platform::ui_packs_dir() / "modern", scratch / "modern.txt"), screen(start) {
         std::filesystem::create_directories(scratch);
+        const bool hotbars = screen == DemoScreen::HotbarManager;
         const auto layout = scratch / "UI_Demo.ini";
         {
             std::ofstream layout_file(layout);
@@ -94,12 +95,30 @@ struct UiDemo::ModernPreview {
             lua.set_setting("hud.hotbar.global.positionsLocked", "1");
             lua.set_setting("hud.hotbar.global.buttonsLocked", "1");
             api.show("HotbarManagerWindow", true);
+        } else if (has_buff_bars()) {
+            lua.set_entry_scripts({"buffmanager.lua", "buffs.lua", "songs.lua"});
+            const bool hud = screen == DemoScreen::BuffSongHud;
+            lua.set_setting("test.buffManager.demo", hud ? "hud" : "1");
+            if (!hud) {
+                if (screen == DemoScreen::BuffSongPresets) lua.set_setting("test.buffManager.view", "presets");
+                if (screen == DemoScreen::BuffSongPositions) lua.set_setting("test.buffManager.view", "positions");
+                if (screen == DemoScreen::BuffSongOverlay) lua.set_setting("test.buffManager.view", "overlay");
+                lua.set_setting("test.buffManager.fill", "28");
+                api.show("BuffSongBarManagerWindow", true);
+            }
+            api.show("BuffWindow", true);
+            api.show("ShortDurationBuffWindow", true);
         } else {
             lua.set_entry_scripts({"chat.lua"});
             lua.set_setting("hud.size.Chat1", "660,390");
             lua.set_setting("hud.pos.Chat1", "16,314");
         }
         lua.add_ui_api([this](lua_State* state) { api.register_functions(state); });
+    }
+
+    bool has_buff_bars() const {
+        return screen == DemoScreen::BuffSongManager || screen == DemoScreen::BuffSongPresets ||
+               screen == DemoScreen::BuffSongPositions || screen == DemoScreen::BuffSongOverlay || screen == DemoScreen::BuffSongHud;
     }
 
     void draw(const platform::InputState* input) {
@@ -109,8 +128,12 @@ struct UiDemo::ModernPreview {
         if (verified) return;
         const auto status = lua.load_status();
         if (!status.errors.empty()) throw std::runtime_error(status.errors.front());
-        const std::string_view window = hotbars ? "HotbarManagerWindow" : "Chat1";
+        const std::string_view window = screen == DemoScreen::HotbarManager ? "HotbarManagerWindow" :
+                                        screen == DemoScreen::BuffSongHud ? "BuffWindow" :
+                                        has_buff_bars() ? "BuffSongBarManagerWindow" : "Chat1";
         if (!api.replaces(window)) throw std::runtime_error(std::format("The Modern preview did not open {}.", window));
+        if (has_buff_bars() && !api.replaces("ShortDurationBuffWindow"))
+            throw std::runtime_error("The Modern preview did not draw the Song Bar.");
         log::info("ui demo: Modern Lua {}", window);
         verified = true;
     }
@@ -131,6 +154,9 @@ bool parse_demo_screen(std::string_view name, DemoScreen& out) {
         {"items", DemoScreen::Items},
         {"client-chat", DemoScreen::ClientChat}, {"client-chat-expanded", DemoScreen::ClientChatExpanded},
         {"hotbar-manager", DemoScreen::HotbarManager},
+        {"buff-song-manager", DemoScreen::BuffSongManager}, {"buff-song-presets", DemoScreen::BuffSongPresets},
+        {"buff-song-positions", DemoScreen::BuffSongPositions}, {"buff-song-overlay", DemoScreen::BuffSongOverlay},
+        {"buff-song-hud", DemoScreen::BuffSongHud},
     };
     for (const auto& e : kNames)
         if (e.name == name) { out = e.screen; return true; }
@@ -217,10 +243,12 @@ UiDemo::UiDemo(DemoScreen start) : screen_(start) {
             "Seven slots are free.",
             "One item is ready to parcel.",
         });
-        modern_preview_ = std::make_unique<ModernPreview>(game_.chat, scratch_);
-    } else if (start == DemoScreen::HotbarManager) {
+        modern_preview_ = std::make_unique<ModernPreview>(game_.chat, scratch_, start);
+    } else if (start == DemoScreen::HotbarManager || start == DemoScreen::BuffSongManager ||
+               start == DemoScreen::BuffSongPresets || start == DemoScreen::BuffSongPositions ||
+               start == DemoScreen::BuffSongOverlay || start == DemoScreen::BuffSongHud) {
         game_.chat.lines.clear();
-        modern_preview_ = std::make_unique<ModernPreview>(game_.chat, scratch_, true);
+        modern_preview_ = std::make_unique<ModernPreview>(game_.chat, scratch_, start);
     }
     game_.spawns.spawns = {
         {101, "a gnoll pup", 2, 54.0f},     {102, "Guard Weaver", 30, 120.0f},
@@ -315,8 +343,12 @@ void UiDemo::show(DemoScreen s) {
     loading_running_ = false;
 }
 
-void UiDemo::set_hotbar_textures(ui::UiTextures* textures) {
-    if (modern_preview_ && modern_preview_->hotbars) modern_preview_->host.textures = textures;
+bool UiDemo::uses_modern_textures() const {
+    return modern_preview_ && (screen_ == DemoScreen::HotbarManager || modern_preview_->has_buff_bars());
+}
+
+void UiDemo::set_modern_textures(ui::UiTextures* textures) {
+    if (uses_modern_textures()) modern_preview_->host.textures = textures;
 }
 
 void UiDemo::draw(const DemoFrameInput& in) {
@@ -437,6 +469,11 @@ void UiDemo::draw(const DemoFrameInput& in) {
     case DemoScreen::ClientChat:
     case DemoScreen::ClientChatExpanded:
     case DemoScreen::HotbarManager:
+    case DemoScreen::BuffSongManager:
+    case DemoScreen::BuffSongPresets:
+    case DemoScreen::BuffSongPositions:
+    case DemoScreen::BuffSongOverlay:
+    case DemoScreen::BuffSongHud:
         modern_preview_->draw(in.input);
         return;
     case DemoScreen::InGame: {

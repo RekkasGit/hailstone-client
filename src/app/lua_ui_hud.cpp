@@ -534,10 +534,23 @@ public:
         std::span<const game::BuffSlot> effects(buffs.data(), buffs.size());
         if ((overlays & kBuffTimerOverlay) && c.client_option(songs ? O::ShowSongTimer : O::ShowBuffTimer))
             info->timer = game::buff_time_overlay(*s, info->ms_left);
-        if ((overlays & kBuffCounterOverlay) && c.client_option(songs ? O::ShowSongCounters : O::ShowBuffCounters))
-            info->counter = game::buff_counter_overlay(game::spell_counters(*s, effects));
-        if ((overlays & kBuffLimitOverlay) && c.client_option(songs ? O::ShowSongLimitUse : O::ShowBuffLimitUse))
-            info->limit = game::buff_limit_overlay(*s, effects);
+        if (overlays & kBuffPresentationDetails) {
+            // A zone-in list supplies remaining ticks, not the original applied duration. Use the spell's
+            // nominal duration at the buff's recorded level, bounded by the time the server actually sent.
+            if (info->ms_left >= 0) {
+                const auto ticks = host.character ? host.character->spell_duration(*s, b.level) : 0;
+                info->nominal_ms = std::max(static_cast<std::int64_t>(std::max(ticks, b.tics)) * 6000, info->ms_left);
+            }
+            const std::span<const game::BuffSlot> slot(&b, 1);
+            if ((overlays & kBuffCounterOverlay) && b.counters_known)
+                info->counter = game::buff_counter_overlay(game::spell_counters(*s, slot));
+            if (overlays & kBuffLimitOverlay) info->limit = game::buff_limit_overlay(*s, slot);
+        } else {
+            if ((overlays & kBuffCounterOverlay) && c.client_option(songs ? O::ShowSongCounters : O::ShowBuffCounters))
+                info->counter = game::buff_counter_overlay(game::spell_counters(*s, effects));
+            if ((overlays & kBuffLimitOverlay) && c.client_option(songs ? O::ShowSongLimitUse : O::ShowBuffLimitUse))
+                info->limit = game::buff_limit_overlay(*s, effects);
+        }
         // CBuffWindow::OnProcessFrame: the fade under 19 s, except a bard's own short song (the profile's class).
         bool short_song = false;
         if (info->ms_left > 0 && info->ms_left / 1000 < 19 && host.character) {

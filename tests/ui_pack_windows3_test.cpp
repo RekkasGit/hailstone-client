@@ -3,6 +3,72 @@
 
 #include "ui_pack_session.h"
 
+TEST_CASE("UI packs (modern): Buff & Song Bar Manager opens from the EQ menu and keeps separate character settings") {
+    test::ScratchDir scratch("ui_pack_buff_song_manager");
+    const auto dir = scratch.path();
+    const auto src = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    fs::create_directories(dir / "game");
+    fs::copy(src, dir / "modern", fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    Session s(dir, "modern");
+    s.lua.set_character_settings(dir / "character-modern.txt");
+    s.lua.set_entry_scripts({"menus.lua", "buffmanager.lua", "buffs.lua", "songs.lua"});
+    s.lua.set_setting("hud.buffLayout.BuffWindow", "vertical");
+    s.lua.set_setting("hud.buffNames.BuffWindow", "1");
+    s.lua.set_setting("hud.buffHideTime.BuffWindow", "1");
+    s.frames(2);
+    REQUIRE(s.api.replaces("BuffSongBarManagerWindow"));
+    CHECK_FALSE(s.api.shown("BuffSongBarManagerWindow"));
+    REQUIRE(s.api.click_child("EQMainWnd", "EQButton", "left"));
+    auto run = [&](const char* code) {
+        INFO(code);
+        lua_State* lua = s.lua.state();
+        const int rc = luaL_dostring(lua, code);
+        REQUIRE_MESSAGE(rc == LUA_OK, (rc == LUA_OK ? "" : lua_tostring(lua, -1)));
+    };
+    run(R"lua(
+        local root = assert(hs.UI.menus.Cascades()[1])
+        for row, item in ipairs(root.items) do
+          if item.text == 'Buff & Song Bar Manager' then hs.UI.menus.CascadeClick(1, row); return end
+        end
+        error('manager is missing from the EQ menu')
+    )lua");
+    CHECK(s.api.shown("BuffSongBarManagerWindow"));
+    s.frames(2);
+    const auto* manager = ImGui::FindWindowByName("Buff & Song Bar Manager##hailstone");
+    REQUIRE(manager);
+    CHECK(manager->Active);
+    run(R"lua(
+        local C = dofile('lib/buffconfig.lua')
+        local buffs, songs = table.unpack(C.Windows)
+        local legacy = C.Read(buffs)
+        assert(legacy.layout == 'list' and legacy.names and legacy.timer == 'off')
+        assert(not C.HasCustom(buffs) and not C.HasCustom(songs))
+        local numbered = C.Preset(buffs, 'Numbered Spell List')
+        assert(numbered.slotPlace == 'leading' and numbered.names and not numbered.progress and numbered.timer == 'off')
+        local full = C.Preset(songs, 'Full-Width Countdown')
+        assert(full.trackWidth == 'row' and full.trackPlace == 'behind' and full.trackDualContrast)
+        assert(full.trackFillSource == 'status' and C.Preset(buffs, 'Full-Width Countdown').trackFillSource == 'fixed')
+        assert(C.Normalize(songs, {progress = true, trackFill = '#a8edcf'}).trackFillSource == 'fixed')
+        assert(#C.Presets == 13 and C.Sample(buffs, 'mixed')[4].slot == 5)
+        full.trackTemplate = '{name} = 100%; {time}'
+        full.trackX, full.good = -12, '#12AABB'
+        assert(C.Write(songs, full) and ui.FlushSettings())
+        local saved = C.Read(songs)
+        assert(saved.trackTemplate == full.trackTemplate and saved.trackX == -12 and saved.good == '#12aabb')
+        assert(saved.trackFillSource == 'status' and C.Read(buffs).trackFillSource == 'fixed')
+        assert(C.Read(buffs).timer == 'off' and not C.HasCustom(buffs))
+        local prior = C.Stored(songs)
+        assert(C.Write(songs, C.Default(songs)) and C.Restore(songs, prior))
+        assert(C.Read(songs).preset == 'Full-Width Countdown')
+    )lua");
+    s.frames(2);
+    for (const auto& failure : s.lua.load_status().errors) { MESSAGE(failure); }
+    CHECK(s.lua.load_status().errors.empty());
+}
+
 TEST_CASE("UI packs: server shroud catalogs and storage draw in both packs") {
     for (const char* pack : {"modern", "gamepad"}) {
         CAPTURE(pack);

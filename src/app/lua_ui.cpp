@@ -415,7 +415,8 @@ struct UiApi::Impl {
         if (!host.keep_cpp_windows) offered = [&](int command) { return menu_command_offered(command, replaces); };
         const bool profiles = layout_profiles_ready() && replaces("LayoutProfilesWindow");
         const bool hotbars = host.trusted_ui && replaces("HotbarManagerWindow");
-        cascade.load(*host.game, expansions, host.conn ? host.conn->pvp_rules() : 0, offered, profiles, hotbars);
+        const bool buff_bars = host.trusted_ui && replaces("BuffSongBarManagerWindow");
+        cascade.load(*host.game, expansions, host.conn ? host.conn->pvp_rules() : 0, offered, profiles, hotbars, buff_bars);
     }
 
     explicit Impl(UiHost& h) : host(h) {
@@ -979,7 +980,7 @@ bool may_replace(std::string_view name, const UiHost& host) {
     static constexpr std::string_view kPackOnly[] = {
         "PluginConsent", "AddonPolicy", "ServerManagement", "ConfirmationDialogBox", "TradeWnd", "GiveWnd", "QuantityWnd",
         "BazaarConfirmationWnd", "GroupInvite", "RespawnWnd", "LargeDialogWindow", "TaskSelectWnd", "LayoutProfilesWindow",
-        "HotbarManagerWindow"};
+        "HotbarManagerWindow", "BuffSongBarManagerWindow"};
     if (!host.trusted_ui && (name == "PluginConsent" || name == "AddonPolicy" || name == "ServerManagement")) return false;
     if (ui::lua::LuaUi::caller_tag().empty()) return true;
     return std::find(std::begin(kPackOnly), std::end(kPackOnly), name) == std::end(kPackOnly);
@@ -1519,21 +1520,25 @@ void push_overlay(lua_State* L, const std::optional<game::BuffOverlayText>& o) {
     lua_pushnumber(L, static_cast<double>(c & 0xff) / 255.0);
 }
 
-// spellId, msLeft, name, beneficial, fade [, counter, cr, cg, cb, limit, lr, lg, lb] [, petId, slot] =
-// hs.BuffSlot(name, child [, overlays [, removalDetails]])   -- the buff the button shows, nil if none
+// spellId, msLeft, name, beneficial, fade [, counter, cr, cg, cb, limit, lr, lg, lb] [, petId, slot] [, nominalMs, counterType] =
+// hs.BuffSlot(name, child [, overlays [, removalDetails [, presentationDetails]]]) -- nil for an empty slot
 // msLeft is negative for a permanent buff; fade is
 // the buff / song window's alpha factor for it (under 19 s left it fades out once a second,
 // CBuffWindow::OnProcessFrame; 1 otherwise). With overlays true also the button's counter and limit overlays as
 // hs.BuffOverlay(name, child, "counter") and (..., "limit") give them (each text, r, g, b; nils for none), in the one
 // call; without it they are not worked out. A true fourth argument appends the entity and server slot of a
-// removable pet buff (two nils otherwise).
+// removable pet buff (two nils otherwise). The fifth argument appends nominal duration in ms and the short cure
+// type label. For the player's buff and song trays it also reads overlays from that slot instead of stock options.
 int BuffSlot(lua_State* L) {
     auto& m = Impl::of(L);
     StockWindow* w = m.window(luaL_checkstring(L, 1));
     const char* child = w ? luaL_checkstring(L, 2) : nullptr;
     const bool overlays = lua_toboolean(L, 3) != 0;
     const bool removal_details = lua_toboolean(L, 4) != 0;
-    auto b = w ? w->buff(m.host, child, overlays ? kBuffCounterOverlay | kBuffLimitOverlay : 0u) : std::nullopt;
+    const bool presentation = lua_toboolean(L, 5) != 0;
+    const unsigned mask = (overlays ? kBuffCounterOverlay | kBuffLimitOverlay : 0u) |
+                          (presentation ? kBuffPresentationDetails : 0u);
+    auto b = w ? w->buff(m.host, child, mask) : std::nullopt;
     if (!b) {
         lua_pushnil(L);
         return 1;
@@ -1547,15 +1552,24 @@ int BuffSlot(lua_State* L) {
         push_overlay(L, b->counter);
         push_overlay(L, b->limit);
     }
-    if (!removal_details) return overlays ? 13 : 5;
-    if (b->pet) {
-        lua_pushinteger(L, b->pet);
-        lua_pushinteger(L, b->pet_slot);
-    } else {
-        lua_pushnil(L);
-        lua_pushnil(L);
+    if (removal_details) {
+        if (b->pet) {
+            lua_pushinteger(L, b->pet);
+            lua_pushinteger(L, b->pet_slot);
+        } else {
+            lua_pushnil(L);
+            lua_pushnil(L);
+        }
     }
-    return overlays ? 15 : 7;
+    if (presentation) {
+        if (b->nominal_ms) lua_pushinteger(L, *b->nominal_ms);
+        else lua_pushnil(L);
+        if (b->counter && !b->counter->counter_type.empty()) {
+            const auto type = b->counter->counter_type;
+            lua_pushlstring(L, type.data(), type.size());
+        } else lua_pushnil(L);
+    }
+    return 5 + (overlays ? 8 : 0) + (removal_details ? 2 : 0) + (presentation ? 2 : 0);
 }
 
 // text, r, g, b = hs.BuffOverlay(name, child, which)   -- what a buff window draws over the button, nil if
@@ -2878,6 +2892,9 @@ int CascadeClick(lua_State* L) {
     } else if (cmd && *cmd == kMenuHotbarManager) {
         if (m.host.trusted_ui)
             if (StockWindow* w = m.window("HotbarManagerWindow")) w->set_shown(m.host, true);
+    } else if (cmd && *cmd == kMenuBuffSongBarManager) {
+        if (m.host.trusted_ui)
+            if (StockWindow* w = m.window("BuffSongBarManagerWindow")) w->set_shown(m.host, true);
     } else if (cmd && *cmd >= kMenuPluginFirst) { // a plugin's entry: its command line, as the plugin
         run_plugin_menu(m.host, static_cast<std::size_t>(*cmd - kMenuPluginFirst));
     } else if (cmd && m.host.run_command) m.host.run_command(*cmd);
@@ -3363,6 +3380,7 @@ void UiApi::clear_layout_profile_undo() {
     if (std::exchange(m.layout_profile_reloading, false)) m.reload_layout = false;
     show("LayoutProfilesWindow", false);
     show("HotbarManagerWindow", false);
+    show("BuffSongBarManagerWindow", false);
 }
 
 const std::filesystem::path& UiApi::layout_file() const { return impl_->layout_file; }

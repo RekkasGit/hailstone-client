@@ -39,8 +39,9 @@ settings.count = settings.count or 0
 if ui.SetSetting ~= settings.set then
   local SetSetting = ui.SetSetting
   settings.set = function(key, value)
-    SetSetting(key, value)
+    local saved = SetSetting(key, value)
     if settings.seen[key] then settings.seen[key] = false end -- (read again; still counted)
+    return saved
   end
   ui.SetSetting = settings.set
 end
