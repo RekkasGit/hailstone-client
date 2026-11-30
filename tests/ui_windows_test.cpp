@@ -1339,7 +1339,7 @@ TEST_CASE("Unit Frame Manager: the stock Target restores con, HP, Target of Targ
     target.hp_percent = 100;
     auto& tot = world.spawns[12];
     tot.id = 12;
-    tot.name = "Aragorn";
+    tot.name = "Corvan";
     tot.hp_percent = 87;
     ByteWriter target_of_target;
     target_of_target.le<std::uint32_t>(12);
@@ -1369,8 +1369,8 @@ TEST_CASE("Unit Frame Manager: the stock Target restores con, HP, Target of Targ
         if path == 'lib/theme.lua' then
           local text, bar, hit = T.Text, T.Bar, T.Hit
           T.Text = function(x, y, value, color, ...)
-            if value == 'Sentinel' or value == 'Aragorn' or value == '100%' or value == 'Top: Aragorn'
-                or value == '87%' or value == 'Aggro 137%' or value == 'Target of Target: Aragorn' then
+            if value == 'Sentinel' or value == 'Corvan' or value == '100%' or value == 'Top: Corvan'
+                or value == '87%' or value == 'Aggro 137%' or value == 'Target of Target: Corvan' then
               targetTrace[value] = {x, y, color[1], color[2], color[3]}
             end
             return text(x, y, value, color, ...)
@@ -1391,7 +1391,7 @@ TEST_CASE("Unit Frame Manager: the stock Target restores con, HP, Target of Targ
     )lua") == "true");
     r.frames(2);
     CHECK(r.run(R"lua(
-      assert(targetTrace.Sentinel and targetTrace.Aragorn and targetTrace['100%'] and targetTrace['Top: Aragorn'])
+      assert(targetTrace.Sentinel and targetTrace.Corvan and targetTrace['100%'] and targetTrace['Top: Corvan'])
       assert(targetTrace['target.hp'][5] == 1 and math.abs(targetTrace['target.tot'][5] - 0.87) < 0.001)
       assert(math.abs(targetTrace['target.aggro'][5] - 0.63) < 0.001)
       assert(targetTrace.effect[2] > targetTrace['target.aggro'][4])
@@ -1406,7 +1406,7 @@ TEST_CASE("Unit Frame Manager: the stock Target restores con, HP, Target of Targ
     )lua") == "true");
     r.frames(2);
     CHECK(r.run(R"lua(
-      assert(targetTrace['Top: Aragorn'])
+      assert(targetTrace['Top: Corvan'])
       local uf = dofile('lib/unit_frames.lua')
       assert(uf.Edit('Target', 'showAggroTop', false))
       targetTrace = {}
@@ -1414,7 +1414,7 @@ TEST_CASE("Unit Frame Manager: the stock Target restores con, HP, Target of Targ
     )lua") == "true");
     r.frames(2);
     CHECK(r.run(R"lua(
-      assert(targetTrace['Top: Aragorn'] == nil)
+      assert(targetTrace['Top: Corvan'] == nil)
       assert(dofile('lib/unit_frames.lua').Apply('Target', 'Value Ledger'))
       targetTrace = {}
       return true
@@ -1424,7 +1424,7 @@ TEST_CASE("Unit Frame Manager: the stock Target restores con, HP, Target of Targ
     r.t.conn.receive_zone_packet_for_test(net::encode(ledger_aggro));
     r.frames(2);
     CHECK(r.run(R"lua(
-      assert(targetTrace['Top: Aragorn'] and targetTrace['Aggro 137%'])
+      assert(targetTrace['Top: Corvan'] and targetTrace['Aggro 137%'])
       assert(targetTrace['100%'] and targetTrace['87%'])
       assert(targetTrace['Aggro 137%'][1] == targetTrace['87%'][1])
       return true
@@ -1437,7 +1437,7 @@ TEST_CASE("Unit Frame Manager: the stock Target restores con, HP, Target of Targ
                       "')); targetTrace = {}; return true") == "true");
         r.frames(2);
         CHECK(r.run(R"lua(
-          return targetTrace['Target of Target: Aragorn'] and targetTrace['87%'] and targetTrace.totHit ~= nil
+          return targetTrace['Target of Target: Corvan'] and targetTrace['87%'] and targetTrace.totHit ~= nil
         )lua") == "true");
     }
 
@@ -1447,12 +1447,12 @@ TEST_CASE("Unit Frame Manager: the stock Target restores con, HP, Target of Targ
         r.frames(2);
     };
     set_target_toggle("showTotName", false);
-    CHECK(r.run("return not targetTrace['Target of Target: Aragorn'] and targetTrace['87%'] and targetTrace.totHit ~= nil") == "true");
+    CHECK(r.run("return not targetTrace['Target of Target: Corvan'] and targetTrace['87%'] and targetTrace.totHit ~= nil") == "true");
     set_target_toggle("showTotName", true);
     set_target_toggle("showTot", false);
-    CHECK(r.run("return not targetTrace['Target of Target: Aragorn'] and not targetTrace['87%'] and not targetTrace.totHit") == "true");
+    CHECK(r.run("return not targetTrace['Target of Target: Corvan'] and not targetTrace['87%'] and not targetTrace.totHit") == "true");
     set_target_toggle("showTot", true);
-    CHECK(r.run("return targetTrace['Target of Target: Aragorn'] and targetTrace['87%'] and targetTrace.totHit ~= nil") == "true");
+    CHECK(r.run("return targetTrace['Target of Target: Corvan'] and targetTrace['87%'] and targetTrace.totHit ~= nil") == "true");
 
     REQUIRE(r.run(R"lua(
       assert(dofile('lib/unit_frames.lua').Apply('Target', 'Hailstone Default'))

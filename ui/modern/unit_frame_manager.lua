@@ -39,21 +39,21 @@ local presetNotes = {
 }
 local examples = {
   Player = {
-    { name = "Frodo", class = "Enchanter", tint = { 0.66, 0.48, 0.88, 1 }, values = {
+    { name = "Tamsin", class = "Enchanter", tint = { 0.66, 0.48, 0.88, 1 }, values = {
       health = 0.87, mana = 0.71, endurance = 0.94,
     } },
   },
   Target = {
-    { name = "a stone guardian", totName = "Aragorn", tint = { 0.95, 0.63, 0.36, 1 }, values = {
+    { name = "a stone guardian", totName = "Corvan", tint = { 0.95, 0.63, 0.36, 1 }, values = {
       health = 0.64, totHealth = 0.84, aggro = 0.61,
     } },
   },
   Party = {
-    { name = "Aragorn", class = "Warrior", tint = { 0.78, 0.53, 0.34, 1 }, values = { health = 0.92, endurance = 0.82 } },
-    { name = "Elrond", class = "Cleric", tint = { 0.81, 0.84, 0.94, 1 }, values = { health = 0.97, mana = 0.72, endurance = 0.91 } },
-    { name = "Legolas", class = "Enchanter", tint = { 0.66, 0.48, 0.88, 1 }, values = { health = 0.83, mana = 0.89 } },
-    { name = "Gandalf", class = "Magician", tint = { 0.42, 0.69, 0.94, 1 }, values = { health = 0.72, mana = 0.91, endurance = 0.93, pet = 0.77 } },
-    { name = "Boromir", class = "Druid", tint = { 0.37, 0.79, 0.52, 1 }, values = { health = 0.88, mana = 0.63, endurance = 0.97 } },
+    { name = "Corvan", class = "Warrior", tint = { 0.78, 0.53, 0.34, 1 }, values = { health = 0.92, endurance = 0.82 } },
+    { name = "Hesketh", class = "Cleric", tint = { 0.81, 0.84, 0.94, 1 }, values = { health = 0.97, mana = 0.72, endurance = 0.91 } },
+    { name = "Ardis", class = "Enchanter", tint = { 0.66, 0.48, 0.88, 1 }, values = { health = 0.83, mana = 0.89 } },
+    { name = "Melwyn", class = "Magician", tint = { 0.42, 0.69, 0.94, 1 }, values = { health = 0.72, mana = 0.91, endurance = 0.93, pet = 0.77 } },
+    { name = "Dunstan", class = "Druid", tint = { 0.37, 0.79, 0.52, 1 }, values = { health = 0.88, mana = 0.63, endurance = 0.97 } },
   },
   Cast = {
     { name = "Color Slant", values = { cast = 0.48 } },
@@ -343,7 +343,7 @@ local function stockSample(frame, sample)
       values = { health = 1, mana = 1, endurance = 1 }, maximum = 5893 }
   end
   if frame == "Target" then
-    return { name = "a stone guardian", totName = "Aragorn", tint = { 0.33, 0.65, 0.99, 1 },
+    return { name = "a stone guardian", totName = "Corvan", tint = { 0.33, 0.65, 0.99, 1 },
       values = { health = 1, totHealth = 0.87, aggro = 0.61 } }
   end
   return sample
