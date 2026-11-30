@@ -1973,6 +1973,18 @@ TEST_CASE("mock server: the chat server named by OP_SetChatServer2 is connected 
     CHECK(text.find("12345678") != std::string::npos);
 }
 
+TEST_CASE("mock server: mail is addressed with the chat login's short name after the chat server is connected") {
+    // __ServerName comes in OP_SetChatServer2, whose copy is let go once the chat server is connected; the short name
+    // stays for the connection, so a bare name is not qualified with the server list's name after that.
+    MockConfig config = MockConfig::standard();
+    config.send_chat_server = true;
+    Rig rig(std::move(config));
+    REQUIRE(rig.to_zone());
+    REQUIRE(rig.until([&] { return !rig.server.ucs_log.empty(); })); // connected: the packet's copy is gone
+    CHECK(rig.conn.mail_server() == "mock");
+    CHECK(rig.conn.mail_own_address() == "SOE.EQ.mock.Gennro");
+}
+
 TEST_CASE("chat server: the host is looked up off the frame; the connection is neither up nor failed meanwhile") {
     // ChatServerConnect runs while the player is in the zone: a slow DNS must not stop the frame. connect() returns
     // at once; update() opens the session once the lookup has answered.

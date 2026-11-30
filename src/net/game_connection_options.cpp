@@ -212,15 +212,10 @@ void GameConnection::open_chat_log(const std::string& name) {
     // it. The folder is the character's own, not the game folder's Logs.
     chat_log_name_ = name;
     CharacterFiles files = own_files();
-    const std::string server = log_server();
+    const std::string server = mail_server();
     chat_log_path_ = files.empty() || name.empty() || character_.empty() || server.empty()
                          ? std::filesystem::path()
                          : files.dir / (sanitize_file_name(name + "_" + character_ + "_" + server) + ".txt");
-}
-
-std::string GameConnection::log_server() const {
-    // __ServerName, the short name OP_SetChatServer2 carries; the login's server name until it has come.
-    return server_short_name_.empty() ? ticket_.server_name : server_short_name_;
 }
 
 void GameConnection::write_chat_log(const std::string& text) {

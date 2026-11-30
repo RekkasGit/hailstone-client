@@ -3118,7 +3118,7 @@ public:
     // The built-in lists the address book shows beside its entries: "Guild" (the guild's other members) and "Group"
     // (the group's other members), when there are any.
     std::vector<game::MailAddressEntry> mail_builtin_lists() const;
-    // __ServerName as mail addresses carry it (the chat login's short name).
+    // __ServerName: the chat login's short name, as mail addresses and the chat log's name carry it.
     std::string mail_server() const;
     // Our own mail address ("SOE.EQ.<server>.<name>", the composition window's From).
     std::string mail_own_address() const { return game::mail_qualify_address(character_, mail_server()); }
@@ -3469,7 +3469,6 @@ private:
     void quit_command(bool exit, const std::string& args);
     void log_command(const std::string& args);
     void open_chat_log(const std::string& name);
-    std::string log_server() const;
     void write_chat_log(const std::string& text);
     void close_chat_log();
     void netstats_command();
