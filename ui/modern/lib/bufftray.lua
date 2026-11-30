@@ -103,10 +103,10 @@ local function fitCell(d, slot, role, text, width, px, fixed)
   local fit = cached[role]
   if not fit then fit = {}; cached[role] = fit end
   if fit.source ~= text or fit.width ~= width or fit.px ~= px or fit.fixed ~= fixed
-      or fit.fontHeight ~= d.fontHeight or fit.uiScale ~= d.uiScale then
+      or fit.fontHeight ~= d.fontHeight or fit.uiScale ~= d.uiScale or fit.fontRevision ~= d.fontRevision then
     fit.value = fitText(text, width, px, fixed)
     fit.source, fit.width, fit.px, fit.fixed = text, width, px, fixed
-    fit.fontHeight, fit.uiScale = d.fontHeight, d.uiScale
+    fit.fontHeight, fit.uiScale, fit.fontRevision = d.fontHeight, d.uiScale, d.fontRevision
   end
   return fit.value
 end
@@ -557,7 +557,7 @@ local function drawLegacyRibbon(parts, c, s, x, y, w, h, d, slot)
   end
   local size = name.size * s
   if labels.source ~= name.value or labels.width ~= w or labels.size ~= size
-      or labels.fontHeight ~= d.fontHeight or labels.uiScale ~= d.uiScale then
+      or labels.fontHeight ~= d.fontHeight or labels.uiScale ~= d.uiScale or labels.fontRevision ~= d.fontRevision then
     local first, second = name.value, nil
     if textSize(first, size, false) > w then
       local split
@@ -569,7 +569,7 @@ local function drawLegacyRibbon(parts, c, s, x, y, w, h, d, slot)
     end
     labels.first.value, labels.second.value = first, second
     labels.source, labels.width, labels.size = name.value, w, size
-    labels.fontHeight, labels.uiScale = d.fontHeight, d.uiScale
+    labels.fontHeight, labels.uiScale, labels.fontRevision = d.fontHeight, d.uiScale, d.fontRevision
   end
   local first, second = labels.first, labels.second
   local height = (second.value and 2 or 1) * (name.size + 1) + (timer and timer.size + 1 or 0)
@@ -748,7 +748,8 @@ local function draw(window, configuration, items, count, x, y, w, h, s, g, sampl
   end
   ui.PushFont(FONT)
   local _, fontHeight = ui.CalcTextSize("Ag")
-  d.fontHeight, d.uiScale = fontHeight, ui.GetIO().uiScale
+  local io = ui.GetIO()
+  d.fontHeight, d.uiScale, d.fontRevision = fontHeight, io.uiScale, io.fontRevision
   drawHeader(x, y, w, h, s, window, c, g, count, interactive)
   local limit = math.min(#items, g.cols * g.rows)
   local reverse = c.direction == "reverse"

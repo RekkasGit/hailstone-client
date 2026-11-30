@@ -179,6 +179,7 @@ local function body(x, y, w, h, s)
   local stepX, stepY = (cellWidth + GAP) * s, (size + GAP) * s
   local sz = size * s
   local labelWidth = (NAME_SPACE - 12) * s
+  local fontRevision = names and ui.GetIO().fontRevision
   local lineHeight
   if names then
     local _, lh = T.TextSize("Ag", T.font.small)
@@ -211,8 +212,8 @@ local function body(x, y, w, h, s)
     end
     local tip = info.tooltip
     if names and tip and tip ~= "" then
-      if g.nameSource ~= tip or g.nameWidth ~= labelWidth then
-        g.nameSource, g.nameWidth = tip, labelWidth
+      if g.nameSource ~= tip or g.nameWidth ~= labelWidth or g.fontRevision ~= fontRevision then
+        g.nameSource, g.nameWidth, g.fontRevision = tip, labelWidth, fontRevision
         g.label = T.Fit(tip, labelWidth, T.font.small)
       end
       T.Text(gx + sz + 6 * s, gy + (sz - lineHeight) / 2, g.label, C.text, T.font.small)

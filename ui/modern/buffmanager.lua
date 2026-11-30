@@ -588,7 +588,8 @@ local function presetCard(preset, width, s)
       cardOptions)
   end
   local lineWidth = width - 2 * inset
-  if card.lineWidth ~= lineWidth or card.scale ~= s then
+  local fontRevision = ui.GetIO().fontRevision
+  if card.lineWidth ~= lineWidth or card.scale ~= s or card.fontRevision ~= fontRevision then
     local description, rest = preset.description, ""
     if T.TextSize(description, T.font.tiny) > lineWidth then
       local endWord
@@ -601,7 +602,7 @@ local function presetCard(preset, width, s)
     card.title = fit(preset.name, lineWidth, T.font.small)
     card.description = fit(description, lineWidth, T.font.tiny)
     card.rest = fit(rest, lineWidth, T.font.tiny)
-    card.lineWidth, card.scale = lineWidth, s
+    card.lineWidth, card.scale, card.fontRevision = lineWidth, s, fontRevision
   end
   T.Text(x + inset, y + 96 * s, card.title, C.text, T.font.small)
   T.Text(x + inset, y + 114 * s, card.description, C.muted, T.font.tiny)
