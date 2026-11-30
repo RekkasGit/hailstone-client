@@ -225,7 +225,13 @@ TEST_CASE("UI packs (modern): hot bar settings are read again only after a chang
     )lua"));
     s.frames(3); // the HUD draws: nothing changes, so the record read before is the one kept
     CHECK(run("return rawequal(State.bar(1), first) and State.settings().rangeCue == 'None'"));
+    CHECK(run(R"lua(
+        local globals = State.settings()
+        ui.SetSetting('hud.pos.CompassWindow', '500,500')
+        return rawequal(State.bar(1), first) and rawequal(State.settings(), globals)
+    )lua"));
     CHECK(run("ui.SetSetting('hud.hotbar.1.gap', '9') second = State.bar(1) return second.gap == 9 and not rawequal(second, first)"));
+    CHECK(run("return first.gap == 4"));
     s.frames(2);
     CHECK(run("return rawequal(State.bar(1), second)"));
     CHECK(run("ui.SetSetting('hud.hotbar.global.rangeCue', 'Tint button') return State.settings().rangeCue == 'Tint button'"));
@@ -254,13 +260,17 @@ TEST_CASE("UI packs (modern): warmed hot bars and the manager keep Lua allocatio
     for (int bar = 2; bar <= 5; ++bar) s.api.show("HotButtonWnd" + std::to_string(bar), true);
 
     namespace sections = core::frame_sections;
-    auto measure = [&](const char* mode) {
-        INFO(mode);
+    auto measure = [&](const char* mode, bool moving_other_window = false) {
+        CAPTURE(std::string_view(mode));
         constexpr int sample_frames = 60;
         s.frames(30);
         sections::take();
         sections::take_bytes();
-        s.frames(sample_frames);
+        for (int frame = 0; frame < sample_frames; ++frame) {
+            if (moving_other_window)
+                REQUIRE(s.lua.set_setting("hud.pos.CompassWindow", frame % 2 ? "500,500" : "501,500"));
+            s.frames(1);
+        }
         const auto rows = sections::take_bytes();
         sections::take();
         REQUIRE(s.lua.load_status().errors.empty());
@@ -276,6 +286,7 @@ TEST_CASE("UI packs (modern): warmed hot bars and the manager keep Lua allocatio
         CHECK(allocation("Lua window Hotbar Manager") < 256 * sample_frames);
     };
     measure("gameplay");
+    measure("moving another HUD window", true);
     s.api.show("HotbarManagerWindow", true);
     measure("editor");
     REQUIRE(luaL_dostring(s.lua.state(), "dofile('lib/hotbar_manager_state.lua').beginPlacement()") == LUA_OK);
