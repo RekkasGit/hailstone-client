@@ -845,6 +845,16 @@ assert(F.Get("Player").showPulsingSongs == true and F.Get("Cast").showPulsingSon
     for (const std::string& failure : run_modern(check)) CHECK_MESSAGE(false, failure);
 }
 
+// The stock Target shows a buff's duration under a minute; a customised Target keeps that by default.
+TEST_CASE("UI modern unit frames: a customised Target shows effect durations by default") {
+    const char* check = R"lua(
+local F = dofile("lib/unit_frames.lua")
+assert(F.Edit("Target", "width", 320) and F.Get("Target").showAuraTimes == true, "Target shows durations")
+assert(F.Edit("Player", "showXp", false) and F.Get("Player").showAuraTimes == false, "Player's default is unchanged")
+)lua";
+    for (const std::string& failure : run_modern(check)) CHECK_MESSAGE(false, failure);
+}
+
 // With Snap to grid on, dragging a resizable frame's corner puts its right and bottom edges on the nearest grid line,
 // or flush with the screen's edge when that is nearer, with the grid shown (lib/hud.lua over lib/snap.lua). A frame
 // that lays itself out from the drag (opts.onResize: the hot bars, whole buttons) gets the mouse's size unsnapped

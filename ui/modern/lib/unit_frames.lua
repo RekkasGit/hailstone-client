@@ -165,7 +165,8 @@ local function show(frame)
   return fields
 end
 
-local function effectFields(enabled)
+-- times: the stock Target shows a buff's duration under a minute, so a customised one does too.
+local function effectFields(enabled, times)
   return {
     toggle("showAuras", "Dock effects to frame", enabled),
     choice("auraPlace", "Effect dock", "Below", { "Above", "Below", "Left", "Right" }),
@@ -173,7 +174,7 @@ local function effectFields(enabled)
     integer("auraColumns", "Effect icons per row", 12, 1, 16),
     integer("auraGap", "Icon spacing", 3, 0, 8),
     toggle("showBuffs", "Buffs", true), toggle("showDebuffs", "Detrimentals", true),
-    toggle("showAuraTimes", "Effect duration", false), toggle("showAuraTooltips", "Effect tooltips", true),
+    toggle("showAuraTimes", "Effect duration", times), toggle("showAuraTooltips", "Effect tooltips", true),
   }
 end
 
@@ -211,7 +212,7 @@ local function extras(frame)
       integer("castHeight", "Cast bar height", 17, 8, 40),
       integer("castWidth", "Cast bar width (%)", 100, 25, 100),
       color("castColor", "Cast fill color", "#6652ab"),
-      table.unpack(effectFields(false)),
+      table.unpack(effectFields(false, false)),
     }
   end
   if frame == "Target" then
@@ -221,7 +222,7 @@ local function extras(frame)
       toggle("showAggro", "Aggro meter", true), toggle("showAggroTop", "Top other threat", true),
       integer("aggroThreshold", "Threat caution threshold (%)", 76, 40, 100),
       color("aggroWarning", "Caution color", "#f7c242"), color("aggroAlert", "Maximum threat color", "#e63d4d"),
-      table.unpack(effectFields(true)),
+      table.unpack(effectFields(true, true)),
     }
   end
   return {}
