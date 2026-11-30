@@ -754,9 +754,11 @@ void GameConnection::handle_world(const AppPacket& p) {
         // WorldAuthenticationHandler::OnRoutePacket: the rule set dword at +4 goes to 0xdcee70 (and 0xddfd2c), the
         // byte at +8 to 0xdcee74. Its readers: con levels, AllowedToAttack, casting, HitBySpell, resists, steal, bind
         // wound, invites, the death coin rule and the PvP windows.
+        // worldshortname (+0x24) goes to __ServerName (0xe15e10, 0x562f69): the chat log's and mail's server name.
         if (auto l = decode_log_server(p)) {
             pvp_rules_ = l->pvp;
             spell_scribe_allowed_ = l->spell_scribe;
+            server_short_name_ = l->world_short_name;
             log::info("world: PvP rule set {}", pvp_rules_);
         }
         break;

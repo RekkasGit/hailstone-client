@@ -195,7 +195,7 @@ void GameConnection::quit_command(bool exit, const std::string& args) {
 
 void GameConnection::log_command(const std::string& args) {
     // Cmd_log @0x4fc230: the name back to "eqlog", then on / off / toggle; starting takes the second word as the
-    // name. The file is the character's <name>.txt (the original's .\Logs\<name>_<character>_<server>.txt); Log is
+    // name. The file is <name>_<character>_<server>.txt in the character's folder (the original's .\Logs\); Log is
     // saved (TRUE / FALSE). Colour 0x111.
     auto c = game::log_command(args, word(strings_, 12946), word(strings_, 12947),
                                client_options_.on(game::ClientOption::Log));
@@ -210,7 +210,6 @@ void GameConnection::open_chat_log(const std::string& name) {
     // Cmd_log_BuildLogFilePrefix @0x4f5d40: <name>_<character>_<__ServerName>.txt, as the original names it, so a
     // log parser that takes the player and the server from the file's name (eqlog_<character>_<server>.txt) reads
     // it. The folder is the character's own, not the game folder's Logs.
-    chat_log_name_ = name;
     CharacterFiles files = own_files();
     const std::string server = mail_server();
     chat_log_path_ = files.empty() || name.empty() || character_.empty() || server.empty()

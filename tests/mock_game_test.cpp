@@ -2002,16 +2002,30 @@ TEST_CASE("mock server: the chat server named by OP_SetChatServer2 is connected 
     CHECK(text.find("12345678") != std::string::npos);
 }
 
-TEST_CASE("mock server: mail is addressed with the chat login's short name after the chat server is connected") {
-    // __ServerName comes in OP_SetChatServer2, whose copy is let go once the chat server is connected; the short name
-    // stays for the connection, so a bare name is not qualified with the server list's name after that.
+TEST_CASE("mock server: mail is addressed with OP_LogServer's short name, before and after the chat server") {
+    // __ServerName is OP_LogServer's worldshortname (+0x24; WorldAuthenticationHandler::OnRoutePacket 0x562f69), not
+    // OP_SetChatServer2's name, which only logs in to the chat server (Handle_OP_SetChatServer2 @0x4b82b0). The mock
+    // sends "mock" in the chat server's packet; here OP_LogServer says otherwise, to tell the two apart.
     MockConfig config = MockConfig::standard();
     config.send_chat_server = true;
+    config.world_short_name = "mockworld";
     Rig rig(std::move(config));
     REQUIRE(rig.to_zone());
-    REQUIRE(rig.until([&] { return !rig.server.ucs_log.empty(); })); // connected: the packet's copy is gone
-    CHECK(rig.conn.mail_server() == "mock");
-    CHECK(rig.conn.mail_own_address() == "SOE.EQ.mock.Gennro");
+    CHECK(rig.conn.mail_server() == "mockworld");
+    REQUIRE(rig.until([&] { return !rig.server.ucs_log.empty(); })); // the chat server is connected
+    CHECK(rig.conn.mail_server() == "mockworld");
+    CHECK(rig.conn.mail_own_address() == "SOE.EQ.mockworld.Gennro");
+}
+
+TEST_CASE("mock server: with no short name in OP_LogServer, the server's name is the login's server name") {
+    // (mail_server() names the server for mail addresses and the chat log's file alike)
+    // Hailstone's stand-in: the original would leave the server out of the name.
+    MockConfig config = MockConfig::standard();
+    config.world_short_name.clear();
+    const std::string login_name = config.server_name;
+    Rig rig(std::move(config));
+    REQUIRE(rig.to_zone());
+    CHECK(rig.conn.mail_server() == login_name);
 }
 
 TEST_CASE("chat server: the host is looked up off the frame; the connection is neither up nor failed meanwhile") {

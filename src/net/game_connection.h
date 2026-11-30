@@ -3120,7 +3120,7 @@ public:
     // The built-in lists the address book shows beside its entries: "Guild" (the guild's other members) and "Group"
     // (the group's other members), when there are any.
     std::vector<game::MailAddressEntry> mail_builtin_lists() const;
-    // __ServerName: the chat login's short name, as mail addresses and the chat log's name carry it.
+    // __ServerName: the server's short name from OP_LogServer, as mail addresses and the chat log's name carry it.
     std::string mail_server() const;
     // Our own mail address ("SOE.EQ.<server>.<name>", the composition window's From).
     std::string mail_own_address() const { return game::mail_qualify_address(character_, mail_server()); }
@@ -3480,8 +3480,7 @@ private:
     std::function<bool(std::string_view, const std::string&)> client_commands_;
     std::string safelock_;
     std::filesystem::path chat_log_path_;
-    std::string chat_log_name_;     // the /log name ("eqlog"), for the path when the server's short name comes
-    std::string server_short_name_; // __ServerName, from OP_SetChatServer2 (chat_server_info_ is let go once used)
+    std::string server_short_name_; // __ServerName, OP_LogServer's worldshortname (+0x24)
     // Writes the log's lines on a thread of its own (net/chat_log.h); made at the first line.
     std::unique_ptr<ChatLogWriter> chat_log_;
     bool seconds_log_ = false;
