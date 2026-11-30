@@ -631,7 +631,7 @@ end
 local function refreshAddons()
   if type(ui.managed_frames) ~= "function" or type(ui.managed_frame_settings) ~= "function" then return end
   local live = {}
-  for _, desc in ipairs(ui.managed_frames()) do
+  for _, desc in ipairs(ui.managed_frames() or {}) do
     live[desc.key] = true
     local signature = descriptorKey(desc)
     local new = not additions[desc.key]
@@ -795,13 +795,27 @@ function F.Apply(frame, name, all)
   return commit(values)
 end
 
+-- The draft lives in memory only, and belongs to the character it was started for: another character's saved frames
+-- never take it (the character's name, read once a frame).
+local draftOwner, ownerAt, ownerName
+local function character()
+  local frame = ui.GetFrameCount()
+  if ownerAt ~= frame then
+    ownerAt = frame
+    local session, character = API and API.session, API and API.character
+    ownerName = session and session.InGame() and character and character.Name() or nil
+  end
+  return ownerName
+end
+
 function F.BeginDraft()
   F.Frames()
   draftBase, draft = cloneRecords(records), cloneRecords(records)
+  draftOwner = character()
 end
 
 local function draftRecords()
-  if not draft then F.BeginDraft() end
+  if not draft or draftOwner ~= character() then F.BeginDraft() end
   return draft
 end
 

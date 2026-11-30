@@ -856,6 +856,25 @@ assert(F.Edit("Player", "showXp", false) and F.Get("Player").showAuraTimes == fa
     for (const std::string& failure : run_modern(check)) CHECK_MESSAGE(false, failure);
 }
 
+// The manager's draft is in memory only and belongs to one character: after a change of character the manager starts
+// a fresh draft from that character's saved frames.
+TEST_CASE("UI modern unit frames: another character does not take the draft") {
+    const char* check = R"lua(
+local who = "Alpha"
+hs.InGame = function() return true end
+hs.Name = function() return who end
+local F = dofile("lib/unit_frames.lua")
+F.BeginDraft()
+assert(F.EditDraft("Target", "width", 320) and F.DraftChanges() == 1)
+frame = frame + 1
+assert(F.DraftChanges() == 1 and F.DraftValue("Target", "width") == 320, "the same character keeps the draft")
+who = "Beta"
+frame = frame + 1
+assert(F.DraftChanges() == 0 and F.DraftValue("Target", "width") == 300, "another character starts a fresh draft")
+)lua";
+    for (const std::string& failure : run_modern(check)) CHECK_MESSAGE(false, failure);
+}
+
 // With Snap to grid on, dragging a resizable frame's corner puts its right and bottom edges on the nearest grid line,
 // or flush with the screen's edge when that is nearer, with the grid shown (lib/hud.lua over lib/snap.lua). A frame
 // that lays itself out from the drag (opts.onResize: the hot bars, whole buttons) gets the mouse's size unsnapped
