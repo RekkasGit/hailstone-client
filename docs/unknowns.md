@@ -210,8 +210,10 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - Now: tributes and their descriptions, personal and guild, 4096 ids each (`net::kTributesKept`); bazaar traders and
     search rows, 4096 each (`game::kBazaarTradersKept`, `kBazaarResultsKept`); the shared task's members, 1024
     (`game::kSharedTaskMembersKept`); raid members, 1024 (`game::kRaidMembersKept`, an extension past RoF2's 72,
-    CRaid::AddRaidMember). Group mana and endurance, other casters' casts and augment solvent texts are kept only for
-    a spawn the client knows or a window that asked.
+    CRaid::AddRaidMember); joined chat channels, 64 (`net::kMaxChatChannels`, past /1../10); point merchant items,
+    4096 (`net::kMaxPointMerchantItems`); OP_InterruptCast arguments, 9 (the formatter's %1..%9). Group mana and
+    endurance, other casters' casts and augment solvent texts are kept only for a spawn the client knows or a window
+    that asked.
   - Unknown: what the original holds of the tributes, bazaar traders and rows and shared task members.
   - Settle: the original's containers for them (CTributeManager, CBazaarSearchWnd, CTaskManager's member list).
 - **Undefined zone-in packets.** `trace` The client does not send the zone-in packets EQEmu's RoF2 table does not define
