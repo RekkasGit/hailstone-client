@@ -654,6 +654,8 @@ public:
     }
     bool solo_adventure(const net::GameConnection&) const override { return flag(HAILSTONE_FLAG_SOLO_ADVENTURE); }
     bool block_client_fast_camp(const net::GameConnection&) const override {
+        // Unlike the switches above, also checked here: the chain skips only an inactive plugin, and one whose
+        // unload is pending or that lost 'extend' must not go on overriding the player's saved Fast Camp.
         return active() && !l_->unload_pending && l_->can(kCapExtend) && flag(HAILSTONE_FLAG_BLOCK_CLIENT_FAST_CAMP);
     }
     std::vector<std::uint8_t> max_vitals_classes(const net::GameConnection&, std::uint8_t class_id) const override {

@@ -14,6 +14,7 @@
 #include <thread>
 
 #include "app/actions_ui.h"
+#include "app/fast_camp_option.h"
 #include "assets/character.h"
 #include "core/config.h"
 #include "core/ini_file.h"
@@ -1654,6 +1655,40 @@ TEST_CASE("mock server: a server extension can block the client fast camp shortc
     REQUIRE(rig.until_state(ConnectionState::Disconnected));
     REQUIRE(rig.conn.camped_out());
     CHECK_FALSE(rig.conn.link_death());
+}
+
+TEST_CASE("Options: a blocked Fast Camp reads off and keeps the player's saved choice") {
+    struct CampPolicy : game::ServerExtension {
+        bool blocked = true;
+        bool block_client_fast_camp(const GameConnection&) const override { return blocked; }
+    };
+    auto policy = std::make_shared<CampPolicy>();
+    auto options = quick_options();
+    options.plugins = policy;
+    Rig rig(MockConfig::standard(), std::move(options));
+    Config config;
+    config.set_bool("game.fast_camp", true);
+
+    CHECK(app::fast_camp_option(config, &rig.conn, "fast_camp_blocked") == 1);
+    CHECK(app::fast_camp_option(config, &rig.conn, "fast_camp") == 0);
+    CHECK(app::set_fast_camp_option(config, &rig.conn, "fast_camp", 0));
+    CHECK(config.get_bool("game.fast_camp", false)); // unchanged
+    CHECK_FALSE(rig.conn.fast_camp());
+    CHECK(app::set_fast_camp_option(config, &rig.conn, "fast_camp_blocked", 0)); // read only
+    CHECK(app::fast_camp_option(config, &rig.conn, "fast_camp_blocked") == 1);
+
+    policy->blocked = false;
+    CHECK(app::fast_camp_option(config, &rig.conn, "fast_camp_blocked") == 0);
+    CHECK(app::fast_camp_option(config, &rig.conn, "fast_camp") == 1); // the saved choice is back
+    CHECK(app::set_fast_camp_option(config, &rig.conn, "fast_camp", 0));
+    CHECK_FALSE(config.get_bool("game.fast_camp", true));
+    CHECK(app::set_fast_camp_option(config, &rig.conn, "fast_camp", 1));
+    CHECK(rig.conn.fast_camp());
+    // Without a session nothing blocks it; other names are not these options.
+    CHECK(app::fast_camp_option(config, nullptr, "fast_camp") == 1);
+    CHECK(app::fast_camp_option(config, nullptr, "fast_camp_blocked") == 0);
+    CHECK_FALSE(app::fast_camp_option(config, nullptr, "show_helm"));
+    CHECK_FALSE(app::set_fast_camp_option(config, nullptr, "show_helm", 1));
 }
 
 TEST_CASE("mock server: /camp on a mount camps from the saddle; getting off cancels it") {
