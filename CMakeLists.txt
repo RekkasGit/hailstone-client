@@ -1395,6 +1395,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/frame_pace_test.cpp
     tests/config_save_debounce_test.cpp
     tests/zone_entry_test.cpp
+    tests/alt_currency_reclaim_test.cpp
     tests/alt_currency_ui_test.cpp
     tests/useful_npcs_test.cpp
     tests/guide_path_test.cpp

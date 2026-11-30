@@ -1543,6 +1543,19 @@ TEST_CASE("UI packs: the inventory's alternate currencies draw, and a row select
                                      "return (hs.ChildState('InventoryWindow', 'AltCurr_CreateItemButton'))") == LUA_OK);
             CHECK(lua_toboolean(L, -1)); // 31, held: Claim is on
             lua_settop(L, 0);
+            REQUIRE(luaL_dostring(L, "return (hs.ChildState('InventoryWindow', 'AltCurr_ReclaimButton'))") == LUA_OK);
+            CHECK_FALSE(lua_toboolean(L, -1)); // none of 31's items carried
+            lua_settop(L, 0);
+            // one of 31's items in a pack slot, nothing on the cursor: Reclaim (every one carried) is on
+            net::Item doubloon;
+            doubloon.id = 22000;
+            doubloon.name = "Doubloon";
+            doubloon.stack_count = 3;
+            doubloon.slot = net::ItemSlot::possessions(net::kSlotGeneral1);
+            s.conn.receive_zone_packet_for_test(net::encode_char_inventory({doubloon}));
+            REQUIRE(luaL_dostring(L, "return (hs.ChildState('InventoryWindow', 'AltCurr_ReclaimButton'))") == LUA_OK);
+            CHECK(lua_toboolean(L, -1));
+            lua_settop(L, 0);
             s.frames(2);
             CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
         }

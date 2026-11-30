@@ -337,6 +337,8 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 - [x] **A window per bag slot (Pack<n>, BankPack<n>, SharedBankPack<n>); a swapped bag closes its window** (docs/dev-ui.md "Pack1..10"). Tests: `tests/bag_windows_test.cpp`, `tests/inventory_bags_key_test.cpp`.
 - [ ] **Check the original's tradeskill window when its bag leaves its slot** (docs/unknowns.md "A tradeskill window whose bag left its slot").
 - [ ] **Autosplit across installations.** Read an authoritative server value when the server can distinguish it from the stock RoF2 placeholder (docs/unknowns.md).
+- [x] **Alt. Currency Reclaim takes every carried item of the selected currency**, not only one on the cursor (OP_AltCurrencyReclaim flag 1). Tests: `tests/alt_currency_reclaim_test.cpp` (mock server), `tests/ui_pack_windows2_test.cpp`.
+- [ ] **Check the original's Alt. Currency Reclaim enabling** (docs/unknowns.md "Alt. Currency Reclaim").
 - [ ] **A bag sub-slot past the bag's own BagSlots.** Settle what the original does with an item placed there (docs/unknowns.md "Items, inventory and commerce"); `game::Inventory` keeps it for now.
 - [x] Evolving-item Final Result inspection: native action-4 request, ordinary read-only item reply, received progress updates and a focusable gamepad action.
 - [ ] **Evolving-item live acceptance.**

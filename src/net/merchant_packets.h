@@ -150,8 +150,9 @@ std::optional<AltCurrencyPacket> decode_alt_currency(const AppPacket& p);
 AppPacket encode_alt_currency_populate(const std::vector<AltCurrencyEntry>& v); // server direction, for tests
 AppPacket encode_alt_currency_update(const AltCurrencyUpdate& v);               // server direction, for tests
 
-// OP_AltCurrencyReclaim (16 bytes, client → zone): u32 currency, u32, u32 count, u32 flag (1: put the cursor's
-// currency item in, the count unused; 0: take `count` out as items, onto the cursor).
+// OP_AltCurrencyReclaim (16 bytes, client → zone): u32 currency, u32, u32 count, u32 flag (1: put every item of the
+// currency carried in, worn, in the packs and bags or on the cursor, the count unused; 0: take `count` out as items,
+// onto the cursor).
 AppPacket encode_alt_currency_reclaim(std::uint32_t currency, std::uint32_t count, bool put_in);
 
 // A point merchant (NPC class 70). OP_AltCurrencyMerchantRequest {u32 npc}; the answer OP_AltCurrencyMerchantReply
