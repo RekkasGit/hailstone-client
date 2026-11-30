@@ -138,6 +138,7 @@ local live, liveWithPresentation = {}, {}
 function tray.LiveItems(window, modernCounters)
   local frame = ui.GetFrameCount()
   local sources = modernCounters and liveWithPresentation or live
+  local otherSources = modernCounters and live or liveWithPresentation
   local source = sources[window]
   if source and source.frame == frame then return source.items end
   if not source then
@@ -146,18 +147,28 @@ function tray.LiveItems(window, modernCounters)
   end
   -- After a period without reads, the same spell may be a new application in the same slot.
   local consecutive = source.frame == frame - 1
+  local other = otherSources[window]
+  local sameFrame = other and other.frame == frame and other.records
   local items, count = source.items, 0
   for slot = 1, Config.Capacity(window) do
     local id = slots[slot].id
     local b = source.records[slot]
+    local prior = sameFrame and sameFrame[slot]
+    local priorName = (prior and prior.spell and prior.name) or (b and b.name)
     local spell, ms, name, good, fade, counter, cr, cg, cb, limit, _, _, _, totalMs, counterType =
-      API.buffs.Slot(window, id, true, false, modernCounters == true, b and b.name)
+      API.buffs.Slot(window, id, true, false, modernCounters == true, priorName)
     if spell then
       if not b then
         b = { slot = slot, id = id, tint = {} }
         source.records[slot] = b
       end
-      local tex, u0, v0, u1, v1 = API.windows.ChildArt(window, id, "decal")
+      -- Both presentations use the same decal. Each still reads its own counters and duration.
+      if prior and prior.spell == spell then
+        b.tex, b.u0, b.v0, b.u1, b.v1 = prior.tex, prior.u0, prior.v0, prior.u1, prior.v1
+      else
+        local tex, u0, v0, u1, v1 = API.windows.ChildArt(window, id, "decal")
+        b.tex, b.u0, b.v0, b.u1, b.v1 = type(tex) == "userdata" and tex or nil, u0, v0, u1, v1
+      end
       -- Server corrections and differing duration bonuses can outlast a locally calculated spell duration.
       b.totalMs = math.max(consecutive and b.spell == spell and b.totalMs or 0, ms or 0, totalMs or 0)
       b.spell, b.ms, b.name, b.good, b.fade = spell, ms, name or "", good, fade or 1
@@ -167,7 +178,6 @@ function tray.LiveItems(window, modernCounters)
         color[1], color[2], color[3], color[4] = cr, cg, cb, 1
         b.counterColor = color
       else b.counterColor = nil end
-      b.tex, b.u0, b.v0, b.u1, b.v1 = type(tex) == "userdata" and tex or nil, u0, v0, u1, v1
       count = count + 1
       items[count] = b
     elseif b then
@@ -378,13 +388,21 @@ local function newDrawScratch()
   return d
 end
 
-local function templateText(b, template, time, d)
+local function templateText(b, c, d)
+  local template = c.trackTemplate or ""
   local entry = d.templates[b.slot]
   if not entry then entry = {}; d.templates[b.slot] = entry end
-  if entry.template ~= template or entry.name ~= b.name or entry.time ~= time then
-    d.trackSlot, d.trackName, d.trackTime = b.slot, b.name, time
+  if entry.template ~= template then
+    entry.template, entry.text = template, nil
+    entry.usesName = template:find("{name}", 1, true) ~= nil
+    entry.usesTime = template:find("{time}", 1, true) ~= nil
+  end
+  local name = entry.usesName and b.name
+  local time = entry.usesTime and duration(b, c, false, d.durations)
+  if entry.text == nil or entry.name ~= name or entry.time ~= time then
+    d.trackSlot, d.trackName, d.trackTime = b.slot, name, time
     entry.text = (template:gsub("{(%a+)}", d.trackToken))
-    entry.template, entry.name, entry.time = template, b.name, time
+    entry.name, entry.time = name, time
   end
   return entry.text
 end
@@ -406,14 +424,13 @@ local function drawTrack(b, c, s, x, y, w, h, leftInset, rightInset, fraction, c
     ui.PopClipRect()
   end
   if c.trackText == "off" then return end
-  local time = duration(b, c, false, d.durations)
   local name, right, align = "", "", c.trackTextAlign
   if c.trackText == "split" then
-    name, right, align = b.name, time, "left"
+    name, right, align = b.name, duration(b, c, false, d.durations), "left"
   elseif c.trackText == "name" then name = b.name
-  elseif c.trackText == "time" then name = time
+  elseif c.trackText == "time" then name = duration(b, c, false, d.durations)
   elseif c.trackText == "custom" then
-    name = templateText(b, c.trackTemplate or "", time, d)
+    name = templateText(b, c, d)
   end
   local px = c.trackTextSize * s
   local left = x + c.trackTextInset * s + leftInset
@@ -716,7 +733,14 @@ local function drawCell(b, c, g, x, y, w, h, s, sampleFill, interactive, d)
     else T.HoverFx(iconX, iconY, iconX + icon, iconY + icon, s) end
     if c.tooltips and ui.IsItemHovered() then
       ui.BeginTooltip()
-      local name = c.tooltipSlot and (b.name .. " - Slot " .. b.slot) or b.name
+      local name = b.name
+      if c.tooltipSlot then
+        if d.tooltipSlot ~= b.slot or d.tooltipName ~= name then
+          d.tooltipSlot, d.tooltipName = b.slot, name
+          d.tooltipTitle = name .. " - Slot " .. b.slot
+        end
+        name = d.tooltipTitle
+      end
       ui.TextColored(ring[1], ring[2], ring[3], 1, name)
       ui.TextDisabled(T.LongDuration(b.ms))
       ui.TextDisabled(buffmenu.Hint(MENU))

@@ -1556,7 +1556,7 @@ int BuffSlot(lua_State* L) {
     std::size_t previous_size = 0;
     const char* previous = lua_type(L, 6) == LUA_TSTRING ? lua_tolstring(L, 6, &previous_size) : nullptr;
     if (previous && b->name == std::string_view(previous, previous_size)) lua_pushvalue(L, 6);
-    else lua_pushstring(L, b->name.c_str());
+    else lua_pushlstring(L, b->name.data(), b->name.size());
     lua_pushboolean(L, b->beneficial);
     lua_pushnumber(L, b->fade);
     if (overlays) {

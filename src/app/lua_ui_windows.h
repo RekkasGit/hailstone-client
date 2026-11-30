@@ -102,7 +102,7 @@ struct Child {
 struct BuffInfo {
     std::uint32_t spell = 0;
     std::int64_t ms_left = 0; // < 0: permanent
-    std::string name;
+    std::string_view name; // borrows the connection's spell table for this synchronous read
     bool beneficial = true;
     // What CBuffWindow::PostDraw draws over the button (game/buff_overlays.h): the buff and song windows only,
     // each when its option is on.
