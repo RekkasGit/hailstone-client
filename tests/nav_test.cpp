@@ -1546,8 +1546,13 @@ TEST_CASE("nav: /afollow debug's trace logs the player's own place, and while fo
     const std::filesystem::path log_file = logs.path() / "trace.log";
     auto logged = [&] {
         log::close_file();
-        std::ifstream in(log_file);
-        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::string text;
+        {
+            // Closed before the log opens it again: on Windows an open handle keeps open_file from rotating the
+            // file, and the log would go to trace.<pid>.log instead.
+            std::ifstream in(log_file);
+            text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
         REQUIRE(log::open_file(log_file));
         return text;
     };
