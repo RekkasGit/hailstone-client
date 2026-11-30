@@ -1521,7 +1521,7 @@ void push_overlay(lua_State* L, const std::optional<game::BuffOverlayText>& o) {
 }
 
 // spellId, msLeft, name, beneficial, fade [, counter, cr, cg, cb, limit, lr, lg, lb] [, petId, slot] [, nominalMs, counterType] =
-// hs.BuffSlot(name, child [, overlays [, removalDetails [, presentationDetails]]]) -- nil for an empty slot
+// hs.BuffSlot(name, child [, overlays [, removalDetails [, presentationDetails [, previousName]]]]) -- nil for an empty slot
 // msLeft is negative for a permanent buff; fade is
 // the buff / song window's alpha factor for it (under 19 s left it fades out once a second,
 // CBuffWindow::OnProcessFrame; 1 otherwise). With overlays true also the button's counter and limit overlays as
@@ -1529,6 +1529,7 @@ void push_overlay(lua_State* L, const std::optional<game::BuffOverlayText>& o) {
 // call; without it they are not worked out. A true fourth argument appends the entity and server slot of a
 // removable pet buff (two nils otherwise). The fifth argument appends nominal duration in ms and the short cure
 // type label. For the player's buff and song trays it also reads overlays from that slot instead of stock options.
+// Pass the previous name to reuse the caller's Lua string when the name is unchanged.
 int BuffSlot(lua_State* L) {
     auto& m = Impl::of(L);
     StockWindow* w = m.window(luaL_checkstring(L, 1));
@@ -1545,7 +1546,10 @@ int BuffSlot(lua_State* L) {
     }
     lua_pushinteger(L, b->spell);
     lua_pushinteger(L, b->ms_left);
-    lua_pushstring(L, b->name.c_str());
+    std::size_t previous_size = 0;
+    const char* previous = lua_type(L, 6) == LUA_TSTRING ? lua_tolstring(L, 6, &previous_size) : nullptr;
+    if (previous && b->name == std::string_view(previous, previous_size)) lua_pushvalue(L, 6);
+    else lua_pushstring(L, b->name.c_str());
     lua_pushboolean(L, b->beneficial);
     lua_pushnumber(L, b->fade);
     if (overlays) {

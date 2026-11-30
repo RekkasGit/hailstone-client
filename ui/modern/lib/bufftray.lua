@@ -14,6 +14,11 @@ local TEXT_REGIONS = { "above", "inline", "below" }
 local FONT = T.font.small
 local STATUS = { ["icon-tl"] = true, ["icon-tr"] = true, ["icon-bl"] = true, ["icon-br"] = true,
   ["icon-center"] = true, ["icon-bottom"] = true }
+local slots = {}
+for slot = 1, Config.Capacity("BuffWindow") do
+  slots[slot] = { slot = slot, empty = true, id = "Buff" .. (slot - 1), hit = "##Buff" .. (slot - 1),
+    label = tostring(slot), badge = "#" .. slot }
+end
 
 local function clamp(n, lo, hi) return math.max(lo, math.min(n, hi)) end
 local function round(n) return math.floor(n + 0.5) end
@@ -50,16 +55,24 @@ end
 
 local function isTimed(b) return b and b.ms and b.ms >= 0 and b.ms < 100 * 3600000 end
 
-local function duration(b, c, onIcon)
+local function duration(b, c, onIcon, durations)
   if not isTimed(b) then return c.permanent and b and "∞" or "" end
+  local format = c.timerFormat
+  if format == "short" and not (c.legacy or (onIcon and c.iconSize < 42)) then format = "long" end
   local seconds = math.floor(b.ms / 1000)
+  local mode = durations[format]
+  local cached = mode[b.slot]
+  if cached and cached.seconds == seconds then return cached.text end
+  if not cached then cached = {}; mode[b.slot] = cached end
+  cached.seconds = seconds
   local h, m, s = seconds // 3600, (seconds // 60) % 60, seconds % 60
-  if c.timerFormat == "clock" then
-    return h > 0 and string.format("%d:%02d:%02d", h, m, s) or string.format("%d:%02d", m, s)
+  if format == "clock" then
+    cached.text = h > 0 and string.format("%d:%02d:%02d", h, m, s) or string.format("%d:%02d", m, s)
+  elseif format == "seconds" then cached.text = seconds .. "s"
+  elseif format == "short" then cached.text = T.Duration(b.ms)
+  else cached.text = T.LongDuration(b.ms)
   end
-  if c.timerFormat == "seconds" then return seconds .. "s" end
-  if c.legacy or (onIcon and c.iconSize < 42) then return T.Duration(b.ms) end
-  return T.LongDuration(b.ms)
+  return cached.text
 end
 
 -- The existing EQ font atlas supplies the glyphs, and the explicit size follows each element's settings.
@@ -81,131 +94,153 @@ local function fitText(text, width, px, fixed)
   return T.Fit(text, width * math.max(1, baseHeight) / px, FONT)
 end
 
+local function textGlyph(x, y, text, px, r, g, b, a, sr, sg, sb, sa)
+  local gx, gy = round(x), round(y)
+  if sr then ui.DrawText(gx + 1, gy + 1, sr, sg, sb, sa, text, px) end
+  ui.DrawText(gx, gy, r, g, b, a, text, px)
+end
+
 local function textAt(x, y, text, color, px, alpha, align, fixed, shadow)
   if text == "" then return end
   local w = textSize(text, px, fixed)
   if align == "center" then x = x - w / 2 elseif align == "right" then x = x - w end
   local r, g, b, a = T.rgba(color, alpha)
-  local function glyph(gx, message)
-    if shadow then
-      local sr, sg, sb, sa = T.rgba(C.textShadow, alpha)
-      ui.DrawText(round(gx) + 1, round(y) + 1, sr, sg, sb, sa, message, px)
-    end
-    ui.DrawText(round(gx), round(y), r, g, b, a, message, px)
-  end
+  local sr, sg, sb, sa
+  if shadow then sr, sg, sb, sa = T.rgba(C.textShadow, alpha) end
   if fixed then
     local advance = textSize("0", px, true)
-    for i = 1, #text do glyph(x + (i - 1) * advance, text:sub(i, i)) end
+    for i = 1, #text do
+      textGlyph(x + (i - 1) * advance, y, text:sub(i, i), px, r, g, b, a, sr, sg, sb, sa)
+    end
   else
-    glyph(x, text)
+    textGlyph(x, y, text, px, r, g, b, a, sr, sg, sb, sa)
   end
 end
 
-local live = {}
+local live, liveWithPresentation = {}, {}
 function tray.LiveItems(window, modernCounters)
   local frame = ui.GetFrameCount()
-  local key = window .. tostring(not not modernCounters)
-  local source = live[key]
+  local sources = modernCounters and liveWithPresentation or live
+  local source = sources[window]
   if source and source.frame == frame then return source.items end
-  source = source or { last = {} }
-  live[key] = source
-  local items = {}
+  if not source then
+    source = { records = {}, items = {} }
+    sources[window] = source
+  end
+  local items, count = source.items, 0
   for slot = 1, Config.Capacity(window) do
-    local id = "Buff" .. (slot - 1)
+    local id = slots[slot].id
+    local b = source.records[slot]
     local spell, ms, name, good, fade, counter, cr, cg, cb, limit, _, _, _, totalMs, counterType =
-      API.buffs.Slot(window, id, true, false, modernCounters == true)
+      API.buffs.Slot(window, id, true, false, modernCounters == true, b and b.name)
     if spell then
-      local tex, u0, v0, u1, v1 = API.windows.ChildArt(window, id, "decal")
-      local last = source.last[slot]
-      if not last or last.spell ~= spell then
-        last = { spell = spell, maximum = 0 }
-        source.last[slot] = last
+      if not b then
+        b = { slot = slot, id = id, tint = {} }
+        source.records[slot] = b
       end
+      local tex, u0, v0, u1, v1 = API.windows.ChildArt(window, id, "decal")
       -- Server corrections and differing duration bonuses can outlast a locally calculated spell duration.
-      last.maximum = math.max(last.maximum, ms or 0, totalMs or 0)
-      items[#items + 1] = { slot = slot, id = id, spell = spell, ms = ms, totalMs = last.maximum,
-        name = name or "", good = good, fade = fade or 1, counter = counter, counterType = counterType,
-        counterColor = counter and cr and { cr, cg, cb, 1 } or nil, limit = limit,
-        texture = type(tex) == "userdata" and { tex, u0, v0, u1, v1 } or nil }
-    else
-      source.last[slot] = nil
+      b.totalMs = math.max(b.spell == spell and b.totalMs or 0, ms or 0, totalMs or 0)
+      b.spell, b.ms, b.name, b.good, b.fade = spell, ms, name or "", good, fade or 1
+      b.counter, b.counterType, b.limit = counter, counterType, limit
+      if counter and cr then
+        local color = b.tint
+        color[1], color[2], color[3], color[4] = cr, cg, cb, 1
+        b.counterColor = color
+      else b.counterColor = nil end
+      b.tex, b.u0, b.v0, b.u1, b.v1 = type(tex) == "userdata" and tex or nil, u0, v0, u1, v1
+      count = count + 1
+      items[count] = b
+    elseif b then
+      b.spell = nil
     end
   end
-  source.frame, source.items = frame, items
+  for i = #items, count + 1, -1 do items[i] = nil end
+  source.frame = frame
   return items
 end
 
 local function iconArt(b)
-  if b.texture then return table.unpack(b.texture) end
+  if b.tex then return b.tex, b.u0, b.v0, b.u1, b.v1 end
   local index = b.iconIndex or b.iconId
   if index ~= nil then return API.spells.Icon(index) end
   return nil
 end
 
-local function sorted(window, cfg, items)
-  local rows = {}
-  local last = 0
+local function bySlot(a, b) return a.slot < b.slot end
+local order = {
+  slot = bySlot,
+  expiry = function(a, b)
+    local aa, bb = isTimed(a) and a.ms or math.huge, isTimed(b) and b.ms or math.huge
+    if aa ~= bb then return aa < bb end
+    return bySlot(a, b)
+  end,
+  name = function(a, b)
+    if a.name ~= b.name then return a.name < b.name end
+    return bySlot(a, b)
+  end,
+  detrimental = function(a, b)
+    if a.good ~= b.good then return not a.good end
+    return bySlot(a, b)
+  end,
+  hits = function(a, b)
+    local aa, bb = tonumber(a.limit) or 0, tonumber(b.limit) or 0
+    if aa ~= bb then return aa > bb end
+    return bySlot(a, b)
+  end,
+}
+
+local function sorted(window, cfg, items, rows, occupied)
+  local n, last = 0, 0
   for _, buff in ipairs(items) do
-    if cfg.filter == "all" or (cfg.filter == "beneficial" and buff.good)
-        or (cfg.filter == "detrimental" and not buff.good) then
-      if not cfg.hidePermanent or isTimed(buff) then rows[#rows + 1] = buff end
+    if (cfg.filter == "all" or (cfg.filter == "beneficial" and buff.good)
+        or (cfg.filter == "detrimental" and not buff.good)) and (not cfg.hidePermanent or isTimed(buff)) then
+      n = n + 1
+      rows[n] = buff
     end
     last = math.max(last, buff.slot)
   end
-  local function before(a, b)
-    if cfg.sort == "expiry" then
-      local aa, bb = isTimed(a) and a.ms or math.huge, isTimed(b) and b.ms or math.huge
-      if aa ~= bb then return aa < bb end
-    elseif cfg.sort == "name" and a.name ~= b.name then
-      return a.name < b.name
-    elseif cfg.sort == "detrimental" and a.good ~= b.good then
-      return not a.good
-    elseif cfg.sort == "hits" then
-      local aa, bb = tonumber(a.limit) or 0, tonumber(b.limit) or 0
-      if aa ~= bb then return aa > bb end
-    end
-    return a.slot < b.slot
-  end
-  table.sort(rows, before)
-  local shown = #rows
+  for i = #rows, n + 1, -1 do rows[i] = nil end
   if cfg.emptySlots and cfg.sort == "slot" and cfg.filter == "all" and not cfg.hidePermanent then
-    local bySlot = {}
-    for _, buff in ipairs(rows) do bySlot[buff.slot] = buff end
-    rows = {}
+    for _, buff in ipairs(rows) do occupied[buff.slot] = buff end
     local displayed = cfg.legacy and last or Config.Capacity(window)
     for slot = 1, displayed do
-      rows[slot] = bySlot[slot] or { slot = slot, empty = true }
+      rows[slot] = occupied[slot] or slots[slot]
+      occupied[slot] = nil
     end
+  else
+    table.sort(rows, order[cfg.sort] or bySlot)
   end
-  return rows, shown
+  return n
 end
 
 local function timerPlace(c)
   return c.timer == "overlay" and c.timerOverlay or (c.timer ~= "off" and c.timerOutside or nil)
 end
 
-local function lineHeights(c)
-  local heights = {}
-  local function reserve(at, size)
-    if at and not STATUS[at] and at ~= "leading" and at ~= "trailing" then
-      heights[at] = math.max(heights[at] or 0, size + 2)
-    end
+local function reserve(heights, at, size)
+  if at and not STATUS[at] and at ~= "leading" and at ~= "trailing" then
+    heights[at] = math.max(heights[at] or 0, size + 2)
   end
-  if c.names then reserve(c.namePlace, c.nameSize) end
-  reserve(timerPlace(c), c.timerSize)
-  if c.slotNumbers then reserve(c.slotPlace, c.slotSize + 2) end
-  if c.cures then reserve(c.curePlace, c.counterSize + 2) end
-  if c.hits then reserve(c.hitsPlace, c.counterSize + 2) end
-  if c.statusSymbols then reserve(c.symbolPlace, c.counterSize + 2) end
-  return heights, (heights.above or 0) + (heights.inline or 0) + (heights.below or 0)
 end
 
-local function measure(window, c, rows, maxW, maxH, wrap, savedW, savedH)
+local function lineHeights(c, heights)
+  heights.above, heights.inline, heights.below = 0, 0, 0
+  if c.names then reserve(heights, c.namePlace, c.nameSize) end
+  reserve(heights, timerPlace(c), c.timerSize)
+  if c.slotNumbers then reserve(heights, c.slotPlace, c.slotSize + 2) end
+  if c.cures then reserve(heights, c.curePlace, c.counterSize + 2) end
+  if c.hits then reserve(heights, c.hitsPlace, c.counterSize + 2) end
+  if c.statusSymbols then reserve(heights, c.symbolPlace, c.counterSize + 2) end
+  return heights.above + heights.inline + heights.below
+end
+
+local function measure(window, c, rows, g, maxW, maxH, wrap, savedW, savedH)
   local namedRows = c.layout == "list" or c.layout == "bars"
   local list = namedRows or (c.legacy and c.names)
   local vertical = namedRows or c.layout == "rail"
   local p, gap = c.padding, c.gap
-  local lines, lineHeight = lineHeights(c)
+  local lineHeight = lineHeights(c, g.lineHeights)
   local hasIcon = c.showIcon ~= false
   local icon = hasIcon and c.iconSize or 0
   local gutter = c.slotNumbers and (c.slotPlace == "leading" or c.slotPlace == "trailing") and c.slotSize * 1.7 + 5 or 0
@@ -243,11 +278,11 @@ local function measure(window, c, rows, maxW, maxH, wrap, savedW, savedH)
   local w = math.max(1, columns * (cellW + gap) - gap + p * 2)
   local h = math.max(1, linesUsed * (cellH + gap) - gap + p * 2 + titleH + countH)
   if titleH > 0 or countH > 0 then w = math.max(w, c.count and 152 or 90) end
-  return { width = w, height = h, list = list, vertical = vertical,
-    cellW = cellW, cellH = cellH, cols = columns, rows = linesUsed,
-    title = titleH, footer = countH, lineHeights = lines, lineHeight = lineHeight,
-    wrap = columns, icon = icon, window = window, trackExtra = trackExtra,
-    legacyRibbon = c.legacy and c.names and not vertical }
+  g.width, g.height, g.list, g.vertical = w, h, list, vertical
+  g.cellW, g.cellH, g.cols, g.rows = cellW, cellH, columns, linesUsed
+  g.title, g.footer, g.lineHeight = titleH, countH, lineHeight
+  g.icon, g.window, g.trackExtra = icon, window, trackExtra
+  g.legacyRibbon = c.legacy and c.names and not vertical
 end
 
 local function placeX(x, right, align)
@@ -258,8 +293,11 @@ end
 local function drawHeader(x, y, w, h, s, window, c, g, itemCount, interactive)
   local a = c.opacity / 100
   local text = tint(c.textColor, C.text)
-  local label = c.countFormat == "tracked" and (itemCount .. " / " .. Config.Capacity(window) .. " tracked")
-    or (itemCount .. " active")
+  local label
+  if c.count then
+    label = c.countFormat == "tracked" and (itemCount .. " / " .. Config.Capacity(window) .. " tracked")
+      or (itemCount .. " active")
+  end
   if g.title > 0 and (not interactive or not hud.Unlocked()) then
     local titleH = g.title * s
     fill(x, y, w, titleH, C.title, a, 5 * s)
@@ -308,7 +346,31 @@ local function trackRect(c, s, x, y, w, h, contentX, contentW)
   return bx + dx, by + dy, bw, bh
 end
 
-local function drawTrack(b, c, s, x, y, w, h, leftInset, rightInset, fraction, color)
+local function newDrawScratch()
+  local d = { parts = {}, partPool = {}, leading = {}, trailing = {}, selected = {},
+    icon = {}, panel = {}, ribbon = {}, sample = {}, templates = {},
+    durations = { short = {}, long = {}, seconds = {}, clock = {} } }
+  d.trackToken = function(key)
+    if key == "slot" then return slots[d.trackSlot].label end
+    if key == "name" then return d.trackName end
+    if key == "time" then return d.trackTime end
+    return "{" .. key .. "}"
+  end
+  return d
+end
+
+local function templateText(b, template, time, d)
+  local entry = d.templates[b.slot]
+  if not entry then entry = {}; d.templates[b.slot] = entry end
+  if entry.template ~= template or entry.name ~= b.name or entry.time ~= time then
+    d.trackSlot, d.trackName, d.trackTime = b.slot, b.name, time
+    entry.text = (template:gsub("{(%a+)}", d.trackToken))
+    entry.template, entry.name, entry.time = template, b.name, time
+  end
+  return entry.text
+end
+
+local function drawTrack(b, c, s, x, y, w, h, leftInset, rightInset, fraction, color, d)
   if w <= 0 or h <= 0 then return end
   local alpha = c.opacity / 100
   local radius = math.min(c.trackRadius * s, w / 2, h / 2)
@@ -325,15 +387,14 @@ local function drawTrack(b, c, s, x, y, w, h, leftInset, rightInset, fraction, c
     ui.PopClipRect()
   end
   if c.trackText == "off" then return end
-  local time = duration(b, c, false)
+  local time = duration(b, c, false, d.durations)
   local name, right, align = "", "", c.trackTextAlign
   if c.trackText == "split" then
     name, right, align = b.name, time, "left"
   elseif c.trackText == "name" then name = b.name
   elseif c.trackText == "time" then name = time
   elseif c.trackText == "custom" then
-    local values = { slot = b.slot, name = b.name, time = time }
-    name = (c.trackTemplate or ""):gsub("{(%a+)}", function(key) return values[key] or ("{" .. key .. "}") end)
+    name = templateText(b, c.trackTemplate or "", time, d)
   end
   local px = c.trackTextSize * s
   local left = x + c.trackTextInset * s + leftInset
@@ -344,17 +405,18 @@ local function drawTrack(b, c, s, x, y, w, h, leftInset, rightInset, fraction, c
   name, right = fitText(name, mainEnd - left, px, false), fitText(right, rightWidth, px, false)
   local dx, dy = offset(c, "trackText", s)
   local ty = y + (h - px) / 2 + dy
-  local function label(color)
-    textAt(placeX(left, mainEnd, align) + dx, ty, name, color, px, alpha, align, false, false)
-    textAt(endX + dx, ty, right, color, px, alpha, "right", false, false)
-  end
+  local nameX, rightX = placeX(left, mainEnd, align) + dx, endX + dx
   ui.PushClipRect(x, y, x + w, y + h, true)
-  label(tint(c.trackEmptyText, C.text))
+  local textColor = tint(c.trackEmptyText, C.text)
+  textAt(nameX, ty, name, textColor, px, alpha, align, false, false)
+  textAt(rightX, ty, right, textColor, px, alpha, "right", false, false)
   -- Repaint identically placed glyphs inside the exact fill rectangle. The color boundary follows the fill
   -- even through a letter, independently of the direction and with no discontinuity at 0% or 100%.
   if c.trackDualContrast and fraction > 0 then
     ui.PushClipRect(x0, y0, x1, y1, true)
-    label(tint(c.trackFilledText, C.window))
+    textColor = tint(c.trackFilledText, C.window)
+    textAt(nameX, ty, name, textColor, px, alpha, align, false, false)
+    textAt(rightX, ty, right, textColor, px, alpha, "right", false, false)
     ui.PopClipRect()
   end
   ui.PopClipRect()
@@ -366,38 +428,46 @@ local function counterText(value, kind, config)
   return kind and (kind .. " " .. value) or tostring(value)
 end
 
-local function makeParts(b, c, warning, ring)
-  local parts = {}
-  local function add(at, key, text, px, color, background, fixed)
-    if at and text ~= "" then
-      parts[#parts + 1] = { at = at, key = key, value = text, size = px, color = color, bg = background, fixed = fixed }
-    end
-  end
+local function addPart(d, at, key, text, px, color, background, fixed)
+  if not at or text == "" then return end
+  local n = #d.parts + 1
+  local part = d.partPool[n]
+  if not part then part = {}; d.partPool[n] = part end
+  part.at, part.key, part.value, part.size = at, key, text, px
+  part.color, part.bg, part.fixed = color, background, fixed
+  d.parts[n] = part
+end
+
+local function makeParts(b, c, warning, ring, d)
+  local parts = d.parts
+  for i = #parts, 1, -1 do parts[i] = nil end
   local badgeBg = tint(c.counterBackground, C.window)
   local legacy = c.legacy
   if c.slotNumbers then
-    add(c.slotPlace, "slot", (legacy and "#" or "") .. b.slot, c.slotSize,
+    addPart(d, c.slotPlace, "slot", legacy and slots[b.slot].badge or slots[b.slot].label, c.slotSize,
       tint(c.slotColor, C.muted), tint(c.slotBackground, C.window))
   end
   if c.names then
-    add(c.namePlace, "name", b.empty and "Empty slot" or b.name, c.nameSize, b.empty and C.faint or tint(c.textColor, C.text))
+    addPart(d, c.namePlace, "name", b.empty and "Empty slot" or b.name, c.nameSize, b.empty and C.faint or tint(c.textColor, C.text))
   end
   if not b.empty then
     local at = timerPlace(c)
     local timerColor = legacy and (isTimed(b) and b.ms < 60000 and C.gold or C.muted)
       or (warning and tint(c.warnColor, C.gold) or tint(c.timerColor, C.muted))
-    add(at, "timer", duration(b, c, c.timer == "overlay"), c.timerSize,
-      timerColor, c.timer == "overlay" and C.window or nil, c.timerFont == "mono" and isTimed(b))
+    if at then
+      addPart(d, at, "timer", duration(b, c, c.timer == "overlay", d.durations), c.timerSize,
+        timerColor, c.timer == "overlay" and C.window or nil, c.timerFont == "mono" and isTimed(b))
+    end
     if c.cures then
-      add(c.curePlace, "cure", counterText(b.counter, b.counterType, c),
+      addPart(d, c.curePlace, "cure", counterText(b.counter, b.counterType, c),
         c.counterSize, legacy and b.counterColor or tint(c.counterColor, C.text), not legacy and badgeBg or nil)
     end
     if c.hits then
-      add(c.hitsPlace, "hits", counterText(b.limit, "H", c),
+      addPart(d, c.hitsPlace, "hits", counterText(b.limit, "H", c),
         c.counterSize, legacy and C.gold or tint(c.counterColor, C.text), not legacy and badgeBg or nil)
     end
     if c.statusSymbols then
-      add(c.symbolPlace, "symbol", b.good and "+" or "-", c.counterSize, c.highlight and ring or C.text, badgeBg)
+      addPart(d, c.symbolPlace, "symbol", b.good and "+" or "-", c.counterSize, c.highlight and ring or C.text, badgeBg)
     end
   end
   return parts
@@ -422,18 +492,20 @@ local function partAt(part, c, s, x, y, maxW, align)
   textAt(textX, y, value, part.color or C.text, px, a, part.bg and "center" or align, part.fixed, not part.bg)
 end
 
-local function drawLineParts(parts, position, c, s, x, right, y, height, centered)
-  local selected, name, fixed = {}, nil, 0
+local function drawLineParts(parts, position, c, s, x, right, y, height, centered, selected)
+  local count, name, fixed = 0, nil, 0
   for _, part in ipairs(parts) do
     if part.at == position then
       if part.key == "name" then name = part
       else
-        selected[#selected + 1] = part
+        count = count + 1
+        selected[count] = part
         fixed = fixed + partWidth(part, s) + 3 * s
       end
     end
   end
-  if not name and #selected == 0 then return end
+  for i = #selected, count + 1, -1 do selected[i] = nil end
+  if not name and count == 0 then return end
   if name then
     local align = c.nameAlign == "auto" and (centered and "center" or "left") or c.nameAlign
     local nameEnd = math.max(x, right - fixed)
@@ -451,41 +523,53 @@ local function drawLineParts(parts, position, c, s, x, right, y, height, centere
   end
 end
 
-local function drawLegacyRibbon(parts, c, s, x, y, w, h)
+local function drawLegacyRibbon(parts, c, s, x, y, w, h, d, slot)
   local name, timer
   for _, part in ipairs(parts) do
     if part.key == "name" then name = part elseif part.key == "timer" then timer = part end
   end
   if not name then return end
-  local first, second = name.value, nil
-  if textSize(first, name.size * s, false) > w then
-    local split
-    for space in first:gmatch("() +") do
-      if textSize(first:sub(1, space - 1), name.size * s, false) > w then break end
-      split = space
+  local labels = d.ribbon[slot]
+  if not labels then labels = { first = {key = "name"}, second = {key = "name"} }; d.ribbon[slot] = labels end
+  local size = name.size * s
+  if labels.source ~= name.value or labels.width ~= w or labels.size ~= size then
+    local first, second = name.value, nil
+    if textSize(first, size, false) > w then
+      local split
+      for space in first:gmatch("() +") do
+        if textSize(first:sub(1, space - 1), size, false) > w then break end
+        split = space
+      end
+      if split then first, second = first:sub(1, split - 1), first:sub(split + 1):match("^%s*(.*)") end
     end
-    if split then first, second = first:sub(1, split - 1), first:sub(split + 1):match("^%s*(.*)") end
+    labels.first.value, labels.second.value = first, second
+    labels.source, labels.width, labels.size = name.value, w, size
   end
-  local height = (second and 2 or 1) * (name.size + 1) + (timer and timer.size + 1 or 0)
+  local first, second = labels.first, labels.second
+  local height = (second.value and 2 or 1) * (name.size + 1) + (timer and timer.size + 1 or 0)
   local top = y + (h - height * s) / 2
-  partAt({key = "name", size = name.size, value = first, color = name.color}, c, s, x, top, w, "left")
+  first.size, first.color = name.size, name.color
+  partAt(first, c, s, x, top, w, "left")
   top = top + (name.size + 1) * s
-  if second then
-    partAt({key = "name", size = name.size, value = second, color = name.color}, c, s, x, top, w, "left")
+  if second.value then
+    second.size, second.color = name.size, name.color
+    partAt(second, c, s, x, top, w, "left")
     top = top + (name.size + 1) * s
   end
   if timer then partAt(timer, c, s, x, top, w, "left") end
 end
 
-local function sideParts(parts, at, s)
-  local list, w = {}, 0
+local function sideParts(parts, at, s, list)
+  local count, w = 0, 0
   for _, part in ipairs(parts) do
     if part.at == at then
-      list[#list + 1] = part
+      count = count + 1
+      list[count] = part
       w = w + partWidth(part, s) + 3 * s
     end
   end
-  return list, w
+  for i = #list, count + 1, -1 do list[i] = nil end
+  return w
 end
 
 local function drawSides(parts, c, s, x, y, h)
@@ -496,7 +580,7 @@ local function drawSides(parts, c, s, x, y, h)
   end
 end
 
-local function drawIcon(b, parts, c, s, x, y, icon, warning, ring)
+local function drawIcon(b, parts, c, s, x, y, icon, warning, ring, options)
   if icon <= 0 then return end
   local r, a = c.iconRadius * s, c.opacity / 100
   local dx, dy = offset(c, "icon", s)
@@ -506,7 +590,8 @@ local function drawIcon(b, parts, c, s, x, y, icon, warning, ring)
   else
     local tex, u0, v0, u1, v1 = iconArt(b)
     local faded = a * (c.legacy and (0.2 + 0.8 * (b.fade or 1)) or 1)
-    T.Icon(x, y, icon, s, tex, u0, v0, u1, v1, nil, { alpha = faded, wellAlpha = a, radius = c.iconRadius })
+    options.alpha, options.wellAlpha, options.radius = faded, a, c.iconRadius
+    T.Icon(x, y, icon, s, tex, u0, v0, u1, v1, nil, options)
     if c.highlight then
       if c.statusStyle == "glow" then lineBox(x - s, y - s, icon + 2 * s, icon + 2 * s, ring, faded * 0.35, r + s, 3 * s) end
       if c.statusStyle == "tint" then fill(x + s, y + s, icon - 2 * s, icon - 2 * s, ring, faded * 0.22, r) end
@@ -537,13 +622,14 @@ local function drawIcon(b, parts, c, s, x, y, icon, warning, ring)
   end
 end
 
-local function drawCell(b, c, g, x, y, w, h, s, sampleFill, interactive)
+local function drawCell(b, c, g, x, y, w, h, s, sampleFill, interactive, d)
   if b.empty and c.legacy and c.layout == "grid" and not c.names and not c.slotNumbers then return end
   local timed = not b.empty and isTimed(b)
   local fraction = timed and clamp(b.ms / math.max(1, b.totalMs or b.ms), 0, 1) or 1
   if timed and sampleFill ~= nil then
     fraction = clamp(sampleFill, 0, 100) / 100
-    local sample = {}
+    local sample = d.sample
+    for key in pairs(sample) do sample[key] = nil end
     for key, value in pairs(b) do sample[key] = value end
     sample.ms = math.floor(math.max(0, b.totalMs or b.ms) * fraction)
     b = sample
@@ -551,9 +637,9 @@ local function drawCell(b, c, g, x, y, w, h, s, sampleFill, interactive)
   local expiringSoon = timed and b.ms <= c.warnAt * 1000
   local warning = c.warning ~= "off" and expiringSoon
   local ring = b.good and (c.legacy and C.good or tint(c.good, C.good)) or (c.legacy and C.bad or tint(c.bad, C.bad))
-  local parts = makeParts(b, c, warning, ring)
-  local leading, leftW = sideParts(parts, "leading", s)
-  local trailing, rightW = sideParts(parts, "trailing", s)
+  local parts = makeParts(b, c, warning, ring, d)
+  local leftW = sideParts(parts, "leading", s, d.leading)
+  local rightW = sideParts(parts, "trailing", s, d.trailing)
   local icon, endIcon = g.icon * s, c.iconOrder == "end"
   local includeTrack = c.progress and not b.empty and (timed or c.trackPermanent)
   local reserve = (c.trackPlace == "above" or c.trackPlace == "below") and g.trackExtra * s or 0
@@ -565,36 +651,40 @@ local function drawCell(b, c, g, x, y, w, h, s, sampleFill, interactive)
     or (endIcon and contentY + contentH - icon or contentY)
   local contentX = g.list and (endIcon and rowX or rowX + icon + iconGap) or rowX
   local contentW = math.max(0, g.list and rowW - icon - iconGap or rowW)
-  local fillX, fillY, fillW, fillH = trackRect(c, s, x, y, w, h, contentX, contentW)
-  local function track()
-    if not includeTrack then return end
-    local under = g.list and c.trackWidth == "row" and c.trackPlace == "behind"
-    local color = c.trackFillSource == "status" and ring or tint(c.trackFill, C.accent)
-    if c.trackWarn and expiringSoon then color = tint(c.warnColor, C.gold) end
-    drawTrack(b, c, s, fillX, fillY, fillW, fillH,
-      under and leftW + (endIcon and 0 or icon + iconGap) or 0,
-      under and rightW + (endIcon and icon + iconGap or 0) or 0, fraction, color)
+  local fillX, fillY, fillW, fillH, trackColor
+  local behind = c.trackPlace == "behind"
+  if includeTrack then
+    fillX, fillY, fillW, fillH = trackRect(c, s, x, y, w, h, contentX, contentW)
+    trackColor = c.trackFillSource == "status" and ring or tint(c.trackFill, C.accent)
+    if c.trackWarn and expiringSoon then trackColor = tint(c.warnColor, C.gold) end
+    if behind then
+      local under = g.list and c.trackWidth == "row"
+      drawTrack(b, c, s, fillX, fillY, fillW, fillH,
+        under and leftW + (endIcon and 0 or icon + iconGap) or 0,
+        under and rightW + (endIcon and icon + iconGap or 0) or 0, fraction, trackColor, d)
+    end
   end
-  if c.trackPlace == "behind" then track() end
-  drawSides(leading, c, s, x, g.list and contentY or iconY, g.list and contentH or icon)
-  drawSides(trailing, c, s, x + w - rightW, g.list and contentY or iconY, g.list and contentH or icon)
-  drawIcon(b, parts, c, s, iconX, iconY, icon, warning, ring)
+  drawSides(d.leading, c, s, x, g.list and contentY or iconY, g.list and contentH or icon)
+  drawSides(d.trailing, c, s, x + w - rightW, g.list and contentY or iconY, g.list and contentH or icon)
+  drawIcon(b, parts, c, s, iconX, iconY, icon, warning, ring, d.icon)
   if g.legacyRibbon then
-    drawLegacyRibbon(parts, c, s, contentX, contentY, contentW - 5 * s, contentH)
+    drawLegacyRibbon(parts, c, s, contentX, contentY, contentW - 5 * s, contentH, d, b.slot)
   else
     local textY = g.list and contentY + (contentH - g.lineHeight * s) / 2
       or (endIcon and contentY or contentY + icon)
     for _, region in ipairs(TEXT_REGIONS) do
       local lh = (g.lineHeights[region] or 0) * s
       if lh > 0 then
-        drawLineParts(parts, region, c, s, contentX, contentX + contentW, textY, lh, not g.list)
+        drawLineParts(parts, region, c, s, contentX, contentX + contentW, textY, lh, not g.list, d.selected)
         textY = textY + lh
       end
     end
   end
-  if c.trackPlace ~= "behind" then track() end
+  if includeTrack and not behind then
+    drawTrack(b, c, s, fillX, fillY, fillW, fillH, 0, 0, fraction, trackColor, d)
+  end
   if interactive and not b.empty then
-    T.Hit("##Buff" .. (b.slot - 1), x, y, x + w, y + h, false)
+    T.Hit(slots[b.slot].hit, x, y, x + w, y + h, false)
     if g.list or icon == 0 then T.HoverFx(x, y, x + w, y + h, s)
     else T.HoverFx(iconX, iconY, iconX + icon, iconY + icon, s) end
     if c.tooltips and ui.IsItemHovered() then
@@ -605,7 +695,7 @@ local function drawCell(b, c, g, x, y, w, h, s, sampleFill, interactive)
       ui.TextDisabled(buffmenu.Hint(MENU))
       ui.EndTooltip()
     end
-    if ui.GetIO().alt and ui.IsItemClicked(ui.Mouse.Left) then
+    if ui.IsItemClicked(ui.Mouse.Left) and ui.GetIO().alt then
       buffmenu.Inspect(b)
     elseif ui.IsItemClicked(ui.Mouse.Right) and not ui.GetIO().alt then
       buffmenu.Open(g.window, b, MENU)
@@ -614,7 +704,7 @@ local function drawCell(b, c, g, x, y, w, h, s, sampleFill, interactive)
   end
 end
 
-local function draw(window, configuration, items, count, x, y, w, h, s, g, sampleFill, interactive)
+local function draw(window, configuration, items, count, x, y, w, h, s, g, sampleFill, interactive, d)
   local c, gap = configuration, configuration.gap
   if c.background then
     local radius = c.radius * s
@@ -624,7 +714,8 @@ local function draw(window, configuration, items, count, x, y, w, h, s, g, sampl
       fill(x, y, w, h, tint(c.bgColor, C.panel), alpha, radius)
       lineBox(x, y, w, h, tint(c.borderColor, C.border), c.opacity / 100, radius, s)
     else
-      T.Panel(x, y, x + w, y + h, s, { radius = c.radius, alpha = alpha })
+      d.panel.radius, d.panel.alpha = c.radius, alpha
+      T.Panel(x, y, x + w, y + h, s, d.panel)
       if c.borderColor then lineBox(x, y, w, h, tint(c.borderColor, C.border), c.opacity / 100, radius, s) end
     end
   end
@@ -642,60 +733,55 @@ local function draw(window, configuration, items, count, x, y, w, h, s, g, sampl
     local cx = reverse and rightStart or leftStart
     local cy = y + (c.padding + g.title + row * (g.cellH + gap)) * s
     local sourceIndex = g.vertical and reverse and not c.legacy and (limit - i + 1) or i
-    drawCell(items[sourceIndex], c, g, cx, cy, g.cellW * s, g.cellH * s, s, sampleFill, interactive)
+    drawCell(items[sourceIndex], c, g, cx, cy, g.cellW * s, g.cellH * s, s, sampleFill, interactive, d)
   end
   ui.PopFont()
 end
 
 -- Returns the drawn rectangle so the manager can drag and align the very same tray in its Arrange canvas.
+local previews = {}
 function tray.Preview(window, config, items, x, y, width, height, sampleFill, opts)
-  opts = opts or {}
-  local c = Config.Normalize(window, config)
-  local rows = sorted(window, c, items)
+  opts = opts or T.NO_OPTS
+  local preview = previews[window]
+  if not preview then
+    preview = { config = {}, rows = {}, occupied = {}, geometry = { lineHeights = {} }, draw = newDrawScratch() }
+    previews[window] = preview
+  end
+  local c = Config.Normalize(window, config, preview.config)
+  local rows, g = preview.rows, preview.geometry
+  sorted(window, c, items, rows, preview.occupied)
   if opts.limit then for i = #rows, opts.limit + 1, -1 do rows[i] = nil end end
-  local g = measure(window, c, rows, c.layout == "strip" and 4000 or 1100, 2000, c.wrap)
+  measure(window, c, rows, g, c.layout == "strip" and 4000 or 1100, 2000, c.wrap)
   local limit = opts.scale or (ui.GetIO().uiScale or 1)
   local s = math.min(limit, width / g.width, height / g.height)
   if s <= 0 then return x, y, 0, 0 end
   local w, h = g.width * s, g.height * s
   if opts.align == "right" then x = x + width - w elseif opts.align ~= "left" then x = x + (width - w) / 2 end
   if opts.valign == "bottom" then y = y + height - h elseif opts.valign ~= "top" then y = y + (height - h) / 2 end
-  draw(window, c, rows, #items, x, y, w, h, s, g, sampleFill, false)
+  draw(window, c, rows, #items, x, y, w, h, s, g, sampleFill, false, preview.draw)
   return x, y, w, h
 end
 
 function tray.Register(name, window)
   local win = { frameMenu = true, panel = false }
-  local c, items, count, total, geometry, demo, inactive
+  local items, occupied, geometry, drawing = {}, {}, { lineHeights = {} }, newDrawScratch()
+  local resizeMinimum, context = {12, 10}, {}
+  local c, count, total, demo, custom
   local frame = -1
-  local sizeKey = "hud.size." .. window
+  local sizeKey, perRowKey, lockKey = "hud.size." .. window, "hud.perRow." .. window, "hud.lock." .. window
   local oldW, oldH
-  local appliedSetting, appliedConfig, demoConfig
-  local function collect(scale)
+  local demoConfig
+  local function collect()
     local now = ui.GetFrameCount()
     if now == frame then return end
     frame = now
-    demo = T.Setting("test.buffManager.demo") == "hud"
-    local stored = Config.Stored(window)
-    local custom = stored ~= ""
-    if demo then
-      demoConfig = demoConfig or Config.Preset(window, window == "BuffWindow" and "Numbered Spell List" or "Full-Width Countdown")
-      c = demoConfig
-    elseif custom then
-      if stored ~= appliedSetting then appliedSetting, appliedConfig = stored, Config.Read(window) end
-      c = appliedConfig
-    else
-      appliedSetting, appliedConfig = nil, nil
-      c = Config.Read(window)
-    end
-    c.legacy = not demo and not custom
-    if c.legacy and c.names and c.layout == "grid" and c.timer ~= "off" then c.timerOutside = "below" end
+    local scale = hud.WindowScale(window)
     local list = demo and Config.Sample(window, "mixed") or tray.LiveItems(window, custom)
-    items, count = sorted(window, c, list)
+    count = sorted(window, c, list, items, occupied)
     total = #list
     local io = ui.GetIO()
     local wrap = c.wrap
-    if c.legacy and not tonumber(ui.GetSetting("hud.perRow." .. window)) then
+    if c.legacy and not tonumber(ui.GetSetting(perRowKey)) then
       local room = hud.Layout().trayRoom
       if room then wrap = math.max(1, math.min(wrap, (room / scale - c.padding * 2 + c.gap) // (c.iconSize + c.gap))) end
     end
@@ -703,49 +789,56 @@ function tray.Register(name, window)
     local sw, sh = saved:match("^(%d+),(%d+)$")
     oldW, oldH = tonumber(sw) or 0, tonumber(sh) or 0
     local maxW, maxH = math.max(1, io.width / scale), math.max(1, io.height / scale)
-    geometry = measure(window, c, items, maxW, maxH, wrap, c.legacy and oldW, c.legacy and oldH)
-    win.resizable = c.allowResize and { 12, 10 } or nil
+    measure(window, c, items, geometry, maxW, maxH, wrap, c.legacy and oldW, c.legacy and oldH)
+    win.resizable = c.allowResize and resizeMinimum or nil
     win.resizeEdge = c.layout == "rail" and "bottom" or "left"
-    local ctx = c.combatOnly and API.hotbars.Context() or nil
-    inactive = not c.show or (ctx and not ctx.combat)
   end
-  local function current()
-    collect(hud.WindowScale(window))
+  local function save(changes)
+    for key, value in pairs(c) do
+      if changes[key] == nil then changes[key] = value end
+    end
+    Config.Write(window, changes)
   end
   local function openManager()
     if modern_buff_manager then modern_buff_manager.Open(window) else hud.OpenFrameMenu() end
   end
   function win.size()
-    current()
+    collect()
     return geometry.width, geometry.height
   end
   function win.showOverride(shown, arranging)
-    current()
-    return demo or (shown and (arranging or not inactive))
+    demo = T.Setting("test.buffManager.demo") == "hud"
+    if demo then
+      demoConfig = demoConfig or Config.Preset(window, window == "BuffWindow" and "Numbered Spell List" or "Full-Width Countdown")
+      c, custom = demoConfig, false
+      return true
+    end
+    if not shown then return false end
+    c, custom = Config.Live(window)
+    if arranging then return true end
+    local ctx = c.combatOnly and API.hotbars.Context(context)
+    return c.show and not (ctx and not ctx.combat)
   end
   function win.hideWhen()
-    current()
+    collect()
     return c.hideEmpty and count == 0
   end
   function win.locked()
-    current()
+    collect()
     return T.Setting("hud.locked") == "1" or win.localLock()
   end
   function win.localLock()
-    current()
-    return c.legacy and T.Setting("hud.lock." .. window) == "1" or not c.legacy and c.locked
+    collect()
+    return c.legacy and T.Setting(lockKey) == "1" or not c.legacy and c.locked
   end
   function win.setLocalLock(locked)
-    current()
+    collect()
     if demo then return end
-    if c.legacy then ui.SetSetting("hud.lock." .. window, locked)
-    else
-      c.locked = locked
-      Config.Write(window, c)
-    end
+    if c.legacy then ui.SetSetting(lockKey, locked)
+    else save({locked = locked}) end
   end
   function win.position(x, y, W, H, w, h)
-    current()
+    collect()
     if c.anchor == "auto" then return x, y end
     local scale = ui.GetIO().uiScale or 1
     local px, py = c.offsetX * scale, c.offsetY * scale
@@ -756,15 +849,14 @@ function tray.Register(name, window)
     if c.anchor == "auto" then return false end
     if demo then return true end
     local scale = ui.GetIO().uiScale or 1
-    c.offsetX = round((c.anchor:find("right", 1, true) and (W - w - x) or x) / scale)
-    c.offsetY = round((c.anchor:find("bottom", 1, true) and (H - h - y) or y) / scale)
-    Config.Write(window, c)
+    local offsetX = round((c.anchor:find("right", 1, true) and (W - w - x) or x) / scale)
+    local offsetY = round((c.anchor:find("bottom", 1, true) and (H - h - y) or y) / scale)
+    save({offsetX = offsetX, offsetY = offsetY})
     return true
   end
   function win.onResetPosition()
     if not demo and c.anchor ~= "auto" then
-      c.anchor, c.offsetX, c.offsetY = "auto", 0, 0
-      Config.Write(window, c)
+      save({anchor = "auto", offsetX = 0, offsetY = 0})
     end
   end
   function win.onResize(width, height)
@@ -775,23 +867,22 @@ function tray.Register(name, window)
       return
     end
     if geometry.list then
-      c.width = round(width - c.padding * 2)
+      save({width = round(width - c.padding * 2)})
     elseif c.layout == "grid" then
-      c.wrap = clamp(math.floor((width - c.padding * 2 + c.gap) / (geometry.cellW + c.gap)), 1, 20)
+      save({wrap = clamp(math.floor((width - c.padding * 2 + c.gap) / (geometry.cellW + c.gap)), 1, 20)})
     else
       local extent = c.layout == "rail" and height or width
       local span = c.layout == "rail" and geometry.height or geometry.width
       local cells = c.layout == "rail" and geometry.rows or geometry.cols
-      c.iconSize = round(c.iconSize + (extent - span) / math.max(1, cells))
+      save({iconSize = round(c.iconSize + (extent - span) / math.max(1, cells))})
     end
-    Config.Write(window, c)
   end
   function win.menu()
     if ui.MenuItem("Buff & Song Bar Manager") then openManager() end
   end
   local function body(x, y, w, h, s)
     local simulated = demo and tonumber(T.Setting("test.buffManager.fill")) or nil
-    draw(window, c, items, total, x, y, w, h, s, geometry, simulated, not demo)
+    draw(window, c, items, total, x, y, w, h, s, geometry, simulated, not demo, drawing)
     if not demo and buffmenu.Draw(window) then openManager() end
   end
   ui.window(name, function()

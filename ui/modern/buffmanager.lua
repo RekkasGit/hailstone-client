@@ -16,8 +16,24 @@ local newExamples = {
   ["Split Readout"] = true, ["Corner Watch"] = true,
 }
 local windows = Config.Windows
-local pages = {}
-for _, page in ipairs(Config.Pages) do pages[page.name] = page end
+local pages, pageButtons, barButtons, groupInfo = {}, {}, {}, {}
+for _, window in ipairs(windows) do
+  barButtons[window] = Config.Title(window) .. "##buff-scope-" .. window
+end
+for _, page in ipairs(Config.Pages) do
+  local choices = {}
+  pages[page.name] = page
+  pageButtons[page.name] = page.name .. "##buff-page-" .. page.name
+  groupInfo[page] = { choices = choices, combo = "buff-group-" .. page.name }
+  for _, group in ipairs(page.groups) do
+    local contexts = {}
+    choices[#choices + 1] = { group.name, group.name }
+    groupInfo[group] = { id = page.name .. "/" .. group.name, heading = page.name .. " / " .. group.name, contexts = contexts }
+    for _, field in ipairs(group.fields) do
+      contexts[field] = page.name .. " " .. group.name .. " " .. (field.help or "")
+    end
+  end
+end
 
 local S = {
   bar = windows[1], mode = modes[1], page = Config.Pages[1].name, groups = {},
@@ -33,8 +49,9 @@ end
 
 local function color(hex, fallback)
   local r, g, b = tostring(hex):match("^#(%x%x)(%x%x)(%x%x)$")
-  if not r then return fallback or C.text end
-  return { tonumber(r, 16) / 255, tonumber(g, 16) / 255, tonumber(b, 16) / 255, 1 }
+  if r then return tonumber(r, 16) / 255, tonumber(g, 16) / 255, tonumber(b, 16) / 255 end
+  local c = fallback or C.text
+  return c[1], c[2], c[3]
 end
 
 local function copy(t)
@@ -148,11 +165,11 @@ local function combo(id, value, choices, width)
   return value
 end
 
-local function panel(id, width, height, draw)
+local function panel(id, width, height, draw, ...)
   local c = C.panel
   ui.PushStyleColor(ui.Col.ChildBg, c[1], c[2], c[3], 0.60)
   local visible = ui.BeginChild(id, width, height, true)
-  if visible then draw() end
+  if visible then draw(...) end
   ui.EndChild()
   ui.PopStyleColor()
 end
@@ -200,8 +217,7 @@ local function setting(field, s)
     elseif kind == "range" then
       nextValue = ui.SliderInt("##" .. id, value, field.min, field.max, formatted)
     elseif kind == "color" then
-      local rgb = color(value)
-      local r, g, b, changed = ui.ColorEdit3("##" .. id, rgb[1], rgb[2], rgb[3])
+      local r, g, b, changed = ui.ColorEdit3("##" .. id, color(value))
       if changed then nextValue = ("#%02x%02x%02x"):format(math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5)) end
     elseif kind == "text" then
       nextValue = ui.InputText("##" .. id, value, field.max or 80)
@@ -212,31 +228,48 @@ local function setting(field, s)
   if nextValue ~= value then edit(key, nextValue) end
 end
 
+local searchQuery, matches = nil, {}
+local function search(query)
+  if searchQuery == query then return end
+  searchQuery = query
+  for _, page in ipairs(Config.Pages) do
+    for _, group in ipairs(page.groups) do
+      local matched = matches[group]
+      if not matched then matched = {}; matches[group] = matched end
+      local count = 0
+      for _, field in ipairs(group.fields) do
+        if fuzzy.match(query, field.label, groupInfo[group].contexts[field]) then
+          count = count + 1
+          matched[count] = field
+        end
+      end
+      for i = #matched, count + 1, -1 do matched[i] = nil end
+    end
+  end
+end
+
 local function settingsGroups(page, s, query)
   local groups = page.groups
   local active
   if not query and #groups > 1 then
-    local choices = {}
-    for _, group in ipairs(groups) do choices[#choices + 1] = { group.name, group.name } end
-    S.groups[page.name] = combo("buff-group-" .. page.name, S.groups[page.name] or choices[1][1], choices)
+    local info = groupInfo[page]
+    local choices = info.choices
+    S.groups[page.name] = combo(info.combo, S.groups[page.name] or choices[1][1], choices)
     active = S.groups[page.name]
     ui.Separator()
   end
   local count = 0
   for _, group in ipairs(groups) do
     if not active or active == group.name then
-      local fields = {}
-      for _, field in ipairs(group.fields) do
-        local context = page.name .. " " .. group.name .. " " .. (field.help or "")
-        if not query or fuzzy.match(query, field.label, context) then fields[#fields + 1] = field end
-      end
+      local info = groupInfo[group]
+      local fields = query and matches[group] or group.fields
       if #fields > 0 then
-        ui.PushID(page.name .. "/" .. group.name)
-        if query then heading(page.name .. " / " .. group.name) end
+        ui.PushID(info.id)
+        if query then heading(info.heading) end
         for _, field in ipairs(fields) do setting(field, s) end
         ui.PopID()
-        count = count + #fields
       end
+      count = count + #fields
     end
   end
   return count
@@ -244,6 +277,7 @@ end
 
 local function inspector(s)
   if S.query:find("%S") then
+    search(S.query)
     heading("Search results")
     ui.TextDisabled(Config.Title(S.bar))
     ui.Separator()
@@ -275,7 +309,7 @@ local function sidebar(s, tall)
   for _, window in ipairs(windows) do
     if not tall and window ~= windows[1] then ui.SameLine() end
     local width = tall and ui.GetContentRegionAvail() or math.min(150 * s, ui.GetContentRegionAvail())
-    if button(Config.Title(window) .. "##buff-scope-" .. window, width, 28 * s, window == S.bar) then chooseBar(window) end
+    if button(barButtons[window], width, 28 * s, window == S.bar) then chooseBar(window) end
     if tall then
       local preset = S.draft[window].preset or "Custom"
       ui.TextDisabled(fit(preset, width, T.font.small))
@@ -290,7 +324,7 @@ local function sidebar(s, tall)
     if page.name ~= "Position" then
       if not tall and (page ~= Config.Pages[1]) and ui.GetContentRegionAvail() > 152 * s then ui.SameLine() end
       local width = tall and ui.GetContentRegionAvail() or 0
-      if button(page.name .. "##buff-page-" .. page.name, width, 24 * s, S.page == page.name and S.query == "") then
+      if button(pageButtons[page.name], width, 24 * s, S.page == page.name and S.query == "") then
         S.page, S.query = page.name, ""
       end
     end
@@ -306,6 +340,26 @@ local function drawRect(x, y, w, h, c, alpha, radius)
   ui.DrawRectFilled(x, y, x + w, y + h, c[1], c[2], c[3], alpha or c[4], radius or 0)
 end
 
+local arrangeOptions, extents = {}, {}
+for _, window in ipairs(windows) do extents[window] = {} end
+
+local function arrangePosition(window, io, s)
+  local cfg = S.draft[window]
+  local anchor, ox, oy = cfg.anchor, cfg.offsetX, cfg.offsetY
+  if anchor == "auto" then
+    local liveX, liveY, liveW, liveH = ui.FindWindowRect("###modern." .. window)
+    if liveX then
+      local right, bottom = liveX + liveW / 2 >= io.width / 2, liveY + liveH / 2 >= io.height / 2
+      ox = (right and io.width - liveX - liveW or liveX) / s
+      oy = (bottom and io.height - liveY - liveH or liveY) / s
+      anchor = (bottom and "bottom-" or "top-") .. (right and "right" or "left")
+    else
+      anchor = window == windows[1] and "top-right" or "bottom-right"
+    end
+  end
+  return anchor, anchor:sub(-5) == "right", anchor:sub(1, 6) == "bottom", ox, oy, cfg
+end
+
 local function arrangePreview(x, y, w, h, s)
   local io = ui.GetIO()
   local ratio = math.min(w / io.width, h / io.height)
@@ -317,23 +371,6 @@ local function arrangePreview(x, y, w, h, s)
   for dy = 0, sh, step do ui.DrawLine(vx, vy + dy, vx + sw, vy + dy, ink[1], ink[2], ink[3], 0.10, 1) end
   local cursorX, cursorY = ui.GetCursorScreenPos()
   local scale = ratio * s
-  local function position(window)
-    local cfg = S.draft[window]
-    local fallback = window == windows[1] and "top-right" or "bottom-right"
-    local anchor, ox, oy = cfg.anchor, cfg.offsetX, cfg.offsetY
-    if anchor == "auto" then
-      local liveX, liveY, liveW, liveH = ui.FindWindowRect("###modern." .. window)
-      if liveX then
-        local right, bottom = liveX + liveW / 2 >= io.width / 2, liveY + liveH / 2 >= io.height / 2
-        ox = (right and io.width - liveX - liveW or liveX) / s
-        oy = (bottom and io.height - liveY - liveH or liveY) / s
-        anchor = (bottom and "bottom-" or "top-") .. (right and "right" or "left")
-      else
-        anchor = fallback
-      end
-    end
-    return anchor, anchor:sub(-5) == "right", anchor:sub(1, 6) == "bottom", ox, oy, cfg
-  end
   if S.drag and not ui.IsMouseDown(0) then S.drag = nil end
   local mx, my = ui.GetMousePos()
   if S.drag then
@@ -353,19 +390,20 @@ local function arrangePreview(x, y, w, h, s)
       end
     end
   end
-  local extents = {}
+  arrangeOptions.scale = scale
   for _, window in ipairs(windows) do
-    local anchor, right, bottom, offsetX, offsetY, cfg = position(window)
+    local anchor, right, bottom, offsetX, offsetY, cfg = arrangePosition(window, io, s)
     local ox = math.min(sw * 0.97, math.max(3 * s, offsetX * scale))
     local oy = math.min(sh * 0.97, math.max(3 * s, offsetY * scale))
-    local options = { align = right and "right" or "left", valign = bottom and "bottom" or "top", scale = scale }
+    arrangeOptions.align, arrangeOptions.valign = right and "right" or "left", bottom and "bottom" or "top"
     local rx, ry, rw, rh = Tray.Preview(window, cfg, getPreviewItems(window, S.sample),
-      vx + (right and 0 or ox), vy + (bottom and 0 or oy), sw - ox, sh - oy, nil, options)
-    if rx and rw > 0 and rh > 0 then extents[window] = { rx, ry, rw, rh, anchor, right, bottom, offsetX, offsetY } end
+      vx + (right and 0 or ox), vy + (bottom and 0 or oy), sw - ox, sh - oy, nil, arrangeOptions)
+    local r = extents[window]
+    r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9] = rx, ry, rw, rh, anchor, right, bottom, offsetX, offsetY
   end
   for _, window in ipairs(windows) do
     local r = extents[window]
-    if r then
+    if r[1] and r[3] > 0 and r[4] > 0 then
       local rx, ry, rw, rh, anchor, right, bottom, offsetX, offsetY = table.unpack(r)
       local active = window == S.bar
       local c = active and C.accent or C.borderHi
@@ -413,12 +451,15 @@ local function arrangePreview(x, y, w, h, s)
   ui.SetCursorScreenPos(cursorX, cursorY)
 end
 
+local designOptions = { valign = "center", align = "center" }
+local previewContext = {}
 local function designPreview(x, y, w, h, s)
   local gap = 10 * s
   -- A short, wide viewport can fit both trays without halving the vertical space for spell lists.
   local side = w >= 402 * s or (w >= 340 * s and w >= h * 1.2)
   local sectionW, sectionH = side and (w - gap) / 2 or w, side and h or (h - gap) / 2
   local fill = S.scrub and S.fill or nil
+  designOptions.scale = s
   for i, window in ipairs(windows) do
     local sx = x + (side and i == 1 and sectionW + gap or 0)
     local sy = y + (not side and i == 2 and sectionH + gap or 0)
@@ -431,15 +472,15 @@ local function designPreview(x, y, w, h, s)
     local effects = getPreviewItems(window, S.sample)
     local visible = cfg.show ~= false
     local combat = S.sample == "raid" or S.sample == "bard" or S.sample == "cure"
-    if S.sample == "live" then
-      local context = API.hotbars.Context()
+    if S.sample == "live" and cfg.combatOnly then
+      local context = API.hotbars.Context(previewContext)
       combat = context and context.combat
     end
     if cfg.combatOnly and not combat then visible = false end
     if cfg.hideEmpty and #effects == 0 then visible = false end
     if visible then
       Tray.Preview(window, cfg, effects, sx + 7 * s, sy + 27 * s, sectionW - 14 * s, sectionH - 34 * s, fill,
-        { valign = "center", scale = s, align = "center" })
+        designOptions)
     else
       T.Text(sx + sectionW / 2, sy + sectionH / 2, cfg.show == false and "Bar disabled" or "Hidden in this state", C.muted, T.font.small, "center")
     end
@@ -475,10 +516,11 @@ local function preview(s, height)
   end
   local cfg = S.draft[S.bar]
   if cfg.highlight then
-    local good, bad = color(cfg.good, C.good), color(cfg.bad, C.bad)
-    ui.TextColored(good[1], good[2], good[3], 1, "Beneficial")
+    local r, g, b = color(cfg.good, C.good)
+    ui.TextColored(r, g, b, 1, "Beneficial")
     ui.SameLine(0, 14 * s)
-    ui.TextColored(bad[1], bad[2], bad[3], 1, "Detrimental")
+    r, g, b = color(cfg.bad, C.bad)
+    ui.TextColored(r, g, b, 1, "Detrimental")
   end
   if cfg.cures or cfg.hits then ui.TextDisabled(cfg.cures and cfg.hits and "Cure counters and limited-use hits" or cfg.cures and "Cure counters" or "Limited-use hits") end
 end
@@ -511,11 +553,22 @@ local function copyStyle()
   S.feedback = "Copied styling to " .. Config.Title(other) .. "."
 end
 
+local cards = {}
+local cardOptions = { align = "left" }
 local function presetCard(preset, width, s)
+  local card = cards[preset]
+  if not card then
+    card = { id = "##buff-preset-" .. preset.name, configs = {} }
+    for _, window in ipairs(windows) do
+      local config = Config.Preset(window, preset)
+      config.background, config.title, config.count = false, false, false
+      card.configs[window] = config
+    end
+    cards[preset] = card
+  end
   local x, y = ui.GetCursorScreenPos()
   local h = 142 * s
-  local id = "##buff-preset-" .. preset.name
-  if ui.InvisibleButton(id, width, h) then S.preset = preset end
+  if ui.InvisibleButton(card.id, width, h) then S.preset = preset end
   local hovered = ui.IsItemHovered()
   if hovered then ui.SetTooltip(preset.description) end
   local active = S.preset == preset
@@ -524,29 +577,47 @@ local function presetCard(preset, width, s)
   ui.DrawRect(x, y, x + width, y + h, c[1], c[2], c[3], (active or hovered) and 0.80 or 0.55, 6 * s, 1)
   local inset = 7 * s
   drawRect(x + inset, y + inset, width - 2 * inset, 84 * s, C.popup, 0.9, 4 * s)
+  cardOptions.scale = s * 0.62
   for i, window in ipairs(windows) do
     local row = y + inset + (i - 1) * 40 * s
-    local config = Config.Preset(window, preset)
-    config.background, config.title, config.count = false, false, false
+    local config = card.configs[window]
     local items = getPreviewItems(window, preset.name == "Raid Compact" and "raid" or "mixed")
-    local entries = (config.layout == "list" or config.layout == "bars") and 2 or 5
+    cardOptions.limit = (config.layout == "list" or config.layout == "bars") and 2 or 5
     T.Text(x + 12 * s, row + 12 * s, i == 1 and "Buffs" or "Songs", C.muted, T.font.tiny)
     Tray.Preview(window, config, items, x + 43 * s, row + 1 * s, width - 53 * s, 39 * s, nil,
-      { align = "left", limit = entries, scale = s * 0.62 })
+      cardOptions)
   end
-  T.Text(x + inset, y + 96 * s, fit(preset.name, width - 2 * inset, T.font.small), C.text, T.font.small)
   local lineWidth = width - 2 * inset
-  local description, rest = preset.description, ""
-  if T.TextSize(description, T.font.tiny) > lineWidth then
-    local endWord
-    for space in description:gmatch("() ") do
-      if T.TextSize(description:sub(1, space - 1), T.font.tiny) > lineWidth then break end
-      endWord = space
+  if card.lineWidth ~= lineWidth or card.scale ~= s then
+    local description, rest = preset.description, ""
+    if T.TextSize(description, T.font.tiny) > lineWidth then
+      local endWord
+      for space in description:gmatch("() ") do
+        if T.TextSize(description:sub(1, space - 1), T.font.tiny) > lineWidth then break end
+        endWord = space
+      end
+      if endWord then description, rest = description:sub(1, endWord - 1), description:sub(endWord + 1) end
     end
-    if endWord then description, rest = description:sub(1, endWord - 1), description:sub(endWord + 1) end
+    card.title = fit(preset.name, lineWidth, T.font.small)
+    card.description = fit(description, lineWidth, T.font.tiny)
+    card.rest = fit(rest, lineWidth, T.font.tiny)
+    card.lineWidth, card.scale = lineWidth, s
   end
-  T.Text(x + inset, y + 114 * s, fit(description, lineWidth, T.font.tiny), C.muted, T.font.tiny)
-  T.Text(x + inset, y + 127 * s, fit(rest, lineWidth, T.font.tiny), C.muted, T.font.tiny)
+  T.Text(x + inset, y + 96 * s, card.title, C.text, T.font.small)
+  T.Text(x + inset, y + 114 * s, card.description, C.muted, T.font.tiny)
+  T.Text(x + inset, y + 127 * s, card.rest, C.muted, T.font.tiny)
+end
+
+local function presetRow(title, isNew, columns, gap, cardWidth, s)
+  heading(title)
+  local index = 0
+  for _, preset in ipairs(Config.Presets) do
+    if (newExamples[preset.name] == true) == isNew then
+      if index % columns ~= 0 then ui.SameLine(0, gap) end
+      presetCard(preset, cardWidth, s)
+      index = index + 1
+    end
+  end
 end
 
 local function presets(s)
@@ -563,20 +634,9 @@ local function presets(s)
   local gap = 7 * s
   local columns = math.max(1, math.min(5, math.floor((width + gap) / (172 * s + gap))))
   local cardWidth = (width - (columns - 1) * gap) / columns
-  local function row(title, isNew)
-    heading(title)
-    local index = 0
-    for _, preset in ipairs(Config.Presets) do
-      if (newExamples[preset.name] == true) == isNew then
-        if index % columns ~= 0 then ui.SameLine(0, gap) end
-        presetCard(preset, cardWidth, s)
-        index = index + 1
-      end
-    end
-  end
-  row("Element placement & duration", true)
+  presetRow("Element placement & duration", true, columns, gap, cardWidth, s)
   ui.Dummy(0, 4 * s)
-  row("Classic layouts", false)
+  presetRow("Classic layouts", false, columns, gap, cardWidth, s)
   ui.Separator()
   local other = S.bar == windows[1] and windows[2] or windows[1]
   if button("Copy styling to " .. Config.Title(other), 0, 26 * s) then copyStyle() end
@@ -618,6 +678,19 @@ local function footer(s)
   if width < 620 * s then ui.TextDisabled(fit(status, width, T.font.small)) end
 end
 
+local function stacked(s, height)
+  sidebar(s, false)
+  ui.Separator()
+  if S.mode == "Presets & Copy" then presets(s)
+  else
+    local searching = S.query:find("%S")
+    if searching then inspector(s); ui.Separator() end
+    preview(s, math.max(160 * s, math.min(320 * s, height * 0.61)))
+    if not searching then ui.Separator(); inspector(s) end
+  end
+end
+
+local inspectorPanel = {}
 local function draw(s)
   local width = ui.GetContentRegionAvail()
   ui.SetNextItemWidth(math.min(250 * s, width))
@@ -634,28 +707,23 @@ local function draw(s)
   local height = math.max(60 * s, room - (width >= 620 * s and 43 or 64) * s)
   if width >= 785 * s then
     local gap, nav = 7 * s, 153 * s
-    panel("##buff-sidebar", nav, height, function() sidebar(s, true) end)
+    panel("##buff-sidebar", nav, height, sidebar, s, true)
     ui.SameLine(0, gap)
     if S.mode == "Presets & Copy" then
-      panel("##buff-presets", 0, height, function() presets(s) end)
+      panel("##buff-presets", 0, height, presets, s)
     else
       local inspectorWidth = math.min(332 * s, width * 0.32)
       local previewWidth = width - nav - inspectorWidth - 2 * gap
-      panel("##buff-preview", previewWidth, height, function() preview(s) end)
+      panel("##buff-preview", previewWidth, height, preview, s)
       ui.SameLine(0, gap)
-      panel("##buff-inspector-" .. S.bar .. "/" .. S.page .. "/" .. S.mode, 0, height, function() inspector(s) end)
+      if inspectorPanel.bar ~= S.bar or inspectorPanel.page ~= S.page or inspectorPanel.mode ~= S.mode then
+        inspectorPanel.id = "##buff-inspector-" .. S.bar .. "/" .. S.page .. "/" .. S.mode
+        inspectorPanel.bar, inspectorPanel.page, inspectorPanel.mode = S.bar, S.page, S.mode
+      end
+      panel(inspectorPanel.id, 0, height, inspector, s)
     end
   else
-    panel("##buff-stacked", 0, height, function()
-      sidebar(s, false)
-      ui.Separator()
-      if S.mode == "Presets & Copy" then presets(s)
-      else
-        if S.query:find("%S") then inspector(s); ui.Separator() end
-        preview(s, math.max(160 * s, math.min(320 * s, height * 0.61)))
-        if not S.query:find("%S") then ui.Separator(); inspector(s) end
-      end
-    end)
+    panel("##buff-stacked", 0, height, stacked, s, height)
   end
   footer(s)
 end
@@ -683,7 +751,6 @@ ui.window("Buff & Song Bar Manager", function()
     S.saved, S.draft, S.examples, S.drag, S.ask, testOpened = nil, nil, nil, nil, false, false
     return
   end
-  API.windows.Replace(WINDOW)
   if not testOpened then
     testOpened = true
     if T.Setting("test.show." .. WINDOW) == "1" then modern_buff_manager.Open() end

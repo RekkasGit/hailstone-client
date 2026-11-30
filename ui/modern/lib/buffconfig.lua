@@ -158,8 +158,9 @@ for _, p in ipairs(C.Pages) do
   end
 end
 
-function C.Default(window)
-  local out = {preset = "Modern defaults"}
+function C.Default(window, out)
+  out = out or {}
+  out.preset = "Modern defaults"
   for key, f in pairs(fields) do out[key] = f.default end
   if window == SONG then out.iconSize, out.warnAt, out.offsetY = 26, 6, 35 end
   return out
@@ -170,8 +171,8 @@ local function clean_text(value, fallback, length)
   return fallback
 end
 
-function C.Normalize(window, config)
-  local out = C.Default(window)
+function C.Normalize(window, config, out)
+  out = C.Default(window, out)
   config = config or {}
   for key, f in pairs(fields) do
     local value = config[key]
@@ -195,7 +196,13 @@ local function setting(window) return "hud.buffManager.settings." .. window end
 
 function C.HasCustom(window) return ui.GetSetting(setting(window), "") ~= "" end
 
-local function from_legacy(window)
+local function legacy_counters(window)
+  if not (API.settings and API.settings.Option) then return nil, nil end
+  local stem = window == SONG and "show_song_" or "show_buff_"
+  return API.settings.Option(stem .. "counters") ~= 0, API.settings.Option(stem .. "limit_use") ~= 0
+end
+
+local function from_legacy(window, cures, hits)
   local function old(key) return ui.GetSetting("hud." .. key .. "." .. window, "") end
   local cfg = C.Default(window)
   cfg.iconSize = tonumber(old("icon")) or cfg.iconSize
@@ -216,11 +223,7 @@ local function from_legacy(window)
     if cfg.layout == "list" then cfg.width = width - cfg.padding * 2
     elseif cfg.layout == "grid" then cfg.wrap = math.max(1, (width - cfg.padding * 2 + cfg.gap) // (cfg.iconSize + cfg.gap)) end
   end
-  local stem = window == SONG and "show_song_" or "show_buff_"
-  if API.settings and API.settings.Option then
-    cfg.cures = API.settings.Option(stem .. "counters") ~= 0
-    cfg.hits = API.settings.Option(stem .. "limit_use") ~= 0
-  end
+  if cures ~= nil then cfg.cures, cfg.hits = cures, hits end
   return C.Normalize(window, cfg)
 end
 
@@ -229,14 +232,43 @@ local function encode(value)
   return (tostring(value):gsub("[%%;=]", function(ch) return string.format("%%%02x", ch:byte()) end))
 end
 
-function C.Read(window)
-  local saved = ui.GetSetting(setting(window), "")
-  if saved == "" then return from_legacy(window) end
+local function decode(window, saved)
   local value = {}
   for key, entry in saved:gmatch("([%w_]+)=([^;]*);") do
     value[key] = entry:gsub("%%(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end)
   end
   return C.Normalize(window, value)
+end
+
+function C.Read(window)
+  local saved = ui.GetSetting(setting(window), "")
+  if saved == "" then return from_legacy(window, legacy_counters(window)) end
+  return decode(window, saved)
+end
+
+-- The editor takes independent drafts with Read. Live trays only read the saved layout when it can have changed.
+local live = {}
+function C.Live(window)
+  local revision = API.hotbars.SettingsRevision()
+  local cache = live[window]
+  if not cache then cache = {}; live[window] = cache end
+  if cache.revision ~= revision then
+    cache.revision = revision
+    local saved = ui.GetSetting(setting(window), "")
+    if saved == "" or cache.saved ~= saved then cache.config = nil end
+    cache.saved = saved
+  end
+  if cache.saved ~= "" then
+    if not cache.config then cache.config = decode(window, cache.saved) end
+    return cache.config, true
+  end
+  local cures, hits = legacy_counters(window)
+  if not cache.config or cache.cures ~= cures or cache.hits ~= hits then
+    cache.config = from_legacy(window, cures, hits)
+    cache.config.legacy = true
+    cache.cures, cache.hits = cures, hits
+  end
+  return cache.config, false
 end
 
 function C.Write(window, config)
