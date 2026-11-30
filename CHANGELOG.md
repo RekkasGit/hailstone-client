@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The chat menu's **Tab Font Size** sets the size of a chat window's tab names (or its name, with one tab), 10 to 30 px. The spell bar's menu (right-click the bar around the gems) has **Tooltip Font Size**, 10 to 30 px (20 by default), for the gems' labels. Hovering a gem now shows its label, as holding Alt does, with the recast under it.
 - Modern's spell bar: hold Alt to see every memorized gem's number and spell name beside it.
 - Mail sent in game to a bare name goes to the right server. Once the chat server had connected, the address was made with the server list's name instead of the server's short name.
 - The Box Set window no longer makes script garbage every frame while it is closed, in the window that started a box set. It built a fresh copy of the launch each frame to see whether it should open itself; now it builds one only when a window's state changes.

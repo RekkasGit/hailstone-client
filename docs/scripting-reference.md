@@ -1054,7 +1054,7 @@ rectangle (`u0, v0, u1, v1`).
 | PopStyleVar | ([n=1]) → — | Pops no more than the window's code pushed |
 | PushStyleVars | ({idx,x,y\|false, …}) → n | |
 | GetStyleAlpha | () → number | The style's opacity now, a disabled scope's included |
-| PushFont | ([fontIndex=3]) → — | EQ UI font 1..6 |
+| PushFont | ([fontIndex=3 [, px]]) → — | EQ UI font 1..6; px (Hailstone): its face at px pixels at UI scale 1, 4 to 64 |
 | PushChatFont | ([index=2]) → — | Chat font 0..10. Pop with PopFont |
 | PopFont | () → — | Pops no more than the window's code pushed |
 | ChatFontSize | ([index=2]) → px | |

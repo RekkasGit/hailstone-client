@@ -88,7 +88,8 @@ hailstone/
                              bank.dat (the bank and shared bank as last seen, which the Advanced Inventory lists
                              while the server has not sent the bank; game/bank_snapshot.h);
                              ui-<pack>.txt, the UI's window layout for this character (places, sizes, scales,
-                             opacity, locks: the `hud.*` settings);
+                             opacity, locks: the `hud.*` settings; the chat windows' tab sizes,
+                             `chat.tabFont.*`);
                              eqlog_<character>_<server>.txt (or /log on <name>: <name>_<character>_<server>.txt),
                              the chat log; plugin-config/<plugin>/ a
                              plugin's files for the character (character_config_dir; the NMS plugin's itemrules.ini);

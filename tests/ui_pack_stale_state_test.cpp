@@ -338,14 +338,24 @@ ui.SetTooltip = function(text)
 end
 )lua");
         r.s->frames(3);
-        r.mouse_to(r.centre(std::string_view(pack) == "modern" ? "##CSPW_Spell0" : "##gem"));
-        CHECK(r.truth("gemTooltip == 'Courage\\nRecast in 1m 02s'"));
+        // (Modern shows the gem's label, the recast its second line; Gamepad an ImGui tooltip)
+        const bool modern = std::string_view(pack) == "modern";
+        const auto shows = [&](const std::string& recast) {
+            if (modern) {
+                r.run("seen = {}");
+                r.s->frames(1);
+                return r.saw("Courage") && (recast.empty() ? !r.saw("Recast in") : r.saw("Recast in " + recast));
+            }
+            return r.truth("gemTooltip == 'Courage" + (recast.empty() ? std::string() : "\\nRecast in " + recast) + "'");
+        };
+        r.mouse_to(r.centre(modern ? "##CSPW_Spell0" : "##gem"));
+        CHECK(shows("1m 02s"));
         r.run("fake.recast = 1");
         r.s->frames(2);
-        CHECK(r.truth("gemTooltip == 'Courage\\nRecast in 1s'"));
+        CHECK(shows("1s"));
         r.run("fake.recast = 0");
         r.s->frames(2);
-        CHECK(r.truth("gemTooltip == 'Courage'"));
+        CHECK(shows(""));
         CHECK(r.no_errors());
     }
 }
@@ -426,6 +436,12 @@ function countExactly(text)
   return n
 end
 function sawExactly(text) return countExactly(text) > 0 end
+local pushFont, drawText = ui.PushFont, ui.DrawText
+ui.PushFont = function(f, px, ...) lastFont, lastPx = f, px return pushFont(f, px, ...) end
+ui.DrawText = function(...)
+  if select(7, ...) == 'Courage' then courageFont, couragePx = lastFont, lastPx end
+  return drawText(...)
+end
 )lua");
     r.s->frames(3);
     // no Alt: no labels (the mouse is off the bar, so no tooltip either)
@@ -446,12 +462,28 @@ function sawExactly(text) return countExactly(text) > 0 end
     CHECK(r.truth("sawExactly('3')"));
     CHECK(r.truth("countExactly('2') == emptyTwos")); // the tile's own number, and no label
     CHECK_FALSE(r.saw("Level 1"));
+    // the menu's Tooltip Font Size: 20 px by default, else the size saved (10 to 30)
+    CHECK(r.truth("courageFont == 3 and couragePx == 20"));
+    r.run("ui.SetSetting('hud.gemTipSize.CastSpellWnd', 30)");
+    r.s->frames(1);
+    CHECK(r.truth("courageFont == 3 and couragePx == 30"));
+    r.run("ui.SetSetting('hud.gemTipSize.CastSpellWnd', 31)"); // (outside the sizes: the default)
+    r.s->frames(1);
+    CHECK(r.truth("couragePx == 20"));
     // let go: gone
     ImGui::GetIO().AddKeyEvent(ImGuiMod_Alt, false);
     r.s->frames(2);
     r.run("seen = {}");
     r.s->frames(1);
     CHECK_FALSE(r.saw("Courage"));
+    // hovering a gem shows its own label, as Alt does, at the size chosen; no other gem's
+    r.run("ui.SetSetting('hud.gemTipSize.CastSpellWnd', 24)");
+    r.mouse_to(r.centre("##CSPW_Spell0"));
+    r.run("seen = {}");
+    r.s->frames(1);
+    CHECK(r.truth("sawExactly('Courage') and sawExactly('1') and couragePx == 24"));
+    CHECK_FALSE(r.saw("Minor Healing"));
+    CHECK_FALSE(r.saw("Level 1"));
     CHECK(r.no_errors());
 }
 

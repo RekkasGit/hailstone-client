@@ -86,7 +86,10 @@ provides no chat, and `ui.cpp_windows=1` can show it alongside the pack for debu
 
 The menu's first rows are the original's, in its order (Window, Scrollbar, New Chat Window, Rename Window, Always
 Chat Here, the tell menus, Filters, Channel, Language, Hit Modes); the tab rows, highlight settings, Font Size, Font,
-Use Tell Windows and Timestamps are Hailstone's and follow. Rename Window renames the frame, Rename Tab the chat window it
+Tab Font Size, Use Tell Windows and Timestamps are Hailstone's and follow. **Tab Font Size** sets the size of the
+window's tab names, or of its name when it has one tab: 10 to 30 px in the UI font's face, 13 by default. It is the
+window's, not a tab's, saved per character with the Modern layout and in layout profiles (`chat.tabFont.<window>`), as
+the chat windows themselves are, and a detached tab's new window starts with it. The strip grows to fit sizes above 16 px. Font Size and Font still set the chat text. Rename Window renames the frame, Rename Tab the chat window it
 shows; both take 15 characters, as the original's. Checked: CChatWindowManager::InitContextMenu @0x6513c0.
 
 The output's text can be selected with the mouse and copied, a Hailstone addition (`ui/modern/lib/textselect.lua`):
@@ -314,7 +317,8 @@ Each entry names the window and what is particular to it; the `hs.*` calls behin
   - Alt-right-click the bar for **Show spell names**, **Show window background**, **Show resize bar**, and **Icon size**. Spell names appear beside their gems. Hover a gem for its full name.
   - With **Show resize bar** on, drag the right edge, bottom edge, or bottom-right corner to wrap the tiles into rows and columns. Hiding the grip keeps the chosen wrap. **Reset size** clears the wrap and restores the default icon size and frame scale.
   - The options are saved per character with the Modern layout. Gem clicks and drags keep their usual actions in every layout.
-  - Hold **Alt** to label every memorized gem at once with its gem number and spell name (a Hailstone addition; the original has no such labels). A single column, or two, puts the labels beside the gems, on the side with more room; a row, or two, puts them above and below, stacked where neighbours would overlap. A wider grid's inner rows put them over their gems, cut to the cell.
+  - Hold **Alt** to label every memorized gem at once with its gem number and spell name (a Hailstone addition; the original has no such labels). A single column, or two, puts the labels beside the gems, on the side with more room; a row, or two, puts them above and below, stacked where neighbours would overlap. A wider grid's inner rows put them over their gems, cut to the cell. Hovering a gem shows its own label the same way, in place of a tooltip, with the time left to recast under the name while it cools down.
+  - **Tooltip Font Size** in the same menu (right-click the bar between or around the gems, or Alt-right-click it) sets the size of the gems' labels, hovered and Alt, 10 to 30 px; 20 by default.
 
 - **HotButtonWnd**..10, **CastingWindow**, **EQMainWnd**; **CompassWindow** (a heading band).
 

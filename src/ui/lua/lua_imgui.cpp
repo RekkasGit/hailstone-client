@@ -1404,9 +1404,13 @@ int GetCursorScreenPos(lua_State *L) {
 	lua_pushnumber(L, v.y);
 	return 2;
 }
-// ui.PushFont(fontIndex) / ui.PopFont()   -- EQ UI font 1..6; an unknown number keeps the current font
+// ui.PushFont(fontIndex [, px]) / ui.PopFont()   -- EQ UI font 1..6; an unknown number keeps the current font.
+// px (Hailstone): that font's face at px pixels at UI scale 1 (4 to 64) instead of its own size.
 int PushFont(lua_State *L) {
-	PushFontFloored(ui_font(static_cast<int>(I(L, 1, 3))));
+	ImFont *font = ui_font(static_cast<int>(I(L, 1, 3)));
+	const float px = lua_isnumber(L, 2) ? F(L, 2) : 0.0f;
+	if (font && std::isfinite(px) && px > 0.0f) PushFontFloored(font, std::clamp(px, 4.0f, 64.0f) * ui_scale());
+	else PushFontFloored(font);
 	return 0;
 }
 // ui.PushChatFont(index [, face])   -- a chat window's font 0..10 (/chatfontsize; the original's font list); pop with
