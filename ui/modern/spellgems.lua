@@ -160,6 +160,80 @@ function opts.menu()
   if ui.MenuItem("Show resize bar", resize) then ui.SetSetting(RESIZE, not resize) end
 end
 
+-- Hailstone: while Alt is held, every memorized gem shows a label with its gem number and spell name, all at once,
+-- drawn above every window. A single column (or two) puts them beside the gems, on the side with more room; a row (or two) puts them above and below, stacked where neighbours would overlap; a bigger grid's inner
+-- rows put them over their gems, cut to the gem's cell. tiles: { gem number, name, x0, y0, x1, y1, col, row,
+-- the cell's right edge (past the name, when names show) }.
+local altTiles, altAbove, altBelow = {}, {}, {} -- (kept: the labels are drawn every frame Alt is down)
+local function altLabels(tiles, n, s)
+  local io = ui.GetIO()
+  local screenW, screenH = io.width or 0, io.height or 0
+  local font = T.font.small
+  local padX, padY, gap = 5 * s, 2 * s, 4 * s
+  local _, lh = T.TextSize("Ag", font)
+  local boxH = lh + 2 * padY
+  local function label(t, width)
+    local num = tostring(t[1])
+    local nw = T.TextSize(num, font)
+    local name = t[2]
+    local total = nw + 6 * s + T.TextSize(name, font) + 2 * padX
+    if width and total > width then
+      name = T.Fit(name, math.max(1, width - nw - 6 * s - 2 * padX), font)
+      total = nw + 6 * s + T.TextSize(name, font) + 2 * padX
+    end
+    return num, nw, name, total
+  end
+  local function draw(bx, by, num, nw, name, total)
+    bx = math.max(0, math.min(bx, screenW - total))
+    by = math.max(0, math.min(by, screenH - boxH))
+    ui.DrawRectFilled(bx, by, bx + total, by + boxH, C.popup[1], C.popup[2], C.popup[3], 0.95, 4 * s)
+    ui.DrawRect(bx, by, bx + total, by + boxH, C.ink[1], C.ink[2], C.ink[3], 0.18, 4 * s, 1)
+    T.Text(bx + padX, by + padY, num, C.accent, font)
+    T.Text(bx + padX + nw + 6 * s, by + padY, name, C.text, font)
+  end
+  ui.Foreground(true)
+  if columns <= 2 then
+    -- beside: one column goes to the side with more room; two put the left column's on the left
+    local first = tiles[1]
+    local leftSide = columns == 2 or (first and (first[3] + first[5]) / 2 > screenW / 2)
+    for k = 1, n do
+      local t = tiles[k]
+      local num, nw, name, total = label(t)
+      local by = (t[4] + t[6]) / 2 - boxH / 2
+      if leftSide and t[7] == 0 then draw(t[3] - gap - total, by, num, nw, name, total)
+      else draw(t[9] + gap, by, num, nw, name, total) end
+    end
+  else
+    -- above and below: the top row's labels above (below for a single row at the screen's top), the bottom row's
+    -- below, each centred on its gem and moved out a level where it would overlap the one before
+    local barTop = tiles[1] and tiles[1][4] or 0
+    for i = 1, #altAbove do altAbove[i] = nil end
+    for i = 1, #altBelow do altBelow[i] = nil end
+    for k = 1, n do
+      local t = tiles[k]
+      local up = t[8] == 0 and (rows > 1 or barTop >= boxH * 2 + gap)
+      local down = not up and (t[8] == rows - 1 or rows == 1)
+      local cx = (t[3] + t[5]) / 2
+      if up or down then
+        local num, nw, name, total = label(t)
+        local bx = math.max(0, math.min(cx - total / 2, screenW - total))
+        local levels = up and altAbove or altBelow
+        local level = 1
+        while levels[level] and levels[level] + 2 * s > bx do level = level + 1 end
+        levels[level] = bx + total
+        local by = up and (t[4] - gap - level * boxH - (level - 1) * 2 * s)
+                     or (t[6] + gap + (level - 1) * (boxH + 2 * s))
+        draw(bx, by, num, nw, name, total)
+      else
+        local width = (t[9] - t[3]) + GAP * s
+        local num, nw, name, total = label(t, width)
+        draw(cx - total / 2, t[6] - boxH, num, nw, name, total)
+      end
+    end
+  end
+  ui.Foreground(false)
+end
+
 local function body(x, y, w, h, s)
   local inset = PAD * s
   local fontScale
@@ -171,8 +245,10 @@ local function body(x, y, w, h, s)
   local function at(k) -- the k-th tile's corner (0-based)
     local col, row = k % perLine, k // perLine
     if vert then col, row = row, col end
-    return x + inset + col * (cellWidth + GAP) * s, y + inset + row * (size + GAP) * s
+    return x + inset + col * (cellWidth + GAP) * s, y + inset + row * (size + GAP) * s, col, row
   end
+  local alt = ui.GetIO().alt
+  local labelled = 0
   local sz = size * s
   local labelWidth = (NAME_SPACE - 12) * s
   local lineHeight
@@ -183,7 +259,7 @@ local function body(x, y, w, h, s)
   for k = 1, count do
     local g = gems[k]
     local info = g.info
-    local gx, gy = at(k - 1)
+    local gx, gy, col, row = at(k - 1)
     local tex = info.tex
     if type(tex) ~= "userdata" then tex = nil end
     local ring = nil
@@ -207,6 +283,13 @@ local function body(x, y, w, h, s)
       T.Text(gx + sz / 2, gy + sz / 2 - 7 * s, tostring(g.n), C.faint, T.font.small, "center")
     end
     local tip = info.tooltip
+    if alt and tex and tip and tip ~= "" then
+      labelled = labelled + 1
+      local t = altTiles[labelled] or {}
+      altTiles[labelled] = t
+      t[1], t[2] = g.n, tip:match("^[^\n]*")
+      t[3], t[4], t[5], t[6], t[7], t[8], t[9] = gx, gy, gx + sz, gy + sz, col, row, gx + cellWidth * s
+    end
     if names and tip and tip ~= "" then
       if g.nameSource ~= tip or g.nameWidth ~= labelWidth then
         g.nameSource, g.nameWidth = tip, labelWidth
@@ -277,6 +360,7 @@ local function body(x, y, w, h, s)
   if clicked then
     if not API.windows.ClickChild(WINDOW, book, "left") then API.windows.ClickChild(WINDOW, vert and "CSPW_SpellBookH" or "CSPW_SpellBookV", "left") end
   end
+  if labelled > 0 then altLabels(altTiles, labelled, s) end
   if fontScale then ui.SetWindowFontScale(fontScale) end
 end
 

@@ -314,6 +314,7 @@ Each entry names the window and what is particular to it; the `hs.*` calls behin
   - Alt-right-click the bar for **Show spell names**, **Show window background**, **Show resize bar**, and **Icon size**. Spell names appear beside their gems. Hover a gem for its full name.
   - With **Show resize bar** on, drag the right edge, bottom edge, or bottom-right corner to wrap the tiles into rows and columns. Hiding the grip keeps the chosen wrap. **Reset size** clears the wrap and restores the default icon size and frame scale.
   - The options are saved per character with the Modern layout. Gem clicks and drags keep their usual actions in every layout.
+  - Hold **Alt** to label every memorized gem at once with its gem number and spell name (a Hailstone addition; the original has no such labels). A single column, or two, puts the labels beside the gems, on the side with more room; a row, or two, puts them above and below, stacked where neighbours would overlap. A wider grid's inner rows put them over their gems, cut to the cell.
 
 - **HotButtonWnd**..10, **CastingWindow**, **EQMainWnd**; **CompassWindow** (a heading band).
 

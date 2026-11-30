@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Modern's spell bar: hold Alt to see every memorized gem's number and spell name beside it.
 - Mail sent in game to a bare name goes to the right server. Once the chat server had connected, the address was made with the server list's name instead of the server's short name.
 - The Box Set window no longer makes script garbage every frame while it is closed, in the window that started a box set. It built a fresh copy of the launch each frame to see whether it should open itself; now it builds one only when a window's state changes.
 - The chat log (`/log on`) is named `eqlog_<character>_<server>.txt`, as the original client names it, so log parsers such as EQLogParser know whose log it is. It is still in the character's folder; an old `eqlog.txt` there is left as it was. The log is now written by a thread of its own at most once a second instead of a disk write for every line on the game's frame, so a parser reading it is at most a second behind. Lines that plugins and scripts write (`print`, `/echo`, `WriteChatf`) are no longer in it.

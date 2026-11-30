@@ -406,6 +406,55 @@ hs.ShowSpell = function(id) calls[#calls + 1] = 'show ' .. id fake.display = tru
     CHECK(r.no_errors());
 }
 
+TEST_CASE("UI packs (modern): holding Alt labels each memorized spell gem with its number and spell name") {
+    PackRig r("modern");
+    lua_pushlightuserdata(r.L, &r);
+    lua_setglobal(r.L, "testSpellIcon");
+    r.run(R"lua(
+fake.shown.CastSpellWnd = true
+ui.SetSetting("hud.pos.CastSpellWnd", "500,400")
+local spells = { [0] = 'Courage\nLevel 1', [2] = 'Minor Healing' }
+hs.GemInfo = function(_, id, info)
+  local n = tonumber(id:match('%d+$'))
+  info.shown, info.overlay, info.left = true, nil, 0
+  info.tex, info.tooltip = spells[n] and testSpellIcon or nil, spells[n] or ''
+  return info
+end
+function countExactly(text)
+  local n = 0
+  for _, s in ipairs(seen) do if s == text then n = n + 1 end end
+  return n
+end
+function sawExactly(text) return countExactly(text) > 0 end
+)lua");
+    r.s->frames(3);
+    // no Alt: no labels (the mouse is off the bar, so no tooltip either)
+    r.run("seen = {}");
+    r.s->frames(1);
+    CHECK_FALSE(r.saw("Courage"));
+    CHECK_FALSE(r.truth("sawExactly('3')"));
+    r.run("emptyTwos = countExactly('2')"); // the empty gem 2's tile shows its number
+    CHECK(r.truth("emptyTwos > 0"));
+    // Alt held: gem 1's and gem 3's labels, the name's first line only; the empty gem 2 has none
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Alt, true);
+    r.s->frames(2);
+    r.run("seen = {}");
+    r.s->frames(1);
+    CHECK(r.truth("sawExactly('Courage')"));
+    CHECK(r.truth("sawExactly('Minor Healing')"));
+    CHECK(r.truth("sawExactly('1')"));
+    CHECK(r.truth("sawExactly('3')"));
+    CHECK(r.truth("countExactly('2') == emptyTwos")); // the tile's own number, and no label
+    CHECK_FALSE(r.saw("Level 1"));
+    // let go: gone
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Alt, false);
+    r.s->frames(2);
+    r.run("seen = {}");
+    r.s->frames(1);
+    CHECK_FALSE(r.saw("Courage"));
+    CHECK(r.no_errors());
+}
+
 TEST_CASE("UI packs (modern): a spell dragged from a book that closed memorizes nothing on a gem") {
     PackRig r("modern");
     r.run(kGems);
