@@ -38,7 +38,8 @@ for i = 0, GEMS - 1 do
   local id = "CSPW_Spell" .. i
   local heldSpell
   all[i + 1] = {
-    id = id, hit = "##" .. id, n = i + 1, info = {}, ring = { 1, 1, 1, 0.9 }, icon = { radius = 6 },
+    id = id, hit = "##" .. id, n = i + 1, numberText = tostring(i + 1),
+    info = {}, ring = { 1, 1, 1, 0.9 }, icon = { radius = 6 },
     -- (a quick right click forgets the spell only when let go on the gem: slid off, or the gem gone mid-press
     -- (T.RightPressFrame's outside), it does nothing, as a hot button's)
     onClick = function(phase, outside)
@@ -160,6 +161,12 @@ function opts.menu()
   if ui.MenuItem("Show resize bar", resize) then ui.SetSetting(RESIZE, not resize) end
 end
 
+local function tilePosition(k, x, y, stepX, stepY)
+  local col, row = k % perLine, k // perLine
+  if vert then col, row = row, col end
+  return x + col * stepX, y + row * stepY
+end
+
 local function body(x, y, w, h, s)
   local inset = PAD * s
   local fontScale
@@ -168,11 +175,8 @@ local function body(x, y, w, h, s)
     s = s * tileScale
     ui.SetWindowFontScale(fontScale * tileScale)
   end
-  local function at(k) -- the k-th tile's corner (0-based)
-    local col, row = k % perLine, k // perLine
-    if vert then col, row = row, col end
-    return x + inset + col * (cellWidth + GAP) * s, y + inset + row * (size + GAP) * s
-  end
+  local firstX, firstY = x + inset, y + inset
+  local stepX, stepY = (cellWidth + GAP) * s, (size + GAP) * s
   local sz = size * s
   local labelWidth = (NAME_SPACE - 12) * s
   local lineHeight
@@ -183,7 +187,7 @@ local function body(x, y, w, h, s)
   for k = 1, count do
     local g = gems[k]
     local info = g.info
-    local gx, gy = at(k - 1)
+    local gx, gy = tilePosition(k - 1, firstX, firstY, stepX, stepY)
     local tex = info.tex
     if type(tex) ~= "userdata" then tex = nil end
     local ring = nil
@@ -204,7 +208,7 @@ local function body(x, y, w, h, s)
         ui.DrawLine(gx + 2 * s, math.max(top, gy), gx + sz - 2 * s, math.max(top, gy), C.accent[1], C.accent[2], C.accent[3], 0.9, 1.5 * s)
       end
     else
-      T.Text(gx + sz / 2, gy + sz / 2 - 7 * s, tostring(g.n), C.faint, T.font.small, "center")
+      T.Text(gx + sz / 2, gy + sz / 2 - 7 * s, g.numberText, C.faint, T.font.small, "center")
     end
     local tip = info.tooltip
     if names and tip and tip ~= "" then
@@ -229,7 +233,17 @@ local function body(x, y, w, h, s)
     T.HoverFx(gx, gy, right, gy + sz, s, 6)
     if hovered and tip and tip ~= "" then
       local left = info.left or 0
-      ui.SetTooltip(left > 0 and (tip .. "\nRecast in " .. T.LongDuration(left + 999)) or tip)
+      if left > 0 then
+        local duration = T.LongDuration(left + 999)
+        if g.recastSource ~= tip or g.recastDuration ~= duration then
+          g.recastSource, g.recastDuration = tip, duration
+          g.recastTip = tip .. "\nRecast in " .. duration
+        end
+        ui.SetTooltip(g.recastTip)
+      else
+        g.recastSource, g.recastDuration, g.recastTip = nil, nil, nil
+        ui.SetTooltip(tip)
+      end
     end
     if T.DragFrom(WINDOW, g.id) then clicked = false end
     if clicked then API.spells.GemClick(g.id, "left") end
@@ -240,7 +254,7 @@ local function body(x, y, w, h, s)
     T.RightPressFrame(key, g.onClick, hovered)
   end
   -- the spell book
-  local bx, by = at(count)
+  local bx, by = tilePosition(count, firstX, firstY, stepX, stepY)
   local book = vert and "CSPW_SpellBookV" or "CSPW_SpellBookH"
   local clicked = T.Hit("##book", bx, by, bx + sz, by + sz)
   ui.DrawRectFilled(bx, by, bx + sz, by + sz, C.ink[1], C.ink[2], C.ink[3], 0.05, 6 * s)

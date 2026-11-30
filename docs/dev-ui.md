@@ -1054,12 +1054,24 @@ Besides the average over every frame, the table gives "per run", the average in 
 
 The Lua UI's collector runs in generational mode; `LuaUi::frame`'s first collection after loading switches it and makes the scripts' state the old generation.
 
-- **Minor collections** (each 20 % of heap growth) take the few hundred KB of per-frame garbage the Modern windows make.
+- **Minor collections** (each 20 % of heap growth) reclaim the short-lived objects created during drawing.
 - **Major collections** are the host's: between window draws, `LuaUi::frame` collects in full when the heap reaches three times what was live after the last one (`kGcMajorTrigger`), timed as "Lua GC major" and logged at 8 ms or more.
 - Lua 5.5's own shift to major collections would run untimed inside window draws, so it is pushed to about eleven times the live heap (`LUA_GCPMINORMAJOR` 1000 %). If Lua shifts anyway (lgc.c `checkminormajor`), the next frame collects and returns to minor mode.
 - "What was live" is Lua's `GCmajorminor`, read in `src/ui/lua/lua_gc_live.cpp`, the one file that includes Lua's internals.
 
 This replaced an incremental collector whose catch-up paused frames up to 40 ms.
+
+When adding or changing a Lua window, measure its allocation after warm-up with the window closed,
+with the default HUD visible, and with a representative active layout. Measure an open editor separately
+from the gameplay HUD it configures. Use the Performance window's per-window allocation rows or sample
+`LuaUi::allocated_bytes()` over repeated draws in a headless UI test. Check `Lua GC major` separately
+when investigating pauses.
+
+Aim for zero steady-state allocations in hidden callbacks and keep visible idle draws close to their baseline.
+Check visibility before building view data, reuse Lua records and draw options, and update static layout data when
+its settings, contents, or dimensions change. Prefer native scalars, revision checks, or caller-owned records
+when a Lua window reads native data every frame. A native function that constructs a fresh Lua table or pushes a
+long string on each call still adds collector work.
 
 #### Settings
 
