@@ -1631,9 +1631,13 @@ A change of the player's AvatarHeight keeps its z (the feet move). At zone-in th
 OP_ZoneEntry record's, raised by 2 up to four times while outside the world's regions, else the zone's safe point.
 
 Remote spawns: a moving spawn in flymode 0 (or 3) is kept at floor + AvatarHeight; one at rest in flymode 0 settles
-onto a floor at most 5 below or above it (`WorldState::smooth`), so an NPC a poor server map leaves higher stays in the
-air (see "Grounding NPCs"). A flying or levitating spawn (flymode 1, 2, 4 or 5), moving or at rest, is only kept out
-of the floor: it stays at the height its updates give.
+onto a floor at most 5 below or above it (`WorldState::smooth`), so an NPC a poor server map leaves higher stays in
+the air (see "Grounding NPCs"). A flying or levitating spawn (flymode 1, 2 or 5), moving or at rest, is only kept out
+of the floor: it stays at the height its updates give, as the original's Step gives it no gravity (GetEnvCoefficients
+@0x8d09d0 takes gravity in flymode 0, or for a spawn whose +0x90 race check holds). Hailstone's choice: a floating one
+(flymode 4) is kept so too. The original's GetEnvCoefficients puts a mode-4 body's z at the physics manager's floor
+query from 10 under it (or its FloorHeight) at every Step, moving or not; what that answers for another spawn is not
+traced (docs/unknowns.md "Floating spawns").
 
 #### Stopping
 

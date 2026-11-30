@@ -353,6 +353,16 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 
 ## Movement and collision
 
+- **Floating spawns (fly mode 4).** `player`
+  - Now (Hailstone's choice): another spawn in fly mode 4 is kept at the height its updates give, moving or at rest,
+    and only kept out of the floor (`WorldState::smooth`), as a flying or levitating one is.
+  - Known: GetEnvCoefficients @0x8d09d0, for a body not in fly mode 0, sets the position's z to the physics manager's
+    +0x14 at (y, x, z - 10, or FloorHeight when that is lower) whenever it finds a floor, at every Step @0x8d11a0.
+    The local player's reading (`get_env_coefficients`) takes that answer as the floor itself.
+  - Unknown: what +0x14 answers relative to the spawn's z (a floor, or a height over it), so how high the original
+    draws a floating spawn.
+  - Settle: the analysis of the physics manager's +0x14, or a floating NPC (EQEmu's GravityBehavior 4) watched in
+    the original client.
 - **Collision radius.** `player`
   - Now: collision sweeps and the ceiling query use a stand-in radius (0.475 x avatar height, 1.78 for a human).
   - Static inspection of the native actor callback resolves an explicit volume override, or a model radius with stored

@@ -213,7 +213,10 @@ void WorldState::smooth(float dt, double now, const FloorFn& floor, const Region
                 // per-race offsets (EQEmu's GetZOffset: 0.7 x 0.2 x size for a dwarf), not the client's AvatarHeight.
                 // Gravity takes a grounded spawn (fly mode 0, or 3 as ground_npcs counts it) down to the floor; a
                 // flying or levitating one is only kept out of it, moving or not (its hover holds it where its updates
-                // put it: landed, a levitating player hugged the ground while it moved and rose when it stopped). A
+                // put it: landed, a levitating player hugged the ground while it moved and rose when it stopped).
+                // Fly mode 4 (floating) is kept at its height too, Hailstone's choice: GetEnvCoefficients @0x8d09d0
+                // puts a mode-4 body's z at a floor it asks for 10 under it at every step, and what that answers for
+                // another spawn is not traced (docs/unknowns.md "Floating spawns"). A
                 // grounded spawn at rest settles only onto a floor within kRestSettleReach; farther (an EQEmu map that
                 // puts it in the air) it stays at the server's z, unless ground_npcs draws it lower.
                 if (floor) {
