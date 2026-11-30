@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- A chat tab that is already highlighted for new messages no longer starts blinking again with each new line, so a busy tab you have not looked at settles on its highlight colour instead of blinking forever.
 - `/log on` and `/log off` say where the chat log is: the message shows the file's full path (`.../eqlog_<character>_<server>.txt`) instead of `eqlog.txt`.
 - Right-clicking a corpse you cannot loot, such as one out of range, considers it and shows its decay timer in chat, as RoF2 does. Hailstone adds a switch for it, **Right-Click Corpse Consider** in the Interface options, on by default.
 - Server Management and server add-ons can disable the client's Fast Camp shortcut while preserving players' saved settings. A Lua add-on uses `hailstone.set_flag("block_fast_camp")`.
