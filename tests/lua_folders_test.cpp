@@ -120,7 +120,8 @@ TEST_CASE("Lua UI: managed frame registration, ownership, profiles, and source r
     auto check_pack = [](LuaUi& lua, const char* code) {
         lua_State* L = lua.state();
         const auto status = luaL_dostring(L, code);
-        INFO((status == LUA_OK ? "" : lua_tostring(L, -1)));
+        const std::string error = status == LUA_OK ? "" : lua_tostring(L, -1);
+        INFO(error);
         CHECK(status == LUA_OK);
         lua_settop(L, 0);
     };
@@ -220,6 +221,22 @@ TEST_CASE("Lua UI: managed frame registration, ownership, profiles, and source r
         check_pack(lua, "assert(ui.managed_frame_set_settings(raid_key, nil)); assert(next(ui.managed_frame_settings(raid_key)) == nil)");
         lua.set_character_settings(profile);
         check_pack(lua, "assert(ui.managed_frame_settings(raid_key).width == 214)");
+        // The host keeps the decoded settings between calls: each call still gives a table of its own, and a set (or
+        // any other setting written) is seen by the next read.
+        check_pack(lua, R"lua(
+            local first = ui.managed_frame_settings(raid_key)
+            first.width = 1
+            local again = ui.managed_frame_settings(raid_key)
+            assert(again ~= first and again.width == 214, 'a fresh table')
+            assert(ui.managed_frame_set_settings(raid_key, {width=230, preset='Class Blocks'}))
+            assert(ui.managed_frame_settings(raid_key).width == 230, 'the set is seen')
+            assert(ui.managed_frame_set_settings(raid_key, {
+                width=214, opacity=0.85, preset='Class Blocks', ['health.color']='#556677',
+                ['extra.group-labels']=false, ['extra.columns']=7, ['extra.sort']='Name',
+                ['extra.accent']='#336699CC', ['label.format']='A "name" \\ B',
+            }))
+            assert(ui.managed_frame_settings(raid_key)['extra.columns'] == 7, 'the second set is seen')
+        )lua");
 
         CHECK(run_in(lua, "script:alt", R"lua(
             assert(ui.managed_frame_publish_rect('roster', 70, 200, 500, 500))

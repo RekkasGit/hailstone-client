@@ -942,16 +942,20 @@ managed_frame::Descriptor* managed_frame_argument(lua_State* L) {
 }
 
 int lua_managed_frame_settings(lua_State* L) {
-    if (const auto* frame = managed_frame_argument(L)) {
-        const auto& ui = LuaUi::Impl::of(L);
-        core::LuaScratch<std::optional<managed_frame::Settings>> settings(L);
-        core::cxx_guard(L, [&] {
-            const auto* encoded = ui.get_setting(std::string(managed_frame::kSettingsPrefix) + frame->key);
-            if (encoded) settings->emplace(managed_frame::decode_settings(*encoded, *frame));
-        });
-        if (const auto& decoded = *settings; decoded) managed_frame::push_settings(L, *decoded);
+    if (auto* frame = managed_frame_argument(L)) {
+        const auto revision = settings_revision();
+        if (frame->decoded_revision != revision) {
+            const auto& ui = LuaUi::Impl::of(L);
+            core::cxx_guard(L, [&] {
+                frame->decoded.reset();
+                frame->decoded_revision = 0;
+                const auto* encoded = ui.get_setting(std::string(managed_frame::kSettingsPrefix) + frame->key);
+                if (encoded) frame->decoded.emplace(managed_frame::decode_settings(*encoded, *frame));
+                frame->decoded_revision = revision;
+            });
+        }
+        if (frame->decoded) managed_frame::push_settings(L, *frame->decoded);
         else lua_newtable(L);
-        settings.release();
     } else {
         lua_pushnil(L);
     }

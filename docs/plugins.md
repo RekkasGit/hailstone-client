@@ -2145,7 +2145,9 @@ end)
   a `value` from that array. `color` takes `#RRGGBB` or `#RRGGBBAA`. The corresponding settings use `extra.<key>`.
 - `ui.managed_frame_settings(id)` returns a fresh, flat table of saved settings, with an empty table for the
   untouched layout and `nil` if the frame is inactive. Settings are character-specific and travel with named
-  layout profiles. Missing extra fields use the defaults in the descriptor.
+  layout profiles. Missing extra fields use the defaults in the descriptor. A window may call it every frame: the
+  host decodes the saved settings again only after a setting is written or a character's settings or a layout
+  profile are loaded, and otherwise copies the last decode into the new table.
 - `ui.managed_frame_unregister(id)` immediately removes a frame from the manager and returns true if it was active.
   Script reload and add-on unload also remove their registrations. Saved preferences return when the same add-on
   registers the same ID again.
