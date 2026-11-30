@@ -43,6 +43,7 @@ struct Descriptor {
 
 std::string key(std::string_view owner, std::string_view id);
 std::string_view id_at(lua_State* L, int index);
+// Parsing can raise under Lua's memory limit. Keep the output in a box owned by the state.
 bool read_descriptor(lua_State* L, int index, Descriptor& out);
 void push_descriptor(lua_State* L, const Descriptor& frame);
 bool read_settings(lua_State* L, int index, const Descriptor& frame, Settings& out);

@@ -8,6 +8,8 @@
 #include <sstream>
 #include <type_traits>
 
+#include "core/lua_keep.h"
+
 namespace hailstone::ui::lua::managed_frame {
 namespace {
 
@@ -112,9 +114,9 @@ bool read_array(lua_State* L, int index, std::size_t max, Read read) {
     return true;
 }
 
-bool add_unique(std::vector<std::string>& values, std::string_view value) {
+bool add_unique(lua_State* L, std::vector<std::string>& values, std::string_view value) {
     if (std::find(values.begin(), values.end(), value) != values.end()) return false;
-    values.emplace_back(value);
+    core::cxx_guard(L, [&] { values.emplace_back(value); });
     return true;
 }
 
@@ -138,9 +140,11 @@ bool read_option(lua_State* L, int i, Option& out) {
     const auto kind = string_field(L, i, "kind");
     if (!local_id(key) || label.empty() || !plain_text(label, kTextLength) ||
         (kind != "toggle" && kind != "integer" && kind != "choice" && kind != "color")) return false;
-    out.key = key;
-    out.label = label;
-    out.kind = kind;
+    core::cxx_guard(L, [&] {
+        out.key = key;
+        out.label = label;
+        out.kind = kind;
+    });
     if (kind == "integer") {
         auto low = integer_field(L, i, "low");
         auto high = integer_field(L, i, "high");
@@ -151,17 +155,22 @@ bool read_option(lua_State* L, int i, Option& out) {
         raw_field(L, i, "options");
         const bool valid = read_array(L, -1, kChoices, [&] {
             const auto text = string_at(L, -1);
-            return !text.empty() && plain_text(text, kTextLength) && add_unique(out.choices, text);
+            return !text.empty() && plain_text(text, kTextLength) && add_unique(L, out.choices, text);
         });
         lua_pop(L, 1);
         if (!valid || out.choices.empty()) return false;
     }
     raw_field(L, i, "value");
-    auto value = value_at(L, -1);
+    bool valid = false;
+    core::cxx_guard(L, [&] {
+        auto value = value_at(L, -1);
+        if (value && applies_to(out, *value)) {
+            out.value = std::move(*value);
+            valid = true;
+        }
+    });
     lua_pop(L, 1);
-    if (!value || !applies_to(out, *value)) return false;
-    out.value = std::move(*value);
-    return true;
+    return valid;
 }
 
 bool valid_extra(const Descriptor& frame, std::string_view field, const Value& value) {
@@ -221,8 +230,10 @@ bool read_descriptor(lua_State* L, int i, Descriptor& out) {
     const auto kind = string_field(L, i, "kind");
     if (title.empty() || !plain_text(title, kTextLength) ||
         (kind != "raid" && kind != "party" && kind != "unit" && kind != "list" && kind != "cast")) return false;
-    out.title = title;
-    out.kind = kind;
+    core::cxx_guard(L, [&] {
+        out.title = title;
+        out.kind = kind;
+    });
 
     raw_field(L, i, "follow_presets");
     const bool valid_follow = lua_isnil(L, -1) || lua_isboolean(L, -1);
@@ -233,18 +244,18 @@ bool read_descriptor(lua_State* L, int i, Descriptor& out) {
     raw_field(L, i, "resources");
     const bool valid_resources = read_array(L, -1, kResources, [&] {
         const auto resource = string_at(L, -1);
-        return resource_id(resource) && add_unique(out.resources, resource);
+        return resource_id(resource) && add_unique(L, out.resources, resource);
     });
     lua_pop(L, 1);
     if (!valid_resources) return false;
 
     raw_field(L, i, "options");
     const bool valid_options = read_array(L, -1, kOptions, [&] {
-        Option option;
-        if (!read_option(L, -1, option) || std::any_of(out.options.begin(), out.options.end(),
-                [&](const Option& o) { return o.key == option.key; })) return false;
-        out.options.push_back(std::move(option));
-        return true;
+        // The descriptor's Lua-owned box also owns each option while raw field reads can raise.
+        core::cxx_guard(L, [&] { out.options.emplace_back(); });
+        auto& option = out.options.back();
+        return read_option(L, -1, option) && std::none_of(out.options.begin(), out.options.end() - 1,
+                [&](const Option& o) { return o.key == option.key; });
     });
     lua_pop(L, 1);
     return valid_options;
@@ -289,13 +300,16 @@ bool read_settings(lua_State* L, int index, const Descriptor& frame, Settings& o
     lua_pushnil(L);
     while (lua_next(L, index)) {
         const auto field = string_at(L, -2);
-        auto value = value_at(L, -1);
-        if (out.size() == kSettingsCount || !setting_key(field) || !value || !valid_extra(frame, field, *value)) {
-            lua_pop(L, 2);
-            return false;
-        }
-        out.emplace(field, std::move(*value));
-        lua_pop(L, 1);
+        bool valid = false;
+        if (out.size() < kSettingsCount && setting_key(field)) core::cxx_guard(L, [&] {
+            auto value = value_at(L, -1);
+            if (value && valid_extra(frame, field, *value)) {
+                out.emplace(field, std::move(*value));
+                valid = true;
+            }
+        });
+        lua_pop(L, valid ? 1 : 2);
+        if (!valid) return false;
     }
     return true;
 }

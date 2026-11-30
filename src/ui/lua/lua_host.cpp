@@ -874,21 +874,26 @@ int lua_managed_frame_register(lua_State* L) {
     const auto id = managed_frame::id_at(L, 1);
     const auto& owner = g_caller_tag;
     lua_pushboolean(L, [&] {
-        if (id.empty() || owner.empty() || !ui.folder_dir(owner) || ui.managed_frames.size() >= managed_frame::kFramesTotal)
+        if (id.empty() || !lua_istable(L, 2) || owner.empty() || !ui.folder_dir(owner) ||
+            ui.managed_frames.size() >= managed_frame::kFramesTotal)
             return false;
-        auto key = managed_frame::key(owner, id);
-        if (ui.managed_frames.contains(key)) return false;
         const auto mine = std::count_if(ui.managed_frames.begin(), ui.managed_frames.end(),
                                        [&](const auto& entry) { return entry.second.owner == owner; });
         if (static_cast<std::size_t>(mine) >= managed_frame::kFramesPerOwner) return false;
-        managed_frame::Descriptor frame;
+        auto& kept = core::lua_keep<std::optional<managed_frame::Descriptor>>(L);
+        core::cxx_guard(L, [&] { kept.emplace().key = managed_frame::key(owner, id); });
+        auto& frame = *kept;
+        if (ui.managed_frames.contains(frame.key)) return false;
         if (!managed_frame::read_descriptor(L, 2, frame)) return false;
-        frame.id = id;
-        frame.owner = owner;
-        frame.key = key;
-        if (ui.running_tag == owner) frame.source = ui.running_file;
-        ui.managed_frames.emplace(std::move(key), std::move(frame));
-        return true;
+        bool registered = false;
+        core::cxx_guard(L, [&] {
+            frame.id = id;
+            frame.owner = owner;
+            if (ui.running_tag == owner) frame.source = ui.running_file;
+            auto key = frame.key;
+            registered = ui.managed_frames.emplace(std::move(key), std::move(frame)).second;
+        });
+        return registered;
     }());
     return 1;
 }
@@ -897,8 +902,10 @@ int lua_managed_frame_unregister(lua_State* L) {
     auto& ui = LuaUi::Impl::of(L);
     const auto id = managed_frame::id_at(L, 1);
     const auto& owner = g_caller_tag;
-    const bool removed = !id.empty() && !owner.empty() && ui.folder_dir(owner) &&
-                         ui.managed_frames.erase(managed_frame::key(owner, id)) != 0;
+    bool removed = false;
+    if (!id.empty() && !owner.empty() && ui.folder_dir(owner)) {
+        core::cxx_guard(L, [&] { removed = ui.managed_frames.erase(managed_frame::key(owner, id)) != 0; });
+    }
     lua_pushboolean(L, removed);
     return 1;
 }
@@ -921,8 +928,12 @@ managed_frame::Descriptor* managed_frame_argument(lua_State* L) {
     if (!g_caller_tag.empty()) {
         const auto id = managed_frame::id_at(L, 1);
         if (id.empty()) return nullptr;
-        const auto it = frames.find(managed_frame::key(g_caller_tag, id));
-        return it == frames.end() ? nullptr : &it->second;
+        managed_frame::Descriptor* frame = nullptr;
+        core::cxx_guard(L, [&] {
+            const auto it = frames.find(managed_frame::key(g_caller_tag, id));
+            if (it != frames.end()) frame = &it->second;
+        });
+        return frame;
     }
     std::size_t length = 0;
     const auto* key = lua_tolstring(L, 1, &length);
@@ -933,8 +944,14 @@ managed_frame::Descriptor* managed_frame_argument(lua_State* L) {
 int lua_managed_frame_settings(lua_State* L) {
     if (const auto* frame = managed_frame_argument(L)) {
         const auto& ui = LuaUi::Impl::of(L);
-        const auto* encoded = ui.get_setting(std::string(managed_frame::kSettingsPrefix) + frame->key);
-        managed_frame::push_settings(L, encoded ? managed_frame::decode_settings(*encoded, *frame) : managed_frame::Settings{});
+        core::LuaScratch<std::optional<managed_frame::Settings>> settings(L);
+        core::cxx_guard(L, [&] {
+            const auto* encoded = ui.get_setting(std::string(managed_frame::kSettingsPrefix) + frame->key);
+            if (encoded) settings->emplace(managed_frame::decode_settings(*encoded, *frame));
+        });
+        if (const auto& decoded = *settings; decoded) managed_frame::push_settings(L, *decoded);
+        else lua_newtable(L);
+        settings.release();
     } else {
         lua_pushnil(L);
     }
@@ -943,15 +960,21 @@ int lua_managed_frame_settings(lua_State* L) {
 
 int lua_managed_frame_set_settings(lua_State* L) {
     lua_pushboolean(L, [&] {
-        if (!g_caller_tag.empty()) return false;
+        if (!g_caller_tag.empty() || (!lua_istable(L, 2) && !lua_isnil(L, 2))) return false;
         const auto* frame = managed_frame_argument(L);
         if (!frame) return false;
-        managed_frame::Settings settings;
-        if (!managed_frame::read_settings(L, 2, *frame, settings)) return false;
-        const auto encoded = managed_frame::encode_settings(settings);
-        if (!encoded) return false;
-        auto& ui = LuaUi::Impl::of(L);
-        return ui.set_setting(std::string(managed_frame::kSettingsPrefix) + frame->key, *encoded);
+        auto& settings = core::lua_keep<std::optional<managed_frame::Settings>>(L);
+        core::cxx_guard(L, [&] { settings.emplace(); });
+        if (!managed_frame::read_settings(L, 2, *frame, *settings)) return false;
+        bool saved = false;
+        core::cxx_guard(L, [&] {
+            const auto encoded = managed_frame::encode_settings(*settings);
+            if (encoded) {
+                auto& ui = LuaUi::Impl::of(L);
+                saved = ui.set_setting(std::string(managed_frame::kSettingsPrefix) + frame->key, *encoded);
+            }
+        });
+        return saved;
     }());
     return 1;
 }
