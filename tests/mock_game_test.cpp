@@ -854,6 +854,35 @@ TEST_CASE("mock server: the update that says the player stopped goes out at once
     CHECK(updates.back().motion.animation == 0);
 }
 
+TEST_CASE("mock server: zoning while running, the stop is not sent at once in the new zone") {
+    // The zone line's report says the player runs; the new zone has had no update, so standing there is not a stop
+    // to send ahead of the first update's interval (GameConnection::set_send_stop_at_once).
+    ManualClock clock;
+    ConnectionOptions options = quick_options();
+    options.session.clock = clock.source();
+    Rig rig(MockConfig::standard(), options);
+    REQUIRE(rig.to_zone());
+    auto& updates = rig.server.client_updates;
+    glm::vec3 p(-90.0f, -270.0f, 4.0f);
+    rig.conn.set_speed_run(1.0f);
+    rig.conn.set_player_motion(p, 100.0f, glm::vec3(1.0f, 0.0f, 0.0f), true);
+    REQUIRE(rig.conn.request_zone_change(1, 0, glm::vec3(10.0f, 20.0f, 3.0f)));
+    REQUIRE(rig.until([&] { return rig.server.zone_entries == 2 && rig.conn.state() == ConnectionState::InZone; }));
+    REQUIRE_FALSE(updates.empty());
+    CHECK(updates.back().motion.animation == 40); // the zone line's report, running
+    clock.hold();
+    rig.step();
+    const std::size_t sent = updates.size();
+    rig.conn.set_speed_run(0.0f);
+    p.x += 1.0f;
+    rig.conn.set_player_motion(p, 100.0f, glm::vec3(0.0f), false);
+    rig.run_for(50ms);
+    CHECK(updates.size() == sent);
+    clock.advance(300ms);
+    REQUIRE(rig.until([&] { return updates.size() == sent + 1; }));
+    CHECK(updates.back().motion.animation == 0);
+}
+
 TEST_CASE("mock server: a slow walk at a high frame rate still sends OP_ClientUpdate") {
     // Each frame moves the player less than 0.01 (sneaking at hundreds of frames a second); the steps add up, and the
     // change is measured from the place last sent, not from the frame before.

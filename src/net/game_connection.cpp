@@ -1428,7 +1428,12 @@ void GameConnection::aggro_lock_toggle() {
 void GameConnection::finish_zone_in() {
     bool entered = state_ != ConnectionState::InZone;
     state_ = ConnectionState::InZone;
-    if (entered) last_position_send_ = options_.session.clock ? options_.session.clock() : Clock::now();
+    if (entered) {
+        last_position_send_ = options_.session.clock ? options_.session.clock() : Clock::now();
+        // The new zone has had no update from the player: a stop is not news there (send_stop_at_once), so zoning
+        // while running does not send one at once, ahead of the first update's interval.
+        last_sent_animation_ = 0;
+    }
     status_.clear();
     report_state_ = 1; // Cmd_report's 0xddf640, set at each zone-in (the 0x345d step)
     // ProcessGame's zone-in after a death (CEverQuest +0x39580, set by 0x531730): the death tip, once.
