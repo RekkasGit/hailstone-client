@@ -446,8 +446,15 @@ end
 local gemInfo = hs.GemInfo
 hs.GemInfo = function(win, id, info)
   info = gemInfo(win, id, info)
-  if id == "CSPW_Spell0" then info.tex, info.tooltip = testSpellIcon, "Spirit of Wolf" end
+  if id == "CSPW_Spell0" then
+    info.tex, info.tooltip, info.left = testSpellIcon, gemSpell or "Spirit of Wolf", gemRecast
+  end
   return info
+end
+local tooltip = ui.SetTooltip
+ui.SetTooltip = function(text)
+  if testSpellGemsWindow() then gemTooltip = text end
+  return tooltip(text)
 end
 local clickChild = hs.ClickChild
 hs.ClickChild = function(win, id, phase)
@@ -519,6 +526,21 @@ end
     auto book = r.centre("##book");
     CHECK(book.x == first.x + 12 * 45);
     CHECK(book.y == first.y);
+
+    r.run("gemRecast = 1400");
+    r.mouse_to(first);
+    CHECK(r.truth("gemTooltip == 'Spirit of Wolf\\nRecast in 2s'"));
+    r.run("gemRecast = 600");
+    r.s->frames(1);
+    CHECK(r.truth("gemTooltip == 'Spirit of Wolf\\nRecast in 1s'"));
+    r.run("gemSpell = 'Greater Wolf Form'");
+    r.s->frames(1);
+    CHECK(r.truth("gemTooltip == 'Greater Wolf Form\\nRecast in 1s'"));
+    r.run("gemRecast = 0");
+    r.s->frames(1);
+    CHECK(r.truth("gemTooltip == 'Greater Wolf Form'"));
+    r.run("gemSpell = nil");
+    r.mouse_to(ImVec2(1, 1));
 
     // An old saved Vertical still uses a single column of unchanged size.
     r.run("ui.SetSetting('hud.vertical.CastSpellWnd', '1')");
