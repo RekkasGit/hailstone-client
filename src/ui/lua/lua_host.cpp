@@ -42,9 +42,12 @@ namespace {
 std::optional<fs::path> inside(const fs::path& root, std::string_view given);
 
 // These stock libraries are imported by many Modern windows. Keep their compiled code per Lua state.
-constexpr std::array<std::string_view, 8> kReusableLibraries{
+constexpr std::array<std::string_view, 17> kReusableLibraries{
     "lib/theme.lua", "lib/hud.lua", "lib/widgets.lua", "lib/itemtools.lua",
     "lib/stml.lua", "lib/layout.lua", "lib/style.lua", "lib/palettes.lua",
+    "lib/items.lua", "lib/compare_lines.lua", "lib/textselect.lua", "lib/snap.lua",
+    "lib/markets.lua", "lib/dialogs_kit.lua", "lib/escape.lua", "lib/progress.lua",
+    "lib/quests_kit.lua",
 };
 
 struct CompiledLibrary {
