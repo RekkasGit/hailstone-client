@@ -8,6 +8,7 @@ local M = {}
 local BUTTONS = 12
 local ids, hits = {}, {}
 local noShadow = { 0, 0, 0, 0 }
+local noStyles, previewPanel = {}, { radius = 5 }
 local previewTiles = {}
 local colorCache, colorCount = {}, 0
 
@@ -125,7 +126,7 @@ end
 function M.tile(tile, info, bar, x, y, size, s, key, rangeCue, showEmpty)
   local empty, tex, label = info.kind == "empty", info.tex, info.label
   if empty and not showEmpty and not bar.grid then return end
-  local styles = bar.textStyles or {}
+  local styles = bar.textStyles or noStyles
   local stack = bar.counts and info.stackCount and tostring(info.stackCount)
   local textBottom = y + size
   if stack then
@@ -216,7 +217,7 @@ end
 function M.preview(bar, g, index, page, x, y, s, selectPage, keyOf, rangeCue, context)
   local w, h = g.width * s, g.height * s
   ui.PushStyleVar(ui.StyleVar.Alpha, ui.GetStyleAlpha() * bar.opacity / 100)
-  if bar.frame then T.Panel(x, y, x + w, y + h, s, { radius = 5 }) end
+  if bar.frame then T.Panel(x, y, x + w, y + h, s, previewPanel) end
   local tiles = previewTiles[index] or M.new()
   previewTiles[index] = tiles
   M.pager(g, page, x, y, w, h, s, selectPage)

@@ -1,6 +1,7 @@
 // The shipped UIs over Dear ImGui, part 2 (part 1, tests/ui_pack_windows_test.cpp, says what they cover).
 #include <doctest/doctest.h>
 
+#include "core/frame_sections.h"
 #include "platform/credentials.h"
 #include "ui_pack_session.h"
 #include "platform/window.h"
@@ -232,6 +233,60 @@ TEST_CASE("UI packs (modern): hot bar settings are read again only after a chang
     CHECK(run("return State.bar(1).enabled == true"));
     s.api.show("HotButtonWnd", false);
     CHECK(run("return State.bar(1).enabled == false"));
+}
+
+TEST_CASE("UI packs (modern): warmed hot bars and the manager keep Lua allocations bounded") {
+    test::ScratchDir scratch("ui_pack_hotbar_allocations");
+    const auto dir = scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern", dir / "modern", fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ctx(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+
+    Config config;
+    app::ActionsUi actions(config, dir / "hailstone.ini");
+    Session s(dir, "modern");
+    s.host.actions = &actions;
+    s.host.hot_buttons = &actions.hot_buttons();
+    s.lua.set_entry_scripts({"hotbar_manager.lua", "hotbuttons.lua"});
+    s.api.show("HotButtonWnd", true);
+    for (int bar = 2; bar <= 5; ++bar) s.api.show("HotButtonWnd" + std::to_string(bar), true);
+
+    namespace sections = core::frame_sections;
+    auto measure = [&](const char* mode) {
+        INFO(mode);
+        constexpr int sample_frames = 60;
+        s.frames(30);
+        sections::take();
+        sections::take_bytes();
+        s.frames(sample_frames);
+        const auto rows = sections::take_bytes();
+        sections::take();
+        REQUIRE(s.lua.load_status().errors.empty());
+        REQUIRE(s.api.replaces("HotbarManagerWindow"));
+        const auto allocation = [&](std::string_view name) {
+            const auto row = std::ranges::find_if(rows, [&](const auto& value) { return value.first == name; });
+            REQUIRE(row != rows.end());
+            return row->second;
+        };
+        CHECK(allocation("Lua window Hotbuttons") < 128 * sample_frames);
+        for (int bar = 2; bar <= 5; ++bar)
+            CHECK(allocation("Lua window Hotbuttons " + std::to_string(bar)) < 128 * sample_frames);
+        CHECK(allocation("Lua window Hotbar Manager") < 256 * sample_frames);
+    };
+    measure("gameplay");
+    s.api.show("HotbarManagerWindow", true);
+    measure("editor");
+    REQUIRE(luaL_dostring(s.lua.state(), "dofile('lib/hotbar_manager_state.lua').beginPlacement()") == LUA_OK);
+    measure("placement");
+    REQUIRE(luaL_dostring(s.lua.state(), R"lua(
+        local state = dofile('lib/hotbar_manager_state.lua')
+        state.endPlacement(true)
+        assert(dofile('lib/hotbar_manager_bindings.lua').open(1))
+        state.mode = 'bind'
+    )lua") == LUA_OK);
+    measure("bindings");
 }
 
 TEST_CASE("UI packs: clicking the target of target health bar requests and applies the new target") {

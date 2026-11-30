@@ -60,6 +60,7 @@ local geometryFields = { "scale", "gap", "count", "rows", "spinner", "anchor", "
 
 local draft, baseline, placement
 local frame, bars, globals = nil, {}, nil
+local profileNames, profileRevision
 local changed = false
 
 local function copy(t)
@@ -133,11 +134,11 @@ end
 local function loadBar(index)
   local result, authored = { textStyles = {} }, {}
   local legacy = layout.legacy(index)
-  local paging = API.hotbars.Paging and API.hotbars.Paging(index) or {}
+  local paging = layout.paging(index)
   for _, definition in ipairs(fields) do
     local key, default = definition[1], definition[2]
     local value = legacy[key]
-    if pageKey[key] then value = paging[key] end
+    if pageKey[key] then value = paging and paging[key] end
     if value == nil then value = default end
     local extended = not stock[key] and not pageKey[key] and key ~= "enabled"
     local saved = extended and ui.GetSetting(keyFor(index, key), "") or ""
@@ -163,6 +164,7 @@ end
 
 local function resetCache()
   frame, bars, globals = nil, {}, nil
+  profileNames = nil
 end
 
 -- What the bars' settings are read from (the pack's settings, the character's UI.ini, the paging rules) moves the
@@ -279,6 +281,7 @@ function State.endPlacement(keep)
     State.identify = State.selected
   else
     draft = placement.draft
+    profileNames = nil
     State.selected, State.identify = placement.selected, placement.identify
   end
   placement = nil
@@ -401,12 +404,15 @@ local function decodeBar(text)
 end
 
 function State.profileNames()
+  local revision = API.hotbars.SettingsRevision and API.hotbars.SettingsRevision()
+  if revision and profileNames and profileRevision == revision then return profileNames end
   local names = {}
   for id in ui.GetSetting(PROFILE .. "names", ""):gmatch("%x+") do
     if #id <= 64 and #id % 2 == 0 then names[#names + 1] = profileName(id) end
   end
   for name in pairs(draft.profiles) do names[#names + 1] = name end
   table.sort(names)
+  profileNames, profileRevision = names, revision
   return names
 end
 
@@ -421,6 +427,7 @@ function State.saveProfile(name)
   end
   if #names >= 32 then return false, "You can save up to 32 hotbar layouts per character." end
   draft.profiles[name] = copy(draft.bars)
+  profileNames = nil
   draft.active = name
   mark()
   return true
@@ -553,15 +560,21 @@ function State.apply(applyBindings)
   return true
 end
 
+function State.previewBasePage(index, bar)
+  local base = State.previewPages and State.previewPages[index]
+  if base then return base end
+  if State.hasDraftStart(index) then return bar.defaultPage end
+  local paging = layout.paging(index)
+  return paging and paging.basePage or bar.defaultPage
+end
+
 function State.previewPage(index, context)
   local bar = State.bar(index)
-  local base = State.previewPages and State.previewPages[index]
-  local paging = API.hotbars.Paging(index) or {}
   local io = ui.GetIO()
   return (io.shift and bar.shiftPage > 0 and bar.shiftPage) or
     (io.ctrl and bar.ctrlPage > 0 and bar.ctrlPage) or (io.alt and bar.altPage > 0 and bar.altPage) or
     (context.combat and bar.combatPage > 0 and bar.combatPage) or (context.pet and bar.petPage > 0 and bar.petPage) or
-    base or (State.hasDraftStart(index) and bar.defaultPage) or paging.basePage or bar.defaultPage
+    State.previewBasePage(index, bar)
 end
 
 function State.hasDraftStart(index)

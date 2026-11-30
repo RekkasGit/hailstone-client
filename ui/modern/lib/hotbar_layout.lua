@@ -35,7 +35,7 @@ end
 
 -- With an explicit Rows setting, distribute a partial last row across the layout if needed to draw the requested
 -- number of rows. Inherited layouts keep their exact stock columns and a partial last row.
-function L.geometry(bar, count, scale, maxW, maxH)
+function L.geometry(bar, count, scale, maxW, maxH, into)
   local size = math.floor(44 * bar.scale / 100)
   local columns, rows
   if bar.legacyColumns then
@@ -53,12 +53,13 @@ function L.geometry(bar, count, scale, maxW, maxH)
   if maxW then size = math.min(size, math.floor((maxW / scale - extraW - 2 * pad - (columns - 1) * gap) / columns)) end
   if maxH then size = math.min(size, math.floor((maxH / scale - extraH - 2 * pad - (rows - 1) * gap) / rows)) end
   size = math.max(1, size)
-  return {
-    size = size, gap = gap, cols = columns, rows = rows, count = count, balanced = not bar.legacyColumns,
-    vertical = vertical, pager = pager, left = pad + extraW, top = pad + extraH,
-    width = columns * (size + gap) - gap + extraW + 2 * pad,
-    height = rows * (size + gap) - gap + extraH + 2 * pad,
-  }
+  local result = into or {}
+  result.size, result.gap, result.cols, result.rows, result.count = size, gap, columns, rows, count
+  result.balanced, result.vertical, result.pager = not bar.legacyColumns, vertical, pager
+  result.left, result.top = pad + extraW, pad + extraH
+  result.width = columns * (size + gap) - gap + extraW + 2 * pad
+  result.height = rows * (size + gap) - gap + extraH + 2 * pad
+  return result
 end
 
 function L.cell(g, index, flipSlots, flipRows)
@@ -105,14 +106,23 @@ end
 
 -- Combat, pet ownership and target presence come from the game's current session, independently of what other
 -- HUD windows the player has open. The manager can pass isolated manual preview values to L.shown.
-local contextFrame, context
+local contextFrame, context = nil, {}
 function L.context()
   local frame = ui.GetFrameCount()
   if frame ~= contextFrame then
     contextFrame = frame
-    context = API.hotbars.Context and API.hotbars.Context() or {}
+    if API.hotbars.Context then context = API.hotbars.Context(context) end
   end
   return context
+end
+
+-- Read the current page even when another window changed it in this frame. Keep one record per bar for draw calls.
+local pagingRecords = {}
+function L.paging(index)
+  if not API.hotbars.Paging then return end
+  local into = pagingRecords[index]
+  if not into then into = {} pagingRecords[index] = into end
+  return API.hotbars.Paging(index, into)
 end
 
 function L.recordPosition(index, x, y, w, h)
