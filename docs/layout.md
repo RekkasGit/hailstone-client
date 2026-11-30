@@ -891,6 +891,9 @@ The report is posted in public, so every text in it is scrubbed:
 - every saved or played login account name becomes `<account>` (a whole word, any case);
 - the home folder (`platform::home_dir()`) becomes `~`, and its name (on Linux the system account name) `<user>`
   where it is a folder name elsewhere (`/run/media/<user>/`);
+- every saved server's address, and this login's, becomes `<server>` (the whole name, any case); `report.txt` names
+  the server by its saved name, not its address;
+- every LAN address (10/8, 172.16/12, 192.168/16, 100.64/10, 169.254/16) becomes `<lan>`, a zone or chat server's too;
 - in the logs and the crash report, the words of every chat line (`[info] chat: ...`) are taken out; the line stays.
 
 A Windows `.dmp` goes in unchanged (see above); screenshots are not touched.

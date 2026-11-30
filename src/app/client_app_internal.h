@@ -1222,6 +1222,7 @@ private:
     // The account names and home folder a report takes out of its files (BugReport::accounts, home).
     void add_private_names(BugReport& report) const;
     void report_last_crash();
+    void poll_crash_note(); // takes a crash report note's save once done, and starts the one waiting
     bool print_screen_takes_screenshot() const;
     // The spawns PlayerZoneClient::IsInvisible hides for Hide Traders and Hide Buyers (GameConnection::market_hidden),
     // gathered each frame: not drawn, named or clicked.
@@ -1587,6 +1588,8 @@ private:
     std::filesystem::path bug_capture_;              // the bug report window's screenshot (cache/), empty: none
     std::optional<BugReport> crash_report_;          // the last run's crash, as reported at this start
     std::optional<SavedBugReport> crash_saved_;      // its file; reset when the player closes the window
+    std::future<std::optional<SavedBugReport>> crash_note_saving_; // the report written again with the note
+    std::optional<std::string> crash_note_pending_;  // a note to write in once that is done
     float fps_ = 0.0f;                               // the frame rate draw_ui last had, for bug reports
     bool screenshot_this_frame_ = false; // take_screenshot() ran this frame (the key and the key map's both)
     bool overlay_loaded_ = false; // the game files read last came from a server assets folder with files

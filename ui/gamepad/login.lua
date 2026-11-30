@@ -1099,7 +1099,7 @@ local function addonsPage(v, x0, y, x1, w)
   else
     y = lines(a.whyOff, x0, y, x1) + gap
   end
-  if a.inspecting or a.status.text ~= "" then y = y + P.status(a.status, a.inspecting, x0, y, x1) + gap end
+  if a.inspecting or a.moving or a.status.text ~= "" then y = y + P.status(a.status, a.inspecting or a.moving, x0, y, x1) + gap end
 
   local o = a.offer
   if o then

@@ -261,6 +261,7 @@ void emit_addons(Out& o, const ui::AddonsView& a) {
     o.str("whyOff", a.why_off);
     o.str("link", a.link);
     o.boolean("inspecting", a.inspecting);
+    o.boolean("moving", a.moving);
     emit_status(o, a.status);
     o.str("server", a.server);
     o.table();
@@ -560,7 +561,8 @@ void emit_login(Out& o, const ui::LoginView& v) {
 //   gameFolders {path, label, live, usable} (the one in use first), gameFolderFixed, assetsDir, boxCount, boxReady,
 //   firstStart (the first-start setup: no login has gone through yet, and no saved server keeps an account),
 //   addons (docs/addons.md): open (the panel shown: hs.LoginSet "addonsOpen"), available (links can be installed;
-//     else whyOff says why), link, inspecting, status,
+//     else whyOff says why), link, inspecting, moving (files being installed or removed: Remove and the switches
+//     wait), status,
 //     server (the picked server's name), suggestions {name ("" a server's suggestion), source, text, fromServer,
 //       required} (the picked server's offered add-ons: docs/addons.md "Suggested add-ons"),
 //     offer {name, kind, version, author, description, source, page, notes, key
@@ -974,16 +976,17 @@ int LoginDo(lua_State* L) {
             ok = row && row->can_update;
             if (ok) action = A::AddonUpdate;
         } else if (what == "addonRemove") {
-            ok = row && row->group == "installed" && row->can_remove && !v.busy;
+            ok = row && row->group == "installed" && row->can_remove && !v.busy && !a.moving;
             if (ok) action = A::AddonRemove;
         } else if (what == "addonEnabled") {
-            ok = row && row->group == "installed" && row->managed && !v.busy && lua_type(L, 3) == LUA_TBOOLEAN;
+            ok = row && row->group == "installed" && row->managed && !v.busy && !a.moving &&
+                 lua_type(L, 3) == LUA_TBOOLEAN;
             if (ok) {
                 a.choice_on = lua_toboolean(L, 3) != 0;
                 action = A::AddonEnabled;
             }
         } else if (what == "addonAuto") {
-            ok = row && row->group == "installed";
+            ok = row && row->group == "installed" && !a.moving;
             if (ok) {
                 a.choice_on = lua_toboolean(L, 3) != 0;
                 action = A::AddonAuto;

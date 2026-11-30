@@ -59,6 +59,7 @@ void ClientApp::start_box_set() {
     ui::BoxSetsView& b = login_view_.box;
     const BoxSet* chosen = ui::selected_box_set(login_view_);
     if (!chosen || login_view_.box_launching || login_view_.busy) return;
+    if (addons_) addons_->wait_moves(); // an add-on install under way finishes before anything of it may load
     if (const auto missing = ui::box_missing_passwords(login_view_); !missing.empty()) {
         b.status = {"No saved password for " + join(missing) + ": save them first (Passwords).", true};
         return;
