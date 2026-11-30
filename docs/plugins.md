@@ -2137,7 +2137,9 @@ end)
   ASCII letters, digits, hyphens or underscores, starting with a letter or digit. IDs are scoped to the add-on.
   Each add-on can register 16 frames, and the UI host can list 128 in all.
 - `kind` accepts `unit`, `party`, `raid`, `list` or `cast`. The manager uses `resources` to decide which bar
-  options to offer. Choose a unique set of relevant resources when registering.
+  options to offer. Choose a unique set of relevant resources when registering, from `health`, `mana`,
+  `endurance`, `pet`, `cast`, `aggro` and `totHealth` (the bars the pack can draw). A descriptor naming any other
+  resource is refused.
 - `options` adds up to 24 inputs to the frame's Extras. `toggle` takes a boolean `value`. `integer` takes an
   integer `value` with inclusive `low` and `high` bounds. `choice` takes an `options` array of unique strings and
   a `value` from that array. `color` takes `#RRGGBB` or `#RRGGBBAA`. The corresponding settings use `extra.<key>`.

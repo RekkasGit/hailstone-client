@@ -93,6 +93,8 @@ TEST_CASE("Lua UI: managed frame registration, ownership, profiles, and source r
         assert(not ui.managed_frame_register('invalid\nkey', {title='New', kind='unit'}))
         assert(not ui.managed_frame_register('invalid', {title='New', kind='unknown'}))
         assert(not ui.managed_frame_register('invalid', {title='New', kind='unit', resources={'health', 'health'}}))
+        assert(not ui.managed_frame_register('invalid', {title='New', kind='unit', resources={'health', 'rage'}}))
+        assert(not ui.managed_frame_register('invalid', {title='New', kind='unit', resources={'Health'}}))
         assert(not ui.managed_frame_register('invalid', {title='New', kind='unit', options={
             {key='columns', label='Columns', kind='integer', low=1, high=8, value=9},
         }}))

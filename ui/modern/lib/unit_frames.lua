@@ -579,7 +579,12 @@ local function valueOf(frame, record, key)
 end
 
 local function registerAddon(desc)
-  additions[desc.key], F.resources[desc.key] = desc, desc.resources
+  -- The host refuses other resource ids; skipping them here as well keeps a bar without defaults out of the pack.
+  local resources = {}
+  for _, id in ipairs(desc.resources or {}) do
+    if colorDefaults[id] then resources[#resources + 1] = id end
+  end
+  additions[desc.key], F.resources[desc.key] = desc, resources
   resolvedPresets[desc.key] = nil
   registerSpec(desc.key)
 end

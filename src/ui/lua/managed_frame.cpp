@@ -1,6 +1,7 @@
 #include "ui/lua/managed_frame.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iomanip>
 #include <limits>
@@ -21,10 +22,12 @@ constexpr lua_Integer kIntegerLimit = 100000;
 bool alpha(unsigned char c) { return c >= 'a' && c <= 'z'; }
 bool digit(unsigned char c) { return c >= '0' && c <= '9'; }
 
+// The bars the Modern pack can draw (ui/modern/lib/unit_frames.lua, colorDefaults). Anything else would give the
+// pack a bar with no defaults, so a descriptor naming one is refused (docs/plugins.md).
+constexpr std::array<std::string_view, 7> kResourceIds{"health", "mana", "endurance", "pet", "cast", "aggro", "totHealth"};
+
 bool resource_id(std::string_view s) {
-    return !s.empty() && s.size() <= kIdLength && std::all_of(s.begin(), s.end(), [](unsigned char c) {
-        return alpha(c) || (c >= 'A' && c <= 'Z') || digit(c) || c == '-' || c == '_';
-    });
+    return std::find(kResourceIds.begin(), kResourceIds.end(), s) != kResourceIds.end();
 }
 
 bool local_id(std::string_view s) {

@@ -805,6 +805,26 @@ assert(flushes == 3, "direct frame movement still defers saving")
     for (const std::string& failure : run_modern(check)) CHECK_MESSAGE(false, failure);
 }
 
+// The host refuses a resource the pack has no bar for (managed_frame.cpp); the pack skips one all the same, so a
+// descriptor that got past it can never make the manager's bar options or preview fail.
+TEST_CASE("UI modern unit frames: an add-on frame's unknown resource is skipped") {
+    const char* check = R"lua(
+local addonKey = "addon:72616964/roster"
+ui.managed_frames = function()
+  return {{ key = addonKey, title = "Raid Roster", kind = "raid", resources = { "health", "rage" }, follow_presets = true }}
+end
+ui.managed_frame_settings = function() return {} end
+local F = dofile("lib/unit_frames.lua")
+F.Frames()
+assert(#F.resources[addonKey] == 1 and F.resources[addonKey][1] == "health", "only the known resource is kept")
+assert(F.Fields(addonKey, "Bars", "rage") == nil and F.Fields(addonKey, "Bars", "health"))
+F.BeginDraft()
+local preview = F.DraftPreview(addonKey)
+assert(preview and preview.bars.health and preview.bars.rage == nil, "the preview builds without the unknown bar")
+)lua";
+    for (const std::string& failure : run_modern(check)) CHECK_MESSAGE(false, failure);
+}
+
 // With Snap to grid on, dragging a resizable frame's corner puts its right and bottom edges on the nearest grid line,
 // or flush with the screen's edge when that is nearer, with the grid shown (lib/hud.lua over lib/snap.lua). A frame
 // that lays itself out from the drag (opts.onResize: the hot bars, whole buttons) gets the mouse's size unsnapped
