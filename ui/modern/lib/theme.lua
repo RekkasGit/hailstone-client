@@ -39,8 +39,9 @@ settings.count = settings.count or 0
 if ui.SetSetting ~= settings.set then
   local SetSetting = ui.SetSetting
   settings.set = function(key, value)
-    SetSetting(key, value)
+    local saved = SetSetting(key, value)
     if settings.seen[key] then settings.seen[key] = false end -- (read again; still counted)
+    return saved
   end
   ui.SetSetting = settings.set
 end
@@ -282,27 +283,29 @@ function T.BarReset(key)
 end
 
 -- T.Bar(key, x0, y0, x1, y1, s, fraction, color, opts)   fraction nil: an empty track
--- opts: text (left, inside), right (right, inside), center, font, noTrail, radius, alpha
+-- opts: text (left, inside), right (right, inside), center, font, noTrail, radius, alpha, fillAlpha, track, trackAlpha
 function T.Bar(key, x0, y0, x1, y1, s, fraction, color, opts)
   opts = opts or NO_OPTS
   local a = opts.alpha or 1
+  local fa = a * (opts.fillAlpha or 1)
   local h = y1 - y0
-  local rad = math.min(opts.radius and opts.radius * s or h / 2, h / 2)
-  ui.DrawRectFilled(x0, y0, x1, y1, C.inset[1], C.inset[2], C.inset[3], C.inset[4] * a, rad)
+  local rad = math.min(opts.radius and opts.radius * s or h / 2, h / 2, (x1 - x0) / 2)
+  local track = opts.track or C.inset
+  ui.DrawRectFilled(x0, y0, x1, y1, track[1], track[2], track[3], (track[4] or 1) * a * (opts.trackAlpha or 1), rad)
   if fraction then
     fraction = math.max(0, math.min(1, fraction))
     local v, t = eased(key, fraction)
     if opts.noTrail then v, t = fraction, fraction end
     local w = x1 - x0
     if t > v + 0.002 then
-      ui.DrawRectFilled(x0, y0, x0 + math.max(w * t, rad * 2), y1, 1, 0.92, 0.85, 0.55 * a, rad)
+      ui.DrawRectFilled(x0, y0, x0 + math.max(w * t, rad * 2), y1, 1, 0.92, 0.85, 0.55 * fa, rad)
     end
     if v > 0.001 then
       local fx = x0 + math.max(w * v, math.min(rad * 2, w))
       local r, g, b = color[1], color[2], color[3]
-      ui.DrawRectFilled(x0, y0, fx, y1, r * 0.62, g * 0.62, b * 0.62, a, rad)
-      ui.DrawRectFilled(x0, y0, fx, y0 + h * 0.62, r, g, b, a, rad)
-      ui.DrawRectFilled(x0 + rad * 0.5, y0 + 1, fx - rad * 0.5, y0 + math.max(1, h * 0.22), 1, 1, 1, 0.22 * a, rad)
+      ui.DrawRectFilled(x0, y0, fx, y1, r * 0.62, g * 0.62, b * 0.62, fa, rad)
+      ui.DrawRectFilled(x0, y0, fx, y0 + h * 0.62, r, g, b, fa, rad)
+      ui.DrawRectFilled(x0 + rad * 0.5, y0 + 1, fx - rad * 0.5, y0 + math.max(1, h * 0.22), 1, 1, 1, 0.22 * fa, rad)
     end
   end
   ui.DrawRect(x0, y0, x1, y1, C.ink[1], C.ink[2], C.ink[3], 0.07 * a, rad, 1)

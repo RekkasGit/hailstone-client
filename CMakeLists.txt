@@ -605,6 +605,7 @@ add_library(hailstone_engine STATIC
   src/game/option_commands.cpp
   src/game/output_file.cpp
   src/ui/lua/lua_host.cpp
+  src/ui/lua/managed_frame.cpp
   src/ui/lua/lua_gc_live.cpp
   src/ui/lua/lua_imgui.cpp
   src/ui/lua/lua_code_editor.cpp

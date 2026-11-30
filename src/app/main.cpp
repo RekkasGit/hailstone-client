@@ -356,7 +356,7 @@ void usage() {
         "                     (0 cast, 2 impact) on every model every 3 s, on their spell points, at full\n"
         "                     density and opacity\n"
         "  --ui-demo SCREEN   developer UI demo: login, servers, chars, nochars, loading, game, items,\n"
-        "                     client-chat, client-chat-expanded, or hotbar-manager\n"
+        "                     client-chat, client-chat-expanded, hotbar-manager, or unit-frames\n"
         "  --ui-scale S       UI scale (default: the display's content scale)\n"
         "  --no-audio         never open an audio device (sound settings: audio.* in hailstone.ini)\n"
         "  --validation       enable the Vulkan validation layer\n"
