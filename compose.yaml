@@ -29,6 +29,9 @@ x-linux-x64: &linux-x64
   platform: linux/amd64
   build:
     context: tools/docker
+    # No provenance attestation: it is new on each build, so the image's digest changed every time even when all of
+    # its layers came from the cache, and the MSVC image built on it (FROM by digest) installed Wine again each night.
+    provenance: false
     dockerfile: linux.Dockerfile
   environment:
     HOME: /tmp
@@ -41,6 +44,7 @@ x-linux-arm64: &linux-arm64
   platform: linux/arm64
   build:
     context: tools/docker
+    provenance: false # see linux-x64
     dockerfile: linux.Dockerfile
   environment:
     HOME: /tmp
@@ -53,6 +57,7 @@ x-msvc: &msvc
   platform: linux/amd64
   build:
     context: tools/docker
+    provenance: false # see linux-x64
     dockerfile: msvc.Dockerfile
     args:
       BASE: hailstone-compose-linux:24.04
