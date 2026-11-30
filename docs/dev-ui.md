@@ -208,6 +208,22 @@ The palette is Options > Display > Interface > Colour Palette (`palette` in `ui/
 
 ### Modern frames and dialogs
 
+#### Unit Frame Manager
+
+In Modern, open **Unit Frame Manager** from the EQ menu or a managed frame's right-click menu. Select a frame or click a bar in the preview to open its settings. Use **Arrange** to drag frames or set anchors and offsets. **Presets & Copy** can stage a preset for all eligible frames or the selected frame, and copy selected settings between frames. **Show saved layout** compares your edits with the current HUD. Use **Apply draft** to save or **Discard draft** to restore the saved settings.
+
+**Hailstone Default** restores the built-in appearance. Arrange offsets are saved separately from presets. The stock Player retains its level, class, XP, AA, and attached cast row. The stock Target retains its con, HP, Target of Target, available aggro, and effects. Under **Target → Aggro → Text slots**, **Top other threat** controls whether the customized Target shows that name when the server supplies it.
+
+Player and Party can show exact values when available. Cast can stay attached to Player or use its own movable window. Extended Targets retains its server slot actions and add-on row hooks. Add-ons can [register their own managed windows](plugins.md#unit-frame-manager), including raid rosters. Use `--ui-demo unit-frames` to try the manager with sample data offline.
+
+**Value Ledger** puts current / maximum values in a shared column. Target and Extended Targets use the percentages and threat values the client actually receives. Party resources fall back to percentages when the server sends them without a current or maximum value. **Twin Rails** uses textured side rails around health. **Glass** uses gradients and top and bottom resource strips.
+
+**Class Tiles** stacks tall, class-colored cards with centered percentages. **Combat Strip** arranges compact party cards in a row that wraps on narrower displays. **Gilded Frames** combines a gold border, blue gradient, docked effects, and Target of Target HP beside the main target health bar.
+
+Every preset includes Target of Target HP when its data is available. Under **Target → Target of Target HP**, **Layout** controls the bar position and size, **Text slots** controls the percentage and name, and **Visibility** controls whether the bar appears.
+
+Under a bar's **Layout**, use **Top edge**, **Bottom edge**, **Left of health**, or **Right of health**. Readouts can sit left of the bar, follow its fill edge, or line up in the value column. Bars that share a row keep their readouts in their own slots. **Soft gradient**, **Diagonal stripes**, and **Pips** are available under **Appearance**.
+
 #### Default layout
 
 Frames (`lib/hud.lua` `hud.Window`) are borderless and show when the game shows the window they replace (`hs.ReplaceWindow`).
