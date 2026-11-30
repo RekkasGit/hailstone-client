@@ -177,6 +177,10 @@ TEST_CASE("Lua UI: managed frame registration, ownership, profiles, and source r
         CHECK(run_in(lua, "plugin:raid", R"lua(
             local own = ui.managed_frames()
             local active = ui.managed_frame_settings('roster')
+            local registration, settings = ui.managed_frame_revision('roster')
+            assert(type(registration) == 'number' and type(settings) == 'number')
+            assert(ui.managed_frame_revision('missing') == nil)
+            assert(ui.managed_frame_revision(own[1].key) == nil)
             assert(ui.managed_frame_publish_rect('roster', 40, 100, 340, 210))
             assert(not ui.managed_frame_publish_rect(raid_key, 10, 20, 100, 100))
             assert(ui.managed_frame_rect('roster') == 40 and ui.managed_frame_rect('Player') == -10)
@@ -211,8 +215,13 @@ TEST_CASE("Lua UI: managed frame registration, ownership, profiles, and source r
         )lua");
 
         const auto snapshot = lua.capture_layout_profile_settings();
+        check_pack(lua, "registry_before, settings_before = ui.managed_frame_revision()");
         lua.set_character_settings(other_profile);
-        check_pack(lua, "assert(next(ui.managed_frame_settings(raid_key)) == nil)");
+        check_pack(lua, R"lua(
+            local registry, settings = ui.managed_frame_revision()
+            assert(registry == registry_before and settings ~= settings_before)
+            assert(next(ui.managed_frame_settings(raid_key)) == nil)
+        )lua");
         REQUIRE(lua.apply_layout_profile_settings(snapshot));
         check_pack(lua, "assert(ui.managed_frame_settings(raid_key).width == 214)");
         check_pack(lua, "assert(ui.managed_frame_set_settings(raid_key, nil)); assert(next(ui.managed_frame_settings(raid_key)) == nil)");
@@ -224,6 +233,7 @@ TEST_CASE("Lua UI: managed frame registration, ownership, profiles, and source r
             return ui.managed_frame_unregister('roster')
         )lua") == "true");
         check_pack(lua, R"lua(
+            assert(ui.managed_frame_revision() ~= registry_before)
             assert(#ui.managed_frames() == 1 and ui.managed_frame_settings(alt_key) == nil)
             assert(ui.managed_frame_rect(alt_key) == nil)
         )lua");
@@ -290,8 +300,10 @@ TEST_CASE("Lua UI: managed frame registration, ownership, profiles, and source r
         )lua");
         CHECK(reopened.run_for_test("plugin:raid", R"lua(
             local view = modern.unitFrames.GetAddon('roster')
+            assert(modern.unitFrames.GetAddon('roster') == view)
             return view and view.extra.columns == 6 and math.abs(view.extra.accent[4] - 0x88 / 255) < .0001
         )lua") == "true");
+        CHECK(reopened.run_for_test("script:alt", "return modern.unitFrames.GetAddon('roster') == nil") == "true");
         reopened.set_folders({both[1]});
         check_pack(reopened, R"lua(
             local uf = modern.unitFrames

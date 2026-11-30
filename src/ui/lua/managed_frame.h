@@ -39,6 +39,7 @@ struct Descriptor {
     bool follow_presets = true;
     std::vector<Option> options;
     std::optional<Rect> rect;
+    std::uint64_t registration = 0;
 };
 
 std::string key(std::string_view owner, std::string_view id);

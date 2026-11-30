@@ -65,25 +65,41 @@ end
 
 local function managedRow(r, w)
   local aggro = tonumber((r.aggro or ""):match("^(%d+)%%$"))
-  local entries = {
-    { id = "health", fraction = r.filled and r.raw ~= -2 and r.hp or nil },
-    { id = "mana", fraction = r.mana },
-    { id = "endurance", fraction = r.endurance },
-    { id = "aggro", fraction = aggro and math.min(100, aggro) / 100, value = r.aggro },
-  }
+  local entries = r.entries
+  if not entries then
+    entries = { { id = "health" }, { id = "mana" }, { id = "endurance" }, { id = "aggro" } }
+    r.entries, r.captions = entries, {}
+  end
+  entries[1].fraction = r.filled and r.raw ~= -2 and r.hp or nil
+  entries[2].fraction, entries[3].fraction = r.mana, r.endurance
+  entries[4].fraction, entries[4].value = aggro and math.min(100, aggro) / 100, r.aggro
   local innerWidth = math.max(1, w - addonWidth(r, w) - 10)
-  r.bars = UF.Layout(cfg, entries, innerWidth)
+  r.bars = UF.Layout(cfg, entries, innerWidth, r.bars)
   local health = r.bars.rects.health
   local status = r.raw == -3 and "Corpse" or nil
-  local readouts = {}
-  if cfg.showRoles and r.role then readouts[1] = r.role end
+  local readouts, n, changed = r.captions, 0, false
+  if cfg.showRoles and r.role then
+    n, changed = 1, readouts[1] ~= r.role
+    readouts[1] = r.role
+  end
   local headStatus = UF.HeaderStatus(cfg, status, health)
-  if headStatus then readouts[#readouts + 1] = headStatus end
+  if headStatus then
+    n = n + 1
+    changed = changed or readouts[n] ~= headStatus
+    readouts[n] = headStatus
+  end
   for _, entry in ipairs(entries) do
     local readout = UF.HeaderText(cfg, entry)
-    if readout then readouts[#readouts + 1] = readout end
+    if readout then
+      n = n + 1
+      changed = changed or readouts[n] ~= readout
+      readouts[n] = readout
+    end
   end
-  r.readouts, r.status = table.concat(readouts, "  ·  "), status
+  changed = changed or #readouts ~= n
+  for i = #readouts, n + 1, -1 do readouts[i] = nil end
+  if changed then r.readouts = table.concat(readouts, "  ·  ") end
+  r.readouts, r.status = r.readouts or "", status
   local look = r.look
   local addonName = cfg.showName and cfg.nameSlot ~= "Hidden" and look and (look.strike or look.tag)
   r.nameRow = UF.NameText(cfg, true, health) or addonName
@@ -185,11 +201,13 @@ end
 
 local ring = {}    -- (a row's outline colour, filled for each row)
 local barOpts = {} -- (T.Bar's options, filled for each bar: T.Bar keeps nothing of them)
+local managedUnit = {}
 
 local function drawManagedRow(r, look, x, y, w, s, alpha)
   local ids = IDS[r.n + 1]
   local font = cfg.textSize == "Large" and T.font.normal or cfg.textSize == "Small" and T.font.tiny or T.font.small
-  local unit = { name = not r.nameRow and r.name or nil, status = r.status, conColor = r.con, alpha = alpha }
+  local unit = managedUnit
+  unit.name, unit.status, unit.conColor, unit.alpha = not r.nameRow and r.name or nil, r.status, r.con, alpha
   local nameColor = (r.filled and (UF.NameColor(cfg, unit) or cfg.textColor)) or C.faint
   local inset = 5 * s
   if r.rowHead > 0 then

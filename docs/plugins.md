@@ -2035,8 +2035,20 @@ local registered = ui.managed_frame_register and ui.managed_frame_register(id, {
     },
 })
 
+local defaults = {}
+local frame, last_registration, last_settings = defaults
 ui.window('MyAddon Raid Roster', function()
-    local frame = registered and ui.managed_frame_settings(id) or {}
+    if registered then
+        if ui.managed_frame_revision then
+            local registration, settings = ui.managed_frame_revision(id)
+            if registration ~= last_registration or settings ~= last_settings then
+                frame = registration and ui.managed_frame_settings(id) or defaults
+                last_registration, last_settings = registration, settings
+            end
+        else
+            frame = ui.managed_frame_settings(id) or defaults
+        end
+    end
     if frame.hidden then return end
     local group_labels = frame['extra.group-labels'] ~= false
     local sort = frame['extra.sort'] or 'Group'
@@ -2065,6 +2077,9 @@ end)
 - `ui.managed_frame_settings(id)` returns a fresh, flat table of saved settings, with an empty table for the
   untouched layout and `nil` if the frame is inactive. Settings are character-specific and travel with named
   layout profiles. Missing extra fields use the defaults in the descriptor.
+- `ui.managed_frame_revision(id)` returns the active registration's identifier (or `nil`) and the current
+  UI settings revision. Keep the settings table until either value changes. Switching characters or layout
+  profiles changes the settings revision. The no-argument form also returns a revision for the registry.
 - `ui.managed_frame_unregister(id)` immediately removes a frame from the manager and returns true if it was active.
   Script reload and add-on unload also remove their registrations. Saved preferences return when the same add-on
   registers the same ID again.

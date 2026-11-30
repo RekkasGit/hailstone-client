@@ -10,6 +10,8 @@ local modes = { "Design", "Arrange", "Presets & Copy" }
 local tabs = { "Layout", "Appearance", "Text slots", "Visibility" }
 local states = { "Full party", "Low health", "Out of range", "Casting", "Server data unavailable" }
 local copySections = { "Health appearance", "Frame colors", "Text slots" }
+local scope = { "All eligible frames", "This frame" }
+local empty = {}
 local searchCategories = { "Layout", "Appearance", "Visibility", "Extras", "Shared", "Position" }
 local textFields = {
   showName = true, nameInside = true, showStatus = true, showRoles = true, showClass = true,
@@ -111,10 +113,10 @@ local function combo(id, value, options, caption)
   return picked
 end
 
-local function panel(id, width, height, draw, shaded)
+local function panel(id, width, height, draw, shaded, ...)
   if shaded then ui.PushStyleColor(ui.Col.ChildBg, C.panel[1], C.panel[2], C.panel[3], 0.55) end
   local show = ui.BeginChild(id, width, height, true)
-  if show then draw() end
+  if show then draw(...) end
   ui.EndChild()
   if shaded then ui.PopStyleColor() end
 end
@@ -159,6 +161,7 @@ local function extraTab(row, element)
   return "Visibility"
 end
 
+local fieldColors = setmetatable({}, { __mode = "k" })
 local function field(row, resource, s)
   local key = resource and resource .. "." .. row.key or row.key
   local val = UF.DraftValue(E.frame, key)
@@ -183,7 +186,12 @@ local function field(row, resource, s)
       if key == "linkColors" then options, caption = UF.ColorTargets(E.frame), frameLabel end
       value = combo(id, val, options, caption)
     elseif row.kind == "color" then
-      local rgb = UF.Color(val)
+      local rgb = fieldColors[row]
+      if not rgb or rgb.value ~= val then
+        rgb = UF.Color(val)
+        rgb.value = val
+        fieldColors[row] = rgb
+      end
       local r, g, b, changed = ui.ColorEdit3(id, rgb[1], rgb[2], rgb[3])
       if changed then
         value = string.format("#%02x%02x%02x", math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5)) .. val:sub(8)
@@ -197,10 +205,10 @@ local function field(row, resource, s)
   end
 end
 
-local function fields(frame, category, resource, predicate, s)
+local function fields(frame, category, resource, predicate, s, ...)
   local count = 0
-  for _, row in ipairs(UF.Fields(frame, category, resource) or {}) do
-    if not predicate or predicate(row) then
+  for _, row in ipairs(UF.Fields(frame, category, resource) or empty) do
+    if not predicate or predicate(row, ...) then
       count = count + 1
       field(row, resource, s)
     end
@@ -208,16 +216,33 @@ local function fields(frame, category, resource, predicate, s)
   return count
 end
 
+local elementLists = setmetatable({}, { __mode = "k" })
+local function elementsFor(frame)
+  local resources = UF.resources[frame]
+  local elements = elementLists[resources]
+  if elements then return elements end
+  elements = { "Frame" }
+  for _, id in ipairs(resources) do elements[#elements + 1] = id end
+  for _, row in ipairs(UF.Fields(frame, "Extras") or empty) do
+    if isEffect(row.key) then elements[#elements + 1] = "Effects"; break end
+  end
+  elementLists[resources] = elements
+  return elements
+end
+
+local function frameTextField(row, tab) return (textFields[row.key] == true) == (tab == "Text slots") end
+local function barField(row, tab) return (barTab[row.key] or "Appearance") == tab end
+local function sharedAppearance(row)
+  return row.key ~= "order" and row.key ~= "lowOutline" and row.key ~= "valueColumnWidth"
+end
+local function fieldNamed(row, key) return row.key == key end
+local function componentField(row, frame, element, tab)
+  return extraElement(frame, row.key) == element and extraTab(row, element) == tab
+end
+
 local function design(s)
   local frame, element, tab = E.frame, E.element, E.tab
-  local elements = { "Frame" }
-  for _, id in ipairs(UF.resources[frame]) do elements[#elements + 1] = id end
-  for _, row in ipairs(UF.Fields(frame, "Extras") or {}) do
-    if isEffect(row.key) then
-      elements[#elements + 1] = "Effects"
-      break
-    end
-  end
+  local elements = elementsFor(frame)
   local valid = false
   for _, id in ipairs(elements) do if id == element then valid = true; break end end
   if not valid then
@@ -233,37 +258,29 @@ local function design(s)
   local count = 0
   if element == "Frame" then
     if tab == "Text slots" or tab == "Appearance" then
-      count = fields(frame, "Appearance", nil, function(row)
-        return (textFields[row.key] == true) == (tab == "Text slots")
-      end, s)
+      count = fields(frame, "Appearance", nil, frameTextField, s, tab)
     else
       count = fields(frame, tab, nil, nil, s)
     end
   elseif element ~= "Effects" then
-    count = fields(frame, "Bars", element, function(row)
-      return (barTab[row.key] or "Appearance") == tab
-    end, s)
+    count = fields(frame, "Bars", element, barField, s, tab)
     if tab == "Appearance" then
       ui.SeparatorText("Shared tracks and health")
-      count = count + fields(frame, "Shared", nil, function(row)
-        return row.key ~= "order" and row.key ~= "lowOutline" and row.key ~= "valueColumnWidth"
-      end, s)
+      count = count + fields(frame, "Shared", nil, sharedAppearance, s)
     elseif tab == "Layout" then
-      count = count + fields(frame, "Shared", nil, function(row) return row.key == "order" end, s)
+      count = count + fields(frame, "Shared", nil, fieldNamed, s, "order")
       local placement = UF.DraftValue(frame, element .. ".place")
       if placement == "Left of health" or placement == "Right of health" then
-        count = count + fields(frame, "Layout", nil, function(row) return row.key == "healthSideWidth" end, s)
+        count = count + fields(frame, "Layout", nil, fieldNamed, s, "healthSideWidth")
       end
     elseif tab == "Text slots" then
-      count = count + fields(frame, "Appearance", nil, function(row) return row.key == "textColor" end, s)
-      count = count + fields(frame, "Shared", nil, function(row) return row.key == "valueColumnWidth" end, s)
+      count = count + fields(frame, "Appearance", nil, fieldNamed, s, "textColor")
+      count = count + fields(frame, "Shared", nil, fieldNamed, s, "valueColumnWidth")
     elseif tab == "Visibility" and element == "health" then
-      count = count + fields(frame, "Shared", nil, function(row) return row.key == "lowOutline" end, s)
+      count = count + fields(frame, "Shared", nil, fieldNamed, s, "lowOutline")
     end
   end
-  count = count + fields(frame, "Extras", nil, function(row)
-    return extraElement(frame, row.key) == element and extraTab(row, element) == tab
-  end, s)
+  count = count + fields(frame, "Extras", nil, componentField, s, frame, element, tab)
   if count == 0 then ui.TextDisabled("No settings in this section.") end
 end
 
@@ -272,13 +289,13 @@ local function arrange(s)
   ui.Separator()
   fields(E.frame, "Position", nil, nil, s)
   if ui.Button("Reset arrangement###uf-reset-position") then
-    for _, row in ipairs(UF.Fields(E.frame, "Position") or {}) do UF.EditDraft(E.frame, row.key, row.value) end
+    for _, row in ipairs(UF.Fields(E.frame, "Position") or empty) do UF.EditDraft(E.frame, row.key, row.value) end
     E.feedback, E.savedPreview = nil, false
   end
 end
 
+local copySources, sourceFrame, sourceFrames = {}
 local function presets(frames, s)
-  local scope = { "All eligible frames", "This frame" }
   E.scope = E.scope or scope[1]
   ui.Text("Preset targets")
   ui.SetNextItemWidth(-1)
@@ -291,8 +308,11 @@ local function presets(frames, s)
   end
   ui.Spacing()
   ui.SeparatorText("Copy a section")
-  local sources = {}
-  for _, id in ipairs(frames) do if id ~= E.frame then sources[#sources + 1] = id end end
+  if sourceFrame ~= E.frame or sourceFrames ~= frames then
+    copySources, sourceFrame, sourceFrames = {}, E.frame, frames
+    for _, id in ipairs(frames) do if id ~= E.frame then copySources[#copySources + 1] = id end end
+  end
+  local sources = copySources
   E.copyFrom = E.copyFrom or sources[1]
   E.copySection = E.copySection or copySections[1]
   ui.Text("Copy from")
@@ -398,7 +418,8 @@ local function previewGroup(frame, c, width, s, stock, castDock)
   cardW = math.max(1, cardW)
   local padding = c.padding
   local rootW = cardW * cols + (cols - 1) * c.gap * s
-  local group = { id = frame, c = c, width = rootW, cards = cards, columns = cols, stock = stock, gap = c.gap * s }
+  local group = { id = frame, c = c, width = rootW, cards = cards, columns = cols, stock = stock, gap = c.gap * s,
+    hits = {}, panel = {} }
   if c.hidden then group.height = 48 * s; return group end
 
   local maxRows = #samples
@@ -451,11 +472,27 @@ local function previewGroup(frame, c, width, s, stock, castDock)
       local cardH = math.max(mainHeight + 2 * padding + above + below, c.rowHeight or 0) * s
       local row = c.fillDown and (i - 1) % rowCount + 1 or (i - 1) // cols + 1
       local col = c.fillDown and (i - 1) // rowCount or (i - 1) % cols
-      cards[#cards + 1] = { sample = sample, health = health, status = status, headerName = headerName,
+      local alpha = out and c.rangeBehavior == "fade" and (c.rangeOpacity or 55) / 100 or 1
+      local key = "unit.preview." .. (E.savedPreview and "saved." or "draft.") .. frame .. "." .. i
+      local card = { sample = sample, health = health, status = status, headerName = headerName,
         headerStatus = headerStatus, headerValue = headerValue, cast = castLayout, bars = bars, header = header, badge = badge,
         totName = totName, aggroTop = aggroTop,
         icons = icons, above = above, side = side, below = below, h = cardH, w = cardW, i = i, row = row, col = col,
-        alpha = out and c.rangeBehavior == "fade" and (c.rangeOpacity or 55) / 100 or 1 }
+        alpha = alpha, key = key, hits = {},
+        unit = { name = sample.name, status = status, classColor = sample.tint, conColor = sample.tint, alpha = alpha } }
+      if stock and frame == "Player" and health then
+        card.stockHealthId = key .. ".stock-health"
+        card.stockHealth = {
+          center = health.current and string.format("%s/%s", health.current == 5893 and "5,893" or tostring(health.current), "5,893") or nil,
+          right = string.format("%d%%", math.floor(health.fraction * 100)), font = T.font.tiny, noTrail = true,
+        }
+      end
+      if stock and (frame == "Target" or frame == "Player") then
+        card.stockPanel = { glow = frame == "Target" and sample.tint or nil }
+      elseif alpha < 1 then
+        card.faded = setmetatable({ opacity = c.opacity * alpha }, { __index = c })
+      end
+      cards[#cards + 1] = card
       rows[row] = math.max(rows[row] or 0, cardH)
     end
   end
@@ -475,16 +512,22 @@ local function previewGroup(frame, c, width, s, stock, castDock)
   return group
 end
 
-local function previewHit(frame, card, id, x, y, w, h, bounds)
+local function previewHit(group, card, id, x, y, w, h, bounds)
   local left, top = math.max(x, bounds[1]), math.max(y, bounds[2])
   local right, bottom = math.min(x + w, bounds[3]), math.min(y + h, bounds[4])
   if right <= left or bottom <= top then return false, false end
   ui.SetCursorScreenPos(left, top)
-  local clicked = ui.InvisibleButton("##uf-preview-" .. frame .. "-" .. card .. "-" .. id,
-    right - left, bottom - top, ui.ButtonFlags.EnableNav)
+  local hits = card and card.hits or group.hits
+  local key = hits[id]
+  if not key then
+    key = "##uf-preview-" .. group.id .. "-" .. (card and card.i or 0) .. "-" .. id
+    hits[id] = key
+  end
+  local clicked = ui.InvisibleButton(key, right - left, bottom - top, ui.ButtonFlags.EnableNav)
   return clicked, ui.IsItemHovered()
 end
 
+local previewIcon = { radius = 3 }
 local function previewEffects(group, card, x, y, stacksY, s, bounds)
   local c, icons = group.c, card.icons
   if icons.h == 0 then return end
@@ -503,7 +546,7 @@ local function previewEffects(group, card, x, y, stacksY, s, bounds)
       if type(tex) ~= "userdata" then tex = nil end
     end
     local size = icons.size * s
-    T.Icon(ix, iy, size, s, tex, u0, v0, u1, v1, ring, { radius = 3 })
+    T.Icon(ix, iy, size, s, tex, u0, v0, u1, v1, ring, previewIcon)
     if not tex then
       local m = size / 2
       ui.DrawCircleFilled(ix + m, iy + m, m * 0.72, ring[1] * 0.36, ring[2] * 0.48, ring[3] * 0.65, 1)
@@ -514,36 +557,38 @@ local function previewEffects(group, card, x, y, stacksY, s, bounds)
       T.Text(ix + size / 2, iy + size - 11 * s, icon.time .. "s", C.text, T.font.tiny, "center")
     end
     if E.mode == "Design" then
-      local clicked, hovered = previewHit(group.id, card.i, "effect-" .. i, ix, iy, size, size, bounds)
+      local clicked, hovered = previewHit(group, card, "effect-" .. i, ix, iy, size, size, bounds)
       if clicked then choose(group.id, "Effects") end
       if hovered and c.showAuraTooltips then ui.SetTooltip("Sample " .. (icon.good and "buff" or "detrimental")) end
     end
   end
 end
 
+local noTrail = { noTrail = true }
+local stockCast = { text = "Purifying Rhythms", right = "2.4s", font = T.font.tiny, noTrail = true }
+
+local function shortMeter(id, caption, percentage, left, right, y, s, fraction, color)
+  T.Text(left, y, caption, C.muted, T.font.tiny)
+  T.Text(right, y, percentage, C.text, T.font.tiny, "right")
+  T.Bar(id, left, y + 13 * s, right, y + 18 * s, s, fraction, color, noTrail)
+end
+
 local function playerFooter(group, card, y, fullX, fullW, s, castDock)
   local c = group.c
-  local function shortMeter(id, caption, left, right, fraction, color)
-    T.Text(left, y, caption, C.muted, T.font.tiny)
-    T.Text(right, y, string.format("%.1f%%", fraction * 100), C.text, T.font.tiny, "right")
-    T.Bar("unit.preview." .. id, left, y + 13 * s, right, y + 18 * s, s, fraction, color, { noTrail = true })
-  end
   if c.showXp or c.showAA then
     local split = fullX + fullW * 0.63
-    if c.showXp then shortMeter("xp", "XP", fullX, c.showAA and split - 4 * s or fullX + fullW, 0.73, C.xp) end
-    if c.showAA then shortMeter("aa", "AA", c.showXp and split + 4 * s or fullX, fullX + fullW, 0.24, C.aa) end
+    if c.showXp then shortMeter("unit.preview.xp", "XP", "73.0%", fullX, c.showAA and split - 4 * s or fullX + fullW, y, s, 0.73, C.xp) end
+    if c.showAA then shortMeter("unit.preview.aa", "AA", "24.0%", c.showXp and split + 4 * s or fullX, fullX + fullW, y, s, 0.24, C.aa) end
     y = y + 22 * s
   end
   if card.cast then
     local castH = card.cast.height * s
     if group.stockCast then
-      T.Bar("unit.preview.stock-cast", fullX, y, fullX + fullW, y + castH, s, 0.69, C.cast, {
-        text = "Purifying Rhythms", right = "2.4s", font = T.font.tiny, noTrail = true,
-      })
+      T.Bar("unit.preview.stock-cast", fullX, y, fullX + fullW, y + castH, s, 0.69, C.cast, stockCast)
     else
       Cast.Draw(castDock, card.cast, fullX, y, s, "unit.preview.attached-cast")
     end
-    return { x = fullX, y = y, w = fullW, h = castH }
+    return fullX, y, fullW, castH
   end
 end
 
@@ -559,18 +604,16 @@ local function previewCard(group, card, x, y, s, bounds, castDock)
   if frame == "Target" and not group.stock and c.showCon and c.conOutline ~= false then
     highlight = highlight or sample.tint
   end
-  local unit = { name = sample.name, status = card.status, classColor = sample.tint, conColor = sample.tint, alpha = card.alpha }
+  local unit = card.unit
 
-  if group.stock and (frame == "Player" or frame == "Target") then
-    T.Panel(x, y, x + width, y + card.h, s, { glow = frame == "Target" and sample.tint or nil })
+  if card.stockPanel then
+    T.Panel(x, y, x + width, y + card.h, s, card.stockPanel)
     if highlight then
       ui.DrawRect(x, y, x + width, y + card.h, highlight[1], highlight[2], highlight[3], 0.84, 5 * s, 1)
     end
-  elseif card.alpha < 1 then
-    local faded = setmetatable({ opacity = c.opacity * card.alpha }, { __index = c })
-    UF.Panel(faded, x, y, width, card.h, s, highlight and { highlight = highlight } or nil)
   else
-    UF.Panel(c, x, y, width, card.h, s, highlight and { highlight = highlight } or nil)
+    group.panel.highlight = highlight
+    UF.Panel(card.faded or c, x, y, width, card.h, s, group.panel)
   end
 
   if card.badge > 0 then
@@ -609,7 +652,7 @@ local function previewCard(group, card, x, y, s, bounds, castDock)
   end
 
   local barsY = by + card.header * s
-  local key = "unit.preview." .. (E.savedPreview and "saved." or "draft.") .. frame .. "." .. card.i
+  local key = card.key
   if frame == "Cast" then Cast.Draw(c, card.bars, bx, barsY, s, key)
   else UF.Draw(c, card.bars, bx, barsY, s, key, unit) end
   if group.stock and frame == "Player" then
@@ -618,10 +661,7 @@ local function previewCard(group, card, x, y, s, bounds, castDock)
       local hp = card.health
       local left, top, right = bx + box.x * s, barsY + box.y * s, bx + (box.x + box.w) * s
       ui.PushClipRect(left, top, right, top + box.h * s, true)
-      T.Bar(key .. ".stock-health", left, top, right, top + box.h * s, s, hp.fraction, C.hp, {
-        center = hp.current and string.format("%s/%s", hp.current == 5893 and "5,893" or tostring(hp.current), "5,893") or nil,
-        right = string.format("%d%%", math.floor(hp.fraction * 100)), font = T.font.tiny, noTrail = true,
-      })
+      T.Bar(card.stockHealthId, left, top, right, top + box.h * s, s, hp.fraction, C.hp, card.stockHealth)
       ui.PopClipRect()
     end
   end
@@ -630,7 +670,7 @@ local function previewCard(group, card, x, y, s, bounds, castDock)
       local row = card.bars.rows[i]
       local r, id = row.rect, row.entry.id
       local xx, yy, ww, hh = bx + r.x * s, barsY + (r.y + (card.bars.heading or 0)) * s, r.w * s, r.h * s
-      local clicked, hovered = previewHit(frame, card.i, id, xx, yy, ww, hh, bounds)
+      local clicked, hovered = previewHit(group, card, id, xx, yy, ww, hh, bounds)
       if clicked then choose(frame, id) end
       if hovered then
         local tooltip = elementLabel(id)
@@ -643,7 +683,7 @@ local function previewCard(group, card, x, y, s, bounds, castDock)
         ui.DrawRect(xx, yy, xx + ww, yy + hh, C.accent[1], C.accent[2], C.accent[3], 0.83, 2 * s, 1)
       end
       if r.valueX and row.caption then
-        local textClick, textHover = previewHit(frame, card.i, id .. "-readout", bx + r.valueX * s, yy, r.valueWidth * s, hh, bounds)
+        local textClick, textHover = previewHit(group, card, id .. "-readout", bx + r.valueX * s, yy, r.valueWidth * s, hh, bounds)
         if textClick then choose(frame, id); E.tab = "Text slots" end
         if textHover then ui.SetTooltip(elementLabel(id) .. " readout") end
       end
@@ -651,9 +691,9 @@ local function previewCard(group, card, x, y, s, bounds, castDock)
   end
   local endY = barsY + card.bars.height * s + 3 * s
   if frame == "Player" then
-    local cast = playerFooter(group, card, endY, x + pad, width - 2 * pad, s, castDock)
-    if cast and E.mode == "Design" then
-      local clicked, hovered = previewHit(frame, card.i, "attached-cast", cast.x, cast.y, cast.w, cast.h, bounds)
+    local castX, castY, castW, castH = playerFooter(group, card, endY, x + pad, width - 2 * pad, s, castDock)
+    if castX and E.mode == "Design" then
+      local clicked, hovered = previewHit(group, card, "attached-cast", castX, castY, castW, castH, bounds)
       if clicked then choose("Cast", "cast") end
       if hovered then ui.SetTooltip("Cast") end
     end
@@ -665,7 +705,7 @@ local function previewCard(group, card, x, y, s, bounds, castDock)
       label = T.Fit(label, width, T.font.tiny)
       T.Text(bx, endY, label, C.muted, T.font.tiny, "left", card.alpha)
       if E.mode == "Design" then
-        local clicked, hovered = previewHit(frame, card.i, "totHealth-name", bx, endY,
+        local clicked, hovered = previewHit(group, card, "totHealth-name", bx, endY,
           math.min(width, T.TextSize(label, T.font.tiny)), 15 * s, bounds)
         if clicked then choose(frame, "totHealth", "Text slots") end
         if hovered then ui.SetTooltip("Target of Target: " .. card.totName) end
@@ -680,12 +720,12 @@ local function previewCard(group, card, x, y, s, bounds, castDock)
   previewEffects(group, card, x, y, by, s, bounds)
 end
 
-local function drawPreviewGroup(group, s, bounds, castDock)
-  local frame, x, y = group.id, group.x, group.y
+local function drawPreviewGroup(group, s, bounds, castDock, originX, originY)
+  local frame, x, y = group.id, group.x + originX, group.y + originY
   local focus = E.frame == frame
   local a = C.accent
   local title = T.Fit(frameLabel(frame), math.max(1, group.width - 14 * s), T.font.small)
-  local clicked, hovered = previewHit(frame, 0, "Frame", x, y, group.width, 23 * s, bounds)
+  local clicked, hovered = previewHit(group, nil, "Frame", x, y, group.width, 23 * s, bounds)
   local arranging = E.mode == "Arrange" and not E.savedPreview
   if clicked then choose(frame, "Frame") end
   if arranging and ui.IsItemActive() and ui.IsMouseDown(0) then
@@ -720,9 +760,8 @@ local function drawPreviewGroup(group, s, bounds, castDock)
   end
 end
 
-local function scene(s)
-  local width = math.max(1, (ui.GetContentRegionAvail()))
-  local x, y = ui.GetCursorScreenPos()
+local function buildScene(width, s, frames)
+  local x, y = 0, 0
   local gap, edge = 9 * s, 11 * s
   local pair = width >= 255 * s
   local half = math.max(1, (width - edge * 2 - gap) * (pair and 0.5 or 1) + (pair and 0 or gap))
@@ -776,7 +815,7 @@ local function scene(s)
   else
     for _, frame in ipairs({ "Party", "Cast", "Extended Targets" }) do nextY = line({ frame }, nextY) end
   end
-  for _, id in ipairs(UF.Frames()) do
+  for _, id in ipairs(frames) do
     if not layouts[id] then nextY = line({ id }, nextY) end
   end
   local height = nextY - y + edge - gap
@@ -805,6 +844,23 @@ local function scene(s)
   end
   for _, group in ipairs(order) do position(group, {}) end
 
+  return { order = order, fit = fit, height = height, castDock = attached and cast or nil, bounds = {} }
+end
+
+local previewScene
+local function scene(s, frames)
+  local width = math.max(1, (ui.GetContentRegionAvail()))
+  local x, y = ui.GetCursorScreenPos()
+  local revision = UF.PreviewRevision()
+  local board = previewScene
+  if not board or board.width ~= width or board.scale ~= s or board.revision ~= revision
+      or board.sample ~= E.sample or board.showSaved ~= E.savedPreview then
+    board = buildScene(width, s, frames)
+    board.width, board.scale, board.revision = width, s, revision
+    board.sample, board.showSaved = E.sample, E.savedPreview
+    previewScene = board
+  end
+  local height, fit = board.height, board.fit
   local inset, ink = C.inset, C.ink
   ui.DrawRectFilled(x, y, x + width, y + height, inset[1], inset[2], inset[3], 0.72, 6 * s)
   ui.DrawRect(x, y, x + width, y + height, ink[1], ink[2], ink[3], 0.13, 6 * s, 1)
@@ -815,15 +871,16 @@ local function scene(s)
   for gy = y + step, y + height - 1, step do
     ui.DrawLine(x + 1, gy, x + width - 1, gy, ink[1], ink[2], ink[3], 0.045, 1)
   end
-  local bounds = { x + 1, y + 1, x + width - 1, y + height - 1 }
+  local bounds = board.bounds
+  bounds[1], bounds[2], bounds[3], bounds[4] = x + 1, y + 1, x + width - 1, y + height - 1
   ui.PushClipRect(bounds[1], bounds[2], bounds[3], bounds[4], true)
-  for _, group in ipairs(order) do drawPreviewGroup(group, fit, bounds, attached and cast or nil) end
+  for _, group in ipairs(board.order) do drawPreviewGroup(group, fit, bounds, board.castDock, x, y) end
   ui.PopClipRect()
   ui.SetCursorScreenPos(x, y)
   ui.Dummy(width, height)
 end
 
-local function preview(s, previewHeight)
+local function preview(s, frames, previewHeight)
   local Cw = ui.GetContentRegionAvail()
   ui.Text("HUD preview")
   local width = math.min(190 * s, Cw)
@@ -838,7 +895,7 @@ local function preview(s, previewHeight)
   ui.SameLine()
   ui.TextDisabled(E.savedPreview and "Saved layout" or "Draft")
   if E.sample == "Server data unavailable" then ui.TextWrapped("Exact server values use the configured fallback.") end
-  panel("##uf-board-scroll", 0, previewHeight or 0, function() scene(s) end, false)
+  panel("##uf-board-scroll", 0, previewHeight or 0, scene, false, s, frames)
 end
 
 local function frameTree(frames, s, wide)
@@ -882,52 +939,77 @@ local function searchMatch(query, label)
   return true
 end
 
-local function searchResults(frames, query, s)
-  ui.SeparatorText("Matching settings")
-  local count = 0
-  local function search(frame, category, element, rows)
+local searchCache, searchFrames, searchQuery
+local function matchingSettings(frames, query)
+  if searchFrames == frames and searchQuery == query then return searchCache end
+  local matches = {}
+  local function search(frame, category, element)
+    local rows = UF.Fields(frame, category, element) or empty
     for _, row in ipairs(rows) do
       local component = element or (category == "Extras" and extraElement(frame, row.key) or "Frame")
       local name = frameLabel(frame) .. " / " .. elementLabel(component) .. " / " .. row.label
       if searchMatch(query, name) then
-        count = count + 1
-        ui.PushID("hit-" .. frame .. "-" .. (element or category) .. "-" .. row.key)
-        ui.TextWrapped(name)
-        if ui.Button("Go to setting") then
-          local tab = category
-          if category == "Position" then E.mode, tab = "Arrange", "Layout"
-          else
-            E.mode = "Design"
-            if category == "Bars" then tab = barTab[row.key] or "Appearance" end
-            if category == "Appearance" and textFields[row.key] then tab = "Text slots" end
-            if category == "Extras" then tab = extraTab(row, component) end
-            if category == "Shared" then
-              component = UF.resources[frame][1] or "Frame"
-              tab = row.key == "order" and "Layout" or row.key == "valueColumnWidth" and "Text slots" or "Appearance"
-            end
-          end
-          choose(frame, component, tab)
-          E.search = ""
-        end
-        local before = E.frame
-        E.frame = frame
-        field(row, element, s)
-        E.frame = before
-        ui.PopID()
-        if E.search == "" then return true end
+        matches[#matches + 1] = { frame = frame, category = category, element = element,
+          component = component, row = row, name = name, id = "hit-" .. frame .. "-" .. (element or category) .. "-" .. row.key }
       end
     end
-    return false
   end
   for _, frame in ipairs(frames) do
-    for _, id in ipairs(UF.resources[frame]) do
-      if search(frame, "Bars", id, UF.Fields(frame, "Bars", id) or {}) then return end
-    end
-    for _, category in ipairs(searchCategories) do
-      if search(frame, category, nil, UF.Fields(frame, category) or {}) then return end
-    end
+    for _, id in ipairs(UF.resources[frame]) do search(frame, "Bars", id) end
+    for _, category in ipairs(searchCategories) do search(frame, category) end
   end
-  if count == 0 then ui.TextDisabled("No matching settings.") end
+  searchCache, searchFrames, searchQuery = matches, frames, query
+  return matches
+end
+
+local function searchResults(frames, query, s)
+  ui.SeparatorText("Matching settings")
+  local matches = matchingSettings(frames, query)
+  for _, hit in ipairs(matches) do
+    local frame, category, component, row = hit.frame, hit.category, hit.component, hit.row
+    ui.PushID(hit.id)
+    ui.TextWrapped(hit.name)
+    if ui.Button("Go to setting") then
+      local tab = category
+      if category == "Position" then E.mode, tab = "Arrange", "Layout"
+      else
+        E.mode = "Design"
+        if category == "Bars" then tab = barTab[row.key] or "Appearance" end
+        if category == "Appearance" and textFields[row.key] then tab = "Text slots" end
+        if category == "Extras" then tab = extraTab(row, component) end
+        if category == "Shared" then
+          component = UF.resources[frame][1] or "Frame"
+          tab = row.key == "order" and "Layout" or row.key == "valueColumnWidth" and "Text slots" or "Appearance"
+        end
+      end
+      choose(frame, component, tab)
+      E.search = ""
+    end
+    local before = E.frame
+    E.frame = frame
+    field(row, hit.element, s)
+    E.frame = before
+    ui.PopID()
+    if E.search == "" then return end
+  end
+  if #matches == 0 then ui.TextDisabled("No matching settings.") end
+end
+
+local function inspector(frames, query, s)
+  ui.Text(frameLabel(E.frame))
+  ui.Separator()
+  if query ~= "" then searchResults(frames, query, s)
+  elseif E.mode == "Arrange" then arrange(s)
+  elseif E.mode == "Presets & Copy" then presets(frames, s)
+  else design(s) end
+end
+
+local function stacked(frames, query, s, height)
+  frameTree(frames, s, false)
+  ui.Separator()
+  if query ~= "" then inspector(frames, query, s); ui.Separator() end
+  preview(s, frames, math.max(120 * s, math.min(height * 0.61, 300 * s)))
+  if query == "" then ui.Separator(); inspector(frames, query, s) end
 end
 
 local function draw(s)
@@ -954,32 +1036,17 @@ local function draw(s)
   local _, remaining = ui.GetContentRegionAvail()
   local height = math.max(65 * s, remaining - 42 * s)
   local query = E.search:lower():match("^%s*(.-)%s*$")
-  local function inspector()
-    ui.Text(frameLabel(E.frame))
-    ui.Separator()
-    if query ~= "" then searchResults(frames, query, s)
-    elseif E.mode == "Arrange" then arrange(s)
-    elseif E.mode == "Presets & Copy" then presets(frames, s)
-    else design(s) end
-  end
-
   if width >= 795 * s then
     local navWidth, inspectorWidth = 157 * s, math.min(345 * s, width * 0.31)
     local gap = 7 * s
     local previewWidth = width - navWidth - inspectorWidth - 2 * gap
-    panel("##uf-frame-tree", navWidth, height, function() frameTree(frames, s, true) end, true)
+    panel("##uf-frame-tree", navWidth, height, frameTree, true, frames, s, true)
     ui.SameLine(0, gap)
-    panel("##uf-preview-pane", previewWidth, height, function() preview(s) end, true)
+    panel("##uf-preview-pane", previewWidth, height, preview, true, s, frames)
     ui.SameLine(0, gap)
-    panel("##uf-inspector", 0, height, inspector, true)
+    panel("##uf-inspector", 0, height, inspector, true, frames, query, s)
   else
-    panel("##uf-stacked", 0, height, function()
-      frameTree(frames, s, false)
-      ui.Separator()
-      if query ~= "" then inspector(); ui.Separator() end
-      preview(s, math.max(120 * s, math.min(height * 0.61, 300 * s)))
-      if query == "" then ui.Separator(); inspector() end
-    end, true)
+    panel("##uf-stacked", 0, height, stacked, true, frames, query, s, height)
   end
 
   ui.Separator()

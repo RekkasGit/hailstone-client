@@ -168,6 +168,7 @@ local MANA_BAR, ENDURANCE_BAR = {}, {}
 local NAME_COLOR = { 0, 0, 0, 1 }
 local EFFECT_MENU = { block = "buff", remove = true }
 local EFFECT_ICON = { radius = 4 }
+local EFFECT_DOCK = { effects = {} }
 local effectMenuSource
 local EFFECT_SLOTS = {}
 for _, source in ipairs({ { "BuffWindow", 42 }, { "ShortDurationBuffWindow", 20 } }) do
@@ -181,24 +182,30 @@ end
 -- different trays contain the same spell. As with the trays, the menu rechecks that slot before removing it.
 local function effectDock(cfg, innerWidth, badgeWidth)
   if not cfg.showAuras or (cfg.showBuffs == false and cfg.showDebuffs == false) then return nil end
-  local effects = {}
+  local effects = EFFECT_DOCK.effects
+  local count = 0
   for _, b in ipairs(EFFECT_SLOTS) do
     local spell, ms, name, good, fade = API.buffs.Slot(b.source, b.id)
     if spell and ((good and cfg.showBuffs ~= false) or (not good and cfg.showDebuffs ~= false)) then
       b.spell, b.ms, b.name, b.good, b.fade = spell, ms, name or "", good, fade or 1
-      effects[#effects + 1] = b
+      count = count + 1
+      effects[count] = b
     end
   end
-  if #effects == 0 then return nil end
+  for i = #effects, count + 1, -1 do effects[i] = nil end
+  if count == 0 then return nil end
   local place, icon, gap = cfg.auraPlace or "Below", cfg.auraSize or 22, cfg.auraGap or 3
   local spacing = cfg.barGap or 3
   local side = place == "Left" or place == "Right"
   local room = side and math.min(innerWidth / 3, innerWidth - badgeWidth - spacing - 32) or innerWidth
   -- A dock that cannot fit one icon stays beneath the frame so its bars are still usable at narrow widths.
   if side and room < icon then place, side, room = "Below", false, innerWidth end
-  local columns = math.min(cfg.auraColumns or 12, #effects, math.max(1, math.floor((room + gap) / (icon + gap))))
-  return { effects = effects, place = place, side = side, icon = icon, gap = gap, columns = columns, spacing = spacing,
-    width = columns * (icon + gap) - gap, height = math.ceil(#effects / columns) * (icon + gap) - gap }
+  local columns = math.min(cfg.auraColumns or 12, count, math.max(1, math.floor((room + gap) / (icon + gap))))
+  EFFECT_DOCK.place, EFFECT_DOCK.side, EFFECT_DOCK.icon, EFFECT_DOCK.gap = place, side, icon, gap
+  EFFECT_DOCK.columns, EFFECT_DOCK.spacing = columns, spacing
+  EFFECT_DOCK.width = columns * (icon + gap) - gap
+  EFFECT_DOCK.height = math.ceil(count / columns) * (icon + gap) - gap
+  return EFFECT_DOCK
 end
 
 local function drawEffects(cfg, dock, x, y, s)
@@ -227,31 +234,44 @@ local function drawEffects(cfg, dock, x, y, s)
   end
 end
 
+local vitalsHealth = { id = "health", tint = C.hp }
+local vitalsMana = { id = "mana", tint = C.mana }
+local vitalsEndurance = { id = "endurance", tint = C.endurance }
+local casterBars = { vitalsHealth, vitalsMana, vitalsEndurance }
+local meleeBars = { vitalsHealth, vitalsEndurance }
+local vitalsReadouts = {}
+
+local function updateVitals(entry, fraction, current, maximum)
+  entry.fraction, entry.current, entry.maximum = fraction, tonumber((API.character.Label(current))),
+    tonumber((API.character.Label(maximum)))
+end
+
 local function customVitals(cfg)
   local header = cfg.showHeader ~= false
   frame.roleMask = header and cfg.showRoles ~= false and roles.Mask(WINDOW) or 0
   local badge = header and cfg.showLevel ~= false
   local left = badge and 52 or 0
-  local bars = {}
-  local function add(id, gauge, current, maximum, tint, fraction)
-    if fraction == nil and gauge then fraction = API.character.Gauge(gauge) end
-    bars[#bars + 1] = { id = id, fraction = fraction, current = tonumber((API.character.Label(current))),
-      maximum = tonumber((API.character.Label(maximum))), tint = tint }
-  end
-  add("health", 1, 17, 18, C.hp)
-  if frame.caster then add("mana", nil, 124, 125, C.mana, frame.manaFrac) end
-  add("endurance", 3, 126, 127, C.endurance)
-  local readouts = {}
+  updateVitals(vitalsHealth, API.character.Gauge(1), 17, 18)
+  if frame.caster then updateVitals(vitalsMana, frame.manaFrac, 124, 125) end
+  updateVitals(vitalsEndurance, API.character.Gauge(3), 126, 127)
+  local bars = frame.caster and casterBars or meleeBars
+  local readouts, count = vitalsReadouts, 0
   for _, bar in ipairs(bars) do
     local text = UF.HeaderText(cfg, bar)
-    if text then readouts[#readouts + 1] = text end
+    if text then count = count + 1; readouts[count] = text end
   end
-  frame.headerText = table.concat(readouts, "  ·  ")
+  for i = #readouts, count + 1, -1 do readouts[i] = nil end
+  local first, second, third = readouts[1], readouts[2], readouts[3]
+  if first ~= frame.readout1 or second ~= frame.readout2 or third ~= frame.readout3 then
+    frame.readout1, frame.readout2, frame.readout3 = first, second, third
+    frame.headerText = table.concat(readouts, "  ·  ")
+  end
+  frame.headerText = frame.headerText or ""
   local innerWidth = cfg.width - 2 * cfg.padding
   frame.effectDock = effectDock(cfg, innerWidth, left)
   local dock = frame.effectDock
   local dockWidth = dock and dock.side and dock.width + dock.spacing or 0
-  frame.vitals = UF.Layout(cfg, bars, math.max(1, innerWidth - left - dockWidth))
+  frame.vitals = UF.Layout(cfg, bars, math.max(1, innerWidth - left - dockWidth), frame.vitals)
   frame.health = frame.vitals.rects.health
   frame.healthFraction = bars[1].fraction
   local nameRow = header and (UF.NameText(cfg, true, frame.health) or frame.roleMask ~= 0 or frame.headerText ~= "")
@@ -286,29 +306,36 @@ local OPTS = {
   end,
 }
 
+local customUnit, customPanel = {}, {}
+local vitalsHitIds = { health = "##unitframe.player.health", mana = "##unitframe.player.mana",
+  endurance = "##unitframe.player.endurance" }
+
+local function hitCustomVitals(cfg, id, bx, by, s, caption, current, maximum)
+  local rect = frame.vitals.rects[id]
+  if not rect then return end
+  local x0, y0 = bx + rect.x * s, by + rect.y * s
+  local x1, y1 = x0 + rect.w * s, y0 + rect.h * s
+  local health = id == "health"
+  local pressed = T.Hit(vitalsHitIds[id], x0, y0, x1, y1, health)
+  local dragged = health and hud.DragItem()
+  if pressed and health and not dragged and not ui.GetIO().alt then API.windows.ClickChild(WINDOW, "PlayerHP", "left") end
+  if cfg.tooltip ~= false and caption and ui.IsItemHovered() then
+    local value = resourceValue(current, maximum)
+    if value then ui.SetTooltip(caption .. value) end
+  end
+end
+
 local function drawCustomVitals(cfg, x, y, s, pad, name, firstClass, classStatus)
   local bx = x + pad + (frame.badge and 52 * s or 0)
   local by = y + pad + frame.headerHeight * s
-  UF.Draw(cfg, frame.vitals, bx, by, s, "player", {
-    name = cfg.showHeader ~= false and cfg.showName ~= false and name or nil, classColor = social.ClassColor(firstClass),
-    status = cfg.showHeader and cfg.showClass and classStatus or nil,
-  })
-  local function hit(id, action, tooltip)
-    local rect = frame.vitals.rects[id]
-    if not rect then return end
-    local x0, y0 = bx + rect.x * s, by + rect.y * s
-    local x1, y1 = x0 + rect.w * s, y0 + rect.h * s
-    local pressed = T.Hit("##unitframe.player." .. id, x0, y0, x1, y1, id == "health")
-    local dragged = action and hud.DragItem()
-    if pressed and action and not dragged and not ui.GetIO().alt then action() end
-    if cfg.tooltip ~= false and tooltip and ui.IsItemHovered() then ui.SetTooltip(tooltip) end
-  end
+  customUnit.name = cfg.showHeader ~= false and cfg.showName ~= false and name or nil
+  customUnit.classColor = social.ClassColor(firstClass)
+  customUnit.status = cfg.showHeader and cfg.showClass and classStatus or nil
+  UF.Draw(cfg, frame.vitals, bx, by, s, "player", customUnit)
   -- Register the health anchor first so the insets can own their hover targets.
-  hit("health", function() API.windows.ClickChild(WINDOW, "PlayerHP", "left") end)
-  local mana = resourceValue(124, 125)
-  local endurance = resourceValue(126, 127)
-  hit("mana", nil, mana and "Mana " .. mana)
-  hit("endurance", nil, endurance and "Endurance " .. endurance)
+  hitCustomVitals(cfg, "health", bx, by, s)
+  hitCustomVitals(cfg, "mana", bx, by, s, "Mana ", 124, 125)
+  hitCustomVitals(cfg, "endurance", bx, by, s, "Endurance ", 126, 127)
   return y + pad + (frame.contentHeight + 6) * s
 end
 
@@ -320,8 +347,8 @@ local function body(x, y, w, h, s)
   if cfg then
     local own = API.character.Name()
     local selected = cfg.selection and own and own ~= "" and API.character.Label(28) == own
-    UF.Panel(cfg, x, y, w, h, s,
-      { highlight = (selected and cfg.selectionColor) or UF.LowAlert(cfg, frame.healthFraction) or PANEL_OPTS.glow })
+    customPanel.highlight = (selected and cfg.selectionColor) or UF.LowAlert(cfg, frame.healthFraction) or PANEL_OPTS.glow
+    UF.Panel(cfg, x, y, w, h, s, customPanel)
   end
   if attack then -- auto attack: a red wash over the frame, under its contents
     local d = C.danger
@@ -372,7 +399,10 @@ local function body(x, y, w, h, s)
   local iconSize, iconGap = 16 * s, 3 * s
   local iconW = roles.Width(mask, iconSize, iconGap)
   local list, full, short, tip = classes()
-  if cfg then nameColor = UF.NameColor(cfg, { classColor = social.ClassColor(list[1]) }) or nameColor end
+  if cfg then
+    customUnit.classColor = social.ClassColor(list[1])
+    nameColor = UF.NameColor(cfg, customUnit) or nameColor
+  end
   local headerText, headerW = "", 0
   if cfg and frame.nameRow and frame.headerText ~= "" then
     headerText = T.Fit(frame.headerText, (bx1 - bx0) * 0.56, T.font.small)
@@ -545,7 +575,9 @@ ui.window("Player", function()
       local dock = cfg and frame.effectDock
       if dock and dock.side then width = width - dock.width - dock.spacing end
       -- An attached Cast uses its configured width up to the Player frame's available width.
-      frame.castLayout = Cast.Layout(frame.castCfg, cast, math.min(width, frame.castCfg.width) - 2 * frame.castCfg.padding)
+      frame.castLayout = Cast.Layout(frame.castCfg, cast, math.min(width, frame.castCfg.width) - 2 * frame.castCfg.padding,
+        frame.retainedCastLayout)
+      frame.retainedCastLayout = frame.castLayout
       frame.castRow = frame.castLayout.height + 2 * frame.castCfg.padding + 4
     end
   else

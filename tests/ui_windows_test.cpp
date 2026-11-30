@@ -29,6 +29,7 @@
 #include "app/lua_ui_windows.h"
 #include "core/byte_io.h"
 #include "core/config.h"
+#include "core/frame_sections.h"
 #include "core/ini_file.h"
 #include "core/process_serial.h"
 #include "game/bazaar.h"
@@ -1038,6 +1039,45 @@ TEST_CASE("Unit Frame Manager: Party presets keep exact readouts and member and 
     )lua") == "true");
     r.frames(3);
     CHECK(r.run("return next(partyCards) == nil") == "true");
+}
+
+TEST_CASE("Unit Frame Manager: unchanged custom frames and editor reuse their Lua allocations") {
+    RolePackRig r("modern", {"group.lua", "unit_frame_manager.lua"});
+    r.group("Leader");
+    auto& conn = r.t.conn;
+    net::GameConnectionTestAccess::state(conn) = net::ConnectionState::InZone;
+    net::Spawn member;
+    member.name = "Member";
+    member.spawn_id = 20;
+    member.class_ = 2;
+    member.level = 55;
+    member.race = 1;
+    member.hp_percent = 78;
+    conn.receive_zone_packet_for_test(net::encode(member));
+    r.t.api->show("GroupWindow", true);
+    REQUIRE(r.run(R"lua(
+        local uf = dofile('lib/unit_frames.lua')
+        assert(uf.Apply('Party', 'Class Blocks', false))
+        uf.Open('Party')
+        return true
+    )lua") == "true");
+    r.frames(30);
+    REQUIRE(ImGui::FindWindowByName("Unit Frame Manager##hailstone") != nullptr);
+    REQUIRE(r.t.api->replaces("GroupWindow"));
+
+    auto& sections = core::frame_sections::current_bytes();
+    sections.clear();
+    constexpr int sample_frames = 60;
+    r.frames(sample_frames);
+    const auto bytes_for = [&](std::string_view name) {
+        const auto entry = std::find_if(sections.begin(), sections.end(),
+                                        [&](const auto& row) { return row.first == name; });
+        REQUIRE(entry != sections.end());
+        return entry->second;
+    };
+    CHECK(bytes_for("Lua window Group") < 512 * sample_frames);
+    CHECK(bytes_for("Lua window Unit Frame Manager") < 512 * sample_frames);
+    sections.clear();
 }
 
 TEST_CASE("Unit Frame Manager: preset buttons stage, compare, discard and apply across frames") {
