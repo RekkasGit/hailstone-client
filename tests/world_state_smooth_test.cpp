@@ -370,3 +370,27 @@ TEST_CASE("smooth: a player swimming between updates moves on at the water's pac
     CHECK(swum < 45.0f); // the water's 0.025 x 8 / (1 - 0.9) = 2 a tick at most, 40 a second
     CHECK(glm::distance(fish.position, fish_from) > 100.0f); // the ground's: an NPC's SpeedRun is the server's, for the ground
 }
+
+TEST_CASE("smooth: a player levitating in the water takes its pace; one flying or floating there the air's") {
+    // GetEnvCoefficients @0x8d09d0: a liquid's coefficients in fly mode 0, 2 or 5; the air's (the ground's numbers)
+    // in 1, 3 and 4.
+    const WorldState::RegionFn water = [](const glm::vec3&) { return std::uint8_t{9}; };
+    for (std::uint8_t mode : {std::uint8_t{1}, std::uint8_t{2}, std::uint8_t{3}, std::uint8_t{4}, std::uint8_t{5}}) {
+        CAPTURE(mode);
+        WorldState w;
+        Spawn& s = add(w, 5, {0.0f, 0.0f, -20.0f});
+        s.is_npc = false;
+        s.fly_mode = mode;
+        s.heading = 128.0f;
+        s.speed_run = 8.0f;
+        double now = 1.0;
+        w.smooth(0.05f, now, {}, water);
+        REQUIRE(s.body_wet == 9);
+        s.velocity = glm::vec3(0.0f);
+        const glm::vec3 from = s.position;
+        for (int i = 0; i < 20; ++i) w.smooth(0.05f, now += 0.05, {}, water);
+        const float went = glm::distance(s.position, from);
+        if (mode == 2 || mode == 5) CHECK(went < 45.0f);
+        else CHECK(went > 100.0f);
+    }
+}
