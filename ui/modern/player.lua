@@ -3,7 +3,8 @@
 -- inventory's gauges 4 and 5) under them, the spell being cast, and while auto attack is on a pulsing red ring with a
 -- halo, a red wash over the frame and a red level badge (the pet's health is the Pet window's). The cast bar replaces
 -- the game's CastingWindow: the spell's name over a bar that fills as the cast completes (the casting gauge
--- counts the time left down from 1). The frame menu can keep the empty bar visible between casts.
+-- counts the time left down from 1). The frame menu can keep the empty bar visible between casts or show repeating
+-- bard songs (Hailstone: RoF2's CastingWindow shows only during the cast itself).
 local API = hs.UI
 local hud = dofile("lib/hud.lua")
 local roles = dofile("lib/role_icons.lua")
@@ -13,6 +14,7 @@ local WINDOW = "PlayerWindow"
 local ROLE_COLORS = { C.mana, C.accent, C.endurance }
 local CAST_H = 24 -- the cast bar's row (design pixels)
 local CAST_BAR_SETTING = "player.alwaysShowCastBar"
+local SHOW_PULSING_SONGS = "player.showPulsingSongs"
 local MANA_READOUT = "player.manaReadout"
 local ENDURANCE_READOUT = "player.enduranceReadout"
 local MANA_H, ENDURANCE_H, READOUT_H = 9, 6, 16
@@ -39,6 +41,7 @@ local SHORT = {
 }
 -- A class's short name: the server's where its plugin named the class (API.character.ClassName), else the table's.
 local HAS_CLASS_NAMES = API.Supports and API.Supports("character", "ClassName") == true
+local HAS_PULSING_SONG = API.Supports and API.Supports("character", "PulsingSong") == true
 local function shortName(c)
   if HAS_CLASS_NAMES then
     for id = 1, 16 do
@@ -169,6 +172,10 @@ local OPTS = {
   menu = function()
     local always = T.Setting(CAST_BAR_SETTING) == "1"
     if ui.MenuItem("Always show cast bar", always) then ui.SetSetting(CAST_BAR_SETTING, always and "0" or "1") end
+    if HAS_PULSING_SONG then
+      local show = T.Setting(SHOW_PULSING_SONGS) == "1"
+      if ui.MenuItem("Show pulsing bard songs", show) then ui.SetSetting(SHOW_PULSING_SONGS, show and "0" or "1") end
+    end
     readoutMenu("Mana readout", MANA_READOUT, frame.manaReadout)
     readoutMenu("Endurance readout", ENDURANCE_READOUT, frame.enduranceReadout)
   end,
@@ -298,12 +305,19 @@ local function body(x, y, w, h, s)
     local x0, x1 = x + pad, x + w - pad
     local cy = y + h - pad - (CAST_H - 2) * s
     local _, th = T.TextSize("Ag", T.font.tiny)
-    local done
-    if frame.casting then
+    local done, text, textRight = nil, nil, x1
+    if frame.pulsingSong then
+      done, text = 1, frame.pulsingSong
+      local status = "Pulsing"
+      local statusWidth = T.TextSize(status, T.font.tiny)
+      T.Text(x1 - statusWidth, cy, status, C.text, T.font.tiny)
+      textRight = x1 - statusWidth - 8 * s
+    elseif frame.casting then
       local left, _, raw = API.character.Gauge(7)
       done = (left and raw ~= -1) and (1 - left) or 0
-      T.Text(x0, cy, T.Fit(API.character.Label(134) or "", x1 - x0, T.font.tiny), C.text, T.font.tiny)
+      text = API.character.Label(134) or ""
     end
+    if text then T.Text(x0, cy, T.Fit(text, textRight - x0, T.font.tiny), C.text, T.font.tiny) end
     T.Bar("player.cast", x0, cy + th + 2 * s, x1, cy + th + 9 * s, s, done, C.cast, NO_TRAIL)
   end
 end
@@ -316,7 +330,12 @@ ui.window("Player", function()
   frame.manaHeight = READOUT_HEIGHT[frame.manaReadout] or MANA_H
   frame.enduranceHeight = READOUT_HEIGHT[frame.enduranceReadout] or ENDURANCE_H
   frame.casting = API.windows.Shown("CastingWindow")
-  frame.showCastBar = frame.casting or T.Setting(CAST_BAR_SETTING) == "1"
+  frame.pulsingSong = nil
+  if HAS_PULSING_SONG and T.Setting(SHOW_PULSING_SONGS) == "1" then
+    local _, name = API.character.PulsingSong()
+    frame.pulsingSong = name
+  end
+  frame.showCastBar = frame.casting or frame.pulsingSong ~= nil or T.Setting(CAST_BAR_SETTING) == "1"
   local attacking = API.windows.ChildShown(WINDOW, "A_AttackIndicatorAnimTop") == true
   local glow, attack = nil, nil
   if attacking then

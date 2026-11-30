@@ -36,6 +36,7 @@ local descriptors = {
   {"Label", "character", "Label", "function", 0, true},
   {"Money", "character", "Money", "function", 0, false},
   {"Name", "character", "Name", "function", 0, true},
+  {"PulsingSong", "character", "PulsingSong", "function", 0, false},
   {"CharacterStats", "character", "Stats", "function", 0, false},
   {"WhoResults", "character", "WhoResults", "function", 0, false},
   {"ChatActivate", "chat", "Activate", "function", 2, false},

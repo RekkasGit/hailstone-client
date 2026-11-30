@@ -1570,6 +1570,16 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   worn effects whose spell id the spell table has; an id the table lacks is skipped for the next effect. Neither the
   order nor the skipping is checked against MacroQuest. Settle: MQ's `ItemMembers::Spell` (the effects it reads, in
   which order, and what it returns for an id `GetSpellByID` does not find).
+- **Actors: an actor message's odd table keys.** `player` (`mq/actor_value.cpp`)
+  - Now: a key that is a negative or fractional number is left out.
+  - MQ's `SerializeProto` takes any key sol2 calls a `uint32_t` (`k.is<uint32_t>()`, then `as<uint32_t>()`). Whether
+    that is true of -1 or 2.5, and what number they become, depends on how MQ builds sol2 (`SOL_SAFE_NUMERICS`).
+  - Settle: send `{[-1]='a', [2.5]='b'}` between two MQ scripts and print the keys that arrive.
+- **Actors: a call to an address with no mailbox.** `player` (`net/actor_bus.cpp`)
+  - Now: the call fails with `RoutingFailed`.
+  - MQ's client hands such a message to its pipe client, which drops it, so the callback seems never to be called.
+    A Lua send always has a mailbox, so only a compiled plugin could send one.
+  - Settle: reading `ClientPostOffice::OnIncomingMessage` and the `pipe_client` mailbox with a call in flight.
 
 ## Server-specific extensions
 
