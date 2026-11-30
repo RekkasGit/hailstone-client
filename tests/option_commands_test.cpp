@@ -473,6 +473,7 @@ TEST_CASE("option commands: the chat log is eqlog_<character>_<server>.txt, writ
     std::filesystem::remove(raid, ec);
     CHECK_FALSE(ec);
     // On again: the message names the new file by its full path.
+    while (c.poll_chat()) {}
     A::log_command(c, ""); // a toggle, Log being off
     REQUIRE(c.chat_logging());
     {
