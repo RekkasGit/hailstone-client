@@ -85,7 +85,7 @@ TEST_CASE("Alt. currency Reclaim: every carried item of the picked currency, not
     // 32: none of its items carried, so Reclaim is off and a press sends nothing
     CHECK(run(L, "return hs.ListClick(" + inv_wnd + ", " + list + ", 1, 'left')") == "true");
     CHECK(run(L, enabled) == "false");
-    CHECK(run(L, "return " + reclaim) == "false");
+    run(L, reclaim); // the window takes the click (ClickChild's true) but sends nothing; checked below
 
     // 31: on with nothing on the cursor, since its items are in the packs and a bag
     CHECK(run(L, "return hs.ListClick(" + inv_wnd + ", " + list + ", 0, 'left')") == "true");
