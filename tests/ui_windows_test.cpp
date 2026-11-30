@@ -1429,6 +1429,76 @@ TEST_CASE("Unit Frame Manager: moving a preview also moves attached cards withou
     CHECK(r.run("return linkedReferenceX > initialReferenceX and previewLayouts == initialLayouts") == "true");
 }
 
+TEST_CASE("Unit Frame Manager: draft paint retains geometry and width follows only matching links") {
+    RolePackRig r("modern", {"unit_frame_manager.lua"});
+    REQUIRE(r.run(R"lua(
+        local uf = dofile('lib/unit_frames.lua')
+        uf.Open('Player')
+        assert(uf.EditDraft('Player', 'width', 120))
+        assert(uf.EditDraft('Party', 'attach', 'Player'))
+        assert(uf.EditDraft('Party', 'match', true))
+        assert(uf.EditDraft('Party', 'linkColors', 'Player'))
+        assert(uf.EditDraft('Target', 'attach', 'Party'))
+        assert(uf.EditDraft('Target', 'match', true))
+        assert(uf.EditDraft('Target', 'linkColors', 'Party'))
+        playerDraft, partyDraft, targetDraft = uf.DraftPreview('Player'), uf.DraftPreview('Party'), uf.DraftPreview('Target')
+        castDraft = uf.DraftPreview('Cast')
+        previewLayouts, seenLayouts, reusedLayouts = {}, {}, {}
+        local layout = uf.Layout
+        uf.Layout = function(c, entries, width, geometry)
+          local result = layout(c, entries, width, geometry)
+          previewLayouts[c] = (previewLayouts[c] or 0) + 1
+          if seenLayouts[geometry] then reusedLayouts[c] = true end
+          seenLayouts[result] = true
+          return result
+        end
+        return true
+    )lua") == "true");
+    r.frames(3);
+    REQUIRE(r.run(R"lua(
+        local uf = dofile('lib/unit_frames.lua')
+        assert(previewLayouts[playerDraft] and previewLayouts[partyDraft] and previewLayouts[targetDraft])
+        previewLayouts, reusedLayouts = {}, {}
+        local paint, fill = partyDraft.background, playerDraft.bars.health.color
+        assert(uf.EditDraft('Player', 'background', '#901020'))
+        assert(uf.EditDraft('Player', 'health.color', '#301050'))
+        assert(uf.EditDraft('Player', 'opacity', 50))
+        assert(uf.EditDraft('Player', 'health.opacity', 70))
+        assert(uf.EditDraft('Party', 'trackOpacity', 68))
+        assert(uf.DraftPreview('Player') == playerDraft and uf.DraftPreview('Party') == partyDraft)
+        assert(partyDraft.background == paint and paint[1] == 144 / 255 and targetDraft.background[1] == paint[1])
+        assert(playerDraft.bars.health.color == fill and fill[3] == 80 / 255)
+        assert(playerDraft.opacity == 50 and playerDraft.bars.health.opacity == 70 and partyDraft.trackOpacity == 68)
+        assert(uf.Preview('Player').opacity ~= playerDraft.opacity)
+        return true
+    )lua") == "true");
+    r.frames(2);
+    REQUIRE(r.run(R"lua(
+        local uf = dofile('lib/unit_frames.lua')
+        assert(next(previewLayouts) == nil)
+        assert(uf.EditDraft('Player', 'width', 144))
+        assert(playerDraft.width == 144 and partyDraft.width == 144 and targetDraft.width == 144)
+        return true
+    )lua") == "true");
+    r.frames(2);
+    CHECK(r.run(R"lua(
+        local uf = dofile('lib/unit_frames.lua')
+        assert(previewLayouts[playerDraft] and previewLayouts[partyDraft] and previewLayouts[targetDraft])
+        assert(reusedLayouts[playerDraft] and reusedLayouts[partyDraft] and reusedLayouts[targetDraft])
+        for cfg in pairs(previewLayouts) do
+          assert(cfg == playerDraft or cfg == partyDraft or cfg == targetDraft or cfg == castDraft)
+        end
+        assert(uf.IsStock('Cast', true))
+        local stockOpacity = uf.DraftValue('Cast', 'opacity')
+        assert(uf.EditDraft('Cast', 'opacity', 47) and not uf.IsStock('Cast', true))
+        assert(uf.DraftPreview('Cast') == castDraft and castDraft.opacity == 47)
+        assert(uf.EditDraft('Cast', 'opacity', stockOpacity) and uf.IsStock('Cast', true))
+        assert(uf.ApplyDraft())
+        assert(uf.Get('Target').width == 144 and uf.Get('Target').background[1] == 144 / 255)
+        return true
+    )lua") == "true");
+}
+
 TEST_CASE("Unit Frame Manager: cached clipping follows a font face change at the same size") {
     RolePackRig r("modern", {"unit_frame_manager.lua"});
     CHECK(r.run(R"lua(

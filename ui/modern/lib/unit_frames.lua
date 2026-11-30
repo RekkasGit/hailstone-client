@@ -546,6 +546,7 @@ local setting, records, configs = nil, {}, {}
 local draft, draftBase
 local draftConfigs, positions, linkChoices, addonViews = {}, {}, {}, {}
 local previewRevision = 0
+local draftGeometryRevision, draftFrameRevisions = 0, {}
 local savedPositionRevision, draftPositionRevision = 0, 0
 local lastSettings
 local revision = ui.managed_frame_revision
@@ -558,7 +559,7 @@ end
 local readSetting = revision and ui.GetSetting or T.Setting
 
 local function invalidateDraft()
-  draftConfigs, linkChoices = {}, {}
+  draftConfigs, linkChoices, draftFrameRevisions = {}, {}, {}
   previewRevision = previewRevision + 1
 end
 
@@ -616,6 +617,42 @@ local function valueOf(frame, record, key)
     if v ~= nil then return v end
   end
   return field.value
+end
+
+local function stock(record)
+  if not record then return true end
+  if record.preset == F.presets[1] and not record.edits.match then
+    for key in pairs(record.edits) do if not positionKeys[key] then return false end end
+    return true
+  end
+  return false
+end
+
+local function sourceOf(frame, state, field, follows)
+  local seen
+  while state do
+    local row = state[frame]
+    local target = valueOf(frame, row, field)
+    if not target or not lookups[target] or target == frame or (seen and seen[target])
+        or (follows and not follows(frame, row)) then break end
+    seen = seen or {}
+    seen[frame], frame = true, target
+  end
+  return frame
+end
+
+local function followsMatchedWidth(frame, record)
+  return valueOf(frame, record, "match")
+end
+
+local function effectiveWidth(frame, state)
+  local source = sourceOf(frame, state, "attach", followsMatchedWidth)
+  return valueOf(source, state[source], "width") or valueOf(frame, state[frame], "width")
+end
+
+local function effectiveColor(frame, key, state)
+  local source = sourceOf(frame, state, "linkColors")
+  return valueOf(source, state[source], key) or valueOf(frame, state[frame], key)
 end
 
 local function positionActive(c)
@@ -879,15 +916,59 @@ function F.DraftPreset(frame)
   return record and record.preset or F.presets[1]
 end
 function F.DraftValue(frame, key) return valueOf(frame, draftRecords()[frame], key) end
+
+local function markDraftGeometry(frame)
+  draftGeometryRevision = draftGeometryRevision + 1
+  draftFrameRevisions[frame] = draftGeometryRevision
+end
+
+local function refreshDraftWidths(data)
+  for id, c in pairs(draftConfigs) do
+    local width = effectiveWidth(id, data)
+    if c.width ~= width then
+      c.width = width
+      markDraftGeometry(id)
+    end
+  end
+end
+
+local function refreshDraftPaint(frame, key, field, data)
+  if linkedColors[key] then
+    for id, c in pairs(draftConfigs) do
+      if id == frame or sourceOf(id, data, "linkColors") == frame then
+        F.Color(effectiveColor(id, key, data), c[key])
+      end
+    end
+    return
+  end
+  local c = draftConfigs[frame]
+  if not c then return end
+  local id, name = key:match("^([%w_%-]+)%.([%w_%-]+)$")
+  local settings = id == "extra" and c.extra or id and c.bars[id] or c
+  name = name or key
+  local value = valueOf(frame, data[frame], key)
+  if field.kind == "color" then F.Color(value, settings[name]) else settings[name] = value end
+end
+
 function F.EditDraft(frame, key, value)
   local data = draftRecords()
+  local wasStock = stock(data[frame])
   local ok, changed = edit(data, frame, key, value)
   if changed then
     if positionOnly[key] then
       refreshPosition(draftConfigs[frame], frame, data[frame])
       draftPositionRevision = draftPositionRevision + 1
     else
-      invalidateDraft()
+      local field = lookups[frame][key]
+      if key == "width" then
+        refreshDraftWidths(data)
+      elseif field.kind == "color" or key == "opacity" or key == "trackOpacity" or key:match("%.opacity$") then
+        refreshDraftPaint(frame, key, field, data)
+      else
+        invalidateDraft()
+        return ok
+      end
+      if wasStock ~= stock(data[frame]) then markDraftGeometry(frame) end
     end
   end
   return ok
@@ -901,6 +982,8 @@ end
 
 function F.PreviewRevision() return previewRevision end
 function F.PreviewPositionRevision(useDraft) return useDraft and draftPositionRevision or savedPositionRevision end
+function F.DraftGeometryRevision() return draftGeometryRevision end
+function F.DraftFrameRevision(frame) return draftFrameRevisions[frame] end
 
 local function linkTargets(frame, field, sentinel)
   local frames = F.Frames()
@@ -924,16 +1007,6 @@ local copySections = {
     "nameSlot", "nameAnchor", "statusSlot", "statusAnchor", "groupDigits", "abbreviate",
     "health.readout", "health.readoutPlace", "health.readoutAlign" },
 }
-
-local function sourceOf(frame, state, field, follows)
-  local seen = { [frame] = true }
-  while state do
-    local target = valueOf(frame, state[frame], field)
-    if not target or not lookups[target] or seen[target] or (follows and not follows(frame, state[frame])) then break end
-    seen[target], frame = true, target
-  end
-  return frame
-end
 
 function F.StageCopy(source, dest, section)
   local data, fields = draftRecords(), copySections[section]
@@ -976,9 +1049,11 @@ end
 
 function F.DiscardDraft() F.BeginDraft() end
 
-function F.Color(hex)
-  return { tonumber(hex:sub(2, 3), 16) / 255, tonumber(hex:sub(4, 5), 16) / 255, tonumber(hex:sub(6, 7), 16) / 255,
-    (tonumber(hex:sub(8, 9), 16) or 255) / 255 }
+function F.Color(hex, into)
+  local color = into or {}
+  color[1], color[2], color[3], color[4] = tonumber(hex:sub(2, 3), 16) / 255, tonumber(hex:sub(4, 5), 16) / 255,
+    tonumber(hex:sub(6, 7), 16) / 255, (tonumber(hex:sub(8, 9), 16) or 255) / 255
+  return color
 end
 
 local function config(frame, record, state)
@@ -996,10 +1071,7 @@ local function config(frame, record, state)
   end
   c.columns = c.columns or 1
   c.selectionBorder = c.selection
-  if c.match and c.attach ~= "Screen" and state then
-    local from = sourceOf(frame, state, "attach", function(id, row) return valueOf(id, row, "match") end)
-    c.width = valueOf(from, state[from], "width") or c.width
-  end
+  if c.match and c.attach ~= "Screen" and state then c.width = effectiveWidth(frame, state) end
   c.positionActive = positionActive(c)
   return c
 end
@@ -1037,15 +1109,6 @@ function F.ResetPosition(frame)
   local data = cloneRecords(records)
   for key in pairs(positionKeys) do edit(data, frame, key, lookups[frame][key].value) end
   return commit(data)
-end
-
-local function stock(record)
-  if not record then return true end
-  if record.preset == F.presets[1] and not record.edits.match then
-    for key in pairs(record.edits) do if not positionKeys[key] then return false end end
-    return true
-  end
-  return false
 end
 
 function F.IsStock(frame, useDraft)
