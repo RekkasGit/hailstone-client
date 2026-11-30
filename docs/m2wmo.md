@@ -45,6 +45,8 @@ overrides"):
   # or: file = tree.m2                                                   # an .m2 beside the .m2ref
   scale = 1      # the model's units times this; 1 when not given
   turn = 90      # degrees about the up axis, counter-clockwise seen from above; 0 when not given
+  texture = Item\ObjectComponents\Weapon\Sword01Blue.blp   # fills the replaceable texture slots (an item's or a
+                                                         # creature's skin), which are left out without it
   ```
 - **`placements.txt`**: objects added to the zone, one a line, `#` starting a comment:
 

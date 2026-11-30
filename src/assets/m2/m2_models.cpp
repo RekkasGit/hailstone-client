@@ -78,11 +78,18 @@ std::string base_name(std::string_view name) {
     return std::string(name);
 }
 
-// An M2 and its skin, as bytes, to the static mesh; `where` names it in errors.
+// An M2 and its skin, as bytes, to the static mesh; `where` names it in errors. `replaceable`, when set, is the file
+// drawn in every replaceable texture slot.
 std::optional<Mesh> mesh_of(const std::vector<std::byte>& m2, const std::optional<std::vector<std::byte>>& skin,
-                            const std::string& where, std::string* error) {
+                            const std::string& where, std::string* error, const std::string& replaceable = {}) {
     std::string why;
-    const auto model = read_m2(m2, &why);
+    auto model = read_m2(m2, &why);
+    if (model && !replaceable.empty())
+        for (M2Texture& t : model->textures)
+            if (t.type != 0 || t.file.empty()) {
+                t.type = 0;
+                t.file = replaceable;
+            }
     if (!model) {
         if (error) *error = why;
         return std::nullopt;
@@ -110,7 +117,8 @@ std::optional<Mesh> mesh_of(const std::vector<std::byte>& m2, const std::optiona
     return mesh;
 }
 
-std::optional<Mesh> load_m2_mesh(const std::filesystem::path& path, std::string* error) {
+std::optional<Mesh> load_m2_mesh(const std::filesystem::path& path, std::string* error,
+                                 const std::string& replaceable = {}) {
     const auto bytes = read_file(path);
     if (!bytes) {
         if (error) *error = "cannot be read";
@@ -119,7 +127,7 @@ std::optional<Mesh> load_m2_mesh(const std::filesystem::path& path, std::string*
     std::optional<std::vector<std::byte>> skin;
     if (auto skin_path = file_in(path.parent_path(), m2_skin_name(path_utf8(path.filename()))))
         skin = read_file(*skin_path);
-    return mesh_of(*bytes, skin, path_utf8(path.filename()), error);
+    return mesh_of(*bytes, skin, path_utf8(path.filename()), error, replaceable);
 }
 
 std::optional<Mesh> load_m2ref_mesh(const std::filesystem::path& path, std::string* error) {
@@ -146,9 +154,9 @@ std::optional<Mesh> load_m2ref_mesh(const std::filesystem::path& path, std::stri
             if (error) *error = "the archive folder has no " + ref->model;
             return std::nullopt;
         }
-        mesh = mesh_of(*m2, archives->read(m2_skin_name(ref->model)), ref->model, error);
+        mesh = mesh_of(*m2, archives->read(m2_skin_name(ref->model)), ref->model, error, ref->texture);
     } else {
-        mesh = load_m2_mesh(path.parent_path() / ref->file, error);
+        mesh = load_m2_mesh(path.parent_path() / ref->file, error, ref->texture);
     }
     if (mesh) scale_and_turn(*mesh, ref->scale, ref->turn);
     return mesh;
@@ -178,6 +186,8 @@ std::optional<M2Ref> parse_m2ref(std::string_view text, std::string* error) {
             const auto v = finite_float_from_text<float>(value);
             if (!v || *v <= 0.0f) return fail(number, "scale is not a positive number");
             ref.scale = *v;
+        } else if (key == "texture") {
+            ref.texture = std::string(value);
         } else if (key == "turn") {
             const auto v = finite_float_from_text<float>(value);
             if (!v) return fail(number, "turn is not a number");

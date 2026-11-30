@@ -30,11 +30,14 @@ namespace hailstone::assets {
 //   model = <name in the archive folder>    or    file = <an .m2 beside the .m2ref>
 //   scale = <factor>     (1 when not given: the model's own units)
 //   turn = <degrees>     (about the up axis, counter-clockwise seen from above; 0 when not given)
+//   texture = <a BLP>    (for the model's replaceable textures, the slots the game's data tables would fill: an
+//                         item's or a creature's skin; without it those batches are left out)
 struct M2Ref {
     std::string model;          // a name in the archives, or empty
     std::filesystem::path file; // a file relative to the .m2ref's folder, or empty
     float scale = 1.0f;
     float turn = 0.0f;
+    std::string texture; // a name in the archives, or a file beside the models; empty: none
 };
 std::optional<M2Ref> parse_m2ref(std::string_view text, std::string* error = nullptr);
 

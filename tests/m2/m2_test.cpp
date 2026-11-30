@@ -464,6 +464,22 @@ TEST_CASE("M2: models in a zone: replacements from the pack and the archives, ad
     CHECK(plain.generated_files.empty());
 }
 
+TEST_CASE("M2: an .m2ref's texture fills the replaceable slots") {
+    test::ScratchDir dir("m2_replaceable");
+    write_bytes(dir.path() / "crate.m2", make_m2(crate()));
+    write_bytes(dir.path() / "crate00.skin", crate_skin({batch(1, 0, 1)})); // the triangle, texture type 11
+    write_text(dir.path() / "plain.m2ref", "file = crate.m2\n");
+    write_text(dir.path() / "skinned.m2ref", "file = crate.m2\ntexture = Skins\\Red.blp\n");
+    std::string why;
+    CHECK_FALSE(load_m2ref_file(dir.path() / "plain.m2ref", &why));
+    CHECK(why.find("nothing of it is drawn") != std::string::npos);
+    const auto model = load_m2ref_file(dir.path() / "skinned.m2ref", &why);
+    REQUIRE_MESSAGE(model, why);
+    REQUIRE(model->mesh.parts.size() == 1);
+    CHECK(model->mesh.materials[model->mesh.parts[0].material].frames == std::vector<std::string>{"Skins\\Red.blp"});
+    CHECK(parse_m2ref("model = a.m2\ntexture = b.blp\n")->texture == "b.blp");
+}
+
 // HAILSTONE_MPQ_DIR: a real archive folder. Every model it lists (HAILSTONE_M2_SAMPLE=<n>: n of them, spread over the
 // list) reads with its skin and gives a static mesh, or none when every batch is left out. What is refused, by why and
 // version, and why batches are left out are counted; a refused model fails the test, naming the first of each kind.
