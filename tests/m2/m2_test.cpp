@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <random>
 #include <string>
@@ -19,6 +20,7 @@
 #include "assets/item_model_hooks.h"
 #include "assets/m2/m2.h"
 #include "assets/m2/m2_models.h"
+#include "assets/m2/m2_particles.h"
 #include "assets/model_overrides.h"
 #include "assets/mpq/mpq_archive_set.h"
 #include "assets/texture_overrides.h"
@@ -1014,4 +1016,328 @@ TEST_CASE("M2: a real archive folder's animation reads and poses in each sequenc
     // (docs/unknowns.md). Rotations taken the other way round put three times as many out. Archives made with MPQ
     // tools put more out (6.6% in one of 59), and fail here as they do on what they refuse.
     CHECK(outside * 20 < poses);
+}
+
+// HAILSTONE_MPQ_DIR: every model's particle emitters and ribbons read, and each emitter runs for three seconds of its
+// first sequence (its .anim read when it has one), 30 frames a second, every particle's look finite. What does not
+// read fails the test. HAILSTONE_M2_SAMPLE=<n>: n models, spread over the list.
+TEST_CASE("M2: a real archive folder's particle emitters read and run") {
+    const char* env = std::getenv("HAILSTONE_MPQ_DIR");
+    if (!env || !*env) {
+        MESSAGE("HAILSTONE_MPQ_DIR is not set: skipped");
+        return;
+    }
+    const auto set = MpqArchiveSet::open(env);
+    REQUIRE(set);
+    std::vector<std::string> names;
+    for (const std::string& n : set->listed_names()) {
+        std::string ext = n.size() >= 3 ? n.substr(n.size() - 3) : n;
+        for (char& c : ext) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+        if (ext == ".m2") names.push_back(n);
+    }
+    std::size_t sample = names.size();
+    if (const char* s = std::getenv("HAILSTONE_M2_SAMPLE"); s && *s)
+        sample = std::max<std::size_t>(1, std::strtoul(s, nullptr, 10));
+    const std::size_t step = std::max<std::size_t>(1, names.size() / sample);
+    std::size_t models = 0, with = 0, emitters = 0, ribbons = 0, ran = 0, live = 0, looks = 0, bad = 0;
+    std::size_t peak = 0, burst = 0, model_particles = 0, children = 0;
+    std::map<int, std::size_t> types, blends;
+    std::string first_bad;
+    std::map<std::string, std::pair<std::size_t, std::string>> refused;
+    for (std::size_t i = 0; i < names.size(); i += step) {
+        const auto bytes = set->read(names[i]);
+        if (!bytes) continue;
+        auto model = read_m2(*bytes);
+        if (!model) continue;
+        ++models;
+        if (!model->particle_error.empty()) {
+            auto& [n, first] = refused[model->particle_error];
+            if (n++ == 0) first = names[i];
+            continue;
+        }
+        if (model->particle_emitters.empty() && model->ribbons.empty()) continue;
+        ++with;
+        emitters += model->particle_emitters.size();
+        ribbons += model->ribbons.size();
+        if (model->sequences.empty()) continue;
+        if (!model->sequences[0].in_model())
+            if (const auto anim = set->read(m2_anim_name(names[i], model->sequences[0])))
+                read_m2_anim(*model, 0, *anim);
+        const std::uint32_t duration = std::max<std::uint32_t>(1, model->sequences[0].duration);
+        for (std::size_t e = 0; e < model->particle_emitters.size(); ++e) {
+            const M2ParticleEmitter& em = model->particle_emitters[e];
+            ++types[em.emitter_type];
+            ++blends[em.blend];
+            burst += (em.flags & M2ParticleFlags::kBurst) != 0;
+            model_particles += !em.geometry_model.empty();
+            children += !em.recursion_model.empty();
+            M2EmitterRun run(*model, e, static_cast<std::uint32_t>(i * 31 + e + 1));
+            ++ran;
+            for (int f = 0; f < 90; ++f) {
+                const auto t = static_cast<std::uint32_t>(f * 1000 / 30);
+                const auto pose = m2_pose(*model, 0, t % duration, t);
+                run.update(1.0f / 30.0f, 0, t % duration, t, m2_emitter_matrix(em, pose));
+            }
+            live += run.particles().size();
+            peak = std::max(peak, run.particles().size());
+            for (const M2Particle& p : run.particles()) {
+                const auto look = run.look(p);
+                if (!look) continue;
+                ++looks;
+                const bool finite = std::isfinite(look->position.x) && std::isfinite(look->position.y) &&
+                                    std::isfinite(look->position.z) && std::isfinite(look->half_size.x) &&
+                                    std::isfinite(look->half_size.y) && std::isfinite(look->color.a);
+                if (!finite && bad++ == 0) first_bad = names[i] + " emitter " + std::to_string(e);
+            }
+        }
+    }
+    MESSAGE(models << " models, " << with << " with emitters or ribbons: " << emitters << " emitters, " << ribbons
+                   << " ribbons; " << burst << " bursts, " << model_particles << " drawing models, " << children
+                   << " with child emitters");
+    for (const auto& [t, n] : types) MESSAGE("emitter type " << t << ": " << n);
+    for (const auto& [b, n] : blends) MESSAGE("blend " << b << ": " << n);
+    MESSAGE(ran << " run 3 s: " << live << " particles live at the end (" << peak << " at most), " << looks
+                << " shown; " << bad << " not finite" << (first_bad.empty() ? "" : ", the first " + first_bad));
+    for (const auto& [why, seen] : refused)
+        FAIL_CHECK("refused " << seen.first << ": " << why << " (" << seen.second << ")");
+    CHECK(bad == 0);
+    CHECK(live > 0);
+}
+
+namespace {
+
+// ---- particles ----
+
+std::vector<std::byte> float_bytes(std::initializer_list<float> fs) {
+    ByteWriter w;
+    for (float f : fs) w.f32(f);
+    return w.take();
+}
+
+// A track with one key at 0 in sequence 0, holding `value` (`bytes` as stored).
+TestTrack constant_track(std::vector<std::byte> bytes) {
+    TestTrack t;
+    t.sequences = {{{0}, std::move(bytes), 1}};
+    return t;
+}
+
+void put_bytes(std::vector<std::byte>& rec, std::size_t at, const std::vector<std::byte>& bytes) {
+    std::copy(bytes.begin(), bytes.end(), rec.begin() + static_cast<std::ptrdiff_t>(at));
+}
+
+// A life track's two arrays into `rec` at `field`: times as fractions of 32767, values as stored.
+void put_life(std::vector<std::byte>& b, std::vector<std::byte>& rec, std::size_t field,
+              const std::vector<float>& times, const std::vector<std::byte>& values, std::uint32_t count) {
+    ByteWriter tw;
+    for (float t : times) tw.le(static_cast<std::int16_t>(std::lround(t * 32767.0f)));
+    const std::uint32_t to = times.empty() ? 0 : place(b, tw.take());
+    const std::uint32_t vo = values.empty() ? 0 : place(b, values);
+    ByteWriter w;
+    w.le(static_cast<std::uint32_t>(times.size()));
+    w.le(to);
+    w.le(count);
+    w.le(vo);
+    put_bytes(rec, field, w.take());
+}
+
+struct TestEmitter {
+    std::uint32_t flags = 0;
+    std::uint8_t type = 1, blend = 4;
+    float rate = 10.0f, speed = 2.0f, life = 1.0f, width = 0.0f, length = 0.0f, latitude = 0.0f;
+    float twinkle_on_off = 1.0f;
+    std::uint8_t visible = 1;
+    float gravity = 0.0f;
+};
+
+std::vector<std::byte> emitter_record(std::vector<std::byte>& b, std::vector<std::byte>& anim, const TestEmitter& t) {
+    std::vector<std::byte> rec(476);
+    ByteWriter head;
+    head.le(std::uint32_t{7});  // id
+    head.le(t.flags);
+    for (float f : {0.5f, 0.0f, 0.25f}) head.f32(f);
+    head.le(std::uint16_t{0}); // bone
+    head.le(std::uint16_t{0}); // texture
+    put_bytes(rec, 0, head.take());
+    rec[0x28] = std::byte{t.blend};
+    rec[0x29] = std::byte{t.type};
+    put32(rec, 0x30, 2 | (2u << 16)); // rows 2, cols 2
+    put_track(b, anim, rec, 0x34, constant_track(float_bytes({t.speed})));
+    put_track(b, anim, rec, 0x5c, constant_track(float_bytes({t.latitude})));
+    put_track(b, anim, rec, 0x84, constant_track(float_bytes({t.gravity})));
+    put_track(b, anim, rec, 0x98, constant_track(float_bytes({t.life})));
+    put_track(b, anim, rec, 0xb0, constant_track(float_bytes({t.rate})));
+    put_track(b, anim, rec, 0xc8, constant_track(float_bytes({t.width})));
+    put_track(b, anim, rec, 0xdc, constant_track(float_bytes({t.length})));
+    // Colour: red to green at a quarter of the life, then blue; alpha 1 to 0; scale 1 x 2 throughout.
+    put_life(b, rec, 0x104, {0.0f, 0.25f, 1.0f}, vec3_bytes({{255, 0, 0}, {0, 255, 0}, {0, 0, 255}}), 3);
+    ByteWriter alpha;
+    alpha.le(std::int16_t{32767});
+    alpha.le(std::int16_t{0});
+    put_life(b, rec, 0x114, {0.0f, 1.0f}, alpha.take(), 2);
+    put_life(b, rec, 0x124, {0.0f}, float_bytes({1.0f, 2.0f}), 1);
+    ByteWriter tail;
+    tail.f32(0.3f);           // tail length
+    tail.f32(10.0f);          // twinkle fps
+    tail.f32(t.twinkle_on_off);
+    tail.f32(1.0f);           // twinkle scale min
+    tail.f32(1.0f);           // and max
+    put_bytes(rec, 0x15c, tail.take());
+    put_bytes(rec, 0x178, float_bytes({0.0f, 0.0f, 0.75f, 3.0f})); // initial spin and its variation; at 0x180, 0x184
+    TestTrack vis;
+    ByteWriter v;
+    v.le(t.visible);
+    vis.sequences = {{{0}, v.take(), 1}};
+    put_track(b, anim, rec, 0x1c8, vis);
+    return rec;
+}
+
+std::optional<M2Model> model_with_emitter(const TestEmitter& t, bool ribbon = false) {
+    auto b = make_m2(crate());
+    std::vector<std::byte> anim;
+    add_animation(b, anim, {}, {test_sequence(0, 1000, 0x20)}, {TestBone{}});
+    const auto rec = emitter_record(b, anim, t);
+    put_array(b, 296, 1, rec);
+    if (ribbon) {
+        std::vector<std::byte> r(176);
+        put32(r, 0, 9);
+        ByteWriter textures;
+        textures.le(std::uint16_t{0});
+        textures.le(std::uint16_t{0});
+        const std::uint32_t to = place(b, textures.take());
+        put32(r, 0x14, 2);
+        put32(r, 0x18, to);
+        put_bytes(r, 0x74, float_bytes({30.0f, 0.5f, 1.0f}));
+        put_array(b, 288, 1, r);
+    }
+    std::string why;
+    auto m = read_m2(b, &why);
+    REQUIRE_MESSAGE(m, why);
+    REQUIRE_MESSAGE(m->particle_error.empty(), m->particle_error);
+    return m;
+}
+
+} // namespace
+
+TEST_CASE("M2: particle emitters and ribbons read back") {
+    const auto m = model_with_emitter({}, true);
+    REQUIRE(m->particle_emitters.size() == 1);
+    const M2ParticleEmitter& e = m->particle_emitters[0];
+    CHECK(e.id == 7);
+    CHECK(e.position == glm::vec3(0.5f, 0.0f, 0.25f));
+    CHECK(e.blend == 4);
+    CHECK(e.emitter_type == 1);
+    CHECK(e.rows == 2);
+    CHECK(e.cols == 2);
+    CHECK(m2_first_value(e.emission_rate, 0.0f) == 10.0f);
+    CHECK(m2_first_value(e.life, 0.0f) == 1.0f);
+    CHECK(e.tail_length == doctest::Approx(0.3f));
+    // The field after the initial spin's variation is the spin's variation, the next its rate.
+    CHECK(e.spin_variation == 0.75f);
+    CHECK(e.spin == 3.0f);
+    CHECK(e.visibility.stored == M2Stored::UInt8);
+    CHECK(m2_first_value(e.visibility, 0.0f) == 1.0f);
+    REQUIRE(e.color.times.size() == 3);
+    CHECK(e.color.times[1] == doctest::Approx(0.25f).epsilon(1e-4));
+    // Three keys: through the middle one at its time.
+    CHECK(m2_life_sample(e.color, 0.125f, glm::vec3(0)).x == doctest::Approx(127.5f).epsilon(1e-3));
+    CHECK(m2_life_sample(e.color, 0.625f, glm::vec3(0)).z == doctest::Approx(127.5f).epsilon(1e-3));
+    CHECK(m2_life_sample(e.alpha, 0.5f, 0.0f) == doctest::Approx(0.5f).epsilon(1e-3));
+    CHECK(m2_life_sample(e.scale, 0.9f, glm::vec2(0)) == glm::vec2(1, 2));
+    REQUIRE(m->ribbons.size() == 1);
+    CHECK(m->ribbons[0].id == 9);
+    CHECK(m->ribbons[0].textures.size() == 2);
+    CHECK(m->ribbons[0].edges_per_second == 30.0f);
+    CHECK(m->ribbons[0].edge_lifetime == 0.5f);
+}
+
+TEST_CASE("M2: a particle emitter emits at its rate, its particles fly, age and die") {
+    const auto m = model_with_emitter({});
+    M2EmitterRun run(*m, 0, 5);
+    const glm::mat4 at = glm::translate(glm::mat4(1.0f), glm::vec3(10, 20, 30));
+    // 10 a second at 0.1 s a frame: one a frame.
+    for (int f = 0; f < 5; ++f) run.update(0.1f, 0, static_cast<std::uint32_t>(f * 100), 0, at);
+    REQUIRE(run.particles().size() == 5);
+    for (const M2Particle& p : run.particles()) {
+        // A plane of no width, latitude 0: from the emitter's place, straight up at the speed.
+        CHECK(p.position.x == doctest::Approx(10.0f));
+        CHECK(p.velocity.z == doctest::Approx(2.0f));
+        CHECK(p.position.z > 30.0f);
+        const auto look = run.look(p);
+        REQUIRE(look);
+        CHECK(look->half_size == glm::vec2(1, 2)); // no variation, no twinkle
+        CHECK(look->color.a > 0.0f);
+        CHECK(look->color.a <= 1.0f);
+    }
+    // A life of 1 s: after 2 s more, those from the start are gone, about ten live.
+    for (int f = 5; f < 25; ++f) run.update(0.1f, 0, static_cast<std::uint32_t>(f * 100 % 1000), 0, at);
+    CHECK(run.particles().size() >= 9);
+    CHECK(run.particles().size() <= 11);
+    for (const M2Particle& p : run.particles()) CHECK(p.age < 1.0f);
+}
+
+TEST_CASE("M2: particle bursts, visibility, the emitter's frame and twinkling") {
+    TestEmitter burst;
+    burst.flags = M2ParticleFlags::kBurst;
+    burst.rate = 5.0f;
+    const auto bm = model_with_emitter(burst);
+    M2EmitterRun b(*bm, 0);
+    b.update(0.1f, 0, 0, 0, glm::mat4(1.0f));
+    CHECK(b.particles().size() == 5);
+    b.update(0.1f, 0, 100, 0, glm::mat4(1.0f));
+    CHECK(b.particles().size() == 5); // not again while it stays on
+
+    TestEmitter hidden;
+    hidden.visible = 0;
+    const auto hm = model_with_emitter(hidden);
+    M2EmitterRun h(*hm, 0);
+    for (int f = 0; f < 10; ++f) h.update(0.1f, 0, 0, 0, glm::mat4(1.0f));
+    CHECK(h.particles().empty());
+
+    // In the emitter's frame: a particle moves with the emitter.
+    TestEmitter local;
+    local.flags = M2ParticleFlags::kInEmitterFrame;
+    local.speed = 0.0f;
+    const auto lm = model_with_emitter(local);
+    M2EmitterRun l(*lm, 0);
+    l.update(0.1f, 0, 0, 0, glm::mat4(1.0f));
+    REQUIRE(l.particles().size() == 1);
+    l.update(0.01f, 0, 0, 0, glm::translate(glm::mat4(1.0f), glm::vec3(5, 0, 0)));
+    REQUIRE_FALSE(l.particles().empty());
+    CHECK(l.look(l.particles()[0])->position.x == doctest::Approx(5.0f));
+
+    // A gravity track of NaN (as some converted models store): taken as none, every particle stays finite.
+    TestEmitter nan_gravity;
+    nan_gravity.gravity = std::numeric_limits<float>::quiet_NaN();
+    const auto nm = model_with_emitter(nan_gravity);
+    M2EmitterRun n(*nm, 0);
+    for (int f = 0; f < 5; ++f) n.update(0.1f, 0, 0, 0, glm::mat4(1.0f));
+    REQUIRE_FALSE(n.particles().empty());
+    for (const M2Particle& p : n.particles()) CHECK(std::isfinite(p.position.z));
+
+    // Never on: every particle twinkles off.
+    TestEmitter off;
+    off.twinkle_on_off = 0.0f;
+    const auto om = model_with_emitter(off);
+    M2EmitterRun o(*om, 0);
+    o.update(0.1f, 0, 0, 0, glm::mat4(1.0f));
+    REQUIRE_FALSE(o.particles().empty());
+    CHECK_FALSE(o.look(o.particles()[0]));
+
+    // The emitter's place: its bone's, then its offset, turned a quarter about z.
+    const glm::mat4 em = m2_emitter_matrix(bm->particle_emitters[0], {glm::mat4(1.0f)});
+    CHECK(glm::vec3(em[3]) == glm::vec3(0.5f, 0.0f, 0.25f));
+    const glm::vec3 x = glm::mat3(em) * glm::vec3(1, 0, 0);
+    CHECK(x.y == doctest::Approx(1.0f));
+}
+
+TEST_CASE("M2: a model whose particle emitters do not read keeps the rest") {
+    auto bytes = make_m2(crate());
+    put32(bytes, 296, 2);
+    put32(bytes, 300, static_cast<std::uint32_t>(bytes.size() - 8));
+    std::string why;
+    const auto m = read_m2(bytes, &why);
+    REQUIRE_MESSAGE(m, why);
+    CHECK(m->particle_emitters.empty());
+    CHECK(m->particle_error.find("particle emitters") != std::string::npos);
+    CHECK(m->vertices.size() == 7);
 }

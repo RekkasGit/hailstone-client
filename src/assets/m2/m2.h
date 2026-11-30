@@ -3,8 +3,8 @@
 // M2 models (docs/formats/m2.md), versions 264 and 272 with an external skin file (<name>00.skin): the models of a
 // 3.3.5-era data folder and of the archives made for it (docs/m2wmo.md "Checked against"). Read: the vertices in their
 // rest pose, the skin's triangles, a material per batch, and the skeleton's animation (sequences, global sequences,
-// bones and their tracks, the sequences kept in .anim files read on request). Particles, ribbons, lights and cameras
-// are not read yet.
+// bones and their tracks, the sequences kept in .anim files read on request), and the particle emitters and ribbons
+// (run by assets/m2/m2_particles.h). Lights and cameras are not read yet.
 //
 // Refused with an error that says why: the chunked kind (MD21), other versions (the older 256 and 263 among them,
 // which keep their skins inside the model), and damaged files.
@@ -62,12 +62,21 @@ struct M2Sequence {
     bool alias() const { return (flags & 0x40) != 0; }
 };
 
+// How a scalar track's values are stored in the file; all are read as floats.
+enum class M2Stored : std::uint8_t {
+    Float,   // a 32-bit float
+    Fixed16, // a signed 16-bit fraction: n / 32767
+    UInt16,  // an unsigned 16-bit number (a texture cell)
+    UInt8,   // a byte (visibility: 0 hidden)
+};
+
 // An animated value: per sequence, keys at times (ms from the sequence's start, or into a global sequence).
 template <class T>
 struct M2Track {
     enum Interpolation : std::uint16_t { kNone = 0, kLinear = 1, kBezier = 2, kHermite = 3 };
     std::uint16_t interpolation = kNone;
     std::int16_t global_sequence = -1; // into M2Model::global_loops: the track keeps that clock, not a sequence's
+    M2Stored stored = M2Stored::Float;  // a float track's storage
     struct Keys {
         std::vector<std::uint32_t> times;
         std::vector<T> values;
@@ -95,6 +104,84 @@ struct M2Bone {
     glm::vec3 pivot{0.0f};
 };
 
+// A value over a particle's life: keys at fractions of it (0 birth, 1 death). One key: that value throughout; two:
+// from the first to the second; three: through the middle key at its time; more: between the two around.
+template <class T>
+struct M2LifeTrack {
+    std::vector<float> times; // 0..1
+    std::vector<T> values;
+};
+
+// A particle emitter (docs/formats/m2.md "Particles"). Flags as the file stores them (M2ParticleFlags).
+struct M2ParticleEmitter {
+    std::uint32_t id = 0;
+    std::uint32_t flags = 0;
+    glm::vec3 position{0.0f}; // in its bone's frame
+    std::uint16_t bone = 0;
+    std::uint16_t texture = 0; // into M2Model::textures
+    std::string geometry_model, recursion_model; // models a particle is drawn as, or spawns emitters of; empty: none
+    std::uint8_t blend = 0;        // 0 opaque, 1 alpha key, 2 alpha, 3 no-alpha add, 4 add, 5 modulate, 6 modulate 2x
+    std::uint8_t emitter_type = 0; // 1 plane, 2 sphere, 3 spline; others emit from a point
+    std::int16_t priority_plane = 0;
+    std::uint16_t rows = 1, cols = 1; // the texture's grid of cells
+    M2Track<float> speed, variation, latitude, longitude, gravity, life;
+    float life_variation = 0.0f;
+    M2Track<float> emission_rate;
+    float emission_rate_variation = 0.0f;
+    M2Track<float> width, length, zsource;
+    M2LifeTrack<glm::vec3> color; // 0..255
+    M2LifeTrack<float> alpha;     // 0..1
+    M2LifeTrack<glm::vec2> scale; // half the quad's width and height
+    glm::vec2 scale_variation{0.0f};
+    M2LifeTrack<float> head_cell, tail_cell;
+    float tail_length = 0.0f;
+    float twinkle_fps = 0.0f, twinkle_on_off = 1.0f;
+    float twinkle_scale_min = 1.0f, twinkle_scale_max = 1.0f;
+    float initial_velocity_scale = 0.0f;
+    float drag = 0.0f;
+    float initial_spin = 0.0f, initial_spin_variation = 0.0f;
+    // The rate and its variation: the file's fields after the initial spin, the variation first, as the client loads
+    // them (CM2Model's emitter setup), whatever other documentation calls them.
+    float spin = 0.0f, spin_variation = 0.0f;
+    glm::vec3 tumble_min{0.0f}, tumble_max{0.0f};
+    glm::vec3 wind{0.0f};
+    float wind_time = 0.0f;
+    float follow_speed1 = 0.0f, follow_scale1 = 0.0f, follow_speed2 = 0.0f, follow_scale2 = 0.0f;
+    std::vector<glm::vec3> spline;
+    M2Track<float> visibility; // 0: does not emit
+};
+
+// The particle flags read here.
+namespace M2ParticleFlags {
+constexpr std::uint32_t kInEmitterFrame = 0x10;    // particles move with the emitter
+constexpr std::uint32_t kScaleWithModel = 0x20;    // their size times the model's scale
+constexpr std::uint32_t kInheritVelocity = 0x40;   // they take the emitter's velocity
+constexpr std::uint32_t kDieBehind = 0x80;         // a sphere's: die once they move away past the emitter
+constexpr std::uint32_t kStraightUp = 0x100;       // a sphere's: fly straight up
+constexpr std::uint32_t kClampTail = 0x400;        // a tail no longer than the particle's age
+constexpr std::uint32_t kAlongPath = 0x800;        // emitted along the path the emitter moved this frame
+constexpr std::uint32_t kProjectToGround = 0x2000; // placed on the ground (not done here)
+constexpr std::uint32_t kBurst = 0x8000;           // the rate emitted at once when it turns on, not each second
+constexpr std::uint32_t kRandomCell = 0x10000;     // a random texture cell when there is no head cell track
+constexpr std::uint32_t kHead = 0x20000;           // a quad at the particle
+constexpr std::uint32_t kTail = 0x40000;           // a quad trailing it
+constexpr std::uint32_t kScaleXYApart = 0x80000;   // its width and height vary apart
+} // namespace M2ParticleFlags
+
+// A ribbon emitter: a strip of edges left behind a moving point.
+struct M2Ribbon {
+    std::uint32_t id = 0;
+    std::uint16_t bone = 0;
+    glm::vec3 position{0.0f};
+    std::vector<std::uint16_t> textures, materials;
+    M2Track<glm::vec3> color; // 0..1
+    M2Track<float> alpha, height_above, height_below;
+    float edges_per_second = 0.0f, edge_lifetime = 0.0f, gravity = 0.0f;
+    std::uint16_t rows = 1, cols = 1;
+    M2Track<float> texture_slot, visibility;
+    std::int16_t priority_plane = 0;
+};
+
 struct M2Model {
     std::uint32_t version = 0;
     std::string name;
@@ -113,7 +200,11 @@ struct M2Model {
     std::string animation_error;
     // Tracks whose times were out of order, of which only the keys from the last one out of order on are kept.
     std::uint32_t trimmed_tracks = 0;
-
+    // Particle emitters and ribbons. A model whose emitters cannot be read keeps the rest: these are empty, with the
+    // reason here.
+    std::vector<M2ParticleEmitter> particle_emitters;
+    std::vector<M2Ribbon> ribbons;
+    std::string particle_error;
 };
 
 struct M2Skin {
@@ -163,6 +254,15 @@ glm::vec3 m2_sample(const M2Track<glm::vec3>& track, const M2Model& model, std::
                     std::uint32_t global_time, glm::vec3 rest);
 glm::quat m2_sample(const M2Track<glm::quat>& track, const M2Model& model, std::size_t sequence, std::uint32_t time,
                     std::uint32_t global_time, glm::quat rest);
+float m2_sample(const M2Track<float>& track, const M2Model& model, std::size_t sequence, std::uint32_t time,
+                std::uint32_t global_time, float rest);
+// A track's first value in its first sequence, as a model's emitters start from (CM2Model's setup), or `rest`.
+float m2_first_value(const M2Track<float>& track, float rest);
+
+// A life track at `t` (0..1 of the particle's life), as the client's part tracks are read (PartTrackKeys @0x009793B0).
+glm::vec3 m2_life_sample(const M2LifeTrack<glm::vec3>& track, float t, glm::vec3 rest);
+glm::vec2 m2_life_sample(const M2LifeTrack<glm::vec2>& track, float t, glm::vec2 rest);
+float m2_life_sample(const M2LifeTrack<float>& track, float t, float rest);
 
 // Each bone's matrix, model space to model space, in sequence `sequence` at `time` ms (global sequences at
 // `global_time`): the parent's, then the bone's translation, rotation and scale about its pivot. Billboards are not

@@ -31,6 +31,7 @@ if(HAILSTONE_M2WMO)
       src/assets/blp/blp.cpp
       src/assets/m2/m2.cpp
       src/assets/m2/m2_models.cpp
+      src/assets/m2/m2_particles.cpp
       src/assets/m2wmo_extension.cpp
     TESTS
       tests/mpq/mpq_test.cpp

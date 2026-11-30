@@ -1711,6 +1711,12 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
     sequence keeps hidden.
   - Now: posed as the client's bone code reads; the box is not used.
   - Settle: the geosets' visibility tracks, read with the colour and transparency tracks, then the check again.
+- **An M2 plane or sphere particle's life seed.** `player` (`assets/m2/m2_particles.cpp` create)
+  - Unknown: the client's plane and sphere emitters (CPlaneParticleEmitter::CreateParticle @0x009815C0,
+    CSphereParticleEmitter::CreateParticle @0x00981950) do not set a new particle's life seed, so it keeps what the
+    reused slot last held; whether that is intended, and how it shows, is not known.
+  - Now: every particle gets its own random seed, so lives vary by the life variation as the base emitter's do.
+  - Settle: an emitter with a life variation watched in the client.
 - **The alpha key's threshold.** `player` (`assets/m2/m2.cpp`)
 
   - Unknown: the alpha below which an M2's alpha-key texel (blend 1) is cut.

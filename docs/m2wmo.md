@@ -17,7 +17,8 @@ It is built in unless CMake is given `-DHAILSTONE_M2WMO=OFF`. It needs bzip2, wh
 | Static M2 models ([formats/m2.md](formats/m2.md)), versions 264 and 272: in place of zone objects, and added | done |
 | Item models: weapons and shields in hand, on the ground and in the item preview ("Item models") | done |
 | M2 animation: sequences, bones and their tracks read and sampled, a model posed ([formats/m2.md](formats/m2.md) "Animation"); not yet drawn | done |
-| Spell particles | next |
+| M2 particle emitters and ribbons read; emitters run over time ([formats/m2.md](formats/m2.md) "Particles"); not yet drawn | done |
+| Spell particles drawn, and a hook from an EQ spell effect | next |
 | WMO models | later |
 | Animated M2 drawn, characters | later |
 
@@ -130,9 +131,9 @@ mpqdump PATH check                reads every listed file of every archive; coun
 mpqdump PATH find NAME            which archive NAME is read from
 mpqdump PATH extract NAME [OUT]   writes the file to OUT, or to its own name here
 mpqdump PATH texture NAME [OUT.png]  decodes a texture (BLP, DDS ...): its format, and its first level as a PNG
-mpqdump PATH model NAME [OUT.glb]    reads an M2 and its skin: its animation (bones, sequences), its bounds, the
-                                     static mesh, what is left out, how its faces wind; with OUT.glb the mesh as a
-                                     binary glTF
+mpqdump PATH model NAME [OUT.glb]    reads an M2 and its skin: its animation (bones, sequences), its particle
+                                     emitters and their textures, its bounds, the static mesh, what is left out, how
+                                     its faces wind; with OUT.glb the mesh as a binary glTF
 mpqdump --locale deDE PATH ...    a folder's other locale
 ```
 
@@ -162,6 +163,8 @@ check nothing:
   is refused (by why and version) and why batches are left out. `HAILSTONE_M2_SAMPLE=<n>` reads n of them.
 - `-tc="M2: a real archive folder's animation*"` reads every M2's animation, and each sequence's `.anim` file, and
   poses each sequence at four times, counting the poses whose vertices leave the box the file gives the sequence.
+- `-tc="M2: a real archive folder's particle*"` reads every M2's particle emitters and ribbons, and runs each emitter
+  for three seconds of the model's first sequence, checking every particle's look is a finite number.
 
 The M2s of the three folders, all read in 6, 11 and 30 seconds:
 
@@ -181,6 +184,16 @@ Their animation, read and posed by the animation test (each sequence at four tim
 
 The test fails past 5% out, which only the 59 patch archives pass. A rotation taken the other way round puts three
 times as many out in the first folder. An `.anim` refused, or missing, leaves its sequence at rest.
+
+Their particle emitters, read and each run for three seconds by the particle test:
+
+| Folder | Emitters (plane, sphere, spline) | Ribbons | Refused | Particles live at the end |
+|---|---|---|---|---|
+| 3.3.5-era data folder | 25,440 (18,528, 6,779, 133) | 1,502 | none | 596,283, all finite |
+| 10 patch archives | 3,312 (2,184, 1,118, 10) | 120 | 1 model: its particle model name's count out of range | 46,031, all finite |
+| 59 patch archives | 23,239 (17,161, 6,068, 10) | 800 | the same model | 493,886, all finite |
+
+The patch archives' converted models include one whose gravity track holds NaN; it is taken as no gravity.
 
 In the zone viewer (`qeynos2`, with a data folder of its own and a test pack), M2 models drew in place of the zone's
 trees and at the places `placements.txt` gives, textured from the archive folder, standing on the ground where

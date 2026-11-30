@@ -91,24 +91,36 @@ std::string lower(std::string s) {
 
 // A track value as stored: a vec3 as three floats; a rotation as four unsigned 16-bit numbers (x, y, z, w), each
 // n / 32767.5 - 1, as the 3.3.5a client decodes them (M2AnimateTrack<M2CompQuat> @0x00828680). A 3.3.5-era wolf's
-// keys come out of unit length to 1/18000, and its rest key (0x7fff, 0x7fff, 0x7fff, 0xffff) as the identity.
-glm::vec3 decode_value(ByteReader& r, glm::vec3*) { return vec3(r); }
-glm::quat decode_value(ByteReader& r, glm::quat*) {
+// keys come out of unit length to 1/18000, and its rest key (0x7fff, 0x7fff, 0x7fff, 0xffff) as the identity. A
+// scalar as its track's M2Stored says.
+glm::vec3 decode_value(ByteReader& r, glm::vec3*, M2Stored) { return vec3(r); }
+glm::quat decode_value(ByteReader& r, glm::quat*, M2Stored) {
     float c[4];
     for (float& x : c) x = static_cast<float>(r.le<std::uint16_t>()) / 32767.5f - 1.0f;
     return glm::quat(c[3], c[0], c[1], c[2]);
 }
-constexpr std::size_t stored_size(glm::vec3*) { return 12; }
-constexpr std::size_t stored_size(glm::quat*) { return 8; }
+float decode_value(ByteReader& r, float*, M2Stored stored) {
+    switch (stored) {
+    case M2Stored::Fixed16: return static_cast<float>(r.le<std::int16_t>()) / 32767.0f;
+    case M2Stored::UInt16: return static_cast<float>(r.le<std::uint16_t>());
+    case M2Stored::UInt8: return static_cast<float>(r.le<std::uint8_t>());
+    default: return r.f32();
+    }
+}
+constexpr std::size_t stored_size(glm::vec3*, M2Stored) { return 12; }
+constexpr std::size_t stored_size(glm::quat*, M2Stored) { return 8; }
+constexpr std::size_t stored_size(float*, M2Stored stored) {
+    return stored == M2Stored::Float ? 4 : stored == M2Stored::UInt8 ? 1 : 2;
+}
 
 // Reads the keys `k` points at in `data` (the model, or an .anim file). Times and values of different numbers: as
 // many keys as both have (the client reads them apart and checks neither against the other). Times out of order:
 // only the keys from the last one out of order on (docs/unknowns.md), counted in `trimmed`.
 template <class T>
 void read_keys(std::span<const std::byte> data, typename M2Track<T>::Keys& k, std::uint16_t interpolation,
-               std::uint32_t& trimmed) {
+               M2Stored stored, std::uint32_t& trimmed) {
     const bool spline = interpolation >= M2Track<T>::kBezier;
-    const std::size_t entry = stored_size(static_cast<T*>(nullptr)) * (spline ? 3 : 1);
+    const std::size_t entry = stored_size(static_cast<T*>(nullptr), stored) * (spline ? 3 : 1);
     if (k.time_count > kMaxEntries || k.value_count > kMaxEntries) throw M2Error("track keys: count out of range");
     if (std::uint64_t{k.time_offset} + std::uint64_t{k.time_count} * 4 > data.size() ||
         std::uint64_t{k.value_offset} + std::uint64_t{k.value_count} * entry > data.size())
@@ -122,15 +134,15 @@ void read_keys(std::span<const std::byte> data, typename M2Track<T>::Keys& k, st
         if (k.times[i] < k.times[i - 1]) first = i;
     k.values.resize(count);
     if (spline) {
-        k.in_tangents.resize(k.value_count);
-        k.out_tangents.resize(k.value_count);
+        k.in_tangents.resize(count);
+        k.out_tangents.resize(count);
     }
     ByteReader vr = reader_at(data, k.value_offset);
     for (std::size_t i = 0; i < k.values.size(); ++i) {
-        k.values[i] = decode_value(vr, static_cast<T*>(nullptr));
+        k.values[i] = decode_value(vr, static_cast<T*>(nullptr), stored);
         if (spline) {
-            k.in_tangents[i] = decode_value(vr, static_cast<T*>(nullptr));
-            k.out_tangents[i] = decode_value(vr, static_cast<T*>(nullptr));
+            k.in_tangents[i] = decode_value(vr, static_cast<T*>(nullptr), stored);
+            k.out_tangents[i] = decode_value(vr, static_cast<T*>(nullptr), stored);
         }
     }
     if (first) {
@@ -150,7 +162,8 @@ void read_keys(std::span<const std::byte> data, typename M2Track<T>::Keys& k, st
 // sequence kept in an .anim file are left for read_m2_anim.
 template <class T>
 void read_track(std::span<const std::byte> data, ByteReader& r, M2Track<T>& t, const std::vector<M2Sequence>& seqs,
-                std::uint32_t& trimmed) {
+                std::uint32_t& trimmed, M2Stored stored = M2Stored::Float) {
+    t.stored = stored;
     t.interpolation = r.le<std::uint16_t>();
     t.global_sequence = r.le<std::int16_t>();
     const Array times = read_array(r, 8, data.size(), "track times");
@@ -168,7 +181,8 @@ void read_track(std::span<const std::byte> data, ByteReader& r, M2Track<T>& t, c
         k.value_offset = vr.le<std::uint32_t>();
         // A global sequence's keys, and those of a sequence kept in the model, are here.
         const bool here = t.global_sequence >= 0 || i >= seqs.size() || seqs[i].in_model();
-        if (here || k.time_count == 0 || k.value_count == 0) read_keys<T>(data, k, t.interpolation, trimmed);
+        if (here || k.time_count == 0 || k.value_count == 0)
+            read_keys<T>(data, k, t.interpolation, t.stored, trimmed);
     }
 }
 
@@ -176,7 +190,21 @@ void read_track(std::span<const std::byte> data, ByteReader& r, M2Track<T>& t, c
 template <class T>
 void read_anim_keys(std::span<const std::byte> anim, M2Track<T>& t, std::size_t i, std::uint32_t& trimmed) {
     if (i < t.sequences.size() && !t.sequences[i].loaded)
-        read_keys<T>(anim, t.sequences[i], t.interpolation, trimmed);
+        read_keys<T>(anim, t.sequences[i], t.interpolation, t.stored, trimmed);
+}
+
+// A 16-byte life track (M2PartTrack): times as signed 16-bit fractions of the life, and values.
+template <class T, class Decode>
+void read_life_track(std::span<const std::byte> data, ByteReader& r, M2LifeTrack<T>& t, std::size_t value_size,
+                     Decode decode) {
+    const Array times = read_array(r, 2, data.size(), "life track times");
+    const Array values = read_array(r, value_size, data.size(), "life track values");
+    t.times.resize(times.count);
+    ByteReader tr = reader_at(data, times.offset);
+    for (float& x : t.times) x = static_cast<float>(tr.le<std::int16_t>()) / 32767.0f;
+    t.values.resize(values.count);
+    ByteReader vr = reader_at(data, values.offset);
+    for (T& x : t.values) x = decode(vr);
 }
 
 void read_animation(std::span<const std::byte> data, M2Model& m) {
@@ -218,6 +246,102 @@ void read_animation(std::span<const std::byte> data, M2Model& m) {
         read_track(data, br, b.rotation, m.sequences, m.trimmed_tracks);
         read_track(data, br, b.scale, m.sequences, m.trimmed_tracks);
         b.pivot = vec3(br);
+    }
+}
+
+// Particle emitters (476 bytes) and ribbons (176 bytes), at the header's 296 and 288 (docs/formats/m2.md "Particles").
+// The layout as the 3.3.5a client reads them (its M2Particle and M2Ribbon).
+void read_particles(std::span<const std::byte> data, M2Model& m) {
+    const Array ribbons = array_at(data, 288, 176, "ribbons");
+    const Array emitters = array_at(data, 296, 476, "particle emitters");
+    auto& trimmed = m.trimmed_tracks;
+    const auto& seqs = m.sequences;
+    auto fixed16 = [](ByteReader& r) { return static_cast<float>(r.le<std::int16_t>()) / 32767.0f; };
+    auto u16 = [](ByteReader& r) { return static_cast<float>(r.le<std::uint16_t>()); };
+    m.particle_emitters.resize(emitters.count);
+    for (std::size_t i = 0; i < m.particle_emitters.size(); ++i) {
+        M2ParticleEmitter& e = m.particle_emitters[i];
+        ByteReader r = reader_at(data, static_cast<std::uint32_t>(emitters.offset + i * 476));
+        e.id = r.le<std::uint32_t>();
+        e.flags = r.le<std::uint32_t>();
+        e.position = vec3(r);
+        e.bone = r.le<std::uint16_t>();
+        e.texture = r.le<std::uint16_t>();
+        e.geometry_model = string_at(data, read_array(r, 1, data.size(), "particle model"));
+        e.recursion_model = string_at(data, read_array(r, 1, data.size(), "particle child model"));
+        e.blend = r.le<std::uint8_t>();
+        e.emitter_type = r.le<std::uint8_t>();
+        r.skip(4); // a colour index (replacement colours), unused
+        e.priority_plane = r.le<std::int16_t>();
+        e.rows = r.le<std::uint16_t>();
+        e.cols = r.le<std::uint16_t>();
+        for (M2Track<float>* t : {&e.speed, &e.variation, &e.latitude, &e.longitude, &e.gravity, &e.life})
+            read_track(data, r, *t, seqs, trimmed);
+        e.life_variation = r.f32();
+        read_track(data, r, e.emission_rate, seqs, trimmed);
+        e.emission_rate_variation = r.f32();
+        for (M2Track<float>* t : {&e.width, &e.length, &e.zsource}) read_track(data, r, *t, seqs, trimmed);
+        read_life_track(data, r, e.color, 12, [](ByteReader& v) { return vec3(v); });
+        read_life_track(data, r, e.alpha, 2, fixed16);
+        read_life_track(data, r, e.scale, 8, [](ByteReader& v) {
+            const float x = v.f32(), y = v.f32();
+            return glm::vec2(x, y);
+        });
+        const float vx = r.f32(), vy = r.f32();
+        e.scale_variation = {vx, vy};
+        read_life_track(data, r, e.head_cell, 2, u16);
+        read_life_track(data, r, e.tail_cell, 2, u16);
+        e.tail_length = r.f32();
+        e.twinkle_fps = r.f32();
+        e.twinkle_on_off = r.f32();
+        e.twinkle_scale_min = r.f32();
+        e.twinkle_scale_max = r.f32();
+        e.initial_velocity_scale = r.f32();
+        e.drag = r.f32();
+        e.initial_spin = r.f32();
+        e.initial_spin_variation = r.f32();
+        e.spin_variation = r.f32(); // the client takes this field as the variation, the next as the rate
+        e.spin = r.f32();
+        e.tumble_min = vec3(r);
+        e.tumble_max = vec3(r);
+        e.wind = vec3(r);
+        e.wind_time = r.f32();
+        e.follow_speed1 = r.f32();
+        e.follow_scale1 = r.f32();
+        e.follow_speed2 = r.f32();
+        e.follow_scale2 = r.f32();
+        const Array spline = read_array(r, 12, data.size(), "particle spline");
+        e.spline.resize(spline.count);
+        ByteReader sr = reader_at(data, spline.offset);
+        for (glm::vec3& p : e.spline) p = vec3(sr);
+        read_track(data, r, e.visibility, seqs, trimmed, M2Stored::UInt8);
+    }
+    m.ribbons.resize(ribbons.count);
+    for (std::size_t i = 0; i < m.ribbons.size(); ++i) {
+        M2Ribbon& b = m.ribbons[i];
+        ByteReader r = reader_at(data, static_cast<std::uint32_t>(ribbons.offset + i * 176));
+        b.id = r.le<std::uint32_t>();
+        b.bone = r.le<std::uint16_t>();
+        r.skip(2);
+        b.position = vec3(r);
+        for (auto* list : {&b.textures, &b.materials}) {
+            const Array a = read_array(r, 2, data.size(), "ribbon textures");
+            list->resize(a.count);
+            ByteReader lr = reader_at(data, a.offset);
+            for (auto& x : *list) x = lr.le<std::uint16_t>();
+        }
+        read_track(data, r, b.color, seqs, trimmed);
+        read_track(data, r, b.alpha, seqs, trimmed, M2Stored::Fixed16);
+        read_track(data, r, b.height_above, seqs, trimmed);
+        read_track(data, r, b.height_below, seqs, trimmed);
+        b.edges_per_second = r.f32();
+        b.edge_lifetime = r.f32();
+        b.gravity = r.f32();
+        b.rows = r.le<std::uint16_t>();
+        b.cols = r.le<std::uint16_t>();
+        read_track(data, r, b.texture_slot, seqs, trimmed, M2Stored::UInt16);
+        read_track(data, r, b.visibility, seqs, trimmed, M2Stored::UInt8);
+        b.priority_plane = r.le<std::int16_t>();
     }
 }
 
@@ -322,6 +446,14 @@ std::optional<M2Model> read_m2(std::span<const std::byte> data, std::string* err
             m.bones.clear();
             m.animation_error = e.what();
         }
+        // The emitters apart too; their tracks keep the sequences just read.
+        try {
+            read_particles(data, m);
+        } catch (const std::exception& e) {
+            m.particle_emitters.clear();
+            m.ribbons.clear();
+            m.particle_error = e.what();
+        }
         return m;
     } catch (const std::exception& e) {
         // M2Error, or ByteReader's out_of_range on a field past the end.
@@ -407,6 +539,8 @@ bool read_m2_anim(M2Model& model, std::size_t sequence, std::span<const std::byt
     if (model.sequences[sequence].in_model()) return true;
     // Read into a copy, kept only when every track's keys fit the file.
     std::vector<M2Bone> bones = model.bones;
+    std::vector<M2ParticleEmitter> emitters = model.particle_emitters;
+    std::vector<M2Ribbon> ribbons = model.ribbons;
     std::uint32_t trimmed = 0;
     try {
         for (M2Bone& b : bones) {
@@ -414,11 +548,22 @@ bool read_m2_anim(M2Model& model, std::size_t sequence, std::span<const std::byt
             read_anim_keys(anim, b.rotation, sequence, trimmed);
             read_anim_keys(anim, b.scale, sequence, trimmed);
         }
+        for (M2ParticleEmitter& e : emitters)
+            for (M2Track<float>* t : {&e.speed, &e.variation, &e.latitude, &e.longitude, &e.gravity, &e.life,
+                                      &e.emission_rate, &e.width, &e.length, &e.zsource, &e.visibility})
+                read_anim_keys(anim, *t, sequence, trimmed);
+        for (M2Ribbon& b : ribbons) {
+            read_anim_keys(anim, b.color, sequence, trimmed);
+            for (M2Track<float>* t : {&b.alpha, &b.height_above, &b.height_below, &b.texture_slot, &b.visibility})
+                read_anim_keys(anim, *t, sequence, trimmed);
+        }
     } catch (const std::exception& e) {
         if (error) *error = e.what();
         return false;
     }
     model.bones = std::move(bones);
+    model.particle_emitters = std::move(emitters);
+    model.ribbons = std::move(ribbons);
     model.trimmed_tracks += trimmed;
     return true;
 }
@@ -431,31 +576,96 @@ std::size_t m2_keyed_sequence(const M2Model& model, std::size_t sequence) {
     return sequence;
 }
 
-glm::vec3 m2_sample(const M2Track<glm::vec3>& track, const M2Model& model, std::size_t sequence, std::uint32_t time,
-                    std::uint32_t global_time, glm::vec3 rest) {
+namespace {
+
+// A vec3 or float track's value: none, linear, bezier or hermite between the keys around (M2AnimateTrack).
+template <class T>
+T sample_value(const M2Track<T>& track, const M2Model& model, std::size_t sequence, std::uint32_t time,
+               std::uint32_t global_time, T rest) {
     std::uint32_t at = 0;
     const auto* k = keys_at(track, model, sequence, time, global_time, at);
     if (!k) return rest;
     const Span s = span_of(k->times, at);
-    const glm::vec3 p0 = k->values[s.a], p1 = k->values[s.b];
+    const T p0 = k->values[s.a], p1 = k->values[s.b];
     if (s.a == s.b) return p0;
     const float f = s.f;
     switch (track.interpolation) {
-    case M2Track<glm::vec3>::kNone: return p0;
-    case M2Track<glm::vec3>::kLinear: return glm::mix(p0, p1, f);
-    case M2Track<glm::vec3>::kBezier: {
+    case M2Track<T>::kNone: return p0;
+    case M2Track<T>::kLinear: return p0 + (p1 - p0) * f;
+    case M2Track<T>::kBezier: {
         // From the key's value by its out tangent and the next key's in tangent, as control points.
         const float g = 1.0f - f;
-        return g * g * g * p0 + 3.0f * g * g * f * k->out_tangents[s.a] + 3.0f * g * f * f * k->in_tangents[s.b] +
-               f * f * f * p1;
+        return p0 * (g * g * g) + k->out_tangents[s.a] * (3.0f * g * g * f) + k->in_tangents[s.b] * (3.0f * g * f * f) +
+               p1 * (f * f * f);
     }
     default: { // hermite: the key's out tangent and the next key's in tangent as slopes
         const float f2 = f * f, f3 = f2 * f;
-        return (2 * f3 - 3 * f2 + 1) * p0 + (f3 - 2 * f2 + f) * k->out_tangents[s.a] + (-2 * f3 + 3 * f2) * p1 +
-               (f3 - f2) * k->in_tangents[s.b];
+        return p0 * (2 * f3 - 3 * f2 + 1) + k->out_tangents[s.a] * (f3 - 2 * f2 + f) + p1 * (-2 * f3 + 3 * f2) +
+               k->in_tangents[s.b] * (f3 - f2);
     }
     }
 }
+
+// A life track's two keys around `t` and how far between, as PartTrackKeys @0x009793B0: two keys straight across,
+// three through the middle key at its time, more by search.
+float life_keys(const std::vector<float>& times, float t, std::size_t& a, std::size_t& b) {
+    if (times.size() == 2) {
+        a = 0;
+        b = 1;
+        return t;
+    }
+    if (times.size() == 3) {
+        const float mid = times[1];
+        if (t >= mid) {
+            a = 1;
+            b = 2;
+            return mid < 1.0f ? (t - mid) / (1.0f - mid) : 0.0f;
+        }
+        a = 0;
+        b = 1;
+        return mid > 0.0f ? t / mid : 0.0f;
+    }
+    b = static_cast<std::size_t>(std::upper_bound(times.begin(), times.end(), t) - times.begin());
+    b = std::clamp<std::size_t>(b, 1, times.size() - 1);
+    a = b - 1;
+    const float span = times[b] - times[a];
+    return span > 0.0f ? (t - times[a]) / span : 0.0f;
+}
+
+template <class T>
+T life_sample(const M2LifeTrack<T>& track, float t, T rest) {
+    if (track.values.empty()) return rest;
+    if (track.values.size() == 1 || track.times.size() < 2) return track.values[0];
+    std::size_t a = 0, b = 0;
+    const float f = std::clamp(life_keys(track.times, t, a, b), 0.0f, 1.0f);
+    if (b >= track.values.size()) return track.values.back();
+    return track.values[a] + (track.values[b] - track.values[a]) * f;
+}
+
+} // namespace
+
+glm::vec3 m2_sample(const M2Track<glm::vec3>& track, const M2Model& model, std::size_t sequence, std::uint32_t time,
+                    std::uint32_t global_time, glm::vec3 rest) {
+    return sample_value(track, model, sequence, time, global_time, rest);
+}
+
+float m2_sample(const M2Track<float>& track, const M2Model& model, std::size_t sequence, std::uint32_t time,
+                std::uint32_t global_time, float rest) {
+    return sample_value(track, model, sequence, time, global_time, rest);
+}
+
+float m2_first_value(const M2Track<float>& track, float rest) {
+    if (track.sequences.empty() || track.sequences[0].values.empty()) return rest;
+    return track.sequences[0].values[0];
+}
+
+glm::vec3 m2_life_sample(const M2LifeTrack<glm::vec3>& track, float t, glm::vec3 rest) {
+    return life_sample(track, t, rest);
+}
+glm::vec2 m2_life_sample(const M2LifeTrack<glm::vec2>& track, float t, glm::vec2 rest) {
+    return life_sample(track, t, rest);
+}
+float m2_life_sample(const M2LifeTrack<float>& track, float t, float rest) { return life_sample(track, t, rest); }
 
 glm::quat m2_sample(const M2Track<glm::quat>& track, const M2Model& model, std::size_t sequence, std::uint32_t time,
                     std::uint32_t global_time, glm::quat rest) {

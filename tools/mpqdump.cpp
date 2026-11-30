@@ -149,6 +149,21 @@ int show_model(const std::vector<std::byte>& m2, const std::optional<std::vector
                     model->sequences.size() - in_model - aliases, aliases, model->global_loops.size(),
                     model->trimmed_tracks ? ", some tracks' times out of order (trimmed)" : "");
     }
+    if (!model->particle_error.empty()) {
+        std::printf("  particles not read: %s\n", model->particle_error.c_str());
+    } else if (!model->particle_emitters.empty() || !model->ribbons.empty()) {
+        std::printf("  particles: %zu emitters, %zu ribbons\n", model->particle_emitters.size(), model->ribbons.size());
+        for (const M2ParticleEmitter& e : model->particle_emitters) {
+            const char* kind = e.emitter_type == 1 ? "plane" : e.emitter_type == 2 ? "sphere"
+                             : e.emitter_type == 3 ? "spline" : "point";
+            const std::string texture = e.texture < model->textures.size() && !model->textures[e.texture].file.empty()
+                                            ? model->textures[e.texture].file
+                                            : "(given by the game's tables)";
+            std::printf("    %s on bone %u, blend %u, flags 0x%x, %ux%u cells: %s\n", kind,
+                        static_cast<unsigned>(e.bone), static_cast<unsigned>(e.blend), e.flags,
+                        static_cast<unsigned>(e.rows), static_cast<unsigned>(e.cols), texture.c_str());
+        }
+    }
     if (!model->vertices.empty()) {
         // Where its rest pose lies, to choose an .m2ref's scale, turns and offset (an item's grip is the origin).
         glm::vec3 lo = model->vertices[0].position, hi = lo;
