@@ -4,7 +4,7 @@
 -- halo, a red wash over the frame and a red level badge (the pet's health is the Pet window's). The cast bar replaces
 -- the game's CastingWindow: the spell's name over a bar that fills as the cast completes (the casting gauge
 -- counts the time left down from 1). The frame menu can keep the empty bar visible between casts or show repeating
--- bard songs.
+-- bard songs (Hailstone: RoF2's CastingWindow shows only during the cast itself).
 local API = hs.UI
 local hud = dofile("lib/hud.lua")
 local roles = dofile("lib/role_icons.lua")

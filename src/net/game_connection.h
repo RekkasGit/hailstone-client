@@ -1734,6 +1734,8 @@ public:
     void stop_song();
     // BardCastBard for the profile's class: the spell is sung (a song) by this character.
     bool bard_song(const game::SpellData& s) const;
+    // Hailstone (display only): the local bard's song once its initial cast is over and it keeps pulsing
+    // (track_bard_song_pulse), else null; what hs.PulsingSong reports.
     const game::SpellData* pulsing_song(std::int64_t now) const;
     // EQPlayer::GetMount for the local player: the mount the link seats it on (game/mounts.h), 0 none.
     std::uint32_t mount_id() const;
