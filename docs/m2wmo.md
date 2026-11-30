@@ -13,6 +13,7 @@ It is built in unless CMake is given `-DHAILSTONE_M2WMO=OFF`. It needs bzip2, wh
 | Part | State |
 |---|---|
 | MPQ archives: reading, and a folder's search order | done |
+| BLP textures ([formats/blp.md](formats/blp.md)), decoded wherever a texture is | done |
 | M2 static models as zone objects | next |
 | WMO models | later |
 | Animated M2, weapons and shields, characters | later |
@@ -39,6 +40,7 @@ mpqdump PATH list                 the names the archives' listfiles give
 mpqdump PATH check                reads every listed file of every archive; counts what reads and what is refused, by why
 mpqdump PATH find NAME            which archive NAME is read from
 mpqdump PATH extract NAME [OUT]   writes the file to OUT, or to its own name here
+mpqdump PATH texture NAME [OUT.png]  decodes a texture (BLP, DDS ...): its format, and its first level as a PNG
 mpqdump --locale deDE PATH ...    a folder's other locale
 ```
 
@@ -48,9 +50,19 @@ It writes only the file it is asked to extract, where it is told to.
 
 A 3.3.5-era data folder of 18 archives (17 GB; `patch.MPQ` is past 4 GiB, so the hi-block table is used). `mpqdump
 check` reads all 234,904 listed files (and finds 4,911 delete markers), about 27 GB unpacked, in about 90 seconds on
-one thread, and refuses none. One
-archive there stores its files in smaller sectors than its header says (formats/mpq.md "Sector size").
+one thread, and refuses none. One archive there stores its files in smaller sectors than its header says
+(formats/mpq.md "Sector size").
 
-`HAILSTONE_MPQ_DIR=<folder> hailstone_tests -tc="MPQ archive set: a real folder*"` reads up to 400 each of the
-folder's `.m2`, `.skin`, `.wmo` and `.blp` files through the search order and checks each format's magic. Without
-the variable that test passes and checks nothing.
+Two folders of patch archives made with MPQ tools, of header versions 1 and 2, several past 2 GiB: one of 10 archives,
+where `mpqdump check` reads all 51,463 files, and one of 59, where it reads all 348,446 (and 4,883 delete markers).
+Neither has a file it refuses.
+
+Every one of the first folder's 106,831 BLP files decodes. By kind: 49,154 DXT1, 7,813 DXT3, 13,278 DXT5, 10,994
+palettized without alpha, 880 with 1-bit, 90 with 4-bit and 24,619 with 8-bit alpha, and 3 BGRA.
+
+With `HAILSTONE_MPQ_DIR=<folder>` set, `hailstone_tests` runs two more tests, and without it both pass and check
+nothing:
+
+- `-tc="MPQ archive set: a real folder*"` reads up to 400 each of the folder's `.m2`, `.skin`, `.wmo` and `.blp`
+  files through the search order and checks each format's magic.
+- `-tc="BLP: every BLP*"` decodes every BLP file the folder lists, and names one file of each kind it finds.

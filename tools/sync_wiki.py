@@ -89,6 +89,7 @@ PAGES = [
         ("docs/formats/sky.md", "Format-Sky"),
         ("docs/formats/audio.md", "Format-Audio"),
         ("docs/formats/mpq.md", "Format-MPQ"),
+        ("docs/formats/blp.md", "Format-BLP"),
     ]),
     ("Development", [
         ("docs/ci.md", "CI-and-Local-Builds"),

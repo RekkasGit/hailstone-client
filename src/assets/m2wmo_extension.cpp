@@ -1,14 +1,20 @@
 // The M2/WMO models extension (docs/m2wmo.md, core/extensions.h): models in the M2 and WMO formats, read from a
 // folder of MPQ archives the player points Hailstone at (hailstone.ini assets.mpq). So far it opens the archives
-// (assets/mpq/mpq_archive_set.h); the M2 and WMO readers and their hooks come next.
+// (assets/mpq/mpq_archive_set.h) and decodes BLP textures (assets/blp/blp.h); the M2 and WMO readers and their hooks
+// come next.
 
+#include "assets/blp/blp.h"
 #include "assets/mpq/mpq_archive_set.h"
 #include "core/config.h"
 #include "core/extensions.h"
+#include "core/log.h"
 
 namespace hailstone::extensions {
 
-void m2wmo_start() {}
+void m2wmo_start() {
+    if (!assets::register_blp_decoder())
+        log::warn("m2wmo: the texture decoder list is full: BLP textures will not decode");
+}
 
 void m2wmo_configure(const Config& config) {
     // assets.mpq: the archive folder (a game's data folder, or one of archives made with an MPQ tool); empty: none.

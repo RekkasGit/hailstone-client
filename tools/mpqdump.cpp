@@ -1,4 +1,4 @@
-// mpqdump [--locale LOCALE] PATH [list | check | find NAME | extract NAME [OUT]]
+// mpqdump [--locale LOCALE] PATH [list | check | find NAME | extract NAME [OUT] | texture NAME [OUT.png]]
 // Looks inside MPQ archives (assets/mpq/mpq.h, docs/m2wmo.md "Looking inside"). PATH is one archive or an archive
 // folder (searched as hailstone.ini assets.mpq is, assets/mpq/mpq_archive_set.h).
 //   (nothing)      an archive: its format and table sizes; a folder: its archives in search order
@@ -6,6 +6,7 @@
 //   check          reads every listed file of every archive, and counts what is read and what is refused, by why
 //   find NAME      which archive a name is read from
 //   extract NAME   writes the file to OUT, or to its own name (without folders) here
+//   texture NAME   decodes a texture (BLP, DDS ...): its format, and with OUT.png its first level as a PNG
 
 #include <cstdint>
 #include <cstdio>
@@ -19,8 +20,11 @@
 #include <string_view>
 #include <vector>
 
+#include "assets/blp/blp.h"
 #include "assets/mpq/mpq_archive_set.h"
+#include "assets/texture.h"
 #include "core/path_utf8.h"
+#include "core/png_write.h"
 
 using namespace hailstone;
 using namespace hailstone::assets;
@@ -28,7 +32,8 @@ using namespace hailstone::assets;
 namespace {
 
 int usage() {
-    std::fprintf(stderr, "usage: mpqdump [--locale LOCALE] PATH [list | check | find NAME | extract NAME [OUT]]\n");
+    std::fprintf(stderr, "usage: mpqdump [--locale LOCALE] PATH\n"
+                         "       [list | check | find NAME | extract NAME [OUT] | texture NAME [OUT.png]]\n");
     return 2;
 }
 
@@ -75,6 +80,25 @@ void describe(const MpqArchive& a, const std::string& name) {
                 a.hash_table_size(), a.block_count());
 }
 
+int show_texture(const std::vector<std::byte>& data, const std::string& out) {
+    std::printf("%s\n", describe_texture(data).c_str());
+    std::string why;
+    const auto image = decode_texture(data, {}, &why);
+    if (!image) {
+        std::fprintf(stderr, "mpqdump: %s\n", why.c_str());
+        return 1;
+    }
+    std::printf("decoded: %ux%u, %zu levels\n", image->width, image->height, image->mips.size());
+    if (out.empty()) return 0;
+    const Image rgba = to_rgba8(*image);
+    if (rgba.mips.empty() || !write_png_rgba(out, rgba.mips[0], rgba.width, rgba.height)) {
+        std::fprintf(stderr, "mpqdump: cannot write %s\n", out.c_str());
+        return 1;
+    }
+    std::printf("level 0 to %s\n", out.c_str());
+    return 0;
+}
+
 int write_file(const std::vector<std::byte>& data, const std::string& name, const std::string& out_arg) {
     std::string out = out_arg.empty() ? name : out_arg;
     if (out_arg.empty())
@@ -103,8 +127,10 @@ int main(int argc, char** argv) {
     const std::string_view command = args.size() > 1 ? args[1] : std::string_view{};
     const std::string name = args.size() > 2 ? std::string(args[2]) : std::string();
     const std::string out = args.size() > 3 ? std::string(args[3]) : std::string();
-    if ((command == "find" || command == "extract") && name.empty()) return usage();
-    if (!command.empty() && command != "list" && command != "check" && command != "find" && command != "extract")
+    if ((command == "find" || command == "extract" || command == "texture") && name.empty()) return usage();
+    register_blp_decoder();
+    if (!command.empty() && command != "list" && command != "check" && command != "find" && command != "extract" &&
+        command != "texture")
         return usage();
 
     try {
@@ -132,7 +158,7 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "mpqdump: no file %s\n", name.c_str());
                 return 1;
             }
-            return write_file(*data, name, out);
+            return command == "texture" ? show_texture(*data, out) : write_file(*data, name, out);
         }
 
         const auto set = MpqArchiveSet::open(path, locale);
@@ -165,7 +191,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "mpqdump: no file %s\n", name.c_str());
             return 1;
         }
-        return write_file(*data, name, out);
+        return command == "texture" ? show_texture(*data, out) : write_file(*data, name, out);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "mpqdump: %s\n", e.what());
         return 1;

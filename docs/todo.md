@@ -836,8 +836,9 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] Extension hooks (docs/extensions.md): texture decoders, model loaders, zone hooks; `cmake/extensions/<name>.cmake`.
 - [x] MPQ archives: versions 1 to 4 with classic tables; zlib and bzip2; encryption; delete markers; a folder's search order; `assets.mpq`; `mpqdump`.
 - [x] Check against a real 3.3.5-era data folder: every listed file reads (`mpqdump check`, `HAILSTONE_MPQ_DIR`).
-- [ ] Check against archives made with the common MPQ tools.
-- [ ] BLP textures, as a texture decoder.
+- [x] Check against patch archives made with MPQ tools: 69 archives, every file reads.
+- [ ] Check archives of each tool's other settings (other compressions, versions 3 and 4).
+- [x] BLP textures, as a texture decoder (BLP2: palettized, DXT1/3/5, BGRA; `mpqdump texture`).
 - [ ] Static M2 models (version 264 and the chunked kind) as zone object replacements, and added objects with no collision.
 - [ ] WMO models.
 - [ ] Animated M2, weapons and shields, characters.

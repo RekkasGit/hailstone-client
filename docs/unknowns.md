@@ -1657,8 +1657,15 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - Unknown: which of the refused storage kinds a model author's MPQ tool writes: PKWARE implode, Huffman, LZMA,
     sparse, HET/BET-only tables, a compressed hi-block table.
   - Now: each is refused with an error naming it. The 3.3.5-era client's own archives use none: every file of a full
-    data folder reads (docs/m2wmo.md "Checked against").
-  - Settle: archives made with the common tools (MPQ Editor, StormLib's defaults); add what they use.
+    data folder reads, and so does every file of 69 patch archives made with MPQ tools (docs/m2wmo.md "Checked
+    against").
+  - Settle: archives made with each tool's other settings (MPQ Editor's compressions, StormLib's version 3 and 4
+    archives); add what they use.
+- **A BGRA BLP of alpha depth 0.** `trace` (`assets/blp/blp.cpp` bgra_level)
+  - Unknown: whether its stored alpha byte means anything.
+  - Now: it is drawn opaque, as a palettized file of depth 0 is. The three BGRA files of a 3.3.5-era folder have
+    depths 1, 8 and 136, and keep their stored alpha.
+  - Settle: a BGRA file of depth 0 whose alpha byte is not 255, and how the original draws it.
 - **A file in smaller sectors than the header says.** `trace` (`assets/mpq/mpq.cpp` table_sector_size)
   - Unknown: what the 3.3.5-era client does with such a file. Its own enUS/backup-enUS.MPQ declares 16 KiB sectors and
     stores its files in 4 KiB ones; none of its game data is stored so.
