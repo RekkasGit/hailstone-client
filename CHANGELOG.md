@@ -228,6 +228,7 @@
 - **Plugin authors:** a table or function a plugin window hands the UI pack's code (an argument to a pack function, or what its callback returns or raises) now reaches the pack as a view, as what it writes into the pack's shared tables does, so a pack that keeps it and uses it later runs the plugin's code as the plugin, never with the player's authority. `next` and `rawget` see nothing through such a view, and the plugin's metamethods for `==`, `<`, `..`, calls and `tostring` no longer run from the pack's code
 - `/who` shows illusion race names such as Skeleton, Tree, and Earth Elemental where it showed a numeric race code
 - A hostile server can no longer make the client use hundreds of megabytes with one packet: the chat server's channel list keeps its first 64 names, a mailbox list longer than its count is refused at once, a spell interruption keeps its first nine arguments, and a point merchant's list is read in place and keeps at most 4096 items.
+- A task description for a task slot RoF2 does not have is dropped, and one task keeps at most 256 objectives.
 - The client ends a session on the server's "no such session" reply only when it has the form EQEmu sends (six bytes with a zero connect code, or ours). A spoofed short reply no longer disconnects you.
 
 ## 0.7.3-beta (2026-11-23)

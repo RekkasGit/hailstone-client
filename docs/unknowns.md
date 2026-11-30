@@ -210,12 +210,17 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - Now: tributes and their descriptions, personal and guild, 4096 ids each (`net::kTributesKept`); bazaar traders and
     search rows, 4096 each (`game::kBazaarTradersKept`, `kBazaarResultsKept`); the shared task's members, 1024
     (`game::kSharedTaskMembersKept`); raid members, 1024 (`game::kRaidMembersKept`, an extension past RoF2's 72,
-    CRaid::AddRaidMember); joined chat channels, 64 (`net::kMaxChatChannels`, past /1../10); point merchant items,
-    4096 (`net::kMaxPointMerchantItems`); OP_InterruptCast arguments, 9 (the formatter's %1..%9). Group mana and
-    endurance, other casters' casts and augment solvent texts are kept only for a spawn the client knows or a window
-    that asked.
+    CRaid::AddRaidMember); a task's elements, 256 activity ids (`game::kMaxTaskElements`, past the original's 20
+    slots); joined chat channels, 64 (`net::kMaxChatChannels`, past /1../10); point merchant items, 4096
+    (`net::kMaxPointMerchantItems`); OP_InterruptCast arguments, 9 (the formatter's %1..%9). Group mana and endurance,
+    other casters' casts and augment solvent texts are kept only for a spawn the client knows or a window that asked.
   - Unknown: what the original holds of the tributes, bazaar traders and rows and shared task members.
   - Settle: the original's containers for them (CTributeManager, CBazaarSearchWnd, CTaskManager's member list).
+- **OP_TaskDescription for a slot outside the table.** `server` A description whose type and slot are not in the
+  original's task slots (types 0 and 1 slot 0, types 2 and 3 slots 0..28, `game::task_slot_valid`) is dropped.
+  - Unknown: what CTaskManager_HandleTaskDescription @0x4812b0 does with such a slot (the completion handler reads a
+    null slot and crashes). Stock EQEmu sends only valid slots.
+  - Settle: reading how 0x4812b0 picks the entry it fills.
 - **Undefined zone-in packets.** `trace` The client does not send the zone-in packets EQEmu's RoF2 table does not define
   (tribute, social post and similar). EQEmu servers do not need them.
 - **Unnamed packets get no answer.** `player`
