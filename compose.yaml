@@ -4,6 +4,11 @@
 # The images are tagged hailstone-compose-*, apart from the hailstone-linux-build / hailstone-msvc-build images that
 # docs/ci.md builds by hand. macOS is not built here (docs/ci.md "macOS arm64").
 
+# One project name for every checkout: compose labels the images it builds with the project, which is otherwise the
+# checkout's folder name, so the nightly's checkout and this one built Linux images with different digests, and the
+# MSVC image (FROM that digest) missed the cache and installed Wine again.
+name: hailstone
+
 x-build: &build
   user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
   # The checkout at its own path, as docs/ci.md "MSVC under Wine" mounts it, and git's folder (outside the checkout
@@ -30,7 +35,7 @@ x-linux-x64: &linux-x64
   build:
     context: tools/docker
     # No provenance attestation: it is new on each build, so the image's digest changed every time even when all of
-    # its layers came from the cache, and the MSVC image built on it (FROM by digest) installed Wine again each night.
+    # its layers came from the cache (the MSVC image's cache miss, above).
     provenance: false
     dockerfile: linux.Dockerfile
   environment:
