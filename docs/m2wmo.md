@@ -16,8 +16,10 @@ It is built in unless CMake is given `-DHAILSTONE_M2WMO=OFF`. It needs bzip2, wh
 | BLP textures ([formats/blp.md](formats/blp.md)), decoded wherever a texture is | done |
 | Static M2 models ([formats/m2.md](formats/m2.md)), versions 264 and 272: in place of zone objects, and added | done |
 | Item models: weapons and shields in hand, on the ground and in the item preview ("Item models") | done |
-| WMO models | next |
-| Animated M2, characters | later |
+| M2 animation: sequences, bones and their tracks read and sampled, a model posed ([formats/m2.md](formats/m2.md) "Animation"); not yet drawn | done |
+| Spell particles | next |
+| WMO models | later |
+| Animated M2 drawn, characters | later |
 
 ## Settings
 
@@ -128,8 +130,9 @@ mpqdump PATH check                reads every listed file of every archive; coun
 mpqdump PATH find NAME            which archive NAME is read from
 mpqdump PATH extract NAME [OUT]   writes the file to OUT, or to its own name here
 mpqdump PATH texture NAME [OUT.png]  decodes a texture (BLP, DDS ...): its format, and its first level as a PNG
-mpqdump PATH model NAME [OUT.glb]    reads an M2 and its skin: its bounds, the static mesh, what is left out, how
-                                     its faces wind; with OUT.glb the mesh as a binary glTF
+mpqdump PATH model NAME [OUT.glb]    reads an M2 and its skin: its animation (bones, sequences), its bounds, the
+                                     static mesh, what is left out, how its faces wind; with OUT.glb the mesh as a
+                                     binary glTF
 mpqdump --locale deDE PATH ...    a folder's other locale
 ```
 
@@ -157,6 +160,8 @@ check nothing:
 - `-tc="BLP: every BLP*"` decodes every BLP file the folder lists, and names one file of each kind it finds.
 - `-tc="M2: a real archive*"` reads every M2 the folder lists with its skin, gives its static mesh, and counts what
   is refused (by why and version) and why batches are left out. `HAILSTONE_M2_SAMPLE=<n>` reads n of them.
+- `-tc="M2: a real archive folder's animation*"` reads every M2's animation, and each sequence's `.anim` file, and
+  poses each sequence at four times, counting the poses whose vertices leave the box the file gives the sequence.
 
 The M2s of the three folders, all read in 6, 11 and 30 seconds:
 
@@ -165,6 +170,17 @@ The M2s of the three folders, all read in 6, 11 and 30 seconds:
 | 3.3.5-era data folder | 22,112 (all version 264) | 13,911 | 8,201 | none |
 | 10 patch archives | 3,945 (1 of version 272) | 3,427 | 503 | 1: its skin does not fit it |
 | 59 patch archives | 29,948 (9 of version 272) | 14,027 | 14,955 | 12: 6 of version 256, 1 of 263, 2 chunked, 3 skins that do not fit |
+
+Their animation, read and posed by the animation test (each sequence at four times):
+
+| Folder | Sequences | In `.anim` files | Tracks out of order (trimmed) | `.anim` refused | Poses outside their box |
+|---|---|---|---|---|---|
+| 3.3.5-era data folder | 88,409 | 6,329, all found | none | none | 8,296 of 353,636 (2.3%) |
+| 10 patch archives | 48,144 | 3,233 (133 with no file) | 7,766 | 2: keys past the file's end | 7,718 of 192,036 (4.0%) |
+| 59 patch archives | 209,875 | 15,929 (1,309 with no file) | 35,179 | 108: keys past the file's end | 55,332 of 833,832 (6.6%) |
+
+The test fails past 5% out, which only the 59 patch archives pass. A rotation taken the other way round puts three
+times as many out in the first folder. An `.anim` refused, or missing, leaves its sequence at rest.
 
 In the zone viewer (`qeynos2`, with a data folder of its own and a test pack), M2 models drew in place of the zone's
 trees and at the places `placements.txt` gives, textured from the archive folder, standing on the ground where

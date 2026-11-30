@@ -5,6 +5,8 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -594,6 +596,251 @@ TEST_CASE("M2: item models from the pack's items folder: the mesh, its textures 
     CHECK_FALSE(game::is_shield_model(1000000001u, nullptr));
 }
 
+namespace {
+
+// ---- animation ----
+
+// Appends `data` to `b` (aligned to 16) and gives its offset.
+std::uint32_t place(std::vector<std::byte>& b, const std::vector<std::byte>& data) {
+    while (b.size() % 16) b.push_back(std::byte{0});
+    const auto at = static_cast<std::uint32_t>(b.size());
+    b.insert(b.end(), data.begin(), data.end());
+    return at;
+}
+
+std::array<std::uint16_t, 4> comp_quat(glm::quat q) {
+    std::array<std::uint16_t, 4> out{};
+    const float c[4] = {q.x, q.y, q.z, q.w};
+    for (int i = 0; i < 4; ++i)
+        out[static_cast<std::size_t>(i)] = static_cast<std::uint16_t>(std::lround((c[i] + 1.0f) * 32767.5f));
+    return out;
+}
+
+// One sequence's keys of a test track: times and the stored values' bytes (a value, or value, in and out tangents
+// a key), in the model or in the .anim file.
+struct TestKeys {
+    std::vector<std::uint32_t> times;
+    std::vector<std::byte> values;
+    std::uint32_t value_count = 0;
+    bool in_anim = false;
+};
+struct TestTrack {
+    std::uint16_t interpolation = 0;
+    std::int16_t global_sequence = -1;
+    std::vector<TestKeys> sequences;
+};
+
+std::vector<std::byte> vec3_bytes(std::initializer_list<glm::vec3> vs) {
+    ByteWriter w;
+    for (const glm::vec3& v : vs)
+        for (float f : {v.x, v.y, v.z}) w.f32(f);
+    return w.take();
+}
+std::vector<std::byte> quat_bytes(std::initializer_list<glm::quat> qs) {
+    ByteWriter w;
+    for (const glm::quat& q : qs)
+        for (auto c : comp_quat(q)) w.le(c);
+    return w.take();
+}
+
+// Writes a track's 20 bytes into `rec` at `field`, its arrays into the model `b` and the keys kept in an .anim file
+// into `anim`.
+void put_track(std::vector<std::byte>& b, std::vector<std::byte>& anim, std::vector<std::byte>& rec, std::size_t field,
+               const TestTrack& t) {
+    ByteWriter times_outer, values_outer;
+    for (const TestKeys& k : t.sequences) {
+        ByteWriter tw;
+        for (auto x : k.times) tw.le(x);
+        auto& dest = k.in_anim ? anim : b;
+        const std::uint32_t to = k.times.empty() ? 0 : place(dest, tw.take());
+        const std::uint32_t vo = k.values.empty() ? 0 : place(dest, k.values);
+        times_outer.le(static_cast<std::uint32_t>(k.times.size()));
+        times_outer.le(to);
+        values_outer.le(k.value_count);
+        values_outer.le(vo);
+    }
+    const auto n = static_cast<std::uint32_t>(t.sequences.size());
+    const std::uint32_t to = n ? place(b, times_outer.take()) : 0;
+    const std::uint32_t vo = n ? place(b, values_outer.take()) : 0;
+    ByteWriter w;
+    w.le(t.interpolation);
+    w.le(t.global_sequence);
+    w.le(n);
+    w.le(to);
+    w.le(n);
+    w.le(vo);
+    const auto bytes = w.take();
+    std::copy(bytes.begin(), bytes.end(), rec.begin() + static_cast<std::ptrdiff_t>(field));
+}
+
+struct TestBone {
+    std::int16_t parent = -1;
+    glm::vec3 pivot{0.0f};
+    TestTrack translation, rotation, scale;
+};
+
+// Adds global loops, sequences and bones to a model made by make_m2; the .anim file's bytes go to `anim`.
+void add_animation(std::vector<std::byte>& b, std::vector<std::byte>& anim, const std::vector<std::uint32_t>& loops,
+                   const std::vector<M2Sequence>& sequences, const std::vector<TestBone>& bones) {
+    ByteWriter lw;
+    for (auto x : loops) lw.le(x);
+    put_array(b, 20, static_cast<std::uint32_t>(loops.size()), lw.take());
+    ByteWriter sw;
+    for (const M2Sequence& s : sequences) {
+        sw.le(s.id);
+        sw.le(s.variation);
+        sw.le(s.duration);
+        sw.f32(s.move_speed);
+        sw.le(s.flags);
+        sw.le(s.frequency);
+        sw.zeros(2);
+        sw.le(s.replay_min);
+        sw.le(s.replay_max);
+        sw.le(s.blend_time);
+        for (float f : {s.bounds_min.x, s.bounds_min.y, s.bounds_min.z, s.bounds_max.x, s.bounds_max.y, s.bounds_max.z,
+                        s.bounds_radius})
+            sw.f32(f);
+        sw.le(s.next_variation);
+        sw.le(s.alias_next);
+    }
+    put_array(b, 28, static_cast<std::uint32_t>(sequences.size()), sw.take());
+    std::vector<std::vector<std::byte>> records;
+    for (const TestBone& x : bones) {
+        std::vector<std::byte> rec(88);
+        ByteWriter head;
+        head.le(std::int32_t{-1});
+        head.le(std::uint32_t{0});
+        head.le(x.parent);
+        head.le(std::uint16_t{0});
+        head.zeros(4);
+        const auto h = head.take();
+        std::copy(h.begin(), h.end(), rec.begin());
+        put_track(b, anim, rec, 16, x.translation);
+        put_track(b, anim, rec, 36, x.rotation);
+        put_track(b, anim, rec, 56, x.scale);
+        const auto p = vec3_bytes({x.pivot});
+        std::copy(p.begin(), p.end(), rec.begin() + 76);
+        records.push_back(std::move(rec));
+    }
+    std::vector<std::byte> all;
+    for (const auto& r : records) all.insert(all.end(), r.begin(), r.end());
+    put_array(b, 44, static_cast<std::uint32_t>(bones.size()), all);
+}
+
+glm::quat about_z(float degrees) { return glm::angleAxis(glm::radians(degrees), glm::vec3(0, 0, 1)); }
+
+M2Sequence test_sequence(std::uint16_t id, std::uint32_t duration, std::uint32_t flags, std::uint16_t alias = 0) {
+    M2Sequence s;
+    s.id = id;
+    s.duration = duration;
+    s.flags = flags;
+    s.alias_next = alias;
+    return s;
+}
+
+} // namespace
+
+TEST_CASE("M2: animation: sequences, bones, tracks in the model and in an .anim file, and poses") {
+    // Sequences: 0 in the model (stand, 1 s); 1 in Crate0004-00.anim (walk); 2 an alias of 0.
+    const std::vector<M2Sequence> seqs = {test_sequence(0, 1000, 0x20), test_sequence(4, 1000, 0),
+                                          test_sequence(5, 500, 0x40, 0)};
+    TestBone root;
+    // Turns a quarter about z over sequence 0; half a turn in sequence 1 (in the .anim file).
+    root.rotation.interpolation = 1;
+    root.rotation.sequences = {{{0, 1000}, quat_bytes({about_z(0), about_z(90)}), 2},
+                               {{0}, quat_bytes({about_z(180)}), 1, true},
+                               {}};
+    // Rises 2 over the 500 ms global sequence 0, whatever sequence plays.
+    root.translation.interpolation = 1;
+    root.translation.global_sequence = 0;
+    root.translation.sequences = {{{0, 500}, vec3_bytes({{0, 0, 0}, {0, 0, 2}}), 2}};
+    TestBone child;
+    child.parent = 0;
+    child.pivot = {1, 0, 0};
+    // Hermite with flat tangents: from 1 to 3, 2 halfway. Its times start with one out of order, which is dropped.
+    child.scale.interpolation = 3;
+    child.scale.sequences = {{{900, 0, 1000},
+                              vec3_bytes({{9, 9, 9}, {0, 0, 0}, {0, 0, 0}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0}, {3, 3, 3},
+                                          {0, 0, 0}, {0, 0, 0}}),
+                              3}};
+    auto bytes = make_m2(crate());
+    std::vector<std::byte> anim;
+    add_animation(bytes, anim, {500}, seqs, {root, child});
+
+    std::string why;
+    auto m = read_m2(bytes, &why);
+    REQUIRE_MESSAGE(m, why);
+    REQUIRE_MESSAGE(m->animation_error.empty(), m->animation_error);
+    REQUIRE(m->sequences.size() == 3);
+    CHECK(m->sequences[0].in_model());
+    CHECK_FALSE(m->sequences[1].in_model());
+    CHECK(m->sequences[2].alias());
+    CHECK(m->global_loops == std::vector<std::uint32_t>{500});
+    REQUIRE(m->bones.size() == 2);
+    CHECK(m->bones[1].parent == 0);
+    CHECK(m->bones[1].pivot == glm::vec3(1, 0, 0));
+    CHECK(m->bones[0].rotation.animated());
+    CHECK_FALSE(m->bones[1].rotation.animated());
+    CHECK(m->trimmed_tracks == 1);
+    CHECK(m->bones[1].scale.sequences[0].times == std::vector<std::uint32_t>{0, 1000});
+    CHECK(m2_anim_name("Creature\\Crate\\Crate.m2", m->sequences[1]) == "Creature\\Crate\\Crate0004-00.anim");
+    CHECK(m2_keyed_sequence(*m, 2) == 0);
+
+    // Linear rotation: an eighth of a turn halfway (the client's nlerp; the same as a slerp here at the midpoint).
+    const glm::quat half = m2_sample(m->bones[0].rotation, *m, 0, 500, 0, glm::quat(1, 0, 0, 0));
+    CHECK(glm::angle(half) == doctest::Approx(glm::radians(45.0f)).epsilon(1e-3));
+    // Before the first key, the first; after the last, the last; the alias plays sequence 0.
+    CHECK(glm::angle(m2_sample(m->bones[0].rotation, *m, 0, 5000, 0, glm::quat(1, 0, 0, 0))) ==
+          doctest::Approx(glm::radians(90.0f)).epsilon(1e-3));
+    CHECK(glm::angle(m2_sample(m->bones[0].rotation, *m, 2, 500, 0, glm::quat(1, 0, 0, 0))) ==
+          doctest::Approx(glm::radians(45.0f)).epsilon(1e-3));
+    // The global sequence keeps its own clock: 250 ms in, and 750 ms (once round) the same.
+    CHECK(m2_sample(m->bones[0].translation, *m, 1, 0, 250, glm::vec3(0)).z == doctest::Approx(1.0f));
+    CHECK(m2_sample(m->bones[0].translation, *m, 0, 900, 750, glm::vec3(0)).z == doctest::Approx(1.0f));
+    // Hermite with flat tangents.
+    CHECK(m2_sample(m->bones[1].scale, *m, 0, 500, 0, glm::vec3(1)).x == doctest::Approx(2.0f));
+    // A sequence past a track's list plays its first.
+    CHECK(m2_sample(m->bones[1].scale, *m, 1, 500, 0, glm::vec3(1)).x == doctest::Approx(2.0f));
+
+    // Sequence 1's keys are not read until its file is: the rest value until then.
+    CHECK(glm::angle(m2_sample(m->bones[0].rotation, *m, 1, 0, 0, glm::quat(1, 0, 0, 0))) == doctest::Approx(0.0f));
+    std::vector<std::byte> short_anim(anim.begin(), anim.begin() + 4);
+    CHECK_FALSE(read_m2_anim(*m, 1, short_anim, &why));
+    CHECK(why.find("past the end") != std::string::npos);
+    REQUIRE_MESSAGE(read_m2_anim(*m, 1, anim, &why), why);
+    CHECK(glm::angle(m2_sample(m->bones[0].rotation, *m, 1, 0, 0, glm::quat(1, 0, 0, 0))) ==
+          doctest::Approx(glm::radians(180.0f)).epsilon(1e-3));
+    CHECK(read_m2_anim(*m, 0, {}, &why)); // in the model: nothing to read
+    CHECK_FALSE(read_m2_anim(*m, 7, anim, &why));
+
+    // The pose: the child turns with its parent about the parent's pivot (the origin) and scales about its own.
+    // Sequence 0 at its end, global time 0: the root a quarter turn about z; the child scaled 3 about (1, 0, 0).
+    const auto pose = m2_pose(*m, 0, 1000, 0);
+    REQUIRE(pose.size() == 2);
+    const glm::vec3 p = glm::vec3(pose[1] * glm::vec4(2, 0, 0, 1)); // 1 past the child's pivot: 3 past, then turned
+    CHECK(std::abs(p.x) < 1e-3f); // to the 16-bit keys' precision
+    CHECK(p.y == doctest::Approx(4.0f).epsilon(1e-3));
+    M2Vertex v;
+    v.position = {2, 0, 0};
+    v.bone_indices = {1, 0, 0, 0};
+    v.bone_weights = {255, 0, 0, 0};
+    CHECK(m2_skin_vertex(v, pose).position.y == doctest::Approx(4.0f).epsilon(1e-3));
+    v.bone_weights = {0, 0, 0, 0}; // no weight: left where it is
+    CHECK(m2_skin_vertex(v, pose).position == glm::vec3(2, 0, 0));
+}
+
+TEST_CASE("M2: a model whose animation does not read keeps its mesh") {
+    auto bytes = make_m2(crate());
+    put32(bytes, 44, 3);              // three bones
+    put32(bytes, 48, static_cast<std::uint32_t>(bytes.size() - 8)); // ... past the end
+    std::string why;
+    const auto m = read_m2(bytes, &why);
+    REQUIRE_MESSAGE(m, why);
+    CHECK(m->bones.empty());
+    CHECK(m->animation_error.find("bones") != std::string::npos);
+    CHECK(m->vertices.size() == 7);
+}
+
 // HAILSTONE_MPQ_DIR: a real archive folder. Every model it lists (HAILSTONE_M2_SAMPLE=<n>: n of them, spread over the
 // list) reads with its skin and gives a static mesh, or none when every batch is left out. What is refused, by why and
 // version, and why batches are left out are counted; a refused model fails the test, naming the first of each kind.
@@ -663,4 +910,108 @@ TEST_CASE("M2: a real archive folder's models give static meshes") {
     for (const auto& [why, seen] : refused)
         FAIL_CHECK("refused " << seen.first << ": " << why << " (" << seen.second << ")");
     CHECK(meshes > 0);
+}
+
+// HAILSTONE_MPQ_DIR: every model's animation reads, its sequences kept in .anim files included, and each sequence
+// posed at its start, a third, two thirds and its end keeps the model's vertices in the box the file gives that
+// sequence (a little over it allowed). What does not read fails the test; poses out of their box are counted, naming
+// the first of them, and fail it past 5%. HAILSTONE_M2_SAMPLE=<n>: n models, spread over the list.
+TEST_CASE("M2: a real archive folder's animation reads and poses in each sequence's bounds") {
+    const char* env = std::getenv("HAILSTONE_MPQ_DIR");
+    if (!env || !*env) {
+        MESSAGE("HAILSTONE_MPQ_DIR is not set: skipped");
+        return;
+    }
+    const auto set = MpqArchiveSet::open(env);
+    REQUIRE(set);
+    std::vector<std::string> names;
+    for (const std::string& n : set->listed_names()) {
+        std::string ext = n.size() >= 3 ? n.substr(n.size() - 3) : n;
+        for (char& c : ext) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+        if (ext == ".m2") names.push_back(n);
+    }
+    std::size_t sample = names.size();
+    if (const char* s = std::getenv("HAILSTONE_M2_SAMPLE"); s && *s)
+        sample = std::max<std::size_t>(1, std::strtoul(s, nullptr, 10));
+    const std::size_t step = std::max<std::size_t>(1, names.size() / sample);
+    std::size_t models = 0, animated = 0, sequences = 0, external = 0, no_anim = 0, aliases = 0, poses = 0, outside = 0;
+    std::size_t global_tracks = 0, spline_tracks = 0, trimmed = 0;
+    std::string first_outside;
+    std::map<std::string, std::pair<std::size_t, std::string>> refused;
+    auto refuse = [&](const std::string& why, const std::string& name) {
+        auto& [n, first] = refused[why];
+        if (n++ == 0) first = name;
+    };
+    for (std::size_t i = 0; i < names.size(); i += step) {
+        const auto bytes = set->read(names[i]);
+        if (!bytes) continue;
+        auto model = read_m2(*bytes);
+        if (!model) continue; // the static test counts these
+        ++models;
+        if (!model->animation_error.empty()) {
+            refuse(model->animation_error, names[i]);
+            continue;
+        }
+        if (model->bones.empty() || model->sequences.empty()) continue;
+        ++animated;
+        for (const M2Bone& b : model->bones)
+            for (const auto* t : {&b.translation.global_sequence, &b.scale.global_sequence}) global_tracks += *t >= 0;
+        for (const M2Bone& b : model->bones)
+            spline_tracks += (b.translation.interpolation >= 2) + (b.scale.interpolation >= 2) +
+                             (b.rotation.interpolation >= 2);
+        for (std::size_t s = 0; s < model->sequences.size(); ++s) {
+            const M2Sequence& q = model->sequences[s];
+            if (q.alias()) {
+                ++aliases;
+                continue;
+            }
+            ++sequences;
+            if (!q.in_model()) {
+                ++external;
+                const auto anim = set->read(m2_anim_name(names[i], q));
+                if (!anim) {
+                    ++no_anim; // a sequence the folder has no file for: posed at rest
+                    continue;
+                }
+                std::string why;
+                if (!read_m2_anim(*model, s, *anim, &why)) {
+                    refuse("anim: " + why, m2_anim_name(names[i], q));
+                    continue;
+                }
+            }
+            const glm::vec3 size = q.bounds_max - q.bounds_min;
+            const float pad = 0.1f * glm::length(size) + 0.05f;
+            for (std::uint32_t t : {0u, q.duration / 3, 2 * q.duration / 3, q.duration}) {
+                const auto pose = m2_pose(*model, s, t, t);
+                ++poses;
+                bool in = true;
+                for (const M2Vertex& v : model->vertices) {
+                    const glm::vec3 p = m2_skin_vertex(v, pose).position;
+                    if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) ||
+                        glm::any(glm::lessThan(p, q.bounds_min - pad)) ||
+                        glm::any(glm::greaterThan(p, q.bounds_max + pad))) {
+                        in = false;
+                        break;
+                    }
+                }
+                if (!in && outside++ == 0)
+                    first_outside = names[i] + " sequence " + std::to_string(s) + " (id " + std::to_string(q.id) +
+                                    ") at " + std::to_string(t) + " ms";
+            }
+        }
+        trimmed += model->trimmed_tracks;
+    }
+    MESSAGE(models << " models, " << animated << " with bones and sequences; " << sequences << " sequences ("
+                   << external << " in .anim files, " << no_anim << " of them with no file), " << aliases
+                   << " aliases; " << global_tracks << " global-sequence tracks, " << spline_tracks
+                   << " spline tracks, " << trimmed << " tracks with times out of order (trimmed)");
+    MESSAGE(poses << " poses, " << outside << " outside their sequence's bounds"
+                  << (first_outside.empty() ? "" : ", the first " + first_outside));
+    for (const auto& [why, seen] : refused)
+        FAIL_CHECK("refused " << seen.first << ": " << why << " (" << seen.second << ")");
+    CHECK(poses > 0);
+    // 2.3% are out in a 3.3.5-era folder: props and geosets a sequence keeps hidden, which the box leaves out
+    // (docs/unknowns.md). Rotations taken the other way round put three times as many out. Archives made with MPQ
+    // tools put more out (6.6% in one of 59), and fail here as they do on what they refuse.
+    CHECK(outside * 20 < poses);
 }

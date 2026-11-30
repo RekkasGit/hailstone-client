@@ -844,7 +844,10 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [ ] WMO models.
 - [x] Item models: weapons and shields from `items/IT<n>.m2ref` (an extension hook, `assets/item_model_hooks.h`), held, on the ground and in the item preview; `kind` for the shield point and the hit sounds; `roll`, `tilt`, `offset`.
 - [ ] Item models: check against a server, an item with `idfile` IT1000000000 on a stock RoF2 client and on Hailstone (docs/unknowns.md).
-- [ ] Animated M2, characters.
+- [x] M2 animation: sequences, global sequences, bones and their tracks, `.anim` files; sampling and posing as the 3.3.5a client does (`m2_pose`).
+- [ ] M2 animation: billboard bones, blending between sequences, the other tracks (colours, transparency, texture transforms).
+- [ ] Spell particles: emitters and ribbons, drawn, and a hook from an EQ spell effect to one.
+- [ ] Animated M2 drawn, characters.
 
 
 ## 4. Check live (implemented, not confirmed)

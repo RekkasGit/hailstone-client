@@ -1698,6 +1698,19 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
     game's IT1 2.75 units; at scale 2 the sword looked right on a human in the model viewer.
   - Now: each `items/IT<n>.m2ref` gives its scale, 1 when it gives none.
   - Settle: a scale chosen by eye for each kind of item, on several races.
+- **An M2 track's keys out of order.** `player` (`assets/m2/m2.cpp` read_keys)
+  - Unknown: what the client draws for a track whose times are not in order. Its key search (CM2Model::FindKey
+    @0x008284D0) walks on from the key it found the frame before, or searches by halves, so its result depends on
+    what played before.
+  - Now: only the keys from the last one out of order on are kept. In the patch archives checked, such tracks start
+    with a few junk keys and then run in order; the base 3.3.5-era folder has none.
+  - Settle: such a model watched in the client, if the difference shows.
+- **An M2 sequence's bounds.** `player` (`assets/m2/m2.cpp` m2_pose)
+  - Unknown: why about 2% of a 3.3.5-era folder's poses (8,296 of 353,636) put a vertex outside the box the file gives
+    their sequence. The worst stay out through the whole sequence, so they are likely props and geosets the
+    sequence keeps hidden.
+  - Now: posed as the client's bone code reads; the box is not used.
+  - Settle: the geosets' visibility tracks, read with the colour and transparency tracks, then the check again.
 - **The alpha key's threshold.** `player` (`assets/m2/m2.cpp`)
 
   - Unknown: the alpha below which an M2's alpha-key texel (blend 1) is cut.

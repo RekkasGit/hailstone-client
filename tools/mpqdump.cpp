@@ -135,6 +135,20 @@ int show_model(const std::vector<std::byte>& m2, const std::optional<std::vector
     for (const M2Texture& t : model->textures)
         std::printf("  texture type %u: %s\n", t.type,
                     t.file.empty() ? "(given by the game's tables)" : t.file.c_str());
+    if (!model->animation_error.empty()) {
+        std::printf("  animation not read: %s\n", model->animation_error.c_str());
+    } else if (!model->sequences.empty() || !model->bones.empty()) {
+        std::size_t in_model = 0, aliases = 0;
+        for (const M2Sequence& s : model->sequences) {
+            if (s.alias()) ++aliases;
+            else if (s.in_model()) ++in_model;
+        }
+        std::printf("  animation: %zu bones, %zu sequences (%zu in the model, %zu in .anim files, %zu aliases), %zu "
+                    "global sequences%s\n",
+                    model->bones.size(), model->sequences.size(), in_model,
+                    model->sequences.size() - in_model - aliases, aliases, model->global_loops.size(),
+                    model->trimmed_tracks ? ", some tracks' times out of order (trimmed)" : "");
+    }
     if (!model->vertices.empty()) {
         // Where its rest pose lies, to choose an .m2ref's scale, turns and offset (an item's grip is the origin).
         glm::vec3 lo = model->vertices[0].position, hi = lo;
