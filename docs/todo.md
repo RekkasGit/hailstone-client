@@ -832,6 +832,16 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [ ] Whole objects fading as one; tuning the cut, the roof and the silhouette against real zones.
 - [ ] Live: the roof in buildings, caves and stacked dungeons; the silhouette; the hover ring; the options in both packs.
 
+## M2 and WMO models (docs/m2wmo.md)
+- [x] Extension hooks (docs/extensions.md): texture decoders, model loaders, zone hooks; `cmake/extensions/<name>.cmake`.
+- [x] MPQ archives: versions 1 to 4 with classic tables; zlib and bzip2; encryption; delete markers; a folder's search order; `assets.mpq`; `mpqdump`.
+- [x] Check against a real 3.3.5-era data folder: every listed file reads (`mpqdump check`, `HAILSTONE_MPQ_DIR`).
+- [ ] Check against archives made with the common MPQ tools.
+- [ ] BLP textures, as a texture decoder.
+- [ ] Static M2 models (version 264 and the chunked kind) as zone object replacements, and added objects with no collision.
+- [ ] WMO models.
+- [ ] Animated M2, weapons and shields, characters.
+
 ## 4. Check live (implemented, not confirmed)
 
 - [x] Shift-click / Ctrl-click quantity flags (checked live).

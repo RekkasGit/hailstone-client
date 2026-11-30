@@ -88,10 +88,12 @@ PAGES = [
         ("docs/formats/particles.md", "Format-Particles"),
         ("docs/formats/sky.md", "Format-Sky"),
         ("docs/formats/audio.md", "Format-Audio"),
+        ("docs/formats/mpq.md", "Format-MPQ"),
     ]),
     ("Development", [
         ("docs/ci.md", "CI-and-Local-Builds"),
         ("docs/extensions.md", "Extensions"),
+        ("docs/m2wmo.md", "M2-WMO-Models"),
         ("docs/hardening.md", "Parser-Hardening"),
         ("docs/static-analysis.md", "Static-Analysis"),
         ("docs/wiki.md", "Wiki"),

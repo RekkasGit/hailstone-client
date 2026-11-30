@@ -1639,3 +1639,28 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - Not traced: the rest of `0x10070440` (it makes nothing when a definition's byte at `+4` is 0; the loaded
     definitions have no such flag here).
   - Hailstone: at most 64 effects run at once, a newer stopping the oldest (the original sets no limit here).
+
+## MPQ archives (the M2/WMO models extension, docs/m2wmo.md)
+
+- **Which case the patch sort folds to.** `trace` (`assets/mpq/mpq_archive_set.cpp` mpq_search_order)
+  - Unknown: whether the 3.3.5-era client's case-insensitive comparison (PatchFiles::PatchFiles' CompareStrings,
+    SStrCmpI) folds to upper or lower case. It changes the order only of patch names that differ first at `_` or another
+    character between `Z` and `a`.
+  - Now: upper case.
+  - Settle: SStrCmpI's case table, or two such patches in the client.
+- **The stock client's patch pattern.** `trace` (`assets/mpq/mpq_archive_set.cpp`)
+  - Unknown: the reference reconstruction searches `patch-*.MPQ` and `patch-<locale>-*.MPQ`, and says the stock client
+    took one character there.
+  - Now: any name, as the reconstruction does. A stock folder has no other names, so its order is the same.
+  - Settle: the stock binary's pattern strings.
+- **Archives other tools make.** `trace` (`assets/mpq/mpq.h`)
+  - Unknown: which of the refused storage kinds a model author's MPQ tool writes: PKWARE implode, Huffman, LZMA,
+    sparse, HET/BET-only tables, a compressed hi-block table.
+  - Now: each is refused with an error naming it. The 3.3.5-era client's own archives use none: every file of a full
+    data folder reads (docs/m2wmo.md "Checked against").
+  - Settle: archives made with the common tools (MPQ Editor, StormLib's defaults); add what they use.
+- **A file in smaller sectors than the header says.** `trace` (`assets/mpq/mpq.cpp` table_sector_size)
+  - Unknown: what the 3.3.5-era client does with such a file. Its own enUS/backup-enUS.MPQ declares 16 KiB sectors and
+    stores its files in 4 KiB ones; none of its game data is stored so.
+  - Now: the sector size the file's own sector table fits (docs/formats/mpq.md "Sector size").
+  - Settle: the client's sector read (SFile) for such a file, or StormLib's handling of that archive.

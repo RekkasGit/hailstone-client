@@ -47,3 +47,9 @@ one whose hooks match nothing, draws and runs as before.
 Each list holds up to 8 entries. A hook's output is the engine's own types (an `Image`, a `Mesh`, a `Zone`'s
 placements), so the renderer never knows where it came from. A hook must be safe to call from several threads,
 since zones and textures load in the background.
+
+## Built-in extensions
+
+| Name | What it adds | Doc |
+|---|---|---|
+| `m2wmo` | M2 and WMO models from a folder of MPQ archives | [m2wmo.md](m2wmo.md) |
