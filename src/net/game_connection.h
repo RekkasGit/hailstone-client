@@ -1736,6 +1736,9 @@ public:
     void stop_song();
     // BardCastBard for the profile's class: the spell is sung (a song) by this character.
     bool bard_song(const game::SpellData& s) const;
+    // Hailstone (display only): the local bard's song once its initial cast is over and it keeps pulsing
+    // (track_bard_song_pulse), else null; what hs.PulsingSong reports.
+    const game::SpellData* pulsing_song(std::int64_t now) const;
     // EQPlayer::GetMount for the local player: the mount the link seats it on (game/mounts.h), 0 none.
     std::uint32_t mount_id() const;
     // Cmd_dismount @0x4eac50 (/dismount): frozen (stand state 102) 6159; without a mount 13285; else "Dismounting."
@@ -1781,6 +1784,11 @@ public:
     // FindAffectSlot's slot for the spell on the player (game::buff_landing_slot): over the player's buffs, or with
     // `existing` over buffs holding only that spell (MQ's WillStackWith); -1 when it would not land.
     int spell_landing_slot(std::uint32_t spell, std::optional<std::uint32_t> existing = std::nullopt) const;
+    // Hailstone (option emu_stacking, on by default; docs/mechanics.md "Where a buff lands"): the stacking rules pass
+    // over an empty effect slot (SPA 254) as EQEmu does, where RoF2 stops comparing, for the landing prediction and
+    // the MQ stacking reads alike (game::HitLandingContext::emu_stacking).
+    void set_emu_stacking(bool on) { invalidate_character(); emu_stacking_ = on; }
+    bool emu_stacking() const { return emu_stacking_; }
     // the items' spell shielding, without RoF2's cap of 35 (a server may allow more), and spell damage
     // (CharacterZoneClient's SpellShieldBonus and SpellDamageBonus).
     std::int32_t spell_shield_bonus() const;
@@ -3372,6 +3380,7 @@ private:
     void spell_message(std::uint32_t eqstr, std::vector<std::string> args = {}, std::uint32_t color = 0);
     // StopSpellCast(3, spell) (kNoSpell: the spell being cast); a bard song goes through bard_song_stopped.
     void stop_spell_cast(std::uint32_t spell = game::kNoSpell);
+    void track_bard_song_pulse();
     // StopSpellCast's bard song part (game_connection_ability_commands.cpp) for `reason` (0 the client's stop).
     void bard_song_stopped(std::uint32_t reason);
     void restart_bard_twist(std::uint8_t reason);
@@ -3686,6 +3695,7 @@ private:
     bool auto_attack_ = false;
     bool attack_until_xtarget_clear_ = false;
     bool fast_camp_ = false;
+    bool emu_stacking_ = true;
     bool cast_animation_fallback_ = true; // set_cast_animation_fallback
     bool pack_stacks_first_ = true; // set_pack_stacks_first
     bool cast_put_down_ = true; // set_cast_put_down

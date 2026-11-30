@@ -163,10 +163,13 @@ add_library(hailstone_engine STATIC
   src/mq/lua_mq.cpp
   src/mq/lua_mq_web.cpp
   src/mq/lua_hailstone.cpp
+  src/mq/lua_mq_actors.cpp
+  src/mq/actor_value.cpp
   src/plugin/native_plugins.cpp
   src/plugin/native_nameplates.cpp
   src/plugin/world_geometry.cpp
   src/render/world_geometry_renderer.cpp
+  src/render/world_decal_renderer.cpp
   src/plugin/plugin_tcp.cpp
   src/plugin/ui_bridge.cpp
   src/plugin/lua_value.cpp
@@ -190,6 +193,7 @@ add_library(hailstone_engine STATIC
   src/platform/mapped_file.cpp
   src/platform/udp_socket.cpp
   src/platform/tcp_socket.cpp
+  src/platform/zmq_pubsub.cpp
   src/net/session_codec.cpp
   src/net/session.cpp
   src/net/reliable_channel.cpp
@@ -272,6 +276,8 @@ add_library(hailstone_engine STATIC
   src/net/game_connection_achievements.cpp
   src/net/social_packets.cpp
   src/net/chat_server.cpp
+  src/net/actor_bus.cpp
+  src/net/actor_mesh.cpp
   src/game/social.cpp
   src/game/server_ext.cpp
   src/game/server_ext_chain.cpp
@@ -774,6 +780,11 @@ if(NOT MSVC)
   target_compile_definitions(hailstone_lua PRIVATE $<$<PLATFORM_ID:Linux>:LUA_USE_LINUX> $<$<PLATFORM_ID:Darwin>:LUA_USE_MACOSX>)
 endif()
 target_link_libraries(hailstone_engine PUBLIC hailstone_lua hailstone_web_protocol)
+# The actors' mesh (platform/zmq_pubsub.h): libzmq when HAILSTONE_ACTORS_ZMQ is on (cmake/Dependencies.cmake).
+if(HAILSTONE_ACTORS_ZMQ)
+  target_link_libraries(hailstone_engine PRIVATE libzmq-static)
+  target_compile_definitions(hailstone_engine PRIVATE HAILSTONE_HAVE_ZMQ=1 ZMQ_STATIC)
+endif()
 target_compile_options(hailstone_engine PRIVATE ${HAILSTONE_WARNINGS})
 if(HAILSTONE_CLANG_TIDY)
   set_target_properties(hailstone_engine PROPERTIES CXX_CLANG_TIDY "${HAILSTONE_TIDY_COMMAND}")
@@ -864,6 +875,8 @@ hailstone_add_shaders(hailstone_shaders
   shaders/spell_fx.frag
   shaders/target_ring.vert
   shaders/target_ring.frag
+  shaders/world_decal.vert
+  shaders/world_decal.frag
   shaders/world_geometry.vert
   shaders/world_geometry.frag
   shaders/underwater.vert
@@ -1214,6 +1227,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/box_launcher_test.cpp
     tests/box_sets_test.cpp
     tests/mq_lua_test.cpp
+    tests/actors_test.cpp
     tests/mq_script_path_test.cpp
     tests/mq_event_pattern_test.cpp
     tests/lua_social_test.cpp
@@ -1371,6 +1385,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/hot_button_drag_test.cpp
     tests/ui_keyboard_capture_test.cpp
     tests/inventory_hot_button_test.cpp
+    tests/item_inspect_click_test.cpp
     tests/bag_windows_test.cpp
     tests/pet_hot_buttons_test.cpp
     tests/lua_slot_info_test.cpp

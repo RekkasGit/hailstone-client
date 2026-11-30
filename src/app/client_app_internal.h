@@ -31,6 +31,7 @@
 #include "app/server_links.h"
 #include "app/world_geometry_queries.h"
 #include "render/world_geometry_renderer.h"
+#include "render/world_decal_renderer.h"
 
 #include <algorithm>
 #include <atomic>
@@ -505,6 +506,8 @@ public:
         aenv.script_autoload = config_.get("scripts.autoload").value_or("");
         aenv.connection = [this] { return conn_.get(); };
         aenv.server_name = [this] { return char_view_.server_name; };
+        aenv.actors_network = config_.get("actors.network").value_or("local") != "off";
+        aenv.account_name = [this] { return login_view_.username; };
         aenv.server_profile = [this] { return server_profile_.id; };
         aenv.profile_name = [this] { return server_profile_.name; };
         // The .cfg files' server and character layers (app/autoexec.h): the folders the character's files use.
@@ -1684,6 +1687,8 @@ private:
     assets::CharacterArchiveCache characters_{true};
     std::unique_ptr<render::ActorRenderer> actor_renderer_; // character models; boxes for the rest
     std::unique_ptr<render::WorldGeometryRenderer> world_geometry_renderer_;
+    std::unique_ptr<render::WorldDecalRenderer> world_decal_renderer_;
+    std::vector<std::size_t> world_decals_recorded_;
     std::uint32_t world_epoch_ = 1, world_collision_revision_ = 1, world_floor_generation_ = 0;
     std::uint64_t world_animation_time_ = 0;
     WorldSceneKey world_scene_;

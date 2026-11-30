@@ -465,19 +465,22 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
     if (auto d = display_option(o)) return d;
     if (auto v = video_option(o)) return v;
     if (auto i = iso_option(o)) return i;
-    // The hero's forge armour shown (game::kHeroForgeArmorFilters, the original Options Display page's nine):
-    // its place in that list for the filter in force (game::hero_forge_armor_index; All when none fits).
-    if (o == "hero_forge_armor") return game::hero_forge_armor_index(hero_forge_filter());
     // Hailstone: the shared asset cache (app/shared_memory_options.h), hailstone.ini's, and what this run started with.
     if (auto v = app::shared_memory_option(config_, o)) return v;
     if (o == "shared_memory_now") return shared_cache_started_mib_ > 0 ? 1 : 0;
     if (o == "shared_memory_cache_mb_now") return shared_cache_started_mib_;
     if (o == "shared_memory_disk_mb") return shared_cache_disk_mib();
+    // The hero's forge armour shown (game::kHeroForgeArmorFilters, the original Options Display page's nine):
+    // its place in that list for the filter in force (game::hero_forge_armor_index; All when none fits).
+    if (o == "hero_forge_armor") return game::hero_forge_armor_index(hero_forge_filter());
     if (o == "pc_names") return pc_names_ ? 1 : 0;
     // Hailstone: the player's own name over its head (game::NameSpriteSwitches), on by default.
     if (o == "own_name") return own_name_ ? 1 : 0;
     // Hailstone: a rider under an illusion still rides (game::WorldState::illusion_mounts), on by default.
     if (o == "illusion_mounts") return config_.get_bool("game.illusion_mounts", true) ? 1 : 0;
+    // Hailstone: buff stacking passes over empty effect slots as EQEmu does (GameConnection::set_emu_stacking), on
+    // by default.
+    if (o == "emu_stacking") return config_.get_bool("game.emu_stacking", true) ? 1 : 0;
     // Hailstone: a proc's cast animation for a spell without one (game::spell_cast_animation), on by default.
     if (o == "cast_animation_fallback") return config_.get_bool("game.cast_animation_fallback", true) ? 1 : 0;
     // Hailstone: auto-inventory tops up pack stacks before an empty worn slot (GameConnection::set_pack_stacks_first),
@@ -776,6 +779,12 @@ void ClientApp::set_option_value(std::string_view o, int v) {
         if (conn_) conn_->set_illusion_mounts(v != 0);
         return;
     }
+    if (o == "emu_stacking") {
+        config_.set_bool("game.emu_stacking", v != 0);
+        config_.save(config_path_);
+        if (conn_) conn_->set_emu_stacking(v != 0);
+        return;
+    }
     if (o == "cast_animation_fallback") {
         config_.set_bool("game.cast_animation_fallback", v != 0);
         save_config_soon();
@@ -995,6 +1004,7 @@ void ClientApp::apply_connection_settings() {
     conn_->set_fast_camp(config_.get_bool("game.fast_camp", false));
     conn_->set_ground_npcs(config_.get_bool("display.ground_npcs", true));
     conn_->set_illusion_mounts(config_.get_bool("game.illusion_mounts", true));
+    conn_->set_emu_stacking(config_.get_bool("game.emu_stacking", true));
     conn_->set_cast_animation_fallback(config_.get_bool("game.cast_animation_fallback", true));
     conn_->set_pack_stacks_first(config_.get_bool("game.pack_stacks_first", true));
     conn_->set_cast_put_down(config_.get_bool("game.cast_put_down", true));

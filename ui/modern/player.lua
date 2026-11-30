@@ -3,7 +3,8 @@
 -- inventory's gauges 4 and 5) under them, the spell being cast, and while auto attack is on a pulsing red ring with a
 -- halo, a red wash over the frame and a red level badge (the pet's health is the Pet window's). The cast bar replaces
 -- the game's CastingWindow: the spell's name over a bar that fills as the cast completes (the casting gauge
--- counts the time left down from 1). The frame menu can keep the empty bar visible between casts.
+-- counts the time left down from 1). The frame menu can keep the empty bar visible between casts or show repeating
+-- bard songs (Hailstone: RoF2's CastingWindow shows only during the cast itself).
 local API = hs.UI
 local hud = dofile("lib/hud.lua")
 local roles = dofile("lib/role_icons.lua")
@@ -17,6 +18,7 @@ local WINDOW = "PlayerWindow"
 local ROLE_COLORS = { C.mana, C.accent, C.endurance }
 local CAST_H = 24 -- the cast bar's row (design pixels)
 local CAST_BAR_SETTING = "player.alwaysShowCastBar"
+local SHOW_PULSING_SONGS = "player.showPulsingSongs"
 local MANA_READOUT = "player.manaReadout"
 local ENDURANCE_READOUT = "player.enduranceReadout"
 local MANA_H, ENDURANCE_H, READOUT_H = 9, 6, 16
@@ -279,6 +281,10 @@ local OPTS = {
   menu = function()
     local always = T.Setting(CAST_BAR_SETTING) == "1"
     if ui.MenuItem("Always show cast bar", always) then ui.SetSetting(CAST_BAR_SETTING, always and "0" or "1") end
+    if HAS_PULSING_SONG then
+      local show = T.Setting(SHOW_PULSING_SONGS) == "1"
+      if ui.MenuItem("Show pulsing bard songs", show) then ui.SetSetting(SHOW_PULSING_SONGS, show and "0" or "1") end
+    end
     readoutMenu("Mana readout", MANA_READOUT, frame.manaReadout)
     readoutMenu("Endurance readout", ENDURANCE_READOUT, frame.enduranceReadout)
     if ui.MenuItem("Unit Frame Manager") then UF.Open("Player") end
@@ -498,21 +504,20 @@ local function body(x, y, w, h, s)
     if cfg and cfg.castWidth then x1 = x0 + (x1 - x0) * cfg.castWidth / 100 end
     local cy = y + h - pad - (frame.castRow - 2) * s
     local _, th = T.TextSize("Ag", T.font.tiny)
-    local done
+    local done, text, textRight = nil, nil, x1
     if frame.pulsingSong then
-      done = 1
+      done, text = 1, frame.pulsingSong
       local status = "Pulsing"
-      local statusW = T.TextSize(status, T.font.tiny)
-      T.Text(x1, cy, status, C.muted, T.font.tiny, "right")
-      if cfg.showCastName ~= false then
-        T.Text(x0, cy, T.Fit(frame.pulsingSong, x1 - x0 - statusW - 5 * s, T.font.tiny), C.text, T.font.tiny)
-      end
+      local statusWidth = T.TextSize(status, T.font.tiny)
+      T.Text(x1 - statusWidth, cy, status, C.text, T.font.tiny)
+      textRight = x1 - statusWidth - 8 * s
     elseif frame.casting then
       local left, _, raw = API.character.Gauge(7)
       done = (left and raw ~= -1) and (1 - left) or 0
-      if not cfg or cfg.showCastName ~= false then
-        T.Text(x0, cy, T.Fit(API.character.Label(134) or "", x1 - x0, T.font.tiny), C.text, T.font.tiny)
-      end
+      text = API.character.Label(134) or ""
+    end
+    if text and (not cfg or cfg.showCastName ~= false) then
+      T.Text(x0, cy, T.Fit(text, textRight - x0, T.font.tiny), C.text, T.font.tiny)
     end
     T.Bar("player.cast", x0, cy + th + 2 * s, x1, cy + th + (2 + frame.castHeight) * s, s, done,
       cfg and cfg.castColor or C.cast, NO_TRAIL)
@@ -551,7 +556,10 @@ ui.window("Player", function()
   else
     frame.casting = API.windows.Shown("CastingWindow")
     frame.pulsingSong = nil
-    if cfg and cfg.showPulsingSongs and HAS_PULSING_SONG and not frame.casting then
+    -- A customised Player keeps its own toggle, which starts from the stock menu's setting (lib/unit_frames.lua).
+    local pulsing
+    if cfg then pulsing = cfg.showPulsingSongs else pulsing = T.Setting(SHOW_PULSING_SONGS) == "1" end
+    if HAS_PULSING_SONG and pulsing then
       local _, name = API.character.PulsingSong()
       frame.pulsingSong = name
     end

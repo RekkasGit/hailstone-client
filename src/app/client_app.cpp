@@ -914,6 +914,17 @@ int ClientApp::run() {
             }
             lap.mark(rec.active() ? "objects queued" : "objects draw");
             scene_mark(*f, "objects");
+            const bool world_triangles = in_game && record_world_geometry(vp);
+            // Copy opaque world depth before characters or particles can become decal receivers.
+            if (world_decal_renderer_ && automation_ && !automation_->world_decals().empty()) {
+                rec.flush(*f);
+                if (vk_.begin_depth_projectors(*f))
+                    rec.add(*f, world_decal_renderer_.get(), [&](const render::FrameInfo& fr) {
+                        const auto& decals = automation_->world_decals();
+                        for (std::size_t i = 0; i < decals.size(); ++i)
+                            if (world_decal_renderer_->draw(fr, vp, decals[i].value, i)) world_decals_recorded_.push_back(i);
+                    });
+            }
             if (flora_renderer_ && grass_) {
                 flora_renderer_->set_reach(flora_reach_);
                 flora_renderer_->set_density(static_cast<float>(grass_density_) / 100.0f);
@@ -1001,7 +1012,7 @@ int ClientApp::run() {
                 });
             // A plugin's world geometry: its hooks here, on the client's thread; its batches in a lane of their own,
             // their outcome reported after rec.flush (record_world_geometry, report_world_geometry).
-            if (in_game && record_world_geometry(vp))
+            if (world_triangles)
                 rec.add(*f, world_geometry_renderer_.get(), [&](const render::FrameInfo& fr) {
                     record_world_geometry_batches(fr, vp);
                 });
@@ -1186,6 +1197,7 @@ int ClientApp::world_geometry_anchor(std::uint32_t id, HailstoneWorldAnchor& anc
 bool ClientApp::record_world_geometry(const glm::mat4& view_projection) {
     world_anchors_.clear();
     world_recorded_.clear();
+    world_decals_recorded_.clear();
     if (!automation_ || !automation_->world_wanted()) return false; // no plugin draws in the world: no frame is built
     if (!world_geometry_scene_current() || !world_geometry_renderer_ || !vk_.frames_begun()) {
         automation_->world_unavailable();
@@ -1201,6 +1213,7 @@ bool ClientApp::record_world_geometry(const glm::mat4& view_projection) {
     HailstoneWorldFrame context{};
     context.size = sizeof(context);
     context.capabilities = HAILSTONE_WORLD_GEOMETRY | HAILSTONE_WORLD_PRESENT_RECEIPTS;
+    if (world_decal_renderer_) context.capabilities |= HAILSTONE_WORLD_DECALS;
     context.frame = vk_.frames_begun();
     context.epoch = world_epoch_;
     context.collision_revision = world_collision_revision_;
@@ -1285,9 +1298,12 @@ void ClientApp::record_world_geometry_batches(const render::FrameInfo& frame, co
 
 void ClientApp::report_world_geometry() {
     // Back on the client's thread after rec.flush: what each batch recorded, to its plugin.
-    if (automation_)
+    if (automation_) {
         for (const auto& [index, vertices] : world_recorded_) automation_->world_recorded(index, vertices);
+        for (const auto index : world_decals_recorded_) automation_->world_decal_recorded(index);
+    }
     world_recorded_.clear();
+    world_decals_recorded_.clear();
 }
 
 void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, const glm::vec3& eye) {

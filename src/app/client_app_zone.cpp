@@ -145,6 +145,12 @@ void ClientApp::load_zone(const std::string& short_name) {
             if (automation_) automation_->world_unavailable();
             log::warn("world geometry rendering unavailable in {}: {}", short_name, e.what());
         }
+        try {
+            world_decal_renderer_ = std::make_unique<render::WorldDecalRenderer>(vk_, shader_dir_);
+        } catch (const std::exception& e) {
+            world_decal_renderer_.reset();
+            log::warn("world decal rendering unavailable in {}: {}", short_name, e.what());
+        }
         flora_renderer_.reset();
         if (!zone_->flora.empty()) flora_renderer_ = std::make_unique<render::FloraRenderer>(vk_, *zone_, shader_dir_);
         // The grass keeps off the server's doors and objects and the campfires as well as the zone's own objects.
@@ -359,8 +365,9 @@ void ClientApp::unload_zone() {
     // original's emitters fade out over their release time; set_zone("") cuts the loops at once during the load
     // screen (a deliberate presentation choice, audio/audio_system.cpp).
     if (audio_) audio_->set_zone("");
-    if (zone_renderer_ || world_geometry_renderer_) vk_.wait_idle();
+    if (zone_renderer_ || world_geometry_renderer_ || world_decal_renderer_) vk_.wait_idle();
     world_geometry_renderer_.reset();
+    world_decal_renderer_.reset();
     ui_host_.zone_exits.clear();
     ui_host_.zone_exits_zone = 0;
     zone_renderer_.reset();
