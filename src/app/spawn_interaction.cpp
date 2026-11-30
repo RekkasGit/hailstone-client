@@ -71,6 +71,8 @@ bool right_click_spawn(net::GameConnection& conn, std::uint32_t id, bool conside
     }
     if (sp.is_corpse) {
         conn.set_target(id);
+        // CEverQuest::RightClickedOnPlayer @0x536d80 falls through to its consider when LootCorpse @0x536720
+        // returns 0 (a local refusal: out of range, dead, another corpse open); a sent loot request ends the click.
         if (!conn.loot(id) && consider_corpse) conn.consider(id);
         return true;
     }
