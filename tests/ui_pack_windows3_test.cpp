@@ -2,6 +2,7 @@
 #include <doctest/doctest.h>
 
 #include "ui_pack_session.h"
+#include "core/frame_sections.h"
 
 TEST_CASE("UI packs: server shroud catalogs and storage draw in both packs") {
     for (const char* pack : {"modern", "gamepad"}) {
