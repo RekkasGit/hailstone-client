@@ -4,6 +4,7 @@
 
 #include "app/client_app_internal.h"
 #include "app/connection_frontend.h"
+#include "app/zone_entry.h"
 #include "app/lua_ui.h"
 #include "app/addon_install.h"
 #include "core/asset_folder.h"
@@ -578,6 +579,7 @@ void ClientApp::reload_server_files(bool at_login) {
     spell_bolts_ = std::make_unique<SpellBolts>(vk_, shader_dir_);
     actor_emitters_ = std::make_unique<ActorEmitters>(vk_, game_, shader_dir_);
     emitter_reader_library_.reset(); // the new emitters have no reader yet
+    level_effects_wired_ = {};       // nor callbacks (a new object can take an old one's address)
 }
 
 void ClientApp::back_to_login(std::string message, bool is_error) {
@@ -1091,7 +1093,11 @@ void ClientApp::update_connection() {
         })) return;
     if (!addon_world_allowed()) return;
     using S = net::ConnectionState;
-    switch (conn_->state()) {
+    // A zone the server put us in while the add-on gate held the frame loads before the world is entered
+    // (app/zone_entry.h); a player still in the last zone (a gated zone change) leaves it first.
+    const S state = frame_connection_state(conn_->state(), conn_->zone_to_load_pending());
+    if (state != conn_->state()) player_ready_ = false;
+    switch (state) {
     case S::CharacterSelect: {
         // The rows are built again when the list or a character's classes change, not each frame.
         if (conn_->characters_serial() != characters_listed_serial_) {

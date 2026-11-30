@@ -252,7 +252,7 @@ void SpellParticles::update(net::GameConnection& conn, std::span<const net::Spel
     const auto now_ms = static_cast<std::uint64_t>(clock_ * 1000.0);
     using Kind = net::EffectPacketCue::Kind;
     for (const auto& e : effect_packets) {
-        log::info("effect packet {}: effect {} caster {} target {} ({} / {} / {} ms, full {})", static_cast<int>(e.kind),
+        log::debug("effect packet {}: effect {} caster {} target {} ({} / {} / {} ms, full {})", static_cast<int>(e.kind),
                   e.effect, e.caster, e.target, e.stage1_ms, e.stage1_length_ms, e.stage2_length_ms, e.full);
         switch (e.kind) {
         case Kind::Add:

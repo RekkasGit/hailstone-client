@@ -535,6 +535,8 @@ public:
     std::vector<Weather> take_weather() { return std::exchange(weather_messages_, {}); }
     // The zone the server put us in, once per zone-in: load its geometry. Not while the server's files come.
     std::optional<std::string> take_zone_to_load();
+    // A zone the server put us in that take_zone_to_load has not handed over yet.
+    bool zone_to_load_pending() const { return zone_to_load_.has_value(); }
     // The server's client files coming at the first zone-in (ConnectionOptions::server_files_dir), for the loading
     // screen: null when they are not coming now.
     const ServerFileSync* server_files_download() const {
