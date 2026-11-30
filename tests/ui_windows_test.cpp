@@ -1429,6 +1429,28 @@ TEST_CASE("Unit Frame Manager: moving a preview also moves attached cards withou
     CHECK(r.run("return linkedReferenceX > initialReferenceX and previewLayouts == initialLayouts") == "true");
 }
 
+TEST_CASE("Unit Frame Manager: cached clipping follows a font face change at the same size") {
+    RolePackRig r("modern", {"unit_frame_manager.lua"});
+    CHECK(r.run(R"lua(
+        local uf = dofile('lib/unit_frames.lua')
+        local realIO, realTextSize = ui.GetIO, ui.CalcTextSize
+        local realPushFont, realPopFont = ui.PushFont, ui.PopFont
+        local io = setmetatable({fontRevision = 1}, {__index = realIO()})
+        local owner, glyphWidth = {}, 5
+        ui.GetIO = function() return io end
+        ui.CalcTextSize = function(text) return #text * glyphWidth, 13 end
+        local function ignoreFont() end
+        ui.PushFont, ui.PopFont = ignoreFont, ignoreFont
+        local original = uf.Fit(owner, 'name', 'abcdefgh', 30, 3, 1)
+        assert(original == 'abc...')
+        glyphWidth, io.fontRevision = 6, 2
+        local nextFace = uf.Fit(owner, 'name', 'abcdefgh', 30, 3, 1)
+        ui.GetIO, ui.CalcTextSize = realIO, realTextSize
+        ui.PushFont, ui.PopFont = realPushFont, realPopFont
+        return nextFace == 'ab...'
+    )lua") == "true");
+}
+
 TEST_CASE("Unit Frame Manager: the stock Target restores con, HP, Target of Target, aggro and effects") {
     RolePackRig r("modern", {"player.lua", "target.lua"});
     net::GameConnectionTestAccess::state(r.t.conn) = net::ConnectionState::InZone;

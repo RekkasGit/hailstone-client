@@ -176,9 +176,10 @@ local function field(row, resource, s)
   local label = row.label
   if row.kind == "toggle" then
     local width = ui.GetContentRegionAvail()
-    if view.width ~= width or view.scale ~= s then
+    local fontRevision = ui.GetIO().fontRevision
+    if view.width ~= width or view.scale ~= s or view.fontRevision ~= fontRevision then
       local display = T.Fit(label, math.max(1, width - 35 * s), T.font.small)
-      view.width, view.scale = width, s
+      view.width, view.scale, view.fontRevision = width, s, fontRevision
       view.checkbox, view.trimmed = display .. id, display ~= label
     end
     value = ui.Checkbox(view.checkbox, val)

@@ -1248,8 +1248,11 @@ function F.Fit(owner, slot, text, width, font, scale)
   if not fits then fits = {}; fitCache[owner] = fits end
   local last = fits[slot]
   if not last then last = {}; fits[slot] = last end
-  if last.text ~= text or last.width ~= width or last.font ~= font or last.scale ~= scale then
+  local fontRevision = ui.GetIO().fontRevision
+  if last.text ~= text or last.width ~= width or last.font ~= font or last.scale ~= scale
+      or last.fontRevision ~= fontRevision then
     last.text, last.width, last.font, last.scale = text, width, font, scale
+    last.fontRevision = fontRevision
     last.fitted = T.Fit(text, width, font)
   end
   return last.fitted
