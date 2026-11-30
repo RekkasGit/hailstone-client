@@ -1,4 +1,5 @@
-// mpqdump [--locale LOCALE] PATH [list | check | find NAME | extract NAME [OUT] | texture NAME [OUT.png]]
+// mpqdump [--locale LOCALE] PATH [list | check | find NAME | extract NAME [OUT] | texture NAME [OUT.png] |
+//                                  model NAME [OUT.glb]]
 // Looks inside MPQ archives (assets/mpq/mpq.h, docs/m2wmo.md "Looking inside"). PATH is one archive or an archive
 // folder (searched as hailstone.ini assets.mpq is, assets/mpq/mpq_archive_set.h).
 //   (nothing)      an archive: its format and table sizes; a folder: its archives in search order
@@ -7,6 +8,8 @@
 //   find NAME      which archive a name is read from
 //   extract NAME   writes the file to OUT, or to its own name (without folders) here
 //   texture NAME   decodes a texture (BLP, DDS ...): its format, and with OUT.png its first level as a PNG
+//   model NAME     reads an M2 and its skin: its static mesh, what is left out, and how its faces wind; with
+//                  OUT.glb the mesh as a binary glTF (textures named by file)
 
 #include <cstdint>
 #include <cstdio>
@@ -21,6 +24,8 @@
 #include <vector>
 
 #include "assets/blp/blp.h"
+#include "assets/gltf_mesh.h"
+#include "assets/m2/m2.h"
 #include "assets/mpq/mpq_archive_set.h"
 #include "assets/texture.h"
 #include "core/path_utf8.h"
@@ -33,7 +38,8 @@ namespace {
 
 int usage() {
     std::fprintf(stderr, "usage: mpqdump [--locale LOCALE] PATH\n"
-                         "       [list | check | find NAME | extract NAME [OUT] | texture NAME [OUT.png]]\n");
+                         "       [list | check | find NAME | extract NAME [OUT] | texture NAME [OUT.png] |\n"
+                         "        model NAME [OUT.glb]]\n");
     return 2;
 }
 
@@ -99,6 +105,70 @@ int show_texture(const std::vector<std::byte>& data, const std::string& out) {
     return 0;
 }
 
+// Of the triangles whose stored normals agree on a side, the share whose counter-clockwise winding faces that side.
+double ccw_share(const Mesh& mesh) {
+    std::size_t agree = 0, counted = 0;
+    for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+        const Vertex& a = mesh.vertices[mesh.indices[i]];
+        const Vertex& b = mesh.vertices[mesh.indices[i + 1]];
+        const Vertex& c = mesh.vertices[mesh.indices[i + 2]];
+        const glm::vec3 face = glm::cross(b.position - a.position, c.position - a.position);
+        const float d = glm::dot(face, a.normal + b.normal + c.normal);
+        if (d == 0.0f) continue;
+        ++counted;
+        if (d > 0.0f) ++agree;
+    }
+    return counted ? static_cast<double>(agree) / static_cast<double>(counted) : 0.0;
+}
+
+int show_model(const std::vector<std::byte>& m2, const std::optional<std::vector<std::byte>>& skin_bytes,
+               const std::string& out) {
+    std::string why;
+    const auto model = read_m2(m2, &why);
+    if (!model) {
+        std::fprintf(stderr, "mpqdump: %s\n", why.c_str());
+        return 1;
+    }
+    std::printf("M2 version %u \"%s\": %zu vertices, %zu textures, %zu materials, %u skins, flags 0x%x\n",
+                model->version, model->name.c_str(), model->vertices.size(), model->textures.size(),
+                model->materials.size(), model->skin_profiles, model->global_flags);
+    for (const M2Texture& t : model->textures)
+        std::printf("  texture type %u: %s\n", t.type,
+                    t.file.empty() ? "(given by the game's tables)" : t.file.c_str());
+    if (!skin_bytes) {
+        std::fprintf(stderr, "mpqdump: no skin file\n");
+        return 1;
+    }
+    const auto skin = read_m2_skin(*skin_bytes, &why);
+    if (!skin) {
+        std::fprintf(stderr, "mpqdump: %s\n", why.c_str());
+        return 1;
+    }
+    std::vector<std::string> skipped;
+    const auto mesh = m2_static_mesh(*model, *skin, &skipped, &why);
+    if (!mesh) {
+        std::fprintf(stderr, "mpqdump: %s\n", why.c_str());
+        return 1;
+    }
+    std::printf("mesh: %zu vertices, %zu triangles, %zu parts, %zu materials", mesh->vertices.size(),
+                mesh->indices.size() / 3, mesh->parts.size(), mesh->materials.size());
+    if (mesh->indices.empty())
+        std::printf("; nothing drawn\n");
+    else
+        std::printf("; counter-clockwise faces their normals: %.1f%%\n", 100.0 * ccw_share(*mesh));
+    for (const std::string& s : skipped) std::printf("  left out: %s\n", s.c_str());
+    if (out.empty()) return 0;
+    const auto glb = write_glb(*mesh);
+    std::ofstream file(out, std::ios::binary);
+    file.write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
+    if (!file) {
+        std::fprintf(stderr, "mpqdump: cannot write %s\n", out.c_str());
+        return 1;
+    }
+    std::printf("%zu bytes to %s\n", glb.size(), out.c_str());
+    return 0;
+}
+
 int write_file(const std::vector<std::byte>& data, const std::string& name, const std::string& out_arg) {
     std::string out = out_arg.empty() ? name : out_arg;
     if (out_arg.empty())
@@ -127,10 +197,11 @@ int main(int argc, char** argv) {
     const std::string_view command = args.size() > 1 ? args[1] : std::string_view{};
     const std::string name = args.size() > 2 ? std::string(args[2]) : std::string();
     const std::string out = args.size() > 3 ? std::string(args[3]) : std::string();
-    if ((command == "find" || command == "extract" || command == "texture") && name.empty()) return usage();
+    if ((command == "find" || command == "extract" || command == "texture" || command == "model") && name.empty())
+        return usage();
     register_blp_decoder();
     if (!command.empty() && command != "list" && command != "check" && command != "find" && command != "extract" &&
-        command != "texture")
+        command != "texture" && command != "model")
         return usage();
 
     try {
@@ -146,6 +217,8 @@ int main(int argc, char** argv) {
                 return 0;
             }
             if (command == "check") return check(a, path_utf8(path.filename())) ? 1 : 0;
+            if (command == "model")
+                return show_model(a.read(name).value_or(std::vector<std::byte>{}), a.read(m2_skin_name(name)), out);
             const auto entry = a.entry(name);
             if (command == "find") {
                 std::printf("%s\n", entry == MpqArchive::Entry::Present   ? "present"
@@ -177,6 +250,9 @@ int main(int argc, char** argv) {
             for (const auto& a : set->archives()) failed += check(a.mpq, a.name);
             return failed ? 1 : 0;
         }
+        if (command == "model")
+            return show_model(set->read(name).value_or(std::vector<std::byte>{}), set->read(m2_skin_name(name)),
+                              out);
         const auto* source = set->source(name);
         if (command == "find") {
             if (!source) {

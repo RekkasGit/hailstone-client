@@ -839,7 +839,8 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] Check against patch archives made with MPQ tools: 69 archives, every file reads.
 - [ ] Check archives of each tool's other settings (other compressions, versions 3 and 4).
 - [x] BLP textures, as a texture decoder (BLP2: palettized, DXT1/3/5, BGRA; `mpqdump texture`).
-- [ ] Static M2 models (version 264 and the chunked kind) as zone object replacements, and added objects with no collision.
+- [x] Static M2 models (versions 264 and 272) as zone object replacements (`.m2`, `.m2ref`), and added objects with no collision (`placements.txt`); their textures from the archives or beside them; `mpqdump model`.
+- [ ] M2: layers over the base layer, the modulate blends, texture and colour animation; the chunked kind (MD21) when there are files to check it against.
 - [ ] WMO models.
 - [ ] Animated M2, weapons and shields, characters.
 

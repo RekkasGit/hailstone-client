@@ -90,6 +90,7 @@ PAGES = [
         ("docs/formats/audio.md", "Format-Audio"),
         ("docs/formats/mpq.md", "Format-MPQ"),
         ("docs/formats/blp.md", "Format-BLP"),
+        ("docs/formats/m2.md", "Format-M2"),
     ]),
     ("Development", [
         ("docs/ci.md", "CI-and-Local-Builds"),

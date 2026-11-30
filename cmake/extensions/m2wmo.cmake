@@ -29,11 +29,14 @@ if(HAILSTONE_M2WMO)
       src/assets/mpq/mpq.cpp
       src/assets/mpq/mpq_archive_set.cpp
       src/assets/blp/blp.cpp
+      src/assets/m2/m2.cpp
+      src/assets/m2/m2_models.cpp
       src/assets/m2wmo_extension.cpp
     TESTS
       tests/mpq/mpq_test.cpp
       tests/mpq/mpq_archive_set_test.cpp
       tests/blp/blp_test.cpp
+      tests/m2/m2_test.cpp
     LIBRARIES hailstone_bzip2)
 
   # mpqdump: lists, finds and extracts the files of an archive folder (docs/m2wmo.md "Looking inside").

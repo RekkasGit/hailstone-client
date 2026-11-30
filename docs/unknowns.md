@@ -1671,3 +1671,21 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
     stores its files in 4 KiB ones; none of its game data is stored so.
   - Now: the sector size the file's own sector table fits (docs/formats/mpq.md "Sector size").
   - Settle: the client's sector read (SFile) for such a file, or StormLib's handling of that archive.
+
+## M2 models (the M2/WMO models extension, docs/m2wmo.md)
+
+- **An M2's size in a zone.** `player` (`assets/m2/m2_models.h`)
+  - Unknown: what scale makes a 3.3.5-era model the size of the zone's own objects. Its models are in yards; its
+    trees at scale 3 stand well over qeynos2's.
+  - Now: each `.m2ref` and `placements.txt` line gives its scale, 1 when it gives none.
+  - Settle: a scale that fits for each kind of model, chosen by eye in a zone; then perhaps a default per folder.
+- **What an M2 batch left out would draw.** `player` (`assets/m2/m2.cpp` m2_static_mesh)
+  - Unknown: how the layers drawn over a base layer, the modulate blends (5, 6) and the replaceable textures should
+    look here.
+  - Now: those batches are left out and logged; a model with nothing left is not used.
+  - Settle: the layers' texture coordinate and blend combos, a modulate pass in the renderers, and the tables that
+    give replaceable textures.
+- **The alpha key's threshold.** `player` (`assets/m2/m2.cpp`)
+  - Unknown: the alpha below which an M2's alpha-key texel (blend 1) is cut.
+  - Now: Masked's, 0.5.
+  - Settle: the original's alpha reference for that blend.
