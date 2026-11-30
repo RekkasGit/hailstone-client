@@ -338,7 +338,7 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 - [ ] **Check the original's tradeskill window when its bag leaves its slot** (docs/unknowns.md "A tradeskill window whose bag left its slot").
 - [ ] **Autosplit across installations.** Read an authoritative server value when the server can distinguish it from the stock RoF2 placeholder (docs/unknowns.md).
 - [x] **Alt. Currency Reclaim takes every carried item of the selected currency**, not only one on the cursor (OP_AltCurrencyReclaim flag 1). Tests: `tests/alt_currency_reclaim_test.cpp` (mock server), `tests/ui_pack_windows2_test.cpp`.
-- [ ] **Check the original's Alt. Currency Reclaim enabling** (docs/unknowns.md "Alt. Currency Reclaim").
+- [x] **The original's Alt. Currency Reclaim enabling, read**: CInventoryWnd @0x690100 (0x6903a2-0x690402) enables Reclaim whenever the selected currency's point table entry has an item id (FUN_007f7ef0 returns its +0xc, tested >= 1), whether any is carried or not; Create Item also needs a nonzero amount. Send_OP_AltCurrencyReclaim_00690820 sends {the entry's two words, 0, 1}, Create (_006905f0) {the two words, count, 0}. Tests: `tests/alt_currency_reclaim_test.cpp`, `tests/commerce_test.cpp`.
 - [ ] **A bag sub-slot past the bag's own BagSlots.** Settle what the original does with an item placed there (docs/unknowns.md "Items, inventory and commerce"); `game::Inventory` keeps it for now.
 - [x] Evolving-item Final Result inspection: native action-4 request, ordinary read-only item reply, received progress updates and a focusable gamepad action.
 - [ ] **Evolving-item live acceptance.**

@@ -1095,8 +1095,8 @@ Tried live against EQEmu with two clients (playprobe `--duel`, `--duel-wait`, `-
 | ReadBook | C→Z | 0x72df | 8216 B: u32 window 0xffffffff, slot {i16 slot, i16 sub, i16 aug −1, i16 0}, u32 book type, u32 target, u8, u8, char[8194] the item's book file |
 | ReadBook | Z→C | 0x72df | the same struct with the text; type 0 note, 1 book, 2 item info |
 | RequestTitles / SendTitleList | C→Z / Z→C | 0x6344 / 0x2d08 | empty / {u32 count, count × {u32 id, prefix, suffix}}: the titles we may take (`net/player_packets.h`) |
-| AltCurrency | Z→C | 0x6b6d | mode 8: u32 count, count × 25 B {currency, 1, currency, item id, icon, stack size, u8 shown}; mode 7 (88 B): `char[64]`, currency, 1, amount, 2 × u32 |
-| AltCurrencyReclaim | C→Z | 0x0339 | 16 B {currency, 0, count, flag: 1 put every carried item of it in (worn, packs and bags, cursor; EQEmu's NukeItem), 0 take `count` out} |
+| AltCurrency | Z→C | 0x6b6d | mode 8: u32 count, count × 25 B {currency, sub id (EQEmu: 1), currency, item id, icon, stack size, u8 shown}; mode 7 (88 B): `char[64]`, currency, 1, amount, 2 × u32 |
+| AltCurrencyReclaim | C→Z | 0x0339 | 16 B {currency, sub id (the populate entry's first two words), count, flag: 1 put every carried item of it in (worn, packs and bags, cursor; EQEmu's NukeItem), count 0 (Send_OP_AltCurrencyReclaim_00690820); 0 take `count` out (0x6905f0)}. Reclaim is enabled while the currency has an item id, Create Item also needs a nonzero amount (CInventoryWnd 0x690100) |
 | AltCurrencyMerchantRequest / Reply | C→Z / Z→C | 0x5409 / 0x27a2 | u32 npc / text "cur\|1\|cur\|n" then "^name\|item\|cost\|0\|1\|races\|classes" per item (Hailstone keeps at most 4096) |
 | AltCurrencyPurchase / SellSelection / Sell | C→Z | 0x3788 / 0x532a / 0x40b6 | 12 B {npc, item id, 1} / 80 B {npc, 8 B typeless slot, 17 × u32} (the answer is EQEmu's 88-byte reply, the name at +10, the cost at +76) / 20 B {npc, slot, charges, cost} |
 | LeadershipExpToggle / PurchaseLeadershipAA | C→Z | 0x74bd / 0x6c55 | 1 B on / off; u32 ability index (0..15 group, 16..31 raid) |

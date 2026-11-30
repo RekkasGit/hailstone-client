@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- The Alt. Currency page's **Reclaim** puts back every item of the selected currency you carry, in your packs, bags, worn slots or on the cursor, as RoF2's does. It was enabled only with the currency's item on the cursor. On the gamepad pack, X on a currency reclaims it.
+- The Alt. Currency page's **Reclaim** puts back every item of the selected currency you carry, in your packs, bags, worn slots or on the cursor, as RoF2's does. It was enabled only with the currency's item on the cursor; now, as in RoF2, it is enabled for any currency that has an item, whether you carry any or not, and it and Create Item send the currency's entry as the server listed it. On the gamepad pack, X on a currency reclaims it.
 - The chat menu's **Tab Font Size** sets the size of a chat window's tab names (or its name, with one tab), 10 to 30 px. The spell bar's menu (right-click the bar around the gems) has **Tooltip Font Size**, 10 to 30 px (20 by default), for the gems' labels. Hovering a gem now shows its label, as holding Alt does, with the recast under it.
 - Modern's spell bar: hold Alt to see every memorized gem's number and spell name beside it.
 - Mail sent in game to a bare name goes to the right server. Once the chat server had connected, the address was made with the server list's name instead of the server's short name.

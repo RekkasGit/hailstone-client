@@ -1380,11 +1380,8 @@ public:
     const std::map<std::uint32_t, AltCurrency>& alt_currencies() const { return alt_currencies_; }
     // Reclaim (put_in): every item of the currency the player carries back into its count; the server takes them
     // from the worn, general and bag slots and the cursor (EQEmu Handle_OP_AltCurrencyReclaim's NukeItem). Else
-    // `count` of it out onto the cursor as items.
+    // `count` of it out onto the cursor as items. Sent for a listed currency only, with its entry's words.
     void alt_currency_reclaim(std::uint32_t currency, std::uint32_t count, bool put_in);
-    // How many of the currency's item (its stacks' counts added) the player carries where a reclaim takes them from:
-    // worn, the general slots and their bags, and the cursor.
-    std::uint32_t alt_currency_items_carried(std::uint32_t currency) const;
     // The inventory's Alt. Currency page: the currency picked in its list (0 none) and Display Missing (the ones at
     // 0 listed too). Kept here, not in the window, so a script's /notify picks and uses the same with or without a UI.
     std::uint32_t alt_currency_selected() const { return alt_currency_selected_; }

@@ -148,9 +148,10 @@ bool alt_currency_select_row(UiHost& host, int row) {
 bool alt_currency_reclaim_button(UiHost& host) {
     // Reclaim: every item of the picked currency the player carries back into it, as RoF2's does: one
     // OP_AltCurrencyReclaim with the flag set, and the server takes them all (worn, general slots and bags, cursor;
-    // EQEmu Handle_OP_AltCurrencyReclaim's NukeItem). Sent only while one is carried, as the button is enabled.
+    // EQEmu Handle_OP_AltCurrencyReclaim's NukeItem). Sent while the button is enabled
+    // (Send_OP_AltCurrencyReclaim_00690820 tests it): the currency has an item, carried or not.
     const auto* a = host.conn ? host.conn->selected_alt_currency() : nullptr;
-    if (!a || host.conn->alt_currency_items_carried(a->entry.id) == 0) return false;
+    if (!a || a->entry.item_id == 0) return false;
     host.conn->alt_currency_reclaim(a->entry.id, 0, true);
     return true;
 }
@@ -207,11 +208,10 @@ public:
             const auto* a = c.selected_alt_currency();
             out.enabled = a && a->amount > 0 && !c.inventory().cursor();
         } else if (id == "AltCurr_ReclaimButton") {
-            // Enabled while an item of the picked currency is carried anywhere a reclaim takes it from, not only on
-            // the cursor. The original's own enabling test is not confirmed (docs/unknowns.md, "Alt. Currency
-            // Reclaim"); this greys it exactly when a press would reclaim nothing.
+            // CInventoryWnd 0x690100 (0x6903a2-0x690402): enabled whenever the picked currency's entry has an item
+            // id (FUN_007f7ef0 returns its +0xc, tested >= 1), whether any of it is carried or not.
             const auto* a = c.selected_alt_currency();
-            out.enabled = a && c.alt_currency_items_carried(a->entry.id) > 0;
+            out.enabled = a && a->entry.item_id != 0;
         } else if (id == "AltCurr_DisplayMissingButton") {
             out.checked = c.alt_currency_show_missing();
         } else if (id == kAutoInventoryChild) {
