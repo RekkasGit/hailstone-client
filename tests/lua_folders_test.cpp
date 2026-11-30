@@ -71,6 +71,92 @@ std::string run_in(hailstone::ui::lua::LuaUi& lua, const char* tag, const std::s
 }
 } // namespace
 
+TEST_CASE("Lua UI: reusable library code preserves fresh dofile state, edits and folder scope") {
+    using hailstone::ui::lua::LuaUi;
+    hailstone::test::ScratchDir scratch("lua_reusable_library_test");
+    const auto pack = scratch.path() / "pack", plug = scratch.path() / "plug";
+    fs::create_directories(pack / "lib");
+    fs::create_directories(plug / "lib");
+    const auto source = pack / "lib" / "theme.lua";
+    std::string code = "if false then\n";
+    for (int i = 0; i < 100; ++i) code += "do local f = function() return 0 end end\n";
+    code += "end\n"
+            "local assert = assert\n"
+            "assert(select('#', ...) == 0)\n"
+            "local n = 0\n"
+            "_ENV = {value = 'first'}\n"
+            "return function(new)\n"
+            "    n = n + 1\n"
+            "    if new then value = new end\n"
+            "    return value, n\n"
+            "end, nil, 'end'\n";
+    std::ofstream(source) << code;
+    std::ofstream(pack / "lib" / "uncached.lua") << code;
+    std::ofstream(plug / "plug.lua") << "local f = dofile('lib/theme.lua'); imported = f()\n";
+
+    ImGuiContext* ctx = ImGui::CreateContext();
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    {
+        LuaUi lua(pack, scratch.path() / "ui.txt");
+        lua_State* L = lua.state();
+        auto run = [&](const char* test) {
+            const int result = luaL_dostring(L, test);
+            INFO((result == LUA_OK ? "" : lua_tostring(L, -1)));
+            CHECK(result == LUA_OK);
+            lua_settop(L, 0);
+        };
+        run(R"lua(
+            local empty, tail
+            a, empty, tail = dofile('lib/theme.lua')
+            assert(empty == nil and tail == 'end' and select('#', dofile('lib/theme.lua')) == 3)
+            local b = dofile('lib/theme.lua')
+            local value, n = a('private')
+            assert(value == 'private' and n == 1)
+            value, n = b()
+            assert(value == 'first' and n == 1)
+            value, n = a()
+            assert(value == 'private' and n == 2 and _G.value == nil)
+            function load_many(path) for i = 1, 20 do dofile(path) end end
+            load_many('lib/uncached.lua')
+        )lua");
+        auto allocated = [&](const char* path) {
+            const auto before = lua.allocated_bytes();
+            lua_getglobal(L, "load_many");
+            lua_pushstring(L, path);
+            const int result = lua_pcall(L, 1, 0, 0);
+            INFO((result == LUA_OK ? "" : lua_tostring(L, -1)));
+            CHECK(result == LUA_OK);
+            lua_settop(L, 0);
+            return lua.allocated_bytes() - before;
+        };
+        CHECK(allocated("lib/theme.lua") * 4 < allocated("lib/uncached.lua"));
+
+        const auto written = fs::last_write_time(source);
+        code.replace(code.find("'first'"), 7, "'later'");
+        std::ofstream(source) << code;
+        fs::last_write_time(source, written);
+        run("local b = dofile('lib/theme.lua'); assert(b() == 'later' and a() == 'private')");
+
+        lua.set_folders({{"plug", plug}});
+        ImGui::GetIO().DisplaySize = ImVec2(800, 600);
+        ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+        ImGui::NewFrame();
+        lua.frame(false);
+        ImGui::Render();
+        CHECK(folder_global(lua, "plug", "imported") == "later");
+        std::ofstream(plug / "lib" / "theme.lua") << "return 'override'\n";
+        CHECK(run_in(lua, "plug", "return dofile('lib/theme.lua')") == "override");
+        run("local b = dofile('lib/theme.lua'); assert(b() == 'later')");
+
+        std::ofstream(source, std::ios::binary) << "\xef\xbb\xbf#!/usr/bin/env lua\nreturn 'edited'\n";
+        run("assert(dofile('lib/theme.lua') == 'edited')");
+        std::ofstream(source) << "return )\n";
+        run("local ok, err = pcall(dofile, 'lib/theme.lua'); assert(not ok and err:find('theme.lua:1:', 1, true))");
+    }
+    ImGui::DestroyContext(ctx);
+}
+
 TEST_CASE("Lua UI: managed frame registration, ownership, profiles, and source retirement") {
     using hailstone::ui::lua::LuaUi;
     hailstone::test::ScratchDir scratch("lua_managed_frame_test");

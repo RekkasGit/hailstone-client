@@ -1,6 +1,7 @@
 // The Lua UI host: script loading, hot reload, the window registry, settings and error handling, with portable
 // file access and no debugging console (Hailstone can be inspected directly).
 #include "ui/lua/lua_host.h"
+#include "ui/lua/lua_chunk.h"
 #include "ui/lua/lua_gc_live.h"
 #include "ui/lua/managed_frame.h"
 
@@ -39,6 +40,18 @@ namespace fs = std::filesystem;
 namespace {
 
 std::optional<fs::path> inside(const fs::path& root, std::string_view given);
+
+// These stock libraries are imported by many Modern windows. Keep their compiled code per Lua state.
+constexpr std::array<std::string_view, 8> kReusableLibraries{
+    "lib/theme.lua", "lib/hud.lua", "lib/widgets.lua", "lib/itemtools.lua",
+    "lib/stml.lua", "lib/layout.lua", "lib/style.lua", "lib/palettes.lua",
+};
+
+struct CompiledLibrary {
+    std::string path;
+    std::string source;
+    int ref = LUA_NOREF;
+};
 
 struct Script {
     std::string file;    // its name in the UI's folder, "<tag>/<name>" in a plugin's (LuaUi::set_folders)
@@ -122,6 +135,8 @@ struct LuaUi::Impl {
     fs::path dir;      // the scripts
     fs::path root;     // dofile paths are relative to it (the UI's folder)
     std::vector<fs::path> bases; // approved pack bases, nearest first; no settings/global environment of their own
+    std::array<CompiledLibrary, kReusableLibraries.size()> compiled_libraries;
+    std::string library_source; // reused while checking for edits, including edits with unchanged file times
     LuaUi::DataRoots presentation_data;
     std::vector<fs::path> active_import_files; // protected source/data imports; a file cannot enter itself again
     std::vector<LuaUi::Folder> folders; // more folders of windows (plugins'), set_folders
@@ -1130,6 +1145,44 @@ std::optional<fs::path> inside(const fs::path& root, std::string_view given) {
     return p;
 }
 
+// Use the same text mode as luaL_loadfilex. Let that loader handle signatures, shebangs and read errors.
+bool read_reusable_source(const char* path, std::string& source) {
+    constexpr std::size_t max_source = 1024 * 1024;
+    std::ifstream file(path);
+    source.clear();
+    char buffer[8192];
+    while (file.read(buffer, sizeof(buffer)) || file.gcount() > 0) {
+        source.append(buffer, static_cast<std::size_t>(file.gcount()));
+        if (source.size() > max_source) return false;
+    }
+    if (!file.eof() || file.bad()) return false;
+    return source.empty() || (source.front() != '#' && static_cast<unsigned char>(source.front()) != 0xef);
+}
+
+int load_dofile_chunk(lua_State* L, LuaUi::Impl& ui, const char* given, const char* tag) {
+    const char* path = lua_tostring(L, 2);
+    const auto selected = std::find(kReusableLibraries.begin(), kReusableLibraries.end(), given);
+    if (tag || selected == kReusableLibraries.end() || !read_reusable_source(path, ui.library_source))
+        return luaL_loadfilex(L, path, "t");
+
+    auto& library = ui.compiled_libraries[static_cast<std::size_t>(selected - kReusableLibraries.begin())];
+    if (library.ref == LUA_NOREF || library.path != path || library.source != ui.library_source) {
+        lua_pushfstring(L, "@%s", path);
+        const int status = luaL_loadbufferx(L, ui.library_source.data(), ui.library_source.size(), lua_tostring(L, -1), "t");
+        lua_remove(L, -2); // chunk source name
+        if (status != LUA_OK) return status;
+        const int ref = luaL_ref(L, LUA_REGISTRYINDEX);
+        luaL_unref(L, LUA_REGISTRYINDEX, library.ref);
+        library.ref = ref;
+        library.path = path;
+        library.source.swap(ui.library_source);
+    }
+    lua_rawgeti(L, LUA_REGISTRYINDEX, library.ref);
+    push_chunk_instance(L);
+    lua_remove(L, -2); // compiled template
+    return LUA_OK;
+}
+
 // dofile(path): a path relative to the UI's folder ("lib/sidl.lua"), or in a plugin's dofile (upvalue 1: its tag)
 // to the plugin's folder, falling back to the UI's own when the plugin's lacks the file (its "lib/hud.lua"), so a
 // plugin's windows can look like the pack's; a plugin's file runs with the plugin's globals. Nothing outside those
@@ -1161,7 +1214,7 @@ int lua_dofile(lua_State* L) {
         }
     }
     if (!found) return luaL_error(L, "dofile: '%s' is not in the UI's folder", given);
-    if (luaL_loadfilex(L, lua_tostring(L, 2), "t") != LUA_OK) return lua_error(L);
+    if (load_dofile_chunk(L, ui, given, tag) != LUA_OK) return lua_error(L);
     if (tag) {
         ui.push_env(tag);
         lua_setupvalue(L, -2, 1); // its _ENV: the plugin's globals
