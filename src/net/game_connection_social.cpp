@@ -2311,7 +2311,13 @@ void GameConnection::handle_world_social(Op op, const AppPacket& p) {
     case Op::SetChatServer2: {
         // Handle_OP_SetChatServer2 @0x4b82b0.
         chat_server_info_ = decode_chat_server(p);
-        if (!chat_server_info_) log::warn("could not read OP_SetChatServer2 ({} bytes)", p.data.size());
+        if (!chat_server_info_) {
+            log::warn("could not read OP_SetChatServer2 ({} bytes)", p.data.size());
+        } else if (chat_server_info_->server_short_name != server_short_name_) {
+            // The chat log's name carries the short name: the next line goes to the file named with it.
+            server_short_name_ = chat_server_info_->server_short_name;
+            if (!chat_log_name_.empty()) open_chat_log(chat_log_name_);
+        }
         break;
     }
     default:

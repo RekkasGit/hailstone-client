@@ -88,6 +88,7 @@
 #include "game/world_state.h"
 #include "game/zoning.h"
 #include "game/position_tracker.h"
+#include "net/chat_log.h"
 #include "net/login.h"
 #include "net/opcodes.h"
 #include "net/adventure_packets.h"
@@ -3468,6 +3469,7 @@ private:
     void quit_command(bool exit, const std::string& args);
     void log_command(const std::string& args);
     void open_chat_log(const std::string& name);
+    std::string log_server() const;
     void write_chat_log(const std::string& text);
     void close_chat_log();
     void netstats_command();
@@ -3477,14 +3479,10 @@ private:
     std::function<bool(std::string_view, const std::string&)> client_commands_;
     std::string safelock_;
     std::filesystem::path chat_log_path_;
-    // The open log and the path it was opened for: one open per file, not per line (a raid's hundreds of lines a
-    // second). Reopened when /log names another file; closed when /log goes off.
-    // A C file (platform::open_c_file): not passed on to the browser helper, which would hold it open.
-    struct CloseChatLog {
-        void operator()(std::FILE* f) const noexcept;
-    };
-    std::unique_ptr<std::FILE, CloseChatLog> chat_log_;
-    std::filesystem::path chat_log_open_path_;
+    std::string chat_log_name_;     // the /log name ("eqlog"), for the path when the server's short name comes
+    std::string server_short_name_; // __ServerName, from OP_SetChatServer2 (chat_server_info_ is let go once used)
+    // Writes the log's lines on a thread of its own (net/chat_log.h); made at the first line.
+    std::unique_ptr<ChatLogWriter> chat_log_;
     bool seconds_log_ = false;
     float distance_to(std::uint32_t spawn_id) const;
     bool is_ignored(const std::string& name) const;

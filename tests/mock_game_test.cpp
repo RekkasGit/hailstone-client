@@ -944,11 +944,16 @@ TEST_CASE("GameConnection: local chat groups validate together and filter their 
     CHECK(seen[0].origin_caps == plugin::kCapRead);
     CHECK(seen[2].text == "rewrite this");
 
+    // An add-on's lines stay out of the chat log (Hailstone: it holds what the game said); the game's own go in.
+    Access::chat(conn, "the game's line");
+    REQUIRE(conn.poll_chat()); // (the chat window's copy)
+    Access::flush_chat_log(conn); // the writer's thread puts the lines in the file
     std::ifstream file(conn.chat_log_path(), std::ios::binary);
     const std::string log{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-    CHECK(log.find(plain) != std::string::npos);
-    CHECK(log.find("rewritten row") != std::string::npos);
-    CHECK(log.find("colored row") != std::string::npos);
+    CHECK(log.find("] the game's line\n") != std::string::npos);
+    CHECK(log.find(plain) == std::string::npos);
+    CHECK(log.find("rewritten row") == std::string::npos);
+    CHECK(log.find("colored row") == std::string::npos);
     CHECK(log.find(title) == std::string::npos);
     CHECK(log.find("filtered row") == std::string::npos);
     CHECK(log.find("unsafe") == std::string::npos);

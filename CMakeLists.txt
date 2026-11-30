@@ -275,6 +275,7 @@ add_library(hailstone_engine STATIC
   src/net/game_connection_rewards.cpp
   src/net/game_connection_achievements.cpp
   src/net/social_packets.cpp
+  src/net/chat_log.cpp
   src/net/chat_server.cpp
   src/net/actor_bus.cpp
   src/net/actor_mesh.cpp

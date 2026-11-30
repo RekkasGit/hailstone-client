@@ -60,7 +60,7 @@ follow the RoF2 client; the ones Hailstone adds are marked as Hailstone's. For t
 | `/usercolor` | Chat colours: no argument shows the help page. |
 | `/chatfontsize <0..10>` | The active chat window's font size. |
 | `/clearchat`, `/clearallchat` | Empty the active chat window, or all of them. |
-| `/log [on\|off] [name]` | Log chat to a file in the character's folder. |
+| `/log [on\|off] [name]` | Log chat to a file in the character's folder: `eqlog_<character>_<server>.txt`, or `<name>_<character>_<server>.txt`, as the original names it (docs/layout.md). |
 | `/secondslog [on\|off]` | Kept as a setting; nothing reads it, as in the original. |
 
 ## Information
