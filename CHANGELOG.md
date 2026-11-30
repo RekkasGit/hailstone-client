@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The Box Set window no longer makes script garbage every frame while it is closed, in the window that started a box set. It built a fresh copy of the launch each frame to see whether it should open itself; now it builds one only when a window's state changes.
 - The chat log (`/log on`) is named `eqlog_<character>_<server>.txt`, as the original client names it, so log parsers such as EQLogParser know whose log it is. It is still in the character's folder; an old `eqlog.txt` there is left as it was. The log is now written by a thread of its own at most once a second instead of a disk write for every line on the game's frame, so a parser reading it is at most a second behind. Lines that plugins and scripts write (`print`, `/echo`, `WriteChatf`) are no longer in it.
 - Other players see you stop where you stop. The update that says you stopped is sent at once instead of at the next 280 ms slot, so they no longer see you run on a little and jump back (most visible with a group on `/afollow`). `game.send_stop_at_once = false` in hailstone.ini sends it as the original client does.
 - Other players swimming no longer race ahead and jump back between their position updates. They were moved on at the ground's pace, about eight times too fast in water.
