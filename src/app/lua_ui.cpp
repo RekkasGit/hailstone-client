@@ -2505,10 +2505,14 @@ int UiIniGet(lua_State* L) {
     auto& m = Impl::of(L);
     const char* section = luaL_checkstring(L, 1);
     const char* key = luaL_checkstring(L, 2);
-    auto& v = plugin::lua_keep<std::optional<std::string>>(L); // (across the push: lua_keep.h)
+    // Modern's HUD reads the four fade settings once per frame. Keep the optional value across the push in the
+    // state's scratch box so the first HUD window does not produce four temporary userdata objects.
+    plugin::LuaScratch<std::optional<std::string>> value(L);
+    auto& v = *value;
     plugin::cxx_guard(L, [&] { v = m.layout.get(section, key); });
     if (v) lua_pushlstring(L, v->data(), v->size());
     else lua_pushnil(L);
+    value.release();
     return 1;
 }
 
