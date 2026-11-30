@@ -37,6 +37,8 @@ local exact = { ["Current / Max"] = true, Current = true, Missing = true, ["Exac
 local anchors = { "Default layout", "Top left", "Top center", "Top right", "Center left", "Center", "Center right",
   "Bottom left", "Bottom center", "Bottom right" }
 local positionKeys = { anchor = true, attach = true, x = true, y = true, snap = true, match = true }
+-- Attach and match also affect frame width, so their edits still invalidate the styled geometry.
+local positionOnly = { x = true, y = true, anchor = true, snap = true }
 local linkedColors = { background = true, border = true, nameTint = true, textColor = true, track = true,
   selectionColor = true, lowColor = true }
 
@@ -516,17 +518,26 @@ local function decode(raw)
   return result
 end
 
-local function encode(records)
+local encodedRecords = setmetatable({}, { __mode = "k" })
+local function encodeRecord(frame, record)
+  local encoded = encodedRecords[record]
+  if not encoded then
+    local edits, keys = {}, {}
+    for key in pairs(record.edits) do keys[#keys + 1] = key end
+    table.sort(keys)
+    for _, key in ipairs(keys) do edits[#edits + 1] = key .. "=" .. tostring(record.edits[key]) .. ";" end
+    encoded = frame .. ";" .. record.preset .. ";" .. table.concat(edits)
+    encodedRecords[record] = encoded
+  end
+  return encoded
+end
+
+local function encode(records, changedFrame, changedRecord)
   local parts = {}
   for _, frame in ipairs(F.frames) do
     local record = records[frame]
-    if record and builtins[frame] then
-      local edits, keys = {}, {}
-      for key in pairs(record.edits) do keys[#keys + 1] = key end
-      table.sort(keys)
-      for _, key in ipairs(keys) do edits[#edits + 1] = key .. "=" .. tostring(record.edits[key]) .. ";" end
-      parts[#parts + 1] = frame .. ";" .. record.preset .. ";" .. table.concat(edits)
-    end
+    if frame == changedFrame then record = changedRecord end
+    if record then parts[#parts + 1] = encodeRecord(frame, record) end
   end
   return "2:" .. table.concat(parts, "|")
 end
@@ -535,6 +546,7 @@ local setting, records, configs = nil, {}, {}
 local draft, draftBase
 local draftConfigs, positions, linkChoices, addonViews = {}, {}, {}, {}
 local previewRevision = 0
+local savedPositionRevision, draftPositionRevision = 0, 0
 local lastSettings
 local revision = ui.managed_frame_revision
 if type(revision) == "function" then
@@ -604,6 +616,29 @@ local function valueOf(frame, record, key)
     if v ~= nil then return v end
   end
   return field.value
+end
+
+local function positionActive(c)
+  return c.x ~= 0 or c.y ~= 0 or c.anchor ~= anchors[1] or c.attach ~= "Screen"
+end
+
+local function refreshPosition(c, frame, record)
+  if not c then return end
+  for key in pairs(positionOnly) do c[key] = valueOf(frame, record, key) end
+  c.positionActive = positionActive(c)
+end
+
+local function savePosition(frame, record)
+  local raw = encode(records, frame, record)
+  if ui.SetSetting(storage, raw) == false then return false, "Could not save unit frame settings." end
+  if revision then
+    local _, current = revision()
+    lastSettings = current
+  end
+  setting, records[frame], positions[frame] = raw, record, nil
+  refreshPosition(configs[frame], frame, record)
+  savedPositionRevision = savedPositionRevision + 1
+  return true
 end
 
 local function registerAddon(desc)
@@ -809,6 +844,12 @@ end
 
 function F.Edit(frame, key, value)
   reload()
+  if builtins[frame] and positionOnly[key] then
+    local data = { [frame] = clone(records[frame]) }
+    local ok, changed = edit(data, frame, key, value)
+    if ok and changed then return savePosition(frame, data[frame]) end
+    return ok
+  end
   local values = cloneRecords(records)
   if not edit(values, frame, key, value) then return false end
   return commit(values)
@@ -839,8 +880,16 @@ function F.DraftPreset(frame)
 end
 function F.DraftValue(frame, key) return valueOf(frame, draftRecords()[frame], key) end
 function F.EditDraft(frame, key, value)
-  local ok, changed = edit(draftRecords(), frame, key, value)
-  if changed then invalidateDraft() end
+  local data = draftRecords()
+  local ok, changed = edit(data, frame, key, value)
+  if changed then
+    if positionOnly[key] then
+      refreshPosition(draftConfigs[frame], frame, data[frame])
+      draftPositionRevision = draftPositionRevision + 1
+    else
+      invalidateDraft()
+    end
+  end
   return ok
 end
 
@@ -851,6 +900,7 @@ function F.StagePreset(frame, name, scope)
 end
 
 function F.PreviewRevision() return previewRevision end
+function F.PreviewPositionRevision(useDraft) return useDraft and draftPositionRevision or savedPositionRevision end
 
 local function linkTargets(frame, field, sentinel)
   local frames = F.Frames()
@@ -950,7 +1000,7 @@ local function config(frame, record, state)
     local from = sourceOf(frame, state, "attach", function(id, row) return valueOf(id, row, "match") end)
     c.width = valueOf(from, state[from], "width") or c.width
   end
-  c.positionActive = c.x ~= 0 or c.y ~= 0 or c.anchor ~= anchors[1] or c.attach ~= "Screen"
+  c.positionActive = positionActive(c)
   return c
 end
 
@@ -970,12 +1020,16 @@ end
 
 function F.Move(frame, x, y)
   reload()
-  local data = cloneRecords(records)
-  local function offset(key, n)
-    local field = lookups[frame][key]
-    return edit(data, frame, key, math.max(field.low, math.min(field.high, math.floor(n + 0.5))))
-  end
-  if offset("x", x) and offset("y", y) then return commit(data) end
+  local fields = lookups[frame]
+  if not fields then return false end
+  local builtin = builtins[frame] ~= nil
+  local data = builtin and { [frame] = clone(records[frame]) } or cloneRecords(records)
+  local okX, changedX = edit(data, frame, "x", math.max(fields.x.low, math.min(fields.x.high, math.floor(x + 0.5))))
+  local okY, changedY = edit(data, frame, "y", math.max(fields.y.low, math.min(fields.y.high, math.floor(y + 0.5))))
+  if not (okX and okY) then return false end
+  if not (changedX or changedY) then return true end
+  if builtin then return savePosition(frame, data[frame]) end
+  return commit(data)
 end
 
 function F.ResetPosition(frame)
@@ -1107,22 +1161,31 @@ end
 
 local function format(c, n)
   if c.abbreviate and math.abs(n) >= 1000 then return string.format("%.1fk", n / 1000) end
-  return c.groupDigits and T.Thousands(n) or tostring(n)
+  if not c.groupDigits then return tostring(n) end
+  local whole = math.floor(n)
+  local magnitude = math.abs(whole)
+  if magnitude < 1000 and whole ~= math.mininteger then return tostring(whole) end
+  -- Format ordinary resource counts in one pass. Keep the general formatter for larger Lua numbers.
+  if magnitude >= 1000 and magnitude < 1000000000000 then
+    local sign = whole < 0 and "-" or ""
+    local part = magnitude % 1000
+    local head = magnitude // 1000
+    if head < 1000 then return string.format("%s%d,%03d", sign, head, part) end
+    local middle = head % 1000
+    head = head // 1000
+    if head < 1000 then return string.format("%s%d,%03d,%03d", sign, head, middle, part) end
+    return string.format("%s%d,%03d,%03d,%03d", sign, head // 1000, head % 1000, middle, part)
+  end
+  return T.Thousands(n)
 end
 
-local function formatReadout(c, mode, fallback, current, maximum, percent)
-  local pct = percent and (percent .. "%") or nil
-  if mode == "Percent" then return pct end
-  if type(current) ~= "number" or type(maximum) ~= "number" or maximum <= 0 then
-    if fallback == "Dash" then return "—" end
-    if fallback == "Percent" then return pct end
-    return nil
-  end
-  if mode == "Current" then return format(c, current) end
-  if mode == "Missing" then return "−" .. format(c, math.max(0, maximum - current)) end
-  local amount = format(c, current) .. " / " .. format(c, maximum)
-  if mode == "Exact + percent" and pct then return amount .. " (" .. pct .. ")" end
-  return amount
+local percentages = {}
+local function percentText(fraction)
+  if fraction == nil then return nil end
+  local rounded = math.floor(math.max(0, math.min(1, fraction)) * 100 + 0.5)
+  local text = percentages[rounded]
+  if not text then text = rounded .. "%"; percentages[rounded] = text end
+  return text
 end
 
 local captionCache = setmetatable({}, { __mode = "k" })
@@ -1132,14 +1195,29 @@ function F.Readout(c, entry)
   local mode, fallback = b.readout, b.fallback
   if mode == "Hidden" or (b.hideFull and frac and frac >= 1) then return nil end
   if mode == "Threat summary" or mode == "Spell and time" then return entry.value end
-  local percent = frac and math.floor(math.max(0, math.min(1, frac)) * 100 + 0.5) or nil
+  if mode == "Percent" then return percentText(frac) end
+  if type(current) ~= "number" or type(maximum) ~= "number" or maximum <= 0 then
+    if fallback == "Dash" then return "—" end
+    if fallback == "Percent" then return percentText(frac) end
+    return nil
+  end
+  if mode == "Missing" then current, maximum = math.max(0, maximum - current), nil end
+  if mode == "Current" then maximum = nil end
+  local pct = mode == "Exact + percent" and percentText(frac) or nil
   local cache = captionCache[entry]
   if not cache then cache = {}; captionCache[entry] = cache end
-  if cache.mode ~= mode or cache.fallback ~= fallback or cache.digits ~= c.groupDigits
-      or cache.abbreviate ~= c.abbreviate or cache.percent ~= percent or cache.current ~= current or cache.maximum ~= maximum then
-    cache.mode, cache.fallback, cache.digits, cache.abbreviate = mode, fallback, c.groupDigits, c.abbreviate
-    cache.percent, cache.current, cache.maximum = percent, current, maximum
-    cache.text = formatReadout(c, mode, fallback, current, maximum, percent)
+  local numericStyle = cache.digits ~= c.groupDigits or cache.abbreviate ~= c.abbreviate
+  local newCurrent = numericStyle or cache.current ~= current
+  local newMaximum = numericStyle or cache.maximum ~= maximum
+  if newCurrent then cache.currentText = format(c, current) end
+  if newMaximum then cache.maximumText = maximum and format(c, maximum) or nil end
+  if newCurrent or newMaximum or cache.mode ~= mode or cache.percent ~= pct then
+    cache.mode, cache.digits, cache.abbreviate = mode, c.groupDigits, c.abbreviate
+    cache.percent, cache.current, cache.maximum = pct, current, maximum
+    if mode == "Missing" then cache.text = "−" .. cache.currentText
+    elseif pct then cache.text = cache.currentText .. " / " .. cache.maximumText .. " (" .. pct .. ")"
+    elseif cache.maximumText then cache.text = cache.currentText .. " / " .. cache.maximumText
+    else cache.text = cache.currentText end
   end
   return cache.text
 end
@@ -1160,6 +1238,21 @@ end
 function F.NameText(c, name, health)
   if c.showName and c.nameSlot ~= "Hidden" and
       ((c.nameSlot ~= "Health bar" and not c.nameInside) or not health or c.bars.health.show == "Never") then return name end
+end
+
+-- Keep only the last fit for each text element on a retained card. Width, font and scale can all change.
+local fitCache = setmetatable({}, { __mode = "k" })
+function F.Fit(owner, slot, text, width, font, scale)
+  if text == "" then return text end
+  local fits = fitCache[owner]
+  if not fits then fits = {}; fitCache[owner] = fits end
+  local last = fits[slot]
+  if not last then last = {}; fits[slot] = last end
+  if last.text ~= text or last.width ~= width or last.font ~= font or last.scale ~= scale then
+    last.text, last.width, last.font, last.scale = text, width, font, scale
+    last.fitted = T.Fit(text, width, font)
+  end
+  return last.fitted
 end
 
 function F.HeaderStatus(c, status, health)
@@ -1270,6 +1363,14 @@ local mainLanes = { "Above main", "Main stack", "Split row", "Below main" }
 local rails = { "Left rail", "Right rail" }
 local insetLanes = { "Inside health top", "Inside health bottom" }
 
+function F.BarCaption(c, entry)
+  local bar = c.bars[entry.id]
+  if bar and bar.show ~= "Never" and entry.fraction ~= nil
+      and (bar.show ~= "Below full" or entry.fraction < 1) then
+    return bar, F.Readout(c, entry)
+  end
+end
+
 -- A live window can keep one layout per card; the editor may also build independent layouts.
 function F.Layout(c, entries, width, layout)
   local totalWidth = math.max(1, width or c.width - c.padding * 2)
@@ -1289,12 +1390,11 @@ function F.Layout(c, entries, width, layout)
   if reverse then first, last, step = last, first, -1 end
   for i = first, last, step do
     local entry = entries[i]
-    local b = c.bars[entry.id]
-    if b and b.show ~= "Never" and entry.fraction ~= nil
-        and (b.show ~= "Below full" or entry.fraction < 1) then
+    local b, caption = F.BarCaption(c, entry)
+    if b then
       local row = layout.slots[entry.id]
       if not row then row = { box = {} }; layout.slots[entry.id] = row end
-      row.entry, row.settings, row.height, row.caption = entry, b, b.height, F.Readout(c, entry)
+      row.entry, row.settings, row.height, row.caption = entry, b, b.height, caption
       row.rect, row.clip = nil, nil
       if entry.id == "health" then health = row end
       if row ~= health or reverse or c.order == "Health first" then rows[#rows + 1] = row end
@@ -1516,13 +1616,14 @@ local function drawBar(c, row, x, y, s, prefix, unit)
   local nameW = name and math.min(T.TextSize(name, font) + 2 * pad, rw * (sharesBar and 0.48 or 1)) or 0
   if name then
     local tx, a = F.TextAnchor(c.nameAnchor, rx + pad, math.max(1, (sharesBar or status) and rw / 2 - 2 * pad or rw - 2 * pad))
-    T.Text(tx, ry + (rh - th) / 2, T.Fit(name, math.max(1, nameW - 2 * pad), font),
+    T.Text(tx, ry + (rh - th) / 2, F.Fit(row, "name", name, math.max(1, nameW - 2 * pad), font, s),
       F.NameColor(c, unit) or c.textColor, font, a, alpha)
   end
   if status then
     local left = rx + ((name or sharesBar) and rw / 2 or 0) + pad
     local tx, a = F.TextAnchor(c.statusAnchor, left, math.max(1, rx + rw - left - pad))
-    T.Text(tx, ry + (rh - th) / 2, T.Fit(status, math.max(1, rx + rw - left - pad), font), c.textColor, font, a, alpha)
+    T.Text(tx, ry + (rh - th) / 2, F.Fit(row, "status", status, math.max(1, rx + rw - left - pad), font, s),
+      c.textColor, font, a, alpha)
   end
   if status and (place == "Inside bar" or place == "Fill edge") then caption = nil end
   if caption then
@@ -1537,7 +1638,7 @@ local function drawBar(c, row, x, y, s, prefix, unit)
     local a = name and place == "Inside bar" and "right" or b.readoutAlign:lower()
     local tx = a == "left" and left + pad or a == "center" and (left + right) / 2 or right - pad
     if right > left + 2 * pad then
-      local fitted = T.Fit(caption, right - left - 2 * pad, font)
+      local fitted = F.Fit(row, "caption", caption, right - left - 2 * pad, font, s)
       if place == "Fill edge" then
         if b.fill == "Top to bottom" or b.fill == "Bottom to top" then
           local upward = b.fill == "Bottom to top"

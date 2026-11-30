@@ -161,18 +161,28 @@ local function extraTab(row, element)
   return "Visibility"
 end
 
-local fieldColors = setmetatable({}, { __mode = "k" })
+local fieldViews = setmetatable({}, { __mode = "k" })
 local function field(row, resource, s)
-  local key = resource and resource .. "." .. row.key or row.key
+  local view = fieldViews[row]
+  if not view or view.resource ~= resource then
+    local key = resource and resource .. "." .. row.key or row.key
+    view = { resource = resource, key = key, id = "##uf-" .. key }
+    fieldViews[row] = view
+  end
+  local key, id = view.key, view.id
   local val = UF.DraftValue(E.frame, key)
   if val == nil then return end
-  local id, value = "##uf-" .. key, val
+  local value = val
   local label = row.label
   if row.kind == "toggle" then
     local width = ui.GetContentRegionAvail()
-    local display = T.Fit(label, math.max(1, width - 35 * s), T.font.small)
-    value = ui.Checkbox(display .. id, val)
-    if display ~= label and ui.IsItemHovered() then ui.SetTooltip(label) end
+    if view.width ~= width or view.scale ~= s then
+      local display = T.Fit(label, math.max(1, width - 35 * s), T.font.small)
+      view.width, view.scale = width, s
+      view.checkbox, view.trimmed = display .. id, display ~= label
+    end
+    value = ui.Checkbox(view.checkbox, val)
+    if view.trimmed and ui.IsItemHovered() then ui.SetTooltip(label) end
   else
     ui.Text(label)
     ui.SetNextItemWidth(-1)
@@ -186,12 +196,8 @@ local function field(row, resource, s)
       if key == "linkColors" then options, caption = UF.ColorTargets(E.frame), frameLabel end
       value = combo(id, val, options, caption)
     elseif row.kind == "color" then
-      local rgb = fieldColors[row]
-      if not rgb or rgb.value ~= val then
-        rgb = UF.Color(val)
-        rgb.value = val
-        fieldColors[row] = rgb
-      end
+      if view.color ~= val then view.color, view.rgb = val, UF.Color(val) end
+      local rgb = view.rgb
       local r, g, b, changed = ui.ColorEdit3(id, rgb[1], rgb[2], rgb[3])
       if changed then
         value = string.format("#%02x%02x%02x", math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5)) .. val:sub(8)
@@ -819,32 +825,36 @@ local function buildScene(width, s, frames)
     if not layouts[id] then nextY = line({ id }, nextY) end
   end
   local height = nextY - y + edge - gap
-  local board = { x = x + edge, y = y + edge, w = full, h = height - 2 * edge, screen = true }
-  local function position(group, visiting)
-    if group.x then return end
-    if visiting[group] then
-      group.x, group.y = group.nominalX, group.nominalY
-      return
-    end
-    visiting[group] = true
-    local c = group.c
-    local link = layouts[c.attach]
-    local ref = board
-    if link and link ~= group then
-      position(link, visiting)
-      ref = { x = link.x, y = link.y + 19 * fit, w = link.width, h = link.height - 19 * fit }
-    end
-    if not link and c.anchor == "Default layout" then
-      ref = { x = group.nominalX, y = group.nominalY, w = group.width, h = group.height, screen = true }
-    end
-    group.x, group.y = UF.AnchorPosition(c, group.width, group.height, fit, ref)
-    group.x = math.max(x + 1, math.min(x + width - 24 * fit, group.x))
-    group.y = math.max(y + 1, math.min(y + height - 24 * fit, group.y))
-    visiting[group] = nil
-  end
-  for _, group in ipairs(order) do position(group, {}) end
+  return {
+    order = order, layouts = layouts, fit = fit, height = height, castDock = attached and cast or nil, bounds = {},
+    screenAnchor = { x = x + edge, y = y + edge, w = full, h = height - 2 * edge, screen = true },
+    reference = {},
+  }
+end
 
-  return { order = order, fit = fit, height = height, castDock = attached and cast or nil, bounds = {} }
+-- A move changes the positions of the frame and any frames anchored to it. Their card geometry is unchanged.
+local function position(board, group)
+  if group.x then return end
+  if group.visiting then
+    group.x, group.y = group.nominalX, group.nominalY
+    return
+  end
+  group.visiting = true
+  local c, fit = group.c, board.fit
+  local link = board.layouts[c.attach]
+  local ref = board.screenAnchor
+  if link and link ~= group then
+    position(board, link)
+    ref = board.reference
+    ref.x, ref.y, ref.w, ref.h, ref.screen = link.x, link.y + 19 * fit, link.width, link.height - 19 * fit, false
+  elseif not link and c.anchor == "Default layout" then
+    ref = board.reference
+    ref.x, ref.y, ref.w, ref.h, ref.screen = group.nominalX, group.nominalY, group.width, group.height, true
+  end
+  group.x, group.y = UF.AnchorPosition(c, group.width, group.height, fit, ref)
+  group.x = math.max(1, math.min(board.width - 24 * fit, group.x))
+  group.y = math.max(1, math.min(board.height - 24 * fit, group.y))
+  group.visiting = nil
 end
 
 local previewScene
@@ -859,6 +869,12 @@ local function scene(s, frames)
     board.width, board.scale, board.revision = width, s, revision
     board.sample, board.showSaved = E.sample, E.savedPreview
     previewScene = board
+  end
+  local positionRevision = UF.PreviewPositionRevision(not E.savedPreview)
+  if board.positionRevision ~= positionRevision then
+    for _, group in ipairs(board.order) do group.x, group.y = nil, nil end
+    for _, group in ipairs(board.order) do position(board, group) end
+    board.positionRevision = positionRevision
   end
   local height, fit = board.height, board.fit
   local inset, ink = C.inset, C.ink
@@ -931,35 +947,54 @@ local function frameTree(frames, s, wide)
   end
 end
 
-local function searchMatch(query, label)
-  label = label:lower()
-  for term in query:gmatch("%S+") do
+local function searchMatch(terms, label)
+  for _, term in ipairs(terms) do
     if not label:find(term, 1, true) then return false end
   end
   return true
 end
 
-local searchCache, searchFrames, searchQuery
-local function matchingSettings(frames, query)
-  if searchFrames == frames and searchQuery == query then return searchCache end
-  local matches = {}
-  local function search(frame, category, element)
+local function searchCatalog(frames)
+  local catalog = {}
+  local function add(frame, category, element)
     local rows = UF.Fields(frame, category, element) or empty
     for _, row in ipairs(rows) do
       local component = element or (category == "Extras" and extraElement(frame, row.key) or "Frame")
       local name = frameLabel(frame) .. " / " .. elementLabel(component) .. " / " .. row.label
-      if searchMatch(query, name) then
-        matches[#matches + 1] = { frame = frame, category = category, element = element,
-          component = component, row = row, name = name, id = "hit-" .. frame .. "-" .. (element or category) .. "-" .. row.key }
-      end
+      catalog[#catalog + 1] = { frame = frame, category = category, element = element, component = component,
+        row = row, name = name, lower = name:lower(), id = "hit-" .. frame .. "-" .. (element or category) .. "-" .. row.key }
     end
   end
   for _, frame in ipairs(frames) do
-    for _, id in ipairs(UF.resources[frame]) do search(frame, "Bars", id) end
-    for _, category in ipairs(searchCategories) do search(frame, category) end
+    for _, id in ipairs(UF.resources[frame]) do add(frame, "Bars", id) end
+    for _, category in ipairs(searchCategories) do add(frame, category) end
   end
-  searchCache, searchFrames, searchQuery = matches, frames, query
-  return matches
+  return catalog
+end
+
+local catalog, searchFrames, searchQuery
+local searchMatches, searchTerms = {}, {}
+local function matchingSettings(frames, query)
+  if searchFrames ~= frames then
+    catalog, searchFrames, searchQuery = searchCatalog(frames), frames, nil
+  end
+  if searchQuery == query then return searchMatches end
+  local termCount = 0
+  for term in query:gmatch("%S+") do
+    termCount = termCount + 1
+    searchTerms[termCount] = term
+  end
+  for i = #searchTerms, termCount + 1, -1 do searchTerms[i] = nil end
+  local count = 0
+  for _, hit in ipairs(catalog) do
+    if searchMatch(searchTerms, hit.lower) then
+      count = count + 1
+      searchMatches[count] = hit
+    end
+  end
+  for i = #searchMatches, count + 1, -1 do searchMatches[i] = nil end
+  searchQuery = query
+  return searchMatches
 end
 
 local function searchResults(frames, query, s)
@@ -1012,6 +1047,7 @@ local function stacked(frames, query, s, height)
   if query == "" then ui.Separator(); inspector(frames, query, s) end
 end
 
+local rawSearch, normalizedSearch
 local function draw(s)
   local frames = UF.Frames()
   if not UF.Kind(E.frame) then choose("Party", "health") end
@@ -1035,7 +1071,8 @@ local function draw(s)
 
   local _, remaining = ui.GetContentRegionAvail()
   local height = math.max(65 * s, remaining - 42 * s)
-  local query = E.search:lower():match("^%s*(.-)%s*$")
+  if rawSearch ~= E.search then rawSearch, normalizedSearch = E.search, E.search:lower():match("^%s*(.-)%s*$") end
+  local query = normalizedSearch
   if width >= 795 * s then
     local navWidth, inspectorWidth = 157 * s, math.min(345 * s, width * 0.31)
     local gap = 7 * s

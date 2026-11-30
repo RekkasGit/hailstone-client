@@ -81,10 +81,10 @@ function M.Draw(cfg, layout, x, y, s, prefix)
     local ty = y + (layout.heading * s - th) / 2
     local reserve = 0
     if readout then
-      readout = T.Fit(readout, width * (layout.name and 0.45 or 1), font)
+      readout = UF.Fit(layout, "readout", readout, width * (layout.name and 0.45 or 1), font, s)
       reserve = T.Text(x + width, ty, readout, cfg.textColor, font, "right") + 5 * s
     end
-    if layout.name then T.Text(x, ty, T.Fit(layout.name, width - reserve, font), cfg.textColor, font) end
+    if layout.name then T.Text(x, ty, UF.Fit(layout, "name", layout.name, width - reserve, font, s), cfg.textColor, font) end
   end
   UF.Draw(cfg, layout, x, y + layout.heading * s, s, prefix)
 end

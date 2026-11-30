@@ -805,6 +805,36 @@ assert(flushes == 3, "direct frame movement still defers saving")
     for (const std::string& failure : run_modern(check)) CHECK_MESSAGE(false, failure);
 }
 
+TEST_CASE("UI modern unit frames: cached captions follow exact values, formatting, and fallbacks") {
+    const char* check = R"lua(
+local f = dofile("lib/unit_frames.lua")
+local settings = { readout = "Exact + percent", fallback = "Percent", hideFull = false }
+local c = { bars = { health = settings }, groupDigits = true, abbreviate = false }
+local hp = { id = "health", current = 1234567, maximum = 2000000, fraction = .62 }
+assert(f.Readout(c, hp) == "1,234,567 / 2,000,000 (62%)")
+hp.current, hp.fraction = 765432, .38
+assert(f.Readout(c, hp) == "765,432 / 2,000,000 (38%)")
+settings.readout = "Missing"
+assert(f.Readout(c, hp) == "−1,234,568")
+settings.readout = "Current"
+hp.current = -1234567890
+assert(f.Readout(c, hp) == "-1,234,567,890")
+hp.current = 1234567890123
+assert(f.Readout(c, hp) == "1,234,567,890,123")
+c.groupDigits = false
+assert(f.Readout(c, hp) == "1234567890123")
+hp.current, c.abbreviate = 1200, true
+assert(f.Readout(c, hp) == "1.2k")
+hp.maximum = nil
+assert(f.Readout(c, hp) == "38%")
+settings.fallback = "Dash"
+assert(f.Readout(c, hp) == "—")
+settings.hideFull, hp.fraction = true, 1
+assert(f.Readout(c, hp) == nil)
+)lua";
+    for (const std::string& failure : run_modern(check)) CHECK_MESSAGE(false, failure);
+}
+
 // With Snap to grid on, dragging a resizable frame's corner puts its right and bottom edges on the nearest grid line,
 // or flush with the screen's edge when that is nearer, with the grid shown (lib/hud.lua over lib/snap.lua). A frame
 // that lays itself out from the drag (opts.onResize: the hot bars, whole buttons) gets the mouse's size unsnapped

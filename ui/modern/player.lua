@@ -228,7 +228,9 @@ local function drawEffects(cfg, dock, x, y, s)
       T.TakeRightClick()
     end
     if cfg.showAuraTimes and b.ms and b.ms >= 0 then
-      local text = T.Fit(T.Duration(b.ms), math.max(1, size - 2 * s), T.font.tiny)
+      local second = b.ms // 1000
+      if b.timerSecond ~= second then b.timerSecond, b.timerText = second, T.Duration(b.ms) end
+      local text = UF.Fit(b, "timer", b.timerText, math.max(1, size - 2 * s), T.font.tiny, s)
       T.Text(ix + size / 2, iy + size - 10 * s, text, C.text, T.font.tiny, "center")
     end
   end
