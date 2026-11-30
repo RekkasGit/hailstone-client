@@ -1,0 +1,49 @@
+# Extensions
+
+An extension is an optional part of the engine kept in files of its own and built in at compile time. A build or a
+fork adds one without editing the shared sources: it registers hooks the loaders already have. Extensions are not
+plugins: a plugin is a separate library loaded at run time against the SDK ([plugins.md](plugins.md)), while an
+extension is compiled into the client from this repository's sources. They are not the plugins' server extensions
+either (sdk/hailstone_plugin.h, ABI 2).
+
+## Adding one
+
+An extension named `<name>` (lower-case letters, digits and underscores) is:
+
+- a CMake file, `cmake/extensions/<name>.cmake`. [cmake/Extensions.cmake](../cmake/Extensions.cmake) reads every
+  such file, in name order, after the engine and the tests are defined. One that builds its extension calls
+
+  ```cmake
+  hailstone_add_extension(<name>
+    SOURCES <engine sources>
+    TESTS <test sources>
+    LIBRARIES <libraries the engine links>
+    TEST_LIBRARIES <libraries only the tests link>)
+  ```
+
+  It may declare its own option to switch it off, fetch a dependency and add tools.
+- two functions in its sources, in namespace `hailstone::extensions`:
+  - `void <name>_start()` registers its hooks. It is called once, before the first configure.
+  - `void <name>_configure(const Config&)` takes its settings. It is called at start and whenever the settings change.
+
+CMake writes `generated/extensions.cpp`, the table that `core/extensions.h` reads. The client calls
+`extensions::configure` from `ClientApp::apply_settings`; the viewers call it once at start.
+
+An extension's sources live under `src/` like any others, in the layer they belong to. The layer check, the
+path-string check and the other CI checks apply to them as usual.
+
+## Hooks
+
+Each hook is a short list ([core/hook_list.h](../src/core/hook_list.h)). Registering takes a lock; reading takes only
+an atomic load. Every hook runs where a file or a zone is loaded, never in a frame, so a build with no extension, or
+one whose hooks match nothing, draws and runs as before.
+
+| Hook | Header | When it runs |
+|---|---|---|
+| Texture decoder | `assets/texture.h` `register_texture_decoder` | `decode_texture` and `describe_texture`, after DDS, PNG and BMP and before TGA (which has no magic) |
+| Model loader | `assets/model_overrides.h` `register_model_loader` | Replacement models: `models/<zone>/<actor>.<extension>` in the texture pack, read as a `.glb` is ([graphics.md](graphics.md) "Model overrides") |
+| Zone hook | `assets/zone_hooks.h` `register_zone_hook` | At the end of every `load_zone`, after the model overrides, on the loading thread |
+
+Each list holds up to 8 entries. A hook's output is the engine's own types (an `Image`, a `Mesh`, a `Zone`'s
+placements), so the renderer never knows where it came from. A hook must be safe to call from several threads,
+since zones and textures load in the background.

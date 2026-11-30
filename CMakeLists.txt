@@ -412,6 +412,7 @@ add_library(hailstone_engine STATIC
   src/assets/eqg_zone.cpp
   src/assets/flora.cpp
   src/assets/zone_flora.cpp
+  src/assets/zone_hooks.cpp
   src/assets/animation_track.cpp
   src/assets/character_memory.cpp
   src/assets/character.cpp
@@ -1667,6 +1668,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/texpack_test.cpp
     tests/texpack_materials_test.cpp
     tests/gltf_mesh_test.cpp
+    tests/extension_hooks_test.cpp
     tests/texpack_trees_test.cpp
     tests/lod_bands_test.cpp
     tests/zone_models_test.cpp
@@ -1781,6 +1783,10 @@ if(HAILSTONE_BUILD_TESTS)
       COMMAND_EXPAND_LISTS)
   endif()
 endif()
+
+# Extensions (docs/extensions.md): each cmake/extensions/<name>.cmake adds its sources to the engine and its tests to
+# hailstone_tests; generated/extensions.cpp lists them for core/extensions.h.
+include(Extensions)
 
 # libFuzzer targets for the parsers: cmake -DHAILSTONE_LIBFUZZER=ON -DCMAKE_CXX_COMPILER=clang++ (implies HAILSTONE_SANITIZE).
 if(HAILSTONE_LIBFUZZER)

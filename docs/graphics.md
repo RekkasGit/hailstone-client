@@ -2363,7 +2363,8 @@ in a live session: the layout and seams hold; the photos' repeat still shows on 
 A texture pack can replace a zone's placed objects: `PACK/models/<zone>/<object>.glb`, a binary glTF 2.0 file named
 after the object (`TREE1_ACTORDEF` or `TREE1`, any case), is drawn in its place (`assets/model_overrides.h`, read
 with cgltf). The pack folder is the one `display.texture_folder` (the viewer's `--textures`) chooses; files are read
-as each zone loads.
+as each zone loads. An extension may read other kinds of model file there: its `register_model_loader` names the file
+extension, and `<object>.<extension>` then stands in as a `.glb` does ([extensions.md](extensions.md) "Hooks").
 
 A deliberate difference from the original, and the look only: collision, picking, ladders and the ambient probe keep
 the game's mesh, so where a player can walk does not change.

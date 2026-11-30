@@ -91,6 +91,7 @@ PAGES = [
     ]),
     ("Development", [
         ("docs/ci.md", "CI-and-Local-Builds"),
+        ("docs/extensions.md", "Extensions"),
         ("docs/hardening.md", "Parser-Hardening"),
         ("docs/static-analysis.md", "Static-Analysis"),
         ("docs/wiki.md", "Wiki"),

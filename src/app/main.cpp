@@ -38,6 +38,7 @@
 #include "audio/audio_system.h"
 #include "core/asset_folder.h"
 #include "core/config.h"
+#include "core/extensions.h"
 #include "core/game_dir.h"
 #include "core/log.h"
 #include "core/wipe.h"
@@ -868,6 +869,8 @@ int main(int argc, char** argv) {
                 platform::textures_dir()));
             assets::texture_overrides().set_material_maps(!opts.no_material_maps &&
                                                           config.get_bool("display.material_maps", true));
+            // The built-in extensions' settings (core/extensions.h), hailstone.ini's, before the viewer loads.
+            extensions::configure(config);
         }
         if (!opts.model.codes.empty()) {
             auto m = opts.model;

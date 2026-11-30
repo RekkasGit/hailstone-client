@@ -8,6 +8,7 @@
 #include "app/frame_pace.h"
 #include "audio/individual_sounds.h"
 #include "core/ascii_case.h"
+#include "core/extensions.h"
 #include "game/appearance.h"
 #include "mq/calc.h"
 
@@ -926,6 +927,8 @@ void ClientApp::apply_settings() {
         assets::texture_folder_setting(config_.get_string("display.texture_folder", ""), platform::textures_dir());
     if (textures != assets::texture_overrides().folder() || !settings_applied_) assets::texture_overrides().set_folder(textures);
     assets::texture_overrides().set_material_maps(config_.get_bool("display.material_maps", true));
+    // The built-in extensions' settings (core/extensions.h, docs/extensions.md); before any zone loads with them.
+    extensions::configure(config_);
     pc_names_ = config_.get_bool("display.pc_names", true);
     npc_names_ = config_.get_bool("display.npc_names", true);
     con_name_colour_ = config_.get_bool("display.con_name_colour", true);
