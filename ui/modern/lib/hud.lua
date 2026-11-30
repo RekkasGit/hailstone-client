@@ -235,14 +235,20 @@ local function moveBy(st, dx, dy)
   if dx == 0 and dy == 0 then return end
   local key = st.key
   local g = moveGrid(st)
-  if not g then
+  if not g and not st.pose then
     drags[key] = nil
     writePosition(st, st.x + dx, st.y + dy)
     return
   end
+  -- A managed frame's offset is whole design pixels (lib/unit_frames.lua F.Move): it moves from the drag's running
+  -- total, or a slow drag at a large UI scale, under a design pixel a frame, would never move it.
   local d = drags[key] or { x = st.x, y = st.y }
   d.x, d.y = d.x + dx, d.y + dy
   drags[key] = d
+  if not g then
+    writePosition(st, d.x, d.y)
+    return
+  end
   writePosition(st, snap.Axis(d.x, st.w, st.W, g), snap.Axis(d.y, st.h, st.H, g))
 end
 

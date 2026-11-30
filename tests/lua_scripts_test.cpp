@@ -875,6 +875,38 @@ assert(F.DraftChanges() == 0 and F.DraftValue("Target", "width") == 300, "anothe
     for (const std::string& failure : run_modern(check)) CHECK_MESSAGE(false, failure);
 }
 
+// A customised frame's offset is whole design pixels. Dragged with snap off at UI scale 4, one screen pixel a frame is a
+// quarter of one: the drag's running total moves it a design pixel every four.
+TEST_CASE("UI modern HUD: a slow drag moves a customised frame at a large UI scale") {
+    if (!fs::exists(ui_dir() / "modern" / "lib" / "hud.lua")) return;
+    const char* check = R"lua(
+local hud = dofile("lib/hud.lua")
+local F = dofile("lib/unit_frames.lua")
+local last, active = nil, nil
+ui.Begin = function() return true end
+ui.GetWindowPos = function() return 0, 0 end
+ui.GetScrollY = function() return 0 end
+ui.InvisibleButton = function(id) last = id return false end
+ui.IsItemActive = function() return active ~= nil and last == active end
+ui.IsMouseDown = function() return active ~= nil end
+ui.IsMouseDragging = function() return active ~= nil end
+assert(F.Edit("Player", "x", 10) and F.Edit("Player", "snap", false))
+settings["hud.pos.PlayerWindow"] = "100,100"
+shownWindows["PlayerWindow"] = true
+io_.uiScale = 4
+local opts = { size = function() return 100, 50 end, managed = "Player" }
+local function step() frame = frame + 1 hud.Window("PlayerWindow", "Player", opts, function() end) end
+step()
+active, io_.mouseDX = "##move", 1
+for _ = 1, 4 do step() end
+active, io_.mouseDX = nil, 0
+step()
+io_.uiScale = 1
+return { F.Value("Player", "x") ~= 11 and ("x is " .. tostring(F.Value("Player", "x"))) or nil }
+)lua";
+    for (const auto& f : run_modern(check)) FAIL_CHECK(f);
+}
+
 // With Snap to grid on, dragging a resizable frame's corner puts its right and bottom edges on the nearest grid line,
 // or flush with the screen's edge when that is nearer, with the grid shown (lib/hud.lua over lib/snap.lua). A frame
 // that lays itself out from the drag (opts.onResize: the hot bars, whole buttons) gets the mouse's size unsnapped
