@@ -2016,7 +2016,7 @@ public:
         bool close_pending = false; // awaiting OP_LootComplete
         std::size_t pending_requests = 0; // OP_LootItem requests awaiting an answer, including individual loots
     };
-    void loot(std::uint32_t corpse_id);
+    bool loot(std::uint32_t corpse_id); // true if a loot session was started
     // CLootWnd::RequestLootSlot: a corpse slot onto the cursor (or auto looted); a no-drop item may ask first
     // (LootNoDrop, game/item_options.h); a stack on someone else's corpse asks how many (quantity_request(),
     // Shift / Ctrl as the quantity dialog takes them).
