@@ -157,6 +157,7 @@ struct AddonsView {
     std::string why_off;
     std::string link;        // the link field, as typed
     bool inspecting = false; // a link's manifest is being fetched
+    bool moving = false;     // add-ons' files are being installed or removed: removing and switching wait
     StatusLine status;
     std::optional<AddonOfferView> offer;
     std::vector<AddonRowView> rows; // installed, then by hand, then the server's

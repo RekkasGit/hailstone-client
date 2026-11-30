@@ -688,7 +688,7 @@ local COPY_PARTS = {
   { 4, "Chat", "Chat filters and colours" },
   { 8, "Game options", "The Options window's game settings" },
   { 16, "Client settings and keys", "Graphics, sound, mouse and key bindings kept for the character" },
-  { 32, "Scripts", "The Lua scripts started for the character" },
+  { 32, "Lua scripts' autorun", "Which Lua scripts start by themselves for the character (the Scripts window's Autorun); the scripts and their own settings are shared already" },
 }
 local BG_FPS = { { 0, "Each window's own setting" }, { 30, "30 frames a second" }, { 10, "10 frames a second" },
   { 5, "5 frames a second" }, { -1, "Nothing (only the focused window draws)" } }
@@ -1496,7 +1496,7 @@ local function addonsCard(view, s, bh, standalone)
     P.AlignRight(P.ButtonsWidth(CLOSE, s))
     if ui.Button("Close") then API.pregame.LoginSet("addonsOpen", false) end
   end
-  P.Status(a.status, a.inspecting, s)
+  P.Status(a.status, a.inspecting or a.moving, s)
   if a.offer then
     offerCard(a.offer, s, bh)
     ui.Dummy(0, 4 * s)

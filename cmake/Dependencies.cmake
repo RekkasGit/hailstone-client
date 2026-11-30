@@ -259,6 +259,11 @@ if(HAILSTONE_ACTORS_ZMQ)
     set(${hailstone_zmq_off} OFF CACHE BOOL "" FORCE)
   endforeach()
   set(BUILD_STATIC ON CACHE BOOL "" FORCE)
+  # libzmq derives _WIN32_WINNT from CMAKE_SYSTEM_VERSION, which a cross build (MSVC under Wine) leaves unset, and
+  # then passes -D_WIN32_WINNT="" (sdkddkver.h's C1017). Windows 10 is the client's floor.
+  if(WIN32)
+    set(ZMQ_WIN32_WINNT 0x0A00 CACHE STRING "" FORCE)
+  endif()
   set(hailstone_zmq_policy_minimum "${CMAKE_POLICY_VERSION_MINIMUM}")
   set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
   add_subdirectory(${libzmq_SOURCE_DIR} ${libzmq_BINARY_DIR} EXCLUDE_FROM_ALL SYSTEM)

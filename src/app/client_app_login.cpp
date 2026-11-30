@@ -4,6 +4,7 @@
 
 #include "app/client_app_internal.h"
 #include "app/connection_frontend.h"
+#include "app/zone_entry.h"
 #include "app/lua_ui.h"
 #include "app/addon_install.h"
 #include "core/asset_folder.h"
@@ -56,6 +57,7 @@ void ClientApp::start_token_login(bool named_server, const std::filesystem::path
     ui_selection_error_.clear(); // the launcher starts a new login context
     server_profile_ = std::move(profile);
     token_login_active_ = true;
+    if (addons_) addons_->wait_moves(); // an add-on install under way finishes before anything of it may load
     login_ = std::make_unique<net::LoginClient>();
     login_->start_token(server_profile_.host, static_cast<std::uint16_t>(server_profile_.port),
                          opts_.login_launch.ticket);
@@ -78,6 +80,7 @@ void ClientApp::start_session_login() {
     login_view_.save_password = false;
     login_view_.busy = true;
     login_view_.status = {"Signing in with session...", false};
+    if (addons_) addons_->wait_moves(); // an add-on install under way finishes before anything of it may load
     login_ = std::make_unique<net::LoginClient>();
     login_->start_token(profile.host, static_cast<std::uint16_t>(profile.port), renewed.ticket);
     apply_server_profile(profile);
@@ -103,6 +106,7 @@ void ClientApp::start_login() {
     login_view_.busy = true;
     apply_server_profile(profile);
     use_ui_pack(profile.ui);
+    if (addons_) addons_->wait_moves(); // an add-on install under way finishes before anything of it may load
     login_ = std::make_unique<net::LoginClient>();
     login_->start(profile.host, static_cast<std::uint16_t>(profile.port), login_view_.username,
                   login_view_.password);
@@ -578,6 +582,7 @@ void ClientApp::reload_server_files(bool at_login) {
     spell_bolts_ = std::make_unique<SpellBolts>(vk_, shader_dir_);
     actor_emitters_ = std::make_unique<ActorEmitters>(vk_, game_, shader_dir_);
     emitter_reader_library_.reset(); // the new emitters have no reader yet
+    level_effects_wired_ = {};       // nor callbacks (a new object can take an old one's address)
 }
 
 void ClientApp::back_to_login(std::string message, bool is_error) {
@@ -1091,7 +1096,11 @@ void ClientApp::update_connection() {
         })) return;
     if (!addon_world_allowed()) return;
     using S = net::ConnectionState;
-    switch (conn_->state()) {
+    // A zone the server put us in while the add-on gate held the frame loads before the world is entered
+    // (app/zone_entry.h); a player still in the last zone (a gated zone change) leaves it first.
+    const S state = frame_connection_state(conn_->state(), conn_->zone_to_load_pending());
+    if (state != conn_->state()) player_ready_ = false;
+    switch (state) {
     case S::CharacterSelect: {
         // The rows are built again when the list or a character's classes change, not each frame.
         if (conn_->characters_serial() != characters_listed_serial_) {

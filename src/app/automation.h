@@ -157,7 +157,9 @@ public:
     bool world_wanted() const; // NativePlugins::world_wanted
     void world_frame(HailstoneWorldFrame frame, plugin::WorldQueries queries);
     const std::vector<plugin::OwnedWorldBatch>& world_batches() const;
+    const std::vector<plugin::OwnedWorldDecal>& world_decals() const;
     void world_recorded(std::size_t batch, std::uint32_t vertices);
+    void world_decal_recorded(std::size_t index);
     void world_finish(bool submitted, bool presented);
     void world_unavailable();
     bool world_placement_aiming() const;

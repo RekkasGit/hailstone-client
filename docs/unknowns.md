@@ -210,10 +210,17 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - Now: tributes and their descriptions, personal and guild, 4096 ids each (`net::kTributesKept`); bazaar traders and
     search rows, 4096 each (`game::kBazaarTradersKept`, `kBazaarResultsKept`); the shared task's members, 1024
     (`game::kSharedTaskMembersKept`); raid members, 1024 (`game::kRaidMembersKept`, an extension past RoF2's 72,
-    CRaid::AddRaidMember). Group mana and endurance, other casters' casts and augment solvent texts are kept only for
-    a spawn the client knows or a window that asked.
+    CRaid::AddRaidMember); a task's elements, 256 activity ids (`game::kMaxTaskElements`, past the original's 20
+    slots); joined chat channels, 64 (`net::kMaxChatChannels`, past /1../10); point merchant items, 4096
+    (`net::kMaxPointMerchantItems`); OP_InterruptCast arguments, 9 (the formatter's %1..%9). Group mana and endurance,
+    other casters' casts and augment solvent texts are kept only for a spawn the client knows or a window that asked.
   - Unknown: what the original holds of the tributes, bazaar traders and rows and shared task members.
   - Settle: the original's containers for them (CTributeManager, CBazaarSearchWnd, CTaskManager's member list).
+- **OP_TaskDescription for a slot outside the table.** `server` A description whose type and slot are not in the
+  original's task slots (types 0 and 1 slot 0, types 2 and 3 slots 0..28, `game::task_slot_valid`) is dropped.
+  - Unknown: what CTaskManager_HandleTaskDescription @0x4812b0 does with such a slot (the completion handler reads a
+    null slot and crashes). Stock EQEmu sends only valid slots.
+  - Settle: reading how 0x4812b0 picks the entry it fills.
 - **Undefined zone-in packets.** `trace` The client does not send the zone-in packets EQEmu's RoF2 table does not define
   (tribute, social post and similar). EQEmu servers do not need them.
 - **Unnamed packets get no answer.** `player`
@@ -294,11 +301,12 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
     pinning it would gain little.
   - Unknown: whether the original's UdpConnection checks the reply's address. Settle: tracing its SessionResponse case.
 - **OP_OutOfSession (`00 1d`).** `player`
-  - Now: ends the session without a check. EQEmu sends it with a zero connect code, so checking ours would refuse a stock server's.
+  - Now: ends the session when it is EQEmu's six-byte form with a connect code of zero or ours; any other length or
+    code is dropped. EQEmu sends a zero code, so requiring ours alone would refuse a stock server's.
   - Unknown: whether the original's UdpConnection checks anything in it before ending the link, and with which reason.
   - Settle: reading the `00 1d` case of the original's UdpConnection packet handler.
   - Risk: nothing in it is authenticated; anyone who can forge the server's source address and guess the client's UDP
-    port (a sweep of the ephemeral range) can end a session.
+    port (a sweep of the ephemeral range) can still end a session by sending the zero-code form.
   - Honouring it only when the session is otherwise quiet would close that, but delay the end of a session a stock
     server has forgotten (it answers every datagram with `00 1d`). So the client keeps EQEmu's behaviour until the
     original's check is known.

@@ -169,6 +169,7 @@ add_library(hailstone_engine STATIC
   src/plugin/native_nameplates.cpp
   src/plugin/world_geometry.cpp
   src/render/world_geometry_renderer.cpp
+  src/render/world_decal_renderer.cpp
   src/plugin/plugin_tcp.cpp
   src/plugin/ui_bridge.cpp
   src/plugin/lua_value.cpp
@@ -873,6 +874,8 @@ hailstone_add_shaders(hailstone_shaders
   shaders/spell_fx.frag
   shaders/target_ring.vert
   shaders/target_ring.frag
+  shaders/world_decal.vert
+  shaders/world_decal.frag
   shaders/world_geometry.vert
   shaders/world_geometry.frag
   shaders/underwater.vert
@@ -1381,6 +1384,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/hot_button_drag_test.cpp
     tests/ui_keyboard_capture_test.cpp
     tests/inventory_hot_button_test.cpp
+    tests/item_inspect_click_test.cpp
     tests/bag_windows_test.cpp
     tests/pet_hot_buttons_test.cpp
     tests/lua_slot_info_test.cpp
@@ -1388,6 +1392,8 @@ if(HAILSTONE_BUILD_TESTS)
     tests/app_frame_work_test.cpp
     tests/frame_bench_test.cpp
     tests/frame_pace_test.cpp
+    tests/config_save_debounce_test.cpp
+    tests/zone_entry_test.cpp
     tests/alt_currency_ui_test.cpp
     tests/useful_npcs_test.cpp
     tests/guide_path_test.cpp

@@ -535,6 +535,8 @@ public:
     std::vector<Weather> take_weather() { return std::exchange(weather_messages_, {}); }
     // The zone the server put us in, once per zone-in: load its geometry. Not while the server's files come.
     std::optional<std::string> take_zone_to_load();
+    // A zone the server put us in that take_zone_to_load has not handed over yet.
+    bool zone_to_load_pending() const { return zone_to_load_.has_value(); }
     // The server's client files coming at the first zone-in (ConnectionOptions::server_files_dir), for the loading
     // screen: null when they are not coming now.
     const ServerFileSync* server_files_download() const {
@@ -1734,6 +1736,9 @@ public:
     void stop_song();
     // BardCastBard for the profile's class: the spell is sung (a song) by this character.
     bool bard_song(const game::SpellData& s) const;
+    // Hailstone (display only): the local bard's song once its initial cast is over and it keeps pulsing
+    // (track_bard_song_pulse), else null; what hs.PulsingSong reports.
+    const game::SpellData* pulsing_song(std::int64_t now) const;
     // EQPlayer::GetMount for the local player: the mount the link seats it on (game/mounts.h), 0 none.
     std::uint32_t mount_id() const;
     // Cmd_dismount @0x4eac50 (/dismount): frozen (stand state 102) 6159; without a mount 13285; else "Dismounting."
@@ -3381,6 +3386,7 @@ private:
     void spell_message(std::uint32_t eqstr, std::vector<std::string> args = {}, std::uint32_t color = 0);
     // StopSpellCast(3, spell) (kNoSpell: the spell being cast); a bard song goes through bard_song_stopped.
     void stop_spell_cast(std::uint32_t spell = game::kNoSpell);
+    void track_bard_song_pulse();
     // StopSpellCast's bard song part (game_connection_ability_commands.cpp) for `reason` (0 the client's stop).
     void bard_song_stopped(std::uint32_t reason);
     void restart_bard_twist(std::uint8_t reason);

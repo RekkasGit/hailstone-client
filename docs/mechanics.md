@@ -586,9 +586,9 @@ OP_DisciplineTimer; the client never starts a stock timer itself.
 /discipline, the combat abilities window and hot buttons all call doCombatAbility through its address, so a server
 extension's `before_combat_ability` / `after_combat_ability` hooks run for each (for example reuse timers past 20).
 
-Reuse is shared by timer id, id 0 included: a timer marks every ability using that id. Ability tiles and discipline
-hot buttons show a faded red fill and a seconds countdown from that shared deadline; a shorter ability's overlay
-stays full until the shared wait fits its own reuse (a presentation fix).
+Reuse is shared by timer id, id 0 included: a timer marks every ability using that id. The Combat Abilities window
+shows a faded red fill and a countdown. Discipline hot buttons show a compact countdown from the same deadline.
+A shorter ability's overlay stays full until the shared wait fits its own reuse (a presentation fix).
 
 While a discipline is active, gauge 26 gives remaining ticks x 1000 / `CharacterZoneClient::SpellDuration`(spell,
 level, false), 0 when that is not positive, capped at 1000. Checked: gauge 26 helper @0x761600,
@@ -1255,7 +1255,14 @@ are kept, with a message to refresh by zoning.
 
 #### Right click and use
 
-`right_click_item` is a quick right click; the held button shows the item display.
+`right_click_item` is a quick right click; the held button shows the item display. A left click with Alt held
+shows it too, as in the original: CInvSlot::HandleLButtonUp @0x695670 tests Alt (`GetKeyboardFlags & 0xc`) and calls
+`CItemDisplayManager::ShowItem` instead of a pick-up, after its inspect-container and bank-limit returns and before
+the bazaar route, the item-pending check and the cast check (`hs.ClickSlot`, `hs.BagSlotClick` and `hs.ClickChild`
+read the modifier; the packs report the click as the held button). Alt + left on another player's inspected item or
+on a bank slot past the open window's count does nothing, as there. Alt + left click on a buff shows its spell: the
+buff window (@0x641810, to `CSpellDisplayManager::ShowSpell` through @0x641190), the target window's buffs
+(@0x769ac0) and the pet window's (@0x710800, `ShowBuffSpellInfo`).
 
 - Nothing while IsItemPending, for an invalid slot, the inspect container or a bank slot past the window's count.
 - Alt is the item preview; Ctrl + Shift on a trader's slot selects it.
@@ -1358,6 +1365,12 @@ A click reaches up to the player's height plus 20 units in 3D from the player to
 `UseSwitch` uses the controlled Eye's position and height and sends its spawn ID in `OP_ClickDoor`. EQEmu can apply
 its own reach checks for scripted clicks. Activations without a pick point measure to the switch origin and add the
 model's radius to the reach. First-person picking excludes the active view actor, including the Eye.
+
+`UseSwitch` (`EQSwitch::UseSwitch` @0x511d70) accepts clicks on damaging switches while they are moving (a switch in
+state 2 or 3 is refused unless it is type 0x9d or `GetSwitchDamage` @0x50f4d0 is nonzero). A player needs at least one
+point of adjusted Disarm Traps skill to use them (`EQSwitch_IsTrapNoDisarmSkill` @0x50fb00, tested when the original
+user is a PC), even when an Eye supplies the click position. The server resolves the click. A server
+can put the switch into state 4 with `OP_MoveDoor` to pause its motion and touch damage until it restores the switch.
 
 A left click in the world with a lockpick or key (item types 12, 0x21, 0x27) on the cursor goes to ClickedSwitch
 (`CEverQuest::LMouseUp` @0x5384d0), whatever is under it and whether or not the switch accepts it; the item stays on
@@ -1639,6 +1652,20 @@ stopped (its SpeedRun back to 0 from a moving one) goes out at once, not at the 
 saw it run up to 280 ms past where it stopped and then put it back (seen in game with `/afollow`). The glide to a stop
 after it keeps the interval. Off, the stop waits for its slot as the original's does. It only helps for a player on
 Hailstone; one on the original client still runs past its stop when seen from here.
+
+#### Short movements by other players
+
+A deliberate difference. Hailstone eases a remote player's drawn position toward its predicted position. A quick tap can arrive as a single
+changed position with zero motion. A grounded player on foot can use the eased horizontal movement to play a step
+while settling toward a position update within 12 units of its drawn pose. The animation uses a capped speed for a
+walk or backward walk, depending on the direction. A minimum horizontal correction of 0.18 units filters position
+jitter of one packet increment on each axis. Physics, network reports and footstep timing use the regular movement
+state.
+
+The original plays no step there: unpack_physics @0x4ee6c0 and Handle_OP_ClientUpdate @0x4b3d00 snap the spawn to the
+update and choose its clip from the update's speeds, so a tap with zero motion pops into place standing. The 12-unit
+reach, the 0.18 filter, the 1.5 speed cap and the 45 degree backward cone are Hailstone's own. It changes only looks,
+so it has no option (as with stalled spawns).
 
 #### Stalled spawns
 
