@@ -294,11 +294,12 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
     pinning it would gain little.
   - Unknown: whether the original's UdpConnection checks the reply's address. Settle: tracing its SessionResponse case.
 - **OP_OutOfSession (`00 1d`).** `player`
-  - Now: ends the session without a check. EQEmu sends it with a zero connect code, so checking ours would refuse a stock server's.
+  - Now: ends the session when it is EQEmu's six-byte form with a connect code of zero or ours; any other length or
+    code is dropped. EQEmu sends a zero code, so requiring ours alone would refuse a stock server's.
   - Unknown: whether the original's UdpConnection checks anything in it before ending the link, and with which reason.
   - Settle: reading the `00 1d` case of the original's UdpConnection packet handler.
   - Risk: nothing in it is authenticated; anyone who can forge the server's source address and guess the client's UDP
-    port (a sweep of the ephemeral range) can end a session.
+    port (a sweep of the ephemeral range) can still end a session by sending the zero-code form.
   - Honouring it only when the session is otherwise quiet would close that, but delay the end of a session a stock
     server has forgotten (it answers every datagram with `00 1d`). So the client keeps EQEmu's behaviour until the
     original's check is known.
