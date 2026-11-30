@@ -1427,13 +1427,21 @@ The setting is on by default and saved in `hailstone.ini` as `mouse.right_click_
 Options > General > Interface. In Gamepad it is under Options > Interface and applies to the mouse. The controller's
 Interact button and the `/click right target` command keep their existing interactions.
 
+A mouse right click on a corpse considers it when looting cannot start locally, such as when it is out of range or
+another loot session is active, as RoF2 does: CEverQuest::RightClickedOnPlayer @0x536d80 falls through to
+Cmd_consider when LootCorpse @0x536720 returns 0. The server replies in chat with the remaining decay time and, for a
+player corpse, resurrection information. A click that sends a loot request continues through the normal loot flow,
+and a loot request the server refuses does not consider. **Right-Click Corpse Consider** (saved as
+`mouse.right_click_corpse_consider`, on by default, in the same menus) switches this off; only that switch is
+Hailstone's.
+
 RoF2 has no such switch: its right click always ends in a consider when nothing else took the click, so the switch
 is Hailstone's. RoF2 also considers in cases this client does not yet:
 
 - a right click on a player that is not a trader considers them, then sends the inspect request when `/toggleinspect`
   is on (this client opens the player menu or inspects);
-- an interaction that fails (a merchant or banker out of range or already open, a guildmaster even after training
-  opens, a corpse the loot request refuses) falls through to the consider;
+- an interaction that fails (a merchant or banker out of range or already open, or a guildmaster even after training
+  opens) falls through to the consider;
 - the USE key goes through the same function with a range check (consider within 20, else eqstr 0x7c); the gamepad's
   Interact and `/click right target` here do not consider.
 
