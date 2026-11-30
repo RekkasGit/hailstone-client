@@ -727,6 +727,16 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 
 ## Items, inventory and commerce
 
+- **Alt. Currency Reclaim.** `trace`
+  - Now: Reclaim with a currency picked sends one OP_AltCurrencyReclaim with flag 1, and the server takes every item of
+    that currency worn, in the packs and bags or on the cursor (EQEmu Handle_OP_AltCurrencyReclaim's NukeItem). The
+    button is enabled while at least one such item is carried, not only one on the cursor
+    (`GameConnection::alt_currency_items_carried`).
+  - Unknown: CInventoryWnd's own enabling test for AltCurr_ReclaimButton, and whether the original sends anything
+    else with it (the packet's second word, the count). The analysis of the original was not at hand to check.
+  - Settle: CInventoryWnd's Alt. Currency page update and its Reclaim notification read in the RoF2 client, or a
+    capture of the original's press with the currency's items in a bag and nothing on the cursor.
+
 - **A tradeskill window whose bag left its slot.** `player`
   - Now: a tradeskill window showing a bag closes once the slot no longer holds that bag (picked up or swapped), as
     the bag's own window does.

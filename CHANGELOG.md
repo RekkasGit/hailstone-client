@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- The Alt. Currency page's **Reclaim** puts back every item of the selected currency you carry, in your packs, bags, worn slots or on the cursor, as RoF2's does. It was enabled only with the currency's item on the cursor. On the gamepad pack, X on a currency reclaims it.
+- The chat menu's **Tab Font Size** sets the size of a chat window's tab names (or its name, with one tab), 10 to 30 px. The spell bar's menu (right-click the bar around the gems) has **Tooltip Font Size**, 10 to 30 px (20 by default), for the gems' labels. Hovering a gem now shows its label, as holding Alt does, with the recast under it.
+- Modern's spell bar: hold Alt to see every memorized gem's number and spell name beside it.
+- Mail sent in game to a bare name goes to the right server. Once the chat server had connected, the address was made with the server list's name instead of the server's short name.
+- The Box Set window no longer makes script garbage every frame while it is closed, in the window that started a box set. It built a fresh copy of the launch each frame to see whether it should open itself; now it builds one only when a window's state changes.
+- The chat log (`/log on`) is named `eqlog_<character>_<server>.txt`, as the original client names it, so log parsers such as EQLogParser know whose log it is. It is still in the character's folder; an old `eqlog.txt` there is left as it was. The log is now written by a thread of its own at most once a second instead of a disk write for every line on the game's frame, so a parser reading it is at most a second behind. Lines that plugins and scripts write (`print`, `/echo`, `WriteChatf`) are no longer in it.
 - Other players see you stop where you stop. The update that says you stopped is sent at once instead of at the next 280 ms slot, so they no longer see you run on a little and jump back (most visible with a group on `/afollow`). `game.send_stop_at_once = false` in hailstone.ini sends it as the original client does.
 - Other players swimming no longer race ahead and jump back between their position updates. They were moved on at the ground's pace, about eight times too fast in water.
 - `/afollow` behind a swimmer no longer runs ahead of them, doubles back or stops in place. The trail behind another player is now where their position updates put them, not where they are drawn in between, which for a swimmer runs well ahead and jumps back. A follower waiting where the leader seemed to warp goes on once the leader is back near it.

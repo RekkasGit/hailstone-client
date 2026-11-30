@@ -853,6 +853,22 @@ void GameConnection::alt_currency_reclaim(std::uint32_t currency, std::uint32_t 
     send_zone(encode_alt_currency_reclaim(currency, count, put_in));
 }
 
+std::uint32_t GameConnection::alt_currency_items_carried(std::uint32_t currency) const {
+    auto a = alt_currencies_.find(currency);
+    if (a == alt_currencies_.end() || a->second.entry.item_id == 0) return 0;
+    const std::uint32_t item_id = a->second.entry.item_id;
+    std::uint32_t n = 0;
+    auto add = [&](const net::Item& it) {
+        if (it.id == item_id) n = saturating_add(n, std::max<std::uint32_t>(1, it.stack_count));
+    };
+    for (const auto& [key, it] : inventory_.items()) {
+        if (key.first != net::kInvPossessions || key.second < 0 || key.second > net::kSlotCursor) continue;
+        add(it);
+        for (const auto& b : it.contents) add(b.item);
+    }
+    return n;
+}
+
 bool GameConnection::open_point_merchant(std::uint32_t npc) {
     // A class 70 NPC within reach; the server answers with the goods (EQEmu Handle_OP_AltCurrencyMerchantRequest).
     auto it = world_.spawns.find(npc);

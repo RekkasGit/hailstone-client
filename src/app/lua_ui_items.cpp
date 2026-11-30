@@ -146,9 +146,11 @@ bool alt_currency_select_row(UiHost& host, int row) {
 }
 
 bool alt_currency_reclaim_button(UiHost& host) {
-    // Reclaim: the cursor's item of the picked currency back into it (OP_AltCurrencyReclaim).
+    // Reclaim: every item of the picked currency the player carries back into it, as RoF2's does: one
+    // OP_AltCurrencyReclaim with the flag set, and the server takes them all (worn, general slots and bags, cursor;
+    // EQEmu Handle_OP_AltCurrencyReclaim's NukeItem). Sent only while one is carried, as the button is enabled.
     const auto* a = host.conn ? host.conn->selected_alt_currency() : nullptr;
-    if (!a) return false;
+    if (!a || host.conn->alt_currency_items_carried(a->entry.id) == 0) return false;
     host.conn->alt_currency_reclaim(a->entry.id, 0, true);
     return true;
 }
@@ -205,7 +207,11 @@ public:
             const auto* a = c.selected_alt_currency();
             out.enabled = a && a->amount > 0 && !c.inventory().cursor();
         } else if (id == "AltCurr_ReclaimButton") {
-            out.enabled = c.selected_alt_currency() && c.inventory().cursor();
+            // Enabled while an item of the picked currency is carried anywhere a reclaim takes it from, not only on
+            // the cursor. The original's own enabling test is not confirmed (docs/unknowns.md, "Alt. Currency
+            // Reclaim"); this greys it exactly when a press would reclaim nothing.
+            const auto* a = c.selected_alt_currency();
+            out.enabled = a && c.alt_currency_items_carried(a->entry.id) > 0;
         } else if (id == "AltCurr_DisplayMissingButton") {
             out.checked = c.alt_currency_show_missing();
         } else if (id == kAutoInventoryChild) {
@@ -215,7 +221,7 @@ public:
 
     // The Alt. Currency page (not decoded; EQEmu's OP_AltCurrency): icon, name and amount per currency the server
     // listed as shown (Display Missing adds the ones at 0). Create Item takes some out onto the cursor (the quantity
-    // dialog, at most a stack), Reclaim puts the cursor's currency item back (OP_AltCurrencyReclaim). A name is dbstr
+    // dialog, at most a stack), Reclaim puts every carried item of it back (OP_AltCurrencyReclaim). A name is dbstr
     // type 0x12 of the currency id (CInventoryWnd's list fill), "Currency <n>" when the game folder has none.
     const ListData* list(UiHost& host, std::string_view id) override {
         if (!host.conn || id != "AltCurr_PointList") return nullptr;

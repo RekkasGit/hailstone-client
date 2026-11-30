@@ -973,11 +973,16 @@ TEST_CASE("GameConnection: local chat groups validate together and filter their 
     CHECK(seen[0].origin_caps == plugin::kCapRead);
     CHECK(seen[2].text == "rewrite this");
 
+    // An add-on's lines stay out of the chat log (Hailstone: it holds what the game said); the game's own go in.
+    Access::chat(conn, "the game's line");
+    REQUIRE(conn.poll_chat()); // (the chat window's copy)
+    Access::flush_chat_log(conn); // the writer's thread puts the lines in the file
     std::ifstream file(conn.chat_log_path(), std::ios::binary);
     const std::string log{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-    CHECK(log.find(plain) != std::string::npos);
-    CHECK(log.find("rewritten row") != std::string::npos);
-    CHECK(log.find("colored row") != std::string::npos);
+    CHECK(log.find("] the game's line\n") != std::string::npos);
+    CHECK(log.find(plain) == std::string::npos);
+    CHECK(log.find("rewritten row") == std::string::npos);
+    CHECK(log.find("colored row") == std::string::npos);
     CHECK(log.find(title) == std::string::npos);
     CHECK(log.find("filtered row") == std::string::npos);
     CHECK(log.find("unsafe") == std::string::npos);
@@ -1995,6 +2000,18 @@ TEST_CASE("mock server: the chat server named by OP_SetChatServer2 is connected 
     for (std::byte b : rig.server.ucs_log.front().data) text.push_back(static_cast<char>(std::to_integer<unsigned char>(b)));
     CHECK(text.find("mock.Gennro") != std::string::npos);
     CHECK(text.find("12345678") != std::string::npos);
+}
+
+TEST_CASE("mock server: mail is addressed with the chat login's short name after the chat server is connected") {
+    // __ServerName comes in OP_SetChatServer2, whose copy is let go once the chat server is connected; the short name
+    // stays for the connection, so a bare name is not qualified with the server list's name after that.
+    MockConfig config = MockConfig::standard();
+    config.send_chat_server = true;
+    Rig rig(std::move(config));
+    REQUIRE(rig.to_zone());
+    REQUIRE(rig.until([&] { return !rig.server.ucs_log.empty(); })); // connected: the packet's copy is gone
+    CHECK(rig.conn.mail_server() == "mock");
+    CHECK(rig.conn.mail_own_address() == "SOE.EQ.mock.Gennro");
 }
 
 TEST_CASE("chat server: the host is looked up off the frame; the connection is neither up nor failed meanwhile") {

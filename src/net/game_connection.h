@@ -88,6 +88,7 @@
 #include "game/world_state.h"
 #include "game/zoning.h"
 #include "game/position_tracker.h"
+#include "net/chat_log.h"
 #include "net/login.h"
 #include "net/opcodes.h"
 #include "net/adventure_packets.h"
@@ -1377,8 +1378,13 @@ public:
         std::uint32_t amount = 0;
     };
     const std::map<std::uint32_t, AltCurrency>& alt_currencies() const { return alt_currencies_; }
-    // Reclaim: the cursor's currency item into the count (put_in), or `count` of it out onto the cursor.
+    // Reclaim (put_in): every item of the currency the player carries back into its count; the server takes them
+    // from the worn, general and bag slots and the cursor (EQEmu Handle_OP_AltCurrencyReclaim's NukeItem). Else
+    // `count` of it out onto the cursor as items.
     void alt_currency_reclaim(std::uint32_t currency, std::uint32_t count, bool put_in);
+    // How many of the currency's item (its stacks' counts added) the player carries where a reclaim takes them from:
+    // worn, the general slots and their bags, and the cursor.
+    std::uint32_t alt_currency_items_carried(std::uint32_t currency) const;
     // The inventory's Alt. Currency page: the currency picked in its list (0 none) and Display Missing (the ones at
     // 0 listed too). Kept here, not in the window, so a script's /notify picks and uses the same with or without a UI.
     std::uint32_t alt_currency_selected() const { return alt_currency_selected_; }
@@ -3117,7 +3123,7 @@ public:
     // The built-in lists the address book shows beside its entries: "Guild" (the guild's other members) and "Group"
     // (the group's other members), when there are any.
     std::vector<game::MailAddressEntry> mail_builtin_lists() const;
-    // __ServerName as mail addresses carry it (the chat login's short name).
+    // __ServerName: the chat login's short name, as mail addresses and the chat log's name carry it.
     std::string mail_server() const;
     // Our own mail address ("SOE.EQ.<server>.<name>", the composition window's From).
     std::string mail_own_address() const { return game::mail_qualify_address(character_, mail_server()); }
@@ -3477,14 +3483,10 @@ private:
     std::function<bool(std::string_view, const std::string&)> client_commands_;
     std::string safelock_;
     std::filesystem::path chat_log_path_;
-    // The open log and the path it was opened for: one open per file, not per line (a raid's hundreds of lines a
-    // second). Reopened when /log names another file; closed when /log goes off.
-    // A C file (platform::open_c_file): not passed on to the browser helper, which would hold it open.
-    struct CloseChatLog {
-        void operator()(std::FILE* f) const noexcept;
-    };
-    std::unique_ptr<std::FILE, CloseChatLog> chat_log_;
-    std::filesystem::path chat_log_open_path_;
+    std::string chat_log_name_;     // the /log name ("eqlog"), for the path when the server's short name comes
+    std::string server_short_name_; // __ServerName, from OP_SetChatServer2 (chat_server_info_ is let go once used)
+    // Writes the log's lines on a thread of its own (net/chat_log.h); made at the first line.
+    std::unique_ptr<ChatLogWriter> chat_log_;
     bool seconds_log_ = false;
     float distance_to(std::uint32_t spawn_id) const;
     bool is_ignored(const std::string& name) const;

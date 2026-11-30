@@ -141,8 +141,8 @@ end
 
 -- The cards stand for the game's AltCurr_PointList (the same rows in the same order while Show all matches the
 -- game's Display Missing): a click selects one there. Claim is the game's Create Item (the selected currency out
--- onto the cursor as items, the quantity dialog up to a stack), Reclaim puts the currency item held back into the
--- count (both OP_AltCurrencyReclaim).
+-- onto the cursor as items, the quantity dialog up to a stack), Reclaim puts every item of the selected currency
+-- carried (worn, packs and bags, the cursor) back into the count (both OP_AltCurrencyReclaim).
 local CURRENCY_LIST = "AltCurr_PointList"
 local function currencyPage(x, y, s)
   local _, gameMissing = API.windows.ChildState(WINDOW, "AltCurr_DisplayMissingButton")
@@ -195,7 +195,7 @@ local function currencyPage(x, y, s)
   local bw = 120 * s
   local actions = {
     { "AltCurr_CreateItemButton", "Claim", "Take the selected currency out onto the cursor as items" },
-    { "AltCurr_ReclaimButton", "Reclaim", "Put the currency item you hold back into its count" },
+    { "AltCurr_ReclaimButton", "Reclaim", "Put every item of the selected currency you carry back into its count" },
   }
   for k, a in ipairs(actions) do
     local bx1 = x + bodyW * s - (#actions - k) * (bw + 6 * s)

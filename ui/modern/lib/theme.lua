@@ -166,8 +166,14 @@ end
 -- The EQ UI fonts (1..6: 10, 12, 13, 14, 16, 20 pixels at UI scale 1); the window's font scale applies.
 T.font = { tiny = 2, small = 3, normal = 5, large = 6, huge = 6 }
 
+-- A font argument: a T.font number, or { number, px } for that font's face at px design pixels (Hailstone's
+-- player-chosen sizes).
+local function pushFont(font)
+  if type(font) == "table" then ui.PushFont(font[1], font[2]) else ui.PushFont(font or T.font.normal) end
+end
+
 function T.TextSize(text, font)
-  ui.PushFont(font or T.font.normal)
+  pushFont(font)
   local w, h = ui.CalcTextSize(text)
   ui.PopFont()
   return w, h
@@ -190,7 +196,7 @@ end
 
 function T.Text(x, y, text, color, font, align, alpha, shadow)
   if not text or text == "" then return 0, 0 end
-  ui.PushFont(font or T.font.normal)
+  pushFont(font)
   local w, h = drawText(x, y, text, color, align, alpha, shadow)
   ui.PopFont()
   return w, h
@@ -201,7 +207,7 @@ end
 -- its length.
 local function continuation(b) return b ~= nil and b >= 0x80 and b < 0xC0 end
 function T.Fit(text, width, font)
-  ui.PushFont(font or T.font.normal)
+  pushFont(font)
   local w = ui.CalcTextSize(text)
   if w > width then
     local len = #text

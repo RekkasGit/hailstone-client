@@ -34,8 +34,10 @@ bool iequals(std::string_view a, std::string_view b) {
 } // namespace
 
 std::string GameConnection::mail_server() const {
-    // __ServerName: the server's short name, as in the chat login's mailbox "SOE.EQ.<short>.<name>".
-    return chat_server_info_ ? chat_server_info_->server_short_name : ticket_.server_name;
+    // __ServerName: the server's short name, as in the chat login's mailbox "SOE.EQ.<short>.<name>". Kept from
+    // OP_SetChatServer2 for the connection (chat_server_info_ is let go once the chat server is connected); the
+    // login's server name until it has come.
+    return server_short_name_.empty() ? ticket_.server_name : server_short_name_;
 }
 
 bool GameConnection::mail_send_command(const std::string& text) {
