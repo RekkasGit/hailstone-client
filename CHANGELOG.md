@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Other players see you stop where you stop. The update that says you stopped is sent at once instead of at the next 280 ms slot, so they no longer see you run on a little and jump back (most visible with a group on `/afollow`). `game.send_stop_at_once = false` in hailstone.ini sends it as the original client does.
 - Other players swimming no longer race ahead and jump back between their position updates. They were moved on at the ground's pace, about eight times too fast in water.
 - `/afollow` behind a swimmer no longer runs ahead of them, doubles back or stops in place. The trail is now where their position updates put them, not where they are drawn in between, which for a swimmer runs well ahead and jumps back. A follower waiting where the leader seemed to warp goes on once the leader is back near it.
 - `/afollow debug [on|off]` writes a trace to the log five times a second: where you are and how you move, and while following, where the one you follow is, the trail and how the follow steers. Turn it on for the leader too, and the logs line up by their timestamps.

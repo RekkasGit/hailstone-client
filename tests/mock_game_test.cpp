@@ -648,6 +648,52 @@ TEST_CASE("mock server: stationary position reports let the zone set AFK") {
     }));
 }
 
+TEST_CASE("mock server: the update that says the player stopped goes out at once, not at the next 280 ms slot") {
+    // A deliberate change (GameConnection::set_send_stop_at_once): other clients step the player on at its last
+    // SpeedRun until an update says it stopped, so held for the interval they saw it run past where it stopped.
+    ManualClock clock;
+    ConnectionOptions options = quick_options();
+    options.session.clock = clock.source();
+    Rig rig(MockConfig::standard(), options);
+    REQUIRE(rig.to_zone());
+    clock.hold();
+    rig.step();
+    auto& updates = rig.server.client_updates;
+    glm::vec3 p(-90.0f, -270.0f, 4.0f);
+    auto run = [&](float speed_run) {
+        rig.conn.set_speed_run(speed_run);
+        p.x += 1.0f;
+        rig.conn.set_player_motion(p, 100.0f, glm::vec3(speed_run, 0.0f, 0.0f), true);
+    };
+    run(1.0f);
+    clock.advance(1300ms);
+    REQUIRE(rig.until([&] { return !updates.empty() && updates.back().motion.animation == 40; }));
+    std::size_t sent = updates.size();
+    // 50 ms on, it stops: sent now.
+    clock.advance(50ms);
+    run(0.0f);
+    REQUIRE(rig.until([&] { return updates.size() == sent + 1; }));
+    CHECK(updates.back().motion.animation == 0);
+    // Still gliding to a stop (no SpeedRun, the position still changing): the interval again.
+    clock.advance(50ms);
+    run(0.0f);
+    rig.run_for(50ms);
+    CHECK(updates.size() == sent + 1);
+    // Switched off: the stop waits for the interval, as the original's.
+    rig.conn.set_send_stop_at_once(false);
+    clock.advance(300ms);
+    run(1.0f);
+    REQUIRE(rig.until([&] { return updates.size() == sent + 2; }));
+    CHECK(updates.back().motion.animation == 40);
+    clock.advance(50ms);
+    run(0.0f);
+    rig.run_for(50ms);
+    CHECK(updates.size() == sent + 2);
+    clock.advance(230ms);
+    REQUIRE(rig.until([&] { return updates.size() == sent + 3; }));
+    CHECK(updates.back().motion.animation == 0);
+}
+
 TEST_CASE("mock server: a slow walk at a high frame rate still sends OP_ClientUpdate") {
     // Each frame moves the player less than 0.01 (sneaking at hundreds of frames a second); the steps add up, and the
     // change is measured from the place last sent, not from the frame before.

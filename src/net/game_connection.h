@@ -2854,6 +2854,12 @@ public:
     // a logout before that leaves the character link dead in the zone for Zone:ClientLinkdeadMS (90 s by default).
     void set_fast_camp(bool on) { fast_camp_ = on; }
     bool fast_camp() const { return fast_camp_; }
+    // A deliberate change (hailstone.ini `game.send_stop_at_once`, on by default; docs/mechanics.md "Stopping"): the
+    // update that says the player stopped (its SpeedRun back to 0 from a moving one) goes out at once rather than at
+    // the next 280 ms slot. Other clients step the player on at its last SpeedRun until an update says otherwise, so
+    // they saw it run up to 280 ms past where it stopped, and then put it back.
+    void set_send_stop_at_once(bool on) { send_stop_at_once_ = on; }
+    bool send_stop_at_once() const { return send_stop_at_once_; }
     // The player's air supply (PcBase AirSupply, kept by the app's ProcessAirSupply), which the saves carry.
     void set_air_supply(std::int32_t air) { air_supply_ = air; }
     void disconnect();
@@ -3677,6 +3683,8 @@ private:
     std::chrono::steady_clock::time_point last_heading_mark_{};
     glm::vec3 last_sent_position_{0.0f};
     float last_sent_heading_ = 0.0f;
+    std::int32_t last_sent_animation_ = 0; // the last OP_ClientUpdate's animation field (SpeedRun x 40)
+    bool send_stop_at_once_ = true;
 
     bool running_ = true; // __RunWalkState (the original starts running)
 

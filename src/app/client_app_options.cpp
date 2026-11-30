@@ -1001,6 +1001,7 @@ void ClientApp::apply_connection_settings() {
     conn_->set_auto_target_xtarget(config_.get_bool("combat.auto_target_xtarget", true));
     conn_->set_face_on_attack(config_.get_bool("combat.face_on_attack", true));
     conn_->set_fast_camp(config_.get_bool("game.fast_camp", false));
+    conn_->set_send_stop_at_once(config_.get_bool("game.send_stop_at_once", true));
     conn_->set_ground_npcs(config_.get_bool("display.ground_npcs", true));
     conn_->set_illusion_mounts(config_.get_bool("game.illusion_mounts", true));
     conn_->set_emu_stacking(config_.get_bool("game.emu_stacking", true));

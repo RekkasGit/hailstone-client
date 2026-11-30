@@ -2718,7 +2718,16 @@ void GameConnection::send_position(bool force, glm::vec3 position, bool reliable
     send_eye_position(force);
     const auto now = options_.session.clock ? options_.session.clock() : Clock::now();
     const auto interval = motion_dirty_ ? kPositionInterval : kStationaryPositionInterval;
-    if (!force && now - last_position_send_ < interval) return;
+    // PackPlayerPositionUpdate @0x4dd360: the animation field is SpeedRun (+0x7c, clamped to -12.8..12.7) x 40,
+    // truncated (__ftol2_sse); other clients unpack it x 0.025 as the spawn's SpeedRun (its walk / run animation).
+    // A ridden mount's (the controlled spawn's) goes out under the rider's id (DoMainLoop @0x53e28b).
+    // While the Eye has the controls, SpeedRun belongs to its frame. The passive player has no run speed.
+    // Sending the Eye's speed under the player's ID makes observers extrapolate movement for the caster.
+    const float speed_run = std::clamp(world_.eye_id ? 0.0f : speed_run_, -12.8f, 12.7f);
+    const auto animation = static_cast<std::int32_t>(speed_run * 40.0f);
+    // A deliberate change (set_send_stop_at_once): a stop is not held for the interval.
+    const bool stopped = send_stop_at_once_ && animation == 0 && last_sent_animation_ != 0;
+    if (!force && !stopped && now - last_position_send_ < interval) return;
     // DoMainLoop: the sequence is the position tracker's sample count, then sample 2 is recorded.
     ClientPositionUpdate u;
     u.sequence = position_tracker_.sequence();
@@ -2748,14 +2757,9 @@ void GameConnection::send_position(bool force, glm::vec3 position, bool reliable
     u.motion.delta_x = v.x;
     u.motion.delta_y = v.y;
     u.motion.delta_z = v.z;
-    // PackPlayerPositionUpdate @0x4dd360: the animation field is SpeedRun (+0x7c, clamped to -12.8..12.7) x 40,
-    // truncated (__ftol2_sse); other clients unpack it x 0.025 as the spawn's SpeedRun (its walk / run animation).
-    // A ridden mount's (the controlled spawn's) goes out under the rider's id (DoMainLoop @0x53e28b).
-    // While the Eye has the controls, SpeedRun belongs to its frame. The passive player has no run speed.
-    // Sending the Eye's speed under the player's ID makes observers extrapolate movement for the caster.
-    const float speed_run = std::clamp(world_.eye_id ? 0.0f : speed_run_, -12.8f, 12.7f);
-    u.motion.animation = static_cast<std::int32_t>(speed_run * 40.0f);
+    u.motion.animation = animation;
     send_zone(encode(u), reliable);
+    last_sent_animation_ = animation;
     last_position_send_ = now;
     last_sent_position_ = position;
     last_sent_heading_ = heading_;
