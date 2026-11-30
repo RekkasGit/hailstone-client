@@ -986,25 +986,6 @@ function F.DraftPreview(frame)
   return config(frame, data[frame], data)
 end
 
-function F.GetAddon(id)
-  if type(ui.managed_frames) ~= "function" or type(ui.managed_frame_settings) ~= "function" then return nil end
-  local raw = ui.managed_frame_settings(id)
-  if not raw or not raw.preset then return nil end
-  for _, desc in ipairs(ui.managed_frames()) do
-    if desc.id == id then
-      local signature = descriptorKey(desc)
-      if not additions[desc.key] or additions[desc.key].signature ~= signature then
-        desc.signature = signature
-        registerAddon(desc)
-      end
-      reload()
-      local record = recordFromFlat(desc.key, raw)
-      records[desc.key] = record
-      return config(desc.key, record, records)
-    end
-  end
-end
-
 function F.AnchorPosition(c, w, h, s, reference)
   local anchor = c.anchor
   local towardLeft = anchor:find("left", 1, true)

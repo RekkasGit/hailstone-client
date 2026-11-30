@@ -308,8 +308,8 @@ TEST_CASE("Lua UI: managed frame registration, ownership, profiles, and source r
             assert(next(ui.managed_frame_settings(alt)) == nil)
         )lua");
         CHECK(reopened.run_for_test("plugin:raid", R"lua(
-            local view = modern.unitFrames.GetAddon('roster')
-            return view and view.extra.columns == 6 and math.abs(view.extra.accent[4] - 0x88 / 255) < .0001
+            local view = ui.managed_frame_settings('roster')
+            return view and view['extra.columns'] == 6 and view['extra.accent'] == '#3344cc88'
         )lua") == "true");
         reopened.set_folders({both[1]});
         check_pack(reopened, R"lua(

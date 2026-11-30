@@ -532,7 +532,7 @@ ui.window("Player", function()
   frame.custom = cfg
   OPTS.panel = not cfg
   OPTS.inputs = not cfg or not cfg.clickThrough
-  if cfg and not UF.Allowed(cfg, "Player") and not hud.Unlocked() then API.windows.Shown(WINDOW); return end
+  if cfg and not UF.Allowed(cfg) and not hud.Unlocked() then API.windows.Shown(WINDOW); return end
   local manaFrac, _, manaRaw = API.character.Gauge(2)
   frame.caster, frame.manaFrac = manaRaw ~= -1, manaFrac
   frame.manaReadout, frame.enduranceReadout = readoutMode(MANA_READOUT), readoutMode(ENDURANCE_READOUT)

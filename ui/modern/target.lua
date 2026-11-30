@@ -359,7 +359,7 @@ ui.window("Target", function()
   custom = UF.Get("Target")
   opts.inputs = not custom or not custom.clickThrough
   if custom and not hud.Unlocked() then
-    local shown = UF.Allowed(custom, "Target")
+    local shown = UF.Allowed(custom)
     local _, _, raw = API.character.Gauge(6)
     if not shown or (raw == -3 and custom.showCorpse == false) then API.windows.Shown(WINDOW); return end
   end
