@@ -176,7 +176,9 @@ A dev build's `build/hailstone/` is portable too, so deleting the build folder d
 `hailstone.ini`, `server.ini` and the characters' files are written to a temporary file that is synced and renamed
 over the old one (`core/atomic_file.h`, `platform/durable_file.h`), so a crash or power cut leaves the old file or the
 new one. Each save waits for the disk, so nothing saves every frame: the UI's and hot buttons' settings save on a
-change, at most every few seconds.
+change, at most every few seconds. The Options window's settings apply at once and reach `hailstone.ini` half a
+second after the last change (three seconds at most while a slider keeps moving), and at once on quit or when a
+character's settings take over (`app/config_save_debounce.h`).
 
 - A failed save is logged (on Windows, where an open file refuses the replace, after a few retries).
 - Two clients may share `hailstone.ini`: when the file changed since a client read it, that client writes only the
@@ -685,7 +687,7 @@ Undo puts the last copy's files back and removes the ones it added. The parts an
 | Chat | `chat.ini` |
 | Options | `options.ini` |
 | Client settings and keys | the character's `hailstone.ini` |
-| Lua scripts | `scripts.ini` |
+| Lua scripts' autorun | `scripts.ini` |
 
 #### Deleting a server
 
@@ -892,6 +894,9 @@ The report is posted in public, so every text in it is scrubbed:
 - every saved or played login account name becomes `<account>` (a whole word, any case);
 - the home folder (`platform::home_dir()`) becomes `~`, and its name (on Linux the system account name) `<user>`
   where it is a folder name elsewhere (`/run/media/<user>/`);
+- every saved server's address, and this login's, becomes `<server>` (the whole name, any case); `report.txt` names
+  the server by its saved name, not its address;
+- every LAN address (10/8, 172.16/12, 192.168/16, 100.64/10, 169.254/16) becomes `<lan>`, a zone or chat server's too;
 - in the logs and the crash report, the words of every chat line (`[info] chat: ...`) are taken out; the line stays.
 
 A Windows `.dmp` goes in unchanged (see above); screenshots are not touched.

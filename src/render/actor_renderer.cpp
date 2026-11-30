@@ -1271,7 +1271,8 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
     lighting_data_.resize(sizeof(SceneLighting) + sizeof(ActorSurface));
     const ActorSurface plain;
     std::memcpy(lighting_data_.data() + sizeof(SceneLighting), &plain, sizeof(plain));
-    std::unordered_map<const GpuModel*, std::uint32_t> surface_offsets;
+    std::unordered_map<const GpuModel*, std::uint32_t>& surface_offsets = surface_offsets_; // kept, cleared each frame
+    surface_offsets.clear();
     std::size_t surfaces_used = 1;
     for (auto& prepared : prepared_) {
         if (!prepared.gpu) continue;

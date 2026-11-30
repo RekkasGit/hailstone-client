@@ -8,6 +8,7 @@
 
 #include "app/updater.h"
 #include "app/frame_pace.h"
+#include "app/config_save_debounce.h"
 #include "platform/process.h"
 #include "core/step_clock.h"
 #include "core/worker_pool.h"
@@ -276,6 +277,10 @@ public:
     // run() stops them on a clean exit: when run() throws (a lost device), their ShutdownPlugin and the "[Plugin] ...
     // unloaded" line would otherwise come from ~Automation, after conn_ and the rest declared later are gone.
     ~ClientApp() {
+        try {
+            flush_config(); // a run() that threw (a lost device) still keeps the last Options change
+        } catch (...) {
+        }
         retire_world_geometry();
         if (automation_) automation_->shutdown();
         lua_ui_.reset();
@@ -1220,6 +1225,7 @@ private:
     // The account names and home folder a report takes out of its files (BugReport::accounts, home).
     void add_private_names(BugReport& report) const;
     void report_last_crash();
+    void poll_crash_note(); // takes a crash report note's save once done, and starts the one waiting
     bool print_screen_takes_screenshot() const;
     // The spawns PlayerZoneClient::IsInvisible hides for Hide Traders and Hide Buyers (GameConnection::market_hidden),
     // gathered each frame: not drawn, named or clicked.
@@ -1284,6 +1290,14 @@ private:
         }
         vk_.set_scene_options(scene, shader_dir_);
     }
+    // hailstone.ini a moment after the Options window's last change (app/config_save_debounce.h): the settings
+    // apply at once, the file is written from the frame loop once the changes stop, and at once before anything that
+    // needs it written (quit, a character's settings taken up or left).
+    void save_config_soon() { config_save_.mark(Clock::now()); }
+    void flush_config() {
+        if (config_save_.take_pending()) config_.save(config_path_);
+    }
+    ConfigSaveDebounce config_save_;
     std::uint32_t msaa_at_start_ = 0; // apply_scene_options: display.msaa as the client started, 0 before
     std::optional<render::Upscaler> upscaler_at_start_; // and display.upscaler
     // The upscaler providers installed (render/upscaler_provider.h installed_upscaler_providers): the Options window
@@ -1406,6 +1420,7 @@ private:
     };
     std::vector<PlateEntry> plates_;
     std::size_t plate_count_ = 0;
+    std::string plate_market_prefix_; // draw_nameplates: a player's market words, its storage kept from plate to plate
     std::vector<game::PlateBox> plate_boxes_;
     std::vector<float> plate_alpha_;
     std::vector<std::size_t> plate_order_;
@@ -1576,6 +1591,8 @@ private:
     std::filesystem::path bug_capture_;              // the bug report window's screenshot (cache/), empty: none
     std::optional<BugReport> crash_report_;          // the last run's crash, as reported at this start
     std::optional<SavedBugReport> crash_saved_;      // its file; reset when the player closes the window
+    std::future<std::optional<SavedBugReport>> crash_note_saving_; // the report written again with the note
+    std::optional<std::string> crash_note_pending_;  // a note to write in once that is done
     float fps_ = 0.0f;                               // the frame rate draw_ui last had, for bug reports
     bool screenshot_this_frame_ = false; // take_screenshot() ran this frame (the key and the key map's both)
     bool overlay_loaded_ = false; // the game files read last came from a server assets folder with files
@@ -1770,6 +1787,10 @@ private:
     void update_flora_cover();
     std::function<bool(const glm::vec3&)> flora_cover(glm::vec2 lo, glm::vec2 hi) const;
     render::SceneLighting frame_lighting_{}; // this frame's lighting, for the flames' haze and depth terms
+    // display.find_trail_style as set (apply_settings, set_display_option), not read from the config every frame.
+    game::FindTrailStyle find_trail_style_ = game::FindTrailStyle::Navigation;
+    // update_level_effects: the emitters, actor renderer and spell points its callbacks were last set with.
+    std::tuple<const void*, const void*, const void*> level_effects_wired_{};
     std::unique_ptr<SpellParticles> spell_particles_;       // spell stage particles (app/spell_particles.h)
     std::unique_ptr<SpellBolts> spell_bolts_;               // the modern lighting's bolts and comets (app/spell_bolts.h)
     std::unique_ptr<render::TargetRingRenderer> target_ring_renderer_; // the target ring, made on first use
