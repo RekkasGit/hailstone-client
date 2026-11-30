@@ -895,7 +895,9 @@ void GameConnection::track_bard_song_pulse() {
     auto& cast = spells_.casting;
     if (cast.slot >= game::kSpellGems) return;
     const auto* spell = spell_table_->get(cast.spell);
-    // EQEmu IsPulsingBardSong. Zones with melody disabled can omit the spell-bar refresh.
+    // Which songs pulse is the server's rule (EQEmu IsPulsingBardSong: no mana, no recast, not a 0xFFFF duration, no
+    // swarm pet or familiar), used here for the cast bar's display only. The spell-bar refresh confirms it when one
+    // comes; zones with melody disabled can omit it, so the cast ETA starts the pulse for a song this rule takes.
     if (spell && bard_song(*spell) && spell->mana <= 0 && spell->recast_time == 0 && spell->duration_cap != 0xffff &&
         !spell->has_effect(game::SPA_PET_SWARM) && !spell->has_effect(game::SPA_FAMILIAR))
         cast.song_pulse_start_ms = cast.eta_ms;

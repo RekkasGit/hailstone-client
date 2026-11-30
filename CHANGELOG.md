@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The bazaar search results, the point merchants' goods and dragging an item out of an inventory slot use Alt as the modifier, as RoF2 does: Alt + click inspects or previews, and Alt + drag puts a hot button for the slot instead of the item on the cursor. They took Shift or Ctrl by mistake.
 - `/useitem` with the name or id of an augment (such as a clickable augment in your charm) uses it, as in MacroQuest: the item it sits in is used, worn or in a bag, and the server casts the augment's click. It did nothing before. Augments in items inside bags are found too.
 - MacroQuest's `/itemnotify loot4 rightmouseup` (and under `/shiftkey`) loots that slot of the loot window straight into your inventory, as a right click on it does. It did nothing, so scripts such as E3 could not loot with it.
 - Plugins: `get_spawns_data_bulk` flags a corpse as dead, as `${Spawn.Dead}` does, so HSMono scripts such as E3 see an NPC that died as dead. Corpses were flagged as feigning death instead, and a corpse sent at zone-in as standing.
@@ -11,7 +12,7 @@
 - Hailstone's licence is the GNU GPL, version 2 only. It said "version 2 or later", but the client includes MacroQuest code, which is under version 2 only, so "or later" could not apply to it. The plugin SDK stays MIT and add-ons may still use any licence.
 - Other players animate short steps when a quick movement comes through as a stopped position update.
 - For add-on authors: `hs.DisplayItemData` also gives the inspected item's proc rate modifier and the level its proc needs (`procRate`, `procLevel`, 0 without a proc).
-- **Show pulsing bard songs** in the Modern Player frame's right-click menu keeps the song's name and **Pulsing** on the cast bar between pulses.
+- Bards: the Modern Player frame's right-click menu has **Show pulsing bard songs**. With it on, the cast bar keeps the song's name and **Pulsing** while the song repeats, not only during its first cast.
 - Hotbar cooldowns of two hours or more show rounded hours in Modern and Gamepad, including the Gamepad crossbar.
 - **Box sets** are reworked for big boxes. Each server keeps as many named sets as you like (New, Rename, Duplicate, Export and Import, Delete); the accounts you ticked before become the first one. A set lists its accounts in order with what each plays, a tag, and whether it starts on or minimized, with search, tag filters and changes to many rows at once. **Start spacing** keeps the computer from being swamped: start each window a fixed number of seconds after the last, or wait until only a few are still loading. A set can also lay its windows out in a grid over your displays, slow the windows in the background, start a crashed window again, and keep a **Box Set** window (EQ menu) showing each window's state with Focus, Close, Start again, Stop and Close all. Windows it starts no longer steal the focus, and a login that cannot reach the server is tried again a few times. **Copy settings** gives one character's window layout, hot buttons and socials, chat, options, client settings and Lua scripts to any of the set's other characters while logged out, and can undo the last copy. One password can be saved for several accounts at once.
 - Characters trained in Disarm Traps can click moving environmental traps to disarm them, including the Solusek axe and crushing block.

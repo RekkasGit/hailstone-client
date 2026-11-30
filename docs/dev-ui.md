@@ -293,7 +293,7 @@ Each entry names the window and what is particular to it; the `hs.*` calls behin
 - **PlayerWindow**: level badge, health / mana / endurance, experience and AA experience, and the spell being cast (the game's CastingWindow). While auto attack is on: a pulsing red ring (`T.Panel`'s `glowWidth`), a red wash and a red level badge.
   In the Modern frame's right-click menu, **Mana readout** and **Endurance readout** each offer **None** (the default), **Percentage**, **Value** (current / maximum), and **Both**. The choices are saved separately in the Modern pack settings (`player.manaReadout` and `player.enduranceReadout`). Hovering either bar still shows its current and maximum values.
   The Modern frame's right-click menu has **Always show cast bar** (off by default). It keeps the empty cast bar visible between casts so the frame stays the same height. The choice is saved in the Modern pack settings (`player.alwaysShowCastBar`).
-  **Show pulsing bard songs** (off by default) keeps the song name and **Pulsing** visible after the initial cast and while the bard keeps singing. It uses the Modern pack setting `player.showPulsingSongs`.
+  **Show pulsing bard songs** (off by default; a Hailstone extension, since RoF2's CastingWindow shows only during the cast itself) keeps the song name and **Pulsing** visible after the initial cast and while the bard keeps singing. It uses the Modern pack setting `player.showPulsingSongs`.
 
 - **TargetWindow**: con colour, health, target's target, the aggro meter (AggroMeterWnd's gauge 149 and labels 302..307; `aggro.lua` keeps the game's window hidden, and the EQ menu has no Aggro Meter row), and buffs with Spell Info on a right click or Alt + left click.
 
@@ -374,7 +374,7 @@ Slots act as classic's (`lib/items.lua`): the same button phases, and drags to h
 - A left click with Alt held shows the item's display instead of picking it up, as the right button held does (the original's, CInvSlot::HandleLButtonUp @0x695670; docs/mechanics.md "Right click and use"); the slot reports it as `"rightheld"`, and `hs.ClickSlot`, `hs.BagSlotClick` and `hs.ClickChild` check the modifier for callers that pass `"left"`. An inspected player's item and a bank slot past the open window's count take no Alt + left click.
 - Inventory and bag slots take the left click on release (CInvSlot::HandleLButtonUp).
 - Holding the left button half a second, or dragging off, puts a hotbutton for it on the cursor (`hs.ClickSlot(slot, bag, "leftheld")`, `hs.BagSlotClick(window, i, "leftheld")`; CInvSlotWnd::HandleLButtonHeld, `game::inventory_hot_button`).
-- That hotbutton is an item link (type 12) that follows the item, found by serial, else item id (`game::hot_button_item_slot`). With Shift or Ctrl, or on an empty slot, it is the slot itself (type 5, top-level slots only).
+- That hotbutton is an item link (type 12) that follows the item, found by serial, else item id (`game::hot_button_item_slot`). With Alt (the original's keyboard flags & 0xc), or on an empty slot, it is the slot itself (type 5, top-level slots only).
 
 #### Group roles
 
@@ -510,9 +510,9 @@ Testing: `test.tab.TaskWnd.TaskSubwindows=2`, `test.tab.TributeBenefitWnd=guild`
 
 Helpers: `lib/markets.lua` (coin chips; `M.Table`, a sortable, filterable table over a copy of a list child's rows) and `lib/markets_points.lua`.
 
-- **BazaarSearchWnd**: filters in a side column; results sortable by item, quantity, price, trader or a picked stat; double-click buys, right-click inspects.
+- **BazaarSearchWnd**: filters in a side column; results sortable by item, quantity, price, trader or a picked stat; double-click buys, right-click inspects (Alt+right-click previews), Alt+left-click inspects.
 - **BazaarWnd**, **BazaarConfirmationWnd**, **BarterWnd**, **BarterMerchantWnd**, **BarterSearchWnd**.
-- **PointMerchantWnd** and **NewPointMerchantWnd**: right-click inspects, Shift or Ctrl+right-click previews.
+- **PointMerchantWnd** and **NewPointMerchantWnd**: right-click inspects, Alt+right-click previews, and Alt+left-click inspects too.
 - **MarketplaceWnd**: category tree, the shelf as grid, list or landing page, quantity, buy pages and 3D preview (`hs.ItemPreviewImage(w, h, "marketplace")`).
 - Mercenary windows: MMTW_MerchantWnd, MMGW_ManageWnd, MIW_InfoWnd.
 

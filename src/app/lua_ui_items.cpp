@@ -1269,7 +1269,7 @@ bool item_left_held(UiHost& host, const net::ItemSlot& slot) {
     const auto& coins = host.conn->cursor_coins();
     if (inv.cursor() || std::any_of(coins.begin(), coins.end(), [](std::uint32_t c) { return c != 0; })) return false;
     const UiKeys keys = ui_keys();
-    auto b = game::inventory_hot_button(slot, inv.at(slot), keys.shift || keys.ctrl);
+    auto b = game::inventory_hot_button(slot, inv.at(slot), keys.alt); // GetKeyboardFlags & 0xc
     if (!b) return false;
     host.cursor_button = std::move(*b);
     ++host.cursor_serial;
