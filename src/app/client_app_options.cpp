@@ -4,6 +4,7 @@
 #include "app/client_app_internal.h"
 #include <algorithm>
 #include <limits>
+#include "app/fast_camp_option.h"
 #include "app/frame_pace.h"
 #include "audio/individual_sounds.h"
 #include "core/ascii_case.h"
@@ -492,6 +493,7 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
     // Hailstone: the right-click menu on other players (game::opens_player_menu), on by default.
     if (o == "player_menu") return player_menu_ ? 1 : 0;
     if (o == "right_click_consider") return right_click_consider_ ? 1 : 0;
+    if (o == "right_click_corpse_consider") return right_click_corpse_consider_ ? 1 : 0;
     if (o == "beep_sound") {
         // Its place in option_choices("beep_sound"): 0 the tone, -1 a sound this game folder does not have.
         const std::string sound = config_.get_string("audio.beep_sound", "");
@@ -565,8 +567,8 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
     // player to the target as the original does (net::GameConnection::set_face_on_attack).
     if (o == "face_on_attack") return config_.get_bool("combat.face_on_attack", true) ? 1 : 0;
     if (o == "red_con_attack_guard") return config_.get_bool("combat.red_con_attack_guard", false) ? 1 : 0;
-    // Hailstone: a camp logs out at once (net::GameConnection::set_fast_camp), off by default.
-    if (o == "fast_camp") return config_.get_bool("game.fast_camp", false) ? 1 : 0;
+    // Hailstone: a camp logs out at once unless the server blocks it (app/fast_camp_option.h), off by default.
+    if (auto v = app::fast_camp_option(config_, conn_.get(), o)) return v;
     if (o == "clip_plane") return opts_.clip_plane;
     if (o == "max_camera_distance") return static_cast<int>(std::lround(max_camera_distance_));
     if (o == "mouse_invert_y") return mouse_invert_y_ ? 1 : 0;
@@ -689,10 +691,8 @@ void ClientApp::set_option_value(std::string_view o, int v) {
         save_config_soon();
         return;
     }
-    if (o == "fast_camp") {
-        config_.set_bool("game.fast_camp", v != 0);
+    if (app::set_fast_camp_option(config_, conn_.get(), o, v)) {
         save_config_soon();
-        if (conn_) conn_->set_fast_camp(v != 0);
         return;
     }
     if (o == "news_last_read" || o == "news_automatic") {
@@ -815,6 +815,12 @@ void ClientApp::set_option_value(std::string_view o, int v) {
         save_config_soon();
         return;
     }
+    if (o == "right_click_corpse_consider") {
+        right_click_corpse_consider_ = v != 0;
+        config_.set_bool("mouse.right_click_corpse_consider", right_click_corpse_consider_);
+        save_config_soon();
+        return;
+    }
     if (o == "mouse_invert_y" || o == "mouse_wheel_zoom") {
         (o == "mouse_invert_y" ? mouse_invert_y_ : mouse_wheel_zoom_) = v != 0;
         config_.set_bool(o == "mouse_invert_y" ? "mouse.invert_y" : "mouse.wheel_zoom", v != 0);
@@ -930,6 +936,7 @@ void ClientApp::apply_settings() {
     own_name_ = config_.get_bool("display.own_name", true);
     player_menu_ = config_.get_bool("mouse.player_menu", true);
     right_click_consider_ = config_.get_bool("mouse.right_click_consider", true);
+    right_click_corpse_consider_ = config_.get_bool("mouse.right_click_corpse_consider", true);
     // CEverQuest's constructor: ShowNamesLevel 0..6, anything else 4; ShowSpellEffects 0 / 1, else 1.
     show_names_ = config_.get_int("display.show_names", 4);
     if (show_names_ < 0 || show_names_ > 6) show_names_ = 4;

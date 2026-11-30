@@ -180,7 +180,7 @@ local function currencyList(x0, y, x1, y1, holding)
     API.windows.ListClick(INV, CURRENCY_LIST, i - 1, "left")
     API.windows.ClickChild(INV, holding and "AltCurr_ReclaimButton" or "AltCurr_CreateItemButton", "left")
   end)
-  -- X: Reclaim with nothing held, every item of the focused currency carried (the window refuses when there is none)
+  -- X: Reclaim with nothing held, every item of the focused currency carried (the window refuses one with no item)
   if focused and not holding and W.pressed("x") then
     API.windows.ListClick(INV, CURRENCY_LIST, focused - 1, "left")
     API.windows.ClickChild(INV, "AltCurr_ReclaimButton", "left")

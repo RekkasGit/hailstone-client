@@ -211,6 +211,22 @@ The palette is Options > Display > Interface > Colour Palette (`palette` in `ui/
 
 ### Modern frames and dialogs
 
+#### Unit Frame Manager
+
+In Modern, open **Unit Frame Manager** from the EQ menu or a managed frame's right-click menu. Select a frame or click a bar in the preview to open its settings. Use **Arrange** to drag frames or set anchors and offsets. **Presets & Copy** can stage a preset for all eligible frames or the selected frame, and copy selected settings between frames. **Show saved layout** compares your edits with the current HUD. Use **Apply draft** to save or **Discard draft** to restore the saved settings. The draft is kept in memory only: changes not applied are lost when the manager is closed (it opens on a fresh draft of the saved layout), and a change of character starts a fresh draft from that character's frames.
+
+**Hailstone Default** restores the built-in appearance. Arrange offsets are saved separately from presets. The stock Player retains its level, class, XP, AA, and attached cast row. The stock Target retains its con, HP, Target of Target, available aggro, and effects. Under **Target → Aggro → Text slots**, **Top other threat** controls whether the customized Target shows that name when the server supplies it.
+
+Player and Party can show exact values when available. Cast can stay attached to Player or use its own movable window. Extended Targets retains its server slot actions and add-on row hooks. Add-ons can [register their own managed windows](plugins.md#unit-frame-manager), including raid rosters. Use `--ui-demo unit-frames` to try the manager with sample data offline.
+
+**Value Ledger** puts current / maximum values in a shared column. Target and Extended Targets use the percentages and threat values the client actually receives. Party resources fall back to percentages when the server sends them without a current or maximum value. **Twin Rails** uses textured side rails around health. **Glass** uses gradients and top and bottom resource strips.
+
+**Class Tiles** stacks tall, class-colored cards with centered percentages. **Combat Strip** arranges compact party cards in a row that wraps on narrower displays. **Gilded Frames** combines a gold border, blue gradient, docked effects, and Target of Target HP beside the main target health bar.
+
+Every preset includes Target of Target HP when its data is available. Under **Target → Target of Target HP**, **Layout** controls the bar position and size, **Text slots** controls the percentage and name, and **Visibility** controls whether the bar appears.
+
+Under a bar's **Layout**, use **Top edge**, **Bottom edge**, **Left of health**, or **Right of health**. Readouts can sit left of the bar, follow its fill edge, or line up in the value column. Bars that share a row keep their readouts in their own slots. **Soft gradient**, **Diagonal stripes**, and **Pips** are available under **Appearance**.
+
 #### Default layout
 
 Frames (`lib/hud.lua` `hud.Window`) are borderless and show when the game shows the window they replace (`hs.ReplaceWindow`).
@@ -296,7 +312,7 @@ Each entry names the window and what is particular to it; the `hs.*` calls behin
 - **PlayerWindow**: level badge, health / mana / endurance, experience and AA experience, and the spell being cast (the game's CastingWindow). While auto attack is on: a pulsing red ring (`T.Panel`'s `glowWidth`), a red wash and a red level badge.
   In the Modern frame's right-click menu, **Mana readout** and **Endurance readout** each offer **None** (the default), **Percentage**, **Value** (current / maximum), and **Both**. The choices are saved separately in the Modern pack settings (`player.manaReadout` and `player.enduranceReadout`). Hovering either bar still shows its current and maximum values.
   The Modern frame's right-click menu has **Always show cast bar** (off by default). It keeps the empty cast bar visible between casts so the frame stays the same height. The choice is saved in the Modern pack settings (`player.alwaysShowCastBar`).
-  **Show pulsing bard songs** (off by default; a Hailstone extension, since RoF2's CastingWindow shows only during the cast itself) keeps the song name and **Pulsing** visible after the initial cast and while the bard keeps singing. It uses the Modern pack setting `player.showPulsingSongs`.
+  **Show pulsing bard songs** (off by default; a Hailstone extension, since RoF2's CastingWindow shows only during the cast itself) keeps the song name and **Pulsing** visible after the initial cast and while the bard keeps singing. It uses the Modern pack setting `player.showPulsingSongs`. A Player or Cast customised in the Unit Frame Manager has its own **Show pulsing bard songs** (Player and Cast extras, the same extension), which follows this setting until it is changed there.
 
 - **TargetWindow**: con colour, health, target's target, the aggro meter (AggroMeterWnd's gauge 149 and labels 302..307; `aggro.lua` keeps the game's window hidden, and the EQ menu has no Aggro Meter row), and buffs with Spell Info on a right click or Alt + left click.
 
@@ -392,10 +408,14 @@ In a group, right-click a member's name in the Group window, or your own in the 
 
 Rules: docs/mechanics.md "Group roles". The controls use the GroupWindow / PlayerWindow models (`app/lua_ui_hud.cpp`) and the `OP_GroupRoles` sender `/grouproles` uses. `ui.StyleVar.WindowMinSize` is bound for windows under ImGui's 32 px default.
 
-#### Group invite and Auto-Inventory
+#### Group invite, Auto-Inventory and unit frame children
 
 - **Group invite** (`groupinvite.lua`, Hailstone): a popup in the upper middle while an invitation waits, showing the inviter (GroupWindow's `Hailstone_Inviter`) with Accept and Decline (FollowButton, DeclineButton). Its X dismisses that invitation.
 - **Auto-Inventory** (Hailstone, not the original's): a button in the inventory and bank windows (`Hailstone_AutoInventory` on InventoryWindow, BankWnd / BigBankWnd), enabled while the cursor holds an item. It runs `/autoinventory`: a worn slot that takes it, a free general slot, else a bag; "no open slots" otherwise.
+- **Unit frame children** (Hailstone, not the original's; the Unit Frame Manager's frames read them, `app/lua_ui_hud.cpp`, `app/lua_ui_player.cpp`):
+  - GroupWindow `Hailstone_PartyMember1` .. `Hailstone_PartyMember5` (the n-th other member): text `class,level,flags,distance,owner`. Class and level are the visible spawn's (0 for an anonymous or unseen one); `flags` is a sum of 1 leader, 2 mercenary, 4 offline, 8 linkdead, 16 the current target; `distance` is in units with one decimal, -1 when the member is not in view; `owner` is a mercenary's owner, empty otherwise. No text with no such member.
+  - CastingWindow `Hailstone_CastTimeRemaining`: the cast's time left in milliseconds as text, empty when not casting or with no cast time known.
+  - ExtendedTargetWnd `ETW_UnitFrameAggroPct<n>` (slot n from 0): our share of the slot's hate as `"<pct>%"`, only once the server has sent it for that slot (`ETW_AggroPct<n>` shows the stock label).
 
 The groups below are redone too, each window a resizable dialog (or frame) over its game window's children, with a helper library per group.
 
@@ -709,7 +729,7 @@ PlayerWindow, TargetWindow, GroupWindow, BuffWindow, ShortDurationBuffWindow, Ca
 - A right click on an AA button (a social of 120 + group) opens the AA window on that ability (`AAWindow`'s `activate`, CAAWnd::ShowAbility).
 - Bars: key map text top-right. Modern bars go vertical when "Buttons per row" makes them taller than wide; dragging an edge or corner changes it. Gamepad bars go vertical when their page number is clicked (`hotbar.vertical.<window>`).
 - Stackable items show their quantity at the bottom of the hotkey, including the Gamepad crossbar. Item links total the carried stacks of that item, including those in bags. Inventory-slot shortcuts show the current stack in that slot. The cursor and bank are excluded.
-- Hotbar and Gamepad crossbar cooldown labels show the nearest whole hour from two hours remaining, with half hours rounding up. Shorter waits round up to minutes or seconds. The label hides in the last second.
+- Hotbar and Gamepad crossbar cooldown labels show whole hours above two hours remaining, then minutes, then seconds, each rounded up, so a label never shows less time than is left (2h 29m shows `3h`; exactly two hours shows `120m`). The label hides in the last second.
 - **Lock layout** in a Modern bar's menu saves `hud.lockLayout.<window>` per character. It prevents accidental frame moves and resizes, drag and drop in both directions, slot edits, loading or clearing hotbuttons, and changes to button size and bar shape. Buttons still activate and pages still switch. **Lock this frame** and **Lock all frames** govern frame dragging and resizing independently. The row is Hailstone's: RoF2's window lock only stops a move or resize, and its hotbuttons can still be dragged in and out and cleared, as they are here with Lock layout off.
 - The bar menu, settings and icon selection are in `lua_ui_hotbar.cpp` (scripts `ui/modern/iconselection.lua`, `ui/gamepad/iconselection.lua`).
 - `hs.HotButtonChecked` is true for a pet command button ("Pet <command>") while that toggle is on (`game/pet_buttons.h`). `hs.HotButtonState` follows CHotButtonWnd_UpdateButtonStates (`game/hot_button_state.h`, `app/lua_ui_button_state.cpp`).
@@ -941,7 +961,7 @@ Hailstone's own login, server select, character select and creation screens, dra
   - **`host:port`** typed or pasted in the address (`hs.LoginSet("host", ...)`) puts the port in its own field.
   - For screenshots, `test.login` in `ui/settings/<pack>.txt` opens a card or page as the screen appears, and again
     when it changes. Values: `setup` (`setup2`, `setup3`), `account`, `servers` (Modern), `settings` (Modern;
-    `more` too), `boxset` (Modern: `boxoptions`, `boxcopy`, and `boxplay`, which also plays the set), `addons`; the Gamepad pack also takes `server`, `more`, `notes`, `keys` and `servers`.
+    `more` too), `boxset` (Modern: `boxoptions`, `boxcopy`, and `boxplay`, which also plays the set; `boxcopygo` copies the first character's settings to the rest, `test.boxcopyparts` the parts; `boxundo` undoes the last copy), `addons`; the Gamepad pack also takes `server`, `more`, `notes`, `keys` and `servers`.
 - **Interface per server**: the login screen switches at once to the picked server's interface. `hs.LoginSet("ui", id)` writes only `ui` to a saved server's `server.ini` at once; other fields wait for Save or Log in.
 
 #### `lua_ui_layout.cpp`

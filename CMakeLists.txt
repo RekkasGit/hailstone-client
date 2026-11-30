@@ -383,6 +383,7 @@ add_library(hailstone_engine STATIC
   src/app/item_ui.cpp
   src/app/perf_ui.cpp
   src/app/shared_memory_options.cpp
+  src/app/fast_camp_option.cpp
   src/app/frame_bench.cpp
   src/app/stats_ui.cpp
   src/app/actions_ui.cpp
@@ -606,6 +607,7 @@ add_library(hailstone_engine STATIC
   src/game/option_commands.cpp
   src/game/output_file.cpp
   src/ui/lua/lua_host.cpp
+  src/ui/lua/managed_frame.cpp
   src/ui/lua/lua_gc_live.cpp
   src/ui/lua/lua_imgui.cpp
   src/ui/lua/lua_code_editor.cpp

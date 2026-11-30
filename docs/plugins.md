@@ -568,7 +568,7 @@ compiled plugin does. Each part needs the same capability as in a compiled plugi
 |---|---|
 | `hailstone.hooks{ name = function(...) ... end }` | answers the core's questions, named as the compiled plugins' `HailstoneHooks` (below): `is_spellcaster()`, `spell_level_needed(spell_id, class)`, `song_blocked(bard_level)`, `skill_gate(skill, mask, profile_skill)`, `who_lines(who)`, `label(id, text)`, `item_right_click(slot)`, `list_level(item)`, ... nil keeps the stock answer (`extend`). A hooks table with a metatable is read through it in a protected call: an error in its `__index` ends the script |
 | `hailstone.hooks{ nameplate = function(spawn, text) ... end }` | a Lua-only hook (`extend`); see "The nameplate hook" below |
-| `set_active(on)`, `set_flag(name, on)` | the switches: `wide_item_links`, `items_any_class`, `hide_any_class`, `aa_any_level`, `aa_train_all`, `augment_classes`, `research_classes`, `focus_classes`, `backstab_either_hand`, `solo_adventure` (`extend`) |
+| `set_active(on)`, `set_flag(name, on)` | the switches: `wide_item_links`, `items_any_class`, `hide_any_class`, `aa_any_level`, `aa_train_all`, `augment_classes`, `research_classes`, `focus_classes`, `backstab_either_hand`, `solo_adventure`, `block_fast_camp` (`extend`) |
 | `set_player_classes(mask)`, `set_character_classes(name, mask)`, `set_pet_list{{spawn =, class =}}`, `set_vitals{max_hp =, ...}` | what the server knows (`extend`) |
 | `set_class_name(class_id, name [, short_name])` | the server's name and short name for a player class (1-16); see "Class names from Lua" below (`extend`) |
 | `on_packet(stream, direction, opcode, fn)` | `fn(opcode, data)` for each such packet (`'world'` / `'zone'`, `'in'` / `'out'`, opcode 0 all): `true` drops it, a string replaces its data. At most 256 a script (each call adds one until the script ends; an error past them). Use `string.pack` / `string.unpack` for layouts (`packets`) |
@@ -1053,12 +1053,16 @@ The `set_flag` rules:
 | focus effects over the player's classes: SPA 411, an AA's classes, and no Bard / pure melee focus filter | `focus_classes` |
 | Backstab with a piercer in either hand, not only the primary | `backstab_either_hand` |
 | an adventure recruiter's Request from a player in no group or raid | `solo_adventure` |
+| disable the built-in Fast Camp shortcut | `block_fast_camp` |
 
 - "The player's classes" are the mask from `set_player_classes`, else the profile's class.
 - `backstab_either_hand` is for a server whose backstab uses the better hand.
 - `solo_adventure` is for a server that takes solo adventures: stock EQEmu drops such a request unanswered, so without
   it the client stops the request with its own line.
 - Clients older than a switch ignore it.
+- `block_fast_camp` (`HAILSTONE_FLAG_BLOCK_CLIENT_FAST_CAMP`) applies while the extension is active. It leaves the saved player
+  preference in place. A camp that started under the restriction keeps its countdown if the extension stops.
+  The Options packs can read `hs.UI.settings.Option("fast_camp_blocked")`.
 
 #### Class names
 
@@ -2094,6 +2098,75 @@ the place of a window it took over).
 - At most 1024 keys per plugin, each at most 256 bytes, values at most 16 KiB. Past that `ui.SetSetting` returns
   false; an existing key can still change.
 
+#### Unit Frame Manager
+
+The Modern pack lists add-on frames alongside Player, Target, Party, Cast, and Extended Targets.
+Register a descriptor from an approved add-on's UI folder, then read the player's choices by the same local ID
+when drawing. The add-on supplies its data and rendering. The manager supplies the controls, preset and saved
+layout. A frame can opt out of all-frame presets with `follow_presets = false`.
+
+```lua
+local id = 'raid-roster'
+local registered = ui.managed_frame_register and ui.managed_frame_register(id, {
+    title = 'Raid Roster',
+    kind = 'raid',
+    resources = { 'health', 'mana', 'endurance' },
+    follow_presets = true,
+    options = {
+        { key = 'group-labels', label = 'Group labels', kind = 'toggle', value = true },
+        { key = 'sort', label = 'Member sort', kind = 'choice', value = 'Group', options = { 'Group', 'Name' } },
+        { key = 'accent', label = 'Accent', kind = 'color', value = '#6DA7E8' },
+    },
+})
+
+ui.window('MyAddon Raid Roster', function()
+    local frame = registered and ui.managed_frame_settings(id) or {}
+    if frame.hidden then return end
+    local group_labels = frame['extra.group-labels'] ~= false
+    local sort = frame['extra.sort'] or 'Group'
+    local accent = frame['extra.accent'] or '#6DA7E8'
+    local visible = ui.Begin('Raid Roster##myaddon')
+    if visible then
+        -- Draw your roster using these choices and the common frame fields.
+        if registered and ui.managed_frame_publish_rect then
+            local x, y = ui.GetWindowPos()
+            local width, height = ui.GetWindowSize()
+            ui.managed_frame_publish_rect(id, x, y, width, height)
+        end
+    end
+    ui.End()
+end)
+```
+
+- `ui.managed_frame_register(id, descriptor)` returns true on success. Use a stable, lowercase ID of up to 48
+  ASCII letters, digits, hyphens or underscores, starting with a letter or digit. IDs are scoped to the add-on.
+  Each add-on can register 16 frames, and the UI host can list 128 in all.
+- `kind` accepts `unit`, `party`, `raid`, `list` or `cast`. The manager uses `resources` to decide which bar
+  options to offer. Choose a unique set of relevant resources when registering, from `health`, `mana`,
+  `endurance`, `pet`, `cast`, `aggro` and `totHealth` (the bars the pack can draw). A descriptor naming any other
+  resource is refused.
+- `options` adds up to 24 inputs to the frame's Extras. `toggle` takes a boolean `value`. `integer` takes an
+  integer `value` with inclusive `low` and `high` bounds. `choice` takes an `options` array of unique strings and
+  a `value` from that array. `color` takes `#RRGGBB` or `#RRGGBBAA`. The corresponding settings use `extra.<key>`.
+- `ui.managed_frame_settings(id)` returns a fresh, flat table of saved settings, with an empty table for the
+  untouched layout and `nil` if the frame is inactive. Settings are character-specific and travel with named
+  layout profiles. Missing extra fields use the defaults in the descriptor. A window may call it every frame: the
+  host decodes the saved settings again only after a setting is written or a character's settings or a layout
+  profile are loaded, and otherwise copies the last decode into the new table.
+- `ui.managed_frame_unregister(id)` immediately removes a frame from the manager and returns true if it was active.
+  Script reload and add-on unload also remove their registrations. Saved preferences return when the same add-on
+  registers the same ID again.
+- `ui.managed_frame_publish_rect(id, x, y, width, height)` publishes the drawn frame's rectangle in screen pixels.
+  Register the local ID first and publish each frame while it is visible. Other managed frames can use that rectangle
+  as an anchor.
+- `ui.managed_frame_rect(key)` returns the recently published `x, y, width, height` for an attachment target.
+  Use the `attach` key returned by `ui.managed_frame_settings` when the attachment is a frame. The call returns
+  no values once a frame stops publishing or is removed. The add-on applies the configured anchor and design-pixel
+  offsets when placing its own window.
+- `ui.managed_frames()` lists the caller's descriptors. The pack can list all frames and use the emitted opaque
+  `key` with `ui.managed_frame_settings(key)` or `ui.managed_frame_set_settings(key, values)`. Only the pack can
+  store or reset managed settings. The setter replaces the flat table with primitives, or clears it with `nil`.
+
 #### What plugin windows may call
 
 Reading the game and drawing need no capability beyond `ui`. An `hs` function that acts needs the plugin's capability
@@ -2385,6 +2458,9 @@ faces = on                ; button faces (default on)
 [abilities]
 autoskill = on            ; the Ability Book's autoskill (default on). Off: its switch is greyed out and a
                           ; running autoskill stops
+
+[camping]
+client_fast_camp = on     ; allow the client's built-in Fast Camp shortcut (default on)
 
 [map]
 vanilla = off            ; only the map background, without labels, marks, routes or overlays (default off).

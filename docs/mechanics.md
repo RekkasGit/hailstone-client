@@ -1427,13 +1427,21 @@ The setting is on by default and saved in `hailstone.ini` as `mouse.right_click_
 Options > General > Interface. In Gamepad it is under Options > Interface and applies to the mouse. The controller's
 Interact button and the `/click right target` command keep their existing interactions.
 
+A mouse right click on a corpse considers it when looting cannot start locally, such as when it is out of range or
+another loot session is active, as RoF2 does: CEverQuest::RightClickedOnPlayer @0x536d80 falls through to
+Cmd_consider when LootCorpse @0x536720 returns 0. The server replies in chat with the remaining decay time and, for a
+player corpse, resurrection information. A click that sends a loot request continues through the normal loot flow,
+and a loot request the server refuses does not consider. **Right-Click Corpse Consider** (saved as
+`mouse.right_click_corpse_consider`, on by default, in the same menus) switches this off; only that switch is
+Hailstone's.
+
 RoF2 has no such switch: its right click always ends in a consider when nothing else took the click, so the switch
 is Hailstone's. RoF2 also considers in cases this client does not yet:
 
 - a right click on a player that is not a trader considers them, then sends the inspect request when `/toggleinspect`
   is on (this client opens the player menu or inspects);
-- an interaction that fails (a merchant or banker out of range or already open, a guildmaster even after training
-  opens, a corpse the loot request refuses) falls through to the consider;
+- an interaction that fails (a merchant or banker out of range or already open, or a guildmaster even after training
+  opens) falls through to the consider;
 - the USE key goes through the same function with a range check (consider within 20, else eqstr 0x7c); the gamepad's
   Interact and `/click right target` here do not consider.
 
@@ -1572,6 +1580,8 @@ camps to the desktop again once the next zone shows. A camp the player ended is 
 Enhancement (option `fast_camp`, hailstone.ini `game.fast_camp`, Options > General "Fast Camp", off by default):
 OP_Logout follows OP_Camp at once. A stock EQEmu zone ends a camp cleanly only after its 29 s timer (a GM's at once);
 earlier is a disconnect, leaving the character link dead for `Zone:ClientLinkdeadMS` (90 s by default).
+Servers can suppress the shortcut with `[camping] client_fast_camp = off`, or a server add-on can set
+`HAILSTONE_FLAG_BLOCK_CLIENT_FAST_CAMP` while active. The rule only governs the client's early logout.
 
 Deliberate difference (always on): a mounted player camps from the saddle without sitting; getting off cancels it
 (12683). The original refuses ("You must dismount and be sitting": 12291, or 12292 when sitting). Stock EQEmu's
@@ -1631,17 +1641,29 @@ A change of the player's AvatarHeight keeps its z (the feet move). At zone-in th
 OP_ZoneEntry record's, raised by 2 up to four times while outside the world's regions, else the zone's safe point.
 
 Remote spawns: a moving spawn in flymode 0 (or 3) is kept at floor + AvatarHeight; one at rest in flymode 0 settles
-onto a floor at most 5 below or above it (`WorldState::smooth`), so an NPC a poor server map leaves higher stays in the
-air (see "Grounding NPCs"). A flying or levitating spawn (flymode 1, 2, 4 or 5), moving or at rest, is only kept out
-of the floor: it stays at the height its updates give.
+onto a floor at most 5 below or above it (`WorldState::smooth`), so an NPC a poor server map leaves higher stays in
+the air (see "Grounding NPCs"). A flying or levitating spawn (flymode 1, 2 or 5), moving or at rest, is only kept out
+of the floor: it stays at the height its updates give, as the original's Step gives it no gravity (GetEnvCoefficients
+@0x8d09d0 takes gravity in flymode 0, or for a spawn whose +0x90 race check holds). Hailstone's choice: a floating one
+(flymode 4) is kept so too. The original's GetEnvCoefficients puts a mode-4 body's z at the physics manager's floor
+query from 10 under it (or its FloorHeight) at every Step, moving or not; what that answers for another spawn is not
+traced (docs/unknowns.md "Floating spawns").
 
 #### Stopping
 
 Another spawn steps on with its last update's SpeedRun and turn rate while the update is at most 12 s old
-(AdvanceSpawn). Hailstone's choice (docs/unknowns.md "A remote swimmer between updates"): a player whose body is in
-a liquid is stepped with that liquid's acceleration and friction, as the local body is, not the ground's, which ran a
-swimmer on about 8.5 times too fast between updates; an NPC keeps the ground's. A stand state of sitting (110), looting (105) or lying (115) clears both, so it slides to a stop.
+(AdvanceSpawn). A stand state of sitting (110), looting (105) or lying (115) clears both, so it slides to a stop.
 Checked: PlayerZoneClient::ChangePosition @0x5a0bc0's StopMoving.
+
+In a liquid, a player in fly mode 0, 2 or 5 is stepped with that liquid's acceleration and friction, as the local
+body is; with the ground's, a swimmer ran on about 8.5 times too fast between updates. An NPC keeps the ground's, and
+so does a player in fly mode 1, 3 or 4 (the air's, the same numbers). Checked: Step @0x8d11a0 calls
+GetEnvCoefficients @0x8d09d0 for every spawn; a body in fly mode 0 (+4, PlayerPhysics_SetFlyMode @0x8d0910) in a
+liquid takes the liquid's unless it is an NPC (type 1) for which vf9 @0x59dfe0 holds, and it holds for every spawn
+but the controlled player; levitating (2, 5), a player takes the liquid's and an NPC that is not a mount race the
+air's. Hailstone leaves out zone 222's own water (0.02 and 0.85 for BodyWet 5), a levitating mount-race NPC's liquid,
+and, as for every remote spawn, the run push's vertical part (sin(pitch) x SpeedRun, vf3 @0x8d2040): the vertical
+speed is left to the updates.
 
 The local player's body loses them the same way, and loses SpeedRun when a stun starts (the mount's too;
 `GameConnection::speed_stops`). Checked: CharacterZoneClient::StunMe @0x4432c0.

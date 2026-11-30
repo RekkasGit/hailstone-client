@@ -528,7 +528,8 @@ void GameConnection::update() {
     path_tick();
     save_tick();
     if (state_ == ConnectionState::Camping && camp_started_ != Clock::time_point{} &&
-        (fast_camp_ || Clock::now() - camp_started_ >= std::chrono::seconds(30))) {
+        (Clock::now() - camp_started_ >= std::chrono::seconds(30) ||
+         (fast_camp_ && !camp_client_fast_camp_blocked_ && !client_fast_camp_blocked()))) {
         // DoPassageOfTime ("I have completed camping"): OP_Logout, then up to 3 s for the zone to drop the link.
         // EQEmu's Handle_OP_Logout drops it at once (its OP_LogoutReply has no RoF2 opcode and is not sent).
         // fast_camp: at the first update after OP_Camp (not the original's; set_fast_camp).
@@ -754,9 +755,11 @@ void GameConnection::handle_world(const AppPacket& p) {
         // WorldAuthenticationHandler::OnRoutePacket: the rule set dword at +4 goes to 0xdcee70 (and 0xddfd2c), the
         // byte at +8 to 0xdcee74. Its readers: con levels, AllowedToAttack, casting, HitBySpell, resists, steal, bind
         // wound, invites, the death coin rule and the PvP windows.
+        // worldshortname (+0x24) goes to __ServerName (0xe15e10, 0x562f69): the chat log's and mail's server name.
         if (auto l = decode_log_server(p)) {
             pvp_rules_ = l->pvp;
             spell_scribe_allowed_ = l->spell_scribe;
+            server_short_name_ = l->world_short_name;
             log::info("world: PvP rule set {}", pvp_rules_);
         }
         break;
@@ -1283,7 +1286,7 @@ void GameConnection::finish_server_files() {
     maybe_request_client_spawn();
 }
 
-// A transient login reads access and command policy. A saved profile uses the full policy and keeps its folder for
+// A transient login reads access, command, TLO and camping policy. A saved profile uses the full policy and keeps its folder for
 // plugin settings (server_config_dir), including on a server without the Hailstone script.
 bool GameConnection::update_server_rules() {
     plugin::Rules rules;
@@ -1305,9 +1308,11 @@ bool GameConnection::update_server_rules() {
         else if (synced) {
             rules.commands = std::move(received.commands);
             rules.tlos = std::move(received.tlos);
+            rules.client_fast_camp = received.client_fast_camp;
         }
     }
-    const bool transient_policy = rules.commands.enabled || !rules.tlos.default_allow || !rules.tlos.block.empty();
+    const bool transient_policy = rules.commands.enabled || !rules.tlos.default_allow || !rules.tlos.block.empty() ||
+                                  !rules.client_fast_camp;
     log::info("server rules: {}", rules.configured ? std::format("{} ({} scripts and plugins of its own)", plugin::kServerCfgName,
                                                                  rules.server_files.size())
                                                    : std::string(transient_policy ? "client policy (transient login)"
@@ -1431,7 +1436,12 @@ void GameConnection::aggro_lock_toggle() {
 void GameConnection::finish_zone_in() {
     bool entered = state_ != ConnectionState::InZone;
     state_ = ConnectionState::InZone;
-    if (entered) last_position_send_ = options_.session.clock ? options_.session.clock() : Clock::now();
+    if (entered) {
+        last_position_send_ = options_.session.clock ? options_.session.clock() : Clock::now();
+        // The new zone has had no update from the player: a stop is not news there (send_stop_at_once), so zoning
+        // while running does not send one at once, ahead of the first update's interval.
+        last_sent_animation_ = 0;
+    }
     status_.clear();
     report_state_ = 1; // Cmd_report's 0xddf640, set at each zone-in (the 0x345d step)
     // ProcessGame's zone-in after a death (CEverQuest +0x39580, set by 0x531730): the death tip, once.

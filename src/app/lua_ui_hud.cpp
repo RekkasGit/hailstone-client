@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <ctime>
+#include <format>
 #include <iterator>
 #include <utility>
 #include <vector>
@@ -428,6 +429,24 @@ public:
             out.enabled = on;
             return;
         }
+        if (const int n = index_after(id, "Hailstone_PartyMember"); n >= 1 && n <= 5) {
+            const auto* member = other_member(c, n - 1);
+            if (!member) return;
+            const auto& world = c.world();
+            const auto* spawn = spawn_named(world, member->name);
+            const auto* player = world.player();
+            const float distance = spawn && player ? game::true_distance(spawn->position, player->position, 1.0f) : -1.0f;
+            const unsigned flags = (g.is_leader(member->name) ? 1u : 0u) |
+                                   ((member->merc || (spawn && spawn->mercenary)) ? 2u : 0u) |
+                                   (member->offline ? 4u : 0u) |
+                                   (spawn && spawn->linkdead ? 8u : 0u) |
+                                   (spawn && spawn->id == world.target_id ? 16u : 0u);
+            const bool detail = spawn && !spawn->anon;
+            // Class and level come from the visible spawn. The group packet may carry a placeholder level.
+            out.text = std::format("{},{},{},{:.1f},{}", detail ? spawn->class_id : 0, detail ? spawn->level : 0,
+                                   flags, distance, member->owner_name);
+            return;
+        }
         // CGroupWnd::UpdateDisplay for row n (1..5 = the n-th other member).
         static constexpr std::string_view kRows[] = {"HPLabel", "HPPercLabel", "PetGauge", "ManaGauge", "ManaLabel",
                                                      "ManaPercLabel", "STAGauge", "STALabel", "STAPercLabel",
@@ -729,6 +748,13 @@ public:
     // CCastingWnd::OnProcessFrame shows the window while the casting gauge has a value and hides it after.
     bool shown(UiHost& host) override { return host.in_game && ui_gauge(host, 7).value >= 0; }
     void set_shown(UiHost&, bool) override {}
+    void child(UiHost& host, std::string_view id, Child& out) override {
+        if (id != "Hailstone_CastTimeRemaining" || !host.in_game || !host.conn) return;
+        const auto& cast = host.conn->spell_state().casting;
+        if (!cast.casting() || cast.eta_ms == 0) return;
+        const std::int64_t remaining = cast.eta_ms - net::GameConnection::now_ms();
+        if (remaining >= 0) out.text = std::to_string(remaining);
+    }
 };
 
 // ---------------------------------------------------------------- HotButtonWnd..HotButtonWnd10 (CHotButtonWnd)

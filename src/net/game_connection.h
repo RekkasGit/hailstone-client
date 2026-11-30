@@ -1380,11 +1380,8 @@ public:
     const std::map<std::uint32_t, AltCurrency>& alt_currencies() const { return alt_currencies_; }
     // Reclaim (put_in): every item of the currency the player carries back into its count; the server takes them
     // from the worn, general and bag slots and the cursor (EQEmu Handle_OP_AltCurrencyReclaim's NukeItem). Else
-    // `count` of it out onto the cursor as items.
+    // `count` of it out onto the cursor as items. Sent for a listed currency only, with its entry's words.
     void alt_currency_reclaim(std::uint32_t currency, std::uint32_t count, bool put_in);
-    // How many of the currency's item (its stacks' counts added) the player carries where a reclaim takes them from:
-    // worn, the general slots and their bags, and the cursor.
-    std::uint32_t alt_currency_items_carried(std::uint32_t currency) const;
     // The inventory's Alt. Currency page: the currency picked in its list (0 none) and Display Missing (the ones at
     // 0 listed too). Kept here, not in the window, so a script's /notify picks and uses the same with or without a UI.
     std::uint32_t alt_currency_selected() const { return alt_currency_selected_; }
@@ -2022,7 +2019,7 @@ public:
         bool close_pending = false; // awaiting OP_LootComplete
         std::size_t pending_requests = 0; // OP_LootItem requests awaiting an answer, including individual loots
     };
-    void loot(std::uint32_t corpse_id);
+    bool loot(std::uint32_t corpse_id); // true if a loot session was started
     // CLootWnd::RequestLootSlot: a corpse slot onto the cursor (or auto looted); a no-drop item may ask first
     // (LootNoDrop, game/item_options.h); a stack on someone else's corpse asks how many (quantity_request(),
     // Shift / Ctrl as the quantity dialog takes them).
@@ -2865,6 +2862,7 @@ public:
     // a logout before that leaves the character link dead in the zone for Zone:ClientLinkdeadMS (90 s by default).
     void set_fast_camp(bool on) { fast_camp_ = on; }
     bool fast_camp() const { return fast_camp_; }
+    bool client_fast_camp_blocked() const;
     // A deliberate change (hailstone.ini `game.send_stop_at_once`, on by default; docs/mechanics.md "Stopping"): the
     // update that says the player stopped (its SpeedRun back to 0 from a moving one) goes out at once rather than at
     // the next 280 ms slot. Other clients step the player on at its last SpeedRun until an update says otherwise, so
@@ -3123,7 +3121,7 @@ public:
     // The built-in lists the address book shows beside its entries: "Guild" (the guild's other members) and "Group"
     // (the group's other members), when there are any.
     std::vector<game::MailAddressEntry> mail_builtin_lists() const;
-    // __ServerName: the chat login's short name, as mail addresses and the chat log's name carry it.
+    // __ServerName: the server's short name from OP_LogServer, as mail addresses and the chat log's name carry it.
     std::string mail_server() const;
     // Our own mail address ("SOE.EQ.<server>.<name>", the composition window's From).
     std::string mail_own_address() const { return game::mail_qualify_address(character_, mail_server()); }
@@ -3483,8 +3481,7 @@ private:
     std::function<bool(std::string_view, const std::string&)> client_commands_;
     std::string safelock_;
     std::filesystem::path chat_log_path_;
-    std::string chat_log_name_;     // the /log name ("eqlog"), for the path when the server's short name comes
-    std::string server_short_name_; // __ServerName, from OP_SetChatServer2 (chat_server_info_ is let go once used)
+    std::string server_short_name_; // __ServerName, OP_LogServer's worldshortname (+0x24)
     // Writes the log's lines on a thread of its own (net/chat_log.h); made at the first line.
     std::unique_ptr<ChatLogWriter> chat_log_;
     bool seconds_log_ = false;
@@ -4367,6 +4364,7 @@ private:
     void update_pet_presence();
 
     std::chrono::steady_clock::time_point camp_started_{};
+    bool camp_client_fast_camp_blocked_ = false;
     int camp_notices_ = 0;          // 12684 lines shown (one per 5 s)
     std::uint32_t camp_kind_ = 0;   // 0xdd2664 (Cmd_camp)
     std::optional<std::uint32_t> camped_out_;

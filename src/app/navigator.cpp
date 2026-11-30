@@ -6,6 +6,7 @@
 #include <ctime>
 #include <limits>
 #include <format>
+#include <iterator>
 #include <system_error>
 
 #include <imgui.h>
@@ -35,13 +36,17 @@ constexpr float kSpawnArriveHeight = 15.0f;
 constexpr float kStickStraight = 40.0f;
 // How far on along the path a swimmer aims its pitch (Navigator::swim_pitch).
 constexpr float kSwimAhead = 4.0f;
-// /afollow's view of the spawn's feet: where its last position update put it (Spawn::update_position), not where
-// the steps between updates moved it on (WorldState::smooth). Those land a moving spawn on the floor, so a
-// levitating one's trail would follow the ground, and they move a swimmer on at the ground's speed: seen in game,
-// up to 35 ahead of where it was, snapping back at each update, so the trail ran ahead of it and doubled back, and
-// one snap of more than kAFollowWarp was taken for a warp. Hailstone's choice.
+// /afollow's view of the spawn's feet. A player's is where its last position update put it (Spawn::update_position),
+// not where the steps between updates moved it on (WorldState::smooth): seen in game, before a swimmer was stepped
+// at the water's pace, those ran it up to 35 ahead of where it was and snapped it back at each update, so the trail
+// ran ahead of it and doubled back, and one snap of more than kAFollowWarp was taken for a warp. An NPC's (a pet's
+// too) is where it is drawn: EQEmu sends a moving NPC's update when it starts, when its speed changes, and otherwise
+// only every 5 s (MobMovementManager), so between updates the steps are where it is, and its updates alone would
+// jump the trail by up to a warp. A rider's (Spawn::on_vehicle) too: it is drawn following the boat, which its own
+// updates do not. Hailstone's choice.
 glm::vec3 afollow_feet(const game::Spawn& s) {
-    return s.update_position.value_or(s.position) - glm::vec3(0.0f, 0.0f, s.heights.avatar_height);
+    const glm::vec3 at = s.is_npc || s.on_vehicle != 0 ? s.position : s.update_position.value_or(s.position);
+    return at - glm::vec3(0.0f, 0.0f, s.heights.avatar_height);
 }
 // An unsticking strafe is held back when the floor this far to either side is more than kStrafeDrop under the feet
 // (looked for from kStrafeStepUp over them).
@@ -749,7 +754,6 @@ void Navigator::trace_frame(const Frame& f, const nav::SteerOutput& out) {
     trace_next_ = next;
     trace_strafe_ = out.strafe;
     trace_at_ = f.now;
-    constexpr float kDeg = 180.0f / 3.14159265f;
     // Local time, as E3's own chat stamps it.
     const auto wall = std::chrono::system_clock::now();
     const std::time_t tt = std::chrono::system_clock::to_time_t(wall);
@@ -781,6 +785,8 @@ void Navigator::trace_frame(const Frame& f, const nav::SteerOutput& out) {
     }
     if (walking) {
         static constexpr std::string_view kStates[] = {"idle", "moving", "arrived", "needs path", "failed"};
+        static_assert(std::size(kStates) == static_cast<std::size_t>(nav::FollowState::Failed) + 1,
+                      "a name for each FollowState");
         const glm::vec3& c = follower_.points()[next];
         const glm::vec3 along = follower_.ahead(f.feet, kSwimAhead);
         line += std::format(" | next={}/{} corner=({:.1f}, {:.1f}, {:.1f}) across={:.1f} dz={:.1f} wet={:d} "
@@ -790,7 +796,8 @@ void Navigator::trace_frame(const Frame& f, const nav::SteerOutput& out) {
                             kStates[static_cast<std::size_t>(follower_.state())], follower_.stuck() ? " stuck" : "");
     }
     line += std::format(" | steer active={:d} yaw={:.0f} pitch={} fwd={:d} vonly={:d} down={:d} jump={:d} strafe={}",
-                        out.active, out.yaw * kDeg, out.pitch ? std::format("{:.0f}", *out.pitch * kDeg) : "-",
+                        out.active, glm::degrees(out.yaw),
+                        out.pitch ? std::format("{:.0f}", glm::degrees(*out.pitch)) : "-",
                         out.forward, out.vertical_only, out.move_down, out.jump, out.strafe);
     log::info("{}", line);
 }

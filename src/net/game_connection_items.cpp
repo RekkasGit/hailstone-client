@@ -1158,19 +1158,19 @@ void GameConnection::apply_server_move(const MoveItem& m) {
 
 // ---------------------------------------------------------------- loot
 
-void GameConnection::loot(std::uint32_t corpse_id) {
+bool GameConnection::loot(std::uint32_t corpse_id) {
     // CEverQuest::LootCorpse @0x536720 (__do_loot, a right click on a corpse): a corpse (type above 1), not while
     // dead, an item request is pending or another corpse is open; beyond its AvatarHeight * 1.6 + 14 (PlayerDistance
     // with z scale 1.2) "You are too far away to loot that corpse." (colour 0xd); else OP_LootRequest.
-    if (state_ != ConnectionState::InZone || pstatus_.dead || loot_) return;
+    if (state_ != ConnectionState::InZone || pstatus_.dead || loot_) return false;
     auto it = world_.spawns.find(corpse_id);
-    if (it == world_.spawns.end() || !it->second.is_corpse) return;
+    if (it == world_.spawns.end() || !it->second.is_corpse) return false;
     const game::Spawn* me = world_.player();
-    if (!me) return;
+    if (!me) return false;
     glm::vec3 at = motion_known_ ? position_ : me->position;
     if (game::player_distance(&it->second.position, &at, 1.2f) > it->second.heights.avatar_height * 1.6f + 14.0f) {
         system(12390, {}, 0xd);
-        return;
+        return false;
     }
     loot_session_generation_ = core::next_process_identity();
     extension_loot_all_ = false;
@@ -1182,6 +1182,7 @@ void GameConnection::loot(std::uint32_t corpse_id) {
     loot_all_deferred_ = false;
     loot_close_on_complete_ = false;
     send_zone(encode_loot_request(corpse_id));
+    return true;
 }
 
 void GameConnection::loot_failed(std::uint32_t eqstr) {

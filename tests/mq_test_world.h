@@ -5,6 +5,7 @@
 // Selo's Accelerando, Holy Armor and a discipline, 4498, for the NMS and Triune plugins' timer tables), and two AA
 // names in dbstr_us.txt (9001 Innate Strength, 9002 Mystical Shielding).
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -49,6 +50,7 @@ struct GameConnectionTestAccess {
     static void expire_tracking_request(GameConnection& c) {
         c.tracking_request_at_ = GameConnection::now_ms() - 10001; c.maintain_tracking();
     }
+    static void expire_camp(GameConnection& c) { c.camp_started_ -= std::chrono::seconds(30); }
     static bool has_tracking_request(const GameConnection& c) { return c.tracking_request_.has_value(); }
     static const game::mechanics::GameTables& tables(const GameConnection& c) { return c.tables(); }
     static void replace_spawn(GameConnection& c, const Spawn& spawn) { c.apply_spawn(spawn); }

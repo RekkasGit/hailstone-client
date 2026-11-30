@@ -1,6 +1,7 @@
 // The Alt. Currency page's Reclaim (app/lua_ui_items.cpp alt_currency_reclaim_button), against the mock server: with
-// a currency picked it puts every item of it the player carries back, not only one on the cursor. It sends one
-// OP_AltCurrencyReclaim with the flag set, and the server takes them all (EQEmu Handle_OP_AltCurrencyReclaim).
+// a currency that has an item picked it puts every item of it the player carries back, not only one on the cursor.
+// It sends one OP_AltCurrencyReclaim with the flag set, and the server takes them all (EQEmu
+// Handle_OP_AltCurrencyReclaim).
 #include <doctest/doctest.h>
 
 #include <cstdint>
@@ -58,15 +59,14 @@ TEST_CASE("Alt. currency Reclaim: every carried item of the picked currency, not
     REQUIRE(rig.to_zone());
     REQUIRE_FALSE(conn.inventory().cursor());
 
-    // 31 (Doubloons, 7 carried as items) and 32 (none carried), both held
-    std::vector<net::AltCurrencyEntry> entries{{31, kDoubloon, 1500, 1000, true}, {32, 22001, 1501, 500, true}};
+    // 31 (Doubloons, 7 carried as items) and 32 (none carried) have items, 33 has none (item id 0); all three held
+    std::vector<net::AltCurrencyEntry> entries{
+        {31, kDoubloon, 1500, 1000, true}, {32, 22001, 1501, 500, true}, {33, 0, 1502, 20, true}};
     rig.server.zone.send_reliable(net::encode_alt_currency_populate(entries));
     rig.server.zone.send_reliable(net::encode_alt_currency_update({31, 4}));
     rig.server.zone.send_reliable(net::encode_alt_currency_update({32, 9}));
-    REQUIRE(rig.until([&] { return conn.alt_currency_list().size() == 2; }));
-    CHECK(conn.alt_currency_items_carried(31) == 7);
-    CHECK(conn.alt_currency_items_carried(32) == 0);
-    CHECK(conn.alt_currency_items_carried(99) == 0); // not a currency
+    rig.server.zone.send_reliable(net::encode_alt_currency_update({33, 2}));
+    REQUIRE(rig.until([&] { return conn.alt_currency_list().size() == 3; }));
 
     app::UiHost host;
     host.in_game = host.ui_ready = true;
@@ -82,12 +82,15 @@ TEST_CASE("Alt. currency Reclaim: every carried item of the picked currency, not
     const std::string enabled = "return (hs.ChildState(" + inv_wnd + ", 'AltCurr_ReclaimButton'))";
 
     CHECK(run(L, enabled) == "false"); // none picked
-    // 32: none of its items carried, so Reclaim is off and a press sends nothing
-    CHECK(run(L, "return hs.ListClick(" + inv_wnd + ", " + list + ", 1, 'left')") == "true");
+    // 33: no item, so Reclaim is off (CInventoryWnd 0x690100) and a press sends nothing
+    CHECK(run(L, "return hs.ListClick(" + inv_wnd + ", " + list + ", 2, 'left')") == "true");
     CHECK(run(L, enabled) == "false");
     run(L, reclaim); // the window takes the click (ClickChild's true) but sends nothing; checked below
+    // 32: on with none of its items carried, as the original's
+    CHECK(run(L, "return hs.ListClick(" + inv_wnd + ", " + list + ", 1, 'left')") == "true");
+    CHECK(run(L, enabled) == "true");
 
-    // 31: on with nothing on the cursor, since its items are in the packs and a bag
+    // 31: on with nothing on the cursor, its items in the packs and a bag
     CHECK(run(L, "return hs.ListClick(" + inv_wnd + ", " + list + ", 0, 'left')") == "true");
     CHECK(run(L, enabled) == "true");
     CHECK(run(L, "return " + reclaim) == "true");
@@ -99,9 +102,9 @@ TEST_CASE("Alt. currency Reclaim: every carried item of the picked currency, not
             break;
         }
     REQUIRE(sent);
-    // {currency 31, 0, count 0, flag 1}: the reclaim of everything carried, the first and only one sent (32's
-    // refused press sent nothing ahead of it)
-    CHECK(bytes_of(*sent) == std::vector<std::uint8_t>{31, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0});
+    // {currency 31, the entry's second word 1, count 0, flag 1} (Send_OP_AltCurrencyReclaim_00690820): the reclaim
+    // of everything carried, the first and only one sent (33's refused press sent nothing ahead of it)
+    CHECK(bytes_of(*sent) == std::vector<std::uint8_t>{31, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0});
     lua_close(L);
     ImGui::DestroyContext(ctx);
 }

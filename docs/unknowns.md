@@ -353,18 +353,16 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 
 ## Movement and collision
 
-- **A remote swimmer between updates.** `player`
-  - Was: `step_remote_spawn` stepped every remote spawn with the ground's acceleration and friction (0.8, 0.625). A
-    swimmer's SpeedRun is sized for the water's (0.02 to 0.025, 0.9 to 0.94), so it was moved on about 8.5 times too
-    fast: seen in game (`/afollow debug`), up to 35 ahead of where it was, snapping back at each update.
-  - Now (Hailstone's choice, the safest found): a player whose body is in a liquid (BodyWet 5 to 10) is stepped with
-    that liquid's coefficients, as the local body is. NPCs keep the ground's: EQEmu works out their animation field
-    for the ground. The swim-zone coefficients (0.02, 0.85) and the push's pitch are not taken: the update carries no
-    pitch, and the horizontal push is the whole SpeedRun.
-  - Unknown: what the original's Step takes for another spawn that swims (GetEnvCoefficients for a remote body, a swim
-    zone, an NPC in water).
-  - Settles it: the analysis of Step for a remote spawn in a water region, or a capture of a swimmer seen by the
-    original client. `/afollow` does not depend on it (its trail is the updates' places).
+- **Floating spawns (fly mode 4).** `player`
+  - Now (Hailstone's choice): another spawn in fly mode 4 is kept at the height its updates give, moving or at rest,
+    and only kept out of the floor (`WorldState::smooth`), as a flying or levitating one is.
+  - Known: GetEnvCoefficients @0x8d09d0, for a body not in fly mode 0, sets the position's z to the physics manager's
+    +0x14 at (y, x, z - 10, or FloorHeight when that is lower) whenever it finds a floor, at every Step @0x8d11a0.
+    The local player's reading (`get_env_coefficients`) takes that answer as the floor itself.
+  - Unknown: what +0x14 answers relative to the spawn's z (a floor, or a height over it), so how high the original
+    draws a floating spawn.
+  - Settle: the analysis of the physics manager's +0x14, or a floating NPC (EQEmu's GravityBehavior 4) watched in
+    the original client.
 - **Collision radius.** `player`
   - Now: collision sweeps and the ceiling query use a stand-in radius (0.475 x avatar height, 1.78 for a human).
   - Static inspection of the native actor callback resolves an explicit volume override, or a model radius with stored
@@ -728,16 +726,6 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - Settle: the server's assets bringing RoF2's `eqstr_us.txt`. Open: whether to refuse a live file's reworded ids instead.
 
 ## Items, inventory and commerce
-
-- **Alt. Currency Reclaim.** `trace`
-  - Now: Reclaim with a currency picked sends one OP_AltCurrencyReclaim with flag 1, and the server takes every item of
-    that currency worn, in the packs and bags or on the cursor (EQEmu Handle_OP_AltCurrencyReclaim's NukeItem). The
-    button is enabled while at least one such item is carried, not only one on the cursor
-    (`GameConnection::alt_currency_items_carried`).
-  - Unknown: CInventoryWnd's own enabling test for AltCurr_ReclaimButton, and whether the original sends anything
-    else with it (the packet's second word, the count). The analysis of the original was not at hand to check.
-  - Settle: CInventoryWnd's Alt. Currency page update and its Reclaim notification read in the RoF2 client, or a
-    capture of the original's press with the currency's items in a bag and nothing on the cursor.
 
 - **A tradeskill window whose bag left its slot.** `player`
   - Now: a tradeskill window showing a bag closes once the slot no longer holds that bag (picked up or swapped), as

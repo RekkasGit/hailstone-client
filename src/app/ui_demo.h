@@ -21,7 +21,7 @@ namespace hailstone::ui { class UiTextures; }
 namespace hailstone::app {
 
 enum class DemoScreen { Login, Servers, Characters, NoCharacters, Loading, InGame, Items,
-                        ClientChat, ClientChatExpanded, HotbarManager };
+                        ClientChat, ClientChatExpanded, HotbarManager, UnitFrames };
 
 // Parses the --ui-demo screen names.
 bool parse_demo_screen(std::string_view name, DemoScreen& out);

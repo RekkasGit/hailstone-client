@@ -755,6 +755,19 @@ TEST_CASE("Lua plugin: map policy requires UI and malformed plain fields abstain
     CHECK(h.chain.empty());CHECK(h.printed_part("ui"));
 }
 
+TEST_CASE("Lua plugin: block_fast_camp turns the client's Fast Camp off while the script is active") {
+    Host h;
+    net::GameConnection& c = *h.world.conn;
+    h.write("camp.lua", "local hs = require('hailstone')\nhs.set_flag('block_fast_camp')\n");
+    REQUIRE(h.scripts->run("camp", {}));
+    h.scripts->pulse();
+    CHECK(h.chain.block_client_fast_camp(c));
+    CHECK_FALSE(h.chain.solo_adventure(c));
+    REQUIRE(h.scripts->stop("camp"));
+    h.scripts->pulse();
+    CHECK_FALSE(h.chain.block_client_fast_camp(c));
+}
+
 TEST_CASE("Lua plugin: the hailstone module's extension, packets, UI and readers; it stays after its main chunk") {
     Host h;
     net::GameConnection& c = *h.world.conn;

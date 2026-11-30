@@ -387,23 +387,28 @@ TEST_CASE("option commands: the chat log is eqlog_<character>_<server>.txt, writ
     };
     A::ticket(c).server_name = "Test Server"; // the character's folder needs a server
     A::client_options(c).set(ClientOption::Log, 1);
+    // Hailstone: a server that sent no short name gets the login's server name in its place.
     A::open_chat_log(c, "eqlog");
     REQUIRE(c.chat_logging());
-    // The original's name, which log parsers read the player and the server from; the login's server name until
-    // the chat server's packet brings the short name.
     CHECK(c.chat_log_path().filename() == "eqlog_Tester_Test Server.txt");
-    const std::filesystem::path before = c.chat_log_path();
-    A::chat(c, "before the short name");
-    A::flush_chat_log(c);
-    CHECK(read(before).ends_with("] before the short name\n"));
 
-    const std::string chat = "127.0.0.1,7778,testsrv.Tester,S0000ABCD";
+    // The original's name, which log parsers read the player and the server from. The server is __ServerName,
+    // OP_LogServer's worldshortname (+36, OnRoutePacket 0x562f69), which comes before a character is chosen, so the
+    // log has it from the start.
+    net::AppPacket log_server(net::to_wire(net::Op::LogServer), std::vector<std::byte>(560));
+    const std::string short_name = "testsrv";
+    for (std::size_t i = 0; i < short_name.size(); ++i) log_server.data[36 + i] = static_cast<std::byte>(short_name[i]);
+    c.receive_world_packet_for_test(log_server);
+    A::open_chat_log(c, "eqlog");
+    CHECK(c.chat_log_path().filename() == "eqlog_Tester_testsrv.txt");
+    const std::filesystem::path log = c.chat_log_path();
+    // OP_SetChatServer2's name is the chat login's only (Handle_OP_SetChatServer2 @0x4b82b0): the log stays put.
+    const std::string chat = "127.0.0.1,7778,othersrv.Tester,S0000ABCD";
     net::AppPacket packet(net::to_wire(net::Op::SetChatServer2), {});
     for (char ch : chat) packet.data.push_back(static_cast<std::byte>(ch));
     packet.data.push_back(std::byte{0});
     c.receive_world_packet_for_test(packet);
-    CHECK(c.chat_log_path().filename() == "eqlog_Tester_testsrv.txt");
-    const std::filesystem::path log = c.chat_log_path();
+    CHECK(c.chat_log_path() == log);
 
     A::chat(c, "first line");
     A::chat(c, "second line");
@@ -414,7 +419,6 @@ TEST_CASE("option commands: the chat log is eqlog_<character>_<server>.txt, writ
     std::string text = read(log);
     CHECK(text.find("] first line\n") != std::string::npos);
     CHECK(text.ends_with("] second line\n"));
-    CHECK(read(before).find("first line") == std::string::npos);
     A::chat(c, "third line");
     A::flush_chat_log(c);
     CHECK(A::chat_log_stream(c) == stream); // the same open file, not one per line

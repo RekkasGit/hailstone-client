@@ -585,6 +585,11 @@ API 1.13 adds:
   bard's repeating song after the initial cast, or nil during the initial cast, after the song ends and outside the
   zone. The spell-bar refresh confirms that the song pulses; when the server sends none, the client goes by the cast
   ETA for an eligible song it still tracks.
+- For the Unit Frame Manager (docs/plugins.md "Unit Frame Manager"): `ui.managed_frame_register(id, descriptor)`,
+  `ui.managed_frame_unregister(id)` and `ui.managed_frames()` (an add-on's own frames in the manager);
+  `ui.managed_frame_settings(id)` (the player's choices for one); `ui.managed_frame_set_settings(key, values)` (the
+  built-in interface only); `ui.managed_frame_publish_rect(id, x, y, width, height)` and
+  `ui.managed_frame_rect(key)` (a drawn frame's rectangle, for another to attach to).
 
 Check `API.version.minor >= 13` (or feature-check the method) before relying on them.
 
