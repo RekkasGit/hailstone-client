@@ -11,7 +11,7 @@ local active, focusOnOpen, hudFrame = false, false, -2
 local bar, slot, page, bank = 1, 1, 1, 1
 local lastPointer, lastFocus = {}, {}
 local cached = {}
-for i = 1, 12 do cached[i] = {} end
+for i = 1, 12 do cached[i] = Layout.slotRecord() end
 local captureRecord, readout, owners, seen = {}, {}, {}, {}
 local conflictKey, conflictMessage
 
@@ -27,7 +27,7 @@ local hover = { 0.16, 0.22, 0.29, 1 }
 
 local function labelFor(index)
   local sourceBar, sourcePage, sourceSlot = Actions.source(bar, page, index)
-  local info = API.hotbars.PageInfo(sourceBar or bar, sourcePage or page, sourceSlot or index, cached[index])
+  local info = API.hotbars.PageInfo(sourceBar or bar, sourcePage or page, sourceSlot or index, Layout.prepareSlot(cached[index]))
   if not info or info.kind == "empty" then return "Empty" end
   if not info.label or info.label == "" then return "Unnamed action" end
   return info.label
@@ -97,13 +97,13 @@ function B.hover(index, button, pointer, clicked)
   chooseTile("hud", index, button, pointer, clicked, hudFrame)
 end
 
--- The slot's key text; nil when the host gives no bindings (a pack built on Modern runs untrusted: the binding calls
--- are the built-in interface's alone), so the bar falls back to the window's own key text.
+-- The slot's key text. On the ordinary bars, use the alternate only if the primary is empty. A requested bank
+-- shows just that assignment. Nil tells an untrusted pack to use the stock window's key text.
 function B.key(index, button, bindingBank)
   if not Host then return nil end
   local primary, alternate = Host("read", index, button)
   if primary == nil then return nil end
-  if bindingBank == 2 then return alternate or "" end
+  if bindingBank == 2 or (bindingBank == nil and primary == "") then return alternate or "" end
   return primary
 end
 

@@ -289,6 +289,77 @@ TEST_CASE("UI packs (modern): warmed hot bars and the manager keep Lua allocatio
     measure("bindings");
 }
 
+TEST_CASE("UI packs (modern): switching warmed hotbar pages keeps slot records and reads both key banks once") {
+    test::ScratchDir scratch("ui_pack_hotbar_active_paging");
+    const auto dir = scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern", dir / "modern", fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ctx(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+
+    game::HotButtonStore store;
+    Session s(dir, "modern");
+    s.host.hot_buttons = &store;
+    s.lua.set_entry_scripts({"hotbuttons.lua"});
+    s.api.show("HotButtonWnd", true);
+    auto spells = std::make_shared<game::SpellTable>();
+    std::string line = "301^Hotbar test spell";
+    for (int i = 2; i < 237; ++i) line += "^0";
+    REQUIRE(spells->parse(line) == 1);
+    s.conn.set_spell_table_for_test(spells);
+    s.conn.receive_zone_packet_for_test(net::encode(net::MemorizeSpell{0, 301, net::kMemMemorize, 0}));
+    REQUIRE(s.conn.spell_state().gems[0].spell == 301);
+    store.social(0).name = "Alternate social";
+    for (int slot = 0; slot < game::kHotButtons; ++slot) {
+        store.at(0, 0, slot) = {game::HotButtonType::SpellGem, 0, -1, -1, "", 0, "Hotbar test spell"};
+        store.at(0, 1, slot) = {game::HotButtonType::Social, 0, -1, -1, "", 0, "Alternate social"};
+    }
+    store.set_paging_rules(0, {0, {1, -1, -1, -1, -1}});
+    auto* L = s.lua.state();
+    REQUIRE(luaL_dostring(L, R"lua(
+        keyReads, alternateLegends = 0, 0
+        local text = ui.DrawText
+        hs.HotbarBindings = function(op)
+            if op == 'read' then
+                keyReads = keyReads + 1
+                return '', 'Shift+E'
+            end
+        end
+        ui.DrawText = function(x, y, r, g, b, a, label, ...)
+            if label == 'S+E' then alternateLegends = alternateLegends + 1 end
+            return text(x, y, r, g, b, a, label, ...)
+        end
+    )lua") == LUA_OK);
+    auto step = [&](int frame) {
+        store.set_paging_context({frame % 2 != 0});
+        s.frames(1);
+    };
+    for (int frame = 0; frame < 60; ++frame) step(frame);
+    lua_pushinteger(L, 0);
+    lua_setglobal(L, "keyReads");
+    lua_pushinteger(L, 0);
+    lua_setglobal(L, "alternateLegends");
+
+    namespace sections = core::frame_sections;
+    sections::take();
+    sections::take_bytes();
+    constexpr int samples = 60;
+    for (int frame = 0; frame < samples; ++frame) step(frame);
+    for (const auto& error : s.lua.load_status().errors) MESSAGE(error);
+    REQUIRE(s.lua.load_status().errors.empty());
+    lua_getglobal(L, "keyReads");
+    CHECK(lua_tointeger(L, -1) == game::kHotButtons * samples);
+    lua_getglobal(L, "alternateLegends");
+    CHECK(lua_tointeger(L, -1) >= game::kHotButtons * samples);
+    lua_pop(L, 2);
+    const auto rows = sections::take_bytes();
+    sections::take();
+    const auto bar = std::ranges::find_if(rows, [](const auto& row) { return std::string_view(row.first) == "Lua window Hotbuttons"; });
+    REQUIRE(bar != rows.end());
+    CHECK(bar->second < 128 * samples);
+}
+
 TEST_CASE("UI packs: clicking the target of target health bar requests and applies the new target") {
     using namespace std::chrono_literals;
 

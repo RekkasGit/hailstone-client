@@ -348,23 +348,23 @@ local function bar(index)
       local dx, dy = layout.cell(g, i, config.flipSlots, config.flipRows)
       local bx, by = x + dx * s, y + dy * s
       local info, sourceBar
+      local into = layout.prepareSlot(t)
       if state.mode and API.hotbars.PageInfo then
         local sourcePage, sourceSlot
         sourceBar, sourcePage, sourceSlot = actions.source(index, page, i)
         if sourceBar or binding then
-          info = API.hotbars.PageInfo(sourceBar or index, sourcePage or page, sourceSlot or i, t.info)
+          info = API.hotbars.PageInfo(sourceBar or index, sourcePage or page, sourceSlot or i, into)
         end
       end
-      if not info then info = API.hotbars.Info(window, id, t.info) end
+      if not info then info = API.hotbars.Info(window, id, into) end
       local key
       if binding or config.keys then
         if binds.key then
-          key = binds.key(index, i, bindBank or 1)
-          if not binding and key == "" then key = binds.key(index, i, 2) end
+          key = binds.key(index, i, bindBank)
         end
         if key == nil then key = API.windows.Text(window, id) end
       end
-      tiles.tile(t, info, config, bx, by, sz, s, key, settings.rangeCue, placing or (binding and bindSlot == i))
+      tiles.tile(t, info, config, page, bx, by, sz, s, key, settings.rangeCue, placing or (binding and bindSlot == i))
 
       if binding then
         local clicked = hitSlot(i, bx, by, sz, true)

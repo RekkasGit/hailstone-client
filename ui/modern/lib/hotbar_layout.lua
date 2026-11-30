@@ -1,9 +1,21 @@
--- Shared geometry for the Modern HUD and the Hotbar Manager preview.
+-- Shared views and geometry for the Modern HUD and the Hotbar Manager.
 if modernHotbarLayout then return modernHotbarLayout end
 local API = hs.UI
 local L = {}
 local lastPosition = {}
 local DEFAULT_COUNT = 12
+
+function L.slotRecord()
+  return { info = {}, tint = {}, faceColor = {} }
+end
+
+-- The host clears these fields on a slot that does not use them. Keep the arrays with the caller so the next spell
+-- or social can fill them again, and let the host still return nil for an absent field.
+function L.prepareSlot(record)
+  local info = record.info
+  info.tint, info.color = record.tint, record.faceColor
+  return info
+end
 
 function L.window(index)
   return index == 1 and "HotButtonWnd" or "HotButtonWnd" .. index
