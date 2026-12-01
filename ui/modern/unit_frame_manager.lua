@@ -1090,13 +1090,23 @@ local function stacked(frames, query, s, height)
 end
 
 local rawSearch, normalizedSearch
+-- The selected add-on frame's settings section. ListActions builds fresh tables, so its answer is kept until the
+-- selected frame or the managed frames' registry revision moves (an add-on's settings section registered or
+-- retired moves it too), or drawing the page found nothing to draw (addonStale).
+local addonFrame, addonRegistry, addonContext
 local function addonSettings(frame)
-  if type(ui.managed_frame_take_open) ~= "function" or not UF.IsAddon(frame) or
+  if not UF.IsAddon(frame) or type(ui.managed_frame_take_open) ~= "function" or
+      type(ui.managed_frame_revision) ~= "function" or
       not API.Supports or not API.Supports("extensions", "ListActions") then return nil end
+  local registry = ui.managed_frame_revision()
+  if addonFrame == frame and addonRegistry == registry then return addonContext end
+  addonFrame, addonRegistry, addonContext = frame, registry, nil
   local context = { frame = frame }
   local sections = API.extensions.ListActions(settingsWindow, settingsSection, context).sections
-  if sections[1] and sections[1].enabled then return context end
+  if sections[1] and sections[1].enabled then addonContext = context end
+  return addonContext
 end
+local function addonStale() addonFrame, addonRegistry, addonContext = nil, nil, nil end
 
 local function draw(s, requested)
   local frames = UF.Frames()
@@ -1128,7 +1138,7 @@ local function draw(s, requested)
 
   if E.mode == addonMode then
     ui.Text(frameLabel(E.frame))
-    API.extensions.DrawSection(settingsWindow, settingsSection, "after", addon)
+    if API.extensions.DrawSection(settingsWindow, settingsSection, "after", addon) == 0 then addonStale() end
     return
   end
 

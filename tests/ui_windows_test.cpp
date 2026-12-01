@@ -1255,6 +1255,61 @@ TEST_CASE("Unit Frame Manager: an add-on settings page opens only for its owning
     CHECK(r.lua->run_for_test(first_owner, "return not ui.managed_frame_open('fixture')") == "true");
 }
 
+namespace {
+// A Unit Frame Manager with one add-on frame, "fixture", whose settings section counts its draws (paints) and keeps
+// its handle (handle). The pack counts ui.SetNextWindowFocus and ListActions calls (focusCalls, listCalls) and reads
+// the world through `inGame`.
+struct SettingsAddonRig {
+    RolePackRig r{"modern", {"unit_frame_manager.lua"}};
+    static constexpr auto owner = "plugin:settings-addon";
+    SettingsAddonRig() {
+        const auto folder = r.scratch.path() / "settings-addon";
+        fs::create_directory(folder);
+        constexpr auto floor = plugin::kCapRead | plugin::kCapUi;
+        r.t.host.plugin_caps = [](std::string_view) { return floor; };
+        r.lua->set_caller_scope([](std::string_view tag) {
+            return std::make_shared<plugin::CallerScope>(std::uint32_t{floor}, tag);
+        });
+        std::ofstream(folder / "editor.lua") << R"lua(
+          assert(ui.managed_frame_register('fixture', {title = 'Editor Fixture', kind = 'unit'}))
+          handle = assert(hs.UI.extensions.RegisterSection('UnitFrameManager', 'addon.settings', 'after', 'fixture',
+            function() paints = (paints or 0) + 1 end))
+        )lua";
+        r.lua->set_folders({{owner, folder}});
+        REQUIRE(r.run(R"lua(
+          inGame, focusCalls, listCalls = true, 0, 0
+          hs.InGame = function() return inGame end
+          local list = hs.ExtensionListActions
+          hs.ExtensionListActions = function(...) listCalls = listCalls + 1; return list(...) end
+          local focus = ui.SetNextWindowFocus
+          ui.SetNextWindowFocus = function(...) focusCalls = focusCalls + 1; return focus(...) end
+          return true
+        )lua") == "true");
+    }
+    std::string addon(const char* code) { return r.lua->run_for_test(owner, code); }
+};
+} // namespace
+
+TEST_CASE("Unit Frame Manager: an add-on's settings page is listed again only when its sections change") {
+    SettingsAddonRig a;
+    auto& r = a.r;
+    r.frames(1);
+    REQUIRE(a.addon("return ui.managed_frame_open('fixture')") == "true");
+    r.frames(2);
+    REQUIRE(r.run("return dofile('lib/unit_frames.lua').editor.mode == 'Add-on Settings'") == "true");
+
+    // The page stays drawn without listing the sections again.
+    REQUIRE(r.run("listCalls = 0; return true") == "true");
+    r.frames(4);
+    CHECK(r.run("return listCalls == 0") == "true");
+    CHECK(a.addon("return paints == 6") == "true");
+
+    // Retiring the section is seen without a frame change: the page goes and the manager returns to Design.
+    REQUIRE(a.addon("return hs.UI.extensions.Remove(handle)") == "true");
+    r.frames(1);
+    CHECK(r.run("return dofile('lib/unit_frames.lua').editor.mode == 'Design' and listCalls == 1") == "true");
+}
+
 TEST_CASE("Unit Frame Manager: new presets preserve each frame's available readouts") {
     RolePackRig r("modern", {"unit_frame_manager.lua"});
     CHECK(r.run(R"lua(

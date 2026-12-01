@@ -154,6 +154,9 @@ public:
     // whoever calls it. A pack window a plugin's draws (ui.base_window) runs as the plugin.
     static std::string_view caller_tag();
     // Match a registered frame's pack-facing key to the add-on and its local ID.
+    // Moves ui.managed_frame_revision's registry revision: something the Unit Frame Manager lists for the managed
+    // frames changed outside their registrations (an add-on's settings section registered or retired).
+    static void managed_frames_changed(lua_State* L);
     static bool matches_managed_frame(lua_State* L, std::string_view key, std::string_view owner, std::string_view id);
     // While it lives, the code runs as the client itself (caller_tag() ""), whatever folder called in: for a client
     // pass that runs add-ons' retained callbacks from its own drawing (the map overlays, app/lua_ui_map_overlay.cpp),

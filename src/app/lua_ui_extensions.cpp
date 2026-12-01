@@ -96,6 +96,8 @@ bool ready(lua_State* L, const Entry& e) {
     return permitted;
 }
 void retire(lua_State* L, Entry& e, int state = lua_upvalueindex(1)) {
+    // The Unit Frame Manager keeps which add-on frames have a settings page until the managed frames' revision moves.
+    if (e.active && managed_settings_point(e.window, e.section)) ui::lua::LuaUi::managed_frames_changed(L);
     e.active = false;
     if (e.callback) {
         lua_getiuservalue(L, state, 1);
@@ -284,6 +286,7 @@ int Register(lua_State* L, bool action) {
     lua_getiuservalue(L, lua_upvalueindex(1), 1);
     lua_pushvalue(L, callbackAt); lua_rawseti(L, -2, e.callback); lua_pop(L, 1);
     r.entries.push_back(call.entry); // capacity is reserved; the callback table has a bounded preallocated array
+    if (managed_settings_point(window, section)) ui::lua::LuaUi::managed_frames_changed(L);
     lua_pushlstring(L, e.handle.data(), e.handle.size()); return 1;
 }
 int RegisterAction(lua_State* L) { return Register(L, true); }

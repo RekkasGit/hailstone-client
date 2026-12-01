@@ -2358,6 +2358,7 @@ void LuaUi::set_limits_for_test(std::size_t memory, std::chrono::milliseconds pa
 
 std::string_view LuaUi::drawing_window() { return g_drawing; }
 std::string_view LuaUi::caller_tag() { return g_caller_tag; }
+void LuaUi::managed_frames_changed(lua_State* L) { ++Impl::of(L).managed_frame_revision; }
 bool LuaUi::matches_managed_frame(lua_State* L, std::string_view key, std::string_view owner, std::string_view id) {
     const auto& frames = Impl::of(L).managed_frames;
     const auto frame = frames.find(key);
