@@ -2096,6 +2096,56 @@ TEST_CASE("M2 spell effects: a mesh layer's texture repeats as its M2 texture's 
     CHECK(particles.definitions()[1].wrap == 0);
 }
 
+TEST_CASE("M2: billboard bones turn to the camera, keeping their size and their pivot's place") {
+    M2Model m;
+    m.bones.resize(2);
+    m.bones[0].flags = 0x8; // spherical
+    m.bones[0].pivot = glm::vec3(1, 2, 3);
+    m.bones[1].flags = 0x40; // about its z
+    m.bones[1].pivot = glm::vec3(1, 2, 3);
+    auto near = [](const glm::vec3& a, const glm::vec3& b) { return glm::length(a - b) < 1e-4f; };
+
+    // Not given a camera: as they are.
+    CHECK(m2_pose(m, 0, 0)[0] == glm::mat4(1.0f));
+
+    // Seen from +y, level: x towards the eye, y to its right (-x), z up.
+    const glm::mat4 level = glm::lookAtRH(glm::vec3(0, 10, 0), glm::vec3(0), glm::vec3(0, 0, 1));
+    glm::mat3 frame = m2_camera_frame(level, glm::mat4(1.0f));
+    auto pose = m2_pose(m, 0, 0, 0, &frame);
+    CHECK(near(glm::vec3(pose[0][0]), glm::vec3(0, 1, 0)));
+    CHECK(near(glm::vec3(pose[0][1]), glm::vec3(-1, 0, 0)));
+    CHECK(near(glm::vec3(pose[0][2]), glm::vec3(0, 0, 1)));
+    CHECK(near(glm::vec3(pose[0] * glm::vec4(1, 2, 3, 1)), glm::vec3(1, 2, 3)));
+
+    // From above at 45 degrees: the spherical one tips back to face it; the one about z keeps z up and turns its x
+    // level towards the eye.
+    const glm::mat4 above = glm::lookAtRH(glm::vec3(0, 10, 10), glm::vec3(0), glm::vec3(0, 0, 1));
+    frame = m2_camera_frame(above, glm::mat4(1.0f));
+    pose = m2_pose(m, 0, 0, 0, &frame);
+    const float h = std::sqrt(0.5f);
+    CHECK(near(glm::vec3(pose[0][0]), glm::vec3(0, h, h)));
+    CHECK(near(glm::vec3(pose[0][2]), glm::vec3(0, -h, h)));
+    CHECK(near(glm::vec3(pose[1][0]), glm::vec3(0, 1, 0)));
+    CHECK(near(glm::vec3(pose[1][1]), glm::vec3(-1, 0, 0)));
+    CHECK(near(glm::vec3(pose[1][2]), glm::vec3(0, 0, 1)));
+
+    // Its size is kept; the model's placement (a turn, a scale) is taken into the camera's frame.
+    m.bones[0].scale.sequences.resize(1);
+    auto& k = m.bones[0].scale.sequences[0];
+    k.times = {0};
+    k.values = {glm::vec3(2.0f)};
+    k.loaded = true;
+    k.time_count = k.value_count = 1;
+    const glm::mat4 placed = glm::scale(glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(0, 0, 1)),
+                                        glm::vec3(3.0f));
+    frame = m2_camera_frame(level, placed);
+    pose = m2_pose(m, 0, 0, 0, &frame);
+    CHECK(glm::length(glm::vec3(pose[0][0])) == doctest::Approx(2.0f));
+    // The model is turned a quarter: its x, placed in the world, still points at the eye (+y).
+    const glm::vec3 eye_way = glm::vec3(placed * glm::vec4(glm::normalize(glm::vec3(pose[0][0])), 0.0f));
+    CHECK(near(glm::normalize(eye_way), glm::vec3(0, 1, 0)));
+}
+
 TEST_CASE("M2: a batch's texture transform moves, then scales, then turns about the middle") {
     M2Model m;
     M2TextureTransform x;

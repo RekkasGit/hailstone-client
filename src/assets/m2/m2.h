@@ -310,11 +310,16 @@ glm::vec2 m2_life_sample(const M2LifeTrack<glm::vec2>& track, float t, glm::vec2
 float m2_life_sample(const M2LifeTrack<float>& track, float t, float rest);
 
 // Each bone's matrix, model space to model space, in sequence `sequence` at `time` ms (global sequences at
-// `global_time`): the parent's, then the bone's translation, rotation and scale about its pivot. Billboards are not
-// turned to a camera. A vertex's posed place is the sum of its bones' matrices times it, by its weights
-// (m2_skin_vertex).
+// `global_time`): the parent's, then the bone's translation, rotation and scale about its pivot. A vertex's posed
+// place is the sum of its bones' matrices times it, by its weights (m2_skin_vertex).
+// `view`, the turn from model space to the camera's frame (x right, y up, z ahead: m2_camera_frame): billboard bones
+// (flags 0x8 spherical, 0x10, 0x20 and 0x40 about their x, y or z) are turned to face it, keeping their size and
+// their pivot's place, and their children with them. Without it they are not turned.
 std::vector<glm::mat4> m2_pose(const M2Model& model, std::size_t sequence, std::uint32_t time,
-                               std::uint32_t global_time = 0);
+                               std::uint32_t global_time = 0, const glm::mat3* view = nullptr);
+// The turn from a model placed by `placed` (model space to the world; its scale is taken out) to the frame of a
+// camera with view matrix `camera_view` (the world to the eye, looking down its -z): m2_pose's `view`.
+glm::mat3 m2_camera_frame(const glm::mat4& camera_view, const glm::mat4& placed);
 // `v` posed by `bones` (m2_pose's): position and normal. A vertex with no weight, or a bone past the list, is left.
 M2Vertex m2_skin_vertex(const M2Vertex& v, const std::vector<glm::mat4>& bones);
 

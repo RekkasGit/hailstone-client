@@ -613,6 +613,7 @@ void SpellParticles::update_extra(const net::GameConnection& conn, float dt) {
             e.world = glm::rotate(glm::translate(glm::mat4(1.0f), s.display_valid ? s.display_position : s.position),
                                   game::heading_to_yaw(s.heading), glm::vec3(0, 0, 1));
         }
+        if (view_) e.run->set_view(*view_);
         if (!e.run->update(dt, e.world)) {
             stop_extra(e);
             extra_.erase(extra_.begin() + static_cast<std::ptrdiff_t>(i));

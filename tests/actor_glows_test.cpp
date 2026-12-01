@@ -19,9 +19,11 @@ namespace {
 int g_made = 0;
 glm::vec3 g_placed{0.0f};
 bool g_own = false; // the last effect asked for: an item's own model's parts
+bool g_viewed = false; // given the camera before an update
 
 class GlowRun final : public game::EffectRun {
 public:
+    void set_view(const glm::mat4&) override { g_viewed = true; }
     bool update(float dt, const glm::mat4& world) override {
         age_ += dt;
         at_ = glm::vec3(world[3]);
@@ -71,6 +73,10 @@ TEST_CASE("held items' glows: started on the actor's hand, placed each frame, hi
     app::ActorGlows glows;
     glows.update(0.1f, actors, bones);
     CHECK(g_made == 1);
+    CHECK_FALSE(g_viewed); // no camera given yet
+    glows.set_view(glm::mat4(1.0f));
+    glows.update(0.1f, actors, bones);
+    CHECK(g_viewed);
     CHECK(glows.running() == 1);
     CHECK(g_placed == glm::vec3(11, 0, 0)); // the bone, then the glow's place in the item's space
     REQUIRE(glows.simulation().emitters().size() == 1);

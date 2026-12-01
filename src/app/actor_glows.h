@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -37,6 +38,8 @@ public:
     // Starts the glows of actors drawn with a mesh that has some, stops those of actors gone or dressed again, and
     // advances and places the rest. `actors`: this frame's drawn actors (any; those without glows are skipped).
     void update(float dt, std::span<const ActorEmitters::Actor> actors, const ActorEmitters::BoneWorld& bone_world);
+    // The camera's view matrix, before update: the glows' billboards face it (game::EffectRun::set_view).
+    void set_view(const glm::mat4& view) { view_ = view; }
     // Before the frame: uploads the textures request_textures asked for that have finished loading.
     void prepare();
     // After update: queues the reading of the textures the glows show.
@@ -73,6 +76,7 @@ private:
     std::unordered_map<std::uint32_t, Live> live_;
     std::vector<std::uint32_t> free_keys_;
     std::uint32_t next_key_ = 1;
+    std::optional<glm::mat4> view_;
     std::unique_ptr<render::ParticleRenderer> renderer_;
     render::VkContext* vk_ = nullptr;
     const GameDir* game_ = nullptr;

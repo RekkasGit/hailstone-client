@@ -848,7 +848,8 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [ ] `m2items`: item names in item_visuals.txt's comments from a list the player gives (a server's item table), as Item.dbc has none.
 - [ ] Item models: check against a server, an item with `idfile` IT1000000000 on a stock RoF2 client and on Hailstone (docs/unknowns.md).
 - [x] M2 animation: sequences, global sequences, bones and their tracks, `.anim` files; sampling and posing as the 3.3.5a client does (`m2_pose`).
-- [ ] M2 animation: billboard bones, blending between sequences, the other tracks (colours, transparency, texture transforms).
+- [x] M2 billboard bones turn to the camera in effects (spell effects, glows, a held item's own parts).
+- [ ] M2 animation: blending between sequences; the other tracks and billboards outside an effect.
 - [x] M2 particle emitters and ribbons read; plane, sphere and point emitters run over time (`M2EmitterRun`).
 - [x] M2 particles drawn as an EQ spell effect's cast or impact stage (`m2/spells.txt`; the hook `game/effect_hooks.h`).
 - [x] M2 spell effects draw the model's animated mesh too: bones, batch colours, transparencies and texture transforms.

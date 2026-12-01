@@ -101,6 +101,8 @@ public:
     // Transient UI visibility: hide only route trails and completion effects, retaining both route inputs.
     void set_paths_visible(bool visible) { paths_visible_ = visible; }
     void set_find_trail_style(game::FindTrailStyle style) { find_trail_style_ = style; }
+    // The camera's view matrix, before update: an extension's effects turn their billboards to it.
+    void set_view(const glm::mat4& view) { view_ = view; }
     game::FindTrailStyle find_trail_style() const { return find_trail_style_; }
 
 private:
@@ -177,6 +179,7 @@ private:
         std::size_t layers = 0;    // keys in use last frame
     };
     std::vector<ExtraEffect> extra_;
+    std::optional<glm::mat4> view_;
     std::uint32_t extra_serial_ = 0;
     game::EffectStills extra_stills_;
     std::vector<game::EffectLayer> extra_layers_; // kept for its capacity

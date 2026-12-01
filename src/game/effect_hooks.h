@@ -59,6 +59,9 @@ public:
     // Advances `dt` s, the effect placed by `world` (its origin at the actor's feet, z up); false once it has ended
     // and shows nothing more.
     virtual bool update(float dt, const glm::mat4& world) = 0;
+    // The camera it is seen from (its view matrix, the world to the eye), before update: an effect whose parts turn
+    // to face it (an M2's billboard bones) uses it. Not given: they do not turn.
+    virtual void set_view(const glm::mat4& view) { (void)view; }
     // What it shows now, into `out` (cleared first by the caller).
     virtual void layers(std::vector<EffectLayer>& out) const = 0;
 };

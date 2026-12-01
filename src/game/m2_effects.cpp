@@ -6,6 +6,7 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <system_error>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -82,8 +83,11 @@ public:
         const auto t = static_cast<std::uint32_t>(std::fmod(age_ * 1000.0, 4294967296.0));
         const std::uint32_t length = model_->sequences.empty() ? 0 : model_->sequences[0].duration;
         const std::uint32_t in_sequence = length ? t % length : 0;
-        const auto pose = assets::m2_pose(*model_, 0, in_sequence, t);
         const glm::mat4 placed = world * glm::scale(glm::mat4(1.0f), glm::vec3(scale_));
+        // Its billboard bones face the camera (glow sprites, flames' cards).
+        std::optional<glm::mat3> facing;
+        if (view_) facing = assets::m2_camera_frame(*view_, placed);
+        const auto pose = assets::m2_pose(*model_, 0, in_sequence, t, facing ? &*facing : nullptr);
         time_ = t;
         in_sequence_ = in_sequence;
         // Its mesh, posed into the world while it emits (CM2Model's skinning).
@@ -102,6 +106,8 @@ public:
         // Done once it no longer emits and its last particle is gone (or long after, whatever lives on).
         return age_ < seconds_ || (live && age_ < seconds_ + 30.0);
     }
+
+    void set_view(const glm::mat4& view) override { view_ = view; }
 
     void layers(std::vector<EffectLayer>& out) const override {
         mesh_layers(out);
@@ -233,6 +239,7 @@ private:
     std::shared_ptr<const assets::M2Skin> skin_; // null: no mesh drawn
     float scale_ = 1.0f;
     bool item_parts_ = false; // a held item's own model: its emitters and its effect batches only
+    std::optional<glm::mat4> view_; // the camera's view matrix, for the billboard bones
     double seconds_ = 1.0, age_ = 0.0; // seconds_ infinite: for ever
     std::uint32_t time_ = 0, in_sequence_ = 0;
     std::vector<glm::vec3> posed_; // the model's vertices in the world, this frame

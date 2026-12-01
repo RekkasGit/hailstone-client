@@ -422,6 +422,7 @@ int run_model_viewer(const ModelViewerOptions& opts) {
         for (std::size_t i = 0; i < draws.size(); ++i)
             if (draws[i].mesh && !draws[i].mesh->glows.empty())
                 glow_actors.push_back({static_cast<std::uint32_t>(i + 1), draws[i].mesh});
+        actor_glows.set_view(camera.view());
         actor_glows.update(dt, glow_actors, emitter_bone);
         actor_glows.request_textures();
         actor_glows.prepare();
@@ -467,6 +468,7 @@ int run_model_viewer(const ModelViewerOptions& opts) {
             });
             for (std::size_t e = 0; e < extra_effects.size();) {
                 auto& x = extra_effects[e];
+                x.run->set_view(camera.view());
                 if (!x.run->update(dt, feet(x.model))) {
                     game::EffectStills::stop(particles, x.key, 0, x.layers);
                     extra_effects.erase(extra_effects.begin() + static_cast<std::ptrdiff_t>(e));

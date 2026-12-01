@@ -793,8 +793,75 @@ glm::quat m2_sample(const M2Track<glm::quat>& track, const M2Model& model, std::
 }
 
 
+namespace {
+
+glm::vec3 unit_or_zero(const glm::vec3& v) {
+    const float len = glm::length(v);
+    return len > 0.0f ? v / len : v; // NormalizeSafe
+}
+
+// Bone `bone` (model space) of a billboard `kind` turned to the camera (CM2Model::AnimateMT's bone pass, flags
+// 0x78), in the camera's frame as the client poses it: `view` takes model space there (x right, y up, z ahead).
+// Its axes there are set, then scaled by its own size, and it is moved so its pivot stays where it was. Spherical
+// (8): its own turn `local` with its x towards the eye, y to the right, z up. About an axis (16 x, 32 y, 64 z): that
+// axis kept, the next one level across the view and the third square to both. Another mix of the flags is left as
+// it is (Hailstone's; the client turns none of them and scales it a second time).
+glm::mat4 billboarded(const glm::mat4& bone, const glm::mat3& local, std::uint32_t kind, const glm::vec3& pivot,
+                      const glm::mat3& view) {
+    const glm::vec3 scale(glm::length(glm::vec3(bone[0])), glm::length(glm::vec3(bone[1])),
+                          glm::length(glm::vec3(bone[2])));
+    const glm::vec3 at = glm::vec3(bone * glm::vec4(pivot, 1.0f));
+    glm::vec3 a = view * glm::vec3(bone[0]), b = view * glm::vec3(bone[1]), c = view * glm::vec3(bone[2]);
+    auto towards_eye = [](const glm::vec3& v) { return unit_or_zero(glm::vec3(v.y, v.z, -v.x)); };
+    switch (kind) {
+    case 8:
+        a = towards_eye(local[0]);
+        b = towards_eye(local[1]);
+        c = towards_eye(local[2]);
+        break;
+    case 16:
+        a = unit_or_zero(a);
+        b = unit_or_zero(glm::vec3(a.y, -a.x, 0.0f));
+        c = glm::vec3(a.z * b.y - b.z * a.y, a.x * b.z - b.x * a.z, b.x * a.y - a.x * b.y);
+        break;
+    case 32:
+        b = unit_or_zero(b);
+        a = unit_or_zero(glm::vec3(-b.y, b.x, 0.0f));
+        c = glm::vec3(a.z * b.y - b.z * a.y, a.x * b.z - b.x * a.z, b.x * a.y - a.x * b.y);
+        break;
+    case 64:
+        c = unit_or_zero(c);
+        b = unit_or_zero(glm::vec3(c.y, -c.x, 0.0f));
+        a = glm::vec3(c.y * b.z - c.z * b.y, b.x * c.z - b.z * c.x, b.y * c.x - b.x * c.y);
+        break;
+    default: return bone;
+    }
+    // Back to model space: `view` only turns (and mirrors), so its transpose undoes it.
+    const glm::mat3 back = glm::transpose(view);
+    glm::mat4 out(1.0f);
+    out[0] = glm::vec4(back * a * scale.x, 0.0f);
+    out[1] = glm::vec4(back * b * scale.y, 0.0f);
+    out[2] = glm::vec4(back * c * scale.z, 0.0f);
+    out[3] = glm::vec4(at - glm::mat3(out) * pivot, 1.0f);
+    return out;
+}
+
+} // namespace
+
+glm::mat3 m2_camera_frame(const glm::mat4& camera_view, const glm::mat4& placed) {
+    // The camera's right, up and ahead in the world: the view matrix's rows (ahead is its -z).
+    const glm::vec3 right(camera_view[0][0], camera_view[1][0], camera_view[2][0]);
+    const glm::vec3 up(camera_view[0][1], camera_view[1][1], camera_view[2][1]);
+    const glm::vec3 ahead(-camera_view[0][2], -camera_view[1][2], -camera_view[2][2]);
+    // The model's axes in the world, without the placement's scale.
+    const glm::mat3 turn(unit_or_zero(glm::vec3(placed[0])), unit_or_zero(glm::vec3(placed[1])),
+                         unit_or_zero(glm::vec3(placed[2])));
+    // Row by row: a model vector's world direction measured along right, up and ahead.
+    return glm::transpose(glm::mat3(right, up, ahead)) * turn;
+}
+
 std::vector<glm::mat4> m2_pose(const M2Model& model, std::size_t sequence, std::uint32_t time,
-                               std::uint32_t global_time) {
+                               std::uint32_t global_time, const glm::mat3* view) {
     const std::size_t n = model.bones.size();
     std::vector<glm::mat4> out(n, glm::mat4(1.0f));
     std::vector<std::uint8_t> state(n, 0); // 0 not yet, 1 being made (a parent loop), 2 done
@@ -812,6 +879,8 @@ std::vector<glm::mat4> m2_pose(const M2Model& model, std::size_t sequence, std::
             if (state[p] == 0) make(p);
             if (state[p] == 2) local = out[p] * local; // a parent loop: the bone is taken as a root
         }
+        if (const std::uint32_t kind = b.flags & 0x78; kind && view)
+            local = billboarded(local, glm::mat3_cast(r), kind, b.pivot, *view);
         out[i] = local;
         state[i] = 2;
     };

@@ -57,6 +57,7 @@ void ActorGlows::update(float dt, std::span<const ActorEmitters::Actor> actors,
                 g.layers = 0;
                 continue;
             }
+            if (view_) g.run->set_view(*view_);
             if (!g.run->update(dt, bone * mg.local)) {
                 // An effect that ends (a source's looping one should not): it shows nothing more.
                 game::EffectStills::stop(particles_, g.key, 0, g.layers);
