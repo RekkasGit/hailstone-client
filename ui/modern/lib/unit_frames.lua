@@ -64,6 +64,10 @@ function F.Kind(frame)
   return builtins[frame] or (additions[frame] and additions[frame].kind)
 end
 
+function F.IsAddon(frame)
+  return additions[frame] ~= nil
+end
+
 function F.Label(frame)
   local desc = additions[frame]
   return desc and desc.title or frame

@@ -7,6 +7,10 @@ local snap = dofile("lib/snap.lua")
 local E, C = UF.editor, T.color
 
 local modes = { "Design", "Arrange", "Presets & Copy" }
+local addonMode = "Add-on Settings"
+local addonModes = { table.unpack(modes) }
+addonModes[#addonModes + 1] = addonMode
+local settingsWindow, settingsSection = "UnitFrameManager", "addon.settings"
 local tabs = { "Layout", "Appearance", "Text slots", "Visibility" }
 local states = { "Full party", "Low health", "Out of range", "Casting", "Server data unavailable" }
 local copySections = { "Health appearance", "Frame colors", "Text slots" }
@@ -1086,9 +1090,23 @@ local function stacked(frames, query, s, height)
 end
 
 local rawSearch, normalizedSearch
-local function draw(s)
+local function addonSettings(frame)
+  if type(ui.managed_frame_take_open) ~= "function" or not UF.IsAddon(frame) or
+      not API.Supports or not API.Supports("extensions", "ListActions") then return nil end
+  local context = { frame = frame }
+  local sections = API.extensions.ListActions(settingsWindow, settingsSection, context).sections
+  if sections[1] and sections[1].enabled then return context end
+end
+
+local function draw(s, requested)
   local frames = UF.Frames()
   if not UF.Kind(E.frame) then choose("Party", "health") end
+  if requested and UF.IsAddon(requested) then
+    choose(requested, UF.resources[requested][1] or "Frame")
+    E.mode, E.search, E.drag = addonMode, "", nil
+  end
+  local addon = addonSettings(E.frame)
+  if E.mode == addonMode and not addon then E.mode = nil end
   E.mode = E.mode or modes[1]
   E.sample = E.sample or states[1]
   E.element = E.element or UF.resources[E.frame][1] or "Frame"
@@ -1097,15 +1115,22 @@ local function draw(s)
   if E.drag and not ui.IsMouseDown(0) then E.drag = nil end
 
   local width = ui.GetContentRegionAvail()
-  local searchWidth = math.min(290 * s, width)
-  ui.SetNextItemWidth(searchWidth)
-  E.search = ui.InputTextWithHint("##unit-frame-search", "Find a setting...", E.search or "", 81)
-  local mode = buttonRow(modes, E.mode, "uf-view-", s)
+  if E.mode ~= addonMode then
+    ui.SetNextItemWidth(math.min(290 * s, width))
+    E.search = ui.InputTextWithHint("##unit-frame-search", "Find a setting...", E.search or "", 81)
+  end
+  local mode = buttonRow(addon and addonModes or modes, E.mode, "uf-view-", s)
   if mode and mode ~= E.mode then
     E.mode, E.search, E.drag = mode, "", nil
     if mode == "Presets & Copy" then E.preset = UF.DraftPreset(E.frame) end
   end
   ui.Separator()
+
+  if E.mode == addonMode then
+    ui.Text(frameLabel(E.frame))
+    API.extensions.DrawSection(settingsWindow, settingsSection, "after", addon)
+    return
+  end
 
   local _, remaining = ui.GetContentRegionAvail()
   local height = math.max(65 * s, remaining - 42 * s)
@@ -1152,7 +1177,10 @@ local function draw(s)
 end
 
 ui.window("Unit Frame Manager", function()
-  if not API.session.InGame() or not E.open then return end
+  local requested = ui.managed_frame_take_open and ui.managed_frame_take_open()
+  if not API.session.InGame() then return end
+  if requested then UF.Open() end
+  if not E.open then return end
   local io = ui.GetIO()
   local s = io.uiScale or 1
   local width, height = math.max(180, io.width - 24), math.max(180, io.height - 24)
@@ -1160,13 +1188,14 @@ ui.window("Unit Frame Manager", function()
   ui.SetNextWindowPos(math.max(0, (io.width - w) / 2), math.max(0, (io.height - h) / 2), ui.Cond.FirstUseEver)
   ui.SetNextWindowSize(w, h, ui.Cond.FirstUseEver)
   ui.SetNextWindowSizeConstraints(math.min(390 * s, width), math.min(420 * s, height), width, height)
+  if requested then ui.SetNextWindowFocus() end
   style.Push()
   local visible, open = ui.Begin("Unit Frame Manager##hailstone", true, ui.WindowFlags.NoCollapse)
   local ok, err = true, nil
-  if visible then ok, err = pcall(draw, s) end
+  if visible then ok, err = pcall(draw, s, requested) end
   ui.End()
   style.Pop()
   E.open = open
   if not open then E.drag, E.savedPreview, E.feedback = nil, false, nil end
   if not ok then error(err, 0) end
-end)
+end, true)

@@ -49,6 +49,7 @@
 #include "net/social_packets.h"
 #include "net/spell_packets.h"
 #include "net/zone_packets.h"
+#include "plugin/policy.h"
 #include "manual_clock.h"
 #include "scratch_dir.h"
 #include "ui/lua/lua_host.h"
@@ -1162,6 +1163,96 @@ TEST_CASE("Unit Frame Manager: the search catalog follows multiword queries and 
     REQUIRE(r.run("searchInput, searchLabels = 'width HEALTH Player', {}; return true") == "true");
     r.frames(2);
     CHECK(r.run("return searchLabels['Player / Health / Width in slot (%)'] and not searchLabels['Party / Health / Width in slot (%)']") == "true");
+}
+
+TEST_CASE("Unit Frame Manager: an add-on settings page opens only for its owning frame") {
+    RolePackRig r("modern", {"unit_frame_manager.lua"});
+    const auto first = r.scratch.path() / "first-addon";
+    const auto second = r.scratch.path() / "second-addon";
+    fs::create_directory(first);
+    fs::create_directory(second);
+    constexpr auto first_owner = "plugin:first-addon";
+    constexpr auto second_owner = "plugin:second-addon";
+    constexpr auto floor = plugin::kCapRead | plugin::kCapUi;
+    r.t.host.plugin_caps = [](std::string_view) { return floor; };
+    r.lua->set_caller_scope([](std::string_view tag) {
+        return std::make_shared<plugin::CallerScope>(std::uint32_t{floor}, tag);
+    });
+    for (const auto& path : {first, second}) {
+        std::ofstream(path / "editor.lua") << R"lua(
+          assert(ui.managed_frame_register('fixture', {title = 'Editor Fixture', kind = 'unit'}))
+          assert(ui.managed_frame_register('basic', {title = 'Basic Fixture', kind = 'unit'}))
+          assert(hs.UI.extensions.RegisterSection('UnitFrameManager', 'addon.settings', 'after', 'fixture',
+            function(window, section, placement, context)
+              assert(window == 'UnitFrameManager' and section == 'addon.settings' and placement == 'after')
+              for _, frame in ipairs(ui.managed_frames()) do
+                if frame.id == 'fixture' then assert(context.frame == frame.key) end
+              end
+              ui.Text('Fixture settings')
+              paints = (paints or 0) + 1
+            end))
+        )lua";
+    }
+    r.lua->set_folders({{first_owner, first}, {second_owner, second}});
+    REQUIRE(r.run(R"lua(
+      local uf = dofile('lib/unit_frames.lua')
+      uf.Open('Player')
+      assert(uf.StagePreset('Player', 'Aura Rail', false))
+      local button = ui.Button
+      ui.Button = function(label, ...)
+        buttons[label] = true
+        local clicked = button(label, ...)
+        if label == nextClick then nextClick = nil; return true end
+        return clicked
+      end
+      buttons = {}
+      return true
+    )lua") == "true");
+    r.frames(2);
+    CHECK(r.run("return buttons['Apply draft###uf-apply'] and not buttons['Add-on Settings###uf-view-Add-on Settings']") == "true");
+    CHECK(r.run("return not ui.managed_frame_open('fixture')") == "true");
+    CHECK(r.lua->run_for_test(first_owner, "return not ui.managed_frame_open('missing') and ui.managed_frame_take_open() == nil") == "true");
+    REQUIRE(r.run("buttons = {}; return true") == "true");
+    REQUIRE(r.lua->run_for_test(first_owner, "return ui.managed_frame_open('fixture')") == "true");
+    r.frames(2);
+    CHECK(r.lua->run_for_test(first_owner, "return paints == 2") == "true");
+    CHECK(r.lua->run_for_test(second_owner, "return paints == nil") == "true");
+    CHECK(r.run(R"lua(
+      local uf = dofile('lib/unit_frames.lua')
+      local rows = hs.UI.extensions.ListActions('UnitFrameManager', 'addon.settings', {frame = uf.editor.frame})
+      return #rows.sections == 1 and rows.sections[1].owner == 'plugin:first-addon'
+        and buttons['Add-on Settings###uf-view-Add-on Settings'] and not buttons['Apply draft###uf-apply']
+        and uf.DraftPreset('Player') == 'Aura Rail' and uf.Get('Player') == nil
+    )lua") == "true");
+    REQUIRE(r.run("buttons = {}; nextClick = 'Design###uf-view-Design'; return true") == "true");
+    r.frames(1);
+    CHECK(r.run("return nextClick == nil and buttons['Apply draft###uf-apply']") == "true");
+    REQUIRE(r.run("buttons = {}; nextClick = 'Add-on Settings###uf-view-Add-on Settings'; return true") == "true");
+    r.frames(1);
+    CHECK(r.lua->run_for_test(first_owner, "return paints == 3") == "true");
+    CHECK(r.run("return nextClick == nil and not buttons['Apply draft###uf-apply']") == "true");
+    REQUIRE(r.run(R"lua(
+      local uf = dofile('lib/unit_frames.lua')
+      for _, frame in ipairs(ui.managed_frames()) do
+        if frame.id == 'basic' then uf.Open(frame.key); break end
+      end
+      buttons = {}
+      return true
+    )lua") == "true");
+    r.frames(1);
+    CHECK(r.run("return not buttons['Add-on Settings###uf-view-Add-on Settings']") == "true");
+    REQUIRE(r.lua->run_for_test(second_owner, "return ui.managed_frame_open('fixture')") == "true");
+    r.frames(1);
+    CHECK(r.lua->run_for_test(second_owner, R"lua(
+      local context = {frame = ui.managed_frames()[2].key}
+      return paints == 1 and #hs.UI.extensions.ListActions('UnitFrameManager', 'addon.settings', context).sections == 0
+    )lua") == "true");
+    r.lua->set_folders({{first_owner, first}});
+    REQUIRE(r.run("buttons = {}; return true") == "true");
+    r.frames(1);
+    CHECK(r.run("return buttons['Apply draft###uf-apply'] and not buttons['Add-on Settings###uf-view-Add-on Settings']") == "true");
+    REQUIRE(r.run("ui.window('Unit Frame Manager', function() end); return true") == "true");
+    CHECK(r.lua->run_for_test(first_owner, "return not ui.managed_frame_open('fixture')") == "true");
 }
 
 TEST_CASE("Unit Frame Manager: new presets preserve each frame's available readouts") {

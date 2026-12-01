@@ -37,6 +37,7 @@ struct Descriptor {
     std::string id, owner, key, source, title, kind;
     std::vector<std::string> resources;
     bool follow_presets = true;
+    bool open_requested = false;
     std::vector<Option> options;
     std::optional<Rect> rect;
     // ui.managed_frame_settings' last decode, kept until the settings revision moves (ui/settings_revision.h: a
