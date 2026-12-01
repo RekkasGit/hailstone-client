@@ -1,6 +1,6 @@
 // A folder of MPQ archives (assets/mpq/mpq_archive_set.h, docs/formats/mpq.md "Archive order"): the search order,
-// reading through it with delete markers, archives that do not open, and the process's folder (hailstone.ini
-// assets.mpq), opened on first use.
+// reading through it with delete markers, archives that do not open, and the process's folder (the texture
+// pack's m2/assets.txt), opened on first use.
 
 #include <doctest/doctest.h>
 
