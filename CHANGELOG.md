@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- `/nav` and the other navigation commands find paths in very tall zones, such as Fortress Mechanotus and Dreadspire Keep. Their navigation mesh was built with no floors, so nothing could path there.
 - Right-clicking a corpse you cannot loot, such as one out of range, considers it and shows its decay timer in chat, as RoF2 does. Hailstone adds a switch for it, **Right-Click Corpse Consider** in the Interface options, on by default.
 - Server Management and server add-ons can disable the client's Fast Camp shortcut while preserving players' saved settings. A Lua add-on uses `hailstone.set_flag("block_fast_camp")`.
 - The Alt. Currency page's **Reclaim** puts back every item of the selected currency you carry, in your packs, bags, worn slots or on the cursor, as RoF2's does. It was enabled only with the currency's item on the cursor; now, as in RoF2, it is enabled for any currency that has an item, whether you carry any or not, and it and Create Item send the currency's entry as the server listed it. On the gamepad pack, X on a currency reclaims it.
