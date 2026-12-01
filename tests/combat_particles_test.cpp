@@ -509,10 +509,10 @@ TEST_CASE("An extension's cast sound fades out as the cast ends: its cast time, 
 
 namespace state_look {
 
-// Spell 600's state stage: a look that lasts until finished (missile_look::Flight's).
+// Spell 600's (a buff) and 601's (a debuff) state stage: a look that lasts until finished (missile_look::Flight's).
 int asked = 0;
 bool stage(const game::SpellStageRequest& r, std::vector<game::StageEffect>& out, bool&) {
-    if (r.stage != game::EffectStage::State || r.spell != 600) return false;
+    if (r.stage != game::EffectStage::State || (r.spell != 600 && r.spell != 601)) return false;
     ++asked;
     out.push_back({std::make_unique<missile_look::Flight>(), false});
     return true;
@@ -524,7 +524,7 @@ TEST_CASE("An extension's state look lasts on the player while the player's own 
     test::Rig rig;
     REQUIRE(rig.to_zone());
     auto table = std::make_shared<game::SpellTable>();
-    REQUIRE(table->parse(spell_line(600)) == 1);
+    REQUIRE(table->parse(spell_line(600, 0, 0, false, 254, true) + "\n" + spell_line(601)) == 2); // a buff, a debuff
     rig.conn.set_spell_table_for_test(table);
     const std::size_t before = game::effect_source_count();
     REQUIRE(game::register_effect_source({state_look::stage, nullptr}));
@@ -583,6 +583,14 @@ TEST_CASE("An extension's state look lasts on the player while the player's own 
     REQUIRE(rig.conn.spell_state().buffs[5].spell == 600);
     particles.update(rig.conn, {}, {}, nullptr, 0.1f);
     CHECK(state_look::asked == 3);
+    // A debuff on the player shows whoever cast it (a mob's).
+    buff.slot = 4;
+    buff.fade = 0;
+    buff.buff.spell_id = 601;
+    buff.buff.caster_id = me + 1000;
+    rig.conn.receive_zone_packet_for_test(net::encode(buff));
+    particles.update(rig.conn, {}, {}, nullptr, 0.1f);
+    CHECK(state_look::asked == 4);
     game::truncate_effect_sources_for_tests(before);
 }
 

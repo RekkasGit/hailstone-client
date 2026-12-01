@@ -824,9 +824,9 @@ void SpellParticles::update_extra(const net::GameConnection& conn, const render:
 void SpellParticles::update_states(const net::GameConnection& conn) {
     if (game::effect_source_count() == 0) return;
     // The buffs the client knows: the player's own, its focused pet's, and its target's (OP_TargetBuffs); of those,
-    // the player's own casts alone (by its id, as OP_Buff gives it, or its name, as the buff windows do): another's
-    // buff or debuff on the same spawn shows none. A spawn's buff is (spawn, spell); the same spell twice on one spawn
-    // is one look.
+    // the player's own casts (by its id, as OP_Buff gives it, or its name, as the buff windows do), and on the player
+    // any detrimental spell, whoever cast it (a mob's debuff on you). Another's buff, or another's debuff on another
+    // spawn, shows none. A spawn's buff is (spawn, spell); the same spell twice on one spawn is one look.
     const auto& world = conn.world();
     const game::SpellState& spells = conn.spell_state();
     const std::string& my_name = conn.character_name();
@@ -841,8 +841,13 @@ void SpellParticles::update_states(const net::GameConnection& conn) {
     };
     std::set<std::pair<std::uint32_t, std::uint32_t>> want;
     // The Options window's density for the player's spells on that spawn: none at 0.
+    auto debuff = [&](const game::BuffSlot& b) {
+        const game::SpellData* sp = conn.spell_table().get(b.spell);
+        return sp && !sp->beneficial();
+    };
     auto add = [&](std::uint32_t spawn, const game::BuffSlot& b) {
-        if (spawn == 0 || b.empty() || !mine(b) || !world.spawns.contains(spawn)) return;
+        if (spawn == 0 || b.empty() || !world.spawns.contains(spawn)) return;
+        if (!mine(b) && !(spawn == world.player_id && debuff(b))) return;
         if (source_density_for(conn, world.player_id, spawn) <= 0.0f) return;
         want.insert({spawn, b.spell});
     };

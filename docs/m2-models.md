@@ -303,7 +303,8 @@ block for a number past the game's own effects (from 1,000,000,000 up, a number 
 #
 # state_m2model     = Spells\Ice_Precast_Uber_Head.m2
 #                             # while your buff or debuff lasts, on the spawn it is on: you, your
-#                             # pet or your target (the only ones the client knows)
+#                             # pet or your target (the only ones the client knows); on you, any
+#                             # debuff too, whoever cast it
 # state_scale       = 1.0
 ```
 
@@ -343,8 +344,9 @@ long as the spell's buff or debuff is on it, its models at the spawn's points as
 looping their sequence; as the buff fades it emits no more, and ends when its last particles have. One look a spell
 on a spawn, however many slots hold it.
 
-Only the player's own casts show one: a buff or debuff whose caster is the player, by its id (OP_Buff gives it for
-the player's own buffs) or its name (the buff windows give it). Another's buff or debuff on the same spawn shows
+The player's own casts show one: a buff or debuff whose caster is the player, by its id (OP_Buff gives it for the
+player's own buffs) or its name (the buff windows give it). So does a debuff (a detrimental spell) on the player,
+whoever cast it: a mob's poison on you shows its look. Otherwise another's buff or debuff on the same spawn shows
 none, nor does one whose caster is not known. And the client knows the buffs of three spawns only, so only they
 show state looks:
 
