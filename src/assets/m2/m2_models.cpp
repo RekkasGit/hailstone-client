@@ -849,19 +849,54 @@ bool m2_has_item_model(std::uint32_t number) { return item_mesh_of(number) != nu
 
 std::vector<ItemGlow> m2_item_glows(std::uint32_t number) { return *item_glows_of(number); }
 
+// An item texture not found, said once a name with where it was looked for: the character renderer's own warning
+// says only "not found".
+void item_texture_missed(std::string_view name, const std::string& why) {
+    static std::mutex mutex;
+    static std::set<std::string> said;
+    std::lock_guard lock(mutex);
+    if (said.insert(lower(name)).second) log::warn("item texture {}: {}", name, why);
+}
+
 std::optional<std::vector<std::byte>> m2_item_file(std::string_view name) {
     if (!lower(name).ends_with(".blp")) return std::nullopt;
     const auto index = item_index();
-    if (index->entries.empty()) return std::nullopt;
+    if (index->entries.empty()) {
+        const std::filesystem::path pack = texture_overrides().folder();
+        const std::string in_use = pack.empty() ? "none: display.texture_folder is empty" : path_utf8(pack);
+        item_texture_missed(name, "the texture pack in use (" + in_use +
+                                      ") has no item models in m2/eq_item_model_overrides.txt");
+        return std::nullopt;
+    }
+    std::string why;
     if (const auto archives = mpq_archives()) {
         try {
-            if (auto bytes = archives->read(name)) return bytes;
+            if (auto bytes = archives->read(name)) {
+                log::debug("item texture {}: {} bytes from the archive folder", name, bytes->size());
+                return bytes;
+            }
+            why = "not in the archive folder (" + std::to_string(archives->archives().size()) + " archives in " +
+                  path_utf8(archives->data_folder()) + ")";
         } catch (const std::exception& e) {
-            log::warn("item texture {}: {}", name, e.what());
+            why = std::string("the archive folder's copy cannot be read: ") + e.what();
         }
+    } else {
+        why = "no archive folder (assets.mpq unset, or its archives did not open)";
     }
-    if (index->folder)
-        if (auto path = file_in(*index->folder, base_name(name))) return read_file(*path);
+    if (index->folder) {
+        if (auto path = file_in(*index->folder, base_name(name))) {
+            if (auto bytes = read_file(*path)) {
+                log::debug("item texture {}: {} bytes from {}", name, bytes->size(), path_utf8(*path));
+                return bytes;
+            }
+            why += ", and " + path_utf8(*path) + " cannot be read";
+        } else {
+            why += ", nor in " + path_utf8(*index->folder);
+        }
+    } else {
+        why += "; the texture pack has no m2/ folder";
+    }
+    item_texture_missed(name, why);
     return std::nullopt;
 }
 

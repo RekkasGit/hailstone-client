@@ -1130,15 +1130,24 @@ const CharacterLibrary::TrackLoc* CharacterLibrary::track(const std::string& nam
 std::optional<std::vector<std::byte>> CharacterLibrary::read_file(std::string_view name) const {
     Lock lock(*mutex_);
     const std::size_t* index = files().find(lower(name));
+    // An extension item model's texture (.blp): where it came from, for the log (--verbose).
+    const bool item_texture = lower(name).ends_with(".blp");
     if (!index) {
         if (eqg_)
-            if (auto data = eqg_->read_file(name)) return data;
+            if (auto data = eqg_->read_file(name)) {
+                if (item_texture) log::debug("character file {}: from the EQG models", name);
+                return data;
+            }
         if (own_)
-            if (auto data = own_->read_file(name)) return data;
+            if (auto data = own_->read_file(name)) {
+                if (item_texture) log::debug("character file {}: from Hailstone's own models", name);
+                return data;
+            }
         // The textures of an extension's item models (assets/item_model_hooks.h).
         return read_extra_item_file(name);
     }
 
+    if (item_texture) log::debug("character file {}: from the game's archives", name);
     return archives_[*index]->archive->read(name);
 }
 
