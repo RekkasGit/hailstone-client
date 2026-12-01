@@ -2027,11 +2027,10 @@ TEST_CASE("Modern Group and Pet: each resource has a saved readout mode") {
     CHECK(saved.setting("pet.hpDisplay") == "value");
 }
 
-TEST_CASE("Modern Player: Always show cast bar keeps the cast row and frame height between casts") {
+TEST_CASE("Unit Frame Manager: Cast visibility controls the stock Player cast row") {
     RolePackRig r("modern", {"player.lua"});
     REQUIRE(r.run(R"lua(
-      local load, menuItem, gauge, label = dofile, ui.MenuItem, hs.Gauge, hs.Label
-      castMenuLabel = 'Always show cast bar'
+      local load, gauge, label = dofile, hs.Gauge, hs.Label
       dofile = function(path)
         local module = load(path)
         if path == 'lib/hud.lua' then
@@ -2047,14 +2046,6 @@ TEST_CASE("Modern Player: Always show cast bar keeps the cast row and frame heig
           end
         end
         return module
-      end
-      ui.MenuItem = function(name, checked, ...)
-        local clicked = menuItem(name, checked, ...)
-        if name == castMenuLabel then
-          local x0, y0, x1, y1 = ui.GetItemRect()
-          castMenuX, castMenuY, castMenuChecked = (x0 + x1) / 2, (y0 + y1) / 2, checked
-        end
-        return clicked
       end
       hs.Gauge = function(id, ...)
         if id == 7 then castGaugeRead = true end
@@ -2078,6 +2069,8 @@ TEST_CASE("Modern Player: Always show cast bar keeps the cast row and frame heig
     REQUIRE(table->parse(mq_test::spell_line({{0, "717"}, {1, "Fixture Song"}, {13, "600000"}})) == 1);
     r.t.conn.set_spell_table_for_test(table);
     auto& cast = net::GameConnectionTestAccess::spells(r.t.conn).casting;
+    const auto character_settings = r.scratch.path() / "character.txt";
+    r.lua->set_character_settings(character_settings);
 
     const auto draw = [&](const char* expected) {
         REQUIRE(r.run("castTrackDrawn, castFraction, castGaugeRead, castLabel, drewPulsing, drewFixtureSong = nil; "
@@ -2106,38 +2099,19 @@ TEST_CASE("Modern Player: Always show cast bar keeps the cast row and frame heig
     cast = {};
     CHECK(draw(hidden) == idle_height);
 
-    const auto click_menu = [&](std::string_view label, bool checked) {
-        REQUIRE(r.run(std::format("castMenuX, castMenuY, castMenuChecked = nil; castMenuLabel = '{}'; return true",
-                                  label)) == "true");
-        auto& io = ImGui::GetIO();
-        const auto* frame = ImGui::FindWindowByName("###modern.PlayerWindow");
-        REQUIRE(frame);
-        io.AddMousePosEvent(frame->Pos.x + 10, frame->Pos.y + 12);
-        r.frames(2);
-        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
-        r.frames(1);
-        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
-        r.frames(3);
-        CHECK(r.run(checked ? "return castMenuChecked == true" : "return castMenuChecked == false") == "true");
-        REQUIRE(r.run("return castMenuX ~= nil and castMenuY ~= nil") == "true");
-        lua_State* state = r.lua->state();
-        lua_getglobal(state, "castMenuX");
-        lua_getglobal(state, "castMenuY");
-        io.AddMousePosEvent(static_cast<float>(lua_tonumber(state, -2)), static_cast<float>(lua_tonumber(state, -1)));
-        lua_pop(state, 2);
-        r.frames(2);
-        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-        r.frames(1);
-        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-        r.frames(2);
+    const auto apply_cast = [&](std::string_view key, std::string_view value) {
+        REQUIRE(r.run(std::format("local uf = dofile('lib/unit_frames.lua'); "
+                                  "assert(uf.EditDraft('Cast', '{}', {})); assert(uf.ApplyDraft()); return true",
+                                  key, value)) == "true");
     };
 
-    click_menu("Always show cast bar", false);
-    CHECK(r.lua->setting("player.alwaysShowCastBar") == "1");
-    r.lua->set_character_settings(r.scratch.path() / "character.txt"); // flush the shared settings before reopening
+    apply_cast("castMode", "'Always'");
     {
         ui::lua::LuaUi saved({}, r.scratch.path() / "pack.txt");
-        CHECK(saved.setting("player.alwaysShowCastBar") == "1");
+        saved.set_character_settings(character_settings);
+        const auto setting = r.lua->setting("hud.unitFrames.v2");
+        CHECK_FALSE(setting.empty());
+        CHECK(saved.setting("hud.unitFrames.v2") == setting);
     }
     CHECK(draw(empty) == cast_height);
     start_cast();
@@ -2145,8 +2119,7 @@ TEST_CASE("Modern Player: Always show cast bar keeps the cast row and frame heig
     cast = {};
     CHECK(draw(empty) == cast_height);
 
-    click_menu("Always show cast bar", true);
-    CHECK(r.lua->setting("player.alwaysShowCastBar") == "0");
+    apply_cast("castMode", "'Casting'");
     CHECK(draw(hidden) == idle_height);
 
     cast.spell = 717;
@@ -2154,8 +2127,7 @@ TEST_CASE("Modern Player: Always show cast bar keeps the cast row and frame heig
     cast.song_pulse_start_ms = cast.eta_ms;
     CHECK(r.run("local id, name = hs.UI.character.PulsingSong(); return id == 717 and name == 'Fixture Song'") == "true");
     CHECK(draw(hidden) == idle_height);
-    click_menu("Show pulsing bard songs", false);
-    CHECK(r.lua->setting("player.showPulsingSongs") == "1");
+    apply_cast("showPulsingSongs", "true");
     CHECK(draw("return castTrackDrawn and castFraction == 1 and drewPulsing and drewFixtureSong "
                "and not castGaugeRead") == cast_height);
     cast = {};
@@ -2235,6 +2207,7 @@ TEST_CASE("Unit Frame Manager: Cast timing follows the live spell and renders in
     profile.name = "Soloist";
     profile.class_ = 8;
     r.t.conn.set_profile_for_test(profile);
+    net::GameConnectionTestAccess::state(r.t.conn) = net::ConnectionState::InZone;
     r.t.api->show("PlayerWindow", true);
     auto table = std::make_shared<game::SpellTable>();
     REQUIRE(table->parse(mq_test::spell_line({{0, "717"}, {1, "Fixture Song"}, {13, "60000"}})) == 1);
@@ -2263,8 +2236,10 @@ TEST_CASE("Unit Frame Manager: Cast timing follows the live spell and renders in
 
     REQUIRE(r.run(R"lua(
       local uf = dofile('lib/unit_frames.lua')
-      assert(uf.Edit('Cast', 'width', 252))
-      assert(uf.Edit('Cast', 'castMode', 'Always'))
+      assert(uf.StagePreset('Player', 'Combat Strip', true))
+      assert(uf.EditDraft('Cast', 'cast.texture', 'Hailstone'))
+      assert(uf.EditDraft('Cast', 'castMode', 'Always'))
+      assert(uf.ApplyDraft())
       return true
     )lua") == "true");
     reset_managed_frame_draw(r);
@@ -2312,6 +2287,47 @@ TEST_CASE("Unit Frame Manager: Cast timing follows the live spell and renders in
     start_cast(54000);
     reset_managed_frame_draw(r);
     CHECK(r.run("local bar = unitBars['cast.window.cast']; return bar and bar.fraction < 0.2 and bar.fills == 4") == "true");
+
+    cast.spell = 717;
+    cast.eta_ms = net::GameConnection::now_ms() - 1;
+    cast.song_pulse_start_ms = cast.eta_ms;
+    reset_managed_frame_draw(r);
+    CHECK(r.run("return not unitBars['cast.window.cast'] and not unitBars['cast.player.cast']") == "true");
+
+    REQUIRE(r.run("return dofile('lib/unit_frames.lua').Edit('Cast', 'showPulsingSongs', true)") == "true");
+    reset_managed_frame_draw(r);
+    CHECK(r.run(R"lua(
+      local bar = unitBars['cast.window.cast']
+      if not bar or bar.fraction ~= 1 or unitBars['cast.player.cast'] or unitBars['player.cast'] then return false end
+      for _, value in ipairs(unitText) do
+        if value:find('Fixture Song', 1, true) and value:find('Pulsing', 1, true) then return true end
+      end
+      return false
+    )lua") == "true");
+
+    REQUIRE(r.run("return dofile('lib/unit_frames.lua').Edit('Cast', 'dockMode', 'Attached')") == "true");
+    reset_managed_frame_draw(r);
+    CHECK(r.run(R"lua(
+      local bar = unitBars['cast.player.cast']
+      return bar and bar.fraction == 1 and not unitBars['player.cast'] and not unitBars['cast.window.cast']
+    )lua") == "true");
+
+    // Always keeps the empty bar with a preset's Cast too (the preset's own choice is Casting).
+    cast = {};
+    REQUIRE(r.run(R"lua(
+      local uf = dofile('lib/unit_frames.lua')
+      uf.BeginDraft()
+      assert(uf.StagePreset('Player', 'Combat Strip', true))
+      assert(uf.EditDraft('Cast', 'cast.texture', 'Hailstone'))
+      assert(uf.EditDraft('Cast', 'castMode', 'Always'))
+      assert(uf.ApplyDraft())
+      return true
+    )lua") == "true");
+    reset_managed_frame_draw(r);
+    CHECK(r.run(R"lua(
+      local bar = unitBars['cast.player.cast']
+      return bar and bar.fraction == 0 and not unitBars['player.cast'] and not unitBars['cast.window.cast']
+    )lua") == "true");
 }
 
 TEST_CASE("Unit Frame Manager: Extended Targets preserves server slots, genuine aggro, and row actions") {

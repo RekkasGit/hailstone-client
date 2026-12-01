@@ -24,8 +24,7 @@ F.labels = { health = "Health", mana = "Mana", endurance = "Endurance", pet = "P
 F.editor = { frame = "Party", all = true, category = "Bars", resource = "health" }
 
 local storage = "hud.unitFrames.v2"
--- Show pulsing bard songs (a Hailstone extension: RoF2's CastingWindow shows only during the cast itself) starts
--- from the stock Player menu's setting, so customising Player or Cast keeps what the player chose there.
+-- Keep the former Player menu's preference as the default for Cast.
 local PULSING_SETTING = "player.showPulsingSongs"
 -- ui.managed_frame_revision's second value is the settings revision: with it the saved frames are read again only
 -- when it moves, and read straight from the host (T.Setting keeps a frame's first read).
@@ -222,12 +221,6 @@ local function extras(frame)
       toggle("showXp", "Experience bar", true), toggle("showAA", "AA experience", true),
       toggle("showCombat", "Combat indicator", true), toggle("showRest", "Rest timer", true),
       toggle("showAutoAttack", "Auto-attack glow", true),
-      choice("castMode", "Cast bar", "Stock", { "Stock", "Casting", "Always", "Never" }),
-      toggle("showCastName", "Cast spell name", true),
-      toggle("showPulsingSongs", "Show pulsing bard songs", false),
-      integer("castHeight", "Cast bar height", 17, 8, 40),
-      integer("castWidth", "Cast bar width (%)", 100, 25, 100),
-      color("castColor", "Cast fill color", "#6652ab"),
       table.unpack(effectFields(false, false)),
     }
   end
@@ -526,6 +519,21 @@ local function presetValues(frame, name)
   return values
 end
 
+local castVisibility = { castMode = true, showPulsingSongs = true }
+local legacyPlayerCast = {
+  castMode = "castMode", showPulsingSongs = "showPulsingSongs", showCastName = "showCastName",
+  castHeight = "cast.height", castWidth = "cast.width", castColor = "cast.color",
+}
+
+local function stock(frame, record)
+  if not record then return true end
+  if record.preset ~= F.presets[1] or record.edits.match then return false end
+  for key in pairs(record.edits) do
+    if not positionKeys[key] and not (frame == "Cast" and castVisibility[key]) then return false end
+  end
+  return true
+end
+
 local function decode(raw)
   local result = {}
   if type(raw) ~= "string" or #raw > 65536 then return result end
@@ -535,11 +543,30 @@ local function decode(raw)
     if builtins[frame] and presets[name] then
       local record = { preset = name, edits = {} }
       for key, value in values:gmatch("([%w_.%-]+)=([^;]+);") do
-        local v = allowed(lookups[frame][key], value)
+        local moved = frame == "Player" and legacyPlayerCast[key]
+        local field = moved and lookups.Cast[moved] or lookups[frame][key]
+        local v = allowed(field, value)
         if v ~= nil then record.edits[key] = v end
       end
       result[frame] = record
     end
+  end
+  local player, cast = result.Player, result.Cast
+  if player then
+    local wasStock = stock("Cast", cast)
+    for oldKey, newKey in pairs(legacyPlayerCast) do
+      local value = player.edits[oldKey]
+      if value ~= nil and (wasStock or castVisibility[newKey]) then
+        cast = cast or { preset = F.presets[1], edits = {} }
+        -- Detached bars already used Cast alone. Keep explicit Cast edits, including false.
+        if cast.edits.dockMode ~= "Detached" and cast.edits[newKey] == nil then
+          cast.edits[newKey] = value
+          result.Cast = cast
+        end
+      end
+      player.edits[oldKey] = nil
+    end
+    if player.preset == F.presets[1] and not next(player.edits) then result.Player = nil end
   end
   return result
 end
@@ -638,15 +665,6 @@ local function valueOf(frame, record, key)
     if v ~= nil then return v end
   end
   return fieldDefault(field)
-end
-
-local function stock(record)
-  if not record then return true end
-  if record.preset == F.presets[1] and not record.edits.match then
-    for key in pairs(record.edits) do if not positionKeys[key] then return false end end
-    return true
-  end
-  return false
 end
 
 local function sourceOf(frame, state, field, follows)
@@ -997,7 +1015,7 @@ end
 
 function F.EditDraft(frame, key, value)
   local data = draftRecords()
-  local wasStock = stock(data[frame])
+  local wasStock = stock(frame, data[frame])
   local ok, changed = edit(data, frame, key, value)
   if changed then
     if positionOnly[key] then
@@ -1013,7 +1031,7 @@ function F.EditDraft(frame, key, value)
         invalidateDraft()
         return ok
       end
-      if wasStock ~= stock(data[frame]) then markDraftGeometry(frame) end
+      if wasStock ~= stock(frame, data[frame]) then markDraftGeometry(frame) end
     end
   end
   return ok
@@ -1158,22 +1176,22 @@ end
 
 function F.IsStock(frame, useDraft)
   reload()
-  return stock((useDraft and draftRecords() or records)[frame])
+  return stock(frame, (useDraft and draftRecords() or records)[frame])
 end
 
-function F.Get(frame)
+function F.Get(frame, includeStock)
   reload()
+  if not lookups[frame] then return nil end
   local record = records[frame]
-  if stock(record) then return nil end
+  local styled = not stock(frame, record)
+  if not styled and not includeStock then return nil end
   if not configs[frame] then configs[frame] = config(frame, record, records) end
+  if includeStock then return configs[frame], styled end
   return configs[frame]
 end
 
 function F.Preview(frame)
-  reload()
-  if not lookups[frame] then return nil end
-  if not configs[frame] then configs[frame] = config(frame, records[frame], records) end
-  return configs[frame]
+  return (F.Get(frame, true))
 end
 
 function F.DraftPreview(frame)
@@ -1205,9 +1223,15 @@ function F.AnchorPosition(c, w, h, s, reference)
   return x + c.x * s, y + c.y * s
 end
 
-function F.Open(frame)
+function F.Open(frame, element, tab)
   if not F.editor.open then F.BeginDraft() end
-  if lookups[frame] then F.editor.frame = frame end
+  if lookups[frame] then
+    F.editor.frame = frame
+    if element then F.editor.element = element end
+    if tab then
+      F.editor.tab, F.editor.mode, F.editor.search = tab, "Design", ""
+    end
+  end
   F.editor.open = true
 end
 

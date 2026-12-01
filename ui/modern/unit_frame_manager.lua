@@ -12,7 +12,10 @@ local addonModes = { table.unpack(modes) }
 addonModes[#addonModes + 1] = addonMode
 local settingsWindow, settingsSection = "UnitFrameManager", "addon.settings"
 local tabs = { "Layout", "Appearance", "Text slots", "Visibility" }
-local states = { "Full party", "Low health", "Out of range", "Casting", "Server data unavailable" }
+local states = { "Full party", "Low health", "Out of range", "Casting", "Pulsing song", "Server data unavailable" }
+local idleCast = { fraction = 0 }
+local activeCast = { casting = true, fraction = 0.69, name = "Purifying Rhythms", remaining = 2400 }
+local pulsingCast = { fraction = 0, pulsing = "Purifying Rhythms" }
 local copySections = { "Health appearance", "Frame colors", "Text slots" }
 local scope = { "All eligible frames", "This frame" }
 local empty = {}
@@ -62,7 +65,7 @@ local examples = {
     { name = "Dunstan", class = "Druid", tint = { 0.37, 0.79, 0.52, 1 }, values = { health = 0.88, mana = 0.63, endurance = 0.97 } },
   },
   Cast = {
-    { name = "Color Slant", values = { cast = 0.48 } },
+    { values = {} },
   },
   ["Extended Targets"] = {
     { name = "a stone guardian", tint = { 0.95, 0.63, 0.36, 1 }, values = { health = 0.64, aggro = 0.61 } },
@@ -161,7 +164,7 @@ local function extraTab(row, element)
     return "Text slots"
   end
   if row.kind == "color" or row.key == "aggroThreshold" or row.key == "conOutline" then return "Appearance" end
-  if row.key == "dockMode" or row.key == "castHeight" or row.key == "castWidth" or row.kind == "integer" then return "Layout" end
+  if row.key == "dockMode" or row.kind == "integer" then return "Layout" end
   return "Visibility"
 end
 
@@ -341,9 +344,6 @@ local function presets(frames, s)
 end
 
 local function sampleRows(frame, c)
-  if E.sample == "Casting" and frame == "Cast" then
-    return { { name = "Purifying Rhythms", values = { cast = 0.61 } } }
-  end
   local fixed = examples[frame] or (UF.Kind(frame) == "raid" and examples.raid)
   if fixed then
     local samples = {}
@@ -422,7 +422,7 @@ local function effectIcons(c, slot, frame, icons)
   return icons
 end
 
-local function previewGroup(frame, c, width, s, stock, castDock, group)
+local function previewGroup(frame, c, width, s, stock, castDock, castSample, group)
   -- A retained group has the same sample, renderer, and configuration apart from its width and paint.
   local reuse = group and group.c == c and group.stock == stock
   if not reuse then
@@ -436,9 +436,13 @@ local function previewGroup(frame, c, width, s, stock, castDock, group)
   cardW = math.max(1, cardW)
   local padding = c.padding
   local rootW = cardW * cols + (cols - 1) * c.gap * s
+  if frame == "Cast" then
+    group.attached = c.dockMode == "Attached" and not c.hidden
+    group.hidden = not group.attached and (c.hidden or not Cast.Visible(c, castSample))
+  end
   if reuse and group.width == rootW and group.columns == cols then return group end
   group.width, group.columns, group.gap = rootW, cols, c.gap * s
-  if c.hidden then group.height = 48 * s; return group end
+  if c.hidden or group.attached or group.hidden then group.height = 48 * s; return group end
 
   local maxRows = #samples
   local rowCount = math.ceil(maxRows / cols)
@@ -474,9 +478,8 @@ local function previewGroup(frame, c, width, s, stock, castDock, group)
       if frame == "Player" then
         if stock then header, badge, headerName = 35, 57, sample.name end
         if c.showXp or c.showAA then foot = foot + 22 end
-        if castDock and c.castMode ~= "Never" and (stock or castDock.castMode == "Always" or E.sample == "Casting") then
-          castLayout = Cast.Layout(castDock, { casting = true, fraction = 0.69, name = "Purifying Rhythms", remaining = 2400 },
-            math.max(1, cardW / s - 2 * padding), card and card.cast)
+        if castDock then
+          castLayout = Cast.Layout(castDock, castSample, math.max(1, cardW / s - 2 * padding), card and card.cast)
           foot = foot + castLayout.height + 4
         end
       elseif frame ~= "Cast" then
@@ -486,8 +489,7 @@ local function previewGroup(frame, c, width, s, stock, castDock, group)
       local bars
       if frame == "Cast" then
         header = 0
-        bars = Cast.Layout(c, { casting = true, fraction = sample.values.cast, name = sample.name,
-          remaining = E.sample == "Casting" and 2400 or 1600 }, barWidth, card and card.bars)
+        bars = Cast.Layout(c, castSample, barWidth, card and card.bars)
       else
         bars = UF.Layout(c, entries, barWidth, card and card.bars)
       end
@@ -598,7 +600,8 @@ local function previewEffects(group, card, x, y, stacksY, s, bounds)
 end
 
 local noTrail = { noTrail = true }
-local stockCast = { text = "Purifying Rhythms", right = "2.4s", font = T.font.tiny, noTrail = true }
+-- The stock Player cast row's options: playerFooter fills in the sample's text.
+local stockCast = { font = T.font.tiny, noTrail = true }
 
 local function shortMeter(id, caption, percentage, left, right, y, s, fraction, color)
   T.Text(left, y, caption, C.muted, T.font.tiny)
@@ -617,7 +620,9 @@ local function playerFooter(group, card, y, fullX, fullW, s, castDock)
   if card.cast then
     local castH = card.cast.height * s
     if group.stockCast then
-      T.Bar("unit.preview.stock-cast", fullX, y, fullX + fullW, y + castH, s, 0.69, C.cast, stockCast)
+      local fraction = card.cast.name and group.castSample.pulsing and 1 or group.castSample.fraction
+      stockCast.text, stockCast.right = card.cast.name, card.cast.readout
+      T.Bar("unit.preview.stock-cast", fullX, y, fullX + fullW, y + castH, s, fraction, C.cast, stockCast)
     else
       Cast.Draw(castDock, card.cast, fullX, y, s, "unit.preview.attached-cast")
     end
@@ -783,7 +788,7 @@ local function drawPreviewGroup(group, s, bounds, castDock, originX, originY)
   end
   T.Text(x + 7 * s, y + 3 * s, title, focus and C.heading or C.muted, T.font.small)
   if hovered and arranging then ui.SetTooltip("Drag to position " .. frameLabel(frame)) end
-  if group.c.hidden or group.attached then
+  if group.c.hidden or group.attached or group.hidden then
     local message = group.attached and "Attached to Player" or "Hidden"
     T.Text(x + 7 * s, y + 26 * s, message, C.faint, T.font.tiny)
     return
@@ -811,17 +816,17 @@ local function buildScene(width, s, frames, board)
   local layouts, order = board.layouts, board.order
   local count = 0
   local cast = config("Cast")
-  local attached = cast.dockMode == "Attached" and cast.castMode ~= "Never" and not cast.hidden
-  local stockCast = attached and UF.IsStock("Cast", useDraft)
+  local castSample = E.sample == "Casting" and activeCast or E.sample == "Pulsing song" and pulsingCast or idleCast
+  local castDock = cast.dockMode == "Attached" and not cast.hidden and Cast.Visible(cast, castSample) and cast or nil
+  local stockCast = castDock and UF.IsStock("Cast", useDraft)
   local function add(frame, space)
     local revision = useDraft and UF.DraftFrameRevision(frame) or nil
     local group = layouts[frame]
     if not group or group.space ~= space or group.revision ~= revision then
-      group = previewGroup(frame, config(frame), space, fit, UF.IsStock(frame, useDraft), attached and cast or nil, group)
+      group = previewGroup(frame, config(frame), space, fit, UF.IsStock(frame, useDraft), castDock, castSample, group)
       group.space, group.revision = space, revision
-      if frame == "Cast" and attached then group.attached, group.height = true, 48 * fit end
     end
-    group.stockCast = stockCast
+    group.stockCast, group.castSample = stockCast, castSample
     layouts[frame] = group
     count = count + 1
     order[count] = group
@@ -864,7 +869,7 @@ local function buildScene(width, s, frames, board)
     if not sceneFrames[id] then nextY = line({ id }, nextY) end
   end
   local height = nextY - y + edge - gap
-  board.fit, board.height, board.castDock = fit, height, attached and cast or nil
+  board.fit, board.height, board.castDock = fit, height, castDock
   local anchor = board.screenAnchor
   anchor.x, anchor.y, anchor.w, anchor.h = x + edge, y + edge, full, height - 2 * edge
   board.positionRevision = nil

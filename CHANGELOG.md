@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Unit Frame Manager puts all cast bar controls under **Cast**. **Always** and **Show pulsing bard songs** work with both attached and detached bars, including when using a preset.
 - Modern's cast bar returns to empty immediately when a spell is interrupted.
 - `/nav` and the other navigation commands find paths in very tall zones, such as Fortress Mechanotus and Dreadspire Keep. Their navigation mesh was built with no floors, so nothing could path there.
 - Hailstone has its own line in the system's sound mixer (PipeWire, PulseAudio), named Hailstone, with its own volume. It was listed as "SDL Application", on one line with every other program built on SDL.
