@@ -1733,12 +1733,20 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
     dots and a white cloud where they are tails here.
   - Now: as the reconstruction reads: 0x20000 heads, 0x40000 tails.
   - Settle: that spell's effect captured in the 3.3.5a client itself.
-- **Where an M2 spell effect stands.** `player` (`app/spell_particles.cpp` start_extra, `game/m2_effects.cpp`)
-  - Unknown: how a 3.3.5-era spell model is meant to sit on a spawn: at its feet, its chest or a hand, and at what
-    scale for an EQ model's size.
-  - Now: at the spawn's feet, turned with its heading, at the scale m2/spells.txt gives (1 when it gives none).
-  - Settle: the effects watched on several races; the spawn's spell points (as EQ's own emitters use) if they fit
-    better.
+- **Where an M2 spell look's models stand.** `player` (`app/spell_particles.cpp` start_extra, `game/m2_effects.cpp`
+  M2KitRun)
+  - Unknown: where a 3.3.5-era kit's weapon and special points go on an EQ model, which has neither; whether a model
+    should turn with its point's bone; what size a 3.3.5-era spell model should be for an EQ model.
+  - Now: at EQ's spell points (head, chest, hands, mouth for breath), a weapon point at its hand, a special one at the
+    chest, a point the model lacks at the feet; turned with the spawn's heading, not the bone; at the
+    SpellVisualEffectName row's scale times the stage's (1 when not given).
+  - Settle: the looks watched on several races and sizes in the client.
+- **A spell kit's extra models.** `player` (`assets/m2/m2_spells.cpp` SpellDbcTables::kit)
+  - Unknown: where SpellVisualKitModelAttach's attachments other than a kit's slots (AttachSelectKit's 17, 19-25 and
+    34) are on a spawn, and how its pitch and roll turn the model.
+  - Now: such an attachment at the feet (m2spells' comment says so); the yaw used as the model's turn, the pitch and
+    roll not used.
+  - Settle: the client's kit setup for attached models traced (CGUnit_C's attachment ids for those numbers).
 - **The alpha key's threshold.** `player` (`assets/m2/m2.cpp`)
 
   - Unknown: the alpha below which an M2's alpha-key texel (blend 1) is cut.

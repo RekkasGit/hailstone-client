@@ -854,7 +854,10 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] M2 billboard bones turn to the camera in effects (spell effects, glows, a held item's own parts).
 - [ ] M2 animation: blending between sequences; the other tracks and billboards outside an effect.
 - [x] M2 particle emitters and ribbons read; plane, sphere and point emitters run over time (`M2EmitterRun`).
-- [x] M2 particles drawn as an EQ spell effect's cast or impact stage (`m2/spells.txt`; the hook `game/effect_hooks.h`).
+- [x] M2 particles drawn as an EQ spell effect's cast or impact stage (the hook `game/effect_hooks.h`).
+- [x] M2 spell looks: `m2/eqspell_overrides.txt` (`[spell <n>]`, `[effect <n>]`) and `m2/spell_visuals.txt` (`[spell_visual <n>]`), else the archive folder's spell tables; a look's kits at the spawn's spell points; `m2spells` (in place of `m2/spells.txt`).
+- [ ] M2 spell looks: the kits' sounds (`<kit>_sound`; a positioned sound from the archive folder's files); the state, channel and missile kits.
+- [ ] M2 spell looks: weapon points on the held item (its M2's attachments), the special points, a kit's attached models' pitch and roll (docs/unknowns.md).
 - [x] M2 spell effects draw the model's animated mesh too: bones, batch colours, transparencies and texture transforms.
 - [ ] M2 spell effects: the missile stage, the modulating blends, the spell particle density and opacity settings.
 - [x] M2 ribbons run and drawn (`M2RibbonRun`), in spell effects and on held items.

@@ -355,7 +355,8 @@ void usage() {
         "                     dag 0xe; size=S in a model's look gives it its own spawn size;\n"
         "                     --spell-effect N [--spell-stage S]: replay spellsnew.eff effect N's stage S\n"
         "                     (0 cast, 2 impact) on every model every 3 s, on their spell points, at full\n"
-        "                     density and opacity\n"
+        "                     density and opacity; --spell-id N plays it as EQ spell N (an M2 pack's\n"
+        "                     [spell N] looks)\n"
         "  --ui-demo SCREEN   developer UI demo: login, servers, chars, nochars, loading, game, items,\n"
         "                     client-chat, client-chat-expanded, hotbar-manager, unit-frames,\n"
         "                     buff-song-manager, buff-song-presets, buff-song-positions, buff-song-overlay,\n"
@@ -768,6 +769,9 @@ Options parse_args(int argc, char** argv) {
         } else if (arg("--spell-stage")) {
             need(1);
             o.model.spell_stage = std::atoi(argv[++i]);
+        } else if (arg("--spell-id")) {
+            need(1);
+            o.model.spell_id = std::atoi(argv[++i]);
         } else if (arg("--anim-time")) {
             need(1);
             o.model.anim_time = std::strtof(argv[++i], nullptr);

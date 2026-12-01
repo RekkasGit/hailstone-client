@@ -18,7 +18,8 @@ It is built in unless CMake is given `-DHAILSTONE_M2=OFF`. It needs bzip2, which
 | Item models: weapons and shields in hand, on the ground and in the item preview, by Item.dbc id or by model, and their glows and own moving parts in hand ("Item models") | done |
 | M2 animation: sequences, bones and their tracks read and sampled, a model posed ([formats/m2.md](formats/m2.md) "Animation"); not yet drawn | done |
 | M2 particle emitters and ribbons read and run over time ([formats/m2.md](formats/m2.md) "Particles") | done |
-| M2 spell effects: an M2's particles drawn as an EQ spell effect's cast or impact stage ("Spell effects") | done |
+| M2 spell effects: looks from `eqspell_overrides.txt` and `spell_visuals.txt` (or the archive folder's spell tables) on EQ's cast and impact stages, at the spawn's points; `m2spells` ("Spell effects") | done |
+| Spell kit sounds; the state, channel and missile kits | next |
 | Ribbons drawn: in spell effects and on held items | done |
 | Spline emitters, particles drawn as models; the missile stage | next |
 | WMO models: an extension of their own | later |
@@ -246,26 +247,126 @@ loads again). The pack's `items/` folder of before (`IT<n>.m2ref` files) is not 
 
 ## Spell effects
 
-An M2's particle emitters can play as an EQ spell effect's stage. In the texture pack's `m2/` folder,
-`spells.txt` names them, one stage a line:
+M2 models can play as an EQ spell's cast or impact stage, each at a point of the spawn: its head, chest, hands,
+feet. Two files in the texture pack's `m2/` folder give spells their looks:
+
+| File | Holds | Written by |
+|---|---|---|
+| `eqspell_overrides.txt` | `[spell <n>]` and `[effect <n>]`: which look, or which one model, each stage of an EQ spell gets | you; `m2spells` writes a starting one |
+| `spell_visuals.txt` | `[spell_visual <n>]`: what a look is, the models each of its kits puts at the spawn's points, and its sounds | `m2spells`, plus your own from 1,000,000,000 up |
+
+Both are read again each time the texture pack is set. `spells.txt`, the one-line-a-stage file of before, is no
+longer read; the log says so when a pack still has one.
+
+### `m2/eqspell_overrides.txt`
+
+`[spell <n>]` is an EQ spell id; `[effect <n>]` an effect number (the spell file's `spell_anim`, or an
+OP_SpellEffect or nimbus packet's). For each stage, what plays is the `[spell]` block's, else the `[effect]` block's,
+else the game's own emitters. A `[spell]` block works for a spell the client's spell file lacks, and an `[effect]`
+block for a number past the game's own effects (from 1,000,000,000 up, a number only the pack has).
+
+```ini
+# [spell 2345]                # or [effect 13]
+#
+# spelldbc     = 133          # every stage from Spell.dbc row 133's look; or:
+# spell_visual = 67           # every stage from look 67 (spell_visuals.txt, else the archive folder)
+#                             # (one of the two, or the per-stage keys below, which take their place)
+#
+# <stage> is cast (while casting, on the caster) or impact (as it lands: on the target, and the look's
+# cast and casterimpact kits on the caster); each stage uses one of _m2model, _spell_visual or
+# _spelldbc:
+# cast_m2model      = Spells\Holy_Precast_High_Base.m2
+#                             # one M2, at the feet: a name in the archive folder, else a file in
+#                             # m2/; none: nothing plays for this stage
+# cast_spell_visual = 67      # a look: spell_visuals.txt's, else the archive folder's
+# cast_spelldbc     = 133     # Spell.dbc row 133's look
+# cast_scale        = 1.0     # size, times each model's own                   (default 1)
+# cast_seconds      = 0       # how long it emits; 0: its animation's length, at least 1 s
+# cast_keepeq       = no      # yes: EQ's own emitters play too                (default no)
+# cast_sequence     = 0       # which animation of each M2 plays, by index     (default 0)
+# cast_offset       = 0 0 0   # x y z moved: forward, left, up                 (default 0 0 0)
+# cast_turn         = 0       # degrees about the up axis, to the left         (default 0)
+```
+
+The `impact_` keys are the same. A block that gives one stage two of `_m2model`, `_spell_visual` and `_spelldbc`, or
+both `spell_visual` and `spelldbc`, is left out. A look that cannot be found (a `spell_visual` in neither place, a
+`spelldbc` row the archive folder lacks or with no look) is logged once, and the game's emitters play.
+
+How a look's kits map onto EQ's stages:
+
+| EQ stage | Plays |
+|---|---|
+| cast | the `precast` kit, on the caster |
+| impact | on the target: `targetimpact`, else `impact` (as `Spell_C_GetAppropriateImpactKit` picks); on the caster: `cast` and `casterimpact` |
+
+### `m2/spell_visuals.txt` and m2spells
+
+A look below 1,000,000,000 is a SpellVisual.dbc row of the archive folder: one that `spell_visuals.txt` does not give
+is read from the archive folder's tables, as the 3.3.5-era client reads them (Spell.dbc `m_spellVisualID[0]` ->
+SpellVisual.dbc's kits -> SpellVisualKit.dbc's effect slots and sound -> SpellVisualEffectName.dbc's model and scale,
+SoundEntries.dbc's files; SpellVisualKitModelAttach.dbc's extra models). So the file is needed only to find a look,
+or to change one: a block for a number takes the place of the archive folder's row.
 
 ```
-# effect  stage   model                                 [scale [seconds [keep]]]
-13        cast    Spells\Holy_Precast_High_Base.m2      3
-13        impact  Spells\Holy_Impact_Base.m2            3     0       keep
+m2spells [--locale LOCALE] ARCHIVES OUT_FOLDER
+m2spells [--locale LOCALE] ARCHIVES find TEXT
 ```
 
-- **effect** is the number a spell's record names (its animation, spellsnew.eff's index); **stage** is `cast` (on the
-  caster as it casts) or `impact` (on the struck spawn). The missile stage is not done yet.
-- **model** is an M2 in the archive folder, else a file of that name in `m2/`. Its mesh, particle emitters and
-  ribbons are drawn, on its bones as its first sequence plays; its textures are read as a zone's models' are.
-- **scale** sizes it in the zone (1 when not given: a 3.3.5-era model's yards as EQ's units); **seconds** is how long
-  it emits (0 or not given: its first sequence's length, at least a second), after which its last particles finish.
-- **keep** plays the game's own emitters of the stage too; without it the M2 takes their place.
+The first writes `OUT_FOLDER/spell_visuals.txt`: a block for each look a Spell.dbc row uses (7,689 of a 3.3.5-era
+data folder), its comment the spells that use it, those most of its spells share first, so a text search for a
+spell's name finds its look. Blocks from 1,000,000,000 up already in the file are kept; the rest is written anew. It
+writes a starting `eqspell_overrides.txt` and an `assets.txt` naming ARCHIVES when the folder has none, and never
+writes into ARCHIVES. `find` lists the spells whose name holds TEXT, with the Spell.dbc row and the look of each:
 
-The effect stands at the spawn's feet, turned with its heading, and follows it; when the spawn goes, it stays where
-the spawn was. The file is read again each time the texture pack is set. In the model viewer, `--spell-effect N
---spell-stage S` plays a stage's M2 effect as it plays the game's.
+```
+Frost Nova                               spelldbc 122    spell_visual 17
+```
+
+```ini
+# [spell_visual 1000000001]   # the look's number
+#
+# <kit> is when it plays: precast, cast, impact, casterimpact, targetimpact (as above); state (while
+# the effect lasts), channel (while channelling) and missile (in flight; missile_m2model,
+# missile_scale and missile_sound only) are read and written, not played yet.
+# <point> is where on the spawn: head, chest, base (the feet), lefthand, righthand, breath,
+# leftweapon, rightweapon, special1-3, world (the spot itself: stays there, doesn't follow).
+#
+# precast_righthand_m2model = Spells\Fire_Precast_Hand.m2
+#                             # an M2 at that point: a name in the archive folder, else a file in m2/
+# precast_righthand_scale   = 1.0     # its size                                (default 1)
+# precast_attach0_m2model   = Spells\Fire_Ring.m2
+#                             # an extra model, numbered 0 and up within the kit
+# precast_attach0_scale     = 1.0     # its size                                (default 1)
+# precast_attach0_point     = chest   # where on the spawn, a <point> above     (default base)
+# precast_attach0_offset    = 0 0 0.2 # x y z from that point: forward, left, up (default 0 0 0)
+# precast_attach0_turn      = 0       # degrees about the up axis, to the left  (default 0)
+# precast_sound             = Sound\Spells\PreCastFireLow.wav
+#                             # one file, or a weighted list: a.wav 50, b.wav 50 (not played yet)
+```
+
+The file written by `m2spells` starts with this example, with every point explained. A model's scale is the
+SpellVisualEffectName row's; an extra model's place is SpellVisualKitModelAttach's attachment, offset and yaw. An
+attachment that is not one of a kit's slots (AttachSelectKit's: 20 head, 34 chest, 19 base, 21 and 22 the hands, 17
+breath, 23 to 25 special 1 to 3) stands at the feet, and its pitch and roll are not used: the written line's comment
+says so.
+
+### Where the models stand
+
+Each model stands at its point, turned with the spawn's heading (not with the point's bone), the stage's offset and
+turn over its own, and follows the spawn. The points are EQ's spell points, as the game's own emitters use them:
+
+| Point | EQ's |
+|---|---|
+| head, chest, lefthand, righthand | SPELLPOINT_HEAD, CHEST, LHAND, RHAND |
+| breath | SPELLPOINT_MOUTH |
+| leftweapon, rightweapon | the hand's (EQ's models have no weapon points) |
+| special1-3 | the chest's |
+| base | the feet |
+| world | the feet where it started; it stays there |
+
+A point the spawn's model lacks is at its feet. When the spawn goes, its effects stay where it was. In the model
+viewer, `--spell-effect N --spell-stage S` plays effect N's stage on the models (each both caster and target), and
+`--spell-id N` plays it as EQ spell N, for `[spell N]` blocks.
 
 A still shows a particle effect at one moment only. To watch one, the viewer records a clip:
 `--frame-dt 0.0666667 --frames 90 --record DIR --record-width 640` saves six seconds at 15 frames a second as
@@ -273,7 +374,8 @@ A still shows a particle effect at one moment only. To watch one, the viewer rec
 recording at 30 frames a second is slow); then `ffmpeg -framerate 15 -i DIR/frame_%05d.png -c:v libx264 -pix_fmt
 yuv420p clip.mp4`.
 
-How it is drawn ([formats/m2.md](formats/m2.md) "Particles" and "Batch colour and texture motion"):
+How a model is drawn ([formats/m2.md](formats/m2.md) "Particles" and "Batch colour and texture motion"), playing
+the sequence its stage names:
 
 - **Its mesh**, posed on its bones each frame while it emits, each batch with its animated colour, transparency and
   texture coordinates: the glow rings, ray rings and swishes such models are built from. A texture whose M2 flags say

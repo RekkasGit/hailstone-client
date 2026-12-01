@@ -28,21 +28,23 @@ std::size_t effect_source_count() { return sources().size(); }
 
 void truncate_effect_sources_for_tests(std::size_t count) { sources().truncate_for_tests(count); }
 
-std::unique_ptr<EffectRun> start_extra_spell_effect(std::uint32_t effect, EffectStage stage, bool& replaces) {
+bool start_extra_spell_effect(const SpellStageRequest& request, std::vector<StageEffect>& out, bool& replaces) {
     replaces = false;
+    out.clear();
     for (const EffectSource& s : sources().entries()) {
         try {
             bool r = false;
-            if (auto run = s.spell_stage(effect, stage, r)) {
+            if (s.spell_stage(request, out, r)) {
                 replaces = r;
-                return run;
+                return true;
             }
         } catch (const std::exception& e) {
-            log::warn("spell effect {} stage {}: an extension's effect failed: {}", effect, static_cast<int>(stage),
-                      e.what());
+            log::warn("spell {} effect {} stage {}: an extension's effect failed: {}", request.spell, request.effect,
+                      static_cast<int>(request.stage), e.what());
         }
+        out.clear();
     }
-    return nullptr;
+    return false;
 }
 
 std::unique_ptr<EffectRun> start_extra_model_effect(std::string_view model, float scale, bool item_parts) {

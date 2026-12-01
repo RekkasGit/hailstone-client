@@ -1,16 +1,17 @@
 #pragma once
 
-// M2 spell effects (docs/m2-models.md "Spell effects"), for the M2 extension: an M2 model played as an EQ spell
-// effect's stage (game/effect_hooks.h): its animated mesh and its particle emitters, as its first sequence plays.
+// M2 spell effects (docs/m2-models.md "Spell effects"), for the M2 extension: M2 models played as an EQ spell's
+// cast or impact stage (game/effect_hooks.h), each at a point of the spawn (assets::SpellPoint), as its sequence
+// plays: its animated mesh, its particle emitters and its ribbons.
 //
-// In the texture pack's m2/ folder, spells.txt, one line a stage, '#' starting a comment:
-//   <effect> <stage> <model> [scale [seconds [keep]]]
-// effect: the number a spell's record names (spellsnew.eff's); stage: cast or impact; model: an M2 in the archive
-// folder (the pack's m2/assets.txt), else a file of that name in m2/; scale: its size in the zone (1 when not
-// given); seconds: how long it emits (0 or not given: its first sequence's length, at least a second); keep: the
-// game's own emitters of the stage play too (without it the M2 takes their place). Its textures are read as a zone's
-// models' are: the archive folder, else a file of that name in m2/.
+// The texture pack's m2/eqspell_overrides.txt gives a stage its look: one model, or a look (assets/m2/m2_spells.h)
+// of m2/spell_visuals.txt or of the archive folder's spell tables, directly or through a Spell.dbc row. The cast
+// stage plays the look's precast kit on the caster; the impact stage its targetimpact kit (else impact) on the struck
+// spawn, and its cast and casterimpact kits on the caster. The kits' sounds and its state, channel and missile kits
+// are not played yet. Its models and textures are read as a zone's models' are: the archive folder, else a file of
+// that name in m2/.
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -23,32 +24,22 @@
 
 namespace hailstone::game {
 
-struct M2EffectEntry {
-    std::uint32_t effect = 0;
-    EffectStage stage = EffectStage::Cast;
-    std::string model;
-    float scale = 1.0f;
-    float seconds = 0.0f;
-    bool keep = false;
-};
-// The lines that parse; each that does not adds a message ("line 3: ...") to `problems`.
-std::vector<M2EffectEntry> parse_m2_effects(std::string_view text, std::vector<std::string>* problems = nullptr);
-
-// A run of `model` scaled by `scale`, playing its first sequence: its mesh (with `skin`; none without), posed and
-// drawn as its batches' animated colours, transparencies and texture coordinates say, while it emits, and its
-// particle emitters and ribbons, emitting for `seconds` (0: its first sequence's length, at least a second). Additive
-// batches, emitters and ribbons (blends 3 and 4) are drawn added, the others but the modulating ones (5 and 6, not
-// drawn) blended by alpha; particle heads face the camera, tails are streaks back along the particle's velocity.
-// `seconds` below 0: for ever, its first sequence looping (an item's glow). `item_parts`: a held item's own model, of
-// which only the emitters, the ribbons and the batches its still mesh leaves out are drawn (assets::m2_posed_batch).
-// Null for a model with nothing to draw.
+// A run of `model` scaled by `scale`, playing its sequence `sequence` (its first when it has no such one): its mesh
+// (with `skin`; none without), posed and drawn as its batches' animated colours, transparencies and texture
+// coordinates say, while it emits, and its particle emitters and ribbons, emitting for `seconds` (0: the sequence's
+// length, at least a second; below 0: for ever, the sequence looping, as an item's glow). Additive batches, emitters
+// and ribbons (blends 3 and 4) are drawn added, the others but the modulating ones (5 and 6, not drawn) blended by
+// alpha; particle heads face the camera, tails are streaks back along the particle's velocity. `item_parts`: a held
+// item's own model, of which only the emitters, the ribbons and the batches its still mesh leaves out are drawn
+// (assets::m2_posed_batch). Null for a model with nothing to draw.
 std::unique_ptr<EffectRun> make_m2_effect(std::shared_ptr<const assets::M2Model> model,
                                           std::shared_ptr<const assets::M2Skin> skin, float scale, float seconds,
-                                          bool item_parts = false);
+                                          bool item_parts = false, std::size_t sequence = 0);
 
-// The effect source (game/effect_hooks.h): the entry of the pack's m2/spells.txt for the stage, its model read
-// once for each pack; its textures.
-std::unique_ptr<EffectRun> m2_spell_effect(std::uint32_t effect, EffectStage stage, bool& replaces);
+// The effect source (game/effect_hooks.h): the stage's look from the pack's m2/eqspell_overrides.txt ([spell] block,
+// else [effect] block), read once for each pack, with its models; its textures. False (the game's emitters play)
+// when neither block gives the stage, or its look or models do not read (logged).
+bool m2_spell_effect(const SpellStageRequest& request, std::vector<StageEffect>& out, bool& replaces);
 std::optional<std::vector<std::byte>> m2_effect_texture(std::string_view name);
 // The looping effect source (EffectSource::model_effect): `model` read as a stage's is (the archive folder, else
 // m2/; an .mdx or .mdl name as the .m2), playing for ever; null when it does not read or has nothing to draw.

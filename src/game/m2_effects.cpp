@@ -1,21 +1,21 @@
 #include "game/m2_effects.h"
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <limits>
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <system_error>
 
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "assets/m2/m2_models.h"
 #include "assets/m2/m2_particles.h"
+#include "assets/m2/m2_spells.h"
 #include "assets/mpq/mpq_archive_set.h"
 #include "assets/texture_overrides.h"
-#include "core/float_chars.h"
 #include "core/game_dir.h"
 #include "core/log.h"
 #include "core/path_utf8.h"
@@ -32,12 +32,6 @@ std::string lower(std::string_view s) {
     for (char& c : out)
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
     return out;
-}
-
-std::string_view trim(std::string_view s) {
-    while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r')) s.remove_prefix(1);
-    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r')) s.remove_suffix(1);
-    return s;
 }
 
 std::string base_name(std::string_view name) {
@@ -65,10 +59,10 @@ std::optional<std::filesystem::path> folder_in(const std::filesystem::path& dir,
 class M2EffectRun final : public EffectRun {
 public:
     M2EffectRun(std::shared_ptr<const M2Model> model, std::shared_ptr<const assets::M2Skin> skin, float scale,
-                float seconds, bool item_parts)
+                float seconds, bool item_parts, std::size_t sequence)
         : model_(std::move(model)), skin_(std::move(skin)), scale_(scale > 0.0f ? scale : 1.0f),
-          item_parts_(item_parts) {
-        const std::uint32_t length = model_->sequences.empty() ? 0 : model_->sequences[0].duration;
+          item_parts_(item_parts), sequence_(sequence < model_->sequences.size() ? sequence : 0) {
+        const std::uint32_t length = model_->sequences.empty() ? 0 : model_->sequences[sequence_].duration;
         seconds_ = seconds < 0.0f   ? std::numeric_limits<double>::infinity()
                    : seconds > 0.0f ? seconds
                                     : std::max(1.0, static_cast<double>(length) / 1000.0);
@@ -84,13 +78,13 @@ public:
         age_ += dt;
         // The clock in ms wraps past 32 bits (49 days), as the client's does.
         const auto t = static_cast<std::uint32_t>(std::fmod(age_ * 1000.0, 4294967296.0));
-        const std::uint32_t length = model_->sequences.empty() ? 0 : model_->sequences[0].duration;
+        const std::uint32_t length = model_->sequences.empty() ? 0 : model_->sequences[sequence_].duration;
         const std::uint32_t in_sequence = length ? t % length : 0;
         const glm::mat4 placed = world * glm::scale(glm::mat4(1.0f), glm::vec3(scale_));
         // Its billboard bones face the camera (glow sprites, flames' cards).
         std::optional<glm::mat3> facing;
         if (view_) facing = assets::m2_camera_frame(*view_, placed);
-        const auto pose = assets::m2_pose(*model_, 0, in_sequence, t, facing ? &*facing : nullptr);
+        const auto pose = assets::m2_pose(*model_, sequence_, in_sequence, t, facing ? &*facing : nullptr);
         time_ = t;
         in_sequence_ = in_sequence;
         // Its mesh, posed into the world while it emits (CM2Model's skinning).
@@ -103,12 +97,12 @@ public:
         bool live = false;
         for (auto& run : runs_) {
             run.set_emitting(age_ < seconds_);
-            run.update(dt, 0, in_sequence, t, placed * assets::m2_emitter_matrix(run.emitter(), pose));
+            run.update(dt, sequence_, in_sequence, t, placed * assets::m2_emitter_matrix(run.emitter(), pose));
             live = live || !run.particles().empty();
         }
         for (auto& ribbon : ribbons_) {
             ribbon.set_emitting(age_ < seconds_);
-            ribbon.update(dt, 0, in_sequence, t, placed * assets::m2_ribbon_matrix(ribbon.ribbon(), pose));
+            ribbon.update(dt, sequence_, in_sequence, t, placed * assets::m2_ribbon_matrix(ribbon.ribbon(), pose));
             live = live || !ribbon.strip().empty();
         }
         // Done once it no longer emits and its last particle is gone (or long after, whatever lives on).
@@ -256,9 +250,9 @@ private:
             if (item_parts_ && m.textures[texture].type != 0) continue; // the item's texture: the still mesh's
             const std::uint16_t blend = b.material < m.materials.size() ? m.materials[b.material].blend : 0;
             if (blend >= 5) continue;
-            const glm::vec4 color = assets::m2_batch_color(m, b, 0, in_sequence_, time_);
+            const glm::vec4 color = assets::m2_batch_color(m, b, sequence_, in_sequence_, time_);
             if (color.a < 0.0001f) continue; // CM2Model draws nothing below this alpha
-            const glm::mat3 uv_transform = assets::m2_batch_uv_transform(m, b, 0, in_sequence_, time_);
+            const glm::mat3 uv_transform = assets::m2_batch_uv_transform(m, b, sequence_, in_sequence_, time_);
             const std::size_t uv_set = assets::m2_batch_uv_set(m, b);
             const std::string name = lower(m.textures[texture].file);
             const bool additive = blend == 3 || blend == 4;
@@ -297,6 +291,7 @@ private:
     std::shared_ptr<const assets::M2Skin> skin_; // null: no mesh drawn
     float scale_ = 1.0f;
     bool item_parts_ = false; // a held item's own model: its emitters and its effect batches only
+    std::size_t sequence_ = 0; // the sequence it plays, over and over
     std::optional<glm::mat4> view_; // the camera's view matrix, for the billboard bones
     double seconds_ = 1.0, age_ = 0.0; // seconds_ infinite: for ever
     std::uint32_t time_ = 0, in_sequence_ = 0;
@@ -305,20 +300,93 @@ private:
     std::vector<assets::M2RibbonRun> ribbons_;
 };
 
-// The pack's m2/ folder and spells.txt, and the models read, made again each time the pack is set.
+// A look's kit on a spawn: each model at its point, turned with the spawn's heading, the stage's offset, turn and
+// size over them. A point the spawn's model lacks, or one the points were not given for, is at its feet.
+class M2KitRun final : public EffectRun {
+public:
+    struct Part {
+        std::unique_ptr<EffectRun> run;
+        assets::SpellPoint point = assets::SpellPoint::Base;
+        glm::mat4 local{1.0f}; // the stage's offset and turn, then the model's own offset and turn
+        std::optional<glm::mat4> fixed; // a world part: where it was first placed
+        bool done = false;
+    };
+    explicit M2KitRun(std::vector<Part> parts) : parts_(std::move(parts)) {}
+
+    void set_view(const glm::mat4& view) override {
+        for (Part& p : parts_) p.run->set_view(view);
+    }
+    void set_points(const EffectPoints& points) override { points_ = points; }
+
+    bool update(float dt, const glm::mat4& world) override {
+        // The spawn's heading alone: its points give where, not which way.
+        glm::mat4 heading = world;
+        heading[3] = glm::vec4(0, 0, 0, 1);
+        const glm::vec3 feet(world[3]);
+        bool live = false;
+        for (Part& p : parts_) {
+            if (p.done) continue;
+            glm::vec3 at = feet;
+            if (const int n = eq_point(p.point); n >= 0 && points_[static_cast<std::size_t>(n)])
+                at = *points_[static_cast<std::size_t>(n)];
+            glm::mat4 placed = glm::translate(glm::mat4(1.0f), at) * heading * p.local;
+            if (p.point == assets::SpellPoint::World) {
+                if (!p.fixed) p.fixed = placed;
+                placed = *p.fixed;
+            }
+            p.done = !p.run->update(dt, placed);
+            live = live || !p.done;
+        }
+        return live;
+    }
+
+    void layers(std::vector<EffectLayer>& out) const override {
+        for (const Part& p : parts_)
+            if (!p.done) p.run->layers(out);
+    }
+
+    // The EQ spell point a look's point stands at (kSpellPointNames' order), or -1 for the feet. EQ's models have
+    // no weapon or special points: a weapon is at its hand, a special one at the chest (docs/unknowns.md).
+    static int eq_point(assets::SpellPoint p) {
+        using P = assets::SpellPoint;
+        switch (p) {
+        case P::Head: return 2;
+        case P::Chest: case P::Special1: case P::Special2: case P::Special3: return 1;
+        case P::LeftHand: case P::LeftWeapon: return 3;
+        case P::RightHand: case P::RightWeapon: return 4;
+        case P::Breath: return 9;
+        default: return -1;
+        }
+    }
+
+private:
+    std::vector<Part> parts_;
+    EffectPoints points_{};
+};
+
+// The pack's m2/ folder, its spell_visuals.txt and eqspell_overrides.txt, the archive folder's spell tables, and
+// the models read: made again each time the pack is set.
 struct Index {
     std::uint64_t generation = 0;
     std::optional<std::filesystem::path> folder;
-    std::vector<M2EffectEntry> entries;
+    std::map<std::int32_t, assets::SpellVisualLook> visuals;
+    assets::SpellOverrides overrides;
     struct Loaded {
         std::shared_ptr<const M2Model> model; // null: it does not read
         std::shared_ptr<const assets::M2Skin> skin; // null: none (its particles alone are drawn)
     };
-    std::map<std::string, Loaded> models; // by lower-case name
+    std::map<std::string, Loaded> models; // by lower-case name and sequence
+    // Read when a look first needs them; Spell.dbc (large) only for a spelldbc.
+    std::shared_ptr<const assets::SpellDbcTables> tables, spell_tables;
+    std::set<std::string> warned; // each missing look is logged once
 };
 
 std::mutex index_mutex;
 std::shared_ptr<Index> index_now;
+
+std::string_view as_text(const std::vector<std::byte>& bytes) {
+    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
 
 std::shared_ptr<Index> index() {
     const std::uint64_t generation = assets::texture_overrides().generation();
@@ -334,22 +402,39 @@ std::shared_ptr<Index> index() {
             log::warn("the texture pack's effects/ folder is not read; M2 spell effects are in its m2/ folder "
                       "(docs/m2-models.md \"Spell effects\")");
     }
-    if (index->folder)
-        if (auto list = file_in(*index->folder, "spells.txt"))
-            if (const auto bytes = read_file(*list)) {
+    if (index->folder) {
+        if (file_in(*index->folder, "spells.txt"))
+            log::warn("m2/spells.txt is no longer read: give spells their looks in m2/eqspell_overrides.txt "
+                      "(docs/m2-models.md \"Spell effects\"; m2spells writes a starting one)");
+        if (auto file = file_in(*index->folder, "spell_visuals.txt")) {
+            if (const auto bytes = read_file(*file)) {
                 std::vector<std::string> problems;
-                index->entries = parse_m2_effects(
-                    std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()), &problems);
-                for (const auto& p : problems) log::warn("m2/spells.txt: {}", p);
-                log::info("m2/spells.txt: {} M2 spell effect stages", index->entries.size());
+                index->visuals = assets::parse_spell_visuals(as_text(*bytes), &problems);
+                for (const auto& p : problems) log::warn("m2/spell_visuals.txt: {}", p);
+            } else {
+                log::warn("m2/spell_visuals.txt cannot be read");
             }
+        }
+        if (auto file = file_in(*index->folder, "eqspell_overrides.txt")) {
+            if (const auto bytes = read_file(*file)) {
+                std::vector<std::string> problems;
+                index->overrides = assets::parse_eqspell_overrides(as_text(*bytes), &problems);
+                for (const auto& p : problems) log::warn("m2/eqspell_overrides.txt: {}", p);
+            } else {
+                log::warn("m2/eqspell_overrides.txt cannot be read");
+            }
+        }
+        log::info("m2/: {} spells and {} effects in eqspell_overrides.txt, {} looks in spell_visuals.txt",
+                  index->overrides.spells.size(), index->overrides.effects.size(), index->visuals.size());
+    }
     index_now = index;
     return index;
 }
 
-// The model `name`, read once for the pack (with its first sequence's .anim when it keeps one, and its skin).
-Index::Loaded model_of(Index& index, const std::string& name) {
-    const std::string key = lower(name);
+// The model `name` playing `sequence`, read once for the pack (with that sequence's .anim when it keeps one, and its
+// skin).
+Index::Loaded model_of(Index& index, const std::string& name, std::size_t sequence = 0) {
+    const std::string key = lower(name) + "#" + std::to_string(sequence);
     {
         std::lock_guard lock(index_mutex);
         if (auto it = index.models.find(key); it != index.models.end()) return it->second;
@@ -363,13 +448,18 @@ Index::Loaded model_of(Index& index, const std::string& name) {
     std::string why = "not in the archive folder or m2/";
     if (bytes) {
         if (auto m = assets::read_m2(*bytes, &why)) {
-            if (!m->sequences.empty() && !m->sequences[0].in_model()) {
-                const std::string anim = assets::m2_anim_name(name, m->sequences[0]);
+            if (sequence >= m->sequences.size()) {
+                log::warn("M2 effect {}: it has {} sequences, not {}; it plays its first", name, m->sequences.size(),
+                          sequence + 1);
+                sequence = 0;
+            }
+            if (!m->sequences.empty() && !m->sequences[sequence].in_model()) {
+                const std::string anim = assets::m2_anim_name(name, m->sequences[sequence]);
                 std::optional<std::vector<std::byte>> anim_bytes;
                 if (archives && !loose) anim_bytes = archives->read(anim);
                 if (!anim_bytes && index.folder)
                     if (auto p = file_in(*index.folder, base_name(anim))) anim_bytes = read_file(*p);
-                if (anim_bytes) assets::read_m2_anim(*m, 0, *anim_bytes);
+                if (anim_bytes) assets::read_m2_anim(*m, sequence, *anim_bytes);
             }
             if (!m->particle_error.empty()) log::warn("M2 effect {}: its emitters: {}", name, m->particle_error);
             const std::string skin_name = assets::m2_skin_name(name);
@@ -395,94 +485,133 @@ Index::Loaded model_of(Index& index, const std::string& name) {
     return out;
 }
 
-} // namespace
-
-std::vector<M2EffectEntry> parse_m2_effects(std::string_view text, std::vector<std::string>* problems) {
-    std::vector<M2EffectEntry> out;
-    std::size_t number = 0;
-    while (!text.empty()) {
-        ++number;
-        const auto end = text.find('\n');
-        std::string_view line = text.substr(0, end);
-        text = end == std::string_view::npos ? std::string_view{} : text.substr(end + 1);
-        if (const auto hash = line.find('#'); hash != std::string_view::npos) line = line.substr(0, hash);
-        line = trim(line);
-        if (line.empty()) continue;
-        std::vector<std::string_view> words;
-        while (!line.empty()) {
-            const auto space = std::min(line.find_first_of(" \t"), line.size());
-            words.push_back(line.substr(0, space));
-            line = trim(line.substr(space));
-        }
-        auto bad = [&](const std::string& why) {
-            if (problems) problems->push_back("line " + std::to_string(number) + ": " + why);
-        };
-        if (words.size() < 3 || words.size() > 6) {
-            bad("not <effect> <stage> <model> [scale [seconds [keep]]]");
-            continue;
-        }
-        M2EffectEntry e;
-        const auto [p, ec] = std::from_chars(words[0].data(), words[0].data() + words[0].size(), e.effect);
-        if (ec != std::errc{} || p != words[0].data() + words[0].size() || e.effect == 0) {
-            bad("the effect is not a number above 0");
-            continue;
-        }
-        const std::string stage = lower(words[1]);
-        if (stage == "cast" || stage == "0") e.stage = EffectStage::Cast;
-        else if (stage == "impact" || stage == "2") e.stage = EffectStage::Impact;
-        else {
-            bad("the stage is not cast or impact");
-            continue;
-        }
-        e.model = std::string(words[2]);
-        if (words.size() > 3) {
-            const auto v = finite_float_from_text<float>(words[3]);
-            if (!v || *v <= 0.0f) {
-                bad("the scale is not a positive number");
-                continue;
-            }
-            e.scale = *v;
-        }
-        if (words.size() > 4) {
-            const auto v = finite_float_from_text<float>(words[4]);
-            if (!v || *v < 0.0f) {
-                bad("the seconds are not a number of 0 or more");
-                continue;
-            }
-            e.seconds = *v;
-        }
-        if (words.size() > 5) {
-            if (lower(words[5]) != "keep") {
-                bad("the last word is not keep");
-                continue;
-            }
-            e.keep = true;
-        }
-        out.push_back(std::move(e));
+// Logs `what` once for the pack.
+void warn_once(Index& index, const std::string& what) {
+    {
+        std::lock_guard lock(index_mutex);
+        if (!index.warned.insert(what).second) return;
     }
-    return out;
+    log::warn("{}", what);
 }
+
+// The archive folder's spell tables (with Spell.dbc when `spells`), read once for the pack; null without archives.
+std::shared_ptr<const assets::SpellDbcTables> tables_of(Index& index, bool spells) {
+    {
+        std::lock_guard lock(index_mutex);
+        if (const auto& t = spells ? index.spell_tables : index.tables) return t;
+    }
+    const auto archives = assets::pack_archives();
+    if (!archives) {
+        warn_once(index, "M2 spell looks: the archive folder (the pack's m2/assets.txt) is not named or does not open");
+        return nullptr;
+    }
+    std::vector<std::string> problems;
+    auto t = std::make_shared<const assets::SpellDbcTables>(assets::SpellDbcTables::read(*archives, spells, &problems));
+    for (const auto& p : problems) log::warn("M2 spell looks: {}", p);
+    std::lock_guard lock(index_mutex);
+    (spells ? index.spell_tables : index.tables) = t;
+    return t;
+}
+
+// Look `number`: spell_visuals.txt's block, else (below kFirstPackSpellNumber) the archive folder's row.
+std::optional<assets::SpellVisualLook> look_of(Index& index, std::int32_t number, const std::string& who) {
+    if (const auto it = index.visuals.find(number); it != index.visuals.end()) return it->second;
+    if (number < assets::kFirstPackSpellNumber)
+        if (const auto tables = tables_of(index, false))
+            if (auto look = tables->visual(number)) return look;
+    warn_once(index, who + ": spell_visual " + std::to_string(number) +
+                         " is neither in m2/spell_visuals.txt nor a SpellVisual.dbc row of the archive folder");
+    return std::nullopt;
+}
+
+} // namespace
 
 std::unique_ptr<EffectRun> make_m2_effect(std::shared_ptr<const assets::M2Model> model,
                                           std::shared_ptr<const assets::M2Skin> skin, float scale, float seconds,
-                                          bool item_parts) {
+                                          bool item_parts, std::size_t sequence) {
     const bool runs = !model || !model->particle_emitters.empty() || !model->ribbons.empty();
     if (!model || (!runs && (!skin || skin->batches.empty()))) return nullptr;
-    if (item_parts && !(skin ? assets::m2_has_item_effects(*model, *skin) : runs)) return nullptr;
-    return std::make_unique<M2EffectRun>(std::move(model), std::move(skin), scale, seconds, item_parts);
+    return std::make_unique<M2EffectRun>(std::move(model), std::move(skin), scale, seconds, item_parts, sequence);
 }
 
-std::unique_ptr<EffectRun> m2_spell_effect(std::uint32_t effect, EffectStage stage, bool& replaces) {
+bool m2_spell_effect(const SpellStageRequest& request, std::vector<StageEffect>& out, bool& replaces) {
     const auto idx = index();
-    for (const M2EffectEntry& e : idx->entries) {
-        if (e.effect != effect || e.stage != stage) continue;
-        const Index::Loaded loaded = model_of(*idx, e.model);
-        auto run = make_m2_effect(loaded.model, loaded.skin, e.scale, e.seconds);
-        if (!run) return nullptr;
-        replaces = !e.keep;
-        return run;
+    const std::size_t stage = request.stage == EffectStage::Impact ? 1 : 0;
+    // The [spell] block's stage, else the [effect] block's.
+    const assets::SpellStageOverride* s = nullptr;
+    std::string who;
+    auto take = [&](const std::map<std::int32_t, assets::SpellOverride>& blocks, std::uint32_t number,
+                    const char* kind) {
+        if (s || number == 0 || number > static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max())) return;
+        const auto it = blocks.find(static_cast<std::int32_t>(number));
+        if (it == blocks.end() || it->second.stages[stage].source == assets::SpellStageSource::NotGiven) return;
+        s = &it->second.stages[stage];
+        who = std::string("m2/eqspell_overrides.txt [") + kind + " " + std::to_string(number) + "]";
+    };
+    take(idx->overrides.spells, request.spell, "spell");
+    take(idx->overrides.effects, request.effect, "effect");
+    if (!s) return false;
+    if (s->source == assets::SpellStageSource::None) {
+        replaces = true;
+        return true;
     }
-    return nullptr;
+    // The models the stage plays, and on whom.
+    struct Want {
+        assets::SpellModel model;
+        bool on_caster = false;
+    };
+    std::vector<Want> wants;
+    if (s->source == assets::SpellStageSource::M2Model) {
+        assets::SpellModel m;
+        m.m2model = s->m2model;
+        wants.push_back({std::move(m), false});
+    } else {
+        std::int32_t number = s->number;
+        if (s->source == assets::SpellStageSource::SpellDbc) {
+            const auto tables = s->number < assets::kFirstPackSpellNumber ? tables_of(*idx, true) : nullptr;
+            number = tables ? tables->visual_of_spell(s->number) : 0;
+            if (number <= 0) {
+                warn_once(*idx, who + ": spelldbc " + std::to_string(s->number) +
+                                    " is not a Spell.dbc row of the archive folder with a look");
+                return false;
+            }
+        }
+        const auto look = look_of(*idx, number, who);
+        if (!look) return false;
+        using K = assets::SpellKit;
+        auto add = [&](K kit, bool on_caster) {
+            for (const assets::SpellModel& m : look->kit(kit).models) wants.push_back({m, on_caster});
+        };
+        if (stage == 0) {
+            add(K::Precast, true);
+        } else {
+            // Spell_C_GetAppropriateImpactKit: the target's own kit, else the impact kit; the caster's, as it lands.
+            add(look->kit(K::TargetImpact).models.empty() ? K::Impact : K::TargetImpact, false);
+            add(K::Cast, true);
+            add(K::CasterImpact, true);
+        }
+    }
+    const glm::mat4 stage_frame = glm::rotate(glm::translate(glm::mat4(1.0f), s->offset), glm::radians(s->turn),
+                                              glm::vec3(0, 0, 1));
+    std::array<std::vector<M2KitRun::Part>, 2> parts; // the target's, the caster's
+    for (const Want& w : wants) {
+        const Index::Loaded loaded = model_of(*idx, assets::m2_file_name(w.model.m2model), s->sequence);
+        auto run = make_m2_effect(loaded.model, loaded.skin, w.model.scale * s->scale, s->seconds, false, s->sequence);
+        if (!run) continue;
+        M2KitRun::Part p;
+        p.run = std::move(run);
+        p.point = w.model.point;
+        p.local = stage_frame *
+                  glm::rotate(glm::translate(glm::mat4(1.0f), w.model.offset * s->scale), glm::radians(w.model.turn),
+                              glm::vec3(0, 0, 1));
+        parts[w.on_caster ? 1 : 0].push_back(std::move(p));
+    }
+    // Nothing of it reads (each model's problem logged): the game's emitters play.
+    if (parts[0].empty() && parts[1].empty() && !wants.empty()) return false;
+    for (std::size_t i = 0; i < 2; ++i)
+        if (!parts[i].empty()) out.push_back({std::make_unique<M2KitRun>(std::move(parts[i])), i == 1});
+    replaces = !s->keepeq;
+    return true;
 }
 
 std::unique_ptr<EffectRun> m2_model_effect(std::string_view model, float scale, bool item_parts) {

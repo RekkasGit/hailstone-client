@@ -183,9 +183,13 @@ private:
     std::uint32_t extra_serial_ = 0;
     game::EffectStills extra_stills_;
     std::vector<game::EffectLayer> extra_layers_; // kept for its capacity
-    // Starts an extension's effect for the stage on `actor`; whether it takes the game's emitters' place.
-    bool start_extra(const net::GameConnection& conn, std::uint32_t effect, int stage, std::uint32_t actor);
-    void update_extra(const net::GameConnection& conn, float dt);
+    // Starts an extension's effects for the stage of spell `spell` (0 for an effect packet's) with effect number
+    // `effect` (0 when it has none): at cast on `caster`, at impact on `target` (else the caster) and, those a source
+    // puts there, the caster. Whether they take the game's emitters' place.
+    bool start_extra(const net::GameConnection& conn, std::uint32_t spell, std::uint32_t effect, int stage,
+                     std::uint32_t caster, std::uint32_t target);
+    // `actors` (may be null): the spawns' spell points the effects are given.
+    void update_extra(const net::GameConnection& conn, const render::ActorRenderer* actors, float dt);
     void stop_extra(ExtraEffect& e, std::size_t from_layer = 0);
 };
 

@@ -259,14 +259,22 @@ public:
     bool update(float, const glm::mat4&) override { return true; }
     void layers(std::vector<game::EffectLayer>&) const override {}
 };
-std::unique_ptr<game::EffectRun> broken(std::uint32_t effect, game::EffectStage, bool&) {
-    if (effect == 5) throw std::runtime_error("broken");
-    return nullptr;
+bool broken(const game::SpellStageRequest& r, std::vector<game::StageEffect>& out, bool&) {
+    out.push_back({std::make_unique<Run>(), false}); // dropped: it throws
+    if (r.effect == 5) throw std::runtime_error("broken");
+    return false;
 }
-std::unique_ptr<game::EffectRun> five(std::uint32_t effect, game::EffectStage stage, bool& replaces) {
-    if (effect != 5 || stage != game::EffectStage::Impact) return nullptr;
+// Effect 5's impact: one on the struck spawn and one on the caster. Spell 7's cast: answered with nothing.
+bool five(const game::SpellStageRequest& r, std::vector<game::StageEffect>& out, bool& replaces) {
+    if (r.spell == 7 && r.stage == game::EffectStage::Cast) {
+        replaces = true;
+        return true;
+    }
+    if (r.effect != 5 || r.stage != game::EffectStage::Impact) return false;
+    out.push_back({std::make_unique<Run>(), false});
+    out.push_back({std::make_unique<Run>(), true});
     replaces = true;
-    return std::make_unique<Run>();
+    return true;
 }
 std::optional<std::vector<std::byte>> texture(std::string_view name) {
     if (name != "fx.blp") return std::nullopt;
@@ -281,15 +289,23 @@ TEST_CASE("effect sources: the first to answer gives the effect; one that throws
     REQUIRE(game::register_effect_source({effect_source::broken, nullptr}));
     REQUIRE(game::register_effect_source({effect_source::five, effect_source::texture}));
     bool replaces = false;
-    CHECK(game::start_extra_spell_effect(5, game::EffectStage::Impact, replaces));
+    std::vector<game::StageEffect> runs;
+    CHECK(game::start_extra_spell_effect({0, 5, game::EffectStage::Impact}, runs, replaces));
     CHECK(replaces);
-    CHECK_FALSE(game::start_extra_spell_effect(5, game::EffectStage::Cast, replaces));
+    REQUIRE(runs.size() == 2); // the broken source's is dropped
+    CHECK_FALSE(runs[0].on_caster);
+    CHECK(runs[1].on_caster);
+    CHECK_FALSE(game::start_extra_spell_effect({0, 5, game::EffectStage::Cast}, runs, replaces));
     CHECK_FALSE(replaces);
-    CHECK_FALSE(game::start_extra_spell_effect(6, game::EffectStage::Impact, replaces));
+    CHECK(runs.empty());
+    CHECK_FALSE(game::start_extra_spell_effect({0, 6, game::EffectStage::Impact}, runs, replaces));
+    CHECK(game::start_extra_spell_effect({7, 0, game::EffectStage::Cast}, runs, replaces)); // answered: nothing plays
+    CHECK(replaces);
+    CHECK(runs.empty());
     CHECK(game::read_extra_effect_texture("fx.blp") == std::vector<std::byte>{std::byte{3}});
     CHECK_FALSE(game::read_extra_effect_texture("other.blp"));
     game::truncate_effect_sources_for_tests(before);
-    CHECK_FALSE(game::start_extra_spell_effect(5, game::EffectStage::Impact, replaces));
+    CHECK_FALSE(game::start_extra_spell_effect({0, 5, game::EffectStage::Impact}, runs, replaces));
 }
 
 TEST_CASE("extensions: every name built in is unique, and configuring twice is harmless") {

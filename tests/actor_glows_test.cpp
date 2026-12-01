@@ -43,7 +43,7 @@ private:
     glm::vec3 at_{0.0f};
 };
 
-std::unique_ptr<game::EffectRun> no_stage(std::uint32_t, game::EffectStage, bool&) { return nullptr; }
+bool no_stage(const game::SpellStageRequest&, std::vector<game::StageEffect>&, bool&) { return false; }
 std::unique_ptr<game::EffectRun> glow_model(std::string_view model, float, bool own) {
     if (model != "glow.m2") return nullptr;
     ++g_made;

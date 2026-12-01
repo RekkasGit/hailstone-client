@@ -17,12 +17,15 @@
 #include <string>
 #include <vector>
 
+#include <glm/gtc/constants.hpp>
+
 #include "assets/character.h"
 #include "assets/dbc/dbc.h"
 #include "assets/item_model_hooks.h"
 #include "assets/m2/m2.h"
 #include "assets/m2/m2_models.h"
 #include "assets/m2/m2_particles.h"
+#include "assets/m2/m2_spells.h"
 #include "assets/m2/override_text.h"
 #include "assets/model_overrides.h"
 #include "assets/mpq/mpq_archive_set.h"
@@ -1966,37 +1969,8 @@ TEST_CASE("M2: a model whose particle emitters do not read keeps the rest") {
     CHECK(m->vertices.size() == 7);
 }
 
-TEST_CASE("M2 spell effects: m2/spells.txt") {
-    std::vector<std::string> problems;
-    const auto entries = game::parse_m2_effects("# effect stage model scale seconds keep\n"
-                                                "13 cast Spells\\Holy_Precast.m2\n"
-                                                "13 IMPACT spells\\holy_impact.m2 3 2.5 keep  # beside the game's\n"
-                                                "14 2 nova.m2 0.5\n"
-                                                "0 cast a.m2\n"
-                                                "15 missile a.m2\n"
-                                                "16 cast a.m2 -1\n"
-                                                "17 cast a.m2 1 1 maybe\n"
-                                                "18 cast\n",
-                                                &problems);
-    REQUIRE(entries.size() == 3);
-    CHECK(entries[0].effect == 13);
-    CHECK(entries[0].stage == game::EffectStage::Cast);
-    CHECK(entries[0].model == "Spells\\Holy_Precast.m2");
-    CHECK(entries[0].scale == 1.0f);
-    CHECK_FALSE(entries[0].keep);
-    CHECK(entries[1].stage == game::EffectStage::Impact);
-    CHECK(entries[1].scale == 3.0f);
-    CHECK(entries[1].seconds == 2.5f);
-    CHECK(entries[1].keep);
-    CHECK(entries[2].stage == game::EffectStage::Impact);
-    REQUIRE(problems.size() == 5);
-    CHECK(problems[0].starts_with("line 5:"));
-    CHECK(problems[1].find("stage") != std::string::npos);
-    CHECK(problems[2].find("scale") != std::string::npos);
-    CHECK(problems[3].find("keep") != std::string::npos);
-}
-
-TEST_CASE("M2 spell effects: a model's emitters run as an effect's layers, and the pack's spells.txt plays them") {
+TEST_CASE("M2 spell effects: a model's emitters run as an effect's layers, and the pack's eqspell_overrides.txt "
+          "plays them") {
     TestEmitter head;
     head.flags = M2ParticleFlags::kHead | M2ParticleFlags::kTail;
     auto b = make_m2(crate()); // its texture 0 is World\Crates\Crate.blp
@@ -2035,25 +2009,400 @@ TEST_CASE("M2 spell effects: a model's emitters run as an effect's layers, and t
     CHECK(frames <= 12);
     CHECK_FALSE(game::make_m2_effect(std::make_shared<const M2Model>(read_m2(make_m2(crate())).value()), nullptr, 1, 1));
 
-    // The pack: m2/spells.txt names a loose model, whose texture is beside it.
+    // The pack: eqspell_overrides.txt gives effect 40's impact a loose model, whose texture is beside it.
     test::ScratchDir dir("m2_effects");
     const auto effects = dir.path() / "M2"; // any case
     write_bytes(effects / "glow.m2", b);
     write_bytes(effects / "crate.blp", test::mpq_bytes("BLP2 effect texture"));
-    write_text(effects / "SPELLS.TXT", "40 impact Spells\\Glow.m2 1 0 keep\n41 cast missing.m2\n");
+    write_text(effects / "EQSPELL_OVERRIDES.TXT", "[effect 40]\n"
+                                                  "impact_m2model = Spells\\Glow.m2\n"
+                                                  "impact_keepeq = yes\n"
+                                                  "[effect 41]\n"
+                                                  "cast_m2model = missing.m2\n");
     REQUIRE(game::register_m2_effects());
     texture_overrides().set_folder(dir.path());
     bool replaces = true;
-    auto played = game::m2_spell_effect(40, game::EffectStage::Impact, replaces);
-    CHECK(played);
-    CHECK_FALSE(replaces); // keep
-    CHECK_FALSE(game::m2_spell_effect(40, game::EffectStage::Cast, replaces));
-    CHECK_FALSE(game::m2_spell_effect(41, game::EffectStage::Cast, replaces)); // its model is missing: logged
+    std::vector<game::StageEffect> runs;
+    CHECK(game::m2_spell_effect({0, 40, game::EffectStage::Impact}, runs, replaces));
+    REQUIRE(runs.size() == 1);
+    CHECK_FALSE(runs[0].on_caster);
+    CHECK_FALSE(replaces); // keepeq
+    runs.clear();
+    CHECK_FALSE(game::m2_spell_effect({0, 40, game::EffectStage::Cast}, runs, replaces));
+    // Its model is missing: logged.
+    CHECK_FALSE(game::m2_spell_effect({0, 41, game::EffectStage::Cast}, runs, replaces));
+    CHECK(runs.empty());
     CHECK(game::read_extra_effect_texture("World\\Crates\\Crate.blp") == test::mpq_bytes("BLP2 effect texture"));
     CHECK_FALSE(game::m2_effect_texture("World\\Crates\\Other.blp"));
     CHECK_FALSE(game::m2_effect_texture("crate.dds"));
     texture_overrides().set_folder({});
-    CHECK_FALSE(game::m2_spell_effect(40, game::EffectStage::Impact, replaces));
+    CHECK_FALSE(game::m2_spell_effect({0, 40, game::EffectStage::Impact}, runs, replaces));
+}
+
+TEST_CASE("M2 spell looks: m2/spell_visuals.txt and m2/eqspell_overrides.txt") {
+    std::vector<std::string> problems;
+    const auto looks = parse_spell_visuals("[spell_visual 67]\n"
+                                           "# Spell.dbc: Fireball (133)\n"
+                                           "PRECAST_RIGHTHAND_M2MODEL = Spells\\Hand.m2\n"
+                                           "precast_righthand_scale = 2\n"
+                                           "precast_lefthand_m2model = Spells\\Hand.m2\n"
+                                           "precast_attach0_m2model = Spells\\Ring.m2\n"
+                                           "precast_attach0_point = chest\n"
+                                           "precast_attach0_offset = 1 2 3\n"
+                                           "precast_attach0_turn = 90\n"
+                                           "precast_sound = Sound\\a.wav 30, Sound\\b c.wav 70\n"
+                                           "impact_world_m2model = Spells\\Nova.m2\n"
+                                           "missile_m2model = Spells\\Bolt.m2\n"
+                                           "missile_sound = Sound\\bolt.wav\n"
+                                           "cast_head_scale = 2\n"           // no model: skipped
+                                           "precast_knee_m2model = x.m2\n"   // no such point
+                                           "[spell_visual 68]\n"
+                                           "impact_chest_scale = -1\n"       // left out
+                                           "[spell 5]\n"                     // not here
+                                           "[spell_visual 1000000001]\n"
+                                           "state_base_m2model = Spells\\Aura.m2\n",
+                                           &problems);
+    REQUIRE(looks.size() == 2);
+    const SpellVisualLook& fire = looks.at(67);
+    const auto& pre = fire.kit(SpellKit::Precast);
+    REQUIRE(pre.models.size() == 3);
+    CHECK(pre.models[0].point == SpellPoint::LeftHand); // in point order, then the extra ones
+    CHECK(pre.models[1].point == SpellPoint::RightHand);
+    CHECK(pre.models[1].scale == 2.0f);
+    CHECK(pre.models[2].attach == 0);
+    CHECK(pre.models[2].m2model == "Spells\\Ring.m2");
+    CHECK(pre.models[2].point == SpellPoint::Chest);
+    CHECK(pre.models[2].offset == glm::vec3(1, 2, 3));
+    CHECK(pre.models[2].turn == 90.0f);
+    REQUIRE(pre.sound.size() == 2);
+    CHECK(pre.sound[0].file == "Sound\\a.wav");
+    CHECK(pre.sound[0].weight == 30);
+    CHECK(pre.sound[1].file == "Sound\\b c.wav");
+    CHECK(fire.kit(SpellKit::Impact).models.at(0).point == SpellPoint::World);
+    CHECK(fire.kit(SpellKit::Missile).models.at(0).m2model == "Spells\\Bolt.m2");
+    CHECK(fire.kit(SpellKit::Missile).sound.at(0).file == "Sound\\bolt.wav");
+    CHECK(fire.kit(SpellKit::Cast).empty());
+    CHECK(looks.at(1000000001).kit(SpellKit::State).models.size() == 1);
+    REQUIRE(problems.size() == 4);
+    CHECK(problems[0].find("precast_knee_m2model") != std::string::npos);
+    CHECK(problems[1].find("cast head: its keys name no m2model") != std::string::npos);
+    CHECK(problems[2].find("impact_chest_scale") != std::string::npos);
+    CHECK(problems[3].find("[spell 5] is not a [spell_visual <n>] block") != std::string::npos);
+    CHECK_FALSE(parse_spell_sound("a.wav 0"));
+
+    problems.clear();
+    const auto o = parse_eqspell_overrides("[spell 2345]\n"
+                                           "spelldbc = 133\n"
+                                           "impact_m2model = Spells\\Holy.m2\n" // in place of the whole spell's
+                                           "impact_scale = 2\n"
+                                           "impact_seconds = 3\n"
+                                           "impact_keepeq = yes\n"
+                                           "impact_sequence = 2\n"
+                                           "impact_offset = 0 0 1\n"
+                                           "impact_turn = 45\n"
+                                           "[effect 13]\n"
+                                           "cast_spell_visual = 67\n"
+                                           "impact_m2model = none\n"
+                                           "[spell 2346]\n"
+                                           "cast_m2model = a.m2\n"
+                                           "cast_spelldbc = 1\n"                // two: left out
+                                           "[spell 2347]\n"
+                                           "spell_visual = 1\n"
+                                           "spelldbc = 2\n"                     // both: left out
+                                           "[effect 14]\n"
+                                           "cast_scale = 2\n"                   // nothing to play: warned
+                                           "missile_m2model = a.m2\n"           // unknown
+                                           "[visual 1]\n",
+                                           &problems);
+    REQUIRE(o.spells.size() == 1);
+    const auto& s = o.spells.at(2345).stages;
+    CHECK(s[0].source == SpellStageSource::SpellDbc);
+    CHECK(s[0].number == 133);
+    CHECK(s[1].source == SpellStageSource::M2Model);
+    CHECK(s[1].m2model == "Spells\\Holy.m2");
+    CHECK(s[1].scale == 2.0f);
+    CHECK(s[1].seconds == 3.0f);
+    CHECK(s[1].keepeq);
+    CHECK(s[1].sequence == 2);
+    CHECK(s[1].offset == glm::vec3(0, 0, 1));
+    CHECK(s[1].turn == 45.0f);
+    REQUIRE(o.effects.size() == 2);
+    CHECK(o.effects.at(13).stages[0].source == SpellStageSource::SpellVisual);
+    CHECK(o.effects.at(13).stages[0].number == 67);
+    CHECK(o.effects.at(13).stages[1].source == SpellStageSource::None);
+    CHECK(o.effects.at(14).stages[0].source == SpellStageSource::NotGiven);
+    REQUIRE(problems.size() == 5);
+    CHECK(problems[0].find("cast_spelldbc") != std::string::npos);
+    CHECK(problems[1].find("not both") != std::string::npos);
+    CHECK(problems[2].find("unknown key missile_m2model") != std::string::npos);
+    CHECK(problems[3].find("[effect 14] cast: its keys name nothing to play") != std::string::npos);
+    CHECK(problems[4].find("[visual 1]") != std::string::npos);
+
+    // The starting files' examples are comments only.
+    problems.clear();
+    CHECK(parse_eqspell_overrides(eqspell_overrides_template(), &problems).spells.empty());
+    CHECK(problems.empty());
+}
+
+namespace {
+
+std::uint32_t float_bits(float f) {
+    std::uint32_t u = 0;
+    std::memcpy(&u, &f, sizeof u);
+    return u;
+}
+
+// A model whose one emitter, 0.5 forward of its origin, gives a particle a frame: its quads show where it is.
+std::vector<std::byte> emitting_m2() {
+    TestEmitter head;
+    head.flags = M2ParticleFlags::kHead;
+    auto b = make_m2(crate());
+    std::vector<std::byte> anim;
+    add_animation(b, anim, {}, {test_sequence(0, 1000, 0x20)}, {TestBone{}});
+    put_array(b, 296, 1, emitter_record(b, anim, head));
+    return b;
+}
+
+// The quads' positions of a run's layers this frame.
+std::vector<glm::vec3> quad_positions(const game::EffectRun& run) {
+    std::vector<game::EffectLayer> layers;
+    run.layers(layers);
+    std::vector<glm::vec3> out;
+    for (const auto& l : layers)
+        for (const auto& q : l.quads) out.push_back(q.position);
+    return out;
+}
+
+bool any_near(const std::vector<glm::vec3>& points, glm::vec2 xy) {
+    return std::any_of(points.begin(), points.end(),
+                       [&](const glm::vec3& p) { return glm::length(glm::vec2(p) - xy) < 0.01f; });
+}
+
+} // namespace
+
+TEST_CASE("M2 spell looks: the archive folder's spell tables, spell_visuals.txt over them, and a look's kits played "
+          "on the spawn's points") {
+    // Spell.dbc: 234 fields; m_spellVisualID at 131, the name's first locale at 136.
+    TestDbc spells;
+    spells.fields = 234;
+    std::vector<std::uint32_t> fireball(234, 0);
+    fireball[0] = 133;
+    fireball[131] = 67;
+    fireball[136] = spells.str("Fireball");
+    std::vector<std::uint32_t> rank2 = fireball;
+    rank2[0] = 143;
+    spells.rows = {fireball, rank2};
+    // SpellVisual.dbc: the precast kit 1, impact 3, casterImpact 14.
+    TestDbc visuals;
+    visuals.fields = 32;
+    std::vector<std::uint32_t> v67(32, 0);
+    v67[0] = 67;
+    v67[1] = 30;
+    v67[3] = 31;
+    v67[14] = 32;
+    visuals.rows = {v67};
+    // SpellVisualKit.dbc: effects head .. world at 3-14, the sound at 15.
+    TestDbc kits;
+    kits.fields = 38;
+    std::vector<std::uint32_t> k30(38, 0), k31(38, 0), k32(38, 0);
+    k30[0] = 30, k30[6] = 287, k30[7] = 287, k30[15] = 702;
+    k31[0] = 31, k31[4] = 321;
+    k32[0] = 32, k32[5] = 288;
+    kits.rows = {k30, k31, k32};
+    TestDbc names;
+    names.fields = 7;
+    names.rows = {{287, names.str("Hand"), names.str("Spells\\Glow.mdx"), 0, float_bits(2.0f), 0, 0},
+                  {288, names.str("Base"), names.str("Spells\\Glow.mdx"), 0, float_bits(1.0f), 0, 0},
+                  {321, names.str("Chest"), names.str("Spells\\Glow.mdx"), 0, float_bits(1.0f), 0, 0}};
+    TestDbc attaches;
+    attaches.fields = 10;
+    attaches.rows = {{1, 31, 288, 99, 0, 0, float_bits(1.0f), float_bits(glm::half_pi<float>()), 0, 0}};
+    TestDbc sounds;
+    sounds.fields = 30;
+    std::vector<std::uint32_t> s702(30, 0);
+    s702[0] = 702;
+    s702[2] = sounds.str("Precast Test");
+    s702[3] = sounds.str("a.wav");
+    s702[4] = sounds.str("b.wav");
+    s702[13] = 30;
+    s702[14] = 70;
+    s702[23] = sounds.str("Sound\\Spells");
+    sounds.rows = {s702};
+
+    test::ScratchDir dir("m2_spell_looks");
+    const auto archives = dir.path() / "archives";
+    write_bytes(archives / "spells.MPQ",
+                test::make_mpq({test::MpqTestFile{"DBFilesClient\\Spell.dbc", spells.bytes()},
+                                test::MpqTestFile{"DBFilesClient\\SpellVisual.dbc", visuals.bytes()},
+                                test::MpqTestFile{"DBFilesClient\\SpellVisualKit.dbc", kits.bytes()},
+                                test::MpqTestFile{"DBFilesClient\\SpellVisualEffectName.dbc", names.bytes()},
+                                test::MpqTestFile{"DBFilesClient\\SpellVisualKitModelAttach.dbc", attaches.bytes()},
+                                test::MpqTestFile{"DBFilesClient\\SoundEntries.dbc", sounds.bytes()},
+                                test::MpqTestFile{"Spells\\Glow.m2", emitting_m2()}}));
+
+    // The tables as m2spells reads them.
+    {
+        const auto set = MpqArchiveSet::open(archives);
+        std::vector<std::string> problems;
+        const auto tables = SpellDbcTables::read(*set, true, &problems);
+        CHECK(problems.empty());
+        CHECK(tables.visual_of_spell(133) == 67);
+        CHECK(tables.visual_of_spell(999) == 0);
+        const auto rows = tables.spells();
+        REQUIRE(rows.size() == 2);
+        CHECK(rows[0].name == "Fireball");
+        const auto look = tables.visual(67);
+        REQUIRE(look);
+        const auto& pre = look->kit(SpellKit::Precast);
+        REQUIRE(pre.models.size() == 2);
+        CHECK(pre.models[0].point == SpellPoint::LeftHand);
+        CHECK(pre.models[0].m2model == "Spells\\Glow.m2");
+        CHECK(pre.models[0].scale == 2.0f);
+        CHECK(pre.models[1].point == SpellPoint::RightHand);
+        REQUIRE(pre.sound.size() == 2);
+        CHECK(pre.sound[0].file == "Sound\\Spells\\a.wav");
+        CHECK(pre.sound[1].weight == 70);
+        const auto& impact = look->kit(SpellKit::Impact);
+        REQUIRE(impact.models.size() == 2);
+        CHECK(impact.models[0].point == SpellPoint::Chest);
+        CHECK(impact.models[1].attach == 0);
+        CHECK(impact.models[1].point == SpellPoint::Base); // attachment 99: no EQ point
+        CHECK(impact.models[1].note.find("attachment 99") != std::string::npos);
+        CHECK(impact.models[1].offset == glm::vec3(0, 0, 1));
+        CHECK(impact.models[1].turn == doctest::Approx(90.0f));
+        CHECK(look->kit(SpellKit::CasterImpact).models.size() == 1);
+        CHECK_FALSE(tables.visual(68));
+        // spell_visuals.txt as m2spells writes it reads back as the same look.
+        const std::string text = write_spell_visuals(tables);
+        CHECK(text.find("[spell_visual 67]\n# Spell.dbc: Fireball (133, 143)\n") != std::string::npos);
+        CHECK(text.find("precast_sound = Sound\\Spells\\a.wav 30, Sound\\Spells\\b.wav 70\n") != std::string::npos);
+        CHECK(text.find("# attachment 99: no EQ point, at the feet\nimpact_attach0_m2model") != std::string::npos);
+        std::vector<std::string> read_problems;
+        const auto back = parse_spell_visuals(text, &read_problems);
+        CHECK(read_problems.empty());
+        REQUIRE(back.size() == 1);
+        for (std::size_t k = 0; k < kSpellKitCount; ++k) {
+            const auto& a = look->kits[k];
+            const auto& b = back.at(67).kits[k];
+            REQUIRE(a.models.size() == b.models.size());
+            for (std::size_t i = 0; i < a.models.size(); ++i) {
+                CHECK(a.models[i].m2model == b.models[i].m2model);
+                CHECK(a.models[i].point == b.models[i].point);
+                CHECK(a.models[i].scale == b.models[i].scale);
+                CHECK(a.models[i].offset == b.models[i].offset);
+                CHECK(a.models[i].turn == doctest::Approx(b.models[i].turn).epsilon(1e-3));
+            }
+            CHECK(a.sound.size() == b.sound.size());
+        }
+    }
+
+    // The pack: spells by Spell.dbc row, by a look of its own, and an effect's stage hidden.
+    const auto m2 = dir.path() / "m2";
+    write_text(m2 / "assets.txt", "mpq = archives\n");
+    write_text(m2 / "spells.txt", "13 cast a.m2\n"); // no longer read: logged
+    write_text(m2 / "spell_visuals.txt", "[spell_visual 1000000001]\n"
+                                         "precast_head_m2model = Spells\\Glow.m2\n"
+                                         "[spell_visual 1000000002]\n"
+                                         "precast_world_m2model = Spells\\Glow.m2\n");
+    write_text(m2 / "eqspell_overrides.txt", "[spell 2345]\n"
+                                             "spelldbc = 133\n"
+                                             "[spell 2346]\n"
+                                             "cast_spell_visual = 1000000001\n"
+                                             "impact_m2model = none\n"
+                                             "[spell 2347]\n"
+                                             "cast_spell_visual = 1000000002\n"
+                                             "[spell 2348]\n"
+                                             "cast_spell_visual = 1000000099\n" // no such look: the game's play
+                                             "[effect 13]\n"
+                                             "impact_spell_visual = 67\n"
+                                             "impact_keepeq = yes\n");
+    REQUIRE(game::register_m2_effects());
+    texture_overrides().set_folder(dir.path());
+    using game::EffectStage;
+    bool replaces = false;
+    std::vector<game::StageEffect> runs;
+    // Spell.dbc 133's look: at cast its precast kit on the caster; at impact its impact kit on the target and its
+    // casterimpact kit on the caster.
+    REQUIRE(game::m2_spell_effect({2345, 13, EffectStage::Cast}, runs, replaces));
+    CHECK(replaces);
+    REQUIRE(runs.size() == 1);
+    CHECK(runs[0].on_caster);
+    runs.clear();
+    REQUIRE(game::m2_spell_effect({2345, 13, EffectStage::Impact}, runs, replaces));
+    REQUIRE(runs.size() == 2);
+    CHECK_FALSE(runs[0].on_caster);
+    CHECK(runs[1].on_caster);
+    runs.clear();
+    // The spell's block first, then the effect's: spell 2346 hides its impact; another spell of effect 13 keeps the
+    // game's emitters beside the look.
+    REQUIRE(game::m2_spell_effect({2346, 13, EffectStage::Impact}, runs, replaces));
+    CHECK(runs.empty());
+    CHECK(replaces);
+    REQUIRE(game::m2_spell_effect({9, 13, EffectStage::Impact}, runs, replaces));
+    CHECK_FALSE(replaces);
+    CHECK(runs.size() == 2);
+    runs.clear();
+    CHECK_FALSE(game::m2_spell_effect({9, 13, EffectStage::Cast}, runs, replaces));
+    CHECK_FALSE(game::m2_spell_effect({2348, 0, EffectStage::Cast}, runs, replaces));
+    CHECK(runs.empty());
+
+    // A head part stands at the spawn's head point, else at its feet; a world part stays where it started.
+    const glm::mat4 feet = glm::translate(glm::mat4(1.0f), glm::vec3(100, 0, 0));
+    REQUIRE(game::m2_spell_effect({2346, 0, EffectStage::Cast}, runs, replaces));
+    REQUIRE(runs.size() == 1);
+    game::EffectPoints points{};
+    points[2] = glm::vec3(10, 20, 5); // SPELLPOINT_HEAD
+    runs[0].run->set_points(points);
+    REQUIRE(runs[0].run->update(0.1f, feet));
+    CHECK(any_near(quad_positions(*runs[0].run), {10.5f, 20.0f}));
+    runs.clear();
+    REQUIRE(game::m2_spell_effect({2346, 0, EffectStage::Cast}, runs, replaces));
+    REQUIRE(runs[0].run->update(0.1f, feet)); // no points given
+    CHECK(any_near(quad_positions(*runs[0].run), {100.5f, 0.0f}));
+    runs.clear();
+    REQUIRE(game::m2_spell_effect({2347, 0, EffectStage::Cast}, runs, replaces));
+    REQUIRE(runs[0].run->update(0.1f, feet));
+    const glm::mat4 moved = glm::translate(glm::mat4(1.0f), glm::vec3(200, 0, 0));
+    for (int f = 0; f < 3; ++f) REQUIRE(runs[0].run->update(0.1f, moved));
+    const auto stayed = quad_positions(*runs[0].run);
+    CHECK(stayed.size() >= 3);
+    CHECK(std::all_of(stayed.begin(), stayed.end(), [](const glm::vec3& p) { return std::abs(p.x - 100.5f) < 0.01f; }));
+    texture_overrides().set_folder({});
+}
+
+// HAILSTONE_MPQ_DIR: a real archive folder's spell tables read whole, and spell_visuals.txt as m2spells writes it
+// reads back as the same looks, without a problem.
+TEST_CASE("M2 spell looks: a real archive folder's spell tables, written and read back") {
+    const char* env = std::getenv("HAILSTONE_MPQ_DIR");
+    if (!env || !*env) {
+        MESSAGE("HAILSTONE_MPQ_DIR is not set: skipped");
+        return;
+    }
+    const auto set = MpqArchiveSet::open(std::filesystem::path(std::u8string(env, env + std::strlen(env))));
+    std::vector<std::string> problems;
+    const auto tables = SpellDbcTables::read(*set, true, &problems);
+    CHECK(problems.empty());
+    const std::string text = write_spell_visuals(tables);
+    std::vector<std::string> read_problems;
+    const auto back = parse_spell_visuals(text, &read_problems);
+    CHECK(read_problems.empty());
+    CHECK(back.size() > 1000);
+    std::size_t models = 0;
+    for (const auto& [id, look] : back) {
+        const auto from = tables.visual(id);
+        REQUIRE(from);
+        for (std::size_t k = 0; k < kSpellKitCount; ++k) {
+            REQUIRE(from->kits[k].models.size() == look.kits[k].models.size());
+            for (std::size_t i = 0; i < look.kits[k].models.size(); ++i) {
+                CHECK(from->kits[k].models[i].m2model == look.kits[k].models[i].m2model);
+                CHECK(from->kits[k].models[i].point == look.kits[k].models[i].point);
+            }
+            CHECK(from->kits[k].sound.size() == look.kits[k].sound.size());
+            models += look.kits[k].models.size();
+        }
+    }
+    MESSAGE(back.size() << " looks, " << models << " models");
+    CHECK(tables.visual_of_spell(133) > 0);
 }
 
 TEST_CASE("M2 spell effects: the model's mesh, posed, with its batches' colour, transparency and texture motion") {

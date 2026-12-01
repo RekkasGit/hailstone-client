@@ -439,12 +439,18 @@ int run_model_viewer(const ModelViewerOptions& opts) {
                     if (auto chest = point_world(i, 1)) actor.chest = glm::vec3((*chest)[3]);
                     actor.particle_scale = heights_data.pes_factor(draws[i].model->code);
                     if (opts.spell_stage == 0 || opts.spell_stage == 2) {
+                        // An extension's effects: the model is both the caster and the struck spawn.
+                        game::SpellStageRequest request;
+                        request.spell = static_cast<std::uint32_t>(std::max(opts.spell_id, 0));
+                        request.effect = static_cast<std::uint32_t>(opts.spell_effect);
+                        request.stage = opts.spell_stage == 2 ? game::EffectStage::Impact : game::EffectStage::Cast;
                         bool replaces = false;
-                        auto run = game::start_extra_spell_effect(
-                            static_cast<std::uint32_t>(opts.spell_effect),
-                            opts.spell_stage == 2 ? game::EffectStage::Impact : game::EffectStage::Cast, replaces);
-                        if (run) {
-                            extra_effects.push_back({std::move(run), i, 0xffe00000u + (extra_serial++ % 4096) * 16});
+                        std::vector<game::StageEffect> runs;
+                        if (game::start_extra_spell_effect(request, runs, replaces)) {
+                            for (game::StageEffect& r : runs)
+                                if (r.run)
+                                    extra_effects.push_back(
+                                        {std::move(r.run), i, 0xffe00000u + (extra_serial++ % 4096) * 16});
                             if (replaces) continue;
                         }
                     }
@@ -469,6 +475,10 @@ int run_model_viewer(const ModelViewerOptions& opts) {
             for (std::size_t e = 0; e < extra_effects.size();) {
                 auto& x = extra_effects[e];
                 x.run->set_view(camera.view());
+                game::EffectPoints points{};
+                for (std::size_t p = 0; p < points.size(); ++p)
+                    if (auto m = point_world(x.model, static_cast<int>(p))) points[p] = glm::vec3((*m)[3]);
+                x.run->set_points(points);
                 if (!x.run->update(dt, feet(x.model))) {
                     game::EffectStills::stop(particles, x.key, 0, x.layers);
                     extra_effects.erase(extra_effects.begin() + static_cast<std::ptrdiff_t>(e));

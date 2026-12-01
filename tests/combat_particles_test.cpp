@@ -82,7 +82,7 @@ namespace extension_effect {
 
 // A fake extension effect: two quads at its place, a streak beside them, for half a second.
 bool keep_game_emitters = false;
-std::uint32_t asked_effect = 0;
+std::uint32_t asked_spell = 0, asked_effect = 0;
 game::EffectStage asked_stage = game::EffectStage::Impact;
 
 class Run final : public game::EffectRun {
@@ -118,12 +118,14 @@ private:
     glm::vec3 at_{0.0f};
 };
 
-std::unique_ptr<game::EffectRun> stage(std::uint32_t effect, game::EffectStage st, bool& replaces) {
-    asked_effect = effect;
-    asked_stage = st;
-    if (effect != 1) return nullptr;
+bool stage(const game::SpellStageRequest& r, std::vector<game::StageEffect>& out, bool& replaces) {
+    asked_spell = r.spell;
+    asked_effect = r.effect;
+    asked_stage = r.stage;
+    if (r.effect != 1) return false;
     replaces = !keep_game_emitters;
-    return std::make_unique<Run>();
+    out.push_back({std::make_unique<Run>(), false});
+    return true;
 }
 
 } // namespace extension_effect
@@ -152,6 +154,7 @@ TEST_CASE("An extension's spell effect plays on the caster as still emitters, in
         extension_effect::keep_game_emitters = keep;
         app::SpellParticles particles({assets::EmitterDefinition{}, dot()}, {assets::SpellEffect{}, effect});
         particles.update(rig.conn, std::span(&cast, 1), {}, nullptr, 0.1f);
+        CHECK(extension_effect::asked_spell == 600);
         CHECK(extension_effect::asked_effect == 1);
         CHECK(extension_effect::asked_stage == game::EffectStage::Cast);
         const auto& emitters = particles.simulation().emitters();

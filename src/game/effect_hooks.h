@@ -1,13 +1,15 @@
 #pragma once
 
-// Spell effects an extension (core/extensions.h, docs/extensions.md) supplies: for an EQ spell effect and stage (the
-// number a spell's record names, spellsnew.eff's; the stage cast or impact), an effect of its own that runs over
-// time and gives quads to draw each frame, in place of the game's emitters or beside them. Not the original's.
+// Spell effects an extension (core/extensions.h, docs/extensions.md) supplies: for an EQ spell's stage (its spell id,
+// its effect number, the one a spell's record names, spellsnew.eff's; the stage cast or impact), effects of its own
+// that run over time and give quads to draw each frame, on the caster or the struck spawn, in place of the game's
+// emitters or beside them. Not the original's.
 //
 // A source's functions are called on the main thread; an EffectRun's too. read_texture may be called from the particle
 // renderer's loader thread.
 
 #include <cstddef>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -53,6 +55,10 @@ struct EffectLayer {
     std::vector<EffectVertex> triangles; // three corners a triangle; a layer has quads or triangles, not both
 };
 
+// The spawn's spell points in the world this frame, in assets/model_points.h kSpellPointNames' order (default,
+// chest, head, left and right hand, left and right foot, left and right eye, mouth); one its model lacks is nullopt.
+using EffectPoints = std::array<std::optional<glm::vec3>, 10>;
+
 class EffectRun {
 public:
     virtual ~EffectRun() = default;
@@ -62,16 +68,34 @@ public:
     // The camera it is seen from (its view matrix, the world to the eye), before update: an effect whose parts turn
     // to face it (an M2's billboard bones) uses it. Not given: they do not turn.
     virtual void set_view(const glm::mat4& view) { (void)view; }
+    // The spawn's points, before update: an effect with parts at the spawn's head or hands uses them. Not given:
+    // every part is at the feet.
+    virtual void set_points(const EffectPoints& points) { (void)points; }
     // What it shows now, into `out` (cleared first by the caller).
     virtual void layers(std::vector<EffectLayer>& out) const = 0;
 };
 
 enum class EffectStage : std::uint8_t { Cast = 0, Impact = 2 };
 
+// An EQ spell's stage as it plays.
+struct SpellStageRequest {
+    std::uint32_t spell = 0;  // the EQ spell id; 0 for an effect packet's (OP_SpellEffect, the nimbus packets)
+    std::uint32_t effect = 0; // its effect number (the spell's spell_anim, or the packet's); 0 when it has none
+    EffectStage stage = EffectStage::Cast;
+};
+
+// An effect a source starts for a stage, and on whom: at cast, the caster; at impact, the struck spawn, or the
+// caster when `on_caster`.
+struct StageEffect {
+    std::unique_ptr<EffectRun> run;
+    bool on_caster = false;
+};
+
 struct EffectSource {
-    // An effect for spell effect `effect` at `stage`, or null: the next source, then the game's emitters, answer.
-    // `replaces` (set by the source): whether the game's emitters of that stage are left out.
-    std::unique_ptr<EffectRun> (*spell_stage)(std::uint32_t effect, EffectStage stage, bool& replaces) = nullptr;
+    // The effects for the stage, into `out`: true when the source answers it (with none, nothing of its own plays),
+    // false when the next source, then the game's emitters, answer. `replaces` (set by the source): whether the
+    // game's emitters of that stage are left out.
+    bool (*spell_stage)(const SpellStageRequest& request, std::vector<StageEffect>& out, bool& replaces) = nullptr;
     // A texture an effect's layers name, or nullopt. May be null.
     std::optional<std::vector<std::byte>> (*read_texture)(std::string_view name) = nullptr;
     // An effect of the model `model` (a held item's glow, assets::ItemGlow) at size `scale`, playing over and over
@@ -86,8 +110,9 @@ std::size_t effect_source_count();
 // For tests that add one of their own: drops those after the first `count` (nothing may ask meanwhile).
 void truncate_effect_sources_for_tests(std::size_t count);
 
-// The first source's effect for the stage, or null. A source that throws is logged and skipped.
-std::unique_ptr<EffectRun> start_extra_spell_effect(std::uint32_t effect, EffectStage stage, bool& replaces);
+// The first source that answers the stage: its effects into `out` (cleared first), and true; false when none does.
+// A source that throws is logged and skipped.
+bool start_extra_spell_effect(const SpellStageRequest& request, std::vector<StageEffect>& out, bool& replaces);
 // The first source's looping effect of the model, or null.
 std::unique_ptr<EffectRun> start_extra_model_effect(std::string_view model, float scale, bool item_parts = false);
 // The first source's texture of that name, or nullopt.

@@ -40,6 +40,7 @@ struct ModelViewerOptions {
     int clip_plane = 15;
     int spell_effect = 0; // --spell-effect: a spellsnew.eff effect replayed on the models (0 none)
     int spell_stage = 0;  // its stage: 0 cast, 1 projectile, 2 impact
+    int spell_id = 0;     // --spell-id: the EQ spell it plays as, for an extension's [spell <n>] looks (0 none)
     bool ride = false;    // --ride: the models in pairs, the second of each seated on the first (a mount)
     float frame_dt = 0.0f; // --frame-dt: > 0, the clock moves this many seconds a frame, not with the wall clock
     float orbit = 0.0f;    // --orbit: the camera circles the first model at this many degrees a second

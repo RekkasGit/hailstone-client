@@ -34,6 +34,7 @@ if(HAILSTONE_M2)
       src/assets/m2/override_text.cpp
       src/assets/dbc/dbc.cpp
       src/assets/m2/m2_particles.cpp
+      src/assets/m2/m2_spells.cpp
       src/game/m2_effects.cpp
       src/game/m2_extension.cpp
     TESTS
@@ -52,4 +53,10 @@ if(HAILSTONE_M2)
   add_executable(m2items tools/m2items.cpp ${HAILSTONE_WIN_MANIFEST})
   target_compile_options(m2items PRIVATE ${HAILSTONE_WARNINGS})
   target_link_libraries(m2items PRIVATE hailstone_engine)
+
+  # m2spells: writes spell_visuals.txt from an archive folder's spell tables, and finds spells by name
+  # (docs/m2-models.md "Spell effects").
+  add_executable(m2spells tools/m2spells.cpp ${HAILSTONE_WIN_MANIFEST})
+  target_compile_options(m2spells PRIVATE ${HAILSTONE_WARNINGS})
+  target_link_libraries(m2spells PRIVATE hailstone_engine)
 endif()

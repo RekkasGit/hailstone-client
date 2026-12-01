@@ -302,7 +302,7 @@ void SpellParticles::update(net::GameConnection& conn, std::span<const net::Spel
         play(conn, h, actors);
     }
     update_path(conn);
-    update_extra(conn, dt);
+    update_extra(conn, actors, dt);
     const auto& world = conn.world();
     auto position = [&](std::uint32_t id) -> std::optional<glm::vec3> {
         auto it = world.spawns.find(id);
@@ -517,7 +517,9 @@ float SpellParticles::source_density_for(const net::GameConnection& conn, std::u
 void SpellParticles::play(net::GameConnection& conn, const Held& cue, const render::ActorRenderer* actors) {
     if (particles_.empty()) return;
     const game::SpellData* sp = conn.spell_table().get(cue.spell);
-    if (!sp || sp->spell_anim < 1 || static_cast<std::size_t>(sp->spell_anim) >= effects_.size()) return;
+    // An extension may give a spell the client's spell file lacks, or an effect number past the game's, a look.
+    const std::uint32_t effect = sp && sp->spell_anim >= 1 ? static_cast<std::uint32_t>(sp->spell_anim) : 0;
+    if (game::effect_source_count() == 0 && (effect == 0 || effect >= effects_.size())) return;
     // Hailstone: the Options window's density for whose spell it is (the impact stage's caster is the cue's source).
     const std::uint32_t cast_by = cue.stage == 2 ? cue.source : cue.caster;
     game::SpellParticleSettings settings = settings_;
@@ -529,12 +531,9 @@ void SpellParticles::play(net::GameConnection& conn, const Held& cue, const rend
     auto caster = stage_actor(conn, cast_by, actors);
     if (!caster && cue.stage == 2) return;
     auto target = stage_actor(conn, cue.target, actors);
-    // An extension's effect for this stage (game/effect_hooks.h): on the struck spawn at impact, else the caster.
-    {
-        const std::uint32_t on = cue.stage == 2 ? (target ? target->id : caster ? caster->id : 0)
-                                                : (caster ? caster->id : 0);
-        if (on != 0 && start_extra(conn, static_cast<std::uint32_t>(sp->spell_anim), cue.stage, on)) return;
-    }
+    // An extension's effects for this stage (game/effect_hooks.h): on the struck spawn at impact, else the caster.
+    if (start_extra(conn, cue.spell, effect, cue.stage, caster ? caster->id : 0, target ? target->id : 0)) return;
+    if (effect == 0 || effect >= effects_.size()) return;
     glm::vec3 point = caster ? caster->position : target ? target->position : glm::vec3(0.0f);
     std::int32_t longest = 0;
     for (const auto& r : game::spawn_stage_emitters(effects_[static_cast<std::size_t>(sp->spell_anim)], cue.stage,
@@ -548,11 +547,13 @@ void SpellParticles::play_effect(net::GameConnection& conn, const game::SpellEff
                                  const render::ActorRenderer* actors) {
     // SpellEffectTimers_PlayStage / Handle_OP_AddNimbusEffect: an effect in 1..count-1 on a caster that exists, at
     // the caster's position; the target may be missing.
-    if (particles_.empty() || play.effect < 1 || play.effect >= effects_.size()) return;
+    if (particles_.empty() || play.effect < 1) return;
     auto caster = stage_actor(conn, play.caster, actors);
     if (!caster) return;
     auto target = stage_actor(conn, play.target, actors);
-    if (start_extra(conn, play.effect, play.stage, play.stage == 2 && target ? target->id : caster->id)) return;
+    // Hailstone: an extension's effects come first, so an effect number past the game's may have one.
+    if (start_extra(conn, 0, play.effect, play.stage, caster->id, target ? target->id : 0)) return;
+    if (play.effect >= effects_.size()) return;
     // The packet's flag puts the emitters at density and opacity 1 (SpawnStageEmitters' `full`), past
     // SpellParticleDensity. Hailstone: the Options window's per-source density still scales them, and Off hides them.
     game::SpellParticleSettings settings = settings_;
@@ -575,27 +576,36 @@ constexpr std::uint32_t kExtraKeysPerRun = 16;
 constexpr std::uint32_t kExtraRuns = 4096;
 } // namespace
 
-bool SpellParticles::start_extra(const net::GameConnection& conn, std::uint32_t effect, int stage,
-                                 std::uint32_t actor) {
+bool SpellParticles::start_extra(const net::GameConnection& conn, std::uint32_t spell, std::uint32_t effect,
+                                 int stage, std::uint32_t caster, std::uint32_t target) {
     if (stage != 0 && stage != 2) return false;
     if (game::effect_source_count() == 0) return false;
+    const std::uint32_t struck = stage == 2 && target != 0 ? target : caster;
+    if (struck == 0) return false;
+    game::SpellStageRequest request;
+    request.spell = spell;
+    request.effect = effect;
+    request.stage = stage == 2 ? game::EffectStage::Impact : game::EffectStage::Cast;
     bool replaces = false;
-    auto run = game::start_extra_spell_effect(effect, stage == 2 ? game::EffectStage::Impact : game::EffectStage::Cast,
-                                              replaces);
-    if (!run) return false;
-    ExtraEffect e;
-    e.run = std::move(run);
-    e.actor = actor;
-    e.key = kExtraKeyBase + (extra_serial_++ % kExtraRuns) * kExtraKeysPerRun;
+    std::vector<game::StageEffect> runs;
+    if (!game::start_extra_spell_effect(request, runs, replaces)) return false;
     const auto& spawns = conn.world().spawns;
-    if (auto it = spawns.find(actor); it != spawns.end()) {
-        const auto& s = it->second;
-        e.world = glm::rotate(glm::translate(glm::mat4(1.0f), s.display_valid ? s.display_position : s.position),
-                              game::heading_to_yaw(s.heading), glm::vec3(0, 0, 1));
+    for (game::StageEffect& r : runs) {
+        const std::uint32_t actor = r.on_caster || stage == 0 ? caster : struck;
+        if (actor == 0 || !r.run) continue;
+        ExtraEffect e;
+        e.run = std::move(r.run);
+        e.actor = actor;
+        e.key = kExtraKeyBase + (extra_serial_++ % kExtraRuns) * kExtraKeysPerRun;
+        if (auto it = spawns.find(actor); it != spawns.end()) {
+            const auto& s = it->second;
+            e.world = glm::rotate(glm::translate(glm::mat4(1.0f), s.display_valid ? s.display_position : s.position),
+                                  game::heading_to_yaw(s.heading), glm::vec3(0, 0, 1));
+        }
+        extra_.push_back(std::move(e));
     }
-    log::debug("spell effect {} stage {} on {}: an extension's effect{}", effect, stage, actor,
+    log::debug("spell {} effect {} stage {}: an extension's effects ({}){}", spell, effect, stage, runs.size(),
                replaces ? ", in place of the game's" : "");
-    extra_.push_back(std::move(e));
     return replaces;
 }
 
@@ -604,15 +614,20 @@ void SpellParticles::stop_extra(ExtraEffect& e, std::size_t from_layer) {
     e.layers = std::min(e.layers, from_layer);
 }
 
-void SpellParticles::update_extra(const net::GameConnection& conn, float dt) {
+void SpellParticles::update_extra(const net::GameConnection& conn, const render::ActorRenderer* actors, float dt) {
     const auto& spawns = conn.world().spawns;
     for (std::size_t i = 0; i < extra_.size();) {
         ExtraEffect& e = extra_[i];
+        game::EffectPoints points{};
         if (auto it = spawns.find(e.actor); it != spawns.end()) {
             const auto& s = it->second;
             e.world = glm::rotate(glm::translate(glm::mat4(1.0f), s.display_valid ? s.display_position : s.position),
                                   game::heading_to_yaw(s.heading), glm::vec3(0, 0, 1));
+            if (actors)
+                for (std::size_t p = 0; p < points.size(); ++p)
+                    if (auto m = point_world(*actors, e.actor, static_cast<int>(p))) points[p] = glm::vec3((*m)[3]);
         }
+        e.run->set_points(points);
         if (view_) e.run->set_view(*view_);
         if (!e.run->update(dt, e.world)) {
             stop_extra(e);
