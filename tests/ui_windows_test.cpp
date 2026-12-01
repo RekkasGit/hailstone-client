@@ -47,6 +47,7 @@
 #include "net/pet_packets.h"
 #include "net/settings_packets.h"
 #include "net/social_packets.h"
+#include "net/spell_packets.h"
 #include "net/zone_packets.h"
 #include "manual_clock.h"
 #include "scratch_dir.h"
@@ -1983,16 +1984,24 @@ namespace {
 constexpr const char* kManagedFrameDrawHook = R"lua(
   unitBars, unitText, unitHits = {}, {}, {}
   local load, text, invisible = dofile, ui.DrawText, ui.InvisibleButton
+  local filled, castBar = ui.DrawRectFilled, nil
   dofile = function(path)
     local module = load(path)
     if path == 'lib/theme.lua' then
       local bar = module.Bar
       module.Bar = function(key, x0, y0, x1, y1, scale, fraction, ...)
-        unitBars[key] = {fraction=fraction, width=(x1-x0)/scale, height=(y1-y0)/scale}
-        return bar(key, x0, y0, x1, y1, scale, fraction, ...)
+        local entry = {fraction=fraction, width=(x1-x0)/scale, height=(y1-y0)/scale, fills=0}
+        unitBars[key] = entry
+        if key == 'cast.player.cast' or key == 'cast.window.cast' then castBar = entry end
+        bar(key, x0, y0, x1, y1, scale, fraction, ...)
+        castBar = nil
       end
     end
     return module
+  end
+  ui.DrawRectFilled = function(...)
+    if castBar then castBar.fills = castBar.fills + 1 end
+    return filled(...)
   end
   ui.DrawText = function(x, y, r, g, b, a, value, ...)
     unitText[#unitText + 1] = tostring(value)
@@ -2048,12 +2057,19 @@ TEST_CASE("Unit Frame Manager: Cast timing follows the live spell and renders in
     r.t.conn.set_spell_table_for_test(table);
     auto& cast = net::GameConnectionTestAccess::spells(r.t.conn).casting;
     const auto remaining = [&] { return r.t.api->child_text("CastingWindow", "Hailstone_CastTimeRemaining").value_or(""); };
+    const auto start_cast = [&](std::int64_t left_ms) {
+        cast.spell = 717;
+        cast.eta_ms = net::GameConnection::now_ms() + left_ms;
+    };
+    const auto interrupt_cast = [&] {
+        r.t.conn.receive_zone_packet_for_test(net::encode(net::InterruptCast{r.t.conn.world().player_id, 439, {}}));
+        r.t.conn.receive_zone_packet_for_test(net::encode(net::ManaChange{100, 100, 717, 0, 0}));
+    };
 
     reset_managed_frame_draw(r);
     CHECK(remaining().empty());
     CHECK(r.run("return not unitBars['player.cast'] and not unitBars['cast.window.cast']") == "true");
-    cast.spell = 717;
-    cast.eta_ms = net::GameConnection::now_ms() + 12300;
+    start_cast(12300);
     const auto ms = remaining();
     REQUIRE_FALSE(ms.empty());
     CHECK(std::stoi(ms) > 0);
@@ -2070,9 +2086,21 @@ TEST_CASE("Unit Frame Manager: Cast timing follows the live spell and renders in
     reset_managed_frame_draw(r);
     CHECK(r.run(R"lua(
       local bar = unitBars['cast.player.cast']
-      return bar and bar.fraction > 0 and bar.fraction < 1 and not unitBars['player.cast'] and not unitBars['cast.window.cast']
+      return bar and bar.fraction > 0 and bar.fraction < 1 and bar.fills == 4
+        and not unitBars['player.cast'] and not unitBars['cast.window.cast']
     )lua") == "true");
-    REQUIRE(r.run("return dofile('lib/unit_frames.lua').Edit('Cast', 'dockMode', 'Detached')") == "true");
+    interrupt_cast();
+    reset_managed_frame_draw(r);
+    CHECK(r.run("local bar = unitBars['cast.player.cast']; return bar and bar.fraction == 0 and bar.fills == 1") == "true");
+
+    REQUIRE(r.run(R"lua(
+      local uf = dofile('lib/unit_frames.lua')
+      assert(uf.Edit('Cast', 'dockMode', 'Detached'))
+      assert(uf.Edit('Cast', 'castMode', 'Stock'))
+      ui.SetSetting('player.alwaysShowCastBar', '1')
+      return true
+    )lua") == "true");
+    start_cast(12300);
     reset_managed_frame_draw(r);
     CHECK(r.run(R"lua(
       local bar = unitBars['cast.window.cast']
@@ -2083,16 +2111,23 @@ TEST_CASE("Unit Frame Manager: Cast timing follows the live spell and renders in
       return false
     )lua") == "true");
 
-    cast = {};
+    interrupt_cast();
     reset_managed_frame_draw(r);
     CHECK(remaining().empty());
     CHECK(r.run(R"lua(
       local bar = unitBars['cast.window.cast']
-      return bar and (bar.fraction or 0) == 0 and not unitBars['cast.player.cast']
+      return bar and bar.fraction == 0 and bar.fills == 1 and not unitBars['cast.player.cast']
     )lua") == "true");
     REQUIRE(r.run("return dofile('lib/unit_frames.lua').Edit('Cast', 'castMode', 'Casting')") == "true");
+    start_cast(12300);
+    reset_managed_frame_draw(r);
+    interrupt_cast();
     reset_managed_frame_draw(r);
     CHECK(r.run("return not unitBars['cast.window.cast'] and not unitBars['cast.player.cast']") == "true");
+
+    start_cast(54000);
+    reset_managed_frame_draw(r);
+    CHECK(r.run("local bar = unitBars['cast.window.cast']; return bar and bar.fraction < 0.2 and bar.fills == 4") == "true");
 }
 
 TEST_CASE("Unit Frame Manager: Extended Targets preserves server slots, genuine aggro, and row actions") {

@@ -73,6 +73,10 @@ function M.Layout(cfg, cast, width, layout)
 end
 
 function M.Draw(cfg, layout, x, y, s, prefix)
+  local fraction = layout.castEntries[1].fraction
+  -- Clear the fill animation when progress drops at the end of a cast or the start of the next one.
+  if layout.drawnFraction == nil or fraction < layout.drawnFraction then UF.Reset(prefix) end
+  layout.drawnFraction = fraction
   local readout = layout.readout
   if layout.heading > 0 then
     local width = layout.width * s

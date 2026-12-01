@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Modern's cast bar returns to empty immediately when a spell is interrupted.
 - `/nav` and the other navigation commands find paths in very tall zones, such as Fortress Mechanotus and Dreadspire Keep. Their navigation mesh was built with no floors, so nothing could path there.
 - Hailstone has its own line in the system's sound mixer (PipeWire, PulseAudio), named Hailstone, with its own volume. It was listed as "SDL Application", on one line with every other program built on SDL.
 - Right-clicking a corpse you cannot loot, such as one out of range, considers it and shows its decay timer in chat, as RoF2 does. Hailstone adds a switch for it, **Right-Click Corpse Consider** in the Interface options, on by default.
