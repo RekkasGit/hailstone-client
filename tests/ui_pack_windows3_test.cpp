@@ -98,6 +98,7 @@ TEST_CASE("UI packs (modern): Buff and Song bars reuse the Lua records of stable
         columns[16] = "3";
         columns[17] = "600";
         columns[83] = "1";
+        columns[200] = "1"; // suspendable: held below, so no countdown changes while a phase is measured
         if (i == 0) {
             columns[20] = "20";
             columns[86] = std::to_string(game::kSpaDiseaseCounter);
@@ -114,6 +115,10 @@ TEST_CASE("UI packs (modern): Buff and Song bars reuse the Lua records of stable
     }
     REQUIRE(spells->parse(spell_lines) == 24);
     s.conn.set_spell_table_for_test(spells);
+    // The countdowns follow the real clock: a phase that crossed a whole second rebuilt the time text of every effect
+    // (13 KB in the Songs window), which a slow build (the sanitizers') did on most runs. A zone that suspends buffs
+    // holds them, so a phase measures only what changes with nothing else changing.
+    net::GameConnectionTestAccess::spells(s.conn).zone_suspends_buffs = true;
 
     auto run = [&](const char* code) {
         lua_State* lua = s.lua.state();
