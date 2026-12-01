@@ -1,7 +1,7 @@
-// The Alt. Currency page's Reclaim (app/lua_ui_items.cpp alt_currency_reclaim_button), against the mock server: with
-// a currency that has an item picked it puts every item of it the player carries back, not only one on the cursor.
-// It sends one OP_AltCurrencyReclaim with the flag set, and the server takes them all (EQEmu
-// Handle_OP_AltCurrencyReclaim).
+// The Alt. Currency page's Reclaim and Create Item (app/lua_ui_items.cpp alt_currency_reclaim_button,
+// alt_currency_create_button), against the mock server: with a currency that has an item picked, Reclaim puts every
+// item of it the player carries back, not only one on the cursor. It sends one OP_AltCurrencyReclaim with the flag
+// set, and the server takes them all (EQEmu Handle_OP_AltCurrencyReclaim).
 #include <doctest/doctest.h>
 
 #include <cstdint>
@@ -12,6 +12,7 @@
 #include <lua.hpp>
 
 #include "app/lua_ui.h"
+#include "app/lua_ui_windows.h"
 #include "mock_server/harness.h"
 #include "net/item_packets.h"
 #include "net/packet_io.h"
@@ -105,6 +106,66 @@ TEST_CASE("Alt. currency Reclaim: every carried item of the picked currency, not
     // {currency 31, the entry's second word 1, count 0, flag 1} (Send_OP_AltCurrencyReclaim_00690820): the reclaim
     // of everything carried, the first and only one sent (33's refused press sent nothing ahead of it)
     CHECK(bytes_of(*sent) == std::vector<std::uint8_t>{31, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0});
+    lua_close(L);
+    ImGui::DestroyContext(ctx);
+}
+
+// Create Item's enabling and press (CInventoryWnd 0x690100, 0x6905f0): off for a currency with no item even when some
+// is held, off with none held, and on with an item on the cursor, which neither the enabling nor the press looks at.
+TEST_CASE("Alt. currency Create Item: needs an item and some held, not an empty cursor") {
+    ImGuiContext* ctx = ImGui::CreateContext(); // the hs API reads the keyboard's modifiers
+    constexpr std::uint32_t kDoubloon = 22000;  // currency 31's item
+    MockConfig config = MockConfig::standard();
+    config.characters[0].inventory.push_back(make_item(1001, "Held Thing", net::kSlotCursor));
+    Rig rig(std::move(config));
+    auto& conn = rig.conn;
+    REQUIRE(rig.to_zone());
+    REQUIRE(conn.inventory().cursor());
+
+    // 31: an item, 1 held (at most one out, so a press sends at once); 32: an item, none held; 33: no item, 2 held
+    std::vector<net::AltCurrencyEntry> entries{
+        {31, kDoubloon, 1500, 1000, true}, {32, 22001, 1501, 500, true}, {33, 0, 1502, 20, true}};
+    rig.server.zone.send_reliable(net::encode_alt_currency_populate(entries));
+    rig.server.zone.send_reliable(net::encode_alt_currency_update({31, 1}));
+    rig.server.zone.send_reliable(net::encode_alt_currency_update({33, 2}));
+    REQUIRE(rig.until([&] { return conn.alt_currency_list().size() == 2; }));
+
+    app::UiHost host;
+    host.in_game = host.ui_ready = true;
+    host.conn = &conn;
+    app::UiApi api(host);
+    lua_State* L = luaL_newstate();
+    luaL_openlibs(L);
+    lua_newtable(L);
+    api.register_functions(L);
+    lua_setglobal(L, "hs");
+    const std::string inv_wnd = "'InventoryWindow'", list = "'AltCurr_PointList'";
+    const std::string enabled = "return (hs.ChildState(" + inv_wnd + ", 'AltCurr_CreateItemButton'))";
+    auto sent = [&] { return MockEqServer::count(rig.server.zone_log, net::Op::AltCurrencyReclaim); };
+
+    // 33 (row 1 without Display Missing): held but no item, so off and a press sends nothing
+    CHECK(run(L, "return hs.ListClick(" + inv_wnd + ", " + list + ", 1, 'left')") == "true");
+    CHECK(run(L, enabled) == "false");
+    CHECK_FALSE(app::alt_currency_create_button(host));
+    // 32 (row 1 with Display Missing): an item but none held, off
+    CHECK(run(L, "return hs.ClickChild(" + inv_wnd + ", 'AltCurr_DisplayMissingButton', 'left')") == "true");
+    CHECK(run(L, "return hs.ListClick(" + inv_wnd + ", " + list + ", 1, 'left')") == "true");
+    CHECK(conn.alt_currency_selected() == 32);
+    CHECK(run(L, enabled) == "false");
+    CHECK_FALSE(app::alt_currency_create_button(host));
+    CHECK(sent() == 0);
+
+    // 31: on with something on the cursor, and the press sends {31, 1, count 1, flag 0}
+    CHECK(run(L, "return hs.ListClick(" + inv_wnd + ", " + list + ", 0, 'left')") == "true");
+    CHECK(conn.alt_currency_selected() == 31);
+    CHECK(run(L, enabled) == "true");
+    CHECK(app::alt_currency_create_button(host));
+    REQUIRE(rig.until([&] { return sent() >= 1; }));
+    for (const auto& p : rig.server.zone_log)
+        if (net::is_op(p, net::Op::AltCurrencyReclaim)) {
+            CHECK(bytes_of(p) == std::vector<std::uint8_t>{31, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0});
+            break;
+        }
     lua_close(L);
     ImGui::DestroyContext(ctx);
 }
