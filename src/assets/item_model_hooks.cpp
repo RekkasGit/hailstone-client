@@ -56,6 +56,18 @@ std::optional<std::vector<std::byte>> read_extra_item_file(std::string_view name
     return std::nullopt;
 }
 
+std::vector<ItemGlow> extra_item_glows(std::uint32_t number) {
+    for (const ItemModelSource& s : sources().entries()) {
+        if (!s.glows) continue;
+        try {
+            if (auto glows = s.glows(number); !glows.empty()) return glows;
+        } catch (const std::exception& e) {
+            log::warn("IT{}: an extension's item glows failed: {}", number, e.what());
+        }
+    }
+    return {};
+}
+
 HeldKind extra_held_kind(std::uint32_t number) {
     for (const ItemModelSource& s : sources().entries()) {
         if (!s.held_kind) continue;

@@ -24,11 +24,14 @@
 
 #include <glm/glm.hpp>
 
+#include "assets/dbc/dbc.h"
 #include "assets/item_model_hooks.h"
 #include "assets/model_overrides.h"
 
 
 namespace hailstone::assets {
+
+class MpqArchiveSet;
 
 // An .m2ref file: key = value lines; '#' starts a comment.
 //   model = <name in the archive folder>    or    file = <an .m2 beside the .m2ref>
@@ -78,42 +81,98 @@ void place_by_ref(Mesh& mesh, const M2Ref& ref);
 
 // Item models (docs/m2wmo.md "Item models", assets/item_model_hooks.h): the texture pack's
 // m2/eq_item_model_overrides.txt (assets/m2/override_text.h), a [model <n>] block for each item model number IT<n>:
-//   m2model = <name>        the M2: a name in the archive folder, else a file in m2/ (its skin beside it). Not
-//                           given: the game's model of the number is kept (below kFirstExtraItemModel; from there up
-//                           a block must give one)
+//   itemdbc = <n>           the look of Item.dbc row n: m2/item_visuals.txt's [itemdbc <n>] block, else the archive
+//                           folder's tables (item_dbc_look); the block's own keys below override what it gives
+//   m2model = <name>        the M2: a name in the archive folder, else a file in m2/ (its skin beside it). None (nor
+//                           from itemdbc): the game's model of the number is kept (below kFirstExtraItemModel; from
+//                           there up a block must give one, itself or through itemdbc)
 //   m2texture = <a BLP>     drawn in the M2's replaceable texture slots (an item's skin)
 //   kind, scale, turn, roll, tilt, offset    as an .m2ref's
-//   item_visual = <n>       a glow: ItemVisuals row n of the archive folder, its 5 slots on attachments 0 to 4
 //   effect<0-4>_m2model = <name> | none      a glow model on that attachment, or none: that slot left empty
 //   effect<0-4>_scale = <factor>             its size
-// The glows are read and kept, not yet drawn (docs/todo.md). Its textures are read as a zone's are: the archive
-// folder, else a file of that name in m2/. The file is read again each time the pack is set; each model is read
-// once for it.
+// m2/item_visuals.txt (written by m2items, or by hand) holds [itemdbc <n>] blocks of m2model, m2texture, kind and
+// effect keys. The looks and glows (ItemModelSource::glows) are worked out once for the pack. Textures are read as a
+// zone's are: the archive folder, else a file of that name in m2/. The files are read again each time the pack is
+// set; each model is read once for it.
 struct ItemGlowSlot {
     std::string m2model; // "none": the slot is left empty
     std::optional<float> scale;
 };
-struct EqItemModelOverride {
-    std::int32_t number = 0;
+// What an item looks like: what a block's keys give, or (resolved) what is drawn.
+struct ItemLook {
     std::string m2model;
     std::string m2texture;
+    HeldKind kind = HeldKind::Default;
+    std::array<ItemGlowSlot, 5> effects;
+};
+struct EqItemModelOverride {
+    std::int32_t number = 0;
+    std::int32_t itemdbc = 0; // 0: none
+    ItemLook look;            // the block's own keys
     float scale = 1.0f;
     float turn = 0.0f;
     float roll = 0.0f;
     float tilt = 0.0f;
     glm::vec3 offset{0.0f};
-    HeldKind kind = HeldKind::Default;
-    std::int32_t item_visual = 0; // 0: none
-    std::array<ItemGlowSlot, 5> effects;
 };
-// The [model <n>] blocks of an eq_item_model_overrides.txt. Each problem adds a message ("line 3: ...") to `problems`; a
-// block with a value that does not read, or from kFirstExtraItemModel up without an m2model, is left out, and an
-// unknown key or another kind of block is warned about and skipped.
+// The [model <n>] blocks of an eq_item_model_overrides.txt. Each problem adds a message ("line 3: ...") to
+// `problems`; a block with a value that does not read, or from kFirstExtraItemModel up with neither m2model nor
+// itemdbc, is left out, and an unknown key or another kind of block is warned about and skipped.
 std::vector<EqItemModelOverride> parse_eq_item_model_overrides(std::string_view text,
-                                                     std::vector<std::string>* problems = nullptr);
+                                                               std::vector<std::string>* problems = nullptr);
+
+// An m2/item_visuals.txt [itemdbc <n>] block: the look of Item.dbc row n.
+struct ItemDbcBlock {
+    std::int32_t itemdbc = 0;
+    ItemLook look;
+};
+std::vector<ItemDbcBlock> parse_item_visuals(std::string_view text, std::vector<std::string>* problems = nullptr);
+
+// `own` over `base`: each of its keys given takes the place of base's (an effect's model and scale apart).
+ItemLook merge_looks(ItemLook base, const ItemLook& own);
+
+// An Item.dbc row that is held (a weapon, a shield, an off-hand holdable), as the archive folder's tables give it
+// and the client draws it (CCharacterComponent::AddHandItem): Item.dbc's display -> ItemDisplayInfo.dbc's first model
+// and texture, in Item\ObjectComponents\Weapon\ (Shield\ for a shield), the model's .mdx as the .m2; its
+// itemVisual -> ItemVisuals.dbc's 5 slots -> ItemVisualEffects.dbc's models. `kind`: Hailstone's, from the inventory
+// type and subclass (docs/m2wmo.md "Item models").
+struct ItemDbcEntry {
+    std::int32_t itemdbc = 0;
+    std::int32_t display = 0;
+    std::uint32_t item_class = 0, subclass = 0, inventory_type = 0;
+    std::string model_name;      // ItemDisplayInfo's, as stored ("Sword_1H_Long_A_01.mdx")
+    std::int32_t item_visual = 0; // ItemDisplayInfo's itemVisual (0: none)
+    ItemLook look;
+    // The item model's attachment points 0-4, the ones an effect slot can be drawn at (read_attachment_points);
+    // nullopt when not read. model_missing: it was looked for and not found.
+    std::optional<std::vector<std::uint32_t>> attachment_points;
+    bool model_missing = false;
+};
+// The archive folder's tables, read (DBFilesClient\Item, ItemDisplayInfo, ItemVisuals, ItemVisualEffects).
+class ItemDbcTables {
+public:
+    // Reads them from `archives`; a table missing or damaged is named in `problems`, and what needs it is not there.
+    static ItemDbcTables read(const MpqArchiveSet& archives, std::vector<std::string>* problems = nullptr);
+    // Row `itemdbc`'s look, or nullopt when it is not there, is not held, or its display is missing.
+    std::optional<ItemDbcEntry> entry(std::int32_t itemdbc) const;
+    // Every row that is held, by id.
+    std::vector<ItemDbcEntry> held_entries() const;
+
+private:
+    std::optional<DbcTable> items_, displays_, visuals_, effects_;
+};
+
+// Reads each entry's item model from `archives` and fills its attachment_points (m2items' comment). A model is read
+// once however many entries name it.
+void read_attachment_points(const MpqArchiveSet& archives, std::vector<ItemDbcEntry>& entries);
+
+// item_visuals.txt's text for `entries` (m2items): the example block, then a block each, its comment the model's
+// name, the display and the kind of item.
+std::string write_item_visuals(const std::vector<ItemDbcEntry>& entries);
 
 std::optional<ExtraItemModel> m2_item_model(std::uint32_t number);
 bool m2_has_item_model(std::uint32_t number);
+std::vector<ItemGlow> m2_item_glows(std::uint32_t number);
 std::optional<std::vector<std::byte>> m2_item_file(std::string_view name);
 HeldKind m2_held_kind(std::uint32_t number);
 

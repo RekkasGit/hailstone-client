@@ -896,9 +896,24 @@ TEST_CASE("a skeleton without a mesh loads and dresses its held item, but shows 
     glm::vec3 lo, hi;
     CHECK_FALSE(dressed_bounds(*model, *bare, lo, hi));
 
+    // An extension's glow on the item (assets/item_model_hooks.h): the dressed mesh hangs it from the hand.
+    const std::size_t sources_before = item_model_source_count();
+    REQUIRE(register_item_model_source(ItemModelSource{
+        [](std::uint32_t) -> std::optional<ExtraItemModel> { return std::nullopt; }, nullptr, nullptr, nullptr,
+        [](std::uint32_t n) {
+            std::vector<ItemGlow> glows;
+            if (n == kItemModel) glows.push_back({"Spells\\Glow.m2", glm::vec3(0.5f, 0.0f, 0.0f), 2.0f});
+            return glows;
+        }}));
     a.material[kHeldSlots.front()] = kItemModel;
     auto armed = library.dress(*model, a);
+    truncate_item_model_sources_for_tests(sources_before);
     REQUIRE(armed);
+    REQUIRE(armed->glows.size() == 1);
+    CHECK(armed->glows[0].bone == static_cast<int>(kRightHandBone));
+    CHECK(armed->glows[0].model == "Spells\\Glow.m2");
+    CHECK(armed->glows[0].scale == 2.0f);
+    CHECK(glm::vec3(armed->glows[0].local[3]) == glm::vec3(0.5f, 0.0f, 0.0f));
     REQUIRE_FALSE(armed->indices.empty());
     CHECK(armed->vertices.size() == item_vertices);
     REQUIRE_FALSE(armed->parts.empty());

@@ -38,8 +38,8 @@ std::vector<M2EffectEntry> parse_m2_effects(std::string_view text, std::vector<s
 // drawn as its batches' animated colours, transparencies and texture coordinates say, while it emits, and its
 // particle emitters, emitting for `seconds` (0: its first sequence's length, at least a second). Additive batches and
 // emitters (blends 3 and 4) are drawn added, the others but the modulating ones (5 and 6, not drawn) blended by
-// alpha; particle heads face the camera, tails are streaks back along the particle's velocity. Null for a model with
-// nothing to draw.
+// alpha; particle heads face the camera, tails are streaks back along the particle's velocity. `seconds` below 0: for
+// ever, its first sequence looping (an item's glow). Null for a model with nothing to draw.
 std::unique_ptr<EffectRun> make_m2_effect(std::shared_ptr<const assets::M2Model> model,
                                           std::shared_ptr<const assets::M2Skin> skin, float scale, float seconds);
 
@@ -47,6 +47,9 @@ std::unique_ptr<EffectRun> make_m2_effect(std::shared_ptr<const assets::M2Model>
 // once for each pack; its textures.
 std::unique_ptr<EffectRun> m2_spell_effect(std::uint32_t effect, EffectStage stage, bool& replaces);
 std::optional<std::vector<std::byte>> m2_effect_texture(std::string_view name);
+// The looping effect source (EffectSource::model_effect): `model` read as a stage's is (the archive folder, else
+// m2/; an .mdx or .mdl name as the .m2), playing for ever; null when it does not read or has nothing to draw.
+std::unique_ptr<EffectRun> m2_model_effect(std::string_view model, float scale);
 
 // Registers the effect source; once, any number of calls. False when the list was full.
 bool register_m2_effects();

@@ -1,6 +1,7 @@
 #include "app/model_viewer.h"
 
 #include "app/actor_emitters.h"
+#include "app/actor_glows.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -333,6 +334,9 @@ int run_model_viewer(const ModelViewerOptions& opts) {
     ActorEmitters actor_emitters(vk, game, shader_dir);
     actor_emitters.set_texture_reader([library](const std::string& name) { return library->read_file(name); }, true);
     std::vector<ActorEmitters::Actor> emitter_actors;
+    // Held items' glows (app/actor_glows.h).
+    ActorGlows actor_glows(vk, game, shader_dir);
+    std::vector<ActorEmitters::Actor> glow_actors;
 
     auto start = std::chrono::steady_clock::now();
     auto last = start;
@@ -414,6 +418,13 @@ int run_model_viewer(const ModelViewerOptions& opts) {
                               [&](std::uint32_t id, std::string_view code, float& time) {
             return id >= 1 && id <= draws.size() && render::ActorRenderer::playing(draws[id - 1], code, time);
         });
+        glow_actors.clear();
+        for (std::size_t i = 0; i < draws.size(); ++i)
+            if (draws[i].mesh && !draws[i].mesh->glows.empty())
+                glow_actors.push_back({static_cast<std::uint32_t>(i + 1), draws[i].mesh});
+        actor_glows.update(dt, glow_actors, emitter_bone);
+        actor_glows.request_textures();
+        actor_glows.prepare();
         if (particle_renderer) {
             if (t >= next_effect) {
                 next_effect = t + 3.0;
@@ -519,6 +530,7 @@ int run_model_viewer(const ModelViewerOptions& opts) {
         else
             actors.draw(*f, vp, camera.position, view, draws);
         actor_emitters.draw(*f, vp, camera.view(), opts.modern ? render::kParticleGlow : 1.0f);
+        actor_glows.draw(*f, vp, camera.view(), opts.modern ? render::kParticleGlow : 1.0f);
         if (particle_renderer) particle_renderer->draw(*f, vp, camera.view(), particles, opts.modern ? render::kParticleGlow : 1.0f);
         vk.end_frame(*f);
         if (frame == 1 || (opts.frames && frame == opts.frames - 1))

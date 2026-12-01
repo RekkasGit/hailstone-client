@@ -15,7 +15,7 @@ It is built in unless CMake is given `-DHAILSTONE_M2WMO=OFF`. It needs bzip2, wh
 | MPQ archives: reading, and a folder's search order | done |
 | BLP textures ([formats/blp.md](formats/blp.md)), decoded wherever a texture is | done |
 | Static M2 models ([formats/m2.md](formats/m2.md)), versions 264 and 272: in place of zone objects, and added | done |
-| Item models: weapons and shields in hand, on the ground and in the item preview ("Item models") | done |
+| Item models: weapons and shields in hand, on the ground and in the item preview, by Item.dbc id or by model, and their glows ("Item models") | done |
 | M2 animation: sequences, bones and their tracks read and sampled, a model posed ([formats/m2.md](formats/m2.md) "Animation"); not yet drawn | done |
 | M2 particle emitters and ribbons read; emitters run over time ([formats/m2.md](formats/m2.md) "Particles"); not yet drawn | done |
 | M2 spell effects: an M2's particles drawn as an EQ spell effect's cast or impact stage ("Spell effects") | done |
@@ -124,9 +124,12 @@ commented out, so it is never read as a model:
 #
 # [model 1000012345]          # the IT number: below 1000000000 changes EQ's own model,
 #                             # from 1000000000 up is a model only this pack has
+# itemdbc     = 19019         # the look of Item.dbc row 19019: its model, texture, kind and glows
+#                             # (item_visuals.txt's [itemdbc 19019], else the archive folder's
+#                             # tables); every key below overrides what it gives
 # m2model     = Item\ObjectComponents\Weapon\Sword_1H_Example.m2
 #                             # the M2: a name in the archive folder, else a file in m2/;
-#                             # left out: EQ's model is kept (below 1000000000 only)
+#                             # left out (and no itemdbc): EQ's model is kept (below 1000000000 only)
 # m2texture   = Item\ObjectComponents\Weapon\Sword_1H_Example.blp
 #                             # the texture on the M2; left out: the M2's own
 # kind        = blade         # how it's held: blade, shield, whip or other; left out: the game's rules
@@ -135,8 +138,6 @@ commented out, so it is never read as a model:
 # roll        = 0             # degrees about the forward axis                 (default 0)
 # tilt        = 0             # degrees about the left axis                    (default 0)
 # offset      = 0 0 0         # x y z moved, forward, left, up                 (default 0 0 0)
-# item_visual = 156           # a glow from the archives (ItemVisuals row); its 5 slots fill
-#                             # effect0-4 unless a line below sets that slot
 # effect0_m2model = Spells\Example_Glow.m2
 #                             # a glow at attachment point 0 (0-4), or none to drop that slot;
 #                             # on EQ's own models the glow sits at the model's origin
@@ -145,36 +146,80 @@ commented out, so it is never read as a model:
 # effect1_scale   = 1.0
 
 [model 1000000000]
-m2model   = Item\ObjectComponents\Weapon\Sword_1H_AhnQiraj_D_01.m2
-m2texture = Item\ObjectComponents\Weapon\Sword_1H_AhnQiraj_D_01.blp   # items' skins are replaceable: name one
-scale     = 2
-kind      = blade
+itemdbc = 19019
+scale   = 2
+
+[model 63]
+# EQ's own IT63, with a glow
+effect0_m2model = Spells\Example_Glow.m2
 ```
 
 - **New items take numbers from 1,000,000,000 to 2,147,483,647.** EQEmu's items go no higher than about 100,000, so
   a model there never takes the place of one the game has. A server owner gives a new item `idfile` `IT1000000000`
   and up. Above 2,147,483,647 the number does not fit the signed integer the server is thought to turn `idfile`
   into (docs/unknowns.md). A player without the model (a stock RoF2 client, or Hailstone without the pack) holds
-  nothing in that hand. A block from 1,000,000,000 up must give `m2model`.
+  nothing in that hand. A block from 1,000,000,000 up must give `m2model` or `itemdbc`.
+- **itemdbc** takes an item's whole look by its Item.dbc id: `item_visuals.txt`'s block for it, else the archive
+  folder's Item, ItemDisplayInfo, ItemVisuals and ItemVisualEffects tables, read as the client reads them
+  ([formats/dbc.md](formats/dbc.md) "The item tables"). Only held items have a look: weapons, shields and off-hand
+  holdables. The block's own keys override what it gives, each on its own (a glow slot's model and size apart).
 - **m2model** is looked for in the archive folder first, then as a file of that name in `m2/` (any case), then as
-  a path under `m2/` (`Weapons/axe.m2`). Its skin is beside it. A block below 1,000,000,000 without one keeps the
-  game's model of the number, with the block's `kind` and glow.
+  a path under `m2/` (`Weapons/axe.m2`). Its skin is beside it. A block below 1,000,000,000 without one (nor an
+  itemdbc) keeps the game's model of the number, with the block's `kind` and glows.
 - **kind** says how the item is held where the game's rules go by the model number: `shield` puts a secondary on
   the shield point and gives a shield's block sound; `blade`, `whip` and `other` give those swing and block sounds.
-  Without it the game's rules for the number decide (for a new number: held as a weapon, not a shield).
+  Without it the game's rules for the number decide (for a new number: held as a weapon, not a shield). Through
+  itemdbc it is Hailstone's choice from the Item.dbc row: a shield's inventory type is `shield`; axes, polearms,
+  swords, fist weapons, daggers and spears are `blade`; the rest `other`.
 - **The grip is the origin**, as for the game's own item models. A 3.3.5-era data folder's weapons lie as the game's
   do: the blade along x from the grip, a shield's face across y. Its one-handed sword at scale 2 is a little longer
   than the game's IT1. `roll`, `tilt`, `turn` and `offset` fit any other model to the hand: it is scaled, then
   rolled, tilted and turned, then moved.
-- **Glows** (`item_visual`, `effect<0-4>_m2model`, `effect<0-4>_scale`) are read and checked, but not drawn yet
-  (docs/todo.md).
+- **Glows** play their model over and over for as long as the item is shown, on the hand that holds it. On an M2,
+  slot `i` is at the model's attachment `i`, and is left out when the model has none, as the client leaves it out.
+  On the game's own models, which have no attachment points, every glow is at the model's origin (moved by
+  `offset`; Hailstone's, as the game draws no such glow). A glow moves and scales with the model. Its model is read
+  as a spell effect's ([Spell effects](#spell-effects)): the archive folder, else `m2/`; a table's `.mdx` name is
+  the `.m2` of that name.
 - **Textures** are read as a zone's are: the archive folder, else a file of that name in `m2/`.
 
-The file is read again each time the texture pack is set (at start, when a character's settings set it, when it is
-changed), and each model it names is read once for that pack, when it is first shown. A character already drawn
-keeps the model it was drawn with until it is dressed again (its look changes, or the zone loads again).
-`IT<n>.m2ref` and `IT<n>.m2` files in `m2/` are no longer read on their own (a line in the log says how many
-there are); an `IT<n>.m2` may still be named by `m2model`.
+### `m2/item_visuals.txt` and m2items
+
+`item_visuals.txt` holds `[itemdbc <n>]` blocks: the look of Item.dbc row `n`, with the keys `m2model`,
+`m2texture`, `kind` and `effect<0-4>_m2model` / `_scale`. A block here is what `itemdbc = n` takes, before the
+archive folder's tables; edit one to change that look everywhere it is used, or add one of your own numbered from
+1,000,000,000 up. The file is optional: without it `itemdbc` reads the archive folder.
+
+The `m2items` tool writes it from an archive folder, a block for each held item, to a folder you name (never the
+archive folder):
+
+```sh
+m2items /storage1/eq/m2/Data out/
+```
+
+```ini
+[itemdbc 19019]
+# Sword_1H_Example (display 12345, class 2 subclass 7, inventory type 13, item visual 156)
+# attachment points: 0, 1, 2, 3, 4
+m2model   = Item\ObjectComponents\Weapon\Sword_1H_Example.m2
+m2texture = Item\ObjectComponents\Weapon\Sword_1H_Example.blp
+kind      = blade
+effect0_m2model = Spells\Example_Glow.m2
+effect1_m2model = Spells\Example_Spark.m2
+```
+
+Item.dbc holds no item names (the server gives them), so the comment after each header is the model's name, the
+display, the class, subclass and inventory type, and the item visual its glows come from. A second comment lists
+the model's attachment points 0 to 4: an effect slot whose point the model lacks is not drawn, so a table that names
+one glow in all five slots shows it only where the model has a point (`none` when it has none; `unknown` when the
+model is not in the archive folder). Writing the file again
+keeps its blocks numbered from 1,000,000,000 up, as they are written, and writes the rest anew. Copy it into the
+pack's `m2/` folder to use it.
+
+The files are read again each time the texture pack is set (at start, when a character's settings set it, when it
+is changed), and each model, look and glow they give is worked out once for that pack, when it is first shown. A
+character already drawn keeps the model it was drawn with until it is dressed again (its look changes, or the zone
+loads again). The pack's `items/` folder of before (`IT<n>.m2ref` files) is not read; a line in the log says so.
 
 ## Spell effects
 

@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "assets/character.h"
+#include "assets/dbc/dbc.h"
 #include "assets/item_model_hooks.h"
 #include "assets/m2/m2.h"
 #include "assets/m2/m2_models.h"
@@ -579,65 +580,134 @@ TEST_CASE("M2: override files: [kind number] blocks of key = value lines") {
     CHECK(override_yes_no("Yes") == true);
     CHECK(override_yes_no("off") == false);
     CHECK_FALSE(override_yes_no("maybe"));
+
+    // What a tool keeps of a file it writes again: the blocks from a number up, as they are written.
+    const std::string file = "# the tool's header\n"
+                             "[itemdbc 19019]\n"
+                             "m2model = a.m2\n"
+                             "[itemdbc 1000000000]  # mine\n"
+                             "# my note\n"
+                             "m2model = mine.m2\n"
+                             "\n"
+                             "[itemdbc 5]\n"
+                             "kind = blade\n"
+                             "[itemdbc 2000000000]\n"
+                             "kind = shield";
+    CHECK(override_blocks_from(file, 1000000000) == "[itemdbc 1000000000]  # mine\n"
+                                                    "# my note\n"
+                                                    "m2model = mine.m2\n"
+                                                    "\n"
+                                                    "[itemdbc 2000000000]\n"
+                                                    "kind = shield");
+    CHECK(override_blocks_from("[itemdbc 5]\nkind = blade\n", 1000000000).empty());
 }
 
 TEST_CASE("M2: eq_item_model_overrides.txt: every key, the glow slots, and the blocks left out") {
     std::vector<std::string> problems;
     const auto models = parse_eq_item_model_overrides("[model 1000012345]\n"
-                                                 "m2model = Item\\Sword.m2\n"
-                                                 "m2texture = Item\\Sword.blp\n"
-                                                 "kind = Shield\n"
-                                                 "scale = 2\n"
-                                                 "turn = 90\n"
-                                                 "roll = -10\n"
-                                                 "tilt = 5\n"
-                                                 "offset = 1 2 3\n"
-                                                 "item_visual = 156\n"
-                                                 "effect0_m2model = Spells\\Glow.m2\n"
-                                                 "effect0_scale = 1.5\n"
-                                                 "effect4_m2model = none\n"
-                                                 "colour = red\n"
-                                                 "[model 63]\n"
-                                                 "effect1_m2model = Spells\\Spark.m2\n"
-                                                 "[model 1000000000]\n" // a pack's own number needs a model
-                                                 "kind = blade\n"
-                                                 "[model 64]\n"
-                                                 "scale = -1\n"
-                                                 "[model 65]\n"
-                                                 "effect5_m2model = Spells\\Glow.m2\n"
-                                                 "kind = sword\n"
-                                                 "[spell 2345]\n",
-                                                 &problems);
-    REQUIRE(models.size() == 2);
+                                                      "itemdbc = 19019\n"
+                                                      "m2model = Item\\Sword.m2\n"
+                                                      "m2texture = Item\\Sword.blp\n"
+                                                      "kind = Shield\n"
+                                                      "scale = 2\n"
+                                                      "turn = 90\n"
+                                                      "roll = -10\n"
+                                                      "tilt = 5\n"
+                                                      "offset = 1 2 3\n"
+                                                      "effect0_m2model = Spells\\Glow.m2\n"
+                                                      "effect0_scale = 1.5\n"
+                                                      "effect4_m2model = none\n"
+                                                      "colour = red\n"
+                                                      "[model 63]\n"
+                                                      "effect1_m2model = Spells\\Spark.m2\n"
+                                                      "[model 1000000000]\n" // a pack's own number needs a model
+                                                      "kind = blade\n"
+                                                      "[model 1000000001]\n" // ... which itemdbc may give
+                                                      "itemdbc = 5\n"
+                                                      "[model 64]\n"
+                                                      "scale = -1\n"
+                                                      "[model 65]\n"
+                                                      "effect5_m2model = Spells\\Glow.m2\n"
+                                                      "kind = sword\n"
+                                                      "[model 66]\n"
+                                                      "itemdbc = 0\n"
+                                                      "[spell 2345]\n",
+                                                      &problems);
+    REQUIRE(models.size() == 3);
     const EqItemModelOverride& sword = models[0];
     CHECK(sword.number == 1000012345);
-    CHECK(sword.m2model == "Item\\Sword.m2");
-    CHECK(sword.m2texture == "Item\\Sword.blp");
-    CHECK(sword.kind == HeldKind::Shield);
+    CHECK(sword.itemdbc == 19019);
+    CHECK(sword.look.m2model == "Item\\Sword.m2");
+    CHECK(sword.look.m2texture == "Item\\Sword.blp");
+    CHECK(sword.look.kind == HeldKind::Shield);
     CHECK(sword.scale == 2.0f);
     CHECK(sword.turn == 90.0f);
     CHECK(sword.roll == -10.0f);
     CHECK(sword.tilt == 5.0f);
     CHECK(sword.offset == glm::vec3(1.0f, 2.0f, 3.0f));
-    CHECK(sword.item_visual == 156);
-    CHECK(sword.effects[0].m2model == "Spells\\Glow.m2");
-    CHECK(sword.effects[0].scale == 1.5f);
-    CHECK(sword.effects[4].m2model == "none");
-    CHECK(sword.effects[1].m2model.empty());
-    CHECK_FALSE(sword.effects[1].scale);
+    CHECK(sword.look.effects[0].m2model == "Spells\\Glow.m2");
+    CHECK(sword.look.effects[0].scale == 1.5f);
+    CHECK(sword.look.effects[4].m2model == "none");
+    CHECK(sword.look.effects[1].m2model.empty());
+    CHECK_FALSE(sword.look.effects[1].scale);
     // A low number without a model: the game's model is kept, with the glow.
     CHECK(models[1].number == 63);
-    CHECK(models[1].m2model.empty());
-    CHECK(models[1].effects[1].m2model == "Spells\\Spark.m2");
-    CHECK(models[1].kind == HeldKind::Default);
+    CHECK(models[1].itemdbc == 0);
+    CHECK(models[1].look.m2model.empty());
+    CHECK(models[1].look.effects[1].m2model == "Spells\\Spark.m2");
+    CHECK(models[1].look.kind == HeldKind::Default);
+    CHECK(models[2].number == 1000000001);
+    CHECK(models[2].itemdbc == 5);
 
-    REQUIRE(problems.size() == 6);
+    REQUIRE(problems.size() == 7);
     CHECK(problems[0].find("unknown key colour") != std::string::npos);
-    CHECK(problems[1].find("[model 1000000000]: from 1000000000 up a model needs m2model") != std::string::npos);
+    CHECK(problems[1].find("[model 1000000000]: from 1000000000 up a model needs m2model or itemdbc") !=
+          std::string::npos);
     CHECK(problems[2].find("[model 64] scale") != std::string::npos);
     CHECK(problems[3].find("unknown key effect5_m2model") != std::string::npos);
     CHECK(problems[4].find("[model 65] kind") != std::string::npos);
-    CHECK(problems[5].find("[spell 2345] is not a [model <n>] block") != std::string::npos);
+    CHECK(problems[5].find("[model 66] itemdbc") != std::string::npos);
+    CHECK(problems[6].find("[spell 2345] is not a [model <n>] block") != std::string::npos);
+}
+
+TEST_CASE("M2: item_visuals.txt: [itemdbc n] looks, and a block's own keys over its itemdbc's") {
+    std::vector<std::string> problems;
+    const auto blocks = parse_item_visuals("[itemdbc 19019]\n"
+                                           "# a comment, as m2items writes\n"
+                                           "m2model = Item\\ObjectComponents\\Weapon\\Sword.m2\n"
+                                           "m2texture = Item\\ObjectComponents\\Weapon\\Sword.blp\n"
+                                           "kind = blade\n"
+                                           "effect0_m2model = Spells\\Glow.m2\n"
+                                           "effect1_m2model = Spells\\Spark.m2\n"
+                                           "[itemdbc 20]\n"
+                                           "scale = 2\n" // a placement is the model block's, not the look's
+                                           "[itemdbc 21]\n"
+                                           "kind = axe\n"
+                                           "[model 63]\n",
+                                           &problems);
+    REQUIRE(blocks.size() == 2);
+    CHECK(blocks[0].itemdbc == 19019);
+    CHECK(blocks[0].look.m2model == "Item\\ObjectComponents\\Weapon\\Sword.m2");
+    CHECK(blocks[0].look.kind == HeldKind::Blade);
+    CHECK(blocks[0].look.effects[1].m2model == "Spells\\Spark.m2");
+    CHECK(blocks[1].itemdbc == 20);
+    REQUIRE(problems.size() == 3);
+    CHECK(problems[0].find("[itemdbc 20]: unknown key scale") != std::string::npos);
+    CHECK(problems[1].find("[itemdbc 21] kind") != std::string::npos);
+    CHECK(problems[2].find("[model 63] is not an [itemdbc <n>] block") != std::string::npos);
+
+    // The block's own keys over its itemdbc's look: a model, a texture, a kind, a slot's model or scale apart.
+    ItemLook own;
+    own.m2texture = "Mine.blp";
+    own.effects[0].m2model = "none";
+    own.effects[1].scale = 3.0f;
+    const ItemLook merged = merge_looks(blocks[0].look, own);
+    CHECK(merged.m2model == blocks[0].look.m2model);
+    CHECK(merged.m2texture == "Mine.blp");
+    CHECK(merged.kind == HeldKind::Blade);
+    CHECK(merged.effects[0].m2model == "none");
+    CHECK(merged.effects[1].m2model == "Spells\\Spark.m2");
+    CHECK(merged.effects[1].scale == 3.0f);
 }
 
 TEST_CASE("M2: item models from m2/eq_item_model_overrides.txt: the mesh, its textures and how it is held") {
@@ -730,6 +800,283 @@ TEST_CASE("M2: item models from m2/eq_item_model_overrides.txt: the mesh, its te
     CHECK_FALSE(find_extra_item_model(63u));
     CHECK(extra_held_kind(63u) == HeldKind::Default);
     CHECK_FALSE(game::is_shield_model(1000000001u, nullptr));
+}
+
+namespace {
+
+// A DBC table: `fields` 4-byte fields a row, the string fields as offsets str() gives.
+struct TestDbc {
+    std::uint32_t fields = 0;
+    std::vector<std::vector<std::uint32_t>> rows;
+    std::string strings = std::string(1, '\0');
+    std::uint32_t str(std::string_view s) {
+        const auto at = static_cast<std::uint32_t>(strings.size());
+        strings += s;
+        strings += '\0';
+        return at;
+    }
+    std::vector<std::byte> bytes(std::uint32_t record_size = 0) const {
+        if (record_size == 0) record_size = fields * 4;
+        ByteWriter w;
+        w.bytes(std::span(reinterpret_cast<const std::byte*>("WDBC"), 4));
+        w.le(static_cast<std::uint32_t>(rows.size()));
+        w.le(fields);
+        w.le(record_size);
+        w.le(static_cast<std::uint32_t>(strings.size()));
+        for (const auto& r : rows) {
+            for (std::uint32_t i = 0; i < fields; ++i) w.le(i < r.size() ? r[i] : 0u);
+            w.zeros(record_size - fields * 4);
+        }
+        w.bytes(std::span(reinterpret_cast<const std::byte*>(strings.data()), strings.size()));
+        return w.take();
+    }
+};
+
+// Adds attachments (id, bone, place) and their id lookup to a model made by make_m2.
+void add_attachments(std::vector<std::byte>& b, const std::vector<M2Attachment>& attachments,
+                     const std::vector<std::uint16_t>& lookup) {
+    ByteWriter aw;
+    for (const M2Attachment& a : attachments) {
+        aw.le(a.id);
+        aw.le(a.bone);
+        aw.zeros(2);
+        for (float f : {a.position.x, a.position.y, a.position.z}) aw.f32(f);
+        aw.zeros(20); // its on / off track, not read
+    }
+    put_array(b, 240, static_cast<std::uint32_t>(attachments.size()), aw.take());
+    ByteWriter lw;
+    for (auto x : lookup) lw.le(x);
+    put_array(b, 248, static_cast<std::uint32_t>(lookup.size()), lw.take());
+}
+
+} // namespace
+
+TEST_CASE("DBC: a table's fields, strings and rows by id; damaged files refused, never read past") {
+    TestDbc t;
+    t.fields = 3;
+    t.rows = {{7, t.str("Spells\\Glow.mdx"), 0x3fc00000u}, {9, t.str("Other"), 0}, {7, 0, 0}};
+    std::string why;
+    const auto table = read_dbc(t.bytes(), &why);
+    REQUIRE(table);
+    CHECK(table->rows() == 3);
+    CHECK(table->fields() == 3);
+    CHECK(table->i32(0, 0) == 7);
+    CHECK(table->string(0, 1) == "Spells\\Glow.mdx");
+    CHECK(table->f32(0, 2) == 1.5f);
+    CHECK(table->string(1, 1) == "Other");
+    CHECK(table->string(2, 1).empty()); // offset 0: the block's first, empty string
+    CHECK(table->row_of(9) == 1u);
+    CHECK(table->row_of(7) == 2u); // an id given twice: the last row
+    CHECK_FALSE(table->row_of(8));
+    CHECK(table->u32(3, 0) == 0u); // past the rows
+    CHECK(table->u32(0, 3) == 0u); // past the fields
+    // A record wider than its fields: the rest is skipped.
+    const auto wide = read_dbc(t.bytes(16));
+    REQUIRE(wide);
+    CHECK(wide->string(1, 1) == "Other");
+    // A string offset past the block, or a string with no NUL before the block's end.
+    TestDbc odd;
+    odd.fields = 2;
+    odd.strings = "ab";
+    odd.rows = {{1, 99}, {2, 1}};
+    const auto odd_table = read_dbc(odd.bytes());
+    REQUIRE(odd_table);
+    CHECK(odd_table->string(0, 1).empty());
+    CHECK(odd_table->string(1, 1) == "b");
+
+    auto bytes = t.bytes();
+    CHECK_FALSE(read_dbc(std::span(bytes).first(10), &why));
+    CHECK(why.find("cut short") != std::string::npos);
+    auto bad_magic = bytes;
+    bad_magic[0] = std::byte{'X'};
+    CHECK_FALSE(read_dbc(bad_magic, &why));
+    CHECK_FALSE(read_dbc(t.bytes(8), &why)); // records narrower than their fields
+    // Every cut and every byte changed: refused or read, never past its end (run it under HAILSTONE_SANITIZE).
+    for (std::size_t n = 0; n < bytes.size(); ++n) {
+        (void)read_dbc(std::span(bytes).first(n));
+        auto changed = bytes;
+        changed[n] = static_cast<std::byte>(static_cast<unsigned>(changed[n]) ^ 0xffu);
+        if (const auto d = read_dbc(changed))
+            for (std::uint32_t r = 0; r < d->rows(); ++r)
+                for (std::uint32_t f = 0; f < d->fields(); ++f) (void)d->string(r, f);
+    }
+}
+
+TEST_CASE("M2: attachments and their id lookup; a table's .mdx name as the .m2") {
+    auto bytes = make_m2(crate());
+    add_attachments(bytes, {{0, 0, {1, 0, 0}}, {4, 0, {0, 0, 2}}}, {0, 0xffff, 0xffff, 0xffff, 1});
+    std::string why;
+    const auto model = read_m2(bytes, &why);
+    REQUIRE(model);
+    CHECK(model->attachment_error.empty());
+    REQUIRE(model->attachments.size() == 2);
+    REQUIRE(m2_attachment(*model, 0));
+    CHECK(m2_attachment(*model, 0)->position == glm::vec3(1, 0, 0));
+    REQUIRE(m2_attachment(*model, 4));
+    CHECK(m2_attachment(*model, 4)->id == 4u);
+    CHECK_FALSE(m2_attachment(*model, 1)); // 0xffff: none
+    CHECK_FALSE(m2_attachment(*model, 5)); // past the lookup
+    // A model without them has none.
+    CHECK(read_m2(make_m2(crate()))->attachments.empty());
+    // Damaged ones leave the rest of the model.
+    auto broken = make_m2(crate());
+    put32(broken, 240, 5);
+    put32(broken, 244, 0xfffffff0u);
+    const auto kept = read_m2(broken, &why);
+    REQUIRE(kept);
+    CHECK(kept->attachments.empty());
+    CHECK_FALSE(kept->attachment_error.empty());
+
+    CHECK(m2_file_name("Spells\\Glow.mdx") == "Spells\\Glow.m2");
+    CHECK(m2_file_name("Spells\\Glow.MDL") == "Spells\\Glow.m2");
+    CHECK(m2_file_name("Spells\\Glow.m2") == "Spells\\Glow.m2");
+    CHECK(m2_file_name("Spells.d\\Glow") == "Spells.d\\Glow");
+}
+
+TEST_CASE("M2: itemdbc: the archive folder's Item, ItemDisplayInfo and item visual tables, item_visuals.txt over "
+          "them, and the glows on the model's attachments") {
+    REQUIRE(register_m2_models());
+    test::ScratchDir dir("m2_itemdbc");
+
+    // Item.dbc: id, class, subclass, sound, material, display, inventory type, sheathe type.
+    TestDbc items;
+    items.fields = 8;
+    items.rows = {{100, 2, 7, 0, 0, 500, 13, 0},  // a one-handed sword
+                  {101, 4, 6, 0, 0, 501, 14, 0},  // a shield
+                  {102, 4, 1, 0, 0, 500, 5, 0},   // a chest: not held
+                  {103, 2, 4, 0, 0, 999, 21, 0}}; // a mace whose display is missing
+    // ItemDisplayInfo.dbc: 25 fields; the first model name 1, its texture 3, the item visual 23.
+    TestDbc displays;
+    displays.fields = 25;
+    std::vector<std::uint32_t> sword_display(25, 0), shield_display(25, 0);
+    sword_display[0] = 500;
+    sword_display[1] = displays.str("Sword_Test.mdx");
+    sword_display[3] = displays.str("Sword_Test");
+    sword_display[23] = 156;
+    shield_display[0] = 501;
+    shield_display[1] = displays.str("Shield_Test.mdx");
+    displays.rows = {sword_display, shield_display};
+    TestDbc visuals;
+    visuals.fields = 6;
+    visuals.rows = {{156, 11, 0, 0, 0, 12}};
+    TestDbc effects;
+    effects.fields = 2;
+    effects.rows = {{11, effects.str("Spells\\Glow.mdx")}, {12, effects.str("Spells\\Spark.mdl")}};
+    auto sword = make_m2(crate());
+    add_attachments(sword, {{0, 0, {1, 0, 0}}, {4, 0, {0, 0, 2}}}, {0, 0xffff, 0xffff, 0xffff, 1});
+    const auto archives = dir.path() / "archives";
+    write_bytes(archives / "items.MPQ",
+                test::make_mpq({test::MpqTestFile{"DBFilesClient\\Item.dbc", items.bytes()},
+                                test::MpqTestFile{"DBFilesClient\\ItemDisplayInfo.dbc", displays.bytes()},
+                                test::MpqTestFile{"DBFilesClient\\ItemVisuals.dbc", visuals.bytes()},
+                                test::MpqTestFile{"DBFilesClient\\ItemVisualEffects.dbc", effects.bytes()},
+                                test::MpqTestFile{"Item\\ObjectComponents\\Weapon\\Sword_Test.m2", sword},
+                                test::MpqTestFile{"Item\\ObjectComponents\\Weapon\\Sword_Test00.skin",
+                                                  crate_skin({batch(0, 0, 0)})}}));
+    set_mpq_folder(archives);
+
+    // The tables as m2items reads them.
+    {
+        const auto set = mpq_archives();
+        REQUIRE(set);
+        std::vector<std::string> problems;
+        const auto tables = ItemDbcTables::read(*set, &problems);
+        CHECK(problems.empty());
+        auto held = tables.held_entries();
+        REQUIRE(held.size() == 2); // the chest is not held; the mace has no display
+        CHECK(held[0].itemdbc == 100);
+        CHECK(held[0].look.m2model == "Item\\ObjectComponents\\Weapon\\Sword_Test.m2");
+        CHECK(held[0].look.m2texture == "Item\\ObjectComponents\\Weapon\\Sword_Test.blp");
+        CHECK(held[0].look.kind == HeldKind::Blade);
+        CHECK(held[0].item_visual == 156);
+        CHECK(held[0].look.effects[0].m2model == "Spells\\Glow.m2");
+        CHECK(held[0].look.effects[4].m2model == "Spells\\Spark.m2");
+        CHECK(held[1].look.m2model == "Item\\ObjectComponents\\Shield\\Shield_Test.m2");
+        CHECK(held[1].look.m2texture.empty());
+        CHECK(held[1].look.kind == HeldKind::Shield);
+        CHECK_FALSE(tables.entry(102));
+        // item_visuals.txt as m2items writes it reads back as the same looks.
+        CHECK_FALSE(held[0].attachment_points);
+        read_attachment_points(*set, held);
+        REQUIRE(held[0].attachment_points);
+        CHECK(*held[0].attachment_points == std::vector<std::uint32_t>{0, 4});
+        CHECK_FALSE(held[1].attachment_points); // the shield's model is not in the archives
+        CHECK(held[1].model_missing);
+        const std::string text = write_item_visuals(held);
+        CHECK(text.find("[itemdbc 100]\n# Sword_Test (display 500, class 2 subclass 7, inventory type 13, item visual "
+                        "156)\n# attachment points: 0, 4\n") != std::string::npos);
+        CHECK(text.find("# attachment points: unknown, the model is not in the archive folder\n") != std::string::npos);
+        std::vector<std::string> read_problems;
+        const auto back = parse_item_visuals(text, &read_problems);
+        CHECK(read_problems.empty());
+        REQUIRE(back.size() == 2);
+        CHECK(back[0].look.m2model == held[0].look.m2model);
+        CHECK(back[0].look.effects[4].m2model == held[0].look.effects[4].m2model);
+        CHECK(back[1].look.kind == HeldKind::Shield);
+    }
+
+    const auto m2 = dir.path() / "m2";
+    write_text(m2 / "eq_item_model_overrides.txt", "[model 1000000000]\n"
+                                                   "itemdbc = 100\n"
+                                                   "scale = 2\n"
+                                                   "effect4_scale = 3\n"
+                                                   "[model 1000000001]\n"
+                                                   "itemdbc = 100\n"
+                                                   "effect0_m2model = none\n"
+                                                   "effect1_m2model = Spells\\Other.m2\n" // no attachment 1
+                                                   "[model 1000000002]\n"
+                                                   "itemdbc = 200\n" // item_visuals.txt's
+                                                   "[model 63]\n"     // the game's own model: at its origin
+                                                   "effect0_m2model = Spells\\Glow.mdx\n"
+                                                   "offset = 0 0 1\n"
+                                                   "[model 1000000003]\n"
+                                                   "itemdbc = 999\n");
+    write_text(m2 / "item_visuals.txt", "[itemdbc 200]\n"
+                                        "m2model = Item\\ObjectComponents\\Weapon\\Sword_Test.m2\n"
+                                        "kind = whip\n"
+                                        "effect0_m2model = Spells\\Whip.m2\n");
+    texture_overrides().set_folder(dir.path());
+
+    const auto blade = find_extra_item_model(1000000000u);
+    REQUIRE(blade);
+    CHECK(blade->mesh.vertices[1].position.x == doctest::Approx(2.0f)); // scaled
+    CHECK(extra_held_kind(1000000000u) == HeldKind::Blade);
+    const auto glows = extra_item_glows(1000000000u);
+    REQUIRE(glows.size() == 2);
+    CHECK(glows[0].model == "Spells\\Glow.m2");
+    CHECK(glows[0].position == glm::vec3(2, 0, 0)); // attachment 0, scaled with the model
+    CHECK(glows[0].scale == 2.0f);
+    CHECK(glows[1].model == "Spells\\Spark.m2");
+    CHECK(glows[1].position == glm::vec3(0, 0, 4));
+    CHECK(glows[1].scale == 6.0f);
+    // Slot 0 dropped; slot 1's model has no attachment 1 to go on: only slot 4's.
+    const auto some = extra_item_glows(1000000001u);
+    REQUIRE(some.size() == 1);
+    CHECK(some[0].model == "Spells\\Spark.m2");
+    // item_visuals.txt's block, which the archive folder's tables do not have.
+    CHECK(find_extra_item_model(1000000002u));
+    CHECK(extra_held_kind(1000000002u) == HeldKind::Whip);
+    REQUIRE(extra_item_glows(1000000002u).size() == 1);
+    CHECK(extra_item_glows(1000000002u)[0].model == "Spells\\Whip.m2");
+    // The game's model keeps its mesh (none here) and gains the glow at its origin, moved by the offset.
+    CHECK_FALSE(find_extra_item_model(63u));
+    const auto own = extra_item_glows(63u);
+    REQUIRE(own.size() == 1);
+    CHECK(own[0].model == "Spells\\Glow.m2");
+    CHECK(own[0].position == glm::vec3(0, 0, 1));
+    // An itemdbc neither has: no model (logged).
+    CHECK_FALSE(find_extra_item_model(1000000003u));
+    CHECK(extra_item_glows(1000000003u).empty());
+
+    // A library's item mesh carries its glows.
+    CharacterLibrary lib;
+    const auto item = lib.item_mesh(1000000000u);
+    REQUIRE(item);
+    CHECK(item->glows.size() == 2);
+
+    texture_overrides().set_folder({});
+    set_mpq_folder({});
+    CHECK(extra_item_glows(1000000000u).empty());
 }
 
 namespace {

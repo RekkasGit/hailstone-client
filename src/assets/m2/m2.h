@@ -196,6 +196,14 @@ struct M2Ribbon {
     std::int16_t priority_plane = 0;
 };
 
+// A point other models attach to (a glow on a weapon, a spell's hand effect), by its id: on a bone, at a place in
+// the bone's frame (CM2Model::AttachToParent: the parent's attachment of that id, through the id lookup).
+struct M2Attachment {
+    std::uint32_t id = 0;
+    std::uint16_t bone = 0;
+    glm::vec3 position{0.0f};
+};
+
 struct M2Model {
     std::uint32_t version = 0;
     std::string name;
@@ -228,7 +236,16 @@ struct M2Model {
     std::vector<M2ParticleEmitter> particle_emitters;
     std::vector<M2Ribbon> ribbons;
     std::string particle_error;
+    // Attachments, and the lookup from an attachment id to its index (0xffff: none). A model whose attachments
+    // cannot be read keeps the rest: these are empty, with the reason here.
+    std::vector<M2Attachment> attachments;
+    std::vector<std::uint16_t> attachment_lookup;
+    std::string attachment_error;
 };
+
+// The attachment of id `id` (CM2Model::AttachToParent's lookup: past the lookup, or an index past the attachments,
+// is none), or null.
+const M2Attachment* m2_attachment(const M2Model& model, std::uint32_t id);
 
 struct M2Skin {
     struct Section {
@@ -261,6 +278,9 @@ std::optional<M2Skin> read_m2_skin(std::span<const std::byte> data, std::string*
 
 // The skin file that goes with model file `m2_name` ("x\\Tree.m2" -> "x\\Tree00.skin"), profile 0.
 std::string m2_skin_name(std::string_view m2_name);
+// A model's name as a data table gives it, as a file: an .mdx or .mdl name (any case) is the .m2 of that name, as
+// CM2Cache::CreateShared reads it ("Spells\\Glow.mdx" -> "Spells\\Glow.m2"); any other name as it is.
+std::string m2_file_name(std::string_view name);
 
 // The .anim file of sequence `s` of model file `m2_name` ("x\\Wolf.m2", id 69 variation 0 -> "x\\Wolf0069-00.anim").
 std::string m2_anim_name(std::string_view m2_name, const M2Sequence& s);

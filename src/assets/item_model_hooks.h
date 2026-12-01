@@ -12,8 +12,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
+
+#include <glm/glm.hpp>
 
 #include "assets/model.h"
 
@@ -32,6 +35,14 @@ struct ExtraItemModel {
     Mesh mesh;
 };
 
+// A glow on an item: a model (an effect, played over and over for as long as the item is shown) at a place in the
+// item's own space (the grip at the origin), at a size.
+struct ItemGlow {
+    std::string model;
+    glm::vec3 position{0.0f};
+    float scale = 1.0f;
+};
+
 struct ItemModelSource {
     // The model for IT<number>, or nullopt: the next source, then the game's own archives, answer.
     std::optional<ExtraItemModel> (*find)(std::uint32_t number) = nullptr;
@@ -42,6 +53,8 @@ struct ItemModelSource {
     HeldKind (*held_kind)(std::uint32_t number) = nullptr;
     // Whether find would give a model for IT<number>, without making a copy of it. May be null (find is asked).
     bool (*has)(std::uint32_t number) = nullptr;
+    // The glows on IT<number>, whether the model is the source's or the game's; empty: none. May be null.
+    std::vector<ItemGlow> (*glows)(std::uint32_t number) = nullptr;
 };
 
 // Adds `source` for every later lookup; false when its find is null or 8 are registered.
@@ -56,6 +69,8 @@ std::optional<ExtraItemModel> find_extra_item_model(std::uint32_t number);
 bool has_extra_item_model(std::uint32_t number);
 // The first source's file of that name, or nullopt.
 std::optional<std::vector<std::byte>> read_extra_item_file(std::string_view name);
+// The first source's glows that are not empty, else none.
+std::vector<ItemGlow> extra_item_glows(std::uint32_t number);
 // The first source's kind other than Default, else Default.
 HeldKind extra_held_kind(std::uint32_t number);
 

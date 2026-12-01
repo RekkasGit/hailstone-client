@@ -37,6 +37,10 @@ struct OverrideBlock {
 //   - a header given again: the later block is the one kept.
 std::vector<OverrideBlock> parse_override_blocks(std::string_view text, std::vector<std::string>* problems = nullptr);
 
+// The blocks of `text` whose header's number is `first` or more, as they are written (their comments and spacing
+// kept), each from its header to the next header or the end: what a tool that writes the file again keeps of it.
+std::string override_blocks_from(std::string_view text, std::int64_t first);
+
 // A value as a finite number, or three of them ("x y z"); nullopt when it is not one.
 std::optional<float> override_float(std::string_view value);
 std::optional<glm::vec3> override_vec3(std::string_view value);

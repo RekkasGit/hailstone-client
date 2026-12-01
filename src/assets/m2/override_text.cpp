@@ -117,6 +117,34 @@ std::vector<OverrideBlock> parse_override_blocks(std::string_view text, std::vec
     return out;
 }
 
+std::string override_blocks_from(std::string_view text, std::int64_t first) {
+    std::string out;
+    bool keep = false;
+    while (!text.empty()) {
+        const auto end = text.find('\n');
+        const std::string_view line = end == std::string_view::npos ? text : text.substr(0, end + 1);
+        text = end == std::string_view::npos ? std::string_view{} : text.substr(end + 1);
+        std::string_view bare = line;
+        if (!bare.empty() && bare.back() == '\n') bare.remove_suffix(1); // trim keeps a line's end
+        if (const auto hash = bare.find('#'); hash != std::string_view::npos) bare = bare.substr(0, hash);
+        bare = trim(bare);
+        if (!bare.empty() && bare.front() == '[') {
+            keep = false;
+            if (bare.back() == ']') {
+                const auto words = words_of(bare.substr(1, bare.size() - 2));
+                std::int64_t n = 0;
+                if (words.size() == 2) {
+                    const auto [p, ec] = std::from_chars(words[1].data(), words[1].data() + words[1].size(), n);
+                    keep = ec == std::errc{} && p == words[1].data() + words[1].size() && n >= first;
+                }
+            }
+            if (keep && !out.empty() && out.back() != '\n') out += '\n';
+        }
+        if (keep) out += line;
+    }
+    return out;
+}
+
 std::optional<float> override_float(std::string_view value) { return whole_float(trim(value)); }
 
 std::optional<glm::vec3> override_vec3(std::string_view value) {

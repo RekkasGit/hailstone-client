@@ -731,6 +731,7 @@ add_library(hailstone_engine STATIC
   src/audio/individual_sounds.cpp
   src/app/sound_events.cpp
   src/app/actor_emitters.cpp
+  src/app/actor_glows.cpp
   src/app/spell_particles.cpp
   src/app/spell_bolts.cpp
   src/app/zone_particles.cpp
@@ -1671,6 +1672,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/texpack_test.cpp
     tests/texpack_materials_test.cpp
     tests/gltf_mesh_test.cpp
+    tests/actor_glows_test.cpp
     tests/extension_hooks_test.cpp
     tests/texpack_trees_test.cpp
     tests/lod_bands_test.cpp

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <system_error>
@@ -65,7 +66,9 @@ public:
                 float seconds)
         : model_(std::move(model)), skin_(std::move(skin)), scale_(scale > 0.0f ? scale : 1.0f) {
         const std::uint32_t length = model_->sequences.empty() ? 0 : model_->sequences[0].duration;
-        seconds_ = seconds > 0.0f ? seconds : std::max(1.0f, static_cast<float>(length) / 1000.0f);
+        seconds_ = seconds < 0.0f   ? std::numeric_limits<double>::infinity()
+                   : seconds > 0.0f ? seconds
+                                    : std::max(1.0, static_cast<double>(length) / 1000.0);
         runs_.reserve(model_->particle_emitters.size());
         for (std::size_t i = 0; i < model_->particle_emitters.size(); ++i)
             runs_.emplace_back(*model_, i, static_cast<std::uint32_t>(i * 2654435761u + 1));
@@ -74,7 +77,8 @@ public:
     bool update(float dt, const glm::mat4& world) override {
         if (dt <= 0.0f) return true;
         age_ += dt;
-        const auto t = static_cast<std::uint32_t>(age_ * 1000.0f);
+        // The clock in ms wraps past 32 bits (49 days), as the client's does.
+        const auto t = static_cast<std::uint32_t>(std::fmod(age_ * 1000.0, 4294967296.0));
         const std::uint32_t length = model_->sequences.empty() ? 0 : model_->sequences[0].duration;
         const std::uint32_t in_sequence = length ? t % length : 0;
         const auto pose = assets::m2_pose(*model_, 0, in_sequence, t);
@@ -95,7 +99,7 @@ public:
             live = live || !run.particles().empty();
         }
         // Done once it no longer emits and its last particle is gone (or long after, whatever lives on).
-        return age_ < seconds_ || (live && age_ < seconds_ + 30.0f);
+        return age_ < seconds_ || (live && age_ < seconds_ + 30.0);
     }
 
     void layers(std::vector<EffectLayer>& out) const override {
@@ -220,7 +224,8 @@ private:
 
     std::shared_ptr<const M2Model> model_;
     std::shared_ptr<const assets::M2Skin> skin_; // null: no mesh drawn
-    float scale_ = 1.0f, seconds_ = 1.0f, age_ = 0.0f;
+    float scale_ = 1.0f;
+    double seconds_ = 1.0, age_ = 0.0; // seconds_ infinite: for ever
     std::uint32_t time_ = 0, in_sequence_ = 0;
     std::vector<glm::vec3> posed_; // the model's vertices in the world, this frame
     std::vector<assets::M2EmitterRun> runs_;
@@ -403,10 +408,16 @@ std::unique_ptr<EffectRun> m2_spell_effect(std::uint32_t effect, EffectStage sta
     return nullptr;
 }
 
+std::unique_ptr<EffectRun> m2_model_effect(std::string_view model, float scale) {
+    const auto idx = index();
+    const Index::Loaded loaded = model_of(*idx, assets::m2_file_name(model));
+    return make_m2_effect(loaded.model, loaded.skin, scale, -1.0f);
+}
+
 std::optional<std::vector<std::byte>> m2_effect_texture(std::string_view name) {
+    // Any BLP: a spell stage's model or a held item's glow may name it.
     if (!lower(name).ends_with(".blp")) return std::nullopt;
     const auto idx = index();
-    if (idx->entries.empty()) return std::nullopt;
     if (const auto archives = assets::mpq_archives())
         if (auto bytes = archives->read(name)) return bytes;
     if (idx->folder)
@@ -415,7 +426,7 @@ std::optional<std::vector<std::byte>> m2_effect_texture(std::string_view name) {
 }
 
 bool register_m2_effects() {
-    static const bool registered = register_effect_source(EffectSource{m2_spell_effect, m2_effect_texture});
+    static const bool registered = register_effect_source(EffectSource{m2_spell_effect, m2_effect_texture, m2_model_effect});
     return registered;
 }
 

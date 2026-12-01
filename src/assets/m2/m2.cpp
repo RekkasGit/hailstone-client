@@ -495,6 +495,28 @@ std::optional<M2Model> read_m2(std::span<const std::byte> data, std::string* err
             m.ribbons.clear();
             m.particle_error = e.what();
         }
+        // Attachments (40 bytes: id, bone, a pad, the place, and an animated on / off track not read) at the
+        // header's 240, their id lookup at 248 (M2Data m_attachments, m_attachmentIndicesById).
+        try {
+            const Array attachments = array_at(data, 240, 40, "attachments");
+            const Array lookup = array_at(data, 248, 2, "attachment lookup");
+            for (std::uint32_t i = 0; i < attachments.count; ++i) {
+                ByteReader ar = reader_at(data, static_cast<std::uint32_t>(attachments.offset + i * 40));
+                M2Attachment a;
+                a.id = ar.le<std::uint32_t>();
+                a.bone = ar.le<std::uint16_t>();
+                ar.skip(2);
+                const float x = ar.f32(), y = ar.f32(), z = ar.f32();
+                a.position = {x, y, z};
+                m.attachments.push_back(a);
+            }
+            ByteReader kr = reader_at(data, lookup.offset);
+            for (std::uint32_t i = 0; i < lookup.count; ++i) m.attachment_lookup.push_back(kr.le<std::uint16_t>());
+        } catch (const std::exception& e) {
+            m.attachments.clear();
+            m.attachment_lookup.clear();
+            m.attachment_error = e.what();
+        }
         return m;
     } catch (const std::exception& e) {
         // M2Error, or ByteReader's out_of_range on a field past the end.
@@ -560,6 +582,18 @@ std::string m2_skin_name(std::string_view m2_name) {
     const auto slash = base.find_last_of("\\/");
     if (dot != std::string::npos && (slash == std::string::npos || dot > slash)) base.resize(dot);
     return base + "00.skin";
+}
+
+std::string m2_file_name(std::string_view name) {
+    std::string out(name);
+    const auto dot = out.find_last_of('.');
+    const auto slash = out.find_last_of("\\/");
+    if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return out;
+    std::string ext = out.substr(dot);
+    for (char& ch : ext)
+        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+    if (ext == ".mdx" || ext == ".mdl") out.replace(dot, std::string::npos, ".m2");
+    return out;
 }
 
 std::string m2_anim_name(std::string_view m2_name, const M2Sequence& s) {
@@ -936,6 +970,12 @@ std::optional<Mesh> m2_static_mesh(const M2Model& model, const M2Skin& skin, std
         for (const auto& [why, n] : reasons)
             skipped->push_back(why + (n > 1 ? " (" + std::to_string(n) + " batches)" : ""));
     return mesh;
+}
+
+const M2Attachment* m2_attachment(const M2Model& model, std::uint32_t id) {
+    if (id >= model.attachment_lookup.size()) return nullptr;
+    const std::uint16_t index = model.attachment_lookup[id];
+    return index < model.attachments.size() ? &model.attachments[index] : nullptr;
 }
 
 } // namespace hailstone::assets

@@ -843,7 +843,9 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [ ] M2: layers over the base layer, the modulate blends, texture and colour animation; the chunked kind (MD21) when there are files to check it against.
 - [ ] WMO models.
 - [x] Item models: weapons and shields from `m2/eq_item_model_overrides.txt` (`[model <n>]` blocks; an extension hook, `assets/item_model_hooks.h`), held, on the ground and in the item preview; `kind` for the shield point and the hit sounds; `roll`, `tilt`, `offset`; each model read once a pack (`has_item` no longer reads it).
-- [ ] Item glows: `item_visual` (ItemVisuals and ItemVisualEffects from the archive folder) and `effect<0-4>_m2model`, read and checked but not drawn; they need the M2's attachments and an effect run on the held item. Then `m2items`, a tool that writes `eq_item_model_overrides.txt` from the archives' Item, ItemDisplayInfo and ItemVisuals tables.
+- [x] Item looks by Item.dbc id (`itemdbc`; DBC tables, `docs/formats/dbc.md`), `m2/item_visuals.txt` and the `m2items` tool; glows (`effect<0-4>_m2model`, an item's ItemVisuals) on the M2's attachments, played on the hand that holds the item (`app::ActorGlows`).
+- [ ] Item glows on a dropped item and in the item preview (only held items show them).
+- [ ] `m2items`: item names in item_visuals.txt's comments from a list the player gives (a server's item table), as Item.dbc has none.
 - [ ] Item models: check against a server, an item with `idfile` IT1000000000 on a stock RoF2 client and on Hailstone (docs/unknowns.md).
 - [x] M2 animation: sequences, global sequences, bones and their tracks, `.anim` files; sampling and posing as the 3.3.5a client does (`m2_pose`).
 - [ ] M2 animation: billboard bones, blending between sequences, the other tracks (colours, transparency, texture transforms).

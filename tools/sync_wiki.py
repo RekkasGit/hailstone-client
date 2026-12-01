@@ -91,6 +91,7 @@ PAGES = [
         ("docs/formats/mpq.md", "Format-MPQ"),
         ("docs/formats/blp.md", "Format-BLP"),
         ("docs/formats/m2.md", "Format-M2"),
+        ("docs/formats/dbc.md", "Format-DBC"),
     ]),
     ("Development", [
         ("docs/ci.md", "CI-and-Local-Builds"),

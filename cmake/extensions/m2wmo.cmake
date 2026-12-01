@@ -32,6 +32,7 @@ if(HAILSTONE_M2WMO)
       src/assets/m2/m2.cpp
       src/assets/m2/m2_models.cpp
       src/assets/m2/override_text.cpp
+      src/assets/dbc/dbc.cpp
       src/assets/m2/m2_particles.cpp
       src/game/m2_effects.cpp
       src/game/m2wmo_extension.cpp
@@ -46,4 +47,9 @@ if(HAILSTONE_M2WMO)
   add_executable(mpqdump tools/mpqdump.cpp ${HAILSTONE_WIN_MANIFEST})
   target_compile_options(mpqdump PRIVATE ${HAILSTONE_WARNINGS})
   target_link_libraries(mpqdump PRIVATE hailstone_engine)
+
+  # m2items: writes item_visuals.txt from an archive folder's item tables (docs/m2wmo.md "Item models").
+  add_executable(m2items tools/m2items.cpp ${HAILSTONE_WIN_MANIFEST})
+  target_compile_options(m2items PRIVATE ${HAILSTONE_WARNINGS})
+  target_link_libraries(m2items PRIVATE hailstone_engine)
 endif()

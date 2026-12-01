@@ -70,6 +70,9 @@ struct EffectSource {
     std::unique_ptr<EffectRun> (*spell_stage)(std::uint32_t effect, EffectStage stage, bool& replaces) = nullptr;
     // A texture an effect's layers name, or nullopt. May be null.
     std::optional<std::vector<std::byte>> (*read_texture)(std::string_view name) = nullptr;
+    // An effect of the model `model` (a held item's glow, assets::ItemGlow) at size `scale`, playing over and over
+    // until it is dropped, or null when the source has no such model. May be null.
+    std::unique_ptr<EffectRun> (*model_effect)(std::string_view model, float scale) = nullptr;
 };
 
 // Adds `source` for every later effect; false when its spell_stage is null or 8 are registered.
@@ -80,6 +83,8 @@ void truncate_effect_sources_for_tests(std::size_t count);
 
 // The first source's effect for the stage, or null. A source that throws is logged and skipped.
 std::unique_ptr<EffectRun> start_extra_spell_effect(std::uint32_t effect, EffectStage stage, bool& replaces);
+// The first source's looping effect of the model, or null.
+std::unique_ptr<EffectRun> start_extra_model_effect(std::string_view model, float scale);
 // The first source's texture of that name, or nullopt.
 std::optional<std::vector<std::byte>> read_extra_effect_texture(std::string_view name);
 

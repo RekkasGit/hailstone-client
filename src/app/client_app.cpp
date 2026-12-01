@@ -416,6 +416,7 @@ int ClientApp::run() {
                 }, true);
             }
             actor_emitters_->prepare();
+            if (actor_glows_) actor_glows_->prepare();
         }
         float brightness = (in_world || pre_game) && outdoor_light_ ? render::outdoor_brightness(sky_hour) : 1.0f;
         std::optional<game::SceneFogFrame> fog_frame;
@@ -1052,6 +1053,11 @@ int ClientApp::run() {
                     actor_emitters_->draw(fr, vp, camera_.view(), modern ? render::kParticleGlow : 1.0f,
                                           particle_lighting);
                 });
+            if (actor_glows_ && scene)
+                rec.add(*f, actor_glows_.get(), [&](const render::FrameInfo& fr) {
+                    actor_glows_->draw(fr, vp, camera_.view(), modern ? render::kParticleGlow : 1.0f,
+                                       particle_lighting);
+                });
             if (spell_particles_ && in_game)
                 rec.add(*f, spell_particles_.get(), [&](const render::FrameInfo& fr) {
                     spell_particles_->draw(fr, vp, camera_.view(), modern ? render::kParticleGlow : 1.0f,
@@ -1326,10 +1332,17 @@ void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, co
             if (!render::box_in_frustum(frustum, render::sphere_box(center, radius))) return false;
             return !classic_reach || glm::dot(center - eye, ahead) - radius <= 500.0f;
         };
-        for (const auto& [id, spawn] : world.spawns)
-            if (const auto* mesh = actors->drawn_mesh(id); mesh && !mesh->emitters.empty())
+        actor_glow_list_.clear();
+        for (const auto& [id, spawn] : world.spawns) {
+            const auto* mesh = actors->drawn_mesh(id);
+            if (!mesh) continue;
+            if (!mesh->emitters.empty())
                 actor_emitter_list_.push_back({id, mesh, actors->drawn_standing(id), actors->drawn_alpha(id),
                                                in_view(id)});
+            if (!mesh->glows.empty())
+                actor_glow_list_.push_back({id, mesh, actors->drawn_standing(id), actors->drawn_alpha(id),
+                                            in_view(id)});
+        }
 
         const WorldObjects* objects = in_game ? world_objects_.get() : nullptr;
         if (objects) {
@@ -1347,6 +1360,10 @@ void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, co
                                     return actors->drawn_playing(id, code, time);
                                 });
         actor_emitters_->simulate_async(dt, bones);
+        if (actor_glows_) {
+            actor_glows_->update(dt, actor_glow_list_, bones);
+            actor_glows_->request_textures();
+        }
     }
 
     if (spell_particles_ && in_game && conn_) {

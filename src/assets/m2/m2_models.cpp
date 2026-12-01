@@ -1,7 +1,10 @@
 #include "assets/m2/m2_models.h"
 
+#include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -11,6 +14,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "assets/dbc/dbc.h"
 #include "assets/gltf_mesh.h"
 #include "assets/m2/m2.h"
 #include "assets/m2/override_text.h"
@@ -165,15 +169,23 @@ std::optional<Mesh> load_m2ref_mesh(const std::filesystem::path& path, std::stri
     return mesh;
 }
 
-// The pack's m2/eq_item_model_overrides.txt, read: its blocks by number, and each model once it is asked for.
+// The pack's m2/eq_item_model_overrides.txt and m2/item_visuals.txt, read: the blocks by number, and what is worked
+// out from them once it is asked for.
 struct ItemIndex {
     std::uint64_t generation = 0; // the pack's (TextureOverrides::generation) it was made for
     std::optional<std::filesystem::path> folder;
     std::map<std::uint32_t, EqItemModelOverride> entries;
+    std::map<std::int32_t, ItemLook> item_visuals; // item_visuals.txt's [itemdbc <n>] blocks
 
+    mutable std::mutex mutex;
+    // Each number's look (its itemdbc's, its own keys over it), as asked for.
+    mutable std::map<std::uint32_t, std::shared_ptr<const ItemLook>> looks;
     // The models read so far for this pack: each number's mesh, or null when it could not be read (logged once).
-    mutable std::mutex meshes_mutex;
     mutable std::map<std::uint32_t, std::shared_ptr<const Mesh>> meshes;
+    // The glows worked out so far, by number.
+    mutable std::map<std::uint32_t, std::shared_ptr<const std::vector<ItemGlow>>> glows;
+    // The archive folder's tables, read when an itemdbc first needs them.
+    mutable std::shared_ptr<const ItemDbcTables> tables;
 };
 
 std::mutex item_index_mutex;
@@ -206,30 +218,96 @@ std::shared_ptr<const ItemIndex> item_index() {
                 log::warn("m2/eq_item_model_overrides.txt cannot be read");
             }
         }
-        log::info("m2/eq_item_model_overrides.txt: {} item models", index->entries.size());
+        if (const auto list = file_in(*index->folder, "item_visuals.txt")) {
+            if (const auto bytes = read_file(*list)) {
+                std::vector<std::string> problems;
+                for (ItemDbcBlock& b : parse_item_visuals(as_text(*bytes), &problems))
+                    index->item_visuals[b.itemdbc] = std::move(b.look);
+                for (const std::string& p : problems) log::warn("m2/item_visuals.txt: {}", p);
+            } else {
+                log::warn("m2/item_visuals.txt cannot be read");
+            }
+        }
+        log::info("m2/: {} item models, {} item looks in item_visuals.txt", index->entries.size(),
+                  index->item_visuals.size());
     }
     item_index_now = index;
     return index;
 }
 
-// The mesh of `o`, placed, its texture in the replaceable slots; nullopt with `error` set when it cannot be read.
-std::optional<Mesh> override_mesh(const EqItemModelOverride& o, const std::optional<std::filesystem::path>& folder,
-                                  std::string* error) {
-    // A name in the archive folder, else a file in m2/: by its name in any case, else as a path under it.
+// The archive folder's item tables, read once for the pack (none without the folder).
+std::shared_ptr<const ItemDbcTables> item_tables(const ItemIndex& index) {
+    {
+        std::lock_guard lock(index.mutex);
+        if (index.tables) return index.tables;
+    }
+    auto tables = std::make_shared<ItemDbcTables>();
+    if (const auto archives = mpq_archives()) {
+        std::vector<std::string> problems;
+        *tables = ItemDbcTables::read(*archives, &problems);
+        for (const std::string& p : problems) log::warn("itemdbc: {}", p);
+    } else {
+        log::warn("itemdbc: the archive folder (assets.mpq) is not set or does not open");
+    }
+    std::lock_guard lock(index.mutex);
+    if (!index.tables) index.tables = tables;
+    return index.tables;
+}
+
+// IT<number>'s look: its block's itemdbc's (item_visuals.txt's block, else the archive folder's tables), its own keys
+// over it; null when the pack has no block for it.
+std::shared_ptr<const ItemLook> item_look_of(const ItemIndex& index, std::uint32_t number) {
+    const auto it = index.entries.find(number);
+    if (it == index.entries.end()) return nullptr;
+    {
+        std::lock_guard lock(index.mutex);
+        if (const auto l = index.looks.find(number); l != index.looks.end()) return l->second;
+    }
+    const EqItemModelOverride& o = it->second;
+    ItemLook base;
+    if (o.itemdbc != 0) {
+        if (const auto v = index.item_visuals.find(o.itemdbc); v != index.item_visuals.end()) {
+            base = v->second;
+        } else if (const auto entry = item_tables(index)->entry(o.itemdbc)) {
+            base = entry->look;
+        } else {
+            log::warn("m2/eq_item_model_overrides.txt: [model {}]: itemdbc {} is neither in item_visuals.txt nor a "
+                      "held item of the archive folder's Item.dbc",
+                      number, o.itemdbc);
+        }
+    }
+    auto look = std::make_shared<const ItemLook>(merge_looks(std::move(base), o.look));
+    if (look->m2model.empty() && number >= kFirstExtraItemModel)
+        log::warn("m2/eq_item_model_overrides.txt: [model {}]: no model", number);
+    std::lock_guard lock(index.mutex);
+    return index.looks.try_emplace(number, std::move(look)).first->second;
+}
+
+// An item's M2 and its skin: the bytes, and the name to give it in messages.
+struct ItemM2 {
+    std::vector<std::byte> m2;
+    std::optional<std::vector<std::byte>> skin;
+    std::string where;
+};
+
+// The M2 `name`: a name in the archive folder, else a file in m2/ by its name in any case, else a path under it;
+// nullopt with `error` set when there is none.
+std::optional<ItemM2> item_m2(const std::string& name, const std::optional<std::filesystem::path>& folder,
+                              std::string* error) {
     if (const auto archives = mpq_archives()) {
         std::optional<std::vector<std::byte>> m2;
         try {
-            m2 = archives->read(o.m2model);
+            m2 = archives->read(name);
         } catch (const std::exception& e) {
-            log::warn("m2/eq_item_model_overrides.txt: {}: {}", o.m2model, e.what());
+            log::warn("m2/eq_item_model_overrides.txt: {}: {}", name, e.what());
         }
-        if (m2) return mesh_of(*m2, archives->read(m2_skin_name(o.m2model)), o.m2model, error, o.m2texture);
+        if (m2) return ItemM2{std::move(*m2), archives->read(m2_skin_name(name)), name};
     }
     std::optional<std::filesystem::path> path;
     if (folder) {
-        path = file_in(*folder, o.m2model);
+        path = file_in(*folder, name);
         if (!path) {
-            const std::u8string utf8(o.m2model.begin(), o.m2model.end());
+            const std::u8string utf8(name.begin(), name.end());
             std::filesystem::path relative(utf8);
             if (!relative.is_absolute() && !relative.has_root_name()) {
                 std::error_code ec;
@@ -238,39 +316,170 @@ std::optional<Mesh> override_mesh(const EqItemModelOverride& o, const std::optio
         }
     }
     if (!path) {
-        if (error) *error = "neither the archive folder nor m2/ has " + o.m2model;
+        if (error) *error = "neither the archive folder nor m2/ has " + name;
         return std::nullopt;
     }
-    return load_m2_mesh(*path, error, o.m2texture);
+    auto bytes = read_file(*path);
+    if (!bytes) {
+        if (error) *error = path_utf8(path->filename()) + " cannot be read";
+        return std::nullopt;
+    }
+    std::optional<std::vector<std::byte>> skin;
+    if (auto skin_path = file_in(path->parent_path(), m2_skin_name(path_utf8(path->filename()))))
+        skin = read_file(*skin_path);
+    return ItemM2{std::move(*bytes), std::move(skin), path_utf8(path->filename())};
+}
+
+// How `o` places its model: scale, roll, tilt, turn, then the offset.
+M2Ref placement_of(const EqItemModelOverride& o) {
+    M2Ref place;
+    place.scale = o.scale;
+    place.turn = o.turn;
+    place.roll = o.roll;
+    place.tilt = o.tilt;
+    place.offset = o.offset;
+    return place;
+}
+
+glm::mat4 placement_matrix(const M2Ref& ref) {
+    return glm::translate(glm::mat4(1.0f), ref.offset) *
+           glm::rotate(glm::mat4(1.0f), glm::radians(ref.turn), glm::vec3(0.0f, 0.0f, 1.0f)) *
+           glm::rotate(glm::mat4(1.0f), glm::radians(ref.tilt), glm::vec3(0.0f, 1.0f, 0.0f)) *
+           glm::rotate(glm::mat4(1.0f), glm::radians(ref.roll), glm::vec3(1.0f, 0.0f, 0.0f)) *
+           glm::scale(glm::mat4(1.0f), glm::vec3(ref.scale));
 }
 
 // The mesh of IT<number>, read once for the pack; null when the pack has none for it or it does not read.
 std::shared_ptr<const Mesh> item_mesh_of(std::uint32_t number) {
     const auto index = item_index();
-    const auto it = index->entries.find(number);
-    if (it == index->entries.end() || it->second.m2model.empty()) return nullptr;
+    const auto look = item_look_of(*index, number);
+    if (!look || look->m2model.empty()) return nullptr;
     {
-        std::lock_guard lock(index->meshes_mutex);
+        std::lock_guard lock(index->mutex);
         if (const auto m = index->meshes.find(number); m != index->meshes.end()) return m->second;
     }
     // Read outside the lock: two threads may both read it, and the first one kept is used.
     std::string why;
     std::shared_ptr<const Mesh> made;
-    if (auto mesh = override_mesh(it->second, index->folder, &why)) {
-        M2Ref place;
-        place.scale = it->second.scale;
-        place.turn = it->second.turn;
-        place.roll = it->second.roll;
-        place.tilt = it->second.tilt;
-        place.offset = it->second.offset;
-        place_by_ref(*mesh, place);
-        mesh->name = "IT" + std::to_string(number);
-        made = std::make_shared<const Mesh>(std::move(*mesh));
-    }
-    std::lock_guard lock(index->meshes_mutex);
+    if (auto m2 = item_m2(look->m2model, index->folder, &why))
+        if (auto mesh = mesh_of(m2->m2, m2->skin, m2->where, &why, look->m2texture)) {
+            place_by_ref(*mesh, placement_of(index->entries.at(number)));
+            mesh->name = "IT" + std::to_string(number);
+            made = std::make_shared<const Mesh>(std::move(*mesh));
+        }
+    std::lock_guard lock(index->mutex);
     const auto [slot, fresh] = index->meshes.try_emplace(number, made);
     if (fresh && !made) log::warn("m2/eq_item_model_overrides.txt: [model {}]: {}", number, why);
     return slot->second;
+}
+
+// The glows of IT<number> (ItemModelSource::glows), worked out once for the pack: its look's effect slots. On an M2
+// a slot is at the model's attachment of that number, and left out when the model has none
+// (CM2Model::AttachToParent does not attach it); on the game's own model, which has no attachments, at its origin
+// (Hailstone's: the game draws no such glow). Each is placed with the model (scale, turns, offset) and scaled with it.
+std::shared_ptr<const std::vector<ItemGlow>> item_glows_of(std::uint32_t number) {
+    static const auto none = std::make_shared<const std::vector<ItemGlow>>();
+    const auto index = item_index();
+    const auto look = item_look_of(*index, number);
+    if (!look) return none;
+    const bool any = std::any_of(look->effects.begin(), look->effects.end(), [](const ItemGlowSlot& e) {
+        return !e.m2model.empty() && lower(e.m2model) != "none";
+    });
+    if (!any) return none;
+    {
+        std::lock_guard lock(index->mutex);
+        if (const auto g = index->glows.find(number); g != index->glows.end()) return g->second;
+    }
+    // The item's own M2, for its attachments.
+    std::optional<M2Model> model;
+    if (!look->m2model.empty()) {
+        std::string why;
+        if (auto m2 = item_m2(look->m2model, index->folder, &why)) model = read_m2(m2->m2, &why);
+        if (!model) log::warn("m2/eq_item_model_overrides.txt: [model {}]: no glows: {}", number, why);
+    }
+    const M2Ref place = placement_of(index->entries.at(number));
+    const glm::mat4 placed = placement_matrix(place);
+    auto glows = std::make_shared<std::vector<ItemGlow>>();
+    for (std::size_t i = 0; i < 5; ++i) {
+        const ItemGlowSlot& slot = look->effects[i];
+        if (slot.m2model.empty() || lower(slot.m2model) == "none") continue;
+        glm::vec3 at{0.0f};
+        if (!look->m2model.empty()) {
+            const M2Attachment* a = model ? m2_attachment(*model, static_cast<std::uint32_t>(i)) : nullptr;
+            if (!a) {
+                if (model)
+                    log::info("m2/eq_item_model_overrides.txt: [model {}]: {} has no attachment {}; its glow {} is "
+                              "left out",
+                              number, look->m2model, i, slot.m2model);
+                continue;
+            }
+            // The static mesh is the model's vertices as stored (its bones at rest), so the point is too.
+            at = a->position;
+        }
+        ItemGlow g;
+        g.model = m2_file_name(slot.m2model);
+        g.position = glm::vec3(placed * glm::vec4(at, 1.0f));
+        g.scale = slot.scale.value_or(1.0f) * place.scale;
+        glows->push_back(std::move(g));
+    }
+    std::lock_guard lock(index->mutex);
+    return index->glows.try_emplace(number, std::move(glows)).first->second;
+}
+
+// The look keys an eq_item_model_overrides.txt or item_visuals.txt block may give, into `look`: true when `k` is
+// one (`bad` says why its value does not read), false for another key.
+bool read_look_key(const OverrideKey& k, ItemLook& look, const std::function<void(const std::string&)>& bad) {
+    const std::string& key = k.key;
+    if (key == "m2model") {
+        look.m2model = k.value;
+    } else if (key == "m2texture") {
+        look.m2texture = k.value;
+    } else if (key == "kind") {
+        const std::string v = lower(k.value);
+        if (v == "other") look.kind = HeldKind::Other;
+        else if (v == "blade") look.kind = HeldKind::Blade;
+        else if (v == "shield") look.kind = HeldKind::Shield;
+        else if (v == "whip") look.kind = HeldKind::Whip;
+        else bad("not other, blade, shield or whip");
+    } else if (key.size() == 7 + 8 && key.starts_with("effect") && key[6] >= '0' && key[6] <= '4' &&
+               key.substr(7) == "_m2model") {
+        if (k.value.empty()) bad("no model (a name, or none)");
+        else look.effects[static_cast<std::size_t>(key[6] - '0')].m2model = k.value;
+    } else if (key.size() == 7 + 6 && key.starts_with("effect") && key[6] >= '0' && key[6] <= '4' &&
+               key.substr(7) == "_scale") {
+        const auto v = override_float(k.value);
+        if (!v || *v <= 0.0f) bad("not a positive number");
+        else look.effects[static_cast<std::size_t>(key[6] - '0')].scale = *v;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+// A held item's swing sounds by its Item.dbc subclass, Hailstone's (the game's rules key on EQ model numbers): the
+// edged and pointed weapons (axes, polearms, swords, fist weapons, daggers, spears) as blades, the rest as other.
+HeldKind kind_of(std::uint32_t inventory_type, std::uint32_t subclass) {
+    if (inventory_type == 14) return HeldKind::Shield; // INVTYPE_SHIELD
+    switch (subclass) {
+    case 0: case 1: case 6: case 7: case 8: case 13: case 15: case 17: return HeldKind::Blade;
+    default: return HeldKind::Other;
+    }
+}
+
+// Held: INVTYPE_WEAPON (13), SHIELD (14), RANGED (15), 2HWEAPON (17), WEAPONMAINHAND (21), WEAPONOFFHAND (22),
+// HOLDABLE (23), THROWN (25), RANGEDRIGHT (26).
+bool held_inventory_type(std::uint32_t t) {
+    return t == 13 || t == 14 || t == 15 || t == 17 || t == 21 || t == 22 || t == 23 || t == 25 || t == 26;
+}
+
+const char* kind_name(HeldKind k) {
+    switch (k) {
+    case HeldKind::Other: return "other";
+    case HeldKind::Blade: return "blade";
+    case HeldKind::Shield: return "shield";
+    case HeldKind::Whip: return "whip";
+    default: return "";
+    }
 }
 
 } // namespace
@@ -332,7 +541,8 @@ std::optional<M2Ref> parse_m2ref(std::string_view text, std::string* error) {
     return ref;
 }
 
-std::vector<EqItemModelOverride> parse_eq_item_model_overrides(std::string_view text, std::vector<std::string>* problems) {
+std::vector<EqItemModelOverride> parse_eq_item_model_overrides(std::string_view text,
+                                                               std::vector<std::string>* problems) {
     std::vector<EqItemModelOverride> out;
     auto problem = [&](std::size_t line, const std::string& why) {
         if (problems) problems->push_back("line " + std::to_string(line) + ": " + why);
@@ -346,59 +556,218 @@ std::vector<EqItemModelOverride> parse_eq_item_model_overrides(std::string_view 
         EqItemModelOverride o;
         o.number = block.number;
         bool ok = true;
-        auto bad = [&](const OverrideKey& k, const std::string& why) {
-            problem(k.line, name + " " + k.key + ": " + why + "; the block is left out");
-            ok = false;
-        };
         for (const OverrideKey& k : block.keys) {
+            const auto bad = [&](const std::string& why) {
+                problem(k.line, name + " " + k.key + ": " + why + "; the block is left out");
+                ok = false;
+            };
             const std::string& key = k.key;
-            if (key == "m2model") {
-                o.m2model = k.value;
-            } else if (key == "m2texture") {
-                o.m2texture = k.value;
+            if (read_look_key(k, o.look, bad)) {
+            } else if (key == "itemdbc") {
+                const auto v = override_number(k.value);
+                if (!v) bad("not a number from 1 to 2147483647");
+                else o.itemdbc = *v;
             } else if (key == "scale") {
                 const auto v = override_float(k.value);
-                if (!v || *v <= 0.0f) bad(k, "not a positive number");
+                if (!v || *v <= 0.0f) bad("not a positive number");
                 else o.scale = *v;
             } else if (key == "turn" || key == "roll" || key == "tilt") {
                 const auto v = override_float(k.value);
-                if (!v) bad(k, "not a number");
+                if (!v) bad("not a number");
                 else (key == "turn" ? o.turn : key == "roll" ? o.roll : o.tilt) = *v;
             } else if (key == "offset") {
                 const auto v = override_vec3(k.value);
-                if (!v) bad(k, "not three numbers (x y z)");
+                if (!v) bad("not three numbers (x y z)");
                 else o.offset = *v;
-            } else if (key == "kind") {
-                const std::string v = lower(k.value);
-                if (v == "other") o.kind = HeldKind::Other;
-                else if (v == "blade") o.kind = HeldKind::Blade;
-                else if (v == "shield") o.kind = HeldKind::Shield;
-                else if (v == "whip") o.kind = HeldKind::Whip;
-                else bad(k, "not other, blade, shield or whip");
-            } else if (key == "item_visual") {
-                const auto v = override_number(k.value);
-                if (!v) bad(k, "not a number from 1 to 2147483647");
-                else o.item_visual = *v;
-            } else if (key.size() == 7 + 8 && key.starts_with("effect") && key[6] >= '0' && key[6] <= '4' &&
-                       key.substr(7) == "_m2model") {
-                if (k.value.empty()) bad(k, "no model (a name, or none)");
-                else o.effects[static_cast<std::size_t>(key[6] - '0')].m2model = k.value;
-            } else if (key.size() == 7 + 6 && key.starts_with("effect") && key[6] >= '0' && key[6] <= '4' &&
-                       key.substr(7) == "_scale") {
-                const auto v = override_float(k.value);
-                if (!v || *v <= 0.0f) bad(k, "not a positive number");
-                else o.effects[static_cast<std::size_t>(key[6] - '0')].scale = *v;
             } else {
                 problem(k.line, name + ": unknown key " + key + "; skipped");
             }
         }
         if (!ok) continue;
-        if (o.m2model.empty() && static_cast<std::uint32_t>(o.number) >= kFirstExtraItemModel) {
+        if (o.look.m2model.empty() && o.itemdbc == 0 &&
+            static_cast<std::uint32_t>(o.number) >= kFirstExtraItemModel) {
             problem(block.line, name + ": from " + std::to_string(kFirstExtraItemModel) +
-                                    " up a model needs m2model; the block is left out");
+                                    " up a model needs m2model or itemdbc; the block is left out");
             continue;
         }
         out.push_back(std::move(o));
+    }
+    return out;
+}
+
+std::vector<ItemDbcBlock> parse_item_visuals(std::string_view text, std::vector<std::string>* problems) {
+    std::vector<ItemDbcBlock> out;
+    auto problem = [&](std::size_t line, const std::string& why) {
+        if (problems) problems->push_back("line " + std::to_string(line) + ": " + why);
+    };
+    for (const OverrideBlock& block : parse_override_blocks(text, problems)) {
+        const std::string name = "[" + block.kind + " " + std::to_string(block.number) + "]";
+        if (block.kind != "itemdbc") {
+            problem(block.line, name + " is not an [itemdbc <n>] block; skipped");
+            continue;
+        }
+        ItemDbcBlock b;
+        b.itemdbc = block.number;
+        bool ok = true;
+        for (const OverrideKey& k : block.keys) {
+            const auto bad = [&](const std::string& why) {
+                problem(k.line, name + " " + k.key + ": " + why + "; the block is left out");
+                ok = false;
+            };
+            if (!read_look_key(k, b.look, bad)) problem(k.line, name + ": unknown key " + k.key + "; skipped");
+        }
+        if (ok) out.push_back(std::move(b));
+    }
+    return out;
+}
+
+ItemLook merge_looks(ItemLook base, const ItemLook& own) {
+    if (!own.m2model.empty()) base.m2model = own.m2model;
+    if (!own.m2texture.empty()) base.m2texture = own.m2texture;
+    if (own.kind != HeldKind::Default) base.kind = own.kind;
+    for (std::size_t i = 0; i < own.effects.size(); ++i) {
+        if (!own.effects[i].m2model.empty()) base.effects[i].m2model = own.effects[i].m2model;
+        if (own.effects[i].scale) base.effects[i].scale = own.effects[i].scale;
+    }
+    return base;
+}
+
+ItemDbcTables ItemDbcTables::read(const MpqArchiveSet& archives, std::vector<std::string>* problems) {
+    ItemDbcTables t;
+    auto table = [&](const char* name) -> std::optional<DbcTable> {
+        std::optional<std::vector<std::byte>> bytes;
+        std::string why = "not in the archive folder";
+        try {
+            bytes = archives.read(name);
+        } catch (const std::exception& e) {
+            why = e.what();
+        }
+        std::optional<DbcTable> out;
+        if (bytes) out = read_dbc(*bytes, &why);
+        if (!out && problems) problems->push_back(std::string(name) + ": " + why);
+        return out;
+    };
+    t.items_ = table("DBFilesClient\\Item.dbc");
+    t.displays_ = table("DBFilesClient\\ItemDisplayInfo.dbc");
+    t.visuals_ = table("DBFilesClient\\ItemVisuals.dbc");
+    t.effects_ = table("DBFilesClient\\ItemVisualEffects.dbc");
+    return t;
+}
+
+std::optional<ItemDbcEntry> ItemDbcTables::entry(std::int32_t itemdbc) const {
+    if (!items_ || !displays_) return std::nullopt;
+    const auto row = items_->row_of(itemdbc);
+    if (!row) return std::nullopt;
+    // ItemRec: id, class, subclass, sound override subclass, material, display, inventory type, sheathe type.
+    ItemDbcEntry e;
+    e.itemdbc = itemdbc;
+    e.item_class = items_->u32(*row, 1);
+    e.subclass = items_->u32(*row, 2);
+    e.display = items_->i32(*row, 5);
+    e.inventory_type = items_->u32(*row, 6);
+    if (!held_inventory_type(e.inventory_type)) return std::nullopt;
+    const auto drow = displays_->row_of(e.display);
+    if (!drow) return std::nullopt;
+    // ItemDisplayInfoRec: id, model names (2), model textures (2), ... item visual (23), particle colour (24).
+    e.model_name = std::string(displays_->string(*drow, 1));
+    if (e.model_name.empty()) return std::nullopt;
+    const std::string texture(displays_->string(*drow, 3));
+    e.item_visual = displays_->i32(*drow, 23);
+    const std::string folder =
+        e.inventory_type == 14 ? "Item\\ObjectComponents\\Shield\\" : "Item\\ObjectComponents\\Weapon\\";
+    e.look.m2model = m2_file_name(folder + e.model_name);
+    if (!texture.empty()) e.look.m2texture = folder + texture + ".blp";
+    e.look.kind = kind_of(e.inventory_type, e.subclass);
+    // ItemVisualsRec: id, the 5 slots' ItemVisualEffects ids; ItemVisualEffectsRec: id, the model's name.
+    if (e.item_visual != 0 && visuals_ && effects_)
+        if (const auto vrow = visuals_->row_of(e.item_visual))
+            for (std::uint32_t i = 0; i < 5; ++i)
+                if (const auto erow = effects_->row_of(visuals_->i32(*vrow, 1 + i)))
+                    if (const auto model = effects_->string(*erow, 1); !model.empty())
+                        e.look.effects[i].m2model = m2_file_name(model);
+    return e;
+}
+
+std::vector<ItemDbcEntry> ItemDbcTables::held_entries() const {
+    std::vector<ItemDbcEntry> out;
+    if (!items_) return out;
+    for (std::uint32_t row = 0; row < items_->rows(); ++row)
+        if (auto e = entry(items_->i32(row, 0))) out.push_back(std::move(*e));
+    std::sort(out.begin(), out.end(), [](const ItemDbcEntry& a, const ItemDbcEntry& b) { return a.itemdbc < b.itemdbc; });
+    out.erase(std::unique(out.begin(), out.end(),
+                          [](const ItemDbcEntry& a, const ItemDbcEntry& b) { return a.itemdbc == b.itemdbc; }),
+              out.end());
+    return out;
+}
+
+void read_attachment_points(const MpqArchiveSet& archives, std::vector<ItemDbcEntry>& entries) {
+    std::map<std::string, std::optional<std::vector<std::uint32_t>>> read;
+    for (ItemDbcEntry& e : entries) {
+        auto it = read.find(e.look.m2model);
+        if (it == read.end()) {
+            std::optional<std::vector<std::uint32_t>> points;
+            std::optional<std::vector<std::byte>> bytes;
+            try {
+                bytes = archives.read(e.look.m2model);
+            } catch (const std::exception& ex) {
+                log::warn("{}: {}", e.look.m2model, ex.what());
+            }
+            if (bytes) {
+                if (const auto model = read_m2(*bytes)) {
+                    points.emplace();
+                    // The ids an effect slot is put on (CCharacterComponent::ComponentUtilAddItemVisual).
+                    for (std::uint32_t id = 0; id < 5; ++id)
+                        if (m2_attachment(*model, id)) points->push_back(id);
+                }
+            }
+            it = read.emplace(e.look.m2model, std::move(points)).first;
+        }
+        e.attachment_points = it->second;
+        e.model_missing = !it->second;
+    }
+}
+
+std::string write_item_visuals(const std::vector<ItemDbcEntry>& entries) {
+    std::string out =
+        "# item_visuals.txt: what Item.dbc's weapons and shields look like, by Item.dbc id, written by m2items from\n"
+        "# the archive folder. eq_item_model_overrides.txt's itemdbc = <n> reads [itemdbc <n>] here (else the\n"
+        "# archive folder's tables). Edit a block to change that look. A full example with every key, commented out:\n"
+        "#\n"
+        "# [itemdbc 19019]           # the Item.dbc id\n"
+        "# m2model   = Item\\ObjectComponents\\Weapon\\Sword_1H_Example.m2\n"
+        "#                           # the M2: a name in the archive folder, else a file in m2/\n"
+        "# m2texture = Item\\ObjectComponents\\Weapon\\Sword_1H_Example.blp\n"
+        "#                           # the texture on the M2\n"
+        "# kind      = blade         # how it's held: blade, shield, whip or other\n"
+        "# effect0_m2model = Spells\\Example_Glow.m2\n"
+        "#                           # a glow at attachment point 0 (0-4), or none: that slot left empty\n"
+        "# effect0_scale   = 1.0     # its size (default 1)\n"
+        "#\n"
+        "# A block's \"attachment points\" comment lists the model's points 0-4: an effect slot whose point the model\n"
+        "# does not have is not drawn.\n";
+    for (const ItemDbcEntry& e : entries) {
+        std::string stem = base_name(e.model_name);
+        if (const auto dot = stem.find_last_of('.'); dot != std::string::npos) stem.resize(dot);
+        out += "\n[itemdbc " + std::to_string(e.itemdbc) + "]\n";
+        out += "# " + stem + " (display " + std::to_string(e.display) + ", class " + std::to_string(e.item_class) +
+               " subclass " + std::to_string(e.subclass) + ", inventory type " + std::to_string(e.inventory_type);
+        if (e.item_visual != 0) out += ", item visual " + std::to_string(e.item_visual);
+        out += ")\n";
+        if (e.attachment_points) {
+            out += "# attachment points:";
+            if (e.attachment_points->empty()) out += " none";
+            for (std::size_t i = 0; i < e.attachment_points->size(); ++i)
+                out += (i == 0 ? " " : ", ") + std::to_string((*e.attachment_points)[i]);
+            out += "\n";
+        } else if (e.model_missing) {
+            out += "# attachment points: unknown, the model is not in the archive folder\n";
+        }
+        out += "m2model   = " + e.look.m2model + "\n";
+        if (!e.look.m2texture.empty()) out += "m2texture = " + e.look.m2texture + "\n";
+        if (e.look.kind != HeldKind::Default) out += std::string("kind      = ") + kind_name(e.look.kind) + "\n";
+        for (std::size_t i = 0; i < e.look.effects.size(); ++i)
+            if (!e.look.effects[i].m2model.empty())
+                out += "effect" + std::to_string(i) + "_m2model = " + e.look.effects[i].m2model + "\n";
     }
     return out;
 }
@@ -478,6 +847,8 @@ std::optional<ExtraItemModel> m2_item_model(std::uint32_t number) {
 
 bool m2_has_item_model(std::uint32_t number) { return item_mesh_of(number) != nullptr; }
 
+std::vector<ItemGlow> m2_item_glows(std::uint32_t number) { return *item_glows_of(number); }
+
 std::optional<std::vector<std::byte>> m2_item_file(std::string_view name) {
     if (!lower(name).ends_with(".blp")) return std::nullopt;
     const auto index = item_index();
@@ -497,8 +868,8 @@ std::optional<std::vector<std::byte>> m2_item_file(std::string_view name) {
 HeldKind m2_held_kind(std::uint32_t number) {
     if (number < 1) return HeldKind::Default;
     const auto index = item_index();
-    const auto it = index->entries.find(number);
-    return it == index->entries.end() ? HeldKind::Default : it->second.kind;
+    const auto look = item_look_of(*index, number);
+    return look ? look->kind : HeldKind::Default;
 }
 
 std::optional<LoadedModel> load_m2_file(const std::filesystem::path& path, std::string* error) {
@@ -609,7 +980,7 @@ bool register_m2_models() {
         register_model_loader(".m2", load_m2_file) && register_model_loader(".m2ref", load_m2ref_file) &&
         register_zone_hook(m2_zone_hook) &&
         register_item_model_source(
-            ItemModelSource{m2_item_model, m2_item_file, m2_held_kind, m2_has_item_model});
+            ItemModelSource{m2_item_model, m2_item_file, m2_held_kind, m2_has_item_model, m2_item_glows});
 
     return registered;
 }

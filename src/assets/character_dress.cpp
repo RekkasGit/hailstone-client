@@ -19,6 +19,8 @@
 #include <stdexcept>
 #include <unordered_set>
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include "assets/character.h"
 #include "assets/eqg_character.h"
 #include "assets/item_model_hooks.h"
@@ -222,6 +224,8 @@ std::optional<CharacterLibrary::ItemMesh> CharacterLibrary::item_mesh(std::uint3
         std::optional<CharacterLookups> rec;
         if (shared_ || CharacterLookups::active()) rec.emplace();
         build_item_mesh(number, out);
+        // An extension's glows on it, whoever's model it is.
+        if (out) out->glows = extra_item_glows(number);
         if (rec) names = rec->names();
     }
     if (shared_ && names && unaffected(*names))
@@ -821,6 +825,10 @@ void CharacterLibrary::attach_items(const CharacterModel& model, const game::App
             e.bone = bone;
             mesh.emitters.push_back(std::move(e));
         }
+        // An extension's glows: in the item's own space, which is the frame of the bone it is held by, as for its
+        // emitters above.
+        for (const ItemGlow& g : held->glows)
+            mesh.glows.push_back({bone, glm::translate(glm::mat4(1.0f), g.position), g.model, g.scale});
     }
 }
 
