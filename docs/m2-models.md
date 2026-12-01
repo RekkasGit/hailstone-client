@@ -23,7 +23,8 @@ It is built in unless CMake is given `-DHAILSTONE_M2=OFF`. It needs bzip2, which
 | M2 particle emitters and ribbons read and run over time ([formats/m2.md](formats/m2.md) "Particles") | done |
 | M2 spell effects: looks from `eqspell_overrides.txt` and `spell_visuals.txt` (or the archive folder's spell tables) on EQ's cast and impact stages, at the spawn's points; `m2spells` ("Spell effects") | done |
 | Spell kit sounds at the cast and impact stages, in place of the game's | done |
-| The missile's looping sound; the state and channel kits | next |
+| The missile's sound, looping on it as it flies | done |
+| The state and channel kits | next |
 | The missile stage: a look's missile model on the server's spell missiles (bolt spells) and on a projectile thrown for it (other instant damage, modern lighting) | done |
 | Ribbons drawn: in spell effects and on held items | done |
 | Spline emitters, particles drawn as models | next |
@@ -341,8 +342,12 @@ The game's sound of the stage is left out, unless `keepeq = yes`. It still plays
 stage (or none of its files reads), and for a stage of one `_m2model`, which has no sound of its own; `_m2model =
 none` leaves the stage silent. Each sound plays once (docs/unknowns.md). The precast kit's starts with the cast and
 lasts no longer than it: it fades out over 0.2 s when the cast time is up (and 0.25 s more, for the landing), when
-the spell lands, when the cast is interrupted (OP_InterruptCast) or when the caster starts another. The missile's
-sound, a loop while it flies, is not played yet.
+the spell lands, when the cast is interrupted (OP_InterruptCast) or when the caster starts another.
+
+The missile kit's sound loops on the missile while the look flies, as the reference client's CMissile plays it
+(looping, fading in over 0.5 s, moved with the missile each frame, faded out over 0.15 s as it ends): from where the
+look is, out to a spawn's sound's reach, and faded out as the projectile lands, bursts or goes. The game plays no
+flying sound of its own, so `missile_keepeq` does not touch it.
 
 ### `m2/spell_visuals.txt` and m2spells
 
@@ -372,7 +377,7 @@ Frost Nova                               spelldbc 122    spell_visual 17
 #
 # <kit> is when it plays: precast, cast, impact, casterimpact, targetimpact, missile (in flight;
 # missile_m2model, missile_scale and missile_sound only) as above; state (while the effect lasts)
-# and channel (while channelling), and the missile's sound, are read and written, not played yet.
+# and channel (while channelling) are read and written, not played yet.
 # <point> is where on the spawn: head, chest, base (the feet), lefthand, righthand, breath,
 # leftweapon, rightweapon, special1-3, world (the spot itself: stays there, doesn't follow).
 #

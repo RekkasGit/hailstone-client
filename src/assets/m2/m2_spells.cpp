@@ -525,7 +525,7 @@ constexpr std::string_view kSpellVisualsExample =
     "#   state         while the effect lasts (not played yet)\n"
     "#   channel       while channelling (not played yet)\n"
     "#   missile       in flight, on the projectile (EQ's missile stage): missile_m2model, missile_scale and\n"
-    "#                 missile_sound (its sound not played yet) only\n"
+    "#                 missile_sound (looped on it as it flies) only\n"
     "# <point> is where on the spawn:\n"
     "#   head          top of the head\n"
     "#   chest         middle of the body\n"

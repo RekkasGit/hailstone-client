@@ -272,7 +272,7 @@ void SpellParticles::missile_effect(const net::GameConnection& conn, const game:
     // Hailstone: an extension's missile stage flies on the missile, in place of its emitters or beside them.
     if (stage == 1 && spell && source_density_for(conn, missile.packet.source_id, 0) > 0.0f) {
         std::vector<ExtraEffect> runs;
-        if (const auto replaces = start_missile_extra(conn, missile.packet.spell, runs)) {
+        if (const auto replaces = start_missile_extra(conn, missile.packet.spell, runs, true)) {
             for (ExtraEffect& e : runs) {
                 e.missile = missile.serial;
                 e.world = glm::translate(glm::mat4(1.0f), missile.actor_position);
@@ -313,7 +313,7 @@ void SpellParticles::end_missile(std::uint32_t serial) {
 }
 
 std::optional<bool> SpellParticles::start_missile_extra(const net::GameConnection& conn, std::uint32_t spell,
-                                                        std::vector<ExtraEffect>& out) {
+                                                        std::vector<ExtraEffect>& out, bool with_sound) {
     if (game::effect_source_count() == 0) return std::nullopt;
     const game::SpellData* sp = conn.spell_table().get(spell);
     game::SpellStageRequest request;
@@ -323,6 +323,7 @@ std::optional<bool> SpellParticles::start_missile_extra(const net::GameConnectio
     bool replaces = false;
     std::vector<game::StageEffect> runs;
     if (!game::start_extra_spell_effect(request, runs, replaces)) return std::nullopt;
+    const std::size_t first = out.size();
     for (game::StageEffect& r : runs) {
         if (!r.run) continue;
         ExtraEffect e;
@@ -330,9 +331,22 @@ std::optional<bool> SpellParticles::start_missile_extra(const net::GameConnectio
         e.key = kExtraKeyBase + (extra_serial_++ % kExtraRuns) * kExtraKeysPerRun;
         out.push_back(std::move(e));
     }
+    if (with_sound && out.size() > first) {
+        std::vector<game::StageSound> sounds;
+        bool sound_replaces = false;
+        if (game::start_extra_spell_sound(request, sounds, sound_replaces) && !sounds.empty())
+            out[first].sound = std::move(sounds.front());
+    }
     log::debug("spell {}: an extension's missile effects ({}){}", spell, runs.size(),
                replaces ? ", in place of the game's" : "");
     return replaces;
+}
+
+std::vector<game::PlacedStageSound> SpellParticles::flying_sounds() const {
+    std::vector<game::PlacedStageSound> out;
+    for (const ExtraEffect& e : extra_)
+        if (e.sound && !e.finished) out.push_back({e.key, *e.sound, glm::vec3(e.world[3])});
+    return out;
 }
 
 bool SpellParticles::has_missile_look(const net::GameConnection& conn, std::uint32_t spell) {
@@ -368,7 +382,7 @@ std::vector<std::uint32_t> SpellParticles::update_projectiles(const net::GameCon
             continue;
         }
         std::vector<ExtraEffect> runs;
-        const auto replaces = start_missile_extra(conn, p.spell, runs);
+        const auto replaces = start_missile_extra(conn, p.spell, runs, true);
         for (ExtraEffect& e : runs) {
             e.projectile = p.id;
             e.world = projectile_frame(p, now);

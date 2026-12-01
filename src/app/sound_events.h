@@ -60,6 +60,9 @@ public:
 
     // Once a frame in the zone, after the connection's update.
     void update(net::GameConnection& conn, const LocalMotion& me, std::uint32_t now_ms);
+    // The extensions' sounds playing at a place this frame (the missile looks' loops, SpellParticles::flying_sounds):
+    // each loops there; one no longer given fades out.
+    void set_placed_loops(const std::vector<game::PlacedStageSound>& sounds);
     void reset(); // zone change
 
 private:
@@ -82,6 +85,8 @@ private:
     void spell_cue(net::GameConnection& conn, const net::SoundCue& cue);
     // An extension's sound (an M2 spell look's kit sound) at a spawn, decoded once by its name; its voice, or 0.
     std::uint32_t play_extra_at(const game::Spawn& s, const game::StageSound& sound, bool local);
+    // Such a sound, decoded once by its name; null when it does not decode.
+    std::shared_ptr<const audio::Pcm> decoded(const game::StageSound& sound);
     // Fades out the sounds of `caster`'s cast (of spell `spell` only, when not 0); and those whose cast time is up.
     void end_cast_sounds(std::uint32_t caster, std::uint32_t spell = 0);
     void end_due_cast_sounds();

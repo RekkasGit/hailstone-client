@@ -269,20 +269,35 @@ void SoundEvents::spell_cue(net::GameConnection& conn, const net::SoundCue& c) {
     play_at(*at, *out.sound, at_id == my_id_);
 }
 
-std::uint32_t SoundEvents::play_extra_at(const game::Spawn& s, const game::StageSound& sound, bool local) {
+std::shared_ptr<const audio::Pcm> SoundEvents::decoded(const game::StageSound& sound) {
     auto it = extra_sounds_.find(sound.name);
     if (it == extra_sounds_.end()) {
         std::shared_ptr<const audio::Pcm> pcm;
         if (sound.data)
-            if (auto decoded = audio::decode_sound(*sound.data))
-                pcm = std::make_shared<const audio::Pcm>(std::move(*decoded));
+            if (auto d = audio::decode_sound(*sound.data)) pcm = std::make_shared<const audio::Pcm>(std::move(*d));
         if (!pcm) log::warn("spell sound {}: not a sound file that decodes (WAV or MP3)", sound.name);
         it = extra_sounds_.emplace(sound.name, std::move(pcm)).first;
     }
-    if (!it->second) return 0;
+    return it->second;
+}
+
+std::uint32_t SoundEvents::play_extra_at(const game::Spawn& s, const game::StageSound& sound, bool local) {
+    auto pcm = decoded(sound);
+    if (!pcm) return 0;
     // As PlayerClient::PlaySound places a spawn's: its position, its height for the distances.
     const glm::vec3 at = s.display_valid ? s.display_position : s.position;
-    return audio_.play_sound(it->second, audio::spawn_sound_control(at, height_of(s), local));
+    return audio_.play_sound(std::move(pcm), audio::spawn_sound_control(at, height_of(s), local));
+}
+
+void SoundEvents::set_placed_loops(const std::vector<game::PlacedStageSound>& sounds) {
+    std::vector<std::uint32_t> keys;
+    for (const game::PlacedStageSound& s : sounds) {
+        auto pcm = decoded(s.sound);
+        if (!pcm) continue;
+        audio_.set_sound_loop(s.key, std::move(pcm), s.position);
+        keys.push_back(s.key);
+    }
+    audio_.drop_sound_loops_except(keys);
 }
 
 void SoundEvents::play_cue(net::GameConnection& conn, const net::SoundCue& c) {

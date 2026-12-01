@@ -165,6 +165,15 @@ public:
     void set_spawn_loop(std::uint32_t spawn_id, std::int32_t wave, const glm::vec3& position, float height,
                         int volume_percent = kFullVolumePercent);
     void drop_spawn_loops_except(const std::vector<std::uint32_t>& alive);
+    // Hailstone: a looping decoded sound that follows a place (an extension's missile sound, as the reference client's
+    // CMissile plays its sound: looping, 0.5 s in, moved with the missile, 0.15 s out as it ends). Call each frame
+    // with its place, keyed by `key`; drop_sound_loops_except() fades the rest out. It sounds while the listener is in
+    // reach (a spawn's sound's, at `height`).
+    void set_sound_loop(std::uint32_t key, std::shared_ptr<const Pcm> pcm, const glm::vec3& position,
+                        float height = kSoundLoopHeight);
+    void drop_sound_loops_except(const std::vector<std::uint32_t>& keys);
+    static constexpr float kSoundLoopHeight = 6.0f;
+    static constexpr std::int32_t kSoundLoopFadeInMs = 500, kSoundLoopFadeOutMs = 150;
 
     // Without a device update() advances the mixer by the elapsed time; tools that render
     // the mixer themselves turn that off.
@@ -255,6 +264,13 @@ private:
         int volume_percent = kFullVolumePercent;
     };
     std::unordered_map<std::uint32_t, Loop> loops_;
+    struct SoundLoop {
+        std::shared_ptr<const Pcm> pcm;
+        std::uint32_t voice = 0;
+        glm::vec3 position{0.0f};
+        float height = kSoundLoopHeight;
+    };
+    std::unordered_map<std::uint32_t, SoundLoop> sound_loops_;
     std::size_t played_ = 0;
     std::uint32_t last_update_ms_ = 0;
     bool self_advance_ = true;

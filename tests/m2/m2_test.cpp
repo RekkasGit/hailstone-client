@@ -2212,6 +2212,7 @@ TEST_CASE("M2 spell looks: the archive folder's spell tables, spell_visuals.txt 
     v67[0] = 67;
     v67[1] = 30;
     v67[3] = 31;
+    v67[11] = 702; // the missile's sound
     v67[14] = 32;
     visuals.rows = {v67};
     // SpellVisualKit.dbc: effects head .. world at 3-14, the sound at 15.
@@ -2400,7 +2401,11 @@ TEST_CASE("M2 spell looks: the archive folder's spell tables, spell_visuals.txt 
     CHECK(replaces);
     CHECK(played.empty());
     CHECK_FALSE(game::m2_spell_sound({2346, 0, EffectStage::Cast}, played, replaces));
-    CHECK_FALSE(game::m2_spell_sound({2345, 13, EffectStage::Missile}, played, replaces));
+    // The missile's sound: its loop, on the missile.
+    REQUIRE(game::m2_spell_sound({2345, 13, EffectStage::Missile}, played, replaces));
+    REQUIRE(played.size() == 1);
+    CHECK_FALSE(played[0].on_caster);
+    played.clear();
     CHECK_FALSE(game::m2_spell_sound({9, 13, EffectStage::Cast}, played, replaces));
     CHECK(played.empty());
 

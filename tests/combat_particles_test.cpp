@@ -229,6 +229,14 @@ private:
     float after_ = 0.0f;
 };
 
+// Its loop, while it flies.
+bool sound(const game::SpellStageRequest& r, std::vector<game::StageSound>& out, bool& replaces) {
+    if (r.stage != game::EffectStage::Missile) return false;
+    out.push_back({"loop.wav", std::make_shared<const std::vector<std::byte>>(1, std::byte{1}), false});
+    replaces = true;
+    return true;
+}
+
 bool stage(const game::SpellStageRequest& r, std::vector<game::StageEffect>& out, bool& replaces) {
     if (r.stage != game::EffectStage::Missile) return false;
     ++made;
@@ -351,7 +359,7 @@ TEST_CASE("An extension's missile look flies on a server spell missile in place 
     REQUIRE(table->parse(spell_line(54, 5)) == 1);
     rig.conn.set_spell_table_for_test(table);
     const std::size_t before = game::effect_source_count();
-    REQUIRE(game::register_effect_source({missile_look::stage, nullptr}));
+    REQUIRE(game::register_effect_source({missile_look::stage, nullptr, nullptr, missile_look::sound}));
     missile_look::made = missile_look::finished = 0;
     assets::SpellEffect effect;
     effect.stages[1].slots[0] = {1, 0, 2, 8}; // the flight: on the missile
@@ -390,9 +398,15 @@ TEST_CASE("An extension's missile look flies on a server spell missile in place 
     CHECK(missile_look::stills(particles) == 1);
     CHECK(glm::length(missile_look::at - missiles.missiles().front().actor_position) < 1e-3f);
     CHECK(missile_look::along.x == doctest::Approx(1.0f)); // the pose's scale left out
+    // Its sound loops where it is, while it flies.
+    auto flying = particles.flying_sounds();
+    REQUIRE(flying.size() == 1);
+    CHECK(flying[0].sound.name == "loop.wav");
+    CHECK(glm::length(flying[0].position - missiles.missiles().front().actor_position) < 1e-3f);
     missiles.update(1066, world); // past its 50 ms: ended, the look finishes; the impact is the game's
     REQUIRE(missiles.missiles().empty());
     CHECK(missile_look::finished == 1);
+    CHECK(particles.flying_sounds().empty()); // landed: its loop is no longer given
     for (int i = 0; i < 30; ++i) particles.update(rig.conn, {}, {}, nullptr, 0.01f);
     CHECK(missile_look::stills(particles) == 0);
     CHECK(std::any_of(emitters.begin(), emitters.end(), [](const auto& e) { return !e.still && e.actor == 0; }));

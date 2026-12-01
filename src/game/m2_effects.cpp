@@ -673,7 +673,6 @@ bool m2_spell_effect(const SpellStageRequest& request, std::vector<StageEffect>&
 
 bool m2_spell_sound(const SpellStageRequest& request, std::vector<StageSound>& out, bool& replaces) {
     const std::size_t stage = stage_of(request);
-    if (stage == 2) return false; // the missile's sound loops while it flies: not played yet
     const auto idx = index();
     const auto sl = stage_look(*idx, request, stage);
     if (!sl) return false;
@@ -700,6 +699,8 @@ bool m2_spell_sound(const SpellStageRequest& request, std::vector<StageSound>& o
     };
     if (stage == 0) {
         add(K::Precast, true);
+    } else if (stage == 2) {
+        add(K::Missile, false); // looped on the missile while it flies (app::SpellParticles::flying_sounds)
     } else {
         add(target_impact_kit(look), false);
         add(K::Cast, true);

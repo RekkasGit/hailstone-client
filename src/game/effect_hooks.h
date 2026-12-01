@@ -102,6 +102,14 @@ struct StageSound {
     bool on_caster = false;
 };
 
+// A sound an effect keeps playing where it is (a missile look's loop, as it flies): its own key, the sound, its place
+// now.
+struct PlacedStageSound {
+    std::uint32_t key = 0;
+    StageSound sound;
+    glm::vec3 position{0.0f};
+};
+
 struct EffectSource {
     // The effects for the stage, into `out`: true when the source answers it (with none, nothing of its own plays),
     // false when the next source, then the game's emitters, answer. `replaces` (set by the source): whether the

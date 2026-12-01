@@ -389,6 +389,7 @@ int ClientApp::run() {
                 update_listener();
                 audio_->set_hour(static_cast<int>(sky_hour));
                 sound_events_->update(*conn_, motion_, now_ms);
+                if (spell_particles_) sound_events_->set_placed_loops(spell_particles_->flying_sounds());
                 motion_.jumped = motion_.land_sound = false;
                 motion_.water_sounds.clear();
                 motion_.fall_damage.reset();

@@ -72,6 +72,9 @@ public:
     // Whether an extension gives spell `spell` a missile look with something to fly (SpellBolts' set_wanted): a
     // projectile the server does not throw is made for that alone, and drawn only as the look.
     bool has_missile_look(const net::GameConnection& conn, std::uint32_t spell);
+    // The missile looks' sounds as they fly, each where its look is now (app::SoundEvents loops them); one that has
+    // landed is no longer given.
+    std::vector<game::PlacedStageSound> flying_sounds() const;
 
     // Plays the frame's spell effect cues (those with a delay when it is up) and effect packets, and advances the
     // emitters; `actors` (may be null) gives the spawns' poses for their spell points.
@@ -189,6 +192,7 @@ private:
         std::uint32_t projectile = 0; // a spell bolt's or comet's id (update_projectiles moves it)
         std::uint32_t missile = 0;    // a server missile's serial (missile_pose_)
         bool finished = false;
+        std::optional<game::StageSound> sound; // a missile look's loop, while it flies
         glm::mat4 world{1.0f};
         std::uint32_t key = 0;     // its first key; its layers take the keys after it
         std::size_t layers = 0;    // keys in use last frame
@@ -202,8 +206,9 @@ private:
     std::unordered_set<std::uint32_t> replaced_missiles_; // server missiles an extension's effect flies in place of
     // Starts an extension's missile stage effects for spell `spell`; the runs' `missile` or `projectile` set by the
     // caller. Whether they take the game's (or the projectile's own) place; nullopt when no source answers.
+    // `with_sound`: the first run also carries the stage's sound (its loop while it flies).
     std::optional<bool> start_missile_extra(const net::GameConnection& conn, std::uint32_t spell,
-                                            std::vector<ExtraEffect>& out);
+                                            std::vector<ExtraEffect>& out, bool with_sound = false);
     // Draws one extension effect's layers this frame; false when it has ended (its keys stopped).
     bool step_extra(ExtraEffect& e, float dt);
     // Starts an extension's effects for the stage of spell `spell` (0 for an effect packet's) with effect number

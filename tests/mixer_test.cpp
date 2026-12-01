@@ -951,6 +951,44 @@ TEST_CASE("Audio system: a decoded sound not of the sound table plays as a wave 
     CHECK(audio.mixer().voice_count() == before + 2);
 }
 
+TEST_CASE("Audio system: a looping sound follows its place, fades in, and fades out once dropped or out of reach") {
+    test::ScratchDir dir("audio_sound_loop");
+    std::ofstream(dir.path() / "soundassets.txt") << "1^Unknown\n";
+    GameDir game(dir.path());
+    AudioSystem audio(game, AudioSettings{}, false);
+    audio.set_self_advance(false);
+    audio.set_listener({0, 0, 0}, 0.0f);
+    auto pcm = std::make_shared<const Pcm>(make_tone(audio.mixer().rate(), 440.0, 100, 5, 0.5f));
+    auto render = [&](std::uint32_t ms) {
+        const std::size_t frames = audio.mixer().rate() * ms / 1000;
+        std::vector<float> out(2 * frames);
+        audio.mixer().render(out.data(), frames);
+    };
+    const std::size_t idle = audio.mixer().voice_count();
+    audio.set_sound_loop(7, pcm, {10, 0, 0});
+    audio.update(10);
+    CHECK(audio.mixer().voice_count() == idle + 1);
+    // It loops past its 100 ms, as it moves, one voice throughout.
+    for (int i = 0; i < 5; ++i) {
+        audio.set_sound_loop(7, pcm, {10.0f + static_cast<float>(i), 0, 0});
+        audio.update(20 + static_cast<std::uint32_t>(i) * 100);
+        render(100);
+    }
+    CHECK(audio.mixer().voice_count() == idle + 1);
+    // Out of reach it stops, and starts again in reach.
+    audio.set_sound_loop(7, pcm, {5000, 0, 0});
+    audio.update(600);
+    render(200);
+    CHECK(audio.mixer().voice_count() == idle);
+    audio.set_sound_loop(7, pcm, {10, 0, 0});
+    audio.update(700);
+    CHECK(audio.mixer().voice_count() == idle + 1);
+    // Dropped: it fades out over 0.15 s.
+    audio.drop_sound_loops_except({});
+    render(200);
+    CHECK(audio.mixer().voice_count() == idle);
+}
+
 TEST_CASE("Audio system: audio.mute_in_background silences the output without the focus, and is on by default") {
     test::ScratchDir dir("audio_mute_background");
     GameDir game(dir.path());
