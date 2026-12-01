@@ -1520,14 +1520,15 @@ void push_overlay(lua_State* L, const std::optional<game::BuffOverlayText>& o) {
 }
 
 // spellId, msLeft, name, beneficial, fade [, counter, cr, cg, cb, limit, lr, lg, lb] [, petId, slot] =
-// hs.BuffSlot(name, child [, overlays [, removalDetails [, reserved [, previousName]]]]) -- nil for an empty slot
+// hs.BuffSlot(name, child [, overlays [, removalDetails [, _ [, previousName]]]]) -- nil for an empty slot
 // msLeft is negative for a permanent buff; fade is
 // the buff / song window's alpha factor for it (under 19 s left it fades out once a second,
 // CBuffWindow::OnProcessFrame; 1 otherwise). With overlays true also the button's counter and limit overlays as
 // hs.BuffOverlay(name, child, "counter") and (..., "limit") give them (each text, r, g, b; nils for none), in the one
 // call; without it they are not worked out. A true fourth argument appends the entity and server slot of a
 // removable pet buff (two nils otherwise).
-// Pass the previous name to reuse the caller's Lua string when the name is unchanged.
+// The fifth argument is ignored by this version. previousName (API 1.13), the name this slot gave last: while the
+// name is unchanged that same Lua string is returned, so a caller polling every frame makes no new string.
 int BuffSlot(lua_State* L) {
     auto& m = Impl::of(L);
     StockWindow* w = m.window(luaL_checkstring(L, 1));

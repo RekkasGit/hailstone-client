@@ -583,6 +583,9 @@ API 1.13 adds:
   shown state is the window's own and is not counted.
 - `hs.UI.hotbars.Paging(bar [, into])` and `hs.UI.hotbars.Context([into])` refill and return a plain `into` table
   when supplied, so a draw loop can reuse its records. Without the optional table, each call returns a fresh one.
+- `previousName`, the sixth argument of `hs.UI.buffs.Slot` (flat `hs.BuffSlot`): the name the slot returned last.
+  While the name is unchanged, the call returns that same string, so a window that polls each frame makes no new
+  one. This version ignores the fifth argument (pass `nil`).
 - `hs.UI.character.PulsingSong()` (flat `hs.PulsingSong`), a Hailstone extension: `spellId, name` for the local
   bard's repeating song after the initial cast, or nil during the initial cast, after the song ends and outside the
   zone. The spell-bar refresh confirms that the song pulses; when the server sends none, the client goes by the cast
