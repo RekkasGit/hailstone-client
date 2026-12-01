@@ -1005,10 +1005,21 @@ bool ActorRenderer::drawn_transform(std::uint32_t id, glm::mat4& world) const {
 }
 
 bool ActorRenderer::current_render_transform(std::uint32_t id, std::uint64_t frame, glm::mat4& world) const {
-    if (!frame || frame != current_render_frame_ || frame != vk_.frames_begun()) return false;
-    if (drawn_transform(id, world)) return true;
-    const auto it = undrawn_transforms_.find(id);
-    if (it == undrawn_transforms_.end()) return false;
+    return render_attempt_transform(last_draws_, undrawn_transforms_, current_render_frame_, vk_.frames_begun(), id,
+                                    frame, world);
+}
+
+bool ActorRenderer::render_attempt_transform(const std::unordered_map<std::uint32_t, ActorDraw>& drawn,
+                                             const std::unordered_map<std::uint32_t, glm::mat4>& undrawn,
+                                             std::uint64_t prepared_frame, std::uint64_t frames_begun,
+                                             std::uint32_t id, std::uint64_t frame, glm::mat4& world) {
+    if (!frame || frame != prepared_frame || frame != frames_begun) return false;
+    if (const auto it = drawn.find(id); it != drawn.end() && it->second.model) {
+        world = instance_matrix(it->second);
+        return true;
+    }
+    const auto it = undrawn.find(id);
+    if (it == undrawn.end()) return false;
     world = it->second;
     return true;
 }

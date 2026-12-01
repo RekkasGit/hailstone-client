@@ -276,6 +276,14 @@ public:
     bool drawn_transform(std::uint32_t id, glm::mat4& world) const;
     // This render attempt's model pose, also for intentionally hidden/clipped actors; not visibility evidence.
     bool current_render_transform(std::uint32_t id, std::uint64_t frame, glm::mat4& world) const;
+    // current_render_transform's answer from one render attempt's poses: none unless `frame` is the attempt's
+    // (prepared_frame) and the device's current frame (frames_begun); then a spawn's drawn pose (`drawn`, the
+    // attempt's last_draws_), else the pose kept for a modeled spawn it did not draw (`undrawn`: hidden on purpose,
+    // clipped or out of range).
+    static bool render_attempt_transform(const std::unordered_map<std::uint32_t, ActorDraw>& drawn,
+                                         const std::unordered_map<std::uint32_t, glm::mat4>& undrawn,
+                                         std::uint64_t prepared_frame, std::uint64_t frames_begun, std::uint32_t id,
+                                         std::uint64_t frame, glm::mat4& world);
     static ActorDraw render_pose(const game::Spawn& spawn, const assets::CharacterModel& model, const game::HeightTables* tables);
     // Actor vfFC(0): the authored head/name role's posed world translation.
     // Missing role metadata leaves the output alone and returns false.
