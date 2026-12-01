@@ -252,7 +252,7 @@ SpellOverrides parse_eqspell_overrides(std::string_view text, std::vector<std::s
         SpellOverride o;
         SpellStageSource whole = SpellStageSource::NotGiven;
         std::int32_t whole_number = 0;
-        std::array<bool, 2> modified{};
+        std::array<bool, kSpellStageCount> modified{};
         bool ok = true;
         for (const OverrideKey& k : block.keys) {
             const auto bad = [&](const std::string& why) {
@@ -269,11 +269,12 @@ SpellOverrides parse_eqspell_overrides(std::string_view text, std::vector<std::s
                 }
                 continue;
             }
-            std::size_t stage = 2;
+            std::size_t stage = kSpellStageCount;
             std::string field;
             if (k.key.starts_with("cast_")) stage = 0, field = k.key.substr(5);
             else if (k.key.starts_with("impact_")) stage = 1, field = k.key.substr(7);
-            if (stage > 1) {
+            else if (k.key.starts_with("missile_")) stage = 2, field = k.key.substr(8);
+            if (stage >= kSpellStageCount) {
                 problem(k.line, name + ": unknown key " + k.key + "; skipped");
                 continue;
             }
@@ -326,14 +327,15 @@ SpellOverrides parse_eqspell_overrides(std::string_view text, std::vector<std::s
             }
         }
         if (!ok) continue;
-        for (std::size_t i = 0; i < 2; ++i) {
+        static constexpr std::array<const char*, kSpellStageCount> kStageNames = {"cast", "impact", "missile"};
+        for (std::size_t i = 0; i < kSpellStageCount; ++i) {
             SpellStageOverride& s = o.stages[i];
             if (s.source == SpellStageSource::NotGiven && whole != SpellStageSource::NotGiven) {
                 s.source = whole;
                 s.number = whole_number;
             }
             if (s.source == SpellStageSource::NotGiven && modified[i])
-                problem(block.line, name + " " + (i == 0 ? "cast" : "impact") +
+                problem(block.line, name + " " + kStageNames[i] +
                                         ": its keys name nothing to play (_m2model, _spell_visual or _spelldbc); "
                                         "they do nothing");
         }
@@ -509,7 +511,8 @@ constexpr std::string_view kSpellVisualsExample =
     "#   targetimpact  as it lands, on the target, in place of impact (EQ's impact stage)\n"
     "#   state         while the effect lasts (not played yet)\n"
     "#   channel       while channelling (not played yet)\n"
-    "#   missile       in flight (not played yet): missile_m2model, missile_scale, missile_sound only\n"
+    "#   missile       in flight, on the projectile (EQ's missile stage): missile_m2model, missile_scale and\n"
+    "#                 missile_sound (not played yet) only\n"
     "# <point> is where on the spawn:\n"
     "#   head          top of the head\n"
     "#   chest         middle of the body\n"
@@ -619,9 +622,10 @@ std::string eqspell_overrides_template() {
            "# spell_visual = 67           # every stage from look 67 (spell_visuals.txt, else the archive folder)\n"
            "#                             # (one of the two, or the per-stage keys below, which take their place)\n"
            "#\n"
-           "# <stage> is cast (while casting, on the caster) or impact (as it lands: on the target, and the look's\n"
-           "# cast and casterimpact kits on the caster); each stage uses one of _m2model, _spell_visual or\n"
-           "# _spelldbc:\n"
+           "# <stage> is cast (while casting, on the caster), impact (as it lands: on the target, and the look's\n"
+           "# cast and casterimpact kits on the caster) or missile (in flight: the look's missile model on\n"
+           "# the server's spell missile, or on a projectile thrown for it); each stage uses one of\n"
+           "# _m2model, _spell_visual or _spelldbc:\n"
            "# cast_m2model      = Spells\\Holy_Precast_High_Base.m2\n"
            "#                             # one M2, at the feet: a name in the archive folder, else a file in\n"
            "#                             # m2/; none: nothing plays for this stage\n"
@@ -629,6 +633,7 @@ std::string eqspell_overrides_template() {
            "# cast_spelldbc     = 133     # Spell.dbc row 133's look\n"
            "# cast_scale        = 1.0     # size, times each model's own                   (default 1)\n"
            "# cast_seconds      = 0       # how long it emits; 0: its animation's length, at least 1 s\n"
+           "#                             # (a missile plays until it lands)\n"
            "# cast_keepeq       = no      # yes: EQ's own emitters play too                (default no)\n"
            "# cast_sequence     = 0       # which animation of each M2 plays, by index     (default 0)\n"
            "# cast_offset       = 0 0 0   # x y z moved: forward, left, up                 (default 0 0 0)\n"
@@ -640,7 +645,12 @@ std::string eqspell_overrides_template() {
            "# impact_keepeq     = yes\n"
            "# impact_sequence   = 0\n"
            "# impact_offset     = 0 0 0\n"
-           "# impact_turn       = 45\n";
+           "# impact_turn       = 45\n"
+           "#\n"
+           "# missile_m2model   = Spells\\Frostbolt.m2\n"
+           "#                             # none: no projectile is drawn (EQ's, or Hailstone's bolt)\n"
+           "# missile_scale     = 1.0\n"
+           "# missile_keepeq    = no      # yes: Hailstone's bolt, or the server missile's own emitters, too\n";
 }
 
 } // namespace hailstone::assets

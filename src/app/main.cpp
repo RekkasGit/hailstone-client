@@ -1212,6 +1212,8 @@ int main(int argc, char** argv) {
             if (bolt_spells.load(fx_game))
                 if (const game::SpellData* sp = bolt_spells.get(static_cast<std::uint32_t>(opts.spell_bolt)))
                     bolt_style = game::projectile_style(*sp);
+            // No server here to fly a bolt spell's missile: the viewer throws the bolt itself.
+            bolt_style.server_missile = false;
             if (bolt_style.form != game::ProjectileForm::None && opts.modern) {
                 bolts = std::make_unique<game::SpellProjectiles>();
                 bolt_renderer = std::make_unique<render::SpellFxRenderer>(vk, shader_dir);

@@ -781,7 +781,7 @@ OP_Action, so an item, weapon or augment proc looks like a cast. Stock EQEmu sen
 - A bard song's pulses get no cast stage.
 - The source plays the spell's casting animation, or without one the heal or nuke cast (docs/mechanics.md, option
   `cast_animation_fallback`).
-- In the modern lighting the proc's bolt or comet leaves at the landing.
+- In the modern lighting a proc with an M2 missile look throws its projectile at the landing.
 
 Checked: `EQPlayer::TriggerSpellEffect`.
 
@@ -992,14 +992,16 @@ way to check a rules change over every zone. `--masks DIR` writes each texture w
 
 ## Spell bolts and comets
 
-In the modern lighting a damaging spell is thrown, not just played on the target (`game/spell_projectiles.h`,
-`render/spell_fx_renderer.h`, `app/spell_bolts.h`). Which spells, by the spell file: detrimental, instant direct
-damage (a current-HP effect below zero, no duration).
+In the modern lighting a bolt spell the server throws is drawn as a **bolt** of its element, in place of its missile's
+model (`game/spell_projectiles.h`, `render/spell_fx_renderer.h`, `app/spell_bolts.h`). Which spells, by the spell
+file: detrimental, instant direct damage (a current-HP effect below zero, no duration) of target type 1, the
+magician's bolt line, which the server flies as a missile (Mob::TrySpellProjectile).
 
-- On one target (target types 1, 5, 9, 10, 11) it is a **bolt** from the caster's hands, or a **comet** that falls
-  on the target out of the sky when its name says so (comet, meteor, star, hail...).
-- On an area round a target (type 8) it is a **rain**: a comet on each target it hits, and two more round it.
-- Heals, buffs, damage over time, lifetaps and point-blank areas have none.
+Other instant damage has no projectile, as in the original, unless an M2 texture pack gives the spell a missile look
+([m2-models.md](m2-models.md) "Spell effects", the missile stage). Then a projectile is thrown for the look to fly on,
+drawn only as the look: on one target (target types 5, 9, 10, 11) from the caster's hands, or falling out of the sky
+when its name says so (comet, meteor, star, hail...); on an area round a target (type 8) as a rain, onto each target it
+hits and two places round it. Heals, buffs, damage over time, lifetaps and point-blank areas have none.
 
 #### Spell bolts: elements and looks
 
@@ -1010,22 +1012,24 @@ has its own colours and motion.
 It ends in a burst (a comet's with a shockwave), all additive light as fire is. Each projectile lights what it passes,
 and its burst flashes (up to 6 lights).
 
+An M2 texture pack can fly a spell look's missile model in a projectile's place ([m2-models.md](m2-models.md) "Spell
+effects", the missile stage): that projectile is then not drawn, lit or sparked; its flight and timing are as above.
+
 #### Spell bolts: timing
 
 **The timing stays the server's.** The damage, the messages and the landing (OP_Action 231) come when the server sends
-them. Most of these spells have no projectile in the classic client at all.
+them.
 
-- The player's own cast is known from its start, with its target. The projectile leaves in time to arrive as the cast
-  ends (a bolt flies at 160 units a second, 0.18 to 0.55 s; a comet falls for 0.7 s) and bursts when the landing
-  comes. Arriving first, it waits at the target up to 0.7 s, then fizzles. An interrupted cast's projectile does not
-  leave.
-- Another's cast names no target until it lands, so its projectile leaves then, and the spell's impact particles wait
-  for it to arrive (`SpellEffectCue::delay`).
-- A spell the server flies itself (target type 1, the magician's bolts: an item type 20 missile, `game/missiles.h`)
-  is drawn following that missile, in place of its model, and bursts where the missile ends.
+- A bolt spell's bolt follows the server's missile (an item type 20 missile, `game/missiles.h`) as it flies, and
+  bursts where the missile ends.
+- A projectile thrown for a missile look: the player's own cast is known from its start, with its target, so it
+  leaves in time to arrive as the cast ends (160 units a second, 0.18 to 0.55 s; a fall takes 0.7 s), and waits at
+  the target up to 0.7 s for the landing; an interrupted cast's does not leave. Another's cast names no target until
+  it lands, so its projectile leaves then, and the spell's impact particles wait for it to arrive
+  (`SpellEffectCue::delay`). A spell without a look gets none, and its impact plays at once.
 
-Cast and impact particles still play. Viewer: `--spell-bolt ID` throws a spell's projectile across the view every
-2.5 s (`--lighting modern`).
+Cast and impact particles still play. Viewer: `--spell-bolt ID` throws a spell's bolt or comet across the view every
+2.5 s (`--lighting modern`), drawn as Hailstone's own.
 
 ## The target ring
 

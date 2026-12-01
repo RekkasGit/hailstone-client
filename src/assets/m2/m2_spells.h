@@ -5,8 +5,8 @@
 //     points, and the kits' sounds. Below 1,000,000,000 a number is a SpellVisual.dbc row (m2spells writes those);
 //     from there up it is the pack's own.
 //   - eqspell_overrides.txt: [spell <n>] (an EQ spell id) and [effect <n>] (an EQ effect number, a spell's
-//     spell_anim or an OP_SpellEffect / nimbus packet's) blocks: which look, or which one model, each of EQ's cast
-//     and impact stages gets.
+//     spell_anim or an OP_SpellEffect / nimbus packet's) blocks: which look, or which one model, each of EQ's cast,
+//     impact and missile stages gets.
 // A look below 1,000,000,000 that spell_visuals.txt does not give is read from the archive folder's tables
 // (SpellDbcTables), as the 3.3.5-era client reads them: Spell.dbc's m_spellVisualID[0] -> SpellVisual.dbc's kits ->
 // SpellVisualKit.dbc's effect slots and sound -> SpellVisualEffectName.dbc's model, SoundEntries.dbc's files, and
@@ -100,20 +100,22 @@ struct SpellStageOverride {
     std::string m2model;     // M2Model's
     std::int32_t number = 0; // SpellVisual's or SpellDbc's
     float scale = 1.0f;
-    float seconds = 0.0f; // how long it emits; 0: its sequence's length, at least a second
+    float seconds = 0.0f; // how long it emits; 0: its sequence's length, at least a second (not the missile's)
     bool keepeq = false;  // EQ's own emitters of the stage play too
     std::uint32_t sequence = 0;
     glm::vec3 offset{0.0f}; // forward, left, up
     float turn = 0.0f;      // degrees about the up axis, to the left
 };
-// EQ's two stages: 0 cast (on the caster as it casts), 1 impact (as it lands).
+// EQ's stages: 0 cast (on the caster as it casts), 1 impact (as it lands), 2 missile (in flight: Hailstone's spell
+// bolts and comets, and the server's spell missiles).
+inline constexpr std::size_t kSpellStageCount = 3;
 struct SpellOverride {
-    std::array<SpellStageOverride, 2> stages;
+    std::array<SpellStageOverride, kSpellStageCount> stages;
 };
 struct SpellOverrides {
     std::map<std::int32_t, SpellOverride> spells, effects; // [spell <n>], [effect <n>]
 };
-// eqspell_overrides.txt's blocks. Its keys (<stage> cast or impact):
+// eqspell_overrides.txt's blocks. Its keys (<stage> cast, impact or missile):
 //   spell_visual = <n>, spelldbc = <n>        every stage not given its own: a look, or Spell.dbc row n's look
 //   <stage>_m2model, <stage>_spell_visual, <stage>_spelldbc
 //                                             what the stage plays, one of the three; m2model none: nothing

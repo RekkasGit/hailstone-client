@@ -110,6 +110,7 @@ public:
     }
 
     void set_view(const glm::mat4& view) override { view_ = view; }
+    void finish() override { seconds_ = std::min(seconds_, age_); }
 
     void layers(std::vector<EffectLayer>& out) const override {
         mesh_layers(out);
@@ -317,6 +318,9 @@ public:
         for (Part& p : parts_) p.run->set_view(view);
     }
     void set_points(const EffectPoints& points) override { points_ = points; }
+    void finish() override {
+        for (Part& p : parts_) p.run->finish();
+    }
 
     bool update(float dt, const glm::mat4& world) override {
         // The spawn's heading alone: its points give where, not which way.
@@ -536,7 +540,9 @@ std::unique_ptr<EffectRun> make_m2_effect(std::shared_ptr<const assets::M2Model>
 
 bool m2_spell_effect(const SpellStageRequest& request, std::vector<StageEffect>& out, bool& replaces) {
     const auto idx = index();
-    const std::size_t stage = request.stage == EffectStage::Impact ? 1 : 0;
+    const std::size_t stage = request.stage == EffectStage::Impact    ? 1
+                              : request.stage == EffectStage::Missile ? 2
+                                                                       : 0;
     // The [spell] block's stage, else the [effect] block's.
     const assets::SpellStageOverride* s = nullptr;
     std::string who;
@@ -584,19 +590,25 @@ bool m2_spell_effect(const SpellStageRequest& request, std::vector<StageEffect>&
         };
         if (stage == 0) {
             add(K::Precast, true);
+        } else if (stage == 2) {
+            add(K::Missile, false);
         } else {
             // Spell_C_GetAppropriateImpactKit: the target's own kit, else the impact kit; the caster's, as it lands.
             add(look->kit(K::TargetImpact).models.empty() ? K::Impact : K::TargetImpact, false);
             add(K::Cast, true);
             add(K::CasterImpact, true);
         }
+        // A look with nothing to show at this stage (a sound alone, or no missile): the game's own plays.
+        if (wants.empty()) return false;
     }
     const glm::mat4 stage_frame = glm::rotate(glm::translate(glm::mat4(1.0f), s->offset), glm::radians(s->turn),
                                               glm::vec3(0, 0, 1));
     std::array<std::vector<M2KitRun::Part>, 2> parts; // the target's, the caster's
     for (const Want& w : wants) {
         const Index::Loaded loaded = model_of(*idx, assets::m2_file_name(w.model.m2model), s->sequence);
-        auto run = make_m2_effect(loaded.model, loaded.skin, w.model.scale * s->scale, s->seconds, false, s->sequence);
+        // A missile's plays until it lands (finish()).
+        const float seconds = stage == 2 ? -1.0f : s->seconds;
+        auto run = make_m2_effect(loaded.model, loaded.skin, w.model.scale * s->scale, seconds, false, s->sequence);
         if (!run) continue;
         M2KitRun::Part p;
         p.run = std::move(run);
@@ -607,7 +619,7 @@ bool m2_spell_effect(const SpellStageRequest& request, std::vector<StageEffect>&
         parts[w.on_caster ? 1 : 0].push_back(std::move(p));
     }
     // Nothing of it reads (each model's problem logged): the game's emitters play.
-    if (parts[0].empty() && parts[1].empty() && !wants.empty()) return false;
+    if (parts[0].empty() && parts[1].empty()) return false;
     for (std::size_t i = 0; i < 2; ++i)
         if (!parts[i].empty()) out.push_back({std::make_unique<M2KitRun>(std::move(parts[i])), i == 1});
     replaces = !s->keepeq;

@@ -2100,6 +2100,8 @@ TEST_CASE("M2 spell looks: m2/spell_visuals.txt and m2/eqspell_overrides.txt") {
                                            "impact_sequence = 2\n"
                                            "impact_offset = 0 0 1\n"
                                            "impact_turn = 45\n"
+                                           "missile_m2model = Spells\\Bolt.m2\n"
+                                           "missile_keepeq = yes\n"
                                            "[effect 13]\n"
                                            "cast_spell_visual = 67\n"
                                            "impact_m2model = none\n"
@@ -2111,7 +2113,7 @@ TEST_CASE("M2 spell looks: m2/spell_visuals.txt and m2/eqspell_overrides.txt") {
                                            "spelldbc = 2\n"                     // both: left out
                                            "[effect 14]\n"
                                            "cast_scale = 2\n"                   // nothing to play: warned
-                                           "missile_m2model = a.m2\n"           // unknown
+                                           "state_m2model = a.m2\n"             // unknown
                                            "[visual 1]\n",
                                            &problems);
     REQUIRE(o.spells.size() == 1);
@@ -2126,6 +2128,9 @@ TEST_CASE("M2 spell looks: m2/spell_visuals.txt and m2/eqspell_overrides.txt") {
     CHECK(s[1].sequence == 2);
     CHECK(s[1].offset == glm::vec3(0, 0, 1));
     CHECK(s[1].turn == 45.0f);
+    CHECK(s[2].source == SpellStageSource::M2Model);
+    CHECK(s[2].m2model == "Spells\\Bolt.m2");
+    CHECK(s[2].keepeq);
     REQUIRE(o.effects.size() == 2);
     CHECK(o.effects.at(13).stages[0].source == SpellStageSource::SpellVisual);
     CHECK(o.effects.at(13).stages[0].number == 67);
@@ -2134,7 +2139,7 @@ TEST_CASE("M2 spell looks: m2/spell_visuals.txt and m2/eqspell_overrides.txt") {
     REQUIRE(problems.size() == 5);
     CHECK(problems[0].find("cast_spelldbc") != std::string::npos);
     CHECK(problems[1].find("not both") != std::string::npos);
-    CHECK(problems[2].find("unknown key missile_m2model") != std::string::npos);
+    CHECK(problems[2].find("unknown key state_m2model") != std::string::npos);
     CHECK(problems[3].find("[effect 14] cast: its keys name nothing to play") != std::string::npos);
     CHECK(problems[4].find("[visual 1]") != std::string::npos);
 
@@ -2302,12 +2307,14 @@ TEST_CASE("M2 spell looks: the archive folder's spell tables, spell_visuals.txt 
     write_text(m2 / "spells.txt", "13 cast a.m2\n"); // no longer read: logged
     write_text(m2 / "spell_visuals.txt", "[spell_visual 1000000001]\n"
                                          "precast_head_m2model = Spells\\Glow.m2\n"
+                                         "missile_m2model = Spells\\Glow.m2\n"
                                          "[spell_visual 1000000002]\n"
                                          "precast_world_m2model = Spells\\Glow.m2\n");
     write_text(m2 / "eqspell_overrides.txt", "[spell 2345]\n"
                                              "spelldbc = 133\n"
                                              "[spell 2346]\n"
                                              "cast_spell_visual = 1000000001\n"
+                                             "missile_spell_visual = 1000000001\n"
                                              "impact_m2model = none\n"
                                              "[spell 2347]\n"
                                              "cast_spell_visual = 1000000002\n"
@@ -2343,6 +2350,20 @@ TEST_CASE("M2 spell looks: the archive folder's spell tables, spell_visuals.txt 
     CHECK(runs.size() == 2);
     runs.clear();
     CHECK_FALSE(game::m2_spell_effect({9, 13, EffectStage::Cast}, runs, replaces));
+    // The missile: its look's missile model, on the projectile, playing until finished; a look with none (Spell.dbc
+    // 133's here) leaves the game's own.
+    REQUIRE(game::m2_spell_effect({2346, 0, EffectStage::Missile}, runs, replaces));
+    CHECK(replaces);
+    REQUIRE(runs.size() == 1);
+    CHECK_FALSE(runs[0].on_caster);
+    for (int f = 0; f < 40; ++f) CHECK(runs[0].run->update(0.1f, glm::mat4(1.0f))); // past its 1 s sequence
+    runs[0].run->finish();
+    int frames = 0;
+    while (runs[0].run->update(0.1f, glm::mat4(1.0f)) && frames < 100) ++frames;
+    CHECK(frames < 30); // its last particles gone
+    runs.clear();
+    CHECK_FALSE(game::m2_spell_effect({2345, 13, EffectStage::Missile}, runs, replaces));
+    CHECK(runs.empty());
     CHECK_FALSE(game::m2_spell_effect({2348, 0, EffectStage::Cast}, runs, replaces));
     CHECK(runs.empty());
 

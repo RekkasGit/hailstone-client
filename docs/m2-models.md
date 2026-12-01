@@ -19,9 +19,10 @@ It is built in unless CMake is given `-DHAILSTONE_M2=OFF`. It needs bzip2, which
 | M2 animation: sequences, bones and their tracks read and sampled, a model posed ([formats/m2.md](formats/m2.md) "Animation"); not yet drawn | done |
 | M2 particle emitters and ribbons read and run over time ([formats/m2.md](formats/m2.md) "Particles") | done |
 | M2 spell effects: looks from `eqspell_overrides.txt` and `spell_visuals.txt` (or the archive folder's spell tables) on EQ's cast and impact stages, at the spawn's points; `m2spells` ("Spell effects") | done |
-| Spell kit sounds; the state, channel and missile kits | next |
+| Spell kit sounds; the state and channel kits | next |
+| The missile stage: a look's missile model on the server's spell missiles (bolt spells) and on a projectile thrown for it (other instant damage, modern lighting) | done |
 | Ribbons drawn: in spell effects and on held items | done |
-| Spline emitters, particles drawn as models; the missile stage | next |
+| Spline emitters, particles drawn as models | next |
 | WMO models: an extension of their own | later |
 | Animated M2 drawn: a held item's batches' colour, transparency and texture motion, and its layers | done |
 | Posed M2 drawn (bones moving the mesh) in the character renderer, characters | later |
@@ -247,8 +248,8 @@ loads again). The pack's `items/` folder of before (`IT<n>.m2ref` files) is not 
 
 ## Spell effects
 
-M2 models can play as an EQ spell's cast or impact stage, each at a point of the spawn: its head, chest, hands,
-feet. Two files in the texture pack's `m2/` folder give spells their looks:
+M2 models can play as an EQ spell's cast or impact stage, each at a point of the spawn (its head, chest, hands,
+feet), and fly as its missile. Two files in the texture pack's `m2/` folder give spells their looks:
 
 | File | Holds | Written by |
 |---|---|---|
@@ -272,9 +273,10 @@ block for a number past the game's own effects (from 1,000,000,000 up, a number 
 # spell_visual = 67           # every stage from look 67 (spell_visuals.txt, else the archive folder)
 #                             # (one of the two, or the per-stage keys below, which take their place)
 #
-# <stage> is cast (while casting, on the caster) or impact (as it lands: on the target, and the look's
-# cast and casterimpact kits on the caster); each stage uses one of _m2model, _spell_visual or
-# _spelldbc:
+# <stage> is cast (while casting, on the caster), impact (as it lands: on the target, and the look's
+# cast and casterimpact kits on the caster) or missile (in flight: the look's missile model on
+# the server's spell missile, or on a projectile thrown for it); each stage uses one of
+# _m2model, _spell_visual or _spelldbc:
 # cast_m2model      = Spells\Holy_Precast_High_Base.m2
 #                             # one M2, at the feet: a name in the archive folder, else a file in
 #                             # m2/; none: nothing plays for this stage
@@ -282,15 +284,23 @@ block for a number past the game's own effects (from 1,000,000,000 up, a number 
 # cast_spelldbc     = 133     # Spell.dbc row 133's look
 # cast_scale        = 1.0     # size, times each model's own                   (default 1)
 # cast_seconds      = 0       # how long it emits; 0: its animation's length, at least 1 s
+#                             # (a missile plays until it lands)
 # cast_keepeq       = no      # yes: EQ's own emitters play too                (default no)
 # cast_sequence     = 0       # which animation of each M2 plays, by index     (default 0)
 # cast_offset       = 0 0 0   # x y z moved: forward, left, up                 (default 0 0 0)
 # cast_turn         = 0       # degrees about the up axis, to the left         (default 0)
+#
+# missile_m2model   = Spells\Frostbolt.m2
+#                             # none: no projectile is drawn (EQ's, or Hailstone's bolt)
+# missile_scale     = 1.0
+# missile_keepeq    = no      # yes: Hailstone's bolt, or the server missile's own emitters, too
 ```
 
-The `impact_` keys are the same. A block that gives one stage two of `_m2model`, `_spell_visual` and `_spelldbc`, or
-both `spell_visual` and `spelldbc`, is left out. A look that cannot be found (a `spell_visual` in neither place, a
-`spelldbc` row the archive folder lacks or with no look) is logged once, and the game's emitters play.
+The `impact_` and `missile_` keys are the same. A block that gives one stage two of `_m2model`, `_spell_visual` and
+`_spelldbc`, or both `spell_visual` and `spelldbc`, is left out. A look that cannot be found (a `spell_visual` in
+neither place, a `spelldbc` row the archive folder lacks or with no look) is logged once, and the game's own effect
+plays; so does a look with no model for the stage (one whose kit has a sound alone, or that has no missile). Only
+`_m2model = none` leaves a stage with nothing.
 
 How a look's kits map onto EQ's stages:
 
@@ -298,6 +308,21 @@ How a look's kits map onto EQ's stages:
 |---|---|
 | cast | the `precast` kit, on the caster |
 | impact | on the target: `targetimpact`, else `impact` (as `Spell_C_GetAppropriateImpactKit` picks); on the caster: `cast` and `casterimpact` |
+| missile | the `missile` model, on the projectile |
+
+The missile flies on what the spell throws:
+
+- A bolt spell (target type 1): on the server's missile, in place of its flight's emitters and, in the modern
+  lighting, of Hailstone's bolt that follows it ([graphics.md](graphics.md) "Spell bolts and comets"), which is drawn
+  no more while the look flies (its light and sparks included; `missile_keepeq = yes` keeps the bolt).
+- Other instant damage (a single-target nuke, a comet, an area round a target), in the modern lighting: a projectile
+  is thrown for the look alone, timed as Hailstone's bolts are, and never drawn itself. The look flies the straight
+  line from where it leaves to where it lands (a comet's fall is straight already), and the spell's impact waits
+  for it to arrive. A spell with no missile look gets no projectile.
+
+x is along its flight, z up; it plays its sequence over and over until the projectile lands or
+bursts, then emits no more and ends when its last particles have. A spell with nothing thrown (heals, buffs, damage
+over time; and in the classic lighting every spell but the bolt spells) has no missile stage.
 
 ### `m2/spell_visuals.txt` and m2spells
 
@@ -325,9 +350,9 @@ Frost Nova                               spelldbc 122    spell_visual 17
 ```ini
 # [spell_visual 1000000001]   # the look's number
 #
-# <kit> is when it plays: precast, cast, impact, casterimpact, targetimpact (as above); state (while
-# the effect lasts), channel (while channelling) and missile (in flight; missile_m2model,
-# missile_scale and missile_sound only) are read and written, not played yet.
+# <kit> is when it plays: precast, cast, impact, casterimpact, targetimpact, missile (in flight;
+# missile_m2model, missile_scale and missile_sound only) as above; state (while the effect lasts)
+# and channel (while channelling) are read and written, not played yet.
 # <point> is where on the spawn: head, chest, base (the feet), lefthand, righthand, breath,
 # leftweapon, rightweapon, special1-3, world (the spot itself: stays there, doesn't follow).
 #

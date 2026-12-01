@@ -18,6 +18,7 @@
 #include <optional>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -36,7 +37,7 @@
 namespace hailstone { class GameDir; }
 namespace hailstone::assets { struct CharacterModel; }
 namespace hailstone::render { class ActorRenderer; }
-namespace hailstone::game { class CollisionMesh; struct Missile; }
+namespace hailstone::game { class CollisionMesh; struct Missile; class SpellProjectiles; }
 namespace hailstone::net { class GameConnection; struct SpellEffectCue; struct EffectPacketCue; }
 
 namespace hailstone::app {
@@ -61,6 +62,16 @@ public:
     void missile_effect(const net::GameConnection& conn, const game::Missile& missile, int stage,
                         const render::ActorRenderer* actors);
     void end_missile(std::uint32_t serial);
+    // Hailstone's spell bolts and comets (app::SpellBolts, after its update): each new one in flight is offered to the
+    // extensions as its spell's missile stage, whose effects then fly on it until it lands. Returns the projectiles
+    // whose own drawing they take the place of (SpellBolts::hide). A projectile following a server missile is the
+    // missile's (missile_effect). `now`: the projectiles' clock. A look flies straight from where its projectile
+    // left to where it lands, on its timing, not along a bolt's arc.
+    std::vector<std::uint32_t> update_projectiles(const net::GameConnection& conn,
+                                                  const game::SpellProjectiles& projectiles, double now, float dt);
+    // Whether an extension gives spell `spell` a missile look with something to fly (SpellBolts' set_wanted): a
+    // projectile the server does not throw is made for that alone, and drawn only as the look.
+    bool has_missile_look(const net::GameConnection& conn, std::uint32_t spell);
 
     // Plays the frame's spell effect cues (those with a delay when it is up) and effect packets, and advances the
     // emitters; `actors` (may be null) gives the spawns' poses for their spell points.
@@ -170,10 +181,14 @@ private:
     float source_density_for(const net::GameConnection& conn, std::uint32_t cast_by, std::uint32_t struck) const;
 
     // An extension's effects (game/effect_hooks.h): each runs on the spawn it was played on, following its place and
-    // heading (staying where the spawn was last when it goes), and is drawn as still emitters of keys of its own.
+    // heading (staying where the spawn was last when it goes), or on a projectile or server missile in flight (until
+    // it lands, then finish()ed), and is drawn as still emitters of keys of its own.
     struct ExtraEffect {
         std::unique_ptr<game::EffectRun> run;
         std::uint32_t actor = 0;
+        std::uint32_t projectile = 0; // a spell bolt's or comet's id (update_projectiles moves it)
+        std::uint32_t missile = 0;    // a server missile's serial (missile_pose_)
+        bool finished = false;
         glm::mat4 world{1.0f};
         std::uint32_t key = 0;     // its first key; its layers take the keys after it
         std::size_t layers = 0;    // keys in use last frame
@@ -183,6 +198,14 @@ private:
     std::uint32_t extra_serial_ = 0;
     game::EffectStills extra_stills_;
     std::vector<game::EffectLayer> extra_layers_; // kept for its capacity
+    std::unordered_set<std::uint32_t> asked_projectiles_; // the projectiles offered to the extensions
+    std::unordered_set<std::uint32_t> replaced_missiles_; // server missiles an extension's effect flies in place of
+    // Starts an extension's missile stage effects for spell `spell`; the runs' `missile` or `projectile` set by the
+    // caller. Whether they take the game's (or the projectile's own) place; nullopt when no source answers.
+    std::optional<bool> start_missile_extra(const net::GameConnection& conn, std::uint32_t spell,
+                                            std::vector<ExtraEffect>& out);
+    // Draws one extension effect's layers this frame; false when it has ended (its keys stopped).
+    bool step_extra(ExtraEffect& e, float dt);
     // Starts an extension's effects for the stage of spell `spell` (0 for an effect packet's) with effect number
     // `effect` (0 when it has none): at cast on `caster`, at impact on `target` (else the caster) and, those a source
     // puts there, the caster. Whether they take the game's emitters' place.

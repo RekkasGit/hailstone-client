@@ -28,6 +28,7 @@
 #include "game/mechanics/anim_select.h"
 #include "game/missiles.h"
 #include "game/path_trail.h"
+#include "game/spell_projectiles.h"
 #include "game/spells.h"
 #include "mock_server/harness.h"
 #include "net/movement_packets.h"
@@ -190,6 +191,208 @@ TEST_CASE("An extension's spell effect plays on the caster as still emitters, in
         CHECK(std::none_of(emitters.begin(), emitters.end(), [](const auto& e) { return e.still; }));
         me.position = {10, 20, 30};
     }
+    game::truncate_effect_sources_for_tests(before);
+}
+
+namespace missile_look {
+
+// A fake extension missile effect: a quad where it is; once finished, it lasts 0.2 s more.
+bool keep = false;
+int made = 0, finished = 0;
+glm::vec3 at{0.0f}, along{0.0f};
+
+class Flight final : public game::EffectRun {
+public:
+    bool update(float dt, const glm::mat4& world) override {
+        at = glm::vec3(world[3]);
+        along = glm::vec3(world[0]);
+        if (done_) after_ += dt;
+        return after_ < 0.2f;
+    }
+    void finish() override {
+        if (!done_) ++finished;
+        done_ = true;
+    }
+    void layers(std::vector<game::EffectLayer>& out) const override {
+        game::EffectLayer& l = out.emplace_back();
+        l.texture = "fixture.blp";
+        game::EffectQuad q;
+        q.position = at;
+        l.quads.push_back(q);
+    }
+
+private:
+    bool done_ = false;
+    float after_ = 0.0f;
+};
+
+bool stage(const game::SpellStageRequest& r, std::vector<game::StageEffect>& out, bool& replaces) {
+    if (r.stage != game::EffectStage::Missile) return false;
+    ++made;
+    replaces = !keep;
+    out.push_back({std::make_unique<Flight>(), false});
+    return true;
+}
+
+std::size_t stills(const app::SpellParticles& p) {
+    const auto& e = p.simulation().emitters();
+    return static_cast<std::size_t>(std::count_if(e.begin(), e.end(), [](const auto& x) { return x.still; }));
+}
+
+} // namespace missile_look
+
+TEST_CASE("An extension's missile look flies on a spell bolt in place of its own drawing, and finishes as it lands") {
+    test::Rig rig;
+    REQUIRE(rig.to_zone());
+    auto table = std::make_shared<game::SpellTable>();
+    REQUIRE(table->parse(spell_line(600)) == 1);
+    rig.conn.set_spell_table_for_test(table);
+    const std::size_t before = game::effect_source_count();
+    REQUIRE(game::register_effect_source({missile_look::stage, nullptr}));
+    missile_look::made = missile_look::finished = 0;
+    app::SpellParticles particles({assets::EmitterDefinition{}, dot()}, {assets::SpellEffect{}});
+
+    // Another's bolt from (0, 0, 4) to (80, 0, 3).
+    game::ProjectileWorld w;
+    w.hands = [](std::uint32_t id, const glm::vec3&) -> std::optional<glm::vec3> {
+        return id == 1 ? std::optional(glm::vec3(0, 0, 4)) : std::nullopt;
+    };
+    w.chest = [](std::uint32_t id) -> std::optional<glm::vec3> {
+        return id == 2 ? std::optional(glm::vec3(80, 0, 3)) : std::nullopt;
+    };
+    w.feet = [](std::uint32_t id) -> std::optional<glm::vec3> {
+        return id == 2 ? std::optional(glm::vec3(80, 0, 0)) : std::nullopt;
+    };
+    game::ProjectileStyle style;
+    style.form = game::ProjectileForm::Bolt;
+    game::SpellProjectiles bolts;
+    const double wait = bolts.landed(600, style, 1, 2, 0.0, 80.0f);
+    std::vector<std::uint32_t> hidden;
+    double t = 0.0;
+    auto step = [&] {
+        t += 1.0 / 60.0;
+        bolts.update(t, w);
+        for (std::uint32_t id : particles.update_projectiles(rig.conn, bolts, t, 1.0f / 60.0f)) {
+            hidden.push_back(id);
+            bolts.hide(id);
+        }
+    };
+    while (t < wait * 0.5) step();
+    REQUIRE(bolts.projectiles().size() == 1);
+    const auto& bolt = bolts.projectiles()[0];
+    CHECK(bolt.phase == game::Projectile::Phase::Flying);
+    CHECK(missile_look::made == 1); // asked once
+    CHECK(hidden == std::vector<std::uint32_t>{bolt.id});
+    CHECK(bolt.hidden);
+    // On the straight line from where it left to its target, as far along as the bolt (whose arc rises above it).
+    const glm::vec3 from = game::SpellProjectiles::path_point(bolt, 0.0f);
+    const glm::vec3 to = game::SpellProjectiles::path_point(bolt, 1.0f);
+    const float s = game::SpellProjectiles::flight(bolt, t);
+    CHECK(glm::length(missile_look::at - glm::mix(from, to, s)) < 1e-3f);
+    CHECK(bolt.head.z > missile_look::at.z + 0.5f);
+    CHECK(glm::length(missile_look::along - glm::normalize(to - from)) < 1e-4f); // facing along it
+    CHECK(missile_look::stills(particles) == 1);
+    // It lands and bursts: the look finishes, then ends.
+    while (t < wait + 0.05) step();
+    CHECK(bolts.projectiles()[0].phase == game::Projectile::Phase::Burst);
+    CHECK(missile_look::finished == 1);
+    for (int i = 0; i < 20; ++i) step();
+    CHECK(missile_look::stills(particles) == 0);
+    CHECK(missile_look::made == 1);
+
+    // The player's own cast: its bolt waits through the cast, then flies.
+    {
+        const std::size_t made_before = static_cast<std::size_t>(missile_look::made);
+        bolts.own_cast(600, style, 1, 2, t, 1.0);
+        bool seen_flying = false;
+        for (int i = 0; i < 90; ++i) {
+            step();
+            for (const auto& p : bolts.projectiles())
+                if (p.spell == 600 && p.phase == game::Projectile::Phase::Flying && p.caster == 1 &&
+                    p.launch_at > 0.0 && !seen_flying && p.id != bolt.id) {
+                    seen_flying = true;
+                }
+        }
+        CHECK(seen_flying);
+        CHECK(static_cast<std::size_t>(missile_look::made) == made_before + 1);
+        CHECK(std::all_of(bolts.projectiles().begin(), bolts.projectiles().end(),
+                          [](const auto& p) { return p.hidden; }));
+    }
+    // keepeq: a bolt the server does not throw is there for the look alone, and stays hidden all the same.
+    for (int i = 0; i < 300 && !bolts.projectiles().empty(); ++i) step(); // the earlier ones done
+    REQUIRE(bolts.projectiles().empty());
+    missile_look::keep = true;
+    bolts.landed(600, style, 1, 2, t, 80.0f);
+    for (int i = 0; i < 10; ++i) {
+        t += 1.0 / 60.0;
+        bolts.update(t, w);
+        for (std::uint32_t id : particles.update_projectiles(rig.conn, bolts, t, 1.0f / 60.0f)) bolts.hide(id);
+    }
+    REQUIRE_FALSE(bolts.projectiles().empty());
+    CHECK(bolts.projectiles().back().hidden);
+    CHECK(missile_look::made == 3); // the first bolt, the own cast's, this one
+    // What SpellBolts asks before throwing one the server does not (its set_wanted).
+    CHECK(particles.has_missile_look(rig.conn, 600));
+    missile_look::keep = false;
+    game::truncate_effect_sources_for_tests(before);
+}
+
+TEST_CASE("An extension's missile look flies on a server spell missile in place of its flight's emitters") {
+    using namespace net;
+    using namespace test;
+    Rig rig;
+    REQUIRE(rig.to_zone());
+    rig.server.add_spawn(make_spawn("FixtureCaster", 333, 1, 1, 50, 60, 7));
+    REQUIRE(rig.until([&] { return rig.conn.world().spawns.contains(333); }));
+    auto table = std::make_shared<game::SpellTable>();
+    REQUIRE(table->parse(spell_line(54, 5)) == 1);
+    rig.conn.set_spell_table_for_test(table);
+    const std::size_t before = game::effect_source_count();
+    REQUIRE(game::register_effect_source({missile_look::stage, nullptr}));
+    missile_look::made = missile_look::finished = 0;
+    assets::SpellEffect effect;
+    effect.stages[1].slots[0] = {1, 0, 2, 8}; // the flight: on the missile
+    effect.stages[2].slots[0] = {1, 0, 2, 8}; // the impact: where the missile was
+    app::SpellParticles particles({assets::EmitterDefinition{}, dot()}, {assets::SpellEffect{}, effect});
+    game::MissilePacket packet;
+    packet.source_id = 333;
+    packet.position = {10, 20, 30};
+    packet.velocity = {1, 2, 0};
+    packet.item_type = 9;
+    packet.spell = 54;
+    game::MissileList missiles;
+    missiles.add(game::make_missile(packet, 1000, 0));
+    game::MissileWorld world;
+    world.spawn = [&](std::uint32_t id) -> std::optional<game::MissileSpawn> {
+        auto it = rig.conn.world().spawns.find(id);
+        if (it == rig.conn.world().spawns.end()) return std::nullopt;
+        return game::MissileSpawn{id, it->second.position, 4, 6, it->second.race, false};
+    };
+    world.spell = [&](std::uint32_t id) { return table->get(id); };
+    world.effect = [&](const game::Missile& m, int stage) { particles.missile_effect(rig.conn, m, stage, nullptr); };
+    world.ended = [&](const game::Missile& m) { particles.end_missile(m.serial); };
+    particles.set_missile_pose([&](std::uint32_t serial) -> std::optional<glm::mat4> {
+        for (const auto& m : missiles.missiles())
+            if (m.serial == serial) return glm::scale(glm::translate(glm::mat4(1), m.actor_position), glm::vec3(3));
+        return std::nullopt;
+    });
+    missiles.update(1000, world);
+    REQUIRE(missiles.missiles().size() == 1);
+    CHECK(missile_look::made == 1);
+    particles.update(rig.conn, {}, {}, nullptr, 0.01f);
+    // No flight emitter of the game's: the look's still one alone, on the missile.
+    const auto& emitters = particles.simulation().emitters();
+    CHECK(std::none_of(emitters.begin(), emitters.end(),
+                       [](const auto& e) { return !e.still && (e.actor & 0x80000000u) != 0; }));
+    CHECK(missile_look::stills(particles) == 1);
+    CHECK(glm::length(missile_look::at - missiles.missiles().front().actor_position) < 1e-3f);
+    CHECK(missile_look::along.x == doctest::Approx(1.0f)); // the pose's scale left out
+    missiles.update(1066, world); // past its 50 ms: ended, the look finishes; the impact is the game's
+    REQUIRE(missiles.missiles().empty());
+    CHECK(missile_look::finished == 1);
+    for (int i = 0; i < 30; ++i) particles.update(rig.conn, {}, {}, nullptr, 0.01f);
+    CHECK(missile_look::stills(particles) == 0);
+    CHECK(std::any_of(emitters.begin(), emitters.end(), [](const auto& e) { return !e.still && e.actor == 0; }));
     game::truncate_effect_sources_for_tests(before);
 }
 

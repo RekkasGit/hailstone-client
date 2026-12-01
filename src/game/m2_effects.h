@@ -38,7 +38,8 @@ std::unique_ptr<EffectRun> make_m2_effect(std::shared_ptr<const assets::M2Model>
 
 // The effect source (game/effect_hooks.h): the stage's look from the pack's m2/eqspell_overrides.txt ([spell] block,
 // else [effect] block), read once for each pack, with its models; its textures. False (the game's emitters play)
-// when neither block gives the stage, or its look or models do not read (logged).
+// when neither block gives the stage, its look has no model for it, or its look or models do not read (logged).
+// The missile stage's run plays until finish().
 bool m2_spell_effect(const SpellStageRequest& request, std::vector<StageEffect>& out, bool& replaces);
 std::optional<std::vector<std::byte>> m2_effect_texture(std::string_view name);
 // The looping effect source (EffectSource::model_effect): `model` read as a stage's is (the archive folder, else

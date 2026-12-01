@@ -2,8 +2,8 @@
 
 // Spell effects an extension (core/extensions.h, docs/extensions.md) supplies: for an EQ spell's stage (its spell id,
 // its effect number, the one a spell's record names, spellsnew.eff's; the stage cast or impact), effects of its own
-// that run over time and give quads to draw each frame, on the caster or the struck spawn, in place of the game's
-// emitters or beside them. Not the original's.
+// that run over time and give quads to draw each frame, on the caster or the struck spawn (or, the missile stage, on
+// the projectile in flight), in place of the game's emitters or beside them. Not the original's.
 //
 // A source's functions are called on the main thread; an EffectRun's too. read_texture may be called from the particle
 // renderer's loader thread.
@@ -71,11 +71,15 @@ public:
     // The spawn's points, before update: an effect with parts at the spawn's head or hands uses them. Not given:
     // every part is at the feet.
     virtual void set_points(const EffectPoints& points) { (void)points; }
+    // Stops it emitting (its projectile has landed): what it has made finishes, and update then ends it.
+    virtual void finish() {}
     // What it shows now, into `out` (cleared first by the caller).
     virtual void layers(std::vector<EffectLayer>& out) const = 0;
 };
 
-enum class EffectStage : std::uint8_t { Cast = 0, Impact = 2 };
+// Missile: in flight, on the server's spell missile or Hailstone's bolt (app::SpellBolts, the viewer's); its
+// effects play until finish() is called, as it lands.
+enum class EffectStage : std::uint8_t { Cast = 0, Missile = 1, Impact = 2 };
 
 // An EQ spell's stage as it plays.
 struct SpellStageRequest {
@@ -85,7 +89,7 @@ struct SpellStageRequest {
 };
 
 // An effect a source starts for a stage, and on whom: at cast, the caster; at impact, the struck spawn, or the
-// caster when `on_caster`.
+// caster when `on_caster`; in flight, the projectile (its origin at the projectile, x along its flight, z up).
 struct StageEffect {
     std::unique_ptr<EffectRun> run;
     bool on_caster = false;

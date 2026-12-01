@@ -1392,6 +1392,9 @@ void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, co
                     if (m.serial == serial && !m.done) return m.has_actor ? m.actor_position : m.position;
                 return std::nullopt;
             });
+        // An extension's missile looks fly on the projectiles, in place of their own drawing (game/effect_hooks.h).
+        if (spell_bolts_)
+            spell_bolts_->hide(spell_particles_->update_projectiles(*conn_, spell_bolts_->projectiles(), bolt_now, dt));
     }
 }
 
