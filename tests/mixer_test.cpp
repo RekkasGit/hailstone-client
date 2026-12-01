@@ -181,6 +181,11 @@ TEST_CASE("Mixer: volume, buses, loops and fades") {
     m.render(out.data(), 100);
     CHECK(out[0] < 0.05f);
     CHECK(out[2 * 50] == doctest::Approx(0.5).epsilon(0.05));
+    // Faded out before its fade-in has begun (still silent): it ends, not playing unheard for ever.
+    id = m.play(constant(1000, 10, 1.0f), 1.0f, 100, 0, Bus::Effects);
+    m.set_volume(id, 0.0f, 50);
+    m.render(out.data(), 10);
+    CHECK_FALSE(m.alive(id));
     // Master 0 (mute).
     m.set_master(0.0f);
     id = m.play(constant(1000, 100, 1.0f), 1.0f, 0, 1, Bus::Effects);
