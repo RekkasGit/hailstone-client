@@ -198,13 +198,16 @@ private:
             const std::size_t uv_set = assets::m2_batch_uv_set(m, b);
             const std::string name = lower(m.textures[texture].file);
             const bool additive = blend == 3 || blend == 4;
+            // The texture's wrap flags (0x1 across, 0x2 up and down): a scrolled one repeats.
+            const auto wrap = static_cast<std::uint8_t>(m.textures[texture].flags & 0x3);
             EffectLayer* layer = nullptr;
             for (EffectLayer& l : out)
-                if (!l.triangles.empty() && l.texture == name && l.additive == additive) layer = &l;
+                if (!l.triangles.empty() && l.texture == name && l.additive == additive && l.wrap == wrap) layer = &l;
             if (!layer) {
                 layer = &out.emplace_back();
                 layer->texture = name;
                 layer->additive = additive;
+                layer->wrap = wrap;
             }
             const auto& section = s.sections[b.section];
             const std::size_t end = std::min<std::size_t>(std::size_t{section.first_index} + section.index_count,

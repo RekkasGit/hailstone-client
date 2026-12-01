@@ -34,11 +34,17 @@ struct GpuVertex {
     glm::vec3 position;
     glm::vec2 uv;
     glm::vec4 color;
-    std::uint32_t texture; // bit 31: additive (modern)
+    std::uint32_t texture; // bit 31: additive (modern); 30, 29: repeats across, up and down
     glm::vec4 shade;       // rgb the light it is drawn in (linear), w how deep it fades into the scene (modern)
     glm::vec4 haze;        // rgb the haze's colour in front of it (linear), w how much of it shows through
 };
 constexpr std::uint32_t kAdditiveBit = 0x80000000u;
+// An extension's mesh layer whose texture repeats (EmitterDefinition::wrap): across, up and down. The shader wraps
+// its coordinates; every other particle's are clamped by the sampler.
+constexpr std::uint32_t kWrapUBit = 0x40000000u, kWrapVBit = 0x20000000u;
+std::uint32_t wrap_bits(const assets::EmitterDefinition& d) {
+    return ((d.wrap & 1u) ? kWrapUBit : 0u) | ((d.wrap & 2u) ? kWrapVBit : 0u);
+}
 
 glm::vec3 to_linear(const glm::vec3& c) {
     auto one = [](float v) {
@@ -535,7 +541,7 @@ void ParticleRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, 
                 glm::vec3 light = (lit_by_definition[e.definition] ? scene_light.at(p.position) : glm::vec3(glow)) * h.absorb;
                 // It fades into the scene over a quarter of its size.
                 float soft = std::max(p.width, p.height) * p.size_factor * 0.25f;
-                std::uint32_t tex = fl.tex | (d.additive ? kAdditiveBit : 0u);
+                std::uint32_t tex = fl.tex | (d.additive ? kAdditiveBit : 0u) | wrap_bits(d);
                 // A flat one lying on what it meets (a rune circle on the ground) would fade away whole: it fades
                 // over a quarter unit.
                 if (d.billboard == 2 || d.billboard == game::kWorldBasisBillboard ||
@@ -599,7 +605,7 @@ void ParticleRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, 
                     if (written == n) break;
                     if (!shows(p, dl)) continue;
                     const FrameLook& fl = dl.frames[p.frame % dl.frames.size()];
-                    const auto texture = fl.tex | (!scene_ && d.additive ? kAdditiveBit : 0u);
+                    const auto texture = fl.tex | (!scene_ && d.additive ? kAdditiveBit : 0u) | wrap_bits(d);
                     if (!quad(dst + written * 6, p, texture, dl.grid, dl.separate_frames ? 0u : p.frame, shade,
                               glm::vec4(0.0f, 0.0f, 0.0f, 1.0f), d.billboard, d.depth_offset))
                         empty_quad(dst + written * 6);

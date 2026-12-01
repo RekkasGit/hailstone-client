@@ -82,6 +82,9 @@ struct EmitterDefinition {
     // Hailstone (not in the EDD): an extension's effect's grid of cells in the texture, columns and rows; 0 0: the
     // grid `frames` gives (game::flipbook_grid).
     glm::uvec2 grid{0};
+    // Hailstone (not in the EDD): an extension's mesh layer whose texture repeats, 1 across and 2 up and down (an
+    // M2 texture's flags); 0: clamped at its edges, as every EQ particle's.
+    std::uint32_t wrap = 0;
 };
 
 // Parses an EDD file. Throws std::runtime_error for a missing magic, a version

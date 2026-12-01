@@ -262,7 +262,9 @@ yuv420p clip.mp4`.
 How it is drawn ([formats/m2.md](formats/m2.md) "Particles" and "Batch colour and texture motion"):
 
 - **Its mesh**, posed on its bones each frame while it emits, each batch with its animated colour, transparency and
-  texture coordinates: the glow rings, ray rings and swishes such models are built from.
+  texture coordinates: the glow rings, ray rings and swishes such models are built from. A texture whose M2 flags say
+  it wraps (0x1 across, 0x2 up and down) repeats, so a scrolled one runs on without a seam; the rest are clamped at
+  their edges, as particles are.
 - **Its particles**: a head quad faces the camera, turned by its spin, its cell from the texture's grid; a tail is a
   strip back along the particle's velocity, its texture running from the particle to the tail's end, or a quad facing
   the camera when it is too short to see.

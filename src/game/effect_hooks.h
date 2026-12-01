@@ -48,6 +48,7 @@ struct EffectLayer {
     glm::uvec2 grid{1};   // the texture's columns and rows of cells (quads only)
     bool additive = true; // else blended by alpha
     bool streak = false;  // its quads run along their `along`
+    std::uint8_t wrap = 0; // triangles only: its texture repeats, 1 across and 2 up and down; 0 clamped
     std::vector<EffectQuad> quads;
     std::vector<EffectVertex> triangles; // three corners a triangle; a layer has quads or triangles, not both
 };

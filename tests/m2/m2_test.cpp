@@ -31,6 +31,7 @@
 #include "core/byte_io.h"
 #include "game/appearance.h"
 #include "game/m2_effects.h"
+#include "game/particles.h"
 #include "game/sound_rules.h"
 #include "mpq/mpq_writer.h"
 #include "scratch_dir.h"
@@ -2066,6 +2067,33 @@ TEST_CASE("M2 spell effects: the model's mesh, posed, with its batches' colour, 
     CHECK(mesh.triangles[1].position == glm::vec3(12, 0, 0)); // (1, 0, 0) at scale 2, moved to x 10
     CHECK(mesh.triangles[1].uv.x == doctest::Approx(1.25f));  // u 1, a quarter on
     CHECK(mesh.triangles[0].color.a == doctest::Approx(0.25f).epsilon(1e-3));
+}
+
+TEST_CASE("M2 spell effects: a mesh layer's texture repeats as its M2 texture's flags say") {
+    auto model = read_m2(make_m2(crate()));
+    REQUIRE(model);
+    model->textures[0].flags = 0x2; // wraps up and down only
+    const auto skin = read_m2_skin(crate_skin({batch(0, 0, 0)}));
+    REQUIRE(skin);
+    auto run = game::make_m2_effect(std::make_shared<const M2Model>(*model), std::make_shared<const M2Skin>(*skin),
+                                    1.0f, -1.0f);
+    REQUIRE(run);
+    run->update(0.1f, glm::mat4(1.0f));
+    std::vector<game::EffectLayer> layers;
+    run->layers(layers);
+    REQUIRE(layers.size() == 1);
+    CHECK(layers[0].wrap == 2);
+    // Its still emitter's definition carries it to the renderer (render/particle_renderer.cpp wrap_bits); a clamped
+    // layer of the same texture is another definition.
+    game::ParticleSystem particles;
+    game::EffectStills stills;
+    stills.show(particles, 1, layers, 0, 4);
+    auto clamped = layers;
+    clamped[0].wrap = 0;
+    stills.show(particles, 10, clamped, 0, 4);
+    REQUIRE(particles.definitions().size() == 2);
+    CHECK(particles.definitions()[0].wrap == 2);
+    CHECK(particles.definitions()[1].wrap == 0);
 }
 
 TEST_CASE("M2: a batch's texture transform moves, then scales, then turns about the middle") {
