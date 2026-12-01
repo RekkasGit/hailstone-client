@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <system_error>
 
 #include "assets/character.h"
 #include "assets/model_points.h"
@@ -319,6 +320,14 @@ int run_model_viewer(const ModelViewerOptions& opts) {
             std::filesystem::path prev = opts.screenshot; // the real frame before the in-between one
             prev.replace_filename(prev.stem().string() + "_prev" + prev.extension().string());
             vk.request_screenshot(prev);
+        }
+        // --record: this frame into the folder (each waits for the GPU, so the run is slower).
+        if (auto path = record_frame_path(std::filesystem::path(opts.record), frame, opts.record_every)) {
+            if (frame == 0) {
+                std::error_code ec;
+                std::filesystem::create_directories(path->parent_path(), ec);
+            }
+            vk.request_screenshot(*path, static_cast<std::uint32_t>(std::max(0, opts.record_width)));
         }
         if (!opts.screenshot.empty() && opts.frames && frame == opts.frames - 1) {
             vk.screenshot_generated(opts.screenshot_generated);

@@ -369,6 +369,9 @@ void usage() {
         "                     this run, display.vsync off)\n"
         "  --frame-dt S       the viewer's clock moves S seconds each frame, not with the wall clock (screenshots\n"
         "                     that match from run to run: the wind, water and sky at the same moment)\n"
+        "  --record DIR       model viewer: save each frame as DIR/frame_00000.png ... (--record-every N: every\n"
+        "                     Nth; --record-width W: frames wider shrunk by a whole factor to fit, quicker to\n"
+        "                     save); with --frame-dt and --frames, a clip to make a video of (ffmpeg)\n"
         "  --fly X Y Z        viewer: the camera flies X Y Z units a second (with --frame-dt, frame N of one run\n"
         "                     and N+1 of another are two frames of the flight: flicker in motion)\n"
         "  --pan D            viewer: the camera turns D degrees a second (positive to the left; with --frame-dt,\n"
@@ -693,6 +696,15 @@ Options parse_args(int argc, char** argv) {
         } else if (arg("--frame-dt")) {
             need(1);
             o.frame_dt = std::strtof(argv[++i], nullptr);
+        } else if (arg("--record")) {
+            need(1);
+            o.model.record = argv[++i];
+        } else if (arg("--record-every")) {
+            need(1);
+            o.model.record_every = std::max(1, std::atoi(argv[++i]));
+        } else if (arg("--record-width")) {
+            need(1);
+            o.model.record_width = std::max(0, std::atoi(argv[++i]));
         } else if (arg("--orbit")) {
             need(1);
             o.model.orbit = std::strtof(argv[++i], nullptr);
