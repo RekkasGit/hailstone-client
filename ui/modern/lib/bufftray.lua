@@ -632,7 +632,9 @@ local function drawIcon(b, parts, c, s, x, y, icon, warning, ring, d)
     lineBox(x, y, icon, icon, C.borderHi, a, r, s)
   else
     local tex, u0, v0, u1, v1 = iconArt(b)
-    local faded = a * (c.legacy and (0.2 + 0.8 * (b.fade or 1)) or 1)
+    -- CBuffWindow::OnProcessFrame's fade under 19 s (hs.BuffSlot's fade, 1 for a bard's own short song), in every
+    -- layout: a draft or preset changes the tray's looks, not this RoF2 cue
+    local faded = a * (0.2 + 0.8 * (b.fade or 1))
     local options = d.icon
     options.alpha, options.wellAlpha, options.radius = faded, a, c.iconRadius
     T.Icon(x, y, icon, s, tex, u0, v0, u1, v1, nil, options)

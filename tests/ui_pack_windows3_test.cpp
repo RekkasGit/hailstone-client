@@ -351,6 +351,70 @@ TEST_CASE("UI packs (modern): Buff and Song labels expand only the template toke
     CHECK(s.lua.load_status().errors.empty());
 }
 
+// CBuffWindow::OnProcessFrame fades a buff under 19 s; an applied draft or preset keeps that cue.
+TEST_CASE("UI packs (modern): Buff and Song icons fade under 19 s in the stock layout and in a preset") {
+    test::ScratchDir scratch("ui_pack_buff_song_fade");
+    const auto dir = scratch.path();
+    const auto src = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    fs::create_directories(dir / "game");
+    fs::copy(src, dir / "modern", fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    Session s(dir, "modern");
+    s.lua.set_entry_scripts({"buffs.lua", "songs.lua"});
+    s.frames(2);
+    auto run = [&](const char* code) {
+        INFO(std::string(code));
+        lua_State* lua = s.lua.state();
+        const int rc = luaL_dostring(lua, code);
+        INFO(std::string(rc == LUA_OK ? "" : lua_tostring(lua, -1)));
+        REQUIRE(rc == LUA_OK);
+    };
+    lua_pushlightuserdata(s.lua.state(), &s);
+    lua_setglobal(s.lua.state(), "buffFadeTexture");
+    run(R"lua(
+        local Tray = dofile('lib/bufftray.lua')
+        local C = dofile('lib/buffconfig.lua')
+        local window = C.Windows[1]
+        local stock = C.Live(window)
+        assert(stock.legacy)
+        buffFadeTest = { cfg = stock, alphas = {} }
+        local test = buffFadeTest
+        -- the icon's art is drawn with the tray's opacity times the fade (its alpha, the image's last argument)
+        local image = ui.DrawImage
+        ui.DrawImage = function(tex, ...)
+            if tex == buffFadeTexture then test.alphas[#test.alphas + 1] = select(12, ...) end
+            return image(tex, ...)
+        end
+        local items = { { slot = 1, name = 'Guard', ms = 9000, good = true, totalMs = 32000, fade = 0.5,
+                          tex = buffFadeTexture, u0 = 0, v0 = 0, u1 = 1, v1 = 1 } }
+        ui.window('Buff fade fixture', function()
+            test.alphas = {}
+            ui.SetNextWindowSize(800, 200)
+            ui.Begin('Buff fade fixture')
+            local x, y = ui.GetCursorScreenPos()
+            Tray.Preview(window, test.cfg, items, x, y, 700, 150)
+            ui.End()
+        end)
+        function checkBuffFade(fade)
+            local expected = C.Normalize(window, test.cfg).opacity / 100 * fade
+            assert(#test.alphas >= 1, 'no icon drawn')
+            for _, a in ipairs(test.alphas) do
+                assert(math.abs(a - expected) < 1e-6, ('alpha %.4f, expected %.4f'):format(a, expected))
+            end
+        end
+        function useBuffPreset(name) test.cfg = C.Preset(window, name) end
+    )lua");
+    s.frames(2);
+    run("checkBuffFade(0.6); useBuffPreset('Numbered Spell List')"); // 0.2 + 0.8 * 0.5
+    s.frames(2);
+    run("checkBuffFade(0.6); useBuffPreset('Full-Width Countdown')");
+    s.frames(2);
+    run("checkBuffFade(0.6)");
+    CHECK(s.lua.load_status().errors.empty());
+}
+
 TEST_CASE("UI packs: server shroud catalogs and storage draw in both packs") {
     for (const char* pack : {"modern", "gamepad"}) {
         CAPTURE(pack);
