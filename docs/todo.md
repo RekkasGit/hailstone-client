@@ -842,12 +842,13 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] Static M2 models (versions 264 and 272) as zone object replacements (`.m2`, `.m2ref`), and added objects with no collision (`placements.txt`); their textures from the archives or beside them; `mpqdump model`.
 - [ ] M2: layers over the base layer, the modulate blends, texture and colour animation; the chunked kind (MD21) when there are files to check it against.
 - [ ] WMO models.
-- [x] Item models: weapons and shields from `items/IT<n>.m2ref` (an extension hook, `assets/item_model_hooks.h`), held, on the ground and in the item preview; `kind` for the shield point and the hit sounds; `roll`, `tilt`, `offset`.
+- [x] Item models: weapons and shields from `m2/eq_item_model_overrides.txt` (`[model <n>]` blocks; an extension hook, `assets/item_model_hooks.h`), held, on the ground and in the item preview; `kind` for the shield point and the hit sounds; `roll`, `tilt`, `offset`; each model read once a pack (`has_item` no longer reads it).
+- [ ] Item glows: `item_visual` (ItemVisuals and ItemVisualEffects from the archive folder) and `effect<0-4>_m2model`, read and checked but not drawn; they need the M2's attachments and an effect run on the held item. Then `m2items`, a tool that writes `eq_item_model_overrides.txt` from the archives' Item, ItemDisplayInfo and ItemVisuals tables.
 - [ ] Item models: check against a server, an item with `idfile` IT1000000000 on a stock RoF2 client and on Hailstone (docs/unknowns.md).
 - [x] M2 animation: sequences, global sequences, bones and their tracks, `.anim` files; sampling and posing as the 3.3.5a client does (`m2_pose`).
 - [ ] M2 animation: billboard bones, blending between sequences, the other tracks (colours, transparency, texture transforms).
 - [x] M2 particle emitters and ribbons read; plane, sphere and point emitters run over time (`M2EmitterRun`).
-- [x] M2 particles drawn as an EQ spell effect's cast or impact stage (`effects/spells.txt`; the hook `game/effect_hooks.h`).
+- [x] M2 particles drawn as an EQ spell effect's cast or impact stage (`m2/spells.txt`; the hook `game/effect_hooks.h`).
 - [x] M2 spell effects draw the model's animated mesh too: bones, batch colours, transparencies and texture transforms.
 - [ ] M2 spell effects: the missile stage, the modulating blends, the spell particle density and opacity settings.
 - [ ] M2 particles: spline emitters, particles drawn as models, child emitters, ground placement; ribbons run and drawn.

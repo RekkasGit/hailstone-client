@@ -33,6 +33,17 @@ std::optional<ExtraItemModel> find_extra_item_model(std::uint32_t number) {
     return std::nullopt;
 }
 
+bool has_extra_item_model(std::uint32_t number) {
+    for (const ItemModelSource& s : sources().entries()) {
+        try {
+            if (s.has ? s.has(number) : s.find(number).has_value()) return true;
+        } catch (const std::exception& e) {
+            log::warn("IT{}: an extension's item model failed: {}", number, e.what());
+        }
+    }
+    return false;
+}
+
 std::optional<std::vector<std::byte>> read_extra_item_file(std::string_view name) {
     for (const ItemModelSource& s : sources().entries()) {
         if (!s.read_file) continue;

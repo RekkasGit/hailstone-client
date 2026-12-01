@@ -40,6 +40,8 @@ struct ItemModelSource {
     // How IT<number> is held; Default when the source has no say. May be null. Called on every hit and swing sound,
     // so it should be cheap.
     HeldKind (*held_kind)(std::uint32_t number) = nullptr;
+    // Whether find would give a model for IT<number>, without making a copy of it. May be null (find is asked).
+    bool (*has)(std::uint32_t number) = nullptr;
 };
 
 // Adds `source` for every later lookup; false when its find is null or 8 are registered.
@@ -50,6 +52,8 @@ void truncate_item_model_sources_for_tests(std::size_t count);
 
 // The first source's model for IT<number>, or nullopt. A source that throws is logged and skipped.
 std::optional<ExtraItemModel> find_extra_item_model(std::uint32_t number);
+// Whether find_extra_item_model would give one.
+bool has_extra_item_model(std::uint32_t number);
 // The first source's file of that name, or nullopt.
 std::optional<std::vector<std::byte>> read_extra_item_file(std::string_view name);
 // The first source's kind other than Default, else Default.

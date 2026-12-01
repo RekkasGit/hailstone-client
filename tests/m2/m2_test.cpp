@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -21,6 +22,7 @@
 #include "assets/m2/m2.h"
 #include "assets/m2/m2_models.h"
 #include "assets/m2/m2_particles.h"
+#include "assets/m2/override_text.h"
 #include "assets/model_overrides.h"
 #include "assets/mpq/mpq_archive_set.h"
 #include "assets/texture_overrides.h"
@@ -525,26 +527,145 @@ TEST_CASE("M2: an .m2ref's roll, tilt, offset and kind") {
     CHECK(mesh.vertices[1].position.z == doctest::Approx(0.0f).epsilon(1e-5));
 }
 
-TEST_CASE("M2: item models from the pack's items folder: the mesh, its textures and how it is held") {
-    REQUIRE(register_m2_models());
-    CHECK(m2_item_number("IT1000000000.m2ref") == 1000000000u);
-    CHECK(m2_item_number("it63.M2") == 63u);
-    CHECK(m2_item_number("IT63.glb") == 0u);
-    CHECK(m2_item_number("IT.m2") == 0u);
-    CHECK(m2_item_number("IT6x.m2") == 0u);
-    CHECK(m2_item_number("IT99999999999.m2") == 0u); // past 32 bits
-    CHECK(m2_item_number("sword.m2") == 0u);
+TEST_CASE("M2: override files: [kind number] blocks of key = value lines") {
+    std::vector<std::string> problems;
+    const auto blocks = parse_override_blocks("# a comment\n"
+                                              "stray = 1\n"
+                                              "[Model 63]   # a comment after a header\n"
+                                              "  M2Model = Sword.m2  \n"
+                                              "\n"
+                                              "no equals sign\n"
+                                              "[model 0]\n"
+                                              "skipped = yes\n"
+                                              "[model x]\n"
+                                              "[model 2147483648]\n"
+                                              "[model 5\n"
+                                              "[spell 2345]\n"
+                                              "cast_m2model =\n"
+                                              "[model 63]\n"
+                                              "kind = blade\n",
+                                              &problems);
+    REQUIRE(blocks.size() == 2);
+    CHECK(blocks[0].kind == "spell");
+    CHECK(blocks[0].number == 2345);
+    REQUIRE(blocks[0].keys.size() == 1);
+    CHECK(blocks[0].keys[0].key == "cast_m2model");
+    CHECK(blocks[0].keys[0].value.empty());
+    // The header given again: the later block is kept, the earlier one's keys go with it.
+    CHECK(blocks[1].kind == "model");
+    CHECK(blocks[1].number == 63);
+    CHECK(blocks[1].line == 14);
+    REQUIRE(blocks[1].keys.size() == 1);
+    CHECK(blocks[1].keys[0].key == "kind");
+    CHECK(blocks[1].keys[0].line == 15);
+    REQUIRE(problems.size() == 7);
+    CHECK(problems[0].starts_with("line 2: a line before"));
+    CHECK(problems[1].starts_with("line 6: not key = value"));
+    CHECK(problems[2].starts_with("line 7: a header")); // 0
+    CHECK(problems[3].starts_with("line 9: a header"));  // x
+    CHECK(problems[4].starts_with("line 10: a header")); // past 32 bits
+    CHECK(problems[5].starts_with("line 11: a header")); // no ]
+    CHECK(problems[6].starts_with("line 14: [model 63] is given again, at line 3"));
 
+    CHECK(override_vec3(" 1 -2.5  3 ") == glm::vec3(1.0f, -2.5f, 3.0f));
+    CHECK_FALSE(override_vec3("1 2"));
+    CHECK_FALSE(override_vec3("1 2 3x"));
+    CHECK(override_float("2.5") == 2.5f);
+    CHECK_FALSE(override_float("2.5m"));
+    CHECK_FALSE(override_float("nan"));
+    CHECK(override_number("2147483647") == 2147483647);
+    CHECK_FALSE(override_number("0"));
+    CHECK_FALSE(override_number("-3"));
+    CHECK(override_yes_no("Yes") == true);
+    CHECK(override_yes_no("off") == false);
+    CHECK_FALSE(override_yes_no("maybe"));
+}
+
+TEST_CASE("M2: eq_item_model_overrides.txt: every key, the glow slots, and the blocks left out") {
+    std::vector<std::string> problems;
+    const auto models = parse_eq_item_model_overrides("[model 1000012345]\n"
+                                                 "m2model = Item\\Sword.m2\n"
+                                                 "m2texture = Item\\Sword.blp\n"
+                                                 "kind = Shield\n"
+                                                 "scale = 2\n"
+                                                 "turn = 90\n"
+                                                 "roll = -10\n"
+                                                 "tilt = 5\n"
+                                                 "offset = 1 2 3\n"
+                                                 "item_visual = 156\n"
+                                                 "effect0_m2model = Spells\\Glow.m2\n"
+                                                 "effect0_scale = 1.5\n"
+                                                 "effect4_m2model = none\n"
+                                                 "colour = red\n"
+                                                 "[model 63]\n"
+                                                 "effect1_m2model = Spells\\Spark.m2\n"
+                                                 "[model 1000000000]\n" // a pack's own number needs a model
+                                                 "kind = blade\n"
+                                                 "[model 64]\n"
+                                                 "scale = -1\n"
+                                                 "[model 65]\n"
+                                                 "effect5_m2model = Spells\\Glow.m2\n"
+                                                 "kind = sword\n"
+                                                 "[spell 2345]\n",
+                                                 &problems);
+    REQUIRE(models.size() == 2);
+    const EqItemModelOverride& sword = models[0];
+    CHECK(sword.number == 1000012345);
+    CHECK(sword.m2model == "Item\\Sword.m2");
+    CHECK(sword.m2texture == "Item\\Sword.blp");
+    CHECK(sword.kind == HeldKind::Shield);
+    CHECK(sword.scale == 2.0f);
+    CHECK(sword.turn == 90.0f);
+    CHECK(sword.roll == -10.0f);
+    CHECK(sword.tilt == 5.0f);
+    CHECK(sword.offset == glm::vec3(1.0f, 2.0f, 3.0f));
+    CHECK(sword.item_visual == 156);
+    CHECK(sword.effects[0].m2model == "Spells\\Glow.m2");
+    CHECK(sword.effects[0].scale == 1.5f);
+    CHECK(sword.effects[4].m2model == "none");
+    CHECK(sword.effects[1].m2model.empty());
+    CHECK_FALSE(sword.effects[1].scale);
+    // A low number without a model: the game's model is kept, with the glow.
+    CHECK(models[1].number == 63);
+    CHECK(models[1].m2model.empty());
+    CHECK(models[1].effects[1].m2model == "Spells\\Spark.m2");
+    CHECK(models[1].kind == HeldKind::Default);
+
+    REQUIRE(problems.size() == 6);
+    CHECK(problems[0].find("unknown key colour") != std::string::npos);
+    CHECK(problems[1].find("[model 1000000000]: from 1000000000 up a model needs m2model") != std::string::npos);
+    CHECK(problems[2].find("[model 64] scale") != std::string::npos);
+    CHECK(problems[3].find("unknown key effect5_m2model") != std::string::npos);
+    CHECK(problems[4].find("[model 65] kind") != std::string::npos);
+    CHECK(problems[5].find("[spell 2345] is not a [model <n>] block") != std::string::npos);
+}
+
+TEST_CASE("M2: item models from m2/eq_item_model_overrides.txt: the mesh, its textures and how it is held") {
+    REQUIRE(register_m2_models());
     test::ScratchDir dir("m2_items");
-    const auto items = dir.path() / "Items"; // any case
+    const auto items = dir.path() / "M2"; // any case
     write_bytes(items / "sword.m2", make_m2(crate()));
     write_bytes(items / "sword00.skin", crate_skin({batch(0, 0, 0)}));
+    write_bytes(items / "Weapons" / "axe.m2", make_m2(crate()));
+    write_bytes(items / "Weapons" / "axe00.skin", crate_skin({batch(0, 0, 0)}));
     write_bytes(items / "crate.blp", test::mpq_bytes("BLP2 item texture"));
-    write_text(items / "IT1000000000.m2ref", "file = sword.m2\nscale = 2\nkind = blade\n");
-    write_text(items / "it1000000001.M2REF", "file = sword.m2\nkind = shield\n");
-    write_bytes(items / "IT1000000002.m2", make_m2(crate()));
-    write_bytes(items / "IT100000000200.skin", crate_skin({batch(0, 0, 0)}));
-    write_text(items / "IT1000000003.m2ref", "file = missing.m2\n");
+    // The folder of before, with a file of before: no longer read (logged).
+    write_bytes(dir.path() / "items" / "sword.m2", make_m2(crate()));
+    write_bytes(dir.path() / "items" / "sword00.skin", crate_skin({batch(0, 0, 0)}));
+    write_text(dir.path() / "items" / "IT63.m2ref", "file = sword.m2\nkind = shield\n");
+    write_text(items / "EQ_Item_Model_Overrides.TXT", "[model 1000000000]\n"
+                                                "m2model = sword.m2\n"
+                                                "scale = 2\n"
+                                                "kind = blade\n"
+                                                "[model 1000000001]\n"
+                                                "m2model = SWORD.M2\n" // a file of m2/ in any case
+                                                "kind = shield\n"
+                                                "[model 1000000002]\n"
+                                                "m2model = Weapons/axe.m2\n" // a path under m2/
+                                                "[model 1000000003]\n"
+                                                "m2model = missing.m2\n"
+                                                "[model 64]\n" // a glow on the game's own model only
+                                                "effect0_m2model = sword.m2\n");
 
     texture_overrides().set_folder(dir.path());
     const auto blade = find_extra_item_model(1000000000u);
@@ -553,10 +674,21 @@ TEST_CASE("M2: item models from the pack's items folder: the mesh, its textures 
     CHECK(blade->mesh.front_ccw);
     CHECK(blade->mesh.indices.size() == 6);
     CHECK(blade->mesh.vertices[1].position.x == doctest::Approx(2.0f)); // scaled
-    CHECK(find_extra_item_model(1000000002u)); // a loose .m2 with its skin
+    CHECK(find_extra_item_model(1000000001u));
+    CHECK(find_extra_item_model(1000000002u));
     CHECK_FALSE(find_extra_item_model(1000000003u)); // its model is missing: logged, nothing
     CHECK_FALSE(find_extra_item_model(1000000004u));
-    // The texture the model names, from the file of that name in items/.
+    CHECK_FALSE(find_extra_item_model(63u));         // only an items/IT63.m2ref
+    CHECK_FALSE(find_extra_item_model(64u));         // no m2model: the game's model is kept
+    CHECK(has_extra_item_model(1000000000u));
+    CHECK_FALSE(has_extra_item_model(1000000003u));
+    CHECK_FALSE(has_extra_item_model(64u));
+    // Each model is read once for the pack: gone from the folder, it is still there until the pack is set again.
+    std::filesystem::remove(items / "sword.m2");
+    CHECK(has_extra_item_model(1000000000u));
+    CHECK(find_extra_item_model(1000000001u));
+    write_bytes(items / "sword.m2", make_m2(crate()));
+    // The texture the model names, from the file of that name in m2/.
     CHECK(read_extra_item_file("World\\Crates\\Crate.blp") == test::mpq_bytes("BLP2 item texture"));
     CHECK_FALSE(read_extra_item_file("World\\Crates\\Other.blp"));
 
@@ -569,6 +701,7 @@ TEST_CASE("M2: item models from the pack's items folder: the mesh, its textures 
     CHECK(game::held_type(1000000002u) == 1);
     CHECK(game::held_type(5u) == 2);
     CHECK(game::is_shield_model(200u, nullptr));
+    CHECK_FALSE(game::is_shield_model(63u, nullptr)); // the IT63.m2ref's kind is not read either
 
     // The character library holds it as an item model of that number, its texture read through the source.
     CharacterLibrary lib;
@@ -582,7 +715,7 @@ TEST_CASE("M2: item models from the pack's items folder: the mesh, its textures 
     CHECK_FALSE(lib.item_mesh(1000000004u));
     CHECK_FALSE(lib.has_item(1000000004u));
     // A low number is a replacement of the game's model of it.
-    write_text(items / "IT63.m2ref", "file = sword.m2\nkind = shield\n");
+    write_text(items / "EQ_Item_Model_Overrides.TXT", "[model 63]\nm2model = sword.m2\nkind = shield\n");
     texture_overrides().set_folder({});
     texture_overrides().set_folder(dir.path());
     CharacterLibrary replaced;
@@ -590,12 +723,12 @@ TEST_CASE("M2: item models from the pack's items folder: the mesh, its textures 
     REQUIRE(replaced.item_mesh(63u));
     CHECK(replaced.item_mesh(63u)->eqg);
     CHECK(game::is_shield_model(63u, nullptr));
+    CHECK_FALSE(find_extra_item_model(1000000000u)); // the file was read again
 
-
-    // Another pack (here none): the folder is read again, and nothing is supplied.
+    // Another pack (here none): nothing is supplied.
     texture_overrides().set_folder({});
-    CHECK_FALSE(find_extra_item_model(1000000000u));
-    CHECK(extra_held_kind(1000000001u) == HeldKind::Default);
+    CHECK_FALSE(find_extra_item_model(63u));
+    CHECK(extra_held_kind(63u) == HeldKind::Default);
     CHECK_FALSE(game::is_shield_model(1000000001u, nullptr));
 }
 
@@ -1343,7 +1476,7 @@ TEST_CASE("M2: a model whose particle emitters do not read keeps the rest") {
     CHECK(m->vertices.size() == 7);
 }
 
-TEST_CASE("M2 spell effects: effects/spells.txt") {
+TEST_CASE("M2 spell effects: m2/spells.txt") {
     std::vector<std::string> problems;
     const auto entries = game::parse_m2_effects("# effect stage model scale seconds keep\n"
                                                 "13 cast Spells\\Holy_Precast.m2\n"
@@ -1412,9 +1545,9 @@ TEST_CASE("M2 spell effects: a model's emitters run as an effect's layers, and t
     CHECK(frames <= 12);
     CHECK_FALSE(game::make_m2_effect(std::make_shared<const M2Model>(read_m2(make_m2(crate())).value()), nullptr, 1, 1));
 
-    // The pack: effects/spells.txt names a loose model, whose texture is beside it.
+    // The pack: m2/spells.txt names a loose model, whose texture is beside it.
     test::ScratchDir dir("m2_effects");
-    const auto effects = dir.path() / "Effects";
+    const auto effects = dir.path() / "M2"; // any case
     write_bytes(effects / "glow.m2", b);
     write_bytes(effects / "crate.blp", test::mpq_bytes("BLP2 effect texture"));
     write_text(effects / "SPELLS.TXT", "40 impact Spells\\Glow.m2 1 0 keep\n41 cast missing.m2\n");

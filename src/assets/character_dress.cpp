@@ -131,8 +131,10 @@ std::string appearance_key(const CharacterModel& m, const game::Appearance& a) {
 
 bool CharacterLibrary::has_item(std::uint32_t number) const {
     if (number == 0) return false;
-    if (number >= kFirstExtraItemModel) return find_extra_item_model(number).has_value();
-    return find_extra_item_model(number).has_value() || actors().contains("IT" + std::to_string(number));
+    // has_extra_item_model: the source says, without a copy of the model being made (the M2 source reads each model
+    // once a pack).
+    if (number >= kFirstExtraItemModel) return has_extra_item_model(number);
+    return has_extra_item_model(number) || actors().contains("IT" + std::to_string(number));
 }
 
 std::optional<CharacterLibrary::ItemMesh> CharacterLibrary::actor_mesh(const std::string& code) const {

@@ -3,13 +3,13 @@
 // M2 spell effects (docs/m2wmo.md "Spell effects"), for the M2/WMO extension: an M2 model played as an EQ spell
 // effect's stage (game/effect_hooks.h): its animated mesh and its particle emitters, as its first sequence plays.
 //
-// In the texture pack's effects/ folder, spells.txt, one line a stage, '#' starting a comment:
+// In the texture pack's m2/ folder, spells.txt, one line a stage, '#' starting a comment:
 //   <effect> <stage> <model> [scale [seconds [keep]]]
 // effect: the number a spell's record names (spellsnew.eff's); stage: cast or impact; model: an M2 in the archive
-// folder (hailstone.ini assets.mpq), else a file of that name in effects/; scale: its size in the zone (1 when not
+// folder (hailstone.ini assets.mpq), else a file of that name in m2/; scale: its size in the zone (1 when not
 // given); seconds: how long it emits (0 or not given: its first sequence's length, at least a second); keep: the
 // game's own emitters of the stage play too (without it the M2 takes their place). Its textures are read as a zone's
-// models' are: the archive folder, else a file of that name in effects/.
+// models' are: the archive folder, else a file of that name in m2/.
 
 #include <cstdint>
 #include <memory>
@@ -43,7 +43,7 @@ std::vector<M2EffectEntry> parse_m2_effects(std::string_view text, std::vector<s
 std::unique_ptr<EffectRun> make_m2_effect(std::shared_ptr<const assets::M2Model> model,
                                           std::shared_ptr<const assets::M2Skin> skin, float scale, float seconds);
 
-// The effect source (game/effect_hooks.h): the entry of the pack's effects/spells.txt for the stage, its model read
+// The effect source (game/effect_hooks.h): the entry of the pack's m2/spells.txt for the stage, its model read
 // once for each pack; its textures.
 std::unique_ptr<EffectRun> m2_spell_effect(std::uint32_t effect, EffectStage stage, bool& replaces);
 std::optional<std::vector<std::byte>> m2_effect_texture(std::string_view name);

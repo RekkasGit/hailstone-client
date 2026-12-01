@@ -226,7 +226,7 @@ private:
     std::vector<assets::M2EmitterRun> runs_;
 };
 
-// The pack's effects/ folder and spells.txt, and the models read, made again each time the pack is set.
+// The pack's m2/ folder and spells.txt, and the models read, made again each time the pack is set.
 struct Index {
     std::uint64_t generation = 0;
     std::optional<std::filesystem::path> folder;
@@ -248,15 +248,21 @@ std::shared_ptr<Index> index() {
     auto index = std::make_shared<Index>();
     index->generation = generation;
     const std::filesystem::path pack = assets::texture_overrides().folder();
-    if (!pack.empty()) index->folder = folder_in(pack, "effects");
+    if (!pack.empty()) {
+        index->folder = folder_in(pack, "m2");
+        // The folder of before: no longer read.
+        if (folder_in(pack, "effects"))
+            log::warn("the texture pack's effects/ folder is not read; M2 spell effects are in its m2/ folder "
+                      "(docs/m2wmo.md \"Spell effects\")");
+    }
     if (index->folder)
         if (auto list = file_in(*index->folder, "spells.txt"))
             if (const auto bytes = read_file(*list)) {
                 std::vector<std::string> problems;
                 index->entries = parse_m2_effects(
                     std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()), &problems);
-                for (const auto& p : problems) log::warn("effects/spells.txt: {}", p);
-                log::info("effects/spells.txt: {} M2 spell effect stages", index->entries.size());
+                for (const auto& p : problems) log::warn("m2/spells.txt: {}", p);
+                log::info("m2/spells.txt: {} M2 spell effect stages", index->entries.size());
             }
     index_now = index;
     return index;
@@ -275,7 +281,7 @@ Index::Loaded model_of(Index& index, const std::string& name) {
     std::optional<std::filesystem::path> loose;
     if (archives) bytes = archives->read(name);
     if (!bytes && index.folder && (loose = file_in(*index.folder, base_name(name)))) bytes = read_file(*loose);
-    std::string why = "not in the archive folder or effects/";
+    std::string why = "not in the archive folder or m2/";
     if (bytes) {
         if (auto m = assets::read_m2(*bytes, &why)) {
             if (!m->sequences.empty() && !m->sequences[0].in_model()) {

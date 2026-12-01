@@ -13,6 +13,7 @@
 
 #include "assets/gltf_mesh.h"
 #include "assets/m2/m2.h"
+#include "assets/m2/override_text.h"
 #include "assets/mpq/mpq_archive_set.h"
 #include "assets/texture_overrides.h"
 #include "assets/zone_hooks.h"
@@ -164,19 +165,21 @@ std::optional<Mesh> load_m2ref_mesh(const std::filesystem::path& path, std::stri
     return mesh;
 }
 
-// The items/ folder of the texture pack, indexed: IT<n>.m2ref and IT<n>.m2 by number, with each .m2ref's kind.
+// The pack's m2/eq_item_model_overrides.txt, read: its blocks by number, and each model once it is asked for.
 struct ItemIndex {
     std::uint64_t generation = 0; // the pack's (TextureOverrides::generation) it was made for
     std::optional<std::filesystem::path> folder;
-    std::map<std::uint32_t, std::filesystem::path> files;
-    std::map<std::uint32_t, HeldKind> kinds;
+    std::map<std::uint32_t, EqItemModelOverride> entries;
+
+    // The models read so far for this pack: each number's mesh, or null when it could not be read (logged once).
+    mutable std::mutex meshes_mutex;
+    mutable std::map<std::uint32_t, std::shared_ptr<const Mesh>> meshes;
 };
 
 std::mutex item_index_mutex;
 std::shared_ptr<const ItemIndex> item_index_now;
 
 // The index for the pack in use, made again each time the pack is set (TextureOverrides::generation).
-
 std::shared_ptr<const ItemIndex> item_index() {
     const std::uint64_t generation = texture_overrides().generation();
     std::lock_guard lock(item_index_mutex);
@@ -185,34 +188,90 @@ std::shared_ptr<const ItemIndex> item_index() {
     auto index = std::make_shared<ItemIndex>();
     index->generation = generation;
 
-    if (!pack.empty()) index->folder = folder_in(pack, "items");
+    if (!pack.empty()) {
+        index->folder = folder_in(pack, "m2");
+        // The folder of before, with its IT<n>.m2ref files: no longer read.
+        if (folder_in(pack, "items"))
+            log::warn("the texture pack's items/ folder is not read; item models are [model <n>] blocks of "
+                      "m2/eq_item_model_overrides.txt (docs/m2wmo.md \"Item models\")");
+    }
     if (index->folder) {
-        std::error_code ec;
-        for (std::filesystem::directory_iterator it(*index->folder, ec), end; !ec && it != end; it.increment(ec)) {
-            if (!it->is_regular_file(ec)) continue;
-            const std::string name = path_utf8(it->path().filename());
-            const std::uint32_t n = m2_item_number(name);
-            if (n == 0) continue;
-            const bool ref = lower(name).ends_with(".m2ref");
-            // An .m2ref is the one used when both are there: it says how the .m2 is placed.
-            auto [slot, fresh] = index->files.try_emplace(n, it->path());
-            if (!fresh && ref) slot->second = it->path();
-            if (!ref) continue;
-            if (const auto bytes = read_file(it->path())) {
-                std::string why;
-                if (const auto parsed = parse_m2ref(as_text(*bytes), &why)) {
-                    if (parsed->kind != HeldKind::Default) index->kinds[n] = parsed->kind;
-                } else {
-                    log::warn("items/{}: {}", name, why);
-                }
+        if (const auto list = file_in(*index->folder, "eq_item_model_overrides.txt")) {
+            if (const auto bytes = read_file(*list)) {
+                std::vector<std::string> problems;
+                for (EqItemModelOverride& o : parse_eq_item_model_overrides(as_text(*bytes), &problems))
+                    index->entries[static_cast<std::uint32_t>(o.number)] = std::move(o);
+                for (const std::string& p : problems) log::warn("m2/eq_item_model_overrides.txt: {}", p);
+            } else {
+                log::warn("m2/eq_item_model_overrides.txt cannot be read");
             }
         }
-        log::info("items/: {} item models", index->files.size());
+        log::info("m2/eq_item_model_overrides.txt: {} item models", index->entries.size());
     }
     item_index_now = index;
     return index;
 }
 
+// The mesh of `o`, placed, its texture in the replaceable slots; nullopt with `error` set when it cannot be read.
+std::optional<Mesh> override_mesh(const EqItemModelOverride& o, const std::optional<std::filesystem::path>& folder,
+                                  std::string* error) {
+    // A name in the archive folder, else a file in m2/: by its name in any case, else as a path under it.
+    if (const auto archives = mpq_archives()) {
+        std::optional<std::vector<std::byte>> m2;
+        try {
+            m2 = archives->read(o.m2model);
+        } catch (const std::exception& e) {
+            log::warn("m2/eq_item_model_overrides.txt: {}: {}", o.m2model, e.what());
+        }
+        if (m2) return mesh_of(*m2, archives->read(m2_skin_name(o.m2model)), o.m2model, error, o.m2texture);
+    }
+    std::optional<std::filesystem::path> path;
+    if (folder) {
+        path = file_in(*folder, o.m2model);
+        if (!path) {
+            const std::u8string utf8(o.m2model.begin(), o.m2model.end());
+            std::filesystem::path relative(utf8);
+            if (!relative.is_absolute() && !relative.has_root_name()) {
+                std::error_code ec;
+                if (std::filesystem::is_regular_file(*folder / relative, ec)) path = *folder / relative;
+            }
+        }
+    }
+    if (!path) {
+        if (error) *error = "neither the archive folder nor m2/ has " + o.m2model;
+        return std::nullopt;
+    }
+    return load_m2_mesh(*path, error, o.m2texture);
+}
+
+// The mesh of IT<number>, read once for the pack; null when the pack has none for it or it does not read.
+std::shared_ptr<const Mesh> item_mesh_of(std::uint32_t number) {
+    const auto index = item_index();
+    const auto it = index->entries.find(number);
+    if (it == index->entries.end() || it->second.m2model.empty()) return nullptr;
+    {
+        std::lock_guard lock(index->meshes_mutex);
+        if (const auto m = index->meshes.find(number); m != index->meshes.end()) return m->second;
+    }
+    // Read outside the lock: two threads may both read it, and the first one kept is used.
+    std::string why;
+    std::shared_ptr<const Mesh> made;
+    if (auto mesh = override_mesh(it->second, index->folder, &why)) {
+        M2Ref place;
+        place.scale = it->second.scale;
+        place.turn = it->second.turn;
+        place.roll = it->second.roll;
+        place.tilt = it->second.tilt;
+        place.offset = it->second.offset;
+        place_by_ref(*mesh, place);
+        mesh->name = "IT" + std::to_string(number);
+        made = std::make_shared<const Mesh>(std::move(*mesh));
+    }
+    std::lock_guard lock(index->meshes_mutex);
+    const auto [slot, fresh] = index->meshes.try_emplace(number, made);
+    if (fresh && !made) log::warn("m2/eq_item_model_overrides.txt: [model {}]: {}", number, why);
+    return slot->second;
+}
 
 } // namespace
 
@@ -271,6 +330,77 @@ std::optional<M2Ref> parse_m2ref(std::string_view text, std::string* error) {
         return std::nullopt;
     }
     return ref;
+}
+
+std::vector<EqItemModelOverride> parse_eq_item_model_overrides(std::string_view text, std::vector<std::string>* problems) {
+    std::vector<EqItemModelOverride> out;
+    auto problem = [&](std::size_t line, const std::string& why) {
+        if (problems) problems->push_back("line " + std::to_string(line) + ": " + why);
+    };
+    for (const OverrideBlock& block : parse_override_blocks(text, problems)) {
+        const std::string name = "[" + block.kind + " " + std::to_string(block.number) + "]";
+        if (block.kind != "model") {
+            problem(block.line, name + " is not a [model <n>] block; skipped");
+            continue;
+        }
+        EqItemModelOverride o;
+        o.number = block.number;
+        bool ok = true;
+        auto bad = [&](const OverrideKey& k, const std::string& why) {
+            problem(k.line, name + " " + k.key + ": " + why + "; the block is left out");
+            ok = false;
+        };
+        for (const OverrideKey& k : block.keys) {
+            const std::string& key = k.key;
+            if (key == "m2model") {
+                o.m2model = k.value;
+            } else if (key == "m2texture") {
+                o.m2texture = k.value;
+            } else if (key == "scale") {
+                const auto v = override_float(k.value);
+                if (!v || *v <= 0.0f) bad(k, "not a positive number");
+                else o.scale = *v;
+            } else if (key == "turn" || key == "roll" || key == "tilt") {
+                const auto v = override_float(k.value);
+                if (!v) bad(k, "not a number");
+                else (key == "turn" ? o.turn : key == "roll" ? o.roll : o.tilt) = *v;
+            } else if (key == "offset") {
+                const auto v = override_vec3(k.value);
+                if (!v) bad(k, "not three numbers (x y z)");
+                else o.offset = *v;
+            } else if (key == "kind") {
+                const std::string v = lower(k.value);
+                if (v == "other") o.kind = HeldKind::Other;
+                else if (v == "blade") o.kind = HeldKind::Blade;
+                else if (v == "shield") o.kind = HeldKind::Shield;
+                else if (v == "whip") o.kind = HeldKind::Whip;
+                else bad(k, "not other, blade, shield or whip");
+            } else if (key == "item_visual") {
+                const auto v = override_number(k.value);
+                if (!v) bad(k, "not a number from 1 to 2147483647");
+                else o.item_visual = *v;
+            } else if (key.size() == 7 + 8 && key.starts_with("effect") && key[6] >= '0' && key[6] <= '4' &&
+                       key.substr(7) == "_m2model") {
+                if (k.value.empty()) bad(k, "no model (a name, or none)");
+                else o.effects[static_cast<std::size_t>(key[6] - '0')].m2model = k.value;
+            } else if (key.size() == 7 + 6 && key.starts_with("effect") && key[6] >= '0' && key[6] <= '4' &&
+                       key.substr(7) == "_scale") {
+                const auto v = override_float(k.value);
+                if (!v || *v <= 0.0f) bad(k, "not a positive number");
+                else o.effects[static_cast<std::size_t>(key[6] - '0')].scale = *v;
+            } else {
+                problem(k.line, name + ": unknown key " + key + "; skipped");
+            }
+        }
+        if (!ok) continue;
+        if (o.m2model.empty() && static_cast<std::uint32_t>(o.number) >= kFirstExtraItemModel) {
+            problem(block.line, name + ": from " + std::to_string(kFirstExtraItemModel) +
+                                    " up a model needs m2model; the block is left out");
+            continue;
+        }
+        out.push_back(std::move(o));
+    }
+    return out;
 }
 
 std::vector<AddedObject> parse_placements(std::string_view text, std::vector<std::string>* problems) {
@@ -340,40 +470,18 @@ void place_by_ref(Mesh& mesh, const M2Ref& ref) {
     }
 }
 
-std::uint32_t m2_item_number(std::string_view file_name) {
-    const std::string name = lower(file_name);
-    std::string_view stem = name;
-    if (stem.ends_with(".m2ref")) stem.remove_suffix(6);
-    else if (stem.ends_with(".m2")) stem.remove_suffix(3);
-    else return 0;
-    if (!stem.starts_with("it") || stem.size() < 3) return 0;
-    stem.remove_prefix(2);
-    std::uint32_t n = 0;
-    const auto [end, ec] = std::from_chars(stem.data(), stem.data() + stem.size(), n);
-    if (ec != std::errc{} || end != stem.data() + stem.size()) return 0;
-    return n;
+std::optional<ExtraItemModel> m2_item_model(std::uint32_t number) {
+    const auto mesh = item_mesh_of(number);
+    if (!mesh) return std::nullopt;
+    return ExtraItemModel{*mesh};
 }
 
-std::optional<ExtraItemModel> m2_item_model(std::uint32_t number) {
-    const auto index = item_index();
-    const auto it = index->files.find(number);
-    if (it == index->files.end()) return std::nullopt;
-    std::string why;
-    std::optional<Mesh> mesh = lower(path_utf8(it->second.filename())).ends_with(".m2ref")
-                                   ? load_m2ref_mesh(it->second, &why)
-                                   : load_m2_mesh(it->second, &why);
-    if (!mesh) {
-        log::warn("items/{}: {}", path_utf8(it->second.filename()), why);
-        return std::nullopt;
-    }
-    mesh->name = "IT" + std::to_string(number);
-    return ExtraItemModel{std::move(*mesh)};
-}
+bool m2_has_item_model(std::uint32_t number) { return item_mesh_of(number) != nullptr; }
 
 std::optional<std::vector<std::byte>> m2_item_file(std::string_view name) {
     if (!lower(name).ends_with(".blp")) return std::nullopt;
     const auto index = item_index();
-    if (index->files.empty()) return std::nullopt;
+    if (index->entries.empty()) return std::nullopt;
     if (const auto archives = mpq_archives()) {
         try {
             if (auto bytes = archives->read(name)) return bytes;
@@ -389,8 +497,8 @@ std::optional<std::vector<std::byte>> m2_item_file(std::string_view name) {
 HeldKind m2_held_kind(std::uint32_t number) {
     if (number < 1) return HeldKind::Default;
     const auto index = item_index();
-    const auto it = index->kinds.find(number);
-    return it == index->kinds.end() ? HeldKind::Default : it->second;
+    const auto it = index->entries.find(number);
+    return it == index->entries.end() ? HeldKind::Default : it->second.kind;
 }
 
 std::optional<LoadedModel> load_m2_file(const std::filesystem::path& path, std::string* error) {
@@ -500,7 +608,8 @@ bool register_m2_models() {
     static const bool registered =
         register_model_loader(".m2", load_m2_file) && register_model_loader(".m2ref", load_m2ref_file) &&
         register_zone_hook(m2_zone_hook) &&
-        register_item_model_source(ItemModelSource{m2_item_model, m2_item_file, m2_held_kind});
+        register_item_model_source(
+            ItemModelSource{m2_item_model, m2_item_file, m2_held_kind, m2_has_item_model});
 
     return registered;
 }

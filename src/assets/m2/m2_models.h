@@ -13,7 +13,9 @@
 // The models' BLP textures are read from the archive folder, else from a file of the same name in that models
 // folder, and given to the zone (Zone::generated_files) when it loads.
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -74,15 +76,46 @@ void scale_and_turn(Mesh& mesh, float scale, float turn_degrees);
 // Places `mesh` as `ref` says: scale, roll, tilt, turn, then the offset.
 void place_by_ref(Mesh& mesh, const M2Ref& ref);
 
-// Item models (docs/m2wmo.md "Item models", assets/item_model_hooks.h): in the texture pack's items/ folder,
-// IT<n>.m2ref or IT<n>.m2 (any case) is the model of item model number n. Its textures are read as a zone's are:
-// the archive folder, else a file of that name in items/. The folder is read again each time the pack is set.
+// Item models (docs/m2wmo.md "Item models", assets/item_model_hooks.h): the texture pack's
+// m2/eq_item_model_overrides.txt (assets/m2/override_text.h), a [model <n>] block for each item model number IT<n>:
+//   m2model = <name>        the M2: a name in the archive folder, else a file in m2/ (its skin beside it). Not
+//                           given: the game's model of the number is kept (below kFirstExtraItemModel; from there up
+//                           a block must give one)
+//   m2texture = <a BLP>     drawn in the M2's replaceable texture slots (an item's skin)
+//   kind, scale, turn, roll, tilt, offset    as an .m2ref's
+//   item_visual = <n>       a glow: ItemVisuals row n of the archive folder, its 5 slots on attachments 0 to 4
+//   effect<0-4>_m2model = <name> | none      a glow model on that attachment, or none: that slot left empty
+//   effect<0-4>_scale = <factor>             its size
+// The glows are read and kept, not yet drawn (docs/todo.md). Its textures are read as a zone's are: the archive
+// folder, else a file of that name in m2/. The file is read again each time the pack is set; each model is read
+// once for it.
+struct ItemGlowSlot {
+    std::string m2model; // "none": the slot is left empty
+    std::optional<float> scale;
+};
+struct EqItemModelOverride {
+    std::int32_t number = 0;
+    std::string m2model;
+    std::string m2texture;
+    float scale = 1.0f;
+    float turn = 0.0f;
+    float roll = 0.0f;
+    float tilt = 0.0f;
+    glm::vec3 offset{0.0f};
+    HeldKind kind = HeldKind::Default;
+    std::int32_t item_visual = 0; // 0: none
+    std::array<ItemGlowSlot, 5> effects;
+};
+// The [model <n>] blocks of an eq_item_model_overrides.txt. Each problem adds a message ("line 3: ...") to `problems`; a
+// block with a value that does not read, or from kFirstExtraItemModel up without an m2model, is left out, and an
+// unknown key or another kind of block is warned about and skipped.
+std::vector<EqItemModelOverride> parse_eq_item_model_overrides(std::string_view text,
+                                                     std::vector<std::string>* problems = nullptr);
 
 std::optional<ExtraItemModel> m2_item_model(std::uint32_t number);
+bool m2_has_item_model(std::uint32_t number);
 std::optional<std::vector<std::byte>> m2_item_file(std::string_view name);
 HeldKind m2_held_kind(std::uint32_t number);
-// The item model number of a file name "IT<n>.m2ref" or "IT<n>.m2" (any case), or 0.
-std::uint32_t m2_item_number(std::string_view file_name);
 
 // The zone hook (assets/zone_hooks.h): adds placements.txt's objects to `zone`, then gives it the BLP textures its
 // drawn objects name and its archives lack. Any problem is logged; the zone loads either way.

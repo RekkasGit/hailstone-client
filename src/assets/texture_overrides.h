@@ -44,7 +44,7 @@ public:
     void set_folder(const std::filesystem::path& folder);
     std::filesystem::path folder() const { return index()->folder; }
     std::size_t size() const { return index()->files.size(); }
-    // Goes up at every set_folder, the same folder again included: what reads more of the pack (items/, an
+    // Goes up at every set_folder, the same folder again included: what reads more of the pack (m2/, an
     // extension's) reads it again when this changes.
     std::uint64_t generation() const { return index()->generation; }
 

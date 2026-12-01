@@ -1696,7 +1696,7 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
 - **An M2 item's size in the hand.** `player` (`assets/m2/m2_models.h`)
   - Unknown: what scale fits a 3.3.5-era weapon or shield to a hand. Its one-handed sword is 1.6 yards long, the
     game's IT1 2.75 units; at scale 2 the sword looked right on a human in the model viewer.
-  - Now: each `items/IT<n>.m2ref` gives its scale, 1 when it gives none.
+  - Now: each `[model <n>]` block of `m2/eq_item_model_overrides.txt` gives its scale, 1 when it gives none.
   - Settle: a scale chosen by eye for each kind of item, on several races.
 - **An M2 track's keys out of order.** `player` (`assets/m2/m2.cpp` read_keys)
   - Unknown: what the client draws for a track whose times are not in order. Its key search (CM2Model::FindKey
@@ -1727,7 +1727,7 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
 - **Where an M2 spell effect stands.** `player` (`app/spell_particles.cpp` start_extra, `game/m2_effects.cpp`)
   - Unknown: how a 3.3.5-era spell model is meant to sit on a spawn: at its feet, its chest or a hand, and at what
     scale for an EQ model's size.
-  - Now: at the spawn's feet, turned with its heading, at the scale effects/spells.txt gives (1 when it gives none).
+  - Now: at the spawn's feet, turned with its heading, at the scale m2/spells.txt gives (1 when it gives none).
   - Settle: the effects watched on several races; the spawn's spell points (as EQ's own emitters use) if they fit
     better.
 - **The alpha key's threshold.** `player` (`assets/m2/m2.cpp`)

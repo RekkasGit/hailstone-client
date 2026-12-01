@@ -221,6 +221,7 @@ HeldKind kind(std::uint32_t number) {
     if (number == 1000000007u) throw std::runtime_error("broken");
     return number == 1000000005u ? HeldKind::Shield : HeldKind::Default;
 }
+bool has(std::uint32_t number) { return number == 1000000008u; }
 
 } // namespace item_source
 
@@ -237,6 +238,13 @@ TEST_CASE("item model sources: the first to answer gives the model, its files an
     CHECK_FALSE(read_extra_item_file("other.tex"));
     CHECK(extra_held_kind(1000000005u) == HeldKind::Shield);
     CHECK(extra_held_kind(1000000007u) == HeldKind::Default);
+    // Without its own has, a source is asked by find.
+    CHECK(has_extra_item_model(1000000005u));
+    CHECK_FALSE(has_extra_item_model(1000000006u));
+    CHECK_FALSE(has_extra_item_model(1000000007u));
+    // With one, that answers (here, for a number its find has nothing for).
+    REQUIRE(register_item_model_source(ItemModelSource{item_source::find, nullptr, nullptr, item_source::has}));
+    CHECK(has_extra_item_model(1000000008u));
     // A source with only a model: no files, no say in how it is held.
     REQUIRE(register_item_model_source(ItemModelSource{item_source::find, nullptr, nullptr}));
     CHECK(extra_held_kind(1000000006u) == HeldKind::Default);
