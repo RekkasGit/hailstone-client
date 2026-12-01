@@ -58,6 +58,7 @@ struct Window {
     int draw_ref = LUA_NOREF; // registry reference to the draw function
     bool enabled = true;      // the player's choice (saved as enabled.<name>)
     bool failed = false;      // a script error turned it off until the file reloads (or, with no file, it is retried)
+    bool managed_frame_settings = false;
     std::string error;        // with no file (registered outside its folder's loading): its error, shown on its own
     const char* section = nullptr; // its name in the frame's timed sections (core/frame_sections.h)
 };
@@ -941,6 +942,29 @@ managed_frame::Descriptor* managed_frame_argument(lua_State* L) {
     return it == frames.end() ? nullptr : &it->second;
 }
 
+int lua_managed_frame_open(lua_State* L) {
+    auto& ui = LuaUi::Impl::of(L);
+    auto* frame = g_caller_tag.empty() ? nullptr : managed_frame_argument(L);
+    const bool requested = frame && std::any_of(ui.windows.begin(), ui.windows.end(), [&](const Window& window) {
+        return window.managed_frame_settings && window.enabled && !window.failed && !ui.covered(window);
+    });
+    if (requested) {
+        for (auto& [key, candidate] : ui.managed_frames) candidate.open_requested = &candidate == frame;
+    }
+    lua_pushboolean(L, requested);
+    return 1;
+}
+
+int lua_managed_frame_take_open(lua_State* L) {
+    if (!g_caller_tag.empty() || g_drawing != "Unit Frame Manager") return 0;
+    for (auto& [key, frame] : LuaUi::Impl::of(L).managed_frames) {
+        if (!std::exchange(frame.open_requested, false)) continue;
+        lua_pushlstring(L, key.data(), key.size());
+        return 1;
+    }
+    return 0;
+}
+
 int lua_managed_frame_settings(lua_State* L) {
     if (auto* frame = managed_frame_argument(L)) {
         const auto revision = settings_revision();
@@ -1033,6 +1057,7 @@ int lua_managed_frame_rect(lua_State* L) {
 
 // ui.window(name, draw): registers (or replaces) a window drawn by calling draw() each frame. A plugin's window
 // covers the UI's of the same name (Window). The window is the caller's (LuaUi::caller_tag).
+// The pack's Unit Frame Manager can opt into add-on settings requests with a third argument of true.
 int lua_window(lua_State* L) {
     auto& ui = LuaUi::Impl::of(L);
     const char* name = luaL_checkstring(L, 1);
@@ -1040,6 +1065,8 @@ int lua_window(lua_State* L) {
     lua_pushvalue(L, 2);
     int ref = luaL_ref(L, LUA_REGISTRYINDEX);
     const std::string& tag = g_caller_tag;
+    const bool managed_settings = tag.empty() && std::string_view(name) == "Unit Frame Manager" &&
+                                  lua_isboolean(L, 3) && lua_toboolean(L, 3);
     if (!tag.empty() && !ui.folder_dir(tag)) { // a plugin's code after its folder went: nothing to draw it in
         luaL_unref(L, LUA_REGISTRYINDEX, ref);
         return 0;
@@ -1051,6 +1078,7 @@ int lua_window(lua_State* L) {
             w.draw_ref = ref;
             w.file = ui.running_tag == tag ? ui.running_file : std::string();
             w.failed = false; // (a new draw function: it may draw again)
+            w.managed_frame_settings = managed_settings;
             w.error.clear();
             return 0;
         }
@@ -1066,6 +1094,7 @@ int lua_window(lua_State* L) {
     w.tag = tag;
     w.draw_ref = ref;
     w.enabled = ui.saved_enabled(name) && ui.saved_enabled(name, tag);
+    w.managed_frame_settings = managed_settings;
     ui.windows.push_back(std::move(w));
     return 0;
 }
@@ -1897,7 +1926,8 @@ void LuaUi::Impl::make_env(const std::string& tag) {
     }
     for (const char* name : {"window", "managed_frame_register", "managed_frame_unregister", "managed_frames",
                              "managed_frame_settings", "managed_frame_set_settings",
-                             "managed_frame_publish_rect", "managed_frame_rect"}) {
+                             "managed_frame_publish_rect", "managed_frame_rect", "managed_frame_open",
+                             "managed_frame_take_open"}) {
         lua_getfield(L, real_ui, name);
         lua_pushvalue(L, tag_at);
         lua_pushcclosure(L, &call_as, 2);
@@ -2076,6 +2106,8 @@ LuaUi::LuaUi(fs::path scripts, fs::path settings, std::vector<fs::path> approved
              {"managed_frame_set_settings", &lua_managed_frame_set_settings},
              {"managed_frame_publish_rect", &lua_managed_frame_publish_rect},
              {"managed_frame_rect", &lua_managed_frame_rect},
+             {"managed_frame_open", &lua_managed_frame_open},
+             {"managed_frame_take_open", &lua_managed_frame_take_open},
              {"GetSetting", &lua_get_setting},
              {"SetSetting", &lua_set_setting},
              {"FlushSettings", &lua_flush_settings},
@@ -2210,6 +2242,11 @@ void LuaUi::set_limits_for_test(std::size_t memory, std::chrono::milliseconds pa
 
 std::string_view LuaUi::drawing_window() { return g_drawing; }
 std::string_view LuaUi::caller_tag() { return g_caller_tag; }
+bool LuaUi::matches_managed_frame(lua_State* L, std::string_view key, std::string_view owner, std::string_view id) {
+    const auto& frames = Impl::of(L).managed_frames;
+    const auto frame = frames.find(key);
+    return frame != frames.end() && frame->second.owner == owner && frame->second.id == id;
+}
 
 LuaUi::HostScope::HostScope() : before_(std::move(g_caller_tag)) { g_caller_tag.clear(); }
 LuaUi::HostScope::~HostScope() { g_caller_tag = std::move(before_); }

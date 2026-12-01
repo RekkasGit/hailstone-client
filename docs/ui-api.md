@@ -210,7 +210,10 @@ Only the display points the interfaces offer take actions and sections; any othe
 - `RaidWindow` `member_actions`;
 - `MapViewWnd` `controls`;
 - `MapViewWnd` `map.canvas`;
-- the map toolbar's buttons, `MapViewWnd` `toolbar.<button>` (`toolbar.zin`, `toolbar.mapcontrols`, ...).
+- the map toolbar's buttons, `MapViewWnd` `toolbar.<button>` (`toolbar.zin`, `toolbar.mapcontrols`, ...);
+- `UnitFrameManager` `addon.settings` in Modern, an add-on section with `after` placement and the frame's local ID.
+  The pack lists and draws only the section whose owner and ID match `context.frame`, the selected managed frame's
+  opaque key. Check for `ui.managed_frame_open` before registering this section. See [Unit Frame Manager](plugins.md#unit-frame-manager).
 
 `RegisterSection(window,section,'before'|'after'|'replace',id,callback[,options])` registers a drawing callback
 receiving `window,section,placement,context`. `DrawSection(window,section,placement,context)` is the presenter entry;

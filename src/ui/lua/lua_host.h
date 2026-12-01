@@ -153,6 +153,8 @@ public:
     // folder's code runs: its scripts loading, its windows drawing, and any function it took from `hs` or `ui`,
     // whoever calls it. A pack window a plugin's draws (ui.base_window) runs as the plugin.
     static std::string_view caller_tag();
+    // Match a registered frame's pack-facing key to the add-on and its local ID.
+    static bool matches_managed_frame(lua_State* L, std::string_view key, std::string_view owner, std::string_view id);
     // While it lives, the code runs as the client itself (caller_tag() ""), whatever folder called in: for a client
     // pass that runs add-ons' retained callbacks from its own drawing (the map overlays, app/lua_ui_map_overlay.cpp),
     // where one add-on draws the map and a second's callback is drawn into it. The capabilities are the app's to
