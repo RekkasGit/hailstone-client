@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Modern's cast bar returns to empty immediately when a spell is interrupted.
 - `/nav` and the other navigation commands find paths in very tall zones, such as Fortress Mechanotus and Dreadspire Keep. Their navigation mesh was built with no floors, so nothing could path there.
 - Right-clicking a corpse you cannot loot, such as one out of range, considers it and shows its decay timer in chat, as RoF2 does. Hailstone adds a switch for it, **Right-Click Corpse Consider** in the Interface options, on by default.
 - Server Management and server add-ons can disable the client's Fast Camp shortcut while preserving players' saved settings. A Lua add-on uses `hailstone.set_flag("block_fast_camp")`.
