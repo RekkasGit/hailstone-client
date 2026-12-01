@@ -525,7 +525,7 @@ constexpr std::string_view kSpellVisualsExample =
     "#   casterimpact  as it lands, on the caster (EQ's impact stage)\n"
     "#   targetimpact  as it lands, on the target, in place of impact (EQ's impact stage)\n"
     "#   state         while the effect lasts, on the spawn it is on (EQ's state stage)\n"
-    "#   channel       while channelling (not played yet)\n"
+    "#   channel       while channelling (never played: EQ has no channelled spells)\n"
     "#   missile       in flight, on the projectile (EQ's missile stage): missile_m2model, missile_scale and\n"
     "#                 missile_sound (looped on it as it flies) only\n"
     "# <point> is where on the spawn:\n"

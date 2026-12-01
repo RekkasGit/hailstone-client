@@ -25,7 +25,7 @@ It is built in unless CMake is given `-DHAILSTONE_M2=OFF`. It needs bzip2, which
 | Spell kit sounds at the cast and impact stages, in place of the game's | done |
 | The missile's sound, looping on it as it flies | done |
 | The state kit: a look on a spawn while a buff or debuff lasts (the player's, its pet's, its target's) | done |
-| The state kit's sound; the channel kit | next |
+| The state kit's sound | next |
 | The missile stage: a look's missile model on the server's spell missiles (bolt spells) and on a projectile thrown for it (other instant damage, modern lighting) | done |
 | Ribbons drawn: in spell effects and on held items | done |
 | Spline emitters, particles drawn as models | next |
@@ -406,7 +406,7 @@ Frost Nova                               spelldbc 122    spell_visual 17
 #
 # <kit> is when it plays: precast, cast, impact, casterimpact, targetimpact, missile (in flight;
 # missile_m2model, missile_scale and missile_sound only) and state (while the effect lasts) as
-# above; channel (while channelling) is read and written, not played yet.
+# above; channel (while channelling) is read and written, never played: EQ has no channelled spells.
 # <point> is where on the spawn: head, chest, base (the feet), lefthand, righthand, breath,
 # leftweapon, rightweapon, special1-3, world (the spot itself: stays there, doesn't follow).
 #

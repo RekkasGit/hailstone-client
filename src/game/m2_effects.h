@@ -8,8 +8,9 @@
 // m2/spell_visuals.txt or of the archive folder's spell tables, directly or through a Spell.dbc row. The cast stage
 // plays the look's precast kit on the caster; the impact stage its targetimpact kit (else impact) on the struck spawn,
 // and its cast and casterimpact kits on the caster; its missile kit on what the spell throws; the kits' sounds with
-// them (m2_spell_sound); its state kit on a spawn while the buff lasts. Its channel kit is not played yet. Its models
-// and textures are read as a zone's models' are: the archive folder, else a file of that name in m2/.
+// them (m2_spell_sound); its state kit on a spawn while the buff lasts. Its channel kit is never played: EQ has no
+// channelled spells. Its models and textures are read as a zone's models' are: the archive folder, else a file of
+// that name in m2/.
 
 #include <cstddef>
 #include <cstdint>

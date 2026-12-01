@@ -860,7 +860,7 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] M2 spell looks: the kits' sounds at the cast and impact stages (`<kit>_sound`, picked by weight), in place of the game's stage sound.
 - [x] M2 spell looks: the missile's sound, looping on it as it flies.
 - [x] M2 spell looks: the state kit, on the player, its pet and its target while a buff or debuff lasts.
-- [ ] M2 spell looks: the state kit's sound; the channel kit.
+- [ ] M2 spell looks: the state kit's sound.
 - [ ] M2 spell looks: weapon points on the held item (its M2's attachments), the special points, a kit's attached models' pitch and roll (docs/unknowns.md).
 - [x] M2 spell effects draw the model's animated mesh too: bones, batch colours, transparencies and texture transforms.
 - [ ] M2 spell effects: the missile stage, the modulating blends, the spell particle density and opacity settings.
