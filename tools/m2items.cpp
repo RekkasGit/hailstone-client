@@ -2,9 +2,10 @@
 // Writes OUT_FOLDER/item_visuals.txt (docs/m2wmo.md "Item models"): a [itemdbc <n>] block for each held item (a
 // weapon, a shield, an off-hand holdable) of the archive folder's Item.dbc, with the model, texture, kind and glows
 // the client would draw it with, and the attachment points its model has for them. ARCHIVES is an archive folder,
-// searched as hailstone.ini assets.mpq is (assets/mpq/mpq_archive_set.h). An item_visuals.txt already in OUT_FOLDER
-// keeps its blocks numbered from 1,000,000,000 up (a pack's own); the rest is written anew. Nothing is written into
-// ARCHIVES.
+// searched as a pack's m2/assets.txt mpq is (assets/mpq/mpq_archive_set.h). An item_visuals.txt already in OUT_FOLDER
+// keeps its blocks numbered from 1,000,000,000 up (a pack's own); the rest is written anew. When OUT_FOLDER has no
+// assets.txt, one is written naming ARCHIVES (mpq = its full path), so the pack reads that folder; one already there
+// is kept. Nothing is written into ARCHIVES.
 
 #include <cstdio>
 #include <exception>
@@ -13,6 +14,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #include "assets/item_model_hooks.h"
@@ -78,6 +80,24 @@ int main(int argc, char** argv) {
         if (!file) {
             std::fprintf(stderr, "m2items: %s cannot be written\n", path_utf8(out).c_str());
             return 1;
+        }
+        std::error_code ec;
+        const std::filesystem::path assets_file = out_folder / "assets.txt";
+        if (!std::filesystem::exists(assets_file, ec)) {
+            std::ofstream a(assets_file, std::ios::binary);
+            a << "# assets.txt: the archive folder this texture pack's models are read from (docs/m2wmo.md \"The "
+                 "archive folder\"),\n"
+                 "# written by m2items. mpq is a folder holding a Data folder of archives, or the archives themselves:\n"
+                 "# absolute, or relative to the pack's folder.\n"
+                 "mpq = "
+              << path_utf8(std::filesystem::absolute(archives_path, ec)) << "\n"
+              << "# mpq_locale = enUS     # the locale folder to search; not given: enUS when there is one, else "
+                 "the first\n";
+            if (!a) {
+                std::fprintf(stderr, "m2items: %s cannot be written\n", path_utf8(assets_file).c_str());
+                return 1;
+            }
+            std::printf("%s: names %s\n", path_utf8(assets_file).c_str(), path_utf8(archives_path).c_str());
         }
         std::size_t glowing = 0;
         for (const ItemDbcEntry& e : entries) glowing += e.item_visual != 0 ? 1 : 0;

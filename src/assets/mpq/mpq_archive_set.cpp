@@ -260,7 +260,7 @@ std::shared_ptr<const MpqArchiveSet> mpq_archives() {
         try {
             g.set = MpqArchiveSet::open(g.folder, g.locale);
         } catch (const std::exception& e) {
-            log::warn("MPQ archives (assets.mpq): {}", e.what());
+            log::warn("MPQ archives (m2/assets.txt): {}", e.what());
         }
     }
     return g.set;

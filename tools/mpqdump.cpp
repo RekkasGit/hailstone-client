@@ -1,7 +1,7 @@
 // mpqdump [--locale LOCALE] PATH [list | check | find NAME | extract NAME [OUT] | texture NAME [OUT.png] |
 //                                  model NAME [OUT.glb]]
 // Looks inside MPQ archives (assets/mpq/mpq.h, docs/m2wmo.md "Looking inside"). PATH is one archive or an archive
-// folder (searched as hailstone.ini assets.mpq is, assets/mpq/mpq_archive_set.h).
+// folder (searched as a pack's m2/assets.txt mpq is, assets/mpq/mpq_archive_set.h).
 //   (nothing)      an archive: its format and table sizes; a folder: its archives in search order
 //   list           the names the archives' own listfiles give
 //   check          reads every listed file of every archive, and counts what is read and what is refused, by why

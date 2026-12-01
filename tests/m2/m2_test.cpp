@@ -29,6 +29,7 @@
 #include "assets/texture_overrides.h"
 #include "assets/zone.h"
 #include "core/byte_io.h"
+#include "core/path_utf8.h"
 #include "game/appearance.h"
 #include "game/m2_effects.h"
 #include "game/particles.h"
@@ -548,7 +549,7 @@ TEST_CASE("M2: models in a zone: replacements from the pack and the archives, ad
     game.vertices.resize(3);
     zone.objects["TREE1_ACTORDEF"] = game;
     zone.objects["HOUSE1_ACTORDEF"] = game;
-    set_mpq_folder(archives);
+    write_text(dir.path() / "m2" / "assets.txt", "mpq = archives\n"); // relative to the pack
     texture_overrides().set_folder(dir.path());
     CHECK(apply_model_overrides(zone) == 2);
     m2_zone_hook(zone);
@@ -1155,6 +1156,7 @@ TEST_CASE("M2: itemdbc: the archive folder's Item, ItemDisplayInfo and item visu
                                         "m2model = Item\\ObjectComponents\\Weapon\\Sword_Test.m2\n"
                                         "kind = whip\n"
                                         "effect0_m2model = Spells\\Whip.m2\n");
+    write_text(m2 / "assets.txt", "mpq = " + path_utf8(archives) + "\n");
     texture_overrides().set_folder(dir.path());
 
     const auto blade = find_extra_item_model(1000000000u);
@@ -2267,7 +2269,7 @@ TEST_CASE("M2 items: an item's emitters play as its own effect, placed and turne
                 test::make_mpq({test::MpqTestFile{"Item\\ObjectComponents\\Weapon\\Spark_Test.m2", b},
                                 test::MpqTestFile{"Item\\ObjectComponents\\Weapon\\Spark_Test00.skin",
                                                   crate_skin({batch(0, 0, 0), batch(1, 3, 0)})}}));
-    set_mpq_folder(archives);
+    write_text(dir.path() / "m2" / "assets.txt", "mpq = archives\n");
     write_text(dir.path() / "m2" / "eq_item_model_overrides.txt",
                "[model 1000000004]\n"
                "m2model = Item\\ObjectComponents\\Weapon\\Spark_Test.m2\n"
@@ -2302,4 +2304,42 @@ TEST_CASE("M2 items: an item's emitters play as its own effect, placed and turne
 
     texture_overrides().set_folder({});
     set_mpq_folder({});
+}
+
+TEST_CASE("M2: the texture pack's m2/assets.txt names the archive folder") {
+    const std::filesystem::path pack = std::filesystem::path("packs") / "mine";
+    std::vector<std::string> problems;
+    const PackAssets a = parse_pack_assets("# the archives\n"
+                                           "mpq = wow/Data   # relative to the pack\n"
+                                           "MPQ_Locale = deDE\n"
+                                           "texture = x\n"
+                                           "no key here\n"
+                                           "mpq =\n",
+                                           pack, &problems);
+    CHECK(a.mpq == pack / "wow/Data");
+    CHECK(a.mpq_locale == "deDE");
+    REQUIRE(problems.size() == 3);
+    CHECK(problems[0].starts_with("line 4: "));
+    CHECK(problems[1].starts_with("line 5: "));
+    CHECK(problems[2].starts_with("line 6: "));
+    const auto absolute = std::filesystem::absolute("elsewhere");
+    CHECK(parse_pack_assets("mpq = " + path_utf8(absolute), pack).mpq == absolute);
+    CHECK(parse_pack_assets("", pack).mpq.empty());
+
+    // The pack in use gives the archives; another pack, or none, gives its own or none.
+    test::ScratchDir dir("m2_pack_assets");
+    write_bytes(dir.path() / "one" / "archives" / "a.MPQ",
+                test::make_mpq({test::MpqTestFile{"Item\\Test.txt", std::vector<std::byte>(4, std::byte{1})}}));
+    write_text(dir.path() / "one" / "m2" / "assets.txt", "mpq = archives\n");
+    std::filesystem::create_directories(dir.path() / "two" / "m2");
+    set_mpq_folder(dir.path() / "one" / "archives"); // set elsewhere: the pack's file is what counts
+    texture_overrides().set_folder(dir.path() / "two");
+    CHECK_FALSE(pack_archives());
+    texture_overrides().set_folder(dir.path() / "one");
+    const auto one = pack_archives();
+    REQUIRE(one);
+    CHECK(one->read("Item\\Test.txt"));
+    CHECK(pack_archives() == one); // kept while the pack is
+    texture_overrides().set_folder({});
+    CHECK_FALSE(pack_archives());
 }

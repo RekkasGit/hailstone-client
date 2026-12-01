@@ -24,17 +24,26 @@ It is built in unless CMake is given `-DHAILSTONE_M2WMO=OFF`. It needs bzip2, wh
 | Animated M2 drawn: a held item's batches' colour, transparency and texture motion, and its layers | done |
 | Posed M2 drawn (bones moving the mesh) in the character renderer, characters | later |
 
-## Settings
+## The archive folder
 
-In `hailstone.ini`. Both keys are shared by every character.
+The texture pack names its archive folder, in `m2/assets.txt`, so choosing the pack (`display.texture_folder`, or
+the viewer's `--textures`) is all a player sets. `key = value` lines, `#` starting a comment:
 
-| Key | Value |
-|---|---|
-| `assets.mpq` | The archive folder: one holding a `Data` folder of archives, or holding the archives itself. Empty: none. |
-| `assets.mpq_locale` | The locale folder to search (`enUS`, `deDE` ...). Empty: `enUS` when there is one, else the first. |
+```ini
+mpq = D:\Games\WoW335\Data     # one holding a Data folder of archives, or the archives themselves;
+                                # absolute, or relative to the pack's folder
+mpq_locale = enUS               # optional: the locale folder to search; not given: enUS when there is one,
+                                # else the first
+```
 
-Setting the folder opens nothing. The archives open the first time a model asks for them, so a client without models
-from them starts as before.
+A pack without the file, or without `mpq`, reads no archives: its models come from loose files in `m2/` and
+`models/<zone>/` alone. The file is read each time the pack is set, with the pack's other files. Naming it opens
+nothing: the archives open the first time a model asks for them, so a client without models from them starts as
+before. An absolute folder is one machine's, so a pack given to someone else needs its `mpq` changed, unless both
+keep the archives at the same place relative to the pack.
+
+`assets.mpq` and `assets.mpq_locale` in `hailstone.ini`, where the folder was named before, are no longer read; the
+log says so once when they are still set.
 
 ## Models in zones
 
@@ -47,7 +56,7 @@ overrides"):
 - **`<object>.m2ref`**: a few `key = value` lines, `#` starting a comment, drawn in place of that object:
 
   ```
-  model = World\Azeroth\Elwynn\PassiveDoodads\Trees\CanopylessTree01.m2   # a name in the archive folder (assets.mpq)
+  model = World\Azeroth\Elwynn\PassiveDoodads\Trees\CanopylessTree01.m2   # a name in the archive folder (m2/assets.txt)
   # or: file = tree.m2                                                   # an .m2 beside the .m2ref
   scale = 1      # the model's units times this; 1 when not given
   turn = 90      # degrees about the up axis, counter-clockwise seen from above; 0 when not given
@@ -203,7 +212,8 @@ archive folder's tables; edit one to change that look everywhere it is used, or 
 1,000,000,000 up. The file is optional: without it `itemdbc` reads the archive folder.
 
 The `m2items` tool writes it from an archive folder, a block for each held item, to a folder you name (never the
-archive folder):
+archive folder). When that folder has no `assets.txt`, it writes one naming the archive folder by its full path, so
+the folder copied into a pack as its `m2/` reads those archives:
 
 ```sh
 m2items /storage1/eq/m2/Data out/

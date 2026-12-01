@@ -11,6 +11,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "assets/m2/m2_models.h"
 #include "assets/m2/m2_particles.h"
 #include "assets/mpq/mpq_archive_set.h"
 #include "assets/texture_overrides.h"
@@ -296,7 +297,7 @@ Index::Loaded model_of(Index& index, const std::string& name) {
         if (auto it = index.models.find(key); it != index.models.end()) return it->second;
     }
     Index::Loaded out;
-    const auto archives = assets::mpq_archives();
+    const auto archives = assets::pack_archives();
     std::optional<std::vector<std::byte>> bytes;
     std::optional<std::filesystem::path> loose;
     if (archives) bytes = archives->read(name);
@@ -436,7 +437,7 @@ std::optional<std::vector<std::byte>> m2_effect_texture(std::string_view name) {
     // Any BLP: a spell stage's model or a held item's glow may name it.
     if (!lower(name).ends_with(".blp")) return std::nullopt;
     const auto idx = index();
-    if (const auto archives = assets::mpq_archives())
+    if (const auto archives = assets::pack_archives())
         if (auto bytes = archives->read(name)) return bytes;
     if (idx->folder)
         if (auto path = file_in(*idx->folder, base_name(name))) return read_file(*path);

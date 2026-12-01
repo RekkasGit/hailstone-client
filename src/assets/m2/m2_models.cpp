@@ -169,9 +169,10 @@ std::optional<Mesh> load_m2ref_mesh(const std::filesystem::path& path, std::stri
     }
     std::optional<Mesh> mesh;
     if (!ref->model.empty()) {
-        const auto archives = mpq_archives();
+        const auto archives = pack_archives();
         if (!archives) {
-            if (error) *error = "names a model in the archive folder, and assets.mpq is not set or does not open";
+            if (error) *error = "names a model in the archive folder, and the pack's m2/assets.txt names none, or its "
+                                "archives do not open";
             return std::nullopt;
         }
         const auto m2 = archives->read(ref->model);
@@ -249,6 +250,22 @@ std::shared_ptr<const ItemIndex> item_index() {
         log::info("m2/: {} item models, {} item looks in item_visuals.txt", index->entries.size(),
                   index->item_visuals.size());
     }
+    // The pack's archive folder, set for everything that reads the archives (pack_archives).
+    PackAssets assets;
+    if (index->folder) {
+        if (const auto file = file_in(*index->folder, "assets.txt")) {
+            if (const auto bytes = read_file(*file)) {
+                std::vector<std::string> problems;
+                assets = parse_pack_assets(as_text(*bytes), pack, &problems);
+                for (const std::string& p : problems) log::warn("m2/assets.txt: {}", p);
+            } else {
+                log::warn("m2/assets.txt cannot be read");
+            }
+        }
+    }
+    if (assets.mpq.empty()) log::info("archive folder: none (the texture pack's m2/assets.txt names no mpq)");
+    else log::info("archive folder: {} (the texture pack's m2/assets.txt)", path_utf8(assets.mpq));
+    set_mpq_folder(assets.mpq, assets.mpq_locale);
     item_index_now = index;
     return index;
 }
@@ -260,12 +277,12 @@ std::shared_ptr<const ItemDbcTables> item_tables(const ItemIndex& index) {
         if (index.tables) return index.tables;
     }
     auto tables = std::make_shared<ItemDbcTables>();
-    if (const auto archives = mpq_archives()) {
+    if (const auto archives = mpq_archives()) { // set by item_index for the pack
         std::vector<std::string> problems;
         *tables = ItemDbcTables::read(*archives, &problems);
         for (const std::string& p : problems) log::warn("itemdbc: {}", p);
     } else {
-        log::warn("itemdbc: the archive folder (assets.mpq) is not set or does not open");
+        log::warn("itemdbc: the archive folder (the pack's m2/assets.txt) is not named or does not open");
     }
     std::lock_guard lock(index.mutex);
     if (!index.tables) index.tables = tables;
@@ -812,6 +829,41 @@ std::string write_item_visuals(const std::vector<ItemDbcEntry>& entries) {
     return out;
 }
 
+PackAssets parse_pack_assets(std::string_view text, const std::filesystem::path& pack,
+                             std::vector<std::string>* problems) {
+    PackAssets out;
+    for (const auto& [number, line] : lines_of(text)) {
+        auto problem = [&, n = number](const std::string& why) {
+            if (problems) problems->push_back("line " + std::to_string(n) + ": " + why);
+        };
+        const auto eq = line.find('=');
+        if (eq == std::string_view::npos) {
+            problem("not key = value");
+            continue;
+        }
+        const std::string key = lower(trim(line.substr(0, eq)));
+        const std::string_view value = trim(line.substr(eq + 1));
+        if (key == "mpq") {
+            if (value.empty()) {
+                problem("mpq names no folder");
+                continue;
+            }
+            const std::filesystem::path folder{std::u8string(value.begin(), value.end())};
+            out.mpq = folder.is_absolute() ? folder : pack / folder;
+        } else if (key == "mpq_locale") {
+            out.mpq_locale = std::string(value);
+        } else {
+            problem("'" + key + "' is not a key here (mpq, mpq_locale)");
+        }
+    }
+    return out;
+}
+
+std::shared_ptr<const MpqArchiveSet> pack_archives() {
+    item_index(); // sets the pack's folder when the pack has changed
+    return mpq_archives();
+}
+
 std::vector<AddedObject> parse_placements(std::string_view text, std::vector<std::string>* problems) {
     std::vector<AddedObject> out;
     for (const auto& [number, line] : lines_of(text)) {
@@ -921,7 +973,7 @@ std::optional<std::vector<std::byte>> m2_item_file(std::string_view name) {
             why = std::string("the archive folder's copy cannot be read: ") + e.what();
         }
     } else {
-        why = "no archive folder (assets.mpq unset, or its archives did not open)";
+        why = "no archive folder (the pack's m2/assets.txt names none, or its archives did not open)";
     }
     if (index->folder) {
         if (auto path = file_in(*index->folder, base_name(name))) {
@@ -1025,7 +1077,7 @@ void m2_zone_hook(Zone& zone) {
                 if (!key.ends_with(".blp") || zone.generated_files.contains(key) || !looked.insert(key).second)
                     continue;
                 if (!asked) {
-                    archives = mpq_archives();
+                    archives = pack_archives();
                     asked = true;
                 }
                 std::optional<std::vector<std::byte>> bytes;

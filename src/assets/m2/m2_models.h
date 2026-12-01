@@ -6,7 +6,7 @@
 // In the texture pack's models/<zone>/ folder:
 //   - <object>.m2: an M2 file (its <object>00.skin beside it) drawn in place of the zone object of that name, as a
 //     .glb is;
-//   - <object>.m2ref: a few lines naming an M2 (in the archive folder, hailstone.ini assets.mpq, or a file beside
+//   - <object>.m2ref: a few lines naming an M2 (in the archive folder, the pack's m2/assets.txt, or a file beside
 //     it) with a scale and a turn, drawn in place of that object;
 //   - placements.txt: objects added to the zone, each a model file of that folder (.m2, .m2ref or .glb) at a place
 //     in the zone's frame. An added object is drawn only: nothing collides with it.
@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -69,6 +70,23 @@ struct AddedObject {
 };
 // The lines that parse; each line that does not adds a message ("line 3: ...") to `problems`.
 std::vector<AddedObject> parse_placements(std::string_view text, std::vector<std::string>* problems = nullptr);
+
+// The texture pack's m2/assets.txt (docs/m2wmo.md "The archive folder"): key = value lines, '#' starting a comment.
+//   mpq = <folder>          the archive folder: one holding a Data folder of archives, or the archives themselves;
+//                           absolute, or relative to the pack's folder (`pack`)
+//   mpq_locale = <locale>   the locale folder to search (enUS ...); not given: enUS when there is one, else the first
+// Each problem (a line that is not key = value, a key not known, an empty folder) adds a message ("line 3: ...").
+struct PackAssets {
+    std::filesystem::path mpq; // empty: none
+    std::string mpq_locale;
+};
+PackAssets parse_pack_assets(std::string_view text, const std::filesystem::path& pack,
+                             std::vector<std::string>* problems = nullptr);
+
+// The archives of the texture pack in use (its m2/assets.txt), opened the first time they are asked for and kept
+// until the pack changes; null when the pack names none or they do not open. What reads the archive folder asks
+// here.
+std::shared_ptr<const MpqArchiveSet> pack_archives();
 
 // The model loaders (assets/model_overrides.h ModelLoader) for .m2 and .m2ref files.
 std::optional<LoadedModel> load_m2_file(const std::filesystem::path& path, std::string* error);

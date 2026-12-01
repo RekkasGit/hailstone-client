@@ -6,7 +6,7 @@
 // In the texture pack's m2/ folder, spells.txt, one line a stage, '#' starting a comment:
 //   <effect> <stage> <model> [scale [seconds [keep]]]
 // effect: the number a spell's record names (spellsnew.eff's); stage: cast or impact; model: an M2 in the archive
-// folder (hailstone.ini assets.mpq), else a file of that name in m2/; scale: its size in the zone (1 when not
+// folder (the pack's m2/assets.txt), else a file of that name in m2/; scale: its size in the zone (1 when not
 // given); seconds: how long it emits (0 or not given: its first sequence's length, at least a second); keep: the
 // game's own emitters of the stage play too (without it the M2 takes their place). Its textures are read as a zone's
 // models' are: the archive folder, else a file of that name in m2/.

@@ -834,7 +834,7 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 
 ## M2 and WMO models (docs/m2wmo.md)
 - [x] Extension hooks (docs/extensions.md): texture decoders, model loaders, zone hooks; `cmake/extensions/<name>.cmake`.
-- [x] MPQ archives: versions 1 to 4 with classic tables; zlib and bzip2; encryption; delete markers; a folder's search order; `assets.mpq`; `mpqdump`.
+- [x] MPQ archives: versions 1 to 4 with classic tables; zlib and bzip2; encryption; delete markers; a folder's search order; the pack's `m2/assets.txt` naming the folder; `mpqdump`.
 - [x] Check against a real 3.3.5-era data folder: every listed file reads (`mpqdump check`, `HAILSTONE_MPQ_DIR`).
 - [x] Check against patch archives made with MPQ tools: 69 archives, every file reads.
 - [ ] Check archives of each tool's other settings (other compressions, versions 3 and 4).

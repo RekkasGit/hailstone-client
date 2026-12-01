@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The archive folder M2 models are read from is now named by the texture pack, `mpq = <folder>` in its `m2/assets.txt` (`mpq_locale` for its locale; docs/m2wmo.md "The archive folder"), so choosing the pack is the only setting. `assets.mpq` and `assets.mpq_locale` in hailstone.ini are no longer read. `m2items` writes the file for the folder it read.
 - M2 spell effects (docs/m2wmo.md "Spell effects"): `m2/spells.txt` in the texture pack plays an M2 as an EQ spell effect's cast or impact stage, in place of the game's emitters or beside them (`keep`), on the spawn it plays on: its animated mesh (glow and ray rings, swishes, with their colour, transparency and texture motion) and its particles. The model viewer's `--spell-effect` plays them too, and `--record DIR` saves its frames to make a clip of.
 - M2 particle emitters and ribbons are read, and the emitters run as the 3.3.5a client runs them (docs/formats/m2.md "Particles"). They are not drawn yet; that and a hook from an EQ spell effect come next. `mpqdump model` lists a model's emitters and their textures.
 - M2 animation is read (docs/formats/m2.md "Animation"): a model's sequences, bones and their tracks, with the sequences kept in `.anim` files, sampled and posed as the 3.3.5a client does. It is not drawn animated yet; this is the groundwork for spell particles and animated models. `mpqdump model` shows a model's bones and sequences.

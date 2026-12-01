@@ -1,7 +1,7 @@
 #pragma once
 
 // A folder of MPQ archives (assets/mpq/mpq.h, docs/formats/mpq.md), read-only, searched in one order so that a name
-// gives one file: the archive folder the player points Hailstone at (hailstone.ini assets.mpq; docs/m2wmo.md), a
+// gives one file: the archive folder the player points Hailstone at (the texture pack's m2/assets.txt; docs/m2wmo.md), a
 // game's data folder or one of archives made with an MPQ tool. Hailstone never writes there.
 //
 // The search order is the 3.3.5-era client's (OpenArchives @0x405dd0, PatchFiles::PatchFiles @0x405ab0;
@@ -66,8 +66,8 @@ private:
     std::vector<Archive> archives_;
 };
 
-// The process's archive folder: hailstone.ini's assets.mpq (the folder) and assets.mpq_locale (empty: as open()
-// picks), set by the extension (game/m2wmo_extension.cpp). Setting it opens nothing: mpq_archives() opens the
+// The process's archive folder and its locale (empty: as open() picks): the texture pack's m2/assets.txt, set when
+// the pack changes (assets/m2/m2_models.h pack_archives). Setting it opens nothing: mpq_archives() opens the
 // archives the first time something asks, on that thread, and keeps them until the setting changes. Null when no
 // folder is set or it does not open (logged once per setting).
 void set_mpq_folder(const std::filesystem::path& folder, std::string_view locale = {});
