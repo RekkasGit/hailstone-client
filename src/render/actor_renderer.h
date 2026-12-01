@@ -285,6 +285,12 @@ public:
                                          std::uint64_t prepared_frame, std::uint64_t frames_begun, std::uint32_t id,
                                          std::uint64_t frame, glm::mat4& world);
     static ActorDraw render_pose(const game::Spawn& spawn, const assets::CharacterModel& model, const game::HeightTables* tables);
+    // The pose prepare_spawns keeps for a spawn it does not draw (render_attempt_transform's `undrawn`): its own
+    // render pose, seated on its mount when the mount was drawn this attempt (`drawn`). False, leaving `world` alone,
+    // without a model.
+    static bool undrawn_transform(const game::Spawn& spawn, const assets::CharacterModel* model,
+                                  const std::unordered_map<std::uint32_t, ActorDraw>& drawn,
+                                  const game::HeightTables* tables, glm::mat4& world);
     // Actor vfFC(0): the authored head/name role's posed world translation.
     // Missing role metadata leaves the output alone and returns false.
     bool drawn_name_position(std::uint32_t id, glm::vec3& position) const;

@@ -1535,6 +1535,17 @@ const std::unordered_set<std::uint32_t>& ActorRenderer::draw_prepared(const Fram
     return drawn_;
 }
 
+bool ActorRenderer::undrawn_transform(const game::Spawn& spawn, const assets::CharacterModel* model,
+                                      const std::unordered_map<std::uint32_t, ActorDraw>& drawn,
+                                      const game::HeightTables* tables, glm::mat4& world) {
+    if (!model) return false;
+    ActorDraw pose = render_pose(spawn, *model, tables);
+    if (const auto mount = spawn.mount_id ? drawn.find(spawn.mount_id) : drawn.end(); mount != drawn.end())
+        seat_rider(mount->second, pose, tables);
+    world = instance_matrix(pose);
+    return true;
+}
+
 void ActorRenderer::prepare_spawns(const FrameInfo& frame, const glm::vec3& camera_pos,
                                    const game::WorldState& world, std::uint32_t hide_id, float dt,
                                    bool defer_lighting) {
@@ -1576,12 +1587,9 @@ void ActorRenderer::prepare_spawns(const FrameInfo& frame, const glm::vec3& came
         // Visible models already have their final pose in last_draws_. Keep a separate pose only
         // for modeled spawns whose draw is skipped, so the frame-scoped geometry query still sees them.
         const auto remember_undrawn = [&] {
-            if (!actor.model) return;
-            ActorDraw pose = render_pose(s, *actor.model, world.height_tables.get());
-            if (const auto mount = s.mount_id ? last_draws_.find(s.mount_id) : last_draws_.end();
-                mount != last_draws_.end())
-                seat_rider(mount->second, pose, world.height_tables.get());
-            undrawn_transforms_[id] = instance_matrix(pose);
+            glm::mat4 kept;
+            if (undrawn_transform(s, actor.model.get(), last_draws_, world.height_tables.get(), kept))
+                undrawn_transforms_[id] = kept;
         };
         // A spawn hidden on purpose (the player in first person, a market-hidden one) keeps its state, and so the
         // look it wears: evict_idle_looks frees only looks no state holds, so it is drawn again in that look at once.
