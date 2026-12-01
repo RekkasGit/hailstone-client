@@ -235,6 +235,8 @@ Player and Party can show exact values when available. Cast can stay attached to
 
 **Class Tiles** stacks tall, class-colored cards with centered percentages. **Combat Strip** arranges compact party cards in a row that wraps on narrower displays. **Gilded Frames** combines a gold border, blue gradient, docked effects, and Target of Target HP beside the main target health bar.
 
+The custom Player, Target and Party windows keep their bar geometry while values and captions change. They lay the bars out again when their settings, width, visible resources or caption slots change.
+
 Every preset includes Target of Target HP when its data is available. Under **Target → Target of Target HP**, **Layout** controls the bar position and size, **Text slots** controls the percentage and name, and **Visibility** controls whether the bar appears.
 
 Under a bar's **Layout**, use **Top edge**, **Bottom edge**, **Left of health**, or **Right of health**. Readouts can sit left of the bar, follow its fill edge, or line up in the value column. Bars that share a row keep their readouts in their own slots. **Soft gradient**, **Diagonal stripes**, and **Pips** are available under **Appearance**.
@@ -1073,6 +1075,8 @@ Besides the average over every frame, the table gives "per run", the average in 
 - With `display.parallel_record` (docs/graphics.md "Worker threads"), per-renderer laps are "... queued" and time only set-up and queuing; recording is in "scene record (opaque)" and "scene record". Off, they are "... draw".
 - The table is rebuilt twice a second (`app::kSectionsRefresh`) and on a filter change, drawing only rows in view: rebuilding every frame cost the time it measured.
 - Sections nest: "Lua UI frame" holds every "Lua window ..." row.
+- The Minimap's row includes "map marker collection", "map view lines", and "map filter geometry". The line
+  draw keeps a nearby candidate list until the view moves beyond its margin or the map lines change.
 - "KB/frame" is what the Lua state allocated in "Lua UI frame" and each window (`LuaUi::allocated_bytes`; `core::frame_sections::add_bytes`): the collector's future work. Short strings (40 bytes or less) are interned and free on reuse; per-frame tables, closures and long strings are what it counts.
 - The Actors row counts instances not posed this frame.
 

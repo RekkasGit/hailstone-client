@@ -5,6 +5,10 @@
 - Modern's cast bar returns to empty immediately when a spell is interrupted.
 - `/nav` and the other navigation commands find paths in very tall zones, such as Fortress Mechanotus and Dreadspire Keep. Their navigation mesh was built with no floors, so nothing could path there.
 - Hailstone has its own line in the system's sound mixer (PipeWire, PulseAudio), named Hailstone, with its own volume. It was listed as "SDL Application", on one line with every other program built on SDL.
+- The minimap reuses nearby map lines as you move and skips copying off-map spawn data. The Performance window shows map marker collection, line drawing and filter geometry separately.
+- Lua UI windows reuse add-on window precedence between frames and update it when a window is added, removed or its folder priority changes.
+- Custom Modern Player, Target and Party frames reuse their bar geometry while resource values and captions change.
+- Character rendering reuses spawn preparation buffers and calculates the world transform for a prepared actor when a geometry query needs it.
 - Right-clicking a corpse you cannot loot, such as one out of range, considers it and shows its decay timer in chat, as RoF2 does. Hailstone adds a switch for it, **Right-Click Corpse Consider** in the Interface options, on by default.
 - Server Management and server add-ons can disable the client's Fast Camp shortcut while preserving players' saved settings. A Lua add-on uses `hailstone.set_flag("block_fast_camp")`.
 - The Alt. Currency page's **Reclaim** puts back every item of the selected currency you carry, in your packs, bags, worn slots or on the cursor, as RoF2's does. It was enabled only with the currency's item on the cursor; now, as in RoF2, it is enabled for any currency that has an item, whether you carry any or not, and it and Create Item send the currency's entry as the server listed it. On the gamepad pack, X on a currency reclaims it.

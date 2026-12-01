@@ -521,6 +521,9 @@ private:
     std::vector<Prepared> prepared_;
     std::vector<std::uint8_t> seen_; // record's: which prepared_ show in its view
     std::vector<std::uint32_t> prepared_ids_; // prepare_spawns' spawns, for draw_prepared
+    using SpawnEntry = decltype(game::WorldState::spawns)::value_type;
+    std::vector<const SpawnEntry*> spawn_order_, rider_order_; // prepare_spawns scratch
+    std::vector<ActorDraw> spawn_draws_; // prepare_spawns scratch
 
     VkContext& vk_;
     SceneLighting lighting_ = classic_full_bright();
@@ -546,7 +549,7 @@ private:
     std::unordered_map<std::uint32_t, SpawnState> spawns_;
     std::unordered_set<std::uint32_t> drawn_;
     std::unordered_map<std::uint32_t, ActorDraw> last_draws_; // the spawns drawn last frame, for spawn_pose
-    std::unordered_map<std::uint32_t, glm::mat4> current_render_transforms_;
+    std::unordered_map<std::uint32_t, glm::mat4> undrawn_transforms_; // current poses absent from last_draws_
     std::uint64_t current_render_frame_ = 0;
     // drawn_bone's poses of last_draws_, by spawn. An entry is marked stale when its spawn's last_draws_ entry is
     // written, and keeps its storage for the next pose.

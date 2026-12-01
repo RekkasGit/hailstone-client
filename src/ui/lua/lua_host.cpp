@@ -151,6 +151,8 @@ struct LuaUi::Impl {
     fs::path settings_file;
     std::vector<Script> scripts;
     std::vector<Window> windows;
+    std::vector<bool> window_coverage;
+    bool window_coverage_dirty = true;
     std::map<std::string, managed_frame::Descriptor, std::less<>> managed_frames;
     std::uint64_t managed_frame_revision = 0;
     std::array<std::optional<managed_frame::Rect>, kBuiltinManagedFrames.size()> managed_builtin_rects;
@@ -574,8 +576,7 @@ struct LuaUi::Impl {
         // Drop the windows this file registered before; the reloaded script registers them again.
         for (std::size_t i = 0; i < windows.size();) {
             if (windows[i].file == s.file) {
-                luaL_unref(L, LUA_REGISTRYINDEX, windows[i].draw_ref);
-                windows.erase(windows.begin() + static_cast<long>(i));
+                erase_window(i);
             } else {
                 ++i;
             }
@@ -617,6 +618,31 @@ struct LuaUi::Impl {
             if (folders[i].tag == tag) return static_cast<int>(i) + 1;
         return -1;
     }
+
+    void erase_window(std::size_t index) {
+        luaL_unref(L, LUA_REGISTRYINDEX, windows[index].draw_ref);
+        windows.erase(windows.begin() + static_cast<long>(index));
+        window_coverage_dirty = true;
+    }
+
+    // Take the coverage snapshot before drawing. A callback may append windows, which join
+    // this frame's iteration but only affect the snapshot on the next frame.
+    void refresh_window_coverage() {
+        if (!window_coverage_dirty) return;
+        window_coverage_dirty = false;
+        window_coverage.clear();
+        if (std::none_of(windows.begin(), windows.end(), [](const Window& w) { return !w.tag.empty(); })) return;
+        const std::size_t n = windows.size();
+        std::vector<int> layers(n);
+        for (std::size_t i = 0; i < n; ++i) layers[i] = layer(windows[i].tag);
+        window_coverage.assign(n, false);
+        for (std::size_t i = 0; i < n; ++i) {
+            if (layers[i] <= 0) continue;
+            for (std::size_t j = 0; j < n; ++j)
+                if (layers[j] < layers[i] && windows[j].name == windows[i].name) window_coverage[j] = true;
+        }
+    }
+
     // Whether another window of the same name covers w.
     bool covered(const Window& w) const {
         const int mine = layer(w.tag);
@@ -641,8 +667,7 @@ struct LuaUi::Impl {
             ++managed_frame_revision;
         for (std::size_t i = 0; i < windows.size();) {
             if (windows[i].file == file) {
-                luaL_unref(L, LUA_REGISTRYINDEX, windows[i].draw_ref);
-                windows.erase(windows.begin() + static_cast<long>(i));
+                erase_window(i);
             } else {
                 ++i;
             }
@@ -671,8 +696,7 @@ struct LuaUi::Impl {
             // (and any window it registered from outside a load)
             for (std::size_t i = 0; i < windows.size();) {
                 if (!listed(windows[i].tag)) {
-                    luaL_unref(L, LUA_REGISTRYINDEX, windows[i].draw_ref);
-                    windows.erase(windows.begin() + static_cast<long>(i));
+                    erase_window(i);
                 } else {
                     ++i;
                 }
@@ -1142,6 +1166,7 @@ int lua_window(lua_State* L) {
     w.enabled = ui.saved_enabled(name) && ui.saved_enabled(name, tag);
     w.managed_frame_settings = managed_settings;
     ui.windows.push_back(std::move(w));
+    ui.window_coverage_dirty = true;
     return 0;
 }
 
@@ -2531,6 +2556,7 @@ void LuaUi::set_folders(std::vector<Folder> folders) {
     }
     impl_->folders = std::move(folders);
     impl_->folders_changed = true;
+    impl_->window_coverage_dirty = true;
     impl_->maintain_callbacks();
 }
 
@@ -2551,23 +2577,10 @@ void LuaUi::frame(bool draw) {
     lap.mark("Lua script scan");
     if (draw && m.show_control) m.draw_control();
     // Each name's top layer draws (Window); by index, since a draw function can add windows.
-    // (Only with plugin windows; each window's layer found once, and names compared only among the plugins' and the
-    // pack's windows they could cover.)
-    std::vector<bool> covered;
-    if (draw && std::any_of(m.windows.begin(), m.windows.end(), [](const Window& w) { return !w.tag.empty(); })) {
-        const std::size_t n = m.windows.size();
-        std::vector<int> layers(n);
-        for (std::size_t i = 0; i < n; ++i) layers[i] = m.layer(m.windows[i].tag);
-        covered.assign(n, false);
-        for (std::size_t i = 0; i < n; ++i) {
-            if (layers[i] <= 0) continue; // (a plugin's window covers; the pack's never does)
-            for (std::size_t j = 0; j < n; ++j)
-                if (j != i && layers[j] < layers[i] && m.windows[j].name == m.windows[i].name) covered[j] = true;
-        }
-    }
+    if (draw) m.refresh_window_coverage();
     for (std::size_t i = 0; draw && i < m.windows.size(); ++i) {
         Window& w = m.windows[i];
-        if (!w.enabled || w.failed || (i < covered.size() && covered[i])) continue;
+        if (!w.enabled || w.failed || (i < m.window_coverage.size() && m.window_coverage[i])) continue;
         ImGuiErrorRecoveryState state;
         ImGui::ErrorRecoveryStoreState(&state);
         const std::size_t begun = windows_begun();

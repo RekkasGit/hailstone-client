@@ -1559,6 +1559,43 @@ function F.Layout(c, entries, width, layout)
   return layout
 end
 
+-- Whether F.Layout would place these entries' bars as it placed the retained layout's: bar geometry depends on the
+-- config, the width, which resources show and in what order, and whether each has a caption (F.Layout's rect);
+-- values and caption text do not. The rows take the new entries and captions as they are compared (a mismatch is
+-- laid out again, which sets them all).
+local function liveRowsMatch(c, entries, layout)
+  local ids, captioned = layout.liveIds, layout.liveCaptioned
+  if #ids ~= #entries then return false end
+  for i, entry in ipairs(entries) do
+    local b, caption = F.BarCaption(c, entry)
+    if ids[i] ~= (b and entry.id or false) or captioned[i] ~= (caption ~= nil) then return false end
+    if b then
+      local row = layout.slots[entry.id]
+      row.entry, row.caption = entry, caption
+    end
+  end
+  return true
+end
+
+-- F.Layout for a live window that draws the same frame each frame: with the same config (F.Get gives a new one when
+-- its settings change), width and bar shape it keeps the retained layout's geometry and only refreshes its values.
+-- The retained layout must be this function's own: a caller that changes a layout after F.Layout cannot use it.
+function F.LiveLayout(c, entries, width, layout)
+  local totalWidth = math.max(1, width or c.width - c.padding * 2)
+  if layout and layout.liveConfig == c and layout.width == totalWidth and liveRowsMatch(c, entries, layout) then
+    return layout
+  end
+  layout = F.Layout(c, entries, width, layout)
+  local ids, captioned = layout.liveIds or {}, layout.liveCaptioned or {}
+  for i, entry in ipairs(entries) do
+    local b, caption = F.BarCaption(c, entry)
+    ids[i], captioned[i] = b and entry.id or false, caption ~= nil
+  end
+  for i = #ids, #entries + 1, -1 do ids[i], captioned[i] = nil, nil end
+  layout.liveConfig, layout.liveIds, layout.liveCaptioned = c, ids, captioned
+  return layout
+end
+
 function F.Panel(c, x, y, w, h, s, opts)
   local opacity = c.opacity / 100
   local bg, border = c.background, (opts and opts.highlight) or c.border

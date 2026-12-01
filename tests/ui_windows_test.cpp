@@ -1533,6 +1533,73 @@ TEST_CASE("Unit Frame Manager: value columns and adjacent bars use bounded posit
     });
 }
 
+TEST_CASE("Unit Frame Manager: live layouts reuse geometry and refresh resource rows") {
+    RolePackRig r("modern", {"unit_frame_manager.lua"});
+    CHECK(r.run(R"lua(
+      local uf = dofile('lib/unit_frames.lua')
+      assert(uf.Apply('Party', 'Value Ledger', false))
+      assert(uf.Edit('Party', 'mana.readoutPlace', 'Left of bar'))
+      assert(uf.Edit('Party', 'mana.hideFull', true))
+      assert(uf.Edit('Party', 'order', 'Reverse'))
+      local cfg = assert(uf.Get('Party'))
+      local resources = {
+        {id = 'health', fraction = 0.8, current = 8000, maximum = 10000},
+        {id = 'mana', fraction = 0.9, current = 900, maximum = 1000},
+        {id = 'endurance', fraction = 0.4, current = 320, maximum = 800},
+        {id = 'pet', fraction = 0.5},
+      }
+      local width = 260
+      local layout
+      -- LiveLayout keeps the one retained layout (UF.Layout's fourth argument) and lays it out again only when the
+      -- bar geometry can have changed.
+      local layOut, laidOut = uf.Layout, 0
+      uf.Layout = function(...) laidOut = laidOut + 1; return layOut(...) end
+      local function draw(reuse)
+        local previous, count = layout, laidOut
+        layout = uf.LiveLayout(cfg, resources, width, layout)
+        assert(previous == nil or layout == previous, "the retained layout is kept")
+        assert((laidOut == count) == reuse, reuse and "geometry is reused" or "geometry is laid out again")
+        local fresh = layOut(cfg, resources, width)
+        assert(layout.height == fresh.height and #layout.rows == #fresh.rows)
+        for i, row in ipairs(layout.rows) do
+          local expected = fresh.rows[i]
+          assert(row.entry == expected.entry and row.caption == expected.caption)
+          assert(row.rect ~= nil and row.rect == layout.rects[row.entry.id])
+          for key, value in pairs(expected.rect) do assert(row.rect[key] == value) end
+          for key, value in pairs(row.rect) do assert(expected.rect[key] == value) end
+        end
+      end
+
+      draw(false)
+      local health = layout.rects.health
+      resources[1] = {id = 'health', fraction = 0.2, current = 2000, maximum = 10000}
+      draw(true)
+      assert(layout.rects.health == health)
+      resources[2].fraction, resources[2].current = 1, 1000
+      draw(false)
+      assert(layout.rects.mana and not layout.rects.mana.valueWidth)
+      draw(true)
+      resources[4].fraction = nil
+      draw(false)
+      assert(not layout.rects.pet)
+      resources[2], resources[3] = resources[3], resources[2]
+      draw(false)
+      resources[2].id, resources[3].id = resources[3].id, resources[2].id
+      draw(false)
+      width = 0
+      draw(false)
+      width = -5
+      draw(true)
+      width = 180
+      draw(false)
+      assert(uf.Edit('Party', 'health.height', 30))
+      cfg = assert(uf.Get('Party'))
+      draw(false)
+      assert(layout.rects.health.h == 30)
+      return true
+    )lua") == "true");
+}
+
 TEST_CASE("Unit Frame Manager: position and color links use the staged source and reject cycles") {
     RolePackRig r("modern", {"player.lua", "target.lua"});
     CHECK(r.run(R"lua(
