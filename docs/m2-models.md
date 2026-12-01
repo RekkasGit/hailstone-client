@@ -25,7 +25,6 @@ It is built in unless CMake is given `-DHAILSTONE_M2=OFF`. It needs bzip2, which
 | Spell kit sounds at the cast and impact stages, in place of the game's | done |
 | The missile's sound, looping on it as it flies | done |
 | The state kit: a look on a spawn while a buff or debuff lasts (the player's, its pet's, its target's) | done |
-| The state kit's sound | next |
 | The missile stage: a look's missile model on the server's spell missiles (bolt spells) and on a projectile thrown for it (other instant damage, modern lighting) | done |
 | Ribbons drawn: in spell effects and on held items | done |
 | Spline emitters, particles drawn as models | next |
@@ -356,7 +355,7 @@ show state looks:
 
 Every other spawn in view shows none. The Options window's spell particle density for the player's own spells on that
 spawn applies: at Off, no state look. `keepeq` does not touch it (the game plays nothing for a lasting buff but its own
-nimbus effects). The state kit's sound is not played yet.
+nimbus effects). The state kit's sound is not played: a look stays silent while it lasts.
 
 ### Sounds
 

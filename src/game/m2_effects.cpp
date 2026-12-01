@@ -680,7 +680,7 @@ bool m2_spell_effect(const SpellStageRequest& request, std::vector<StageEffect>&
 
 bool m2_spell_sound(const SpellStageRequest& request, std::vector<StageSound>& out, bool& replaces) {
     const std::size_t stage = stage_of(request);
-    if (stage == 3) return false; // a state kit's sound: not played yet
+    if (stage == 3) return false; // a state kit's sound: not played
     const auto idx = index();
     const auto sl = stage_look(*idx, request, stage);
     if (!sl) return false;
