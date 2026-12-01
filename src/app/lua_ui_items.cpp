@@ -158,9 +158,10 @@ bool alt_currency_reclaim_button(UiHost& host) {
 
 bool alt_currency_create_button(UiHost& host) {
     // Create Item: some of the picked currency out onto the cursor, at most a stack (the quantity dialog for more
-    // than one).
+    // than one). Sent while the button is enabled, as the original's press (0x6905f0) tests it and nothing else: the
+    // currency has an item and some is held. Neither the enabling nor the press looks at the cursor.
     const auto* a = host.conn ? host.conn->selected_alt_currency() : nullptr;
-    if (!a || a->amount == 0) return false;
+    if (!a || a->entry.item_id == 0 || a->amount == 0) return false;
     const std::uint32_t cid = a->entry.id;
     const std::uint32_t max = std::min(a->amount, std::max<std::uint32_t>(1, a->entry.stack_size));
     if (max == 1) {
@@ -169,8 +170,12 @@ bool alt_currency_create_button(UiHost& host) {
     }
     game::QuantityOpen q;
     q.max = q.start = static_cast<std::int32_t>(max);
-    open_quantity(host, q, [&host, cid](std::int32_t v) {
-        if (host.conn && v > 0) host.conn->alt_currency_reclaim(cid, static_cast<std::uint32_t>(v), false);
+    // The dialog's answer goes through 0x6905f0 again (CInventoryWnd::WndNotification passes it the count), which
+    // tests the button again and sends for the currency picked then.
+    open_quantity(host, q, [&host](std::int32_t v) {
+        const auto* now = host.conn ? host.conn->selected_alt_currency() : nullptr;
+        if (v > 0 && now && now->entry.item_id != 0 && now->amount != 0)
+            host.conn->alt_currency_reclaim(now->entry.id, static_cast<std::uint32_t>(v), false);
     });
     return true;
 }
@@ -205,8 +210,11 @@ public:
             const auto* a = c.selected_alt_currency();
             out.text = a ? std::format("Max stack: {}", a->entry.stack_size) : std::string();
         } else if (id == "AltCurr_CreateItemButton") {
+            // CInventoryWnd 0x690100 (0x6903a2-0x6903f3): off when the picked currency's entry has no item id
+            // (FUN_007f7ef0's +0xc below 1), otherwise on while any is held (GetAltCurrency 0x7d5350 not 0). The
+            // cursor plays no part.
             const auto* a = c.selected_alt_currency();
-            out.enabled = a && a->amount > 0 && !c.inventory().cursor();
+            out.enabled = a && a->entry.item_id != 0 && a->amount > 0;
         } else if (id == "AltCurr_ReclaimButton") {
             // CInventoryWnd 0x690100 (0x6903a2-0x690402): enabled whenever the picked currency's entry has an item
             // id (FUN_007f7ef0 returns its +0xc, tested >= 1), whether any of it is carried or not.
