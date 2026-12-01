@@ -1211,7 +1211,7 @@ TEST_CASE("Unit Frame Manager: an add-on settings page opens only for its owning
     r.frames(2);
     CHECK(r.run("return buttons['Apply draft###uf-apply'] and not buttons['Add-on Settings###uf-view-Add-on Settings']") == "true");
     CHECK(r.run("return not ui.managed_frame_open('fixture')") == "true");
-    CHECK(r.lua->run_for_test(first_owner, "return not ui.managed_frame_open('missing') and ui.managed_frame_take_open() == nil") == "true");
+    CHECK(r.lua->run_for_test(first_owner, "return not ui.managed_frame_open('missing') and ui.managed_frame_take_open == nil") == "true");
     REQUIRE(r.run("buttons = {}; return true") == "true");
     REQUIRE(r.lua->run_for_test(first_owner, "return ui.managed_frame_open('fixture')") == "true");
     r.frames(2);

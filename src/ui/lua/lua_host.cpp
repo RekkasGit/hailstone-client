@@ -998,6 +998,8 @@ int lua_managed_frame_open(lua_State* L) {
     return 1;
 }
 
+// ui.managed_frame_take_open(): the built-in interface's manager takes the frame key an add-on asked to open (and
+// clears the request). Add-ons never see it (pack_global hides it).
 int lua_managed_frame_take_open(lua_State* L) {
     if (!g_caller_tag.empty() || g_drawing != "Unit Frame Manager") return 0;
     for (auto& [key, frame] : LuaUi::Impl::of(L).managed_frames) {
@@ -1844,6 +1846,11 @@ int call_pack(lua_State* L) {
 // The env's fallback to the pack's globals, and the plugin's ui to the pack's ui (upvalue 1 that table, 2 S, 3 the
 // tag): the value as push_in gives it.
 int pack_global(lua_State* L) {
+    // The built-in interface's own half of an add-on request: an add-on that took it could swallow another's.
+    if (lua_type(L, 2) == LUA_TSTRING && std::string_view(lua_tostring(L, 2)) == "managed_frame_take_open") {
+        lua_pushnil(L);
+        return 1;
+    }
     lua_pushvalue(L, 2);
     lua_rawget(L, lua_upvalueindex(1)); // 3
     push_in(L, 3, lua_upvalueindex(2), lua_upvalueindex(3));
@@ -2035,8 +2042,7 @@ void LuaUi::Impl::make_env(const std::string& tag) {
     }
     for (const char* name : {"window", "managed_frame_register", "managed_frame_unregister", "managed_frames", "managed_frame_revision",
                              "managed_frame_settings", "managed_frame_set_settings",
-                             "managed_frame_publish_rect", "managed_frame_rect", "managed_frame_open",
-                             "managed_frame_take_open"}) {
+                             "managed_frame_publish_rect", "managed_frame_rect", "managed_frame_open"}) {
         lua_getfield(L, real_ui, name);
         lua_pushvalue(L, tag_at);
         lua_pushcclosure(L, &call_as, 2);
