@@ -878,6 +878,32 @@ assert(F.IsStock("Cast") and F.Get("Cast") == nil, "visibility edits keep the st
     for (const std::string& failure : run_modern(check)) CHECK_MESSAGE(false, failure);
 }
 
+// The former Player menu's Always show cast bar (player.alwaysShowCastBar) has no menu item now: it is Cast's default
+// Show cast bar, until a choice is made under Cast.
+TEST_CASE("UI modern unit frames: the former Always show cast bar is Cast's default") {
+    const char* check = R"lua(
+local F = dofile("lib/unit_frames.lua")
+local Cast = dofile("lib/player_cast.lua")
+local idle = { casting = false, fraction = 0 }
+settings["player.alwaysShowCastBar"] = "1"
+local cast = F.Preview("Cast")
+assert(cast.castMode == "Always" and Cast.Visible(cast, idle), "Cast keeps the empty bar the player chose")
+assert(F.IsStock("Cast") and F.Get("Cast") == nil, "without styling the stock cast row")
+frame = frame + 1
+settings["player.alwaysShowCastBar"] = "0"
+cast = F.Preview("Cast")
+assert(cast.castMode == "Stock" and not Cast.Visible(cast, idle), "and follows the old setting while unset")
+frame = frame + 1
+settings["player.alwaysShowCastBar"] = "1"
+assert(F.Edit("Cast", "castMode", "Stock"), "a choice made under Cast")
+frame = frame + 1
+cast = F.Preview("Cast")
+assert(cast.castMode == "Stock" and not Cast.Visible(cast, idle), "is kept over the old setting")
+assert(settings["player.alwaysShowCastBar"] == "1", "which is never written")
+)lua";
+    for (const std::string& failure : run_modern(check)) CHECK_MESSAGE(false, failure);
+}
+
 TEST_CASE("UI modern unit frames: legacy Player cast choices save under Cast") {
     const char* check = R"lua(
 local storage = "hud.unitFrames.v2"

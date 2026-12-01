@@ -2255,8 +2255,6 @@ TEST_CASE("Unit Frame Manager: Cast timing follows the live spell and renders in
     REQUIRE(r.run(R"lua(
       local uf = dofile('lib/unit_frames.lua')
       assert(uf.Edit('Cast', 'dockMode', 'Detached'))
-      assert(uf.Edit('Cast', 'castMode', 'Stock'))
-      ui.SetSetting('player.alwaysShowCastBar', '1')
       return true
     )lua") == "true");
     start_cast(12300);

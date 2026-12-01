@@ -27,6 +27,10 @@ local storage = "hud.unitFrames.v2"
 -- Show pulsing bard songs (a Hailstone extension: RoF2's CastingWindow shows only during the cast itself) starts
 -- from the former Player menu's setting, so Cast keeps what the player chose there.
 local PULSING_SETTING = "player.showPulsingSongs"
+-- Show cast bar's Always (a Hailstone extension for the same reason: the empty bar stays between casts) is Cast's
+-- default while the former Player menu's Always show cast bar is on, so Cast keeps that choice too. Nothing writes
+-- either setting now; a choice made under Cast is saved with Cast and wins over them.
+local ALWAYS_SETTING = "player.alwaysShowCastBar"
 -- ui.managed_frame_revision's second value is the settings revision: with it the saved frames are read again only
 -- when it moves, and read straight from the host (T.Setting keeps a frame's first read).
 local revision = ui.managed_frame_revision
@@ -39,6 +43,7 @@ end
 local readSetting = revision and ui.GetSetting or T.Setting
 local function fieldDefault(field)
   if field.key == "showPulsingSongs" then return readSetting(PULSING_SETTING) == "1" end
+  if field.key == "castMode" and readSetting(ALWAYS_SETTING) == "1" then return "Always" end
   return field.value
 end
 
@@ -603,7 +608,7 @@ local previewRevision = 0
 local draftGeometryRevision, draftFrameRevisions = 0, {}
 local savedPositionRevision, draftPositionRevision = 0, 0
 local lastSettings
-local pulsingDefault
+local pulsingDefault, alwaysDefault
 
 local function invalidateDraft()
   draftConfigs, linkChoices, draftFrameRevisions = {}, {}, {}
@@ -616,15 +621,19 @@ local function invalidateSaved()
 end
 
 local function reload()
-  -- The saved frames and the pulsing songs' default are settings: nothing to read again until the settings
+  -- The saved frames and the cast bar's defaults are settings: nothing to read again until the settings
   -- revision moves (a setting written, a character's settings or a layout profile loaded).
   if revision then
     local _, settings = revision()
     if settings == lastSettings then return end
     lastSettings = settings
   end
-  local pulsing = readSetting(PULSING_SETTING)
-  if pulsing ~= pulsingDefault then pulsingDefault = pulsing; invalidateSaved(); invalidateDraft() end
+  local pulsing, always = readSetting(PULSING_SETTING), readSetting(ALWAYS_SETTING)
+  if pulsing ~= pulsingDefault or always ~= alwaysDefault then
+    pulsingDefault, alwaysDefault = pulsing, always
+    invalidateSaved()
+    invalidateDraft()
+  end
   local raw = readSetting(storage) or ""
   if raw ~= setting then
     local fresh = decode(raw)
