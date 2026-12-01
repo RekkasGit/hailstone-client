@@ -2094,6 +2094,7 @@ character's, as the pack's are. `ui.GetSetting(key)` reads that, else the pack's
 the place of a window it took over).
 
 - Neither reaches the pack's test hooks (`test.*`), the windows' switches (`enabled.*`) or another plugin's keys.
+- `ui.GetSetting(key, default, previous)` can reuse the caller's previous string if the saved value still matches.
 - `ui.SetSetting` refuses (returns false) a key with `=` or a line break, or a value with a line break.
 - At most 1024 keys per plugin, each at most 256 bytes, values at most 16 KiB. Past that `ui.SetSetting` returns
   false; an existing key can still change.
@@ -2119,8 +2120,20 @@ local registered = ui.managed_frame_register and ui.managed_frame_register(id, {
     },
 })
 
+local defaults = {}
+local frame, last_registration, last_settings = defaults
 ui.window('MyAddon Raid Roster', function()
-    local frame = registered and ui.managed_frame_settings(id) or {}
+    if registered then
+        if ui.managed_frame_revision then
+            local registration, settings = ui.managed_frame_revision(id)
+            if registration ~= last_registration or settings ~= last_settings then
+                frame = registration and ui.managed_frame_settings(id) or defaults
+                last_registration, last_settings = registration, settings
+            end
+        else
+            frame = ui.managed_frame_settings(id) or defaults
+        end
+    end
     if frame.hidden then return end
     local group_labels = frame['extra.group-labels'] ~= false
     local sort = frame['extra.sort'] or 'Group'
@@ -2153,6 +2166,9 @@ end)
   layout profiles. Missing extra fields use the defaults in the descriptor. A window may call it every frame: the
   host decodes the saved settings again only after a setting is written or a character's settings or a layout
   profile are loaded, and otherwise copies the last decode into the new table.
+- `ui.managed_frame_revision(id)` returns the active registration's identifier (or `nil`) and the current
+  UI settings revision. Keep the settings table until either value changes. Switching characters or layout
+  profiles changes the settings revision. The no-argument form also returns a revision for the registry.
 - `ui.managed_frame_unregister(id)` immediately removes a frame from the manager and returns true if it was active.
   Script reload and add-on unload also remove their registrations. Saved preferences return when the same add-on
   registers the same ID again.
