@@ -1751,8 +1751,9 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
 - **Where a state look shows.** `player` (`app/spell_particles.cpp` update_states)
   - Unknown: which buffs of other spawns a stock server sends (only the target's, OP_TargetBuffs, is used), and
     whether the reference client's state kit restarts when a buff is refreshed.
-  - Now: state looks on the player, its focused pet and its target only, one a spell on a spawn, kept through a
-    refresh; a look on the target ends when the target changes.
+  - Now: state looks on the player, its focused pet and its target only, for the player's own casts (by caster id
+    or name), one a spell on a spawn, kept through a refresh; a look on the target ends when the target changes; a
+    buff whose caster the server does not name shows none.
   - Settle: a server's buff packets for group members and other spawns traced.
 - **A spell kit's extra models.** `player` (`assets/m2/m2_spells.cpp` SpellDbcTables::kit)
   - Unknown: where SpellVisualKitModelAttach's attachments other than a kit's slots (AttachSelectKit's 17, 19-25 and

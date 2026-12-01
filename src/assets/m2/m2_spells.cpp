@@ -669,8 +669,8 @@ std::string eqspell_overrides_template() {
            "# missile_keepeq    = no      # yes: Hailstone's bolt, or the server missile's own emitters, too\n"
            "#\n"
            "# state_m2model     = Spells\\Ice_Precast_Uber_Head.m2\n"
-           "#                             # while the buff or debuff lasts, on the spawn it is on: yours, your\n"
-           "#                             # pet's and your target's (the only ones the client knows)\n"
+           "#                             # while your buff or debuff lasts, on the spawn it is on: you, your\n"
+           "#                             # pet or your target (the only ones the client knows)\n"
            "# state_scale       = 1.0\n";
 }
 

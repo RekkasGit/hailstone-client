@@ -303,8 +303,8 @@ block for a number past the game's own effects (from 1,000,000,000 up, a number 
 # missile_keepeq    = no      # yes: Hailstone's bolt, or the server missile's own emitters, too
 #
 # state_m2model     = Spells\Ice_Precast_Uber_Head.m2
-#                             # while the buff or debuff lasts, on the spawn it is on: yours, your
-#                             # pet's and your target's (the only ones the client knows)
+#                             # while your buff or debuff lasts, on the spawn it is on: you, your
+#                             # pet or your target (the only ones the client knows)
 # state_scale       = 1.0
 ```
 
@@ -344,16 +344,19 @@ long as the spell's buff or debuff is on it, its models at the spawn's points as
 looping their sequence; as the buff fades it emits no more, and ends when its last particles have. One look a spell
 on a spawn, however many slots hold it.
 
-The client knows the buffs of three spawns only, so only they show state looks:
+Only the player's own casts show one: a buff or debuff whose caster is the player, by its id (OP_Buff gives it for
+the player's own buffs) or its name (the buff windows give it). Another's buff or debuff on the same spawn shows
+none, nor does one whose caster is not known. And the client knows the buffs of three spawns only, so only they
+show state looks:
 
 - the player's own (its buff window);
 - its focused pet's (the pet window's buffs);
 - its target's, while targeted (OP_TargetBuffs): a look on the target ends when the target changes, and starts
   again when it is targeted again.
 
-Every other spawn in view shows none. The Options window's spell particle density for whose spell it is applies:
-at Off, no state look. `keepeq` does not touch it (the game plays nothing for a lasting buff but its own nimbus
-effects). The state kit's sound is not played yet.
+Every other spawn in view shows none. The Options window's spell particle density for the player's own spells on that
+spawn applies: at Off, no state look. `keepeq` does not touch it (the game plays nothing for a lasting buff but its own
+nimbus effects). The state kit's sound is not played yet.
 
 ### Sounds
 

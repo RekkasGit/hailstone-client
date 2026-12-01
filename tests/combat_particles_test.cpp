@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -519,7 +520,7 @@ bool stage(const game::SpellStageRequest& r, std::vector<game::StageEffect>& out
 
 } // namespace state_look
 
-TEST_CASE("An extension's state look lasts on the player while the spell's buff does") {
+TEST_CASE("An extension's state look lasts on the player while the player's own buff does; another's shows none") {
     test::Rig rig;
     REQUIRE(rig.to_zone());
     auto table = std::make_shared<game::SpellTable>();
@@ -538,8 +539,19 @@ TEST_CASE("An extension's state look lasts on the player while the spell's buff 
     buff.buff.spell_id = 600;
     buff.buff.level = 60;
     buff.buff.duration = 100;
+    // Cast by another: no state look.
+    buff.buff.caster_id = me + 1000;
     rig.conn.receive_zone_packet_for_test(net::encode(buff));
     REQUIRE_FALSE(rig.conn.spell_state().buffs[3].empty());
+    for (int i = 0; i < 3; ++i) particles.update(rig.conn, {}, {}, nullptr, 0.1f);
+    CHECK(state_look::asked == 0);
+    CHECK(missile_look::stills(particles) == 0);
+    // Cast by the player.
+    buff.fade = 1;
+    rig.conn.receive_zone_packet_for_test(net::encode(buff));
+    buff.fade = 0;
+    buff.buff.caster_id = me;
+    rig.conn.receive_zone_packet_for_test(net::encode(buff));
     for (int i = 0; i < 5; ++i) particles.update(rig.conn, {}, {}, nullptr, 0.1f);
     CHECK(state_look::asked == 1); // once for the buff, not each frame
     CHECK(missile_look::stills(particles) == 1);
@@ -556,6 +568,21 @@ TEST_CASE("An extension's state look lasts on the player while the spell's buff 
     rig.conn.receive_zone_packet_for_test(net::encode(buff));
     particles.update(rig.conn, {}, {}, nullptr, 0.1f);
     CHECK(state_look::asked == 2);
+    // The buff window names its caster: the player's name (in any case) is the player's.
+    buff.fade = 1;
+    rig.conn.receive_zone_packet_for_test(net::encode(buff));
+    particles.update(rig.conn, {}, {}, nullptr, 0.1f);
+    REQUIRE_FALSE(rig.conn.character_name().empty());
+    std::string upper = rig.conn.character_name();
+    for (char& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    net::BuffIcons icons;
+    icons.entity_id = me;
+    icons.all_buffs = 1;
+    icons.entries.push_back({5, 600, 100, 0, upper});
+    rig.conn.receive_zone_packet_for_test(net::encode(icons, false));
+    REQUIRE(rig.conn.spell_state().buffs[5].spell == 600);
+    particles.update(rig.conn, {}, {}, nullptr, 0.1f);
+    CHECK(state_look::asked == 3);
     game::truncate_effect_sources_for_tests(before);
 }
 
