@@ -828,7 +828,8 @@ void CharacterLibrary::attach_items(const CharacterModel& model, const game::App
         // An extension's glows: in the item's own space, which is the frame of the bone it is held by, as for its
         // emitters above.
         for (const ItemGlow& g : held->glows)
-            mesh.glows.push_back({bone, glm::translate(glm::mat4(1.0f), g.position), g.model, g.scale});
+            mesh.glows.push_back(
+                {bone, glm::translate(glm::mat4(1.0f), g.position) * glm::mat4(g.turn), g.model, g.scale, g.own});
     }
 }
 

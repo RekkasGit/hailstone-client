@@ -880,7 +880,7 @@ std::size_t m2_batch_uv_set(const M2Model& model, const M2Skin::Batch& batch) {
 }
 
 std::optional<Mesh> m2_static_mesh(const M2Model& model, const M2Skin& skin, std::vector<std::string>* skipped,
-                                   std::string* error) {
+                                   std::string* error, const std::function<bool(std::size_t)>& leave_out) {
 
     auto fail = [&](const std::string& why) -> std::optional<Mesh> {
         if (error) *error = why;
@@ -909,7 +909,9 @@ std::optional<Mesh> m2_static_mesh(const M2Model& model, const M2Skin& skin, std
     std::map<std::string, std::size_t> reasons; // why batches were left out, and how many
     auto skip = [&](const std::string& why) { ++reasons[why]; };
     std::map<std::tuple<std::string, std::uint16_t, std::uint16_t>, std::uint32_t> materials;
-    for (const M2Skin::Batch& b : skin.batches) {
+    for (std::size_t bi = 0; bi < skin.batches.size(); ++bi) {
+        const M2Skin::Batch& b = skin.batches[bi];
+        if (leave_out && leave_out(bi)) continue;
         if (b.section >= skin.sections.size()) {
             skip("a batch names no section");
             continue;
@@ -970,6 +972,50 @@ std::optional<Mesh> m2_static_mesh(const M2Model& model, const M2Skin& skin, std
         for (const auto& [why, n] : reasons)
             skipped->push_back(why + (n > 1 ? " (" + std::to_string(n) + " batches)" : ""));
     return mesh;
+}
+
+namespace {
+
+template <class T>
+bool changes(const M2Track<T>& track) {
+    for (const auto& k : track.sequences)
+        if (k.time_count > 1) return true;
+    return false;
+}
+
+} // namespace
+
+bool m2_effect_batch(const M2Model& model, const M2Skin::Batch& batch) {
+    if (batch.layer != 0) return true;
+    if (batch.material < model.materials.size()) {
+        const std::uint16_t blend = model.materials[batch.material].blend;
+        if (blend == 3 || blend == 4) return true;
+    }
+    if (batch.color < model.colors.size() &&
+        (changes(model.colors[batch.color].color) || changes(model.colors[batch.color].alpha)))
+        return true;
+    if (batch.texture_count && batch.transparency_combo < model.transparency_lookup.size()) {
+        const std::uint16_t w = model.transparency_lookup[batch.transparency_combo];
+        if (w < model.texture_weights.size() && changes(model.texture_weights[w])) return true;
+    }
+    if (batch.transform_combo < model.transform_lookup.size()) {
+        const std::uint16_t i = model.transform_lookup[batch.transform_combo];
+        if (i < model.texture_transforms.size()) {
+            const M2TextureTransform& x = model.texture_transforms[i];
+            if (changes(x.translation) || changes(x.rotation) || changes(x.scaling)) return true;
+        }
+    }
+    return false;
+}
+
+bool m2_has_item_effects(const M2Model& model, const M2Skin& skin) {
+    if (!model.particle_emitters.empty()) return true;
+    for (const M2Skin::Batch& b : skin.batches) {
+        if (!m2_effect_batch(model, b) || b.texture_combo >= model.texture_lookup.size()) continue;
+        const std::uint16_t t = model.texture_lookup[b.texture_combo];
+        if (t < model.textures.size() && model.textures[t].type == 0 && !model.textures[t].file.empty()) return true;
+    }
+    return false;
 }
 
 const M2Attachment* m2_attachment(const M2Model& model, std::uint32_t id) {

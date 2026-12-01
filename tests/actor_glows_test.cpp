@@ -18,6 +18,7 @@ namespace {
 // A stand-in effect: one quad where it is placed, its age kept; how many were made and the last place given.
 int g_made = 0;
 glm::vec3 g_placed{0.0f};
+bool g_own = false; // the last effect asked for: an item's own model's parts
 
 class GlowRun final : public game::EffectRun {
 public:
@@ -41,9 +42,10 @@ private:
 };
 
 std::unique_ptr<game::EffectRun> no_stage(std::uint32_t, game::EffectStage, bool&) { return nullptr; }
-std::unique_ptr<game::EffectRun> glow_model(std::string_view model, float) {
+std::unique_ptr<game::EffectRun> glow_model(std::string_view model, float, bool own) {
     if (model != "glow.m2") return nullptr;
     ++g_made;
+    g_own = own;
     return std::make_unique<GlowRun>();
 }
 
@@ -101,6 +103,14 @@ TEST_CASE("held items' glows: started on the actor's hand, placed each frame, hi
     glows.update(0.1f, actors, bones);
     CHECK(g_made == 2);
     CHECK(glows.simulation().emitters().size() == 1);
+
+    // An item's own model's parts are asked for as such.
+    assets::CharacterMesh own_parts;
+    own_parts.glows.push_back({1, glm::mat4(1.0f), "glow.m2", 1.0f, true});
+    actors[0].mesh = &own_parts;
+    glows.update(0.1f, actors, bones);
+    CHECK(g_made == 3);
+    CHECK(g_own);
 
     // Gone: stopped.
     glows.update(0.1f, std::span<const app::ActorEmitters::Actor>{}, bones);

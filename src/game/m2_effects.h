@@ -39,9 +39,11 @@ std::vector<M2EffectEntry> parse_m2_effects(std::string_view text, std::vector<s
 // particle emitters, emitting for `seconds` (0: its first sequence's length, at least a second). Additive batches and
 // emitters (blends 3 and 4) are drawn added, the others but the modulating ones (5 and 6, not drawn) blended by
 // alpha; particle heads face the camera, tails are streaks back along the particle's velocity. `seconds` below 0: for
-// ever, its first sequence looping (an item's glow). Null for a model with nothing to draw.
+// ever, its first sequence looping (an item's glow). `item_parts`: a held item's own model, of which only the emitters
+// and the batches its still mesh leaves out are drawn (assets::m2_effect_batch). Null for a model with nothing to draw.
 std::unique_ptr<EffectRun> make_m2_effect(std::shared_ptr<const assets::M2Model> model,
-                                          std::shared_ptr<const assets::M2Skin> skin, float scale, float seconds);
+                                          std::shared_ptr<const assets::M2Skin> skin, float scale, float seconds,
+                                          bool item_parts = false);
 
 // The effect source (game/effect_hooks.h): the entry of the pack's m2/spells.txt for the stage, its model read
 // once for each pack; its textures.
@@ -49,7 +51,8 @@ std::unique_ptr<EffectRun> m2_spell_effect(std::uint32_t effect, EffectStage sta
 std::optional<std::vector<std::byte>> m2_effect_texture(std::string_view name);
 // The looping effect source (EffectSource::model_effect): `model` read as a stage's is (the archive folder, else
 // m2/; an .mdx or .mdl name as the .m2), playing for ever; null when it does not read or has nothing to draw.
-std::unique_ptr<EffectRun> m2_model_effect(std::string_view model, float scale);
+// `item_parts`: a held item's own model's moving parts (make_m2_effect).
+std::unique_ptr<EffectRun> m2_model_effect(std::string_view model, float scale, bool item_parts);
 
 // Registers the effect source; once, any number of calls. False when the list was full.
 bool register_m2_effects();

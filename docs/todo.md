@@ -854,7 +854,8 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] M2 spell effects draw the model's animated mesh too: bones, batch colours, transparencies and texture transforms.
 - [ ] M2 spell effects: the missile stage, the modulating blends, the spell particle density and opacity settings.
 - [ ] M2 particles: spline emitters, particles drawn as models, child emitters, ground placement; ribbons run and drawn.
-- [ ] Animated M2 drawn, characters.
+- [x] A held M2 item's own particles and moving batches (layers, added, animated colour or texture) play on the hand, as an effect; its still mesh draws the rest.
+- [ ] Animated M2 drawn, characters; then a held item's moving batches drawn lit, its bones moving its mesh, and the layers over its own (replaceable) texture.
 
 
 ## 4. Check live (implemented, not confirmed)

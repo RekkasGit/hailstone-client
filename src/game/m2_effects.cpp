@@ -63,8 +63,9 @@ std::optional<std::filesystem::path> folder_in(const std::filesystem::path& dir,
 class M2EffectRun final : public EffectRun {
 public:
     M2EffectRun(std::shared_ptr<const M2Model> model, std::shared_ptr<const assets::M2Skin> skin, float scale,
-                float seconds)
-        : model_(std::move(model)), skin_(std::move(skin)), scale_(scale > 0.0f ? scale : 1.0f) {
+                float seconds, bool item_parts)
+        : model_(std::move(model)), skin_(std::move(skin)), scale_(scale > 0.0f ? scale : 1.0f),
+          item_parts_(item_parts) {
         const std::uint32_t length = model_->sequences.empty() ? 0 : model_->sequences[0].duration;
         seconds_ = seconds < 0.0f   ? std::numeric_limits<double>::infinity()
                    : seconds > 0.0f ? seconds
@@ -184,8 +185,11 @@ private:
         for (const assets::M2Skin::Batch& b : s.batches) {
             if (b.texture_count == 0 || b.texture_combo >= m.texture_lookup.size() || b.section >= s.sections.size())
                 continue;
+            // A held item's own: only the parts its still mesh leaves out (assets::m2_effect_batch).
+            if (item_parts_ && !assets::m2_effect_batch(m, b)) continue;
             const std::uint16_t texture = m.texture_lookup[b.texture_combo];
             if (texture >= m.textures.size() || m.textures[texture].file.empty()) continue;
+            if (item_parts_ && m.textures[texture].type != 0) continue; // the item's texture: the still mesh's
             const std::uint16_t blend = b.material < m.materials.size() ? m.materials[b.material].blend : 0;
             if (blend >= 5) continue;
             const glm::vec4 color = assets::m2_batch_color(m, b, 0, in_sequence_, time_);
@@ -225,6 +229,7 @@ private:
     std::shared_ptr<const M2Model> model_;
     std::shared_ptr<const assets::M2Skin> skin_; // null: no mesh drawn
     float scale_ = 1.0f;
+    bool item_parts_ = false; // a held item's own model: its emitters and its effect batches only
     double seconds_ = 1.0, age_ = 0.0; // seconds_ infinite: for ever
     std::uint32_t time_ = 0, in_sequence_ = 0;
     std::vector<glm::vec3> posed_; // the model's vertices in the world, this frame
@@ -390,9 +395,12 @@ std::vector<M2EffectEntry> parse_m2_effects(std::string_view text, std::vector<s
 }
 
 std::unique_ptr<EffectRun> make_m2_effect(std::shared_ptr<const assets::M2Model> model,
-                                          std::shared_ptr<const assets::M2Skin> skin, float scale, float seconds) {
+                                          std::shared_ptr<const assets::M2Skin> skin, float scale, float seconds,
+                                          bool item_parts) {
     if (!model || (model->particle_emitters.empty() && (!skin || skin->batches.empty()))) return nullptr;
-    return std::make_unique<M2EffectRun>(std::move(model), std::move(skin), scale, seconds);
+    if (item_parts && !(skin ? assets::m2_has_item_effects(*model, *skin) : !model->particle_emitters.empty()))
+        return nullptr;
+    return std::make_unique<M2EffectRun>(std::move(model), std::move(skin), scale, seconds, item_parts);
 }
 
 std::unique_ptr<EffectRun> m2_spell_effect(std::uint32_t effect, EffectStage stage, bool& replaces) {
@@ -408,10 +416,10 @@ std::unique_ptr<EffectRun> m2_spell_effect(std::uint32_t effect, EffectStage sta
     return nullptr;
 }
 
-std::unique_ptr<EffectRun> m2_model_effect(std::string_view model, float scale) {
+std::unique_ptr<EffectRun> m2_model_effect(std::string_view model, float scale, bool item_parts) {
     const auto idx = index();
     const Index::Loaded loaded = model_of(*idx, assets::m2_file_name(model));
-    return make_m2_effect(loaded.model, loaded.skin, scale, -1.0f);
+    return make_m2_effect(loaded.model, loaded.skin, scale, -1.0f, item_parts);
 }
 
 std::optional<std::vector<std::byte>> m2_effect_texture(std::string_view name) {

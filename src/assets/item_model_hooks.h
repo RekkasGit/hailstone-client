@@ -41,6 +41,10 @@ struct ItemGlow {
     std::string model;
     glm::vec3 position{0.0f};
     float scale = 1.0f;
+    // The item's own model, not a glow: only its moving parts (particles, glowing and animated layers) play, the
+    // still mesh drawing the rest; turned as the item is, by `turn`.
+    bool own = false;
+    glm::mat3 turn{1.0f};
 };
 
 struct ItemModelSource {

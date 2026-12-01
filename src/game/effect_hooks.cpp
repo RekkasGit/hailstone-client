@@ -45,11 +45,11 @@ std::unique_ptr<EffectRun> start_extra_spell_effect(std::uint32_t effect, Effect
     return nullptr;
 }
 
-std::unique_ptr<EffectRun> start_extra_model_effect(std::string_view model, float scale) {
+std::unique_ptr<EffectRun> start_extra_model_effect(std::string_view model, float scale, bool item_parts) {
     for (const EffectSource& s : sources().entries()) {
         if (!s.model_effect) continue;
         try {
-            if (auto run = s.model_effect(model, scale)) return run;
+            if (auto run = s.model_effect(model, scale, item_parts)) return run;
         } catch (const std::exception& e) {
             log::warn("{}: an extension's effect failed: {}", model, e.what());
         }

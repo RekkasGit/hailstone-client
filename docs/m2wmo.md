@@ -15,7 +15,7 @@ It is built in unless CMake is given `-DHAILSTONE_M2WMO=OFF`. It needs bzip2, wh
 | MPQ archives: reading, and a folder's search order | done |
 | BLP textures ([formats/blp.md](formats/blp.md)), decoded wherever a texture is | done |
 | Static M2 models ([formats/m2.md](formats/m2.md)), versions 264 and 272: in place of zone objects, and added | done |
-| Item models: weapons and shields in hand, on the ground and in the item preview, by Item.dbc id or by model, and their glows ("Item models") | done |
+| Item models: weapons and shields in hand, on the ground and in the item preview, by Item.dbc id or by model, and their glows and own moving parts in hand ("Item models") | done |
 | M2 animation: sequences, bones and their tracks read and sampled, a model posed ([formats/m2.md](formats/m2.md) "Animation"); not yet drawn | done |
 | M2 particle emitters and ribbons read; emitters run over time ([formats/m2.md](formats/m2.md) "Particles"); not yet drawn | done |
 | M2 spell effects: an M2's particles drawn as an EQ spell effect's cast or impact stage ("Spell effects") | done |
@@ -144,6 +144,8 @@ commented out, so it is never read as a model:
 # effect0_scale   = 1.0       # its size                                       (default 1)
 # effect1_m2model = Spells\Example_Spark.m2
 # effect1_scale   = 1.0
+# own_effects = yes           # the M2's own moving parts (sparks, glowing and animated layers)
+#                             # played on it; no: drawn still, without them  (default yes)
 
 [model 1000000000]
 itemdbc = 19019
@@ -181,6 +183,13 @@ effect0_m2model = Spells\Example_Glow.m2
   `offset`; Hailstone's, as the game draws no such glow). A glow moves and scales with the model. Its model is read
   as a spell effect's ([Spell effects](#spell-effects)): the archive folder, else `m2/`; a table's `.mdx` name is
   the `.m2` of that name.
+- **Its own moving parts** play on the hand too, unless `own_effects = no`: the M2's particle emitters, and its
+  batches that glow or move, drawn as a spell effect's are, placed and turned exactly as the item. A batch is one of
+  those when it is a layer over another, is added (blends 3 and 4), or has a colour, transparency or texture
+  coordinate track with more than one key; the still mesh leaves them out, and draws the rest. A batch on the item's
+  own texture (a replaceable one) stays in the still mesh, so a layer over it is not drawn yet. This is
+  Hailstone's split until animated M2s are drawn: bones that move the mesh itself, and lighting on the moving
+  batches, wait for that.
 - **Textures** are read as a zone's are: the archive folder, else a file of that name in `m2/`.
 
 ### `m2/item_visuals.txt` and m2items

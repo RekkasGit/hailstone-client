@@ -12,6 +12,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -328,14 +329,24 @@ glm::mat3 m2_batch_uv_transform(const M2Model& model, const M2Skin::Batch& batch
 // Which of a vertex's texture coordinates `batch` uses (0 or 1; 0 for the environment map, not done).
 std::size_t m2_batch_uv_set(const M2Model& model, const M2Skin::Batch& batch);
 
+// Whether `batch` is one of a held item's moving parts, drawn with its particles as an effect rather than in its
+// still mesh (Hailstone's split, docs/m2wmo.md "Item models"): a layer over another, an additive one (blends 3 and
+// 4: the glows), or one whose colour, transparency or texture coordinates change over a sequence (a track with more
+// than one key).
+bool m2_effect_batch(const M2Model& model, const M2Skin::Batch& batch);
+// Whether a held item's M2 has such parts to play: a particle emitter, or an effect batch whose texture is a file
+// (a replaceable one is the item's texture, which the still mesh draws).
+bool m2_has_item_effects(const M2Model& model, const M2Skin& skin);
+
 
 // The static mesh of `model` with `skin`, in the model's own frame (x forward, y left, z up: the zone's handedness, so
 // only a scale and a turn place it), front faces as Mesh::front_ccw says. One part per drawn batch, each with a
 // material of its texture (by file name, frames[0]) and blend. A batch is left out, and its reason added to
 // `skipped`, when it is a layer over another, its texture is not a file (a replaceable texture), or its blend has no
-// equivalent here (modulate): docs/formats/m2.md "What is drawn". nullopt with *error set when the skin does not fit
-// the model.
+// equivalent here (modulate): docs/formats/m2.md "What is drawn". A batch `leave_out` names (by its index) is left out
+// without a reason: one drawn elsewhere. nullopt with *error set when the skin does not fit the model.
 std::optional<Mesh> m2_static_mesh(const M2Model& model, const M2Skin& skin,
-                                   std::vector<std::string>* skipped = nullptr, std::string* error = nullptr);
+                                   std::vector<std::string>* skipped = nullptr, std::string* error = nullptr,
+                                   const std::function<bool(std::size_t)>& leave_out = {});
 
 } // namespace hailstone::assets

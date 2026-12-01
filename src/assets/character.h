@@ -275,6 +275,7 @@ struct MeshGlow {
     glm::mat4 local{1.0f};
     std::string model;
     float scale = 1.0f;
+    bool own = false; // the item's own model's moving parts (ItemGlow::own)
 };
 
 // A number no other mesh or model made in this run has, so a mesh freed and another made at its address are told

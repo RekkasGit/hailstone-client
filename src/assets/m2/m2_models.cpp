@@ -87,16 +87,13 @@ std::string base_name(std::string_view name) {
 
 // An M2 and its skin, as bytes, to the static mesh; `where` names it in errors. `replaceable`, when set, is the file
 // drawn in every replaceable texture slot.
+// `effects_apart`: a held item whose own moving parts play as an effect (m2_has_item_effects): its still mesh leaves
+// out the batches that effect draws (m2_effect_batch, with a file texture of the model's own).
 std::optional<Mesh> mesh_of(const std::vector<std::byte>& m2, const std::optional<std::vector<std::byte>>& skin,
-                            const std::string& where, std::string* error, const std::string& replaceable = {}) {
+                            const std::string& where, std::string* error, const std::string& replaceable = {},
+                            bool effects_apart = false) {
     std::string why;
     auto model = read_m2(m2, &why);
-    if (model && !replaceable.empty())
-        for (M2Texture& t : model->textures)
-            if (t.type != 0 || t.file.empty()) {
-                t.type = 0;
-                t.file = replaceable;
-            }
     if (!model) {
         if (error) *error = why;
         return std::nullopt;
@@ -110,8 +107,26 @@ std::optional<Mesh> mesh_of(const std::vector<std::byte>& m2, const std::optiona
         if (error) *error = why;
         return std::nullopt;
     }
+    // Which batches the effect draws, from the model's own textures (before the replaceable ones are filled in).
+    std::vector<bool> apart;
+    if (effects_apart && m2_has_item_effects(*model, *s)) {
+        apart.resize(s->batches.size());
+        for (std::size_t i = 0; i < s->batches.size(); ++i) {
+            const M2Skin::Batch& b = s->batches[i];
+            if (!m2_effect_batch(*model, b) || b.texture_combo >= model->texture_lookup.size()) continue;
+            const std::uint16_t t = model->texture_lookup[b.texture_combo];
+            apart[i] = t < model->textures.size() && model->textures[t].type == 0 && !model->textures[t].file.empty();
+        }
+    }
+    if (!replaceable.empty())
+        for (M2Texture& t : model->textures)
+            if (t.type != 0 || t.file.empty()) {
+                t.type = 0;
+                t.file = replaceable;
+            }
     std::vector<std::string> skipped;
-    auto mesh = m2_static_mesh(*model, *s, &skipped, &why);
+    auto mesh = m2_static_mesh(*model, *s, &skipped, &why,
+                               [&](std::size_t i) { return i < apart.size() && apart[i]; });
     if (!mesh) {
         if (error) *error = why;
         return std::nullopt;
@@ -362,7 +377,7 @@ std::shared_ptr<const Mesh> item_mesh_of(std::uint32_t number) {
     std::string why;
     std::shared_ptr<const Mesh> made;
     if (auto m2 = item_m2(look->m2model, index->folder, &why))
-        if (auto mesh = mesh_of(m2->m2, m2->skin, m2->where, &why, look->m2texture)) {
+        if (auto mesh = mesh_of(m2->m2, m2->skin, m2->where, &why, look->m2texture, look->own_effects.value_or(true))) {
             place_by_ref(*mesh, placement_of(index->entries.at(number)));
             mesh->name = "IT" + std::to_string(number);
             made = std::make_shared<const Mesh>(std::move(*mesh));
@@ -373,10 +388,13 @@ std::shared_ptr<const Mesh> item_mesh_of(std::uint32_t number) {
     return slot->second;
 }
 
-// The glows of IT<number> (ItemModelSource::glows), worked out once for the pack: its look's effect slots. On an M2
-// a slot is at the model's attachment of that number, and left out when the model has none
-// (CM2Model::AttachToParent does not attach it); on the game's own model, which has no attachments, at its origin
-// (Hailstone's: the game draws no such glow). Each is placed with the model (scale, turns, offset) and scaled with it.
+// The glows of IT<number> (ItemModelSource::glows), worked out once for the pack: its look's effect slots, and its
+// M2's own moving parts. On an M2 a slot is at the model's attachment of that number, and left out when the model
+// has none (CM2Model::AttachToParent does not attach it); on the game's own model, which has no attachments, at its
+// origin (Hailstone's: the game draws no such glow). Each is placed with the model (scale, turns, offset) and scaled
+// with it. The M2's own parts (particles, glowing and animated layers: m2_has_item_effects), unless own_effects = no,
+// are one more, placed and turned exactly as the still mesh is, which leaves them out (Hailstone's: until animated
+// M2s are drawn, docs/m2wmo.md "Item models").
 std::shared_ptr<const std::vector<ItemGlow>> item_glows_of(std::uint32_t number) {
     static const auto none = std::make_shared<const std::vector<ItemGlow>>();
     const auto index = item_index();
@@ -385,21 +403,35 @@ std::shared_ptr<const std::vector<ItemGlow>> item_glows_of(std::uint32_t number)
     const bool any = std::any_of(look->effects.begin(), look->effects.end(), [](const ItemGlowSlot& e) {
         return !e.m2model.empty() && lower(e.m2model) != "none";
     });
-    if (!any) return none;
+    const bool own_parts = !look->m2model.empty() && look->own_effects.value_or(true);
+    if (!any && !own_parts) return none;
     {
         std::lock_guard lock(index->mutex);
         if (const auto g = index->glows.find(number); g != index->glows.end()) return g->second;
     }
-    // The item's own M2, for its attachments.
+    // The item's own M2, for its attachments and its moving parts.
     std::optional<M2Model> model;
+    std::optional<M2Skin> skin;
     if (!look->m2model.empty()) {
         std::string why;
-        if (auto m2 = item_m2(look->m2model, index->folder, &why)) model = read_m2(m2->m2, &why);
+        if (auto m2 = item_m2(look->m2model, index->folder, &why)) {
+            model = read_m2(m2->m2, &why);
+            if (m2->skin) skin = read_m2_skin(*m2->skin);
+        }
         if (!model) log::warn("m2/eq_item_model_overrides.txt: [model {}]: no glows: {}", number, why);
     }
     const M2Ref place = placement_of(index->entries.at(number));
     const glm::mat4 placed = placement_matrix(place);
     auto glows = std::make_shared<std::vector<ItemGlow>>();
+    if (own_parts && model && skin && m2_has_item_effects(*model, *skin)) {
+        ItemGlow g;
+        g.model = m2_file_name(look->m2model);
+        g.own = true;
+        g.position = place.offset;
+        g.turn = glm::mat3(placement_matrix(M2Ref{.turn = place.turn, .roll = place.roll, .tilt = place.tilt}));
+        g.scale = place.scale;
+        glows->push_back(std::move(g));
+    }
     for (std::size_t i = 0; i < 5; ++i) {
         const ItemGlowSlot& slot = look->effects[i];
         if (slot.m2model.empty() || lower(slot.m2model) == "none") continue;
@@ -441,6 +473,10 @@ bool read_look_key(const OverrideKey& k, ItemLook& look, const std::function<voi
         else if (v == "shield") look.kind = HeldKind::Shield;
         else if (v == "whip") look.kind = HeldKind::Whip;
         else bad("not other, blade, shield or whip");
+    } else if (key == "own_effects") {
+        const auto v = override_yes_no(k.value);
+        if (!v) bad("not yes or no");
+        else look.own_effects = *v;
     } else if (key.size() == 7 + 8 && key.starts_with("effect") && key[6] >= '0' && key[6] <= '4' &&
                key.substr(7) == "_m2model") {
         if (k.value.empty()) bad("no model (a name, or none)");
@@ -625,6 +661,7 @@ ItemLook merge_looks(ItemLook base, const ItemLook& own) {
     if (!own.m2model.empty()) base.m2model = own.m2model;
     if (!own.m2texture.empty()) base.m2texture = own.m2texture;
     if (own.kind != HeldKind::Default) base.kind = own.kind;
+    if (own.own_effects) base.own_effects = own.own_effects;
     for (std::size_t i = 0; i < own.effects.size(); ++i) {
         if (!own.effects[i].m2model.empty()) base.effects[i].m2model = own.effects[i].m2model;
         if (own.effects[i].scale) base.effects[i].scale = own.effects[i].scale;

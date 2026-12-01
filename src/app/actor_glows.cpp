@@ -40,7 +40,7 @@ void ActorGlows::update(float dt, std::span<const ActorEmitters::Actor> actors,
             live.mesh_serial = a.mesh->serial.value();
             for (const assets::MeshGlow& mg : a.mesh->glows) {
                 Glow g;
-                g.run = game::start_extra_model_effect(mg.model, mg.scale);
+                g.run = game::start_extra_model_effect(mg.model, mg.scale, mg.own);
                 if (!g.run) log::debug("actor {}: glow {} gives no effect", a.id, mg.model);
                 g.key = take_key();
                 live.glows.push_back(std::move(g));

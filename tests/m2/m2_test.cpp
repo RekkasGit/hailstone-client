@@ -236,6 +236,62 @@ TEST_CASE("M2: a version 264 model and its skin read back") {
     CHECK(m2_skin_name("crate") == "crate00.skin");
 }
 
+TEST_CASE("M2: a held item's moving parts, and the still mesh without them") {
+    auto m = read_m2(make_m2(crate()));
+    REQUIRE(m);
+    m->materials.push_back({0, 4}); // added with alpha
+    // Colour 0: alpha with two keys (it changes); colour 1: one key (it does not).
+    M2Color pulsing, steady;
+    pulsing.alpha.sequences.resize(1);
+    pulsing.alpha.sequences[0].time_count = 2;
+    steady.alpha.sequences.resize(1);
+    steady.alpha.sequences[0].time_count = 1;
+    m->colors = {pulsing, steady};
+    // Texture transform 0 scrolls.
+    M2TextureTransform scroll;
+    scroll.translation.sequences.resize(1);
+    scroll.translation.sequences[0].time_count = 3;
+    m->texture_transforms = {scroll};
+    m->transform_lookup = {0xffff, 0};
+
+    M2Skin::Batch plain = batch(0, 0, 0);
+    CHECK_FALSE(m2_effect_batch(*m, plain));
+    CHECK(m2_effect_batch(*m, batch(0, 0, 0, 1))); // a layer over another
+    CHECK(m2_effect_batch(*m, batch(0, 3, 0)));    // additive
+    CHECK_FALSE(m2_effect_batch(*m, batch(0, 1, 0)));
+    M2Skin::Batch colored = plain;
+    colored.color = 0;
+    CHECK(m2_effect_batch(*m, colored));
+    colored.color = 1;
+    CHECK_FALSE(m2_effect_batch(*m, colored));
+    M2Skin::Batch scrolled = plain;
+    scrolled.transform_combo = 1;
+    CHECK(m2_effect_batch(*m, scrolled));
+    scrolled.transform_combo = 0; // no transform
+    CHECK_FALSE(m2_effect_batch(*m, scrolled));
+
+    const auto still = read_m2_skin(crate_skin({batch(0, 0, 0), batch(1, 0, 1)}));
+    REQUIRE(still);
+    CHECK_FALSE(m2_has_item_effects(*m, *still));
+    // An added batch on the replaceable texture is the item's: the still mesh's, not an effect.
+    const auto on_item_texture = read_m2_skin(crate_skin({batch(0, 0, 0), batch(1, 3, 1)}));
+    REQUIRE(on_item_texture);
+    CHECK_FALSE(m2_has_item_effects(*m, *on_item_texture));
+    const auto glowing = read_m2_skin(crate_skin({batch(0, 0, 0), batch(1, 3, 0)}));
+    REQUIRE(glowing);
+    CHECK(m2_has_item_effects(*m, *glowing));
+    auto sparking = *m;
+    sparking.particle_emitters.emplace_back();
+    CHECK(m2_has_item_effects(sparking, *still));
+
+    // A batch left out by the caller gives no reason.
+    std::vector<std::string> skipped;
+    const auto mesh = m2_static_mesh(*m, *glowing, &skipped, nullptr, [](std::size_t i) { return i == 1; });
+    REQUIRE(mesh);
+    CHECK(mesh->parts.size() == 1);
+    CHECK(skipped.empty());
+}
+
 TEST_CASE("M2: the static mesh, a part a batch, and what is left out") {
     const auto m = read_m2(make_m2(crate()));
     REQUIRE(m);
@@ -964,6 +1020,10 @@ TEST_CASE("M2: itemdbc: the archive folder's Item, ItemDisplayInfo and item visu
     effects.rows = {{11, effects.str("Spells\\Glow.mdx")}, {12, effects.str("Spells\\Spark.mdl")}};
     auto sword = make_m2(crate());
     add_attachments(sword, {{0, 0, {1, 0, 0}}, {4, 0, {0, 0, 2}}}, {0, 0xffff, 0xffff, 0xffff, 1});
+    // A weapon with a glowing layer: its triangle added (blend 3), the quad opaque.
+    TestM2 glowing_model = crate();
+    glowing_model.materials.push_back({0, 3});
+    const auto glowing = make_m2(glowing_model);
     const auto archives = dir.path() / "archives";
     write_bytes(archives / "items.MPQ",
                 test::make_mpq({test::MpqTestFile{"DBFilesClient\\Item.dbc", items.bytes()},
@@ -972,7 +1032,10 @@ TEST_CASE("M2: itemdbc: the archive folder's Item, ItemDisplayInfo and item visu
                                 test::MpqTestFile{"DBFilesClient\\ItemVisualEffects.dbc", effects.bytes()},
                                 test::MpqTestFile{"Item\\ObjectComponents\\Weapon\\Sword_Test.m2", sword},
                                 test::MpqTestFile{"Item\\ObjectComponents\\Weapon\\Sword_Test00.skin",
-                                                  crate_skin({batch(0, 0, 0)})}}));
+                                                  crate_skin({batch(0, 0, 0)})},
+                                test::MpqTestFile{"Item\\ObjectComponents\\Weapon\\Glowing_Test.m2", glowing},
+                                test::MpqTestFile{"Item\\ObjectComponents\\Weapon\\Glowing_Test00.skin",
+                                                  crate_skin({batch(0, 0, 0), batch(1, 3, 0)})}}));
     set_mpq_folder(archives);
 
     // The tables as m2items reads them.
@@ -1030,7 +1093,15 @@ TEST_CASE("M2: itemdbc: the archive folder's Item, ItemDisplayInfo and item visu
                                                    "effect0_m2model = Spells\\Glow.mdx\n"
                                                    "offset = 0 0 1\n"
                                                    "[model 1000000003]\n"
-                                                   "itemdbc = 999\n");
+                                                   "itemdbc = 999\n"
+                                                   "[model 1000000004]\n"
+                                                   "m2model = Item\\ObjectComponents\\Weapon\\Glowing_Test.m2\n"
+                                                   "scale = 2\n"
+                                                   "turn = 90\n"
+                                                   "offset = 0 0 1\n"
+                                                   "[model 1000000005]\n"
+                                                   "m2model = Item\\ObjectComponents\\Weapon\\Glowing_Test.m2\n"
+                                                   "own_effects = no\n");
     write_text(m2 / "item_visuals.txt", "[itemdbc 200]\n"
                                         "m2model = Item\\ObjectComponents\\Weapon\\Sword_Test.m2\n"
                                         "kind = whip\n"
@@ -1067,6 +1138,27 @@ TEST_CASE("M2: itemdbc: the archive folder's Item, ItemDisplayInfo and item visu
     // An itemdbc neither has: no model (logged).
     CHECK_FALSE(find_extra_item_model(1000000003u));
     CHECK(extra_item_glows(1000000003u).empty());
+    // A weapon with moving parts: they play as its own effect, placed and turned as the still mesh, which leaves
+    // them out; the sword has none.
+    for (const ItemGlow& g : extra_item_glows(1000000000u)) CHECK_FALSE(g.own);
+    const auto moving = extra_item_glows(1000000004u);
+    REQUIRE(moving.size() == 1);
+    CHECK(moving[0].own);
+    CHECK(moving[0].model == "Item\\ObjectComponents\\Weapon\\Glowing_Test.m2");
+    CHECK(moving[0].position == glm::vec3(0, 0, 1));
+    CHECK(moving[0].scale == 2.0f);
+    const glm::vec3 turned = moving[0].turn * glm::vec3(1, 0, 0);
+    CHECK(turned.x == doctest::Approx(0.0f).epsilon(1e-5));
+    CHECK(turned.y == doctest::Approx(1.0f));
+    const auto apart = find_extra_item_model(1000000004u);
+    REQUIRE(apart);
+    REQUIRE(apart->mesh.parts.size() == 1); // the opaque quad; the added triangle is the effect's
+    CHECK(apart->mesh.parts[0].index_count == 6);
+    // own_effects = no: no effect, and the still mesh draws the layer.
+    CHECK(extra_item_glows(1000000005u).empty());
+    const auto whole = find_extra_item_model(1000000005u);
+    REQUIRE(whole);
+    CHECK(whole->mesh.parts.size() == 2);
 
     // A library's item mesh carries its glows.
     CharacterLibrary lib;

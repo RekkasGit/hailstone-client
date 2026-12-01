@@ -104,6 +104,8 @@ struct ItemLook {
     std::string m2texture;
     HeldKind kind = HeldKind::Default;
     std::array<ItemGlowSlot, 5> effects;
+    // own_effects: the M2's own moving parts (particles, glowing and animated layers) played on it; not given: yes.
+    std::optional<bool> own_effects;
 };
 struct EqItemModelOverride {
     std::int32_t number = 0;

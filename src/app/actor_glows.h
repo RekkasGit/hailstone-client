@@ -49,8 +49,9 @@ public:
     // Glows running (each with its effect), for the tests.
     std::size_t running() const;
 
-    // Each glow's still emitters: its first key and the next ones, up to this many layers.
-    static constexpr std::uint32_t kKeysPerGlow = 16;
+    // Each glow's still emitters: its first key and the next ones, up to this many layers (an item's own model can
+    // have a layer for each texture, blend and kind of its batches and emitters).
+    static constexpr std::uint32_t kKeysPerGlow = 32;
 
 private:
     struct Glow {
