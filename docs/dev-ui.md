@@ -192,9 +192,13 @@ A pack's `ui.ini` holds:
 
 Scripts `dofile` paths relative to their UI's folder (`"lib/theme.lua"`). A new UI is a folder with a `ui.ini` and window scripts over the same `ui.*` and `hs.*` API; it may copy `lib/` from modern or gamepad.
 
-The pack's `dofile` reuses compiled code for frequently loaded Modern libraries. Every import still runs the
-file with fresh local state and returns its own results. An import checks the resolved path and file contents for
-edits. A plugin's `dofile` uses its own folder lookup and globals as usual.
+The pack's `dofile` reuses compiled code for frequently loaded Modern libraries (`kReusableLibraries` in
+`src/ui/lua/lua_host.cpp`). Every import still runs the file with fresh local state and returns its own results. An
+import checks the resolved path and file contents for edits. A plugin's `dofile` uses its own folder lookup and
+globals as usual. The library is compiled once per edit inside a maker, `return function(_ENV) return function(...)
+<file> end end`, with Lua's public API alone; each import calls the maker with the globals, which makes a new closure
+of the shared code with an `_ENV` of its own. The wrapper adds no line, so errors name the file's own lines, but a
+traceback shows the library as a function defined at line 1 rather than as a main chunk.
 
 A server or `hailstone.ini` that names `classic` (the removed Classic UI) gets Modern (`ui::find_ui_pack`).
 
@@ -1084,7 +1088,7 @@ The Lua UI's collector runs in generational mode; `LuaUi::frame`'s first collect
 - **Minor collections** (each 20 % of heap growth) take the few hundred KB of per-frame garbage the Modern windows make.
 - **Major collections** are the host's: between window draws, `LuaUi::frame` collects in full when the heap reaches three times what was live after the last one (`kGcMajorTrigger`), timed as "Lua GC major" and logged at 8 ms or more.
 - Lua 5.5's own shift to major collections would run untimed inside window draws, so it is pushed to about eleven times the live heap (`LUA_GCPMINORMAJOR` 1000 %). If Lua shifts anyway (lgc.c `checkminormajor`), the next frame collects and returns to minor mode.
-- "What was live" is Lua's `GCmajorminor`, read in `src/ui/lua/lua_gc_live.cpp`.
+- "What was live" is Lua's `GCmajorminor`, read in `src/ui/lua/lua_gc_live.cpp`, the one file that includes Lua's internals.
 
 This replaced an incremental collector whose catch-up paused frames up to 40 ms.
 

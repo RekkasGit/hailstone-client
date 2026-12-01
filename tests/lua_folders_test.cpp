@@ -151,6 +151,11 @@ TEST_CASE("Lua UI: reusable library code preserves fresh dofile state, edits and
 
         std::ofstream(source, std::ios::binary) << "\xef\xbb\xbf#!/usr/bin/env lua\nreturn 'edited'\n";
         run("assert(dofile('lib/theme.lua') == 'edited')");
+        // Compiled inside the maker, a library keeps its own line numbers, and one ending in a comment still loads.
+        std::ofstream(source) << "local x = 1\nerror('boom')\n";
+        run("local ok, err = pcall(dofile, 'lib/theme.lua'); assert(not ok and err:find('theme.lua:2: boom', 1, true))");
+        std::ofstream(source) << "return 'commented' -- no newline";
+        run("assert(dofile('lib/theme.lua') == 'commented')");
         std::ofstream(source) << "return )\n";
         run("local ok, err = pcall(dofile, 'lib/theme.lua'); assert(not ok and err:find('theme.lua:1:', 1, true))");
     }

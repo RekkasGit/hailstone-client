@@ -1,7 +1,6 @@
 // The Lua UI host: script loading, hot reload, the window registry, settings and error handling, with portable
 // file access and no debugging console (Hailstone can be inspected directly).
 #include "ui/lua/lua_host.h"
-#include "ui/lua/lua_chunk.h"
 #include "ui/lua/lua_gc_live.h"
 #include "ui/lua/managed_frame.h"
 
@@ -50,6 +49,8 @@ constexpr std::array<std::string_view, 17> kReusableLibraries{
     "lib/quests_kit.lua",
 };
 
+// A library compiled once per edit (load_dofile_chunk): `ref` is the registry's reference to its maker, a function
+// that returns a new closure of the library's code for each import.
 struct CompiledLibrary {
     std::string path;
     std::string source;
@@ -140,6 +141,7 @@ struct LuaUi::Impl {
     std::vector<fs::path> bases; // approved pack bases, nearest first; no settings/global environment of their own
     std::array<CompiledLibrary, kReusableLibraries.size()> compiled_libraries;
     std::string library_source; // reused while checking for edits, including edits with unchanged file times
+    std::string library_wrapped; // reused while compiling a library again (load_dofile_chunk)
     LuaUi::DataRoots presentation_data;
     std::vector<fs::path> active_import_files; // protected source/data imports; a file cannot enter itself again
     std::vector<LuaUi::Folder> folders; // more folders of windows (plugins'), set_folders
@@ -1153,6 +1155,7 @@ std::optional<fs::path> inside(const fs::path& root, std::string_view given) {
 }
 
 // Use the same text mode as luaL_loadfilex. Let that loader handle signatures, shebangs and read errors.
+// C++ work only: called inside core::cxx_guard.
 bool read_reusable_source(const char* path, std::string& source) {
     constexpr std::size_t max_source = 1024 * 1024;
     std::ifstream file(path);
@@ -1166,27 +1169,54 @@ bool read_reusable_source(const char* path, std::string& source) {
     return source.empty() || (source.front() != '#' && static_cast<unsigned char>(source.front()) != 0xef);
 }
 
+// Loads the pack's import of `given` (its file's path at stack index 2) and leaves a function to call, as
+// luaL_loadfilex would. A reusable library's text is compiled once per edit inside a maker,
+//     return function(_ENV) return function(...) <the file> end end
+// with Lua's public API alone. Each import calls the maker with the globals: a new closure of the shared code, with
+// an _ENV upvalue cell of its own set to the globals (as lua_load gives a chunk), fresh locals and its own results.
+// The wrapper adds no line, so line numbers and the "@path" source stay the file's. The file is read and compared
+// each import, so an edit (even one that keeps the file's time) is picked up. A plugin's dofile (tag) always loads
+// the file, and a file the wrapper cannot compile is loaded on its own, for the error luaL_loadfilex would give.
 int load_dofile_chunk(lua_State* L, LuaUi::Impl& ui, const char* given, const char* tag) {
     const char* path = lua_tostring(L, 2);
     const auto selected = std::find(kReusableLibraries.begin(), kReusableLibraries.end(), given);
-    if (tag || selected == kReusableLibraries.end() || !read_reusable_source(path, ui.library_source))
-        return luaL_loadfilex(L, path, "t");
+    if (tag || selected == kReusableLibraries.end()) return luaL_loadfilex(L, path, "t");
 
     auto& library = ui.compiled_libraries[static_cast<std::size_t>(selected - kReusableLibraries.begin())];
-    if (library.ref == LUA_NOREF || library.path != path || library.source != ui.library_source) {
+    bool readable = false, current = false;
+    core::cxx_guard(L, [&] {
+        readable = read_reusable_source(path, ui.library_source);
+        current = readable && library.ref != LUA_NOREF && library.path == path && library.source == ui.library_source;
+    });
+    if (!readable) return luaL_loadfilex(L, path, "t");
+    if (!current) {
+        static constexpr std::string_view head = "return function(_ENV) return function(...) ";
+        static constexpr std::string_view tail = "\nend end";
+        core::cxx_guard(L, [&] {
+            ui.library_wrapped.assign(head);
+            ui.library_wrapped += ui.library_source;
+            ui.library_wrapped += tail;
+        });
         lua_pushfstring(L, "@%s", path);
-        const int status = luaL_loadbufferx(L, ui.library_source.data(), ui.library_source.size(), lua_tostring(L, -1), "t");
+        if (luaL_loadbufferx(L, ui.library_wrapped.data(), ui.library_wrapped.size(), lua_tostring(L, -1), "t") != LUA_OK) {
+            lua_pop(L, 1); // the wrapped file's error
+            const int status = luaL_loadbufferx(L, ui.library_source.data(), ui.library_source.size(), lua_tostring(L, -1), "t");
+            lua_remove(L, -2); // chunk source name
+            return status;     // (compiled on its own, it runs uncached)
+        }
         lua_remove(L, -2); // chunk source name
-        if (status != LUA_OK) return status;
+        lua_call(L, 0, 1); // the maker
         const int ref = luaL_ref(L, LUA_REGISTRYINDEX);
         luaL_unref(L, LUA_REGISTRYINDEX, library.ref);
         library.ref = ref;
-        library.path = path;
-        library.source.swap(ui.library_source);
+        core::cxx_guard(L, [&] {
+            library.path = path;
+            library.source.swap(ui.library_source);
+        });
     }
     lua_rawgeti(L, LUA_REGISTRYINDEX, library.ref);
-    push_chunk_instance(L);
-    lua_remove(L, -2); // compiled template
+    lua_pushglobaltable(L);
+    lua_call(L, 1, 1);
     return LUA_OK;
 }
 
