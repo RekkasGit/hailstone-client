@@ -8,7 +8,7 @@
 //     spell_anim or an OP_SpellEffect / nimbus packet's) blocks: which look, or which one model, each of EQ's cast,
 //     impact and missile stages gets.
 // A look below 1,000,000,000 that spell_visuals.txt does not give is read from the archive folder's tables
-// (SpellDbcTables), as the 3.3.5-era client reads them: Spell.dbc's m_spellVisualID[0] -> SpellVisual.dbc's kits ->
+// (SpellDbcTables), as the reference client reads them: Spell.dbc's m_spellVisualID[0] -> SpellVisual.dbc's kits ->
 // SpellVisualKit.dbc's effect slots and sound -> SpellVisualEffectName.dbc's model, SoundEntries.dbc's files, and
 // SpellVisualKitModelAttach.dbc's extra models of a kit (DB/Rec/*Rec.h's layouts).
 
@@ -92,6 +92,9 @@ std::map<std::int32_t, SpellVisualLook> parse_spell_visuals(std::string_view tex
                                                             std::vector<std::string>* problems = nullptr);
 // A sound value ("a.wav", "a.wav 50, b.wav 50"), or nullopt when a weight does not read.
 std::optional<std::vector<SpellSoundFile>> parse_spell_sound(std::string_view value);
+// The file of `files` that `roll` picks, each as likely as its weight (SoundEntries' m_freq): roll % the weights'
+// sum, counted through them in order. Null for none.
+const SpellSoundFile* pick_spell_sound(const std::vector<SpellSoundFile>& files, std::uint32_t roll);
 
 // Where an EQ stage's look comes from.
 enum class SpellStageSource : std::uint8_t { NotGiven, None, M2Model, SpellVisual, SpellDbc };

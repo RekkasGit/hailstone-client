@@ -237,7 +237,7 @@ glm::mat4 unscaled(glm::mat4 m) {
 }
 
 // Where an extension's missile look is on a projectile at `now`: on the straight line from where it left to where it
-// lands, as far along as the projectile's flight (Hailstone's bolt bows in an arc; a 3.3.5-era missile flies
+// lands, as far along as the projectile's flight (Hailstone's bolt bows in an arc; the reference client's missile flies
 // straight), x along that line, z as near up as that allows. A comet already falls straight.
 glm::mat4 projectile_frame(const game::Projectile& p, double now) {
     const glm::vec3 from = game::SpellProjectiles::path_point(p, 0.0f);

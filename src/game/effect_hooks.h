@@ -95,6 +95,13 @@ struct StageEffect {
     bool on_caster = false;
 };
 
+// A sound a source plays for a stage, and on whom (as StageEffect's): a sound file's bytes (WAV or MP3).
+struct StageSound {
+    std::string name; // its file, as the source names it (the decoded sound is kept by it)
+    std::shared_ptr<const std::vector<std::byte>> data;
+    bool on_caster = false;
+};
+
 struct EffectSource {
     // The effects for the stage, into `out`: true when the source answers it (with none, nothing of its own plays),
     // false when the next source, then the game's emitters, answer. `replaces` (set by the source): whether the
@@ -106,6 +113,10 @@ struct EffectSource {
     // until it is dropped, or null when the source has no such model. `item_parts`: the held item's own model, of
     // which only the moving parts its still mesh leaves out (ItemGlow::own). May be null.
     std::unique_ptr<EffectRun> (*model_effect)(std::string_view model, float scale, bool item_parts) = nullptr;
+    // The sounds for the stage, into `out` (app::SoundEvents, as the game's stage sound would play): true when the
+    // source answers it (with none, silence), false when the next source, then the game's sound, answer.
+    // `replaces`: whether the game's sound of that stage is left out. May be null.
+    bool (*spell_sound)(const SpellStageRequest& request, std::vector<StageSound>& out, bool& replaces) = nullptr;
 };
 
 // Adds `source` for every later effect; false when its spell_stage is null or 8 are registered.
@@ -117,6 +128,9 @@ void truncate_effect_sources_for_tests(std::size_t count);
 // The first source that answers the stage: its effects into `out` (cleared first), and true; false when none does.
 // A source that throws is logged and skipped.
 bool start_extra_spell_effect(const SpellStageRequest& request, std::vector<StageEffect>& out, bool& replaces);
+// The first source that answers the stage's sound: its sounds into `out` (cleared first), and true; false when none
+// does. A source that throws is logged and skipped.
+bool start_extra_spell_sound(const SpellStageRequest& request, std::vector<StageSound>& out, bool& replaces);
 // The first source's looping effect of the model, or null.
 std::unique_ptr<EffectRun> start_extra_model_effect(std::string_view model, float scale, bool item_parts = false);
 // The first source's texture of that name, or nullopt.

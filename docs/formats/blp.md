@@ -6,7 +6,7 @@ extension registers the decoder with `decode_texture` ([extensions.md](../extens
 decodes wherever a texture does.
 
 Sources: the community's BLP documentation, as format knowledge only ([THIRD_PARTY.md](../../THIRD_PARTY.md)),
-checked against the BLP files of a 3.3.5-era data folder.
+checked against the BLP files of a reference data folder.
 
 ## Layout
 
@@ -37,11 +37,11 @@ Level `n` is `max(1, width >> n)` by `max(1, height >> n)`. Rows run from the to
 
   Hailstone decodes these to RGBA8.
 - **DXT** (encoding 2): blocks as stored, kept as BC1, BC2 or BC3 with every stored level. The alpha type decides
-  which, not the depth: 0 is DXT1, 1 is DXT3 and 7 is DXT5. A 3.3.5-era folder has DXT5 files of depth 0 and DXT3
+  which, not the depth: 0 is DXT1, 1 is DXT3 and 7 is DXT5. A reference data folder has DXT5 files of depth 0 and DXT3
   files of depth 4, and every file's level sizes fit its alpha type. A DXT1 file of depth 0 still has DXT1's
   punch-through texels where its blocks use them; whether a model draws them is the material's choice.
 - **BGRA** (encoding 3): 4 bytes a texel, swapped to RGBA8, the stored alpha kept. At depth 0 the texel is made
-  opaque, as a palettized file of depth 0 is. A 3.3.5-era folder has three BGRA files, of depths 1, 8 and 136; none
+  opaque, as a palettized file of depth 0 is. A reference data folder has three BGRA files, of depths 1, 8 and 136; none
   has depth 0 to check that rule against.
 
 ## Levels
@@ -59,4 +59,4 @@ Each is refused with an error that names it:
 - an encoding, alpha type or palettized alpha depth the format does not define;
 - a width or height of 0 or over 16384.
 
-None of a 3.3.5-era folder's BLP files is of these kinds (docs/m2-models.md "Checked against").
+None of a reference data folder's BLP files is of these kinds (docs/m2-models.md "Checked against").

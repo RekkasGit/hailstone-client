@@ -5,7 +5,7 @@
 // DXT5 as BC1, BC2 and BC3 with their mips as stored, palettized and BGRA texels as RGBA8.
 //
 // Refused with an error that says why: BLP0 and BLP1, version 2 files of the JPEG kind (type 0), and encodings or
-// alpha types the format does not define. A 3.3.5-era data folder holds no file of those kinds
+// alpha types the format does not define. A reference data folder holds no file of those kinds
 // (docs/m2-models.md "Checked against").
 
 #include <cstddef>

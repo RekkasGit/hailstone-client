@@ -9,7 +9,7 @@
 #include "core/byte_io.h"
 
 // Format: the community's BLP documentation (docs/formats/blp.md, THIRD_PARTY.md), checked against the files of a
-// 3.3.5-era data folder. Knowledge only; no code is taken from anywhere.
+// reference data folder. Knowledge only; no code is taken from anywhere.
 
 namespace hailstone::assets {
 
@@ -61,7 +61,7 @@ Header read_header(std::span<const std::byte> data) {
 }
 
 // The kind of texels a header describes. The DXT kind is the alpha type's (0 DXT1, 1 DXT3, 7 DXT5), whatever the
-// alpha depth: a 3.3.5-era folder has DXT5 files of alpha depth 0 and DXT3 files of depth 4, and every one's level
+// alpha depth: a reference data folder has DXT5 files of alpha depth 0 and DXT3 files of depth 4, and every one's level
 // sizes fit its alpha type.
 Kind kind_of(const Header& h) {
     if (h.type == 0) throw BlpError("a JPEG BLP (type 0), which is not supported");
@@ -156,8 +156,8 @@ std::vector<std::byte> bgra_level(std::span<const std::byte> data, std::uint8_t 
         out[p * 4 + 0] = data[p * 4 + 2];
         out[p * 4 + 1] = data[p * 4 + 1];
         out[p * 4 + 2] = data[p * 4 + 0];
-        // Alpha depth 0: opaque, as a palettized file of depth 0 is. A 3.3.5-era folder's three BGRA files have depths
-        // 1, 8 and 136 (their stored alpha is kept); none has 0 to check this against (docs/unknowns.md).
+        // Alpha depth 0: opaque, as a palettized file of depth 0 is. A reference data folder's three BGRA files have
+        // depths 1, 8 and 136 (their stored alpha is kept); none has 0 to check this against (docs/unknowns.md).
         out[p * 4 + 3] = alpha_depth == 0 ? std::byte{255} : data[p * 4 + 3];
     }
     return out;

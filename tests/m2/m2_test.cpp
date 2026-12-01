@@ -1619,7 +1619,7 @@ TEST_CASE("M2: a real archive folder's animation reads and poses in each sequenc
     for (const auto& [why, seen] : refused)
         FAIL_CHECK("refused " << seen.first << ": " << why << " (" << seen.second << ")");
     CHECK(poses > 0);
-    // 2.3% are out in a 3.3.5-era folder: props and geosets a sequence keeps hidden, which the box leaves out
+    // 2.3% are out in a reference data folder: props and geosets a sequence keeps hidden, which the box leaves out
     // (docs/unknowns.md). Rotations taken the other way round put three times as many out. Archives made with MPQ
     // tools put more out (6.6% in one of 59), and fail here as they do on what they refuse.
     CHECK(outside * 20 < poses);
@@ -2089,6 +2089,14 @@ TEST_CASE("M2 spell looks: m2/spell_visuals.txt and m2/eqspell_overrides.txt") {
     CHECK(problems[2].find("impact_chest_scale") != std::string::npos);
     CHECK(problems[3].find("[spell 5] is not a [spell_visual <n>] block") != std::string::npos);
     CHECK_FALSE(parse_spell_sound("a.wav 0"));
+    // A file by weight: of 30 and 70, rolls 0-29 the first, 30-99 the second, then round again.
+    const std::vector<SpellSoundFile> files = {{"a.wav", 30}, {"b.wav", 70}};
+    CHECK(pick_spell_sound(files, 0)->file == "a.wav");
+    CHECK(pick_spell_sound(files, 29)->file == "a.wav");
+    CHECK(pick_spell_sound(files, 30)->file == "b.wav");
+    CHECK(pick_spell_sound(files, 99)->file == "b.wav");
+    CHECK(pick_spell_sound(files, 100)->file == "a.wav");
+    CHECK_FALSE(pick_spell_sound({}, 5));
 
     problems.clear();
     const auto o = parse_eqspell_overrides("[spell 2345]\n"
@@ -2211,7 +2219,7 @@ TEST_CASE("M2 spell looks: the archive folder's spell tables, spell_visuals.txt 
     kits.fields = 38;
     std::vector<std::uint32_t> k30(38, 0), k31(38, 0), k32(38, 0);
     k30[0] = 30, k30[6] = 287, k30[7] = 287, k30[15] = 702;
-    k31[0] = 31, k31[4] = 321;
+    k31[0] = 31, k31[4] = 321, k31[15] = 702;
     k32[0] = 32, k32[5] = 288;
     kits.rows = {k30, k31, k32};
     TestDbc names;
@@ -2243,7 +2251,9 @@ TEST_CASE("M2 spell looks: the archive folder's spell tables, spell_visuals.txt 
                                 test::MpqTestFile{"DBFilesClient\\SpellVisualEffectName.dbc", names.bytes()},
                                 test::MpqTestFile{"DBFilesClient\\SpellVisualKitModelAttach.dbc", attaches.bytes()},
                                 test::MpqTestFile{"DBFilesClient\\SoundEntries.dbc", sounds.bytes()},
-                                test::MpqTestFile{"Spells\\Glow.m2", emitting_m2()}}));
+                                test::MpqTestFile{"Spells\\Glow.m2", emitting_m2()},
+                                test::MpqTestFile{"Sound\\Spells\\a.wav", test::mpq_bytes("RIFF sound a")},
+                                test::MpqTestFile{"Sound\\Spells\\b.wav", test::mpq_bytes("RIFF sound b")}}));
 
     // The tables as m2spells reads them.
     {
@@ -2366,6 +2376,33 @@ TEST_CASE("M2 spell looks: the archive folder's spell tables, spell_visuals.txt 
     CHECK(runs.empty());
     CHECK_FALSE(game::m2_spell_effect({2348, 0, EffectStage::Cast}, runs, replaces));
     CHECK(runs.empty());
+
+    // The kits' sounds: at cast the precast kit's on the caster, one of its two files; at impact the impact kit's on
+    // the target (its caster's kits have none). A file is read once for the pack, from the archive folder.
+    std::vector<game::StageSound> played;
+    REQUIRE(game::m2_spell_sound({2345, 13, EffectStage::Cast}, played, replaces));
+    CHECK(replaces);
+    REQUIRE(played.size() == 1);
+    CHECK(played[0].on_caster);
+    CHECK((played[0].name == "Sound\\Spells\\a.wav" || played[0].name == "Sound\\Spells\\b.wav"));
+    REQUIRE(played[0].data);
+    CHECK((*played[0].data == test::mpq_bytes("RIFF sound a") || *played[0].data == test::mpq_bytes("RIFF sound b")));
+    played.clear();
+    REQUIRE(game::m2_spell_sound({2345, 13, EffectStage::Impact}, played, replaces));
+    REQUIRE(played.size() == 1);
+    CHECK_FALSE(played[0].on_caster);
+    played.clear();
+    // keepeq: the game's sound too; none: silence; a look with no sound, one model, or the missile: the game's alone.
+    REQUIRE(game::m2_spell_sound({9, 13, EffectStage::Impact}, played, replaces));
+    CHECK_FALSE(replaces);
+    played.clear();
+    REQUIRE(game::m2_spell_sound({2346, 0, EffectStage::Impact}, played, replaces));
+    CHECK(replaces);
+    CHECK(played.empty());
+    CHECK_FALSE(game::m2_spell_sound({2346, 0, EffectStage::Cast}, played, replaces));
+    CHECK_FALSE(game::m2_spell_sound({2345, 13, EffectStage::Missile}, played, replaces));
+    CHECK_FALSE(game::m2_spell_sound({9, 13, EffectStage::Cast}, played, replaces));
+    CHECK(played.empty());
 
     // A head part stands at the spawn's head point, else at its feet; a world part stays where it started.
     const glm::mat4 feet = glm::translate(glm::mat4(1.0f), glm::vec3(100, 0, 0));
@@ -2700,13 +2737,13 @@ TEST_CASE("M2: the texture pack's m2/assets.txt names the archive folder") {
     const std::filesystem::path pack = std::filesystem::path("packs") / "mine";
     std::vector<std::string> problems;
     const PackAssets a = parse_pack_assets("# the archives\n"
-                                           "mpq = wow/Data   # relative to the pack\n"
+                                           "mpq = other/Data   # relative to the pack\n"
                                            "MPQ_Locale = deDE\n"
                                            "texture = x\n"
                                            "no key here\n"
                                            "mpq =\n",
                                            pack, &problems);
-    CHECK(a.mpq == pack / "wow/Data");
+    CHECK(a.mpq == pack / "other/Data");
     CHECK(a.mpq_locale == "deDE");
     REQUIRE(problems.size() == 3);
     CHECK(problems[0].starts_with("line 4: "));

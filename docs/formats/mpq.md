@@ -84,7 +84,7 @@ high 16 bits and the second the low 16 bits.
 ## Sector size
 
 A compressed file's sector table begins with its own size in bytes, (sectors + 1, or + 2 with checksums) x 4, so it
-says how many sectors the file was written in. In every archive the 3.3.5-era client reads its data from, that
+says how many sectors the file was written in. In every archive the reference client reads its data from, that
 matches the header's sector size. Its `enUS/backup-enUS.MPQ`, a downloader's backup, does not: the header says 16 KiB
 and its files' tables were written for 4 KiB. When the header's size does not fit a table, Hailstone takes the one
 power of two from 512 bytes up that does; when none does, the header's. Not the original's rule: what that client
@@ -101,7 +101,7 @@ that names the archive and the file.
 ## Archive order
 
 `MpqArchiveSet` ([src/assets/mpq/mpq_archive_set.h](../../src/assets/mpq/mpq_archive_set.h)) searches a folder of
-archives in one order, so that a name gives one file. The order follows the 3.3.5-era client's (OpenArchives
+archives in one order, so that a name gives one file. The order follows the reference client's (OpenArchives
 @0x405dd0, PatchFiles::PatchFiles @0x405ab0). The folder is the chosen folder's `Data` child when it has one, else
 the folder itself. The locale is a four-letter child folder holding `locale-<locale>.MPQ`: `enUS` when there is one,
 else the first by name, unless the setting names one.

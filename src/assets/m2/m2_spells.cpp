@@ -128,6 +128,19 @@ std::optional<std::vector<SpellSoundFile>> parse_spell_sound(std::string_view va
     return out;
 }
 
+const SpellSoundFile* pick_spell_sound(const std::vector<SpellSoundFile>& files, std::uint32_t roll) {
+    std::uint64_t total = 0;
+    for (const SpellSoundFile& f : files) total += static_cast<std::uint64_t>(std::max(f.weight, 1));
+    if (total == 0) return nullptr;
+    std::uint64_t at = roll % total;
+    for (const SpellSoundFile& f : files) {
+        const auto w = static_cast<std::uint64_t>(std::max(f.weight, 1));
+        if (at < w) return &f;
+        at -= w;
+    }
+    return &files.back();
+}
+
 std::map<std::int32_t, SpellVisualLook> parse_spell_visuals(std::string_view text, std::vector<std::string>* problems) {
     std::map<std::int32_t, SpellVisualLook> out;
     auto problem = [&](std::size_t line, const std::string& why) {
@@ -512,7 +525,7 @@ constexpr std::string_view kSpellVisualsExample =
     "#   state         while the effect lasts (not played yet)\n"
     "#   channel       while channelling (not played yet)\n"
     "#   missile       in flight, on the projectile (EQ's missile stage): missile_m2model, missile_scale and\n"
-    "#                 missile_sound (not played yet) only\n"
+    "#                 missile_sound (its sound not played yet) only\n"
     "# <point> is where on the spawn:\n"
     "#   head          top of the head\n"
     "#   chest         middle of the body\n"
@@ -538,7 +551,7 @@ constexpr std::string_view kSpellVisualsExample =
     "# precast_attach0_offset    = 0 0 0.2 # x y z from that point: forward, left, up (default 0 0 0)\n"
     "# precast_attach0_turn      = 0       # degrees about the up axis, to the left  (default 0)\n"
     "# precast_sound             = Sound\\Spells\\PreCastFireLow.wav\n"
-    "#                             # one file, or a weighted list: a.wav 50, b.wav 50 (not played yet)\n"
+    "#                             # one file, or a weighted list: a.wav 50, b.wav 50 (one picked by weight)\n"
     "# impact_chest_m2model      = Spells\\Fire_Impact_Chest.m2\n"
     "# impact_chest_scale        = 1.0\n"
     "# impact_sound              = Sound\\Spells\\FireballImpact.wav\n"

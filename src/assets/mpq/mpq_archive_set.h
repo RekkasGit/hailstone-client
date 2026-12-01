@@ -3,7 +3,7 @@
 // A folder of MPQ archives (assets/mpq/mpq.h, docs/formats/mpq.md), read-only, searched in one order so that a name
 // gives one file: the archive folder the player points Hailstone at (the texture pack's m2/assets.txt;
 // docs/m2-models.md), a game's data folder or one of archives made with an MPQ tool. Hailstone never writes there.
-// The search order is the 3.3.5-era client's (OpenArchives @0x405dd0, PatchFiles::PatchFiles @0x405ab0;
+// The search order is the reference client's (OpenArchives @0x405dd0, PatchFiles::PatchFiles @0x405ab0;
 // docs/formats/mpq.md "Archive order"), first searched first:
 //   - the patches: patch-*.MPQ and <locale>/patch-<locale>-*.MPQ, by path in reverse case-insensitive order
 //     (patch-3 before patch-2, the folder's before the locale's), then patch.MPQ, then <locale>/patch-<locale>.MPQ;

@@ -16,7 +16,9 @@
 
 #include "app/actor_emitters.h"
 #include "app/world_objects.h"
+#include "app/sound_events.h"
 #include "app/spell_particles.h"
+#include "audio/audio_system.h"
 #include "assets/character.h"
 #include "assets/object_animation.h"
 #include "core/byte_io.h"
@@ -31,6 +33,7 @@
 #include "game/spell_projectiles.h"
 #include "game/spells.h"
 #include "mock_server/harness.h"
+#include "scratch_dir.h"
 #include "net/movement_packets.h"
 #include "net/rename_packets.h"
 #include "net/spell_packets.h"
@@ -394,6 +397,98 @@ TEST_CASE("An extension's missile look flies on a server spell missile in place 
     CHECK(missile_look::stills(particles) == 0);
     CHECK(std::any_of(emitters.begin(), emitters.end(), [](const auto& e) { return !e.still && e.actor == 0; }));
     game::truncate_effect_sources_for_tests(before);
+}
+
+namespace cast_sound {
+
+// A WAV file's bytes: 16-bit mono at 22050 Hz, `ms` of a quiet tone.
+std::vector<std::byte> wav(std::uint32_t ms) {
+    const std::uint32_t frames = 22050u * ms / 1000u;
+    ByteWriter w;
+    auto tag = [&](const char* s) { w.bytes(std::span(reinterpret_cast<const std::byte*>(s), 4)); };
+    tag("RIFF");
+    w.le(static_cast<std::uint32_t>(36 + frames * 2));
+    tag("WAVE");
+    tag("fmt ");
+    w.le(std::uint32_t{16});
+    w.le(std::uint16_t{1});
+    w.le(std::uint16_t{1});
+    w.le(std::uint32_t{22050});
+    w.le(std::uint32_t{22050 * 2});
+    w.le(std::uint16_t{2});
+    w.le(std::uint16_t{16});
+    tag("data");
+    w.le(frames * 2);
+    for (std::uint32_t i = 0; i < frames; ++i)
+        w.le(static_cast<std::int16_t>(std::lround(8000.0 * std::sin(static_cast<double>(i) * 0.1))));
+    return w.take();
+}
+
+std::shared_ptr<const std::vector<std::byte>> g_wav;
+
+// Spell 600's cast: a 3 s sound on the caster, in place of the game's.
+bool sound(const game::SpellStageRequest& r, std::vector<game::StageSound>& out, bool& replaces) {
+    if (r.spell != 600 || r.stage != game::EffectStage::Cast) return false;
+    out.push_back({"precast.wav", g_wav, true});
+    replaces = true;
+    return true;
+}
+
+} // namespace cast_sound
+
+TEST_CASE("An extension's cast sound fades out as the cast ends: its cast time, an interrupt or the next cast") {
+    test::Rig rig;
+    REQUIRE(rig.to_zone());
+    auto table = std::make_shared<game::SpellTable>();
+    REQUIRE(table->parse(spell_line(600)) == 1);
+    rig.conn.set_spell_table_for_test(table);
+    cast_sound::g_wav = std::make_shared<const std::vector<std::byte>>(cast_sound::wav(3000));
+    const std::size_t before_sources = game::effect_source_count();
+    REQUIRE(game::register_effect_source({extension_effect::stage, nullptr, nullptr, cast_sound::sound}));
+    test::ScratchDir dir("cast_sound");
+    std::ofstream(dir.path() / "soundassets.txt") << "1^Unknown\n";
+    GameDir game(dir.path());
+    audio::AudioSystem audio(game, audio::AudioSettings{}, false);
+    audio.set_self_advance(false);
+    app::SoundEvents events(audio, game);
+    const auto me = static_cast<std::uint16_t>(rig.conn.world().player_id);
+    audio.set_listener(rig.conn.world().spawns.at(me).position, 0.0f);
+    const app::SoundEvents::LocalMotion still;
+    auto render = [&](std::uint32_t ms) {
+        const std::size_t frames = audio.mixer().rate() * ms / 1000;
+        std::vector<float> out(2 * frames);
+        audio.mixer().render(out.data(), frames);
+    };
+    const std::size_t idle = audio.mixer().voice_count();
+    auto cast = [&](std::uint32_t now) {
+        rig.conn.receive_zone_packet_for_test(net::encode(net::BeginCast{600, me, 1000}));
+        events.update(rig.conn, still, now);
+    };
+
+    // A 1 s cast: its 3 s sound plays through the cast, and fades once the cast time (and a little) is past.
+    cast(1000);
+    CHECK(audio.mixer().voice_count() == idle + 1);
+    events.update(rig.conn, still, 2000);
+    render(300);
+    CHECK(audio.mixer().voice_count() == idle + 1);
+    events.update(rig.conn, still, 2300);
+    render(300);
+    CHECK(audio.mixer().voice_count() == idle);
+
+    // Interrupted: it fades at once.
+    cast(5000);
+    CHECK(audio.mixer().voice_count() == idle + 1);
+    rig.conn.receive_zone_packet_for_test(net::encode(net::InterruptCast{me, 0, {}}));
+    events.update(rig.conn, still, 5100);
+    render(300);
+    CHECK(audio.mixer().voice_count() == idle);
+
+    // The next cast ends the one before: one sound plays.
+    cast(8000);
+    cast(8100);
+    render(300);
+    CHECK(audio.mixer().voice_count() == idle + 1);
+    game::truncate_effect_sources_for_tests(before_sources);
 }
 
 static_assert(!std::is_constructible_v<app::SpellParticles, render::VkContext&, const GameDir&,

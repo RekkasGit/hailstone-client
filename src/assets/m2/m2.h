@@ -1,7 +1,7 @@
 #pragma once
 
 // M2 models (docs/formats/m2.md), versions 264 and 272 with an external skin file (<name>00.skin): the models of a
-// 3.3.5-era data folder and of the archives made for it (docs/m2-models.md "Checked against"). Read: the vertices in
+// reference data folder and of the archives made for it (docs/m2-models.md "Checked against"). Read: the vertices in
 // their rest pose, the skin's triangles, a material per batch, and the skeleton's animation (sequences, global
 // sequences, bones and their tracks, the sequences kept in .anim files read on request), and the particle emitters and
 // ribbons (run by assets/m2/m2_particles.h). Lights and cameras are not read yet.

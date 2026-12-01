@@ -5,7 +5,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
-// How an emitter and a ribbon run: checked against a reconstruction of the 3.3.5a client (docs/formats/m2.md
+// How an emitter and a ribbon run: checked against a reconstruction of the reference client (docs/formats/m2.md
 // "Particles", THIRD_PARTY.md), as reference only. Knowledge only; none of its code is copied.
 
 namespace hailstone::assets {

@@ -149,6 +149,12 @@ public:
     // sound). The last tone's samples are kept for the next of the same kind.
     void play_tone_2d(double hz, std::uint32_t ms, SoundGroup group);
     bool wave_playing(std::int32_t id);
+    // Hailstone: a decoded sound not of the sound table (an extension's: an M2 spell look's kit sound), played as a
+    // wave is (its control's pool, position and distances, the Realism option's reverb). The voice, or 0.
+    std::uint32_t play_sound(std::shared_ptr<const Pcm> pcm, const SoundControl& control);
+    // Fades such a voice out over fade_ms, after which it ends; whether it still plays.
+    void fade_out(std::uint32_t voice, std::int32_t fade_ms) { release(voice, fade_ms); }
+    bool sound_playing(std::uint32_t voice) { return alive(voice); }
 
     // A spawn's sound ids (PlayerClient::SetSounds), cached by race and gender.
     const game::SpawnSounds& spawn_sounds(std::int32_t race, std::uint8_t gender);
@@ -171,6 +177,8 @@ public:
 private:
     // EmitterSink
     std::uint32_t play_wave(const std::string& file, const SoundControl& control) override;
+    // A voice of `pcm` on the effects bus, placed as `c` says (the pool already checked).
+    std::uint32_t start_voice(std::shared_ptr<const Pcm> pcm, const SoundControl& c);
     void release(std::uint32_t voice, std::int32_t fade_ms) override;
     bool alive(std::uint32_t voice) override;
     std::uint32_t play_music(const MusicEntry& entry, float volume) override;

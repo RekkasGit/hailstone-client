@@ -42,7 +42,7 @@ constexpr std::uint32_t kHashDeleted = 0xFFFFFFFE; // used once: a lookup goes o
 constexpr std::uint8_t kCompressZlib = 0x02;
 constexpr std::uint8_t kCompressBzip2 = 0x10;
 
-// Bounds for damaged headers, before anything is allocated: the largest archives of the 3.3.5-era client have tables
+// Bounds for damaged headers, before anything is allocated: the largest archives of the reference client have tables
 // of 2^18 entries, 4 KiB sectors (shift 3) and files well under 1 GiB.
 constexpr std::size_t kMaxTableEntries = std::size_t{1} << 22;
 constexpr std::uint16_t kMaxSectorShift = 15;
@@ -121,7 +121,7 @@ std::size_t sector_count(std::uint32_t file_size, std::uint32_t sector) {
 
 // The sector size a compressed file's offset table was written for. The table's first offset is its own size in
 // bytes, (sectors + `extra`) x 4, so it says how many sectors there are. That is the header's sector size in every
-// archive of the 3.3.5-era client's own, but not in all: its enUS/backup-enUS.MPQ declares 16 KiB sectors and stores
+// archive of the reference client's own, but not in all: its enUS/backup-enUS.MPQ declares 16 KiB sectors and stores
 // its files in 4 KiB ones (docs/formats/mpq.md "Sector size"). When the header's size does not fit the table, the one
 // power of two from 512 bytes up that does is taken; when none does, the header's (and the table is then refused as
 // damaged, or read as it says). Not the original's: what that client does with such a file is not known.

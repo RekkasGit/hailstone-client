@@ -47,6 +47,26 @@ bool start_extra_spell_effect(const SpellStageRequest& request, std::vector<Stag
     return false;
 }
 
+bool start_extra_spell_sound(const SpellStageRequest& request, std::vector<StageSound>& out, bool& replaces) {
+    replaces = false;
+    out.clear();
+    for (const EffectSource& s : sources().entries()) {
+        if (!s.spell_sound) continue;
+        try {
+            bool r = false;
+            if (s.spell_sound(request, out, r)) {
+                replaces = r;
+                return true;
+            }
+        } catch (const std::exception& e) {
+            log::warn("spell {} effect {} stage {}: an extension's sound failed: {}", request.spell, request.effect,
+                      static_cast<int>(request.stage), e.what());
+        }
+        out.clear();
+    }
+    return false;
+}
+
 std::unique_ptr<EffectRun> start_extra_model_effect(std::string_view model, float scale, bool item_parts) {
     for (const EffectSource& s : sources().entries()) {
         if (!s.model_effect) continue;

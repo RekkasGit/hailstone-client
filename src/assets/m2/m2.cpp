@@ -14,7 +14,7 @@
 #include "core/byte_io.h"
 
 // Format: the community's M2 and skin documentation (docs/formats/m2.md, THIRD_PARTY.md), checked against the models
-// of a 3.3.5-era data folder and of archives made for it. Knowledge only; no code is taken from anywhere.
+// of a reference data folder and of archives made for it. Knowledge only; no code is taken from anywhere.
 
 namespace hailstone::assets {
 
@@ -25,7 +25,7 @@ struct M2Error : std::runtime_error {
 };
 
 // Version 264, and 272, whose header and skin hold the fields read here at the same places: checked against the ten
-// version 272 models of archives made for a 3.3.5-era client (their vertices, normals and textures read sensibly, and
+// version 272 models of archives made for the reference client (their vertices, normals and textures read sensibly, and
 // each skin's arrays tile the file exactly with 48-byte sections and 24-byte batches).
 constexpr std::uint32_t kVersions[] = {264, 272};
 constexpr std::size_t kHeaderSize = 304;    // version 264's, before the optional texture combiner combos
@@ -91,7 +91,7 @@ std::string lower(std::string s) {
 // ---- animation tracks ----
 
 // A track value as stored: a vec3 as three floats; a rotation as four unsigned 16-bit numbers (x, y, z, w), each
-// n / 32767.5 - 1, as the 3.3.5a client decodes them (M2AnimateTrack<M2CompQuat> @0x00828680). A 3.3.5-era wolf's
+// n / 32767.5 - 1, as the reference client decodes them (M2AnimateTrack<M2CompQuat> @0x00828680). A reference wolf's
 // keys come out of unit length to 1/18000, and its rest key (0x7fff, 0x7fff, 0x7fff, 0xffff) as the identity. A
 // scalar as its track's M2Stored says.
 glm::vec3 decode_value(ByteReader& r, glm::vec3*, M2Stored) { return vec3(r); }
@@ -285,7 +285,7 @@ void read_animation(std::span<const std::byte> data, M2Model& m) {
 }
 
 // Particle emitters (476 bytes) and ribbons (176 bytes), at the header's 296 and 288 (docs/formats/m2.md "Particles").
-// The layout as the 3.3.5a client reads them (its M2Particle and M2Ribbon).
+// The layout as the reference client reads them (its M2Particle and M2Ribbon).
 void read_particles(std::span<const std::byte> data, M2Model& m) {
     const Array ribbons = array_at(data, 288, 176, "ribbons");
     const Array emitters = array_at(data, 296, 476, "particle emitters");

@@ -925,6 +925,27 @@ TEST_CASE("Audio system: /beep's sounds, a game folder's named sound or the tone
     CHECK(silent.mixer().voice_count() == none);
 }
 
+TEST_CASE("Audio system: a decoded sound not of the sound table plays as a wave does, and not out of reach") {
+    test::ScratchDir dir("audio_extra_sound");
+    std::filesystem::create_directories(dir.path() / "sounds");
+    std::ofstream(dir.path() / "soundassets.txt") << "1^Unknown\n";
+    GameDir game(dir.path());
+    AudioSystem audio(game, AudioSettings{}, false);
+    audio.set_self_advance(false);
+    audio.set_listener({0, 0, 0}, 0.0f);
+    auto pcm = std::make_shared<const Pcm>(make_tone(audio.mixer().rate(), 440.0, 200, 5, 0.5f));
+    const std::size_t before = audio.mixer().voice_count();
+    // 2D, and at a spawn 20 units off.
+    CHECK(audio.play_sound(pcm, SoundControl{}) != 0);
+    CHECK(audio.play_sound(pcm, spawn_sound_control({20, 0, 0}, 6.0f, false)) != 0);
+    CHECK(audio.mixer().voice_count() == before + 2);
+    CHECK(mix_is_audible(audio.mixer()));
+    // Beyond its reach it does not start; nor does a missing sound.
+    CHECK(audio.play_sound(pcm, spawn_sound_control({5000, 0, 0}, 6.0f, false)) == 0);
+    CHECK(audio.play_sound(nullptr, SoundControl{}) == 0);
+    CHECK(audio.mixer().voice_count() == before + 2);
+}
+
 TEST_CASE("Audio system: audio.mute_in_background silences the output without the focus, and is on by default") {
     test::ScratchDir dir("audio_mute_background");
     GameDir game(dir.path());

@@ -128,7 +128,7 @@ TEST_CASE("MPQ: locales, deleted hash slots and larger sectors") {
     only_french.locale = 0x40c;
     MpqTestOptions o;
     o.tombstones = true; // every name's probe passes a deleted slot first
-    o.sector_shift = 3;  // 4 KiB, as the 3.3.5-era client's archives
+    o.sector_shift = 3;  // 4 KiB, as the reference client's archives
     MpqTestFile big{"big.bin", compressible(20000), MpqPack::Zlib};
     const MpqArchive a = MpqArchive::from_memory(make_mpq({german, neutral, only_french, big}, o));
     CHECK(a.sector_size() == 4096);
@@ -139,7 +139,7 @@ TEST_CASE("MPQ: locales, deleted hash slots and larger sectors") {
 }
 
 TEST_CASE("MPQ: a file stored in smaller sectors than the header says is read by its sector table") {
-    // As the 3.3.5-era client's enUS/backup-enUS.MPQ: 16 KiB in the header, 4 KiB in its files' tables.
+    // As the reference client's enUS/backup-enUS.MPQ: 16 KiB in the header, 4 KiB in its files' tables.
     MpqTestOptions o;
     o.sector_shift = 5;
     MpqTestFile text{"text.bin", compressible(20000), MpqPack::Zlib};

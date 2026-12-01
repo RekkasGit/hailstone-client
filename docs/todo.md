@@ -838,7 +838,7 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 ## M2 models (docs/m2-models.md)
 - [x] Extension hooks (docs/extensions.md): texture decoders, model loaders, zone hooks; `cmake/extensions/<name>.cmake`.
 - [x] MPQ archives: versions 1 to 4 with classic tables; zlib and bzip2; encryption; delete markers; a folder's search order; the pack's `m2/assets.txt` naming the folder; `mpqdump`.
-- [x] Check against a real 3.3.5-era data folder: every listed file reads (`mpqdump check`, `HAILSTONE_MPQ_DIR`).
+- [x] Check against a real reference data folder: every listed file reads (`mpqdump check`, `HAILSTONE_MPQ_DIR`).
 - [x] Check against patch archives made with MPQ tools: 69 archives, every file reads.
 - [ ] Check archives of each tool's other settings (other compressions, versions 3 and 4).
 - [x] BLP textures, as a texture decoder (BLP2: palettized, DXT1/3/5, BGRA; `mpqdump texture`).
@@ -850,14 +850,15 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [ ] Item glows on a dropped item and in the item preview (only held items show them).
 - [ ] `m2items`: item names in item_visuals.txt's comments from a list the player gives (a server's item table), as Item.dbc has none.
 - [ ] Item models: check against a server, an item with `idfile` IT1000000000 on a stock RoF2 client and on Hailstone (docs/unknowns.md).
-- [x] M2 animation: sequences, global sequences, bones and their tracks, `.anim` files; sampling and posing as the 3.3.5a client does (`m2_pose`).
+- [x] M2 animation: sequences, global sequences, bones and their tracks, `.anim` files; sampling and posing as the reference client does (`m2_pose`).
 - [x] M2 billboard bones turn to the camera in effects (spell effects, glows, a held item's own parts).
 - [ ] M2 animation: blending between sequences; the other tracks and billboards outside an effect.
 - [x] M2 particle emitters and ribbons read; plane, sphere and point emitters run over time (`M2EmitterRun`).
 - [x] M2 particles drawn as an EQ spell effect's cast or impact stage (the hook `game/effect_hooks.h`).
 - [x] M2 spell looks: `m2/eqspell_overrides.txt` (`[spell <n>]`, `[effect <n>]`) and `m2/spell_visuals.txt` (`[spell_visual <n>]`), else the archive folder's spell tables; a look's kits at the spawn's spell points; `m2spells` (in place of `m2/spells.txt`).
 - [x] M2 spell looks: the missile stage, on the server's spell missiles (bolt spells) and on projectiles thrown for it.
-- [ ] M2 spell looks: the kits' sounds (`<kit>_sound`; a positioned sound from the archive folder's files); the state and channel kits.
+- [x] M2 spell looks: the kits' sounds at the cast and impact stages (`<kit>_sound`, picked by weight), in place of the game's stage sound.
+- [ ] M2 spell looks: the missile's looping sound; the state and channel kits.
 - [ ] M2 spell looks: weapon points on the held item (its M2's attachments), the special points, a kit's attached models' pitch and roll (docs/unknowns.md).
 - [x] M2 spell effects draw the model's animated mesh too: bones, batch colours, transparencies and texture transforms.
 - [ ] M2 spell effects: the missile stage, the modulating blends, the spell particle density and opacity settings.

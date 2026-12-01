@@ -1,6 +1,6 @@
 #pragma once
 
-// DBC tables (docs/formats/dbc.md), for the M2 extension: the 3.3.5-era client's data tables in its archives
+// DBC tables (docs/formats/dbc.md), for the M2 extension: the reference client's data tables in its archives
 // (DBFilesClient\*.dbc), read-only. A table is rows of fixed-size records of 4-byte fields, then a block of
 // strings the string fields point into:
 //   "WDBC", rows (u32), fields (u32), record size (u32), string block size (u32); the records; the strings.

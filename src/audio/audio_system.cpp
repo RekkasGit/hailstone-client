@@ -380,6 +380,25 @@ std::uint32_t AudioSystem::play_wave(const std::string& file, const SoundControl
     }
     auto pcm = library_->wave(file);
     if (!pcm) return 0; // still decoding (or missing): this play is skipped
+    return start_voice(std::move(pcm), c);
+}
+
+std::uint32_t AudioSystem::play_sound(std::shared_ptr<const Pcm> pcm, const SoundControl& control) {
+    if (!pcm || control.volume <= 0.0f) return 0;
+    SoundControl c = control;
+    c.echo *= static_cast<float>(settings_.realism) / 100.0f;
+    if (c.positional()) {
+        glm::vec3 d = c.position - listener_;
+        if (c.max_distance * c.max_distance <= glm::dot(d, d)) return 0;
+    }
+    std::erase_if(pooled_, [&](const Pooled& p) { return !mixer_->alive(p.voice); });
+    auto busy = std::count_if(pooled_.begin(), pooled_.end(),
+                              [&](const Pooled& p) { return p.positional == c.positional() && p.pool == c.pool; });
+    if (busy >= pool_voices(c.pool, c.positional())) return 0;
+    return start_voice(std::move(pcm), c);
+}
+
+std::uint32_t AudioSystem::start_voice(std::shared_ptr<const Pcm> pcm, const SoundControl& c) {
     MilesLevels l = c.positional() ? levels(c) : MilesLevels{};
     float start[2] = {l.left, l.right};
     std::uint32_t v =

@@ -6,6 +6,9 @@ archives of freely licensed models made with any MPQ tool. Hailstone ships no mo
 writes there. Like the glTF model overrides ([graphics.md](graphics.md) "Model overrides"), this changes the look
 only: collision, picking and every game rule keep the zone's own meshes.
 
+Here the **reference client** is the game client the M2, MPQ, BLP and DBC formats were made for, whose reconstruction
+the rules are checked against (reference only, no code copied), and a **reference data folder** is its data folder.
+
 It is built in unless CMake is given `-DHAILSTONE_M2=OFF`. It needs bzip2, which CMake fetches (version 1.0.8).
 
 ## Status
@@ -19,7 +22,8 @@ It is built in unless CMake is given `-DHAILSTONE_M2=OFF`. It needs bzip2, which
 | M2 animation: sequences, bones and their tracks read and sampled, a model posed ([formats/m2.md](formats/m2.md) "Animation"); not yet drawn | done |
 | M2 particle emitters and ribbons read and run over time ([formats/m2.md](formats/m2.md) "Particles") | done |
 | M2 spell effects: looks from `eqspell_overrides.txt` and `spell_visuals.txt` (or the archive folder's spell tables) on EQ's cast and impact stages, at the spawn's points; `m2spells` ("Spell effects") | done |
-| Spell kit sounds; the state and channel kits | next |
+| Spell kit sounds at the cast and impact stages, in place of the game's | done |
+| The missile's looping sound; the state and channel kits | next |
 | The missile stage: a look's missile model on the server's spell missiles (bolt spells) and on a projectile thrown for it (other instant damage, modern lighting) | done |
 | Ribbons drawn: in spell effects and on held items | done |
 | Spline emitters, particles drawn as models | next |
@@ -59,7 +63,7 @@ overrides"):
 - **`<object>.m2ref`**: a few `key = value` lines, `#` starting a comment, drawn in place of that object:
 
   ```
-  model = World\Azeroth\Elwynn\PassiveDoodads\Trees\CanopylessTree01.m2   # a name in the archive folder (m2/assets.txt)
+  model = World\Doodads\Trees\Tree01.m2                                  # a name in the archive folder (m2/assets.txt)
   # or: file = tree.m2                                                   # an .m2 beside the .m2ref
   scale = 1      # the model's units times this; 1 when not given
   turn = 90      # degrees about the up axis, counter-clockwise seen from above; 0 when not given
@@ -84,7 +88,7 @@ An `.m2ref` may also move the model: `roll = <degrees>` about the forward axis (
 axis (y) and `offset = <x> <y> <z>`. The model is scaled, rolled, tilted and turned in that order, then moved by the
 offset.
 
-A model's units are its own: scale sets its size in the zone. The models of a 3.3.5-era data folder are in yards. Its
+A model's units are its own: scale sets its size in the zone. The models of a reference data folder are in yards. Its
 trees at scale 3 stand well over the zone's own (docs/unknowns.md); authors choose the scale for each model.
 
 ### Textures
@@ -186,7 +190,7 @@ effect0_m2model = Spells\Example_Glow.m2
   Without it the game's rules for the number decide (for a new number: held as a weapon, not a shield). Through
   itemdbc it is Hailstone's choice from the Item.dbc row: a shield's inventory type is `shield`; axes, polearms,
   swords, fist weapons, daggers and spears are `blade`; the rest `other`.
-- **The grip is the origin**, as for the game's own item models. A 3.3.5-era data folder's weapons lie as the game's
+- **The grip is the origin**, as for the game's own item models. A reference data folder's weapons lie as the game's
   do: the blade along x from the grip, a shield's face across y. Its one-handed sword at scale 2 is a little longer
   than the game's IT1. `roll`, `tilt`, `turn` and `offset` fit any other model to the hand: it is scaled, then
   rolled, tilted and turned, then moved.
@@ -324,10 +328,26 @@ x is along its flight, z up; it plays its sequence over and over until the proje
 bursts, then emits no more and ends when its last particles have. A spell with nothing thrown (heals, buffs, damage
 over time; and in the classic lighting every spell but the bolt spells) has no missile stage.
 
+### Sounds
+
+A look's kits play their sounds with their models, where the game's stage sound would play
+(`app::SoundEvents`, as the client's DoSpellEffect plays it): at cast the `precast` kit's on the caster; at impact
+the target's kit's (`targetimpact`, else `impact`) on the struck spawn, and the `cast` and `casterimpact` kits' on the
+caster. Of a kit's list one file plays, each as likely as its weight (SoundEntries' `m_freq`). A file is read once
+for the pack from the archive folder, else from `m2/` by its name, and decoded (WAV or MP3) when it first plays; it
+is placed and reaches as far as a spawn's own sounds do.
+
+The game's sound of the stage is left out, unless `keepeq = yes`. It still plays when the look has no sound for the
+stage (or none of its files reads), and for a stage of one `_m2model`, which has no sound of its own; `_m2model =
+none` leaves the stage silent. Each sound plays once (docs/unknowns.md). The precast kit's starts with the cast and
+lasts no longer than it: it fades out over 0.2 s when the cast time is up (and 0.25 s more, for the landing), when
+the spell lands, when the cast is interrupted (OP_InterruptCast) or when the caster starts another. The missile's
+sound, a loop while it flies, is not played yet.
+
 ### `m2/spell_visuals.txt` and m2spells
 
 A look below 1,000,000,000 is a SpellVisual.dbc row of the archive folder: one that `spell_visuals.txt` does not give
-is read from the archive folder's tables, as the 3.3.5-era client reads them (Spell.dbc `m_spellVisualID[0]` ->
+is read from the archive folder's tables, as the reference client reads them (Spell.dbc `m_spellVisualID[0]` ->
 SpellVisual.dbc's kits -> SpellVisualKit.dbc's effect slots and sound -> SpellVisualEffectName.dbc's model and scale,
 SoundEntries.dbc's files; SpellVisualKitModelAttach.dbc's extra models). So the file is needed only to find a look,
 or to change one: a block for a number takes the place of the archive folder's row.
@@ -337,7 +357,7 @@ m2spells [--locale LOCALE] ARCHIVES OUT_FOLDER
 m2spells [--locale LOCALE] ARCHIVES find TEXT
 ```
 
-The first writes `OUT_FOLDER/spell_visuals.txt`: a block for each look a Spell.dbc row uses (7,689 of a 3.3.5-era
+The first writes `OUT_FOLDER/spell_visuals.txt`: a block for each look a Spell.dbc row uses (7,689 of a reference
 data folder), its comment the spells that use it, those most of its spells share first, so a text search for a
 spell's name finds its look. Blocks from 1,000,000,000 up already in the file are kept; the rest is written anew. It
 writes a starting `eqspell_overrides.txt` and an `assets.txt` naming ARCHIVES when the folder has none, and never
@@ -352,7 +372,7 @@ Frost Nova                               spelldbc 122    spell_visual 17
 #
 # <kit> is when it plays: precast, cast, impact, casterimpact, targetimpact, missile (in flight;
 # missile_m2model, missile_scale and missile_sound only) as above; state (while the effect lasts)
-# and channel (while channelling) are read and written, not played yet.
+# and channel (while channelling), and the missile's sound, are read and written, not played yet.
 # <point> is where on the spawn: head, chest, base (the feet), lefthand, righthand, breath,
 # leftweapon, rightweapon, special1-3, world (the spot itself: stays there, doesn't follow).
 #
@@ -366,7 +386,7 @@ Frost Nova                               spelldbc 122    spell_visual 17
 # precast_attach0_offset    = 0 0 0.2 # x y z from that point: forward, left, up (default 0 0 0)
 # precast_attach0_turn      = 0       # degrees about the up axis, to the left  (default 0)
 # precast_sound             = Sound\Spells\PreCastFireLow.wav
-#                             # one file, or a weighted list: a.wav 50, b.wav 50 (not played yet)
+#                             # one file, or a weighted list: a.wav 50, b.wav 50 (one picked by weight)
 ```
 
 The file written by `m2spells` starts with this example, with every point explained. A model's scale is the
@@ -414,8 +434,8 @@ the sequence its stage names:
 - Additive batches, emitters and ribbons (blends 3 and 4) are added, the others blended by alpha, except the modulating ones
   (5 and 6), which are not drawn yet. The Options window's spell particle density and opacity do not apply yet.
 
-Other viewers can show these effects differently: WMVx draws every particle as a head and none as a tail, so an
-emitter the client draws as tails (flag 0x40000) shows there as dots and blobs (docs/unknowns.md).
+Other viewers can show these effects differently: one model viewer draws every particle as a head and none as a
+tail, so an emitter the client draws as tails (flag 0x40000) shows there as dots and blobs (docs/unknowns.md).
 
 ## Looking inside
 
@@ -438,7 +458,7 @@ It writes only the file it is asked to extract, where it is told to.
 
 ## Checked against
 
-A 3.3.5-era data folder of 18 archives (17 GB; `patch.MPQ` is past 4 GiB, so the hi-block table is used). `mpqdump
+A reference data folder of 18 archives (17 GB; `patch.MPQ` is past 4 GiB, so the hi-block table is used). `mpqdump
 check` reads all 234,904 listed files (and finds 4,911 delete markers), about 27 GB unpacked, in about 90 seconds on
 one thread, and refuses none. One archive there stores its files in smaller sectors than its header says
 (formats/mpq.md "Sector size").
@@ -468,7 +488,7 @@ The M2s of the three folders, all read in 6, 11 and 30 seconds:
 
 | Folder | Models | Static meshes | Every batch left out | Refused |
 |---|---|---|---|---|
-| 3.3.5-era data folder | 22,112 (all version 264) | 13,911 | 8,201 | none |
+| A reference data folder | 22,112 (all version 264) | 13,911 | 8,201 | none |
 | 10 patch archives | 3,945 (1 of version 272) | 3,427 | 503 | 1: its skin does not fit it |
 | 59 patch archives | 29,948 (9 of version 272) | 14,027 | 14,955 | 12: 6 of version 256, 1 of 263, 2 chunked, 3 skins that do not fit |
 
@@ -476,7 +496,7 @@ Their animation, read and posed by the animation test (each sequence at four tim
 
 | Folder | Sequences | In `.anim` files | Tracks out of order (trimmed) | `.anim` refused | Poses outside their box |
 |---|---|---|---|---|---|
-| 3.3.5-era data folder | 88,409 | 6,329, all found | none | none | 8,296 of 353,636 (2.3%) |
+| A reference data folder | 88,409 | 6,329, all found | none | none | 8,296 of 353,636 (2.3%) |
 | 10 patch archives | 48,144 | 3,233 (133 with no file) | 7,766 | 2: keys past the file's end | 7,718 of 192,036 (4.0%) |
 | 59 patch archives | 209,875 | 15,929 (1,309 with no file) | 35,179 | 108: keys past the file's end | 55,332 of 833,832 (6.6%) |
 
@@ -487,7 +507,7 @@ Their particle emitters, read and each run for three seconds by the particle tes
 
 | Folder | Emitters (plane, sphere, spline) | Ribbons | Refused | Particles live at the end |
 |---|---|---|---|---|
-| 3.3.5-era data folder | 25,440 (18,528, 6,779, 133) | 1,502 (1,249 with 65,287 edges at the end, all finite) | none | 596,283, all finite |
+| A reference data folder | 25,440 (18,528, 6,779, 133) | 1,502 (1,249 with 65,287 edges at the end, all finite) | none | 596,283, all finite |
 | 10 patch archives | 3,312 (2,184, 1,118, 10) | 120 | 1 model: its particle model name's count out of range | 46,031, all finite |
 | 59 patch archives | 23,239 (17,161, 6,068, 10) | 800 | the same model | 493,886, all finite |
 

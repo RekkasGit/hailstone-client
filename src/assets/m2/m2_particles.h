@@ -2,7 +2,7 @@
 
 // M2 particle emitters run over time (docs/formats/m2.md "Particles"): each frame an emitter takes its tracks' values
 // in the playing sequence, emits, and moves and ages its particles; then each live particle's look (place, size,
-// colour, texture cell, spin) is found from its life tracks. As the 3.3.5a client's CParticleEmitter2 and its plane
+// colour, texture cell, spin) is found from its life tracks. As the reference client's CParticleEmitter2 and its plane
 // and sphere emitters do (functions and addresses in the code's comments), with its own random numbers: the same
 // emitter scatters its particles differently here.
 //
@@ -106,12 +106,12 @@ struct M2RibbonEdge {
 // ribbon. Model space; times the model's place in the world for the world.
 glm::mat4 m2_ribbon_matrix(const M2Ribbon& r, const std::vector<glm::mat4>& bones);
 
-// A ribbon emitter run over time, as the 3.3.5a client's CRibbonEmitter (Update @0x00980090) and CM2Model::AnimateMT's
-// ribbon pass do. Each frame it takes its tracks' values, then leaves edges across its path, so many a second, each
-// from `height_below` under its point to `height_above` over it along the point's y axis; the edges left this frame
-// lie on a curve from the point's place last frame to this one's, along its z axis. Edges age, fall with its gravity
-// and are dropped past its edge lifetime. The newest edge is always at the point: the strip runs from the oldest edge
-// on to it.
+// A ribbon emitter run over time, as the reference client's CRibbonEmitter (Update @0x00980090) and
+// CM2Model::AnimateMT's ribbon pass do. Each frame it takes its tracks' values, then leaves edges across its path, so
+// many a second, each from `height_below` under its point to `height_above` over it along the point's y axis; the edges
+// left this frame lie on a curve from the point's place last frame to this one's, along its z axis. Edges age, fall
+// with its gravity and are dropped past its edge lifetime. The newest edge is always at the point: the strip runs from
+// the oldest edge on to it.
 class M2RibbonRun {
 public:
     // Ribbon `index` of `model`, which must outlive the run.

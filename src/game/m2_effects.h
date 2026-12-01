@@ -1,15 +1,15 @@
 #pragma once
 
-// M2 spell effects (docs/m2-models.md "Spell effects"), for the M2 extension: M2 models played as an EQ spell's
-// cast or impact stage (game/effect_hooks.h), each at a point of the spawn (assets::SpellPoint), as its sequence
-// plays: its animated mesh, its particle emitters and its ribbons.
+// M2 spell effects (docs/m2-models.md "Spell effects"), for the M2 extension: M2 models played as an EQ spell's cast or
+// impact stage (game/effect_hooks.h), each at a point of the spawn (assets::SpellPoint), as its sequence plays: its
+// animated mesh, its particle emitters and its ribbons.
 //
-// The texture pack's m2/eqspell_overrides.txt gives a stage its look: one model, or a look (assets/m2/m2_spells.h)
-// of m2/spell_visuals.txt or of the archive folder's spell tables, directly or through a Spell.dbc row. The cast
-// stage plays the look's precast kit on the caster; the impact stage its targetimpact kit (else impact) on the struck
-// spawn, and its cast and casterimpact kits on the caster. The kits' sounds and its state, channel and missile kits
-// are not played yet. Its models and textures are read as a zone's models' are: the archive folder, else a file of
-// that name in m2/.
+// The texture pack's m2/eqspell_overrides.txt gives a stage its look: one model, or a look (assets/m2/m2_spells.h) of
+// m2/spell_visuals.txt or of the archive folder's spell tables, directly or through a Spell.dbc row. The cast stage
+// plays the look's precast kit on the caster; the impact stage its targetimpact kit (else impact) on the struck spawn,
+// and its cast and casterimpact kits on the caster; its missile kit on what the spell throws; the kits' sounds with
+// them (m2_spell_sound), but for the missile's. Its state and channel kits are not played yet. Its models and textures
+// are read as a zone's models' are: the archive folder, else a file of that name in m2/.
 
 #include <cstddef>
 #include <cstdint>
@@ -41,6 +41,11 @@ std::unique_ptr<EffectRun> make_m2_effect(std::shared_ptr<const assets::M2Model>
 // when neither block gives the stage, its look has no model for it, or its look or models do not read (logged).
 // The missile stage's run plays until finish().
 bool m2_spell_effect(const SpellStageRequest& request, std::vector<StageEffect>& out, bool& replaces);
+// The sound source (game/effect_hooks.h EffectSource::spell_sound): the stage's look's kit sounds (cast: precast on
+// the caster; impact: the target's impact kit on it, cast and casterimpact on the caster), one file of each picked by
+// weight, read once for each pack from the archive folder, else m2/. False (the game's sound plays) when no block
+// gives the stage, it plays one model, or its look has no sound for it; m2model none: silence.
+bool m2_spell_sound(const SpellStageRequest& request, std::vector<StageSound>& out, bool& replaces);
 std::optional<std::vector<std::byte>> m2_effect_texture(std::string_view name);
 // The looping effect source (EffectSource::model_effect): `model` read as a stage's is (the archive folder, else
 // m2/; an .mdx or .mdl name as the .m2), playing for ever; null when it does not read or has nothing to draw.

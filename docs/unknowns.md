@@ -1652,7 +1652,7 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
 ## MPQ archives (the M2 models extension, docs/m2-models.md)
 
 - **Which case the patch sort folds to.** `trace` (`assets/mpq/mpq_archive_set.cpp` mpq_search_order)
-  - Unknown: whether the 3.3.5-era client's case-insensitive comparison (PatchFiles::PatchFiles' CompareStrings,
+  - Unknown: whether the reference client's case-insensitive comparison (PatchFiles::PatchFiles' CompareStrings,
     SStrCmpI) folds to upper or lower case. It changes the order only of patch names that differ first at `_` or another
     character between `Z` and `a`.
   - Now: upper case.
@@ -1665,18 +1665,18 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
 - **Archives other tools make.** `trace` (`assets/mpq/mpq.h`)
   - Unknown: which of the refused storage kinds a model author's MPQ tool writes: PKWARE implode, Huffman, LZMA,
     sparse, HET/BET-only tables, a compressed hi-block table.
-  - Now: each is refused with an error naming it. The 3.3.5-era client's own archives use none: every file of a full
+  - Now: each is refused with an error naming it. The reference client's own archives use none: every file of a full
     data folder reads, and so does every file of 69 patch archives made with MPQ tools (docs/m2-models.md "Checked
     against").
   - Settle: archives made with each tool's other settings (MPQ Editor's compressions, StormLib's version 3 and 4
     archives); add what they use.
 - **A BGRA BLP of alpha depth 0.** `trace` (`assets/blp/blp.cpp` bgra_level)
   - Unknown: whether its stored alpha byte means anything.
-  - Now: it is drawn opaque, as a palettized file of depth 0 is. The three BGRA files of a 3.3.5-era folder have
+  - Now: it is drawn opaque, as a palettized file of depth 0 is. The three BGRA files of a reference data folder have
     depths 1, 8 and 136, and keep their stored alpha.
   - Settle: a BGRA file of depth 0 whose alpha byte is not 255, and how the original draws it.
 - **A file in smaller sectors than the header says.** `trace` (`assets/mpq/mpq.cpp` table_sector_size)
-  - Unknown: what the 3.3.5-era client does with such a file. Its own enUS/backup-enUS.MPQ declares 16 KiB sectors and
+  - Unknown: what the reference client does with such a file. Its own enUS/backup-enUS.MPQ declares 16 KiB sectors and
     stores its files in 4 KiB ones; none of its game data is stored so.
   - Now: the sector size the file's own sector table fits (docs/formats/mpq.md "Sector size").
   - Settle: the client's sector read (SFile) for such a file, or StormLib's handling of that archive.
@@ -1684,8 +1684,8 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
 ## M2 models (the M2 models extension, docs/m2-models.md)
 
 - **An M2's size in a zone.** `player` (`assets/m2/m2_models.h`)
-  - Unknown: what scale makes a 3.3.5-era model the size of the zone's own objects. Its models are in yards; its
-    trees at scale 3 stand well over qeynos2's.
+  - Unknown: what scale makes a reference data folder's model the size of the zone's own objects. Its models are in
+    yards; its trees at scale 3 stand well over qeynos2's.
   - Now: each `.m2ref` and `placements.txt` line gives its scale, 1 when it gives none.
   - Settle: a scale that fits for each kind of model, chosen by eye in a zone; then perhaps a default per folder.
 - **What an M2 batch left out would draw.** `player` (`assets/m2/m2.cpp` m2_static_mesh)
@@ -1703,8 +1703,8 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
     number past them is no model.
   - Settle: an item of that `idfile` on a test server, seen by a stock RoF2 client and by Hailstone.
 - **An M2 item's size in the hand.** `player` (`assets/m2/m2_models.h`)
-  - Unknown: what scale fits a 3.3.5-era weapon or shield to a hand. Its one-handed sword is 1.6 yards long, the
-    game's IT1 2.75 units; at scale 2 the sword looked right on a human in the model viewer.
+  - Unknown: what scale fits a reference data folder's weapon or shield to a hand. Its one-handed sword is 1.6 yards
+    long, the game's IT1 2.75 units; at scale 2 the sword looked right on a human in the model viewer.
   - Now: each `[model <n>]` block of `m2/eq_item_model_overrides.txt` gives its scale, 1 when it gives none.
   - Settle: a scale chosen by eye for each kind of item, on several races.
 - **An M2 track's keys out of order.** `player` (`assets/m2/m2.cpp` read_keys)
@@ -1712,11 +1712,11 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
     @0x008284D0) walks on from the key it found the frame before, or searches by halves, so its result depends on
     what played before.
   - Now: only the keys from the last one out of order on are kept. In the patch archives checked, such tracks start
-    with a few junk keys and then run in order; the base 3.3.5-era folder has none.
+    with a few junk keys and then run in order; the base reference data folder has none.
   - Settle: such a model watched in the client, if the difference shows.
 - **An M2 sequence's bounds.** `player` (`assets/m2/m2.cpp` m2_pose)
-  - Unknown: why about 2% of a 3.3.5-era folder's poses (8,296 of 353,636) put a vertex outside the box the file gives
-    their sequence. The worst stay out through the whole sequence, so they are likely props and geosets the
+  - Unknown: why about 2% of a reference data folder's poses (8,296 of 353,636) put a vertex outside the box the file
+    gives their sequence. The worst stay out through the whole sequence, so they are likely props and geosets the
     sequence keeps hidden.
   - Now: posed as the client's bone code reads; the box is not used.
   - Settle: the geosets' visibility tracks, read with the colour and transparency tracks, then the check again.
@@ -1727,20 +1727,27 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - Now: every particle gets its own random seed, so lives vary by the life variation as the base emitter's do.
   - Settle: an emitter with a life variation watched in the client.
 - **M2 particle heads and tails.** `player` (`assets/m2/m2.h` M2ParticleFlags)
-  - Unknown: the 3.3.5a client's emitter setup, as reconstructed, takes flag 0x20000 as "draw a head" and 0x40000 as
-    "draw a tail" (CM2Model's emitter setup, CParticleEmitter2::SetParticleStyle @0x00978D00). WMVx, given the same
-    3.3.5 files, draws every particle as a head, so Holy_Precast_High_Base.m2's tail-only emitters show there as
-    dots and a white cloud where they are tails here.
+  - Unknown: the reference client's emitter setup, as reconstructed, takes flag 0x20000 as "draw a head" and 0x40000 as
+    "draw a tail" (CM2Model's emitter setup, CParticleEmitter2::SetParticleStyle @0x00978D00). Another model viewer,
+    given the same files, draws every particle as a head, so Holy_Precast_High_Base.m2's tail-only emitters show there
+    as dots and a white cloud where they are tails here.
   - Now: as the reconstruction reads: 0x20000 heads, 0x40000 tails.
-  - Settle: that spell's effect captured in the 3.3.5a client itself.
+  - Settle: that spell's effect captured in the reference client itself.
 - **Where an M2 spell look's models stand.** `player` (`app/spell_particles.cpp` start_extra, `game/m2_effects.cpp`
   M2KitRun)
-  - Unknown: where a 3.3.5-era kit's weapon and special points go on an EQ model, which has neither; whether a model
-    should turn with its point's bone; what size a 3.3.5-era spell model should be for an EQ model.
+  - Unknown: where a reference look's kit's weapon and special points go on an EQ model, which has neither; whether a
+    model should turn with its point's bone; what size a reference spell model should be for an EQ model.
   - Now: at EQ's spell points (head, chest, hands, mouth for breath), a weapon point at its hand, a special one at the
     chest, a point the model lacks at the feet; turned with the spawn's heading, not the bone; at the
     SpellVisualEffectName row's scale times the stage's (1 when not given).
   - Settle: the looks watched on several races and sizes in the client.
+- **When a spell kit's sound plays.** `player` (`app/sound_events.cpp` spell_cue, `game/m2_effects.cpp` m2_spell_sound)
+  - Unknown: whether the reference client loops a precast kit's sound while the cast goes on, or plays it once; how
+    loud and how far a kit's sound carries (SoundEntries' volume and distances).
+  - Now: each kit's sound plays once, where the game's stage sound would, at a spawn's own sound's volume and reach;
+    the precast kit's from the cast's start until it ends (its cast time, the landing, an interrupt or the next cast),
+    then fades out over 0.2 s.
+  - Settle: the client's kit sound playing traced (CSpellVisualKit's sound setup), or a cast heard in it.
 - **A spell kit's extra models.** `player` (`assets/m2/m2_spells.cpp` SpellDbcTables::kit)
   - Unknown: where SpellVisualKitModelAttach's attachments other than a kit's slots (AttachSelectKit's 17, 19-25 and
     34) are on a spawn, and how its pitch and roll turn the model.

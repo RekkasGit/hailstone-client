@@ -276,6 +276,18 @@ bool five(const game::SpellStageRequest& r, std::vector<game::StageEffect>& out,
     replaces = true;
     return true;
 }
+// Spell 7's cast: a sound on the caster, beside the game's.
+bool sound(const game::SpellStageRequest& r, std::vector<game::StageSound>& out, bool& replaces) {
+    if (r.spell != 7 || r.stage != game::EffectStage::Cast) return false;
+    out.push_back({"zap.wav", std::make_shared<const std::vector<std::byte>>(1, std::byte{9}), true});
+    replaces = false;
+    return true;
+}
+bool broken_sound(const game::SpellStageRequest& r, std::vector<game::StageSound>& out, bool&) {
+    out.push_back({"x.wav", nullptr, false}); // dropped: it throws
+    if (r.spell == 7) throw std::runtime_error("broken");
+    return false;
+}
 std::optional<std::vector<std::byte>> texture(std::string_view name) {
     if (name != "fx.blp") return std::nullopt;
     return std::vector<std::byte>{std::byte{3}};
@@ -286,8 +298,8 @@ std::optional<std::vector<std::byte>> texture(std::string_view name) {
 TEST_CASE("effect sources: the first to answer gives the effect; one that throws is skipped") {
     const std::size_t before = game::effect_source_count();
     CHECK_FALSE(game::register_effect_source(game::EffectSource{}));
-    REQUIRE(game::register_effect_source({effect_source::broken, nullptr}));
-    REQUIRE(game::register_effect_source({effect_source::five, effect_source::texture}));
+    REQUIRE(game::register_effect_source({effect_source::broken, nullptr, nullptr, effect_source::broken_sound}));
+    REQUIRE(game::register_effect_source({effect_source::five, effect_source::texture, nullptr, effect_source::sound}));
     bool replaces = false;
     std::vector<game::StageEffect> runs;
     CHECK(game::start_extra_spell_effect({0, 5, game::EffectStage::Impact}, runs, replaces));
@@ -302,6 +314,14 @@ TEST_CASE("effect sources: the first to answer gives the effect; one that throws
     CHECK(game::start_extra_spell_effect({7, 0, game::EffectStage::Cast}, runs, replaces)); // answered: nothing plays
     CHECK(replaces);
     CHECK(runs.empty());
+    std::vector<game::StageSound> sounds;
+    CHECK(game::start_extra_spell_sound({7, 0, game::EffectStage::Cast}, sounds, replaces));
+    CHECK_FALSE(replaces);
+    REQUIRE(sounds.size() == 1); // the broken source's is dropped
+    CHECK(sounds[0].name == "zap.wav");
+    CHECK(sounds[0].on_caster);
+    CHECK_FALSE(game::start_extra_spell_sound({7, 0, game::EffectStage::Impact}, sounds, replaces));
+    CHECK(sounds.empty());
     CHECK(game::read_extra_effect_texture("fx.blp") == std::vector<std::byte>{std::byte{3}});
     CHECK_FALSE(game::read_extra_effect_texture("other.blp"));
     game::truncate_effect_sources_for_tests(before);

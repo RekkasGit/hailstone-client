@@ -8,7 +8,7 @@
 // adjusted key), stored or compressed with zlib or bzip2, with or without sector checksums (not checked); delete
 // markers, a patch archive's way of removing a lower archive's file.
 // Refused with an MpqError that says why: archives with only the HET/BET tables, incremental patch files, and the
-// other compressions (PKWARE implode, Huffman, ADPCM, LZMA, sparse). Archives of the 3.3.5-era client use none of
+// other compressions (PKWARE implode, Huffman, ADPCM, LZMA, sparse). Archives of the reference client use none of
 // these; see docs/unknowns.md for archives other tools make.
 
 #include <cstddef>

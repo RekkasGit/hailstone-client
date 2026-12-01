@@ -15,7 +15,7 @@ namespace hailstone::assets {
 
 namespace {
 
-// The base archives the 3.3.5-era client opens, in its table's order, the first searched first (OpenArchives
+// The base archives the reference client opens, in its table's order, the first searched first (OpenArchives
 // @0x405dd0; that client gives each a priority one lower than the one before). "****" is the locale: those archives
 // are in the locale's folder. The first names are earlier clients' archives, there in the table for installs that
 // still have them. alternate.MPQ and the streaming archives, which that client opens apart, are not searched.
