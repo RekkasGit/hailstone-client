@@ -24,7 +24,8 @@ F.labels = { health = "Health", mana = "Mana", endurance = "Endurance", pet = "P
 F.editor = { frame = "Party", all = true, category = "Bars", resource = "health" }
 
 local storage = "hud.unitFrames.v2"
--- Keep the former Player menu's preference as the default for Cast.
+-- Show pulsing bard songs (a Hailstone extension: RoF2's CastingWindow shows only during the cast itself) starts
+-- from the former Player menu's setting, so Cast keeps what the player chose there.
 local PULSING_SETTING = "player.showPulsingSongs"
 -- ui.managed_frame_revision's second value is the settings revision: with it the saved frames are read again only
 -- when it moves, and read straight from the host (T.Setting keeps a frame's first read).

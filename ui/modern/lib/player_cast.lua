@@ -29,6 +29,8 @@ function M.State()
   return state
 end
 
+-- Casting shows the bar while a spell is cast, as RoF2's CastingWindow. Always (the empty bar kept between casts)
+-- and a pulsing song after its first cast are Hailstone extensions: RoF2's window shows only during the cast itself.
 function M.Visible(cfg, cast)
   local mode = cfg.castMode
   return mode ~= "Never" and
