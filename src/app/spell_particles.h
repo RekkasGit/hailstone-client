@@ -18,6 +18,7 @@
 #include <optional>
 #include <span>
 #include <unordered_map>
+#include <set>
 #include <unordered_set>
 #include <vector>
 
@@ -193,6 +194,7 @@ private:
         std::uint32_t missile = 0;    // a server missile's serial (missile_pose_)
         bool finished = false;
         std::optional<game::StageSound> sound; // a missile look's loop, while it flies
+        std::uint32_t state_spell = 0;         // a state look: the spell whose buff on `actor` it lasts for
         glm::mat4 world{1.0f};
         std::uint32_t key = 0;     // its first key; its layers take the keys after it
         std::size_t layers = 0;    // keys in use last frame
@@ -204,6 +206,11 @@ private:
     std::vector<game::EffectLayer> extra_layers_; // kept for its capacity
     std::unordered_set<std::uint32_t> asked_projectiles_; // the projectiles offered to the extensions
     std::unordered_set<std::uint32_t> replaced_missiles_; // server missiles an extension's effect flies in place of
+    // The (spawn, spell) buffs offered to the extensions as their state stage, while they last.
+    std::set<std::pair<std::uint32_t, std::uint32_t>> states_;
+    // Starts a state look for each buff newly known (the player's, the focused pet's, the target's) and finishes
+    // those whose buff is gone.
+    void update_states(const net::GameConnection& conn);
     // Starts an extension's missile stage effects for spell `spell`; the runs' `missile` or `projectile` set by the
     // caller. Whether they take the game's (or the projectile's own) place; nullopt when no source answers.
     // `with_sound`: the first run also carries the stage's sound (its loop while it flies).

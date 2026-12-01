@@ -1748,6 +1748,12 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
     the precast kit's from the cast's start until it ends (its cast time, the landing, an interrupt or the next cast),
     then fades out over 0.2 s.
   - Settle: the client's kit sound playing traced (CSpellVisualKit's sound setup), or a cast heard in it.
+- **Where a state look shows.** `player` (`app/spell_particles.cpp` update_states)
+  - Unknown: which buffs of other spawns a stock server sends (only the target's, OP_TargetBuffs, is used), and
+    whether the reference client's state kit restarts when a buff is refreshed.
+  - Now: state looks on the player, its focused pet and its target only, one a spell on a spawn, kept through a
+    refresh; a look on the target ends when the target changes.
+  - Settle: a server's buff packets for group members and other spawns traced.
 - **A spell kit's extra models.** `player` (`assets/m2/m2_spells.cpp` SpellDbcTables::kit)
   - Unknown: where SpellVisualKitModelAttach's attachments other than a kit's slots (AttachSelectKit's 17, 19-25 and
     34) are on a spawn, and how its pitch and roll turn the model.

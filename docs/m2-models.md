@@ -24,7 +24,8 @@ It is built in unless CMake is given `-DHAILSTONE_M2=OFF`. It needs bzip2, which
 | M2 spell effects: looks from `eqspell_overrides.txt` and `spell_visuals.txt` (or the archive folder's spell tables) on EQ's cast and impact stages, at the spawn's points; `m2spells` ("Spell effects") | done |
 | Spell kit sounds at the cast and impact stages, in place of the game's | done |
 | The missile's sound, looping on it as it flies | done |
-| The state and channel kits | next |
+| The state kit: a look on a spawn while a buff or debuff lasts (the player's, its pet's, its target's) | done |
+| The state kit's sound; the channel kit | next |
 | The missile stage: a look's missile model on the server's spell missiles (bolt spells) and on a projectile thrown for it (other instant damage, modern lighting) | done |
 | Ribbons drawn: in spell effects and on held items | done |
 | Spline emitters, particles drawn as models | next |
@@ -279,9 +280,10 @@ block for a number past the game's own effects (from 1,000,000,000 up, a number 
 #                             # (one of the two, or the per-stage keys below, which take their place)
 #
 # <stage> is cast (while casting, on the caster), impact (as it lands: on the target, and the look's
-# cast and casterimpact kits on the caster) or missile (in flight: the look's missile model on
-# the server's spell missile, or on a projectile thrown for it); each stage uses one of
-# _m2model, _spell_visual or _spelldbc:
+# cast and casterimpact kits on the caster), missile (in flight: the look's missile model on
+# the server's spell missile, or on a projectile thrown for it) or state (while its buff or
+# debuff lasts, on the spawn it is on); each stage uses one of _m2model, _spell_visual or
+# _spelldbc:
 # cast_m2model      = Spells\Holy_Precast_High_Base.m2
 #                             # one M2, at the feet: a name in the archive folder, else a file in
 #                             # m2/; none: nothing plays for this stage
@@ -299,13 +301,18 @@ block for a number past the game's own effects (from 1,000,000,000 up, a number 
 #                             # none: no projectile is drawn (EQ's, or Hailstone's bolt)
 # missile_scale     = 1.0
 # missile_keepeq    = no      # yes: Hailstone's bolt, or the server missile's own emitters, too
+#
+# state_m2model     = Spells\Ice_Precast_Uber_Head.m2
+#                             # while the buff or debuff lasts, on the spawn it is on: yours, your
+#                             # pet's and your target's (the only ones the client knows)
+# state_scale       = 1.0
 ```
 
-The `impact_` and `missile_` keys are the same. A block that gives one stage two of `_m2model`, `_spell_visual` and
-`_spelldbc`, or both `spell_visual` and `spelldbc`, is left out. A look that cannot be found (a `spell_visual` in
-neither place, a `spelldbc` row the archive folder lacks or with no look) is logged once, and the game's own effect
-plays; so does a look with no model for the stage (one whose kit has a sound alone, or that has no missile). Only
-`_m2model = none` leaves a stage with nothing.
+The `impact_`, `missile_` and `state_` keys are the same. A block that gives one stage two of `_m2model`,
+`_spell_visual` and `_spelldbc`, or both `spell_visual` and `spelldbc`, is left out. A look that cannot be found (a
+`spell_visual` in neither place, a `spelldbc` row the archive folder lacks or with no look) is logged once, and the
+game's own effect plays; so does a look with no model for the stage (one whose kit has a sound alone, or that has no
+missile). Only `_m2model = none` leaves a stage with nothing.
 
 How a look's kits map onto EQ's stages:
 
@@ -314,6 +321,7 @@ How a look's kits map onto EQ's stages:
 | cast | the `precast` kit, on the caster |
 | impact | on the target: `targetimpact`, else `impact` (as `Spell_C_GetAppropriateImpactKit` picks); on the caster: `cast` and `casterimpact` |
 | missile | the `missile` model, on the projectile |
+| state | the `state` kit, on the spawn the buff or debuff is on, while it lasts |
 
 The missile flies on what the spell throws:
 
@@ -328,6 +336,24 @@ The missile flies on what the spell throws:
 x is along its flight, z up; it plays its sequence over and over until the projectile lands or
 bursts, then emits no more and ends when its last particles have. A spell with nothing thrown (heals, buffs, damage
 over time; and in the classic lighting every spell but the bolt spells) has no missile stage.
+
+### State looks
+
+The state stage is Hailstone's: EQ has no stage for a buff that lasts. A look's `state` kit plays on a spawn for as
+long as the spell's buff or debuff is on it, its models at the spawn's points as the cast and impact kits' are,
+looping their sequence; as the buff fades it emits no more, and ends when its last particles have. One look a spell
+on a spawn, however many slots hold it.
+
+The client knows the buffs of three spawns only, so only they show state looks:
+
+- the player's own (its buff window);
+- its focused pet's (the pet window's buffs);
+- its target's, while targeted (OP_TargetBuffs): a look on the target ends when the target changes, and starts
+  again when it is targeted again.
+
+Every other spawn in view shows none. The Options window's spell particle density for whose spell it is applies:
+at Off, no state look. `keepeq` does not touch it (the game plays nothing for a lasting buff but its own nimbus
+effects). The state kit's sound is not played yet.
 
 ### Sounds
 
@@ -376,8 +402,8 @@ Frost Nova                               spelldbc 122    spell_visual 17
 # [spell_visual 1000000001]   # the look's number
 #
 # <kit> is when it plays: precast, cast, impact, casterimpact, targetimpact, missile (in flight;
-# missile_m2model, missile_scale and missile_sound only) as above; state (while the effect lasts)
-# and channel (while channelling) are read and written, not played yet.
+# missile_m2model, missile_scale and missile_sound only) and state (while the effect lasts) as
+# above; channel (while channelling) is read and written, not played yet.
 # <point> is where on the spawn: head, chest, base (the feet), lefthand, righthand, breath,
 # leftweapon, rightweapon, special1-3, world (the spot itself: stays there, doesn't follow).
 #

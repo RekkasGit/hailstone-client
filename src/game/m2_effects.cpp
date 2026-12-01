@@ -532,7 +532,12 @@ std::optional<assets::SpellVisualLook> look_of(Index& index, std::int32_t number
 
 // The stage of the request: 0 cast, 1 impact, 2 missile.
 std::size_t stage_of(const SpellStageRequest& request) {
-    return request.stage == EffectStage::Impact ? 1 : request.stage == EffectStage::Missile ? 2 : 0;
+    switch (request.stage) {
+    case EffectStage::Impact: return 1;
+    case EffectStage::Missile: return 2;
+    case EffectStage::State: return 3;
+    default: return 0;
+    }
 }
 
 // What eqspell_overrides.txt gives a stage: its [spell] block's, else its [effect] block's, and (a spell_visual or
@@ -637,6 +642,8 @@ bool m2_spell_effect(const SpellStageRequest& request, std::vector<StageEffect>&
             add(K::Precast, true);
         } else if (stage == 2) {
             add(K::Missile, false);
+        } else if (stage == 3) {
+            add(K::State, false);
         } else {
             // The target's own kit, else the impact kit; the caster's, as it lands.
             add(target_impact_kit(look), false);
@@ -651,8 +658,8 @@ bool m2_spell_effect(const SpellStageRequest& request, std::vector<StageEffect>&
     std::array<std::vector<M2KitRun::Part>, 2> parts; // the target's, the caster's
     for (const Want& w : wants) {
         const Index::Loaded loaded = model_of(*idx, assets::m2_file_name(w.model.m2model), s->sequence);
-        // A missile's plays until it lands (finish()).
-        const float seconds = stage == 2 ? -1.0f : s->seconds;
+        // A missile's plays until it lands, a state's until its buff goes (finish()).
+        const float seconds = stage >= 2 ? -1.0f : s->seconds;
         auto run = make_m2_effect(loaded.model, loaded.skin, w.model.scale * s->scale, seconds, false, s->sequence);
         if (!run) continue;
         M2KitRun::Part p;
@@ -673,6 +680,7 @@ bool m2_spell_effect(const SpellStageRequest& request, std::vector<StageEffect>&
 
 bool m2_spell_sound(const SpellStageRequest& request, std::vector<StageSound>& out, bool& replaces) {
     const std::size_t stage = stage_of(request);
+    if (stage == 3) return false; // a state kit's sound: not played yet
     const auto idx = index();
     const auto sl = stage_look(*idx, request, stage);
     if (!sl) return false;

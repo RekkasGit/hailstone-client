@@ -123,6 +123,7 @@ private:
 };
 
 bool stage(const game::SpellStageRequest& r, std::vector<game::StageEffect>& out, bool& replaces) {
+    if (r.stage == game::EffectStage::State) return false; // the player's buffs: not this test's
     asked_spell = r.spell;
     asked_effect = r.effect;
     asked_stage = r.stage;
@@ -503,6 +504,59 @@ TEST_CASE("An extension's cast sound fades out as the cast ends: its cast time, 
     render(300);
     CHECK(audio.mixer().voice_count() == idle + 1);
     game::truncate_effect_sources_for_tests(before_sources);
+}
+
+namespace state_look {
+
+// Spell 600's state stage: a look that lasts until finished (missile_look::Flight's).
+int asked = 0;
+bool stage(const game::SpellStageRequest& r, std::vector<game::StageEffect>& out, bool&) {
+    if (r.stage != game::EffectStage::State || r.spell != 600) return false;
+    ++asked;
+    out.push_back({std::make_unique<missile_look::Flight>(), false});
+    return true;
+}
+
+} // namespace state_look
+
+TEST_CASE("An extension's state look lasts on the player while the spell's buff does") {
+    test::Rig rig;
+    REQUIRE(rig.to_zone());
+    auto table = std::make_shared<game::SpellTable>();
+    REQUIRE(table->parse(spell_line(600)) == 1);
+    rig.conn.set_spell_table_for_test(table);
+    const std::size_t before = game::effect_source_count();
+    REQUIRE(game::register_effect_source({state_look::stage, nullptr}));
+    state_look::asked = 0;
+    missile_look::finished = 0;
+    app::SpellParticles particles({assets::EmitterDefinition{}, dot()}, {assets::SpellEffect{}});
+    const std::uint32_t me = rig.conn.world().player_id;
+    net::BuffPacket buff;
+    buff.entity_id = me;
+    buff.slot = 3;
+    buff.buff.effect_type = 2;
+    buff.buff.spell_id = 600;
+    buff.buff.level = 60;
+    buff.buff.duration = 100;
+    rig.conn.receive_zone_packet_for_test(net::encode(buff));
+    REQUIRE_FALSE(rig.conn.spell_state().buffs[3].empty());
+    for (int i = 0; i < 5; ++i) particles.update(rig.conn, {}, {}, nullptr, 0.1f);
+    CHECK(state_look::asked == 1); // once for the buff, not each frame
+    CHECK(missile_look::stills(particles) == 1);
+    CHECK(glm::length(glm::vec2(missile_look::at) - glm::vec2(rig.conn.world().spawns.at(me).position)) < 1e-3f);
+    // The buff fades: the look finishes, then ends.
+    buff.fade = 1;
+    rig.conn.receive_zone_packet_for_test(net::encode(buff));
+    particles.update(rig.conn, {}, {}, nullptr, 0.1f);
+    CHECK(missile_look::finished == 1);
+    for (int i = 0; i < 5; ++i) particles.update(rig.conn, {}, {}, nullptr, 0.1f);
+    CHECK(missile_look::stills(particles) == 0);
+    // Cast again: asked again.
+    buff.fade = 0;
+    rig.conn.receive_zone_packet_for_test(net::encode(buff));
+    particles.update(rig.conn, {}, {}, nullptr, 0.1f);
+    CHECK(state_look::asked == 2);
+    game::truncate_effect_sources_for_tests(before);
 }
 
 static_assert(!std::is_constructible_v<app::SpellParticles, render::VkContext&, const GameDir&,

@@ -78,8 +78,9 @@ public:
 };
 
 // Missile: in flight, on the server's spell missile or Hailstone's bolt (app::SpellBolts, the viewer's); its
-// effects play until finish() is called, as it lands.
-enum class EffectStage : std::uint8_t { Cast = 0, Missile = 1, Impact = 2 };
+// effects play until finish() is called, as it lands. State (Hailstone's): on a spawn while the spell's buff or
+// debuff lasts there (app::SpellParticles, of the spawns whose buffs the client knows); finish()ed as it goes.
+enum class EffectStage : std::uint8_t { Cast = 0, Missile = 1, Impact = 2, State = 3 };
 
 // An EQ spell's stage as it plays.
 struct SpellStageRequest {

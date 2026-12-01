@@ -473,6 +473,7 @@ void SpellParticles::update(net::GameConnection& conn, std::span<const net::Spel
         play(conn, h, actors);
     }
     update_path(conn);
+    update_states(conn);
     update_extra(conn, actors, dt);
     const auto& world = conn.world();
     auto position = [&](std::uint32_t id) -> std::optional<glm::vec3> {
@@ -818,6 +819,56 @@ void SpellParticles::update_extra(const net::GameConnection& conn, const render:
     }
 }
 
+void SpellParticles::update_states(const net::GameConnection& conn) {
+    if (game::effect_source_count() == 0) return;
+    // The buffs the client knows: the player's own, its focused pet's, and its target's (OP_TargetBuffs). A spawn's
+    // buff is (spawn, spell); the same spell twice on one spawn is one look.
+    const auto& world = conn.world();
+    const game::SpellState& spells = conn.spell_state();
+    std::set<std::pair<std::uint32_t, std::uint32_t>> want;
+    // The Options window's density for whose spell it is, on whom: none at 0.
+    auto add = [&](std::uint32_t spawn, const game::BuffSlot& b) {
+        if (spawn == 0 || b.empty() || !world.spawns.contains(spawn)) return;
+        if (source_density_for(conn, b.caster_id != 0 ? b.caster_id : spawn, spawn) <= 0.0f) return;
+        want.insert({spawn, b.spell});
+    };
+    for (const game::BuffSlot& b : spells.buffs) add(world.player_id, b);
+    for (const auto& [slot, b] : spells.target_buffs) add(spells.target_buffs_entity, b);
+    for (const auto& [slot, b] : conn.pet_buffs()) add(conn.pets().focused, b);
+    // Gone (faded, or no longer known: the target changed): their looks finish.
+    for (ExtraEffect& e : extra_)
+        if (e.state_spell != 0 && !e.finished && !want.contains({e.actor, e.state_spell})) {
+            e.run->finish();
+            e.finished = true;
+        }
+    std::erase_if(states_, [&](const auto& s) { return !want.contains(s); });
+    for (const auto& [spawn, spell] : want) {
+        if (!states_.insert({spawn, spell}).second) continue; // already asked
+        const game::SpellData* sp = conn.spell_table().get(spell);
+        game::SpellStageRequest request;
+        request.spell = spell;
+        request.effect = sp && sp->spell_anim >= 1 ? static_cast<std::uint32_t>(sp->spell_anim) : 0;
+        request.stage = game::EffectStage::State;
+        bool replaces = false;
+        std::vector<game::StageEffect> runs;
+        if (!game::start_extra_spell_effect(request, runs, replaces)) continue;
+        const auto it = world.spawns.find(spawn);
+        for (game::StageEffect& r : runs) {
+            if (!r.run) continue;
+            ExtraEffect e;
+            e.run = std::move(r.run);
+            e.actor = spawn;
+            e.state_spell = spell;
+            e.key = kExtraKeyBase + (extra_serial_++ % kExtraRuns) * kExtraKeysPerRun;
+            const auto& s = it->second;
+            e.world = glm::rotate(glm::translate(glm::mat4(1.0f), s.display_valid ? s.display_position : s.position),
+                                  game::heading_to_yaw(s.heading), glm::vec3(0, 0, 1));
+            extra_.push_back(std::move(e));
+        }
+        log::debug("spell {} on {}: an extension's state look ({})", spell, spawn, runs.size());
+    }
+}
+
 bool SpellParticles::step_extra(ExtraEffect& e, float dt) {
     if (view_) e.run->set_view(*view_);
     if (!e.run->update(dt, e.world)) {
@@ -848,6 +899,7 @@ void SpellParticles::clear() {
     extra_.clear();
     asked_projectiles_.clear();
     replaced_missiles_.clear();
+    states_.clear();
     held_.clear();
     timers_.clear();
     attached_.clear();

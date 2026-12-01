@@ -103,22 +103,22 @@ struct SpellStageOverride {
     std::string m2model;     // M2Model's
     std::int32_t number = 0; // SpellVisual's or SpellDbc's
     float scale = 1.0f;
-    float seconds = 0.0f; // how long it emits; 0: its sequence's length, at least a second (not the missile's)
+    float seconds = 0.0f; // how long it emits; 0: its sequence's length, at least a second (not a missile's or state's)
     bool keepeq = false;  // EQ's own emitters of the stage play too
     std::uint32_t sequence = 0;
     glm::vec3 offset{0.0f}; // forward, left, up
     float turn = 0.0f;      // degrees about the up axis, to the left
 };
-// EQ's stages: 0 cast (on the caster as it casts), 1 impact (as it lands), 2 missile (in flight: Hailstone's spell
-// bolts and comets, and the server's spell missiles).
-inline constexpr std::size_t kSpellStageCount = 3;
+// EQ's stages: 0 cast (on the caster as it casts), 1 impact (as it lands), 2 missile (in flight: the server's spell
+// missiles, and projectiles thrown for a look), 3 state (on a spawn while the spell's buff or debuff lasts there).
+inline constexpr std::size_t kSpellStageCount = 4;
 struct SpellOverride {
     std::array<SpellStageOverride, kSpellStageCount> stages;
 };
 struct SpellOverrides {
     std::map<std::int32_t, SpellOverride> spells, effects; // [spell <n>], [effect <n>]
 };
-// eqspell_overrides.txt's blocks. Its keys (<stage> cast, impact or missile):
+// eqspell_overrides.txt's blocks. Its keys (<stage> cast, impact, missile or state):
 //   spell_visual = <n>, spelldbc = <n>        every stage not given its own: a look, or Spell.dbc row n's look
 //   <stage>_m2model, <stage>_spell_visual, <stage>_spelldbc
 //                                             what the stage plays, one of the three; m2model none: nothing

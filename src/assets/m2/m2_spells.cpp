@@ -287,6 +287,7 @@ SpellOverrides parse_eqspell_overrides(std::string_view text, std::vector<std::s
             if (k.key.starts_with("cast_")) stage = 0, field = k.key.substr(5);
             else if (k.key.starts_with("impact_")) stage = 1, field = k.key.substr(7);
             else if (k.key.starts_with("missile_")) stage = 2, field = k.key.substr(8);
+            else if (k.key.starts_with("state_")) stage = 3, field = k.key.substr(6);
             if (stage >= kSpellStageCount) {
                 problem(k.line, name + ": unknown key " + k.key + "; skipped");
                 continue;
@@ -340,7 +341,8 @@ SpellOverrides parse_eqspell_overrides(std::string_view text, std::vector<std::s
             }
         }
         if (!ok) continue;
-        static constexpr std::array<const char*, kSpellStageCount> kStageNames = {"cast", "impact", "missile"};
+        static constexpr std::array<const char*, kSpellStageCount> kStageNames = {"cast", "impact", "missile",
+                                                                                   "state"};
         for (std::size_t i = 0; i < kSpellStageCount; ++i) {
             SpellStageOverride& s = o.stages[i];
             if (s.source == SpellStageSource::NotGiven && whole != SpellStageSource::NotGiven) {
@@ -522,7 +524,7 @@ constexpr std::string_view kSpellVisualsExample =
     "#   impact        as it lands, on the target (EQ's impact stage)\n"
     "#   casterimpact  as it lands, on the caster (EQ's impact stage)\n"
     "#   targetimpact  as it lands, on the target, in place of impact (EQ's impact stage)\n"
-    "#   state         while the effect lasts (not played yet)\n"
+    "#   state         while the effect lasts, on the spawn it is on (EQ's state stage)\n"
     "#   channel       while channelling (not played yet)\n"
     "#   missile       in flight, on the projectile (EQ's missile stage): missile_m2model, missile_scale and\n"
     "#                 missile_sound (looped on it as it flies) only\n"
@@ -636,9 +638,10 @@ std::string eqspell_overrides_template() {
            "#                             # (one of the two, or the per-stage keys below, which take their place)\n"
            "#\n"
            "# <stage> is cast (while casting, on the caster), impact (as it lands: on the target, and the look's\n"
-           "# cast and casterimpact kits on the caster) or missile (in flight: the look's missile model on\n"
-           "# the server's spell missile, or on a projectile thrown for it); each stage uses one of\n"
-           "# _m2model, _spell_visual or _spelldbc:\n"
+           "# cast and casterimpact kits on the caster), missile (in flight: the look's missile model on\n"
+           "# the server's spell missile, or on a projectile thrown for it) or state (while its buff or\n"
+           "# debuff lasts, on the spawn it is on); each stage uses one of _m2model, _spell_visual or\n"
+           "# _spelldbc:\n"
            "# cast_m2model      = Spells\\Holy_Precast_High_Base.m2\n"
            "#                             # one M2, at the feet: a name in the archive folder, else a file in\n"
            "#                             # m2/; none: nothing plays for this stage\n"
@@ -663,7 +666,12 @@ std::string eqspell_overrides_template() {
            "# missile_m2model   = Spells\\Frostbolt.m2\n"
            "#                             # none: no projectile is drawn (EQ's, or Hailstone's bolt)\n"
            "# missile_scale     = 1.0\n"
-           "# missile_keepeq    = no      # yes: Hailstone's bolt, or the server missile's own emitters, too\n";
+           "# missile_keepeq    = no      # yes: Hailstone's bolt, or the server missile's own emitters, too\n"
+           "#\n"
+           "# state_m2model     = Spells\\Ice_Precast_Uber_Head.m2\n"
+           "#                             # while the buff or debuff lasts, on the spawn it is on: yours, your\n"
+           "#                             # pet's and your target's (the only ones the client knows)\n"
+           "# state_scale       = 1.0\n";
 }
 
 } // namespace hailstone::assets
