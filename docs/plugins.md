@@ -2202,6 +2202,9 @@ add-on's settings and save controls in the callback. The manager preserves its o
 With the section registered, `ui.managed_frame_open(id)` can open the manager and select the add-on's settings page
 from a command or a click. It returns false if the ID is inactive or the current UI does not offer an active
 presenter. Keep the add-on's independent settings window available when the page or request is unavailable.
+A request made before a character is in the world waits and opens the manager once one is. The manager takes
+focus only when a request opens it or changes the frame or page it shows, so repeating a request does not take
+focus from another window.
 
 #### What plugin windows may call
 

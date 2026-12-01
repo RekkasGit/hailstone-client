@@ -1108,13 +1108,24 @@ local function addonSettings(frame)
 end
 local function addonStale() addonFrame, addonRegistry, addonContext = nil, nil, nil end
 
-local function draw(s, requested)
+-- An add-on's open request (ui.managed_frame_open): opens the manager on its frame's settings page, or on the frame
+-- when it has none. True when that opened the manager or changed what it shows; a repeat of a request already
+-- honoured changes nothing.
+local function honour(requested)
+  local opened = not E.open
+  UF.Open()
+  UF.Frames()
+  if not UF.IsAddon(requested) then return opened end
+  local mode = addonSettings(requested) and addonMode or E.mode
+  if E.frame == requested and E.mode == mode then return opened end
+  choose(requested, UF.resources[requested][1] or "Frame")
+  E.mode, E.search, E.drag = mode, "", nil
+  return true
+end
+
+local function draw(s)
   local frames = UF.Frames()
   if not UF.Kind(E.frame) then choose("Party", "health") end
-  if requested and UF.IsAddon(requested) then
-    choose(requested, UF.resources[requested][1] or "Frame")
-    E.mode, E.search, E.drag = addonMode, "", nil
-  end
   local addon = addonSettings(E.frame)
   if E.mode == addonMode and not addon then E.mode = nil end
   E.mode = E.mode or modes[1]
@@ -1187,9 +1198,13 @@ local function draw(s, requested)
 end
 
 ui.window("Unit Frame Manager", function()
-  local requested = ui.managed_frame_take_open and ui.managed_frame_take_open()
+  -- An add-on's open request (ui.managed_frame_open) is taken only once the manager can show it: one made before a
+  -- character is in the world waits in the host until then.
   if not API.session.InGame() then return end
-  if requested then UF.Open() end
+  local requested = ui.managed_frame_take_open and ui.managed_frame_take_open()
+  -- Focus only when the request opens the manager or changes what it shows: an add-on that repeats its request
+  -- each frame must not keep taking focus from the window the player is using.
+  local focus = requested and honour(requested)
   if not E.open then return end
   local io = ui.GetIO()
   local s = io.uiScale or 1
@@ -1198,11 +1213,11 @@ ui.window("Unit Frame Manager", function()
   ui.SetNextWindowPos(math.max(0, (io.width - w) / 2), math.max(0, (io.height - h) / 2), ui.Cond.FirstUseEver)
   ui.SetNextWindowSize(w, h, ui.Cond.FirstUseEver)
   ui.SetNextWindowSizeConstraints(math.min(390 * s, width), math.min(420 * s, height), width, height)
-  if requested then ui.SetNextWindowFocus() end
+  if focus then ui.SetNextWindowFocus() end
   style.Push()
   local visible, open = ui.Begin("Unit Frame Manager##hailstone", true, ui.WindowFlags.NoCollapse)
   local ok, err = true, nil
-  if visible then ok, err = pcall(draw, s, requested) end
+  if visible then ok, err = pcall(draw, s) end
   ui.End()
   style.Pop()
   E.open = open

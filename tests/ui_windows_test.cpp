@@ -1290,6 +1290,44 @@ struct SettingsAddonRig {
 };
 } // namespace
 
+TEST_CASE("Unit Frame Manager: an add-on's open request waits for the world and takes focus once") {
+    SettingsAddonRig a;
+    auto& r = a.r;
+    REQUIRE(r.run("inGame = false; return true") == "true");
+    r.frames(1);
+
+    // Asked before a character is in the world: nothing opens, and the request is kept until one is.
+    REQUIRE(a.addon("return ui.managed_frame_open('fixture')") == "true");
+    r.frames(3);
+    CHECK(r.run("return not dofile('lib/unit_frames.lua').editor.open and focusCalls == 0") == "true");
+    CHECK(a.addon("return paints == nil") == "true");
+    REQUIRE(r.run("inGame = true; return true") == "true");
+    r.frames(1);
+    CHECK(r.run(R"lua(
+      local E = dofile('lib/unit_frames.lua').editor
+      return E.open and E.mode == 'Add-on Settings' and focusCalls == 1
+    )lua") == "true");
+    CHECK(a.addon("return paints == 1") == "true");
+
+    // A request repeated each frame for what is already shown takes no focus.
+    for (int i = 0; i < 4; ++i) {
+        REQUIRE(a.addon("return ui.managed_frame_open('fixture')") == "true");
+        r.frames(1);
+    }
+    CHECK(r.run("return focusCalls == 1") == "true");
+    CHECK(a.addon("return paints == 5") == "true");
+
+    // A request that changes the page takes focus again.
+    REQUIRE(r.run("dofile('lib/unit_frames.lua').editor.mode = 'Design'; return true") == "true");
+    r.frames(1);
+    REQUIRE(a.addon("return ui.managed_frame_open('fixture')") == "true");
+    r.frames(1);
+    CHECK(r.run(R"lua(
+      local E = dofile('lib/unit_frames.lua').editor
+      return E.mode == 'Add-on Settings' and focusCalls == 2
+    )lua") == "true");
+}
+
 TEST_CASE("Unit Frame Manager: an add-on's settings page is listed again only when its sections change") {
     SettingsAddonRig a;
     auto& r = a.r;

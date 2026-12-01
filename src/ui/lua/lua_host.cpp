@@ -999,7 +999,8 @@ int lua_managed_frame_open(lua_State* L) {
 }
 
 // ui.managed_frame_take_open(): the built-in interface's manager takes the frame key an add-on asked to open (and
-// clears the request). Add-ons never see it (pack_global hides it).
+// clears the request). Add-ons never see it (pack_global hides it). A request stays here until the manager takes it,
+// so one made before a character is in the world waits for the manager to be able to show it.
 int lua_managed_frame_take_open(lua_State* L) {
     if (!g_caller_tag.empty() || g_drawing != "Unit Frame Manager") return 0;
     for (auto& [key, frame] : LuaUi::Impl::of(L).managed_frames) {
