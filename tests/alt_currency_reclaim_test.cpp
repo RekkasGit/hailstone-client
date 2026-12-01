@@ -4,7 +4,10 @@
 // set, and the server takes them all (EQEmu Handle_OP_AltCurrencyReclaim).
 #include <doctest/doctest.h>
 
+#include <array>
 #include <cstdint>
+#include <optional>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -122,7 +125,7 @@ TEST_CASE("Alt. currency Create Item: needs an item and some held, not an empty 
     REQUIRE(rig.to_zone());
     REQUIRE(conn.inventory().cursor());
 
-    // 31: an item, 1 held (at most one out, so a press sends at once); 32: an item, none held; 33: no item, 2 held
+    // 31: an item, 1 held (at most one out, so the quantity dialog answers 1 at once); 32: an item, none held; 33: no item, 2 held
     std::vector<net::AltCurrencyEntry> entries{
         {31, kDoubloon, 1500, 1000, true}, {32, 22001, 1501, 500, true}, {33, 0, 1502, 20, true}};
     rig.server.zone.send_reliable(net::encode_alt_currency_populate(entries));
@@ -167,5 +170,75 @@ TEST_CASE("Alt. currency Create Item: needs an item and some held, not an empty 
             break;
         }
     lua_close(L);
+    ImGui::DestroyContext(ctx);
+}
+
+// Create Item's quantity dialog (0x6905f0 with -1, CQuantityWnd::Open 0x725b00): it always opens, at the button's
+// centre, with max = start = the amount held capped at the entry's max stack, with no floor. A max stack of 0 makes
+// max equal min, so the dialog closes at once and nothing is sent; Ctrl answers 1 at once and Shift the max. The
+// answer sends for the currency picked when it comes, and 0 sends nothing.
+TEST_CASE("Alt. currency Create Item: the quantity dialog, capped at the max stack with no floor") {
+    ImGuiContext* ctx = ImGui::CreateContext();
+    ImGui::GetIO().DisplaySize = ImVec2(1024, 768);
+    Rig rig(MockConfig::standard());
+    auto& conn = rig.conn;
+    REQUIRE(rig.to_zone());
+
+    // 31: 5 held, a stack of 3; 32: 4 held, max stack 0; 33: 2 held, a stack of 10
+    std::vector<net::AltCurrencyEntry> entries{
+        {31, 22000, 1500, 3, true}, {32, 22001, 1501, 0, true}, {33, 22002, 1502, 10, true}};
+    rig.server.zone.send_reliable(net::encode_alt_currency_populate(entries));
+    rig.server.zone.send_reliable(net::encode_alt_currency_update({31, 5}));
+    rig.server.zone.send_reliable(net::encode_alt_currency_update({32, 4}));
+    rig.server.zone.send_reliable(net::encode_alt_currency_update({33, 2}));
+    REQUIRE(rig.until([&] { return conn.alt_currency_list().size() == 3; }));
+
+    app::UiHost host;
+    host.in_game = host.ui_ready = true;
+    host.conn = &conn;
+    host.forced_mods = std::array<bool, 2>{false, false};
+    auto sent = [&] { return MockEqServer::count(rig.server.zone_log, net::Op::AltCurrencyReclaim); };
+    auto last_sent = [&] {
+        std::vector<std::uint8_t> out;
+        for (const auto& p : rig.server.zone_log)
+            if (net::is_op(p, net::Op::AltCurrencyReclaim)) out = bytes_of(p);
+        return out;
+    };
+
+    // 32: enabled (an item, some held), but max 0: the dialog closes at once and nothing goes
+    conn.select_alt_currency(32);
+    CHECK(app::alt_currency_create_button(host));
+    CHECK_FALSE(host.quantity);
+
+    // 31: the dialog at the button's centre, max and start 3 (5 held, a stack of 3)
+    conn.select_alt_currency(31);
+    host.click_rect = {100, 200, 141, 221};
+    CHECK(app::alt_currency_create_button(host));
+    REQUIRE(host.quantity);
+    CHECK(host.quantity->min == 0);
+    CHECK(host.quantity->max == 3);
+    CHECK(host.quantity->slider == 3);
+    CHECK(host.quantity->position == std::optional<std::pair<int, int>>(std::pair{120, 210}));
+    auto done = std::move(host.quantity->done);
+    host.quantity.reset();
+    // answered 0: nothing; answered 2 after 33 was picked: 2 of 33
+    done(0);
+    conn.select_alt_currency(33);
+    done(2);
+    REQUIRE(rig.until([&] { return sent() >= 1; }));
+    CHECK(sent() == 1);
+    CHECK(last_sent() == std::vector<std::uint8_t>{33, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0});
+
+    // Ctrl: 1 at once; Shift: the max (2 of 33's 2 held) at once
+    host.forced_mods = std::array<bool, 2>{false, true};
+    CHECK(app::alt_currency_create_button(host));
+    CHECK_FALSE(host.quantity);
+    REQUIRE(rig.until([&] { return sent() >= 2; }));
+    CHECK(last_sent() == std::vector<std::uint8_t>{33, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0});
+    host.forced_mods = std::array<bool, 2>{true, false};
+    CHECK(app::alt_currency_create_button(host));
+    CHECK_FALSE(host.quantity);
+    REQUIRE(rig.until([&] { return sent() >= 3; }));
+    CHECK(last_sent() == std::vector<std::uint8_t>{33, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0});
     ImGui::DestroyContext(ctx);
 }
