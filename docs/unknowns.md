@@ -1717,6 +1717,19 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
     reused slot last held; whether that is intended, and how it shows, is not known.
   - Now: every particle gets its own random seed, so lives vary by the life variation as the base emitter's do.
   - Settle: an emitter with a life variation watched in the client.
+- **M2 particle heads and tails.** `player` (`assets/m2/m2.h` M2ParticleFlags)
+  - Unknown: the 3.3.5a client's emitter setup, as reconstructed, takes flag 0x20000 as "draw a head" and 0x40000 as
+    "draw a tail" (CM2Model's emitter setup, CParticleEmitter2::SetParticleStyle @0x00978D00). WMVx, given the same
+    3.3.5 files, draws every particle as a head, so Holy_Precast_High_Base.m2's tail-only emitters show there as
+    dots and a white cloud where they are tails here.
+  - Now: as the reconstruction reads: 0x20000 heads, 0x40000 tails.
+  - Settle: that spell's effect captured in the 3.3.5a client itself.
+- **Where an M2 spell effect stands.** `player` (`app/spell_particles.cpp` start_extra, `game/m2_effects.cpp`)
+  - Unknown: how a 3.3.5-era spell model is meant to sit on a spawn: at its feet, its chest or a hand, and at what
+    scale for an EQ model's size.
+  - Now: at the spawn's feet, turned with its heading, at the scale effects/spells.txt gives (1 when it gives none).
+  - Settle: the effects watched on several races; the spawn's spell points (as EQ's own emitters use) if they fit
+    better.
 - **The alpha key's threshold.** `player` (`assets/m2/m2.cpp`)
 
   - Unknown: the alpha below which an M2's alpha-key texel (blend 1) is cut.

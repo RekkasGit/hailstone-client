@@ -27,6 +27,7 @@
 #include "assets/zone.h"
 #include "core/byte_io.h"
 #include "game/appearance.h"
+#include "game/m2_effects.h"
 #include "game/sound_rules.h"
 #include "mpq/mpq_writer.h"
 #include "scratch_dir.h"
@@ -1340,4 +1341,232 @@ TEST_CASE("M2: a model whose particle emitters do not read keeps the rest") {
     CHECK(m->particle_emitters.empty());
     CHECK(m->particle_error.find("particle emitters") != std::string::npos);
     CHECK(m->vertices.size() == 7);
+}
+
+TEST_CASE("M2 spell effects: effects/spells.txt") {
+    std::vector<std::string> problems;
+    const auto entries = game::parse_m2_effects("# effect stage model scale seconds keep\n"
+                                                "13 cast Spells\\Holy_Precast.m2\n"
+                                                "13 IMPACT spells\\holy_impact.m2 3 2.5 keep  # beside the game's\n"
+                                                "14 2 nova.m2 0.5\n"
+                                                "0 cast a.m2\n"
+                                                "15 missile a.m2\n"
+                                                "16 cast a.m2 -1\n"
+                                                "17 cast a.m2 1 1 maybe\n"
+                                                "18 cast\n",
+                                                &problems);
+    REQUIRE(entries.size() == 3);
+    CHECK(entries[0].effect == 13);
+    CHECK(entries[0].stage == game::EffectStage::Cast);
+    CHECK(entries[0].model == "Spells\\Holy_Precast.m2");
+    CHECK(entries[0].scale == 1.0f);
+    CHECK_FALSE(entries[0].keep);
+    CHECK(entries[1].stage == game::EffectStage::Impact);
+    CHECK(entries[1].scale == 3.0f);
+    CHECK(entries[1].seconds == 2.5f);
+    CHECK(entries[1].keep);
+    CHECK(entries[2].stage == game::EffectStage::Impact);
+    REQUIRE(problems.size() == 5);
+    CHECK(problems[0].starts_with("line 5:"));
+    CHECK(problems[1].find("stage") != std::string::npos);
+    CHECK(problems[2].find("scale") != std::string::npos);
+    CHECK(problems[3].find("keep") != std::string::npos);
+}
+
+TEST_CASE("M2 spell effects: a model's emitters run as an effect's layers, and the pack's spells.txt plays them") {
+    TestEmitter head;
+    head.flags = M2ParticleFlags::kHead | M2ParticleFlags::kTail;
+    auto b = make_m2(crate()); // its texture 0 is World\Crates\Crate.blp
+    std::vector<std::byte> anim;
+    add_animation(b, anim, {}, {test_sequence(0, 1000, 0x20)}, {TestBone{}});
+    put_array(b, 296, 1, emitter_record(b, anim, head));
+    std::string why;
+    auto model = read_m2(b, &why);
+    REQUIRE_MESSAGE(model, why);
+    auto shared = std::make_shared<const M2Model>(std::move(*model));
+
+    auto run = game::make_m2_effect(shared, nullptr, 2.0f, 0.5f);
+    REQUIRE(run);
+    const glm::mat4 at = glm::translate(glm::mat4(1.0f), glm::vec3(100, 0, 0));
+    for (int f = 0; f < 3; ++f) CHECK(run->update(0.1f, at));
+    std::vector<game::EffectLayer> layers;
+    run->layers(layers);
+    REQUIRE(layers.size() == 2);
+    const auto& quads = layers[0].streak ? layers[1] : layers[0];
+    const auto& streaks = layers[0].streak ? layers[0] : layers[1];
+    CHECK(quads.texture == "world\\crates\\crate.blp");
+    CHECK(quads.grid == glm::uvec2(2, 2));
+    CHECK(quads.additive); // blend 4
+    REQUIRE(quads.quads.size() == 3);
+    CHECK(quads.quads[0].size == glm::vec2(4, 8)); // half sizes 1 x 2, doubled, at scale 2
+    CHECK(quads.quads[0].position.x == doctest::Approx(100.0f + 0.5f * 2.0f).epsilon(1e-4)); // its offset, scaled
+    REQUIRE(streaks.quads.size() == 3);
+    // Back down its velocity (up at 2 x scale 2 a second) for its tail length (0.3 s), or its age if less.
+    CHECK(streaks.quads[0].along.z < 0.0f);
+    CHECK(streaks.quads[0].along.z >= -1.2f - 1e-3f);
+    // It stops emitting at 0.5 s (the last born in the frame before, up to a frame old) and ends once its last
+    // particle (1 s) is gone, near 1.3 s.
+    int frames = 0;
+    while (run->update(0.1f, at) && frames < 100) ++frames;
+    CHECK(frames >= 7);
+    CHECK(frames <= 12);
+    CHECK_FALSE(game::make_m2_effect(std::make_shared<const M2Model>(read_m2(make_m2(crate())).value()), nullptr, 1, 1));
+
+    // The pack: effects/spells.txt names a loose model, whose texture is beside it.
+    test::ScratchDir dir("m2_effects");
+    const auto effects = dir.path() / "Effects";
+    write_bytes(effects / "glow.m2", b);
+    write_bytes(effects / "crate.blp", test::mpq_bytes("BLP2 effect texture"));
+    write_text(effects / "SPELLS.TXT", "40 impact Spells\\Glow.m2 1 0 keep\n41 cast missing.m2\n");
+    REQUIRE(game::register_m2_effects());
+    texture_overrides().set_folder(dir.path());
+    bool replaces = true;
+    auto played = game::m2_spell_effect(40, game::EffectStage::Impact, replaces);
+    CHECK(played);
+    CHECK_FALSE(replaces); // keep
+    CHECK_FALSE(game::m2_spell_effect(40, game::EffectStage::Cast, replaces));
+    CHECK_FALSE(game::m2_spell_effect(41, game::EffectStage::Cast, replaces)); // its model is missing: logged
+    CHECK(game::read_extra_effect_texture("World\\Crates\\Crate.blp") == test::mpq_bytes("BLP2 effect texture"));
+    CHECK_FALSE(game::m2_effect_texture("World\\Crates\\Other.blp"));
+    CHECK_FALSE(game::m2_effect_texture("crate.dds"));
+    texture_overrides().set_folder({});
+    CHECK_FALSE(game::m2_spell_effect(40, game::EffectStage::Impact, replaces));
+}
+
+TEST_CASE("M2 spell effects: the model's mesh, posed, with its batches' colour, transparency and texture motion") {
+    // One batch, the crate's quad, coloured (0.5, 0.25, 1) at alpha 0.5, its transparency 0.5, its texture moved a
+    // quarter across.
+    auto b = make_m2(crate());
+    std::vector<std::byte> anim;
+    add_animation(b, anim, {}, {test_sequence(0, 1000, 0x20)}, {TestBone{}});
+    auto fixed = [](float f) {
+        ByteWriter w;
+        w.le(static_cast<std::int16_t>(std::lround(f * 32767.0f)));
+        return w.take();
+    };
+    std::vector<std::byte> color(40);
+    put_track(b, anim, color, 0, constant_track(vec3_bytes({{0.5f, 0.25f, 1.0f}})));
+    put_track(b, anim, color, 20, constant_track(fixed(0.5f)));
+    put_array(b, 72, 1, color);
+    std::vector<std::byte> weight(20);
+    put_track(b, anim, weight, 0, constant_track(fixed(0.5f)));
+    put_array(b, 88, 1, weight);
+    std::vector<std::byte> transform(60);
+    put_track(b, anim, transform, 0, constant_track(vec3_bytes({{0.25f, 0.0f, 0.0f}})));
+    put_array(b, 96, 1, transform);
+    ByteWriter zero;
+    zero.le(std::uint16_t{0});
+    const auto zero_bytes = zero.take();
+    put_array(b, 144, 1, zero_bytes);
+    put_array(b, 152, 1, zero_bytes);
+    std::string why;
+    auto model = read_m2(b, &why);
+    REQUIRE_MESSAGE(model, why);
+    REQUIRE_MESSAGE(model->animation_error.empty(), model->animation_error);
+    REQUIRE(model->colors.size() == 1);
+    REQUIRE(model->texture_weights.size() == 1);
+    REQUIRE(model->texture_transforms.size() == 1);
+    M2Skin::Batch batch_ = batch(0, 0, 0);
+    batch_.color = 0;
+    batch_.transparency_combo = 0;
+    batch_.transform_combo = 0;
+    const glm::vec4 c = m2_batch_color(*model, batch_, 0, 0, 0);
+    CHECK(c.r == doctest::Approx(0.5f));
+    CHECK(c.g == doctest::Approx(0.25f));
+    CHECK(c.a == doctest::Approx(0.25f).epsilon(1e-3));
+    CHECK(glm::vec2(m2_batch_uv_transform(*model, batch_, 0, 0, 0) * glm::vec3(0.5f, 0.5f, 1.0f)).x ==
+          doctest::Approx(0.75f));
+
+    auto skin = read_m2_skin(crate_skin({batch_}), &why);
+    REQUIRE_MESSAGE(skin, why);
+    auto run = game::make_m2_effect(std::make_shared<const M2Model>(std::move(*model)),
+                                    std::make_shared<const M2Skin>(std::move(*skin)), 2.0f, 1.0f);
+    REQUIRE(run); // a mesh and no emitters: drawn all the same
+    REQUIRE(run->update(0.1f, glm::translate(glm::mat4(1.0f), glm::vec3(10, 0, 0))));
+    std::vector<game::EffectLayer> layers;
+    run->layers(layers);
+    REQUIRE(layers.size() == 1);
+    const auto& mesh = layers[0];
+    CHECK(mesh.texture == "world\\crates\\crate.blp");
+    CHECK_FALSE(mesh.additive); // blend 0
+    CHECK(mesh.quads.empty());
+    REQUIRE(mesh.triangles.size() == 6); // the quad's two triangles
+    CHECK(mesh.triangles[1].position == glm::vec3(12, 0, 0)); // (1, 0, 0) at scale 2, moved to x 10
+    CHECK(mesh.triangles[1].uv.x == doctest::Approx(1.25f));  // u 1, a quarter on
+    CHECK(mesh.triangles[0].color.a == doctest::Approx(0.25f).epsilon(1e-3));
+}
+
+TEST_CASE("M2: a batch's texture transform moves, then scales, then turns about the middle") {
+    M2Model m;
+    M2TextureTransform x;
+    auto keys = [](auto value) {
+        using T = decltype(value);
+        typename M2Track<T>::Keys k;
+        k.times = {0};
+        k.values = {value};
+        k.loaded = true;
+        k.time_count = k.value_count = 1;
+        return k;
+    };
+    x.translation.sequences = {keys(glm::vec3(0.1f, 0.0f, 0.0f))};
+    x.scaling.sequences = {keys(glm::vec3(2.0f, 2.0f, 1.0f))};
+    x.rotation.sequences = {keys(glm::angleAxis(glm::radians(90.0f), glm::vec3(0, 0, 1)))};
+    m.texture_transforms = {x};
+    m.transform_lookup = {0};
+    M2Skin::Batch b;
+    b.transform_combo = 0;
+    // (0.5, 0.5) moves to (0.6, 0.5); scaled about the middle to (0.7, 0.5); a quarter turn about it to (0.5, 0.7).
+    const glm::vec2 uv(m2_batch_uv_transform(m, b, 0, 0, 0) * glm::vec3(0.5f, 0.5f, 1.0f));
+    CHECK(uv.x == doctest::Approx(0.5f).epsilon(1e-5));
+    CHECK(uv.y == doctest::Approx(0.7f));
+    b.transform_combo = 3; // no such transform: unchanged
+    CHECK(glm::vec2(m2_batch_uv_transform(m, b, 0, 0, 0) * glm::vec3(0.3f, 0.4f, 1.0f)) == glm::vec2(0.3f, 0.4f));
+}
+
+TEST_CASE("M2: an .anim file whose bone keys fit but another track's do not: the bones read, that track rests") {
+    auto b = make_m2(crate());
+    std::vector<std::byte> anim;
+    TestBone root;
+    root.rotation.interpolation = 1;
+    root.rotation.sequences = {{}, {{0}, quat_bytes({about_z(180)}), 1, true}};
+    add_animation(b, anim, {}, {test_sequence(0, 1000, 0x20), test_sequence(4, 1000, 0)}, {root});
+    const std::size_t bones_end = anim.size(); // the bone's keys end here; the emitter's come after
+    TestEmitter t;
+    auto rec = emitter_record(b, anim, t);
+    TestTrack speed;
+    speed.sequences = {{{0}, float_bytes({2.0f}), 1}, {{0}, float_bytes({5.0f}), 1, true}};
+    put_track(b, anim, rec, 0x34, speed);
+    put_array(b, 296, 1, rec);
+    std::string why;
+    auto m = read_m2(b, &why);
+    REQUIRE_MESSAGE(m, why);
+    REQUIRE(m->particle_emitters.size() == 1);
+    std::vector<std::byte> cut(anim.begin(), anim.begin() + static_cast<std::ptrdiff_t>(bones_end));
+    REQUIRE_MESSAGE(read_m2_anim(*m, 1, cut, &why), why);
+    CHECK(m->unfit_anim_tracks == 1);
+    CHECK(glm::angle(m2_sample(m->bones[0].rotation, *m, 1, 0, 0, glm::quat(1, 0, 0, 0))) ==
+          doctest::Approx(glm::radians(180.0f)).epsilon(1e-3));
+    CHECK(m2_sample(m->particle_emitters[0].speed, *m, 1, 0, 0, -1.0f) == -1.0f); // at rest
+}
+
+TEST_CASE("M2 spell effects: a tail too short to see is drawn as a quad facing the camera") {
+    TestEmitter still;
+    still.flags = M2ParticleFlags::kTail;
+    still.speed = 0.0f; // its particles do not move: their tails have no length
+    auto b = make_m2(crate());
+    std::vector<std::byte> anim;
+    add_animation(b, anim, {}, {test_sequence(0, 1000, 0x20)}, {TestBone{}});
+    put_array(b, 296, 1, emitter_record(b, anim, still));
+    std::string why;
+    auto model = read_m2(b, &why);
+    REQUIRE_MESSAGE(model, why);
+    auto run = game::make_m2_effect(std::make_shared<const M2Model>(std::move(*model)), nullptr, 1.0f, 1.0f);
+    REQUIRE(run);
+    for (int f = 0; f < 3; ++f) run->update(0.1f, glm::mat4(1.0f));
+    std::vector<game::EffectLayer> layers;
+    run->layers(layers);
+    REQUIRE(layers.size() == 1);
+    CHECK_FALSE(layers[0].streak);
+    REQUIRE(layers[0].quads.size() == 3);
+    CHECK(layers[0].quads[0].size == glm::vec2(2, 4));
 }

@@ -58,6 +58,9 @@ public:
     void update(float dt, std::size_t sequence, std::uint32_t time, std::uint32_t global_time,
                 const glm::mat4& emitter_to_world);
 
+    // Off: it emits nothing more (its particles live on), as when the effect it belongs to ends. On by default.
+    void set_emitting(bool on) { emitting_ = on; }
+
     std::span<const M2Particle> particles() const { return particles_; }
     // How `p` looks now; nullopt while it twinkles off.
     std::optional<M2ParticleLook> look(const M2Particle& p) const;
@@ -81,6 +84,7 @@ private:
     float speed_ = 0.0f, variation_ = 0.0f, latitude_ = 0.0f, longitude_ = 0.0f, gravity_ = 0.0f, life_ = 0.0f;
     float rate_ = 0.0f, width_ = 0.0f, length_ = 0.0f, zsource_ = 0.0f;
     bool visible_ = true;
+    bool emitting_ = true;
     float accumulated_ = 0.0f; // particles owed, a fraction of one carried to the next frame
     bool burst_fired_ = false;
     glm::mat4 to_world_{1.0f};

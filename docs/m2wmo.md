@@ -18,7 +18,8 @@ It is built in unless CMake is given `-DHAILSTONE_M2WMO=OFF`. It needs bzip2, wh
 | Item models: weapons and shields in hand, on the ground and in the item preview ("Item models") | done |
 | M2 animation: sequences, bones and their tracks read and sampled, a model posed ([formats/m2.md](formats/m2.md) "Animation"); not yet drawn | done |
 | M2 particle emitters and ribbons read; emitters run over time ([formats/m2.md](formats/m2.md) "Particles"); not yet drawn | done |
-| Spell particles drawn, and a hook from an EQ spell effect | next |
+| M2 spell effects: an M2's particles drawn as an EQ spell effect's cast or impact stage ("Spell effects") | done |
+| Ribbons, spline emitters, particles drawn as models; the missile stage | next |
 | WMO models | later |
 | Animated M2 drawn, characters | later |
 
@@ -120,6 +121,48 @@ The folder is read again each time the texture pack is set (at start, when a cha
 is changed), so a model added to it shows from then on. A character already drawn keeps the model it was drawn
 with until it is dressed again (its look changes, or the zone loads again).
 
+## Spell effects
+
+An M2's particle emitters can play as an EQ spell effect's stage. In the texture pack's `effects/` folder,
+`spells.txt` names them, one stage a line:
+
+```
+# effect  stage   model                                 [scale [seconds [keep]]]
+13        cast    Spells\Holy_Precast_High_Base.m2      3
+13        impact  Spells\Holy_Impact_Base.m2            3     0       keep
+```
+
+- **effect** is the number a spell's record names (its animation, spellsnew.eff's index); **stage** is `cast` (on the
+  caster as it casts) or `impact` (on the struck spawn). The missile stage is not done yet.
+- **model** is an M2 in the archive folder, else a file of that name in `effects/`. Only its particle emitters are
+  drawn, on its bones as its first sequence plays; its textures are read as a zone's models' are.
+- **scale** sizes it in the zone (1 when not given: a 3.3.5-era model's yards as EQ's units); **seconds** is how long
+  it emits (0 or not given: its first sequence's length, at least a second), after which its last particles finish.
+- **keep** plays the game's own emitters of the stage too; without it the M2 takes their place.
+
+The effect stands at the spawn's feet, turned with its heading, and follows it; when the spawn goes, it stays where
+the spawn was. The file is read again each time the texture pack is set. In the model viewer, `--spell-effect N
+--spell-stage S` plays a stage's M2 effect as it plays the game's.
+
+A still shows a particle effect at one moment only. To watch one, the viewer records a clip:
+`--frame-dt 0.0666667 --frames 90 --record DIR --record-width 640` saves six seconds at 15 frames a second as
+`DIR/frame_00000.png` ..., at half size (each saved frame waits for the GPU and is compressed, so a full-size
+recording at 30 frames a second is slow); then `ffmpeg -framerate 15 -i DIR/frame_%05d.png -c:v libx264 -pix_fmt
+yuv420p clip.mp4`.
+
+How it is drawn ([formats/m2.md](formats/m2.md) "Particles" and "Batch colour and texture motion"):
+
+- **Its mesh**, posed on its bones each frame while it emits, each batch with its animated colour, transparency and
+  texture coordinates: the glow rings, ray rings and swishes such models are built from.
+- **Its particles**: a head quad faces the camera, turned by its spin, its cell from the texture's grid; a tail is a
+  strip back along the particle's velocity, its texture running from the particle to the tail's end, or a quad facing
+  the camera when it is too short to see.
+- Additive batches and emitters (blends 3 and 4) are added, the others blended by alpha, except the modulating ones
+  (5 and 6), which are not drawn yet. The Options window's spell particle density and opacity do not apply yet.
+
+Other viewers can show these effects differently: WMVx draws every particle as a head and none as a tail, so an
+emitter the client draws as tails (flag 0x40000) shows there as dots and blobs (docs/unknowns.md).
+
 ## Looking inside
 
 `mpqdump` (built with the extension) lists, finds and extracts files:
@@ -198,6 +241,10 @@ The patch archives' converted models include one whose gravity track holds NaN; 
 In the zone viewer (`qeynos2`, with a data folder of its own and a test pack), M2 models drew in place of the zone's
 trees and at the places `placements.txt` gives, textured from the archive folder, standing on the ground where
 their places put them.
+
+In the model viewer, with a test pack mapping effect 13's cast stage to `Spells\Holy_Precast_High_Base.m2` at scale
+3, `--spell-effect 13` drew the M2's particles on a human (409 pixels of the frame changed against no effect, 45 for the
+game's own effect 13); how they look was left to be judged by eye.
 
 In the model viewer (`--model HUM/pri=1000000000/sec=1000000001`, with a test pack), a human held the folder's
 one-handed sword in the right hand and its buckler on the shield point, both textured from the archive folder, beside

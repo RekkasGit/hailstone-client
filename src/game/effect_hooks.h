@@ -1,0 +1,103 @@
+#pragma once
+
+// Spell effects an extension (core/extensions.h, docs/extensions.md) supplies: for an EQ spell effect and stage (the
+// number a spell's record names, spellsnew.eff's; the stage cast or impact), an effect of its own that runs over
+// time and gives quads to draw each frame, in place of the game's emitters or beside them. Not the original's.
+//
+// A source's functions are called on the main thread; an EffectRun's too. read_texture may be called from the particle
+// renderer's loader thread.
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+#include <glm/glm.hpp>
+
+namespace hailstone::game {
+
+class ParticleSystem;
+struct Particle;
+
+// One quad: facing the camera, or (a streak layer's) running along `along` with its width facing the camera.
+struct EffectQuad {
+    glm::vec3 position{0.0f}; // world: its middle
+    glm::vec2 size{1.0f};     // width and height, world units (a streak's height is along's length)
+    glm::vec4 color{1.0f};    // 0..1
+    std::uint32_t cell = 0;   // into the texture's grid, row by row
+    float spin = 0.0f;        // radians, turning it on the screen (not a streak)
+    glm::vec3 along{0.0f};    // a streak's direction and length: its texture runs from position - along / 2 (u 0) on
+                              // to position + along / 2 (u 1)
+};
+
+// A corner of a mesh triangle.
+struct EffectVertex {
+    glm::vec3 position{0.0f}; // world
+    glm::vec2 uv{0.0f};
+    glm::vec4 color{1.0f}; // 0..1; a triangle takes its first corner's
+};
+
+// Quads, or mesh triangles, drawn with one texture the same way.
+struct EffectLayer {
+    std::string texture;  // a name read_texture serves
+    glm::uvec2 grid{1};   // the texture's columns and rows of cells (quads only)
+    bool additive = true; // else blended by alpha
+    bool streak = false;  // its quads run along their `along`
+    std::vector<EffectQuad> quads;
+    std::vector<EffectVertex> triangles; // three corners a triangle; a layer has quads or triangles, not both
+};
+
+class EffectRun {
+public:
+    virtual ~EffectRun() = default;
+    // Advances `dt` s, the effect placed by `world` (its origin at the actor's feet, z up); false once it has ended
+    // and shows nothing more.
+    virtual bool update(float dt, const glm::mat4& world) = 0;
+    // What it shows now, into `out` (cleared first by the caller).
+    virtual void layers(std::vector<EffectLayer>& out) const = 0;
+};
+
+enum class EffectStage : std::uint8_t { Cast = 0, Impact = 2 };
+
+struct EffectSource {
+    // An effect for spell effect `effect` at `stage`, or null: the next source, then the game's emitters, answer.
+    // `replaces` (set by the source): whether the game's emitters of that stage are left out.
+    std::unique_ptr<EffectRun> (*spell_stage)(std::uint32_t effect, EffectStage stage, bool& replaces) = nullptr;
+    // A texture an effect's layers name, or nullopt. May be null.
+    std::optional<std::vector<std::byte>> (*read_texture)(std::string_view name) = nullptr;
+};
+
+// Adds `source` for every later effect; false when its spell_stage is null or 8 are registered.
+bool register_effect_source(const EffectSource& source);
+std::size_t effect_source_count();
+// For tests that add one of their own: drops those after the first `count` (nothing may ask meanwhile).
+void truncate_effect_sources_for_tests(std::size_t count);
+
+// The first source's effect for the stage, or null. A source that throws is logged and skipped.
+std::unique_ptr<EffectRun> start_extra_spell_effect(std::uint32_t effect, EffectStage stage, bool& replaces);
+// The first source's texture of that name, or nullopt.
+std::optional<std::vector<std::byte>> read_extra_effect_texture(std::string_view name);
+
+// An effect's layers drawn as still emitters of one ParticleSystem (game/particles.h set_still): a definition for each
+// texture, grid, blend and kind, made once; a layer's quads as camera-facing particles, a streak's as tails
+// (kTailBillboard), its triangles as kTriangleBillboard particles.
+class EffectStills {
+public:
+    // Shows `layers` as the still emitters `key`, `key` + 1 ... (at most `max_layers`), stopping those of the layers
+    // shown before (`shown_before`) and not now. Returns how many keys are in use.
+    std::size_t show(ParticleSystem& particles, std::uint32_t key, std::span<const EffectLayer> layers,
+                     std::size_t shown_before, std::size_t max_layers);
+    // Stops the keys from `key` + `from` to `key` + `shown` - 1.
+    static void stop(ParticleSystem& particles, std::uint32_t key, std::size_t from, std::size_t shown);
+
+private:
+    std::unordered_map<std::string, std::size_t> definitions_;
+    std::vector<Particle> quads_; // kept for its capacity
+};
+
+} // namespace hailstone::game

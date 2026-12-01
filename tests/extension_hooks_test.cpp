@@ -9,6 +9,7 @@
 #include <string>
 
 #include "assets/item_model_hooks.h"
+#include "game/effect_hooks.h"
 #include "assets/model_overrides.h"
 #include "assets/texture.h"
 #include "assets/texture_overrides.h"
@@ -241,6 +242,46 @@ TEST_CASE("item model sources: the first to answer gives the model, its files an
     CHECK(extra_held_kind(1000000006u) == HeldKind::Default);
     truncate_item_model_sources_for_tests(before);
     CHECK_FALSE(find_extra_item_model(1000000005u));
+}
+
+namespace effect_source {
+
+class Run final : public game::EffectRun {
+public:
+    bool update(float, const glm::mat4&) override { return true; }
+    void layers(std::vector<game::EffectLayer>&) const override {}
+};
+std::unique_ptr<game::EffectRun> broken(std::uint32_t effect, game::EffectStage, bool&) {
+    if (effect == 5) throw std::runtime_error("broken");
+    return nullptr;
+}
+std::unique_ptr<game::EffectRun> five(std::uint32_t effect, game::EffectStage stage, bool& replaces) {
+    if (effect != 5 || stage != game::EffectStage::Impact) return nullptr;
+    replaces = true;
+    return std::make_unique<Run>();
+}
+std::optional<std::vector<std::byte>> texture(std::string_view name) {
+    if (name != "fx.blp") return std::nullopt;
+    return std::vector<std::byte>{std::byte{3}};
+}
+
+} // namespace effect_source
+
+TEST_CASE("effect sources: the first to answer gives the effect; one that throws is skipped") {
+    const std::size_t before = game::effect_source_count();
+    CHECK_FALSE(game::register_effect_source(game::EffectSource{}));
+    REQUIRE(game::register_effect_source({effect_source::broken, nullptr}));
+    REQUIRE(game::register_effect_source({effect_source::five, effect_source::texture}));
+    bool replaces = false;
+    CHECK(game::start_extra_spell_effect(5, game::EffectStage::Impact, replaces));
+    CHECK(replaces);
+    CHECK_FALSE(game::start_extra_spell_effect(5, game::EffectStage::Cast, replaces));
+    CHECK_FALSE(replaces);
+    CHECK_FALSE(game::start_extra_spell_effect(6, game::EffectStage::Impact, replaces));
+    CHECK(game::read_extra_effect_texture("fx.blp") == std::vector<std::byte>{std::byte{3}});
+    CHECK_FALSE(game::read_extra_effect_texture("other.blp"));
+    game::truncate_effect_sources_for_tests(before);
+    CHECK_FALSE(game::start_extra_spell_effect(5, game::EffectStage::Impact, replaces));
 }
 
 TEST_CASE("extensions: every name built in is unique, and configuring twice is harmless") {

@@ -23,6 +23,7 @@
 #include "core/process_serial.h"
 #include "core/worker_pool.h"
 #include "game/collision.h"
+#include "game/effect_hooks.h"
 #include "game/light_list.h"
 #include "game/mechanics/anim_select.h"
 #include "game/missiles.h"
@@ -76,6 +77,118 @@ std::string spell_line(std::uint32_t id, unsigned target_type = 0, unsigned ae_d
 }
 
 } // namespace
+
+namespace extension_effect {
+
+// A fake extension effect: two quads at its place, a streak beside them, for half a second.
+bool keep_game_emitters = false;
+std::uint32_t asked_effect = 0;
+game::EffectStage asked_stage = game::EffectStage::Impact;
+
+class Run final : public game::EffectRun {
+public:
+    bool update(float dt, const glm::mat4& world) override {
+        age_ += dt;
+        at_ = glm::vec3(world[3]);
+        return age_ < 0.5f;
+    }
+    void layers(std::vector<game::EffectLayer>& out) const override {
+        game::EffectLayer& quads = out.emplace_back();
+        quads.texture = "fixture.blp";
+        quads.grid = {8, 8};
+        for (float x : {0.0f, 1.0f}) {
+            game::EffectQuad q;
+            q.position = at_ + glm::vec3(x, 0, 0);
+            q.size = {2, 3};
+            q.cell = 9;
+            quads.quads.push_back(q);
+        }
+        game::EffectLayer& streaks = out.emplace_back();
+        streaks.texture = "fixture.blp";
+        streaks.streak = true;
+        game::EffectQuad s;
+        s.position = at_;
+        s.along = {0, 0, 4};
+        s.size = {1, 4};
+        streaks.quads.push_back(s);
+    }
+
+private:
+    float age_ = 0.0f;
+    glm::vec3 at_{0.0f};
+};
+
+std::unique_ptr<game::EffectRun> stage(std::uint32_t effect, game::EffectStage st, bool& replaces) {
+    asked_effect = effect;
+    asked_stage = st;
+    if (effect != 1) return nullptr;
+    replaces = !keep_game_emitters;
+    return std::make_unique<Run>();
+}
+
+} // namespace extension_effect
+
+TEST_CASE("An extension's spell effect plays on the caster as still emitters, in place of the game's or beside them") {
+    test::Rig rig;
+    REQUIRE(rig.to_zone());
+    auto table = std::make_shared<game::SpellTable>();
+    REQUIRE(table->parse(spell_line(600)) == 1); // its spell_anim is effect 1
+    rig.conn.set_spell_table_for_test(table);
+    assets::SpellEffect effect;
+    effect.stages[0].slots[0] = {1, 0, 1, 8};
+    const std::size_t before = game::effect_source_count();
+    REQUIRE(game::register_effect_source({extension_effect::stage, nullptr}));
+    auto& world = rig.conn.world_for_test();
+    auto& me = world.spawns.at(world.player_id);
+    me.position = {10, 20, 30};
+    me.display_valid = false;
+    net::SpellEffectCue cast;
+    cast.caster = world.player_id;
+    cast.spell = 600;
+    cast.duration_ms = 1000;
+
+    for (bool keep : {false, true}) {
+        CAPTURE(keep);
+        extension_effect::keep_game_emitters = keep;
+        app::SpellParticles particles({assets::EmitterDefinition{}, dot()}, {assets::SpellEffect{}, effect});
+        particles.update(rig.conn, std::span(&cast, 1), {}, nullptr, 0.1f);
+        CHECK(extension_effect::asked_effect == 1);
+        CHECK(extension_effect::asked_stage == game::EffectStage::Cast);
+        const auto& emitters = particles.simulation().emitters();
+        const auto stills = std::count_if(emitters.begin(), emitters.end(), [](const auto& e) { return e.still; });
+        CHECK(stills == 2);                                                // its two layers
+        CHECK(emitters.size() == static_cast<std::size_t>(keep ? 3 : 2)); // the game's own emitter only with keep
+        const auto& defs = particles.simulation().definitions();
+        for (const auto& e : emitters) {
+            if (!e.still) continue;
+            const auto& d = defs[e.definition];
+            CHECK(d.texture == "fixture.blp");
+            if (d.billboard == game::kTailBillboard) {
+                REQUIRE(e.particles.size() == 1);
+                CHECK(e.particles[0].axes[1] == glm::vec3(0, 0, 4));
+                CHECK(e.particles[0].height == doctest::Approx(4.0f));
+            } else {
+                CHECK(d.grid == glm::uvec2(8, 8));
+                REQUIRE(e.particles.size() == 2);
+                CHECK(e.particles[0].width == 2.0f);
+                CHECK(e.particles[0].height == 3.0f);
+                CHECK(e.particles[0].frame == 9u);
+                CHECK(near(e.particles[0].position, glm::vec3(10, 20, 30)));
+            }
+        }
+        // It follows the caster.
+        me.position = {50, 20, 30};
+        particles.update(rig.conn, {}, {}, nullptr, 0.1f);
+        for (const auto& e : emitters)
+            if (e.still && defs[e.definition].billboard != game::kTailBillboard)
+                CHECK(near(e.particles[0].position, glm::vec3(50, 20, 30)));
+        // Ended: its emitters are stopped.
+        particles.update(rig.conn, {}, {}, nullptr, 0.5f);
+        CHECK(std::none_of(emitters.begin(), emitters.end(), [](const auto& e) { return e.still; }));
+        me.position = {10, 20, 30};
+    }
+    game::truncate_effect_sources_for_tests(before);
+}
 
 static_assert(!std::is_constructible_v<app::SpellParticles, render::VkContext&, const GameDir&,
                                        const std::filesystem::path&>,

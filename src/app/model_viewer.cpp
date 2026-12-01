@@ -21,6 +21,7 @@
 #include "game/anim_layers.h"
 #include "game/appearance.h"
 #include "game/coords.h"
+#include "game/effect_hooks.h"
 #include "game/light_list.h"
 #include "game/particles.h"
 #include "game/race_models.h"
@@ -294,6 +295,9 @@ int run_model_viewer(const ModelViewerOptions& opts) {
         effects = assets::parse_spell_effects(*eff);
         if (static_cast<std::size_t>(opts.spell_effect) >= effects.size()) throw std::runtime_error("no such spell effect");
         particle_renderer = std::make_unique<render::ParticleRenderer>(vk, game, shader_dir);
+        // An extension's effect textures (game/effect_hooks.h), its readers safe on any thread.
+        particle_renderer->set_texture_reader(
+            [](const std::string& name) { return game::read_extra_effect_texture(name); }, true);
         const auto& fx = effects[static_cast<std::size_t>(opts.spell_effect)];
         log::info("spell effect {} '{}', stage {}", opts.spell_effect, fx.name, opts.spell_stage);
         for (const auto& slot : fx.stages[static_cast<std::size_t>(std::clamp(opts.spell_stage, 0, 2))].slots)
@@ -307,6 +311,24 @@ int run_model_viewer(const ModelViewerOptions& opts) {
             }
     }
     double next_effect = 0.0;
+    // An extension's effects for --spell-effect (game/effect_hooks.h), one a model each time it is replayed: drawn
+    // as still emitters of their own keys.
+    struct ExtraEffect {
+        std::unique_ptr<game::EffectRun> run;
+        std::size_t model = 0;
+        std::uint32_t key = 0;
+        std::size_t layers = 0;
+    };
+    std::vector<ExtraEffect> extra_effects;
+    game::EffectStills extra_stills;
+    std::vector<game::EffectLayer> extra_layers;
+    std::uint32_t extra_serial = 0;
+    auto feet = [&](std::size_t i) {
+        glm::mat4 m = render::ActorRenderer::draw_matrix(draws[i]);
+        for (int c = 0; c < 3; ++c) m[c] = glm::vec4(glm::normalize(glm::vec3(m[c])), 0.0f);
+        m[3] = glm::vec4(draws[i].position, 1.0f);
+        return m;
+    };
     // The models' and held items' own emitters (app/actor_emitters.h).
     ActorEmitters actor_emitters(vk, game, shader_dir);
     actor_emitters.set_texture_reader([library](const std::string& name) { return library->read_file(name); }, true);
@@ -404,6 +426,16 @@ int run_model_viewer(const ModelViewerOptions& opts) {
                     actor.points = spell_points.of(*draws[i].model).mask;
                     if (auto chest = point_world(i, 1)) actor.chest = glm::vec3((*chest)[3]);
                     actor.particle_scale = heights_data.pes_factor(draws[i].model->code);
+                    if (opts.spell_stage == 0 || opts.spell_stage == 2) {
+                        bool replaces = false;
+                        auto run = game::start_extra_spell_effect(
+                            static_cast<std::uint32_t>(opts.spell_effect),
+                            opts.spell_stage == 2 ? game::EffectStage::Impact : game::EffectStage::Cast, replaces);
+                        if (run) {
+                            extra_effects.push_back({std::move(run), i, 0xffe00000u + (extra_serial++ % 4096) * 16});
+                            if (replaces) continue;
+                        }
+                    }
                     for (const auto& r : game::spawn_stage_emitters(effects[static_cast<std::size_t>(opts.spell_effect)],
                                                                     opts.spell_stage, 1, &actor, &actor, actor.position,
                                                                     2500, {}, true))
@@ -422,6 +454,18 @@ int run_model_viewer(const ModelViewerOptions& opts) {
                 } else if (point >= 0) a.position = draw.position;
                 return a;
             });
+            for (std::size_t e = 0; e < extra_effects.size();) {
+                auto& x = extra_effects[e];
+                if (!x.run->update(dt, feet(x.model))) {
+                    game::EffectStills::stop(particles, x.key, 0, x.layers);
+                    extra_effects.erase(extra_effects.begin() + static_cast<std::ptrdiff_t>(e));
+                    continue;
+                }
+                extra_layers.clear();
+                x.run->layers(extra_layers);
+                x.layers = extra_stills.show(particles, x.key, extra_layers, x.layers, 16);
+                ++e;
+            }
             particle_renderer->prepare(particles);
         }
 

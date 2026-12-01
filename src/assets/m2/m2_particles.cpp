@@ -178,7 +178,7 @@ void M2EmitterRun::update(float dt, std::size_t sequence, std::uint32_t time, st
         const float v = m2_sample(t, m, sequence, time, global_time, value);
         if (std::isfinite(v)) value = v;
     };
-    visible_ = m2_sample(e.visibility, m, sequence, time, global_time, 1.0f) != 0.0f;
+    visible_ = emitting_ && m2_sample(e.visibility, m, sequence, time, global_time, 1.0f) != 0.0f;
     take(e.emission_rate, rate_);
     take(e.speed, speed_);
     take(e.variation, variation_);

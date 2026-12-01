@@ -32,7 +32,8 @@ if(HAILSTONE_M2WMO)
       src/assets/m2/m2.cpp
       src/assets/m2/m2_models.cpp
       src/assets/m2/m2_particles.cpp
-      src/assets/m2wmo_extension.cpp
+      src/game/m2_effects.cpp
+      src/game/m2wmo_extension.cpp
     TESTS
       tests/mpq/mpq_test.cpp
       tests/mpq/mpq_archive_set_test.cpp

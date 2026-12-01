@@ -25,6 +25,7 @@
 #include "assets/model_points.h"
 #include "assets/spell_effects.h"
 #include "core/ini_file.h"
+#include "game/effect_hooks.h"
 #include "game/light_list.h"
 #include "game/particles.h"
 #include "game/path_trail.h"
@@ -165,6 +166,24 @@ private:
                                                 const render::ActorRenderer* actors);
     // The Options window's density for an effect cast by `cast_by` on `struck` (game::spell_fx_source).
     float source_density_for(const net::GameConnection& conn, std::uint32_t cast_by, std::uint32_t struck) const;
+
+    // An extension's effects (game/effect_hooks.h): each runs on the spawn it was played on, following its place and
+    // heading (staying where the spawn was last when it goes), and is drawn as still emitters of keys of its own.
+    struct ExtraEffect {
+        std::unique_ptr<game::EffectRun> run;
+        std::uint32_t actor = 0;
+        glm::mat4 world{1.0f};
+        std::uint32_t key = 0;     // its first key; its layers take the keys after it
+        std::size_t layers = 0;    // keys in use last frame
+    };
+    std::vector<ExtraEffect> extra_;
+    std::uint32_t extra_serial_ = 0;
+    game::EffectStills extra_stills_;
+    std::vector<game::EffectLayer> extra_layers_; // kept for its capacity
+    // Starts an extension's effect for the stage on `actor`; whether it takes the game's emitters' place.
+    bool start_extra(const net::GameConnection& conn, std::uint32_t effect, int stage, std::uint32_t actor);
+    void update_extra(const net::GameConnection& conn, float dt);
+    void stop_extra(ExtraEffect& e, std::size_t from_layer = 0);
 };
 
 } // namespace hailstone::app

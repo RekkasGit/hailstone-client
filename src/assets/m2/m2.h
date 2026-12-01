@@ -68,6 +68,7 @@ enum class M2Stored : std::uint8_t {
     Fixed16, // a signed 16-bit fraction: n / 32767
     UInt16,  // an unsigned 16-bit number (a texture cell)
     UInt8,   // a byte (visibility: 0 hidden)
+    QuatFloats, // a rotation track's: four floats (x, y, z, w), as texture transforms keep them
 };
 
 // An animated value: per sequence, keys at times (ms from the sequence's start, or into a global sequence).
@@ -102,6 +103,19 @@ struct M2Bone {
     M2Track<glm::quat> rotation;
     M2Track<glm::vec3> scale;
     glm::vec3 pivot{0.0f};
+};
+
+// A batch's animated colour (0..1) and alpha.
+struct M2Color {
+    M2Track<glm::vec3> color;
+    M2Track<float> alpha;
+};
+
+// A batch's animated texture coordinates: moved by the translation, then scaled and turned about (0.5, 0.5).
+struct M2TextureTransform {
+    M2Track<glm::vec3> translation;
+    M2Track<glm::quat> rotation;
+    M2Track<glm::vec3> scaling;
 };
 
 // A value over a particle's life: keys at fractions of it (0 birth, 1 death). One key: that value throughout; two:
@@ -200,6 +214,15 @@ struct M2Model {
     std::string animation_error;
     // Tracks whose times were out of order, of which only the keys from the last one out of order on are kept.
     std::uint32_t trimmed_tracks = 0;
+    // Tracks other than the bones' whose keys in an .anim file lie past its end: left at rest (read_m2_anim).
+    std::uint32_t unfit_anim_tracks = 0;
+    // The batches' animated colours, transparencies (texture weights) and texture transforms, and the lookups their
+    // combos index (M2Skin::Batch transparency_combo, transform_combo, uv_combo). Read with the animation.
+    std::vector<M2Color> colors;
+    std::vector<M2Track<float>> texture_weights;
+    std::vector<M2TextureTransform> texture_transforms;
+    std::vector<std::uint16_t> transparency_lookup, transform_lookup;
+    std::vector<std::int16_t> uv_lookup; // which texture coordinates a batch uses: 0, 1, or -1 (environment)
     // Particle emitters and ribbons. A model whose emitters cannot be read keeps the rest: these are empty, with the
     // reason here.
     std::vector<M2ParticleEmitter> particle_emitters;
@@ -241,8 +264,9 @@ std::string m2_skin_name(std::string_view m2_name);
 
 // The .anim file of sequence `s` of model file `m2_name` ("x\\Wolf.m2", id 69 variation 0 -> "x\\Wolf0069-00.anim").
 std::string m2_anim_name(std::string_view m2_name, const M2Sequence& s);
-// Reads the keys of sequence `sequence` from its .anim file's bytes into every bone track. False with *error set when
-// the file does not fit the model (nothing of it is kept). A sequence in the model, or already read: true at once.
+// Reads the keys of sequence `sequence` from its .anim file's bytes into every track. False with *error set when its
+// bone tracks do not fit the file (nothing of it is kept); another track that does not fit is left at rest and
+// counted (M2Model::unfit_anim_tracks). A sequence in the model, or already read: true at once.
 bool read_m2_anim(M2Model& model, std::size_t sequence, std::span<const std::byte> anim, std::string* error = nullptr);
 // The sequence whose keys `sequence` plays: itself, or the one its alias chain ends at.
 std::size_t m2_keyed_sequence(const M2Model& model, std::size_t sequence);
@@ -272,6 +296,17 @@ std::vector<glm::mat4> m2_pose(const M2Model& model, std::size_t sequence, std::
                                std::uint32_t global_time = 0);
 // `v` posed by `bones` (m2_pose's): position and normal. A vertex with no weight, or a bone past the list, is left.
 M2Vertex m2_skin_vertex(const M2Vertex& v, const std::vector<glm::mat4>& bones);
+
+// The colour and alpha `batch` draws with: its colour track's (white without one) with that track's alpha times its
+// transparency weight's (CM2Model's batch alpha, CM2SceneRender's diffuse).
+glm::vec4 m2_batch_color(const M2Model& model, const M2Skin::Batch& batch, std::size_t sequence, std::uint32_t time,
+                         std::uint32_t global_time);
+// Its texture coordinates' transform (CM2Model::AnimateTextureTransformsMT): the translation first, then the scale
+// and the rotation about (0.5, 0.5). The identity without one. Applied as glm::vec2(m * glm::vec3(uv, 1)).
+glm::mat3 m2_batch_uv_transform(const M2Model& model, const M2Skin::Batch& batch, std::size_t sequence,
+                                std::uint32_t time, std::uint32_t global_time);
+// Which of a vertex's texture coordinates `batch` uses (0 or 1; 0 for the environment map, not done).
+std::size_t m2_batch_uv_set(const M2Model& model, const M2Skin::Batch& batch);
 
 
 // The static mesh of `model` with `skin`, in the model's own frame (x forward, y left, z up: the zone's handedness, so

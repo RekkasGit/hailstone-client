@@ -847,7 +847,9 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] M2 animation: sequences, global sequences, bones and their tracks, `.anim` files; sampling and posing as the 3.3.5a client does (`m2_pose`).
 - [ ] M2 animation: billboard bones, blending between sequences, the other tracks (colours, transparency, texture transforms).
 - [x] M2 particle emitters and ribbons read; plane, sphere and point emitters run over time (`M2EmitterRun`).
-- [ ] M2 particles drawn, and a hook from an EQ spell effect to an M2 effect.
+- [x] M2 particles drawn as an EQ spell effect's cast or impact stage (`effects/spells.txt`; the hook `game/effect_hooks.h`).
+- [x] M2 spell effects draw the model's animated mesh too: bones, batch colours, transparencies and texture transforms.
+- [ ] M2 spell effects: the missile stage, the modulating blends, the spell particle density and opacity settings.
 - [ ] M2 particles: spline emitters, particles drawn as models, child emitters, ground placement; ribbons run and drawn.
 - [ ] Animated M2 drawn, characters.
 

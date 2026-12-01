@@ -67,7 +67,7 @@ private:
 };
 
 // The process's archive folder: hailstone.ini's assets.mpq (the folder) and assets.mpq_locale (empty: as open()
-// picks), set by the extension (assets/m2wmo_extension.cpp). Setting it opens nothing: mpq_archives() opens the
+// picks), set by the extension (game/m2wmo_extension.cpp). Setting it opens nothing: mpq_archives() opens the
 // archives the first time something asks, on that thread, and keeps them until the setting changes. Null when no
 // folder is set or it does not open (logged once per setting).
 void set_mpq_folder(const std::filesystem::path& folder, std::string_view locale = {});

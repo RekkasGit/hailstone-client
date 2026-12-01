@@ -5,7 +5,10 @@
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <system_error>
+
+#include <glm/gtc/matrix_transform.hpp>
 
 #include "assets/character.h"
 #include "assets/pfs.h"
@@ -14,6 +17,8 @@
 #include "core/ini_file.h"
 #include "core/log.h"
 #include "game/collision.h"
+#include "game/coords.h"
+#include "game/effect_hooks.h"
 #include "game/path_trail.h"
 #include "game/spells.h"
 #include "game/missiles.h"
@@ -124,10 +129,18 @@ SpellParticles::SpellParticles(render::VkContext& vk, const GameDir& game, const
     if (blood) set_blood_sprite(blood->definition);
     if (!particles_.empty()) {
         renderer_ = std::make_unique<render::ParticleRenderer>(vk, game, shader_dir);
-        if (blood)
-            renderer_->set_texture_reader([name = blood->texture, bytes = blood->bytes](const std::string& wanted) {
-                return GameDir::normalize(wanted) == name ? std::optional(*bytes) : std::nullopt;
-            }, true); // its own shared, immutable copy: safe on the loader's thread
+        // The extensions' effect textures first (game/effect_hooks.h; their readers are safe on any thread), then the
+        // blood sprite's own shared, immutable copy.
+        std::string blood_name = blood ? blood->texture : std::string();
+        auto blood_bytes = blood ? blood->bytes : nullptr;
+        renderer_->set_texture_reader(
+            [blood_name, blood_bytes](const std::string& wanted) -> std::optional<std::vector<std::byte>> {
+                if (game::effect_source_count() != 0)
+                    if (auto bytes = game::read_extra_effect_texture(wanted)) return bytes;
+                if (blood_bytes && GameDir::normalize(wanted) == blood_name) return *blood_bytes;
+                return std::nullopt;
+            },
+            true);
         log::info("spell particles: {} emitter definitions, {} effects, density {:.2f}, opacity {:.2f}",
                   particles_.definitions().size(), effects_.size(), settings_.density, settings_.opacity);
     }
@@ -289,6 +302,7 @@ void SpellParticles::update(net::GameConnection& conn, std::span<const net::Spel
         play(conn, h, actors);
     }
     update_path(conn);
+    update_extra(conn, dt);
     const auto& world = conn.world();
     auto position = [&](std::uint32_t id) -> std::optional<glm::vec3> {
         auto it = world.spawns.find(id);
@@ -515,6 +529,12 @@ void SpellParticles::play(net::GameConnection& conn, const Held& cue, const rend
     auto caster = stage_actor(conn, cast_by, actors);
     if (!caster && cue.stage == 2) return;
     auto target = stage_actor(conn, cue.target, actors);
+    // An extension's effect for this stage (game/effect_hooks.h): on the struck spawn at impact, else the caster.
+    {
+        const std::uint32_t on = cue.stage == 2 ? (target ? target->id : caster ? caster->id : 0)
+                                                : (caster ? caster->id : 0);
+        if (on != 0 && start_extra(conn, static_cast<std::uint32_t>(sp->spell_anim), cue.stage, on)) return;
+    }
     glm::vec3 point = caster ? caster->position : target ? target->position : glm::vec3(0.0f);
     std::int32_t longest = 0;
     for (const auto& r : game::spawn_stage_emitters(effects_[static_cast<std::size_t>(sp->spell_anim)], cue.stage,
@@ -532,6 +552,7 @@ void SpellParticles::play_effect(net::GameConnection& conn, const game::SpellEff
     auto caster = stage_actor(conn, play.caster, actors);
     if (!caster) return;
     auto target = stage_actor(conn, play.target, actors);
+    if (start_extra(conn, play.effect, play.stage, play.stage == 2 && target ? target->id : caster->id)) return;
     // The packet's flag puts the emitters at density and opacity 1 (SpawnStageEmitters' `full`), past
     // SpellParticleDensity. Hailstone: the Options window's per-source density still scales them, and Off hides them.
     game::SpellParticleSettings settings = settings_;
@@ -545,6 +566,63 @@ void SpellParticles::play_effect(net::GameConnection& conn, const game::SpellEff
                                                      settings))
         longest = std::max(longest, particles_.create(r));
     log::debug("effect {} stage {} on {}: {} ms", play.effect, play.stage, play.caster, longest);
+}
+
+namespace {
+// Local keys of the extensions' effects: 16 a run, from here up (below the path's keys).
+constexpr std::uint32_t kExtraKeyBase = 0xffe00000u;
+constexpr std::uint32_t kExtraKeysPerRun = 16;
+constexpr std::uint32_t kExtraRuns = 4096;
+} // namespace
+
+bool SpellParticles::start_extra(const net::GameConnection& conn, std::uint32_t effect, int stage,
+                                 std::uint32_t actor) {
+    if (stage != 0 && stage != 2) return false;
+    if (game::effect_source_count() == 0) return false;
+    bool replaces = false;
+    auto run = game::start_extra_spell_effect(effect, stage == 2 ? game::EffectStage::Impact : game::EffectStage::Cast,
+                                              replaces);
+    if (!run) return false;
+    ExtraEffect e;
+    e.run = std::move(run);
+    e.actor = actor;
+    e.key = kExtraKeyBase + (extra_serial_++ % kExtraRuns) * kExtraKeysPerRun;
+    const auto& spawns = conn.world().spawns;
+    if (auto it = spawns.find(actor); it != spawns.end()) {
+        const auto& s = it->second;
+        e.world = glm::rotate(glm::translate(glm::mat4(1.0f), s.display_valid ? s.display_position : s.position),
+                              game::heading_to_yaw(s.heading), glm::vec3(0, 0, 1));
+    }
+    log::debug("spell effect {} stage {} on {}: an extension's effect{}", effect, stage, actor,
+               replaces ? ", in place of the game's" : "");
+    extra_.push_back(std::move(e));
+    return replaces;
+}
+
+void SpellParticles::stop_extra(ExtraEffect& e, std::size_t from_layer) {
+    game::EffectStills::stop(particles_, e.key, from_layer, e.layers);
+    e.layers = std::min(e.layers, from_layer);
+}
+
+void SpellParticles::update_extra(const net::GameConnection& conn, float dt) {
+    const auto& spawns = conn.world().spawns;
+    for (std::size_t i = 0; i < extra_.size();) {
+        ExtraEffect& e = extra_[i];
+        if (auto it = spawns.find(e.actor); it != spawns.end()) {
+            const auto& s = it->second;
+            e.world = glm::rotate(glm::translate(glm::mat4(1.0f), s.display_valid ? s.display_position : s.position),
+                                  game::heading_to_yaw(s.heading), glm::vec3(0, 0, 1));
+        }
+        if (!e.run->update(dt, e.world)) {
+            stop_extra(e);
+            extra_.erase(extra_.begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
+        extra_layers_.clear();
+        e.run->layers(extra_layers_);
+        e.layers = extra_stills_.show(particles_, e.key, extra_layers_, e.layers, kExtraKeysPerRun);
+        ++i;
+    }
 }
 
 void SpellParticles::prepare() {
@@ -562,6 +640,7 @@ void SpellParticles::draw(const render::FrameInfo& frame, const glm::mat4& view_
 
 void SpellParticles::clear() {
     particles_.clear();
+    extra_.clear();
     held_.clear();
     timers_.clear();
     attached_.clear();

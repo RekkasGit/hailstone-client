@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <tuple>
+#include <type_traits>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -94,9 +95,12 @@ std::string lower(std::string s) {
 // keys come out of unit length to 1/18000, and its rest key (0x7fff, 0x7fff, 0x7fff, 0xffff) as the identity. A
 // scalar as its track's M2Stored says.
 glm::vec3 decode_value(ByteReader& r, glm::vec3*, M2Stored) { return vec3(r); }
-glm::quat decode_value(ByteReader& r, glm::quat*, M2Stored) {
+glm::quat decode_value(ByteReader& r, glm::quat*, M2Stored stored) {
     float c[4];
-    for (float& x : c) x = static_cast<float>(r.le<std::uint16_t>()) / 32767.5f - 1.0f;
+    if (stored == M2Stored::QuatFloats)
+        for (float& x : c) x = r.f32();
+    else
+        for (float& x : c) x = static_cast<float>(r.le<std::uint16_t>()) / 32767.5f - 1.0f;
     return glm::quat(c[3], c[0], c[1], c[2]);
 }
 float decode_value(ByteReader& r, float*, M2Stored stored) {
@@ -108,7 +112,7 @@ float decode_value(ByteReader& r, float*, M2Stored stored) {
     }
 }
 constexpr std::size_t stored_size(glm::vec3*, M2Stored) { return 12; }
-constexpr std::size_t stored_size(glm::quat*, M2Stored) { return 8; }
+constexpr std::size_t stored_size(glm::quat*, M2Stored stored) { return stored == M2Stored::QuatFloats ? 16 : 8; }
 constexpr std::size_t stored_size(float*, M2Stored stored) {
     return stored == M2Stored::Float ? 4 : stored == M2Stored::UInt8 ? 1 : 2;
 }
@@ -247,6 +251,37 @@ void read_animation(std::span<const std::byte> data, M2Model& m) {
         read_track(data, br, b.scale, m.sequences, m.trimmed_tracks);
         b.pivot = vec3(br);
     }
+    // The batches' colours (40 bytes), texture weights (20), texture transforms (60) and the lookups.
+    const Array colors = array_at(data, 72, 40, "colours");
+    const Array weights = array_at(data, 88, 20, "texture weights");
+    const Array transforms = array_at(data, 96, 60, "texture transforms");
+    const Array uv_lookup = array_at(data, 136, 2, "texture unit lookup");
+    const Array transparency_lookup = array_at(data, 144, 2, "transparency lookup");
+    const Array transform_lookup = array_at(data, 152, 2, "texture transform lookup");
+    m.colors.resize(colors.count);
+    ByteReader cr = reader_at(data, colors.offset);
+    for (M2Color& c : m.colors) {
+        read_track(data, cr, c.color, m.sequences, m.trimmed_tracks);
+        read_track(data, cr, c.alpha, m.sequences, m.trimmed_tracks, M2Stored::Fixed16);
+    }
+    m.texture_weights.resize(weights.count);
+    ByteReader wr = reader_at(data, weights.offset);
+    for (auto& w : m.texture_weights) read_track(data, wr, w, m.sequences, m.trimmed_tracks, M2Stored::Fixed16);
+    m.texture_transforms.resize(transforms.count);
+    ByteReader xr = reader_at(data, transforms.offset);
+    for (M2TextureTransform& x : m.texture_transforms) {
+        read_track(data, xr, x.translation, m.sequences, m.trimmed_tracks);
+        read_track(data, xr, x.rotation, m.sequences, m.trimmed_tracks, M2Stored::QuatFloats);
+        read_track(data, xr, x.scaling, m.sequences, m.trimmed_tracks);
+    }
+    auto lookup = [&](Array a, auto& out) {
+        out.resize(a.count);
+        ByteReader ar = reader_at(data, a.offset);
+        for (auto& v : out) v = ar.le<std::remove_reference_t<decltype(v)>>();
+    };
+    lookup(uv_lookup, m.uv_lookup);
+    lookup(transparency_lookup, m.transparency_lookup);
+    lookup(transform_lookup, m.transform_lookup);
 }
 
 // Particle emitters (476 bytes) and ribbons (176 bytes), at the header's 296 and 288 (docs/formats/m2.md "Particles").
@@ -444,6 +479,12 @@ std::optional<M2Model> read_m2(std::span<const std::byte> data, std::string* err
             m.global_loops.clear();
             m.sequences.clear();
             m.bones.clear();
+            m.colors.clear();
+            m.texture_weights.clear();
+            m.texture_transforms.clear();
+            m.uv_lookup.clear();
+            m.transparency_lookup.clear();
+            m.transform_lookup.clear();
             m.animation_error = e.what();
         }
         // The emitters apart too; their tracks keep the sequences just read.
@@ -540,22 +581,53 @@ bool read_m2_anim(M2Model& model, std::size_t sequence, std::span<const std::byt
     // Read into a copy, kept only when every track's keys fit the file.
     std::vector<M2Bone> bones = model.bones;
     std::vector<M2ParticleEmitter> emitters = model.particle_emitters;
+    std::vector<M2Color> colors = model.colors;
+    std::vector<M2Track<float>> weights = model.texture_weights;
+    std::vector<M2TextureTransform> transforms = model.texture_transforms;
     std::vector<M2Ribbon> ribbons = model.ribbons;
-    std::uint32_t trimmed = 0;
+    std::uint32_t trimmed = 0, unfit = 0;
     try {
         for (M2Bone& b : bones) {
             read_anim_keys(anim, b.translation, sequence, trimmed);
             read_anim_keys(anim, b.rotation, sequence, trimmed);
             read_anim_keys(anim, b.scale, sequence, trimmed);
         }
+        // The other tracks of the sequence are in the file too (the client relocates every track's entry into it,
+        // CM2Shared::FinishLoadingLowPrioritySequence @0x0083C6E0, checking no bounds): one whose keys lie past its
+        // end stays at rest, counted, rather than taking the bones' animation with it.
+        auto lenient = [&](auto& track) {
+            try {
+                read_anim_keys(anim, track, sequence, trimmed);
+            } catch (const std::exception&) {
+                if (sequence < track.sequences.size()) {
+                    auto& k = track.sequences[sequence];
+                    k.times.clear();
+                    k.values.clear();
+                    k.in_tangents.clear();
+                    k.out_tangents.clear();
+                    k.loaded = true;
+                }
+                ++unfit;
+            }
+        };
+        for (M2Color& c : colors) {
+            lenient(c.color);
+            lenient(c.alpha);
+        }
+        for (auto& w : weights) lenient(w);
+        for (M2TextureTransform& x : transforms) {
+            lenient(x.translation);
+            lenient(x.rotation);
+            lenient(x.scaling);
+        }
         for (M2ParticleEmitter& e : emitters)
             for (M2Track<float>* t : {&e.speed, &e.variation, &e.latitude, &e.longitude, &e.gravity, &e.life,
                                       &e.emission_rate, &e.width, &e.length, &e.zsource, &e.visibility})
-                read_anim_keys(anim, *t, sequence, trimmed);
+                lenient(*t);
         for (M2Ribbon& b : ribbons) {
-            read_anim_keys(anim, b.color, sequence, trimmed);
+            lenient(b.color);
             for (M2Track<float>* t : {&b.alpha, &b.height_above, &b.height_below, &b.texture_slot, &b.visibility})
-                read_anim_keys(anim, *t, sequence, trimmed);
+                lenient(*t);
         }
     } catch (const std::exception& e) {
         if (error) *error = e.what();
@@ -563,8 +635,12 @@ bool read_m2_anim(M2Model& model, std::size_t sequence, std::span<const std::byt
     }
     model.bones = std::move(bones);
     model.particle_emitters = std::move(emitters);
+    model.colors = std::move(colors);
+    model.texture_weights = std::move(weights);
+    model.texture_transforms = std::move(transforms);
     model.ribbons = std::move(ribbons);
     model.trimmed_tracks += trimmed;
+    model.unfit_anim_tracks += unfit;
     return true;
 }
 
@@ -725,6 +801,48 @@ M2Vertex m2_skin_vertex(const M2Vertex& v, const std::vector<glm::mat4>& bones) 
     out.position = p / total;
     if (glm::dot(nrm, nrm) > 0.0f) out.normal = glm::normalize(nrm);
     return out;
+}
+
+glm::vec4 m2_batch_color(const M2Model& model, const M2Skin::Batch& batch, std::size_t sequence, std::uint32_t time,
+                         std::uint32_t global_time) {
+    glm::vec4 out(1.0f);
+    if (batch.color < model.colors.size()) {
+        const M2Color& c = model.colors[batch.color];
+        out = glm::vec4(m2_sample(c.color, model, sequence, time, global_time, glm::vec3(1.0f)),
+                        m2_sample(c.alpha, model, sequence, time, global_time, 1.0f));
+    }
+    if (batch.texture_count && batch.transparency_combo < model.transparency_lookup.size()) {
+        const std::uint16_t w = model.transparency_lookup[batch.transparency_combo];
+        if (w < model.texture_weights.size())
+            out.a *= m2_sample(model.texture_weights[w], model, sequence, time, global_time, 1.0f);
+    }
+    return out;
+}
+
+glm::mat3 m2_batch_uv_transform(const M2Model& model, const M2Skin::Batch& batch, std::size_t sequence,
+                                std::uint32_t time, std::uint32_t global_time) {
+    if (batch.transform_combo >= model.transform_lookup.size()) return glm::mat3(1.0f);
+    const std::uint16_t i = model.transform_lookup[batch.transform_combo];
+    if (i >= model.texture_transforms.size()) return glm::mat3(1.0f);
+    const M2TextureTransform& x = model.texture_transforms[i];
+    const glm::vec3 t = m2_sample(x.translation, model, sequence, time, global_time, glm::vec3(0.0f));
+    const glm::vec3 s = m2_sample(x.scaling, model, sequence, time, global_time, glm::vec3(1.0f));
+    const glm::quat q = m2_sample(x.rotation, model, sequence, time, global_time, glm::quat(1, 0, 0, 0));
+    const glm::mat3 r3 = glm::mat3_cast(q);
+    // 2D homogeneous, columns: about the centre (0.5, 0.5).
+    auto about_centre = [](const glm::mat3& m) {
+        const glm::mat3 to(1, 0, 0, 0, 1, 0, -0.5f, -0.5f, 1), back(1, 0, 0, 0, 1, 0, 0.5f, 0.5f, 1);
+        return back * m * to;
+    };
+    const glm::mat3 rotate = about_centre(glm::mat3(r3[0][0], r3[0][1], 0, r3[1][0], r3[1][1], 0, 0, 0, 1));
+    const glm::mat3 scale = about_centre(glm::mat3(s.x, 0, 0, 0, s.y, 0, 0, 0, 1));
+    const glm::mat3 move(1, 0, 0, 0, 1, 0, t.x, t.y, 1);
+    return rotate * scale * move;
+}
+
+std::size_t m2_batch_uv_set(const M2Model& model, const M2Skin::Batch& batch) {
+    if (batch.uv_combo < model.uv_lookup.size() && model.uv_lookup[batch.uv_combo] == 1) return 1;
+    return 0;
 }
 
 std::optional<Mesh> m2_static_mesh(const M2Model& model, const M2Skin& skin, std::vector<std::string>* skipped,

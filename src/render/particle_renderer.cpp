@@ -96,7 +96,7 @@ bool particle_corners(const game::Particle& p, std::uint32_t billboard, const gl
         if (!(across > 1e-6f) || !(forward > 1e-6f) || !std::isfinite(across) || !std::isfinite(forward)) return false;
         ax = p.axes[0] * (hw / across);
         ay = p.axes[1] * (hh / forward);
-    } else if (billboard == game::kTrailStrandBillboard) {
+    } else if (billboard == game::kTrailStrandBillboard || billboard == game::kTailBillboard) {
         const float forward = glm::length(p.axes[1]);
         if (!(forward > 1e-6f) || !std::isfinite(forward)) return false;
         const glm::vec3 tangent = p.axes[1] / forward;
@@ -368,6 +368,15 @@ void ParticleRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, 
     auto quad = [&](GpuVertex* dst, const game::Particle& p, std::uint32_t tex, glm::uvec2 grid,
                     std::uint32_t atlas_frame, const glm::vec4& shade, const glm::vec4& haze, std::uint32_t billboard,
                     float depth_offset) {
+        if (billboard == game::kTriangleBillboard) {
+            // An extension's mesh triangle (game/effect_hooks.h): its own corners and texture coordinates, then three
+            // vertices at one point (no pixel) to fill the quad's six.
+            for (std::size_t i = 0; i < 3; ++i)
+                dst[i] = GpuVertex{p.position + p.axes[static_cast<glm::length_t>(i)], p.uvs[i], p.color, tex, shade,
+                                   haze};
+            dst[3] = dst[4] = dst[5] = dst[0];
+            return true;
+        }
         std::array<glm::vec3, 4> corners;
         if (!particle_corners(p, billboard, right, up, corners)) return false;
         if (depth_offset != 0.0f) {
@@ -380,6 +389,19 @@ void ParticleRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, 
         }
         glm::vec2 cell(static_cast<float>(atlas_frame % grid.x), static_cast<float>(atlas_frame / grid.x));
         glm::vec2 cs(1.0f / static_cast<float>(grid.x), 1.0f / static_cast<float>(grid.y));
+        if (billboard == game::kTailBillboard) {
+            // Corners 0 and 1 at the far end (u 1), 2 and 3 at the particle (u 0); v across, 0 on the left.
+            auto t = [&](int i, glm::vec2 uv) {
+                return GpuVertex{corners[static_cast<std::size_t>(i)], (cell + uv) * cs, p.color, tex, shade, haze};
+            };
+            dst[0] = t(0, {1.0f, 0.0f});
+            dst[1] = t(1, {1.0f, 1.0f});
+            dst[2] = t(2, {0.0f, 1.0f});
+            dst[3] = dst[0];
+            dst[4] = dst[2];
+            dst[5] = t(3, {0.0f, 0.0f});
+            return true;
+        }
         auto v = [&](int i, float u, bool top) {
             float row = (top != rows_bottom_up_) ? 0.0f : 1.0f;
             return GpuVertex{corners[static_cast<std::size_t>(i)], (cell + glm::vec2(u, row)) * cs, p.color, tex, shade,
@@ -516,7 +538,9 @@ void ParticleRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, 
                 std::uint32_t tex = fl.tex | (d.additive ? kAdditiveBit : 0u);
                 // A flat one lying on what it meets (a rune circle on the ground) would fade away whole: it fades
                 // over a quarter unit.
-                if (d.billboard == 2 || d.billboard == game::kWorldBasisBillboard) soft = 0.25f;
+                if (d.billboard == 2 || d.billboard == game::kWorldBasisBillboard ||
+                    d.billboard == game::kTriangleBillboard)
+                    soft = 0.25f;
                 if (!quad(dst, p, tex, dl.grid, dl.separate_frames ? 0u : p.frame,
                           glm::vec4(light, std::max(soft, 0.25f)), glm::vec4(h.color, h.through), d.billboard,
                           d.depth_offset))
