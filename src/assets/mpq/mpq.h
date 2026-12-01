@@ -1,6 +1,6 @@
 #pragma once
 
-// MPQ archives (docs/formats/mpq.md), read-only, for the M2/WMO models extension (docs/m2wmo.md): an archive the
+// MPQ archives (docs/formats/mpq.md), read-only, for the M2 models extension (docs/m2-models.md): an archive the
 // player points Hailstone at, a game's or one made with an MPQ tool. Hailstone never writes one.
 //
 // Read: header versions 1 to 4 with the classic hash and block tables (and the hi-block table of version 2 on, for

@@ -1,10 +1,10 @@
 #pragma once
 
 // M2 models (docs/formats/m2.md), versions 264 and 272 with an external skin file (<name>00.skin): the models of a
-// 3.3.5-era data folder and of the archives made for it (docs/m2wmo.md "Checked against"). Read: the vertices in their
-// rest pose, the skin's triangles, a material per batch, and the skeleton's animation (sequences, global sequences,
-// bones and their tracks, the sequences kept in .anim files read on request), and the particle emitters and ribbons
-// (run by assets/m2/m2_particles.h). Lights and cameras are not read yet.
+// 3.3.5-era data folder and of the archives made for it (docs/m2-models.md "Checked against"). Read: the vertices in
+// their rest pose, the skin's triangles, a material per batch, and the skeleton's animation (sequences, global
+// sequences, bones and their tracks, the sequences kept in .anim files read on request), and the particle emitters and
+// ribbons (run by assets/m2/m2_particles.h). Lights and cameras are not read yet.
 //
 // Refused with an error that says why: the chunked kind (MD21), other versions (the older 256 and 263 among them,
 // which keep their skins inside the model), and damaged files.
@@ -337,7 +337,7 @@ std::size_t m2_batch_uv_set(const M2Model& model, const M2Skin::Batch& batch);
 
 // Whether `batch` hangs from a bone that moves: a billboard (flags 0x78), one whose translation, rotation or scale
 // has a track of more than one key, or one under such a bone. A held item's still mesh is drawn unposed, so such a
-// batch is drawn with its particles as an effect instead (Hailstone's split, docs/m2wmo.md "Item models").
+// batch is drawn with its particles as an effect instead (Hailstone's split, docs/m2-models.md "Item models").
 bool m2_posed_batch(const M2Model& model, const M2Skin& skin, const M2Skin::Batch& batch);
 // Whether a held item's M2 has parts for that effect: a particle emitter, a ribbon, or a posed batch whose texture is
 // a file (one on the replaceable texture, the item's own, stays in the still mesh).

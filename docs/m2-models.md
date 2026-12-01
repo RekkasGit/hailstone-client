@@ -1,12 +1,12 @@
-# M2 and WMO models
+# M2 models
 
-The `m2wmo` extension ([extensions.md](extensions.md)) is for models in the M2 and WMO formats, read from a folder of
-MPQ archives ([formats/mpq.md](formats/mpq.md)). The folder may be another game's data folder the player owns, or
+The `m2` extension ([extensions.md](extensions.md)) is for models in the M2 format, read from a folder of MPQ
+archives ([formats/mpq.md](formats/mpq.md)). The folder may be another game's data folder the player owns, or
 archives of freely licensed models made with any MPQ tool. Hailstone ships no models. It reads the folder and never
 writes there. Like the glTF model overrides ([graphics.md](graphics.md) "Model overrides"), this changes the look
 only: collision, picking and every game rule keep the zone's own meshes.
 
-It is built in unless CMake is given `-DHAILSTONE_M2WMO=OFF`. It needs bzip2, which CMake fetches (version 1.0.8).
+It is built in unless CMake is given `-DHAILSTONE_M2=OFF`. It needs bzip2, which CMake fetches (version 1.0.8).
 
 ## Status
 
@@ -21,7 +21,7 @@ It is built in unless CMake is given `-DHAILSTONE_M2WMO=OFF`. It needs bzip2, wh
 | M2 spell effects: an M2's particles drawn as an EQ spell effect's cast or impact stage ("Spell effects") | done |
 | Ribbons drawn: in spell effects and on held items | done |
 | Spline emitters, particles drawn as models; the missile stage | next |
-| WMO models | later |
+| WMO models: an extension of their own | later |
 | Animated M2 drawn: a held item's batches' colour, transparency and texture motion, and its layers | done |
 | Posed M2 drawn (bones moving the mesh) in the character renderer, characters | later |
 

@@ -1,6 +1,6 @@
 #pragma once
 
-// M2 spell effects (docs/m2wmo.md "Spell effects"), for the M2/WMO extension: an M2 model played as an EQ spell
+// M2 spell effects (docs/m2-models.md "Spell effects"), for the M2 extension: an M2 model played as an EQ spell
 // effect's stage (game/effect_hooks.h): its animated mesh and its particle emitters, as its first sequence plays.
 //
 // In the texture pack's m2/ folder, spells.txt, one line a stage, '#' starting a comment:

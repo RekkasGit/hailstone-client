@@ -1,6 +1,6 @@
 #pragma once
 
-// M2 models in zones (docs/m2wmo.md "Models in zones"), for the M2/WMO extension: the look only, as the glTF model
+// M2 models in zones (docs/m2-models.md "Models in zones"), for the M2 extension: the look only, as the glTF model
 // overrides are (assets/model_overrides.h); collision, picking and every rule keep the zone's own meshes.
 //
 // In the texture pack's models/<zone>/ folder:
@@ -71,7 +71,7 @@ struct AddedObject {
 // The lines that parse; each line that does not adds a message ("line 3: ...") to `problems`.
 std::vector<AddedObject> parse_placements(std::string_view text, std::vector<std::string>* problems = nullptr);
 
-// The texture pack's m2/assets.txt (docs/m2wmo.md "The archive folder"): key = value lines, '#' starting a comment.
+// The texture pack's m2/assets.txt (docs/m2-models.md "The archive folder"): key = value lines, '#' starting a comment.
 //   mpq = <folder>          the archive folder: one holding a Data folder of archives, or the archives themselves;
 //                           absolute, or relative to the pack's folder (`pack`)
 //   mpq_locale = <locale>   the locale folder to search (enUS ...); not given: enUS when there is one, else the first
@@ -97,7 +97,7 @@ void scale_and_turn(Mesh& mesh, float scale, float turn_degrees);
 // Places `mesh` as `ref` says: scale, roll, tilt, turn, then the offset.
 void place_by_ref(Mesh& mesh, const M2Ref& ref);
 
-// Item models (docs/m2wmo.md "Item models", assets/item_model_hooks.h): the texture pack's
+// Item models (docs/m2-models.md "Item models", assets/item_model_hooks.h): the texture pack's
 // m2/eq_item_model_overrides.txt (assets/m2/override_text.h), a [model <n>] block for each item model number IT<n>:
 //   itemdbc = <n>           the look of Item.dbc row n: m2/item_visuals.txt's [itemdbc <n>] block, else the archive
 //                           folder's tables (item_dbc_look); the block's own keys below override what it gives
@@ -155,7 +155,7 @@ ItemLook merge_looks(ItemLook base, const ItemLook& own);
 // and the client draws it (CCharacterComponent::AddHandItem): Item.dbc's display -> ItemDisplayInfo.dbc's first model
 // and texture, in Item\ObjectComponents\Weapon\ (Shield\ for a shield), the model's .mdx as the .m2; its
 // itemVisual -> ItemVisuals.dbc's 5 slots -> ItemVisualEffects.dbc's models. `kind`: Hailstone's, from the inventory
-// type and subclass (docs/m2wmo.md "Item models").
+// type and subclass (docs/m2-models.md "Item models").
 struct ItemDbcEntry {
     std::int32_t itemdbc = 0;
     std::int32_t display = 0;

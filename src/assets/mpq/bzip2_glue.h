@@ -1,7 +1,7 @@
 #pragma once
 
 // bzip2 for MPQ sectors (assets/mpq/mpq.cpp), behind a header of our own: bzlib.h includes <windows.h> on Windows, so
-// only bzip2_glue.c, built with the library (cmake/extensions/m2wmo.cmake), includes it.
+// only bzip2_glue.c, built with the library (cmake/extensions/m2.cmake), includes it.
 
 #include <stddef.h>
 

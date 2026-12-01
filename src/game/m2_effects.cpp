@@ -332,7 +332,7 @@ std::shared_ptr<Index> index() {
         // The folder of before: no longer read.
         if (folder_in(pack, "effects"))
             log::warn("the texture pack's effects/ folder is not read; M2 spell effects are in its m2/ folder "
-                      "(docs/m2wmo.md \"Spell effects\")");
+                      "(docs/m2-models.md \"Spell effects\")");
     }
     if (index->folder)
         if (auto list = file_in(*index->folder, "spells.txt"))

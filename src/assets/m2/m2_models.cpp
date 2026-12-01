@@ -224,7 +224,7 @@ std::shared_ptr<const ItemIndex> item_index() {
         // The folder of before, with its IT<n>.m2ref files: no longer read.
         if (folder_in(pack, "items"))
             log::warn("the texture pack's items/ folder is not read; item models are [model <n>] blocks of "
-                      "m2/eq_item_model_overrides.txt (docs/m2wmo.md \"Item models\")");
+                      "m2/eq_item_model_overrides.txt (docs/m2-models.md \"Item models\")");
     }
     if (index->folder) {
         if (const auto list = file_in(*index->folder, "eq_item_model_overrides.txt")) {
@@ -414,7 +414,7 @@ std::shared_ptr<const Mesh> item_mesh_of(std::uint32_t number) {
 // origin (Hailstone's: the game draws no such glow). Each is placed with the model (scale, turns, offset) and scaled
 // with it. The M2's own posed parts (particles, and batches on moving or billboard bones: m2_has_item_effects),
 // unless own_effects = no, are one more, placed and turned exactly as the still mesh is, which leaves them out
-// (Hailstone's: its still mesh is drawn unposed, docs/m2wmo.md "Item models").
+// (Hailstone's: its still mesh is drawn unposed, docs/m2-models.md "Item models").
 std::shared_ptr<const std::vector<ItemGlow>> item_glows_of(std::uint32_t number) {
     static const auto none = std::make_shared<const std::vector<ItemGlow>>();
     const auto index = item_index();

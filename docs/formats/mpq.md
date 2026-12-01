@@ -1,8 +1,8 @@
 # MPQ archives
 
 MPQ is an archive format: a header, a hash table that finds a file by its name, a block table that says where each
-file is stored and how, and the files. Hailstone reads MPQ archives for the M2/WMO models extension
-([m2wmo.md](../m2wmo.md)). It reads only, from a folder the player chooses, and never writes one.
+file is stored and how, and the files. Hailstone reads MPQ archives for the M2 models extension
+([m2-models.md](../m2-models.md)). It reads only, from a folder the player chooses, and never writes one.
 
 Sources: "The MoPaQ Archive Format" (Justin Olbrantz and Jean-Francois Roy) and StormLib's documentation and headers
 (Ladislav Zezula, MIT), as format knowledge only ([THIRD_PARTY.md](../../THIRD_PARTY.md)). The code is

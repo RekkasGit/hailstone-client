@@ -96,7 +96,7 @@ PAGES = [
     ("Development", [
         ("docs/ci.md", "CI-and-Local-Builds"),
         ("docs/extensions.md", "Extensions"),
-        ("docs/m2wmo.md", "M2-WMO-Models"),
+        ("docs/m2-models.md", "M2-Models"),
         ("docs/hardening.md", "Parser-Hardening"),
         ("docs/static-analysis.md", "Static-Analysis"),
         ("docs/wiki.md", "Wiki"),

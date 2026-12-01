@@ -1,12 +1,12 @@
 #pragma once
 
-// BLP textures (docs/formats/blp.md), version 2: the texture format of M2 and WMO models (docs/m2wmo.md), read from
+// BLP textures (docs/formats/blp.md), version 2: the texture format of M2 and WMO models (docs/m2-models.md), read from
 // the files the player points Hailstone at. Decoded to the engine's own Image (assets/texture.h): DXT1, DXT3 and
 // DXT5 as BC1, BC2 and BC3 with their mips as stored, palettized and BGRA texels as RGBA8.
 //
 // Refused with an error that says why: BLP0 and BLP1, version 2 files of the JPEG kind (type 0), and encodings or
 // alpha types the format does not define. A 3.3.5-era data folder holds no file of those kinds
-// (docs/m2wmo.md "Checked against").
+// (docs/m2-models.md "Checked against").
 
 #include <cstddef>
 #include <optional>

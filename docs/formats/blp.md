@@ -1,7 +1,7 @@
 # BLP textures
 
-BLP is the texture format of M2 and WMO models ([m2wmo.md](../m2wmo.md)). Hailstone reads version 2, the
-`BLP2` files, into the engine's own images ([src/assets/blp/blp.h](../../src/assets/blp/blp.h)). The M2/WMO
+BLP is the texture format of M2 and WMO models ([m2-models.md](../m2-models.md)). Hailstone reads version 2, the
+`BLP2` files, into the engine's own images ([src/assets/blp/blp.h](../../src/assets/blp/blp.h)). The M2
 extension registers the decoder with `decode_texture` ([extensions.md](../extensions.md) "Hooks"), so a BLP
 decodes wherever a texture does.
 
@@ -59,4 +59,4 @@ Each is refused with an error that names it:
 - an encoding, alpha type or palettized alpha depth the format does not define;
 - a width or height of 0 or over 16384.
 
-None of a 3.3.5-era folder's BLP files is of these kinds (docs/m2wmo.md "Checked against").
+None of a 3.3.5-era folder's BLP files is of these kinds (docs/m2-models.md "Checked against").

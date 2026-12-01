@@ -1,8 +1,9 @@
 # DBC tables
 
-DBC files are the 3.3.5-era client's data tables, in its archives under `DBFilesClient\` ([m2wmo.md](../m2wmo.md)).
-Hailstone reads them ([src/assets/dbc/dbc.h](../../src/assets/dbc/dbc.h)) for the M2/WMO extension: the item
-tables that give an Item.dbc row's model, texture and glows ([m2wmo.md](../m2wmo.md) "Item models").
+DBC files are the 3.3.5-era client's data tables, in its archives under `DBFilesClient\`
+([m2-models.md](../m2-models.md)). Hailstone reads them ([src/assets/dbc/dbc.h](../../src/assets/dbc/dbc.h)) for the M2
+extension: the item tables that give an Item.dbc row's model, texture and glows ([m2-models.md](../m2-models.md) "Item
+models").
 
 Sources: the community's DBC documentation, as format knowledge only ([THIRD_PARTY.md](../../THIRD_PARTY.md)), and
 a reconstruction of the 3.3.5a client's table records (reference only, no code copied), checked against the tables of

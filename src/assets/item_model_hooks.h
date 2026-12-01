@@ -4,7 +4,7 @@
 // IT<n> (an item's IDFile, the number the spawn and wear-change packets carry), drawn in a hand, on the ground and in
 // the item preview in place of the game's model of that number, or where the game has none. Not the original's.
 // Any number may be given one, replacing the game's model of it. Numbers from kFirstExtraItemModel up are left to
-// such models alone (docs/m2wmo.md "Item models"): no stock item uses them, so the game's archives are not searched
+// such models alone (docs/m2-models.md "Item models"): no stock item uses them, so the game's archives are not searched
 // for them, and a stock client, or Hailstone without the model, holds nothing.
 //
 // A source's functions may be called from any thread at once (characters are dressed in the background).
@@ -22,7 +22,7 @@
 
 namespace hailstone::assets {
 
-// The first number of the extensions' own range (to 2,147,483,647, docs/m2wmo.md "Item models").
+// The first number of the extensions' own range (to 2,147,483,647, docs/m2-models.md "Item models").
 inline constexpr std::uint32_t kFirstExtraItemModel = 1000000000;
 
 // How an item is held, where the game's own rules key on the model number (game::held_type,

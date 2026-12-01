@@ -1,6 +1,6 @@
 #pragma once
 
-// Held items' glows (assets::MeshGlow, an extension's: docs/m2wmo.md "Item models"): each glow of a drawn actor's
+// Held items' glows (assets::MeshGlow, an extension's: docs/m2-models.md "Item models"): each glow of a drawn actor's
 // dressed mesh plays its model over and over (game::start_extra_model_effect), hanging from the bone the item is held
 // by, and is drawn as still emitters (game::EffectStills) of a particle system of its own. Not the original's.
 //

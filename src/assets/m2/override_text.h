@@ -1,6 +1,6 @@
 #pragma once
 
-// The M2/WMO extension's override files (docs/m2wmo.md "Override files"): m2/eq_item_model_overrides.txt and the spell
+// The M2 extension's override files (docs/m2-models.md "Override files"): m2/eq_item_model_overrides.txt and the spell
 // files. Each is blocks of lines:
 //   [<kind> <number>]     starts a block, to the next header; the number is 1 to 2,147,483,647
 //   <key> = <value>       a setting of the block

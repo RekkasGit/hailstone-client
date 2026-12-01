@@ -1640,7 +1640,7 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
     definitions have no such flag here).
   - Hailstone: at most 64 effects run at once, a newer stopping the oldest (the original sets no limit here).
 
-## MPQ archives (the M2/WMO models extension, docs/m2wmo.md)
+## MPQ archives (the M2 models extension, docs/m2-models.md)
 
 - **Which case the patch sort folds to.** `trace` (`assets/mpq/mpq_archive_set.cpp` mpq_search_order)
   - Unknown: whether the 3.3.5-era client's case-insensitive comparison (PatchFiles::PatchFiles' CompareStrings,
@@ -1657,7 +1657,7 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - Unknown: which of the refused storage kinds a model author's MPQ tool writes: PKWARE implode, Huffman, LZMA,
     sparse, HET/BET-only tables, a compressed hi-block table.
   - Now: each is refused with an error naming it. The 3.3.5-era client's own archives use none: every file of a full
-    data folder reads, and so does every file of 69 patch archives made with MPQ tools (docs/m2wmo.md "Checked
+    data folder reads, and so does every file of 69 patch archives made with MPQ tools (docs/m2-models.md "Checked
     against").
   - Settle: archives made with each tool's other settings (MPQ Editor's compressions, StormLib's version 3 and 4
     archives); add what they use.
@@ -1672,7 +1672,7 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - Now: the sector size the file's own sector table fits (docs/formats/mpq.md "Sector size").
   - Settle: the client's sector read (SFile) for such a file, or StormLib's handling of that archive.
 
-## M2 models (the M2/WMO models extension, docs/m2wmo.md)
+## M2 models (the M2 models extension, docs/m2-models.md)
 
 - **An M2's size in a zone.** `player` (`assets/m2/m2_models.h`)
   - Unknown: what scale makes a 3.3.5-era model the size of the zone's own objects. Its models are in yards; its
@@ -1685,7 +1685,7 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - Now: those batches are left out and logged; a model with nothing left is not used.
   - Settle: the layers' texture coordinate and blend combos, a modulate pass in the renderers, and the tables that
     give replaceable textures.
-- **Item model numbers from 1,000,000,000.** `player` (`assets/m2/m2_models.h` m2_item_model, docs/m2wmo.md "Item
+- **Item model numbers from 1,000,000,000.** `player` (`assets/m2/m2_models.h` m2_item_model, docs/m2-models.md "Item
   models")
   - Unknown: that EQEmu sends an `idfile` of `IT1000000000` as that number in the spawn and wear-change packets
     (thought to go through a signed integer, so no higher than 2,147,483,647); and that a stock RoF2 client holds

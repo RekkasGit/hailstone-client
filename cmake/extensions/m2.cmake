@@ -1,8 +1,8 @@
-# The M2/WMO models extension (docs/m2wmo.md, cmake/Extensions.cmake): models in the M2 and WMO formats, read from a
-# folder of MPQ archives the player points Hailstone at (hailstone.ini assets.mpq). The look only, like the glTF model
-# overrides; no model is shipped. -DHAILSTONE_M2WMO=OFF builds without it.
-option(HAILSTONE_M2WMO "Build the M2/WMO models extension (docs/m2wmo.md)" ON)
-if(HAILSTONE_M2WMO)
+# The M2 models extension (docs/m2-models.md, cmake/Extensions.cmake): models in the M2 format, read from a folder of
+# MPQ archives the texture pack names (its m2/assets.txt). The look only, like the glTF model overrides; no model is
+# shipped. WMO models will be an extension of their own. -DHAILSTONE_M2=OFF builds without it.
+option(HAILSTONE_M2 "Build the M2 models extension (docs/m2-models.md)" ON)
+if(HAILSTONE_M2)
   include(FetchContent)
   # bzip2 (bzip2 licence, BSD-style; THIRD_PARTY.md): MPQ sectors compressed with it (src/assets/mpq/mpq.cpp).
   # Populated only: its library files are built here, with src/assets/mpq/bzip2_glue.c, the only file that includes
@@ -23,7 +23,7 @@ if(HAILSTONE_M2WMO)
   set_target_properties(hailstone_bzip2 PROPERTIES LINKER_LANGUAGE C POSITION_INDEPENDENT_CODE ON)
   target_compile_options(hailstone_bzip2 PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/w,-w>)
 
-  hailstone_add_extension(m2wmo
+  hailstone_add_extension(m2
     SOURCES
       src/assets/mpq/mpq_crypt.cpp
       src/assets/mpq/mpq.cpp
@@ -35,7 +35,7 @@ if(HAILSTONE_M2WMO)
       src/assets/dbc/dbc.cpp
       src/assets/m2/m2_particles.cpp
       src/game/m2_effects.cpp
-      src/game/m2wmo_extension.cpp
+      src/game/m2_extension.cpp
     TESTS
       tests/mpq/mpq_test.cpp
       tests/mpq/mpq_archive_set_test.cpp
@@ -43,12 +43,12 @@ if(HAILSTONE_M2WMO)
       tests/m2/m2_test.cpp
     LIBRARIES hailstone_bzip2)
 
-  # mpqdump: lists, finds and extracts the files of an archive folder (docs/m2wmo.md "Looking inside").
+  # mpqdump: lists, finds and extracts the files of an archive folder (docs/m2-models.md "Looking inside").
   add_executable(mpqdump tools/mpqdump.cpp ${HAILSTONE_WIN_MANIFEST})
   target_compile_options(mpqdump PRIVATE ${HAILSTONE_WARNINGS})
   target_link_libraries(mpqdump PRIVATE hailstone_engine)
 
-  # m2items: writes item_visuals.txt from an archive folder's item tables (docs/m2wmo.md "Item models").
+  # m2items: writes item_visuals.txt from an archive folder's item tables (docs/m2-models.md "Item models").
   add_executable(m2items tools/m2items.cpp ${HAILSTONE_WIN_MANIFEST})
   target_compile_options(m2items PRIVATE ${HAILSTONE_WARNINGS})
   target_link_libraries(m2items PRIVATE hailstone_engine)

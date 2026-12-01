@@ -1,5 +1,5 @@
 // m2items [--locale LOCALE] ARCHIVES OUT_FOLDER
-// Writes OUT_FOLDER/item_visuals.txt (docs/m2wmo.md "Item models"): a [itemdbc <n>] block for each held item (a
+// Writes OUT_FOLDER/item_visuals.txt (docs/m2-models.md "Item models"): a [itemdbc <n>] block for each held item (a
 // weapon, a shield, an off-hand holdable) of the archive folder's Item.dbc, with the model, texture, kind and glows
 // the client would draw it with, and the attachment points its model has for them. ARCHIVES is an archive folder,
 // searched as a pack's m2/assets.txt mpq is (assets/mpq/mpq_archive_set.h). An item_visuals.txt already in OUT_FOLDER
@@ -85,7 +85,7 @@ int main(int argc, char** argv) {
         const std::filesystem::path assets_file = out_folder / "assets.txt";
         if (!std::filesystem::exists(assets_file, ec)) {
             std::ofstream a(assets_file, std::ios::binary);
-            a << "# assets.txt: the archive folder this texture pack's models are read from (docs/m2wmo.md \"The "
+            a << "# assets.txt: the archive folder this texture pack's models are read from (docs/m2-models.md \"The "
                  "archive folder\"),\n"
                  "# written by m2items. mpq is a folder holding a Data folder of archives, or the archives themselves:\n"
                  "# absolute, or relative to the pack's folder.\n"

@@ -1,4 +1,4 @@
-/* bzip2 for MPQ sectors (assets/mpq/bzip2_glue.h). Built with the bzip2 library (cmake/extensions/m2wmo.cmake), which
+/* bzip2 for MPQ sectors (assets/mpq/bzip2_glue.h). Built with the bzip2 library (cmake/extensions/m2.cmake), which
  * gives it bzlib.h. bzip2's buffer calls take an unsigned int size; larger buffers are refused. */
 
 #include "bzip2_glue.h"
