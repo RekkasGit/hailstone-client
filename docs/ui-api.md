@@ -612,7 +612,9 @@ API 1.13 adds:
   `ui.managed_frame_unregister(id)` and `ui.managed_frames()` (an add-on's own frames in the manager);
   `ui.managed_frame_settings(id)` (the player's choices for one); `ui.managed_frame_set_settings(key, values)` (the
   built-in interface only); `ui.managed_frame_publish_rect(id, x, y, width, height)` and
-  `ui.managed_frame_rect(key)` (a drawn frame's rectangle, for another to attach to); `ui.managed_frame_open(id)`
+  `ui.managed_frame_rect(key)` (a drawn frame's rectangle, for another to attach to); `ui.managed_frame_revision(id)`
+  (the active registration's identifier and the settings revision, to keep a settings table until either changes;
+  with no argument, a revision for the registry); `ui.managed_frame_open(id)`
   (opens the manager on the add-on frame's **Add-on Settings** page, the `UnitFrameManager` `addon.settings`
   section). The built-in interface's side of that request is its own: `ui.window(name, draw, true)`, a third
   argument only the built-in interface's `Unit Frame Manager` window may give, makes that window the presenter
