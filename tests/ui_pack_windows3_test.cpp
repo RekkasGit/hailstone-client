@@ -415,6 +415,80 @@ TEST_CASE("UI packs (modern): Buff and Song icons fade under 19 s in the stock l
     CHECK(s.lua.load_status().errors.empty());
 }
 
+TEST_CASE("UI packs (modern): a dragged fixed-anchor Buff tray saves its place once, when the mouse is let go") {
+    test::ScratchDir scratch("ui_pack_buff_tray_drag");
+    const auto dir = scratch.path();
+    const auto src = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    fs::create_directories(dir / "game");
+    fs::copy(src, dir / "modern", fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    Session s(dir, "modern");
+    s.lua.set_character_settings(dir / "character-modern.txt");
+    s.lua.set_entry_scripts({"buffs.lua"});
+    s.lua.set_setting("hud.unlocked", "1"); // layout mode: a drag anywhere on the frame moves it
+    auto run = [&](const char* code) {
+        INFO(std::string(code));
+        lua_State* lua = s.lua.state();
+        const int rc = luaL_dostring(lua, code);
+        INFO(std::string(rc == LUA_OK ? "" : lua_tostring(lua, -1)));
+        REQUIRE(rc == LUA_OK);
+    };
+    run(R"lua(
+        local C = dofile('lib/buffconfig.lua')
+        local window = C.Windows[1]
+        local cfg = C.Preset(window, 'Numbered Spell List')
+        cfg.anchor, cfg.offsetX, cfg.offsetY, cfg.hideEmpty, cfg.show = 'top-left', 100, 120, false, true
+        assert(C.Write(window, cfg))
+        buffTrayWrites = 0
+        local set = ui.SetSetting
+        ui.SetSetting = function(key, ...)
+            if key == 'hud.buffManager.settings.' .. window then buffTrayWrites = buffTrayWrites + 1 end
+            return set(key, ...)
+        end
+        function buffTrayOffsets()
+            local live = C.Live(window)
+            return live.offsetX .. ',' .. live.offsetY .. ',' .. buffTrayWrites
+        end
+    )lua");
+    s.api.show("BuffWindow", true);
+    s.frames(3);
+    const auto* tray = ImGui::FindWindowByName("###modern.BuffWindow");
+    REQUIRE(tray);
+    const auto read = [&] {
+        lua_State* lua = s.lua.state();
+        REQUIRE(luaL_dostring(lua, "return buffTrayOffsets()") == LUA_OK);
+        std::string v = lua_tostring(lua, -1);
+        lua_settop(lua, 0);
+        return v;
+    };
+    REQUIRE(read() == "100,120,0");
+    const ImVec2 start = tray->Pos;
+    ImGuiIO& io = ImGui::GetIO();
+    const ImVec2 from(tray->Pos.x + tray->Size.x / 2, tray->Pos.y + tray->Size.y / 2);
+    io.AddMousePosEvent(from.x, from.y);
+    s.frames(1);
+    io.AddMouseButtonEvent(0, true);
+    s.frames(1);
+    for (int i = 1; i <= 10; ++i) {
+        io.AddMousePosEvent(from.x + 8.0f * static_cast<float>(i), from.y + 6.0f * static_cast<float>(i));
+        s.frames(1);
+    }
+    CHECK(read() == "100,120,0"); // nothing written while the mouse is down
+    CHECK(tray->Pos.x > start.x + 40); // drawn where it is dragged meanwhile
+    io.AddMouseButtonEvent(0, false);
+    s.frames(2);
+    io.AddMousePosEvent(-1000, -1000);
+    s.frames(2);
+    int x = 0, y = 0, writes = 0;
+    REQUIRE(std::sscanf(read().c_str(), "%d,%d,%d", &x, &y, &writes) == 3);
+    CHECK(writes == 1);
+    CHECK(x > 140);
+    CHECK(y > 150);
+    CHECK(s.lua.load_status().errors.empty());
+}
+
 TEST_CASE("UI packs: server shroud catalogs and storage draw in both packs") {
     for (const char* pack : {"modern", "gamepad"}) {
         CAPTURE(pack);
