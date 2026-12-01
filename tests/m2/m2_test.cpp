@@ -34,6 +34,7 @@
 #include "game/particles.h"
 #include "game/sound_rules.h"
 #include "mpq/mpq_writer.h"
+#include "render/actor_surface.h"
 #include "scratch_dir.h"
 
 using namespace hailstone;
@@ -237,60 +238,122 @@ TEST_CASE("M2: a version 264 model and its skin read back") {
     CHECK(m2_skin_name("crate") == "crate00.skin");
 }
 
-TEST_CASE("M2: a held item's moving parts, and the still mesh without them") {
+TEST_CASE("M2: a held item's posed batches, its batches' animations, and its animated still mesh") {
     auto m = read_m2(make_m2(crate()));
     REQUIRE(m);
-    m->materials.push_back({0, 4}); // added with alpha
-    // Colour 0: alpha with two keys (it changes); colour 1: one key (it does not).
-    M2Color pulsing, steady;
-    pulsing.alpha.sequences.resize(1);
-    pulsing.alpha.sequences[0].time_count = 2;
-    steady.alpha.sequences.resize(1);
-    steady.alpha.sequences[0].time_count = 1;
-    m->colors = {pulsing, steady};
-    // Texture transform 0 scrolls.
-    M2TextureTransform scroll;
-    scroll.translation.sequences.resize(1);
-    scroll.translation.sequences[0].time_count = 3;
-    m->texture_transforms = {scroll};
-    m->transform_lookup = {0xffff, 0};
+    m->materials.push_back({0, 4}); // 3: added with alpha
+    // The quad on bone 0, the triangle above it on bone 1.
+    m->bones.resize(2);
+    for (std::size_t i = 0; i < m->vertices.size(); ++i) {
+        m->vertices[i].bone_weights = {255, 0, 0, 0};
+        m->vertices[i].bone_indices = {static_cast<std::uint8_t>(i < 4 ? 0 : 1), 0, 0, 0};
+    }
+    const auto skin = read_m2_skin(crate_skin({batch(0, 0, 0), batch(1, 3, 0), batch(1, 3, 1)}));
+    REQUIRE(skin);
+    const auto& quad = skin->batches[0];
+    const auto& glow = skin->batches[1];         // on the model's own texture
+    const auto& on_item_texture = skin->batches[2]; // on the replaceable one
 
-    M2Skin::Batch plain = batch(0, 0, 0);
-    CHECK_FALSE(m2_effect_batch(*m, plain));
-    CHECK(m2_effect_batch(*m, batch(0, 0, 0, 1))); // a layer over another
-    CHECK(m2_effect_batch(*m, batch(0, 3, 0)));    // additive
-    CHECK_FALSE(m2_effect_batch(*m, batch(0, 1, 0)));
-    M2Skin::Batch colored = plain;
-    colored.color = 0;
-    CHECK(m2_effect_batch(*m, colored));
-    colored.color = 1;
-    CHECK_FALSE(m2_effect_batch(*m, colored));
-    M2Skin::Batch scrolled = plain;
-    scrolled.transform_combo = 1;
-    CHECK(m2_effect_batch(*m, scrolled));
-    scrolled.transform_combo = 0; // no transform
-    CHECK_FALSE(m2_effect_batch(*m, scrolled));
-
-    const auto still = read_m2_skin(crate_skin({batch(0, 0, 0), batch(1, 0, 1)}));
-    REQUIRE(still);
-    CHECK_FALSE(m2_has_item_effects(*m, *still));
-    // An added batch on the replaceable texture is the item's: the still mesh's, not an effect.
-    const auto on_item_texture = read_m2_skin(crate_skin({batch(0, 0, 0), batch(1, 3, 1)}));
-    REQUIRE(on_item_texture);
-    CHECK_FALSE(m2_has_item_effects(*m, *on_item_texture));
-    const auto glowing = read_m2_skin(crate_skin({batch(0, 0, 0), batch(1, 3, 0)}));
-    REQUIRE(glowing);
-    CHECK(m2_has_item_effects(*m, *glowing));
+    // Still bones: nothing is posed, nothing for an effect.
+    CHECK_FALSE(m2_posed_batch(*m, *skin, quad));
+    CHECK_FALSE(m2_posed_batch(*m, *skin, glow));
+    CHECK_FALSE(m2_has_item_effects(*m, *skin));
+    // Bone 1 a billboard: the triangle is posed; on its file texture it is the effect's, on the item's not.
+    m->bones[1].flags = 0x8;
+    CHECK(m2_posed_batch(*m, *skin, glow));
+    CHECK_FALSE(m2_posed_batch(*m, *skin, quad));
+    CHECK(m2_has_item_effects(*m, *skin));
+    const auto item_only = read_m2_skin(crate_skin({batch(0, 0, 0), batch(1, 3, 1)}));
+    REQUIRE(item_only);
+    CHECK(m2_posed_batch(*m, *item_only, on_item_texture));
+    CHECK_FALSE(m2_has_item_effects(*m, *item_only));
+    // A bone whose rotation has two keys moves, and so does one under it; one key does not.
+    m->bones[1].flags = 0;
+    m->bones[0].rotation.sequences.resize(1);
+    m->bones[0].rotation.sequences[0].time_count = 1;
+    CHECK_FALSE(m2_posed_batch(*m, *skin, quad));
+    m->bones[0].rotation.sequences[0].time_count = 2;
+    CHECK(m2_posed_batch(*m, *skin, quad));
+    CHECK_FALSE(m2_posed_batch(*m, *skin, glow));
+    m->bones[1].parent = 0;
+    CHECK(m2_posed_batch(*m, *skin, glow));
+    m->bones[0].rotation.sequences.clear();
+    m->bones[1].parent = -1;
+    // Emitters are the effect's.
     auto sparking = *m;
     sparking.particle_emitters.emplace_back();
-    CHECK(m2_has_item_effects(sparking, *still));
+    CHECK(m2_has_item_effects(sparking, *item_only));
+
+    // A batch's animation: none without a colour, transparency or texture transform track; with one, sampled on
+    // the scene's clock (its global sequence's here: alpha 1 to 0 over half its second).
+    auto shared = std::make_shared<const M2Model>(*m);
+    CHECK_FALSE(m2_batch_animation(shared, glow));
+    M2Color fading;
+    fading.alpha.global_sequence = 0;
+    fading.alpha.interpolation = M2Track<float>::kLinear;
+    fading.alpha.sequences.resize(1);
+    auto& keys = fading.alpha.sequences[0];
+    keys.times = {0, 500};
+    keys.values = {1.0f, 0.0f};
+    keys.loaded = true;
+    keys.time_count = keys.value_count = 2;
+    m->colors = {fading};
+    m->global_loops = {1000};
+    shared = std::make_shared<const M2Model>(*m);
+    M2Skin::Batch fading_glow = glow;
+    fading_glow.color = 0;
+    const auto animation = m2_batch_animation(shared, fading_glow);
+    REQUIRE(animation);
+    glm::vec4 color(0.0f);
+    glm::mat3 uv(0.0f);
+    animation->sample(1250, color, uv); // a quarter into its loop
+    CHECK(color.a == doctest::Approx(0.5f));
+    CHECK(color.r == doctest::Approx(1.0f));
+    CHECK(uv == glm::mat3(1.0f));
+
+    // An actor part's record takes it each frame (render/actor_surface.h).
+    render::ActorSurface surface;
+    render::animate_actor_surface(surface, *animation, 1250);
+    CHECK(surface.tint.a == doctest::Approx(0.5f));
+    CHECK(surface.uv_u == glm::vec4(1, 0, 0, 0));
+    CHECK(surface.uv_v == glm::vec4(0, 1, 0, 0));
+
+    // The animated still mesh: the layer over another is drawn too, the animated batch a material of its own, the
+    // add with alpha marked so; a batch on the environment map is left out with its reason.
+    m->uv_lookup = {0, -1};
+    const auto layered = read_m2_skin(crate_skin({batch(0, 0, 0), batch(0, 3, 0, 1), batch(1, 0, 0)}));
+    REQUIRE(layered);
+    M2Skin layered_skin = *layered;
+    layered_skin.batches[1].color = 0;
+    layered_skin.batches[2].uv_combo = 1; // the environment map
+    shared = std::make_shared<const M2Model>(*m);
+    std::vector<std::string> skipped;
+    std::string why;
+    const auto mesh = m2_static_mesh(*m, layered_skin, &skipped, &why, {}, shared);
+    REQUIRE_MESSAGE(mesh, why);
+    REQUIRE(mesh->parts.size() == 2);
+    REQUIRE(mesh->materials.size() == 2);
+    const Material& base = mesh->materials[mesh->parts[0].material];
+    const Material& layer = mesh->materials[mesh->parts[1].material];
+    CHECK_FALSE(base.animation);
+    CHECK(layer.animation);
+    CHECK(layer.additive_by_alpha);
+    CHECK(layer.blend == BlendMode::Additive);
+    REQUIRE(skipped.size() == 1);
+    CHECK(skipped[0].find("environment") != std::string::npos);
+    // Not animated (a zone's object): the layer is left out, nothing is animated.
+    skipped.clear();
+    const auto plain = m2_static_mesh(*m, layered_skin, &skipped);
+    REQUIRE(plain);
+    CHECK(plain->parts.size() == 2); // the base and the environment-mapped one, as before
+    for (const Material& mt : plain->materials) CHECK_FALSE(mt.animation);
 
     // A batch left out by the caller gives no reason.
-    std::vector<std::string> skipped;
-    const auto mesh = m2_static_mesh(*m, *glowing, &skipped, nullptr, [](std::size_t i) { return i == 1; });
-    REQUIRE(mesh);
-    CHECK(mesh->parts.size() == 1);
-    CHECK(skipped.empty());
+    skipped.clear();
+    const auto apart = m2_static_mesh(*m, *skin, &skipped, nullptr, [](std::size_t i) { return i == 1; });
+    REQUIRE(apart);
+    CHECK(apart->parts.size() == 1);
+    CHECK(skipped.size() == 1); // the replaceable texture's batch, with its reason
 }
 
 TEST_CASE("M2: the static mesh, a part a batch, and what is left out") {
@@ -1021,10 +1084,6 @@ TEST_CASE("M2: itemdbc: the archive folder's Item, ItemDisplayInfo and item visu
     effects.rows = {{11, effects.str("Spells\\Glow.mdx")}, {12, effects.str("Spells\\Spark.mdl")}};
     auto sword = make_m2(crate());
     add_attachments(sword, {{0, 0, {1, 0, 0}}, {4, 0, {0, 0, 2}}}, {0, 0xffff, 0xffff, 0xffff, 1});
-    // A weapon with a glowing layer: its triangle added (blend 3), the quad opaque.
-    TestM2 glowing_model = crate();
-    glowing_model.materials.push_back({0, 3});
-    const auto glowing = make_m2(glowing_model);
     const auto archives = dir.path() / "archives";
     write_bytes(archives / "items.MPQ",
                 test::make_mpq({test::MpqTestFile{"DBFilesClient\\Item.dbc", items.bytes()},
@@ -1033,10 +1092,7 @@ TEST_CASE("M2: itemdbc: the archive folder's Item, ItemDisplayInfo and item visu
                                 test::MpqTestFile{"DBFilesClient\\ItemVisualEffects.dbc", effects.bytes()},
                                 test::MpqTestFile{"Item\\ObjectComponents\\Weapon\\Sword_Test.m2", sword},
                                 test::MpqTestFile{"Item\\ObjectComponents\\Weapon\\Sword_Test00.skin",
-                                                  crate_skin({batch(0, 0, 0)})},
-                                test::MpqTestFile{"Item\\ObjectComponents\\Weapon\\Glowing_Test.m2", glowing},
-                                test::MpqTestFile{"Item\\ObjectComponents\\Weapon\\Glowing_Test00.skin",
-                                                  crate_skin({batch(0, 0, 0), batch(1, 3, 0)})}}));
+                                                  crate_skin({batch(0, 0, 0)})}}));
     set_mpq_folder(archives);
 
     // The tables as m2items reads them.
@@ -1094,15 +1150,7 @@ TEST_CASE("M2: itemdbc: the archive folder's Item, ItemDisplayInfo and item visu
                                                    "effect0_m2model = Spells\\Glow.mdx\n"
                                                    "offset = 0 0 1\n"
                                                    "[model 1000000003]\n"
-                                                   "itemdbc = 999\n"
-                                                   "[model 1000000004]\n"
-                                                   "m2model = Item\\ObjectComponents\\Weapon\\Glowing_Test.m2\n"
-                                                   "scale = 2\n"
-                                                   "turn = 90\n"
-                                                   "offset = 0 0 1\n"
-                                                   "[model 1000000005]\n"
-                                                   "m2model = Item\\ObjectComponents\\Weapon\\Glowing_Test.m2\n"
-                                                   "own_effects = no\n");
+                                                   "itemdbc = 999\n");
     write_text(m2 / "item_visuals.txt", "[itemdbc 200]\n"
                                         "m2model = Item\\ObjectComponents\\Weapon\\Sword_Test.m2\n"
                                         "kind = whip\n"
@@ -1139,27 +1187,7 @@ TEST_CASE("M2: itemdbc: the archive folder's Item, ItemDisplayInfo and item visu
     // An itemdbc neither has: no model (logged).
     CHECK_FALSE(find_extra_item_model(1000000003u));
     CHECK(extra_item_glows(1000000003u).empty());
-    // A weapon with moving parts: they play as its own effect, placed and turned as the still mesh, which leaves
-    // them out; the sword has none.
-    for (const ItemGlow& g : extra_item_glows(1000000000u)) CHECK_FALSE(g.own);
-    const auto moving = extra_item_glows(1000000004u);
-    REQUIRE(moving.size() == 1);
-    CHECK(moving[0].own);
-    CHECK(moving[0].model == "Item\\ObjectComponents\\Weapon\\Glowing_Test.m2");
-    CHECK(moving[0].position == glm::vec3(0, 0, 1));
-    CHECK(moving[0].scale == 2.0f);
-    const glm::vec3 turned = moving[0].turn * glm::vec3(1, 0, 0);
-    CHECK(turned.x == doctest::Approx(0.0f).epsilon(1e-5));
-    CHECK(turned.y == doctest::Approx(1.0f));
-    const auto apart = find_extra_item_model(1000000004u);
-    REQUIRE(apart);
-    REQUIRE(apart->mesh.parts.size() == 1); // the opaque quad; the added triangle is the effect's
-    CHECK(apart->mesh.parts[0].index_count == 6);
-    // own_effects = no: no effect, and the still mesh draws the layer.
-    CHECK(extra_item_glows(1000000005u).empty());
-    const auto whole = find_extra_item_model(1000000005u);
-    REQUIRE(whole);
-    CHECK(whole->mesh.parts.size() == 2);
+    for (const ItemGlow& g : extra_item_glows(1000000000u)) CHECK_FALSE(g.own); // the sword has no posed parts
 
     // A library's item mesh carries its glows.
     CharacterLibrary lib;
@@ -2219,4 +2247,59 @@ TEST_CASE("M2 spell effects: a tail too short to see is drawn as a quad facing t
     CHECK_FALSE(layers[0].streak);
     REQUIRE(layers[0].quads.size() == 3);
     CHECK(layers[0].quads[0].size == glm::vec2(2, 4));
+}
+
+TEST_CASE("M2 items: an item's emitters play as its own effect, placed and turned as it; its still mesh draws and "
+          "animates the rest") {
+    REQUIRE(register_m2_models());
+    test::ScratchDir dir("m2_item_parts");
+    // A weapon with a spark emitter, its quad opaque and its triangle added with alpha (blend 4), both on still bones.
+    TestM2 sparking = crate();
+    sparking.materials.push_back({0, 4});
+    auto b = make_m2(sparking);
+    std::vector<std::byte> anim;
+    add_animation(b, anim, {}, {test_sequence(0, 1000, 0x20)}, {TestBone{}});
+    TestEmitter spark;
+    spark.flags = M2ParticleFlags::kHead;
+    put_array(b, 296, 1, emitter_record(b, anim, spark));
+    const auto archives = dir.path() / "archives";
+    write_bytes(archives / "items.MPQ",
+                test::make_mpq({test::MpqTestFile{"Item\\ObjectComponents\\Weapon\\Spark_Test.m2", b},
+                                test::MpqTestFile{"Item\\ObjectComponents\\Weapon\\Spark_Test00.skin",
+                                                  crate_skin({batch(0, 0, 0), batch(1, 3, 0)})}}));
+    set_mpq_folder(archives);
+    write_text(dir.path() / "m2" / "eq_item_model_overrides.txt",
+               "[model 1000000004]\n"
+               "m2model = Item\\ObjectComponents\\Weapon\\Spark_Test.m2\n"
+               "scale = 2\n"
+               "turn = 90\n"
+               "offset = 0 0 1\n"
+               "[model 1000000005]\n"
+               "m2model = Item\\ObjectComponents\\Weapon\\Spark_Test.m2\n"
+               "own_effects = no\n");
+    texture_overrides().set_folder(dir.path());
+
+    const auto moving = extra_item_glows(1000000004u);
+    REQUIRE(moving.size() == 1);
+    CHECK(moving[0].own);
+    CHECK(moving[0].model == "Item\\ObjectComponents\\Weapon\\Spark_Test.m2");
+    CHECK(moving[0].position == glm::vec3(0, 0, 1));
+    CHECK(moving[0].scale == 2.0f);
+    const glm::vec3 turned = moving[0].turn * glm::vec3(1, 0, 0);
+    CHECK(turned.x == doctest::Approx(0.0f).epsilon(1e-5));
+    CHECK(turned.y == doctest::Approx(1.0f));
+    // Both batches are on still bones: the still mesh draws them, the add marked to be scaled by its alpha.
+    const auto item = find_extra_item_model(1000000004u);
+    REQUIRE(item);
+    REQUIRE(item->mesh.parts.size() == 2);
+    CHECK(item->mesh.materials[item->mesh.parts[1].material].additive_by_alpha);
+    // own_effects = no: no effect, and the still mesh is drawn as a zone's object is.
+    CHECK(extra_item_glows(1000000005u).empty());
+    const auto whole = find_extra_item_model(1000000005u);
+    REQUIRE(whole);
+    CHECK(whole->mesh.parts.size() == 2);
+    CHECK_FALSE(whole->mesh.materials[whole->mesh.parts[1].material].additive_by_alpha);
+
+    texture_overrides().set_folder({});
+    set_mpq_folder({});
 }

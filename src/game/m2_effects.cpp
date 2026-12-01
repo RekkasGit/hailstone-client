@@ -191,8 +191,8 @@ private:
         for (const assets::M2Skin::Batch& b : s.batches) {
             if (b.texture_count == 0 || b.texture_combo >= m.texture_lookup.size() || b.section >= s.sections.size())
                 continue;
-            // A held item's own: only the parts its still mesh leaves out (assets::m2_effect_batch).
-            if (item_parts_ && !assets::m2_effect_batch(m, b)) continue;
+            // A held item's own: only the batches its unposed still mesh leaves out (assets::m2_posed_batch).
+            if (item_parts_ && !assets::m2_posed_batch(m, s, b)) continue;
             const std::uint16_t texture = m.texture_lookup[b.texture_combo];
             if (texture >= m.textures.size() || m.textures[texture].file.empty()) continue;
             if (item_parts_ && m.textures[texture].type != 0) continue; // the item's texture: the still mesh's

@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -334,14 +335,18 @@ glm::mat3 m2_batch_uv_transform(const M2Model& model, const M2Skin::Batch& batch
 // Which of a vertex's texture coordinates `batch` uses (0 or 1; 0 for the environment map, not done).
 std::size_t m2_batch_uv_set(const M2Model& model, const M2Skin::Batch& batch);
 
-// Whether `batch` is one of a held item's moving parts, drawn with its particles as an effect rather than in its
-// still mesh (Hailstone's split, docs/m2wmo.md "Item models"): a layer over another, an additive one (blends 3 and
-// 4: the glows), or one whose colour, transparency or texture coordinates change over a sequence (a track with more
-// than one key).
-bool m2_effect_batch(const M2Model& model, const M2Skin::Batch& batch);
-// Whether a held item's M2 has such parts to play: a particle emitter, or an effect batch whose texture is a file
-// (a replaceable one is the item's texture, which the still mesh draws).
+// Whether `batch` hangs from a bone that moves: a billboard (flags 0x78), one whose translation, rotation or scale
+// has a track of more than one key, or one under such a bone. A held item's still mesh is drawn unposed, so such a
+// batch is drawn with its particles as an effect instead (Hailstone's split, docs/m2wmo.md "Item models").
+bool m2_posed_batch(const M2Model& model, const M2Skin& skin, const M2Skin::Batch& batch);
+// Whether a held item's M2 has parts for that effect: a particle emitter, or a posed batch whose texture is a file
+// (one on the replaceable texture, the item's own, stays in the still mesh).
 bool m2_has_item_effects(const M2Model& model, const M2Skin& skin);
+// The colour, transparency and texture motion of `batch` of `model` as a material animation (assets::Material), its
+// first sequence looping on the scene's clock and its global sequences on theirs; null when the batch has no colour,
+// transparency or texture transform track.
+std::shared_ptr<const MaterialAnimation> m2_batch_animation(std::shared_ptr<const M2Model> model,
+                                                            const M2Skin::Batch& batch);
 
 
 // The static mesh of `model` with `skin`, in the model's own frame (x forward, y left, z up: the zone's handedness, so
@@ -350,8 +355,12 @@ bool m2_has_item_effects(const M2Model& model, const M2Skin& skin);
 // `skipped`, when it is a layer over another, its texture is not a file (a replaceable texture), or its blend has no
 // equivalent here (modulate): docs/formats/m2.md "What is drawn". A batch `leave_out` names (by its index) is left out
 // without a reason: one drawn elsewhere. nullopt with *error set when the skin does not fit the model.
+// `animate` (the same model, shared): drawn as a held item is, every batch with its material animation
+// (m2_batch_animation; each such batch a material of its own), the layers over another too, an added one with alpha
+// (blend 4) scaled by it; a batch on the environment map is left out (not drawn yet).
 std::optional<Mesh> m2_static_mesh(const M2Model& model, const M2Skin& skin,
                                    std::vector<std::string>* skipped = nullptr, std::string* error = nullptr,
-                                   const std::function<bool(std::size_t)>& leave_out = {});
+                                   const std::function<bool(std::size_t)>& leave_out = {},
+                                   std::shared_ptr<const M2Model> animate = nullptr);
 
 } // namespace hailstone::assets

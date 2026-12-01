@@ -87,8 +87,9 @@ std::string base_name(std::string_view name) {
 
 // An M2 and its skin, as bytes, to the static mesh; `where` names it in errors. `replaceable`, when set, is the file
 // drawn in every replaceable texture slot.
-// `effects_apart`: a held item whose own moving parts play as an effect (m2_has_item_effects): its still mesh leaves
-// out the batches that effect draws (m2_effect_batch, with a file texture of the model's own).
+// `effects_apart`: a held item drawn animated (m2_static_mesh's `animate`), whose own moving parts play as an effect
+// (m2_has_item_effects): its still mesh leaves out the batches that effect draws (m2_posed_batch, with a file texture
+// of the model's own).
 std::optional<Mesh> mesh_of(const std::vector<std::byte>& m2, const std::optional<std::vector<std::byte>>& skin,
                             const std::string& where, std::string* error, const std::string& replaceable = {},
                             bool effects_apart = false) {
@@ -113,7 +114,7 @@ std::optional<Mesh> mesh_of(const std::vector<std::byte>& m2, const std::optiona
         apart.resize(s->batches.size());
         for (std::size_t i = 0; i < s->batches.size(); ++i) {
             const M2Skin::Batch& b = s->batches[i];
-            if (!m2_effect_batch(*model, b) || b.texture_combo >= model->texture_lookup.size()) continue;
+            if (!m2_posed_batch(*model, *s, b) || b.texture_combo >= model->texture_lookup.size()) continue;
             const std::uint16_t t = model->texture_lookup[b.texture_combo];
             apart[i] = t < model->textures.size() && model->textures[t].type == 0 && !model->textures[t].file.empty();
         }
@@ -125,8 +126,10 @@ std::optional<Mesh> mesh_of(const std::vector<std::byte>& m2, const std::optiona
                 t.file = replaceable;
             }
     std::vector<std::string> skipped;
+    // Its batches' animations sample this copy of the model, its replaceable textures filled in.
+    const auto animate = effects_apart ? std::make_shared<const M2Model>(*model) : nullptr;
     auto mesh = m2_static_mesh(*model, *s, &skipped, &why,
-                               [&](std::size_t i) { return i < apart.size() && apart[i]; });
+                               [&](std::size_t i) { return i < apart.size() && apart[i]; }, animate);
     if (!mesh) {
         if (error) *error = why;
         return std::nullopt;
@@ -392,9 +395,9 @@ std::shared_ptr<const Mesh> item_mesh_of(std::uint32_t number) {
 // M2's own moving parts. On an M2 a slot is at the model's attachment of that number, and left out when the model
 // has none (CM2Model::AttachToParent does not attach it); on the game's own model, which has no attachments, at its
 // origin (Hailstone's: the game draws no such glow). Each is placed with the model (scale, turns, offset) and scaled
-// with it. The M2's own parts (particles, glowing and animated layers: m2_has_item_effects), unless own_effects = no,
-// are one more, placed and turned exactly as the still mesh is, which leaves them out (Hailstone's: until animated
-// M2s are drawn, docs/m2wmo.md "Item models").
+// with it. The M2's own posed parts (particles, and batches on moving or billboard bones: m2_has_item_effects),
+// unless own_effects = no, are one more, placed and turned exactly as the still mesh is, which leaves them out
+// (Hailstone's: its still mesh is drawn unposed, docs/m2wmo.md "Item models").
 std::shared_ptr<const std::vector<ItemGlow>> item_glows_of(std::uint32_t number) {
     static const auto none = std::make_shared<const std::vector<ItemGlow>>();
     const auto index = item_index();

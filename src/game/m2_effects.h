@@ -40,7 +40,7 @@ std::vector<M2EffectEntry> parse_m2_effects(std::string_view text, std::vector<s
 // emitters (blends 3 and 4) are drawn added, the others but the modulating ones (5 and 6, not drawn) blended by
 // alpha; particle heads face the camera, tails are streaks back along the particle's velocity. `seconds` below 0: for
 // ever, its first sequence looping (an item's glow). `item_parts`: a held item's own model, of which only the emitters
-// and the batches its still mesh leaves out are drawn (assets::m2_effect_batch). Null for a model with nothing to draw.
+// and the batches its still mesh leaves out are drawn (assets::m2_posed_batch). Null for a model with nothing to draw.
 std::unique_ptr<EffectRun> make_m2_effect(std::shared_ptr<const assets::M2Model> model,
                                           std::shared_ptr<const assets::M2Skin> skin, float scale, float seconds,
                                           bool item_parts = false);

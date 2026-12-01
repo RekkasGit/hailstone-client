@@ -21,7 +21,8 @@ It is built in unless CMake is given `-DHAILSTONE_M2WMO=OFF`. It needs bzip2, wh
 | M2 spell effects: an M2's particles drawn as an EQ spell effect's cast or impact stage ("Spell effects") | done |
 | Ribbons, spline emitters, particles drawn as models; the missile stage | next |
 | WMO models | later |
-| Animated M2 drawn, characters | later |
+| Animated M2 drawn: a held item's batches' colour, transparency and texture motion, and its layers | done |
+| Posed M2 drawn (bones moving the mesh) in the character renderer, characters | later |
 
 ## Settings
 
@@ -183,13 +184,15 @@ effect0_m2model = Spells\Example_Glow.m2
   `offset`; Hailstone's, as the game draws no such glow). A glow moves and scales with the model. Its model is read
   as a spell effect's ([Spell effects](#spell-effects)): the archive folder, else `m2/`; a table's `.mdx` name is
   the `.m2` of that name.
-- **Its own moving parts** play on the hand too, unless `own_effects = no`: the M2's particle emitters, and its
-  batches that glow or move, drawn as a spell effect's are, placed and turned exactly as the item. A batch is one of
-  those when it is a layer over another, is added (blends 3 and 4), or has a colour, transparency or texture
-  coordinate track with more than one key; the still mesh leaves them out, and draws the rest. A batch on the item's
-  own texture (a replaceable one) stays in the still mesh, so a layer over it is not drawn yet. This is
-  Hailstone's split until animated M2s are drawn: bones that move the mesh itself, and lighting on the moving
-  batches, wait for that.
+- **It is drawn animated**, unless `own_effects = no`: each batch with its colour, transparency and texture motion
+  every frame (its first sequence looping, its global sequences on theirs), in the character renderer and lit as
+  the item is; the layers over another too, the item's own (replaceable) texture's included; an add with alpha
+  (blend 4) scaled by it; a texture that wraps repeats. A batch on the environment map is not drawn yet. Without
+  it (`own_effects = no`, and on the ground) it is drawn still, without its layers.
+- **Its posed parts** play on the hand as an effect, placed and turned exactly as the item: the M2's particle
+  emitters, and the batches that hang from a bone that moves (a billboard, which turns to the camera, or one with
+  more than one key), which the still mesh, drawn unposed, leaves out. A batch on the item's own texture stays in
+  the still mesh. Bones that move the item's mesh itself wait for posed M2s in the character renderer.
 - **Textures** are read as a zone's are: the archive folder, else a file of that name in `m2/`.
 
 ### `m2/item_visuals.txt` and m2items

@@ -949,7 +949,8 @@ std::size_t m2_batch_uv_set(const M2Model& model, const M2Skin::Batch& batch) {
 }
 
 std::optional<Mesh> m2_static_mesh(const M2Model& model, const M2Skin& skin, std::vector<std::string>* skipped,
-                                   std::string* error, const std::function<bool(std::size_t)>& leave_out) {
+                                   std::string* error, const std::function<bool(std::size_t)>& leave_out,
+                                   std::shared_ptr<const M2Model> animate) {
 
     auto fail = [&](const std::string& why) -> std::optional<Mesh> {
         if (error) *error = why;
@@ -990,8 +991,12 @@ std::optional<Mesh> m2_static_mesh(const M2Model& model, const M2Skin& skin, std
             skip("a batch's section lies outside the skin's triangles");
             continue;
         }
-        if (b.layer != 0) {
+        if (b.layer != 0 && !animate) {
             skip("a layer drawn over another (not drawn yet)");
+            continue;
+        }
+        if (animate && b.uv_combo < model.uv_lookup.size() && model.uv_lookup[b.uv_combo] < 0) {
+            skip("a batch on the environment map (not drawn yet)");
             continue;
         }
         if (b.material >= model.materials.size() || b.texture_combo >= model.texture_lookup.size() ||
@@ -1022,7 +1027,13 @@ std::optional<Mesh> m2_static_mesh(const M2Model& model, const M2Skin& skin, std
         out.two_sided = (mat.flags & 0x4) != 0;
         out.frames = {tex.file};
         out.raw_render_method = (std::uint32_t{mat.flags} << 16) | mat.blend;
-        const auto key = std::make_tuple(lower(tex.file), mat.blend, mat.flags);
+        if (animate) {
+            out.animation = m2_batch_animation(animate, b);
+            out.additive_by_alpha = mat.blend == 4;
+        }
+        // A batch with an animation is a material of its own; the rest share one by texture, blend and flags.
+        const auto key = std::make_tuple(lower(tex.file) + (out.animation ? "#" + std::to_string(bi) : std::string()),
+                                         mat.blend, mat.flags);
         auto [found, fresh] = materials.try_emplace(key, static_cast<std::uint32_t>(mesh.materials.size()));
         if (fresh) {
             out.name = tex.file + "#" + std::to_string(mat.blend);
@@ -1054,25 +1065,47 @@ bool changes(const M2Track<T>& track) {
 
 } // namespace
 
-bool m2_effect_batch(const M2Model& model, const M2Skin::Batch& batch) {
-    if (batch.layer != 0) return true;
-    if (batch.material < model.materials.size()) {
-        const std::uint16_t blend = model.materials[batch.material].blend;
-        if (blend == 3 || blend == 4) return true;
+namespace {
+
+// Whether bone `i` moves (a billboard, or a track of more than one key), or one above it does.
+bool bone_moves(const M2Model& model, std::size_t i, std::size_t depth = 0) {
+    if (i >= model.bones.size() || depth > model.bones.size()) return false;
+    const M2Bone& b = model.bones[i];
+    if ((b.flags & 0x78) || changes(b.translation) || changes(b.rotation) || changes(b.scale)) return true;
+    return b.parent >= 0 && bone_moves(model, static_cast<std::size_t>(b.parent), depth + 1);
+}
+
+class M2BatchAnimation final : public MaterialAnimation {
+public:
+    M2BatchAnimation(std::shared_ptr<const M2Model> model, const M2Skin::Batch& batch)
+        : model_(std::move(model)), batch_(batch) {}
+    void sample(std::uint64_t time_ms, glm::vec4& color, glm::mat3& uv) const override {
+        // The clock in ms wraps past 32 bits, as the client's does; the first sequence loops on it.
+        const auto t = static_cast<std::uint32_t>(time_ms & 0xffffffffu);
+        const std::uint32_t length = model_->sequences.empty() ? 0 : model_->sequences[0].duration;
+        const std::uint32_t in_sequence = length ? t % length : 0;
+        color = m2_batch_color(*model_, batch_, 0, in_sequence, t);
+        uv = m2_batch_uv_transform(*model_, batch_, 0, in_sequence, t);
     }
-    if (batch.color < model.colors.size() &&
-        (changes(model.colors[batch.color].color) || changes(model.colors[batch.color].alpha)))
-        return true;
-    if (batch.texture_count && batch.transparency_combo < model.transparency_lookup.size()) {
-        const std::uint16_t w = model.transparency_lookup[batch.transparency_combo];
-        if (w < model.texture_weights.size() && changes(model.texture_weights[w])) return true;
-    }
-    if (batch.transform_combo < model.transform_lookup.size()) {
-        const std::uint16_t i = model.transform_lookup[batch.transform_combo];
-        if (i < model.texture_transforms.size()) {
-            const M2TextureTransform& x = model.texture_transforms[i];
-            if (changes(x.translation) || changes(x.rotation) || changes(x.scaling)) return true;
-        }
+
+private:
+    std::shared_ptr<const M2Model> model_;
+    M2Skin::Batch batch_;
+};
+
+} // namespace
+
+bool m2_posed_batch(const M2Model& model, const M2Skin& skin, const M2Skin::Batch& batch) {
+    if (batch.section >= skin.sections.size()) return false;
+    const M2Skin::Section& section = skin.sections[batch.section];
+    const std::size_t end = std::min<std::size_t>(std::size_t{section.first_index} + section.index_count,
+                                                  skin.indices.size());
+    for (std::size_t i = section.first_index; i < end; ++i) {
+        const std::uint16_t local = skin.indices[i];
+        if (local >= skin.vertices.size() || skin.vertices[local] >= model.vertices.size()) continue;
+        const M2Vertex& v = model.vertices[skin.vertices[local]];
+        for (std::size_t k = 0; k < 4; ++k)
+            if (v.bone_weights[k] != 0 && bone_moves(model, v.bone_indices[k])) return true;
     }
     return false;
 }
@@ -1080,11 +1113,23 @@ bool m2_effect_batch(const M2Model& model, const M2Skin::Batch& batch) {
 bool m2_has_item_effects(const M2Model& model, const M2Skin& skin) {
     if (!model.particle_emitters.empty()) return true;
     for (const M2Skin::Batch& b : skin.batches) {
-        if (!m2_effect_batch(model, b) || b.texture_combo >= model.texture_lookup.size()) continue;
+        if (b.texture_combo >= model.texture_lookup.size() || !m2_posed_batch(model, skin, b)) continue;
         const std::uint16_t t = model.texture_lookup[b.texture_combo];
         if (t < model.textures.size() && model.textures[t].type == 0 && !model.textures[t].file.empty()) return true;
     }
     return false;
+}
+
+std::shared_ptr<const MaterialAnimation> m2_batch_animation(std::shared_ptr<const M2Model> model,
+                                                            const M2Skin::Batch& batch) {
+    if (!model) return nullptr;
+    const bool color = batch.color < model->colors.size();
+    const bool weight = batch.texture_count && batch.transparency_combo < model->transparency_lookup.size() &&
+                        model->transparency_lookup[batch.transparency_combo] < model->texture_weights.size();
+    const bool transform = batch.transform_combo < model->transform_lookup.size() &&
+                           model->transform_lookup[batch.transform_combo] < model->texture_transforms.size();
+    if (!color && !weight && !transform) return nullptr;
+    return std::make_shared<M2BatchAnimation>(std::move(model), batch);
 }
 
 const M2Attachment* m2_attachment(const M2Model& model, std::uint32_t id) {

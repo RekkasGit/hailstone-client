@@ -360,6 +360,8 @@ private:
         std::uint32_t normal_map = 0, rough_map = 0; // a texture pack's maps' slots (0 = none)
         ActorSurface surface; // native EQG armor maps and highlight; other materials keep the old path
         bool native_surface = false;
+        // An M2 batch's colour, transparency and texture motion, sampled into its surface record each frame.
+        std::shared_ptr<const assets::MaterialAnimation> animation;
         bool two_sided = false;
         bool fog = true;
         bool lit = true;
