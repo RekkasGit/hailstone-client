@@ -1111,7 +1111,7 @@ bool m2_posed_batch(const M2Model& model, const M2Skin& skin, const M2Skin::Batc
 }
 
 bool m2_has_item_effects(const M2Model& model, const M2Skin& skin) {
-    if (!model.particle_emitters.empty()) return true;
+    if (!model.particle_emitters.empty() || !model.ribbons.empty()) return true;
     for (const M2Skin::Batch& b : skin.batches) {
         if (b.texture_combo >= model.texture_lookup.size() || !m2_posed_batch(model, skin, b)) continue;
         const std::uint16_t t = model.texture_lookup[b.texture_combo];

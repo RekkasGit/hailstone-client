@@ -854,7 +854,9 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] M2 particles drawn as an EQ spell effect's cast or impact stage (`m2/spells.txt`; the hook `game/effect_hooks.h`).
 - [x] M2 spell effects draw the model's animated mesh too: bones, batch colours, transparencies and texture transforms.
 - [ ] M2 spell effects: the missile stage, the modulating blends, the spell particle density and opacity settings.
-- [ ] M2 particles: spline emitters, particles drawn as models, child emitters, ground placement; ribbons run and drawn.
+- [x] M2 ribbons run and drawn (`M2RibbonRun`), in spell effects and on held items.
+- [ ] M2 particles: spline emitters, particles drawn as models, child emitters, ground placement.
+- [ ] M2 ribbons: modulating blends (5 and 6), the colour blended along a triangle, replaceable textures.
 - [x] A held M2 item's own particles and posed batches (on billboard or moving bones) play on the hand, as an effect.
 - [x] A held M2 item drawn animated in the character renderer: each batch's colour, transparency and texture motion (the actor surface's tint and texture transform), its layers, its own texture's layers, blend 4 scaled by alpha.
 - [ ] M2: environment-mapped batches; a batch's second texture and second texture coordinates; animated parts on dropped items.

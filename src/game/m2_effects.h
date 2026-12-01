@@ -36,11 +36,12 @@ std::vector<M2EffectEntry> parse_m2_effects(std::string_view text, std::vector<s
 
 // A run of `model` scaled by `scale`, playing its first sequence: its mesh (with `skin`; none without), posed and
 // drawn as its batches' animated colours, transparencies and texture coordinates say, while it emits, and its
-// particle emitters, emitting for `seconds` (0: its first sequence's length, at least a second). Additive batches and
-// emitters (blends 3 and 4) are drawn added, the others but the modulating ones (5 and 6, not drawn) blended by
-// alpha; particle heads face the camera, tails are streaks back along the particle's velocity. `seconds` below 0: for
-// ever, its first sequence looping (an item's glow). `item_parts`: a held item's own model, of which only the emitters
-// and the batches its still mesh leaves out are drawn (assets::m2_posed_batch). Null for a model with nothing to draw.
+// particle emitters and ribbons, emitting for `seconds` (0: its first sequence's length, at least a second). Additive
+// batches, emitters and ribbons (blends 3 and 4) are drawn added, the others but the modulating ones (5 and 6, not
+// drawn) blended by alpha; particle heads face the camera, tails are streaks back along the particle's velocity.
+// `seconds` below 0: for ever, its first sequence looping (an item's glow). `item_parts`: a held item's own model, of
+// which only the emitters, the ribbons and the batches its still mesh leaves out are drawn (assets::m2_posed_batch).
+// Null for a model with nothing to draw.
 std::unique_ptr<EffectRun> make_m2_effect(std::shared_ptr<const assets::M2Model> model,
                                           std::shared_ptr<const assets::M2Skin> skin, float scale, float seconds,
                                           bool item_parts = false);

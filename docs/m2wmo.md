@@ -17,9 +17,10 @@ It is built in unless CMake is given `-DHAILSTONE_M2WMO=OFF`. It needs bzip2, wh
 | Static M2 models ([formats/m2.md](formats/m2.md)), versions 264 and 272: in place of zone objects, and added | done |
 | Item models: weapons and shields in hand, on the ground and in the item preview, by Item.dbc id or by model, and their glows and own moving parts in hand ("Item models") | done |
 | M2 animation: sequences, bones and their tracks read and sampled, a model posed ([formats/m2.md](formats/m2.md) "Animation"); not yet drawn | done |
-| M2 particle emitters and ribbons read; emitters run over time ([formats/m2.md](formats/m2.md) "Particles"); not yet drawn | done |
+| M2 particle emitters and ribbons read and run over time ([formats/m2.md](formats/m2.md) "Particles") | done |
 | M2 spell effects: an M2's particles drawn as an EQ spell effect's cast or impact stage ("Spell effects") | done |
-| Ribbons, spline emitters, particles drawn as models; the missile stage | next |
+| Ribbons drawn: in spell effects and on held items | done |
+| Spline emitters, particles drawn as models; the missile stage | next |
 | WMO models | later |
 | Animated M2 drawn: a held item's batches' colour, transparency and texture motion, and its layers | done |
 | Posed M2 drawn (bones moving the mesh) in the character renderer, characters | later |
@@ -199,7 +200,7 @@ effect0_m2model = Spells\Example_Glow.m2
   (blend 4) scaled by it; a texture that wraps repeats. A batch on the environment map is not drawn yet. Without
   it (`own_effects = no`, and on the ground) it is drawn still, without its layers.
 - **Its posed parts** play on the hand as an effect, placed and turned exactly as the item: the M2's particle
-  emitters, and the batches that hang from a bone that moves (a billboard, which turns to the camera, or one with
+  emitters and ribbons (such as the streaks off a sword's lightning), and the batches that hang from a bone that moves (a billboard, which turns to the camera, or one with
   more than one key), which the still mesh, drawn unposed, leaves out. A batch on the item's own texture stays in
   the still mesh. Bones that move the item's mesh itself wait for posed M2s in the character renderer.
 - **Textures** are read as a zone's are: the archive folder, else a file of that name in `m2/`.
@@ -256,8 +257,8 @@ An M2's particle emitters can play as an EQ spell effect's stage. In the texture
 
 - **effect** is the number a spell's record names (its animation, spellsnew.eff's index); **stage** is `cast` (on the
   caster as it casts) or `impact` (on the struck spawn). The missile stage is not done yet.
-- **model** is an M2 in the archive folder, else a file of that name in `m2/`. Only its particle emitters are
-  drawn, on its bones as its first sequence plays; its textures are read as a zone's models' are.
+- **model** is an M2 in the archive folder, else a file of that name in `m2/`. Its mesh, particle emitters and
+  ribbons are drawn, on its bones as its first sequence plays; its textures are read as a zone's models' are.
 - **scale** sizes it in the zone (1 when not given: a 3.3.5-era model's yards as EQ's units); **seconds** is how long
   it emits (0 or not given: its first sequence's length, at least a second), after which its last particles finish.
 - **keep** plays the game's own emitters of the stage too; without it the M2 takes their place.
@@ -281,7 +282,9 @@ How it is drawn ([formats/m2.md](formats/m2.md) "Particles" and "Batch colour an
 - **Its particles**: a head quad faces the camera, turned by its spin, its cell from the texture's grid; a tail is a
   strip back along the particle's velocity, its texture running from the particle to the tail's end, or a quad facing
   the camera when it is too short to see.
-- Additive batches and emitters (blends 3 and 4) are added, the others blended by alpha, except the modulating ones
+- **Its ribbons**: strips left behind a moving point, each edge across it from below the point to above it, fading
+  out over the ribbon's edge lifetime, as a swung blade's trail or an arc's streak.
+- Additive batches, emitters and ribbons (blends 3 and 4) are added, the others blended by alpha, except the modulating ones
   (5 and 6), which are not drawn yet. The Options window's spell particle density and opacity do not apply yet.
 
 Other viewers can show these effects differently: WMVx draws every particle as a head and none as a tail, so an
@@ -331,7 +334,8 @@ check nothing:
 - `-tc="M2: a real archive folder's animation*"` reads every M2's animation, and each sequence's `.anim` file, and
   poses each sequence at four times, counting the poses whose vertices leave the box the file gives the sequence.
 - `-tc="M2: a real archive folder's particle*"` reads every M2's particle emitters and ribbons, and runs each emitter
-  for three seconds of the model's first sequence, checking every particle's look is a finite number.
+  and ribbon for three seconds of the model's first sequence (a ribbon's point moving), checking every particle's
+  look and every ribbon edge is a finite number.
 
 The M2s of the three folders, all read in 6, 11 and 30 seconds:
 
@@ -356,7 +360,7 @@ Their particle emitters, read and each run for three seconds by the particle tes
 
 | Folder | Emitters (plane, sphere, spline) | Ribbons | Refused | Particles live at the end |
 |---|---|---|---|---|
-| 3.3.5-era data folder | 25,440 (18,528, 6,779, 133) | 1,502 | none | 596,283, all finite |
+| 3.3.5-era data folder | 25,440 (18,528, 6,779, 133) | 1,502 (1,249 with 65,287 edges at the end, all finite) | none | 596,283, all finite |
 | 10 patch archives | 3,312 (2,184, 1,118, 10) | 120 | 1 model: its particle model name's count out of range | 46,031, all finite |
 | 59 patch archives | 23,239 (17,161, 6,068, 10) | 800 | the same model | 493,886, all finite |
 

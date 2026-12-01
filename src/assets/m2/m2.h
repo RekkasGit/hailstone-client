@@ -339,8 +339,8 @@ std::size_t m2_batch_uv_set(const M2Model& model, const M2Skin::Batch& batch);
 // has a track of more than one key, or one under such a bone. A held item's still mesh is drawn unposed, so such a
 // batch is drawn with its particles as an effect instead (Hailstone's split, docs/m2wmo.md "Item models").
 bool m2_posed_batch(const M2Model& model, const M2Skin& skin, const M2Skin::Batch& batch);
-// Whether a held item's M2 has parts for that effect: a particle emitter, or a posed batch whose texture is a file
-// (one on the replaceable texture, the item's own, stays in the still mesh).
+// Whether a held item's M2 has parts for that effect: a particle emitter, a ribbon, or a posed batch whose texture is
+// a file (one on the replaceable texture, the item's own, stays in the still mesh).
 bool m2_has_item_effects(const M2Model& model, const M2Skin& skin);
 // The colour, transparency and texture motion of `batch` of `model` as a material animation (assets::Material), its
 // first sequence looping on the scene's clock and its global sequences on theirs; null when the batch has no colour,

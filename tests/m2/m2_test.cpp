@@ -1625,7 +1625,7 @@ TEST_CASE("M2: a real archive folder's animation reads and poses in each sequenc
 // HAILSTONE_MPQ_DIR: every model's particle emitters and ribbons read, and each emitter runs for three seconds of its
 // first sequence (its .anim read when it has one), 30 frames a second, every particle's look finite. What does not
 // read fails the test. HAILSTONE_M2_SAMPLE=<n>: n models, spread over the list.
-TEST_CASE("M2: a real archive folder's particle emitters read and run") {
+TEST_CASE("M2: a real archive folder's particle emitters and ribbons read and run") {
     const char* env = std::getenv("HAILSTONE_MPQ_DIR");
     if (!env || !*env) {
         MESSAGE("HAILSTONE_MPQ_DIR is not set: skipped");
@@ -1644,7 +1644,7 @@ TEST_CASE("M2: a real archive folder's particle emitters read and run") {
         sample = std::max<std::size_t>(1, std::strtoul(s, nullptr, 10));
     const std::size_t step = std::max<std::size_t>(1, names.size() / sample);
     std::size_t models = 0, with = 0, emitters = 0, ribbons = 0, ran = 0, live = 0, looks = 0, bad = 0;
-    std::size_t peak = 0, burst = 0, model_particles = 0, children = 0;
+    std::size_t peak = 0, burst = 0, model_particles = 0, children = 0, ribbon_edges = 0, ribbons_live = 0;
     std::map<int, std::size_t> types, blends;
     std::string first_bad;
     std::map<std::string, std::pair<std::size_t, std::string>> refused;
@@ -1694,6 +1694,25 @@ TEST_CASE("M2: a real archive folder's particle emitters read and run") {
                 if (!finite && bad++ == 0) first_bad = names[i] + " emitter " + std::to_string(e);
             }
         }
+        for (std::size_t r = 0; r < model->ribbons.size(); ++r) {
+            M2RibbonRun run(*model, r);
+            for (int f = 0; f < 90; ++f) {
+                const auto t = static_cast<std::uint32_t>(f * 1000 / 30);
+                const auto pose = m2_pose(*model, 0, t % duration, t);
+                // Moving, as a swung weapon's point would.
+                const glm::mat4 moved = glm::translate(glm::mat4(1.0f), glm::vec3(0.1f * static_cast<float>(f), 0, 0));
+                run.update(1.0f / 30.0f, 0, t % duration, t, moved * m2_ribbon_matrix(model->ribbons[r], pose));
+            }
+            const auto strip = run.strip();
+            ribbon_edges += strip.size();
+            ribbons_live += !strip.empty();
+            for (const M2RibbonEdge& e : strip) {
+                const bool finite = std::isfinite(e.below.x) && std::isfinite(e.below.y) && std::isfinite(e.below.z) &&
+                                    std::isfinite(e.above.x) && std::isfinite(e.above.y) &&
+                                    std::isfinite(e.above.z) && std::isfinite(e.color.a);
+                if (!finite && bad++ == 0) first_bad = names[i] + " ribbon " + std::to_string(r);
+            }
+        }
     }
     MESSAGE(models << " models, " << with << " with emitters or ribbons: " << emitters << " emitters, " << ribbons
                    << " ribbons; " << burst << " bursts, " << model_particles << " drawing models, " << children
@@ -1701,7 +1720,8 @@ TEST_CASE("M2: a real archive folder's particle emitters read and run") {
     for (const auto& [t, n] : types) MESSAGE("emitter type " << t << ": " << n);
     for (const auto& [b, n] : blends) MESSAGE("blend " << b << ": " << n);
     MESSAGE(ran << " run 3 s: " << live << " particles live at the end (" << peak << " at most), " << looks
-                << " shown; " << bad << " not finite" << (first_bad.empty() ? "" : ", the first " + first_bad));
+                << " shown; " << ribbons_live << " ribbons with " << ribbon_edges << " edges at the end; " << bad
+                << " not finite" << (first_bad.empty() ? "" : ", the first " + first_bad));
     for (const auto& [why, seen] : refused)
         FAIL_CHECK("refused " << seen.first << ": " << why << " (" << seen.second << ")");
     CHECK(bad == 0);
@@ -2342,4 +2362,123 @@ TEST_CASE("M2: the texture pack's m2/assets.txt names the archive folder") {
     CHECK(pack_archives() == one); // kept while the pack is
     texture_overrides().set_folder({});
     CHECK_FALSE(pack_archives());
+}
+
+TEST_CASE("M2: a ribbon leaves edges behind its moving point, ages them and drops them past their lifetime") {
+    M2Model m;
+    M2Ribbon r;
+    r.edges_per_second = 10.0f;
+    r.edge_lifetime = 1.0f;
+    r.rows = 2;
+    r.cols = 2;
+    m.ribbons.push_back(r);
+    M2RibbonRun run(m, 0);
+    CHECK(run.strip().empty());
+    CHECK(run.u0() == 0.0f);
+    CHECK(run.u_span() == 0.5f);
+    CHECK(run.v_span() == 0.5f);
+
+    // The point moves along x at a unit a second; its y axis is up, so each edge runs from y -10 to y +10 (the
+    // heights' rest values, their tracks having no keys).
+    auto at = [](float x) { return glm::translate(glm::mat4(1.0f), glm::vec3(x, 0, 0)); };
+    run.update(0.1f, 0, 0, 0, at(0.0f));
+    auto strip = run.strip();
+    REQUIRE(strip.size() == 2); // the first step is an edge's time: one edge, and the newest at the point
+    CHECK(strip[0].below.y == doctest::Approx(-10.0f));
+    CHECK(strip[0].above.y == doctest::Approx(10.0f));
+    CHECK(strip[1].age == 0.0f);
+
+    float x = 0.0f;
+    for (int i = 0; i < 20; ++i) {
+        x += 0.1f;
+        run.update(0.1f, 0, 0, 0, at(x));
+    }
+    strip = run.strip();
+    // A lifetime's edges at ten a second, room for no more than its 12.
+    CHECK(strip.size() >= 10);
+    CHECK(strip.size() <= 12);
+    CHECK(strip.back().below.x == doctest::Approx(x));
+    for (std::size_t i = 0; i + 1 < strip.size(); ++i) {
+        CHECK(strip[i].age <= 1.0f);
+        CHECK(strip[i].age >= strip[i + 1].age);     // oldest first
+        CHECK(strip[i].below.x <= strip[i + 1].below.x + 1e-4f); // left behind
+    }
+    // An edge's place is where the point was when it was left: about its age back.
+    const auto& mid = strip[strip.size() / 2];
+    CHECK(mid.below.x == doctest::Approx(x - mid.age).epsilon(0.05));
+
+    // Off: no more edges; those left are gone after their lifetime.
+    run.set_emitting(false);
+    for (int i = 0; i < 12; ++i) run.update(0.1f, 0, 0, 0, at(x));
+    CHECK(run.strip().empty());
+}
+
+TEST_CASE("M2: a ribbon's edges fall with its gravity, and a hidden ribbon leaves none") {
+    M2Model m;
+    M2Ribbon r;
+    r.edges_per_second = 20.0f;
+    r.edge_lifetime = 1.0f;
+    r.gravity = -2.0f;
+    m.ribbons.push_back(r);
+    M2RibbonRun run(m, 0);
+    for (int i = 0; i < 10; ++i) run.update(0.05f, 0, 0, 0, glm::mat4(1.0f));
+    auto strip = run.strip();
+    REQUIRE(strip.size() > 2);
+    // About gravity times its age squared below where it was left; the newest, at the point, does not fall.
+    const float age = strip.front().age;
+    CHECK(age > 0.3f);
+    CHECK(strip.front().below.z < 0.0f);
+    CHECK(strip.front().below.z == doctest::Approx(-2.0f * age * age).epsilon(0.1));
+    CHECK(strip.back().below.z == doctest::Approx(0.0f));
+    CHECK(strip.front().above.z - strip.front().below.z == doctest::Approx(0.0f));
+
+    // Its visibility track at 0: it leaves no edges.
+    M2Model hidden = m;
+    auto& v = hidden.ribbons[0].visibility;
+    v.sequences.resize(1);
+    v.sequences[0].times = {0};
+    v.sequences[0].values = {0.0f};
+    v.sequences[0].loaded = true;
+    v.sequences[0].time_count = v.sequences[0].value_count = 1;
+    M2RibbonRun none(hidden, 0);
+    for (int i = 0; i < 10; ++i) none.update(0.05f, 0, 0, 0, glm::mat4(1.0f));
+    CHECK(none.strip().empty());
+}
+
+TEST_CASE("M2 effects: a model's ribbon is drawn as triangles of its texture, a held item's too") {
+    auto m = std::make_shared<M2Model>();
+    m->textures.push_back({0, 0, "Spells\\Ribbon_Test.blp"});
+    m->textures.push_back({2, 0, ""}); // the item's own: not drawn on a ribbon
+    m->materials.push_back({0, 4});
+    M2Ribbon r;
+    r.edges_per_second = 10.0f;
+    r.edge_lifetime = 1.0f;
+    r.textures = {0, 1};
+    r.materials = {0, 0};
+    m->ribbons.push_back(r);
+    CHECK(m2_has_item_effects(*m, M2Skin{}));
+
+    for (const bool item_parts : {false, true}) {
+        auto run = game::make_m2_effect(m, nullptr, 1.0f, -1.0f, item_parts);
+        REQUIRE(run);
+        for (int i = 0; i < 5; ++i)
+            run->update(0.1f, glm::translate(glm::mat4(1.0f), glm::vec3(0.1f * static_cast<float>(i), 0, 0)));
+        std::vector<game::EffectLayer> layers;
+        run->layers(layers);
+        REQUIRE(layers.size() == 1);
+        CHECK(layers[0].texture == "spells\\ribbon_test.blp");
+        CHECK(layers[0].additive);
+        CHECK(layers[0].wrap == 0);
+        REQUIRE(layers[0].triangles.size() >= 12);
+        CHECK(layers[0].triangles.size() % 6 == 0);
+        // Its texture runs from u 0 at the point back along its age; v from 0 below to 1 above.
+        float u_max = 0.0f;
+        for (const auto& c : layers[0].triangles) {
+            CHECK(c.uv.y >= 0.0f);
+            CHECK(c.uv.y <= 1.0f);
+            u_max = std::max(u_max, c.uv.x);
+        }
+        CHECK(u_max > 0.2f);
+        CHECK(u_max <= 1.0f);
+    }
 }

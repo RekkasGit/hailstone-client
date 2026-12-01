@@ -75,6 +75,8 @@ public:
         runs_.reserve(model_->particle_emitters.size());
         for (std::size_t i = 0; i < model_->particle_emitters.size(); ++i)
             runs_.emplace_back(*model_, i, static_cast<std::uint32_t>(i * 2654435761u + 1));
+        ribbons_.reserve(model_->ribbons.size());
+        for (std::size_t i = 0; i < model_->ribbons.size(); ++i) ribbons_.emplace_back(*model_, i);
     }
 
     bool update(float dt, const glm::mat4& world) override {
@@ -104,6 +106,11 @@ public:
             run.update(dt, 0, in_sequence, t, placed * assets::m2_emitter_matrix(run.emitter(), pose));
             live = live || !run.particles().empty();
         }
+        for (auto& ribbon : ribbons_) {
+            ribbon.set_emitting(age_ < seconds_);
+            ribbon.update(dt, 0, in_sequence, t, placed * assets::m2_ribbon_matrix(ribbon.ribbon(), pose));
+            live = live || !ribbon.strip().empty();
+        }
         // Done once it no longer emits and its last particle is gone (or long after, whatever lives on).
         return age_ < seconds_ || (live && age_ < seconds_ + 30.0);
     }
@@ -112,6 +119,7 @@ public:
 
     void layers(std::vector<EffectLayer>& out) const override {
         mesh_layers(out);
+        ribbon_layers(out);
         // The layer's index in `out` (not a reference: adding another moves them).
         auto layer_for = [&](const std::string& texture, glm::uvec2 grid, bool additive, bool streak) {
             for (std::size_t i = 0; i < out.size(); ++i) {
@@ -182,6 +190,55 @@ public:
     }
 
 private:
+    // The ribbons as triangles, two an edge to the next (the client's strip, CRibbonEmitter::Render @0x00980B70),
+    // drawn once for each of its textures with its material's blend; a texture that is not a file, or a modulating
+    // blend (5 and 6, not drawn yet), is left out. Each triangle takes the colour of the older edge it starts at (the
+    // client blends the two edges' colours across it).
+    void ribbon_layers(std::vector<EffectLayer>& out) const {
+        const M2Model& m = *model_;
+        for (const assets::M2RibbonRun& run : ribbons_) {
+            const std::vector<assets::M2RibbonEdge> strip = run.strip();
+            if (strip.size() < 2) continue;
+            const assets::M2Ribbon& r = run.ribbon();
+            for (std::size_t j = 0; j < r.textures.size(); ++j) {
+                const std::uint16_t texture = r.textures[j];
+                if (texture >= m.textures.size() || m.textures[texture].type != 0 || m.textures[texture].file.empty())
+                    continue;
+                const std::uint16_t material = j < r.materials.size() ? r.materials[j] : 0;
+                const std::uint16_t blend = material < m.materials.size() ? m.materials[material].blend : 0;
+                if (blend >= 5) continue;
+                const std::string name = lower(m.textures[texture].file);
+                const bool additive = blend == 3 || blend == 4;
+                EffectLayer* layer = nullptr;
+                for (EffectLayer& l : out)
+                    if (!l.triangles.empty() && l.texture == name && l.additive == additive && l.wrap == 0) layer = &l;
+                if (!layer) {
+                    layer = &out.emplace_back();
+                    layer->texture = name;
+                    layer->additive = additive;
+                }
+                // u from the cell's start at the point on over the edge lifetime; v across, below to above.
+                const float per_second = run.u_span() / run.edge_lifetime();
+                auto corner = [&](const assets::M2RibbonEdge& e, bool above, const glm::vec4& color) {
+                    EffectVertex v;
+                    v.position = above ? e.above : e.below;
+                    v.uv = glm::vec2(run.u0() + e.age * per_second, run.v0() + (above ? run.v_span() : 0.0f));
+                    v.color = color;
+                    return v;
+                };
+                for (std::size_t i = 0; i + 1 < strip.size(); ++i) {
+                    const assets::M2RibbonEdge& a = strip[i];
+                    const assets::M2RibbonEdge& b = strip[i + 1];
+                    if (a.color.a < 0.0001f) continue;
+                    const EffectVertex quad[6] = {corner(a, false, a.color), corner(a, true, a.color),
+                                                  corner(b, false, a.color), corner(a, true, a.color),
+                                                  corner(b, true, a.color),  corner(b, false, a.color)};
+                    layer->triangles.insert(layer->triangles.end(), quad, quad + 6);
+                }
+            }
+        }
+    }
+
     // The model's batches as triangles: each drawn batch's texture (its first), blend, colour and alpha
     // (m2_batch_color) and texture coordinates (m2_batch_uv_transform) as the sequence stands now. A batch whose
     // texture is not a file, or that modulates (blends 5 and 6, not drawn yet), is left out.
@@ -245,6 +302,7 @@ private:
     std::uint32_t time_ = 0, in_sequence_ = 0;
     std::vector<glm::vec3> posed_; // the model's vertices in the world, this frame
     std::vector<assets::M2EmitterRun> runs_;
+    std::vector<assets::M2RibbonRun> ribbons_;
 };
 
 // The pack's m2/ folder and spells.txt, and the models read, made again each time the pack is set.
@@ -327,8 +385,8 @@ Index::Loaded model_of(Index& index, const std::string& name) {
                 }
             if (!skin_why.empty()) log::info("M2 effect {}: its mesh is not drawn: {}", name, skin_why);
             out.model = std::make_shared<const M2Model>(std::move(*m));
-            log::info("M2 effect {}: {} emitters, {} batches", name, out.model->particle_emitters.size(),
-                      out.skin ? out.skin->batches.size() : 0);
+            log::info("M2 effect {}: {} emitters, {} ribbons, {} batches", name, out.model->particle_emitters.size(),
+                      out.model->ribbons.size(), out.skin ? out.skin->batches.size() : 0);
         }
     }
     if (!out.model) log::warn("M2 effect {}: {}", name, why);
@@ -408,9 +466,9 @@ std::vector<M2EffectEntry> parse_m2_effects(std::string_view text, std::vector<s
 std::unique_ptr<EffectRun> make_m2_effect(std::shared_ptr<const assets::M2Model> model,
                                           std::shared_ptr<const assets::M2Skin> skin, float scale, float seconds,
                                           bool item_parts) {
-    if (!model || (model->particle_emitters.empty() && (!skin || skin->batches.empty()))) return nullptr;
-    if (item_parts && !(skin ? assets::m2_has_item_effects(*model, *skin) : !model->particle_emitters.empty()))
-        return nullptr;
+    const bool runs = !model || !model->particle_emitters.empty() || !model->ribbons.empty();
+    if (!model || (!runs && (!skin || skin->batches.empty()))) return nullptr;
+    if (item_parts && !(skin ? assets::m2_has_item_effects(*model, *skin) : runs)) return nullptr;
     return std::make_unique<M2EffectRun>(std::move(model), std::move(skin), scale, seconds, item_parts);
 }
 

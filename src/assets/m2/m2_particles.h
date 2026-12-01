@@ -7,10 +7,13 @@
 // emitter scatters its particles differently here.
 //
 // Not done yet: spline emitters (type 3) emit nothing; particles drawn as models, child emitters, ground projection,
-// the burst offset, follow scaling and fewer particles with distance are left out; ribbons are read only.
+// the burst offset, follow scaling and fewer particles with distance are left out.
+//
+// Ribbons run too (M2RibbonRun): a strip of edges left behind a moving point, as the client's CRibbonEmitter does.
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <span>
 #include <vector>
@@ -90,6 +93,75 @@ private:
     glm::mat4 to_world_{1.0f};
     glm::vec3 last_origin_{0.0f}, velocity_{0.0f}; // the emitter's place last frame and its velocity
     bool placed_ = false;
+};
+
+// One edge across a ribbon, in the world: from `below` to `above`.
+struct M2RibbonEdge {
+    glm::vec3 below{0.0f}, above{0.0f};
+    glm::vec4 color{1.0f}; // 0..1, as it was when the edge was left
+    float age = 0.0f;      // s
+};
+
+// The matrix of ribbon `r` of `model`: its bone's (from m2_pose) moved to its place, as CM2Model::AnimateMT places a
+// ribbon. Model space; times the model's place in the world for the world.
+glm::mat4 m2_ribbon_matrix(const M2Ribbon& r, const std::vector<glm::mat4>& bones);
+
+// A ribbon emitter run over time, as the 3.3.5a client's CRibbonEmitter (Update @0x00980090) and CM2Model::AnimateMT's
+// ribbon pass do. Each frame it takes its tracks' values, then leaves edges across its path, so many a second, each
+// from `height_below` under its point to `height_above` over it along the point's y axis; the edges left this frame
+// lie on a curve from the point's place last frame to this one's, along its z axis. Edges age, fall with its gravity
+// and are dropped past its edge lifetime. The newest edge is always at the point: the strip runs from the oldest edge
+// on to it.
+class M2RibbonRun {
+public:
+    // Ribbon `index` of `model`, which must outlive the run.
+    M2RibbonRun(const M2Model& model, std::size_t index);
+
+    // Advances `dt` s: the ribbon's tracks at `time` ms into sequence `sequence` (global sequences at `global_time`),
+    // `ribbon_to_world` its point's matrix in the world now (m2_ribbon_matrix times the model's place).
+    void update(float dt, std::size_t sequence, std::uint32_t time, std::uint32_t global_time,
+                const glm::mat4& ribbon_to_world);
+
+    // Off: it leaves no more edges (those left age on), as when the effect it belongs to ends. On by default.
+    void set_emitting(bool on);
+
+    // The edges, oldest first, then the newest at the point; empty when it has none left (the client draws nothing
+    // then, CRibbonEmitter::IsDead).
+    std::vector<M2RibbonEdge> strip() const;
+    // An edge's texture coordinates: u from `u0` at the point on by `u_span` over its edge lifetime (its texture
+    // cell's width), v from `v0` at its below side to `v0` + `v_span` at its above side: the texture cell its slot
+    // track names, of the texture's rows and columns.
+    float u0() const { return cell_u0_; }
+    float u_span() const { return cell_u_; }
+    float v0() const { return cell_v0_; }
+    float v_span() const { return cell_v_; }
+    float edge_lifetime() const { return lifetime_; }
+    const M2Ribbon& ribbon() const { return *ribbon_; }
+
+private:
+    struct Frame {
+        glm::vec3 position{0.0f}, up{0.0f}, along{0.0f};
+    };
+    // The edge at `t` (0: last frame's place, 1: this one's) on the curve between them.
+    M2RibbonEdge edge_at(float t) const;
+    void set_slot(std::uint32_t slot);
+
+    const M2Model* model_;
+    const M2Ribbon* ribbon_;
+    float per_second_ = 0.0f, lifetime_ = 0.25f;
+    std::size_t capacity_ = 2; // edges kept at most, the newest included
+    std::deque<M2RibbonEdge> edges_; // oldest first; the newest, at the point, is head_
+    M2RibbonEdge head_;
+    // The tracks' values, kept while a track has no keys (the client sets only what is animated).
+    glm::vec3 color_{1.0f};
+    float alpha_ = 1.0f, above_ = 10.0f, below_ = 10.0f, visibility_ = 1.0f;
+    std::uint32_t slot_ = 0;
+    float cell_u0_ = 0.0f, cell_v0_ = 0.0f, cell_u_ = 1.0f, cell_v_ = 1.0f;
+    float fraction_ = 0.0f; // edges owed, a fraction of one carried to the next frame
+    bool placed_ = false;   // the point has a place of last frame
+    bool started_ = false;  // past its first update
+    bool emitting_ = true;
+    Frame last_, now_;
 };
 
 } // namespace hailstone::assets

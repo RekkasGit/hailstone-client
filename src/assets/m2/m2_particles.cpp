@@ -5,8 +5,8 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
-// How an emitter runs: checked against a reconstruction of the 3.3.5a client (docs/formats/m2.md "Particles",
-// THIRD_PARTY.md), as reference only. Knowledge only; none of its code is copied.
+// How an emitter and a ribbon run: checked against a reconstruction of the 3.3.5a client (docs/formats/m2.md
+// "Particles", THIRD_PARTY.md), as reference only. Knowledge only; none of its code is copied.
 
 namespace hailstone::assets {
 
@@ -277,6 +277,134 @@ std::optional<M2ParticleLook> M2EmitterRun::look(const M2Particle& p) const {
         out.position = p.position;
         out.velocity = p.velocity;
     }
+    return out;
+}
+
+glm::mat4 m2_ribbon_matrix(const M2Ribbon& r, const std::vector<glm::mat4>& bones) {
+    const glm::mat4 bone = r.bone < bones.size() ? bones[r.bone] : glm::mat4(1.0f);
+    return bone * glm::translate(glm::mat4(1.0f), r.position);
+}
+
+M2RibbonRun::M2RibbonRun(const M2Model& model, std::size_t index)
+    : model_(&model), ribbon_(&model.ribbons.at(index)) {
+    // CRibbonEmitter::Initialize @0x009808A0: whole edges a second, a lifetime of at least a quarter of a second, and
+    // room for the edges of a lifetime and two more.
+    const float per_second = ribbon_->edges_per_second;
+    per_second_ = std::isfinite(per_second) ? std::ceil(std::max(per_second, 0.0f)) : 0.0f;
+    lifetime_ = std::isfinite(ribbon_->edge_lifetime) ? std::max(ribbon_->edge_lifetime, 0.25f) : 0.25f;
+    constexpr float kMostEdges = 4096.0f;
+    capacity_ = static_cast<std::size_t>(std::min(std::ceil(per_second_ * lifetime_) + 2.0f, kMostEdges));
+    set_slot(0);
+}
+
+void M2RibbonRun::set_emitting(bool on) {
+    emitting_ = on;
+    if (!on) placed_ = false; // as SetUserEnabled: started again from where the point is
+}
+
+void M2RibbonRun::set_slot(std::uint32_t slot) {
+    // ConvertTexSlotToTexCoords @0x0097F510: the slot's cell, row by row, of the whole texture.
+    const std::uint32_t cols = std::max<std::uint32_t>(ribbon_->cols, 1);
+    const std::uint32_t rows = std::max<std::uint32_t>(ribbon_->rows, 1);
+    slot_ = slot;
+    cell_u_ = 1.0f / static_cast<float>(cols);
+    cell_v_ = 1.0f / static_cast<float>(rows);
+    cell_u0_ = static_cast<float>(slot % cols) * cell_u_;
+    cell_v0_ = static_cast<float>(slot / cols) * cell_v_;
+}
+
+M2RibbonEdge M2RibbonRun::edge_at(float t) const {
+    // InterpEdge @0x0097FEF0 with InitInterpDeltas @0x0097F700: each side runs from last frame's end to this one's,
+    // bent along the point's z axis at both ends by the distance moved.
+    const float s = 1.0f - t;
+    const float distance = glm::length(now_.position - last_.position);
+    const glm::vec3 start_tangent = last_.along * distance, end_tangent = now_.along * distance;
+    auto side = [&](const glm::vec3& start, const glm::vec3& end) {
+        return (end - s * end_tangent) * t + (start + t * start_tangent) * s;
+    };
+    M2RibbonEdge e;
+    e.below = side(last_.position - last_.up * below_, now_.position - now_.up * below_);
+    e.above = side(last_.position + last_.up * above_, now_.position + now_.up * above_);
+    e.color = glm::vec4(color_, alpha_);
+    return e;
+}
+
+void M2RibbonRun::update(float dt, std::size_t sequence, std::uint32_t time, std::uint32_t global_time,
+                         const glm::mat4& ribbon_to_world) {
+    const M2Ribbon& r = *ribbon_;
+    // The tracks (CM2Model::AnimateMT): a track without keys keeps the value it had.
+    color_ = m2_sample(r.color, *model_, sequence, time, global_time, color_);
+    alpha_ = m2_sample(r.alpha, *model_, sequence, time, global_time, alpha_);
+    above_ = m2_sample(r.height_above, *model_, sequence, time, global_time, above_);
+    below_ = m2_sample(r.height_below, *model_, sequence, time, global_time, below_);
+    const float slot = m2_sample(r.texture_slot, *model_, sequence, time, global_time, static_cast<float>(slot_));
+    if (std::isfinite(slot) && slot >= 0.0f && static_cast<std::uint32_t>(slot) != slot_)
+        set_slot(static_cast<std::uint32_t>(slot));
+    visibility_ = m2_sample(r.visibility, *model_, sequence, time, global_time, visibility_);
+    const bool shown = visibility_ != 0.0f;
+    if (!shown) placed_ = false; // SetDataEnabled(0): started again from where the point is
+
+    // SetPos @0x0097F940: the point's place, its y axis (up) and its z axis (along), unnormalised, as the matrix has
+    // them.
+    if (shown && emitting_) {
+        Frame f;
+        f.position = glm::vec3(ribbon_to_world[3]);
+        f.up = glm::vec3(ribbon_to_world[1]);
+        f.along = glm::vec3(ribbon_to_world[2]);
+        if (placed_) {
+            last_ = now_;
+        } else {
+            last_ = f;
+            fraction_ = 0.0f;
+            placed_ = true;
+        }
+        now_ = f;
+    }
+
+    // Update @0x00980090. The first update steps one edge's time, not the frame's.
+    float step = dt;
+    if (!started_ && per_second_ > 0.0f) step = 1.0f / per_second_ + 0.0001f;
+    started_ = true;
+    if (!(step >= 0.0f)) step = 0.0f;
+    step = std::min(step, lifetime_);
+
+    while (!edges_.empty() && edges_.front().age + step > lifetime_) edges_.pop_front();
+
+    if (shown && emitting_ && placed_) {
+        const float owed = step * per_second_ + fraction_;
+        if (owed >= 1.0f) {
+            // The edges left this frame, evenly between last frame's place and this one's, each as old as the time
+            // since it passed.
+            const float span = owed - fraction_;
+            const auto count = static_cast<std::size_t>(std::floor(owed));
+            for (std::size_t k = 1; k <= count; ++k) {
+                const float t = (static_cast<float>(k) - fraction_) / span;
+                M2RibbonEdge e = edge_at(t);
+                e.age = -t * step; // aged by `step` below
+                edges_.push_back(e);
+                if (edges_.size() + 1 > capacity_) edges_.pop_front();
+            }
+        }
+        fraction_ = owed - std::floor(owed);
+        head_ = edge_at(1.0f);
+        head_.age = 0.0f;
+    }
+
+    // The edges fall with gravity and age (the newest, at the point, does neither).
+    for (M2RibbonEdge& e : edges_) {
+        const float drop = (e.age * 2.0f + step) * r.gravity * step;
+        e.below.z += drop;
+        e.above.z += drop;
+        e.age += step;
+    }
+}
+
+std::vector<M2RibbonEdge> M2RibbonRun::strip() const {
+    std::vector<M2RibbonEdge> out;
+    if (edges_.empty()) return out;
+    out.reserve(edges_.size() + 1);
+    out.assign(edges_.begin(), edges_.end());
+    out.push_back(head_);
     return out;
 }
 
