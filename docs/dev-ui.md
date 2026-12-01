@@ -204,6 +204,59 @@ traceback shows the library as a function defined at line 1 rather than as a mai
 
 A server or `hailstone.ini` that names `classic` (the removed Classic UI) gets Modern (`ui::find_ui_pack`).
 
+### Lua UI performance
+
+Lua windows draw on the frame's time budget, and what they allocate is work for the collector on later frames
+([Lua garbage collection](#lua-garbage-collection)). Read this section before designing, editing or reviewing a Lua
+window or its native draw or bridge path. It is the one place these rules are written down; AGENTS.md and
+CONTRIBUTING.md link here.
+
+**Where the work goes.**
+
+- Back new built-in Lua windows with a shared C++ view. Expose the view and its actions through the existing
+  [`hs.UI` API](ui-api.md#adding-a-new-client-feature). Keep authoritative state and bulk filtering, sorting, formatting
+  and expensive drawing in C++. Let Lua handle layout, styling and input for each pack. Both packs use
+  `hs.UI.map.DrawMinimap` for the map drawing and supply their own controls.
+- Refresh derived data when its inputs change. Reuse native buffers and Lua tables across frames. Use a revision-aware
+  read when the API provides one, or pass retained storage to APIs such as [`hs.UI.chat.Windows(into)`](ui-api.md#chat-tabs-and-windows).
+  Its next fill may overwrite the same records. Keep caches scoped to their owner and invalidate them when the owning
+  window, character session or other source of the data changes.
+- When a window reads native data every frame, prefer native scalars, revision checks or caller-owned records. A native
+  function that builds a fresh Lua table or pushes a long string on each call still adds collector work.
+
+**Steady-state frames.**
+
+- Aim for zero avoidable allocations and minimal work on warmed frames with unchanged inputs, in Lua and C++, and for
+  none at all in hidden callbacks. Keep visible idle draws close to their baseline.
+- Check visibility before building view data, and skip draw-only preparation for hidden windows.
+- Cache labels and formatted text until their displayed values change. Reuse Lua records and draw options, and update
+  static layout data only when its settings, contents or dimensions change.
+- Keep temporary tables, closures, repeated bridge calls and full-list copies out of per-frame loops. Clip long lists so
+  work follows visible rows.
+
+**Measuring.**
+
+- Measure after warm-up with the window closed, with the default HUD visible and with a representative active layout.
+  Measure an open editor separately from the gameplay HUD it configures. Check Modern and Gamepad wherever both have the
+  path, and compare the same inputs and settings before and after.
+- Read the window's `KB/frame` and section time under **Frame sections** in [`/perf`](#the-performance-window), or sample
+  `LuaUi::allocated_bytes()` over repeated draws in a headless UI test. `KB/frame` measures Lua allocation only: profile
+  native allocations where the C++ path changes, and use `--bench` for p95 and p99 frame time when a change can affect
+  FPS. Check `Lua GC major` separately when looking into pauses.
+- For especially hot windows, add a focused allocation regression test when the window can be drawn deterministically
+  ([`tests/lua_gc_test.cpp`](../tests/lua_gc_test.cpp)). Draw the real window through its pack, warm it, clear the
+  counters and sample a fixed number of frames. Confirm that the intended window drew and assert a Lua allocation budget.
+
+**Review evidence.** A pull request that adds a window or changes a per-frame path gives:
+
+- the C++ view's owner, the signals that refresh its derived data and the buffers or records it reuses;
+- warmed per-window `KB/frame` and draw time for stable frames and representative updates, before and after (the
+  absolute numbers for a window without a baseline), and any recurring allocation left with the work that needs it;
+- any measurement that could not be made, the reason and the setup needed to make it.
+
+Reviewers check these numbers before approving. A blocked measurement stays open for the maintainer to settle before
+merge.
+
 ### Modern look and palettes
 
 `ui/modern` is a modern HUD over the same `hs.*` answers and clicks, with no game UI art (`game_art=icons`): translucent rounded panels, eased bars with a trail for lost health, icon tiles. Colours and drawing pieces are in `lib/theme.lua`; `lib/style.lua` restyles ImGui's own pieces through `ui.Col` / `ui.StyleVar`, skipping names the client lacks.
@@ -1104,17 +1157,7 @@ The Lua UI's collector runs in generational mode; `LuaUi::frame`'s first collect
 
 This replaced an incremental collector whose catch-up paused frames up to 40 ms.
 
-When adding or changing a Lua window, measure its allocation after warm-up with the window closed,
-with the default HUD visible, and with a representative active layout. Measure an open editor separately
-from the gameplay HUD it configures. Use the Performance window's per-window allocation rows or sample
-`LuaUi::allocated_bytes()` over repeated draws in a headless UI test. Check `Lua GC major` separately
-when investigating pauses.
-
-Aim for zero steady-state allocations in hidden callbacks and keep visible idle draws close to their baseline.
-Check visibility before building view data, reuse Lua records and draw options, and update static layout data when
-its settings, contents, or dimensions change. Prefer native scalars, revision checks, or caller-owned records
-when a Lua window reads native data every frame. A native function that constructs a fresh Lua table or pushes a
-long string on each call still adds collector work.
+How to keep a Lua window's allocation down and measure it is in [Lua UI performance](#lua-ui-performance).
 
 #### Settings
 
