@@ -5,16 +5,16 @@ if modern.playerCast then return modern.playerCast end
 local API = hs.UI
 local T = dofile("lib/theme.lua")
 local UF = dofile("lib/unit_frames.lua")
-local C = T.color
 local M = { window = "CastingWindow" }
 local HAS_PULSING = API.Supports and API.Supports("character", "PulsingSong")
-local at, state
+local at
+local state = {}
 
 function M.State()
   local frame = ui.GetFrameCount()
   if at == frame then return state end
   local casting = API.windows.Shown(M.window)
-  state = { casting = casting, fraction = 0 }
+  state.casting, state.fraction, state.name, state.remaining, state.pulsing = casting, 0, nil, nil, nil
   if casting then
     local left, _, raw = API.character.Gauge(7)
     if left and raw ~= -1 then state.fraction = 1 - left end
@@ -29,12 +29,15 @@ function M.State()
   return state
 end
 
-function M.Shown(cfg, cast, arrange)
-  if arrange then return true end
+function M.Visible(cfg, cast)
   local mode = cfg.castMode
-  return UF.Allowed(cfg) and mode ~= "Never" and
-    (cast.casting or (cfg.showPulsingSongs and cast.pulsing) or mode == "Always" or
+  return mode ~= "Never" and
+    (cast.casting or (cfg.showPulsingSongs and cast.pulsing ~= nil) or mode == "Always" or
       (mode == "Stock" and T.Setting("player.alwaysShowCastBar") == "1"))
+end
+
+function M.Shown(cfg, cast, arrange)
+  return arrange or (UF.Allowed(cfg) and M.Visible(cfg, cast))
 end
 
 function M.Layout(cfg, cast, width)

@@ -826,22 +826,78 @@ assert(preview and preview.bars.health and preview.bars.rage == nil, "the previe
     for (const std::string& failure : run_modern(check)) CHECK_MESSAGE(false, failure);
 }
 
-// Show pulsing bard songs (a Hailstone extension) on a customised Player or Cast starts from the stock Player menu's
-// setting and follows it, until the manager sets it for that frame.
 TEST_CASE("UI modern unit frames: the pulsing bard songs toggle starts from the stock setting") {
     const char* check = R"lua(
 local F = dofile("lib/unit_frames.lua")
 settings["player.showPulsingSongs"] = "1"
-assert(F.Edit("Player", "showXp", false) and F.Edit("Cast", "castMode", "Always"))
-assert(F.Get("Player").showPulsingSongs == true and F.Get("Cast").showPulsingSongs == true, "starts from the menu")
+assert(F.Preview("Cast").showPulsingSongs == true, "Cast starts from the legacy setting")
 frame = frame + 1
 settings["player.showPulsingSongs"] = "0"
-assert(F.Get("Player").showPulsingSongs == false, "follows the menu while unset")
+assert(F.Preview("Cast").showPulsingSongs == false, "Cast follows the legacy setting while unset")
 assert(F.Edit("Cast", "showPulsingSongs", false), "an explicit choice is kept")
+assert(F.Edit("Cast", "castMode", "Always"))
 frame = frame + 1
 settings["player.showPulsingSongs"] = "1"
-assert(F.Get("Player").showPulsingSongs == true and F.Get("Cast").showPulsingSongs == false,
-  "a choice made in the manager sticks, even one that matched the menu")
+local cast = F.Preview("Cast")
+assert(cast.castMode == "Always" and cast.showPulsingSongs == false,
+  "a choice made in the manager sticks, even one that matched the legacy setting")
+assert(F.IsStock("Cast") and F.Get("Cast") == nil, "visibility edits keep the stock cast appearance")
+)lua";
+    for (const std::string& failure : run_modern(check)) CHECK_MESSAGE(false, failure);
+}
+
+TEST_CASE("UI modern unit frames: legacy Player cast choices save under Cast") {
+    const char* check = R"lua(
+local storage = "hud.unitFrames.v2"
+local original = "2:Player;Combat Strip;castMode=Always;showPulsingSongs=true;showXp=false;|Cast;Combat Strip;"
+settings[storage] = original
+ui.FlushSettings = function() return true end
+local F = dofile("lib/unit_frames.lua")
+F.BeginDraft()
+local cast = F.Get("Cast")
+assert(cast.castMode == "Always" and cast.showPulsingSongs == true, "the attached Cast uses both saved Player choices")
+assert(F.Value("Player", "castMode") == nil and F.Value("Player", "showPulsingSongs") == nil)
+assert(F.Preset("Player") == "Combat Strip" and F.Value("Player", "showXp") == false)
+assert(F.DraftChanges() == 0 and settings[storage] == original, "loading a legacy layout does not write it")
+assert(F.EditDraft("Target", "width", 320) and F.ApplyDraft())
+local player = assert(settings[storage]:match("Player;[^|]+"))
+local savedCast = assert(settings[storage]:match("Cast;[^|]+"))
+assert(player == "Player;Combat Strip;showXp=false;", "the Player record keeps its unrelated edit")
+assert(savedCast:find("castMode=Always;", 1, true) and savedCast:find("showPulsingSongs=true;", 1, true),
+  "the next save writes the migrated values under Cast")
+)lua";
+    for (const std::string& failure : run_modern(check)) CHECK_MESSAGE(false, failure);
+}
+
+TEST_CASE("UI modern unit frames: an explicit Cast choice takes precedence over a legacy Player choice") {
+    const char* check = R"lua(
+local storage = "hud.unitFrames.v2"
+local player = "2:Player;Combat Strip;castMode=Always;showPulsingSongs=true;|"
+settings[storage] = player .. "Cast;Combat Strip;castMode=Never;showPulsingSongs=false;"
+local F = dofile("lib/unit_frames.lua")
+local cast = F.Get("Cast")
+assert(cast.castMode == "Never" and cast.showPulsingSongs == false, "explicit Cast values win, including false")
+
+frame = frame + 1
+settings[storage] = player .. "Cast;Combat Strip;showPulsingSongs=false;"
+cast = F.Get("Cast")
+assert(cast.castMode == "Always" and cast.showPulsingSongs == false, "migration resolves each field independently")
+
+frame = frame + 1
+settings[storage] = player .. "Cast;Combat Strip;dockMode=Detached;castMode=Never;"
+cast = F.Get("Cast")
+assert(cast.dockMode == "Detached" and cast.castMode == "Never" and cast.showPulsingSongs == false,
+  "the old Player choices do not change an already detached Cast")
+)lua";
+    for (const std::string& failure : run_modern(check)) CHECK_MESSAGE(false, failure);
+}
+
+TEST_CASE("UI modern unit frames: older Player cast styling follows its stock Cast") {
+    const char* check = R"lua(
+settings["hud.unitFrames.v2"] = "2:Player;Combat Strip;castHeight=11;showCastName=false;"
+local F = dofile("lib/unit_frames.lua")
+local cast = F.Preview("Cast")
+assert(cast.bars.cast.height == 11 and cast.showCastName == false, "Cast keeps legacy Player appearance edits")
 )lua";
     for (const std::string& failure : run_modern(check)) CHECK_MESSAGE(false, failure);
 }
