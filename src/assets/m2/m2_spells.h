@@ -2,11 +2,12 @@
 
 // M2 spell looks (docs/m2-models.md "Spell effects"), for the M2 extension. In the texture pack's m2/ folder:
 //   - spell_visuals.txt: [spell_visual <n>] blocks, what a look is: the models each of its kits puts at the spawn's
-//     points, and the kits' sounds. Below 1,000,000,000 a number is a SpellVisual.dbc row (m2spells writes those);
-//     from there up it is the pack's own.
+//     points, and the kits' sounds. Below 1,000,000,000 a number is a SpellVisual.dbc row (m2spells writes those,
+//     and the pack leaves them as written); from there up it is the pack's own.
 //   - eqspell_overrides.txt: [spell <n>] (an EQ spell id) and [effect <n>] (an EQ effect number, a spell's
-//     spell_anim or an OP_SpellEffect / nimbus packet's) blocks: which look, or which one model, each of EQ's cast,
-//     impact and missile stages gets.
+//     spell_anim or an OP_SpellEffect / nimbus packet's) blocks: which look, or which one model, each of EQ's
+//     casting, landing, flight and lasting stages gets, and changes to that look's models for that spell alone (as
+//     eq_item_model_overrides.txt changes an item's look over item_visuals.txt's).
 // A look below 1,000,000,000 that spell_visuals.txt does not give is read from the archive folder's tables
 // (SpellDbcTables), as the reference client reads them: Spell.dbc's m_spellVisualID[0] -> SpellVisual.dbc's kits ->
 // SpellVisualKit.dbc's effect slots and sound -> SpellVisualEffectName.dbc's model, SoundEntries.dbc's files, and
@@ -84,7 +85,7 @@ struct SpellVisualLook {
     bool empty() const;
 };
 
-// spell_visuals.txt's blocks, by number. Its keys:
+// spell_visuals.txt's blocks, by number (a model named none is left out). Its keys:
 //   <kit>_<point>_m2model, <kit>_<point>_scale     the model at that point, and its size (default 1)
 //   <kit>_<point>_pitch                            its pitch (SpellModel::pitch; default 0)
 //   <kit>_attach<n>_m2model, _scale, _point, _offset, _turn, _pitch
@@ -115,23 +116,38 @@ struct SpellStageOverride {
     float turn = 0.0f;      // degrees about the up axis, to the left
     float pitch = 0.0f;     // degrees its front tips up, after the turn (SpellModel::pitch)
 };
-// EQ's stages: 0 cast (on the caster as it casts), 1 impact (as it lands), 2 missile (in flight: the server's spell
-// missiles, and projectiles thrown for a look), 3 state (on a spawn while the spell's buff or debuff lasts there).
+// EQ's stages: 0 casting (on the caster as it casts), 1 landing (as it lands), 2 flight (the server's spell
+// missiles, and projectiles thrown for a look), 3 lasting (on a spawn while the spell's buff or debuff lasts there).
+// Named apart from the look's kits (precast, cast, impact...), whose keys share eqspell_overrides.txt.
 inline constexpr std::size_t kSpellStageCount = 4;
+// One of spell_visuals.txt's keys in an eqspell_overrides.txt block, over the look the block's stages play.
+struct SpellLookKey {
+    std::string key, value;
+    std::size_t line = 0;
+};
 struct SpellOverride {
     std::array<SpellStageOverride, kSpellStageCount> stages;
+    std::vector<SpellLookKey> look_keys; // in the file's order
 };
 struct SpellOverrides {
     std::map<std::int32_t, SpellOverride> spells, effects; // [spell <n>], [effect <n>]
 };
-// eqspell_overrides.txt's blocks. Its keys (<stage> cast, impact, missile or state):
+// eqspell_overrides.txt's blocks. Its keys (<stage> casting, landing, flight or lasting):
 //   spell_visual = <n>, spelldbc = <n>        every stage not given its own: a look, or Spell.dbc row n's look
 //   <stage>_m2model, <stage>_spell_visual, <stage>_spelldbc
 //                                             what the stage plays, one of the three; m2model none: nothing
 //   <stage>_scale, _seconds, _keepeq, _sequence, _offset, _turn, _pitch
+//   any key of spell_visuals.txt (<kit>_...)  over the look the block's stages play, for this block alone; a
+//                                             model's m2model none drops it from the look (SpellOverride::look_keys)
 // A block giving a stage two of the three (or both whole-spell keys), or a value that does not read, is left out; an
-// unknown key or another kind of block is warned about and skipped.
+// unknown key (one of the stage keys' names of before among them, saying so) or another kind of block is warned
+// about and skipped.
 SpellOverrides parse_eqspell_overrides(std::string_view text, std::vector<std::string>* problems = nullptr);
+// `look` with `keys` (a block's look keys) over it, as a spell_visuals.txt block's keys build one; a model named
+// none, or one the look lacks that the keys name no m2model for, is dropped. What does not take is named in
+// `problems`.
+SpellVisualLook apply_spell_look_keys(SpellVisualLook look, const std::vector<SpellLookKey>& keys,
+                                      std::vector<std::string>* problems = nullptr);
 
 // A Spell.dbc row, for m2spells.
 struct SpellDbcRow {

@@ -5,7 +5,8 @@
 // animated mesh, its particle emitters and its ribbons.
 //
 // The texture pack's m2/eqspell_overrides.txt gives a stage its look: one model, or a look (assets/m2/m2_spells.h) of
-// m2/spell_visuals.txt or of the archive folder's spell tables, directly or through a Spell.dbc row. The cast stage
+// m2/spell_visuals.txt or of the archive folder's spell tables, directly or through a Spell.dbc row, with the block's
+// changes to that look's models (assets::apply_spell_look_keys). The cast stage
 // plays the look's precast kit on the caster; the impact stage its targetimpact kit (else impact) on the struck spawn,
 // and its cast and casterimpact kits on the caster; its missile kit on what the spell throws; the kits' sounds with
 // them (m2_spell_sound); its state kit on a spawn while the buff lasts. Its channel kit is never played: EQ has no

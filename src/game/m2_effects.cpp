@@ -613,6 +613,7 @@ std::size_t stage_of(const SpellStageRequest& request) {
 // spelldbc) the look. Nullopt when neither gives it, or its look cannot be found (logged once).
 struct StageLook {
     const assets::SpellStageOverride* s = nullptr;
+    const assets::SpellOverride* block = nullptr; // the block that gives the stage
     std::optional<assets::SpellVisualLook> look;
     std::string who;
 };
@@ -625,6 +626,7 @@ std::optional<StageLook> stage_look(Index& idx, const SpellStageRequest& request
         const auto it = blocks.find(static_cast<std::int32_t>(number));
         if (it == blocks.end() || it->second.stages[stage].source == assets::SpellStageSource::NotGiven) return;
         out.s = &it->second.stages[stage];
+        out.block = &it->second;
         out.who = std::string("m2/eqspell_overrides.txt [") + kind + " " + std::to_string(number) + "]";
     };
     take(idx.overrides.spells, request.spell, "spell");
@@ -644,6 +646,13 @@ std::optional<StageLook> stage_look(Index& idx, const SpellStageRequest& request
     }
     out.look = look_of(idx, number, out.who);
     if (!out.look) return std::nullopt;
+    // The block's changes to the look's models, for this spell (or effect) alone.
+    if (!out.block->look_keys.empty()) {
+        std::vector<std::string> problems;
+        out.look = assets::apply_spell_look_keys(std::move(*out.look), out.block->look_keys, &problems);
+        for (const std::string& p : problems) warn_once(idx, out.who + " over spell_visual " + std::to_string(number) +
+                                                                 ": " + p);
+    }
     return out;
 }
 

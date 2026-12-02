@@ -2106,10 +2106,10 @@ TEST_CASE("M2 spell effects: a model's emitters run as an effect's layers, and t
     write_bytes(effects / "glow.m2", b);
     write_bytes(effects / "crate.blp", test::mpq_bytes("BLP2 effect texture"));
     write_text(effects / "EQSPELL_OVERRIDES.TXT", "[effect 40]\n"
-                                                  "impact_m2model = Spells\\Glow.m2\n"
-                                                  "impact_keepeq = yes\n"
+                                                  "landing_m2model = Spells\\Glow.m2\n"
+                                                  "landing_keepeq = yes\n"
                                                   "[effect 41]\n"
-                                                  "cast_m2model = missing.m2\n");
+                                                  "casting_m2model = missing.m2\n");
     REQUIRE(game::register_m2_effects());
     texture_overrides().set_folder(dir.path());
     bool replaces = true;
@@ -2229,28 +2229,28 @@ TEST_CASE("M2 spell looks: m2/spell_visuals.txt and m2/eqspell_overrides.txt") {
     problems.clear();
     const auto o = parse_eqspell_overrides("[spell 2345]\n"
                                            "spelldbc = 133\n"
-                                           "impact_m2model = Spells\\Holy.m2\n" // in place of the whole spell's
-                                           "impact_scale = 2\n"
-                                           "impact_seconds = 3\n"
-                                           "impact_keepeq = yes\n"
-                                           "impact_sequence = 2\n"
-                                           "impact_offset = 0 0 1\n"
-                                           "impact_turn = 45\n"
-                                           "impact_pitch = -90\n"
-                                           "missile_m2model = Spells\\Bolt.m2\n"
-                                           "missile_keepeq = yes\n"
-                                           "state_m2model = Spells\\Aura.m2\n"
+                                           "landing_m2model = Spells\\Holy.m2\n" // in place of the whole spell's
+                                           "landing_scale = 2\n"
+                                           "landing_seconds = 3\n"
+                                           "landing_keepeq = yes\n"
+                                           "landing_sequence = 2\n"
+                                           "landing_offset = 0 0 1\n"
+                                           "landing_turn = 45\n"
+                                           "landing_pitch = -90\n"
+                                           "flight_m2model = Spells\\Bolt.m2\n"
+                                           "flight_keepeq = yes\n"
+                                           "lasting_m2model = Spells\\Aura.m2\n"
                                            "[effect 13]\n"
-                                           "cast_spell_visual = 67\n"
-                                           "impact_m2model = none\n"
+                                           "casting_spell_visual = 67\n"
+                                           "landing_m2model = none\n"
                                            "[spell 2346]\n"
-                                           "cast_m2model = a.m2\n"
-                                           "cast_spelldbc = 1\n"                // two: left out
+                                           "casting_m2model = a.m2\n"
+                                           "casting_spelldbc = 1\n"                // two: left out
                                            "[spell 2347]\n"
                                            "spell_visual = 1\n"
                                            "spelldbc = 2\n"                     // both: left out
                                            "[effect 14]\n"
-                                           "cast_scale = 2\n"                   // nothing to play: warned
+                                           "casting_scale = 2\n"                   // nothing to play: warned
                                            "channel_m2model = a.m2\n"           // unknown
                                            "[visual 1]\n",
                                            &problems);
@@ -2278,10 +2278,10 @@ TEST_CASE("M2 spell looks: m2/spell_visuals.txt and m2/eqspell_overrides.txt") {
     CHECK(o.effects.at(13).stages[1].source == SpellStageSource::None);
     CHECK(o.effects.at(14).stages[0].source == SpellStageSource::NotGiven);
     REQUIRE(problems.size() == 5);
-    CHECK(problems[0].find("cast_spelldbc") != std::string::npos);
+    CHECK(problems[0].find("casting_spelldbc") != std::string::npos);
     CHECK(problems[1].find("not both") != std::string::npos);
     CHECK(problems[2].find("unknown key channel_m2model") != std::string::npos);
-    CHECK(problems[3].find("[effect 14] cast: its keys name nothing to play") != std::string::npos);
+    CHECK(problems[3].find("[effect 14] casting: its keys name nothing to play") != std::string::npos);
     CHECK(problems[4].find("[visual 1]") != std::string::npos);
 
     // The starting files' examples are comments only.
@@ -2458,20 +2458,26 @@ TEST_CASE("M2 spell looks: the archive folder's spell tables, spell_visuals.txt 
     write_text(m2 / "eqspell_overrides.txt", "[spell 2345]\n"
                                              "spelldbc = 133\n"
                                              "[spell 2346]\n"
-                                             "cast_spell_visual = 1000000001\n"
-                                             "missile_spell_visual = 1000000001\n"
-                                             "state_spell_visual = 1000000001\n"
-                                             "impact_m2model = none\n"
+                                             "casting_spell_visual = 1000000001\n"
+                                             "flight_spell_visual = 1000000001\n"
+                                             "lasting_spell_visual = 1000000001\n"
+                                             "landing_m2model = none\n"
                                              "[spell 2347]\n"
-                                             "cast_spell_visual = 1000000002\n"
+                                             "casting_spell_visual = 1000000002\n"
                                              "[spell 2348]\n"
-                                             "cast_spell_visual = 1000000099\n" // no such look: the game's play
+                                             "casting_spell_visual = 1000000099\n" // no such look: the game's play
                                              "[spell 2349]\n"
-                                             "cast_spell_visual = 1000000001\n"
-                                             "cast_pitch = 90\n"
+                                             "casting_spell_visual = 1000000001\n"
+                                             "casting_pitch = 90\n"
+                                             "[spell 2350]\n"
+                                             "casting_spell_visual = 1000000001\n"
+                                             "precast_head_pitch = 90\n"         // the look's head model alone
+                                             "[spell 2351]\n"
+                                             "casting_spell_visual = 1000000001\n"
+                                             "precast_head_m2model = none\n"     // its only model dropped
                                              "[effect 13]\n"
-                                             "impact_spell_visual = 67\n"
-                                             "impact_keepeq = yes\n");
+                                             "landing_spell_visual = 67\n"
+                                             "landing_keepeq = yes\n");
     REQUIRE(game::register_m2_effects());
     texture_overrides().set_folder(dir.path());
     using game::EffectStage;
@@ -2582,6 +2588,19 @@ TEST_CASE("M2 spell looks: the archive folder's spell tables, spell_visuals.txt 
         CHECK(p.x < 10.0f - 0.25f + 1e-4f);
     }
     runs.clear();
+    // The same, by the block's change to the look's head model.
+    REQUIRE(game::m2_spell_effect({2350, 0, EffectStage::Cast}, runs, replaces));
+    runs[0].run->set_points(points);
+    REQUIRE(runs[0].run->update(0.1f, feet));
+    const auto tipped_model = quad_positions(*runs[0].run);
+    REQUIRE_FALSE(tipped_model.empty());
+    for (const glm::vec3& p : tipped_model) CHECK(p.z == doctest::Approx(5.5f).epsilon(1e-4));
+    runs.clear();
+    // Its only model dropped: nothing to play, so the game's own emitters do; spell 2346 still has it.
+    CHECK_FALSE(game::m2_spell_effect({2351, 0, EffectStage::Cast}, runs, replaces));
+    CHECK(runs.empty());
+    REQUIRE(game::m2_spell_effect({2346, 0, EffectStage::Cast}, runs, replaces));
+    runs.clear();
     REQUIRE(game::m2_spell_effect({2346, 0, EffectStage::Cast}, runs, replaces));
     REQUIRE(runs[0].run->update(0.1f, feet)); // no points given
     CHECK(any_near(quad_positions(*runs[0].run), {100.5f, 0.0f}));
@@ -2594,6 +2613,79 @@ TEST_CASE("M2 spell looks: the archive folder's spell tables, spell_visuals.txt 
     CHECK(stayed.size() >= 3);
     CHECK(std::all_of(stayed.begin(), stayed.end(), [](const glm::vec3& p) { return std::abs(p.x - 100.5f) < 0.01f; }));
     texture_overrides().set_folder({});
+}
+
+TEST_CASE("M2 spell looks: an eqspell_overrides.txt block changes its look's models, for that spell alone") {
+    std::vector<std::string> problems;
+    const auto o = parse_eqspell_overrides("[spell 5345]\n"
+                                           "spell_visual = 1007\n"
+                                           "cast_attach0_pitch = 90\n"               // the look's own keys
+                                           "impact_chest_m2model = none\n"
+                                           "PRECAST_RIGHTHAND_M2MODEL = Spells\\Fire.m2\n"
+                                           "precast_righthand_scale = 2\n"
+                                           "precast_head_scale = 3\n"                 // a model the look lacks
+                                           "cast_sound = Sound\\cone.wav\n"
+                                           "cast_scale = 10\n"                        // a stage key of before
+                                           "missile_keepeq = no\n"
+                                           "[spell 5346]\n"
+                                           "casting_m2model = a.m2\n"
+                                           "cast_head_m2model = b.m2\n"               // no look to change
+                                           "[spell 5347]\n"
+                                           "spell_visual = 1\n"
+                                           "cast_attach0_pitch = up\n",              // does not read: left out
+                                           &problems);
+    REQUIRE(o.spells.size() == 2);
+    const auto& keys = o.spells.at(5345).look_keys;
+    REQUIRE(keys.size() == 6);
+    CHECK(keys[0].key == "cast_attach0_pitch");
+    CHECK(keys[0].value == "90");
+    CHECK(keys[2].key == "precast_righthand_m2model");
+    CHECK(o.spells.at(5345).stages[0].source == SpellStageSource::SpellVisual); // the stages are the look's
+    REQUIRE(problems.size() == 4);
+    CHECK(problems[0].find("cast_scale is a key of before; the casting stage's keys are casting_ now "
+                           "(casting_scale)") != std::string::npos);
+    CHECK(problems[1].find("missile_keepeq is a key of before; the flight stage's keys are flight_ now") !=
+          std::string::npos);
+    CHECK(problems[2].find("[spell 5346]: its look's keys apply to no look") != std::string::npos);
+    CHECK(problems[3].find("[spell 5347] cast_attach0_pitch: not a number") != std::string::npos);
+
+    // Over the look: the cone tipped, the chest model dropped, a hand model added, the cast kit's sound replaced; the
+    // head's size, for a model the look lacks, does nothing (named).
+    SpellVisualLook look;
+    SpellModel cone;
+    cone.m2model = "Spells\\ConeofCold_Hand.m2";
+    cone.attach = 0;
+    cone.point = SpellPoint::LeftHand;
+    look.kit(SpellKit::Cast).models.push_back(cone);
+    SpellModel chest;
+    chest.m2model = "Spells\\Ice_Impact_Chest.m2";
+    chest.point = SpellPoint::Chest;
+    look.kit(SpellKit::Impact).models.push_back(chest);
+    look.kit(SpellKit::Cast).sound = {{"Sound\\old.wav", 1}};
+    problems.clear();
+    const SpellVisualLook changed = apply_spell_look_keys(look, keys, &problems);
+    REQUIRE(changed.kit(SpellKit::Cast).models.size() == 1);
+    CHECK(changed.kit(SpellKit::Cast).models[0].pitch == 90.0f);
+    CHECK(changed.kit(SpellKit::Cast).models[0].point == SpellPoint::LeftHand); // the rest as it was
+    CHECK(changed.kit(SpellKit::Impact).models.empty());
+    REQUIRE(changed.kit(SpellKit::Precast).models.size() == 1);
+    CHECK(changed.kit(SpellKit::Precast).models[0].m2model == "Spells\\Fire.m2");
+    CHECK(changed.kit(SpellKit::Precast).models[0].scale == 2.0f);
+    REQUIRE(changed.kit(SpellKit::Cast).sound.size() == 1);
+    CHECK(changed.kit(SpellKit::Cast).sound[0].file == "Sound\\cone.wav");
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].find("precast head: the look has no such model") != std::string::npos);
+    // The look itself is not changed.
+    CHECK(look.kit(SpellKit::Cast).models[0].pitch == 0.0f);
+
+    // In spell_visuals.txt, a model named none is left out.
+    problems.clear();
+    const auto looks = parse_spell_visuals("[spell_visual 5]\nprecast_head_m2model = none\n"
+                                           "cast_head_m2model = a.m2\n",
+                                           &problems);
+    CHECK(problems.empty());
+    CHECK(looks.at(5).kit(SpellKit::Precast).models.empty());
+    CHECK(looks.at(5).kit(SpellKit::Cast).models.size() == 1);
 }
 
 // HAILSTONE_MPQ_DIR: a real archive folder's spell tables read whole, and spell_visuals.txt as m2spells writes it

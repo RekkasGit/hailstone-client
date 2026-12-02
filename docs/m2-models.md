@@ -272,65 +272,102 @@ else the game's own emitters. A `[spell]` block works for a spell the client's s
 block for a number past the game's own effects (from 1,000,000,000 up, a number only the pack has).
 
 ```ini
-# [spell 2345]                # or [effect 13]
+# [spell 2345]                # or [effect 13]; from 1000000000 up: an effect only this pack has
 #
 # spelldbc     = 133          # every stage from Spell.dbc row 133's look; or:
 # spell_visual = 67           # every stage from look 67 (spell_visuals.txt, else the archive folder)
 #                             # (one of the two, or the per-stage keys below, which take their place)
 #
-# <stage> is cast (while casting, on the caster), impact (as it lands: on the target, and the look's
-# cast and casterimpact kits on the caster), missile (in flight: the look's missile model on
-# the server's spell missile, or on a projectile thrown for it) or state (while its buff or
-# debuff lasts, on the spawn it is on); each stage uses one of _m2model, _spell_visual or
-# _spelldbc:
-# cast_m2model      = Spells\Holy_Precast_High_Base.m2
-#                             # one M2, at the feet: a name in the archive folder, else a file in
-#                             # m2/; none: nothing plays for this stage
-# cast_spell_visual = 67      # a look: spell_visuals.txt's, else the archive folder's
-# cast_spelldbc     = 133     # Spell.dbc row 133's look
-# cast_scale        = 1.0     # size, times each model's own                   (default 1)
-# cast_seconds      = 0       # how long it emits; 0: its animation's length, at least 1 s
-#                             # (a missile plays until it lands)
-# cast_keepeq       = no      # yes: EQ's own emitters play too                (default no)
-# cast_sequence     = 0       # which animation of each M2 plays, by index     (default 0)
-# cast_offset       = 0 0 0   # x y z moved: forward, left, up                 (default 0 0 0)
-# cast_turn         = 0       # degrees about the up axis, to the left         (default 0)
-# cast_pitch        = 0       # degrees its front tips up, as a plane's nose   (default 0):
-#                             # 90 points its bottom forward (Cone of Cold's hand models),
-#                             # -90 its top (its breath model)
+# <stage> is casting (while casting, on the caster), landing (as it lands: on the target, and the
+# look's cast and casterimpact kits on the caster), flight (in flight: the look's missile model on
+# the server's spell missile, or on a projectile thrown for it) or lasting (while its buff or debuff
+# lasts, on the spawn it is on); each stage uses one of _m2model, _spell_visual or _spelldbc:
+# casting_m2model      = Spells\Holy_Precast_High_Base.m2
+#                                # one M2, at the feet: a name in the archive folder, else a file
+#                                # in m2/; none: nothing plays for this stage
+# casting_spell_visual = 67      # a look: spell_visuals.txt's, else the archive folder's
+# casting_spelldbc     = 133     # Spell.dbc row 133's look
+# casting_scale        = 1.0     # size, times each model's own                 (default 1)
+# casting_seconds      = 0       # how long it emits; 0: its animation's length, at least 1 s
+#                                # (a missile plays until it lands)
+# casting_keepeq       = no      # yes: EQ's own emitters play too              (default no)
+# casting_sequence     = 0       # which animation of each M2 plays, by index   (default 0)
+# casting_offset       = 0 0 0   # x y z moved: forward, left, up               (default 0 0 0)
+# casting_turn         = 0       # degrees about the up axis, to the left       (default 0)
+# casting_pitch        = 0       # degrees its front tips up, as a plane's nose (default 0):
+#                                # 90 points its bottom forward, -90 its top
 #
-# missile_m2model   = Spells\Frostbolt.m2
-#                             # none: no projectile is drawn (EQ's, or Hailstone's bolt)
-# missile_scale     = 1.0
-# missile_keepeq    = no      # yes: Hailstone's bolt, or the server missile's own emitters, too
+# landing_m2model      = Spells\Holy_ImpactDD_High_Base.m2
+# landing_scale        = 2.0
+# landing_seconds      = 3
+# landing_keepeq       = yes
+# landing_sequence     = 0
+# landing_offset       = 0 0 0
+# landing_turn         = 45
 #
-# state_m2model     = Spells\Ice_Precast_Uber_Head.m2
-#                             # while your buff or debuff lasts, on the spawn it is on: you, your
-#                             # pet or your target (the only ones the client knows); on you, any
-#                             # debuff too, whoever cast it
-# state_scale       = 1.0
+# flight_m2model       = Spells\Frostbolt.m2
+#                                # none: no projectile is drawn (EQ's, or Hailstone's bolt)
+# flight_scale         = 1.0
+# flight_keepeq        = no      # yes: Hailstone's bolt, or the server missile's own emitters, too
+#
+# lasting_m2model      = Spells\Ice_Precast_Uber_Head.m2
+#                                # while your buff or debuff lasts, on the spawn it is on: you, your
+#                                # pet or your target (the only ones the client knows); on you, any
+#                                # debuff too, whoever cast it
+# lasting_scale        = 1.0
+#
+# Any key of spell_visuals.txt changes the look this block plays, for this spell (or effect) alone;
+# spell_visuals.txt stays as m2spells writes it. Its <kit> is the look's, as spell_visuals.txt's
+# example says (precast plays at the casting stage; cast, impact, casterimpact and targetimpact at
+# landing; missile at flight; state at lasting):
+# cast_attach0_pitch        = 90      # the cast kit's extra model 0 tipped forward (Cone of Cold's cone)
+# impact_chest_m2model      = none    # a model dropped from the look
+# precast_righthand_m2model = Spells\Fire_Precast_Hand.m2
+#                                     # a model replaced, or added where the look has none
+# precast_righthand_scale   = 2.0
+# cast_sound                = Sound\Spells\ConeofColdHand.wav
 ```
 
-The `impact_`, `missile_` and `state_` keys are the same. A block that gives one stage two of `_m2model`,
+The `landing_`, `flight_` and `lasting_` keys are the same. A block that gives one stage two of `_m2model`,
 `_spell_visual` and `_spelldbc`, or both `spell_visual` and `spelldbc`, is left out. A look that cannot be found (a
 `spell_visual` in neither place, a `spelldbc` row the archive folder lacks or with no look) is logged once, and the
 game's own effect plays; so does a look with no model for the stage (one whose kit has a sound alone, or that has no
 missile). Only `_m2model = none` leaves a stage with nothing.
 
+The stages are named apart from the look's kits (precast, cast, impact...), because the look's own keys share the
+file. Before, they were `cast_`, `impact_`, `missile_` and `state_`; the log names such a key with its new name and
+skips it, but for `missile_m2model` and `missile_scale`, which are the look's own keys now.
+
+#### Changing a look for one spell
+
+Any key of `spell_visuals.txt` in a `[spell]` or `[effect]` block changes the look that block's stages play, for that
+spell or effect alone, as `eq_item_model_overrides.txt` changes an item's look over `item_visuals.txt`'s:
+`spell_visuals.txt` stays as m2spells writes it. A model's key changes that model and leaves the rest of it as the
+look has it; `m2model = none` drops it; one the look lacks is added when its keys name an `m2model`, else they do
+nothing (logged once). A kit's `sound` replaces the kit's. Cone of Cold (look 1007) with its cone pointed ahead and
+its chest burst on the target left out:
+
+```ini
+[spell 5345]
+spell_visual         = 1007
+cast_attach0_pitch   = 90     # the look's cast kit's extra model 0: the cone, tipped forward
+impact_chest_m2model = none
+```
+
 How a look's kits map onto EQ's stages:
 
-| EQ stage | Plays |
-|---|---|
-| cast | the `precast` kit, on the caster |
-| impact | on the target: `targetimpact`, else `impact` (as `Spell_C_GetAppropriateImpactKit` picks); on the caster: `cast` and `casterimpact` |
-| missile | the `missile` model, on the projectile |
-| state | the `state` kit, on the spawn the buff or debuff is on, while it lasts |
+| Stage | EQ's | Plays |
+|---|---|---|
+| casting | cast | the `precast` kit, on the caster |
+| landing | impact | on the target: `targetimpact`, else `impact` (as `Spell_C_GetAppropriateImpactKit` picks); on the caster: `cast` and `casterimpact` |
+| flight | missile | the `missile` model, on the projectile |
+| lasting | (Hailstone's) | the `state` kit, on the spawn the buff or debuff is on, while it lasts |
 
 The missile flies on what the spell throws:
 
 - A bolt spell (target type 1): on the server's missile, in place of its flight's emitters and, in the modern
   lighting, of Hailstone's bolt that follows it ([graphics.md](graphics.md) "Spell bolts and comets"), which is drawn
-  no more while the look flies (its light and sparks included; `missile_keepeq = yes` keeps the bolt).
+  no more while the look flies (its light and sparks included; `flight_keepeq = yes` keeps the bolt).
 - Other instant damage (a single-target nuke, a comet, an area round a target), in the modern lighting: a projectile
   is thrown for the look alone, timed as Hailstone's bolts are, and never drawn itself. The look flies the straight
   line from where it leaves to where it lands (a comet's fall is straight already), and the spell's impact waits
@@ -342,7 +379,7 @@ over time; and in the classic lighting every spell but the bolt spells) has no m
 
 ### State looks
 
-The state stage is Hailstone's: EQ has no stage for a buff that lasts. A look's `state` kit plays on a spawn for as
+The lasting stage is Hailstone's: EQ has no stage for a buff that lasts. A look's `state` kit plays on a spawn for as
 long as the spell's buff or debuff is on it, its models at the spawn's points as the cast and impact kits' are,
 looping their sequence; as the buff fades it emits no more, and ends when its last particles have. One look a spell
 on a spawn, however many slots hold it.
@@ -380,7 +417,7 @@ the spell lands, when the cast is interrupted (OP_InterruptCast) or when the cas
 The missile kit's sound loops on the missile while the look flies, as the reference client's CMissile plays it
 (looping, fading in over 0.5 s, moved with the missile each frame, faded out over 0.15 s as it ends): from where the
 look is, out to a spawn's sound's reach, and faded out as the projectile lands, bursts or goes. The game plays no
-flying sound of its own, so `missile_keepeq` does not touch it.
+flying sound of its own, so `flight_keepeq` does not touch it.
 
 ### `m2/spell_visuals.txt` and m2spells
 
@@ -388,7 +425,9 @@ A look below 1,000,000,000 is a SpellVisual.dbc row of the archive folder: one t
 is read from the archive folder's tables, as the reference client reads them (Spell.dbc `m_spellVisualID[0]` ->
 SpellVisual.dbc's kits -> SpellVisualKit.dbc's effect slots and sound -> SpellVisualEffectName.dbc's model and scale,
 SoundEntries.dbc's files; SpellVisualKitModelAttach.dbc's extra models). So the file is needed only to find a look,
-or to change one: a block for a number takes the place of the archive folder's row.
+or to make one of the pack's own (from 1,000,000,000 up). A block for a number below takes the place of the archive
+folder's row, but m2spells writes those again; to change a look for a spell, give the change in the spell's block
+("Changing a look for one spell").
 
 ```
 m2spells [--locale LOCALE] ARCHIVES OUT_FOLDER
@@ -409,13 +448,14 @@ Frost Nova                               spelldbc 122    spell_visual 17
 # [spell_visual 1000000001]   # the look's number
 #
 # <kit> is when it plays: precast, cast, impact, casterimpact, targetimpact, missile (in flight;
-# missile_m2model, missile_scale and missile_sound only) and state (while the effect lasts) as
+# missile_m2model, missile_scale, missile_pitch and missile_sound only) and state (while it lasts) as
 # above; channel (while channelling) is read and written, never played: EQ has no channelled spells.
 # <point> is where on the spawn: head, chest, base (the feet), lefthand, righthand, breath,
 # leftweapon, rightweapon, special1-3, world (the spot itself: stays there, doesn't follow).
 #
 # precast_righthand_m2model = Spells\Fire_Precast_Hand.m2
-#                             # an M2 at that point: a name in the archive folder, else a file in m2/
+#                             # an M2 at that point: a name in the archive folder, else a file in m2/;
+#                             # none: no model there (in eqspell_overrides.txt, dropped from the look)
 # precast_righthand_scale   = 1.0     # its size                                (default 1)
 # precast_righthand_pitch   = 0       # degrees its front tips up, as a plane's (default 0):
 #                             # 90 points its bottom forward, -90 its top (a model the
@@ -455,8 +495,8 @@ them:
 The reference client hangs a kit's models on the hand or jaw bone, which turn them as the arm or head moves (how far
 in a cast is not known: docs/unknowns.md). Stood upright at a point, a model built for that may point the wrong way: Cone of Cold's hand models
 spray down (their -z) and its breath model up (+z). `pitch` tips a model's front up by its degrees, as a plane's
-nose, after its turn: `pitch = 90` points its bottom forward, `pitch = -90` its top. A stage's (`cast_pitch` in
-eqspell_overrides.txt) tips all its models; one model's (`precast_righthand_pitch`, `precast_attach0_pitch` in
+nose, after its turn: `pitch = 90` points its bottom forward, `pitch = -90` its top. A stage's (`landing_pitch`)
+tips all its models; one model's (`cast_attach0_pitch`, `precast_righthand_pitch`, in the spell's block or a look of
 spell_visuals.txt) that one.
 
 A point the spawn's model lacks is at its feet. When the spawn goes, its effects stay where it was. In the model

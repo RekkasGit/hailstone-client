@@ -20,6 +20,9 @@ namespace {
 
 constexpr std::array<std::string_view, kSpellKitCount> kKitNames = {
     "precast", "cast", "impact", "casterimpact", "targetimpact", "state", "channel", "missile"};
+// eqspell_overrides.txt's stages, in SpellOverride::stages' order: named apart from the look's kits, whose keys share
+// the file.
+constexpr std::array<const char*, kSpellStageCount> kStageNames = {"casting", "landing", "flight", "lasting"};
 constexpr std::array<std::string_view, kSpellPointCount> kPointNames = {
     "head",       "chest",       "base",     "lefthand", "righthand", "breath",
     "leftweapon", "rightweapon", "special1", "special2", "special3",  "world"};
@@ -64,6 +67,128 @@ SpellModel& model_slot(SpellKitLook& kit, SpellPoint point, std::int32_t attach)
     m.attach = attach;
     kit.models.push_back(std::move(m));
     return kit.models.back();
+}
+
+// A stage key as it was named before (cast_, impact_, missile_, state_, then a stage's field): the stage and the
+// field, to say what it is now. missile_m2model and missile_scale are the look's own keys now, so not these.
+std::optional<std::pair<std::size_t, std::string>> old_stage_key(const std::string& key) {
+    static constexpr std::array<const char*, kSpellStageCount> kOld = {"cast_", "impact_", "missile_", "state_"};
+    static constexpr std::array<std::string_view, 10> kFields = {"m2model", "spell_visual", "spelldbc", "scale",
+                                                                 "seconds", "keepeq",       "sequence", "offset",
+                                                                 "turn",    "pitch"};
+    for (std::size_t i = 0; i < kSpellStageCount; ++i) {
+        const std::string_view prefix = kOld[i];
+        if (!key.starts_with(prefix)) continue;
+        const std::string field = key.substr(prefix.size());
+        if (std::find(kFields.begin(), kFields.end(), field) != kFields.end()) return std::pair{i, field};
+    }
+    return std::nullopt;
+}
+
+// One of spell_visuals.txt's keys applied to `look`: nullopt when it took, else why not, with `unknown` set for a key
+// that names no kit, point or field.
+std::optional<std::string> apply_look_key(SpellVisualLook& look, const std::string& key, const std::string& value,
+                                          bool& unknown) {
+    unknown = false;
+    const auto under = key.find('_');
+    const auto kit = under == std::string::npos ? std::nullopt : spell_kit_of(key.substr(0, under));
+    if (!kit) {
+        unknown = true;
+        return "unknown";
+    }
+    SpellKitLook& kl = look.kit(*kit);
+    const std::string rest = key.substr(under + 1);
+    if (rest == "sound") {
+        const auto sound = parse_spell_sound(value);
+        if (!sound) return "a weight is not a whole number above 0";
+        kl.sound = *sound;
+        return std::nullopt;
+    }
+    // The missile's own: missile_m2model, missile_scale.
+    std::string place, field;
+    if (*kit == SpellKit::Missile) {
+        field = rest;
+    } else {
+        const auto last = rest.rfind('_');
+        if (last == std::string::npos) {
+            unknown = true;
+            return "unknown";
+        }
+        place = rest.substr(0, last);
+        field = rest.substr(last + 1);
+    }
+    SpellPoint point = SpellPoint::Base;
+    std::int32_t attach = -1;
+    if (place.starts_with("attach") && place.size() > 6) {
+        const auto n = override_number(place.substr(6));
+        if (place.substr(6) == "0") attach = 0;
+        else if (n) attach = *n;
+        else {
+            unknown = true;
+            return "unknown";
+        }
+    } else if (!place.empty()) {
+        const auto p = spell_point_of(place);
+        if (!p) {
+            unknown = true;
+            return "unknown";
+        }
+        point = *p;
+    }
+    const bool extra = attach >= 0;
+    if (field == "m2model") {
+        if (value.empty()) return "no model (a name, or none)";
+        model_slot(kl, point, attach).m2model = value;
+    } else if (field == "scale") {
+        const auto v = override_float(value);
+        if (!v || *v <= 0.0f) return "not a positive number";
+        model_slot(kl, point, attach).scale = *v;
+    } else if (extra && field == "point") {
+        const auto p = spell_point_of(value);
+        if (!p) return "not head, chest, base, lefthand, righthand, breath, leftweapon, rightweapon, special1-3 or "
+                       "world";
+        model_slot(kl, point, attach).point = *p;
+    } else if (extra && field == "offset") {
+        const auto v = override_vec3(value);
+        if (!v) return "not three numbers (x y z)";
+        model_slot(kl, point, attach).offset = *v;
+    } else if (extra && field == "turn") {
+        const auto v = override_float(value);
+        if (!v) return "not a number";
+        model_slot(kl, point, attach).turn = *v;
+    } else if (field == "pitch") {
+        const auto v = override_float(value);
+        if (!v) return "not a number";
+        model_slot(kl, point, attach).pitch = *v;
+    } else {
+        unknown = true;
+        return "unknown";
+    }
+    return std::nullopt;
+}
+
+// Drops the models named none, and those whose keys name no m2model (each named in `unnamed`: "cast head",
+// "precast attach0"), and puts the rest in order.
+void finish_look(SpellVisualLook& look, std::vector<std::string>* unnamed) {
+    for (std::size_t i = 0; i < look.kits.size(); ++i) {
+        auto& models = look.kits[i].models;
+        for (auto it = models.begin(); it != models.end();) {
+            if (lower(it->m2model) == "none") {
+                it = models.erase(it);
+                continue;
+            }
+            if (!it->m2model.empty()) {
+                ++it;
+                continue;
+            }
+            if (unnamed)
+                unnamed->push_back(std::string(kKitNames[i]) + " " +
+                                   (it->attach >= 0 ? "attach" + std::to_string(it->attach)
+                                                    : std::string(kPointNames[static_cast<std::size_t>(it->point)])));
+            it = models.erase(it);
+        }
+        sort_models(models);
+    }
 }
 
 } // namespace
@@ -155,104 +280,39 @@ std::map<std::int32_t, SpellVisualLook> parse_spell_visuals(std::string_view tex
         SpellVisualLook look;
         bool ok = true;
         for (const OverrideKey& k : block.keys) {
-            const auto bad = [&](const std::string& why) {
-                problem(k.line, name + " " + k.key + ": " + why + "; the block is left out");
-                ok = false;
-            };
-            const auto unknown = [&] { problem(k.line, name + ": unknown key " + k.key + "; skipped"); };
-            const auto under = k.key.find('_');
-            const auto kit = under == std::string::npos ? std::nullopt : spell_kit_of(k.key.substr(0, under));
-            if (!kit) {
-                unknown();
+            bool unknown = false;
+            const auto why = apply_look_key(look, k.key, k.value, unknown);
+            if (!why) continue;
+            if (unknown) {
+                problem(k.line, name + ": unknown key " + k.key + "; skipped");
                 continue;
             }
-            SpellKitLook& kl = look.kit(*kit);
-            const std::string rest = k.key.substr(under + 1);
-            if (rest == "sound") {
-                const auto sound = parse_spell_sound(k.value);
-                if (!sound) bad("a weight is not a whole number above 0");
-                else kl.sound = *sound;
-                continue;
-            }
-            // The missile's own: missile_m2model, missile_scale.
-            std::string place, field;
-            if (*kit == SpellKit::Missile) {
-                field = rest;
-            } else {
-                const auto last = rest.rfind('_');
-                if (last == std::string::npos) {
-                    unknown();
-                    continue;
-                }
-                place = rest.substr(0, last);
-                field = rest.substr(last + 1);
-            }
-            SpellPoint point = SpellPoint::Base;
-            std::int32_t attach = -1;
-            if (place.starts_with("attach") && place.size() > 6) {
-                const auto n = override_number(place.substr(6));
-                if (place.substr(6) == "0") attach = 0;
-                else if (n) attach = *n;
-                else {
-                    unknown();
-                    continue;
-                }
-            } else if (!place.empty()) {
-                const auto p = spell_point_of(place);
-                if (!p) {
-                    unknown();
-                    continue;
-                }
-                point = *p;
-            }
-            const bool extra = attach >= 0;
-            if (field == "m2model") {
-                if (k.value.empty()) bad("no model");
-                else model_slot(kl, point, attach).m2model = k.value;
-            } else if (field == "scale") {
-                const auto v = override_float(k.value);
-                if (!v || *v <= 0.0f) bad("not a positive number");
-                else model_slot(kl, point, attach).scale = *v;
-            } else if (extra && field == "point") {
-                const auto p = spell_point_of(k.value);
-                if (!p) bad("not head, chest, base, lefthand, righthand, breath, leftweapon, rightweapon, "
-                            "special1-3 or world");
-                else model_slot(kl, point, attach).point = *p;
-            } else if (extra && field == "offset") {
-                const auto v = override_vec3(k.value);
-                if (!v) bad("not three numbers (x y z)");
-                else model_slot(kl, point, attach).offset = *v;
-            } else if (extra && field == "turn") {
-                const auto v = override_float(k.value);
-                if (!v) bad("not a number");
-                else model_slot(kl, point, attach).turn = *v;
-            } else if (field == "pitch") {
-                const auto v = override_float(k.value);
-                if (!v) bad("not a number");
-                else model_slot(kl, point, attach).pitch = *v;
-            } else {
-                unknown();
-            }
+            problem(k.line, name + " " + k.key + ": " + *why + "; the block is left out");
+            ok = false;
         }
         if (!ok) continue;
-        for (std::size_t i = 0; i < look.kits.size(); ++i) {
-            auto& models = look.kits[i].models;
-            for (auto it = models.begin(); it != models.end();) {
-                if (!it->m2model.empty()) {
-                    ++it;
-                    continue;
-                }
-                const std::string slot = it->attach >= 0 ? "attach" + std::to_string(it->attach)
-                                                         : std::string(spell_point_name(it->point));
-                problem(block.line, name + " " + std::string(kKitNames[i]) + " " + slot +
-                                        ": its keys name no m2model; skipped");
-                it = models.erase(it);
-            }
-            sort_models(models);
-        }
+        std::vector<std::string> unnamed;
+        finish_look(look, &unnamed);
+        for (const std::string& slot : unnamed)
+            problem(block.line, name + " " + slot + ": its keys name no m2model; skipped");
         out[block.number] = std::move(look);
     }
     return out;
+}
+
+SpellVisualLook apply_spell_look_keys(SpellVisualLook look, const std::vector<SpellLookKey>& keys,
+                                      std::vector<std::string>* problems) {
+    for (const SpellLookKey& k : keys) {
+        bool unknown = false;
+        if (const auto why = apply_look_key(look, k.key, k.value, unknown); why && problems)
+            problems->push_back("line " + std::to_string(k.line) + ": " + k.key + ": " + *why);
+    }
+    std::vector<std::string> unnamed;
+    finish_look(look, &unnamed);
+    if (problems)
+        for (const std::string& slot : unnamed)
+            problems->push_back(slot + ": the look has no such model, and the keys name no m2model; skipped");
+    return look;
 }
 
 SpellOverrides parse_eqspell_overrides(std::string_view text, std::vector<std::string>* problems) {
@@ -288,12 +348,27 @@ SpellOverrides parse_eqspell_overrides(std::string_view text, std::vector<std::s
             }
             std::size_t stage = kSpellStageCount;
             std::string field;
-            if (k.key.starts_with("cast_")) stage = 0, field = k.key.substr(5);
-            else if (k.key.starts_with("impact_")) stage = 1, field = k.key.substr(7);
-            else if (k.key.starts_with("missile_")) stage = 2, field = k.key.substr(8);
-            else if (k.key.starts_with("state_")) stage = 3, field = k.key.substr(6);
+            for (std::size_t i = 0; i < kSpellStageCount; ++i) {
+                const std::string prefix = std::string(kStageNames[i]) + "_";
+                if (k.key.starts_with(prefix)) stage = i, field = k.key.substr(prefix.size());
+            }
             if (stage >= kSpellStageCount) {
-                problem(k.line, name + ": unknown key " + k.key + "; skipped");
+                // The look's own key (spell_visuals.txt's), over the look the block's stages play: checked on a
+                // look of its own here, applied when a stage starts.
+                SpellVisualLook scratch;
+                bool unknown = false;
+                const auto why = apply_look_key(scratch, k.key, k.value, unknown);
+                if (!why) {
+                    o.look_keys.push_back({k.key, k.value, k.line});
+                } else if (!unknown) {
+                    bad(*why);
+                } else if (const auto old = old_stage_key(k.key)) {
+                    problem(k.line, name + ": " + k.key + " is a key of before; the " + kStageNames[old->first] +
+                                        " stage's keys are " + kStageNames[old->first] + "_ now (" +
+                                        std::string(kStageNames[old->first]) + "_" + old->second + "); skipped");
+                } else {
+                    problem(k.line, name + ": unknown key " + k.key + "; skipped");
+                }
                 continue;
             }
             SpellStageOverride& s = o.stages[stage];
@@ -349,8 +424,6 @@ SpellOverrides parse_eqspell_overrides(std::string_view text, std::vector<std::s
             }
         }
         if (!ok) continue;
-        static constexpr std::array<const char*, kSpellStageCount> kStageNames = {"cast", "impact", "missile",
-                                                                                   "state"};
         for (std::size_t i = 0; i < kSpellStageCount; ++i) {
             SpellStageOverride& s = o.stages[i];
             if (s.source == SpellStageSource::NotGiven && whole != SpellStageSource::NotGiven) {
@@ -362,6 +435,12 @@ SpellOverrides parse_eqspell_overrides(std::string_view text, std::vector<std::s
                                         ": its keys name nothing to play (_m2model, _spell_visual or _spelldbc); "
                                         "they do nothing");
         }
+        if (!o.look_keys.empty() &&
+            std::none_of(o.stages.begin(), o.stages.end(), [](const SpellStageOverride& s) {
+                return s.source == SpellStageSource::SpellVisual || s.source == SpellStageSource::SpellDbc;
+            }))
+            problem(block.line, name + ": its look's keys apply to no look (spell_visual, spelldbc, or a stage's "
+                                       "_spell_visual or _spelldbc); they do nothing");
         (block.kind == "spell" ? out.spells : out.effects)[block.number] = std::move(o);
     }
     return out;
@@ -522,20 +601,21 @@ constexpr std::string_view kSpellVisualsExample =
     "# number is the archive folder's SpellVisual.dbc row, written by m2spells (writing the file again replaces\n"
     "# those); from 1000000000 up a look is the pack's own, never replaced. A number below 1000000000 that is not\n"
     "# here is read from the archive folder. eqspell_overrides.txt's spell_visual = <n> reads [spell_visual <n>].\n"
+    "# To change a look for one spell, put these keys in that spell's eqspell_overrides.txt block instead.\n"
     "# A full example with every key. It's commented out; copy it, remove the '#'s, and change what you need.\n"
     "#\n"
     "# [spell_visual 1000000001]   # the look's number\n"
     "#\n"
     "# <kit> is when it plays:\n"
-    "#   precast       while casting, on the caster (EQ's cast stage)\n"
-    "#   cast          as the cast completes, on the caster (EQ's impact stage)\n"
-    "#   impact        as it lands, on the target (EQ's impact stage)\n"
-    "#   casterimpact  as it lands, on the caster (EQ's impact stage)\n"
-    "#   targetimpact  as it lands, on the target, in place of impact (EQ's impact stage)\n"
-    "#   state         while the effect lasts, on the spawn it is on (EQ's state stage)\n"
+    "#   precast       while casting, on the caster (EQ's casting stage)\n"
+    "#   cast          as the cast completes, on the caster (EQ's landing stage)\n"
+    "#   impact        as it lands, on the target (EQ's landing stage)\n"
+    "#   casterimpact  as it lands, on the caster (EQ's landing stage)\n"
+    "#   targetimpact  as it lands, on the target, in place of impact (EQ's landing stage)\n"
+    "#   state         while the effect lasts, on the spawn it is on (EQ's lasting stage)\n"
     "#   channel       while channelling (never played: EQ has no channelled spells)\n"
-    "#   missile       in flight, on the projectile (EQ's missile stage): missile_m2model, missile_scale and\n"
-    "#                 missile_sound (looped on it as it flies) only\n"
+    "#   missile       in flight, on the projectile (EQ's flight stage): missile_m2model, missile_scale,\n"
+    "#                 missile_pitch and missile_sound (looped on it as it flies) only\n"
     "# <point> is where on the spawn:\n"
     "#   head          top of the head\n"
     "#   chest         middle of the body\n"
@@ -552,7 +632,8 @@ constexpr std::string_view kSpellVisualsExample =
     "# A point the spawn's model lacks is at its feet.\n"
     "#\n"
     "# precast_righthand_m2model = Spells\\Fire_Precast_Hand.m2\n"
-    "#                             # an M2 at that point: a name in the archive folder, else a file in m2/\n"
+    "#                             # an M2 at that point: a name in the archive folder, else a file in m2/;\n"
+    "#                             # none: no model there (in eqspell_overrides.txt, dropped from the look)\n"
     "# precast_righthand_scale   = 1.0     # its size                                (default 1)\n"
     "# precast_righthand_pitch   = 0       # degrees its front tips up, as a plane's (default 0):\n"
     "#                             # 90 points its bottom forward, -90 its top (a model the\n"
@@ -638,11 +719,11 @@ std::string write_spell_visuals(const SpellDbcTables& tables) {
 }
 
 std::string eqspell_overrides_template() {
-    return "# eqspell_overrides.txt: what EQ spells look like (docs/m2-models.md \"Spell effects\"). [spell <n>] is an\n"
-           "# EQ spell id; [effect <n>] is an EQ effect number (the spell file's spell_anim, or an OP_SpellEffect /\n"
-           "# nimbus packet's). What plays for a stage: the [spell] block's, else the [effect] block's, else EQ's own\n"
-           "# emitters. A full example with every key. It's commented out; copy it, remove the '#'s, and change what\n"
-           "# you need.\n"
+    return "# eqspell_overrides.txt: what EQ spells look like (docs/m2-models.md \"Spell effects\").\n"
+           "# [spell <n>] is an EQ spell id; [effect <n>] is an EQ effect number (the spell file's spell_anim, or an\n"
+           "# OP_SpellEffect / nimbus packet's). What plays for a stage: the [spell] block's, else the [effect]\n"
+           "# block's, else EQ's own emitters. A full example with every key. It's commented out; copy it, remove\n"
+           "# the '#'s, and change what you need.\n"
            "#\n"
            "# [spell 2345]                # or [effect 13]; from 1000000000 up: an effect only this pack has\n"
            "#\n"
@@ -650,45 +731,66 @@ std::string eqspell_overrides_template() {
            "# spell_visual = 67           # every stage from look 67 (spell_visuals.txt, else the archive folder)\n"
            "#                             # (one of the two, or the per-stage keys below, which take their place)\n"
            "#\n"
-           "# <stage> is cast (while casting, on the caster), impact (as it lands: on the target, and the look's\n"
-           "# cast and casterimpact kits on the caster), missile (in flight: the look's missile model on\n"
-           "# the server's spell missile, or on a projectile thrown for it) or state (while its buff or\n"
-           "# debuff lasts, on the spawn it is on); each stage uses one of _m2model, _spell_visual or\n"
-           "# _spelldbc:\n"
-           "# cast_m2model      = Spells\\Holy_Precast_High_Base.m2\n"
-           "#                             # one M2, at the feet: a name in the archive folder, else a file in\n"
-           "#                             # m2/; none: nothing plays for this stage\n"
-           "# cast_spell_visual = 67      # a look: spell_visuals.txt's, else the archive folder's\n"
-           "# cast_spelldbc     = 133     # Spell.dbc row 133's look\n"
-           "# cast_scale        = 1.0     # size, times each model's own                   (default 1)\n"
-           "# cast_seconds      = 0       # how long it emits; 0: its animation's length, at least 1 s\n"
-           "#                             # (a missile plays until it lands)\n"
-           "# cast_keepeq       = no      # yes: EQ's own emitters play too                (default no)\n"
-           "# cast_sequence     = 0       # which animation of each M2 plays, by index     (default 0)\n"
-           "# cast_offset       = 0 0 0   # x y z moved: forward, left, up                 (default 0 0 0)\n"
-           "# cast_turn         = 0       # degrees about the up axis, to the left         (default 0)\n"
-           "# cast_pitch        = 0       # degrees its front tips up, as a plane's nose   (default 0):\n"
-           "#                             # 90 points its bottom forward (Cone of Cold's hand models),\n"
-           "#                             # -90 its top (its breath model)\n"
+           "# <stage> is casting (while casting, on the caster), landing (as it lands: on the target, and the\n"
+           "# look's cast and casterimpact kits on the caster), flight (in flight: the look's missile model on\n"
+           "# the server's spell missile, or on a projectile thrown for it) or lasting (while its buff or debuff\n"
+           "# lasts, on the spawn it is on); each stage uses one of _m2model, _spell_visual or _spelldbc:\n"
+           "# casting_m2model      = Spells\\Holy_Precast_High_Base.m2\n"
+           "#                                # one M2, at the feet: a name in the archive folder, else a file\n"
+           "#                                # in m2/; none: nothing plays for this stage\n"
+           "# casting_spell_visual = 67      # a look: spell_visuals.txt's, else the archive folder's\n"
+           "# casting_spelldbc     = 133     # Spell.dbc row 133's look\n"
+           "# casting_scale        = 1.0     # size, times each model's own                 (default 1)\n"
+           "# casting_seconds      = 0       # how long it emits; 0: its animation's length, at least 1 s\n"
+           "#                                # (a missile plays until it lands)\n"
+           "# casting_keepeq       = no      # yes: EQ's own emitters play too              (default no)\n"
+           "# casting_sequence     = 0       # which animation of each M2 plays, by index   (default 0)\n"
+           "# casting_offset       = 0 0 0   # x y z moved: forward, left, up               (default 0 0 0)\n"
+           "# casting_turn         = 0       # degrees about the up axis, to the left       (default 0)\n"
+           "# casting_pitch        = 0       # degrees its front tips up, as a plane's nose (default 0):\n"
+           "#                                # 90 points its bottom forward, -90 its top\n"
            "#\n"
-           "# impact_m2model    = Spells\\Holy_ImpactDD_High_Base.m2\n"
-           "# impact_scale      = 2.0\n"
-           "# impact_seconds    = 3\n"
-           "# impact_keepeq     = yes\n"
-           "# impact_sequence   = 0\n"
-           "# impact_offset     = 0 0 0\n"
-           "# impact_turn       = 45\n"
+           "# landing_m2model      = Spells\\Holy_ImpactDD_High_Base.m2\n"
+           "# landing_scale        = 2.0\n"
+           "# landing_seconds      = 3\n"
+           "# landing_keepeq       = yes\n"
+           "# landing_sequence     = 0\n"
+           "# landing_offset       = 0 0 0\n"
+           "# landing_turn         = 45\n"
            "#\n"
-           "# missile_m2model   = Spells\\Frostbolt.m2\n"
-           "#                             # none: no projectile is drawn (EQ's, or Hailstone's bolt)\n"
-           "# missile_scale     = 1.0\n"
-           "# missile_keepeq    = no      # yes: Hailstone's bolt, or the server missile's own emitters, too\n"
+           "# flight_m2model       = Spells\\Frostbolt.m2\n"
+           "#                                # none: no projectile is drawn (EQ's, or Hailstone's bolt)\n"
+           "# flight_scale         = 1.0\n"
+           "# flight_keepeq        = no      # yes: Hailstone's bolt, or the server missile's own emitters, too\n"
            "#\n"
-           "# state_m2model     = Spells\\Ice_Precast_Uber_Head.m2\n"
-           "#                             # while your buff or debuff lasts, on the spawn it is on: you, your\n"
-           "#                             # pet or your target (the only ones the client knows); on you, any\n"
-           "#                             # debuff too, whoever cast it\n"
-           "# state_scale       = 1.0\n";
+           "# lasting_m2model      = Spells\\Ice_Precast_Uber_Head.m2\n"
+           "#                                # while your buff or debuff lasts, on the spawn it is on: you, your\n"
+           "#                                # pet or your target (the only ones the client knows); on you, any\n"
+           "#                                # debuff too, whoever cast it\n"
+           "# lasting_scale        = 1.0\n"
+           "#\n"
+           "# EQ's stages and a look's kits. EQ plays a spell in 4 stages; a look (spell_visuals.txt) is made of\n"
+           "# the reference client's kits, and each stage plays some of them. A <stage>_ key above works on a\n"
+           "# whole EQ stage; a <kit>_ key below on that kit's models:\n"
+           "#\n"
+           "#   EQ stage   plays the look's kits             on\n"
+           "#   casting    precast                           the caster, while casting\n"
+           "#   landing    cast, casterimpact                the caster, as it lands\n"
+           "#              targetimpact (none: impact)       the target, as it lands\n"
+           "#   flight     missile                           the projectile, in flight\n"
+           "#   lasting    state                             the spawn the buff or debuff is on\n"
+           "#   -          channel                           not played\n"
+           "#\n"
+           "# So cast_ is not casting_: the cast kit plays as the spell lands, not while it is cast.\n"
+           "#\n"
+           "# Any key of spell_visuals.txt changes the look this block plays, for this spell (or effect) alone;\n"
+           "# spell_visuals.txt stays as m2spells writes it:\n"
+           "# cast_attach0_pitch        = 90      # the cast kit's extra model 0 tipped forward (Cone of Cold's cone)\n"
+           "# impact_chest_m2model      = none    # a model dropped from the look\n"
+           "# precast_righthand_m2model = Spells\\Fire_Precast_Hand.m2\n"
+           "#                                     # a model replaced, or added where the look has none\n"
+           "# precast_righthand_scale   = 2.0\n"
+           "# cast_sound                = Sound\\Spells\\ConeofColdHand.wav\n";
 }
 
 } // namespace hailstone::assets
