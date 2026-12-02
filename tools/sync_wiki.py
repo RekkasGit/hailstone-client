@@ -101,6 +101,7 @@ PAGES = [
         ("docs/static-analysis.md", "Static-Analysis"),
         ("docs/wiki.md", "Wiki"),
         ("docs/research/external-resources.md", "Research-External-Resources"),
+        ("docs/research/m2-characters.md", "Research-M2-Characters"),
         ("docs/research/shared-asset-memory.md", "Research-Shared-Asset-Memory"),
         ("docs/research/shared-gpu-memory.md", "Research-Shared-GPU-Memory"),
     ]),

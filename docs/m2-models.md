@@ -30,7 +30,7 @@ It is built in unless CMake is given `-DHAILSTONE_M2=OFF`. It needs bzip2, which
 | Particles drawn as models: a cone of cold's shards, a whirlwind's funnel, floating skulls | done |
 | WMO models: an extension of their own | later |
 | Animated M2 drawn: a held item's batches' colour, transparency and texture motion, and its layers | done |
-| Posed M2 drawn (bones moving the mesh) in the character renderer, characters | later |
+| Posed M2 drawn (bones moving the mesh) in the character renderer, characters ([research/m2-characters.md](research/m2-characters.md): a proposal) | later |
 
 ## The archive folder
 
