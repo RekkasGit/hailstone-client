@@ -104,6 +104,7 @@ void draw_prepared(lua_State* L) {
 struct MarkerFilter final : game::ServerExtension {
     bool deny_group = false, deny_npcs = false, marks = false, deny_find = false, second_mark = false;
     bool hover_labels = false;
+    bool no_hooks = false; // says it has no map hooks (map_hooks): the maps then never ask it per spawn
     std::uint32_t flags = 0;
     mutable int self_queries = 0, group_queries = 0;
     mutable std::size_t visible_queries = 0;
@@ -123,6 +124,7 @@ struct MarkerFilter final : game::ServerExtension {
         if (callback) callback();
         return life;
     }
+    bool map_hooks(const net::GameConnection&) const override { return !no_hooks; }
     bool map_visible(const net::GameConnection&, const game::Spawn& sp, std::uint32_t purpose) const override {
         if (purpose != 0) return !(deny_find && sp.is_npc); // independent Find admission
         ++visible_queries;
@@ -860,6 +862,62 @@ TEST_CASE("Map spawns: no provider retains stock group markers and a denied grou
     CHECK(r.group(kMapDraws[0]) == 0); // no X, highlight or name at the same mouse position
     filter->deny_group = false;
     CHECK(r.group(kMapDraws[0]) > ordinary);
+}
+
+TEST_CASE("Map spawns: an extension without map hooks is not asked per spawn, and the stock marks stay") {
+    auto filter = std::make_shared<MarkerFilter>();
+    filter->deny_group = true; // would hide the group, if it were asked
+    filter->marks = true;      // would mark the rat, if it were asked
+    filter->no_hooks = true;
+    MarkerRig r(filter);
+    r.filters.set_enabled(mq::MapFilter::Npc, true);
+    constexpr ImU32 kNpc = IM_COL32(0x40, 0x40, 0x40, 0);
+    for (const auto& draw : kMapDraws) {
+        CAPTURE(draw);
+        CHECK(r.group(draw) > 0);
+        CHECK(marked_vertices(r.L, draw, kNpc) > 0);
+        CHECK(marked_vertices(r.L, draw) == 0); // no custom mark
+    }
+    CHECK(filter->visible_queries == 0);
+    CHECK(filter->mark_queries == 0);
+    // With hooks it is asked again, and its answers count.
+    filter->no_hooks = false;
+    for (const auto& draw : kMapDraws) {
+        CAPTURE(draw);
+        CHECK(r.group(draw) == 0);
+    }
+    CHECK(filter->visible_queries > 0);
+}
+
+TEST_CASE("Map spawns: the minimap's marker collection does not copy every spawn in view") {
+    // Stock, nothing to mark but the group: the spawns in the circle are read in place. Each used to be copied a few
+    // times a frame (allocating its strings and lists), which made the minimap hitch in a busy zone.
+    auto allocations = [](std::size_t count) {
+        MarkerRig r;
+        for (std::size_t i = 0; i < count; ++i) {
+            const float x = static_cast<float>(static_cast<int>(i % 20) * 10 - 100);
+            const float y = static_cast<float>(static_cast<int>(i / 20) * 10 - 100);
+            r.world.add(static_cast<std::uint32_t>(2000 + i), "Busy_NPC_" + std::to_string(i), true, 10,
+                        game::server_to_world({x, y, 0.0f}));
+        }
+        const std::string draw = "hs.UI.map.DrawMinimap(300, 250, 100, 500)";
+        REQUIRE(luaL_loadstring(r.L, draw.c_str()) == LUA_OK);
+        for (int i = 0; i < 3; ++i) {
+            lua_pushvalue(r.L, -1);
+            draw_prepared(r.L);
+        }
+        fuzz::start_allocation_count();
+        lua_pushvalue(r.L, -1);
+        draw_prepared(r.L);
+        const auto counted = fuzz::stop_allocation_count();
+        lua_pop(r.L, 1);
+        return counted.calls;
+    };
+    const auto few = allocations(20), many = allocations(400);
+    CAPTURE(few);
+    CAPTURE(many);
+    // 380 more spawns in view: a few more for the actor list's growth, nothing per spawn.
+    CHECK(many < few + 60);
 }
 
 TEST_CASE("Map spawns: a zone map with labels off shows the nearest eligible NPC name on hover") {

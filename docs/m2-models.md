@@ -113,6 +113,10 @@ and in the item preview. It comes before the game's own model of the number, so 
 game's model of it everywhere it is shown. Numbers from 1,000,000,000 up are the pack's alone: the game's archives
 are not searched for them.
 
+Held items, and the dressed characters holding them, are built again when the texture pack changes, so a pack set in a
+character's own settings (after character select built the items without it) shows from that zone on. A change
+in the options shows on the next zone, as the pack's textures do.
+
 ### The m2/ folder and its override files
 
 Everything the extension reads from the texture pack, but for a zone's objects (`models/<zone>/`), is in the pack's

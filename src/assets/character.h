@@ -824,6 +824,11 @@ private:
     mutable std::size_t dress_sweep_at_ = kDressSweep;
     void remember_dress(std::string key, Cached<std::shared_ptr<const CharacterMesh>> entry) const;
     mutable std::unordered_map<std::uint32_t, Cached<std::optional<ItemMesh>>> item_cache_;
+    // The texture pack (TextureOverrides::generation) the item models and the dresses holding them were built under.
+    // An extension may give an item another model by the pack (the m2 extension's eq_item_model_overrides.txt), so
+    // another pack drops them here and in the shared cache (check_item_pack, at each dress, item and share lookup).
+    mutable std::optional<std::uint64_t> item_pack_;
+    void check_item_pack() const;
     // The 0x34 clouds' definitions by their WLD and name: a model built again (after its cache entry went) hands out
     // the same definition, so app::ActorEmitters, which registers each definition once by its address, does not
     // gather a new copy at every rebuild. Weak: a definition lives as long as a model, mesh or emitter holds it.
@@ -870,6 +875,10 @@ public:
     // worth), then the generation moves on.
     void next_zone();
     std::uint64_t generation() const { return generation_; }
+    // The texture pack (TextureOverrides::generation) a library builds under (CharacterLibrary::check_item_pack): when
+    // it is another than the last one's, the item models and dressed meshes (which hold the items) are dropped, with
+    // the meshes' owners. The models stay: no pack changes them.
+    void item_pack(std::uint64_t pack);
 
     std::unordered_map<std::string, Entry<std::shared_ptr<const CharacterModel>>> models; // by code
     std::map<std::pair<const CharacterModel*, std::string>, Entry<std::shared_ptr<const CharacterMesh>>> dresses;
@@ -878,6 +887,7 @@ public:
 
 private:
     std::uint64_t generation_ = 1;
+    std::optional<std::uint64_t> item_pack_;
 };
 
 // Keeps the parsed global archives between zones.

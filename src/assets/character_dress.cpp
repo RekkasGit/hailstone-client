@@ -204,9 +204,20 @@ std::optional<CharacterLibrary::ItemMesh> CharacterLibrary::actor_mesh(const std
     return out;
 }
 
+void CharacterLibrary::check_item_pack() const {
+    const std::uint64_t pack = texture_overrides().generation();
+    if (item_pack_ && *item_pack_ != pack) {
+        item_cache_.clear();
+        dress_cache_.clear();
+    }
+    item_pack_ = pack;
+    if (shared_) shared_->item_pack(pack);
+}
+
 std::optional<CharacterLibrary::ItemMesh> CharacterLibrary::item_mesh(std::uint32_t number) const {
     Lock lock(*mutex_);
     wld::WldFile::ReadScope wld_reads;
+    check_item_pack();
     if (auto it = item_cache_.find(number); it != item_cache_.end()) {
         CharacterLookups::note(it->second.lookups);
         return it->second.value;
@@ -295,6 +306,7 @@ std::shared_ptr<const CharacterMesh> CharacterLibrary::dress(const CharacterMode
                                                              const game::Appearance& a) const {
     Lock lock(*mutex_);
     wld::WldFile::ReadScope wld_reads;
+    check_item_pack();
     // A model from its own archive (ModelArchiveStore) is dressed by that archive's library.
     if (!model.eqg && own_ && !actors().contains(model.code))
         if (auto lib = own_->opened(model.code)) return lib->dress(model, a);

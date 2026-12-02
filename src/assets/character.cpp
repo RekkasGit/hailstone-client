@@ -744,6 +744,15 @@ void SharedCharacterCache::next_zone() {
     ++generation_;
 }
 
+void SharedCharacterCache::item_pack(std::uint64_t pack) {
+    if (item_pack_ && *item_pack_ != pack) {
+        for (const auto& kv : dresses) owners.erase(kv.second.value.get());
+        dresses.clear();
+        items.clear();
+    }
+    item_pack_ = pack;
+}
+
 bool CharacterLibrary::unaffected(const std::vector<std::string>& names) const {
     if (zone_names_.empty()) return true;
     return std::none_of(names.begin(), names.end(), [&](const std::string& n) { return zone_names_.contains(n); });
@@ -751,6 +760,7 @@ bool CharacterLibrary::unaffected(const std::vector<std::string>& names) const {
 
 bool CharacterLibrary::shares(const void* p) const {
     Lock lock(*mutex_);
+    check_item_pack(); // a mesh built under another pack is not handed out again, so its GPU copy is not kept
     if (!shared_ || !p) return false;
     auto it = shared_->owners.find(p);
     if (it == shared_->owners.end() || !unaffected(it->second.lookups)) return false;
