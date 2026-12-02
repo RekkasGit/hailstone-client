@@ -43,6 +43,10 @@ if(HAILSTONE_M2)
       tests/blp/blp_test.cpp
       tests/m2/m2_test.cpp
     LIBRARIES hailstone_bzip2)
+  # The fuzz tests of its readers (tests/fuzz_assets_test.cpp) and their seeds (tests/m2/m2_test.cpp).
+  if(TARGET hailstone_tests)
+    target_compile_definitions(hailstone_tests PRIVATE HAILSTONE_HAS_M2=1)
+  endif()
 
   # mpqdump: lists, finds and extracts the files of an archive folder (docs/m2-models.md "Looking inside").
   add_executable(mpqdump tools/mpqdump.cpp ${HAILSTONE_WIN_MANIFEST})

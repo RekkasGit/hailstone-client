@@ -38,6 +38,7 @@
 #include "game/m2_effects.h"
 #include "game/particles.h"
 #include "game/sound_rules.h"
+#include "m2/m2_fuzz_seeds.h"
 #include "mpq/mpq_writer.h"
 #include "render/actor_surface.h"
 #include "scratch_dir.h"
@@ -3510,3 +3511,42 @@ TEST_CASE("M2 effects: a model's ribbon is drawn as triangles of its texture, a 
         CHECK(u_max <= 1.0f);
     }
 }
+
+namespace hailstone::test {
+
+M2FuzzSeeds m2_fuzz_seeds() {
+    M2FuzzSeeds s;
+    // Two bones, a sequence in the model and one in the .anim file, a global sequence, an emitter and a ribbon.
+    const std::vector<M2Sequence> seqs = {test_sequence(0, 1000, 0x20), test_sequence(4, 1000, 0)};
+    TestBone root;
+    root.rotation.interpolation = 1;
+    root.rotation.sequences = {{{0, 1000}, quat_bytes({about_z(0), about_z(90)}), 2},
+                               {{0}, quat_bytes({about_z(180)}), 1, true}};
+    root.translation.interpolation = 1;
+    root.translation.global_sequence = 0;
+    root.translation.sequences = {{{0, 500}, vec3_bytes({{0, 0, 0}, {0, 0, 2}}), 2}};
+    TestBone child;
+    child.parent = 0;
+    child.scale.interpolation = 3;
+    child.scale.sequences = {{{0, 1000},
+                              vec3_bytes({{1, 1, 1}, {0, 0, 0}, {0, 0, 0}, {3, 3, 3}, {0, 0, 0}, {0, 0, 0}}),
+                              2}};
+    s.model = make_m2(crate());
+    add_animation(s.model, s.anim, {500}, seqs, {root, child});
+    TestEmitter twinkling;
+    twinkling.twinkle_on_off = 0.5f;
+    put_array(s.model, 296, 1, emitter_record(s.model, s.anim, twinkling));
+    std::vector<std::byte> r(176);
+    put32(r, 0, 9);
+    put_bytes(r, 0x74, float_bytes({30.0f, 0.5f, 1.0f}));
+    put_array(s.model, 288, 1, r);
+    add_attachments(s.model, {{0, 0, {1, 0, 0}}}, {0});
+    s.skin = crate_skin({batch(0, 0, 0), batch(1, 1, 0)});
+    TestDbc t;
+    t.fields = 3;
+    t.rows = {{7, t.str("Spells\\Glow.mdx"), 0x3fc00000u}, {9, t.str("Other"), 0}};
+    s.dbc = t.bytes();
+    return s;
+}
+
+} // namespace hailstone::test
