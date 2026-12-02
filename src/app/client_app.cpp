@@ -389,6 +389,7 @@ int ClientApp::run() {
                 update_listener();
                 audio_->set_hour(static_cast<int>(sky_hour));
                 sound_events_->update(*conn_, motion_, now_ms);
+                if (spell_particles_) sound_events_->set_placed_loops(spell_particles_->flying_sounds());
                 motion_.jumped = motion_.land_sound = false;
                 motion_.water_sounds.clear();
                 motion_.fall_damage.reset();
@@ -416,6 +417,7 @@ int ClientApp::run() {
                 }, true);
             }
             actor_emitters_->prepare();
+            if (actor_glows_) actor_glows_->prepare();
         }
         float brightness = (in_world || pre_game) && outdoor_light_ ? render::outdoor_brightness(sky_hour) : 1.0f;
         std::optional<game::SceneFogFrame> fog_frame;
@@ -1052,6 +1054,11 @@ int ClientApp::run() {
                     actor_emitters_->draw(fr, vp, camera_.view(), modern ? render::kParticleGlow : 1.0f,
                                           particle_lighting);
                 });
+            if (actor_glows_ && scene)
+                rec.add(*f, actor_glows_.get(), [&](const render::FrameInfo& fr) {
+                    actor_glows_->draw(fr, vp, camera_.view(), modern ? render::kParticleGlow : 1.0f,
+                                       particle_lighting);
+                });
             if (spell_particles_ && in_game)
                 rec.add(*f, spell_particles_.get(), [&](const render::FrameInfo& fr) {
                     spell_particles_->draw(fr, vp, camera_.view(), modern ? render::kParticleGlow : 1.0f,
@@ -1326,10 +1333,17 @@ void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, co
             if (!render::box_in_frustum(frustum, render::sphere_box(center, radius))) return false;
             return !classic_reach || glm::dot(center - eye, ahead) - radius <= 500.0f;
         };
-        for (const auto& [id, spawn] : world.spawns)
-            if (const auto* mesh = actors->drawn_mesh(id); mesh && !mesh->emitters.empty())
+        actor_glow_list_.clear();
+        for (const auto& [id, spawn] : world.spawns) {
+            const auto* mesh = actors->drawn_mesh(id);
+            if (!mesh) continue;
+            if (!mesh->emitters.empty())
                 actor_emitter_list_.push_back({id, mesh, actors->drawn_standing(id), actors->drawn_alpha(id),
                                                in_view(id)});
+            if (!mesh->glows.empty())
+                actor_glow_list_.push_back({id, mesh, actors->drawn_standing(id), actors->drawn_alpha(id),
+                                            in_view(id)});
+        }
 
         const WorldObjects* objects = in_game ? world_objects_.get() : nullptr;
         if (objects) {
@@ -1347,6 +1361,11 @@ void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, co
                                     return actors->drawn_playing(id, code, time);
                                 });
         actor_emitters_->simulate_async(dt, bones);
+        if (actor_glows_) {
+            actor_glows_->set_view(camera_.view());
+            actor_glows_->update(dt, actor_glow_list_, bones);
+            actor_glows_->request_textures();
+        }
     }
 
     if (spell_particles_ && in_game && conn_) {
@@ -1365,6 +1384,7 @@ void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, co
         spell_particles_->set_guide_line(guide_.line());
         spell_particles_->set_paths_visible(ui_.visible());
         spell_particles_->set_find_trail_style(find_trail_style_);
+        spell_particles_->set_view(camera_.view());
         spell_particles_->update(*conn_, cues, effect_packets, actor_renderer_.get(), dt);
         spell_particles_->request_textures();
         if (spell_bolts_)
@@ -1373,6 +1393,9 @@ void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, co
                     if (m.serial == serial && !m.done) return m.has_actor ? m.actor_position : m.position;
                 return std::nullopt;
             });
+        // An extension's missile looks fly on the projectiles, in place of their own drawing (game/effect_hooks.h).
+        if (spell_bolts_)
+            spell_bolts_->hide(spell_particles_->update_projectiles(*conn_, spell_bolts_->projectiles(), bolt_now, dt));
     }
 }
 

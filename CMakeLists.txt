@@ -412,6 +412,8 @@ add_library(hailstone_engine STATIC
   src/assets/eqg_zone.cpp
   src/assets/flora.cpp
   src/assets/zone_flora.cpp
+  src/assets/zone_hooks.cpp
+  src/assets/item_model_hooks.cpp
   src/assets/animation_track.cpp
   src/assets/character_memory.cpp
   src/assets/character.cpp
@@ -486,6 +488,7 @@ add_library(hailstone_engine STATIC
   src/game/scene_light.cpp
   src/game/cloud_patches.cpp
   src/game/particles.cpp
+  src/game/effect_hooks.cpp
   src/game/spell_effect_timers.cpp
   src/game/sine_table.cpp
   src/game/collision.cpp
@@ -728,6 +731,7 @@ add_library(hailstone_engine STATIC
   src/audio/individual_sounds.cpp
   src/app/sound_events.cpp
   src/app/actor_emitters.cpp
+  src/app/actor_glows.cpp
   src/app/spell_particles.cpp
   src/app/spell_bolts.cpp
   src/app/zone_particles.cpp
@@ -1488,6 +1492,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/tradeskill_combine_test.cpp
     tests/missiles_test.cpp
     tests/combat_particles_test.cpp
+    tests/model_viewer_test.cpp
     tests/class_names_test.cpp
     tests/multiclass_test.cpp
     tests/server_ext_chain_test.cpp
@@ -1667,6 +1672,8 @@ if(HAILSTONE_BUILD_TESTS)
     tests/texpack_test.cpp
     tests/texpack_materials_test.cpp
     tests/gltf_mesh_test.cpp
+    tests/actor_glows_test.cpp
+    tests/extension_hooks_test.cpp
     tests/texpack_trees_test.cpp
     tests/lod_bands_test.cpp
     tests/zone_models_test.cpp
@@ -1782,12 +1789,20 @@ if(HAILSTONE_BUILD_TESTS)
   endif()
 endif()
 
+# Extensions (docs/extensions.md): each cmake/extensions/<name>.cmake adds its sources to the engine and its tests to
+# hailstone_tests; generated/extensions.cpp lists them for core/extensions.h.
+include(Extensions)
+
 # libFuzzer targets for the parsers: cmake -DHAILSTONE_LIBFUZZER=ON -DCMAKE_CXX_COMPILER=clang++ (implies HAILSTONE_SANITIZE).
 if(HAILSTONE_LIBFUZZER)
   if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     message(FATAL_ERROR "HAILSTONE_LIBFUZZER needs Clang")
   endif()
-  foreach(target pfs wld texture soe packets decoders zip gpucache models server_cfg)
+  set(HAILSTONE_FUZZ_TARGETS pfs wld texture soe packets decoders zip gpucache models server_cfg)
+  if(HAILSTONE_M2)
+    list(APPEND HAILSTONE_FUZZ_TARGETS m2) # the M2 models extension's readers (cmake/extensions/m2.cmake)
+  endif()
+  foreach(target ${HAILSTONE_FUZZ_TARGETS})
     string(TOUPPER ${target} upper)
     add_executable(fuzz_${target} tests/fuzz_libfuzzer.cpp)
     target_compile_definitions(fuzz_${target} PRIVATE HAILSTONE_FUZZ_${upper})

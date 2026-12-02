@@ -524,9 +524,15 @@ ActorRenderer::MeshPlan ActorRenderer::plan_mesh(const assets::CharacterMesh& mo
         pp.rough = {m.frames.front(), false, TextureUse::Data, assets::TextureMap::Roughness};
         const bool lava = actor_lava_surface(m.eqg_shader); // Lava2 too, as material_state keeps its layers' alpha
         const bool banner = m.banner_base_tint != 0;
-        part.native_surface = has_actor_surface(m.effect) || m.eqg_shader == assets::EqgShader::WaterFall || lava || banner;
+        part.native_surface = has_actor_surface(m.effect) || m.eqg_shader == assets::EqgShader::WaterFall || lava ||
+                              banner || m.animation || m.additive_by_alpha;
         if (part.native_surface) {
             part.surface = actor_surface(m.effect, 0, 0);
+            if (m.animation) {
+                part.surface.slots.z |= kActorSurfaceAnimated;
+                part.animation = m.animation;
+            }
+            if (m.additive_by_alpha) part.surface.slots.z |= kActorSurfaceAlphaAdd;
             pp.packed_normal = m.effect.packed_normal;
             pp.glow = m.effect.glow;
             if (!m.effect.normal_map.empty())
@@ -1298,7 +1304,13 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
                 lighting_data_.resize(sizeof(SceneLighting) + surfaces_used * sizeof(ActorSurface));
                 std::size_t at = start;
                 for (const auto& part : prepared.gpu->parts) {
-                    std::memcpy(lighting_data_.data() + at, &part.surface, sizeof(ActorSurface));
+                    if (part.animation) {
+                        ActorSurface now = part.surface;
+                        animate_actor_surface(now, *part.animation, texture_time_ms_);
+                        std::memcpy(lighting_data_.data() + at, &now, sizeof(ActorSurface));
+                    } else {
+                        std::memcpy(lighting_data_.data() + at, &part.surface, sizeof(ActorSurface));
+                    }
                     at += sizeof(ActorSurface);
                 }
             } else if (!surface_capacity_reported_) {

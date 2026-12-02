@@ -835,6 +835,45 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [ ] Whole objects fading as one; tuning the cut, the roof and the silhouette against real zones.
 - [ ] Live: the roof in buildings, caves and stacked dungeons; the silhouette; the hover ring; the options in both packs.
 
+## M2 models (docs/m2-models.md)
+- [x] Extension hooks (docs/extensions.md): texture decoders, model loaders, zone hooks; `cmake/extensions/<name>.cmake`.
+- [x] MPQ archives: versions 1 to 4 with classic tables; zlib and bzip2; encryption; delete markers; a folder's search order; the pack's `m2/assets.txt` naming the folder; `mpqdump`.
+- [x] Check against a real reference data folder: every listed file reads (`mpqdump check`, `HAILSTONE_MPQ_DIR`).
+- [x] Check against patch archives made with MPQ tools: 69 archives, every file reads.
+- [ ] Check archives of each tool's other settings (other compressions, versions 3 and 4).
+- [x] BLP textures, as a texture decoder (BLP2: palettized, DXT1/3/5, BGRA; `mpqdump texture`).
+- [x] Static M2 models (versions 264 and 272) as zone object replacements (`.m2`, `.m2ref`), and added objects with no collision (`placements.txt`); their textures from the archives or beside them; `mpqdump model`.
+- [ ] M2: layers over the base layer, the modulate blends, texture and colour animation; the chunked kind (MD21) when there are files to check it against.
+- [ ] WMO models: an extension of their own, beside `m2` (the MPQ and BLP readers shared).
+- [x] Item models: weapons and shields from `m2/eq_item_model_overrides.txt` (`[model <n>]` blocks; an extension hook, `assets/item_model_hooks.h`), held, on the ground and in the item preview; `kind` for the shield point and the hit sounds; `roll`, `tilt`, `offset`; each model read once a pack (`has_item` no longer reads it).
+- [x] Item looks by Item.dbc id (`itemdbc`; DBC tables, `docs/formats/dbc.md`), `m2/item_visuals.txt` and the `m2items` tool; glows (`effect<0-4>_m2model`, an item's ItemVisuals) on the M2's attachments, played on the hand that holds the item (`app::ActorGlows`).
+- [ ] Item glows on a dropped item and in the item preview (only held items show them).
+- [ ] `m2items`: item names in item_visuals.txt's comments from a list the player gives (a server's item table), as Item.dbc has none.
+- [ ] Item models: check against a server, an item with `idfile` IT1000000000 on a stock RoF2 client and on Hailstone (docs/unknowns.md).
+- [x] M2 animation: sequences, global sequences, bones and their tracks, `.anim` files; sampling and posing as the reference client does (`m2_pose`).
+- [x] M2 billboard bones turn to the camera in effects (spell effects, glows, a held item's own parts).
+- [ ] M2 animation: blending between sequences; the other tracks and billboards outside an effect.
+- [x] M2 particle emitters and ribbons read; plane, sphere and point emitters run over time (`M2EmitterRun`).
+- [x] M2 particles drawn as an EQ spell effect's cast or impact stage (the hook `game/effect_hooks.h`).
+- [x] M2 spell looks: `m2/eqspell_overrides.txt` (`[spell <n>]`, `[effect <n>]`) and `m2/spell_visuals.txt` (`[spell_visual <n>]`), else the archive folder's spell tables; a look's kits at the spawn's spell points; `m2spells` (in place of `m2/spells.txt`).
+- [x] M2 spell looks: the missile stage, on the server's spell missiles (bolt spells) and on projectiles thrown for it.
+- [x] M2 spell looks: the kits' sounds at the cast and impact stages (`<kit>_sound`, picked by weight), in place of the game's stage sound.
+- [x] M2 spell looks: the missile's sound, looping on it as it flies.
+- [x] M2 spell looks: the state kit, on the player, its pet and its target while a buff or debuff lasts.
+- [ ] M2 spell looks: weapon points on the held item (its M2's attachments), the special points, a kit's attached models' pitch and roll (docs/unknowns.md).
+- [x] M2 spell effects draw the model's animated mesh too: bones, batch colours, transparencies and texture transforms.
+- [ ] M2 spell effects: the missile stage, the modulating blends, the spell particle density and opacity settings.
+- [x] M2 ribbons run and drawn (`M2RibbonRun`), in spell effects and on held items.
+- [x] M2 particles drawn as models (an emitter's model): turned, tumbling, sized and tinted as the reference client's.
+- [ ] M2 particles: child emitters, ground placement.
+- [ ] M2 ribbons: modulating blends (5 and 6), the colour blended along a triangle, replaceable textures.
+- [x] A held M2 item's own particles and posed batches (on billboard or moving bones) play on the hand, as an effect.
+- [x] A held M2 item drawn animated in the character renderer: each batch's colour, transparency and texture motion (the actor surface's tint and texture transform), its layers, its own texture's layers, blend 4 scaled by alpha.
+- [ ] M2: environment-mapped batches; a batch's second texture and second texture coordinates; animated parts on dropped items.
+- [ ] Posed M2s in the character renderer (bones moving an item's mesh), characters.
+- [ ] M2 characters and creatures in place of EQ's models (docs/research/m2-characters.md): 1 creature models, `m2races` and the animation mapping; 2 character models unarmoured; 3 armour by `ItemDisplayInfo`; 4 the rest.
+
+
 ## 4. Check live (implemented, not confirmed)
 
 - [x] Shift-click / Ctrl-click quantity flags (checked live).

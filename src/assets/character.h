@@ -35,6 +35,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include "assets/item_model_hooks.h"
 #include "assets/model_points.h"
 #include "assets/model.h"
 #include "assets/pfs.h"
@@ -267,6 +268,16 @@ struct MeshEmitter {
     std::uint32_t cloud_animation_node = 0;
 };
 
+// A held item's glow (assets/item_model_hooks.h ItemGlow, an extension's): a model played over and over, hanging from
+// `bone` (the bone the item is held by; its frame is the item's own space) through `local`.
+struct MeshGlow {
+    int bone = -1;
+    glm::mat4 local{1.0f};
+    std::string model;
+    float scale = 1.0f;
+    bool own = false; // the item's own model's moving parts (ItemGlow::own)
+};
+
 // A number no other mesh or model made in this run has, so a mesh freed and another made at its address are told
 // apart (app/actor_emitters.h keys an actor's emitters by it, SpellPoints a model's points). A copy is another mesh
 // and gets a new one; a move keeps it and leaves the source a new one.
@@ -304,6 +315,7 @@ struct CharacterMesh {
     std::vector<SkinBinding> skin_bindings;
     bool append_skin_bones(std::vector<glm::mat4>& bones) const;
     std::vector<MeshEmitter> emitters;
+    std::vector<MeshGlow> glows; // drawn by app::ActorGlows
     std::vector<SkinnedVertex> vertices;
     std::vector<std::uint32_t> indices; // triangle list
     std::vector<MeshPart> parts;
@@ -753,6 +765,7 @@ public:
         bool eqg = false;
         std::vector<ModelPoint> points;
         std::vector<ModelEmitter> emitters;
+        std::vector<ItemGlow> glows; // an extension's (extra_item_glows), in the item's own space
     };
     std::optional<ItemMesh> item_mesh(std::uint32_t number) const;
     // Any WLD actor "<code>_ACTORDEF" of these archives as a static mesh, as item_mesh builds IT<n>, or nullopt

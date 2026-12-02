@@ -19,8 +19,11 @@
 #include <stdexcept>
 #include <unordered_set>
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include "assets/character.h"
 #include "assets/eqg_character.h"
+#include "assets/item_model_hooks.h"
 #include "assets/object_animation.h"
 #include "assets/texture_overrides.h"
 #include "core/log.h"
@@ -130,7 +133,10 @@ std::string appearance_key(const CharacterModel& m, const game::Appearance& a) {
 
 bool CharacterLibrary::has_item(std::uint32_t number) const {
     if (number == 0) return false;
-    return actors().contains("IT" + std::to_string(number));
+    // has_extra_item_model: the source says, without a copy of the model being made (the M2 source reads each model
+    // once a pack).
+    if (number >= kFirstExtraItemModel) return has_extra_item_model(number);
+    return has_extra_item_model(number) || actors().contains("IT" + std::to_string(number));
 }
 
 std::optional<CharacterLibrary::ItemMesh> CharacterLibrary::actor_mesh(const std::string& code) const {
@@ -218,6 +224,8 @@ std::optional<CharacterLibrary::ItemMesh> CharacterLibrary::item_mesh(std::uint3
         std::optional<CharacterLookups> rec;
         if (shared_ || CharacterLookups::active()) rec.emplace();
         build_item_mesh(number, out);
+        // An extension's glows on it, whoever's model it is.
+        if (out) out->glows = extra_item_glows(number);
         if (rec) names = rec->names();
     }
     if (shared_ && names && unaffected(*names))
@@ -228,7 +236,36 @@ std::optional<CharacterLibrary::ItemMesh> CharacterLibrary::item_mesh(std::uint3
 
 void CharacterLibrary::build_item_mesh(std::uint32_t number, std::optional<ItemMesh>& out) const {
     std::string code = "IT" + std::to_string(number);
+    // An extension's model of the number (assets/item_model_hooks.h) comes before the game's.
+    if (auto extra = find_extra_item_model(number)) {
+        ItemMesh item;
+        item.eqg = extra->mesh.front_ccw;
+        const Mesh& m = extra->mesh;
+        item.mesh.vertices.reserve(m.vertices.size());
+        for (const Vertex& v : m.vertices) {
+            SkinnedVertex s;
+            s.position = v.position;
+            s.normal = v.normal;
+            s.uv = v.uv;
+            s.uv2 = v.uv2;
+            s.bones = {0, 0, 0, 0};
+            s.weights = {1.0f, 0.0f, 0.0f, 0.0f};
+            item.mesh.vertices.push_back(s);
+        }
+        item.mesh.indices = m.indices;
+        item.mesh.materials = m.materials;
+        item.mesh.parts = m.parts;
+
+        if (!item.mesh.indices.empty()) {
+            out = std::move(item);
+            return;
+        }
+    }
+    // The extensions' own range: the game has no model there, so its archives are not searched.
+    if (number >= kFirstExtraItemModel) return;
+
     if (actors().contains(code)) {
+
         out = actor_mesh(code);
     } else if (eqg_) {
         // An EQG item (OnDemandResources EQGM): its pieces in its own space, held rigidly; its .pts and .prt
@@ -788,6 +825,11 @@ void CharacterLibrary::attach_items(const CharacterModel& model, const game::App
             e.bone = bone;
             mesh.emitters.push_back(std::move(e));
         }
+        // An extension's glows: in the item's own space, which is the frame of the bone it is held by, as for its
+        // emitters above.
+        for (const ItemGlow& g : held->glows)
+            mesh.glows.push_back(
+                {bone, glm::translate(glm::mat4(1.0f), g.position) * glm::mat4(g.turn), g.model, g.scale, g.own});
     }
 }
 
