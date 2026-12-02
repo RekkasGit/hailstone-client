@@ -1745,8 +1745,9 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - Unknown: where a reference look's kit's weapon and special points go on an EQ model, which has neither; whether a
     model should turn with its point's bone; what size a reference spell model should be for an EQ model.
   - Now: at EQ's spell points (head, chest, hands, mouth for breath), a weapon point at its hand, a special one at the
-    chest, a point the model lacks at the feet; turned with the spawn's heading, not the bone; at the
-    SpellVisualEffectName row's scale times the stage's (1 when not given).
+    chest, a point the model lacks at the feet; turned with the spawn's heading, not the bone (a pack tips a model
+    that points down or up, as Cone of Cold's do, with `pitch`); at the SpellVisualEffectName row's scale times the
+    stage's (1 when not given).
   - Settle: the looks watched on several races and sizes in the client.
 - **When a spell kit's sound plays.** `player` (`app/sound_events.cpp` spell_cue, `game/m2_effects.cpp` m2_spell_sound)
   - Unknown: whether the reference client loops a precast kit's sound while the cast goes on, or plays it once; how

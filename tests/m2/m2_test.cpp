@@ -2169,11 +2169,13 @@ TEST_CASE("M2 spell looks: m2/spell_visuals.txt and m2/eqspell_overrides.txt") {
                                            "# Spell.dbc: Fireball (133)\n"
                                            "PRECAST_RIGHTHAND_M2MODEL = Spells\\Hand.m2\n"
                                            "precast_righthand_scale = 2\n"
+                                           "precast_righthand_pitch = 90\n"
                                            "precast_lefthand_m2model = Spells\\Hand.m2\n"
                                            "precast_attach0_m2model = Spells\\Ring.m2\n"
                                            "precast_attach0_point = chest\n"
                                            "precast_attach0_offset = 1 2 3\n"
                                            "precast_attach0_turn = 90\n"
+                                           "precast_attach0_pitch = -45\n"
                                            "precast_sound = Sound\\a.wav 30, Sound\\b c.wav 70\n"
                                            "impact_world_m2model = Spells\\Nova.m2\n"
                                            "missile_m2model = Spells\\Bolt.m2\n"
@@ -2193,11 +2195,13 @@ TEST_CASE("M2 spell looks: m2/spell_visuals.txt and m2/eqspell_overrides.txt") {
     CHECK(pre.models[0].point == SpellPoint::LeftHand); // in point order, then the extra ones
     CHECK(pre.models[1].point == SpellPoint::RightHand);
     CHECK(pre.models[1].scale == 2.0f);
+    CHECK(pre.models[1].pitch == 90.0f);
     CHECK(pre.models[2].attach == 0);
     CHECK(pre.models[2].m2model == "Spells\\Ring.m2");
     CHECK(pre.models[2].point == SpellPoint::Chest);
     CHECK(pre.models[2].offset == glm::vec3(1, 2, 3));
     CHECK(pre.models[2].turn == 90.0f);
+    CHECK(pre.models[2].pitch == -45.0f);
     REQUIRE(pre.sound.size() == 2);
     CHECK(pre.sound[0].file == "Sound\\a.wav");
     CHECK(pre.sound[0].weight == 30);
@@ -2232,6 +2236,7 @@ TEST_CASE("M2 spell looks: m2/spell_visuals.txt and m2/eqspell_overrides.txt") {
                                            "impact_sequence = 2\n"
                                            "impact_offset = 0 0 1\n"
                                            "impact_turn = 45\n"
+                                           "impact_pitch = -90\n"
                                            "missile_m2model = Spells\\Bolt.m2\n"
                                            "missile_keepeq = yes\n"
                                            "state_m2model = Spells\\Aura.m2\n"
@@ -2261,6 +2266,7 @@ TEST_CASE("M2 spell looks: m2/spell_visuals.txt and m2/eqspell_overrides.txt") {
     CHECK(s[1].sequence == 2);
     CHECK(s[1].offset == glm::vec3(0, 0, 1));
     CHECK(s[1].turn == 45.0f);
+    CHECK(s[1].pitch == -90.0f);
     CHECK(s[2].source == SpellStageSource::M2Model);
     CHECK(s[2].m2model == "Spells\\Bolt.m2");
     CHECK(s[2].keepeq);
@@ -2460,6 +2466,9 @@ TEST_CASE("M2 spell looks: the archive folder's spell tables, spell_visuals.txt 
                                              "cast_spell_visual = 1000000002\n"
                                              "[spell 2348]\n"
                                              "cast_spell_visual = 1000000099\n" // no such look: the game's play
+                                             "[spell 2349]\n"
+                                             "cast_spell_visual = 1000000001\n"
+                                             "cast_pitch = 90\n"
                                              "[effect 13]\n"
                                              "impact_spell_visual = 67\n"
                                              "impact_keepeq = yes\n");
@@ -2559,6 +2568,19 @@ TEST_CASE("M2 spell looks: the archive folder's spell tables, spell_visuals.txt 
     runs[0].run->set_points(points);
     REQUIRE(runs[0].run->update(0.1f, feet));
     CHECK(any_near(quad_positions(*runs[0].run), {10.5f, 20.0f}));
+    runs.clear();
+    // Its front tipped up a quarter turn: its emitter's offset (0.5 forward, 0.25 up) is 0.5 up and 0.25 back, and
+    // its particles, flying up, fly back.
+    REQUIRE(game::m2_spell_effect({2349, 0, EffectStage::Cast}, runs, replaces));
+    runs[0].run->set_points(points);
+    REQUIRE(runs[0].run->update(0.1f, feet));
+    const auto tipped = quad_positions(*runs[0].run);
+    REQUIRE_FALSE(tipped.empty());
+    for (const glm::vec3& p : tipped) {
+        CHECK(p.z == doctest::Approx(5.5f).epsilon(1e-4));
+        CHECK(p.y == doctest::Approx(20.0f).epsilon(1e-4));
+        CHECK(p.x < 10.0f - 0.25f + 1e-4f);
+    }
     runs.clear();
     REQUIRE(game::m2_spell_effect({2346, 0, EffectStage::Cast}, runs, replaces));
     REQUIRE(runs[0].run->update(0.1f, feet)); // no points given

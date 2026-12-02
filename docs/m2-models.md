@@ -295,6 +295,9 @@ block for a number past the game's own effects (from 1,000,000,000 up, a number 
 # cast_sequence     = 0       # which animation of each M2 plays, by index     (default 0)
 # cast_offset       = 0 0 0   # x y z moved: forward, left, up                 (default 0 0 0)
 # cast_turn         = 0       # degrees about the up axis, to the left         (default 0)
+# cast_pitch        = 0       # degrees its front tips up, as a plane's nose   (default 0):
+#                             # 90 points its bottom forward (Cone of Cold's hand models),
+#                             # -90 its top (its breath model)
 #
 # missile_m2model   = Spells\Frostbolt.m2
 #                             # none: no projectile is drawn (EQ's, or Hailstone's bolt)
@@ -414,12 +417,16 @@ Frost Nova                               spelldbc 122    spell_visual 17
 # precast_righthand_m2model = Spells\Fire_Precast_Hand.m2
 #                             # an M2 at that point: a name in the archive folder, else a file in m2/
 # precast_righthand_scale   = 1.0     # its size                                (default 1)
+# precast_righthand_pitch   = 0       # degrees its front tips up, as a plane's (default 0):
+#                             # 90 points its bottom forward, -90 its top (a model the
+#                             # reference client tips with a hand or jaw bone)
 # precast_attach0_m2model   = Spells\Fire_Ring.m2
 #                             # an extra model, numbered 0 and up within the kit
 # precast_attach0_scale     = 1.0     # its size                                (default 1)
 # precast_attach0_point     = chest   # where on the spawn, a <point> above     (default base)
 # precast_attach0_offset    = 0 0 0.2 # x y z from that point: forward, left, up (default 0 0 0)
 # precast_attach0_turn      = 0       # degrees about the up axis, to the left  (default 0)
+# precast_attach0_pitch     = 0       # degrees its front tips up, as above      (default 0)
 # precast_sound             = Sound\Spells\PreCastFireLow.wav
 #                             # one file, or a weighted list: a.wav 50, b.wav 50 (one picked by weight)
 ```
@@ -432,8 +439,9 @@ says so.
 
 ### Where the models stand
 
-Each model stands at its point, turned with the spawn's heading (not with the point's bone), the stage's offset and
-turn over its own, and follows the spawn. The points are EQ's spell points, as the game's own emitters use them:
+Each model stands at its point, turned with the spawn's heading (not with the point's bone), the stage's offset,
+turn and pitch over its own, and follows the spawn. The points are EQ's spell points, as the game's own emitters use
+them:
 
 | Point | EQ's |
 |---|---|
@@ -443,6 +451,13 @@ turn over its own, and follows the spawn. The points are EQ's spell points, as t
 | special1-3 | the chest's |
 | base | the feet |
 | world | the feet where it started; it stays there |
+
+The reference client hangs a kit's models on the hand or jaw bone, which turn them as the arm or head moves (how far
+in a cast is not known: docs/unknowns.md). Stood upright at a point, a model built for that may point the wrong way: Cone of Cold's hand models
+spray down (their -z) and its breath model up (+z). `pitch` tips a model's front up by its degrees, as a plane's
+nose, after its turn: `pitch = 90` points its bottom forward, `pitch = -90` its top. A stage's (`cast_pitch` in
+eqspell_overrides.txt) tips all its models; one model's (`precast_righthand_pitch`, `precast_attach0_pitch` in
+spell_visuals.txt) that one.
 
 A point the spawn's model lacks is at its feet. When the spawn goes, its effects stay where it was. In the model
 viewer, `--spell-effect N --spell-stage S` plays effect N's stage on the models (each both caster and target), and

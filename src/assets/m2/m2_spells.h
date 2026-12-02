@@ -60,6 +60,10 @@ struct SpellModel {
     SpellPoint point = SpellPoint::Base;
     glm::vec3 offset{0.0f}; // from the point: forward, left, up
     float turn = 0.0f;      // degrees about the up axis, to the left
+    // Degrees its front tips up about its left axis, as a plane's nose (after its turn): 90 points its bottom
+    // forward, -90 its top. A model the reference client hangs on a hand or jaw bone, which tips it as the arm or
+    // head moves, may point down or up when stood at a point (docs/m2-models.md "Where the models stand").
+    float pitch = 0.0f;
     std::int32_t attach = -1; // an extra model's number (<kit>_attach<n>_), -1 a point's own (<kit>_<point>_)
     std::string note;        // m2spells' comment for it ("attachment 37: no EQ point, at the feet")
 };
@@ -82,7 +86,8 @@ struct SpellVisualLook {
 
 // spell_visuals.txt's blocks, by number. Its keys:
 //   <kit>_<point>_m2model, <kit>_<point>_scale     the model at that point, and its size (default 1)
-//   <kit>_attach<n>_m2model, _scale, _point, _offset, _turn
+//   <kit>_<point>_pitch                            its pitch (SpellModel::pitch; default 0)
+//   <kit>_attach<n>_m2model, _scale, _point, _offset, _turn, _pitch
 //                                                  an extra model, numbered 0 and up within the kit
 //   <kit>_sound                                    one file, or a weighted list: a.wav 50, b.wav 50
 //   missile_m2model, missile_scale, missile_sound  the missile's model and sound
@@ -108,6 +113,7 @@ struct SpellStageOverride {
     std::uint32_t sequence = 0;
     glm::vec3 offset{0.0f}; // forward, left, up
     float turn = 0.0f;      // degrees about the up axis, to the left
+    float pitch = 0.0f;     // degrees its front tips up, after the turn (SpellModel::pitch)
 };
 // EQ's stages: 0 cast (on the caster as it casts), 1 impact (as it lands), 2 missile (in flight: the server's spell
 // missiles, and projectiles thrown for a look), 3 state (on a spawn while the spell's buff or debuff lasts there).
@@ -122,7 +128,7 @@ struct SpellOverrides {
 //   spell_visual = <n>, spelldbc = <n>        every stage not given its own: a look, or Spell.dbc row n's look
 //   <stage>_m2model, <stage>_spell_visual, <stage>_spelldbc
 //                                             what the stage plays, one of the three; m2model none: nothing
-//   <stage>_scale, _seconds, _keepeq, _sequence, _offset, _turn
+//   <stage>_scale, _seconds, _keepeq, _sequence, _offset, _turn, _pitch
 // A block giving a stage two of the three (or both whole-spell keys), or a value that does not read, is left out; an
 // unknown key or another kind of block is warned about and skipped.
 SpellOverrides parse_eqspell_overrides(std::string_view text, std::vector<std::string>* problems = nullptr);

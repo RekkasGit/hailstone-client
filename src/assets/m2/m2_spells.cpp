@@ -226,6 +226,10 @@ std::map<std::int32_t, SpellVisualLook> parse_spell_visuals(std::string_view tex
                 const auto v = override_float(k.value);
                 if (!v) bad("not a number");
                 else model_slot(kl, point, attach).turn = *v;
+            } else if (field == "pitch") {
+                const auto v = override_float(k.value);
+                if (!v) bad("not a number");
+                else model_slot(kl, point, attach).pitch = *v;
             } else {
                 unknown();
             }
@@ -336,6 +340,10 @@ SpellOverrides parse_eqspell_overrides(std::string_view text, std::vector<std::s
                 const auto v = override_float(k.value);
                 if (!v) bad("not a number");
                 else s.turn = *v, modified[stage] = true;
+            } else if (field == "pitch") {
+                const auto v = override_float(k.value);
+                if (!v) bad("not a number");
+                else s.pitch = *v, modified[stage] = true;
             } else {
                 problem(k.line, name + ": unknown key " + k.key + "; skipped");
             }
@@ -546,12 +554,16 @@ constexpr std::string_view kSpellVisualsExample =
     "# precast_righthand_m2model = Spells\\Fire_Precast_Hand.m2\n"
     "#                             # an M2 at that point: a name in the archive folder, else a file in m2/\n"
     "# precast_righthand_scale   = 1.0     # its size                                (default 1)\n"
+    "# precast_righthand_pitch   = 0       # degrees its front tips up, as a plane's (default 0):\n"
+    "#                             # 90 points its bottom forward, -90 its top (a model the\n"
+    "#                             # reference client tips with a hand or jaw bone)\n"
     "# precast_attach0_m2model   = Spells\\Fire_Ring.m2\n"
     "#                             # an extra model, numbered 0 and up within the kit\n"
     "# precast_attach0_scale     = 1.0     # its size                                (default 1)\n"
     "# precast_attach0_point     = chest   # where on the spawn, a <point> above     (default base)\n"
     "# precast_attach0_offset    = 0 0 0.2 # x y z from that point: forward, left, up (default 0 0 0)\n"
     "# precast_attach0_turn      = 0       # degrees about the up axis, to the left  (default 0)\n"
+    "# precast_attach0_pitch     = 0       # degrees its front tips up, as above      (default 0)\n"
     "# precast_sound             = Sound\\Spells\\PreCastFireLow.wav\n"
     "#                             # one file, or a weighted list: a.wav 50, b.wav 50 (one picked by weight)\n"
     "# impact_chest_m2model      = Spells\\Fire_Impact_Chest.m2\n"
@@ -602,6 +614,7 @@ std::string write_spell_visuals(const SpellDbcTables& tables) {
                 else slot = kn + "_" + std::string(kPointNames[static_cast<std::size_t>(m.point)]) + "_";
                 out += slot + "m2model = " + m.m2model + "\n";
                 if (m.scale != 1.0f) out += slot + "scale = " + number_text(m.scale) + "\n";
+                if (number_text(m.pitch) != "0") out += slot + "pitch = " + number_text(m.pitch) + "\n";
                 if (m.attach >= 0) {
                     if (m.point != SpellPoint::Base)
                         out += slot + "point = " + std::string(kPointNames[static_cast<std::size_t>(m.point)]) + "\n";
@@ -654,6 +667,9 @@ std::string eqspell_overrides_template() {
            "# cast_sequence     = 0       # which animation of each M2 plays, by index     (default 0)\n"
            "# cast_offset       = 0 0 0   # x y z moved: forward, left, up                 (default 0 0 0)\n"
            "# cast_turn         = 0       # degrees about the up axis, to the left         (default 0)\n"
+           "# cast_pitch        = 0       # degrees its front tips up, as a plane's nose   (default 0):\n"
+           "#                             # 90 points its bottom forward (Cone of Cold's hand models),\n"
+           "#                             # -90 its top (its breath model)\n"
            "#\n"
            "# impact_m2model    = Spells\\Holy_ImpactDD_High_Base.m2\n"
            "# impact_scale      = 2.0\n"
@@ -670,7 +686,8 @@ std::string eqspell_overrides_template() {
            "#\n"
            "# state_m2model     = Spells\\Ice_Precast_Uber_Head.m2\n"
            "#                             # while your buff or debuff lasts, on the spawn it is on: you, your\n"
-           "#                             # pet or your target (the only ones the client knows)\n"
+           "#                             # pet or your target (the only ones the client knows); on you, any\n"
+           "#                             # debuff too, whoever cast it\n"
            "# state_scale       = 1.0\n";
 }
 

@@ -681,6 +681,18 @@ std::unique_ptr<EffectRun> make_m2_effect(std::shared_ptr<const assets::M2Model>
     return std::make_unique<M2EffectRun>(std::move(model), std::move(skin), scale, seconds, item_parts, sequence);
 }
 
+namespace {
+
+// Moved by `offset` (forward, left, up), turned `turn` degrees to the left about up, then its front tipped up `pitch`
+// degrees about its left axis (assets::SpellModel::pitch): about y, the other way, as x (forward) to z (up) is.
+glm::mat4 placing(const glm::vec3& offset, float turn, float pitch) {
+    const glm::mat4 turned = glm::rotate(glm::translate(glm::mat4(1.0f), offset), glm::radians(turn),
+                                         glm::vec3(0, 0, 1));
+    return glm::rotate(turned, glm::radians(-pitch), glm::vec3(0, 1, 0));
+}
+
+} // namespace
+
 bool m2_spell_effect(const SpellStageRequest& request, std::vector<StageEffect>& out, bool& replaces) {
     const auto idx = index();
     const std::size_t stage = stage_of(request);
@@ -722,8 +734,7 @@ bool m2_spell_effect(const SpellStageRequest& request, std::vector<StageEffect>&
         // A look with nothing to show at this stage (a sound alone, or no missile): the game's own plays.
         if (wants.empty()) return false;
     }
-    const glm::mat4 stage_frame = glm::rotate(glm::translate(glm::mat4(1.0f), s->offset), glm::radians(s->turn),
-                                              glm::vec3(0, 0, 1));
+    const glm::mat4 stage_frame = placing(s->offset, s->turn, s->pitch);
     std::array<std::vector<M2KitRun::Part>, 2> parts; // the target's, the caster's
     for (const Want& w : wants) {
         const Index::Loaded loaded = model_of(*idx, assets::m2_file_name(w.model.m2model), s->sequence);
@@ -734,9 +745,7 @@ bool m2_spell_effect(const SpellStageRequest& request, std::vector<StageEffect>&
         M2KitRun::Part p;
         p.run = std::move(run);
         p.point = w.model.point;
-        p.local = stage_frame *
-                  glm::rotate(glm::translate(glm::mat4(1.0f), w.model.offset * s->scale), glm::radians(w.model.turn),
-                              glm::vec3(0, 0, 1));
+        p.local = stage_frame * placing(w.model.offset * s->scale, w.model.turn, w.model.pitch);
         parts[w.on_caster ? 1 : 0].push_back(std::move(p));
     }
     // Nothing of it reads (each model's problem logged): the game's emitters play.
