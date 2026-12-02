@@ -204,6 +204,59 @@ traceback shows the library as a function defined at line 1 rather than as a mai
 
 A server or `hailstone.ini` that names `classic` (the removed Classic UI) gets Modern (`ui::find_ui_pack`).
 
+### Lua UI performance
+
+Lua windows draw on the frame's time budget, and what they allocate is work for the collector on later frames
+([Lua garbage collection](#lua-garbage-collection)). Read this section before designing, editing or reviewing a Lua
+window or its native draw or bridge path. It is the one place these rules are written down; AGENTS.md and
+CONTRIBUTING.md link here.
+
+**Where the work goes.**
+
+- Back new built-in Lua windows with a shared C++ view. Expose the view and its actions through the existing
+  [`hs.UI` API](ui-api.md#adding-a-new-client-feature). Keep authoritative state and bulk filtering, sorting, formatting
+  and expensive drawing in C++. Let Lua handle layout, styling and input for each pack. Both packs use
+  `hs.UI.map.DrawMinimap` for the map drawing and supply their own controls.
+- Refresh derived data when its inputs change. Reuse native buffers and Lua tables across frames. Use a revision-aware
+  read when the API provides one, or pass retained storage to APIs such as [`hs.UI.chat.Windows(into)`](ui-api.md#chat-tabs-and-windows).
+  Its next fill may overwrite the same records. Keep caches scoped to their owner and invalidate them when the owning
+  window, character session or other source of the data changes.
+- When a window reads native data every frame, prefer native scalars, revision checks or caller-owned records. A native
+  function that builds a fresh Lua table or pushes a long string on each call still adds collector work.
+
+**Steady-state frames.**
+
+- Aim for zero avoidable allocations and minimal work on warmed frames with unchanged inputs, in Lua and C++, and for
+  none at all in hidden callbacks. Keep visible idle draws close to their baseline.
+- Check visibility before building view data, and skip draw-only preparation for hidden windows.
+- Cache labels and formatted text until their displayed values change. Reuse Lua records and draw options, and update
+  static layout data only when its settings, contents or dimensions change.
+- Keep temporary tables, closures, repeated bridge calls and full-list copies out of per-frame loops. Clip long lists so
+  work follows visible rows.
+
+**Measuring.**
+
+- Measure after warm-up with the window closed, with the default HUD visible and with a representative active layout.
+  Measure an open editor separately from the gameplay HUD it configures. Check Modern and Gamepad wherever both have the
+  path, and compare the same inputs and settings before and after.
+- Read the window's `KB/frame` and section time under **Frame sections** in [`/perf`](#the-performance-window), or sample
+  `LuaUi::allocated_bytes()` over repeated draws in a headless UI test. `KB/frame` measures Lua allocation only: profile
+  native allocations where the C++ path changes, and use `--bench` for p95 and p99 frame time when a change can affect
+  FPS. Check `Lua GC major` separately when looking into pauses.
+- For especially hot windows, add a focused allocation regression test when the window can be drawn deterministically
+  ([`tests/lua_gc_test.cpp`](../tests/lua_gc_test.cpp)). Draw the real window through its pack, warm it, clear the
+  counters and sample a fixed number of frames. Confirm that the intended window drew and assert a Lua allocation budget.
+
+**Review evidence.** A pull request that adds a window or changes a per-frame path gives:
+
+- the C++ view's owner, the signals that refresh its derived data and the buffers or records it reuses;
+- warmed per-window `KB/frame` and draw time for stable frames and representative updates, before and after (the
+  absolute numbers for a window without a baseline), and any recurring allocation left with the work that needs it;
+- any measurement that could not be made, the reason and the setup needed to make it.
+
+Reviewers check these numbers before approving. A blocked measurement stays open for the maintainer to settle before
+merge.
+
 ### Modern look and palettes
 
 `ui/modern` is a modern HUD over the same `hs.*` answers and clicks, with no game UI art (`game_art=icons`): translucent rounded panels, eased bars with a trail for lost health, icon tiles. Colours and drawing pieces are in `lib/theme.lua`; `lib/style.lua` restyles ImGui's own pieces through `ui.Col` / `ui.StyleVar`, skipping names the client lacks.
@@ -225,13 +278,17 @@ The palette is Options > Display > Interface > Colour Palette (`palette` in `ui/
 
 In Modern, open **Unit Frame Manager** from the EQ menu or a managed frame's right-click menu. Select a frame or click a bar in the preview to open its settings. Use **Arrange** to drag frames or set anchors and offsets. **Presets & Copy** can stage a preset for all eligible frames or the selected frame, and copy selected settings between frames. **Show saved layout** compares your edits with the current HUD. Use **Apply draft** to save or **Discard draft** to restore the saved settings. The draft is kept in memory only: changes not applied are lost when the manager is closed (it opens on a fresh draft of the saved layout), and a change of character starts a fresh draft from that character's frames.
 
+An add-on frame can provide an **Add-on Settings** view. Its controls and save actions belong to the add-on. Returning to **Design**, **Arrange**, or **Presets & Copy** restores the current layout draft.
+
 **Hailstone Default** restores the built-in appearance. Arrange offsets are saved separately from presets. The stock Player retains its level, class, XP, AA, and attached cast row. The stock Target retains its con, HP, Target of Target, available aggro, and effects. Under **Target → Aggro → Text slots**, **Top other threat** controls whether the customized Target shows that name when the server supplies it.
 
-Player and Party can show exact values when available. Cast can stay attached to Player or use its own movable window. Extended Targets retains its server slot actions and add-on row hooks. Add-ons can [register their own managed windows](plugins.md#unit-frame-manager), including raid rosters. Use `--ui-demo unit-frames` to try the manager with sample data offline.
+Player and Party can show exact values when available. Cast can stay attached to Player or use its own movable window. When a spell is interrupted, an always-visible cast bar returns to its empty state immediately. Extended Targets retains its server slot actions and add-on row hooks. Add-ons can [register their own managed windows](plugins.md#unit-frame-manager), including raid rosters. Use `--ui-demo unit-frames` to try the manager with sample data offline.
 
 **Value Ledger** puts current / maximum values in a shared column. Target and Extended Targets use the percentages and threat values the client actually receives. Party resources fall back to percentages when the server sends them without a current or maximum value. **Twin Rails** uses textured side rails around health. **Glass** uses gradients and top and bottom resource strips.
 
 **Class Tiles** stacks tall, class-colored cards with centered percentages. **Combat Strip** arranges compact party cards in a row that wraps on narrower displays. **Gilded Frames** combines a gold border, blue gradient, docked effects, and Target of Target HP beside the main target health bar.
+
+The custom Player, Target and Party windows keep their bar geometry while values and captions change. They lay the bars out again when their settings, width, visible resources or caption slots change.
 
 Every preset includes Target of Target HP when its data is available. Under **Target → Target of Target HP**, **Layout** controls the bar position and size, **Text slots** controls the percentage and name, and **Visibility** controls whether the bar appears.
 
@@ -321,8 +378,7 @@ Each entry names the window and what is particular to it; the `hs.*` calls behin
 
 - **PlayerWindow**: level badge, health / mana / endurance, experience and AA experience, and the spell being cast (the game's CastingWindow). While auto attack is on: a pulsing red ring (`T.Panel`'s `glowWidth`), a red wash and a red level badge.
   In the Modern frame's right-click menu, **Mana readout** and **Endurance readout** each offer **None** (the default), **Percentage**, **Value** (current / maximum), and **Both**. The choices are saved separately in the Modern pack settings (`player.manaReadout` and `player.enduranceReadout`). Hovering either bar still shows its current and maximum values.
-  The Modern frame's right-click menu has **Always show cast bar** (off by default). It keeps the empty cast bar visible between casts so the frame stays the same height. The choice is saved in the Modern pack settings (`player.alwaysShowCastBar`).
-  **Show pulsing bard songs** (off by default; a Hailstone extension, since RoF2's CastingWindow shows only during the cast itself) keeps the song name and **Pulsing** visible after the initial cast and while the bard keeps singing. It uses the Modern pack setting `player.showPulsingSongs`. A Player or Cast customised in the Unit Frame Manager has its own **Show pulsing bard songs** (Player and Cast extras, the same extension), which follows this setting until it is changed there.
+  The Modern frame's right-click menu opens **Cast Frame Settings** in Unit Frame Manager. Under **Cast → Cast progress → Visibility**, **Show cast bar** set to **Always** keeps the empty bar visible between casts. **Show pulsing bard songs** keeps the song name and **Pulsing** visible after the initial cast and while the bard keeps singing. Both are Hailstone extensions: RoF2's CastingWindow shows only during the cast itself. These settings apply whether Cast is attached to Player or has its own window. The former Player menu's choices (`player.alwaysShowCastBar`, `player.showPulsingSongs`) are Cast's defaults: **Show cast bar** starts at **Always** while the first is on, and **Show pulsing bard songs** follows the second, until either is set under Cast. **Stock** shows the bar only while a spell is cast, as **Casting** does.
 
 - **TargetWindow**: con colour, health, target's target, the aggro meter (AggroMeterWnd's gauge 149 and labels 302..307; `aggro.lua` keeps the game's window hidden, and the EQ menu has no Aggro Meter row), and buffs with Spell Info on a right click or Alt + left click.
 
@@ -1072,6 +1128,8 @@ Besides the average over every frame, the table gives "per run", the average in 
 - With `display.parallel_record` (docs/graphics.md "Worker threads"), per-renderer laps are "... queued" and time only set-up and queuing; recording is in "scene record (opaque)" and "scene record". Off, they are "... draw".
 - The table is rebuilt twice a second (`app::kSectionsRefresh`) and on a filter change, drawing only rows in view: rebuilding every frame cost the time it measured.
 - Sections nest: "Lua UI frame" holds every "Lua window ..." row.
+- The Minimap's row includes "map marker collection", "map view lines", and "map filter geometry". The line
+  draw keeps a nearby candidate list until the view moves beyond its margin or the map lines change.
 - "KB/frame" is what the Lua state allocated in "Lua UI frame" and each window (`LuaUi::allocated_bytes`; `core::frame_sections::add_bytes`): the collector's future work. Short strings (40 bytes or less) are interned and free on reuse; per-frame tables, closures and long strings are what it counts.
 - The Actors row counts instances not posed this frame.
 
@@ -1099,17 +1157,7 @@ The Lua UI's collector runs in generational mode; `LuaUi::frame`'s first collect
 
 This replaced an incremental collector whose catch-up paused frames up to 40 ms.
 
-When adding or changing a Lua window, measure its allocation after warm-up with the window closed,
-with the default HUD visible, and with a representative active layout. Measure an open editor separately
-from the gameplay HUD it configures. Use the Performance window's per-window allocation rows or sample
-`LuaUi::allocated_bytes()` over repeated draws in a headless UI test. Check `Lua GC major` separately
-when investigating pauses.
-
-Aim for zero steady-state allocations in hidden callbacks and keep visible idle draws close to their baseline.
-Check visibility before building view data, reuse Lua records and draw options, and update static layout data when
-its settings, contents, or dimensions change. Prefer native scalars, revision checks, or caller-owned records
-when a Lua window reads native data every frame. A native function that constructs a fresh Lua table or pushes a
-long string on each call still adds collector work.
+How to keep a Lua window's allocation down and measure it is in [Lua UI performance](#lua-ui-performance).
 
 #### Settings
 
