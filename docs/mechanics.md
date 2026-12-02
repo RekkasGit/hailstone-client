@@ -968,6 +968,13 @@ hides the book unless it was open before, mode 2 goes on, else the cast window r
   dword, signed) and required level ("Proc Required Level: 60", the effect's level2, EQEmu's ProcLevel2 and
   MacroQuest's RequiredLevel; red while the player is below it), and a weapon's delay over its damage
   ("Delay/Damage Ratio: 1.50"). A server's `[qol] spell_slot_details = off` turns all of it off.
+- Hailstone: the same switch colours those lines in both windows (game/spell_slot_colors.h; the original has no such
+  colours): labels ("Slot 1:", "Range:", "Proc Rate:") in soft teal `#6FC8C8`, each number in a slot line in gold
+  `#E6C86E`, the duration in soft green `#8FD18F` and the landing and wear-off messages in pale yellow `#EDE3A6`.
+  Values beside a label stay white; an unmet proc level stays red. The original's own lines get the teal label too:
+  in Spell Info "Level:", "Skill:", "Mana:", "Cast:" and "Spell Effect:"; in the item window "Effect:", "Recast
+  Time:", "Recast Type:", "Focus Effect:", "Spell Effect:", "Level for effect:", "Bane:" and the skill mod (a label
+  of up to 32 plain characters before its colon). The older C++ item window shows plain text.
 
 A gem click that cannot cast while a bard song plays stops the song (ClearBardTwist, StopCurrentSpellCast(0): "Your
 song ends.") instead of "You haven't recovered yet..."; the next click casts. Songs stay cast after landing (EQEmu's

@@ -23,6 +23,7 @@
 #include "net/game_connection.h"
 #include "scratch_dir.h"
 #include "ui/item_windows.h"
+#include "stml_plain.h"
 
 using namespace hailstone;
 
@@ -112,24 +113,24 @@ TEST_CASE("Item presentation: bane damage uses the localized label of the proper
     net::Item item;
     item.bane_dmg_body = 700;
     item.bane_dmg_amt = 5;
-    CHECK(game::build_item_display(item, context).description.find("Bane: Draconian +5") != std::string::npos);
+    CHECK(stml_without_colors(game::build_item_display(item, context).description).find("Bane: Draconian +5") != std::string::npos);
 
     item.bane_dmg_body = 701;
-    CHECK(game::build_item_display(item, context).description.find("Bane: Unknown creature +5") != std::string::npos);
+    CHECK(stml_without_colors(game::build_item_display(item, context).description).find("Bane: Unknown creature +5") != std::string::npos);
 
     // An unknown set is eqstr 2455, as for a set with no labelled member (0x5159b0).
     item.bane_dmg_body = 702;
-    CHECK(game::build_item_display(item, context).description.find("Bane: Unknown creature +5") != std::string::npos);
+    CHECK(stml_without_colors(game::build_item_display(item, context).description).find("Bane: Unknown creature +5") != std::string::npos);
 
     // Hailstone: without the file the raw ID is named.
     const game::CharacterPropertySets no_file;
     context.character_property_sets = &no_file;
     item.bane_dmg_body = 700;
-    CHECK(game::build_item_display(item, context).description.find("Bane: body type 700 +5") != std::string::npos);
+    CHECK(stml_without_colors(game::build_item_display(item, context).description).find("Bane: body type 700 +5") != std::string::npos);
 
     item.bane_dmg_body = 700;
     context.character_property_sets = nullptr;
-    CHECK(game::build_item_display(item, context).description.find("Bane: body type 700 +5") != std::string::npos);
+    CHECK(stml_without_colors(game::build_item_display(item, context).description).find("Bane: body type 700 +5") != std::string::npos);
 }
 
 TEST_CASE("Item presentation: extension flags change only the dedicated status line") {

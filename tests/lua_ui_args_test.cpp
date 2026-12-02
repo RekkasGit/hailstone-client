@@ -18,6 +18,7 @@
 #include "net/item_packets.h"
 #include "mq_test_world.h"
 #include "scratch_dir.h"
+#include "stml_plain.h"
 
 using namespace hailstone;
 
@@ -58,7 +59,7 @@ TEST_CASE("hs API: an open Spell Info window follows the extended spell data set
         };
         const auto book_details = [&] { return run(L, "return select(2, hs.UI.spells.Details(200))"); };
         const auto extended = window_details();
-        CHECK(extended.find("Range: 100<BR>") != std::string::npos);
+        CHECK(stml_without_colors(extended).find("Range: 100<BR>") != std::string::npos);
         CHECK(book_details() == extended);
         world.conn->change_client_option(O::ShowExtendedSpellData, 0);
         const auto compact = window_details();

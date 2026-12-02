@@ -4011,6 +4011,11 @@ TEST_CASE("UI packs: the item display compares the item with what you wear") {
                 lua_settop(L, 0);
                 return b;
             };
+            // With the teal "Effect:" label (Spell Slot Details) a pack may draw the line in runs: the label, then
+            // the words.
+            auto seen_label_line = [&](const std::string& label, const std::string& last_word, const std::string& whole) {
+                return seen(whole) || (seen(label) && seen(last_word));
+            };
             s.frames(3);
             // The HP change for you beside the item's HP in the stat grid, not as a line of its own below it.
             const std::string heading = pack == std::string("modern") ? "vs your Old Helm (Head)"
@@ -4020,7 +4025,7 @@ TEST_CASE("UI packs: the item display compares the item with what you wear") {
             CHECK(seen("60"));
             CHECK(seen("+50"));
             CHECK(seen("Gains Proc: Frost & Fire"));
-            CHECK(seen("Effect: Frost & Fire (Combat)"));
+            CHECK(seen_label_line("Effect:", "(Combat)", "Effect: Frost & Fire (Combat)"));
             CHECK_FALSE(seen("+50 HP"));
             CHECK_FALSE(seen("+50 HP (" + std::to_string(ch.max_hp(true)) + " to " + std::to_string(ch.max_hp(true) + 50) + ")"));
             CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
@@ -4057,7 +4062,7 @@ TEST_CASE("UI packs: the item display compares the item with what you wear") {
             CHECK_FALSE(seen(heading));
             CHECK_FALSE(seen("+50"));
             CHECK_FALSE(seen("Gains Proc: Frost & Fire"));
-            CHECK(seen("Effect: Frost & Fire (Combat)"));
+            CHECK(seen_label_line("Effect:", "(Combat)", "Effect: Frost & Fire (Combat)"));
         }
         ImGui::DestroyContext(ctx);
     }

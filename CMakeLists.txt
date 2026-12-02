@@ -308,6 +308,7 @@ add_library(hailstone_engine STATIC
   src/game/item_display.cpp
   src/game/augments.cpp
   src/game/spell_display.cpp
+  src/game/spell_slot_colors.cpp
   src/game/targeting.cpp
   src/game/gamepad_bindings.cpp
   src/game/clicks.cpp
