@@ -1509,6 +1509,58 @@ TEST_CASE("M2: a pose made into a buffer, with its bones in any order; a still m
     CHECK_FALSE(m2_still(still));
 }
 
+TEST_CASE("M2: a crafted file's long parent chain and parent loops pose and test without running the stack out") {
+    // 30000 bones, each the child of the next, the last a turning root: each bone's parent after it, the slow way.
+    constexpr std::size_t count = 30000;
+    M2Model chain;
+    chain.sequences = {test_sequence(0, 1000, 0x20)};
+    chain.bones.resize(count);
+    for (std::size_t i = 0; i + 1 < count; ++i) chain.bones[i].parent = static_cast<std::int16_t>(i + 1);
+    keyed(chain.bones[count - 1].rotation, {0, 1000}, {about_z(0), about_z(90)});
+    const auto pose = m2_pose(chain, 0, 500);
+    REQUIRE(pose.size() == count);
+    CHECK(pose[0] == pose[count - 1]); // the bones between are still: the root's turn carried down
+    CHECK(pose[0] != glm::mat4(1.0f));
+
+    // Its first bone's batch moves for the root's sake; still, it does not.
+    M2Model skinned = chain;
+    skinned.vertices.resize(3);
+    for (auto& v : skinned.vertices) v.bone_weights = {255, 0, 0, 0};
+    M2Skin skin;
+    skin.vertices = {0, 1, 2};
+    skin.indices = {0, 1, 2};
+    skin.sections.push_back({0, 0, 3, 0, 3});
+    skin.batches.emplace_back();
+    CHECK(m2_posed_batch(skinned, skin, skin.batches[0]));
+    skinned.bones[count - 1].rotation.sequences.clear();
+    CHECK_FALSE(m2_posed_batch(skinned, skin, skin.batches[0]));
+
+    // A loop of three bones: each taken as a root where the loop closes, the same as before; a still loop is still,
+    // and a turning bone in it moves the rest.
+    M2Model loop;
+    loop.sequences = chain.sequences;
+    loop.bones.resize(3);
+    loop.bones[0].parent = 1;
+    loop.bones[1].parent = 2;
+    loop.bones[2].parent = 0;
+    keyed(loop.bones[1].rotation, {0, 1000}, {about_z(0), about_z(90)});
+    const auto looped = m2_pose(loop, 0, 500);
+    REQUIRE(looped.size() == 3);
+    // Bone 0 is made first: up through 1 and 2 to 0 again, where the loop is cut, so 2's parent is taken as none.
+    CHECK(looped[2] == glm::mat4(1.0f));
+    CHECK(looped[1] != glm::mat4(1.0f));
+    CHECK(looped[0] == looped[1]);
+    M2Model still_loop = loop;
+    still_loop.bones[1].rotation.sequences.clear();
+    still_loop.vertices = skinned.vertices;
+    CHECK_FALSE(m2_posed_batch(still_loop, skin, skin.batches[0]));
+    loop.vertices = skinned.vertices;
+    CHECK(m2_posed_batch(loop, skin, skin.batches[0]));
+    // A parent past the list is none.
+    loop.bones[2].parent = 7;
+    CHECK(m2_pose(loop, 0, 500)[2] == glm::mat4(1.0f));
+}
+
 TEST_CASE("M2: a model whose animation does not read keeps its mesh") {
     auto bytes = make_m2(crate());
     put32(bytes, 44, 3);              // three bones

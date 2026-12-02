@@ -903,25 +903,36 @@ void m2_pose(const M2Model& model, std::size_t sequence, std::uint32_t time, std
         }
         return;
     }
-    // A parent after its child, or itself: each bone made after its parent.
+    // A parent after its child, or itself: each bone made after its parent. Walked with a list rather than by
+    // recursion, so a crafted file's long parent chain cannot run the stack out.
     std::vector<std::uint8_t> state(n, 0); // 0 not yet, 1 being made (a parent loop), 2 done
-    std::function<void(std::size_t)> make = [&](std::size_t i) {
-        if (state[i] == 2) return;
-        state[i] = 1;
-        const M2Bone& b = model.bones[i];
-        glm::quat r;
-        glm::mat4 local = bone_local(model, b, sequence, time, global_time, r);
-        if (b.parent >= 0 && static_cast<std::size_t>(b.parent) < n) {
-            const auto p = static_cast<std::size_t>(b.parent);
-            if (state[p] == 0) make(p);
-            if (state[p] == 2) local = out[p] * local; // a parent loop: the bone is taken as a root
+    std::vector<std::size_t> chain;
+    for (std::size_t start = 0; start < n; ++start) {
+        // Up from the bone to the first parent that is made, being made, or none.
+        for (std::size_t i = start; state[i] == 0;) {
+            state[i] = 1;
+            chain.push_back(i);
+            const std::int16_t p = model.bones[i].parent;
+            if (p < 0 || static_cast<std::size_t>(p) >= n) break;
+            i = static_cast<std::size_t>(p);
         }
-        if (const std::uint32_t kind = b.flags & 0x78; kind && view)
-            local = billboarded(local, glm::mat3_cast(r), kind, b.pivot, *view);
-        out[i] = local;
-        state[i] = 2;
-    };
-    for (std::size_t i = 0; i < n; ++i) make(i);
+        // Then down again, each bone after its parent.
+        while (!chain.empty()) {
+            const std::size_t i = chain.back();
+            chain.pop_back();
+            const M2Bone& b = model.bones[i];
+            glm::quat r;
+            glm::mat4 local = bone_local(model, b, sequence, time, global_time, r);
+            if (b.parent >= 0 && static_cast<std::size_t>(b.parent) < n) {
+                const auto p = static_cast<std::size_t>(b.parent);
+                if (state[p] == 2) local = out[p] * local; // a parent loop: the bone is taken as a root
+            }
+            if (const std::uint32_t kind = b.flags & 0x78; kind && view)
+                local = billboarded(local, glm::mat3_cast(r), kind, b.pivot, *view);
+            out[i] = local;
+            state[i] = 2;
+        }
+    }
 }
 
 glm::vec3 m2_skin_position(const M2Vertex& v, const std::vector<glm::mat4>& bones) {
@@ -1115,12 +1126,38 @@ bool changes(const M2Track<T>& track) {
 
 namespace {
 
-// Whether bone `i` moves (a billboard, or a track of more than one key), or one above it does.
-bool bone_moves(const M2Model& model, std::size_t i, std::size_t depth = 0) {
-    if (i >= model.bones.size() || depth > model.bones.size()) return false;
-    const M2Bone& b = model.bones[i];
-    if ((b.flags & 0x78) || changes(b.translation) || changes(b.rotation) || changes(b.scale)) return true;
-    return b.parent >= 0 && bone_moves(model, static_cast<std::size_t>(b.parent), depth + 1);
+bool bone_moves_itself(const M2Bone& b) {
+    return (b.flags & 0x78) || changes(b.translation) || changes(b.rotation) || changes(b.scale);
+}
+
+// Whether bone `i` moves (a billboard, or a track of more than one key), or one above it does. `known` holds each
+// bone's answer once found (0 not yet, 1 being walked, 2 still, 3 moves), so a batch's vertices walk each chain once,
+// and the walk is a loop, so a crafted file's long parent chain cannot run the stack out. A parent loop with no moving
+// bone in it is still.
+bool bone_moves(const M2Model& model, std::size_t i, std::vector<std::uint8_t>& known,
+                std::vector<std::size_t>& path) {
+    const std::size_t n = model.bones.size();
+    if (i >= n) return false;
+    bool moves = false;
+    path.clear();
+    for (std::size_t at = i;;) {
+        if (known[at] >= 2) {
+            moves = known[at] == 3;
+            break;
+        }
+        if (known[at] == 1) break; // a loop, none of it moving
+        known[at] = 1;
+        path.push_back(at);
+        const M2Bone& b = model.bones[at];
+        if (bone_moves_itself(b)) {
+            moves = true;
+            break;
+        }
+        if (b.parent < 0 || static_cast<std::size_t>(b.parent) >= n) break;
+        at = static_cast<std::size_t>(b.parent);
+    }
+    for (std::size_t at : path) known[at] = moves ? 3 : 2;
+    return moves;
 }
 
 class M2BatchAnimation final : public MaterialAnimation {
@@ -1145,7 +1182,7 @@ private:
 
 bool m2_still(const M2Model& model) {
     for (const M2Bone& b : model.bones)
-        if ((b.flags & 0x78) || changes(b.translation) || changes(b.rotation) || changes(b.scale)) return false;
+        if (bone_moves_itself(b)) return false;
     return true;
 }
 
@@ -1154,12 +1191,14 @@ bool m2_posed_batch(const M2Model& model, const M2Skin& skin, const M2Skin::Batc
     const M2Skin::Section& section = skin.sections[batch.section];
     const std::size_t end = std::min<std::size_t>(std::size_t{section.first_index} + section.index_count,
                                                   skin.indices.size());
+    std::vector<std::uint8_t> known(model.bones.size(), 0);
+    std::vector<std::size_t> path;
     for (std::size_t i = section.first_index; i < end; ++i) {
         const std::uint16_t local = skin.indices[i];
         if (local >= skin.vertices.size() || skin.vertices[local] >= model.vertices.size()) continue;
         const M2Vertex& v = model.vertices[skin.vertices[local]];
         for (std::size_t k = 0; k < 4; ++k)
-            if (v.bone_weights[k] != 0 && bone_moves(model, v.bone_indices[k])) return true;
+            if (v.bone_weights[k] != 0 && bone_moves(model, v.bone_indices[k], known, path)) return true;
     }
     return false;
 }
