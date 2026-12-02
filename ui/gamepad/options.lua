@@ -480,6 +480,9 @@ local PAGES = {
         { "Spell slot details", "show_extended_spell_data" },
         { "NPCs on the map in con colours", "qol_map_npcs" }, { "Line to your target on the map", "qol_map_target_line" } }) do
       local x = optionRow(o[1], o[2], "bool")
+      if x and API.settings.Option(o[2] .. "_blocked") == 1 then -- the server's [qol] (app/qol_policy.h)
+        x[2], x[3], x.disabled = "Off on this server", nil, true
+      end
       if x then
         x.ext = true
         rows[#rows + 1] = x

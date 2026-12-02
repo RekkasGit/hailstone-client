@@ -279,6 +279,34 @@ TEST_CASE("Map filters: the QoL tab's NPC level ends a living NPC's label") {
     CHECK(mark->label == "Soandso");
 }
 
+TEST_CASE("Map filters: a server's [qol] holds an option off and keeps the saved choice") {
+    MapFilters filters;
+    set_map_npcs_con(filters, true);
+    set_map_target_line(filters, true);
+    const auto before = filters.revision();
+    filters.set_held(MapFilter::Npc, true);
+    CHECK(filters.revision() != before);
+    CHECK(filters.held(MapFilter::Npc));
+    CHECK_FALSE(filters.enabled(MapFilter::Npc));
+    CHECK_FALSE(filters.enabled(MapFilter::NpcConColor)); // it needs NPC
+    CHECK(map_npcs_con_on(filters));                     // the saved choice stays
+    CHECK(filters.enabled(MapFilter::TargetLine));
+
+    game::Spawn rat;
+    rat.id = 10;
+    rat.name = "a_rat01";
+    rat.is_npc = true;
+    CHECK_FALSE(filters.spawn_mark(rat, MapFilterSpawnInput{}));
+
+    filters.set_held(MapFilter::TargetLine, true);
+    CHECK_FALSE(filters.enabled(MapFilter::TargetLine));
+    CHECK(filters.enabled(MapFilter::Target));
+    filters.set_held(MapFilter::Npc, false);
+    filters.set_held(MapFilter::TargetLine, false);
+    CHECK(filters.enabled(MapFilter::NpcConColor));
+    CHECK(filters.enabled(MapFilter::TargetLine));
+}
+
 TEST_CASE("Map filters: colours clamp, reset and refuse options without a colour") {
     MapFilters filters;
     run(filters, "pc color 300 -2 nope");

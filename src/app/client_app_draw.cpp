@@ -124,6 +124,9 @@ void ClientApp::draw_nameplates(const render::FrameInfo& frame, const glm::mat4&
     // "Offline ", "Trader ", "Buyer ": looked up once a frame, not once a player (the Bazaar's hundreds of traders).
     const game::NameSpriteMarketTexts market_texts = game::name_sprite_market_texts(conn_->strings());
     const bool pet_owner_names = conn_->client_option(game::ClientOption::PetOwnerNames);
+    // The QoL tab's NPC tag, as the server's [qol] allows it (option_value: app/qol_policy.h).
+    const bool npc_level = option_value("qol_npc_level").value_or(0) != 0;
+    const bool npc_class = option_value("qol_npc_class").value_or(0) != 0;
     for (const auto& [id, s] : world.spawns) {
         if (market_hidden_.contains(id)) continue; // the same viewer awareness as actors and picking
         // ToggleNpcNameSprites / ToggleCharacterNameSprites; the player's own name too, as the original draws it (not
@@ -192,7 +195,7 @@ void ClientApp::draw_nameplates(const render::FrameInfo& frame, const glm::mat4&
         if (!plate_market_prefix_.empty()) label.insert(0, plate_market_prefix_);
         if (!player) label = game::name_sprite_with_marks(s, label, marks);
         // Hailstone (the QoL tab's NPC level and NPC class, game/qol_options.h): " [12 WAR]" after an NPC's name.
-        if (npc) game::append_npc_tag(label, s, qol_.npc_level, qol_.npc_class);
+        if (npc) game::append_npc_tag(label, s, npc_level, npc_class);
         conn_->server_ext().nameplate_text(*conn_, s, label);
         plate.pos = glm::vec2(px, py);
         plate.depth = clip.w;

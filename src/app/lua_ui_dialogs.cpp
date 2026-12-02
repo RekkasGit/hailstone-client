@@ -503,7 +503,9 @@ private:
         const game::SpellData* s = spell(host);
         if (!s) return nullptr;
         const auto& c = *host.conn;
-        const bool extended = c.client_option(game::ClientOption::ShowExtendedSpellData);
+        // The character's choice, as the server's [qol] spell_slot_details allows it (app/qol_policy.h).
+        const bool extended = host.get_option ? host.get_option("show_extended_spell_data") > 0
+                                              : c.client_option(game::ClientOption::ShowExtendedSpellData);
         if (!cached_ || cached_id_ != s->id || cached_extended_ != extended) {
             cached_ = spell_display(*s, c, host.character, extended);
             cached_id_ = s->id;

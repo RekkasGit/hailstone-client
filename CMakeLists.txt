@@ -384,6 +384,7 @@ add_library(hailstone_engine STATIC
   src/app/perf_ui.cpp
   src/app/shared_memory_options.cpp
   src/app/fast_camp_option.cpp
+  src/app/qol_policy.cpp
   src/app/frame_bench.cpp
   src/app/stats_ui.cpp
   src/app/actions_ui.cpp
@@ -1457,6 +1458,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/nameplate_overlap_test.cpp
     tests/nameplate_style_test.cpp
     tests/qol_options_test.cpp
+    tests/qol_policy_test.cpp
     tests/accessibility_test.cpp
     tests/nameplate_canvas_api_test.cpp
     tests/lua_nameplate_lifetime_test.cpp

@@ -150,6 +150,10 @@ public:
     // command could no longer change, no longer applies. The saved settings stay for servers that allow it.
     bool suspended() const { return suspended_; }
     void set_suspended(bool suspended);
+    // A server's [qol] (map_npcs: NPC, map_target_line: TargetLine) holds one option off the same way: it, and the
+    // options that need it, read as off while the saved choice stays.
+    bool held(MapFilter filter) const;
+    void set_held(MapFilter filter, bool held);
 
     void set_custom(std::string_view text, const game::GuildState* guild = nullptr);
     void clear_custom();
@@ -174,6 +178,7 @@ private:
     bool vanilla_enabled_ = false;
     bool vanilla_locked_ = false;
     bool suspended_ = false;
+    std::array<bool, kCount> held_{};
 
     void changed();
     void persist();

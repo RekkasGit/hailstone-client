@@ -1157,6 +1157,8 @@ private:
     // (app/client_app_options.cpp): the display ones above, the window and frame ones (video_option), the names,
     // mouse and sound settings; nullopt for a name the client does not have.
     std::optional<int> option_value(std::string_view name) const;
+    // The server's hailstone.cfg rules for this session (net::GameConnection::server_rules), or null.
+    const plugin::Rules* server_rules() const { return conn_ && conn_->server_rules() ? &*conn_->server_rules() : nullptr; }
     void set_option_value(std::string_view name, int value);
     // Hailstone: the Test button of the Individual Sounds window (audio/individual_sounds.h).
     bool play_sound_test(std::string_view option);

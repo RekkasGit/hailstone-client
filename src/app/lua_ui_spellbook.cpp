@@ -231,7 +231,10 @@ int SpellDetails(lua_State* L) {
     // The display in a box the state owns across the pushes (plugin/lua_keep.h).
     game::SpellDisplay& d = plugin::lua_keep<game::SpellDisplay>(L);
     plugin::cxx_guard(L, [&] {
-        d = spell_display(*s, c, h.character, c.client_option(game::ClientOption::ShowExtendedSpellData));
+        // The character's choice, as the server's [qol] spell_slot_details allows it (app/qol_policy.h).
+        const bool extended = h.get_option ? h.get_option("show_extended_spell_data") > 0
+                                           : c.client_option(game::ClientOption::ShowExtendedSpellData);
+        d = spell_display(*s, c, h.character, extended);
     });
     lua_pushlstring(L, d.title.data(), d.title.size());
     lua_pushlstring(L, d.description.data(), d.description.size());

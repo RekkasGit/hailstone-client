@@ -677,6 +677,11 @@ corpses never get one. The packs ask for the target's caption with `hs.Label(28,
 flag that also gives the name plate's invisibility marks; the plain label (`hs.Label(28)`) stays the bare name, which
 windows compare with other names.
 
+A server's `[qol]` (docs/plugins.md "QoL features", `plugin::QolRules`) turns any row's feature off on that server:
+`app/qol_policy.h` makes the option read 0 and refuse changes, keeping the saved choice, and `<option>_blocked` reads
+1, which the packs show as "Off on this server". `map_npcs` and `map_target_line` also hold the NPC and TargetLine
+map filters (`MapFilters::set_held`) so `/mapfilter` cannot draw them either.
+
 The client also keeps the switches of the features still to come (`hailstone.ini` `qol.*`, game/qol_options.h:
 `qol_map_click_target`, `qol_map_shift_nav`, on by default); each gets its row with its feature (docs/todo.md "QoL
 tab"). Tests: `tests/qol_options_test.cpp`, `tests/map_filter_test.cpp`.

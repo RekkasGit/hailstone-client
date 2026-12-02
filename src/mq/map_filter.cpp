@@ -223,7 +223,7 @@ void MapFilters::save(Config& config) const {
 
 bool MapFilters::enabled(MapFilter filter) const {
     if (!valid(filter)) return filter == F::Invalid;
-    if (suspended_) return false;
+    if (suspended_ || held_[index_of(filter)]) return false;
     const auto& spec = kSpecs[index_of(filter)];
     return states_[index_of(filter)].enabled && enabled(spec.parent);
 }
@@ -314,6 +314,14 @@ void MapFilters::set_vanilla_locked(bool locked) {
     if (vanilla_locked_ == locked) return;
     vanilla_locked_ = locked;
     ++revision_; // the server's lock changes the effective mode, but is never saved as the player's choice
+}
+
+bool MapFilters::held(MapFilter filter) const { return valid(filter) && held_[index_of(filter)]; }
+
+void MapFilters::set_held(MapFilter filter, bool held) {
+    if (!valid(filter) || held_[index_of(filter)] == held) return;
+    held_[index_of(filter)] = held;
+    ++revision_; // as set_suspended: the effective state changes, the saved choices do not
 }
 
 void MapFilters::set_suspended(bool suspended) {
