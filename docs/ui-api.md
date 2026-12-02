@@ -210,7 +210,10 @@ Only the display points the interfaces offer take actions and sections; any othe
 - `RaidWindow` `member_actions`;
 - `MapViewWnd` `controls`;
 - `MapViewWnd` `map.canvas`;
-- the map toolbar's buttons, `MapViewWnd` `toolbar.<button>` (`toolbar.zin`, `toolbar.mapcontrols`, ...).
+- the map toolbar's buttons, `MapViewWnd` `toolbar.<button>` (`toolbar.zin`, `toolbar.mapcontrols`, ...);
+- `UnitFrameManager` `addon.settings` in Modern, an add-on section with `after` placement and the frame's local ID.
+  The pack lists and draws only the section whose owner and ID match `context.frame`, the selected managed frame's
+  opaque key. Check for `ui.managed_frame_open` before registering this section. See [Unit Frame Manager](plugins.md#unit-frame-manager).
 
 `RegisterSection(window,section,'before'|'after'|'replace',id,callback[,options])` registers a drawing callback
 receiving `window,section,placement,context`. `DrawSection(window,section,placement,context)` is the presenter entry;
@@ -609,7 +612,14 @@ API 1.13 adds:
   `ui.managed_frame_unregister(id)` and `ui.managed_frames()` (an add-on's own frames in the manager);
   `ui.managed_frame_settings(id)` (the player's choices for one); `ui.managed_frame_set_settings(key, values)` (the
   built-in interface only); `ui.managed_frame_publish_rect(id, x, y, width, height)` and
-  `ui.managed_frame_rect(key)` (a drawn frame's rectangle, for another to attach to).
+  `ui.managed_frame_rect(key)` (a drawn frame's rectangle, for another to attach to); `ui.managed_frame_revision(id)`
+  (the active registration's identifier and the settings revision, to keep a settings table until either changes;
+  with no argument, a revision for the registry); `ui.managed_frame_open(id)`
+  (opens the manager on the add-on frame's **Add-on Settings** page, the `UnitFrameManager` `addon.settings`
+  section). The built-in interface's side of that request is its own: `ui.window(name, draw, true)`, a third
+  argument only the built-in interface's `Unit Frame Manager` window may give, makes that window the presenter
+  `ui.managed_frame_open` looks for, and `ui.managed_frame_take_open()`, which add-ons do not see, gives it the
+  requested frame's key and clears the request while it draws.
 
 Check `API.version.minor >= 13` (or feature-check the method) before relying on them.
 
