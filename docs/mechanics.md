@@ -959,7 +959,15 @@ hides the book unless it was open before, mode 2 goes on, else the cast window r
   `left` field, in milliseconds), so the global recovery alone shows none.
 - Hailstone: **Spell Slot Details** (`show_extended_spell_data`, the QoL tab; per character, on by default) adds recovery and recast times, range, area
   range, each effect slot (MacroQuest's ParseSpellEffect text) and the landing and wear-off messages to Spell Info and
-  the books' details. CSpellDisplayWnd::SetSpell shows none of them.
+  the books' details. CSpellDisplayWnd::SetSpell shows none of them. With it, a detrimental spell also shows its
+  resist type and adjustment (MacroQuest's names), and an instant one with mana its damage per mana: the losses of
+  its HP slots (SPA 0) at the reader's level by MacroQuest's CalcValue, over the mana, "(per target)" for an area
+  spell, with no focus, critical or resist in it; a spell with a duration shows none.
+- Hailstone: the same switch, in the item window: the effect slots of each item and augment spell, under its
+  authored description or in its place (off, the authored text alone, as the original), a proc's rate modifier ("Proc Rate: +50%", the proc block's last
+  dword, signed) and required level ("Proc Required Level: 60", the effect's level2, EQEmu's ProcLevel2 and
+  MacroQuest's RequiredLevel; red while the player is below it), and a weapon's delay over its damage
+  ("Delay/Damage Ratio: 1.50"). A server's `[qol] spell_slot_details = off` turns all of it off.
 
 A gem click that cannot cast while a bard song plays stops the song (ClearBardTwist, StopCurrentSpellCast(0): "Your
 song ends.") instead of "You haven't recovered yet..."; the next click casts. Songs stay cast after landing (EQEmu's

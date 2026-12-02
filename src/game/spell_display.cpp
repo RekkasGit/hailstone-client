@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <format>
+#include <optional>
 #include <vector>
 
 #include "game/dbstr_types.h"
@@ -17,6 +18,23 @@ namespace hailstone::game {
 
 namespace {
 
+// Hailstone extension (Spell Slot Details, the QoL tab; the hailstone-qol add-on's line): an instant spell's raw
+// damage per mana at `level`: the losses of its HP slots (SPA 0) there, by MacroQuest's CalcValue as the slot lines
+// compute them, over its mana. No focus, critical, resist or target count is in it. A spell with a duration (a DoT)
+// gets none: its total depends on how many ticks land. nullopt without mana or damage.
+std::optional<double> damage_per_mana(const SpellData& spell, int level) {
+    if (spell.mana <= 0 || spell.duration_formula != 0 || spell.duration_cap != 0) return std::nullopt;
+    const int minlevel = spell_min_level(spell);
+    std::int64_t damage = 0;
+    for (std::size_t i = 0; i < spell.effect.size(); ++i) {
+        if (spell.effect[i] != 0) continue; // SPA 0: current HP
+        const std::int64_t v = spell_calc_value(spell.formula[i], spell.base[i], spell.max[i], 0, minlevel, level);
+        if (v < 0) damage -= v;
+    }
+    if (damage <= 0) return std::nullopt;
+    return static_cast<double>(damage) / static_cast<double>(spell.mana);
+}
+
 // Hailstone extension (ShowExtendedSpellData, on by default): CSpellDisplayWnd::SetSpell shows only the duration,
 // level, skill, mana, cast time, timer index (0x317) and description (0x213b). These lines come after them.
 std::string extended_spell_data(const SpellData& spell, const SpellDisplayContext& ctx) {
@@ -25,6 +43,13 @@ std::string extended_spell_data(const SpellData& spell, const SpellDisplayContex
     if (spell.recast_time > 0) text += std::format("Recast: {:.2f} sec<BR>", spell.recast_time / 1000.0);
     if (spell.range > 0) text += std::format("Range: {}<BR>", spell.range);
     if (spell.ae_range > 0) text += std::format("AE Range: {}<BR>", spell.ae_range);
+    // (the hailstone-qol add-on's lines) A detrimental spell's resist type and adjustment, by MacroQuest's names.
+    if (spell.spell_type == 0 && spell.resist != 0) {
+        text += std::format("Resist Type: {}<BR>", spell_resist_type_desc(spell.resist));
+        if (spell.resist_adj != 0) text += std::format("Resist Adjust: {}<BR>", spell.resist_adj);
+    }
+    if (const auto dpm = damage_per_mana(spell, ctx.player_level > 0 ? ctx.player_level : 1))
+        text += std::format("Damage per Mana: {:.2f}{}<BR>", *dpm, spell.ae_range > 0 ? " (per target)" : "");
 
     SpellEffectTextContext effects;
     effects.spells = ctx.spells;

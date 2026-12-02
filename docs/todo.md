@@ -829,7 +829,7 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
   `qol_npc_class`); no level and no class tag for merchants, bankers and trainers.
 - [x] A click on an NPC's map mark targets it; Shift + click walks there (`qol_map_click_target`, `qol_map_shift_nav`), on the
   map and the minimap; the minimap's closer zoom steps (40 to 100).
-- [ ] Spell Slot Details: damage per mana, the resist type, an item's proc rate and required level, the delay/damage
+- [x] Spell Slot Details: damage per mana, the resist type, an item's proc rate and required level, the delay/damage
   ratio; the item window's generated effect slots follow the switch too.
 
 ## Isometric camera (docs/isometric.md)

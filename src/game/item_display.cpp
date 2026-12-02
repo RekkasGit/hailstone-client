@@ -310,6 +310,17 @@ std::string spell_effect_text(const net::Item& item, const ItemDisplayContext& c
             if (s && ctx.show_spell_descriptions) described.push_back({x, *s, kind});
         };
         line(net::kEffectProc, 0xbd5, true);   // Effect: name (Combat)
+        // Hailstone (Spell Slot Details; the hailstone-qol add-on's lines): the proc's rate modifier (the proc
+        // block's last dword, signed: 50 procs half again as often) and the level it needs (level2: EQEmu's
+        // ProcLevel2 / MacroQuest's RequiredLevel; EQEmu fires no proc below it), red when the player is below it.
+        if (const auto& p = item.effects[net::kEffectProc]; ctx.show_extended_spell_data && p.displayable()) {
+            if (const auto rate = static_cast<std::int32_t>(p.proc_rate()); rate != 0)
+                out += std::format("Proc Rate: {:+}%<BR>", rate);
+            if (p.level2 > 0) {
+                const std::string level = std::format("Proc Required Level: {}", p.level2);
+                out += ctx.player_level < p.level2 ? "<C " + color_tag(kRed) + ">" + level + "</C><BR>" : level + "<BR>";
+            }
+        }
         line(net::kEffectWorn, 0xbd8, true);   // Effect: name (Worn)
         line(net::kEffectFocus, 0x159a, false); // Focus Effect: name
         line(net::kEffectBard, 0x159a, false);
@@ -412,17 +423,19 @@ std::vector<std::string> generated_spell_details(const SpellData& spell, const I
     return lines;
 }
 
-// Prefer GetSpellDescriptionText's authored text. Custom spells can supply effect records without a dbstr entry.
-// Hailstone extension: without authored text the original shows no block; here the effect slots and duration are
-// generated instead (docs/item-compare.md), for stock spells without a description too.
+// GetSpellDescriptionText's authored text first. Custom spells can supply effect records without a dbstr entry.
+// Hailstone extension (Spell Slot Details, the QoL tab): the effect slots and duration follow, under the authored text
+// or in its place (docs/item-compare.md), as the Spell Info window adds them under its description. Off, only the
+// authored text shows, as the original.
 std::string spell_details(const SpellData& spell, const ItemDisplayContext& ctx, net::ItemEffectKind kind,
                           std::uint32_t format_id) {
+    std::string out;
     if (ctx.db_string && spell.description_id > 0) {
         const auto text = ctx.db_string(static_cast<std::uint32_t>(spell.description_id), 6);
         const auto formatted = spell_description_text(spell, text, ctx.character, ctx.player_level, ctx.player_class);
-        if (!formatted.empty()) return str_args(ctx, format_id, {formatted}) + "<BR>";
+        if (!formatted.empty()) out = str_args(ctx, format_id, {formatted}) + "<BR>";
     }
-    std::string out;
+    if (!ctx.show_extended_spell_data) return out;
     for (const auto& line : generated_spell_details(spell, ctx, kind)) out += description_plaintext(line) + "<BR>";
     return out;
 }
@@ -564,6 +577,11 @@ std::string effects_text(const net::Item& item, const ItemDisplayContext& ctx) {
         if (item.tradeskills) d += str(ctx, 0x236b) + "<BR>";
         d += augment_effects_restriction(item, aug_strings(ctx)); // ItemType 54 with an AugRestrictions text
         d += meal_size_text(item, ctx);
+        // Hailstone (Spell Slot Details; the hailstone-qol add-on's line): a weapon's delay over its damage, the usual
+        // measure of its speed for what it hits (lower is better).
+        if (ctx.show_extended_spell_data && is_weapon(item) && item.delay > 0)
+            d += std::format("Delay/Damage Ratio: {:.2f}<BR>",
+                             static_cast<double>(item.delay) / static_cast<double>(item.damage));
         for (const auto& [effect, spell, kind] : described) {
             const auto details = spell_details(spell, ctx, kind, 0x213b);
             if (details.empty()) continue;
@@ -595,12 +613,15 @@ std::vector<std::string> item_effect_detail_lines(const net::ItemEffect& effect,
     if (!ctx.show_spell_descriptions) return {};
     const SpellData* spell = effect_spell(effect, ctx.spells);
     if (!spell) return {};
+    std::vector<std::string> lines;
     if (ctx.db_string && spell->description_id > 0) {
         const auto text = ctx.db_string(static_cast<std::uint32_t>(spell->description_id), 6);
         const auto formatted = spell_description_text(*spell, text, ctx.character, ctx.player_level, ctx.player_class);
-        if (!formatted.empty()) return {description_plaintext(formatted)};
+        if (!formatted.empty()) lines.push_back(description_plaintext(formatted));
     }
-    return generated_spell_details(*spell, ctx, kind);
+    if (!ctx.show_extended_spell_data) return lines; // Spell Slot Details off: the authored text alone
+    for (auto& line : generated_spell_details(*spell, ctx, kind)) lines.push_back(std::move(line));
+    return lines;
 }
 
 std::int32_t weapon_damage_bonus(std::int32_t level, std::uint8_t player_class, const net::Item& item) {

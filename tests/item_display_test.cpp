@@ -1,6 +1,8 @@
 // The item display's text (game/item_display.h): CItemDisplayWnd_BuildItemInfo's lines and grid.
 #include <doctest/doctest.h>
 
+#include <algorithm>
+
 #include "game/eq_strings.h"
 #include "game/item_compare.h"
 #include "game/item_display.h"
@@ -241,18 +243,141 @@ TEST_CASE("Item descriptions show effect details from a spell record when dbstr 
     ctx.db_string = [](std::uint32_t id, std::uint32_t type) {
         return id == 1234 && type == 6 ? std::string("An authored spell description.") : std::string();
     };
+    { // Spell Slot Details on: the slots follow the authored text
+        const auto text = display();
+        const auto authored_at = text.find("Spell Effect: An authored spell description.");
+        REQUIRE(authored_at != std::string::npos);
+        CHECK(text.find("Increase Fire Resist by 20", authored_at) != std::string::npos);
+        CHECK(text.find("Duration: 1m", authored_at) != std::string::npos);
+    }
+    { // the fallback window too
+        const auto authored = net::decode_item_packet(net::encode_item_packet(false, packet));
+        REQUIRE(authored);
+        const auto lines = ui::item_info_lines(authored->item, {}, {}, ctx);
+        const auto text_at = std::ranges::find(lines, "An authored spell description.");
+        REQUIRE(text_at != lines.end());
+        CHECK(std::find(text_at, lines.end(), "Slot 1: Increase Fire Resist by 20") != lines.end());
+    }
+    // Spell Slot Details off (the QoL tab): the authored text alone; without it, no block, as the original.
+    ctx.show_extended_spell_data = false;
     CHECK(display().find("Spell Effect: An authored spell description.") != std::string::npos);
     CHECK(display().find("Increase Fire Resist") == std::string::npos);
-    { // the fallback window prefers the authored text too
+    {
         const auto authored = net::decode_item_packet(net::encode_item_packet(false, packet));
         REQUIRE(authored);
         const auto lines = ui::item_info_lines(authored->item, {}, {}, ctx);
         CHECK(std::ranges::find(lines, "An authored spell description.") != lines.end());
         CHECK(std::ranges::find(lines, "Slot 1: Increase Fire Resist by 20") == lines.end());
     }
+    ctx.db_string = {};
+    CHECK(display().find("Effect: Temper the Flesh") != std::string::npos);
+    CHECK(display().find("Increase Fire Resist") == std::string::npos);
+    {
+        const auto off = net::decode_item_packet(net::encode_item_packet(false, packet));
+        REQUIRE(off);
+        const auto lines = ui::item_info_lines(off->item, {}, {}, ctx);
+        CHECK(std::ranges::find(lines, "Slot 1: Increase Fire Resist by 20") == lines.end());
+    }
+    ctx.show_extended_spell_data = true;
+    CHECK(display().find("Increase Fire Resist") != std::string::npos);
     ctx.show_spell_descriptions = false;
     CHECK(display().find("Effect: Temper the Flesh") != std::string::npos);
     CHECK(display().find("Spell Effect:") == std::string::npos);
+}
+
+TEST_CASE("build_item_display: Spell Slot Details adds a proc's rate and level and a weapon's ratio") {
+    game::EqStrings strings;
+    strings.set(0xbdc, "Effect: %1 %2");
+    strings.set(0xbd5, "(Combat)");
+    game::ItemDisplayContext ctx;
+    ctx.strings = &strings;
+    ctx.player_level = 55;
+    net::Item item;
+    item.id = 5001;
+    item.name = "Blade of Embers";
+    item.damage = 20;
+    item.delay = 30;
+    auto& proc = item.effects[net::kEffectProc];
+    proc.effect = -1; // masked: shown by its name
+    proc.name = "Flame Lick";
+    proc.level2 = 60;
+    proc.extra[4] = 50;
+    auto text = game::build_item_display(item, ctx).description;
+    CHECK(text.find("Effect: Flame Lick (Combat)") != std::string::npos);
+    CHECK(text.find("Proc Rate: +50%<BR>") != std::string::npos);
+    CHECK(text.find("<C \"#FF0000\">Proc Required Level: 60</C><BR>") != std::string::npos); // above the player
+    CHECK(text.find("Delay/Damage Ratio: 1.50<BR>") != std::string::npos);
+
+    ctx.player_level = 60;
+    proc.extra[4] = static_cast<std::uint32_t>(-20); // a signed modifier: less often
+    text = game::build_item_display(item, ctx).description;
+    CHECK(text.find("Proc Rate: -20%<BR>") != std::string::npos);
+    CHECK(text.find("Proc Required Level: 60<BR>") != std::string::npos);
+    CHECK(text.find("#FF0000") == std::string::npos);
+
+    proc.extra[4] = 0;
+    proc.level2 = 0;
+    item.item_type = 27; // arrows are not weapons
+    text = game::build_item_display(item, ctx).description;
+    CHECK(text.find("Proc Rate") == std::string::npos);
+    CHECK(text.find("Proc Required Level") == std::string::npos);
+    CHECK(text.find("Ratio") == std::string::npos);
+
+    item.item_type = 0;
+    proc.extra[4] = 50;
+    proc.level2 = 60;
+    ctx.show_extended_spell_data = false; // the original's lines only
+    text = game::build_item_display(item, ctx).description;
+    CHECK(text.find("Effect: Flame Lick (Combat)") != std::string::npos);
+    CHECK(text.find("Proc Rate") == std::string::npos);
+    CHECK(text.find("Proc Required Level") == std::string::npos);
+    CHECK(text.find("Ratio") == std::string::npos);
+}
+
+TEST_CASE("build_spell_display: Spell Slot Details adds the resist type and an instant nuke's damage per mana") {
+    game::SpellData sp;
+    sp.name = "Flame Bolt";
+    sp.mana = 100;
+    sp.spell_type = 0; // detrimental
+    sp.resist = 2;     // fire
+    sp.resist_adj = -50;
+    sp.class_level.fill(255);
+    sp.class_level[11] = 20; // wizard
+    sp.effect.fill(254);
+    sp.effect[0] = 0; // HP
+    sp.base[0] = -250;
+    sp.formula[0] = 0; // the base as it is
+    sp.effect[1] = 0;
+    sp.base[1] = -50;
+    game::SpellDisplayContext ctx;
+    ctx.player_level = 50;
+    ctx.show_extended_spell_data = true;
+    auto text = game::build_spell_display(sp, ctx).description;
+    CHECK(text.find("Resist Type: Fire<BR>Resist Adjust: -50<BR>") != std::string::npos);
+    CHECK(text.find("Damage per Mana: 3.00<BR>") != std::string::npos);
+
+    sp.ae_range = 25;
+    text = game::build_spell_display(sp, ctx).description;
+    CHECK(text.find("Damage per Mana: 3.00 (per target)<BR>") != std::string::npos);
+
+    sp.duration_formula = 1; // a DoT: none
+    sp.duration_cap = 10;
+    CHECK(game::build_spell_display(sp, ctx).description.find("Damage per Mana") == std::string::npos);
+
+    sp.duration_formula = sp.duration_cap = 0;
+    sp.spell_type = 1; // beneficial: no resist line
+    sp.base[0] = 250;  // a heal: no damage
+    sp.base[1] = 50;
+    text = game::build_spell_display(sp, ctx).description;
+    CHECK(text.find("Resist Type") == std::string::npos);
+    CHECK(text.find("Damage per Mana") == std::string::npos);
+
+    ctx.show_extended_spell_data = false;
+    sp.spell_type = 0;
+    sp.base[0] = -250;
+    text = game::build_spell_display(sp, ctx).description;
+    CHECK(text.find("Resist Type") == std::string::npos);
+    CHECK(text.find("Damage per Mana") == std::string::npos);
 }
 
 TEST_CASE("item_display_text_width: the longer of name and flags, then the other lines") {
