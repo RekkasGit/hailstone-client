@@ -149,7 +149,11 @@ void M2EmitterRun::emit(float dt, const glm::mat4& to_world, const glm::vec3& fr
     const M2ParticleEmitter& e = *emitter_;
     if (e.emitter_type == 3) return; // splines: not done yet
     // EmitNewParticles @0x0097D8C0: the rate varies each frame.
-    const float rate = (visible_ ? rate_ : 0.0f) + random_signed() * e.emission_rate_variation;
+    // The file's floats are not trusted: a rate past what the emitter can keep live (kMaxParticles) is taken as that,
+    // so the counts below stay in an int's range.
+    constexpr auto most = static_cast<float>(kMaxParticles);
+    float rate = (visible_ ? rate_ : 0.0f) + random_signed() * e.emission_rate_variation;
+    rate = std::isfinite(rate) ? std::clamp(rate, -most, most) : 0.0f;
     auto one = [&](float in_frame) {
         if (particles_.size() >= kMaxParticles) return false;
         M2Particle p;
@@ -168,6 +172,7 @@ void M2EmitterRun::emit(float dt, const glm::mat4& to_world, const glm::vec3& fr
     }
     if (!visible_) return;
     accumulated_ += rate * dt;
+    accumulated_ = std::isfinite(accumulated_) ? std::clamp(accumulated_, -most, most) : 0.0f;
     int count = static_cast<int>(accumulated_ + 0.5f);
     int emitted = 0;
     const glm::vec3 to(to_world[3]);
@@ -248,7 +253,10 @@ std::optional<float> M2EmitterRun::twinkle_of(const M2Particle& p) const {
     const float twinkle_span = e.twinkle_scale_max - e.twinkle_scale_min;
     float twinkle = 0.0f;
     if (e.twinkle_on_off < 1.0f || twinkle_span != 0.0f) {
-        const auto step = static_cast<std::uint32_t>(std::max(0.0f, e.twinkle_fps * p.age));
+        // Only the step's low 7 bits are used; a crafted rate is held where the cast stays defined.
+        const float steps = e.twinkle_fps * p.age;
+        const float held = std::isfinite(steps) ? std::clamp(steps, 0.0f, 16777216.0f) : 0.0f;
+        const auto step = static_cast<std::uint32_t>(held);
         twinkle = seeded_unit(p.seed, 1000 + (step & 127));
     }
     if (e.twinkle_on_off < 1.0f && e.twinkle_on_off < twinkle) return std::nullopt;

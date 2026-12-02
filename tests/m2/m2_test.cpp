@@ -1927,6 +1927,7 @@ struct TestEmitter {
     float twinkle_on_off = 1.0f;
     std::uint8_t visible = 1;
     float gravity = 0.0f;
+    float rate_variation = 0.0f, twinkle_fps = 10.0f;
 };
 
 std::vector<std::byte> emitter_record(std::vector<std::byte>& b, std::vector<std::byte>& anim, const TestEmitter& t) {
@@ -1946,6 +1947,7 @@ std::vector<std::byte> emitter_record(std::vector<std::byte>& b, std::vector<std
     put_track(b, anim, rec, 0x84, constant_track(float_bytes({t.gravity})));
     put_track(b, anim, rec, 0x98, constant_track(float_bytes({t.life})));
     put_track(b, anim, rec, 0xb0, constant_track(float_bytes({t.rate})));
+    put_bytes(rec, 0xc4, float_bytes({t.rate_variation}));
     put_track(b, anim, rec, 0xc8, constant_track(float_bytes({t.width})));
     put_track(b, anim, rec, 0xdc, constant_track(float_bytes({t.length})));
     // Colour: red to green at a quarter of the life, then blue; alpha 1 to 0; scale 1 x 2 throughout.
@@ -1957,7 +1959,7 @@ std::vector<std::byte> emitter_record(std::vector<std::byte>& b, std::vector<std
     put_life(b, rec, 0x124, {0.0f}, float_bytes({1.0f, 2.0f}), 1);
     ByteWriter tail;
     tail.f32(0.3f);           // tail length
-    tail.f32(10.0f);          // twinkle fps
+    tail.f32(t.twinkle_fps);
     tail.f32(t.twinkle_on_off);
     tail.f32(1.0f);           // twinkle scale min
     tail.f32(1.0f);           // and max
@@ -2108,6 +2110,52 @@ TEST_CASE("M2: particle bursts, visibility, the emitter's frame and twinkling") 
     CHECK(glm::vec3(em[3]) == glm::vec3(0.5f, 0.0f, 0.25f));
     const glm::vec3 x = glm::mat3(em) * glm::vec3(1, 0, 0);
     CHECK(x.y == doctest::Approx(1.0f));
+}
+
+TEST_CASE("M2: an emitter's rates that are not finite or too large emit no more than it keeps (run it under "
+          "HAILSTONE_SANITIZE)") {
+    constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+    constexpr float inf = std::numeric_limits<float>::infinity();
+    // Read from the file: a variation or a twinkle rate not a finite number is none.
+    TestEmitter bad;
+    bad.rate_variation = nan;
+    bad.twinkle_fps = inf;
+    bad.twinkle_on_off = 0.5f;
+    const auto bm = model_with_emitter(bad);
+    CHECK(bm->particle_emitters[0].emission_rate_variation == 0.0f);
+    CHECK(bm->particle_emitters[0].twinkle_fps == 0.0f);
+    M2EmitterRun b(*bm, 0, 5);
+    for (int f = 0; f < 5; ++f) b.update(0.1f, 0, 0, 0, glm::mat4(1.0f));
+    CHECK(b.particles().size() == 5); // the rate of 10 as it was
+
+    // A huge rate, or variation, or twinkle rate set past the reader: no more than the emitter keeps, each frame.
+    for (const float rate : {1e30f, -1e30f, 3e38f}) {
+        TestEmitter huge;
+        huge.rate = rate;
+        huge.twinkle_on_off = 0.5f;
+        auto hm = model_with_emitter(huge);
+        hm->particle_emitters[0].twinkle_fps = 1e30f;
+        M2EmitterRun h(*hm, 0, 5);
+        for (int f = 0; f < 3; ++f) h.update(0.5f, 0, 0, 0, glm::mat4(1.0f));
+        CHECK(h.particles().size() <= M2EmitterRun::kMaxParticles);
+        CHECK((rate > 0.0f) == !h.particles().empty());
+        for (const M2Particle& p : h.particles()) (void)h.look(p);
+    }
+    TestEmitter varied;
+    auto vm = model_with_emitter(varied);
+    vm->particle_emitters[0].emission_rate_variation = 3e38f;
+    M2EmitterRun v(*vm, 0, 5);
+    for (int f = 0; f < 20; ++f) v.update(1e30f, 0, 0, 0, glm::mat4(1.0f));
+    CHECK(v.particles().size() <= M2EmitterRun::kMaxParticles);
+
+    // A burst of a huge rate: as many as the emitter keeps, at once.
+    TestEmitter burst;
+    burst.flags = M2ParticleFlags::kBurst;
+    burst.rate = 1e30f;
+    const auto um = model_with_emitter(burst);
+    M2EmitterRun u(*um, 0);
+    u.update(0.1f, 0, 0, 0, glm::mat4(1.0f));
+    CHECK(u.particles().size() == M2EmitterRun::kMaxParticles);
 }
 
 TEST_CASE("M2: a particle drawn as a model is turned as its emitter, tumbles, and is sized and tinted by its tracks") {

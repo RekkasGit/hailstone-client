@@ -71,6 +71,9 @@ ByteReader reader_at(std::span<const std::byte> data, std::uint32_t offset) {
     return r;
 }
 
+// A float from the file that the client's counts are made from: not a finite number is taken as 0.
+float finite(float v) { return std::isfinite(v) ? v : 0.0f; }
+
 glm::vec3 vec3(ByteReader& r) {
     const float x = r.f32(), y = r.f32(), z = r.f32();
     return {x, y, z};
@@ -314,7 +317,7 @@ void read_particles(std::span<const std::byte> data, M2Model& m) {
             read_track(data, r, *t, seqs, trimmed);
         e.life_variation = r.f32();
         read_track(data, r, e.emission_rate, seqs, trimmed);
-        e.emission_rate_variation = r.f32();
+        e.emission_rate_variation = finite(r.f32());
         for (M2Track<float>* t : {&e.width, &e.length, &e.zsource}) read_track(data, r, *t, seqs, trimmed);
         read_life_track(data, r, e.color, 12, [](ByteReader& v) { return vec3(v); });
         read_life_track(data, r, e.alpha, 2, fixed16);
@@ -327,7 +330,7 @@ void read_particles(std::span<const std::byte> data, M2Model& m) {
         read_life_track(data, r, e.head_cell, 2, u16);
         read_life_track(data, r, e.tail_cell, 2, u16);
         e.tail_length = r.f32();
-        e.twinkle_fps = r.f32();
+        e.twinkle_fps = finite(r.f32());
         e.twinkle_on_off = r.f32();
         e.twinkle_scale_min = r.f32();
         e.twinkle_scale_max = r.f32();
