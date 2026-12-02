@@ -32,6 +32,7 @@
 #include "assets/texture_overrides.h"
 #include "assets/zone.h"
 #include "core/byte_io.h"
+#include "core/log.h"
 #include "core/path_utf8.h"
 #include "game/appearance.h"
 #include "game/m2_effects.h"
@@ -924,6 +925,40 @@ TEST_CASE("M2: item models from m2/eq_item_model_overrides.txt: the mesh, its te
     CHECK_FALSE(find_extra_item_model(63u));
     CHECK(extra_held_kind(63u) == HeldKind::Default);
     CHECK_FALSE(game::is_shield_model(1000000001u, nullptr));
+}
+
+TEST_CASE("M2: an item model whose archive entry is damaged is refused once for the pack, not at each lookup") {
+    REQUIRE(register_m2_models());
+    test::ScratchDir dir("m2_item_damaged");
+    // The skin stored with a compression the reader refuses: reading it throws.
+    test::MpqTestFile skin{"Item\\Broken00.skin", crate_skin({batch(0, 0, 0)}), test::MpqPack::Zlib};
+    skin.mask_override = 0x01;
+    write_bytes(dir.path() / "archives" / "items.MPQ",
+                test::make_mpq({test::MpqTestFile{"Item\\Broken.m2", make_m2(crate())}, skin}));
+    write_text(dir.path() / "m2" / "assets.txt", "mpq = archives\n");
+    write_text(dir.path() / "m2" / "eq_item_model_overrides.txt", "[model 1000000006]\nm2model = Item\\Broken.m2\n"
+                                                              "effect0_m2model = Spells\\Glow.mdx\n");
+    texture_overrides().set_folder(dir.path());
+    CHECK_FALSE(find_extra_item_model(1000000006u));
+    CHECK(extra_item_glows(1000000006u).empty());
+    // Logged once each; asked again, nothing more is read or logged.
+    char before[4096], after[4096];
+    log::copy_recent_lines(before, sizeof before);
+    CHECK(std::string(before).find("Huffman") != std::string::npos);
+    for (int i = 0; i < 3; ++i) {
+        CHECK_FALSE(find_extra_item_model(1000000006u));
+        CHECK_FALSE(has_extra_item_model(1000000006u));
+        CHECK(extra_item_glows(1000000006u).empty());
+    }
+    log::copy_recent_lines(after, sizeof after);
+    CHECK(std::string(after) == std::string(before));
+
+    // An .m2ref naming it: refused with the reason, not by an exception.
+    write_text(dir.path() / "broken.m2ref", "model = Item\\Broken.m2\n");
+    std::string why;
+    CHECK_FALSE(load_m2ref_file(dir.path() / "broken.m2ref", &why));
+    CHECK(why.find("Huffman") != std::string::npos);
+    texture_overrides().set_folder({});
 }
 
 namespace {

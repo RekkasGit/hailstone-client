@@ -175,12 +175,20 @@ std::optional<Mesh> load_m2ref_mesh(const std::filesystem::path& path, std::stri
                                 "archives do not open";
             return std::nullopt;
         }
-        const auto m2 = archives->read(ref->model);
+        // A damaged archive entry throws: this model is refused, the zone's others still read.
+        std::optional<std::vector<std::byte>> m2, skin;
+        try {
+            m2 = archives->read(ref->model);
+            if (m2) skin = archives->read(m2_skin_name(ref->model));
+        } catch (const std::exception& e) {
+            if (error) *error = e.what();
+            return std::nullopt;
+        }
         if (!m2) {
             if (error) *error = "the archive folder has no " + ref->model;
             return std::nullopt;
         }
-        mesh = mesh_of(*m2, archives->read(m2_skin_name(ref->model)), ref->model, error, ref->texture);
+        mesh = mesh_of(*m2, skin, ref->model, error, ref->texture);
     } else {
         mesh = load_m2_mesh(path.parent_path() / ref->file, error, ref->texture);
     }
@@ -393,15 +401,21 @@ std::shared_ptr<const Mesh> item_mesh_of(std::uint32_t number) {
         std::lock_guard lock(index->mutex);
         if (const auto m = index->meshes.find(number); m != index->meshes.end()) return m->second;
     }
-    // Read outside the lock: two threads may both read it, and the first one kept is used.
+    // Read outside the lock: two threads may both read it, and the first one kept is used. A damaged archive entry
+    // throws; that too is kept as none, so it is not read and logged again at each lookup.
     std::string why;
     std::shared_ptr<const Mesh> made;
-    if (auto m2 = item_m2(look->m2model, index->folder, &why))
-        if (auto mesh = mesh_of(m2->m2, m2->skin, m2->where, &why, look->m2texture, look->own_effects.value_or(true))) {
-            place_by_ref(*mesh, placement_of(index->entries.at(number)));
-            mesh->name = "IT" + std::to_string(number);
-            made = std::make_shared<const Mesh>(std::move(*mesh));
-        }
+    try {
+        if (auto m2 = item_m2(look->m2model, index->folder, &why))
+            if (auto mesh =
+                    mesh_of(m2->m2, m2->skin, m2->where, &why, look->m2texture, look->own_effects.value_or(true))) {
+                place_by_ref(*mesh, placement_of(index->entries.at(number)));
+                mesh->name = "IT" + std::to_string(number);
+                made = std::make_shared<const Mesh>(std::move(*mesh));
+            }
+    } catch (const std::exception& e) {
+        why = e.what();
+    }
     std::lock_guard lock(index->mutex);
     const auto [slot, fresh] = index->meshes.try_emplace(number, made);
     if (fresh && !made) log::warn("m2/eq_item_model_overrides.txt: [model {}]: {}", number, why);
@@ -434,9 +448,14 @@ std::shared_ptr<const std::vector<ItemGlow>> item_glows_of(std::uint32_t number)
     std::optional<M2Skin> skin;
     if (!look->m2model.empty()) {
         std::string why;
-        if (auto m2 = item_m2(look->m2model, index->folder, &why)) {
-            model = read_m2(m2->m2, &why);
-            if (m2->skin) skin = read_m2_skin(*m2->skin);
+        try {
+            if (auto m2 = item_m2(look->m2model, index->folder, &why)) {
+                model = read_m2(m2->m2, &why);
+                if (m2->skin) skin = read_m2_skin(*m2->skin);
+            }
+        } catch (const std::exception& e) { // a damaged archive entry: no glows, kept as such below
+            model.reset();
+            why = e.what();
         }
         if (!model) log::warn("m2/eq_item_model_overrides.txt: [model {}]: no glows: {}", number, why);
     }
