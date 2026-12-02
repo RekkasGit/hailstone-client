@@ -448,9 +448,9 @@ Each entry names the window and what is particular to it; the `hs.*` calls behin
   - Spell sets: load, edit, delete, New set or From gems. The twelve-slot editor takes drags, double-clicks or the spell's menu and saves without memorizing; a spell dropped on a set's card joins that set.
   - A gem strip takes drags; only an empty gem takes a spell, as StartSpellMemorization without replace (`hs.SpellBookMemorize` refuses a full one). The spell bar takes them too; its book button's right click lists the sets.
 
-- **SpellDisplayWindow**: Modern and Gamepad share the Spell Info window. **Show extended spell data** (a Hailstone
-  extension: the original's window shows none of these lines) is on by default and saved per character. Find it under **Options > Display > Interface** in Modern and **Options >
-  Interface** in Gamepad. It adds recovery and recast times, range and area range, effect slots, and landing and
+- **SpellDisplayWindow**: Modern and Gamepad share the Spell Info window. **Spell Slot Details**
+  (`show_extended_spell_data`, a Hailstone extension: the original's window shows none of these lines) is on by default
+  and saved per character. Find it on the **QoL** tab of Options in both packs. It adds recovery and recast times, range and area range, effect slots, and landing and
   wear-off messages when present. Spell details in the books use the same setting.
 
 - The **minimap** (`minimap.lua`): `hs.DrawMinimap`, zone name, clock, the Find window's NPC marks. A click opens the map.
@@ -651,6 +651,26 @@ Its search field filters the open tab:
 - Words may be loose (`lib/fuzzy.lua`): initials of consecutive words ("fov" for Field of View), a word's letters in order from its first (four letters or more), or one letter off (five or more).
 - Key bindings, chat filters and colours match by name; the key list reads only rows in view without a search.
 - Empty sections are left out whole, and section buttons hide while searching. Tests: `tests/lua_scripts_test.cpp`, `tests/ui_pack_windows4_test.cpp`.
+
+#### QoL tab
+
+Hailstone's display conveniences, each a switch, on a tab of their own in both packs' Options (`qolTab` in Modern,
+the `QoL` page in Gamepad). None is a RoF2 rule: off, each gives the original's display. The ideas come from the
+hailstone-qol add-on (THIRD_PARTY.md); the code is the client's own, and the add-on's automation (pet chain, walking
+to a spawn from a list) and server-specific parts (the named tracker, item versions) are not taken.
+
+| Row | Option (`hs.Option`) | Kept in | What it does |
+| --- | --- | --- | --- |
+| Spell Slot Details | `show_extended_spell_data` | the character's options (game/client_options.h), on by default | The Spell Info window's and the books' extra lines: recovery and recast times, range, each effect slot, landing and wear-off messages. It was on the Display tab before. |
+| NPCs in Consider Colours | `qol_map_npcs` | `/mapfilter`'s own `All`, `NPC` and `NPCConColor` (mq/map_filter.h `set_map_npcs_con`) | Living NPCs on the map and minimap, in their consider colours. Off turns NPC and NPCConColor off. |
+| Line to Your Target | `qol_map_target_line` | `/mapfilter`'s own `All`, `Target` and `TargetLine` (`set_map_target_line`) | A line from you to your target on the map and minimap. Off turns only TargetLine off. |
+
+The map rows read the saved filters, so `/mapfilter` and the tab always agree. While the filters draw nothing
+(vanilla maps, or a server that does not allow `/mapfilter`), `qol_map_held` is 1 and the tab says so.
+
+The client also keeps the switches of the features still to come (`hailstone.ini` `qol.*`, game/qol_options.h:
+`qol_npc_level`, `qol_npc_class`, `qol_map_click_target`, `qol_map_shift_nav`, all on by default); each gets its row
+with its feature (docs/todo.md "QoL tab"). Tests: `tests/qol_options_test.cpp`, `tests/map_filter_test.cpp`.
 
 #### Accessibility
 

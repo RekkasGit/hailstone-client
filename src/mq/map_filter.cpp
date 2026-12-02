@@ -475,6 +475,35 @@ void update_map_filter_target_path(MapFilters& filters, net::GameConnection& con
     if (state.owns_path) state.generation = connection.find_path_generation();
 }
 
+bool map_npcs_con_on(const MapFilters& filters) {
+    return filters.state(F::All).enabled && filters.state(F::Npc).enabled && filters.state(F::NpcConColor).enabled;
+}
+
+void set_map_npcs_con(MapFilters& filters, bool on) {
+    if (on) {
+        filters.set_enabled(F::All, true);
+        filters.set_enabled(F::Npc, true);
+        filters.set_enabled(F::NpcConColor, true);
+    } else {
+        filters.set_enabled(F::NpcConColor, false);
+        filters.set_enabled(F::Npc, false);
+    }
+}
+
+bool map_target_line_on(const MapFilters& filters) {
+    return filters.state(F::All).enabled && filters.state(F::Target).enabled && filters.state(F::TargetLine).enabled;
+}
+
+void set_map_target_line(MapFilters& filters, bool on) {
+    if (on) {
+        filters.set_enabled(F::All, true);
+        filters.set_enabled(F::Target, true);
+    }
+    filters.set_enabled(F::TargetLine, on);
+}
+
+bool map_filters_held(const MapFilters& filters) { return filters.suspended() || filters.vanilla_mode(); }
+
 void run_map_filter_command(MapFilters& filters, std::string_view args, const MapFilterCommandInput& input,
                             const std::function<void(std::string_view)>& say) {
     args = trim(args);

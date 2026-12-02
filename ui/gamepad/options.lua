@@ -340,7 +340,7 @@ local PAGES = {
         { "Target ring cues", "target_ring_cues", true }, { "Target ring through models", "target_ring_xray", true },
         { "Target skips pets", "tab_skip_pets", true }, { "Target through walls and doors", "tab_target_through_walls", true },
         { "Target off-screen", "tab_target_offscreen", true }, { "Gem replaces spell", "replace_gem_spell", true },
-        { "Show extended spell data", "show_extended_spell_data", true }, { "Buff timers", "show_buff_timer" }, { "Song timers", "show_song_timer" },
+        { "Buff timers", "show_buff_timer" }, { "Song timers", "show_song_timer" },
         { "Compare items with what you wear", "item_compare", true }, { "Upgrade / downgrade verdict", "item_compare_verdict", true },
         { "Context menus", "context_menus", true }, { "Player right-click menu", "player_menu", true },
         { "Right-click to consider", "right_click_consider" }, { "Right-click corpse consider", "right_click_corpse_consider" },
@@ -472,6 +472,23 @@ local PAGES = {
     for i = 1, list.n do if list[i] then rows[#rows + 1] = list[i] end end
     return rows
   end, { "section:display", "section:graphics" } },
+  { "QoL", function()
+    -- Hailstone's display conveniences (game/qol_options.h; docs/dev-ui.md "QoL tab"), every one an extension. The
+    -- map rows set /mapfilter's own filters (mq/map_filter.h).
+    local rows = {}
+    for _, o in ipairs({ { "Spell slot details", "show_extended_spell_data" },
+        { "NPCs on the map in con colours", "qol_map_npcs" }, { "Line to your target on the map", "qol_map_target_line" } }) do
+      local x = optionRow(o[1], o[2], "bool")
+      if x then
+        x.ext = true
+        rows[#rows + 1] = x
+      end
+    end
+    if API.settings.Option("qol_map_held") == 1 then -- no arrows: a line to read
+      rows[#rows + 1] = { "Map filters", "Off now (vanilla maps or the server)" }
+    end
+    return rows
+  end },
   { "Camera", function()
     -- Hailstone's isometric camera (docs/isometric.md): the iso_* options.
     local rows = {}

@@ -11,6 +11,7 @@
 #include "core/extensions.h"
 #include "game/appearance.h"
 #include "mq/calc.h"
+#include "mq/map_filter.h"
 
 namespace hailstone::app {
 
@@ -537,6 +538,15 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
     // Hailstone: the name plates' text (game/nameplate_style.h); the face is its place in
     // option_choices("plate_font_face"), 0 the UI's, -1 one not in the list.
     if (auto v = game::plate_style_option(plate_style_, o)) return v;
+    // Hailstone: the QoL tab's own switches (game/qol_options.h), and its rows over /mapfilter's filters
+    // (mq/map_filter.h): qol_map_npcs, qol_map_target_line, and qol_map_held (read only) while they draw nothing.
+    if (auto v = game::qol_option(qol_, o)) return v;
+    if (automation_) {
+        const auto& filters = automation_->map_filters();
+        if (o == "qol_map_npcs") return mq::map_npcs_con_on(filters) ? 1 : 0;
+        if (o == "qol_map_target_line") return mq::map_target_line_on(filters) ? 1 : 0;
+        if (o == "qol_map_held") return mq::map_filters_held(filters) ? 1 : 0;
+    }
     // Hailstone: colour_vision, con_labels, min_text_size, screen_effects (game/accessibility.h).
     if (auto v = game::accessibility_option(accessibility_, o)) return v;
     if (o == "plate_font_face") {
@@ -743,6 +753,18 @@ void ClientApp::set_option_value(std::string_view o, int v) {
         game::store_plate_style(plate_style_, config_);
         save_config_soon();
         apply_plate_font();
+        return;
+    }
+    if (game::set_qol_option(qol_, o, v)) {
+        game::store_qol_options(qol_, config_);
+        save_config_soon();
+        return;
+    }
+    if (automation_ && (o == "qol_map_npcs" || o == "qol_map_target_line")) {
+        auto& filters = automation_->map_filters(); // saved into config_ by MapFilters itself
+        if (o == "qol_map_npcs") mq::set_map_npcs_con(filters, v != 0);
+        else mq::set_map_target_line(filters, v != 0);
+        save_config_soon();
         return;
     }
     if (game::set_accessibility_option(accessibility_, o, v)) {
@@ -985,6 +1007,7 @@ void ClientApp::apply_settings() {
     if (auto text = config_.get("display.viewport")) viewport_ = game::parse_viewport(*text);
     apply_font_face();
     plate_style_ = game::load_plate_style(config_);
+    qol_ = game::load_qol_options(config_);
     apply_plate_font();
     accessibility_ = game::load_accessibility(config_);
     apply_accessibility();

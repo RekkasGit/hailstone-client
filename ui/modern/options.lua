@@ -583,8 +583,6 @@ local function displayTab()
       "Hailstone: the NPC target keys (Tab, F8) also select nearby NPCs outside the camera view, including behind you, as the original does.")
     check("replace_gem_spell", "Drop Replaces a Memorized Spell",
       "Hailstone: a spell dragged from the spell book onto a gem that holds another spell memorizes in its place. Off, forget the old spell first, as in the original.")
-    check("show_extended_spell_data", "Show extended spell data",
-      "Hailstone: the Spell Info window and the books' spell details also show recovery and recast times, range, each effect slot and the landing and wear-off messages. Off, only what the original shows.")
     check("hotbutton_extras", "More Hot Button States",
       "Hailstone: hot buttons of the Actions window's skills show their timers, Melee Attack lights while auto attack is on, Sit while sitting.")
     check("offer_layout_copy", "Offer Layouts to New Characters",
@@ -1432,6 +1430,24 @@ local function advancedTab()
   end)
 end
 
+-- Hailstone's display conveniences (game/qol_options.h; docs/dev-ui.md "QoL tab"), each a switch. The map rows set
+-- /mapfilter's own filters (mq/map_filter.h), so the two always agree.
+local function qolTab()
+  section("Spells", function()
+    check("show_extended_spell_data", "Spell Slot Details",
+      "Hailstone: the Spell Info window and the books' spell details also show recovery and recast times, range, each effect slot and the landing and wear-off messages. Off, only what the original shows.")
+  end)
+  section("Map", function()
+    check("qol_map_npcs", "NPCs in Consider Colours",
+      "Hailstone: the map and minimap mark living NPCs in their consider colours (/mapfilter npc and npcconcolor).")
+    check("qol_map_target_line", "Line to Your Target",
+      "Hailstone: the map and minimap draw a line from you to your target (/mapfilter target and targetline).")
+    if API.settings.Option("qol_map_held") == 1 then
+      note("The map draws none of these now: vanilla maps are on, or this server does not allow /mapfilter.")
+    end
+  end)
+end
+
 -- The plugins' options (hs.PluginOptions; docs/plugins.md "Plugin windows"), one section per plugin: a switch, or
 -- a slider over the option's range. `options`: this frame's hs.PluginOptions(), which pages() reads once (each call
 -- runs every option's get).
@@ -1465,7 +1481,7 @@ end
 
 -- ---------------------------------------------------------------- window
 local TABS = {
-  { "General", generalTab }, { "Display", displayTab, "section:display" },
+  { "General", generalTab }, { "Display", displayTab, "section:display" }, { "QoL", qolTab },
   { "Graphics", graphicsTab, "section:graphics" }, { "Audio", audioTab },
   { "Controls", controlsTab }, { "Chat", chatTab }, { "Colors", colorsTab }, { "Advanced", advancedTab },
 }

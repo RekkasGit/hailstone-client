@@ -206,6 +206,19 @@ struct MapFilterTargetPathState {
 void update_map_filter_target_path(MapFilters& filters, net::GameConnection& connection,
                                    MapFilterTargetPathState& state, std::chrono::steady_clock::time_point now);
 
+// The Options window's QoL tab (game/qol_options.h): two rows that set /mapfilter filters themselves, so the tab and
+// /mapfilter never disagree. On reads the saved choices (as /mapfilter's status does), not whether a server lock or
+// vanilla mode hides them now (map_filters_held).
+//   NPCs on the map in consider colours: All, NPC and NPCConColor. Off turns NPCConColor and NPC off.
+//   Target line on the map: All, Target and TargetLine. Off turns only TargetLine off; the target's own mark stays.
+bool map_npcs_con_on(const MapFilters& filters);
+void set_map_npcs_con(MapFilters& filters, bool on);
+bool map_target_line_on(const MapFilters& filters);
+void set_map_target_line(MapFilters& filters, bool on);
+// /mapfilter draws nothing now: the server does not allow the command, or vanilla maps are on (the player's
+// /mapfilter vanilla, or the server's lock).
+bool map_filters_held(const MapFilters& filters);
+
 // /mapfilter, help and status. `say` receives one chat line at a time; the caller decides colour and squelch handling.
 void run_map_filter_command(MapFilters& filters, std::string_view args, const MapFilterCommandInput& input,
                             const std::function<void(std::string_view)>& say);

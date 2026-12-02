@@ -189,6 +189,58 @@ TEST_CASE("Map filters: vanilla is a persistent client choice with a separate se
     CHECK_FALSE(filters.vanilla_mode());
 }
 
+TEST_CASE("Map filters: the QoL tab's rows set /mapfilter's own filters") {
+    MapFilters filters;
+    CHECK_FALSE(map_npcs_con_on(filters));
+    CHECK_FALSE(map_target_line_on(filters));
+
+    // NPCs in consider colours: NPC and NPCConColor, with All brought back on.
+    run(filters, "all hide");
+    set_map_npcs_con(filters, true);
+    CHECK(map_npcs_con_on(filters));
+    CHECK(filters.enabled(MapFilter::Npc));
+    CHECK(filters.enabled(MapFilter::NpcConColor));
+    CHECK(filters.enabled(MapFilter::All));
+    run(filters, "npcconcolor hide"); // /mapfilter and the row agree
+    CHECK_FALSE(map_npcs_con_on(filters));
+    set_map_npcs_con(filters, true);
+    set_map_npcs_con(filters, false);
+    CHECK_FALSE(filters.state(MapFilter::Npc).enabled);
+    CHECK_FALSE(filters.state(MapFilter::NpcConColor).enabled);
+    CHECK(filters.enabled(MapFilter::All));
+
+    // The target line: Target and TargetLine; off keeps the target's mark.
+    set_map_target_line(filters, true);
+    CHECK(map_target_line_on(filters));
+    CHECK(filters.enabled(MapFilter::TargetLine));
+    set_map_target_line(filters, false);
+    CHECK_FALSE(map_target_line_on(filters));
+    CHECK(filters.enabled(MapFilter::Target));
+    CHECK_FALSE(filters.state(MapFilter::TargetLine).enabled);
+}
+
+TEST_CASE("Map filters: the QoL rows keep the saved choice while the filters are held") {
+    Config config;
+    MapFilters filters(&config);
+    CHECK_FALSE(map_filters_held(filters));
+    set_map_npcs_con(filters, true);
+    CHECK(config.get_bool("mapfilter.NPCConColor.enabled", false)); // saved as /mapfilter saves it
+
+    filters.set_suspended(true); // the server does not allow /mapfilter
+    CHECK(map_filters_held(filters));
+    CHECK(map_npcs_con_on(filters));
+    CHECK_FALSE(filters.enabled(MapFilter::Npc));
+    filters.set_suspended(false);
+
+    run(filters, "vanilla show"); // vanilla maps draw no filters either
+    CHECK(map_filters_held(filters));
+    run(filters, "vanilla off");
+    filters.set_vanilla_locked(true);
+    CHECK(map_filters_held(filters));
+    filters.set_vanilla_locked(false);
+    CHECK_FALSE(map_filters_held(filters));
+}
+
 TEST_CASE("Map filters: colours clamp, reset and refuse options without a colour") {
     MapFilters filters;
     run(filters, "pc color 300 -2 nope");

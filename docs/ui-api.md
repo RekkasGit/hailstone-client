@@ -561,7 +561,7 @@ API 1.13 adds:
   ignored). The texts are shared by every character.
 - The `left` field of `hs.UI.spells.GemInfo` (flat `hs.GemInfo`): a memorized gem's recast time left in milliseconds,
   from the timer its cool-down overlay draws (0 when ready).
-- `hs.UI.spells.SpellDetails` (flat `hs.SpellDetails`) text follows the character's **Show extended spell data**
+- `hs.UI.spells.SpellDetails` (flat `hs.SpellDetails`) text follows the character's **Spell Slot Details**
   option (`show_extended_spell_data`, on by default): with it, recovery, recast, range, effect slots and the landing
   and wear-off messages follow the original's lines.
 - For the Hotbar Manager, in `hs.UI.hotbars`: `PageInfo(bar, page, slot [, into])` (any page's slot, without turning
