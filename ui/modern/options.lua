@@ -1457,6 +1457,10 @@ local function qolTab()
       "Hailstone: the map and minimap mark living NPCs in their consider colours (/mapfilter npc and npcconcolor).")
     qolCheck("qol_map_target_line", "Line to Your Target",
       "Hailstone: the map and minimap draw a line from you to your target (/mapfilter target and targetline).")
+    qolCheck("qol_map_click_target", "Click an NPC to Target It",
+      "Hailstone: a click on an NPC's mark on the map or minimap targets it. A click elsewhere on the minimap still opens the map.")
+    qolCheck("qol_map_shift_nav", "Shift-Click to Walk There",
+      "Hailstone: Shift + click on the map or minimap walks you there (the navigator, as /nav), or to the NPC whose mark you clicked.")
     if API.settings.Option("qol_map_held") == 1 then
       note("The map draws none of these now: vanilla maps are on, or this server does not allow /mapfilter.")
     end

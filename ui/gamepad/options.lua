@@ -478,7 +478,9 @@ local PAGES = {
     local rows = {}
     for _, o in ipairs({ { "NPC level", "qol_npc_level" }, { "NPC class", "qol_npc_class" },
         { "Spell slot details", "show_extended_spell_data" },
-        { "NPCs on the map in con colours", "qol_map_npcs" }, { "Line to your target on the map", "qol_map_target_line" } }) do
+        { "NPCs on the map in con colours", "qol_map_npcs" }, { "Line to your target on the map", "qol_map_target_line" },
+        { "Click an NPC on the map to target", "qol_map_click_target" },
+        { "Shift-click the map to walk there", "qol_map_shift_nav" } }) do
       local x = optionRow(o[1], o[2], "bool")
       if x and API.settings.Option(o[2] .. "_blocked") == 1 then -- the server's [qol] (app/qol_policy.h)
         x[2], x[3], x.disabled = "Off on this server", nil, true

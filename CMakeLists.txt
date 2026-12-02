@@ -653,6 +653,7 @@ add_library(hailstone_engine STATIC
   src/app/lua_ui_group_search.cpp
   src/app/lua_ui_marketplace.cpp
   src/app/lua_ui_map.cpp
+  src/app/map_pick.cpp
   src/app/lua_ui_map_overlay.cpp
   src/app/lua_ui_player.cpp
   src/app/window_notify_run.cpp
@@ -1459,6 +1460,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/nameplate_style_test.cpp
     tests/qol_options_test.cpp
     tests/qol_policy_test.cpp
+    tests/map_pick_test.cpp
     tests/accessibility_test.cpp
     tests/nameplate_canvas_api_test.cpp
     tests/lua_nameplate_lifetime_test.cpp

@@ -453,7 +453,10 @@ Each entry names the window and what is particular to it; the `hs.*` calls behin
   and saved per character. Find it on the **QoL** tab of Options in both packs. It adds recovery and recast times, range and area range, effect slots, and landing and
   wear-off messages when present. Spell details in the books use the same setting.
 
-- The **minimap** (`minimap.lua`): `hs.DrawMinimap`, zone name, clock, the Find window's NPC marks. A click opens the map.
+- The **minimap** (`minimap.lua`): `hs.DrawMinimap`, zone name, clock, the Find window's NPC marks. A click opens the map,
+  or with the QoL tab's switches targets the NPC whose mark it is on (Shift + click walks there). Its zoom steps are
+  ranges of 40, 60, 80, 100, 150, 225, 300, 600, 1200 and 2400 map units, saved as the range (`minimap.range`); the
+  older `minimap.zoom` (a place among 150 to 2400) is read once for a player who has no range yet.
 
 #### Item slots
 
@@ -665,6 +668,8 @@ to a spawn from a list) and server-specific parts (the named tracker, item versi
 | NPC Class | `qol_npc_class` | `hailstone.ini` `qol.npc_class`, on by default | A living NPC's class short name after its name: name plates and the target window's caption (`" [12 WAR]"`, `" [WAR]"` with NPC Level off). |
 | Spell Slot Details | `show_extended_spell_data` | the character's options (game/client_options.h), on by default | The Spell Info window's and the books' extra lines: recovery and recast times, range, each effect slot, landing and wear-off messages. It was on the Display tab before. |
 | NPCs in Consider Colours | `qol_map_npcs` | `/mapfilter`'s own `All`, `NPC` and `NPCConColor` (mq/map_filter.h `set_map_npcs_con`) | Living NPCs on the map and minimap, in their consider colours. Off turns NPC and NPCConColor off. |
+| Click an NPC to Target It | `qol_map_click_target` | `hailstone.ini` `qol.map_click_target`, on by default | A click (not a drag) on a living NPC's mark on the zone map or minimap targets it (`hs.MapClickTarget`); elsewhere the minimap still opens the map. Needs `/target` allowed by the server's `[commands]`. |
+| Shift-Click to Walk There | `qol_map_shift_nav` | `hailstone.ini` `qol.map_shift_nav`, on by default | Shift + click walks there with the navigator (`hs.MapWalkTo`): to the NPC whose mark it is on, as the Find window's Walk there, else to that spot at the player's height (docs/unknowns.md). Needs `/nav` allowed by the server's `[commands]`. |
 | Line to Your Target | `qol_map_target_line` | `/mapfilter`'s own `All`, `Target` and `TargetLine` (`set_map_target_line`) | A line from you to your target on the map and minimap. Off turns only TargetLine off. |
 
 The map rows read the saved filters, so `/mapfilter` and the tab always agree. While the filters draw nothing
@@ -682,9 +687,14 @@ A server's `[qol]` (docs/plugins.md "QoL features", `plugin::QolRules`) turns an
 1, which the packs show as "Off on this server". `map_npcs` and `map_target_line` also hold the NPC and TargetLine
 map filters (`MapFilters::set_held`) so `/mapfilter` cannot draw them either.
 
-The client also keeps the switches of the features still to come (`hailstone.ini` `qol.*`, game/qol_options.h:
-`qol_map_click_target`, `qol_map_shift_nav`, on by default); each gets its row with its feature (docs/todo.md "QoL
-tab"). Tests: `tests/qol_options_test.cpp`, `tests/map_filter_test.cpp`.
+The map clicks (`app/map_pick.h`): each time the zone map or the minimap draws, it keeps the screen place of every
+living NPC's mark it drew (one the server's NPC map policy let through, or the target's) and its own mapping. A click
+picks the nearest mark within 8 pixels (the pack's scale applied), the lower spawn id winning a tie; with none, the
+mapping turns the click back into map units. Only the player's own zone's map, drawn this frame or the last, answers.
+The packs tell a click from a pan (a press that moves more than 4 pixels).
+
+Tests: `tests/qol_options_test.cpp`, `tests/qol_policy_test.cpp`, `tests/map_filter_test.cpp`,
+`tests/map_pick_test.cpp`, and `tests/map_spawns_test.cpp` ("Map clicks").
 
 #### Accessibility
 

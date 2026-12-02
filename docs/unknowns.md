@@ -515,6 +515,13 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 
 ## Navigation (a Hailstone addition, docs/navigation.md)
 
+- **Shift + click on a map: the walk's height.** `player` (the QoL tab, docs/dev-ui.md "QoL tab")
+  - Unknown: the map is flat, so a click gives no height; in a zone with floors above one another the spot is ambiguous.
+  - Now: the walk's goal is at the player's own height, so the navigator takes the floor nearest it, and arrival
+    ignores height (`go_to_point`'s `flat`).
+  - Settle: live tries in zones with stacked floors (Qeynos Catacombs, Plane of Knowledge's library); a map layer's
+    height range, if one is shown, could choose the floor instead.
+
 - **Find's navigation line and rainbow strands.** `player` Use the static zone collision. Need live acceptance:
   readability, winding stairs, moving platforms (not part of this ground query).
 - **The navigation mesh's agent.** `player`

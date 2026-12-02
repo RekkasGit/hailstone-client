@@ -535,6 +535,17 @@ needs a new major and an explicit migration.
 The API version is independent of the Hailstone release and the plugin SDK ABI, and describes host support, not a
 server's. Flat `hs` bindings use the same guarded closures as the namespaced methods.
 
+API 1.14 adds, for the QoL tab's map clicks (docs/dev-ui.md "QoL tab"):
+
+- `hs.UI.map.NpcAt(x, y, minimap [, radius])` (flat `hs.MapNpcAt`): the spawn id of the living NPC whose mark the zone
+  map (or, with `minimap`, the minimap) drew nearest that screen point this frame, within `radius` pixels (default 8);
+  nil when there is none, or the view shows another zone.
+- `hs.UI.map.ClickTarget(x, y, minimap [, radius])` (flat `hs.MapClickTarget`, the target capability): targets that
+  NPC. Returns `ok, why`; false while the player's switch or the server's `[qol]` turns the feature off, the
+  server's `[commands]` deny `/target`, or no mark is there.
+- `hs.UI.map.WalkTo(x, y, minimap [, radius])` (flat `hs.MapWalkTo`, the move capability): walks to that NPC, else to
+  the spot (the navigator; `/nav`'s rule applies). Returns `ok, why`.
+
 API 1.13 adds:
 
 - `procRate` and `procLevel` on `hs.DisplayItemData(n)`'s record: the proc's rate modifier (signed) and the level the

@@ -620,6 +620,11 @@ void ClientApp::update_ui_host() {
             return nav_->go_to_spawn_guarded(id, 10.0f,
                 find_walk_eligibility([this] { return conn_.get(); }, *conn_, id));
         };
+        h.walk_to_point = [this](const glm::vec3& world) -> std::string {
+            if (!nav_) return "walking is not available";
+            // A map click knows no height (the player's is given): arrival ignores it (`flat`).
+            return nav_->go_to_point(world, 4.0f, "the spot on the map", false, true);
+        };
     }
     for (int i = 0; i < 3; ++i) h.feet[i] = feet_[i];
     h.zone_box_valid = collision_ && collision_->bounds();

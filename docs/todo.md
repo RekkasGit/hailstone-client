@@ -827,7 +827,7 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] The tab in both packs; Spell Slot Details moved there; rows for /mapfilter's NPC consider colours and target line.
 - [x] NPC level and class on name plates and in the target window, the level on map labels too (`qol_npc_level`,
   `qol_npc_class`); no level and no class tag for merchants, bankers and trainers.
-- [ ] A click on an NPC's map mark targets it; Shift + click walks there (`qol_map_click_target`, `qol_map_shift_nav`), on the
+- [x] A click on an NPC's map mark targets it; Shift + click walks there (`qol_map_click_target`, `qol_map_shift_nav`), on the
   map and the minimap; the minimap's closer zoom steps (40 to 100).
 - [ ] Spell Slot Details: damage per mana, the resist type, an item's proc rate and required level, the delay/damage
   ratio; the item window's generated effect slots follow the switch too.

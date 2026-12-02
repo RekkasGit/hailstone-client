@@ -227,6 +227,7 @@ local descriptors = {
   {"AtlasPageData", "map", "AtlasPageData", "function", 0, false},
   {"AtlasTexture", "map", "AtlasTexture", "function", 0, false},
   {"MapAutoZ", "map", "AutoZ", "function", 2, false},
+  {"MapClickTarget", "map", "ClickTarget", "function", 4, false},
   {"DrawMap", "map", "Draw", "function", 0, false},
   {"DrawAtlas", "map", "DrawAtlas", "function", 0, false},
   {"DrawMinimap", "map", "DrawMinimap", "function", 0, false},
@@ -234,6 +235,7 @@ local descriptors = {
   {"FindPathShown", "map", "FindPathShown", "function", 0, false},
   {"MapMouseDown", "map", "MouseDown", "function", 0, false},
   {"MapMouseUp", "map", "MouseUp", "function", 0, false},
+  {"MapNpcAt", "map", "NpcAt", "function", 0, false},
   {"MapPanReset", "map", "PanReset", "function", 0, false},
   {"MapPolicy", "map", "Policy", "function", 0, false},
   {"MapOverlayRegister", "map", "RegisterOverlay", "function", 129, false},
@@ -241,6 +243,7 @@ local descriptors = {
   {"ShowZoneMap", "map", "ShowZone", "function", 0, false},
   {"MapOverlayUnregister", "map", "UnregisterOverlay", "function", 0, false},
   {"MapVanilla", "map", "Vanilla", "function", 0, false},
+  {"MapWalkTo", "map", "WalkTo", "function", 16, false},
   {"ZoneExitWalk", "map", "ZoneExitWalk", "function", 16, false},
   {"ZoneExits", "map", "ZoneExits", "function", 0, false},
   {"ZoneLinks", "map", "ZoneLinks", "function", 0, false},
@@ -403,7 +406,7 @@ return function(root)
     end
     return value
   end
-  local API, modules = {version={major=1,minor=13}}, {}
+  local API, modules = {version={major=1,minor=14}}, {}
   for _, row in ipairs(descriptors) do
     local module = modules[row[2]]
     if not module then module={};modules[row[2]]=module end
@@ -444,7 +447,7 @@ return function(root)
       if member~=nil then local row=modules[module][member];return row and describeMember(row) or nil end
       return describeModule(module)
     end
-    local names,result={}, {version={major=1,minor=13},modules={}}
+    local names,result={}, {version={major=1,minor=14},modules={}}
     for name in pairs(modules) do names[#names+1]=name end
     table.sort(names)
     for _, name in ipairs(names) do result.modules[#result.modules+1]=describeModule(name) end

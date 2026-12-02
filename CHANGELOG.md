@@ -2,6 +2,8 @@
 
 - The minimap hitches less in busy zones. Each frame it copied every spawn inside its circle a few times over, and asked the server's plugin about each one even when no plugin draws on the maps.
 ## Unreleased
+- On the map and the minimap, click an NPC's mark to target it, and Shift + click to walk there (to the NPC, or to any spot) with the navigator. Two switches on Options' QoL tab, **Click an NPC to Target It** and **Shift-Click to Walk There**, both on by default; servers can turn either off with `[qol]`. A click elsewhere on the minimap still opens the map.
+- The minimap zooms closer: four new steps (40, 60, 80 and 100) spread a camp's NPCs apart enough to click one, and a step at 225 fills the gap between 150 and 300. Your current zoom is kept.
 - Servers can turn off any of the QoL tab's features with a `[qol]` section in `hailstone.cfg` (or the new QoL page of Server Management): NPC level, NPC class, spell slot details, NPCs and the target line on the map, and the map clicks. Players see "Off on this server" on that row, and keep their own choice for other servers.
 - NPCs show their level and class after their name, as `[12 WAR]`, on their name plates and in the target window, and their level on the map. Merchants, bankers and trainers show neither. Two switches on Options' QoL tab, **NPC Level** and **NPC Class**, both on by default.
 - Options has a **QoL** tab (both UI packs) for Hailstone's display conveniences. **Spell Slot Details** (the Spell Info window's extra lines, until now Show extended spell data on the Display tab) has moved there, keeping your setting, beside two new rows for the map: **NPCs in Consider Colours** and **Line to Your Target**, which switch the same `/mapfilter` filters, so the two always agree.

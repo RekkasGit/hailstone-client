@@ -240,6 +240,9 @@ struct UiHost {
     // The Find window's Walk there: the navigator walks the player to the NPC (/nav id), the guide path showing;
     // "" when the walk started, else why not.
     std::function<std::string(std::uint32_t spawn)> walk_to;
+    // The QoL tab's Shift + click on a map's open ground (hs.MapWalkTo): the navigator walks the player to that world
+    // point, its height ignored on arrival; "" when the walk started, else why not.
+    std::function<std::string(const glm::vec3& world)> walk_to_point;
     const std::vector<glm::vec3>* guide_line = nullptr;
 
     // A quantity dialog a window opened (CQuantityWnd::Open with that window as the owner; the stack split's
