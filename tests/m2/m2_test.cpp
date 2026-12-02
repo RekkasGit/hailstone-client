@@ -693,6 +693,26 @@ TEST_CASE("M2: override files: [kind number] blocks of key = value lines") {
     CHECK(problems[5].starts_with("line 11: a header")); // no ]
     CHECK(problems[6].starts_with("line 14: [model 63] is given again, at line 3"));
 
+    // Given again many times among others: the last of each kept, in the order of the ones kept, in one pass.
+    std::string repeated;
+    for (int i = 0; i < 20000; ++i)
+        repeated += "[model " + std::to_string(1 + i % 2) + "]\nkind = " + std::to_string(i) + "\n[spell " +
+                    std::to_string(i + 1) + "]\n";
+    problems.clear();
+    const auto last = parse_override_blocks(repeated, &problems);
+    REQUIRE(last.size() == 20002);
+    CHECK(last[19998].kind == "model");
+    CHECK(last[19998].number == 1);
+    CHECK(last[19998].keys[0].value == "19998");
+    CHECK(last[19999].kind == "spell");
+    CHECK(last[20000].number == 2);
+    CHECK(last[20000].keys[0].value == "19999");
+    CHECK(last[20001].number == 20000);
+    CHECK(last[0].kind == "spell");
+    CHECK(last[0].number == 1);
+    REQUIRE(problems.size() == 19998);
+    CHECK(problems.back() == "line 59998: [model 2] is given again, at line 59992; this one is used");
+
     CHECK(override_vec3(" 1 -2.5  3 ") == glm::vec3(1.0f, -2.5f, 3.0f));
     CHECK_FALSE(override_vec3("1 2"));
     CHECK_FALSE(override_vec3("1 2 3x"));

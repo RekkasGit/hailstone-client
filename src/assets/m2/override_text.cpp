@@ -57,6 +57,7 @@ std::vector<OverrideBlock> parse_override_blocks(std::string_view text, std::vec
     };
     std::vector<OverrideBlock> out;
     std::map<std::pair<std::string, std::int32_t>, std::size_t> seen; // kind, number -> index in out
+    std::vector<bool> replaced; // by index in out: given again later, dropped at the end (one pass, not one a repeat)
     bool in_block = false;   // the lines go to out.back()
     bool skipping = false;   // after a header that does not read: to the next header
     std::size_t number = 0;
@@ -90,13 +91,11 @@ std::vector<OverrideBlock> parse_override_blocks(std::string_view text, std::vec
             if (const auto it = seen.find(key); it != seen.end()) {
                 problem(number, "[" + block.kind + " " + std::to_string(block.number) + "] is given again, at line " +
                                     std::to_string(out[it->second].line) + "; this one is used");
-                out.erase(out.begin() + static_cast<std::ptrdiff_t>(it->second));
-                for (auto& [k, index] : seen)
-                    if (index > it->second) --index;
-                seen.erase(it);
+                replaced[it->second] = true;
             }
             seen[key] = out.size();
             out.push_back(std::move(block));
+            replaced.push_back(false);
             in_block = true;
             skipping = false;
             continue;
@@ -114,6 +113,13 @@ std::vector<OverrideBlock> parse_override_blocks(std::string_view text, std::vec
         }
         out.back().keys.push_back(OverrideKey{number, lower(key), std::string(trim(line.substr(eq + 1)))});
     }
+    std::size_t kept = 0;
+    for (std::size_t i = 0; i < out.size(); ++i)
+        if (!replaced[i]) {
+            if (kept != i) out[kept] = std::move(out[i]);
+            ++kept;
+        }
+    out.resize(kept);
     return out;
 }
 
