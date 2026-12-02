@@ -1561,6 +1561,91 @@ TEST_CASE("M2: a crafted file's long parent chain and parent loops pose and test
     CHECK(m2_pose(loop, 0, 500)[2] == glm::mat4(1.0f));
 }
 
+namespace {
+
+// A model of `bones` bones whose three tracks all point at the same `sequences` entries, each at the same `keys`
+// keys: kept in the model, or (`anim` given) in sequence 0's .anim file. Small, but each track decoded apart.
+std::vector<std::byte> shared_keys_model(std::size_t bones, std::uint32_t sequences, std::uint32_t keys,
+                                         std::vector<std::byte>* anim = nullptr) {
+    auto b = make_m2(crate());
+    std::vector<std::byte> anim_bytes;
+    auto& dest = anim ? anim_bytes : b;
+    // The keys' times, then 12 bytes a value: enough for a vec3 or a packed rotation.
+    ByteWriter tw, vw;
+    for (std::uint32_t i = 0; i < keys; ++i) tw.le(i);
+    vw.zeros(std::size_t{keys} * 12);
+    const std::uint32_t times = place(dest, tw.take());
+    const std::uint32_t values = place(dest, vw.take());
+    ByteWriter to, vo;
+    for (std::uint32_t i = 0; i < sequences; ++i) {
+        to.le(keys);
+        to.le(times);
+        vo.le(keys);
+        vo.le(values);
+    }
+    const std::uint32_t outer_times = place(b, to.take());
+    const std::uint32_t outer_values = place(b, vo.take());
+    if (anim) {
+        ByteWriter sw;
+        sw.zeros(64); // one sequence, its keys in the .anim file (flags 0)
+        put_array(b, 28, 1, sw.take());
+        *anim = std::move(anim_bytes);
+    }
+    std::vector<std::byte> all;
+    for (std::size_t i = 0; i < bones; ++i) {
+        ByteWriter rec;
+        rec.le(std::int32_t{-1});
+        rec.le(std::uint32_t{0});
+        rec.le(std::int16_t{-1});
+        rec.le(std::uint16_t{0});
+        rec.zeros(4);
+        for (int t = 0; t < 3; ++t) {
+            rec.le(std::uint16_t{1}); // linear
+            rec.le(std::int16_t{-1});
+            rec.le(sequences);
+            rec.le(outer_times);
+            rec.le(sequences);
+            rec.le(outer_values);
+        }
+        rec.zeros(12); // the pivot
+        const auto r = rec.take();
+        all.insert(all.end(), r.begin(), r.end());
+    }
+    put_array(b, 44, static_cast<std::uint32_t>(bones), all);
+    return b;
+}
+
+} // namespace
+
+TEST_CASE("M2: a small file whose tracks share their keys cannot decode to more than its size allows") {
+    // 600 bones, each track 64 sequences of the same 1000 keys: about 70 KiB that would decode to some 2 GB.
+    const auto huge = shared_keys_model(600, 64, 1000);
+    CHECK(huge.size() < 100'000);
+    std::string why;
+    CHECK_FALSE(read_m2(huge, &why));
+    CHECK(why.find("decodes to more than its size allows") != std::string::npos);
+    // A few such bones are within it, and read.
+    const auto few = shared_keys_model(4, 64, 1000);
+    const auto m = read_m2(few, &why);
+    REQUIRE_MESSAGE(m, why);
+    REQUIRE(m->bones.size() == 4);
+    CHECK(m->bones[3].rotation.sequences[63].times.size() == 1000);
+
+    // The same with the keys in an .anim file: the sequence is refused, and the model keeps its rest.
+    std::vector<std::byte> anim;
+    const auto lean = shared_keys_model(200, 1, 20000, &anim);
+    auto am = read_m2(lean, &why);
+    REQUIRE_MESSAGE(am, why);
+    CHECK_FALSE(read_m2_anim(*am, 0, anim, &why));
+    CHECK(why.find("decodes to more than its size allows") != std::string::npos);
+    CHECK_FALSE(am->bones[0].translation.sequences[0].loaded);
+    std::vector<std::byte> small_anim;
+    auto sm = read_m2(shared_keys_model(2, 1, 20000, &small_anim), &why);
+    REQUIRE_MESSAGE(sm, why);
+    REQUIRE_MESSAGE(read_m2_anim(*sm, 0, small_anim, &why), why);
+    CHECK(sm->bones[1].scale.sequences[0].times.size() == 20000);
+}
+
 TEST_CASE("M2: a model whose animation does not read keeps its mesh") {
     auto bytes = make_m2(crate());
     put32(bytes, 44, 3);              // three bones

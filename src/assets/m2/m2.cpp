@@ -23,6 +23,10 @@ namespace {
 struct M2Error : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
+// The decoding budget spent: the whole file is refused, not only the part being read.
+struct M2BudgetError : M2Error {
+    using M2Error::M2Error;
+};
 
 // Version 264, and 272, whose header and skin hold the fields read here at the same places: checked against the ten
 // version 272 models of archives made for the reference client (their vertices, normals and textures read sensibly, and
@@ -30,6 +34,27 @@ struct M2Error : std::runtime_error {
 constexpr std::uint32_t kVersions[] = {264, 272};
 constexpr std::size_t kHeaderSize = 304;    // version 264's, before the optional texture combiner combos
 constexpr std::size_t kMaxEntries = 1u << 24; // more than any real model's, so a damaged count cannot allocate much
+
+// What a model's (or .anim file's) tracks and names may decode to, in bytes: 64 times the file and 16 MiB more, at
+// most 512 MiB. Many tracks, sequences or names may point at the same bytes, each decoded apart, so without it a file
+// of 64 KiB could ask for gigabytes. A real model decodes to a few times its size: each sequence's 16 bytes of a
+// track's arrays become one M2Track::Keys, and its keys grow by at most two (a rotation's 8 bytes to a glm::quat).
+constexpr std::uint64_t kBudgetPerByte = 64;
+constexpr std::uint64_t kBudgetFloor = std::uint64_t{16} << 20;
+constexpr std::uint64_t kBudgetMax = std::uint64_t{512} << 20;
+
+// The budget, and the tracks found with their keys out of order, of one file read.
+struct Decoding {
+    std::uint64_t left = 0;
+    std::uint32_t trimmed = 0;
+
+    explicit Decoding(std::size_t file_size)
+        : left(std::min(kBudgetMax, kBudgetFloor + kBudgetPerByte * std::uint64_t{file_size})) {}
+    void spend(std::uint64_t bytes) {
+        if (bytes > left) throw M2BudgetError("decodes to more than its size allows (docs/formats/m2.md \"Refused\")");
+        left -= bytes;
+    }
+};
 
 // The front faces of an M2's triangles in the model's frame (docs/formats/m2.md "Frame and winding"). Checked against
 // 447 models of three folders: 224 wind every triangle counter-clockwise from the side its stored normals point to,
@@ -79,8 +104,9 @@ glm::vec3 vec3(ByteReader& r) {
     return {x, y, z};
 }
 
-std::string string_at(std::span<const std::byte> data, Array a) {
+std::string string_at(std::span<const std::byte> data, Array a, Decoding& d) {
     if (a.count == 0) return {};
+    d.spend(a.count);
     ByteReader r = reader_at(data, a.offset);
     return r.fixed_string(a.count); // up to the first NUL
 }
@@ -122,10 +148,10 @@ constexpr std::size_t stored_size(float*, M2Stored stored) {
 
 // Reads the keys `k` points at in `data` (the model, or an .anim file). Times and values of different numbers: as
 // many keys as both have (the client reads them apart and checks neither against the other). Times out of order:
-// only the keys from the last one out of order on (docs/unknowns.md), counted in `trimmed`.
+// only the keys from the last one out of order on (docs/unknowns.md), counted in `d.trimmed`.
 template <class T>
 void read_keys(std::span<const std::byte> data, typename M2Track<T>::Keys& k, std::uint16_t interpolation,
-               M2Stored stored, std::uint32_t& trimmed) {
+               M2Stored stored, Decoding& d) {
     const bool spline = interpolation >= M2Track<T>::kBezier;
     const std::size_t entry = stored_size(static_cast<T*>(nullptr), stored) * (spline ? 3 : 1);
     if (k.time_count > kMaxEntries || k.value_count > kMaxEntries) throw M2Error("track keys: count out of range");
@@ -133,6 +159,7 @@ void read_keys(std::span<const std::byte> data, typename M2Track<T>::Keys& k, st
         std::uint64_t{k.value_offset} + std::uint64_t{k.value_count} * entry > data.size())
         throw M2Error("track keys: past the end of the file");
     const std::uint32_t count = std::min(k.time_count, k.value_count);
+    d.spend(std::uint64_t{count} * (sizeof(std::uint32_t) + sizeof(T) * (spline ? 3 : 1)));
     k.times.resize(count);
     ByteReader tr = reader_at(data, k.time_offset);
     for (auto& t : k.times) t = tr.le<std::uint32_t>();
@@ -160,7 +187,7 @@ void read_keys(std::span<const std::byte> data, typename M2Track<T>::Keys& k, st
             k.in_tangents.erase(k.in_tangents.begin(), k.in_tangents.begin() + drop);
             k.out_tangents.erase(k.out_tangents.begin(), k.out_tangents.begin() + drop);
         }
-        ++trimmed;
+        ++d.trimmed;
     }
     k.loaded = true;
 }
@@ -169,7 +196,7 @@ void read_keys(std::span<const std::byte> data, typename M2Track<T>::Keys& k, st
 // sequence kept in an .anim file are left for read_m2_anim.
 template <class T>
 void read_track(std::span<const std::byte> data, ByteReader& r, M2Track<T>& t, const std::vector<M2Sequence>& seqs,
-                std::uint32_t& trimmed, M2Stored stored = M2Stored::Float) {
+                Decoding& d, M2Stored stored = M2Stored::Float) {
     t.stored = stored;
     t.interpolation = r.le<std::uint16_t>();
     t.global_sequence = r.le<std::int16_t>();
@@ -177,7 +204,9 @@ void read_track(std::span<const std::byte> data, ByteReader& r, M2Track<T>& t, c
     const Array values = read_array(r, 8, data.size(), "track values");
     if (t.interpolation > M2Track<T>::kHermite)
         throw M2Error("track interpolation " + std::to_string(t.interpolation) + " is not known");
-    t.sequences.resize(std::min(times.count, values.count));
+    const std::uint32_t count = std::min(times.count, values.count);
+    d.spend(std::uint64_t{count} * sizeof(typename M2Track<T>::Keys));
+    t.sequences.resize(count);
     ByteReader tr = reader_at(data, times.offset);
     ByteReader vr = reader_at(data, values.offset);
     for (std::size_t i = 0; i < t.sequences.size(); ++i) {
@@ -189,23 +218,24 @@ void read_track(std::span<const std::byte> data, ByteReader& r, M2Track<T>& t, c
         // A global sequence's keys, and those of a sequence kept in the model, are here.
         const bool here = t.global_sequence >= 0 || i >= seqs.size() || seqs[i].in_model();
         if (here || k.time_count == 0 || k.value_count == 0)
-            read_keys<T>(data, k, t.interpolation, t.stored, trimmed);
+            read_keys<T>(data, k, t.interpolation, t.stored, d);
     }
 }
 
 // The keys of sequence `i` from an .anim file, where they are not read yet.
 template <class T>
-void read_anim_keys(std::span<const std::byte> anim, M2Track<T>& t, std::size_t i, std::uint32_t& trimmed) {
+void read_anim_keys(std::span<const std::byte> anim, M2Track<T>& t, std::size_t i, Decoding& d) {
     if (i < t.sequences.size() && !t.sequences[i].loaded)
-        read_keys<T>(anim, t.sequences[i], t.interpolation, t.stored, trimmed);
+        read_keys<T>(anim, t.sequences[i], t.interpolation, t.stored, d);
 }
 
 // A 16-byte life track (M2PartTrack): times as signed 16-bit fractions of the life, and values.
 template <class T, class Decode>
 void read_life_track(std::span<const std::byte> data, ByteReader& r, M2LifeTrack<T>& t, std::size_t value_size,
-                     Decode decode) {
+                     Decoding& d, Decode decode) {
     const Array times = read_array(r, 2, data.size(), "life track times");
     const Array values = read_array(r, value_size, data.size(), "life track values");
+    d.spend(std::uint64_t{times.count} * sizeof(float) + std::uint64_t{values.count} * sizeof(T));
     t.times.resize(times.count);
     ByteReader tr = reader_at(data, times.offset);
     for (float& x : t.times) x = static_cast<float>(tr.le<std::int16_t>()) / 32767.0f;
@@ -214,7 +244,7 @@ void read_life_track(std::span<const std::byte> data, ByteReader& r, M2LifeTrack
     for (T& x : t.values) x = decode(vr);
 }
 
-void read_animation(std::span<const std::byte> data, M2Model& m) {
+void read_animation(std::span<const std::byte> data, M2Model& m, Decoding& d) {
     const Array loops = array_at(data, 20, 4, "global sequences");
     const Array sequences = array_at(data, 28, 64, "sequences");
     const Array bones = array_at(data, 44, 88, "bones");
@@ -249,9 +279,9 @@ void read_animation(std::span<const std::byte> data, M2Model& m) {
         b.parent = br.le<std::int16_t>();
         b.submesh = br.le<std::uint16_t>();
         br.skip(4); // a CRC of the bone's name, or distances along its chain
-        read_track(data, br, b.translation, m.sequences, m.trimmed_tracks);
-        read_track(data, br, b.rotation, m.sequences, m.trimmed_tracks);
-        read_track(data, br, b.scale, m.sequences, m.trimmed_tracks);
+        read_track(data, br, b.translation, m.sequences, d);
+        read_track(data, br, b.rotation, m.sequences, d);
+        read_track(data, br, b.scale, m.sequences, d);
         b.pivot = vec3(br);
     }
     // The batches' colours (40 bytes), texture weights (20), texture transforms (60) and the lookups.
@@ -264,18 +294,18 @@ void read_animation(std::span<const std::byte> data, M2Model& m) {
     m.colors.resize(colors.count);
     ByteReader cr = reader_at(data, colors.offset);
     for (M2Color& c : m.colors) {
-        read_track(data, cr, c.color, m.sequences, m.trimmed_tracks);
-        read_track(data, cr, c.alpha, m.sequences, m.trimmed_tracks, M2Stored::Fixed16);
+        read_track(data, cr, c.color, m.sequences, d);
+        read_track(data, cr, c.alpha, m.sequences, d, M2Stored::Fixed16);
     }
     m.texture_weights.resize(weights.count);
     ByteReader wr = reader_at(data, weights.offset);
-    for (auto& w : m.texture_weights) read_track(data, wr, w, m.sequences, m.trimmed_tracks, M2Stored::Fixed16);
+    for (auto& w : m.texture_weights) read_track(data, wr, w, m.sequences, d, M2Stored::Fixed16);
     m.texture_transforms.resize(transforms.count);
     ByteReader xr = reader_at(data, transforms.offset);
     for (M2TextureTransform& x : m.texture_transforms) {
-        read_track(data, xr, x.translation, m.sequences, m.trimmed_tracks);
-        read_track(data, xr, x.rotation, m.sequences, m.trimmed_tracks, M2Stored::QuatFloats);
-        read_track(data, xr, x.scaling, m.sequences, m.trimmed_tracks);
+        read_track(data, xr, x.translation, m.sequences, d);
+        read_track(data, xr, x.rotation, m.sequences, d, M2Stored::QuatFloats);
+        read_track(data, xr, x.scaling, m.sequences, d);
     }
     auto lookup = [&](Array a, auto& out) {
         out.resize(a.count);
@@ -289,10 +319,9 @@ void read_animation(std::span<const std::byte> data, M2Model& m) {
 
 // Particle emitters (476 bytes) and ribbons (176 bytes), at the header's 296 and 288 (docs/formats/m2.md "Particles").
 // The layout as the reference client reads them (its M2Particle and M2Ribbon).
-void read_particles(std::span<const std::byte> data, M2Model& m) {
+void read_particles(std::span<const std::byte> data, M2Model& m, Decoding& d) {
     const Array ribbons = array_at(data, 288, 176, "ribbons");
     const Array emitters = array_at(data, 296, 476, "particle emitters");
-    auto& trimmed = m.trimmed_tracks;
     const auto& seqs = m.sequences;
     auto fixed16 = [](ByteReader& r) { return static_cast<float>(r.le<std::int16_t>()) / 32767.0f; };
     auto u16 = [](ByteReader& r) { return static_cast<float>(r.le<std::uint16_t>()); };
@@ -305,8 +334,8 @@ void read_particles(std::span<const std::byte> data, M2Model& m) {
         e.position = vec3(r);
         e.bone = r.le<std::uint16_t>();
         e.texture = r.le<std::uint16_t>();
-        e.geometry_model = string_at(data, read_array(r, 1, data.size(), "particle model"));
-        e.recursion_model = string_at(data, read_array(r, 1, data.size(), "particle child model"));
+        e.geometry_model = string_at(data, read_array(r, 1, data.size(), "particle model"), d);
+        e.recursion_model = string_at(data, read_array(r, 1, data.size(), "particle child model"), d);
         e.blend = r.le<std::uint8_t>();
         e.emitter_type = r.le<std::uint8_t>();
         r.skip(4); // a colour index (replacement colours), unused
@@ -314,21 +343,21 @@ void read_particles(std::span<const std::byte> data, M2Model& m) {
         e.rows = r.le<std::uint16_t>();
         e.cols = r.le<std::uint16_t>();
         for (M2Track<float>* t : {&e.speed, &e.variation, &e.latitude, &e.longitude, &e.gravity, &e.life})
-            read_track(data, r, *t, seqs, trimmed);
+            read_track(data, r, *t, seqs, d);
         e.life_variation = r.f32();
-        read_track(data, r, e.emission_rate, seqs, trimmed);
+        read_track(data, r, e.emission_rate, seqs, d);
         e.emission_rate_variation = finite(r.f32());
-        for (M2Track<float>* t : {&e.width, &e.length, &e.zsource}) read_track(data, r, *t, seqs, trimmed);
-        read_life_track(data, r, e.color, 12, [](ByteReader& v) { return vec3(v); });
-        read_life_track(data, r, e.alpha, 2, fixed16);
-        read_life_track(data, r, e.scale, 8, [](ByteReader& v) {
+        for (M2Track<float>* t : {&e.width, &e.length, &e.zsource}) read_track(data, r, *t, seqs, d);
+        read_life_track(data, r, e.color, 12, d, [](ByteReader& v) { return vec3(v); });
+        read_life_track(data, r, e.alpha, 2, d, fixed16);
+        read_life_track(data, r, e.scale, 8, d, [](ByteReader& v) {
             const float x = v.f32(), y = v.f32();
             return glm::vec2(x, y);
         });
         const float vx = r.f32(), vy = r.f32();
         e.scale_variation = {vx, vy};
-        read_life_track(data, r, e.head_cell, 2, u16);
-        read_life_track(data, r, e.tail_cell, 2, u16);
+        read_life_track(data, r, e.head_cell, 2, d, u16);
+        read_life_track(data, r, e.tail_cell, 2, d, u16);
         e.tail_length = r.f32();
         e.twinkle_fps = finite(r.f32());
         e.twinkle_on_off = r.f32();
@@ -352,7 +381,7 @@ void read_particles(std::span<const std::byte> data, M2Model& m) {
         e.spline.resize(spline.count);
         ByteReader sr = reader_at(data, spline.offset);
         for (glm::vec3& p : e.spline) p = vec3(sr);
-        read_track(data, r, e.visibility, seqs, trimmed, M2Stored::UInt8);
+        read_track(data, r, e.visibility, seqs, d, M2Stored::UInt8);
     }
     m.ribbons.resize(ribbons.count);
     for (std::size_t i = 0; i < m.ribbons.size(); ++i) {
@@ -368,17 +397,17 @@ void read_particles(std::span<const std::byte> data, M2Model& m) {
             ByteReader lr = reader_at(data, a.offset);
             for (auto& x : *list) x = lr.le<std::uint16_t>();
         }
-        read_track(data, r, b.color, seqs, trimmed);
-        read_track(data, r, b.alpha, seqs, trimmed, M2Stored::Fixed16);
-        read_track(data, r, b.height_above, seqs, trimmed);
-        read_track(data, r, b.height_below, seqs, trimmed);
+        read_track(data, r, b.color, seqs, d);
+        read_track(data, r, b.alpha, seqs, d, M2Stored::Fixed16);
+        read_track(data, r, b.height_above, seqs, d);
+        read_track(data, r, b.height_below, seqs, d);
         b.edges_per_second = r.f32();
         b.edge_lifetime = r.f32();
         b.gravity = r.f32();
         b.rows = r.le<std::uint16_t>();
         b.cols = r.le<std::uint16_t>();
-        read_track(data, r, b.texture_slot, seqs, trimmed, M2Stored::UInt16);
-        read_track(data, r, b.visibility, seqs, trimmed, M2Stored::UInt8);
+        read_track(data, r, b.texture_slot, seqs, d, M2Stored::UInt16);
+        read_track(data, r, b.visibility, seqs, d, M2Stored::UInt8);
         b.priority_plane = r.le<std::int16_t>();
     }
 }
@@ -429,10 +458,11 @@ std::optional<M2Model> read_m2(std::span<const std::byte> data, std::string* err
         ByteReader r(data);
         r.skip(4);
         M2Model m;
+        Decoding d(data.size());
         m.version = r.le<std::uint32_t>();
         if (std::find(std::begin(kVersions), std::end(kVersions), m.version) == std::end(kVersions))
             throw M2Error("M2 version " + std::to_string(m.version) + " is not supported (264 and 272 only)");
-        m.name = string_at(data, read_array(r, 1, data.size(), "name"));
+        m.name = string_at(data, read_array(r, 1, data.size(), "name"), d);
         m.global_flags = r.le<std::uint32_t>();
 
         const Array vertices = array_at(data, 60, 48, "vertices");
@@ -464,7 +494,7 @@ std::optional<M2Model> read_m2(std::span<const std::byte> data, std::string* err
             x.type = t.le<std::uint32_t>();
             x.flags = t.le<std::uint32_t>();
             const Array file = read_array(t, 1, data.size(), "texture file name");
-            x.file = string_at(data, file);
+            x.file = string_at(data, file, d);
         }
         m.materials.resize(materials.count);
         ByteReader mr = reader_at(data, materials.offset);
@@ -477,7 +507,9 @@ std::optional<M2Model> read_m2(std::span<const std::byte> data, std::string* err
         for (auto& x : m.texture_lookup) x = lr.le<std::uint16_t>();
         // The animation apart: a model whose animation does not read still gives its mesh.
         try {
-            read_animation(data, m);
+            read_animation(data, m, d);
+        } catch (const M2BudgetError&) {
+            throw;
         } catch (const std::exception& e) {
             m.global_loops.clear();
             m.sequences.clear();
@@ -492,7 +524,9 @@ std::optional<M2Model> read_m2(std::span<const std::byte> data, std::string* err
         }
         // The emitters apart too; their tracks keep the sequences just read.
         try {
-            read_particles(data, m);
+            read_particles(data, m, d);
+        } catch (const M2BudgetError&) {
+            throw;
         } catch (const std::exception& e) {
             m.particle_emitters.clear();
             m.ribbons.clear();
@@ -520,6 +554,7 @@ std::optional<M2Model> read_m2(std::span<const std::byte> data, std::string* err
             m.attachment_lookup.clear();
             m.attachment_error = e.what();
         }
+        m.trimmed_tracks = d.trimmed;
         return m;
     } catch (const std::exception& e) {
         // M2Error, or ByteReader's out_of_range on a field past the end.
@@ -622,19 +657,22 @@ bool read_m2_anim(M2Model& model, std::size_t sequence, std::span<const std::byt
     std::vector<M2Track<float>> weights = model.texture_weights;
     std::vector<M2TextureTransform> transforms = model.texture_transforms;
     std::vector<M2Ribbon> ribbons = model.ribbons;
-    std::uint32_t trimmed = 0, unfit = 0;
+    Decoding d(anim.size());
+    std::uint32_t unfit = 0;
     try {
         for (M2Bone& b : bones) {
-            read_anim_keys(anim, b.translation, sequence, trimmed);
-            read_anim_keys(anim, b.rotation, sequence, trimmed);
-            read_anim_keys(anim, b.scale, sequence, trimmed);
+            read_anim_keys(anim, b.translation, sequence, d);
+            read_anim_keys(anim, b.rotation, sequence, d);
+            read_anim_keys(anim, b.scale, sequence, d);
         }
         // The other tracks of the sequence are in the file too (the client relocates every track's entry into it,
         // CM2Shared::FinishLoadingLowPrioritySequence @0x0083C6E0, checking no bounds): one whose keys lie past its
         // end stays at rest, counted, rather than taking the bones' animation with it.
         auto lenient = [&](auto& track) {
             try {
-                read_anim_keys(anim, track, sequence, trimmed);
+                read_anim_keys(anim, track, sequence, d);
+            } catch (const M2BudgetError&) {
+                throw; // the whole file refused, not this track
             } catch (const std::exception&) {
                 if (sequence < track.sequences.size()) {
                     auto& k = track.sequences[sequence];
@@ -676,7 +714,7 @@ bool read_m2_anim(M2Model& model, std::size_t sequence, std::span<const std::byt
     model.texture_weights = std::move(weights);
     model.texture_transforms = std::move(transforms);
     model.ribbons = std::move(ribbons);
-    model.trimmed_tracks += trimmed;
+    model.trimmed_tracks += d.trimmed;
     model.unfit_anim_tracks += unfit;
     return true;
 }
