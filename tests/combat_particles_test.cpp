@@ -292,7 +292,8 @@ TEST_CASE("An extension's missile look flies on a spell bolt in place of its own
     };
     while (t < wait * 0.5) step();
     REQUIRE(bolts.projectiles().size() == 1);
-    const auto& bolt = bolts.projectiles()[0];
+    // A copy: the later steps and the own cast below change the list, which would leave a reference dangling.
+    const game::Projectile bolt = bolts.projectiles()[0];
     CHECK(bolt.phase == game::Projectile::Phase::Flying);
     CHECK(missile_look::made == 1); // asked once
     CHECK(hidden == std::vector<std::uint32_t>{bolt.id});
