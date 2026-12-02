@@ -6,8 +6,11 @@
 // and sphere emitters do (functions and addresses in the code's comments), with its own random numbers: the same
 // emitter scatters its particles differently here.
 //
-// Not done yet: spline emitters (type 3) emit nothing; particles drawn as models, child emitters, ground projection,
-// the burst offset, follow scaling and fewer particles with distance are left out.
+// An emitter that names a model (M2ParticleEmitter::geometry_model) draws each particle as that model, turned and
+// tumbling (model_look), as the client's CParticle2_Model is.
+//
+// Not done yet: spline emitters (type 3) emit nothing; child emitters, ground projection, the burst offset, follow
+// scaling and fewer particles with distance are left out.
 //
 // Ribbons run too (M2RibbonRun): a strip of edges left behind a moving point, as the client's CRibbonEmitter does.
 
@@ -19,6 +22,7 @@
 #include <vector>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include "assets/m2/m2.h"
 
@@ -30,6 +34,10 @@ struct M2Particle {
     float age = 0.0f;       // s
     float life_seed = 0.0f; // -1..1: its life is the life track's plus this times the life variation
     std::uint32_t seed = 0; // its size, spin and texture cell variations
+    // A particle drawn as a model: its turn (in the world, or the emitter's frame as its position is), and its
+    // tumble, radians a second about its own axes.
+    glm::quat orientation{1.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec3 tumble{0.0f};
 };
 
 // How a particle looks now. Position and velocity in the world.
@@ -41,6 +49,12 @@ struct M2ParticleLook {
     std::uint32_t head_cell = 0, tail_cell = 0; // into the texture's rows x cols, row by row
     float spin = 0.0f;                          // radians, turning the quad on the screen
     float tail_length = 0.0f;                   // s of its velocity the tail reaches back
+};
+
+// How a particle drawn as a model looks now (CParticleEmitter2::RenderParticle @0x0097A670).
+struct M2ParticleModelLook {
+    glm::mat4 transform{1.0f}; // the model's place, turn and size in the world
+    glm::vec4 color{1.0f};     // its batches' colours times this tint (0..1), their alpha times its alpha
 };
 
 // The matrix of emitter `e` of `model`: its bone's (from m2_pose) times its place, turned a quarter about z, as the
@@ -67,12 +81,16 @@ public:
     std::span<const M2Particle> particles() const { return particles_; }
     // How `p` looks now; nullopt while it twinkles off.
     std::optional<M2ParticleLook> look(const M2Particle& p) const;
+    // How `p` looks drawn as the emitter's model; nullopt while it twinkles off.
+    std::optional<M2ParticleModelLook> model_look(const M2Particle& p) const;
     const M2ParticleEmitter& emitter() const { return *emitter_; }
 
 private:
     float random_unit();   // 0..1
     float random_signed(); // -1..1
     float life_of(const M2Particle& p) const;
+    // Its twinkle now: nullopt while it is off, else its size's factor.
+    std::optional<float> twinkle_of(const M2Particle& p) const;
     void emit(float dt, const glm::mat4& to_world, const glm::vec3& from);
     // The particle's velocity and place at birth, in the emitter's frame (CPlaneParticleEmitter::CreateParticle
     // @0x009815C0, CSphereParticleEmitter::CreateParticle @0x00981950, CParticleEmitter2::CreateParticle

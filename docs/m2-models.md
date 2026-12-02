@@ -27,7 +27,7 @@ It is built in unless CMake is given `-DHAILSTONE_M2=OFF`. It needs bzip2, which
 | The state kit: a look on a spawn while a buff or debuff lasts (the player's, its pet's, its target's) | done |
 | The missile stage: a look's missile model on the server's spell missiles (bolt spells) and on a projectile thrown for it (other instant damage, modern lighting) | done |
 | Ribbons drawn: in spell effects and on held items | done |
-| Spline emitters, particles drawn as models | next |
+| Particles drawn as models: a cone of cold's shards, a whirlwind's funnel, floating skulls | done |
 | WMO models: an extension of their own | later |
 | Animated M2 drawn: a held item's batches' colour, transparency and texture motion, and its layers | done |
 | Posed M2 drawn (bones moving the mesh) in the character renderer, characters | later |
@@ -463,7 +463,10 @@ the sequence its stage names:
   their edges, as particles are.
 - **Its particles**: a head quad faces the camera, turned by its spin, its cell from the texture's grid; a tail is a
   strip back along the particle's velocity, its texture running from the particle to the tail's end, or a quad facing
-  the camera when it is too short to see.
+  the camera when it is too short to see. An emitter that names a model draws each particle as that model instead
+  (Cone of Cold's shards, a whirlwind's funnel, the skulls of disease and shadow hits): turned as the emitter, tumbling,
+  sized by the particle's size and tinted by its colour and alpha, its own sequence playing from the particle's birth.
+  At most 1,024 an emitter; the particle model's own emitters do not run.
 - **Its ribbons**: strips left behind a moving point, each edge across it from below the point to above it, fading
   out over the ribbon's edge lifetime, as a swung blade's trail or an arc's streak.
 - Additive batches, emitters and ribbons (blends 3 and 4) are added, the others blended by alpha, except the modulating ones
@@ -517,7 +520,9 @@ check nothing:
   poses each sequence at four times, counting the poses whose vertices leave the box the file gives the sequence.
 - `-tc="M2: a real archive folder's particle*"` reads every M2's particle emitters and ribbons, and runs each emitter
   and ribbon for three seconds of the model's first sequence (a ribbon's point moving), checking every particle's
-  look and every ribbon edge is a finite number.
+  look and every ribbon edge is a finite number. An emitter's particle model is read too and posed for each of its
+  particles; one that does not read fails it. In a reference data folder 54 emitters of 13 models name one, all
+  reading: 843 particles drawn as models after three seconds.
 
 The M2s of the three folders, all read in 6, 11 and 30 seconds:
 

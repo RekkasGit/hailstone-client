@@ -174,6 +174,7 @@ constexpr std::uint32_t kScaleWithModel = 0x20;    // their size times the model
 constexpr std::uint32_t kInheritVelocity = 0x40;   // they take the emitter's velocity
 constexpr std::uint32_t kDieBehind = 0x80;         // a sphere's: die once they move away past the emitter
 constexpr std::uint32_t kStraightUp = 0x100;       // a sphere's: fly straight up
+constexpr std::uint32_t kTumbleSign = 0x200;       // a model particle's tumble a random way about each axis
 constexpr std::uint32_t kClampTail = 0x400;        // a tail no longer than the particle's age
 constexpr std::uint32_t kAlongPath = 0x800;        // emitted along the path the emitter moved this frame
 constexpr std::uint32_t kProjectToGround = 0x2000; // placed on the ground (not done here)

@@ -123,6 +123,26 @@ void M2EmitterRun::create(M2Particle& p, float dt) {
     }
     p.position = position;
     p.velocity = velocity;
+    if (e.geometry_model.empty()) return;
+    // Drawn as a model (CParticleEmitter2::CreateParticle @0x009799C0): turned as the emitter is when it moves in the
+    // world (in the emitter's frame, as that frame), tumbling at a random rate. The rate's y and z are as the
+    // reconstruction reads them, without the tumble's least value (docs/unknowns.md); kTumbleSign gives each axis a
+    // random sign.
+    if (!(e.flags & kInEmitterFrame)) {
+        glm::mat3 turn(to_world_);
+        for (int i = 0; i < 3; ++i) {
+            const float len = glm::length(turn[i]);
+            if (len > 0.00000023841858f) turn[i] /= len;
+        }
+        p.orientation = glm::normalize(glm::quat_cast(turn));
+    }
+    const glm::vec3 span = e.tumble_max - e.tumble_min;
+    const float tz = random_unit(), ty = random_unit();
+    p.tumble = {random_unit() * span.x + e.tumble_min.x, (ty + 1.0f) * span.y, (tz + 1.0f) * span.z};
+    if (e.flags & kTumbleSign)
+        for (int i = 0; i < 3; ++i)
+            if (next(random_) & 1) p.tumble[i] = -p.tumble[i];
+    if (!std::isfinite(p.tumble.x) || !std::isfinite(p.tumble.y) || !std::isfinite(p.tumble.z)) p.tumble = {};
 }
 
 void M2EmitterRun::emit(float dt, const glm::mat4& to_world, const glm::vec3& from) {
@@ -213,12 +233,15 @@ void M2EmitterRun::update(float dt, std::size_t sequence, std::uint32_t time, st
         p.velocity.z -= gravity_ * dt;
         if (e.drag != 0.0f) p.velocity -= std::min(1.0f, dt * e.drag) * p.velocity;
         if (die_behind && glm::dot(local ? p.position : p.position - origin, move) > 0.0f) continue;
+        // A model's tumble, about its own axes (MoveParticle @0x0097BDB0).
+        if (const float rate = glm::length(p.tumble); rate > 0.0001f)
+            p.orientation = glm::normalize(p.orientation * glm::angleAxis(rate * dt, p.tumble / rate));
         particles_[kept++] = p;
     }
     particles_.resize(kept);
 }
 
-std::optional<M2ParticleLook> M2EmitterRun::look(const M2Particle& p) const {
+std::optional<float> M2EmitterRun::twinkle_of(const M2Particle& p) const {
     const M2ParticleEmitter& e = *emitter_;
     // Twinkling (BuildVertex @0x0097BE80): a random number for the particle at this moment hides it when over the
     // on-off share, and scales it from the least twinkle scale up to the most.
@@ -229,6 +252,33 @@ std::optional<M2ParticleLook> M2EmitterRun::look(const M2Particle& p) const {
         twinkle = seeded_unit(p.seed, 1000 + (step & 127));
     }
     if (e.twinkle_on_off < 1.0f && e.twinkle_on_off < twinkle) return std::nullopt;
+    return twinkle * twinkle_span + e.twinkle_scale_min;
+}
+
+std::optional<M2ParticleModelLook> M2EmitterRun::model_look(const M2Particle& p) const {
+    const M2ParticleEmitter& e = *emitter_;
+    const auto twinkle = twinkle_of(p);
+    if (!twinkle) return std::nullopt;
+    // Its colour and alpha tint the model; its size track sizes it, x and y, and z by their mean (no size
+    // variation, unlike a quad's). In the world it is sized with the model by flag 0x20; in the emitter's frame,
+    // with the frame.
+    const float t = p.age / life_of(p);
+    M2ParticleModelLook out;
+    const glm::vec3 rgb = m2_life_sample(e.color, t, glm::vec3(255.0f)) / 255.0f;
+    out.color = glm::vec4(glm::clamp(rgb, 0.0f, 1.0f), std::clamp(m2_life_sample(e.alpha, t, 1.0f), 0.0f, 1.0f));
+    glm::vec2 scale = m2_life_sample(e.scale, t, glm::vec2(1.0f)) * *twinkle;
+    const bool local = (e.flags & kInEmitterFrame) != 0;
+    if (!local && (e.flags & kScaleWithModel)) scale *= glm::length(glm::vec3(to_world_[0]));
+    out.transform = glm::translate(glm::mat4(1.0f), p.position) * glm::mat4_cast(p.orientation) *
+                    glm::scale(glm::mat4(1.0f), glm::vec3(scale.x, scale.y, (scale.x + scale.y) * 0.5f));
+    if (local) out.transform = to_world_ * out.transform;
+    return out;
+}
+
+std::optional<M2ParticleLook> M2EmitterRun::look(const M2Particle& p) const {
+    const M2ParticleEmitter& e = *emitter_;
+    const auto twinkle = twinkle_of(p);
+    if (!twinkle) return std::nullopt;
 
     // The life tracks (InterpolateAllTracks @0x00979E90).
     const float t = p.age / life_of(p);
@@ -245,7 +295,7 @@ std::optional<M2ParticleLook> M2EmitterRun::look(const M2Particle& p) const {
     } else {
         scale *= std::max(0.0001f, seeded_signed(p.seed, 1) * e.scale_variation.x + 1.0f);
     }
-    scale *= twinkle * twinkle_span + e.twinkle_scale_min;
+    scale *= *twinkle;
     if (e.flags & kScaleWithModel) scale *= glm::length(glm::vec3(to_world_[0]));
     out.half_size = scale;
 

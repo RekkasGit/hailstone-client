@@ -1626,7 +1626,8 @@ TEST_CASE("M2: a real archive folder's animation reads and poses in each sequenc
 }
 
 // HAILSTONE_MPQ_DIR: every model's particle emitters and ribbons read, and each emitter runs for three seconds of its
-// first sequence (its .anim read when it has one), 30 frames a second, every particle's look finite. What does not
+// first sequence (its .anim read when it has one), 30 frames a second, every particle's look finite; an emitter's
+// particle model (its .mdx name as the .m2) is read and posed for each particle, its look finite too. What does not
 // read fails the test. HAILSTONE_M2_SAMPLE=<n>: n models, spread over the list.
 TEST_CASE("M2: a real archive folder's particle emitters and ribbons read and run") {
     const char* env = std::getenv("HAILSTONE_MPQ_DIR");
@@ -1648,6 +1649,8 @@ TEST_CASE("M2: a real archive folder's particle emitters and ribbons read and ru
     const std::size_t step = std::max<std::size_t>(1, names.size() / sample);
     std::size_t models = 0, with = 0, emitters = 0, ribbons = 0, ran = 0, live = 0, looks = 0, bad = 0;
     std::size_t peak = 0, burst = 0, model_particles = 0, children = 0, ribbon_edges = 0, ribbons_live = 0;
+    std::size_t particle_models_read = 0, particle_models_posed = 0;
+    std::map<std::string, std::string> particle_models_missing; // its name: the emitter's model
     std::map<int, std::size_t> types, blends;
     std::string first_bad;
     std::map<std::string, std::pair<std::size_t, std::string>> refused;
@@ -1687,6 +1690,30 @@ TEST_CASE("M2: a real archive folder's particle emitters and ribbons read and ru
             }
             live += run.particles().size();
             peak = std::max(peak, run.particles().size());
+            if (!em.geometry_model.empty()) {
+                const std::string pm_name = m2_file_name(em.geometry_model);
+                const auto pm_bytes = set->read(pm_name);
+                const auto pm = pm_bytes ? read_m2(*pm_bytes) : std::nullopt;
+                if (!pm) {
+                    particle_models_missing.emplace(pm_name, names[i]);
+                } else {
+                    ++particle_models_read;
+                    const std::uint32_t pm_length = pm->sequences.empty() ? 0 : pm->sequences[0].duration;
+                    for (const M2Particle& p : run.particles()) {
+                        const auto look = run.model_look(p);
+                        if (!look) continue;
+                        ++particle_models_posed;
+                        const auto age = static_cast<std::uint32_t>(p.age * 1000.0f);
+                        const auto pose = m2_pose(*pm, 0, pm_length ? age % pm_length : 0, age);
+                        for (const M2Vertex& v : pm->vertices) {
+                            const glm::vec3 at = glm::vec3(look->transform *
+                                                           glm::vec4(m2_skin_vertex(v, pose).position, 1.0f));
+                            if (!(std::isfinite(at.x) && std::isfinite(at.y) && std::isfinite(at.z)) && bad++ == 0)
+                                first_bad = names[i] + " emitter " + std::to_string(e) + "'s model";
+                        }
+                    }
+                }
+            }
             for (const M2Particle& p : run.particles()) {
                 const auto look = run.look(p);
                 if (!look) continue;
@@ -1720,6 +1747,9 @@ TEST_CASE("M2: a real archive folder's particle emitters and ribbons read and ru
     MESSAGE(models << " models, " << with << " with emitters or ribbons: " << emitters << " emitters, " << ribbons
                    << " ribbons; " << burst << " bursts, " << model_particles << " drawing models, " << children
                    << " with child emitters");
+    MESSAGE(particle_models_read << " particle models read, " << particle_models_posed << " particles posed as one");
+    for (const auto& [name, by] : particle_models_missing)
+        FAIL_CHECK("particle model " << name << " (of " << by << ") does not read");
     for (const auto& [t, n] : types) MESSAGE("emitter type " << t << ": " << n);
     for (const auto& [b, n] : blends) MESSAGE("blend " << b << ": " << n);
     MESSAGE(ran << " run 3 s: " << live << " particles live at the end (" << peak << " at most), " << looks
@@ -1957,6 +1987,67 @@ TEST_CASE("M2: particle bursts, visibility, the emitter's frame and twinkling") 
     CHECK(x.y == doctest::Approx(1.0f));
 }
 
+TEST_CASE("M2: a particle drawn as a model is turned as its emitter, tumbles, and is sized and tinted by its tracks") {
+    auto m = model_with_emitter({});
+    m->particle_emitters[0].geometry_model = "Spells\\Shard.mdx";
+    // Turned a quarter about z, at (10, 20, 30): its particles start so turned.
+    const glm::mat4 at = glm::rotate(glm::translate(glm::mat4(1.0f), glm::vec3(10, 20, 30)), glm::radians(90.0f),
+                                     glm::vec3(0, 0, 1));
+    M2EmitterRun run(*m, 0, 5);
+    run.update(0.1f, 0, 0, 0, at);
+    REQUIRE(run.particles().size() == 1);
+    const M2Particle& p = run.particles()[0];
+    CHECK(p.tumble == glm::vec3(0.0f)); // no tumble: it keeps its turn
+    const glm::vec3 x = p.orientation * glm::vec3(1, 0, 0);
+    CHECK(x.y == doctest::Approx(1.0f).epsilon(1e-4));
+    const auto look = run.model_look(p);
+    REQUIRE(look);
+    CHECK(glm::vec3(look->transform[3]) == p.position);
+    // Its size track's 1 x 2, and z their mean, along its turned axes.
+    CHECK(glm::length(glm::vec3(look->transform[0])) == doctest::Approx(1.0f));
+    CHECK(glm::length(glm::vec3(look->transform[1])) == doctest::Approx(2.0f));
+    CHECK(glm::length(glm::vec3(look->transform[2])) == doctest::Approx(1.5f));
+    CHECK(look->transform[0].y == doctest::Approx(1.0f).epsilon(1e-4));
+    // Young: red (the colour track's first key), nearly opaque.
+    CHECK(look->color.r > 0.5f);
+    CHECK(look->color.b == doctest::Approx(0.0f));
+    CHECK(look->color.a > 0.8f);
+
+    // A tumble of 1 radian a second about x: turned by its age since it was born (born within its first frame).
+    m->particle_emitters[0].tumble_min = m->particle_emitters[0].tumble_max = glm::vec3(1, 0, 0);
+    M2EmitterRun tumbling(*m, 0, 5);
+    for (int f = 0; f < 5; ++f) tumbling.update(0.1f, 0, 0, 0, glm::mat4(1.0f));
+    const M2Particle& first = tumbling.particles()[0];
+    CHECK(first.tumble == glm::vec3(1, 0, 0));
+    CHECK(glm::angle(first.orientation) <= first.age + 1e-4f);
+    CHECK(glm::angle(first.orientation) >= first.age - 0.1f - 1e-4f);
+    CHECK(glm::length(glm::axis(first.orientation) - glm::vec3(1, 0, 0)) < 1e-3f);
+    // With the random sign: each axis either way.
+    m->particle_emitters[0].flags = M2ParticleFlags::kTumbleSign;
+    M2EmitterRun signs(*m, 0, 5);
+    for (int f = 0; f < 20; ++f) signs.update(0.1f, 0, 0, 0, glm::mat4(1.0f));
+    bool plus = false, minus = false;
+    for (const M2Particle& q : signs.particles()) {
+        CHECK(std::fabs(q.tumble.x) == doctest::Approx(1.0f));
+        (q.tumble.x > 0.0f ? plus : minus) = true;
+    }
+    CHECK(plus);
+    CHECK(minus);
+
+    // In the emitter's frame: unturned there, and placed, turned and sized with the frame.
+    m->particle_emitters[0].flags = M2ParticleFlags::kInEmitterFrame;
+    m->particle_emitters[0].tumble_min = m->particle_emitters[0].tumble_max = glm::vec3(0.0f);
+    M2EmitterRun local(*m, 0, 5);
+    const glm::mat4 big = at * glm::scale(glm::mat4(1.0f), glm::vec3(3.0f));
+    local.update(0.1f, 0, 0, 0, big);
+    REQUIRE(local.particles().size() == 1);
+    const auto local_look = local.model_look(local.particles()[0]);
+    REQUIRE(local_look);
+    CHECK(glm::vec3(local_look->transform[3]) == glm::vec3(big * glm::vec4(local.particles()[0].position, 1.0f)));
+    CHECK(glm::length(glm::vec3(local_look->transform[0])) == doctest::Approx(3.0f));
+    CHECK(local_look->transform[0].y == doctest::Approx(3.0f).epsilon(1e-4));
+}
+
 TEST_CASE("M2: a model whose particle emitters do not read keeps the rest") {
     auto bytes = make_m2(crate());
     put32(bytes, 296, 2);
@@ -2037,6 +2128,39 @@ TEST_CASE("M2 spell effects: a model's emitters run as an effect's layers, and t
     CHECK_FALSE(game::m2_effect_texture("crate.dds"));
     texture_overrides().set_folder({});
     CHECK_FALSE(game::m2_spell_effect({0, 40, game::EffectStage::Impact}, runs, replaces));
+}
+
+TEST_CASE("M2 spell effects: an emitter that names a model draws each particle as that model, from the pack") {
+    auto m = model_with_emitter({});
+    m->particle_emitters[0].flags = M2ParticleFlags::kHead; // a quad, were it not a model
+    m->particle_emitters[0].geometry_model = "Spells\\Shard.mdx"; // read as Shard.m2
+    const auto shared = std::make_shared<const M2Model>(std::move(*m));
+    test::ScratchDir dir("m2_model_particles");
+    write_bytes(dir.path() / "m2" / "Shard.m2", make_m2(crate()));
+    write_bytes(dir.path() / "m2" / "Shard00.skin", crate_skin({batch(0, 0, 0)}));
+    texture_overrides().set_folder(dir.path());
+    auto run = game::make_m2_effect(shared, nullptr, 1.0f, 0.5f);
+    REQUIRE(run);
+    for (int f = 0; f < 3; ++f) run->update(0.1f, glm::mat4(1.0f));
+    std::vector<game::EffectLayer> layers;
+    run->layers(layers);
+    REQUIRE(layers.size() == 1); // no quads
+    CHECK(layers[0].texture == "world\\crates\\crate.blp");
+    CHECK(layers[0].quads.empty());
+    CHECK(layers[0].triangles.size() == 3 * 6); // three particles, the crate's quad each
+    // Tinted by the particle's colour (red, then green at a quarter of its life, then blue): the youngest (the last
+    // drawn) redder than the oldest, and not yet blue.
+    CHECK(layers[0].triangles.back().color.r > layers[0].triangles.front().color.r);
+    CHECK(layers[0].triangles.back().color.b == doctest::Approx(0.0f));
+
+    // Its model missing: nothing drawn for the emitter (not quads).
+    texture_overrides().set_folder({});
+    auto missing = game::make_m2_effect(shared, nullptr, 1.0f, 0.5f);
+    REQUIRE(missing);
+    for (int f = 0; f < 3; ++f) missing->update(0.1f, glm::mat4(1.0f));
+    layers.clear();
+    missing->layers(layers);
+    CHECK(layers.empty());
 }
 
 TEST_CASE("M2 spell looks: m2/spell_visuals.txt and m2/eqspell_overrides.txt") {

@@ -1733,6 +1733,13 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
     as dots and a white cloud where they are tails here.
   - Now: as the reconstruction reads: 0x20000 heads, 0x40000 tails.
   - Settle: that spell's effect captured in the reference client itself.
+- **An M2 model particle's tumble.** `player` (`assets/m2/m2_particles.cpp` create)
+  - Unknown: the reconstruction of CParticleEmitter2::CreateParticle @0x009799C0 gives a particle drawn as a model a
+    tumble about x from the tumble's least to its most, but about y and z (a random 0..1, plus 1) times the span, the
+    least left out: up to twice as fast as the span. Whether that is the client or a misreading is not known.
+  - Now: as the reconstruction reads. A reference data folder's model particles tumble about z alone (the ice wave's
+    spans are a hundredth of a radian), so it decides only how fast a cone of cold's shards or a whirlwind turns.
+  - Settle: the function's disassembly, or a whirlwind state watched in the client.
 - **Where an M2 spell look's models stand.** `player` (`app/spell_particles.cpp` start_extra, `game/m2_effects.cpp`
   M2KitRun)
   - Unknown: where a reference look's kit's weapon and special points go on an EQ model, which has neither; whether a

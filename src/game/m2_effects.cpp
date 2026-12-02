@@ -57,6 +57,67 @@ std::optional<std::filesystem::path> folder_in(const std::filesystem::path& dir,
     return std::nullopt;
 }
 
+// A model an emitter draws its particles as (M2ParticleEmitter::geometry_model), read as a stage's models are.
+struct ParticleModel {
+    std::shared_ptr<const M2Model> model;       // null: none, or it does not read
+    std::shared_ptr<const assets::M2Skin> skin; // null: nothing to draw
+};
+ParticleModel particle_model_of(std::string_view name);
+
+// The batches of `m` (its skin `s`), its vertices posed into the world as `posed`, as triangles: each drawn batch's
+// texture (its first), blend, colour and alpha (m2_batch_color, times `tint`) and texture coordinates
+// (m2_batch_uv_transform) at `in_sequence` ms into `sequence`. A batch whose texture is not a file, or that modulates
+// (blends 5 and 6, not drawn yet), is left out. `item_parts`: a held item's own model, of which only the batches
+// its unposed still mesh leaves out (assets::m2_posed_batch).
+void batch_layers(const M2Model& m, const assets::M2Skin& s, const std::vector<glm::vec3>& posed,
+                  std::size_t sequence, std::uint32_t in_sequence, std::uint32_t time, const glm::vec4& tint,
+                  bool item_parts, std::vector<EffectLayer>& out) {
+    for (const assets::M2Skin::Batch& b : s.batches) {
+        if (b.texture_count == 0 || b.texture_combo >= m.texture_lookup.size() || b.section >= s.sections.size())
+            continue;
+        if (item_parts && !assets::m2_posed_batch(m, s, b)) continue;
+        const std::uint16_t texture = m.texture_lookup[b.texture_combo];
+        if (texture >= m.textures.size() || m.textures[texture].file.empty()) continue;
+        if (item_parts && m.textures[texture].type != 0) continue; // the item's texture: the still mesh's
+        const std::uint16_t blend = b.material < m.materials.size() ? m.materials[b.material].blend : 0;
+        if (blend >= 5) continue;
+        const glm::vec4 color = assets::m2_batch_color(m, b, sequence, in_sequence, time) * tint;
+        if (color.a < 0.0001f) continue; // CM2Model draws nothing below this alpha
+        const glm::mat3 uv_transform = assets::m2_batch_uv_transform(m, b, sequence, in_sequence, time);
+        const std::size_t uv_set = assets::m2_batch_uv_set(m, b);
+        const std::string name = lower(m.textures[texture].file);
+        const bool additive = blend == 3 || blend == 4;
+        // The texture's wrap flags (0x1 across, 0x2 up and down): a scrolled one repeats.
+        const auto wrap = static_cast<std::uint8_t>(m.textures[texture].flags & 0x3);
+        EffectLayer* layer = nullptr;
+        for (EffectLayer& l : out)
+            if (!l.triangles.empty() && l.texture == name && l.additive == additive && l.wrap == wrap) layer = &l;
+        if (!layer) {
+            layer = &out.emplace_back();
+            layer->texture = name;
+            layer->additive = additive;
+            layer->wrap = wrap;
+        }
+        const auto& section = s.sections[b.section];
+        const std::size_t end =
+            std::min<std::size_t>(std::size_t{section.first_index} + section.index_count, s.indices.size());
+        for (std::size_t i = section.first_index; i + 2 < end; i += 3) {
+            EffectVertex corner[3];
+            bool fits = true;
+            for (std::size_t c = 0; c < 3 && fits; ++c) {
+                const std::uint16_t local = s.indices[i + c];
+                fits = local < s.vertices.size() && s.vertices[local] < posed.size();
+                if (!fits) break;
+                const std::uint16_t v = s.vertices[local];
+                corner[c].position = posed[v];
+                corner[c].uv = glm::vec2(uv_transform * glm::vec3(m.vertices[v].uv[uv_set], 1.0f));
+                corner[c].color = color;
+            }
+            if (fits) layer->triangles.insert(layer->triangles.end(), corner, corner + 3);
+        }
+    }
+}
+
 class M2EffectRun final : public EffectRun {
 public:
     M2EffectRun(std::shared_ptr<const M2Model> model, std::shared_ptr<const assets::M2Skin> skin, float scale,
@@ -68,8 +129,12 @@ public:
                    : seconds > 0.0f ? seconds
                                     : std::max(1.0, static_cast<double>(length) / 1000.0);
         runs_.reserve(model_->particle_emitters.size());
-        for (std::size_t i = 0; i < model_->particle_emitters.size(); ++i)
+        particle_models_.resize(model_->particle_emitters.size());
+        for (std::size_t i = 0; i < model_->particle_emitters.size(); ++i) {
             runs_.emplace_back(*model_, i, static_cast<std::uint32_t>(i * 2654435761u + 1));
+            if (const std::string& name = model_->particle_emitters[i].geometry_model; !name.empty())
+                particle_models_[i] = particle_model_of(name);
+        }
         ribbons_.reserve(model_->ribbons.size());
         for (std::size_t i = 0; i < model_->ribbons.size(); ++i) ribbons_.emplace_back(*model_, i);
     }
@@ -132,8 +197,15 @@ public:
             return out.size() - 1;
         };
         constexpr std::size_t kNone = static_cast<std::size_t>(-1);
-        for (const auto& run : runs_) {
+        for (std::size_t r = 0; r < runs_.size(); ++r) {
+            const assets::M2EmitterRun& run = runs_[r];
             const assets::M2ParticleEmitter& e = run.emitter();
+            // An emitter that names a model draws its particles as that model, not as quads (CParticleEmitter2's
+            // m_hasModel); one whose model does not read, nothing.
+            if (!e.geometry_model.empty()) {
+                model_particle_layers(run, particle_models_[r], out);
+                continue;
+            }
             if (run.particles().empty() || e.blend >= 5) continue; // modulating blends: not drawn yet
             if (e.texture >= model_->textures.size() || model_->textures[e.texture].file.empty()) continue;
             const bool head = (e.flags & Flags::kHead) != 0, tail = (e.flags & Flags::kTail) != 0;
@@ -235,62 +307,53 @@ private:
         }
     }
 
-    // The model's batches as triangles: each drawn batch's texture (its first), blend, colour and alpha
-    // (m2_batch_color) and texture coordinates (m2_batch_uv_transform) as the sequence stands now. A batch whose
-    // texture is not a file, or that modulates (blends 5 and 6, not drawn yet), is left out.
+    // The model's own mesh as it stands now.
     void mesh_layers(std::vector<EffectLayer>& out) const {
         if (posed_.empty()) return;
-        const M2Model& m = *model_;
-        const assets::M2Skin& s = *skin_;
-        for (const assets::M2Skin::Batch& b : s.batches) {
-            if (b.texture_count == 0 || b.texture_combo >= m.texture_lookup.size() || b.section >= s.sections.size())
-                continue;
-            // A held item's own: only the batches its unposed still mesh leaves out (assets::m2_posed_batch).
-            if (item_parts_ && !assets::m2_posed_batch(m, s, b)) continue;
-            const std::uint16_t texture = m.texture_lookup[b.texture_combo];
-            if (texture >= m.textures.size() || m.textures[texture].file.empty()) continue;
-            if (item_parts_ && m.textures[texture].type != 0) continue; // the item's texture: the still mesh's
-            const std::uint16_t blend = b.material < m.materials.size() ? m.materials[b.material].blend : 0;
-            if (blend >= 5) continue;
-            const glm::vec4 color = assets::m2_batch_color(m, b, sequence_, in_sequence_, time_);
-            if (color.a < 0.0001f) continue; // CM2Model draws nothing below this alpha
-            const glm::mat3 uv_transform = assets::m2_batch_uv_transform(m, b, sequence_, in_sequence_, time_);
-            const std::size_t uv_set = assets::m2_batch_uv_set(m, b);
-            const std::string name = lower(m.textures[texture].file);
-            const bool additive = blend == 3 || blend == 4;
-            // The texture's wrap flags (0x1 across, 0x2 up and down): a scrolled one repeats.
-            const auto wrap = static_cast<std::uint8_t>(m.textures[texture].flags & 0x3);
-            EffectLayer* layer = nullptr;
-            for (EffectLayer& l : out)
-                if (!l.triangles.empty() && l.texture == name && l.additive == additive && l.wrap == wrap) layer = &l;
-            if (!layer) {
-                layer = &out.emplace_back();
-                layer->texture = name;
-                layer->additive = additive;
-                layer->wrap = wrap;
-            }
-            const auto& section = s.sections[b.section];
-            const std::size_t end = std::min<std::size_t>(std::size_t{section.first_index} + section.index_count,
-                                                          s.indices.size());
-            for (std::size_t i = section.first_index; i + 2 < end; i += 3) {
-                EffectVertex corner[3];
-                bool fits = true;
-                for (std::size_t c = 0; c < 3 && fits; ++c) {
-                    const std::uint16_t local = s.indices[i + c];
-                    fits = local < s.vertices.size() && s.vertices[local] < posed_.size();
-                    if (!fits) break;
-                    const std::uint16_t v = s.vertices[local];
-                    corner[c].position = posed_[v];
-                    corner[c].uv = glm::vec2(uv_transform * glm::vec3(m.vertices[v].uv[uv_set], 1.0f));
-                    corner[c].color = color;
-                }
-                if (fits) layer->triangles.insert(layer->triangles.end(), corner, corner + 3);
-            }
+        batch_layers(*model_, *skin_, posed_, sequence_, in_sequence_, time_, glm::vec4(1.0f), item_parts_, out);
+    }
+
+    // `run`'s particles each drawn as its model `pm` (CParticleEmitter2::RenderParticle @0x0097A670): placed, turned
+    // and sized as model_look says, tinted by the particle's colour and alpha, playing its first sequence from the
+    // particle's birth. The model's own emitters and ribbons are not run. At most kMostModelParticles of an emitter,
+    // the oldest first: each is posed on its own.
+    void model_particle_layers(const assets::M2EmitterRun& run, const ParticleModel& pm,
+                               std::vector<EffectLayer>& out) const {
+        if (!pm.model || !pm.skin || pm.skin->batches.empty()) return;
+        const M2Model& m = *pm.model;
+        const assets::M2ParticleEmitter& e = run.emitter();
+        // Sizes are the model's units, as the effect's places: scaled with it (already, with flag 0x20 or in the
+        // emitter's frame).
+        const bool scaled = (e.flags & (Flags::kScaleWithModel | Flags::kInEmitterFrame)) != 0;
+        const glm::mat4 size = glm::scale(glm::mat4(1.0f), glm::vec3(scaled ? 1.0f : scale_));
+        const std::uint32_t length = m.sequences.empty() ? 0 : m.sequences[0].duration;
+        std::vector<glm::vec3> posed;
+        std::size_t drawn = 0;
+        for (const assets::M2Particle& p : run.particles()) {
+            if (drawn == kMostModelParticles) break;
+            const auto look = run.model_look(p);
+            if (!look || look->color.a < 0.0001f) continue;
+            ++drawn;
+            const glm::mat4 placed = look->transform * size;
+            std::optional<glm::mat3> facing;
+            if (view_) facing = assets::m2_camera_frame(*view_, placed);
+            const auto age = static_cast<std::uint32_t>(std::max(0.0f, p.age) * 1000.0f);
+            const std::uint32_t in_sequence = length ? age % length : 0;
+            const auto pose = assets::m2_pose(m, 0, in_sequence, time_, facing ? &*facing : nullptr);
+            posed.clear();
+            posed.reserve(m.vertices.size());
+            for (const assets::M2Vertex& v : m.vertices)
+                posed.push_back(glm::vec3(placed * glm::vec4(assets::m2_skin_vertex(v, pose).position, 1.0f)));
+            batch_layers(m, *pm.skin, posed, 0, in_sequence, time_, look->color, false, out);
         }
     }
 
+    // A whirlwind's funnel keeps some 300 live, each a model of a dozen vertices.
+    static constexpr std::size_t kMostModelParticles = 1024;
+
     std::shared_ptr<const M2Model> model_;
     std::shared_ptr<const assets::M2Skin> skin_; // null: no mesh drawn
+    std::vector<ParticleModel> particle_models_; // each emitter's (none for most)
     float scale_ = 1.0f;
     bool item_parts_ = false; // a held item's own model: its emitters and its effect batches only
     std::size_t sequence_ = 0; // the sequence it plays, over and over
@@ -489,6 +552,12 @@ Index::Loaded model_of(Index& index, const std::string& name, std::size_t sequen
     std::lock_guard lock(index_mutex);
     index.models.emplace(key, out);
     return out;
+}
+
+ParticleModel particle_model_of(std::string_view name) {
+    // Named .mdx in the files, read as the .m2 (as the client's model cache reads it).
+    const Index::Loaded loaded = model_of(*index(), assets::m2_file_name(name));
+    return {loaded.model, loaded.skin};
 }
 
 // Logs `what` once for the pack.
