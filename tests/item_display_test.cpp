@@ -252,6 +252,16 @@ TEST_CASE("Item descriptions show effect details from a spell record when dbstr 
         CHECK(text.find("Increase Fire Resist by 20", authored_at) != std::string::npos);
         CHECK(text.find("Duration: 1m", authored_at) != std::string::npos);
     }
+    { // their colours: the effect after its label, the recast time and type, the description
+        const auto coloured = net::decode_item_packet(net::encode_item_packet(false, packet));
+        REQUIRE(coloured);
+        const auto raw = game::build_item_display(coloured->item, ctx).description;
+        const std::string teal = "<C \"#6FC8C8\">";
+        CHECK(raw.find(teal + "Effect:</C><C \"#8AA3FF\"> Temper the Flesh") != std::string::npos);
+        CHECK(raw.find(teal + "Recast Time:</C><C \"#B8E07A\"> 10m 0s</C>, " + teal + "Recast Type:</C><C \"#B8E07A\"> 111</C>") !=
+              std::string::npos);
+        CHECK(raw.find(teal + "Spell Effect:</C><C \"#E8D9B5\"> An authored spell description.</C>") != std::string::npos);
+    }
     { // the fallback window too
         const auto authored = net::decode_item_packet(net::encode_item_packet(false, packet));
         REQUIRE(authored);
@@ -469,6 +479,7 @@ TEST_CASE("build_spell_display: CSpellDisplayWnd::SetSpell's lines") {
     ctx.player_class = 2;
     ctx.player_level = 5;
     auto d = game::build_spell_display(sp, ctx);
+    d.description = stml_without_colors(d.description);
     CHECK(d.title == "Spell:  Minor Healing");
     CHECK(d.description.find("Level: 1<BR>") != std::string::npos);
     CHECK(d.description.find("Mana: 10<BR>") != std::string::npos);
@@ -729,15 +740,21 @@ TEST_CASE("build_item_display: the stat rows carry the item comparison's keys") 
 
 TEST_CASE("Spell Slot Details: teal labels, gold slot numbers, a green duration, pale yellow messages") {
     const std::string teal = "<C \"#6FC8C8\">", gold = "<C \"#E6C86E\">", green = "<C \"#8FD18F\">",
-                      yellow = "<C \"#EDE3A6\">";
+                      yellow = "<C \"#EDE3A6\">", aqua = "<C \"#BFE6DC\">", wheat = "<C \"#E8D9B5\">",
+                      lime = "<C \"#B8E07A\">", periwinkle = "<C \"#8AA3FF\">";
+    // The label, then the rest in the slot text colour with its numbers nested in gold.
     CHECK(game::stml_slot_line("Slot 1: Increase Fire Resist by 20") ==
-          teal + "Slot 1:</C> Increase Fire Resist by " + gold + "20</C>");
+          teal + "Slot 1:</C>" + aqua + " Increase Fire Resist by " + gold + "20</C></C>");
     CHECK(game::stml_slot_line("Slot 12: Decrease HP by -1,250 per tick (L65) up to 12.5%") ==
-          teal + "Slot 12:</C> Decrease HP by " + gold + "-1,250</C> per tick (L65) up to " + gold + "12.5%</C>");
+          teal + "Slot 12:</C>" + aqua + " Decrease HP by " + gold + "-1,250</C> per tick (L65) up to " + gold +
+              "12.5%</C></C>");
     // Entities, tags and numbers that are part of a word stay as they are.
     CHECK(game::stml_slot_line("Slot 2: 2H Slash &lt; 2150 x3") ==
-          teal + "Slot 2:</C> 2H Slash &lt; " + gold + "2150</C> x3");
-    CHECK(game::stml_slot_line("Cast: 1.5") == "Cast: " + gold + "1.5</C>"); // no "Slot N:", no label
+          teal + "Slot 2:</C>" + aqua + " 2H Slash &lt; " + gold + "2150</C> x3</C>");
+    CHECK(game::stml_slot_line("Cast: 1.5") == aqua + "Cast: " + gold + "1.5</C></C>"); // no "Slot N:", no label
+    // A label and the rest in its own colour (Spell Effect's description, an effect's name, a recast time).
+    CHECK(game::stml_label_rest("Recast Time: 5m 0s", game::kSlotRecastColor) == teal + "Recast Time:</C>" + lime + " 5m 0s</C>");
+    CHECK(game::stml_label_rest("no label here", game::kSlotEffectColor) == periwinkle + "no label here</C>");
     CHECK(game::stml_label_line("Range:", "100") == teal + "Range:</C> 100");
     CHECK(game::stml_label_line("Wears off:", "Gone.", game::kSlotMessageColor) ==
           teal + "Wears off:</C> " + yellow + "Gone.</C>");
@@ -772,8 +789,25 @@ TEST_CASE("Spell Slot Details: teal labels, gold slot numbers, a green duration,
     CHECK(text.find(gold + "20</C>") != std::string::npos);
     CHECK(text.find(teal + "Wears off:</C> " + yellow + "The ward fades.</C><BR>") != std::string::npos);
     CHECK(text.find(teal + "Cast:</C> 1.5 sec<BR>") != std::string::npos); // the original's lines: a teal label
-    ctx.show_extended_spell_data = false; // off: no colours at all
-    CHECK(game::build_spell_display(spell, ctx).description.find("<C ") == std::string::npos);
+    // The player's colours (Options > QoL) replace the defaults.
+    ctx.slot_colors.label = 0xff112233;
+    ctx.slot_colors.number = 0xff445566;
+    ctx.slot_colors.duration = 0xff778899;
+    ctx.slot_colors.message = 0xffaabbcc;
+    const auto custom = game::build_spell_display(spell, ctx).description;
+    CHECK(custom.starts_with("<C \"#778899\">Duration: "));
+    CHECK(custom.find("<C \"#112233\">Range:</C> 100<BR>") != std::string::npos);
+    CHECK(custom.find("<C \"#445566\">20</C>") != std::string::npos);
+    CHECK(custom.find("<C \"#AABBCC\">The ward fades.</C>") != std::string::npos);
+    CHECK(custom.find(teal) == std::string::npos);
+    ctx.slot_colors = {};
+    // Spell Slot Details off: no extra lines, but the original's lines keep their colours.
+    ctx.show_extended_spell_data = false;
+    const auto off = game::build_spell_display(spell, ctx).description;
+    CHECK(off.find("Slot 1:") == std::string::npos);
+    CHECK(off.find("Range:") == std::string::npos);
+    CHECK(off.starts_with(green + "Duration: "));
+    CHECK(off.find(teal + "Cast:</C> 1.5 sec<BR>") != std::string::npos);
 
     // A leading label: short, plain words before the colon.
     CHECK(game::stml_leading_label("Effect: Gate (Any Slot)") == teal + "Effect:</C> Gate (Any Slot)");

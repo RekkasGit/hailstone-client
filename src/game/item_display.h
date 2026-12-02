@@ -16,6 +16,7 @@
 #include <string_view>
 #include <vector>
 
+#include "game/spell_slot_colors.h"
 #include "net/item_packets.h"
 
 namespace hailstone::game {
@@ -57,6 +58,7 @@ struct ItemDisplayContext {
     // generated effect slots of a spell without a description, a proc's rate and required level, a weapon's
     // delay/damage ratio. Off: none of them, as the original.
     bool show_extended_spell_data = true;
+    SpellSlotColors slot_colors; // their colours (game/spell_slot_colors.h; Options > QoL)
     // The player's heading (0..512, the compass's; pinstLocalPlayer +0x80): a compass item's direction. < 0 none.
     float heading = -1.0f;
     // A trophy tribute benefit by id (personal, or the guild's with `guild`): its name and description, for the

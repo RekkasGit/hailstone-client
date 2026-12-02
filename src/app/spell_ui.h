@@ -5,9 +5,12 @@
 // passes the player's clicks back to the connection.
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 
+#include "game/spell_slot_colors.h"
 #include "ui/spell_windows.h"
 
 namespace hailstone { class GameDir; }
@@ -45,7 +48,11 @@ struct DescriptionPlayer {
 };
 DescriptionPlayer description_player(const net::GameConnection& conn, const game::mechanics::Character* character);
 game::SpellDisplay spell_display(const game::SpellData& spell, const net::GameConnection& conn,
-                                 const game::mechanics::Character* character, bool extended);
+                                 const game::mechanics::Character* character, bool extended,
+                                 const game::SpellSlotColors& colors = {});
+// Spell Slot Details' colours as the player set them (Options > QoL: qol_color_*, through hs.Option's reader); the
+// defaults without one.
+game::SpellSlotColors spell_slot_colors(const std::function<int(std::string_view option)>& get_option);
 // Hailstone: the gem tooltip's "Recast in" countdown (ms; 0 for none): the gem timer and the spell's linked timer,
 // not the global recovery lock, as the packs' hs.GemInfo `left` (the overlay's own timer) gives it.
 std::int64_t gem_recast_left_ms(const game::SpellGem& gem, const game::SpellData& spell, const game::SpellState& st,

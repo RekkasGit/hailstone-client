@@ -18,6 +18,7 @@
 #include "app/lua_ui.h"
 #include "app/lua_ui_record.h"
 #include "app/lua_ui_windows.h"
+#include "app/spell_ui.h"
 #include "app/ui_input.h"
 #include "core/log.h"
 #include "game/augments.h"
@@ -588,6 +589,9 @@ private:
         const bool extended = host.get_option ? host.get_option("show_extended_spell_data") > 0
                                               : c.client_option(game::ClientOption::ShowExtendedSpellData);
         sig += extended ? "/x1" : "/x0";
+        const auto colors = spell_slot_colors(host.get_option); // their colours (Options > QoL): part of the key too
+        sig += std::format("/k{:x}.{:x}.{:x}.{:x}.{:x}.{:x}.{:x}.{:x}", colors.label, colors.number, colors.duration,
+                           colors.message, colors.description, colors.recast, colors.effect, colors.slot_text);
         if (it->is_evolving)
             sig += std::format("/e:{}:{}:{}:{}:{}", it->evolving.final_item_id, it->evolving.evolve_level,
                                it->evolving.evolve_max_level, it->evolving.progress, it->evolving.activated);
@@ -610,6 +614,7 @@ private:
         ctx.modified = modified_;
         ctx.heading = host.in_game ? host.heading : -1.0f; // a compass item's direction
         ctx.show_extended_spell_data = extended;
+        ctx.slot_colors = colors;
         const game::mechanics::Character* ch = host.character;
         std::uint32_t classes = ctx.player_classes;
         // A server's client may answer CanUseItem / CanEquipItem true for everything and write its own "Level

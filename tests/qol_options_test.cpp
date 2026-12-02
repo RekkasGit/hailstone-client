@@ -46,6 +46,36 @@ TEST_CASE("qol options: set by option name, stored under qol.* and loaded again"
     CHECK(qol_option(back, "qol_npc_class") == 0);
 }
 
+TEST_CASE("qol options: Spell Slot Details' colours, stored as RRGGBB only when not the default") {
+    Config c;
+    QolOptions o = load_qol_options(c);
+    CHECK(qol_option(o, "qol_color_label") == 0x6FC8C8);
+    CHECK(qol_option(o, "qol_color_number") == 0xE6C86E);
+    CHECK(qol_option(o, "qol_color_duration") == 0x8FD18F);
+    CHECK(qol_option(o, "qol_color_message") == 0xEDE3A6);
+
+    CHECK(set_qol_option(o, "qol_color_number", 0x7FD4E0));
+    CHECK(o.slot_colors.number == 0xff7fd4e0u); // kept opaque
+    store_qol_options(o, c);
+    CHECK(c.get_string("qol.color_number", "") == "7FD4E0");
+    CHECK_FALSE(c.get("qol.color_label")); // the default is not written
+    QolOptions back = load_qol_options(c);
+    CHECK(qol_option(back, "qol_color_number") == 0x7FD4E0);
+    CHECK(back.slot_colors.label == SpellSlotColors{}.label);
+
+    CHECK(set_qol_option(back, "qol_color_number", -1)); // the default again, and its key gone
+    CHECK(back.slot_colors.number == SpellSlotColors{}.number);
+    store_qol_options(back, c);
+    CHECK_FALSE(c.get("qol.color_number"));
+
+    // A hand-edited value: a leading '#' is fine, anything else keeps the default.
+    c.set("qol.color_label", "#123abc");
+    c.set("qol.color_message", "nope");
+    QolOptions edited = load_qol_options(c);
+    CHECK(qol_option(edited, "qol_color_label") == 0x123ABC);
+    CHECK(edited.slot_colors.message == SpellSlotColors{}.message);
+}
+
 TEST_CASE("qol options: other names are not theirs") {
     QolOptions o;
     CHECK_FALSE(qol_option(o, "npc_level"));

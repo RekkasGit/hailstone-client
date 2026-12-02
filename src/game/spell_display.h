@@ -8,6 +8,8 @@
 #include <functional>
 #include <string>
 
+#include "game/spell_slot_colors.h"
+
 namespace hailstone::game {
 
 class EqStrings;
@@ -23,6 +25,7 @@ struct SpellDisplayContext {
     std::function<std::string(std::uint32_t id, std::uint32_t type)> db_string;
     bool show_spell_descriptions = true; // eqclient.ini Defaults/ShowSpellDescriptions
     bool show_extended_spell_data = false;
+    SpellSlotColors slot_colors; // the extra lines' colours (game/spell_slot_colors.h; Options > QoL)
     const SpellTable* spells = nullptr; // names of spells referenced by effect slots
 };
 

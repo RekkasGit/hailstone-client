@@ -15,8 +15,8 @@ std::string stml_colored(std::uint32_t argb, std::string_view stml) {
     return std::format("<C \"#{:06X}\">{}</C>", argb & 0xffffff, stml);
 }
 
-std::string stml_slot_line(std::string_view s) {
-    std::string out;
+std::string stml_slot_line(std::string_view s, const SpellSlotColors& colors) {
+    std::string label, out;
     out.reserve(s.size() + 64);
     std::size_t i = 0;
     // "Slot N:"
@@ -24,7 +24,7 @@ std::string stml_slot_line(std::string_view s) {
         std::size_t j = 5;
         while (j < s.size() && digit(s[j])) ++j;
         if (j > 5 && j < s.size() && s[j] == ':') {
-            out += stml_colored(kSlotLabelColor, s.substr(0, j + 1));
+            label = stml_colored(colors.label, s.substr(0, j + 1));
             i = j + 1;
         }
     }
@@ -48,7 +48,7 @@ std::string stml_slot_line(std::string_view s) {
             if (j < s.size() && letter(s[j])) { // part of a word ("2H", "3rd"): as it is
                 out += s.substr(i, j - i);
             } else {
-                out += stml_colored(kSlotNumberColor, s.substr(i, j - i));
+                out += stml_colored(colors.number, s.substr(i, j - i));
             }
             i = j;
             continue;
@@ -56,17 +56,30 @@ std::string stml_slot_line(std::string_view s) {
         out += c;
         ++i;
     }
-    return out;
+    return label + stml_colored(colors.slot_text, out);
 }
 
-std::string stml_leading_label(std::string_view s) {
+std::string stml_leading_label(std::string_view s, const SpellSlotColors& colors) {
     constexpr std::size_t kMaxLabel = 32;
     for (std::size_t i = 0; i < s.size() && i <= kMaxLabel; ++i) {
         const char c = s[i];
-        if (c == ':') return i == 0 ? std::string(s) : stml_colored(kSlotLabelColor, s.substr(0, i + 1)) + std::string(s.substr(i + 1));
+        if (c == ':') return i == 0 ? std::string(s) : stml_colored(colors.label, s.substr(0, i + 1)) + std::string(s.substr(i + 1));
         if (!(letter(c) || digit(c) || c == ' ' || c == '/' || c == '-' || c == '.')) break;
     }
     return std::string(s);
+}
+
+std::string stml_label_rest(std::string_view s, std::uint32_t rest_color, const SpellSlotColors& colors) {
+    constexpr std::size_t kMaxLabel = 32;
+    for (std::size_t i = 0; i < s.size() && i <= kMaxLabel; ++i) {
+        const char c = s[i];
+        if (c == ':') {
+            if (i == 0) break;
+            return stml_colored(colors.label, s.substr(0, i + 1)) + stml_colored(rest_color, s.substr(i + 1));
+        }
+        if (!(letter(c) || digit(c) || c == ' ' || c == '/' || c == '-' || c == '.')) break;
+    }
+    return stml_colored(rest_color, s);
 }
 
 std::string stml_label_line(std::string_view label, std::string_view value, std::uint32_t value_color,

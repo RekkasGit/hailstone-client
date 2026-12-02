@@ -264,8 +264,10 @@ std::string spell_effect_text(const net::Item& item, const ItemDisplayContext& c
     std::string out;
     // A charm whose stat scale is below 1 shows no effects.
     bool show = !(item.charm_file_id != 0 && static_cast<std::int32_t>(item.scaled_value) < 1);
-    // Hailstone (Spell Slot Details): the lines' labels in teal (game/spell_slot_colors.h).
-    auto label = [&](std::string line) { return ctx.show_extended_spell_data ? stml_leading_label(line) : line; };
+    // Hailstone: the lines' labels in the label colour (game/spell_slot_colors.h), with Spell Slot Details off too;
+    // the effect lines' text after the label in the effect colour, the recast's in the recast colour.
+    auto effect = [&](const std::string& line) { return stml_label_rest(line, ctx.slot_colors.effect, ctx.slot_colors); };
+    auto recast = [&](const std::string& line) { return stml_label_rest(line, ctx.slot_colors.recast, ctx.slot_colors); };
     auto name_of = [](const net::ItemEffect& e, const SpellData* s) {
         if (!e.name.empty()) return description_plaintext(e.name);
         if (s && !s->name.empty()) return description_plaintext(s->name);
@@ -293,15 +295,15 @@ std::string spell_effect_text(const net::Item& item, const ItemDisplayContext& c
             default: how = str(ctx, 0xbdb); break;
             }
             const SpellData* spell = effect_spell(e, ctx.spells);
-            out += label(str_args(ctx, 0xbdc, {name_of(e, spell), how})) + "<BR>";
+            out += effect(str_args(ctx, 0xbdc, {name_of(e, spell), how})) + "<BR>";
             if (spell && ctx.show_spell_descriptions) described.push_back({e, *spell, net::kEffectClick});
             if (e.recast_delay() > 0) {
                 // 0x4f1a70: the recast delay as time text; "Recast Type: n" when it has one.
                 std::uint32_t s = e.recast_delay();
                 std::string t = s >= 60 ? std::format("{}m {}s", s / 60, s % 60) : std::format("{}s", s);
-                std::string line = label(str_args(ctx, 0x2412, {t}));
+                std::string line = recast(str_args(ctx, 0x2412, {t}));
                 if (e.recast_type() != -1)
-                    line += ", " + label(str_args(ctx, 0x2417, {std::to_string(e.recast_type())}));
+                    line += ", " + recast(str_args(ctx, 0x2417, {std::to_string(e.recast_type())}));
                 out += line + "<BR>";
             }
         }
@@ -309,8 +311,8 @@ std::string spell_effect_text(const net::Item& item, const ItemDisplayContext& c
             const auto& x = item.effects[static_cast<std::size_t>(kind)];
             if (!x.displayable()) return;
             const SpellData* s = effect_spell(x, ctx.spells);
-            if (suffix) out += label(str_args(ctx, 0xbdc, {name_of(x, s), str(ctx, fmt)})) + "<BR>";
-            else out += label(str_args(ctx, fmt, {name_of(x, s)})) + "<BR>";
+            if (suffix) out += effect(str_args(ctx, 0xbdc, {name_of(x, s), str(ctx, fmt)})) + "<BR>";
+            else out += effect(str_args(ctx, fmt, {name_of(x, s)})) + "<BR>";
             if (s && ctx.show_spell_descriptions) described.push_back({x, *s, kind});
         };
         line(net::kEffectProc, 0xbd5, true);   // Effect: name (Combat)
@@ -319,11 +321,11 @@ std::string spell_effect_text(const net::Item& item, const ItemDisplayContext& c
         // ProcLevel2 / MacroQuest's RequiredLevel; EQEmu fires no proc below it), red when the player is below it.
         if (const auto& p = item.effects[net::kEffectProc]; ctx.show_extended_spell_data && p.displayable()) {
             if (const auto rate = static_cast<std::int32_t>(p.proc_rate()); rate != 0)
-                out += stml_label_line("Proc Rate:", std::format("{:+}%", rate)) + "<BR>";
+                out += stml_label_line("Proc Rate:", std::format("{:+}%", rate), 0, ctx.slot_colors.label) + "<BR>";
             if (p.level2 > 0) {
                 const std::string level = std::format("{}", p.level2);
                 out += (ctx.player_level < p.level2 ? stml_colored(kRed, "Proc Required Level: " + level)
-                                                    : stml_label_line("Proc Required Level:", level)) + "<BR>";
+                                                    : stml_label_line("Proc Required Level:", level, 0, ctx.slot_colors.label)) + "<BR>";
             }
         }
         line(net::kEffectWorn, 0xbd8, true);   // Effect: name (Worn)
@@ -361,8 +363,8 @@ std::string bane_body_name(const ItemDisplayContext& ctx, std::uint32_t set_id) 
 // ItemDisplay_BuildBaneDamageText @0x69d420 (the item, then its augments).
 std::string bane_text(const net::Item& item, const ItemDisplayContext& ctx, bool recurse) {
     std::string out;
-    // Hailstone (Spell Slot Details): the label in teal (game/spell_slot_colors.h).
-    auto label = [&](std::string line) { return ctx.show_extended_spell_data ? stml_leading_label(line) : line; };
+    // Hailstone: the label in the label colour (game/spell_slot_colors.h), with Spell Slot Details off too.
+    auto label = [&](const std::string& line) { return stml_leading_label(line, ctx.slot_colors); };
     std::uint32_t race = item.bane_dmg_race, body = item.bane_dmg_body;
     std::int32_t amount = race ? static_cast<std::int32_t>(item.bane_dmg_race_amt) : item.bane_dmg_amt;
     if ((race || body) && amount > 0) {
@@ -396,7 +398,7 @@ std::string skill_mod_text(const net::Item& item, const ItemDisplayContext& ctx,
         } else {
             line = str_args(ctx, 0xbd1, {"INVALID SKILL", std::to_string(value)});
         }
-        out += ctx.show_extended_spell_data ? stml_leading_label(line) : line; // Spell Slot Details: a teal label
+        out += stml_leading_label(line, ctx.slot_colors); // Hailstone: a coloured label (game/spell_slot_colors.h)
         if (!line.empty()) out += "<BR>";
     }
     if (recurse)
@@ -442,7 +444,7 @@ std::string spell_details(const SpellData& spell, const ItemDisplayContext& ctx,
         const auto formatted = spell_description_text(spell, text, ctx.character, ctx.player_level, ctx.player_class);
         if (!formatted.empty()) {
             out = str_args(ctx, format_id, {formatted});
-            if (ctx.show_extended_spell_data) out = stml_leading_label(out); // "Spell Effect:" in teal
+            out = stml_label_rest(out, ctx.slot_colors.description, ctx.slot_colors); // Hailstone: the label and description coloured
             out += "<BR>";
         }
     }
@@ -450,7 +452,7 @@ std::string spell_details(const SpellData& spell, const ItemDisplayContext& ctx,
     // Slot lines in teal and gold, the duration in green (game/spell_slot_colors.h).
     for (const auto& line : generated_spell_details(spell, ctx, kind)) {
         const auto text = description_plaintext(line);
-        out += (line.starts_with("Slot ") ? stml_slot_line(text) : stml_colored(kSlotDurationColor, text)) + "<BR>";
+        out += (line.starts_with("Slot ") ? stml_slot_line(text, ctx.slot_colors) : stml_colored(ctx.slot_colors.duration, text)) + "<BR>";
     }
     return out;
 }
@@ -596,7 +598,7 @@ std::string effects_text(const net::Item& item, const ItemDisplayContext& ctx) {
         // measure of its speed for what it hits (lower is better).
         if (ctx.show_extended_spell_data && is_weapon(item) && item.delay > 0)
             d += stml_label_line("Delay/Damage Ratio:", std::format("{:.2f}", static_cast<double>(item.delay) /
-                                                                             static_cast<double>(item.damage))) + "<BR>";
+                                                                             static_cast<double>(item.damage)), 0, ctx.slot_colors.label) + "<BR>";
         for (const auto& [effect, spell, kind] : described) {
             const auto details = spell_details(spell, ctx, kind, 0x213b);
             if (details.empty()) continue;
@@ -604,7 +606,7 @@ std::string effects_text(const net::Item& item, const ItemDisplayContext& ctx) {
                  description_plaintext(effect.name.empty() ? spell.name : effect.name) + "</C><BR>";
             if (effect.level > 0) {
                 const auto level = str_args(ctx, 0x1aa4, {std::to_string(effect.level)});
-                d += (ctx.show_extended_spell_data ? stml_leading_label(level) : level) + "<BR>";
+                d += stml_leading_label(level, ctx.slot_colors) + "<BR>";
             }
             d += details;
         }

@@ -1441,6 +1441,18 @@ local function qolCheck(name, label, tooltip)
   end
 end
 
+-- The spell and item windows' colours: label, option, what it colours.
+local QOL_COLOURS = {
+  { "Label Colour", "qol_color_label", "labels such as Slot 1:, Range:, Effect: and Bane:" },
+  { "Number Colour", "qol_color_number", "the numbers in each effect slot line" },
+  { "Duration Colour", "qol_color_duration", "the spell's duration" },
+  { "Message Colour", "qol_color_message", "the cast on you, cast on others and wears off messages" },
+  { "Description Colour", "qol_color_description", "a spell's description after Spell Effect:" },
+  { "Recast Colour", "qol_color_recast", "an item's recast time and type and Spell Info's Recast" },
+  { "Effect Colour", "qol_color_effect", "the effect after Effect: and Focus Effect:" },
+  { "Slot Text Colour", "qol_color_slot_text", "the words of each effect slot line (its numbers take the Number Colour)" },
+}
+
 local function qolTab()
   section("NPCs", function()
     qolCheck("qol_npc_level", "NPC Level",
@@ -1451,6 +1463,33 @@ local function qolTab()
   section("Spells", function()
     qolCheck("show_extended_spell_data", "Spell Slot Details",
       "Hailstone: the Spell Info window and the books' spell details also show recovery and recast times, range, each effect slot and the landing and wear-off messages. Off, only what the original shows.")
+    -- The spell and item windows' colours (game/spell_slot_colors.h), with Spell Slot Details off too: ImGui's
+    -- colour editor per colour (a click on its swatch opens the picker); Default Colors puts all four back.
+    local canReset = true
+    for _, c in ipairs(QOL_COLOURS) do
+      local name = c[2]
+      local rgb = API.settings.Option(name)
+      if rgb then
+        canReset = canReset and canChange(name)
+        row(c[1], "Hailstone: the colour of " .. c[3] .. " in the spell and item windows.", function()
+          if not canChange(name) then ui.BeginDisabled() end
+          ui.SetNextItemWidth(220 * U)
+          local r, g, b, changed = ui.ColorEdit3("##" .. name, (rgb >> 16 & 0xff) / 255, (rgb >> 8 & 0xff) / 255, (rgb & 0xff) / 255)
+          if changed then
+            local function byte(v) return math.max(0, math.min(255, math.floor(v * 255 + 0.5))) end
+            setOption(name, byte(r) << 16 | byte(g) << 8 | byte(b))
+          end
+          if not canChange(name) then ui.EndDisabled() end
+        end, name)
+      end
+    end
+    row("", nil, function()
+      if not canReset then ui.BeginDisabled() end
+      if ui.Button("Default Colors##qol") and canReset then
+        for _, c in ipairs(QOL_COLOURS) do setOption(c[2], -1) end
+      end
+      if not canReset then ui.EndDisabled() end
+    end)
   end)
   section("Map", function()
     qolCheck("qol_map_npcs", "NPCs in Consider Colours",

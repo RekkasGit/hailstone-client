@@ -477,7 +477,7 @@ local PAGES = {
     -- map rows set /mapfilter's own filters (mq/map_filter.h).
     local rows = {}
     for _, o in ipairs({ { "NPC level", "qol_npc_level" }, { "NPC class", "qol_npc_class" },
-        { "Spell slot details", "show_extended_spell_data" },
+        { "Spell slot details", "show_extended_spell_data", colours = true },
         { "NPCs on the map in con colours", "qol_map_npcs" }, { "Line to your target on the map", "qol_map_target_line" },
         { "Click an NPC on the map to target", "qol_map_click_target" },
         { "Shift-click the map to walk there", "qol_map_shift_nav" } }) do
@@ -488,6 +488,23 @@ local PAGES = {
       if x then
         x.ext = true
         rows[#rows + 1] = x
+      end
+      -- The spell and item windows' colours under it (game/spell_slot_colors.h; with the switch off too): A opens
+      -- this pack's colour picker on one (the window's QolColor children, app/lua_ui_dialogs.cpp); the last row puts
+      -- all four back.
+      if o.colours then
+        for _, c in ipairs({ { "Label colour", "qol_color_label", "Label" }, { "Number colour", "qol_color_number", "Number" },
+            { "Duration colour", "qol_color_duration", "Duration" }, { "Message colour", "qol_color_message", "Message" },
+            { "Description colour", "qol_color_description", "Description" }, { "Recast colour", "qol_color_recast", "Recast" },
+            { "Effect colour", "qol_color_effect", "Effect" }, { "Slot text colour", "qol_color_slot_text", "SlotText" } }) do
+          local rgb = API.settings.Option(c[2])
+          if rgb then
+            rows[#rows + 1] = { "   " .. c[1], ("#%06X"):format(rgb), ext = true, option = c[2],
+              press = function() API.windows.ClickChild(OW, "QolColor" .. c[3]) end }
+          end
+        end
+        rows[#rows + 1] = { "   Default colours", "Press A", ext = true, key = "qol_color_default",
+          press = function() API.windows.ClickChild(OW, "QolColorDefault") end }
       end
     end
     if API.settings.Option("qol_map_held") == 1 then -- no arrows: a line to read

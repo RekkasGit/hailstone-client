@@ -2,6 +2,9 @@
 
 #include <array>
 #include <charconv>
+#include <cstdint>
+#include <format>
+#include <system_error>
 
 #include "core/config.h"
 #include "game/eq_names.h"
@@ -23,21 +26,60 @@ constexpr std::array<Switch, 4> kSwitches{{
     {"qol_map_shift_nav", "qol.map_shift_nav", &QolOptions::map_shift_nav},
 }};
 
+struct Colour {
+    std::string_view option;
+    std::string_view key;
+    std::uint32_t SpellSlotColors::*field;
+};
+
+constexpr std::array<Colour, 8> kColours{{
+    {"qol_color_label", "qol.color_label", &SpellSlotColors::label},
+    {"qol_color_number", "qol.color_number", &SpellSlotColors::number},
+    {"qol_color_duration", "qol.color_duration", &SpellSlotColors::duration},
+    {"qol_color_message", "qol.color_message", &SpellSlotColors::message},
+    {"qol_color_description", "qol.color_description", &SpellSlotColors::description},
+    {"qol_color_recast", "qol.color_recast", &SpellSlotColors::recast},
+    {"qol_color_effect", "qol.color_effect", &SpellSlotColors::effect},
+    {"qol_color_slot_text", "qol.color_slot_text", &SpellSlotColors::slot_text},
+}};
+
+constexpr std::uint32_t kOpaque = 0xff000000u;
+
+// "RRGGBB" (a leading '#' allowed): the colour, opaque; nullopt for anything else.
+std::optional<std::uint32_t> parse_rgb(std::string_view text) {
+    if (text.starts_with('#')) text.remove_prefix(1);
+    if (text.size() != 6) return std::nullopt;
+    std::uint32_t v = 0;
+    const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), v, 16);
+    if (ec != std::errc() || end != text.data() + text.size()) return std::nullopt;
+    return kOpaque | v;
+}
+
 } // namespace
 
 QolOptions load_qol_options(const Config& config) {
     QolOptions o;
     for (const auto& s : kSwitches) o.*s.field = config.get_bool(s.key, o.*s.field);
+    for (const auto& c : kColours)
+        if (auto v = parse_rgb(config.get_string(c.key, ""))) o.slot_colors.*c.field = *v;
     return o;
 }
 
 void store_qol_options(const QolOptions& o, Config& config) {
     for (const auto& s : kSwitches) config.set_bool(s.key, o.*s.field);
+    const SpellSlotColors defaults;
+    for (const auto& c : kColours) {
+        const std::uint32_t v = o.slot_colors.*c.field;
+        if (v == defaults.*c.field) config.erase(c.key);
+        else config.set(c.key, std::format("{:06X}", v & 0xffffffu));
+    }
 }
 
 std::optional<int> qol_option(const QolOptions& o, std::string_view name) {
     for (const auto& s : kSwitches)
         if (name == s.option) return o.*s.field ? 1 : 0;
+    for (const auto& c : kColours)
+        if (name == c.option) return static_cast<int>(o.slot_colors.*c.field & 0xffffffu);
     return std::nullopt;
 }
 
@@ -45,6 +87,12 @@ bool set_qol_option(QolOptions& o, std::string_view name, int value) {
     for (const auto& s : kSwitches) {
         if (name != s.option) continue;
         o.*s.field = value != 0;
+        return true;
+    }
+    for (const auto& c : kColours) {
+        if (name != c.option) continue;
+        o.slot_colors.*c.field =
+            value < 0 ? SpellSlotColors{}.*c.field : kOpaque | (static_cast<std::uint32_t>(value) & 0xffffffu);
         return true;
     }
     return false;
