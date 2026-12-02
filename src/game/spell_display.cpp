@@ -36,6 +36,24 @@ std::optional<double> damage_per_mana(const SpellData& spell, int level) {
     return static_cast<double>(damage) / static_cast<double>(spell.mana);
 }
 
+// The slot lines' context: values at the reader's level, RoF2 stacking, skill and faction names from the strings.
+SpellEffectTextContext effect_text_context(const SpellDisplayContext& ctx) {
+    SpellEffectTextContext effects;
+    effects.spells = ctx.spells;
+    effects.level = ctx.player_level > 0 ? ctx.player_level : effects.level; // values as at the reader's level
+    effects.rof2_stacking = true;
+    effects.skill_name = [&ctx](std::int32_t skill) {
+        if (!ctx.strings || skill < 0) return std::string();
+        const auto id = mechanics::skill_name_eqstr(static_cast<std::uint32_t>(skill));
+        return id != 0 && ctx.strings->has(id) ? ctx.strings->format(id, {}) : std::string();
+    };
+    effects.faction_name = [&ctx](std::int32_t faction) {
+        return ctx.db_string && faction >= 0 ? ctx.db_string(static_cast<std::uint32_t>(faction), eFactionName)
+                                             : std::string();
+    };
+    return effects;
+}
+
 // Hailstone extension (ShowExtendedSpellData, on by default): CSpellDisplayWnd::SetSpell shows only the duration,
 // level, skill, mana, cast time, timer index (0x317) and description (0x213b). These lines come after them.
 // The labels in teal and slot numbers in gold (game/spell_slot_colors.h).
@@ -57,19 +75,7 @@ std::string extended_spell_data(const SpellData& spell, const SpellDisplayContex
     if (const auto dpm = damage_per_mana(spell, ctx.player_level > 0 ? ctx.player_level : 1))
         line("Damage per Mana:", std::format("{:.2f}{}", *dpm, spell.ae_range > 0 ? " (per target)" : ""));
 
-    SpellEffectTextContext effects;
-    effects.spells = ctx.spells;
-    effects.level = ctx.player_level > 0 ? ctx.player_level : effects.level; // values as at the reader's level
-    effects.rof2_stacking = true;
-    effects.skill_name = [&ctx](std::int32_t skill) {
-        if (!ctx.strings || skill < 0) return std::string();
-        const auto id = mechanics::skill_name_eqstr(static_cast<std::uint32_t>(skill));
-        return id != 0 && ctx.strings->has(id) ? ctx.strings->format(id, {}) : std::string();
-    };
-    effects.faction_name = [&ctx](std::int32_t faction) {
-        return ctx.db_string && faction >= 0 ? ctx.db_string(static_cast<std::uint32_t>(faction), eFactionName)
-                                             : std::string();
-    };
+    const SpellEffectTextContext effects = effect_text_context(ctx);
     for (const auto& slot : spell_effect_lines(spell, effects)) text += stml_slot_line(escape_stml(slot), ctx.slot_colors) + "<BR>";
 
     if (!spell.cast_on_you.empty()) line("Cast on you:", escape_stml(spell.cast_on_you), ctx.slot_colors.message);
@@ -79,6 +85,15 @@ std::string extended_spell_data(const SpellData& spell, const SpellDisplayContex
 }
 
 } // namespace
+
+std::string spell_slot_stml(const SpellData& spell, const SpellDisplayContext& ctx) {
+    std::string out;
+    for (const auto& slot : spell_effect_lines(spell, effect_text_context(ctx))) {
+        if (!out.empty()) out += "<BR>";
+        out += stml_slot_line(escape_stml(slot), ctx.slot_colors);
+    }
+    return out;
+}
 
 std::string format_duration_hms(std::int32_t seconds) {
     std::int32_t h = seconds / 3600, m = (seconds % 3600) / 60, s = seconds % 60;

@@ -45,6 +45,7 @@ local QOL = { -- [qol]: the Options window's QoL tab features (docs/dev-ui.md "Q
   toggle("qol.npc_level", "NPC level", "on", "Show an NPC's level after its name: name plates, target window, map."),
   toggle("qol.npc_class", "NPC class", "on", "Show an NPC's class after its name: name plates, target window."),
   toggle("qol.spell_slot_details", "Spell slot details", "on", "Show recast, range and effect slots in Spell Info."),
+  toggle("qol.buff_slot_details", "Buff slot details", "on", "Show a buff or song's effect slots in its tooltip."),
   toggle("qol.map_npcs", "NPCs on the map", "on", "Allow the map's NPC marks (the NPC and NPCConColor filters)."),
   toggle("qol.map_target_line", "Line to the target", "on", "Allow the map's line to the target (the TargetLine filter)."),
   toggle("qol.map_click_target", "Click to target on the map", "on", "A click on an NPC's map mark targets it."),

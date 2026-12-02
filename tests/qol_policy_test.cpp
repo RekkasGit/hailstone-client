@@ -54,7 +54,7 @@ TEST_CASE("qol policy: every [qol] key has an option and the reverse") {
         plugin::Rules rules;
         rules.qol.*k.field = false;
         int blocked = 0;
-        for (auto option : {"qol_npc_level", "qol_npc_class", "show_extended_spell_data", "qol_map_npcs",
+        for (auto option : {"qol_npc_level", "qol_npc_class", "show_extended_spell_data", "qol_buff_slot_details", "qol_map_npcs",
                             "qol_map_target_line", "qol_map_click_target", "qol_map_shift_nav"})
             if (app::qol_allowed(&rules, option) == false) ++blocked;
         CAPTURE(k.key);

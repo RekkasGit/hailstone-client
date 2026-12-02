@@ -968,6 +968,9 @@ hides the book unless it was open before, mode 2 goes on, else the cast window r
   dword, signed) and required level ("Proc Required Level: 60", the effect's level2, EQEmu's ProcLevel2 and
   MacroQuest's RequiredLevel; red while the player is below it), and a weapon's delay over its damage
   ("Delay/Damage Ratio: 1.50"). A server's `[qol] spell_slot_details = off` turns all of it off.
+- Hailstone (QoL: Buff Slot Details, `qol_buff_slot_details`, on by default; `[qol] buff_slot_details`): a buff or
+  song's tooltip in the modern pack lists the spell's effect slots, coloured as above, with the values at the
+  player's level (the caster's level is not known for another's buff, as in Spell Info).
 - Hailstone: both windows colour these lines (game/spell_slot_colors.h; the original has no such colours). By default:
   labels ("Slot 1:", "Range:", "Proc Rate:") in soft teal `#6FC8C8`, each number in a slot line in gold
   `#E6C86E`, the duration in soft green `#8FD18F` and the landing and wear-off messages in pale yellow `#EDE3A6`.

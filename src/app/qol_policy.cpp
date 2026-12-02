@@ -12,10 +12,11 @@ struct Gate {
     bool plugin::QolRules::*rule;
 };
 
-constexpr std::array<Gate, 7> kGates{{
+constexpr std::array<Gate, 8> kGates{{
     {"qol_npc_level", &plugin::QolRules::npc_level},
     {"qol_npc_class", &plugin::QolRules::npc_class},
     {"show_extended_spell_data", &plugin::QolRules::spell_slot_details},
+    {"qol_buff_slot_details", &plugin::QolRules::buff_slot_details},
     {"qol_map_npcs", &plugin::QolRules::map_npcs},
     {"qol_map_target_line", &plugin::QolRules::map_target_line},
     {"qol_map_click_target", &plugin::QolRules::map_click_target},

@@ -789,6 +789,16 @@ TEST_CASE("Spell Slot Details: teal labels, gold slot numbers, a green duration,
     CHECK(text.find(gold + "20</C>") != std::string::npos);
     CHECK(text.find(teal + "Wears off:</C> " + yellow + "The ward fades.</C><BR>") != std::string::npos);
     CHECK(text.find(teal + "Cast:</C> 1.5 sec<BR>") != std::string::npos); // the original's lines: a teal label
+    // The slot lines alone (a buff tooltip's): coloured as above, joined by <BR>, nothing else.
+    const auto slots = game::spell_slot_stml(spell, ctx);
+    CHECK(slots.starts_with(teal + "Slot 1:</C>"));
+    CHECK(slots.find(gold + "20</C>") != std::string::npos);
+    CHECK(slots.find("Range") == std::string::npos);
+    CHECK(slots.find("Wears off") == std::string::npos);
+    CHECK(slots.find("<BR>") == std::string::npos); // one slot: no join
+    game::SpellData none = spell;
+    none.effect.fill(game::SPA_NOSPELL);
+    CHECK(game::spell_slot_stml(none, ctx).empty());
     // The player's colours (Options > QoL) replace the defaults.
     ctx.slot_colors.label = 0xff112233;
     ctx.slot_colors.number = 0xff445566;

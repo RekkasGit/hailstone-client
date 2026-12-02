@@ -37,6 +37,11 @@ struct SpellDisplay {
 
 SpellDisplay build_spell_display(const SpellData& spell, const SpellDisplayContext& ctx);
 
+// Hailstone (QoL: Buff Slot Details): the spell's effect slot lines alone, coloured as Spell Info's
+// (game/spell_slot_colors.h; values at ctx.player_level), joined by <BR>; empty without any. For a buff or song's
+// tooltip.
+std::string spell_slot_stml(const SpellData& spell, const SpellDisplayContext& ctx);
+
 // FormatDurationHMS @0x897a40: "%dh %dm %ds", "%dh %dm", "%dh %ds", "%dh", "%dm %ds", "%dm" or "%ds".
 std::string format_duration_hms(std::int32_t seconds);
 

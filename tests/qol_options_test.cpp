@@ -20,7 +20,8 @@ TEST_CASE("qol options: every switch is on by default") {
     CHECK(o.npc_class);
     CHECK(o.map_click_target);
     CHECK(o.map_shift_nav);
-    for (auto name : {"qol_npc_level", "qol_npc_class", "qol_map_click_target", "qol_map_shift_nav"})
+    CHECK(o.buff_slot_details);
+    for (auto name : {"qol_npc_level", "qol_npc_class", "qol_map_click_target", "qol_map_shift_nav", "qol_buff_slot_details"})
         CHECK(qol_option(o, name) == 1);
 }
 

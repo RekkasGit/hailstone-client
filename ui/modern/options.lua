@@ -1463,6 +1463,8 @@ local function qolTab()
   section("Spells", function()
     qolCheck("show_extended_spell_data", "Spell Slot Details",
       "Hailstone: the Spell Info window and the books' spell details also show recovery and recast times, range, each effect slot and the landing and wear-off messages. Off, only what the original shows.")
+    qolCheck("qol_buff_slot_details", "Buff Slot Details",
+      "Hailstone: a buff or song's tooltip also lists its effect slots, in the colours below, with the values at your level.")
     -- The spell and item windows' colours (game/spell_slot_colors.h), with Spell Slot Details off too: ImGui's
     -- colour editor per colour (a click on its swatch opens the picker); Default Colors puts all four back.
     local canReset = true

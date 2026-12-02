@@ -10,7 +10,7 @@ does not bypass a function's own caller, screen or server-state checks.
 `API.version`, `API.Supports(module[, member])` and `API.Describe([module[, member]])`
 provide contract version and structural discovery. They confer no permissions.
 
-Coverage: **388/388 method implementation links**, **256/388 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
+Coverage: **389/389 method implementation links**, **256/389 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
 
 Unresolved method implementations: none.
 Unresolved constant implementations: none.
@@ -539,6 +539,7 @@ called it, by priority and registration order.
 | `API.spells.SaveSet` | **See binding** | `hs.SaveSpellSet` · [source](../src/app/lua_ui_spellbook.cpp) | commands | closed |
 | `API.spells.Sets` | **See binding** | `hs.SpellSets` · [source](../src/app/lua_ui_spellbook.cpp) | none (outer gate) | closed |
 | `API.spells.Show` | **See binding** | `hs.ShowSpell` · [source](../src/app/lua_ui_spellbook.cpp) | commands | closed |
+| `API.spells.SlotLines` | **See binding** | `hs.SpellSlotLines` · [source](../src/app/lua_ui_spellbook.cpp) | none (outer gate) | closed |
 
 ## tasks
 

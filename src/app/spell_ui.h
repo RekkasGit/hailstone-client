@@ -50,6 +50,9 @@ DescriptionPlayer description_player(const net::GameConnection& conn, const game
 game::SpellDisplay spell_display(const game::SpellData& spell, const net::GameConnection& conn,
                                  const game::mechanics::Character* character, bool extended,
                                  const game::SpellSlotColors& colors = {});
+// Buff Slot Details (QoL): the spell's effect slot lines alone, coloured (game::spell_slot_stml), at the player's level.
+std::string spell_slot_text(const game::SpellData& spell, const net::GameConnection& conn,
+                            const game::SpellSlotColors& colors);
 // Spell Slot Details' colours as the player set them (Options > QoL: qol_color_*, through hs.Option's reader); the
 // defaults without one.
 game::SpellSlotColors spell_slot_colors(const std::function<int(std::string_view option)>& get_option);

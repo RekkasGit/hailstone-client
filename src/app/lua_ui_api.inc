@@ -426,6 +426,7 @@ UI_METHOD("MemorizeSpellSet", "spells", "MemorizeSet", kCapActions)
 UI_METHOD("SaveSpellSet", "spells", "SaveSet", kCapCommands)
 UI_METHOD("SpellSets", "spells", "Sets", 0)
 UI_METHOD("ShowSpell", "spells", "Show", kCapCommands)
+UI_METHOD("SpellSlotLines", "spells", "SlotLines", 0)
 
 // tasks
 UI_METHOD("Tasks", "tasks", "List", 0)

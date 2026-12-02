@@ -535,6 +535,14 @@ needs a new major and an explicit migration.
 The API version is independent of the Hailstone release and the plugin SDK ABI, and describes host support, not a
 server's. Flat `hs` bindings use the same guarded closures as the namespaced methods.
 
+API 1.15 adds, for the QoL tab's Buff Slot Details (docs/dev-ui.md "QoL tab"):
+
+- `hs.UI.spells.SlotLines(id [, known])` (flat `hs.SpellSlotLines`): `rev, stml`: the spell's effect slot lines alone,
+  coloured as Spell Info's (the QoL tab's colours), joined by `<BR>` (`""` for none), at the player's level. `rev`
+  changes when the lines do; pass the last one back as `known` and only `rev` comes back while nothing changed, so a
+  tooltip asking every frame builds and allocates nothing. nil while `qol_buff_slot_details` is off (or the server's
+  `[qol] buff_slot_details` turns it off) or for an unknown spell.
+
 API 1.14 adds, for the QoL tab's map clicks (docs/dev-ui.md "QoL tab"):
 
 - `hs.UI.map.NpcAt(x, y, minimap [, radius])` (flat `hs.MapNpcAt`): the spawn id of the living NPC whose mark the zone

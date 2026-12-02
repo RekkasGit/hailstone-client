@@ -99,6 +99,17 @@ game::SpellDisplay spell_display(const game::SpellData& spell, const net::GameCo
     return game::build_spell_display(spell, ctx);
 }
 
+std::string spell_slot_text(const game::SpellData& spell, const net::GameConnection& conn,
+                            const game::SpellSlotColors& colors) {
+    game::SpellDisplayContext ctx;
+    ctx.strings = &conn.strings();
+    ctx.player_level = conn.player_status().level;
+    ctx.db_string = [&conn](std::uint32_t id, std::uint32_t type) { return conn.strings().db_string(id, type); };
+    ctx.spells = &conn.spell_table();
+    ctx.slot_colors = colors;
+    return game::spell_slot_stml(spell, ctx);
+}
+
 game::SpellSlotColors spell_slot_colors(const std::function<int(std::string_view option)>& get_option) {
     game::SpellSlotColors c;
     if (!get_option) return c;

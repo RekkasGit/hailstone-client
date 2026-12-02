@@ -19,11 +19,12 @@ struct Switch {
     bool QolOptions::*field;
 };
 
-constexpr std::array<Switch, 4> kSwitches{{
+constexpr std::array<Switch, 5> kSwitches{{
     {"qol_npc_level", "qol.npc_level", &QolOptions::npc_level},
     {"qol_npc_class", "qol.npc_class", &QolOptions::npc_class},
     {"qol_map_click_target", "qol.map_click_target", &QolOptions::map_click_target},
     {"qol_map_shift_nav", "qol.map_shift_nav", &QolOptions::map_shift_nav},
+    {"qol_buff_slot_details", "qol.buff_slot_details", &QolOptions::buff_slot_details},
 }};
 
 struct Colour {

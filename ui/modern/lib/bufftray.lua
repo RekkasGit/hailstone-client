@@ -5,6 +5,7 @@ local API = hs.UI
 local hud = dofile("lib/hud.lua")
 local buffmenu = dofile("lib/buffmenu.lua")
 local Config = dofile("lib/buffconfig.lua")
+local stml = dofile("lib/stml.lua")
 local T, C = hud.T, hud.T.color
 
 local tray = {}
@@ -668,6 +669,33 @@ local function drawIcon(b, parts, c, s, x, y, icon, warning, ring, d)
   end
 end
 
+-- QoL Buff Slot Details: the hovered buff's effect slot lines under its tooltip (hs.SpellSlotLines, coloured as
+-- Spell Info's). The text comes only when it changed (a new spell, level or colour) and is parsed once then; a frame
+-- on the same buff asks for one number and draws the kept pieces (stml.DrawLine keeps their wrap). nil: the option
+-- is off or the server turns it off. At most SLOT_LINES_MAX spells are kept; past that the cache starts again.
+local SLOT_LINES_MAX = 32
+local slotLines, slotLinesCount = {}, 0
+local function drawSlotLines(spell, s)
+  local entry = slotLines[spell]
+  local rev, text = API.spells.SlotLines(spell, entry and entry.rev)
+  if not rev then return end
+  if text then
+    if not entry then
+      if slotLinesCount >= SLOT_LINES_MAX then slotLines, slotLinesCount = {}, 0 end
+      entry = {}
+      slotLines[spell] = entry
+      slotLinesCount = slotLinesCount + 1
+    end
+    entry.rev, entry.lines = rev, stml.Lines(text)
+  end
+  local lines = entry and entry.lines
+  if not lines or #lines == 0 then return end
+  ui.Separator()
+  local fw, fh = ui.CalcTextSize("Wg il") -- (the font, for the kept wraps)
+  local key, width = fw * 4096 + fh, 380 * s
+  for i = 1, #lines do stml.DrawLine(lines[i], width, nil, key) end
+end
+
 local function drawCell(b, c, g, x, y, w, h, s, sampleFill, interactive, d)
   if b.empty and c.legacy and c.layout == "grid" and not c.names and not c.slotNumbers then return end
   local timed = not b.empty and isTimed(b)
@@ -745,6 +773,7 @@ local function drawCell(b, c, g, x, y, w, h, s, sampleFill, interactive, d)
       end
       ui.TextColored(ring[1], ring[2], ring[3], 1, name)
       ui.TextDisabled(T.LongDuration(b.ms))
+      if b.spell then drawSlotLines(b.spell, s) end
       ui.TextDisabled(buffmenu.Hint(MENU))
       ui.EndTooltip()
     end

@@ -24,16 +24,18 @@ struct QolOptions {
     bool npc_class = true;        // an NPC's class tag (playable classes only) on its name plate and in the target window
     bool map_click_target = true; // a click on an NPC's map mark targets it
     bool map_shift_nav = true;    // Shift + click on the map walks there (the navigator)
+    bool buff_slot_details = true; // a buff or song tooltip's effect slots (the modern pack's buff trays)
     SpellSlotColors slot_colors;  // Spell Slot Details' colours (game/spell_slot_colors.h)
 };
 
-// hailstone.ini qol.npc_level, qol.npc_class, qol.map_click_target, qol.map_shift_nav; the colours as RRGGBB in
+// hailstone.ini qol.npc_level, qol.npc_class, qol.map_click_target, qol.map_shift_nav, qol.buff_slot_details; the colours as RRGGBB in
 // qol.color_label, _number, _duration, _message, _description, _recast, _effect and _slot_text, written only when not
 // the default.
 QolOptions load_qol_options(const Config& config);
 void store_qol_options(const QolOptions& options, Config& config);
 
-// The options (hs.Option / hs.SetOption): qol_npc_level, qol_npc_class, qol_map_click_target, qol_map_shift_nav, each
+// The options (hs.Option / hs.SetOption): qol_npc_level, qol_npc_class, qol_map_click_target, qol_map_shift_nav,
+// qol_buff_slot_details, each
 // 0 / 1; qol_color_label, _number, _duration, _message, _description, _recast, _effect, _slot_text, each 0xRRGGBB
 // (set -1 for the default again). nullopt / false for another name.
 std::optional<int> qol_option(const QolOptions& options, std::string_view name);

@@ -2,7 +2,7 @@
 
 // The server's [qol] over the Options window's QoL tab (plugin::QolRules; docs/dev-ui.md "QoL tab"), as Fast Camp's
 // rule is over its option (app/fast_camp_option.h). For qol_npc_level, qol_npc_class, show_extended_spell_data,
-// qol_map_npcs, qol_map_target_line, qol_map_click_target and qol_map_shift_nav:
+// qol_buff_slot_details, qol_map_npcs, qol_map_target_line, qol_map_click_target and qol_map_shift_nav:
 //   <option>          reads 0 while the server turns its feature off; setting it then leaves the saved choice alone,
 //                     so it returns on another server
 //   <option>_blocked  read only: 1 while the server turns it off
