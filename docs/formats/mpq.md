@@ -93,10 +93,12 @@ does with such a file is not known (docs/unknowns.md).
 ## Limits on damaged archives
 
 Hailstone checks a value before it allocates for it. It refuses tables of more than 2^22 entries, sector shifts above
-15, files above 1 GiB, and a hash table that is not a power of two. It also refuses a compressed single-unit file
-whose size is more than 4096 times its stored bytes. A sectored file grows only as its sectors are read, so a
-damaged size cannot make it allocate a gigabyte. Anything that would read past the archive's end throws an `MpqError`
-that names the archive and the file.
+15, files above 1 GiB, and a hash table that is not a power of two. A compressed unit is unpacked into a buffer of
+the size it declares, so that size is checked against its stored bytes first: a zlib unit may declare at most 1040
+times them (zlib cannot pack more than 1032:1), a bzip2 one 4096 times. A sectored file in all, and a version 4
+header's compressed table, may declare at most 4096 times their stored bytes. Both tables are checked against the
+archive's size before either is read. Anything that would read past the archive's end throws an `MpqError` that
+names the archive and the file.
 
 ## Archive order
 

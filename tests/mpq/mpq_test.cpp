@@ -7,10 +7,12 @@
 #include <algorithm>
 #include <functional>
 #include <random>
+#include <span>
 #include <string>
 
 #include "assets/mpq/mpq.h"
 #include "assets/mpq/mpq_crypt.h"
+#include "fuzz_support.h"
 #include "mpq/mpq_writer.h"
 
 using namespace hailstone;
@@ -209,6 +211,109 @@ TEST_CASE("MPQ: what is not supported is refused, saying what it is") {
     mpq_patch_u32(bad, 16, 0x7fffffff); // the hash table past the end
     CHECK(contains(error_of([&] { (void)MpqArchive::from_memory(bad); }), "past the end"));
     CHECK(contains(error_of([] { (void)MpqArchive::from_memory(incompressible(4096, 9)); }), "no MPQ header"));
+}
+
+namespace {
+
+// The block table of an archive made by make_mpq (its header at 0), decrypted, as `edit` changes it.
+template <class Edit>
+void with_block_table(std::vector<std::byte>& archive, Edit edit) {
+    ByteReader h(archive);
+    h.seek(20);
+    const std::size_t at = h.le<std::uint32_t>();
+    h.seek(28);
+    const std::size_t blocks = h.le<std::uint32_t>();
+    const auto table = std::span(archive).subspan(at, blocks * 16);
+    const std::uint32_t key = mpq_hash("(block table)", MpqHash::FileKey);
+    mpq_decrypt(table, key);
+    edit(table);
+    mpq_encrypt(table, key);
+}
+
+// Block `i`'s stored size, and its unpacked size rewritten.
+std::uint32_t block_packed_size(std::vector<std::byte> archive, std::size_t i) {
+    std::uint32_t packed = 0;
+    with_block_table(archive, [&](std::span<std::byte> t) {
+        ByteReader e(t.subspan(i * 16 + 4, 4));
+        packed = e.le<std::uint32_t>();
+    });
+    return packed;
+}
+void set_file_size(std::vector<std::byte>& archive, std::size_t i, std::uint32_t size) {
+    with_block_table(archive, [&](std::span<std::byte> t) {
+        for (std::size_t k = 0; k < 4; ++k) t[i * 16 + 8 + k] = static_cast<std::byte>((size >> (8 * k)) & 0xff);
+    });
+}
+
+} // namespace
+
+TEST_CASE("MPQ: a file that declares more than its stored bytes can hold is refused before it is unpacked") {
+    auto refusal = [](const std::vector<std::byte>& archive) {
+        return error_of([&] { (void)MpqArchive::from_memory(archive).read("a.txt"); });
+    };
+    // zlib cannot pack more than 1032:1: a single unit declaring more is refused, one under it is read and found
+    // short.
+    MpqTestFile zlib{"a.txt", compressible(4000), MpqPack::Zlib};
+    zlib.single_unit = true;
+    const auto zlib_archive = make_mpq({zlib});
+    const std::uint32_t zlib_packed = block_packed_size(zlib_archive, 0);
+    auto bad = zlib_archive;
+    set_file_size(bad, 0, zlib_packed * 1041);
+    CHECK(contains(refusal(bad), "implausible compression ratio"));
+    bad = zlib_archive;
+    set_file_size(bad, 0, zlib_packed * 1000);
+    CHECK(contains(refusal(bad), "zlib data did not inflate"));
+    // bzip2 may pack more: up to 4096:1.
+    MpqTestFile bzip{"a.txt", compressible(4000), MpqPack::Bzip2};
+    bzip.single_unit = true;
+    const auto bzip_archive = make_mpq({bzip});
+    const std::uint32_t bzip_packed = block_packed_size(bzip_archive, 0);
+    bad = bzip_archive;
+    set_file_size(bad, 0, bzip_packed * 2000);
+    CHECK(contains(refusal(bad), "bzip2 data did not decompress"));
+    set_file_size(bad, 0, bzip_packed * 4097);
+    CHECK(contains(refusal(bad), "implausible compression ratio"));
+    // A sectored file, in all: its sectors may not declare more than 4096 times the block's bytes.
+    MpqTestFile sectored{"a.txt", compressible(4000), MpqPack::Bzip2};
+    const auto sectored_archive = make_mpq({sectored});
+    REQUIRE(MpqArchive::from_memory(sectored_archive).read("a.txt") == sectored.data);
+    const std::uint32_t sectored_packed = block_packed_size(sectored_archive, 0);
+    bad = sectored_archive;
+    set_file_size(bad, 0, sectored_packed * 4097);
+    CHECK(contains(refusal(bad), "implausible compression ratio"));
+    bad = sectored_archive;
+    set_file_size(bad, 0, sectored_packed * 4000);
+    CHECK_FALSE(contains(refusal(bad), "implausible compression ratio"));
+}
+
+TEST_CASE("MPQ: a version 4 header's compressed tables are checked against the archive before either is unpacked") {
+    // A 208-byte version 4 header, tables of 2^22 entries (64 MiB each) stored compressed in 64 bytes each.
+    std::vector<std::byte> archive(512);
+    mpq_patch_u32(archive, 0, 0x1A51504D);
+    mpq_patch_u32(archive, 4, 208);
+    mpq_patch_u32(archive, 8, 512);
+    mpq_patch_u32(archive, 12, 3 | (3u << 16)); // format version 4, 4 KiB sectors
+    mpq_patch_u32(archive, 16, 256);            // the hash table
+    mpq_patch_u32(archive, 20, 384);            // the block table
+    mpq_patch_u32(archive, 24, 1u << 22);
+    mpq_patch_u32(archive, 28, 1u << 22);
+    mpq_patch_u32(archive, 68, 64); // the stored sizes, 64-bit
+    mpq_patch_u32(archive, 76, 64);
+    for (std::size_t at : {256u, 384u}) archive[at] = std::byte{0x02}; // zlib, of what is not zlib data
+    fuzz::reset_largest_allocation();
+    fuzz::arm_allocation_guard(true);
+    const std::string error = error_of([&] { (void)MpqArchive::from_memory(archive); });
+    fuzz::arm_allocation_guard(false);
+    CHECK_MESSAGE(contains(error, "hash table: implausible compression ratio"), error);
+    CHECK(fuzz::largest_allocation() < (1u << 20));
+    // The block table alone too, the hash table small enough.
+    mpq_patch_u32(archive, 24, 16);
+    mpq_patch_u32(archive, 68, 256);
+    CHECK(contains(error_of([&] { (void)MpqArchive::from_memory(archive); }), "block table: implausible"));
+    // A table past the archive's end, before anything is read.
+    mpq_patch_u32(archive, 24, 1u << 10);
+    mpq_patch_u32(archive, 68, 0);
+    CHECK(contains(error_of([&] { (void)MpqArchive::from_memory(archive); }), "hash table: past the end"));
 }
 
 TEST_CASE("MPQ: damaged archives throw, never crash (run it under HAILSTONE_SANITIZE)") {

@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
+#include <tuple>
 
 #include <zlib.h>
 
@@ -47,10 +49,14 @@ constexpr std::uint8_t kCompressBzip2 = 0x10;
 constexpr std::size_t kMaxTableEntries = std::size_t{1} << 22;
 constexpr std::uint16_t kMaxSectorShift = 15;
 constexpr std::uint32_t kMaxFileSize = 1u << 30;
-// A compressed single-unit file is decompressed into a buffer of its declared size: one that declares more than
-// this many times its stored bytes is refused, so a few damaged bytes cannot ask for a gigabyte. zlib's own limit is
-// about 1032:1; sectors need no such rule, as each sector's output is at most a sector.
-constexpr std::uint64_t kMaxSingleUnitRatio = 4096;
+// A compressed unit is decompressed into a buffer of its declared size, so the size is checked against the stored
+// bytes first, and a few damaged bytes cannot ask for a gigabyte. zlib cannot pack more than 1032:1 (deflate's longest
+// match, 258 bytes, in under two bits), so a zlib unit that declares more than 1040 times its bytes is damaged.
+// bzip2 can pack far more; 4096:1 is the rule for it, for a compressed table, and for a sectored file in all (whose
+// sectors, each at most a sector, could each declare as much). No file of the reference folders comes near it
+// (docs/m2-models.md "Checked against").
+constexpr std::uint64_t kMaxZlibRatio = 1040;
+constexpr std::uint64_t kMaxRatio = 4096;
 
 std::string compression_names(std::uint8_t mask) {
     struct Name {
@@ -92,6 +98,12 @@ void inflate_exact(std::span<const std::byte> in, std::span<std::byte> out) {
     const std::size_t produced = out.size() - (z.next_out == reinterpret_cast<Bytef*>(&spare) ? 0 : z.avail_out);
     inflateEnd(&z);
     if (r != Z_STREAM_END || produced != out.size()) throw MpqError("zlib data did not inflate to its declared size");
+}
+
+// Whether `stored` bytes may hold `size` decompressed, for the unit's compression (its first byte) when known.
+bool plausible_ratio(std::uint64_t stored, std::uint64_t size, std::optional<std::uint8_t> mask = std::nullopt) {
+    const std::uint64_t ratio = mask == kCompressZlib ? kMaxZlibRatio : kMaxRatio;
+    return size <= stored * ratio;
 }
 
 void bunzip_exact(std::span<const std::byte> in, std::span<std::byte> out) {
@@ -196,6 +208,8 @@ std::vector<std::byte> MpqArchive::read_table(std::uint64_t position, std::uint6
     mpq_decrypt(table, key);
     if (stored == expected) return table;
     // Version 4 may store a table compressed: decrypted first, then decompressed.
+    if (!plausible_ratio(stored, expected, std::to_integer<std::uint8_t>(table[0])))
+        throw MpqError(where({}) + what + ": implausible compression ratio");
     std::vector<std::byte> full(static_cast<std::size_t>(expected));
     try {
         decompress(table, full);
@@ -267,6 +281,19 @@ void MpqArchive::read_header_and_tables() {
         throw MpqError(where({}) + "table size out of range");
     // A lookup wraps with a mask, as the original's does: a hash table is a power of two.
     if ((hash_count & (hash_count - 1)) != 0) throw MpqError(where({}) + "hash table size is not a power of two");
+
+    // Both tables checked against the archive before either is read: a compressed one (version 4) is decompressed
+    // into a buffer of its entries' size, up to 64 MiB each, which its stored bytes must be able to hold.
+    for (const auto& [position, stored, entries, what] :
+         {std::tuple{hash_pos, hash_stored, hash_count, "hash table"},
+          std::tuple{block_pos, block_stored, block_count, "block table"}}) {
+        const std::uint64_t expected = std::uint64_t{entries} * 16;
+        const std::uint64_t in_file = (stored == 0 || stored > expected) ? expected : stored;
+        if (header_offset_ + position > total || in_file > total - header_offset_ - position)
+            throw MpqError(where({}) + what + ": past the end of the archive");
+        if (in_file < expected && !plausible_ratio(in_file, expected))
+            throw MpqError(where({}) + what + ": implausible compression ratio");
+    }
 
     const auto hashes = read_table(hash_pos, hash_stored, hash_count, mpq_hash("(hash table)", MpqHash::FileKey),
                                    "hash table");
@@ -357,7 +384,8 @@ std::vector<std::byte> MpqArchive::read_block(const Block& block, std::string_vi
             auto data = copy(start, block.packed_size);
             if (encrypted) mpq_decrypt(data, key);
             if (compressed && block.packed_size < block.file_size) {
-                if (block.file_size > std::uint64_t{block.packed_size} * kMaxSingleUnitRatio)
+                const auto mask = data.empty() ? std::optional<std::uint8_t>{} : std::to_integer<std::uint8_t>(data[0]);
+                if (!plausible_ratio(block.packed_size, block.file_size, mask))
                     throw MpqError("implausible compression ratio");
                 std::vector<std::byte> out(block.file_size);
                 decompress(data, out);
@@ -382,6 +410,8 @@ std::vector<std::byte> MpqArchive::read_block(const Block& block, std::string_vi
             return data;
         }
 
+        // Each sector grows the file only as it is read, but its stored bytes must still hold the file in all.
+        if (!plausible_ratio(block.packed_size, block.file_size)) throw MpqError("implausible compression ratio");
         // The sector offset table: one offset per sector and the end, and one more with checksums (not checked).
         const std::size_t extra = (block.flags & kFileSectorCrc) ? 2 : 1;
         if (block.packed_size < 4) throw MpqError("sector table larger than the block");
