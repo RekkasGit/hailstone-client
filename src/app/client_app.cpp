@@ -22,12 +22,15 @@ namespace {
 // How long --bench waits for its /camp desktop (30 s for a player, at once for a GM) before it quits regardless.
 constexpr double kBenchCampSeconds = 60.0;
 
+enum class HudPaintReason { FreeRunning, Deadline, Cache, Window, Cursor, Input, GameRequest, Count };
+
 struct UiBenchSample {
     bool repaint = false;
     bool reused = false;
     double lua_ms = 0.0, record_ms = 0.0;
     std::size_t lua_bytes = 0;
     std::optional<float> gpu_ms;
+    HudPaintReason reason = HudPaintReason::FreeRunning;
 };
 
 struct UiBenchTotals {
@@ -35,9 +38,11 @@ struct UiBenchTotals {
     double lua_ms = 0.0, record_ms = 0.0, lua_bytes = 0.0;
     double gpu_ms = 0.0;
     int gpu_samples = 0;
+    std::array<int, static_cast<std::size_t>(HudPaintReason::Count)> reasons{};
 
     void add(const UiBenchSample& frame) {
         paints += frame.repaint;
+        if (frame.repaint) ++reasons[static_cast<std::size_t>(frame.reason)];
         reuses += frame.reused;
         lua_ms += frame.lua_ms;
         record_ms += frame.record_ms;
@@ -48,6 +53,24 @@ struct UiBenchTotals {
         }
     }
 };
+
+struct BenchGpuPass {
+    const char* name;
+    double ms = 0.0;
+    int samples = 0;
+};
+
+void add_bench_gpu_passes(std::vector<BenchGpuPass>& totals, std::span<const render::GpuSection> frame) {
+    for (const auto& section : frame) {
+        auto pass = std::ranges::find(totals, section.name, &BenchGpuPass::name);
+        if (pass == totals.end()) {
+            totals.push_back({section.name, section.ms, 1});
+        } else {
+            pass->ms += section.ms;
+            ++pass->samples;
+        }
+    }
+}
 } // namespace
 
 int ClientApp::run() {
@@ -84,6 +107,8 @@ int ClientApp::run() {
     UiBenchSample bench_ui_frame;
     UiBenchTotals bench_ui;
     std::uint64_t bench_gpu_serial = 0;
+    std::vector<render::GpuSection> bench_gpu_frame;
+    std::vector<BenchGpuPass> bench_gpu_passes;
     ui::RefreshSchedule hud_schedule;
     bool refresh_unsubmitted = false;
     for (int frame = 0; !quit_ && window_.poll_events(); ++frame) {
@@ -138,9 +163,16 @@ int ClientApp::run() {
         const bool finished_bench = !bench_left_at &&
             bench.add(screen_ == Screen::InGame && player_ready_ && !zone_settling(), t, frame_ms);
         const auto bench_count = bench.times().size();
-        if (bench_count < before_bench) bench_ui = {};
-        if (bench_count > before_bench) bench_ui.add(bench_ui_frame);
+        if (bench_count < before_bench) {
+            bench_ui = {};
+            bench_gpu_passes.clear();
+        }
+        if (bench_count > before_bench) {
+            bench_ui.add(bench_ui_frame);
+            add_bench_gpu_passes(bench_gpu_passes, bench_gpu_frame);
+        }
         bench_ui_frame = {};
+        bench_gpu_frame.clear();
         if (finished_bench) {
             const std::string zone = conn_ ? conn_->world().zone_short_name : std::string();
             log::info("{}", bench_line(zone, bench_stats(bench.times()), bench_memory(vk_)));
@@ -150,6 +182,11 @@ int ClientApp::run() {
                       ui_refresh_fps_, bench_ui.paints, bench_ui.reuses, bench_ui.lua_ms / count,
                       bench_ui.record_ms / count, bench_ui.lua_bytes / count,
                       bench_ui.gpu_ms / std::max(1, bench_ui.gpu_samples), bench_ui.gpu_samples);
+            for (const auto& pass : bench_gpu_passes)
+                log::info("bench-gpu: mean_ms={:.5f} samples={} pass={}", pass.ms / pass.samples, pass.samples, pass.name);
+            const auto& reasons = bench_ui.reasons;
+            log::info("bench-hud: free_running={} deadline={} cache={} window={} cursor={} input={} game_request={}",
+                      reasons[0], reasons[1], reasons[2], reasons[3], reasons[4], reasons[5], reasons[6]);
             log_memory("bench", true);
             bench_left_at = t;
             window_close_request();
@@ -251,10 +288,15 @@ int ClientApp::run() {
                                      std::ranges::any_of(pad.released, std::identity{});
             const bool dragging = ui_host_.cursor_button || ui_host_.cursor_spell || conn_->inventory().cursor() ||
                 std::ranges::any_of(conn_->cursor_coins(), [](std::uint32_t amount) { return amount != 0; });
-            draw_hud = hud_schedule.due(now, ui_refresh_fps_,
-                !vk_.hud_cache_valid() || vk_.hud_cache_refresh_pending() || refresh_unsubmitted ||
-                ui_host_.close_top_window || width != size.width || height != size.height ||
-                dragging || pad_changed || ui_.needs_refresh(mouse_look_.active));
+            auto reason = HudPaintReason::Deadline;
+            if (!vk_.hud_cache_valid() || refresh_unsubmitted) reason = HudPaintReason::Cache;
+            else if (vk_.hud_cache_refresh_pending() || width != size.width || height != size.height)
+                reason = HudPaintReason::Window;
+            else if (dragging) reason = HudPaintReason::Cursor;
+            else if (ui_host_.close_top_window) reason = HudPaintReason::GameRequest;
+            else if (pad_changed || ui_.needs_refresh(mouse_look_.active)) reason = HudPaintReason::Input;
+            draw_hud = hud_schedule.due(now, ui_refresh_fps_, reason != HudPaintReason::Deadline);
+            bench_ui_frame.reason = reason;
         } else {
             hud_schedule.reset();
             vk_.invalidate_hud_cache();
@@ -334,6 +376,7 @@ int ClientApp::run() {
         AbilityView ability;
         if (ui_.visible() && screen_ == Screen::InGame && conn_ && update_in_game_ui(ability) && !draw_hud) {
             draw_hud = true;
+            bench_ui_frame.reason = HudPaintReason::GameRequest;
             ui_.new_frame();
         }
         update_lap.mark("in-game UI state");
@@ -555,7 +598,9 @@ int ClientApp::run() {
         if (opts_.bench_frames && vk_.gpu_sections_serial() != bench_gpu_serial) {
             bench_gpu_serial = vk_.gpu_sections_serial();
             // GPU timestamps arrive after the frame slot's fence, a few frames behind CPU samples.
-            for (const auto& section : vk_.gpu_sections())
+            const auto sections = vk_.gpu_sections();
+            bench_gpu_frame.assign(sections.begin(), sections.end());
+            for (const auto& section : sections)
                 if (std::string_view(section.name) == "UI") bench_ui_frame.gpu_ms = section.ms;
         }
         ui_.start_live_overlays(cached_hud);
@@ -1079,7 +1124,7 @@ int ClientApp::run() {
             if (modern || (in_game && (target_ring_shown() || iso_marker_shown() || (iso() && iso_hover_.shown)))) {
                 rec.flush(*f); // the opaque world, before its copies are taken
                 lap.mark("scene record (opaque)");
-                vk_.begin_translucent(*f);
+                vk_.begin_translucent(*f, modern && zone_renderer_ && zone_renderer_->water_in_view(vp));
             }
             if (flora_renderer_ && grass_)
                 rec.add(*f, flora_renderer_.get(), [&](const render::FrameInfo& fr) {

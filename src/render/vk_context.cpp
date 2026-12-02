@@ -1124,6 +1124,7 @@ void VkContext::destroy_scene_targets() {
     for (Image& level : bloom_) destroy_target(level);
     destroy_target(water_color_);
     destroy_target(water_depth_);
+    opaque_copies_initialized_ = false;
     destroy_target(upscale_source_);
     destroy_target(upscaled_);
     destroy_target(lit_);
@@ -1940,12 +1941,15 @@ void VkContext::begin_scene(const FrameInfo& frame, const glm::vec4& clear_color
     prepare_depth(depth_.image, depth_sync.attachment);
     if (depth_resolved_.image) prepare_depth(depth_resolved_.image, depth_sync.sampled);
 
-    // begin_translucent's copies are read only after it writes them; until then their contents do not matter.
-    for (VkImage copy : {water_color_.image, water_depth_.image})
-        image_barrier(cmd, copy, copy == water_depth_.image ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT,
-                      VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-                      VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    if (!opaque_copies_initialized_) {
+        // The snapshot copies restore this layout after writing. Set it once, while the targets are new.
+        for (VkImage copy : {water_color_.image, water_depth_.image})
+            image_barrier(cmd, copy, copy == water_depth_.image ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT,
+                          VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                          VK_PIPELINE_STAGE_2_NONE, 0, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                          VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        opaque_copies_initialized_ = true;
+    }
     // The object motion and the reactive mask (under scene_motion()): the previous frame's prep pass read them.
     for (const Image* extra : {&object_motion_, &reactive_})
         if (extra->image)
@@ -2068,20 +2072,20 @@ VkCommandBufferInheritanceRenderingInfo VkContext::scene_inheritance() const {
     return info;
 }
 
-void VkContext::begin_translucent(const FrameInfo& frame) {
-    copy_opaque_scene(frame, true);
+void VkContext::begin_translucent(const FrameInfo& frame, bool copy_color) {
+    copy_opaque_scene(frame, copy_color, "scene opaque (worker-recorded)");
 }
 
 bool VkContext::begin_depth_projectors(const FrameInfo& frame) {
-    return copy_opaque_scene(frame, false);
+    return copy_opaque_scene(frame, false, "world before projectors");
 }
 
-bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color) {
+bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const char* timing_section) {
     if (!scene_open_ || !frame.cmd) return false;
     VkCommandBuffer cmd = frame.cmd;
     vkCmdEndRendering(cmd);
     // With worker recording, the split is a place the primary command buffer can time.
-    if (scene_secondary_) gpu_mark(frame, copy_color ? "scene opaque (worker-recorded)" : "world before projectors");
+    if (scene_secondary_) gpu_mark(frame, timing_section);
     // Resolved depth uses sample zero. Decals need just the depth snapshot;
     // water uses both copies after the opaque actors have been drawn.
     const Image& depth = depth_resolved_.image ? depth_resolved_ : depth_;

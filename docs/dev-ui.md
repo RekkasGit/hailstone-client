@@ -1158,6 +1158,8 @@ Besides the average over every frame, the table gives "per run", the average in 
   the next login; it quits regardless 60 s later). With
   `--no-vsync` the client presents unthrottled for that run too. `tools/perf_track.py` runs it each night (docs/ci.md
   "Nightly performance").
+- The client also logs `bench-ui:` for HUD work, `bench-hud:` for repaint reasons, and `bench-gpu:` for mean GPU pass times. The GPU timings are read
+  when a frame slot can be reused, so they arrive a couple of frames behind the CPU timings.
 
 #### Lua garbage collection
 

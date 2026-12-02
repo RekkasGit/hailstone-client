@@ -241,9 +241,9 @@ public:
     bool begin_hud_cache(const FrameInfo& frame);
     void end_hud_cache(const FrameInfo& frame);
     void composite_hud_cache(const FrameInfo& frame);
-    // Copies the scene's colour and depth so far (the opaque world) for the water to refract and reflect, then goes
-    // on rendering into the scene target. At most once per frame, inside the scene.
-    void begin_translucent(const FrameInfo& frame);
+    // Copies opaque depth for translucent effects, plus colour when visible water needs it, then resumes rendering.
+    // At most once per frame, inside the scene.
+    void begin_translucent(const FrameInfo& frame, bool copy_color = true);
     // Snapshot opaque-world depth for projectors before actors are drawn. The
     // later translucent split can refresh both opaque color and depth.
     bool begin_depth_projectors(const FrameInfo& frame);
@@ -534,7 +534,7 @@ private:
     void destroy_point_shadow_map();
     void write_water_descriptors();
     void begin_scene_rendering(VkCommandBuffer cmd, bool load, const glm::vec4& clear_color);
-    bool copy_opaque_scene(const FrameInfo& frame, bool copy_color);
+    bool copy_opaque_scene(const FrameInfo& frame, bool copy_color, const char* timing_section);
     bool scene_secondary_ = false; // set_scene_secondary
 
     platform::Window& window_;
@@ -712,6 +712,7 @@ private:
     glm::vec2 jitter_ndc_{0.0f}; // the same in NDC (projection_jitter)
     Image water_color_; // begin_translucent's copies: the scene's colour,
     Image water_depth_; // and its depth (sample 0)
+    bool opaque_copies_initialized_ = false;
     std::array<Image, kBloomLevels> bloom_{};
     std::array<VkExtent2D, kBloomLevels> bloom_extent_{};
     bool scene_open_ = false; // rendering into the scene target is begun

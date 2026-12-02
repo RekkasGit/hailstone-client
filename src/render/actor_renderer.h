@@ -384,6 +384,7 @@ private:
         Buffer vertices;
         Buffer indices;
         std::vector<Part> parts;
+        std::array<std::size_t, 4> pass_offsets{}; // sorted part boundaries, including the final end
         bool used = false; // drawn since the renderer was made (release_kept keeps only these)
         std::uint64_t last_frame = 0; // VkContext::frames_begun() when last drawn or put up
         std::uint32_t last_ms = 0;    // now_ms_ then
@@ -536,6 +537,7 @@ private:
     };
     std::vector<Prepared> prepared_;
     std::vector<std::uint8_t> seen_; // record's: which prepared_ show in its view
+    std::optional<glm::mat4> seen_view_; // opaque and translucent draws usually share a view
     std::vector<std::uint32_t> prepared_ids_; // prepare_spawns' spawns, for draw_prepared
     using SpawnEntry = decltype(game::WorldState::spawns)::value_type;
     std::vector<const SpawnEntry*> spawn_order_, rider_order_; // prepare_spawns scratch

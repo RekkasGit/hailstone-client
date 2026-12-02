@@ -224,7 +224,9 @@ public:
     void point_reach(const glm::vec3& light, float radius, PointReach& out) const;
     void draw_point_shadow(const FrameInfo& frame, const PointReach& reach, std::uint32_t face);
     // Whether the zone has water surfaces (the water map is worth drawing).
-    bool has_water() const;
+    bool has_water() const { return !water_draws_.empty(); }
+    // Conservative test for the water pass's opaque-scene colour dependency. Use the same camera as draw().
+    bool water_in_view(const glm::mat4& view_proj) const;
     // The zone's animation clock (assets/object_animation.h), ms since the zone was loaded: the objects that play their
     // own animation are drawn where it has them at this time, from the next pass of the frame on.
     void set_animation_time(std::uint64_t ms) { animation_ms_ = ms; }
@@ -367,6 +369,7 @@ private:
     VkDescriptorSetLayout scene_layout_ = VK_NULL_HANDLE;
     std::array<VkDescriptorSet, VkContext::kFramesInFlight> scene_sets_{};
     std::vector<Draw> draws_;
+    std::vector<const Draw*> water_draws_; // draws_ is fixed once the zone's geometry has been uploaded
     std::vector<const Draw*> draw_order_; // draw()'s order of draws, reused from call to call
     bool opaque_blends_background_ = false; // opaque_blends_background, worked out once draws_ is set
     // Each draw's triangles in pieces of the zone with their bounding box (build), in draw order and, within a draw,

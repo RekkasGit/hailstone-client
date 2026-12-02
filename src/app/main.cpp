@@ -1670,7 +1670,7 @@ int main(int argc, char** argv) {
                     // Before the colour copy (water reflects the sky) and every translucent draw.
                     if (!background_first) draw_background();
                     vk.gpu_mark(*f, "sky");
-                    vk.begin_translucent(*f);
+                    vk.begin_translucent(*f, zone_renderer->water_in_view(vp));
                     zone_renderer->draw(*f, vp, camera.position, draw_view, t, render::ZonePhase::Translucent);
                     vk.gpu_mark(*f, "depth copy, translucent");
                 } else {
