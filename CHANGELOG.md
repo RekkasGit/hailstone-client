@@ -1,5 +1,8 @@
 # Changelog
 
+- A chat tab that is already highlighted for new messages no longer starts blinking again with each new line, so a busy tab you have not looked at settles on its highlight colour instead of blinking forever.
+- `/log on` and `/log off` say where the chat log is: the message shows the file's full path (`.../eqlog_<character>_<server>.txt`) instead of `eqlog.txt`.
+
 ## 0.7.4-beta (2026-12-01)
 - Modern's cast bar returns to empty immediately when a spell is interrupted.
 - `/nav` and the other navigation commands find paths in very tall zones, such as Fortress Mechanotus and Dreadspire Keep. Their navigation mesh was built with no floors, so nothing could path there.
