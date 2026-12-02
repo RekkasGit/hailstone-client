@@ -491,6 +491,9 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
     // Hailstone: a slot click may put down or swap while casting (GameConnection::set_cast_put_down), on by default;
     // off is RoF2's, every slot click does nothing during the cast.
     if (o == "cast_put_down") return config_.get_bool("game.cast_put_down", true) ? 1 : 0;
+    // Hailstone: hot buttons that cannot cast, use an item or a skill are pressed while casting
+    // (GameConnection::set_buttons_while_casting), on by default; off is RoF2's, every hot button is refused.
+    if (o == "buttons_while_casting") return config_.get_bool("game.buttons_while_casting", true) ? 1 : 0;
     // Hailstone: the right-click menu on other players (game::opens_player_menu), on by default.
     if (o == "player_menu") return player_menu_ ? 1 : 0;
     if (o == "right_click_consider") return right_click_consider_ ? 1 : 0;
@@ -804,6 +807,12 @@ void ClientApp::set_option_value(std::string_view o, int v) {
         if (conn_) conn_->set_cast_put_down(v != 0);
         return;
     }
+    if (o == "buttons_while_casting") {
+        config_.set_bool("game.buttons_while_casting", v != 0);
+        save_config_soon();
+        if (conn_) conn_->set_buttons_while_casting(v != 0);
+        return;
+    }
     if (o == "player_menu") {
         player_menu_ = v != 0;
         config_.set_bool("mouse.player_menu", player_menu_);
@@ -1019,6 +1028,7 @@ void ClientApp::apply_connection_settings() {
     conn_->set_cast_animation_fallback(config_.get_bool("game.cast_animation_fallback", true));
     conn_->set_pack_stacks_first(config_.get_bool("game.pack_stacks_first", true));
     conn_->set_cast_put_down(config_.get_bool("game.cast_put_down", true));
+    conn_->set_buttons_while_casting(config_.get_bool("game.buttons_while_casting", true));
 }
 
 void ClientApp::use_character_settings(const std::filesystem::path& character_dir) {

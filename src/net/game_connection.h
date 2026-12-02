@@ -516,6 +516,11 @@ public:
     // down or swap the cursor item and only a pickup is refused, with a line (move_blocked_by_cast), a deliberate
     // difference from RoF2. Off: RoF2's, every left click on a slot does nothing then, silently (click_slot).
     void set_cast_put_down(bool on) { cast_put_down_ = on; }
+    // Hailstone (option buttons_while_casting): while a cast or another request is pending (IsItemPending), the hot
+    // buttons that can neither cast, use an item nor use a skill are still pressed (game::free_while_pending), a
+    // deliberate difference from RoF2. Off: RoF2's, every hot button is refused then.
+    void set_buttons_while_casting(bool on) { buttons_while_casting_ = on; }
+    bool buttons_while_casting() const { return buttons_while_casting_; }
     void reground() { world_.reground(); }
     // The player's FeetWet (+0xa1), BodyWet (+0xa2) and fly mode (Spawn::local_fly_mode) from this frame's
     // movement, on its spawn.
@@ -3711,6 +3716,7 @@ private:
     bool cast_animation_fallback_ = true; // set_cast_animation_fallback
     bool pack_stacks_first_ = true; // set_pack_stacks_first
     bool cast_put_down_ = true; // set_cast_put_down
+    bool buttons_while_casting_ = true; // set_buttons_while_casting
     // The spell whose landing animation the zone was last told of (OP_Animation), and until when (now_ms()) a landing
     // of it on another target sends none: an area spell or a group song lands on each target with an OP_Action of its
     // own, and the animation is one.
