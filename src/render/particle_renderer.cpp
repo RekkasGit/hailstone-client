@@ -376,11 +376,16 @@ void ParticleRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, 
                     float depth_offset) {
         if (billboard == game::kTriangleBillboard) {
             // An extension's mesh triangle (game/effect_hooks.h): its own corners and texture coordinates, then three
-            // vertices at one point (no pixel) to fill the quad's six.
-            for (std::size_t i = 0; i < 3; ++i)
+            // vertices at one point (no pixel) to fill the quad's six. `dst` is mapped memory meant for writing in
+            // order (often write-combined, across the bus): each vertex is made here and written, never read back.
+            const GpuVertex first{p.position + p.axes[0], p.uvs[0], p.color, tex, shade, haze};
+            dst[0] = first;
+            for (std::size_t i = 1; i < 3; ++i)
                 dst[i] = GpuVertex{p.position + p.axes[static_cast<glm::length_t>(i)], p.uvs[i], p.color, tex, shade,
                                    haze};
-            dst[3] = dst[4] = dst[5] = dst[0];
+            dst[3] = first;
+            dst[4] = first;
+            dst[5] = first;
             return true;
         }
         std::array<glm::vec3, 4> corners;
@@ -400,11 +405,14 @@ void ParticleRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, 
             auto t = [&](int i, glm::vec2 uv) {
                 return GpuVertex{corners[static_cast<std::size_t>(i)], (cell + uv) * cs, p.color, tex, shade, haze};
             };
-            dst[0] = t(0, {1.0f, 0.0f});
+            // Made here and written, as above: the shared corners are not read back from `dst`.
+            const GpuVertex far_left = t(0, {1.0f, 0.0f});
+            const GpuVertex near_right = t(2, {0.0f, 1.0f});
+            dst[0] = far_left;
             dst[1] = t(1, {1.0f, 1.0f});
-            dst[2] = t(2, {0.0f, 1.0f});
-            dst[3] = dst[0];
-            dst[4] = dst[2];
+            dst[2] = near_right;
+            dst[3] = far_left;
+            dst[4] = near_right;
             dst[5] = t(3, {0.0f, 0.0f});
             return true;
         }
@@ -615,7 +623,9 @@ void ParticleRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, 
         });
     }
     if (batches.empty()) return;
-    vmaFlushAllocation(vk_.allocator(), vertices_[slot].allocation, 0, VK_WHOLE_SIZE);
+    // Only what was written this frame (the buffer holds kMaxVertices); a no-op on coherent memory.
+    vmaFlushAllocation(vk_.allocator(), vertices_[slot].allocation, 0,
+                       static_cast<VkDeviceSize>(count) * sizeof(GpuVertex));
     VkCommandBuffer cmd = frame.cmd;
     VkDeviceSize offset = 0;
     vkCmdBindVertexBuffers(cmd, 0, 1, &vertices_[slot].buffer, &offset);
