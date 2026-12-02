@@ -100,7 +100,7 @@ follow the RoF2 client; the ones Hailstone adds are marked as Hailstone's. For t
 | `/melody <gems>`, `/stopsong` | Twist songs; stop singing. |
 | `/discipline <name>`, `/stopdisc` | Use a discipline; end the active one. |
 | `/doability <n \| name>` | Use an ability or skill: button 1-10 of the Actions window, as RoF2, or (Hailstone's) a skill, discipline or activated AA by name (below). |
-| `/pet <command>` | Pet commands (attack, back off, follow, guard, sit and the rest). |
+| `/pet <command>` | Pet commands (attack, back off, follow, guard, sit and the rest). `/pet attack <name>` attacks the nearest spawn of that name; `/pet attack <spawn id>` attacks that spawn (Hailstone's extension, as scripts send it). |
 | `/shield`, `/shieldgroup` | Shield your target. |
 | `/targetgroupbuff [on\|off]`, `/tgb` | Group spells land on the target's group. |
 | `/xtarget [n \| show \| target \| set \| add \| remove \| auto]` | The extended target window: `/xtarget` alone prints the usage. |

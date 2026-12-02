@@ -672,6 +672,11 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - Settle (what -2 marks and how the buff window shows each): tracing the original's buff duration function and its callers.
 - **Buff caster ids** `player` (DoT stacking, the distance modifier of effect values) are taken from the server's buff
   packets. The original keeps only the ones its own landing prediction wrote.
+- **`/pet attack <spawn id>`.** `player`
+  - Unknown: whether RoF2's cmd_pet (0x4e2150) takes a spawn id after an attack word; it is only known to take a name.
+  - Now: Hailstone's extension: words that are all digits and the id of a spawn in the zone, other than you, are
+    that spawn (`game::ParsedPetCommand::target_id`); otherwise they are looked up as a name, as before.
+  - Settle: cmd_pet's handling of the words after an attack word, or the same command typed in a RoF2 client.
 - **Combat line filters and pets.** `player`
   - Keep bTempPet, and classify the focused pet or a temporary pet whose MasterID matches the local player, as
     ReportSuccessfulHit @0x52efd3 does. Permanent-plus-swarm live acceptance is open.
