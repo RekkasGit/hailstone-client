@@ -3,6 +3,7 @@
 - The minimap hitches less in busy zones. Each frame it copied every spawn inside its circle a few times over, and asked the server's plugin about each one even when no plugin draws on the maps.
 ## Unreleased
 - M2 weapons and shields show when the texture pack is set in a character's own settings. The character select screen had already built the game's models of the items, and those stayed for the whole session; held items are now built again whenever the pack changes.
+- **UI Refresh Rate** in Options sets a separate cap for routine HUD redraws. The default is 30 FPS. Choose 15 to 120 FPS or **Uncapped**. The HUD keeps its full resolution, and input can refresh it immediately.
 - A chat tab that is already highlighted for new messages no longer starts blinking again with each new line, so a busy tab you have not looked at settles on its highlight colour instead of blinking forever.
 - `/log on` and `/log off` say where the chat log is: the message shows the file's full path (`.../eqlog_<character>_<server>.txt`) instead of `eqlog.txt`.
 - A sound faded out the moment it started (still silent at the start of its fade-in) now ends, instead of playing on unheard.

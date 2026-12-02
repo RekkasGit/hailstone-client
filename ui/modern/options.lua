@@ -555,6 +555,15 @@ local function displayTab()
     if want and want > 0 and now and want ~= now then
       note("Restart the game to change the UI scale (now " .. now .. " %).")
     end
+    local refresh = API.settings.Option("ui_refresh_fps")
+    if refresh ~= nil then
+      local uncapped = 121 -- slider endpoint after 120 FPS, saved as 0 by the host option
+      row("UI Refresh Rate", "Caps routine HUD redraws independently of the game frame rate. Input can refresh the HUD immediately.", function()
+        local shown = refresh == 0 and "Uncapped" or (refresh .. " FPS")
+        local v, changed = ui.SliderInt("##ui_refresh_fps", refresh == 0 and uncapped or refresh, 15, uncapped, shown)
+        if changed then setOption("ui_refresh_fps", v >= uncapped and 0 or v) end
+      end, "ui_refresh_fps")
+    end
     check("pc_names", "Show Player Names", "The names over other players.")
     check("own_name", "Show My Name",
       "Hailstone: your own name over your head in the third-person views, with your title and guild as /shownames sets them for everyone.")

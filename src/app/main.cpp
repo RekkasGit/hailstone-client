@@ -1721,7 +1721,7 @@ int main(int argc, char** argv) {
                                   static_cast<int>(p.top_middle.x + bw * 0.5f), static_cast<int>(p.top_middle.y + bh));
                 }
                 plate_layer->begin(*f, ImGui::GetBackgroundDrawList(), glm::vec4(0.0f, 0.0f, disp.x, disp.y), camera.near_plane,
-                                   draw_view.far_plane);
+                                   draw_view.far_plane, ImGui::GetTime());
                 for (const auto& tp : test_plates) {
                     app::NameplateText plate;
                     plate.pos = tp.top_middle * scale;
