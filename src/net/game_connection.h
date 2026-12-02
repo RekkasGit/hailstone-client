@@ -282,11 +282,14 @@ struct SoundCue {
         Wave,        // EqSoundManager::WavePlay(spell = the wave id, 0): a 2D sound of the sound table
         SpawnWave,   // PlayerClient::PlaySound(spell = the wave id) at spawn `target`
         NewMail,     // MailMgr_OnNewMail @0x469a30: the "YouveGotMail" sound (MailMgr +0xdc), WavePlay(id, 0)
+        CastInterrupted, // Hailstone: OP_InterruptCast for spawn `source`; it plays nothing of the game's, and ends
+                         // an extension's sound for the cast (app::SoundEvents)
     };
     Kind kind = Kind::Hit;
     std::uint32_t source = 0, target = 0;
     std::int32_t damage = 0;
     std::uint32_t spell = 0;
+    std::int32_t cast_ms = 0; // BeginCast: the cast time
     std::uint8_t door_type = 0, door_state = 0;
     glm::vec3 position{0.0f};
     bool environment = false; // a Hit from an environmental type (0xf3..0xfd) or a spell: Hit1..4 only, no FlshHit

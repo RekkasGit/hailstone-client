@@ -153,6 +153,7 @@
 #include "app/social_ui.h"
 #include "app/sound_events.h"
 #include "app/actor_emitters.h"
+#include "app/actor_glows.h"
 #include "app/spell_bolts.h"
 #include "app/spell_particles.h"
 #include "app/zone_particles.h"
@@ -779,6 +780,7 @@ public:
         log_memory("startup: spell particles");
         spell_bolts_ = std::make_unique<SpellBolts>(vk_, shader_dir_);
         actor_emitters_ = std::make_unique<ActorEmitters>(vk_, game_, shader_dir_);
+        actor_glows_ = std::make_unique<ActorGlows>(vk_, game_, shader_dir_);
         apply_particle_densities();
         weather_renderer_ = std::make_unique<render::WeatherRenderer>(vk_, shader_dir_);
         load_precipitation();
@@ -1797,6 +1799,8 @@ private:
     std::unique_ptr<render::TargetRingRenderer> target_ring_renderer_; // the target ring, made on first use
     std::unique_ptr<ActorEmitters> actor_emitters_;         // the models' and held items' own (app/actor_emitters.h)
     std::vector<ActorEmitters::Actor> actor_emitter_list_;  // this frame's actors that have some
+    std::unique_ptr<ActorGlows> actor_glows_;               // held items' glows, an extension's (app/actor_glows.h)
+    std::vector<ActorEmitters::Actor> actor_glow_list_;     // this frame's actors that have some
     // Hailstone: an actor out of view emits no particles (ActorEmitters::Actor::in_view; display.particle_offscreen_hold,
     // read at start-up), judged against the scene's view as drawn last frame (none yet: every actor in view).
     bool particle_offscreen_hold_ = true;
