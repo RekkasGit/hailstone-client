@@ -860,20 +860,57 @@ glm::mat3 m2_camera_frame(const glm::mat4& camera_view, const glm::mat4& placed)
     return glm::transpose(glm::mat3(right, up, ahead)) * turn;
 }
 
+namespace {
+
+// Bone `b`'s own matrix: its translation, rotation (in `r`, for a billboard) and scale about its pivot.
+glm::mat4 bone_local(const M2Model& model, const M2Bone& b, std::size_t sequence, std::uint32_t time,
+                     std::uint32_t global_time, glm::quat& r) {
+    const glm::vec3 t = m2_sample(b.translation, model, sequence, time, global_time, glm::vec3(0.0f));
+    r = m2_sample(b.rotation, model, sequence, time, global_time, glm::quat(1, 0, 0, 0));
+    const glm::vec3 s = m2_sample(b.scale, model, sequence, time, global_time, glm::vec3(1.0f));
+    return glm::translate(glm::mat4(1.0f), b.pivot + t) * glm::mat4_cast(r) * glm::scale(glm::mat4(1.0f), s) *
+           glm::translate(glm::mat4(1.0f), -b.pivot);
+}
+
+} // namespace
+
 std::vector<glm::mat4> m2_pose(const M2Model& model, std::size_t sequence, std::uint32_t time,
                                std::uint32_t global_time, const glm::mat3* view) {
+    std::vector<glm::mat4> out;
+    m2_pose(model, sequence, time, global_time, view, out);
+    return out;
+}
+
+void m2_pose(const M2Model& model, std::size_t sequence, std::uint32_t time, std::uint32_t global_time,
+             const glm::mat3* view, std::vector<glm::mat4>& out) {
     const std::size_t n = model.bones.size();
-    std::vector<glm::mat4> out(n, glm::mat4(1.0f));
+    out.assign(n, glm::mat4(1.0f));
+    bool ordered = true;
+    for (std::size_t i = 0; i < n && ordered; ++i) {
+        const std::int16_t p = model.bones[i].parent;
+        ordered = p < 0 || static_cast<std::size_t>(p) < i || static_cast<std::size_t>(p) >= n;
+    }
+    if (ordered) {
+        for (std::size_t i = 0; i < n; ++i) {
+            const M2Bone& b = model.bones[i];
+            glm::quat r;
+            glm::mat4 local = bone_local(model, b, sequence, time, global_time, r);
+            if (b.parent >= 0 && static_cast<std::size_t>(b.parent) < n)
+                local = out[static_cast<std::size_t>(b.parent)] * local;
+            if (const std::uint32_t kind = b.flags & 0x78; kind && view)
+                local = billboarded(local, glm::mat3_cast(r), kind, b.pivot, *view);
+            out[i] = local;
+        }
+        return;
+    }
+    // A parent after its child, or itself: each bone made after its parent.
     std::vector<std::uint8_t> state(n, 0); // 0 not yet, 1 being made (a parent loop), 2 done
     std::function<void(std::size_t)> make = [&](std::size_t i) {
         if (state[i] == 2) return;
         state[i] = 1;
         const M2Bone& b = model.bones[i];
-        const glm::vec3 t = m2_sample(b.translation, model, sequence, time, global_time, glm::vec3(0.0f));
-        const glm::quat r = m2_sample(b.rotation, model, sequence, time, global_time, glm::quat(1, 0, 0, 0));
-        const glm::vec3 s = m2_sample(b.scale, model, sequence, time, global_time, glm::vec3(1.0f));
-        glm::mat4 local = glm::translate(glm::mat4(1.0f), b.pivot + t) * glm::mat4_cast(r) *
-                          glm::scale(glm::mat4(1.0f), s) * glm::translate(glm::mat4(1.0f), -b.pivot);
+        glm::quat r;
+        glm::mat4 local = bone_local(model, b, sequence, time, global_time, r);
         if (b.parent >= 0 && static_cast<std::size_t>(b.parent) < n) {
             const auto p = static_cast<std::size_t>(b.parent);
             if (state[p] == 0) make(p);
@@ -885,7 +922,18 @@ std::vector<glm::mat4> m2_pose(const M2Model& model, std::size_t sequence, std::
         state[i] = 2;
     };
     for (std::size_t i = 0; i < n; ++i) make(i);
-    return out;
+}
+
+glm::vec3 m2_skin_position(const M2Vertex& v, const std::vector<glm::mat4>& bones) {
+    glm::vec3 p(0.0f);
+    float total = 0.0f;
+    for (std::size_t i = 0; i < 4; ++i) {
+        if (v.bone_weights[i] == 0 || v.bone_indices[i] >= bones.size()) continue;
+        const float w = static_cast<float>(v.bone_weights[i]) / 255.0f;
+        p += w * glm::vec3(bones[v.bone_indices[i]] * glm::vec4(v.position, 1.0f));
+        total += w;
+    }
+    return total <= 0.0f ? v.position : p / total;
 }
 
 M2Vertex m2_skin_vertex(const M2Vertex& v, const std::vector<glm::mat4>& bones) {
@@ -1094,6 +1142,12 @@ private:
 };
 
 } // namespace
+
+bool m2_still(const M2Model& model) {
+    for (const M2Bone& b : model.bones)
+        if ((b.flags & 0x78) || changes(b.translation) || changes(b.rotation) || changes(b.scale)) return false;
+    return true;
+}
 
 bool m2_posed_batch(const M2Model& model, const M2Skin& skin, const M2Skin::Batch& batch) {
     if (batch.section >= skin.sections.size()) return false;

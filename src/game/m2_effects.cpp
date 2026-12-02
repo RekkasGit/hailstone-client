@@ -57,35 +57,74 @@ std::optional<std::filesystem::path> folder_in(const std::filesystem::path& dir,
     return std::nullopt;
 }
 
-// A model an emitter draws its particles as (M2ParticleEmitter::geometry_model), read as a stage's models are.
-struct ParticleModel {
-    std::shared_ptr<const M2Model> model;       // null: none, or it does not read
-    std::shared_ptr<const assets::M2Skin> skin; // null: nothing to draw
+// What of a model's mesh an effect draws, worked out once when it starts, not each frame: its textures' names in
+// lower case, which batches are drawn at all, and the model's vertices those use (the only ones posed).
+struct MeshPlan {
+    std::vector<std::string> names;      // by texture
+    std::vector<std::uint8_t> batches;   // by the skin's batch: 1 drawn
+    std::vector<std::uint32_t> vertices; // into M2Model::vertices, in order
 };
-ParticleModel particle_model_of(std::string_view name);
 
-// The batches of `m` (its skin `s`), its vertices posed into the world as `posed`, as triangles: each drawn batch's
-// texture (its first), blend, colour and alpha (m2_batch_color, times `tint`) and texture coordinates
-// (m2_batch_uv_transform) at `in_sequence` ms into `sequence`. A batch whose texture is not a file, or that modulates
-// (blends 5 and 6, not drawn yet), is left out. `item_parts`: a held item's own model, of which only the batches
-// its unposed still mesh leaves out (assets::m2_posed_batch).
-void batch_layers(const M2Model& m, const assets::M2Skin& s, const std::vector<glm::vec3>& posed,
-                  std::size_t sequence, std::uint32_t in_sequence, std::uint32_t time, const glm::vec4& tint,
-                  bool item_parts, std::vector<EffectLayer>& out) {
-    for (const assets::M2Skin::Batch& b : s.batches) {
-        if (b.texture_count == 0 || b.texture_combo >= m.texture_lookup.size() || b.section >= s.sections.size())
+// `m`'s plan with its skin `s` (null: no mesh). A batch is drawn when its texture is a file and it does not modulate
+// (blends 5 and 6, not drawn yet); for `item_parts`, a held item's own model, only the batches its unposed still mesh
+// leaves out (assets::m2_posed_batch), with the effect's own textures.
+MeshPlan mesh_plan(const M2Model& m, const assets::M2Skin* s, bool item_parts) {
+    MeshPlan plan;
+    plan.names.reserve(m.textures.size());
+    for (const assets::M2Texture& t : m.textures) plan.names.push_back(lower(t.file));
+    if (!s) return plan;
+    plan.batches.assign(s->batches.size(), 0);
+    std::vector<std::uint8_t> used(m.vertices.size(), 0);
+    for (std::size_t i = 0; i < s->batches.size(); ++i) {
+        const assets::M2Skin::Batch& b = s->batches[i];
+        if (b.texture_count == 0 || b.texture_combo >= m.texture_lookup.size() || b.section >= s->sections.size())
             continue;
-        if (item_parts && !assets::m2_posed_batch(m, s, b)) continue;
+        if (item_parts && !assets::m2_posed_batch(m, *s, b)) continue;
         const std::uint16_t texture = m.texture_lookup[b.texture_combo];
         if (texture >= m.textures.size() || m.textures[texture].file.empty()) continue;
         if (item_parts && m.textures[texture].type != 0) continue; // the item's texture: the still mesh's
         const std::uint16_t blend = b.material < m.materials.size() ? m.materials[b.material].blend : 0;
         if (blend >= 5) continue;
+        plan.batches[i] = 1;
+        const auto& section = s->sections[b.section];
+        const std::size_t end =
+            std::min<std::size_t>(std::size_t{section.first_index} + section.index_count, s->indices.size());
+        for (std::size_t k = section.first_index; k < end; ++k)
+            if (const std::uint16_t local = s->indices[k]; local < s->vertices.size())
+                if (const std::uint16_t v = s->vertices[local]; v < used.size()) used[v] = 1;
+    }
+    for (std::size_t v = 0; v < used.size(); ++v)
+        if (used[v]) plan.vertices.push_back(static_cast<std::uint32_t>(v));
+    return plan;
+}
+
+// A model an emitter draws its particles as (M2ParticleEmitter::geometry_model), read as a stage's models are.
+struct ParticleModel {
+    std::shared_ptr<const M2Model> model;       // null: none, or it does not read
+    std::shared_ptr<const assets::M2Skin> skin; // null: nothing to draw
+    MeshPlan plan;
+    // A model none of whose bones moves (assets::m2_still): its plan's vertices posed once, by model vertex, the same
+    // at any time and from any view. Empty: posed for each particle.
+    std::vector<glm::vec3> still;
+};
+ParticleModel particle_model_of(std::string_view name);
+
+// The batches of `m` (its skin `s`) that `plan` draws, its vertices posed into the world as `posed` (by model vertex;
+// the plan's alone are read), as triangles: each batch's texture (its first), blend, colour and alpha (m2_batch_color,
+// times `tint`) and texture coordinates (m2_batch_uv_transform) at `in_sequence` ms into `sequence`.
+void batch_layers(const M2Model& m, const assets::M2Skin& s, const MeshPlan& plan, const std::vector<glm::vec3>& posed,
+                  std::size_t sequence, std::uint32_t in_sequence, std::uint32_t time, const glm::vec4& tint,
+                  std::vector<EffectLayer>& out) {
+    for (std::size_t n = 0; n < s.batches.size(); ++n) {
+        if (n >= plan.batches.size() || !plan.batches[n]) continue;
+        const assets::M2Skin::Batch& b = s.batches[n];
+        const std::uint16_t texture = m.texture_lookup[b.texture_combo];
+        const std::uint16_t blend = b.material < m.materials.size() ? m.materials[b.material].blend : 0;
         const glm::vec4 color = assets::m2_batch_color(m, b, sequence, in_sequence, time) * tint;
         if (color.a < 0.0001f) continue; // CM2Model draws nothing below this alpha
         const glm::mat3 uv_transform = assets::m2_batch_uv_transform(m, b, sequence, in_sequence, time);
         const std::size_t uv_set = assets::m2_batch_uv_set(m, b);
-        const std::string name = lower(m.textures[texture].file);
+        const std::string& name = plan.names[texture];
         const bool additive = blend == 3 || blend == 4;
         // The texture's wrap flags (0x1 across, 0x2 up and down): a scrolled one repeats.
         const auto wrap = static_cast<std::uint8_t>(m.textures[texture].flags & 0x3);
@@ -123,7 +162,8 @@ public:
     M2EffectRun(std::shared_ptr<const M2Model> model, std::shared_ptr<const assets::M2Skin> skin, float scale,
                 float seconds, bool item_parts, std::size_t sequence)
         : model_(std::move(model)), skin_(std::move(skin)), scale_(scale > 0.0f ? scale : 1.0f),
-          item_parts_(item_parts), sequence_(sequence < model_->sequences.size() ? sequence : 0) {
+          sequence_(sequence < model_->sequences.size() ? sequence : 0),
+          plan_(mesh_plan(*model_, skin_.get(), item_parts)) {
         const std::uint32_t length = model_->sequences.empty() ? 0 : model_->sequences[sequence_].duration;
         seconds_ = seconds < 0.0f   ? std::numeric_limits<double>::infinity()
                    : seconds > 0.0f ? seconds
@@ -150,15 +190,16 @@ public:
         // Its billboard bones face the camera (glow sprites, flames' cards).
         std::optional<glm::mat3> facing;
         if (view_) facing = assets::m2_camera_frame(*view_, placed);
-        const auto pose = assets::m2_pose(*model_, sequence_, in_sequence, t, facing ? &*facing : nullptr);
+        assets::m2_pose(*model_, sequence_, in_sequence, t, facing ? &*facing : nullptr, pose_);
+        const std::vector<glm::mat4>& pose = pose_;
         time_ = t;
         in_sequence_ = in_sequence;
-        // Its mesh, posed into the world while it emits (CM2Model's skinning).
-        posed_.clear();
-        if (skin_ && age_ < seconds_) {
-            posed_.reserve(model_->vertices.size());
-            for (const assets::M2Vertex& v : model_->vertices)
-                posed_.push_back(glm::vec3(placed * glm::vec4(assets::m2_skin_vertex(v, pose).position, 1.0f)));
+        // Its mesh's drawn vertices, posed into the world while it emits (CM2Model's skinning).
+        mesh_posed_ = skin_ && age_ < seconds_ && !plan_.vertices.empty();
+        if (mesh_posed_) {
+            posed_.resize(model_->vertices.size());
+            for (const std::uint32_t v : plan_.vertices)
+                posed_[v] = glm::vec3(placed * glm::vec4(assets::m2_skin_position(model_->vertices[v], pose), 1.0f));
         }
         bool live = false;
         for (auto& run : runs_) {
@@ -210,7 +251,7 @@ public:
             if (e.texture >= model_->textures.size() || model_->textures[e.texture].file.empty()) continue;
             const bool head = (e.flags & Flags::kHead) != 0, tail = (e.flags & Flags::kTail) != 0;
             if (!head && !tail) continue; // the client draws neither (SetParticleStyle @0x00978D00)
-            const std::string texture = lower(model_->textures[e.texture].file);
+            const std::string& texture = plan_.names[e.texture];
             const glm::uvec2 grid(std::max<std::uint16_t>(e.cols, 1), std::max<std::uint16_t>(e.rows, 1));
             const bool additive = e.blend == 3 || e.blend == 4;
             // Sizes are the model's units, as the effect's places: scaled with it (already, with flag 0x20).
@@ -275,7 +316,7 @@ private:
                 const std::uint16_t material = j < r.materials.size() ? r.materials[j] : 0;
                 const std::uint16_t blend = material < m.materials.size() ? m.materials[material].blend : 0;
                 if (blend >= 5) continue;
-                const std::string name = lower(m.textures[texture].file);
+                const std::string& name = plan_.names[texture];
                 const bool additive = blend == 3 || blend == 4;
                 EffectLayer* layer = nullptr;
                 for (EffectLayer& l : out)
@@ -309,14 +350,14 @@ private:
 
     // The model's own mesh as it stands now.
     void mesh_layers(std::vector<EffectLayer>& out) const {
-        if (posed_.empty()) return;
-        batch_layers(*model_, *skin_, posed_, sequence_, in_sequence_, time_, glm::vec4(1.0f), item_parts_, out);
+        if (!mesh_posed_) return;
+        batch_layers(*model_, *skin_, plan_, posed_, sequence_, in_sequence_, time_, glm::vec4(1.0f), out);
     }
 
     // `run`'s particles each drawn as its model `pm` (CParticleEmitter2::RenderParticle @0x0097A670): placed, turned
     // and sized as model_look says, tinted by the particle's colour and alpha, playing its first sequence from the
     // particle's birth. The model's own emitters and ribbons are not run. At most kMostModelParticles of an emitter,
-    // the oldest first: each is posed on its own.
+    // the oldest first: each is posed on its own, unless the model's bones never move (ParticleModel::still).
     void model_particle_layers(const assets::M2EmitterRun& run, const ParticleModel& pm,
                                std::vector<EffectLayer>& out) const {
         if (!pm.model || !pm.skin || pm.skin->batches.empty()) return;
@@ -327,7 +368,8 @@ private:
         const bool scaled = (e.flags & (Flags::kScaleWithModel | Flags::kInEmitterFrame)) != 0;
         const glm::mat4 size = glm::scale(glm::mat4(1.0f), glm::vec3(scaled ? 1.0f : scale_));
         const std::uint32_t length = m.sequences.empty() ? 0 : m.sequences[0].duration;
-        std::vector<glm::vec3> posed;
+        std::vector<glm::vec3>& posed = particle_posed_;
+        posed.resize(m.vertices.size());
         std::size_t drawn = 0;
         for (const assets::M2Particle& p : run.particles()) {
             if (drawn == kMostModelParticles) break;
@@ -335,16 +377,20 @@ private:
             if (!look || look->color.a < 0.0001f) continue;
             ++drawn;
             const glm::mat4 placed = look->transform * size;
-            std::optional<glm::mat3> facing;
-            if (view_) facing = assets::m2_camera_frame(*view_, placed);
             const auto age = static_cast<std::uint32_t>(std::max(0.0f, p.age) * 1000.0f);
             const std::uint32_t in_sequence = length ? age % length : 0;
-            const auto pose = assets::m2_pose(m, 0, in_sequence, time_, facing ? &*facing : nullptr);
-            posed.clear();
-            posed.reserve(m.vertices.size());
-            for (const assets::M2Vertex& v : m.vertices)
-                posed.push_back(glm::vec3(placed * glm::vec4(assets::m2_skin_vertex(v, pose).position, 1.0f)));
-            batch_layers(m, *pm.skin, posed, 0, in_sequence, time_, look->color, false, out);
+            if (!pm.still.empty()) {
+                for (const std::uint32_t v : pm.plan.vertices)
+                    posed[v] = glm::vec3(placed * glm::vec4(pm.still[v], 1.0f));
+            } else {
+                std::optional<glm::mat3> facing;
+                if (view_) facing = assets::m2_camera_frame(*view_, placed);
+                assets::m2_pose(m, 0, in_sequence, time_, facing ? &*facing : nullptr, particle_pose_);
+                for (const std::uint32_t v : pm.plan.vertices)
+                    posed[v] = glm::vec3(placed * glm::vec4(assets::m2_skin_position(m.vertices[v], particle_pose_),
+                                                            1.0f));
+            }
+            batch_layers(m, *pm.skin, pm.plan, posed, 0, in_sequence, time_, look->color, out);
         }
     }
 
@@ -355,12 +401,17 @@ private:
     std::shared_ptr<const assets::M2Skin> skin_; // null: no mesh drawn
     std::vector<ParticleModel> particle_models_; // each emitter's (none for most)
     float scale_ = 1.0f;
-    bool item_parts_ = false; // a held item's own model: its emitters and its effect batches only
     std::size_t sequence_ = 0; // the sequence it plays, over and over
+    MeshPlan plan_; // for a held item's own model (item_parts), its effect batches only
     std::optional<glm::mat4> view_; // the camera's view matrix, for the billboard bones
     double seconds_ = 1.0, age_ = 0.0; // seconds_ infinite: for ever
     std::uint32_t time_ = 0, in_sequence_ = 0;
-    std::vector<glm::vec3> posed_; // the model's vertices in the world, this frame
+    std::vector<glm::mat4> pose_;  // its bones, this frame
+    std::vector<glm::vec3> posed_; // the model's drawn vertices in the world, this frame (by model vertex)
+    bool mesh_posed_ = false;      // posed_ holds this frame's: the mesh is drawn
+    // Scratch for the particles drawn as models, kept from frame to frame so as not to allocate.
+    mutable std::vector<glm::mat4> particle_pose_;
+    mutable std::vector<glm::vec3> particle_posed_;
     std::vector<assets::M2EmitterRun> runs_;
     std::vector<assets::M2RibbonRun> ribbons_;
 };
@@ -557,7 +608,16 @@ Index::Loaded model_of(Index& index, const std::string& name, std::size_t sequen
 ParticleModel particle_model_of(std::string_view name) {
     // Named .mdx in the files, read as the .m2 (as the client's model cache reads it).
     const Index::Loaded loaded = model_of(*index(), assets::m2_file_name(name));
-    return {loaded.model, loaded.skin};
+    ParticleModel out{loaded.model, loaded.skin, {}, {}};
+    if (!out.model) return out;
+    out.plan = mesh_plan(*out.model, out.skin.get(), false);
+    if (out.skin && assets::m2_still(*out.model)) {
+        const auto pose = assets::m2_pose(*out.model, 0, 0);
+        out.still.resize(out.model->vertices.size());
+        for (const std::uint32_t v : out.plan.vertices)
+            out.still[v] = assets::m2_skin_position(out.model->vertices[v], pose);
+    }
+    return out;
 }
 
 // Logs `what` once for the pack.

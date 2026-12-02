@@ -1438,6 +1438,77 @@ TEST_CASE("M2: animation: sequences, bones, tracks in the model and in an .anim 
     CHECK(m2_skin_vertex(v, pose).position == glm::vec3(2, 0, 0));
 }
 
+namespace {
+
+template <class T>
+void keyed(M2Track<T>& track, std::vector<std::uint32_t> times, std::vector<T> values) {
+    track.interpolation = M2Track<T>::kLinear;
+    typename M2Track<T>::Keys k;
+    k.time_count = static_cast<std::uint32_t>(times.size());
+    k.value_count = static_cast<std::uint32_t>(values.size());
+    k.times = std::move(times);
+    k.values = std::move(values);
+    k.loaded = true;
+    track.sequences = {std::move(k)};
+}
+
+} // namespace
+
+TEST_CASE("M2: a pose made into a buffer, with its bones in any order; a still model; a position skinned alone") {
+    // A root turning a quarter about z, and its child growing to 3 about (1, 0, 0): first in order, then the child
+    // first, its parent after it.
+    M2Bone root, child;
+    keyed(root.rotation, {0, 1000}, {about_z(0), about_z(90)});
+    child.pivot = {1, 0, 0};
+    keyed(child.scale, {0, 1000}, {glm::vec3(1), glm::vec3(3)});
+    M2Model in_order, reversed;
+    in_order.sequences = reversed.sequences = {test_sequence(0, 1000, 0x20)};
+    child.parent = 0;
+    in_order.bones = {root, child};
+    child.parent = 1;
+    reversed.bones = {child, root};
+
+    const auto pose = m2_pose(in_order, 0, 500);
+    REQUIRE(pose.size() == 2);
+    std::vector<glm::mat4> buffer(5, glm::mat4(2.0f)); // the wrong size, and stale
+    m2_pose(in_order, 0, 500, 0, nullptr, buffer);
+    CHECK(buffer == pose);
+    m2_pose(reversed, 0, 500, 0, nullptr, buffer);
+    REQUIRE(buffer.size() == 2);
+    CHECK(buffer[0] == pose[1]);
+    CHECK(buffer[1] == pose[0]);
+    // A bone its own parent is taken as a root.
+    M2Model looped = in_order;
+    looped.bones[1].parent = 1;
+    looped.bones.resize(2);
+    M2Model alone = looped;
+    alone.bones[1].parent = -1;
+    CHECK(m2_pose(looped, 0, 500)[1] == m2_pose(alone, 0, 500)[1]);
+
+    // A position skinned alone is m2_skin_vertex's.
+    M2Vertex v;
+    v.position = {2, 0.5f, 1};
+    v.normal = {0, 1, 0};
+    v.bone_indices = {0, 1, 0, 0};
+    v.bone_weights = {128, 127, 0, 0};
+    CHECK(m2_skin_position(v, pose) == m2_skin_vertex(v, pose).position);
+    v.bone_weights = {0, 0, 0, 0};
+    CHECK(m2_skin_position(v, pose) == v.position);
+    v.bone_indices = {7, 0, 0, 0}; // a bone past the list
+    v.bone_weights = {255, 0, 0, 0};
+    CHECK(m2_skin_position(v, pose) == v.position);
+
+    // Still: no bone a billboard, and no track of more than one key.
+    CHECK_FALSE(m2_still(in_order));
+    CHECK(m2_still(M2Model{}));
+    M2Model still;
+    still.bones.resize(1);
+    keyed(still.bones[0].translation, {0}, {glm::vec3(0, 0, 1)});
+    CHECK(m2_still(still));
+    still.bones[0].flags = 0x8;
+    CHECK_FALSE(m2_still(still));
+}
+
 TEST_CASE("M2: a model whose animation does not read keeps its mesh") {
     auto bytes = make_m2(crate());
     put32(bytes, 44, 3);              // three bones
@@ -2161,6 +2232,56 @@ TEST_CASE("M2 spell effects: an emitter that names a model draws each particle a
     layers.clear();
     missing->layers(layers);
     CHECK(layers.empty());
+}
+
+TEST_CASE("M2 spell effects: a particle model whose bones never move is posed once, drawn the same") {
+    // The crate on one bone raised 1: by a single key (still), or by two keys both 1 (moving, so posed per particle).
+    auto shard = [](bool moving) {
+        TestM2 t = crate();
+        for (M2Vertex& v : t.vertices) v.bone_weights = {255, 0, 0, 0};
+        auto bytes = make_m2(t);
+        TestBone bone;
+        bone.translation.interpolation = 1;
+        bone.translation.sequences = {moving ? TestKeys{{0, 1000}, vec3_bytes({{0, 0, 1}, {0, 0, 1}}), 2}
+                                             : TestKeys{{0}, vec3_bytes({{0, 0, 1}}), 1}};
+        std::vector<std::byte> anim;
+        add_animation(bytes, anim, {}, {test_sequence(0, 1000, 0x20)}, {bone});
+        return bytes;
+    };
+    test::ScratchDir dir("m2_still_particles");
+    for (const bool moving : {false, true}) {
+        const std::string name = moving ? "Moving.m2" : "Still.m2";
+        write_bytes(dir.path() / "m2" / name, shard(moving));
+        write_bytes(dir.path() / "m2" / (moving ? "Moving00.skin" : "Still00.skin"), crate_skin({batch(0, 0, 0)}));
+        const auto read = read_m2(shard(moving));
+        REQUIRE(read);
+        CHECK(m2_still(*read) == !moving);
+    }
+    texture_overrides().set_folder(dir.path());
+    auto run_with = [](const char* model) {
+        auto m = model_with_emitter({});
+        m->particle_emitters[0].flags = M2ParticleFlags::kHead;
+        m->particle_emitters[0].geometry_model = model;
+        auto run = game::make_m2_effect(std::make_shared<const M2Model>(std::move(*m)), nullptr, 1.0f, 0.5f);
+        REQUIRE(run);
+        run->set_view(glm::lookAtRH(glm::vec3(0, 10, 0), glm::vec3(0), glm::vec3(0, 0, 1)));
+        for (int f = 0; f < 3; ++f) run->update(0.1f, glm::mat4(1.0f));
+        std::vector<game::EffectLayer> layers;
+        run->layers(layers);
+        return layers;
+    };
+    const auto still = run_with("Spells\\Still.mdx");
+    const auto moving = run_with("Spells\\Moving.mdx");
+    texture_overrides().set_folder({});
+    REQUIRE(still.size() == 1);
+    REQUIRE(moving.size() == 1);
+    REQUIRE(still[0].triangles.size() == 3 * 6);
+    REQUIRE(moving[0].triangles.size() == still[0].triangles.size());
+    for (std::size_t i = 0; i < still[0].triangles.size(); ++i) {
+        CHECK(glm::length(still[0].triangles[i].position - moving[0].triangles[i].position) < 1e-5f);
+        CHECK(still[0].triangles[i].uv == moving[0].triangles[i].uv);
+        CHECK(still[0].triangles[i].color == moving[0].triangles[i].color);
+    }
 }
 
 TEST_CASE("M2 spell looks: m2/spell_visuals.txt and m2/eqspell_overrides.txt") {

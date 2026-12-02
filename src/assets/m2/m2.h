@@ -319,11 +319,20 @@ float m2_life_sample(const M2LifeTrack<float>& track, float t, float rest);
 // their pivot's place, and their children with them. Without it they are not turned.
 std::vector<glm::mat4> m2_pose(const M2Model& model, std::size_t sequence, std::uint32_t time,
                                std::uint32_t global_time = 0, const glm::mat3* view = nullptr);
+// m2_pose into `out` (made the bones' size), for a caller that poses every frame: nothing is allocated once `out` has
+// room. When each bone's parent comes before it, as the files keep them, the bones are made in their order.
+void m2_pose(const M2Model& model, std::size_t sequence, std::uint32_t time, std::uint32_t global_time,
+             const glm::mat3* view, std::vector<glm::mat4>& out);
+// Whether no bone of `model` moves: none is a billboard, and no track has more than one key in a sequence
+// (m2_posed_batch's test). Its pose is then the same at any time and from any view.
+bool m2_still(const M2Model& model);
 // The turn from a model placed by `placed` (model space to the world; its scale is taken out) to the frame of a
 // camera with view matrix `camera_view` (the world to the eye, looking down its -z): m2_pose's `view`.
 glm::mat3 m2_camera_frame(const glm::mat4& camera_view, const glm::mat4& placed);
 // `v` posed by `bones` (m2_pose's): position and normal. A vertex with no weight, or a bone past the list, is left.
 M2Vertex m2_skin_vertex(const M2Vertex& v, const std::vector<glm::mat4>& bones);
+// m2_skin_vertex's position alone, for a caller that needs no normal.
+glm::vec3 m2_skin_position(const M2Vertex& v, const std::vector<glm::mat4>& bones);
 
 // The colour and alpha `batch` draws with: its colour track's (white without one) with that track's alpha times its
 // transparency weight's (CM2Model's batch alpha, CM2SceneRender's diffuse).
