@@ -76,7 +76,8 @@ Windows** every window's IDs and tabs. The menu also has the tab's scrollbar and
 the **Window** layout menu. An overflow button lists all tabs when the strip fills.
 
 Moving a tab keeps its filters, output and scroll position. Background tabs flash in their colour every half second
-for five seconds, then stay highlighted until selected. The overflow button takes the highlight colour of a hidden
+for five seconds, then stay highlighted until selected. Later messages to a tab that is already highlighted do
+not start the flash again. The overflow button takes the highlight colour of a hidden
 tab during its highlighted phase. **Highlight New Messages** defaults to on in red. Turning it off for a tab leaves
 the strip and overflow button visually unchanged when that tab receives new messages. Each tab can hide its
 scrollbar. Groups, names, order, selection and tab settings are saved per character. The native model is shared by
