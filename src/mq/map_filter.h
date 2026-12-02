@@ -114,6 +114,8 @@ struct MapFilterSpawnInput {
     int player_level = 0;
     std::int32_t pvp_rules = 0;
     const SpawnSearchMatcher* custom = nullptr;
+    // Hailstone (the QoL tab's NPC level, game/qol_options.h): a living NPC's label ends with its level, " [12]".
+    bool npc_level = false;
 };
 
 class MapFilters {

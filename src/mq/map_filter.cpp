@@ -14,6 +14,7 @@
 #include "core/float_chars.h"
 #include "game/combat.h"
 #include "game/doors.h"
+#include "game/qol_options.h"
 #include "game/world_state.h"
 #include "mq/spawn_search.h"
 #include "mq/tlo.h"
@@ -412,6 +413,7 @@ std::optional<MapFilterMark> MapFilters::spawn_mark(const game::Spawn& spawn, co
     }
     out.label = game::spawn_label(spawn);
     if (type == game::eSpawnType::CORPSE && !icontains(out.label, "corpse")) out.label += "'s Corpse";
+    if (input.npc_level && type == game::eSpawnType::NPC) game::append_npc_tag(out.label, spawn, true, false);
     return out;
 }
 

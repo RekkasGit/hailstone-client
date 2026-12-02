@@ -476,7 +476,8 @@ local PAGES = {
     -- Hailstone's display conveniences (game/qol_options.h; docs/dev-ui.md "QoL tab"), every one an extension. The
     -- map rows set /mapfilter's own filters (mq/map_filter.h).
     local rows = {}
-    for _, o in ipairs({ { "Spell slot details", "show_extended_spell_data" },
+    for _, o in ipairs({ { "NPC level", "qol_npc_level" }, { "NPC class", "qol_npc_class" },
+        { "Spell slot details", "show_extended_spell_data" },
         { "NPCs on the map in con colours", "qol_map_npcs" }, { "Line to your target on the map", "qol_map_target_line" } }) do
       local x = optionRow(o[1], o[2], "bool")
       if x then

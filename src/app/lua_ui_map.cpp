@@ -1383,8 +1383,10 @@ MapMarkers map_markers(UiHost& h, mq::MapFilters* filters, int active_layer, boo
             if (!current() || !c.matches(actor)) return nullptr;
             return &c.world().spawns.at(actor.id);
         };
+        const bool npc_level = h.get_option && h.get_option("qol_npc_level") > 0; // the QoL tab's NPC level
         auto filter_input = [&](const game::Spawn& sp, bool group) {
             mq::MapFilterSpawnInput input;
+            input.npc_level = npc_level;
             input.target = sp.id == c.world().target_id;
             input.group = group;
             input.player_level = static_cast<int>(c.player_status().level);

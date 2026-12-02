@@ -1433,6 +1433,12 @@ end
 -- Hailstone's display conveniences (game/qol_options.h; docs/dev-ui.md "QoL tab"), each a switch. The map rows set
 -- /mapfilter's own filters (mq/map_filter.h), so the two always agree.
 local function qolTab()
+  section("NPCs", function()
+    check("qol_npc_level", "NPC Level",
+      "Hailstone: an NPC's level after its name, on its name plate, in the target window and on the map, as [12]. Merchants, bankers and trainers show none.")
+    check("qol_npc_class", "NPC Class",
+      "Hailstone: an NPC's class after its name, on its name plate and in the target window, as [12 WAR]. Only the classes players can be.")
+  end)
   section("Spells", function()
     check("show_extended_spell_data", "Spell Slot Details",
       "Hailstone: the Spell Info window and the books' spell details also show recovery and recast times, range, each effect slot and the landing and wear-off messages. Off, only what the original shows.")

@@ -8,11 +8,14 @@
 // /mapfilter filters (mq/map_filter.h, set_map_npcs_con / set_map_target_line).
 
 #include <optional>
+#include <string>
 #include <string_view>
 
 namespace hailstone { class Config; }
 
 namespace hailstone::game {
+
+struct Spawn;
 
 struct QolOptions {
     bool npc_level = true;        // an NPC's level on its name plate, in the target window and on map labels
@@ -29,5 +32,14 @@ void store_qol_options(const QolOptions& options, Config& config);
 // 0 / 1. nullopt / false for another name.
 std::optional<int> qol_option(const QolOptions& options, std::string_view name);
 bool set_qol_option(QolOptions& options, std::string_view name, int value);
+
+// The NPC tag after a living NPC's name (name plates, the target window's caption; the map's labels take the level
+// alone): " [12 WAR]", " [12]" or " [WAR]", appended to `out`; nothing for a player, a corpse or with neither shown.
+//   class: a playable class (1-16) only, by its short name (the server's where it sets one, game/eq_names.h).
+//   level: none for an NPC whose class id is past the playable ones (merchants, bankers, guildmasters and the other
+//   service classes), as none for its class; an NPC with no class (0) keeps it; level 0 shows none.
+// The hailstone-qol add-on's rule (THIRD_PARTY.md). Appended in place: name plates call it for every plate, every
+// frame.
+void append_npc_tag(std::string& out, const Spawn& spawn, bool level, bool cls);
 
 } // namespace hailstone::game

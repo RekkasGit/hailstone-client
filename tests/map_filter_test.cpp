@@ -241,6 +241,44 @@ TEST_CASE("Map filters: the QoL rows keep the saved choice while the filters are
     CHECK_FALSE(map_filters_held(filters));
 }
 
+TEST_CASE("Map filters: the QoL tab's NPC level ends a living NPC's label") {
+    MapFilters filters;
+    filters.set_enabled(MapFilter::Npc, true);
+    filters.set_enabled(MapFilter::Pc, true);
+    MapFilterSpawnInput input;
+    input.player_level = 50;
+
+    game::Spawn rat;
+    rat.id = 10;
+    rat.name = "a_rat01";
+    rat.is_npc = true;
+    rat.level = 12;
+    rat.class_id = 1;
+    auto mark = filters.spawn_mark(rat, input);
+    REQUIRE(mark);
+    const std::string plain = mark->label;
+    input.npc_level = true;
+    mark = filters.spawn_mark(rat, input);
+    REQUIRE(mark);
+    CHECK(mark->label == plain + " [12]"); // the level alone: no class tag on the map
+
+    game::Spawn banker = rat;
+    banker.name = "Banker_Bob00";
+    banker.class_id = 40;
+    mark = filters.spawn_mark(banker, input);
+    REQUIRE(mark);
+    CHECK(mark->label.find('[') == std::string::npos);
+
+    game::Spawn player;
+    player.id = 20;
+    player.name = "Soandso";
+    player.level = 30;
+    player.class_id = 1;
+    mark = filters.spawn_mark(player, input);
+    REQUIRE(mark);
+    CHECK(mark->label == "Soandso");
+}
+
 TEST_CASE("Map filters: colours clamp, reset and refuse options without a colour") {
     MapFilters filters;
     run(filters, "pc color 300 -2 nope");

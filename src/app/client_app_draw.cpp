@@ -191,6 +191,8 @@ void ClientApp::draw_nameplates(const render::FrameInfo& frame, const glm::mat4&
         }
         if (!plate_market_prefix_.empty()) label.insert(0, plate_market_prefix_);
         if (!player) label = game::name_sprite_with_marks(s, label, marks);
+        // Hailstone (the QoL tab's NPC level and NPC class, game/qol_options.h): " [12 WAR]" after an NPC's name.
+        if (npc) game::append_npc_tag(label, s, qol_.npc_level, qol_.npc_class);
         conn_->server_ext().nameplate_text(*conn_, s, label);
         plate.pos = glm::vec2(px, py);
         plate.depth = clip.w;

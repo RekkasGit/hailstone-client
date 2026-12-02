@@ -1,8 +1,11 @@
 #include "game/qol_options.h"
 
 #include <array>
+#include <charconv>
 
 #include "core/config.h"
+#include "game/eq_names.h"
+#include "game/world_state.h"
 
 namespace hailstone::game {
 namespace {
@@ -45,6 +48,27 @@ bool set_qol_option(QolOptions& o, std::string_view name, int value) {
         return true;
     }
     return false;
+}
+
+void append_npc_tag(std::string& out, const Spawn& s, bool level, bool cls) {
+    if (!s.is_npc || s.is_corpse || (!level && !cls)) return;
+    constexpr std::uint8_t kLastPlayableClass = 16; // Berserker
+    const bool playable = s.class_id >= 1 && s.class_id <= kLastPlayableClass;
+    const bool service = s.class_id > kLastPlayableClass;
+    const bool show_level = level && !service && s.level > 0;
+    const bool show_class = cls && playable;
+    if (!show_level && !show_class) return;
+    out += " [";
+    if (show_level) {
+        char digits[4];
+        const auto end = std::to_chars(digits, digits + sizeof digits, static_cast<unsigned>(s.level)).ptr;
+        out.append(digits, end);
+    }
+    if (show_class) {
+        if (show_level) out += ' ';
+        out += class_short_name(s.class_id);
+    }
+    out += ']';
 }
 
 } // namespace hailstone::game

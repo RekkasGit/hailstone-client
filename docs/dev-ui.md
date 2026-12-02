@@ -661,6 +661,8 @@ to a spawn from a list) and server-specific parts (the named tracker, item versi
 
 | Row | Option (`hs.Option`) | Kept in | What it does |
 | --- | --- | --- | --- |
+| NPC Level | `qol_npc_level` | `hailstone.ini` `qol.npc_level`, on by default | A living NPC's level after its name: name plates, the target window's caption and the map's labels (`" [12]"`). |
+| NPC Class | `qol_npc_class` | `hailstone.ini` `qol.npc_class`, on by default | A living NPC's class short name after its name: name plates and the target window's caption (`" [12 WAR]"`, `" [WAR]"` with NPC Level off). |
 | Spell Slot Details | `show_extended_spell_data` | the character's options (game/client_options.h), on by default | The Spell Info window's and the books' extra lines: recovery and recast times, range, each effect slot, landing and wear-off messages. It was on the Display tab before. |
 | NPCs in Consider Colours | `qol_map_npcs` | `/mapfilter`'s own `All`, `NPC` and `NPCConColor` (mq/map_filter.h `set_map_npcs_con`) | Living NPCs on the map and minimap, in their consider colours. Off turns NPC and NPCConColor off. |
 | Line to Your Target | `qol_map_target_line` | `/mapfilter`'s own `All`, `Target` and `TargetLine` (`set_map_target_line`) | A line from you to your target on the map and minimap. Off turns only TargetLine off. |
@@ -668,9 +670,16 @@ to a spawn from a list) and server-specific parts (the named tracker, item versi
 The map rows read the saved filters, so `/mapfilter` and the tab always agree. While the filters draw nothing
 (vanilla maps, or a server that does not allow `/mapfilter`), `qol_map_held` is 1 and the tab says so.
 
+The NPC tag (`game::append_npc_tag`) follows the add-on's rule: the class only for the 16 playable classes (the
+server's short name where it sets one), and neither level nor class for an NPC whose class id is past them
+(guildmasters, bankers, merchants and the other service classes); an NPC with no class keeps its level. Players and
+corpses never get one. The packs ask for the target's caption with `hs.Label(28, true)` / `hs.Gauge(6, true)`, the
+flag that also gives the name plate's invisibility marks; the plain label (`hs.Label(28)`) stays the bare name, which
+windows compare with other names.
+
 The client also keeps the switches of the features still to come (`hailstone.ini` `qol.*`, game/qol_options.h:
-`qol_npc_level`, `qol_npc_class`, `qol_map_click_target`, `qol_map_shift_nav`, all on by default); each gets its row
-with its feature (docs/todo.md "QoL tab"). Tests: `tests/qol_options_test.cpp`, `tests/map_filter_test.cpp`.
+`qol_map_click_target`, `qol_map_shift_nav`, on by default); each gets its row with its feature (docs/todo.md "QoL
+tab"). Tests: `tests/qol_options_test.cpp`, `tests/map_filter_test.cpp`.
 
 #### Accessibility
 

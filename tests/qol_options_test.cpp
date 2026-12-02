@@ -8,6 +8,7 @@
 
 #include "core/config.h"
 #include "game/qol_options.h"
+#include "game/world_state.h"
 
 using namespace hailstone;
 using namespace hailstone::game;
@@ -73,4 +74,52 @@ TEST_CASE("qol options: both UI packs' Options windows have the QoL tab, which h
         CHECK(first < tab + 1000);
         CHECK(text.find("\"show_extended_spell_data\"", first + 1) == std::string::npos);
     }
+}
+
+TEST_CASE("qol options: the NPC tag after a living NPC's name") {
+    game::Spawn npc;
+    npc.is_npc = true;
+    npc.level = 12;
+    npc.class_id = 1; // Warrior
+    auto tag = [&](const game::Spawn& s, bool level, bool cls) {
+        std::string out = "a gnoll";
+        append_npc_tag(out, s, level, cls);
+        return out;
+    };
+    CHECK(tag(npc, true, true) == "a gnoll [12 WAR]");
+    CHECK(tag(npc, true, false) == "a gnoll [12]");
+    CHECK(tag(npc, false, true) == "a gnoll [WAR]");
+    CHECK(tag(npc, false, false) == "a gnoll");
+
+    game::Spawn berserker = npc;
+    berserker.class_id = 16;
+    berserker.level = 115;
+    CHECK(tag(berserker, true, true) == "a gnoll [115 BER]");
+
+    // No class (0): the level alone.
+    game::Spawn plain = npc;
+    plain.class_id = 0;
+    CHECK(tag(plain, true, true) == "a gnoll [12]");
+    CHECK(tag(plain, false, true) == "a gnoll");
+
+    // Service classes (past the playable 16: guildmasters, bankers, merchants): neither.
+    for (int id : {17, 20, 35, 40, 41, 61, 70}) {
+        game::Spawn service = npc;
+        service.class_id = static_cast<std::uint8_t>(id);
+        CAPTURE(id);
+        CHECK(tag(service, true, true) == "a gnoll");
+    }
+
+    // Level 0 shows none.
+    game::Spawn unknown = npc;
+    unknown.level = 0;
+    CHECK(tag(unknown, true, true) == "a gnoll [WAR]");
+
+    // Players and corpses never.
+    game::Spawn player = npc;
+    player.is_npc = false;
+    CHECK(tag(player, true, true) == "a gnoll");
+    game::Spawn corpse = npc;
+    corpse.is_corpse = true;
+    CHECK(tag(corpse, true, true) == "a gnoll");
 }
