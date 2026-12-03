@@ -624,3 +624,56 @@ TEST_CASE("UI inheritance: linked entry scripts and helpers cannot escape approv
     CHECK(ui.run("return dofile('lib/escape.lua')").starts_with("error:"));
     CHECK(ui.run("return OUTSIDE") == "nil");
 }
+
+TEST_CASE("UI base imports: reusable base libraries retain fresh private closures across imports and source edits") {
+    ComposedUi ui;
+    const auto file = ui.root / "base/lib/theme.lua";
+    const char* original = "local n=0 return function() n=n+1;return n end,nil,function(v) if v then _ENV=v end;return marker end";
+    ui.put(file, original);
+    ui.put(ui.root / "middle/lib/theme.lua", "local a,b,c=hs.UI.interfaces.LoadBase('lib/theme.lua') return a,b,c");
+    ui.put(ui.root / "leaf/lib/theme.lua", "return 'leaf'");
+    ui.start(true);
+    ui.frame();
+    CHECK(ui.run("marker='global'; a,x,f=hs.UI.interfaces.LoadBase('lib/theme.lua'); b,y,g=hs.UI.interfaces.LoadBase('lib/theme.lua');"
+                 "return a()..':'..a()..':'..b()..':'..tostring(x)..':'..tostring(y)") == "1:2:1:nil:nil");
+    CHECK(ui.run("return f({marker='private'})..':'..g()..':'..dofile('lib/theme.lua')") == "private:global:leaf");
+    const auto timestamp = fs::last_write_time(file);
+    ui.put(file, "local n=8 return function() n=n+1;return n end,nil,function(v) if v then _ENV=v end;return marker end");
+    fs::last_write_time(file, timestamp);
+    CHECK(ui.run("local c=hs.UI.interfaces.LoadBase('lib/theme.lua');return c()..':'..a()..':'..b()") == "9:3:2");
+    ui.put(file, "=bad Lua");
+    CHECK(ui.run("return hs.UI.interfaces.LoadBase('lib/theme.lua')").starts_with("error:"));
+    ui.put(file, original);
+    CHECK(ui.run("local c=hs.UI.interfaces.LoadBase('lib/theme.lua');return c()") == "1");
+}
+
+TEST_CASE("UI base imports: keeping many windows' closures retains one copy of reusable code") {
+    ComposedUi ui;
+    std::string source = "local count=0\nreturn function()\n";
+    for (int i = 0; i < 256; ++i) source += "count=count+1\n";
+    source += "return count end";
+    ui.put(ui.root / "base/lib/hud.lua", source.c_str());
+    ui.put(ui.root / "base/lib/ordinary.lua", source.c_str());
+    ui.start(true);
+    ui.frame();
+    auto retained = [&] {
+        int bytes = 0;
+        ui.lua->add_ui_api([&](lua_State* L) {
+            lua_gc(L, LUA_GCCOLLECT);
+            bytes = lua_gc(L, LUA_GCCOUNT) * 1024 + lua_gc(L, LUA_GCCOUNTB);
+        });
+        return bytes;
+    };
+    auto keep_imports = [&](const char* path) {
+        const auto chunk = std::string("local f=hs.UI.interfaces.LoadBase('") + path +
+                           "'); held[#held+1]=f; return f()";
+        REQUIRE(ui.run("held={} return #held") == "0");
+        const int before = retained();
+        for (int i = 0; i < 24; ++i) REQUIRE(ui.run(chunk.c_str()) == "256");
+        return retained() - before;
+    };
+    const int cached = keep_imports("lib/hud.lua");
+    const int ordinary = keep_imports("lib/ordinary.lua");
+    CHECK(cached > 0);
+    CHECK(ordinary > cached * 3);
+}

@@ -195,8 +195,9 @@ A pack's `ui.ini` holds:
 
 Scripts `dofile` paths relative to their UI's folder (`"lib/theme.lua"`). A new UI is a folder with a `ui.ini` and window scripts over the same `ui.*` and `hs.*` API; it may copy `lib/` from modern or gamepad.
 
-The pack's `dofile` reuses compiled code for frequently loaded Modern libraries (`kReusableLibraries` in
-`src/ui/lua/lua_host.cpp`). Every import still runs the file with fresh local state and returns its own results. An
+The pack's `dofile` and `hs.UI.interfaces.LoadBase` reuse compiled code for frequently loaded Modern libraries
+(`kReusableLibraries` in `src/ui/lua/lua_host.cpp`). Each approved base has its own cache in the active Lua state.
+Every import still runs the file with fresh local state and returns its own results. An
 import checks the resolved path and file contents for edits. A plugin's `dofile` uses its own folder lookup and
 globals as usual. The library is compiled once per edit inside a maker, `return function(_ENV) return function(...)
 <file> end end`, with Lua's public API alone; each import calls the maker with the globals, which makes a new closure
