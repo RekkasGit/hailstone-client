@@ -625,7 +625,8 @@ Testing: `test.tab.TaskWnd.TaskSubwindows=2`, `test.tab.TributeBenefitWnd=guild`
 Helpers: `lib/markets.lua` (coin chips; `M.Table`, a sortable, filterable table over a copy of a list child's rows) and `lib/markets_points.lua`.
 
 - **BazaarSearchWnd**: filters in a side column; results sortable by item, quantity, price, trader or a picked stat; double-click buys, right-click inspects (Alt+right-click previews), Alt+left-click inspects.
-- **BazaarWnd**, **BazaarConfirmationWnd**, **BarterWnd**, **BarterMerchantWnd**, **BarterSearchWnd**.
+- **BazaarWnd**: Ctrl+Shift+left-click an item icon to open Bazaar Search and look up its name with the default filters. The Trader's selection and price entry are preserved. The shortcut is available once the current search finishes.
+- **BazaarConfirmationWnd**, **BarterWnd**, **BarterMerchantWnd**, **BarterSearchWnd**.
 - **PointMerchantWnd** and **NewPointMerchantWnd**: right-click inspects, Alt+right-click previews, and Alt+left-click inspects too.
 - **MarketplaceWnd**: category tree, the shelf as grid, list or landing page, quantity, buy pages and 3D preview (`hs.ItemPreviewImage(w, h, "marketplace")`).
 - Mercenary windows: MMTW_MerchantWnd, MMGW_ManageWnd, MIW_InfoWnd.

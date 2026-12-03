@@ -789,6 +789,15 @@ fields).
 Limits: 128 registrations per VM, 16 per source, 16 per method. After 8 nested hooked calls, calls use the original
 method. Hooks do not cross independent script/plugin Lua states.
 
+## Trader item lookups
+
+UI API 1.16 adds `hs.UI.inventory.LookupTraderItem(slot)`, the same lookup as Ctrl+Shift+left-click in the Trader window.
+Pass a 0-based Trader slot index, matching the suffix in `BZR_BazaarSlot0`, `BZR_BazaarSlot1`, and so on.
+The call requires `actions`. It returns true when it opens Bazaar Search and submits the clicked item's name
+with the default filters. It returns false if Trader is closed, the slot has no current item, or a search is
+already running. Wait for `hs.UI.windows.ChildState("BazaarSearchWnd", "BZR_QueryButton")` to report enabled
+before reading the results in `BZR_ItemList` with `hs.UI.windows.ListInfo` and `hs.UI.windows.ListRow`.
+
 ## Adding a new client feature
 
 1. Implement its authoritative model and public Lua binding in the client, with tests. Server-specific

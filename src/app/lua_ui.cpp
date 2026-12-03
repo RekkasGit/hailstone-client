@@ -1944,6 +1944,14 @@ int SpellGemClick(lua_State* L) {
     return 1;
 }
 
+// ok = hs.LookupTraderItem(slot)   -- start a Bazaar name search for a 0-based Trader slot
+int LookupTraderItem(lua_State* L) {
+    auto* conn = Impl::of(L).host.conn;
+    const auto slot = integer_as<int>(luaL_checkinteger(L, 1));
+    lua_pushboolean(L, conn && slot && conn->trader_lookup_item(*slot));
+    return 1;
+}
+
 // item = hs.SlotItem(name, child)   -- the item in an item slot of a window (loot, bank, trade, give, ...)
 // Active live inventory items include cooldownLeftMs (remaining recast milliseconds), as in hs.Item.
 int SlotItem(lua_State* L) {
@@ -3812,7 +3820,7 @@ void UiApi::register_functions(lua_State* L) {
         {"HotButton", HotButton}, {"HotButtonFace", HotButtonFace}, {"HotButtonChecked", HotButtonChecked}, {"HotButtonState", HotButtonState}, {"HotButtonInfo", HotButtonInfoFn}, {"HotButtonPageInfo", HotButtonPageInfoFn}, {"ClickHotButton", ClickHotButton}, {"PickUp", PickUp}, {"PressButtonFrom", PressButtonFrom},
         {"HotBarFlushLayout", HotBarFlushLayout},
         {"HoldingButton", HoldingButton}, {"ClearCursorButton", ClearCursorButton}, {"SpellGemClick", SpellGemClick},
-        {"SlotItem", SlotItem}, {"ListInfo", ListInfo}, {"ListRow", ListRowFn}, {"ListClick", ListClick},
+        {"SlotItem", SlotItem}, {"LookupTraderItem", LookupTraderItem}, {"ListInfo", ListInfo}, {"ListRow", ListRowFn}, {"ListClick", ListClick},
         {"SetWindowText", SetWindowText}, {"ChildState", ChildState}, {"WindowTitle", WindowTitle},
         {"ChildGauge", ChildGauge}, {"ChildColor", ChildColor}, {"TabPage", TabPage}, {"ChildTooltip", ChildTooltip},
         {"SetTabPage", SetTabPage}, {"DebugScreens", DebugScreens}, {"ChildUnder", ChildUnder},

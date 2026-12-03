@@ -10,7 +10,7 @@ does not bypass a function's own caller, screen or server-state checks.
 `API.version`, `API.Supports(module[, member])` and `API.Describe([module[, member]])`
 provide contract version and structural discovery. They confer no permissions.
 
-Coverage: **389/389 method implementation links**, **256/389 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
+Coverage: **390/390 method implementation links**, **257/390 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
 
 Unresolved method implementations: none.
 Unresolved constant implementations: none.
@@ -304,6 +304,7 @@ Unresolved constant implementations: none.
 | `API.inventory.ItemsRevision` | **See binding** | `hs.ItemsRevision` · [source](../src/app/lua_ui_inventory_manager.cpp) | none (outer gate) | closed |
 | `API.inventory.LastBagSlot` | `= 32` | `hs.LastBagSlot` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.inventory.LastWornSlot` | `= 22` | `hs.LastWornSlot` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
+| `API.inventory.LookupTraderItem` | `ok = hs.LookupTraderItem(slot)   -- start a Bazaar name search for a 0-based Trader slot` | `hs.LookupTraderItem` · [source](../src/app/lua_ui.cpp) | actions | closed |
 | `API.inventory.Parcels` | `parcels, claiming, busy, sending, picked, money = hs.Parcels()   -- the parcels waiting at the open parcel merchant (EQEmu's), by slot order:`<br>`{ { slot, item (hs.Item's), from, note, sent (Unix seconds) } }; claiming: how many are still to be taken (Claim`<br>`all's queue and the one being taken; 0 when none is); busy: a retrieve is waiting for its answer; sending: a parcel`<br>`sent is; picked: the item picked in the bags (hs.Item's), the one Send sends; money: the last money picked for`<br>`sending with the inventory's coin buttons on the Parcels page, { coin = 0 platinum .. 3 copper, amount, serial`<br>`(new for each pick) }, or nil (GameConnection::set_parcel_money). nil without a merchant` | `hs.Parcels` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.inventory.PlaceClick` | `ok = hs.PlaceClick(place, button)   -- the slot logic at a place ("i:29:3", "b:0:2"; a bank place needs the bank`<br>`open): "left" picks up (Shift: the whole stack) or puts down, "open" opens the bag holding it (or the bag itself)` | `hs.PlaceClick` · [source](../src/app/lua_ui.cpp) | actions | closed |
 | `API.inventory.RetrieveParcel` | `hs.RetrieveParcel(slot)   -- takes one parcel;  hs.ClaimAllParcels()   -- takes them all, one after another` | `hs.RetrieveParcel` · [source](../src/app/lua_ui.cpp) | actions | closed |
