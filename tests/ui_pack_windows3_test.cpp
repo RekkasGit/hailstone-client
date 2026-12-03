@@ -1882,11 +1882,11 @@ TEST_CASE("UI packs (modern): Hotbar Manager moves by its title and remembers it
 namespace {
 
 // Intercept widget bounds while leaving the native ImGui calls and their return values intact.
-struct HotbarManagerControls {
+struct ManagerControls {
     Session& session;
     lua_State* lua = session.lua.state();
 
-    explicit HotbarManagerControls(Session& current) : session(current) {
+    explicit ManagerControls(Session& current) : session(current) {
         run(R"lua(
             hotbarTestRects = {}
             hotbarTestText = {}
@@ -1989,7 +1989,7 @@ struct HotbarManagerFixture {
     Config config;
     app::ActionsUi actions{config, dir / "hailstone.ini"};
     Session session{dir, "modern"};
-    HotbarManagerControls controls{session};
+    ManagerControls controls{session};
 
     explicit HotbarManagerFixture(const std::string& tag) : scratch(tag) {
         ImGui::GetIO().IniFilename = nullptr;
@@ -2017,6 +2017,90 @@ struct HotbarManagerFixture {
 };
 
 } // namespace
+
+TEST_CASE("UI packs (modern): Buff Bar slot slider trims empty slots and keeps active effects") {
+    test::ScratchDir scratch("ui_pack_buff_slot_limit");
+    const auto dir = scratch.path();
+    const auto src = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    fs::create_directories(dir / "game");
+    fs::copy(src, dir / "modern", fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    Session session(dir, "modern");
+    const auto settings = dir / "character-modern.txt";
+    session.lua.set_character_settings(settings);
+    session.lua.set_entry_scripts({"buffmanager.lua", "buffs.lua"});
+    session.lua.set_setting("hud.buffManager.settings.BuffWindow",
+                            "slotNumbers=1;timer=off;anchor=top-left;");
+    session.api.show("BuffWindow", false);
+    session.api.show("BuffSongBarManagerWindow", true);
+    ManagerControls controls(session);
+    controls.run(R"lua(
+        local slider = ui.SliderInt
+        ui.SliderInt = function(label, value, min, max, ...)
+            local nextValue = slider(label, value, min, max, ...)
+            if label == '##buff-maxVisibleSlots' then
+                assert(min == 10 and max == 40)
+                slotLimitDrawnAt, slotLimitDisabled = ui.GetFrameCount(), ui.IsItemDisabled()
+            end
+            return nextValue
+        end
+    )lua");
+    session.frames(3);
+    controls.run("assert(modern_buff_config.Read('BuffWindow').maxVisibleSlots == 40)");
+    controls.click("##buff-group-Layout");
+    controls.click("Order and slots##Order and slots");
+    controls.run("assert(slotLimitDrawnAt == ui.GetFrameCount() and slotLimitDisabled)");
+    controls.click("Show empty slots##buff-emptySlots");
+    controls.run("assert(slotLimitDrawnAt == ui.GetFrameCount() and not slotLimitDisabled)");
+    controls.click("##buff-maxVisibleSlots", -1);
+    controls.run("assert(modern_buff_config.Read('BuffWindow').maxVisibleSlots == 40)");
+    controls.click("Apply draft##buff-apply");
+    std::ifstream input(settings);
+    REQUIRE(input);
+    const std::string saved{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    CHECK(saved.find("maxVisibleSlots=10;") != std::string::npos);
+    controls.click("Song Bar##buff-scope-ShortDurationBuffWindow");
+    controls.run("assert(slotLimitDrawnAt ~= ui.GetFrameCount())");
+    controls.run(R"lua(
+        local C = modern_buff_config
+        local config = C.Read('BuffWindow')
+        assert(config.emptySlots and config.maxVisibleSlots == 10)
+        assert(C.Read('ShortDurationBuffWindow').maxVisibleSlots == nil)
+        effectsForSlotLimit = { {slot = 3, name = 'Guard', ms = -1, good = true},
+                                {slot = 42, name = 'Ward', ms = -1, good = true} }
+        modern_buff_tray.LiveItems = function() return effectsForSlotLimit end
+        drawnBuffSlots, seenBuffSlots = {}, {}
+        local draw = ui.DrawText
+        ui.DrawText = function(x, y, r, g, b, a, value, ...)
+            local slot = tonumber(value)
+            if slot and not seenBuffSlots[slot] then
+                seenBuffSlots[slot] = true
+                drawnBuffSlots[#drawnBuffSlots + 1] = slot
+            end
+            return draw(x, y, r, g, b, a, value, ...)
+        end
+    )lua");
+    session.api.show("BuffSongBarManagerWindow", false);
+    session.api.show("BuffWindow", true);
+    session.frames(2);
+    controls.run(R"lua(
+        local slots = table.concat(drawnBuffSlots, ',')
+        assert(slots == '1,2,3,4,5,6,7,8,9,42', slots)
+        drawnBuffSlots, seenBuffSlots = {}, {}
+        effectsForSlotLimit = {}
+        for slot = 32, 42 do
+            effectsForSlotLimit[#effectsForSlotLimit + 1] = {slot = slot, name = 'Ward', ms = -1, good = true}
+        end
+    )lua");
+    session.frames(1);
+    controls.run(R"lua(
+        local slots = table.concat(drawnBuffSlots, ',')
+        assert(slots == '32,33,34,35,36,37,38,39,40,41,42', slots)
+    )lua");
+    CHECK(session.lua.load_status().errors.empty());
+}
 
 TEST_CASE("UI packs (modern): Hotbar Manager fits every preview slot in HUD order") {
     struct RestoreScale {
