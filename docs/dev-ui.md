@@ -503,6 +503,7 @@ Helper: `lib/trade_common.lua`.
 - **GuildBankWnd**: bank and deposit tables with the permission filter.
 - **QuantityWnd**: number box, 1 / Half / All, where the game puts it.
 - **ItemDisplayWindow**..#6: one scrolling card: flag chips (Collectible and No Destroy too), class / race / deity / slot lines, a stat grid that folds as it narrows, heroic bonuses, description.
+  The deity line uses the item's RoF2 restriction mask. Bit 0 is Agnostic, and bits 1–16 correspond to deity IDs 201–216.
 - **LootWnd**: filled slots as tiles, Loot All.
 - **SkillsWindow**: sortable, searchable list.
 

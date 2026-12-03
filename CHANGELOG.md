@@ -1,7 +1,8 @@
 # Changelog
 
-- The minimap hitches less in busy zones. Each frame it copied every spawn inside its circle a few times over, and asked the server's plugin about each one even when no plugin draws on the maps.
 ## Unreleased
+- The minimap hitches less in busy zones. Each frame it copied every spawn inside its circle a few times over, and asked the server's plugin about each one even when no plugin draws on the maps.
+- Item inspection shows the correct deity restrictions, including Tunare on Blessed Champion Arrows.
 - **Spell Slot Details** (Options, QoL) adds more: Spell Info shows a harmful spell's resist type and adjustment and an instant nuke's damage per mana (marked "per target" for area spells), and the item window shows a proc's rate and the level it needs (red while you are below it) and a weapon's delay/damage ratio. The item window now lists each effect's slots under its written description too (the item's own spells and each augment's), not only for spells that have none; turned off, it shows the written description alone, as the original. These lines, and labels such as Effect, Recast Time, Focus Effect, Spell Effect and Bane, are now coloured for easier reading: teal labels, gold numbers, a green duration and pale yellow landing and wear-off messages, with their own colours for a spell's description, a recast time, the effect after Effect: and Focus Effect: and the words of each slot line. The labels and duration stay coloured with Spell Slot Details off, and each colour can be changed in Options, QoL (with a Default Colors button).
 - The spell and ability books' spell details take new Spell Slot Details colours at once, not when another spell is picked.
 - Buff & Song Bar Manager: with the timer on the icon, a new **Icon timer background opacity** slider sets how dark the box behind the time is, down to none (50% by default), and **Hit badge background opacity** does the same for the hit count's box (also 50%).
