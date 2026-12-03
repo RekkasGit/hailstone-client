@@ -4006,6 +4006,94 @@ TEST_CASE("UI packs (modern): an item display draws the shown item's stats, and 
     ImGui::DestroyContext(ctx);
 }
 
+TEST_CASE("Modern inventory can reuse a paint record while public slot snapshots stay independent") {
+    test::ScratchDir scratch("ui_pack_inventory_records");
+    const auto dir = scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern", dir / "modern",
+             fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    Session s(dir, "modern");
+    lua_State* L = s.lua.state();
+    auto run = [&](const char* code) {
+        const int rc = luaL_dostring(L, code);
+        REQUIRE_MESSAGE(rc == LUA_OK, (rc == LUA_OK ? "" : lua_tostring(L, -1)));
+    };
+    auto& inventory = net::GameConnectionTestAccess::inventory(s.conn);
+    const auto slot = net::ItemSlot::possessions(23);
+    net::Item item;
+    item.id = 1001;
+    item.name = "An unusually long inventory item name for a stable paint";
+    item.effects[net::kEffectClick].effect = 123;
+    item.effects[net::kEffectClick].extra[2] = 900;
+    item.effects[net::kEffectClick].extra[3] = 14;
+    REQUIRE(inventory.put(slot, item));
+    run(R"lua(
+        local get = hs.UI.inventory.Item
+        storage = { mine = 15, cooldown = 0.2, cooldownLeftMs = 50 }
+        local fresh = get(23)
+        assert(get(23, nil, storage) == storage and storage.mine == 15)
+        for k,v in pairs(fresh) do assert(storage[k] == v, k) end
+        for k,v in pairs(storage) do assert(k == "mine" or fresh[k] == v, k) end
+        local protected = setmetatable({}, {__metatable = false, __newindex = function() error("callback") end})
+        assert(get(23, nil, protected).id == fresh.id and next(protected) == nil)
+        assert(get(23, nil, false).id == fresh.id and fresh ~= get(23))
+        function repeatedReads()
+          for i = 1, 60 do assert(get(23, nil, storage) == storage) end
+        end
+
+        local items = dofile("lib/items.lua")
+        items.Slot = function(id, x, y, w, scale, item) painted = item end
+        function draw() return items.DrawInvSlot(23, nil, 0, 0, 32, 1) end
+        function publicSlot() return items.InvSlot(23, nil, 0, 0, 32, 1) end
+        first = publicSlot()
+        assert(first == painted and first ~= publicSlot())
+        assert(select("#", draw()) == 0)
+        drawRecord = painted
+        assert(drawRecord ~= first and drawRecord.id == first.id)
+        draw()
+        assert(painted == drawRecord)
+    )lua");
+    lua_getglobal(L, "repeatedReads");
+    const auto before = s.lua.allocated_bytes();
+    REQUIRE(lua_pcall(L, 0, 0, 0) == LUA_OK);
+    CHECK(s.lua.allocated_bytes() - before < 256);
+
+    auto revision = inventory.revision();
+    s.conn.set_item_recast_timer(nullptr, 150, 14);
+    run(R"lua(
+        draw()
+        assert(painted == drawRecord and painted.cooldownLeftMs > 0 and painted.cooldown ~= nil)
+        heldDuringCooldown = publicSlot()
+        assert(first.cooldownLeftMs == nil and heldDuringCooldown.cooldownLeftMs > 0)
+    )lua");
+    s.conn.reset_all_item_recast_timers();
+    CHECK(inventory.revision() == revision);
+    run("draw(); assert(painted.cooldown == nil and painted.cooldownLeftMs == nil and heldDuringCooldown.cooldown ~= nil)");
+    REQUIRE(inventory.take(slot).has_value());
+    run(R"lua(
+        draw()
+        assert(painted == nil and publicSlot() == nil)
+        assert(hs.Item(23, nil, storage) == nil and hs.Item(65536, nil, storage) == nil)
+        assert(storage.id == 1001 and storage.mine == 15)
+    )lua");
+    net::Item bag;
+    bag.id = 1002;
+    bag.name = "Different bag";
+    bag.item_class = 1;
+    bag.bag_slots = 4;
+    REQUIRE(inventory.put(slot, bag));
+    run(R"lua(
+        draw()
+        assert(painted == drawRecord and painted.id == 1002 and painted.bagSlots == 4)
+        assert(first.id == 1001 and first.bagSlots == 0 and heldDuringCooldown.id == 1001)
+        local latest = publicSlot()
+        assert(latest == painted and latest ~= drawRecord and latest.name == "Different bag")
+    )lua");
+}
+
 TEST_CASE("Modern bag tooltip shows the carried item's remaining recast") {
     test::ScratchDir scratch("ui_pack_item_recast_test");
     const auto dir = scratch.path();

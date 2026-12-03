@@ -235,6 +235,9 @@ CONTRIBUTING.md link here.
   read when the API provides one, or pass retained storage to APIs such as [`hs.UI.chat.Windows(into)`](ui-api.md#chat-tabs-and-windows).
   Its next fill may overwrite the same records. Keep caches scoped to their owner and invalidate them when the owning
   window, character session or other source of the data changes.
+- For inventory slots, Modern's `lib/items.lua` offers `DrawInvSlot` for painting and `InvSlot` for callers that
+  need to keep the item they drew. The draw-only helper supplies its last record to
+  `hs.UI.inventory.Item(slot, bagSlot, into)`; the host refreshes the item and its live recast on every read.
 - When a window reads native data every frame, prefer native scalars, revision checks or caller-owned records. A native
   function that builds a fresh Lua table or pushes a long string on each call still adds collector work.
 

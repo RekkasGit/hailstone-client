@@ -98,14 +98,14 @@ local function characterPage(x, y, s)
   -- worn grid
   for r, row in ipairs(WORN) do
     for c, slot in ipairs(row) do
-      items.InvSlot(slot, nil, x + (c - 1) * (sz + gap), y + (r - 1) * (sz + gap), sz, s, SHORT[slot])
+      items.DrawInvSlot(slot, nil, x + (c - 1) * (sz + gap), y + (r - 1) * (sz + gap), sz, s, SHORT[slot])
     end
   end
   -- weapons, centred under the grid
   local wy = y + 4 * (sz + gap) + 10 * s
   local wx = x + (LEFT_W * s - (3 * sz + 2 * gap)) / 2
   ui.DrawLine(x, wy - 6 * s, x + LEFT_W * s, wy - 6 * s, C.ink[1], C.ink[2], C.ink[3], 0.06, 1)
-  for k, slot in ipairs(WEAPONS) do items.InvSlot(slot, nil, wx + (k - 1) * (sz + gap), wy, sz, s, SHORT[slot]) end
+  for k, slot in ipairs(WEAPONS) do items.DrawInvSlot(slot, nil, wx + (k - 1) * (sz + gap), wy, sz, s, SHORT[slot]) end
 
   -- the numbers
   local sx = x + (LEFT_W + 18) * s
@@ -509,7 +509,7 @@ local function body(x, y, w, h, s)
   -- the spacing they have at the window's own width, from the left: a wider window does not spread them
   local gap = (W * s - 10 * sz) / 9
   for i = 0, 9 do
-    items.InvSlot(GENERAL_FIRST + i, nil, x + i * (sz + gap), fy, sz, s, SLOT_NUMBERS[i])
+    items.DrawInvSlot(GENERAL_FIRST + i, nil, x + i * (sz + gap), fy, sz, s, SLOT_NUMBERS[i])
   end
   local free, total = API.inventory.InventorySpace()
   local low = free <= 5

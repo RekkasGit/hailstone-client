@@ -632,19 +632,27 @@ bool slot_args(lua_State* L, int first, std::int16_t& slot, std::int16_t& bag) {
     return true;
 }
 
-// The item table of hs.Item.
-int push_item(lua_State* L, const net::Item* item) {
+// The item table of hs.Item and the exchange, window and bag slot readers.
+static int push_item_record(lua_State* L, const net::Item* item, int into) {
     if (!item) {
         lua_pushnil(L);
         return 1;
     }
-    lua_createtable(L, 0, 16);
+    if (into && lua_istable(L, into)) {
+        record::push(L, into, 20);
+        // set_item_cool_down only adds these fields while a recast is active.
+        record::clear(L, "cooldown");
+        record::clear(L, "cooldownLeftMs");
+        record::text(L, "name", item->name.c_str());
+    } else {
+        lua_createtable(L, 0, 18);
+        lua_pushstring(L, item->name.c_str());
+        lua_setfield(L, -2, "name");
+    }
     auto set_int = [&](const char* k, lua_Integer v) {
         lua_pushinteger(L, v);
         lua_setfield(L, -2, k);
     };
-    lua_pushstring(L, item->name.c_str());
-    lua_setfield(L, -2, "name");
     set_int("id", item->id);
     set_int("icon", item->icon);
     set_int("count", item->stackable() ? item->stack_count : 1);
@@ -669,6 +677,10 @@ int push_item(lua_State* L, const net::Item* item) {
     lua_pushboolean(L, game::sell_refusal(*item) == 0);
     lua_setfield(L, -2, "sellable"); // a merchant buys it (game::sell_refusal)
     return 1;
+}
+
+int push_item(lua_State* L, const net::Item* item) {
+    return push_item_record(L, item, 0);
 }
 
 namespace {
@@ -726,16 +738,18 @@ int SlotName(lua_State* L) {
     return 1;
 }
 
-// hs.Item(slot [, bagSlot]) -> nil or { name, id, icon, count, charges, stackSize, stackable, bagSlots, weight,
-// magic, lore, type, size, ac, hp, mana, cooldown, cooldownLeftMs }; cooldown is the slot's recast shading fraction.
+// hs.Item(slot [, bagSlot [, into]]) -> nil or { name, id, icon, count, charges, stackSize, stackable, bagSlots, weight,
+// magic, lore, type, size, ac, hp, mana, category, sellable, cooldown, cooldownLeftMs }; cooldown is the slot's recast shading fraction.
 // cooldownLeftMs is the remaining milliseconds. Both fields are absent while idle.
+// A plain into table receives the current fields, preserves caller fields and is returned. Empty slots return nil
+// without changing into. Omitting into or passing a value with a metatable or of another type gives a fresh record.
 int Item(lua_State* L) {
     auto& h = Impl::of(L).host;
     if (!h.conn || !h.in_game) return push_item(L, nullptr);
     std::int16_t slot = 0, bag = -1;
     if (!slot_args(L, 1, slot, bag)) return push_item(L, nullptr);
     const net::Item* item = h.conn->inventory().at(net::ItemSlot::possessions(slot, bag));
-    push_item(L, item);
+    push_item_record(L, item, 3);
     Impl::of(L).set_item_cool_down(L, item, "inv:{}:{}", slot, bag);
     return 1;
 }
