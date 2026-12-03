@@ -81,6 +81,14 @@ std::optional<int> qol_option(const QolOptions& o, std::string_view name) {
         if (name == s.option) return o.*s.field ? 1 : 0;
     for (const auto& c : kColours)
         if (name == c.option) return static_cast<int>(o.slot_colors.*c.field & 0xffffffu);
+    if (name == "qol_colors") { // read only: a fingerprint of all eight (FNV-1a), for a window's cache key
+        std::uint32_t h = 2166136261u;
+        for (const auto& c : kColours) {
+            h ^= o.slot_colors.*c.field;
+            h *= 16777619u;
+        }
+        return static_cast<int>(h & 0x7fffffffu);
+    }
     return std::nullopt;
 }
 

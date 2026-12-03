@@ -25,6 +25,18 @@ TEST_CASE("qol options: every switch is on by default") {
         CHECK(qol_option(o, name) == 1);
 }
 
+TEST_CASE("qol options: qol_colors changes with any colour and cannot be set") {
+    QolOptions o;
+    const auto before = qol_option(o, "qol_colors");
+    REQUIRE(before);
+    CHECK(*before >= 0);
+    CHECK(set_qol_option(o, "qol_color_slot_text", 0x102030));
+    CHECK(qol_option(o, "qol_colors") != before);
+    CHECK(set_qol_option(o, "qol_color_slot_text", -1));
+    CHECK(qol_option(o, "qol_colors") == before);
+    CHECK_FALSE(set_qol_option(o, "qol_colors", 5));
+}
+
 TEST_CASE("qol options: set by option name, stored under qol.* and loaded again") {
     QolOptions o;
     CHECK(set_qol_option(o, "qol_npc_class", 0));

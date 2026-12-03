@@ -37,7 +37,9 @@ void store_qol_options(const QolOptions& options, Config& config);
 // The options (hs.Option / hs.SetOption): qol_npc_level, qol_npc_class, qol_map_click_target, qol_map_shift_nav,
 // qol_buff_slot_details, each
 // 0 / 1; qol_color_label, _number, _duration, _message, _description, _recast, _effect, _slot_text, each 0xRRGGBB
-// (set -1 for the default again). nullopt / false for another name.
+// (set -1 for the default again); qol_colors (read only), a fingerprint of the eight that changes when one does, so a
+// window that keeps coloured text (the books' spell details) asks one option, not eight. nullopt / false for another
+// name.
 std::optional<int> qol_option(const QolOptions& options, std::string_view name);
 bool set_qol_option(QolOptions& options, std::string_view name, int value);
 
