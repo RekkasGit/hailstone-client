@@ -3,6 +3,8 @@
 - The minimap hitches less in busy zones. Each frame it copied every spawn inside its circle a few times over, and asked the server's plugin about each one even when no plugin draws on the maps.
 ## Unreleased
 - Item inspection shows the correct deity restrictions, including Tunare on Blessed Champion Arrows.
+- Hot buttons that run socials, actions, pet commands or leadership abilities work while you cast, and socials work while you are stunned too, so automation hotkeys (plugin and script commands in a social) no longer say "You can't use that command right now" mid-cast or mid-stun. A command in them that would cast or use an item still refuses on its own; spell gem, skill, combat ability, attack and item buttons stay blocked. Options > General "Hot Buttons While Casting" (on by default) turns it off for the original's behaviour.
+- `/pet attack <spawn id>` sends your pet after that spawn, as scripts such as E3 send it. It used to look the number up as a spawn name and do nothing. A name still works as before.
 - M2 weapons and shields show when the texture pack is set in a character's own settings. The character select screen had already built the game's models of the items, and those stayed for the whole session; held items are now built again whenever the pack changes.
 - A chat tab that is already highlighted for new messages no longer starts blinking again with each new line, so a busy tab you have not looked at settles on its highlight colour instead of blinking forever.
 - `/log on` and `/log off` say where the chat log is: the message shows the file's full path (`.../eqlog_<character>_<server>.txt`) instead of `eqlog.txt`.

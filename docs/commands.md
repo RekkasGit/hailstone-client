@@ -100,7 +100,7 @@ follow the RoF2 client; the ones Hailstone adds are marked as Hailstone's. For t
 | `/melody <gems>`, `/stopsong` | Twist songs; stop singing. |
 | `/discipline <name>`, `/stopdisc` | Use a discipline; end the active one. |
 | `/doability <n \| name>` | Use an ability or skill: button 1-10 of the Actions window, as RoF2, or (Hailstone's) a skill, discipline or activated AA by name (below). |
-| `/pet <command>` | Pet commands (attack, back off, follow, guard, sit and the rest). |
+| `/pet <command>` | Pet commands (attack, back off, follow, guard, sit and the rest). `/pet attack <name>` attacks the nearest spawn of that name; `/pet attack <spawn id>` attacks that spawn (Hailstone's extension, as scripts send it). |
 | `/shield`, `/shieldgroup` | Shield your target. |
 | `/targetgroupbuff [on\|off]`, `/tgb` | Group spells land on the target's group. |
 | `/xtarget [n \| show \| target \| set \| add \| remove \| auto]` | The extended target window: `/xtarget` alone prints the usage. |
@@ -380,6 +380,16 @@ Display has **Tab Target Through Walls and Doors** and **Tab Target Off-Screen**
 | Stop casting | Shift+S |
 
 The other bars' buttons, pages, potion belt slots and extended target slots have keys to bind but none by default.
+
+While a spell is cast, or another request waits on the server (an item click, memorizing), RoF2 refuses every hot
+button with "You can't use that command right now." Hailstone's option `buttons_while_casting` (hailstone.ini
+`game.buttons_while_casting`, Options > General "Hot Buttons While Casting", on by default) still presses the buttons
+that can neither cast, use an item nor use a skill: socials, actions (who, invite, sit, the windows), pet commands and
+leadership abilities (`game::free_while_pending`). A social's lines are commands, a plugin's or a script's too, and
+each keeps its own checks, so one that would cast or use an item is refused by that command. Spell gem, skill, combat
+ability, attack and item buttons stay refused. While stunned the option still presses a social, so its plugin and
+script commands run (each refuses on its own when it cannot act: the pet command, camp, a cast); every other button
+stays refused as in RoF2. Off, every hot button is refused in both cases as in RoF2. Commands a plugin or script sends by itself (`mq.cmd`) were never held by this check.
 
 ### Chat
 

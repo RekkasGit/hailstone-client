@@ -372,6 +372,8 @@ local function generalTab()
       "Hailstone: auto-inventory tops up part stacks in your packs before an empty worn slot, so arrows join the stack in your quiver. Off: as in the original, an empty worn slot that takes the item comes first.")
     check("cast_put_down", "Put Down Items While Casting",
       "Hailstone: while you cast a spell (not a bard song), a click on an inventory slot still puts down or swaps the item on your cursor; only picking one up is refused, with a message. Off: as in the original, a click on an inventory slot does nothing while you cast.")
+    check("buttons_while_casting", "Hot Buttons While Casting",
+      "Hailstone: while you cast a spell, hot buttons that run socials (with their plugin and script commands), actions, pet commands or leadership abilities still work. Commands that cast or use an item refuse on their own. Socials also work while you are stunned. Spell gem, skill, combat ability, attack and item buttons stay blocked. Off: as in the original, every hot button says you can't use that command until the cast ends.")
     bit("click_through", 1, "Click Through Self", "Click through yourself.")
     bit("click_through", 2, "Click Through Pets", "Click through pets.")
     bit("click_through", 4, "Click Through Mercs", "Click through mercenaries.")
