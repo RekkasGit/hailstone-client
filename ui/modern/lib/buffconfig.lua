@@ -77,7 +77,7 @@ C.Pages = {
       choice("sort", "Sort effects", "slot", {{"slot", "Slot order"}, {"expiry", "Shortest first"}, {"name", "Spell name"},
         {"detrimental", "Detrimental first"}, {"hits", "Limited-use hits first"}}),
       check("emptySlots", "Show empty slots", false),
-      range("maxVisibleSlots", "Maximum Visible Slots", 40, 10, 40, C.ShowsEmptySlots, BUFF),
+      range("maxVisibleSlots", "Maximum Visible Slots", C.Capacity(BUFF), 10, C.Capacity(BUFF), C.ShowsEmptySlots, BUFF),
       check("slotNumbers", "Show slot numbers", false))),
   page("Element Positions",
     group("Slot number", positioned({check("slotNumbers", "Show slot numbers", false),

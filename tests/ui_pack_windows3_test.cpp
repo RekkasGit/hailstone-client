@@ -2131,21 +2131,21 @@ TEST_CASE("UI packs (modern): Buff Bar slot slider trims empty slots and keeps a
         ui.SliderInt = function(label, value, min, max, ...)
             local nextValue = slider(label, value, min, max, ...)
             if label == '##buff-maxVisibleSlots' then
-                assert(min == 10 and max == 40)
+                assert(min == 10 and max == 42)
                 slotLimitDrawnAt, slotLimitDisabled = ui.GetFrameCount(), ui.IsItemDisabled()
             end
             return nextValue
         end
     )lua");
     session.frames(3);
-    controls.run("assert(modern_buff_config.Read('BuffWindow').maxVisibleSlots == 40)");
+    controls.run("assert(modern_buff_config.Read('BuffWindow').maxVisibleSlots == 42)");
     controls.click("##buff-group-Layout");
     controls.click("Order and slots##Order and slots");
     controls.run("assert(slotLimitDrawnAt == ui.GetFrameCount() and slotLimitDisabled)");
     controls.click("Show empty slots##buff-emptySlots");
     controls.run("assert(slotLimitDrawnAt == ui.GetFrameCount() and not slotLimitDisabled)");
     controls.click("##buff-maxVisibleSlots", -1);
-    controls.run("assert(modern_buff_config.Read('BuffWindow').maxVisibleSlots == 40)");
+    controls.run("assert(modern_buff_config.Read('BuffWindow').maxVisibleSlots == 42)");
     controls.click("Apply draft##buff-apply");
     std::ifstream input(settings);
     REQUIRE(input);
