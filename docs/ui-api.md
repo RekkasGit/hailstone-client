@@ -543,6 +543,10 @@ against the SHA-256 of its little-endian uint32 width and height followed by its
 its grant. Eviction requires the next caller to resolve and verify the image again. Acquire a current texture
 for every frame. A missing file, mismatched digest or undecodable raster returns nil.
 
+`API.inventory.CanReuseItemRecord(reader)` identifies the host's `Item` reader. A slot painter can opt into
+the third output-table argument when `CanReuseItemRecord(API.inventory.Item)` returns true.
+An overridden reader continues to receive its usual slot and bag arguments.
+
 API 1.15 adds, for the QoL tab's Buff Slot Details (docs/dev-ui.md "QoL tab"):
 
 - `hs.UI.spells.SlotLines(id [, known])` (flat `hs.SpellSlotLines`): `rev, stml`: the spell's effect slot lines alone,

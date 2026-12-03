@@ -4055,6 +4055,40 @@ TEST_CASE("Modern inventory can reuse a paint record while public slot snapshots
         assert(drawRecord ~= first and drawRecord.id == first.id)
         draw()
         assert(painted == drawRecord)
+        local decorated = {id=777, name="hook result"}
+        hs.UI.inventory.Item = function() return decorated end
+        draw()
+        assert(painted == decorated)
+        hs.UI.inventory.Item = get
+        draw()
+        assert(painted == drawRecord and decorated.id == 777)
+        hs.UI.inventory.Item = function(...)
+          assert(select("#", ...) == 2)
+          return decorated
+        end
+        local preloaded = dofile("lib/items.lua")
+        preloaded.Slot = function(_, _, _, _, _, value) painted = value end
+        preloaded.DrawInvSlot(23, nil, 0, 0, 32, 1)
+        assert(painted == decorated)
+        hs.UI.inventory.Item = get
+        local original = items.InvSlot
+        local sawOverride = false
+        items.InvSlot = function(...)
+          assert(select("#", ...) == 7)
+          local fresh = original(...)
+          assert(fresh == painted and fresh ~= drawRecord and fresh ~= first)
+          sawOverride = true
+          return fresh
+        end
+        draw()
+        assert(sawOverride)
+        items.InvSlot = original
+        items.DrawInvSlot(23, nil, 0, 0, 32, 1, nil, items)
+        assert(painted ~= drawRecord and painted ~= first)
+        local replayed = false
+        local inherited = setmetatable({InvSlot = function(...) replayed = true return original(...) end}, {__index=items})
+        inherited.DrawInvSlot(23, nil, 0, 0, 32, 1, nil, inherited)
+        assert(replayed and painted ~= drawRecord and painted ~= first)
     )lua");
     lua_getglobal(L, "repeatedReads");
     const auto before = s.lua.allocated_bytes();

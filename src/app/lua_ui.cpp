@@ -754,6 +754,13 @@ int Item(lua_State* L) {
     return 1;
 }
 
+// ok = hs.CanReuseItemRecord(reader) -- whether reader is the stock Item function accepting a private output
+// record. A Lua or hook dispatcher keeps receiving its historical arguments and may return its own table.
+int CanReuseItemRecord(lua_State* L) {
+    lua_pushboolean(L, lua_tocfunction(L, 1) == Item);
+    return 1;
+}
+
 // texture, u0, v0, u1, v1 = hs.ItemIcon(icon)   -- nil when the icon's sheet is missing
 int ItemIcon(lua_State* L) {
     auto& h = Impl::of(L).host;
@@ -3856,7 +3863,7 @@ void UiApi::register_functions(lua_State* L) {
     static const luaL_Reg fns[] = {
         {"InGame", InGame}, {"UiReady", UiReady}, {"GameState", GameState}, {"Name", Name}, {"SlotName", SlotName},
         {"ClassName", ClassName}, {"ClassNamesRevision", ClassNamesRevision},
-        {"Item", Item}, {"ItemIcon", ItemIcon}, {"Money", Money}, {"Label", Label}, {"Gauge", Gauge},
+        {"Item", Item}, {"CanReuseItemRecord", CanReuseItemRecord}, {"ItemIcon", ItemIcon}, {"Money", Money}, {"Label", Label}, {"Gauge", Gauge},
         {"GaugeValues", GaugeValues}, {"PulsingSong", PulsingSong},
         {"ClickSlot", ClickSlot}, {"HasSlot", HasSlot}, {"AltCurrencies", AltCurrencies}, {"UiTexture", UiTexture}, {"UiImage", UiImage}, {"UiInterfaceImage", UiInterfaceImage}, {"UiInterfaceImageByHash", UiInterfaceImageByHash}, {"UiAnimation", UiAnimation},
         {"ReplaceWindow", ReplaceWindow}, {"WindowPlaced", WindowPlaced}, {"ShowWindow", ShowWindow}, {"WindowButton", WindowButton},
@@ -3896,7 +3903,7 @@ void UiApi::register_functions(lua_State* L) {
     // The functions that only read: the rest may change what a window's lists hold, so each drops the lists read
     // this frame (Impl::list) before it runs. A function missing here costs only a list built again.
     static constexpr std::string_view kReads[] = {
-        "InGame", "UiReady", "GameState", "Name", "SlotName", "Item", "ItemIcon", "Money", "Label", "Gauge", "GaugeValues",
+        "InGame", "UiReady", "GameState", "Name", "SlotName", "Item", "CanReuseItemRecord", "ItemIcon", "Money", "Label", "Gauge", "GaugeValues",
         "PulsingSong", "HasSlot",
         "AltCurrencies", "UiTexture", "UiImage", "UiInterfaceImage", "UiInterfaceImageByHash", "UiAnimation", "ReplaceWindow", "WindowShown", "WindowPlaced", "WindowText", "ChildShown",
         "WindowList", "ChildArt", "GemTint", "GemOverlay", "ButtonCoolDown", "CoolDownColor", "ItemPreviewImage",

@@ -177,6 +177,7 @@ local descriptors = {
   {"BankSeen", "inventory", "BankSeen", "function", 0, false},
   {"BankSlotClick", "inventory", "BankSlotClick", "function", 8, false},
   {"BulkItems", "inventory", "BulkItems", "function", 8, false},
+  {"CanReuseItemRecord", "inventory", "CanReuseItemRecord", "function", 0, false},
   {"ClaimAllParcels", "inventory", "ClaimAllParcels", "function", 8, false},
   {"ClickSlot", "inventory", "ClickSlot", "function", 8, false},
   {"CursorSlot", "inventory", "CursorSlot", "constant", 0, false},

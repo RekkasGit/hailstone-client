@@ -235,17 +235,26 @@ local function paintInvSlot(rec, item, slot, x, y, size, s, placeholder)
 end
 
 function items.InvSlot(slot, bagSlot, x, y, size, s, placeholder)
+  local rec = invSlot(slot, bagSlot)
   local item = API.inventory.Item(slot, bagSlot)
-  paintInvSlot(invSlot(slot, bagSlot), item, slot, x, y, size, s, placeholder)
+  paintInvSlot(rec, item, slot, x, y, size, s, placeholder)
   return item
 end
 
--- A paint-only slot. Keep its private record across draws, including while the slot is empty.
--- InvSlot still returns an independent snapshot for callers that retain it.
-function items.DrawInvSlot(slot, bagSlot, x, y, size, s, placeholder)
+local originalInvSlot, originalSlot, originalItem = items.InvSlot, items.Slot, API.inventory.Item
+local reusableItem = API.inventory.CanReuseItemRecord and API.inventory.CanReuseItemRecord(originalItem)
+-- Paint-only callers opt into a reusable record. Modern also supplies its selected
+-- library so composed or decorated slot painters retain the public snapshot behavior.
+function items.DrawInvSlot(slot, bagSlot, x, y, size, s, placeholder, painters)
+  local paint = (painters or items).InvSlot
+  if not reusableItem or paint ~= originalInvSlot or (painters and (painters.Slot ~= originalSlot or items.Slot ~= originalSlot))
+      or API.inventory.Item ~= originalItem then
+    paint(slot, bagSlot, x, y, size, s, placeholder)
+    return
+  end
   local rec = invSlot(slot, bagSlot)
+  rec.drawItem = rec.drawItem or {}
   local item = API.inventory.Item(slot, bagSlot, rec.drawItem)
-  if item then rec.drawItem = item end
   paintInvSlot(rec, item, slot, x, y, size, s, placeholder)
 end
 
