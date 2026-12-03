@@ -583,14 +583,6 @@ prepareBody = function()
     frame.castHeight = cfg and 17 or 7
     frame.castRow = CAST_H + frame.castHeight - 7
   end
-  local attacking = (not cfg or cfg.showAutoAttack ~= false) and API.windows.ChildShown(WINDOW, "A_AttackIndicatorAnimTop") == true
-  local glow, attack = nil, nil
-  if attacking then
-    attack = math.abs(math.sin(ui.GetTime() * 4))
-    GLOW[1], GLOW[2], GLOW[3], GLOW[4] = C.danger[1], C.danger[2], C.danger[3], 0.55 + 0.45 * attack
-    glow = GLOW
-  end
-  PANEL_OPTS.glow, frame.attack = glow, attack
 end
 
 ui.window("Player", function()
@@ -601,5 +593,14 @@ ui.window("Player", function()
   OPTS.panel = not cfg
   OPTS.inputs = not cfg or not cfg.clickThrough
   if cfg and not UF.Allowed(cfg) and not hud.Unlocked() then API.windows.Shown(WINDOW); return end
+  -- The frame border consumes the attack glow even when another UI owns the body.
+  local attacking = (not cfg or cfg.showAutoAttack ~= false) and API.windows.ChildShown(WINDOW, "A_AttackIndicatorAnimTop") == true
+  local glow, attack = nil, nil
+  if attacking then
+    attack = math.abs(math.sin(ui.GetTime() * 4))
+    GLOW[1], GLOW[2], GLOW[3], GLOW[4] = C.danger[1], C.danger[2], C.danger[3], 0.55 + 0.45 * attack
+    glow = GLOW
+  end
+  PANEL_OPTS.glow, frame.attack = glow, attack
   hud.Window(WINDOW, "Player", OPTS, body)
 end)
