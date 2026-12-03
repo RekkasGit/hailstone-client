@@ -119,17 +119,13 @@ TEST_CASE("Box launcher: added from a window already playing, its own row by acc
     BoxSet set = set_of(5, BoxPacing::Delay, 5);
     set.entries[3].on = false; // off in the set, but chosen: the window's ticks win
     BoxLauncher l;
-    const std::vector<BoxRect> rects{{0, 0, 10, 10}, {10, 0, 10, 10}, {20, 0, 10, 10}};
-    CHECK(l.add(set, {1, 2, 3}, "ACCT2", rects) == 2); // acct2 is this window's: never started
+    CHECK(l.add(set, {1, 2, 3}, "ACCT2") == 2); // acct2 is this window's: never started
     REQUIRE(l.windows().size() == 3);
     CHECK(l.windows()[0].self);
     CHECK(l.windows()[0].entry.username == "acct2");
     CHECK(l.windows()[0].state == BoxWindowState::InWorld);
     CHECK(l.windows()[1].entry.username == "acct1");
     CHECK(l.windows()[2].entry.username == "acct3");
-    REQUIRE(l.windows()[1].rect);
-    CHECK(*l.windows()[1].rect == rects[0]); // the rects follow the chosen entries' order
-    CHECK(*l.windows()[2].rect == rects[2]);
     CHECK(l.loading(t0) == 0);              // (this window is in the world: it holds no one up)
     REQUIRE(l.due(t0) == std::size_t{1});   // the first at once
     l.started(1, 7, t0);
@@ -152,32 +148,4 @@ TEST_CASE("Box launcher: added from a window already playing, its own row by acc
     CHECK(solo.add(set, {0}, "elsewhere") == 1);
     REQUIRE(solo.windows().size() == 1);
     CHECK_FALSE(solo.windows()[0].self);
-}
-
-TEST_CASE("Box launcher: the windows' grid shares the displays by area") {
-    CHECK(arrange_box_windows(0, {{0, 0, 1920, 1080}}).empty());
-    CHECK(arrange_box_windows(3, {}).empty());
-    auto one = arrange_box_windows(1, {{0, 0, 1920, 1080}});
-    REQUIRE(one.size() == 1);
-    CHECK(one[0] == BoxRect{0, 0, 1920, 1080});
-    auto four = arrange_box_windows(4, {{0, 0, 1920, 1080}});
-    REQUIRE(four.size() == 4);
-    CHECK(four[3] == BoxRect{960, 540, 960, 540});
-    // two displays side by side, the second four times the area: it takes most of the windows
-    auto two = arrange_box_windows(6, {{0, 0, 1920, 1080}, {1920, 0, 3840, 2160}});
-    REQUIRE(two.size() == 6);
-    int on_second = 0;
-    for (const auto& r : two) {
-        on_second += r.x >= 1920 ? 1 : 0;
-        CHECK(r.w > 0);
-        CHECK(r.h > 0);
-    }
-    CHECK(on_second >= 4);
-    // 72 windows on one display all fit inside it
-    auto many = arrange_box_windows(72, {{0, 0, 2560, 1440}});
-    REQUIRE(many.size() == 72);
-    for (const auto& r : many) {
-        CHECK(r.x + r.w <= 2560);
-        CHECK(r.y + r.h <= 1440);
-    }
 }

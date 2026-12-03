@@ -1080,7 +1080,7 @@ Hailstone's own login, server select, character select and creation screens, dra
       characters out. The Gamepad pack has it as a page under the Box set page.
     - *Options*: start spacing, either *Wait until ready* (start the next window once fewer than `max_loading` are
       still logging in or entering the world; a window slower than three minutes stops holding the queue) or a fixed
-      delay in seconds; whether this window plays the first account; arrange the windows in a grid over the displays;
+      delay in seconds; whether this window plays the first account;
       the started windows' background frame rate; start a crashed window again (three times at most); and open the
       in-game Box Set window.
     - *Copy settings*: one character's window layout, hot buttons and socials, chat, options, client settings and Lua

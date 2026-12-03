@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Box sets no longer have the option to lay their windows out in a grid. Each character's window opens where it was last left, as it did with the option off, and the grid's position no longer competes with it. Sets saved with the option on still load; it is ignored.
 - `/doability <name>` takes the name in double quotes too (`/doability "Bash"`), and names the ability it could not find: "No ability by that name [Flying Kick]."
 - Box sets: **New account** adds an account and the character it plays without logging in with it first. Type the username, password, world and character; the password goes to your system's keyring and the character shows "not checked yet" until that account's first login confirms it.
 - The in-game **Box Set** window can start a box set's characters: pick a set, tick who to bring (characters already online are greyed out), and Start opens each in a window of its own, with the set's spacing and grid. The ticks start from the set as saved and are not saved back.

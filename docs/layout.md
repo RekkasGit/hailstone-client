@@ -671,7 +671,7 @@ out of the list.
 
 A server keeps any number of box sets in `servers/<profile>/boxsets.ini` (`core/box_sets.h`): `[Boxsets] last=` the
 set the screen shows, and a `[Set:<name>]` section per set with `pacing` (`ready` or `delay`), `delay` (seconds, at most
-600), `max_loading` (1 to 64), `launcher`, `arrange`, `background_fps` (0 the window's own setting, -1 paused) and
+600), `max_loading` (1 to 64), `launcher`, `background_fps` (0 the window's own setting, -1 paused) and
 `relaunch`, then `entryN=account|world|character|tag|flags` in order (`flags` holds `off` and `min`). A set has at
 most 512 entries. No password is ever in the file or in an export: each account's password stays in the system
 keyring. Until the file is first written, the accounts ticked for the old single box set (each account's `box` in `server.ini`) show

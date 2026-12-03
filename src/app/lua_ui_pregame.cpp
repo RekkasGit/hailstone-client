@@ -384,7 +384,6 @@ void emit_box_sets(Out& o, const ui::LoginView& v) {
         o.integer("delay", s.delay);
         o.integer("maxLoading", s.max_loading);
         o.boolean("launcher", s.launcher);
-        o.boolean("arrange", s.arrange);
         o.integer("backgroundFps", s.background_fps);
         o.boolean("relaunch", s.relaunch);
         o.table();
@@ -760,7 +759,6 @@ bool box_do(lua_State* L, ui::LoginView& v, std::string_view what, std::optional
         else if (key == "maxLoading")
             set->max_loading = std::clamp(static_cast<int>(luaL_checkinteger(L, 3)), 1, kBoxMaxLoading);
         else if (key == "launcher") set->launcher = lua_toboolean(L, 3) != 0;
-        else if (key == "arrange") set->arrange = lua_toboolean(L, 3) != 0;
         else if (key == "relaunch") set->relaunch = lua_toboolean(L, 3) != 0;
         else if (key == "backgroundFps")
             set->background_fps = std::clamp(static_cast<int>(luaL_checkinteger(L, 3)), -1, 1000);
@@ -890,7 +888,7 @@ bool box_do(lua_State* L, ui::LoginView& v, std::string_view what, std::optional
 //   "boxSetPick", i    pick set i of boxSets; "boxSetNew" [, name], "boxSetDuplicate" [, name], "boxSetRename",
 //                      name, "boxSetDelete" (ask first)
 //   "boxSetOption", key, value  the picked set's pacing ("delay" or "ready"), delay (seconds), maxLoading,
-//                      launcher, arrange, backgroundFps (0 the windows' own, -1 draw nothing), relaunch
+//                      launcher, backgroundFps (0 the windows' own, -1 draw nothing), relaunch
 //   "boxEntryAdd", account [, character]  add a saved account (playing what it played last, or that character);
 //                      "boxEntryRemove", i; "boxEntryMove", i, to
 //   "boxEntrySet", i, key, value  entry i's on, minimized, tag, world, or character ("" stop at character select)

@@ -68,14 +68,8 @@ void ClientApp::start_box_set() {
     box_dir_ = box_status_dir(saved->id);
     std::size_t count = 0;
     for (const auto& e : set.entries) count += e.on ? 1 : 0;
-    std::vector<BoxRect> rects;
-    if (set.arrange) {
-        std::vector<BoxRect> displays;
-        for (const auto& d : platform::Window::usable_display_areas()) displays.push_back({d.x, d.y, d.w, d.h});
-        rects = arrange_box_windows(count, displays);
-    }
     const bool self = !set.launcher;
-    box_launcher_.start(set, self, Clock::now(), rects);
+    box_launcher_.start(set, self, Clock::now());
     // an earlier run's status files and commands are not this launch's
     for (const auto& w : box_launcher_.windows()) {
         remove_box_status(box_dir_, w.entry.username);
@@ -86,8 +80,6 @@ void ClientApp::start_box_set() {
     log::info("box: playing the set {} ({} windows{})", set.name, count, self ? ", this window plays the first" : "");
     if (self && !box_launcher_.empty()) {
         const auto& first = box_launcher_.windows().front();
-        if (first.rect)
-            window_.set_geometry({first.rect->x, first.rect->y, first.rect->w, first.rect->h, false});
         ui::pick_account(login_view_, first.entry.username);
         if (login_view_.password.empty()) {
             b.status = {"No saved password for " + first.entry.username + ".", true};
@@ -114,9 +106,6 @@ void ClientApp::start_box_window(std::size_t i, Clock::time_point now) {
     if (!e.character.empty()) args.insert(args.end(), {"--character", e.character});
     else args.push_back("--no-enter");
     if (!e.world.empty()) args.insert(args.end(), {"--world", e.world});
-    if (w.rect)
-        args.insert(args.end(), {"--window-rect", std::format("{},{},{},{}", w.rect->x, w.rect->y, w.rect->w,
-                                                              w.rect->h)});
     if (e.minimized) args.push_back("--minimized");
     if (box_launcher_.set().background_fps != 0)
         args.insert(args.end(), {"--background-fps", std::to_string(box_launcher_.set().background_fps)});
@@ -365,15 +354,9 @@ void ClientApp::start_box_entries() {
     }
     const BoxSet set = *found;
     if (addons_) addons_->wait_moves(); // an add-on install under way finishes before anything of it may load
-    std::vector<BoxRect> rects;
-    if (set.arrange) {
-        std::vector<BoxRect> displays;
-        for (const auto& d : platform::Window::usable_display_areas()) displays.push_back({d.x, d.y, d.w, d.h});
-        rects = arrange_box_windows(entries.size(), displays); // (this window stays where it is)
-    }
     box_server_id_ = id;
     box_dir_ = box_status_dir(id);
-    const std::size_t n = box_launcher_.add(set, entries, box_self_account(), rects);
+    const std::size_t n = box_launcher_.add(set, entries, box_self_account());
     v.status = n == 0 ? ui::StatusLine{"Nothing to start: those windows run or wait already.", false}
                       : ui::StatusLine{std::format("Starting {} window{} of {}.", n, n == 1 ? "" : "s", set.name),
                                        false};

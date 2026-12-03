@@ -1116,10 +1116,7 @@ local function boxOptions(view, set, s)
   end)
   ui.EndTable()
   end
-  local v, changed = ui.Checkbox("Lay the windows out in a grid over the screens", set.arrange)
-  if changed then API.pregame.LoginDo("boxSetOption", "arrange", v) end
-  P.Tip("Each window gets a place in a grid over every display, sized to fit them all")
-  v, changed = ui.Checkbox("Start a window again when it crashes (three times at most)", set.relaunch)
+  local v, changed = ui.Checkbox("Start a window again when it crashes (three times at most)", set.relaunch)
   if changed then API.pregame.LoginDo("boxSetOption", "relaunch", v) end
 end
 
