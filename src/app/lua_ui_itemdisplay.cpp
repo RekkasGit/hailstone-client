@@ -589,15 +589,17 @@ private:
         const bool extended = host.get_option ? host.get_option("show_extended_spell_data") > 0
                                               : c.client_option(game::ClientOption::ShowExtendedSpellData);
         sig += extended ? "/x1" : "/x0";
-        const auto colors = spell_slot_colors(host.get_option); // their colours (Options > QoL): part of the key too
-        sig += std::format("/k{:x}.{:x}.{:x}.{:x}.{:x}.{:x}.{:x}.{:x}", colors.label, colors.number, colors.duration,
-                           colors.message, colors.description, colors.recast, colors.effect, colors.slot_text);
+        // Their colours (Options > QoL) are part of the key too, compared as they are rather than written into `sig`.
+        const auto colors = spell_slot_colors(host.slot_colors, host.get_option);
         if (it->is_evolving)
             sig += std::format("/e:{}:{}:{}:{}:{}", it->evolving.final_item_id, it->evolving.evolve_level,
                                it->evolving.evolve_max_level, it->evolving.progress, it->evolving.activated);
         if (cached_presentation_revision_ != presentation_revision ||
-            (cached_ && (cached_id_ != it->id || cached_serial_ != sig))) { layout_.reset(); build_flags_ = 1; }
-        if (cached_ && cached_id_ == it->id && cached_serial_ == sig &&
+            (cached_ && (cached_id_ != it->id || cached_serial_ != sig || cached_colors_ != colors))) {
+            layout_.reset();
+            build_flags_ = 1;
+        }
+        if (cached_ && cached_id_ == it->id && cached_serial_ == sig && cached_colors_ == colors &&
             cached_presentation_revision_ == presentation_revision && now - built_ms_ < 1000) return &*cached_;
         // BuildItemInfo's 0x7b28a0 on the shown item (the stats-disabled bytes: game/augments.h), with
         // GetGameFeature(UseItem) and GetGameFeature(Ornament); the item's header slot is its ItemGlobalIndex.
@@ -637,6 +639,7 @@ private:
         cached_ = game::build_item_display(*it, ctx);
         cached_id_ = it->id;
         cached_serial_ = sig;
+        cached_colors_ = colors;
         cached_presentation_revision_ = presentation_revision;
         built_ms_ = now;
         return &*cached_;
@@ -701,6 +704,7 @@ private:
     int build_flags_ = -1; // a BuildItemInfo to do: its flags (1 SetItem, 0 the Modified button), -1 none
     std::uint32_t cached_id_ = 0;
     std::string cached_serial_;
+    game::SpellSlotColors cached_colors_;
     std::uint64_t cached_presentation_revision_ = 0;
     std::int64_t built_ms_ = 0;
 };

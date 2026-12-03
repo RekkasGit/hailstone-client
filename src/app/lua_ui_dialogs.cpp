@@ -532,7 +532,7 @@ private:
         // The character's choice, as the server's [qol] spell_slot_details allows it (app/qol_policy.h).
         const bool extended = host.get_option ? host.get_option("show_extended_spell_data") > 0
                                               : c.client_option(game::ClientOption::ShowExtendedSpellData);
-        const auto colors = spell_slot_colors(host.get_option); // Options > QoL
+        const auto colors = spell_slot_colors(host.slot_colors, host.get_option); // Options > QoL
         if (!cached_ || cached_id_ != s->id || cached_extended_ != extended || cached_colors_ != colors) {
             cached_ = spell_display(*s, c, host.character, extended, colors);
             cached_id_ = s->id;

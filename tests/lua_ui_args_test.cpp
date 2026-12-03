@@ -103,6 +103,15 @@ TEST_CASE("hs API: SpellSlotLines hands its text only when it changed, nil while
         CHECK(run(L, "r2, t2 = hs.UI.spells.SlotLines(200, r1) return r2 ~= r1 and type(t2) == 'string'") == "true");
         options["qol_color_label"] = -1; // back to the default: still kept
         CHECK(run(L, "return select('#', hs.UI.spells.SlotLines(200, r1))") == "1");
+        // The client's own copy of the colours, when the host has one, in place of the options.
+        game::SpellSlotColors live;
+        host.slot_colors = &live;
+        options["qol_color_label"] = 0x123456; // (not read now)
+        CHECK(run(L, "return select('#', hs.UI.spells.SlotLines(200, r1))") == "1");
+        live.label = 0xff654321;
+        CHECK(run(L, "r3 = hs.UI.spells.SlotLines(200, r1) return r3 ~= r1") == "true");
+        host.slot_colors = nullptr;
+        options["qol_color_label"] = -1;
         // Off (the player, or the server's [qol]), or no such spell: nil.
         options["qol_buff_slot_details"] = 0;
         CHECK(run(L, "return hs.UI.spells.SlotLines(200)") == "nil");

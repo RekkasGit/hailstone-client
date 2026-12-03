@@ -56,6 +56,12 @@ std::string spell_slot_text(const game::SpellData& spell, const net::GameConnect
 // Spell Slot Details' colours as the player set them (Options > QoL: qol_color_*, through hs.Option's reader); the
 // defaults without one.
 game::SpellSlotColors spell_slot_colors(const std::function<int(std::string_view option)>& get_option);
+// The same, from the client's own copy (UiHost::slot_colors) when there is one: a copy of 32 bytes in place of eight
+// option lookups by name, each frame a window that shows them is open. Tests without one read the options.
+inline game::SpellSlotColors spell_slot_colors(const game::SpellSlotColors* live,
+                                               const std::function<int(std::string_view option)>& get_option) {
+    return live ? *live : spell_slot_colors(get_option);
+}
 // Hailstone: the gem tooltip's "Recast in" countdown (ms; 0 for none): the gem timer and the spell's linked timer,
 // not the global recovery lock, as the packs' hs.GemInfo `left` (the overlay's own timer) gives it.
 std::int64_t gem_recast_left_ms(const game::SpellGem& gem, const game::SpellData& spell, const game::SpellState& st,

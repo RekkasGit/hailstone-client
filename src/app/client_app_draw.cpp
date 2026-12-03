@@ -744,6 +744,7 @@ void ClientApp::update_ui_host() {
             if (item_ui_) item_ui_->inspect(item);
         };
         h.get_option = [this](std::string_view o) { return option_value(o).value_or(0); };
+        h.slot_colors = &qol_.slot_colors;
         h.find_option = [this](std::string_view o) { return option_value(o); };
         h.set_option = [this](std::string_view o, int v) { set_option_value(o, v); };
         h.option_choices = [this](std::string_view o) { return option_choices(o); };
