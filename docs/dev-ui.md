@@ -1071,15 +1071,26 @@ Hailstone's own login, server select, character select and creation screens, dra
     - *Characters*: the set's accounts in order with what each plays (a character, or character select), a tag, whether
       it is on and starts minimized. Search, a tag filter, a selection that turns several rows on or off, tags or
       minimizes them, a right click moves a row, and which ones are online already (another Hailstone window
-      plays them on this computer).
+      plays them on this computer). *New account* (`hs.LoginDo("boxAccountNew", ...)`, `ui::box_add_account`) adds
+      an account and the character it plays without logging in: the username, the password (kept in the keyring;
+      left empty for an account whose password is saved already), the world (from the worlds the server listed, or
+      typed) and the character. The character is assumed to exist and shows "not checked yet" until the account's
+      first character select confirms it (or drops it, and that window stops at character select saying why). An
+      account already in the set gets its entry switched to that character. *Settings from* picks another of the
+      set's characters whose settings are copied to the new one once it is added (Window and frame rate by default,
+      or any of Copy settings' parts; the Gamepad pack offers Window and frame rate or everything), so its first
+      login starts with them; it is backed up and undone as Copy settings is. The Characters list leaves unchecked
+      characters out. The Gamepad pack has it as a page under the Box set page.
     - *Options*: start spacing, either *Wait until ready* (start the next window once fewer than `max_loading` are
       still logging in or entering the world; a window slower than three minutes stops holding the queue) or a fixed
-      delay in seconds; whether this window plays the first account; arrange the windows in a grid over the displays;
+      delay in seconds; whether this window plays the first account;
       the started windows' background frame rate; start a crashed window again (three times at most); and open the
       in-game Box Set window.
     - *Copy settings*: one character's window layout, hot buttons and socials, chat, options, client settings and Lua
-      scripts' autorun (any of them) to any of the set's other characters, while logged out. Every copy backs up first; Undo
-      puts the last one back.
+      scripts' autorun (any of them) to any of the set's other characters, while logged out. *Window and frame rate*
+      copies only the window's place, size, mode and resolution and the frame rates out of the client settings,
+      merged into each target's own (docs/layout.md "Box sets"). Every copy backs up first; Undo puts the last one
+      back.
     - *Playing*: the launch below.
 
     A password missing from the keyring is named under Play, with one field that saves the same password for several
@@ -1089,6 +1100,15 @@ Hailstone's own login, server select, character select and creation screens, dra
     entering the world, in the world, at the login screen, closed, crashed), Focus, Close, Skip and Start again, with
     Stop (start no more) and Close all. It shows on the Playing tab and in BoxLaunchWnd (the EQ menu's Box Set row),
     which opens by itself in the world while windows still wait. Started windows open without taking the focus.
+  - **Starting from the world** (`hs.BoxSets`, `hs.BoxSetsDo`): BoxLaunchWnd also lists the server's box sets. Pick
+    one (it opens on the set holding this window's account) and tick its characters, then Start launches the ticked
+    ones, each in a window of its own, with the set's pacing, grid, background frame rate and relaunch. The ticks
+    start from the set's own, as the login screen loaded them, and last until the client quits: nothing in the world
+    writes `boxsets.ini`. A character whose window already runs (a fresh status file, from any window) or that this
+    window plays is greyed out and unticked. The started windows join this window's launch (`BoxLauncher::add`), so
+    the launch's table and buttons work on them; this window is never moved by the grid. A box window can start
+    characters too, and is then the one that relaunches them after a crash. The status files are read every 3 seconds
+    while the window is shown, not when it is hidden. A login with no saved server (`--host`) has no sets.
   - **First start** (`view.firstStart`): a Setup with three steps, game files, server and account, with Skip setup.
     It shows until a login has gone through once (hailstone.ini `login.first_login_done`). It never shows for a player
     whose saved server already keeps an account (`ui::load_login_settings`, `ui::finish_first_start`). The server step

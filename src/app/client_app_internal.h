@@ -838,11 +838,23 @@ private:
     void box_copy_settings();
     void box_copy_undo();
     void box_save_passwords();
+    void box_add_account(); // the box set screen's New account (ui::box_add_account), then saved
     // Once a frame: the launch's windows (their processes, their status files), the next start, the panel's view
     // and its buttons; on the login screen, which accounts' windows run.
     void update_box_launch();
     void start_box_window(std::size_t i, Clock::time_point now);
     void box_launch_action(ui::BoxLaunchAction action, int index);
+    // The in-game Box Set window's sets (ui::BoxPickView): the picked set's characters, ticked for this run only, and
+    // Start, which adds the ticked ones to this window's launch (BoxLauncher::add) while this window plays.
+    void update_box_pick(Clock::time_point now);
+    void refresh_box_pick();
+    void box_pick_action(ui::BoxPickAction action, int index);
+    void start_box_entries();
+    // The account this window plays (--account in a box window, else the login screen's), "" before a login.
+    std::string box_self_account() const;
+    // The status file of a window that started a launch and plays in it (BoxLauncher's self row), as a box window
+    // writes its own, so other windows count its character as online. Removed once it no longer plays in one.
+    void update_box_self_status(Clock::time_point now);
     // Once a frame in a box window: its status file and the launcher's commands; its login tried again.
     void update_box_child();
     void end_box_child(); // a box window leaving: its status file goes, so no one counts it as playing
@@ -1493,6 +1505,16 @@ private:
     Clock::time_point box_poll_at_{};
     Clock::time_point box_online_at_{};
     ui::BoxLaunchView box_launch_view_;
+    ui::BoxPickView box_pick_view_;
+    std::string box_pick_set_; // the set the in-game window shows ("" not picked yet)
+    // The in-game window's ticks that differ from the set's own, by "<set>\n<account>" (lower case); this run only.
+    std::map<std::string, bool> box_picks_;
+    Clock::time_point box_pick_at_{};
+    // update_box_self_status: the status file written (its folder and account; empty: none) and when next.
+    std::filesystem::path box_self_dir_;
+    std::string box_self_written_;
+    Clock::time_point box_self_beat_at_{};
+    BoxStatus box_self_last_;
     // A box window's own side (--box-child --account): its status file, what it wrote last and when, when it last
     // looked for a command, and its login's retries when the login server does not answer.
     std::filesystem::path box_child_dir_;
