@@ -2436,6 +2436,90 @@ TEST_CASE("UI packs (modern): Hotbar Manager Apply writes toolbar and bar edits 
     CHECK(s.lua.load_status().errors.empty());
 }
 
+TEST_CASE("UI packs (modern): Hotbar Manager stages and saves Discipline and Actions settings independently") {
+    HotbarManagerFixture fixture("ui_pack_managed_action_windows");
+    auto& s = fixture.session;
+    const auto& controls = fixture.controls;
+    s.lua.set_entry_scripts({"actions.lua", "combatability.lua", "hotbar_manager.lua", "hotbuttons.lua"});
+    s.api.show("ActionsWindow", false);
+    s.api.show("CombatAbilityWnd", false);
+    REQUIRE(s.lua.set_setting("hud.pos.CombatAbilityWnd", "324,200"));
+    REQUIRE(s.lua.set_setting("hud.size.CombatAbilityWnd", "340,220"));
+    controls.run(R"lua(
+        local beginTab = ui.BeginTabItem
+        ui.BeginTabItem = function(label, ...)
+            local visible = beginTab(label, ...)
+            if label == 'Socials' then hotbarTestRects['Preview Socials'] = { ui.GetItemRect() } end
+            return visible
+        end
+    )lua");
+    s.frames(3);
+    for (const auto& failure : s.lua.load_status().errors) { MESSAGE(failure); }
+    REQUIRE(s.lua.load_status().errors.empty());
+
+    controls.click("Discipline Window");
+    controls.click("Show cooldown overlay");
+    controls.click("Show cooldown timers");
+    controls.run(R"lua(
+        local S = dofile('lib/managed_action_windows.lua')
+        local discipline = S.get('CombatAbilityWnd')
+        assert(not discipline.overlay and not discipline.timers and S.dirty())
+        assert(ui.GetSetting('hud.actionWindow.CombatAbilityWnd.overlay', '') == '')
+    )lua");
+    controls.click("Actions");
+    controls.click("Preview Socials");
+    controls.run(R"lua(
+        assert(hotbarTestText['Page 1 of 10'] == ui.GetFrameCount())
+        assert(hs.UI.windows.TabPage('ActionsWindow', 'ACTW_ActionsSubwindows') == 0)
+    )lua");
+    controls.click("Show tile borders");
+    controls.click("Lock position");
+    controls.run(R"lua(
+        local S = dofile('lib/managed_action_windows.lua')
+        local actions = S.get('ActionsWindow')
+        assert(not actions.borders and actions.positionLocked)
+        assert(not S.get('CombatAbilityWnd').overlay)
+    )lua");
+    CHECK_FALSE(s.api.shown("ActionsWindow"));
+    CHECK_FALSE(s.api.shown("CombatAbilityWnd"));
+
+    controls.click("Revert");
+    controls.run(R"lua(
+        local S = dofile('lib/managed_action_windows.lua')
+        local discipline, actions = S.get('CombatAbilityWnd'), S.get('ActionsWindow')
+        assert(discipline.overlay and discipline.timers and actions.borders and not actions.positionLocked)
+        assert(not S.dirty())
+    )lua");
+
+    controls.click("Lock position");
+    controls.click("Discipline Window");
+    controls.click("Show cooldown overlay");
+    controls.click("Show cooldown timers");
+    controls.click("Apply changes");
+    const auto saved = fixture.saved_settings();
+    CHECK(saved.find("hud.actionWindow.CombatAbilityWnd.overlay=0\n") != std::string::npos);
+    CHECK(saved.find("hud.actionWindow.CombatAbilityWnd.timers=0\n") != std::string::npos);
+    CHECK(saved.find("hud.actionWindow.ActionsWindow.positionLocked=1\n") != std::string::npos);
+
+    s.api.show("HotbarManagerWindow", false);
+    s.frames(2);
+    s.api.show("HotbarManagerWindow", true);
+    s.frames(3);
+    controls.click("Discipline Window");
+    controls.click("Reset window");
+    controls.click("Apply changes");
+    CHECK(s.lua.setting("hud.pos.CombatAbilityWnd").empty());
+    CHECK(s.lua.setting("hud.size.CombatAbilityWnd").empty());
+    controls.run(R"lua(
+        local S = dofile('lib/managed_action_windows.lua')
+        local discipline = S.get('CombatAbilityWnd')
+        assert(discipline.overlay and discipline.timers and S.get('ActionsWindow').positionLocked)
+        assert(not S.dirty())
+    )lua");
+    REQUIRE(s.lua.load_status().errors.empty());
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}
+
 TEST_CASE("UI packs (modern): Place bars preserves live positions and lets the mouse move absolute and anchored bars") {
     HotbarManagerFixture f("ui_pack_hotbar_placement_coordinates");
     auto& s = f.session;

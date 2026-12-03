@@ -332,6 +332,15 @@ modifier or leave the state to return to the latest manually selected page. A Sh
 key press only when that chord (Shift+1, say) is itself bound to the slot. Reducing the visible button count
 preserves the actions and keys of every slot.
 
+**Discipline Window** and **Actions** have their own entries and live sample previews. Choose a per-window
+palette or inherit the Modern palette, adjust opacity and tile spacing and height, or lock its position.
+Discipline Window (formerly Combat Abilities) keeps all eight slots, with Auto and fixed grids. Its
+**Show cooldown overlay** and **Show cooldown timers** switches independently control slot shading and
+countdowns. The active discipline still shows its remaining time. Actions keeps its Main, Abilities,
+Combat and Socials tabs. Adjust its minimum button width to change how the grid fits, and switch preview
+tabs to inspect each layout. **Reset window** stages the window's default appearance and layout, including
+its position and size. Assigned abilities, skills and socials stay in their slots.
+
 The paging rules are a Hailstone extension: RoF2 bars change page only by hand. They are saved per character in the
 bar's UI.ini section (`HotbarStartPage`, `HotbarShiftPage`, `HotbarCtrlPage`, `HotbarAltPage`, `HotbarCombatPage`,
 `HotbarPetPage`), so they apply in every interface pack, the Gamepad pack included, although only the Modern manager

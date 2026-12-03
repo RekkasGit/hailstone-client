@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The Modern Hotbar Manager can style and lay out Actions and the renamed Discipline Window. Preview each window, change its palette and tile layout, or reset its appearance without clearing its assigned buttons. Discipline cooldown shading and countdown text have independent switches.
 - Fixed a crash when a social or hot button ran `/doability` with an ability's name (such as `/doability Distant Strike`). The command read the character from the frame before, which had already been freed, so it crashed now and then and could misjudge the ability before that.
 - Fixed a player trade that could hand your items to someone other than the player in the trade window. EQEmu moves a trade to anyone who answers a trade request, even one you never sent; Hailstone now cancels such answers (the server gives the items back and the trade window closes).
 - With the UI Refresh Rate capped, a window that has just opened reacts to the mouse at once instead of after the next HUD repaint, and on desktops where the screen surface keeps a size other than the window's the HUD is no longer redrawn every frame.
