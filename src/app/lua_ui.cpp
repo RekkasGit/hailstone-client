@@ -796,9 +796,9 @@ int Gauge(lua_State* L) {
 }
 
 // current, maximum, percent = hs.GaugeValues(eqType [, petIndex [, requestExact]])
-// Group HP (11â€“15), pet HP (16â€“21), group mana (31â€“35) and endurance (36â€“40). Missing readings return nil.
+// Group HP (11–15), pet HP (16–21), group mana (31–35) and endurance (36–40). Missing readings return nil.
 // For type 16, petIndex 1 (the default) selects the focused pet and 2/3 select the extra Pet window rows.
-// Percent is 0â€“100. Pass false for requestExact to read available readings without polling for exact points.
+// Percent is 0–100. Pass false for requestExact to read available readings without polling for exact points.
 int GaugeValues(lua_State* L) {
     const int type = held_int(luaL_checkinteger(L, 1));
     const int pet_index = held_int(luaL_optinteger(L, 2, 1));
@@ -953,10 +953,7 @@ int UiImage(lua_State* L) {
     return 3;
 }
 
-// texture, width, height = hs.UI.assets.InterfaceImage(relativeUiPath)
-// A raster owned by the active UI, its approved bases, or the current plugin folder.
-template<bool content_addressed>
-int UiInterfaceImage(lua_State* L) {
+int interface_image(lua_State* L, bool content_addressed) {
     auto& h = Impl::of(L).host;
     std::size_t length = 0;
     const char* relative = luaL_checklstring(L, 1, &length);
@@ -964,7 +961,7 @@ int UiInterfaceImage(lua_State* L) {
     plugin::cxx_guard(L, [&] {
         if (!h.textures) return;
         const std::string_view name(relative, length);
-        if constexpr (content_addressed) {
+        if (content_addressed) {
             if (name.size() != 75 || !name.starts_with("assets/") || !name.ends_with(".png")) return;
             const auto scope = ui::lua::interface_image_scope(L);
             if (!scope) return;
@@ -981,6 +978,18 @@ int UiInterfaceImage(lua_State* L) {
     lua_pushinteger(L, texture->width);
     lua_pushinteger(L, texture->height);
     return 3;
+}
+
+// texture, width, height = hs.UI.assets.InterfaceImage(relativeUiPath)
+// An editable raster in the current caller's folder, selected UI or its approved bases.
+int UiInterfaceImage(lua_State* L) {
+    return interface_image(L, false);
+}
+
+// texture, width, height = hs.UI.assets.InterfaceImageByHash(relativeUiPath)
+// An owner-approved, content-addressed RGBA image; reacquire its current texture each frame.
+int UiInterfaceImageByHash(lua_State* L) {
+    return interface_image(L, true);
 }
 
 // texture, u0, v0, u1, v1, width, height = hs.UiAnimation(name)
@@ -3835,7 +3844,7 @@ void UiApi::register_functions(lua_State* L) {
         {"ClassName", ClassName}, {"ClassNamesRevision", ClassNamesRevision},
         {"Item", Item}, {"ItemIcon", ItemIcon}, {"Money", Money}, {"Label", Label}, {"Gauge", Gauge},
         {"GaugeValues", GaugeValues}, {"PulsingSong", PulsingSong},
-        {"ClickSlot", ClickSlot}, {"HasSlot", HasSlot}, {"AltCurrencies", AltCurrencies}, {"UiTexture", UiTexture}, {"UiImage", UiImage}, {"UiInterfaceImage", UiInterfaceImage<false>}, {"UiInterfaceImageByHash", UiInterfaceImage<true>}, {"UiAnimation", UiAnimation},
+        {"ClickSlot", ClickSlot}, {"HasSlot", HasSlot}, {"AltCurrencies", AltCurrencies}, {"UiTexture", UiTexture}, {"UiImage", UiImage}, {"UiInterfaceImage", UiInterfaceImage}, {"UiInterfaceImageByHash", UiInterfaceImageByHash}, {"UiAnimation", UiAnimation},
         {"ReplaceWindow", ReplaceWindow}, {"WindowPlaced", WindowPlaced}, {"ShowWindow", ShowWindow}, {"WindowButton", WindowButton},
         {"WindowText", WindowText}, {"ChildShown", ChildShown}, {"WindowList", WindowList}, {"ChildArt", ChildArtFn},
         {"GemTint", GemTint}, {"GemOverlay", GemOverlay}, {"GemInfo", GemInfo}, {"ButtonCoolDown", ButtonCoolDown}, {"CoolDownColor", CoolDownColor}, {"ItemPreview", ItemPreview}, {"ItemPreviewImage", ItemPreviewImage}, {"ItemPreviewControl", ItemPreviewControl}, {"BuffSlot", BuffSlot}, {"BuffOverlay", BuffOverlay}, {"ClickChild", ClickChild}, {"ClickChildAt", ClickChildAt},

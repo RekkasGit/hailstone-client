@@ -836,7 +836,7 @@ assert(f.Readout(c, hp) == "1,234,567 / 2,000,000 (62%)")
 hp.current, hp.fraction = 765432, .38
 assert(f.Readout(c, hp) == "765,432 / 2,000,000 (38%)")
 settings.readout = "Missing"
-assert(f.Readout(c, hp) == "âˆ’1,234,568")
+assert(f.Readout(c, hp) == "−1,234,568")
 settings.readout = "Current"
 hp.current = -1234567890
 assert(f.Readout(c, hp) == "-1,234,567,890")
@@ -849,7 +849,7 @@ assert(f.Readout(c, hp) == "1.2k")
 hp.maximum = nil
 assert(f.Readout(c, hp) == "38%")
 settings.fallback = "Dash"
-assert(f.Readout(c, hp) == "â€”")
+assert(f.Readout(c, hp) == "—")
 settings.hideFull, hp.fraction = true, 1
 assert(f.Readout(c, hp) == nil)
 )lua";

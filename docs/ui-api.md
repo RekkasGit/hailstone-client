@@ -321,7 +321,7 @@ registration order. At most 16 registrations per owner and 64 per UI VM.
 The zone map's callbacks draw on the map window's own draw list, inside the rectangle's clip (`x0`..`y1`), also when
 the code that drew the view left `ui.Foreground(true)` on: a shape that runs past the clip is cut off. An overlay that
 turns `ui.Foreground(true)` on itself draws above every window, as any code does. The minimap has no clip of its own:
-stay within `cx Ãƒâ€šÃ‚Â± radius` and `cy Ãƒâ€šÃ‚Â± radius` yourself. Map units are the same pair `hs.DrawZoneMap` and the Find rows
+stay within `cx ± radius` and `cy ± radius` yourself. Map units are the same pair `hs.DrawZoneMap` and the Find rows
 take (the `/loc` x and y, negated).
 
 `RegisterOverlay` returns an opaque handle, or nil and a reason. `UnregisterOverlay(handle)` removes only the owner's
