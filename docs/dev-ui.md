@@ -173,7 +173,7 @@ Covered by packet-driven bridge tests and headless Dear ImGui/Lua tests. Not cov
 
 #### Syncing Lua-only edits
 
-The client target copies the UI packs after linking. For a Lua-only edit that does not relink, run `cmake/SyncUiPacks.cmake` with absolute `SRC` (source UI folder) and `DST` (built client's UI folder). It copies changed scripts and leaves pack settings alone.
+Every build syncs the UI packs beside the client (the `hailstone_ui_sync` target, which `hailstone` depends on, so a Lua-only edit needs only a build, in Ninja or Visual Studio, F5 included). To sync without building, run `cmake/SyncUiPacks.cmake` with absolute `SRC` (source UI folder) and `DST` (built client's UI folder). It copies changed scripts and leaves pack settings alone.
 
 ## The Lua windows
 
@@ -466,12 +466,15 @@ Each entry names the window and what is particular to it; the `hs.*` calls behin
   - Spell sets: load, edit, delete, New set or From gems. The twelve-slot editor takes drags, double-clicks or the spell's menu and saves without memorizing; a spell dropped on a set's card joins that set.
   - A gem strip takes drags; only an empty gem takes a spell, as StartSpellMemorization without replace (`hs.SpellBookMemorize` refuses a full one). The spell bar takes them too; its book button's right click lists the sets.
 
-- **SpellDisplayWindow**: Modern and Gamepad share the Spell Info window. **Show extended spell data** (a Hailstone
-  extension: the original's window shows none of these lines) is on by default and saved per character. Find it under **Options > Display > Interface** in Modern and **Options >
-  Interface** in Gamepad. It adds recovery and recast times, range and area range, effect slots, and landing and
+- **SpellDisplayWindow**: Modern and Gamepad share the Spell Info window. **Spell Slot Details**
+  (`show_extended_spell_data`, a Hailstone extension: the original's window shows none of these lines) is on by default
+  and saved per character. Find it on the **QoL** tab of Options in both packs. It adds recovery and recast times, range and area range, effect slots, and landing and
   wear-off messages when present. Spell details in the books use the same setting.
 
-- The **minimap** (`minimap.lua`): `hs.DrawMinimap`, zone name, clock, the Find window's NPC marks. A click opens the map.
+- The **minimap** (`minimap.lua`): `hs.DrawMinimap`, zone name, clock, the Find window's NPC marks. A click opens the map,
+  or with the QoL tab's switches targets the NPC whose mark it is on (Shift + click walks there). Its zoom steps are
+  ranges of 40, 60, 80, 100, 150, 225, 300, 600, 1200 and 2400 map units, saved as the range (`minimap.range`); the
+  older `minimap.zoom` (a place among 150 to 2400) is read once for a player who has no range yet.
 
 #### Item slots
 
@@ -671,6 +674,49 @@ Its search field filters the open tab:
 - Key bindings, chat filters and colours match by name; the key list reads only rows in view without a search.
 - Empty sections are left out whole, and section buttons hide while searching. Tests: `tests/lua_scripts_test.cpp`, `tests/ui_pack_windows4_test.cpp`.
 
+#### QoL tab
+
+Hailstone's display conveniences, each a switch, on a tab of their own in both packs' Options (`qolTab` in Modern,
+the `QoL` page in Gamepad). None is a RoF2 rule: off, each gives the original's display. The ideas come from the
+hailstone-qol add-on (THIRD_PARTY.md); the code is the client's own, and the add-on's automation (pet chain, walking
+to a spawn from a list) and server-specific parts (the named tracker, item versions) are not taken.
+
+| Row | Option (`hs.Option`) | Kept in | What it does |
+| --- | --- | --- | --- |
+| NPC Level | `qol_npc_level` | `hailstone.ini` `qol.npc_level`, on by default | A living NPC's level after its name: name plates, the target window's caption and the map's labels (`" [12]"`). |
+| NPC Class | `qol_npc_class` | `hailstone.ini` `qol.npc_class`, on by default | A living NPC's class short name after its name: name plates and the target window's caption (`" [12 WAR]"`, `" [WAR]"` with NPC Level off). |
+| Spell Slot Details | `show_extended_spell_data` | the character's options (game/client_options.h), on by default | The Spell Info window's and the books' extra lines: recovery and recast times, range, the resist type, an instant spell's damage per mana, each effect slot, landing and wear-off messages. In the item window: each item and augment spell's effect slots (under its written description, or in its place), a proc's rate and required level, a weapon's delay/damage ratio (docs/mechanics.md). The lines are coloured (game/spell_slot_colors.h): teal labels (the original's "Effect:", "Recast Time:", "Spell Effect:", "Bane:" too, with the switch off as well), gold slot numbers, a green duration, pale yellow landing and wear-off messages; each colour is its own row below. It was on the Display tab before. |
+| Buff Slot Details | `qol_buff_slot_details` | `hailstone.ini` `qol.buff_slot_details`, on by default | The modern pack's buff and song trays (lib/bufftray.lua) list a hovered buff's effect slots under its tooltip, coloured as Spell Info's, values at the player's level (`hs.UI.spells.SlotLines`, UI API 1.15). The text is built once per spell, level and colours (an 8-entry cache in C++), handed to Lua only when it changed and parsed once there, so a frame on the same buff builds and allocates nothing. The gamepad pack's buffs have no tooltips, so the row is the modern pack's only. `[qol] buff_slot_details` turns it off. |
+| NPCs in Consider Colours | `qol_map_npcs` | `/mapfilter`'s own `All`, `NPC` and `NPCConColor` (mq/map_filter.h `set_map_npcs_con`) | Living NPCs on the map and minimap, in their consider colours. Off turns NPC and NPCConColor off. |
+| Click an NPC to Target It | `qol_map_click_target` | `hailstone.ini` `qol.map_click_target`, on by default | A click (not a drag) on a living NPC's mark on the zone map or minimap targets it (`hs.MapClickTarget`); elsewhere the minimap still opens the map. Needs `/target` allowed by the server's `[commands]`. |
+| Shift-Click to Walk There | `qol_map_shift_nav` | `hailstone.ini` `qol.map_shift_nav`, on by default | Shift + click walks there with the navigator (`hs.MapWalkTo`): to the NPC whose mark it is on, as the Find window's Walk there, else to that spot at the player's height (docs/unknowns.md). Needs `/nav` allowed by the server's `[commands]`. |
+| Label, Number, Duration, Message, Description, Recast, Effect and Slot Text Colour | `qol_color_label`, `_number`, `_duration`, `_message`, `_description`, `_recast`, `_effect`, `_slot_text` (0xRRGGBB; -1 restores the default) | `hailstone.ini` `qol.color_*` as RRGGBB, written only when not the default | The spell and item windows' colours (game/spell_slot_colors.h), with Spell Slot Details off too. Modern: ImGui's colour editor per row and Default Colors. Gamepad: A opens the pack's Color Picker (the Options window's `QolColorLabel` ... `QolColorSlotText` children, app/lua_ui_dialogs.cpp) and a Default colours row (`QolColorDefault`). |
+| Line to Your Target | `qol_map_target_line` | `/mapfilter`'s own `All`, `Target` and `TargetLine` (`set_map_target_line`) | A line from you to your target on the map and minimap. Off turns only TargetLine off. |
+
+The map rows read the saved filters, so `/mapfilter` and the tab always agree. While the filters draw nothing
+(vanilla maps, or a server that does not allow `/mapfilter`), `qol_map_held` is 1 and the tab says so.
+
+The NPC tag (`game::append_npc_tag`) follows the add-on's rule: the class only for the 16 playable classes (the
+server's short name where it sets one), and neither level nor class for an NPC whose class id is past them
+(guildmasters, bankers, merchants and the other service classes); an NPC with no class keeps its level. Players and
+corpses never get one. The packs ask for the target's caption with `hs.Label(28, true)` / `hs.Gauge(6, true)`, the
+flag that also gives the name plate's invisibility marks; the plain label (`hs.Label(28)`) stays the bare name, which
+windows compare with other names.
+
+A server's `[qol]` (docs/plugins.md "QoL features", `plugin::QolRules`) turns any row's feature off on that server:
+`app/qol_policy.h` makes the option read 0 and refuse changes, keeping the saved choice, and `<option>_blocked` reads
+1, which the packs show as "Off on this server". `map_npcs` and `map_target_line` also hold the NPC and TargetLine
+map filters (`MapFilters::set_held`) so `/mapfilter` cannot draw them either.
+
+The map clicks (`app/map_pick.h`): each time the zone map or the minimap draws, it keeps the screen place of every
+living NPC's mark it drew (one the server's NPC map policy let through, or the target's) and its own mapping. A click
+picks the nearest mark within 8 pixels (the pack's scale applied), the lower spawn id winning a tie; with none, the
+mapping turns the click back into map units. Only the player's own zone's map, drawn this frame or the last, answers.
+The packs tell a click from a pan (a press that moves more than 4 pixels).
+
+Tests: `tests/qol_options_test.cpp`, `tests/qol_policy_test.cpp`, `tests/map_filter_test.cpp`,
+`tests/map_pick_test.cpp`, and `tests/map_spawns_test.cpp` ("Map clicks").
+
 #### Accessibility
 
 Hailstone's own presentation options (not RoF2 rules), the player's and not a character's (`hailstone.ini`
@@ -824,7 +870,7 @@ PlayerWindow, TargetWindow, GroupWindow, BuffWindow, ShortDurationBuffWindow, Ca
 - `hs.UI.hotbars.PageInfo(bar, page, slot [, into])` reads a 1-based slot on a given page using the same record format. The read leaves the active page alone and skips Lua social face evaluation.
 - `hs.UI.hotbars.Paging(bar)` reports the configured starting page and temporary rules together with the manual `basePage` and the `effectivePage` shared by drawing and activation. `SetPaging(bar, rules [, restoreBasePage])` takes `defaultPage`, `shiftPage`, `ctrlPage`, `altPage`, `combatPage`, and `petPage` in priority order for overrides. Use 0 to disable an override. The optional manual page restores the in-session page during rollback. The setter returns an error string on failure. The character's UI ini and named layout snapshots store the rules.
 - The bundled Hotbar Manager uses `hs.UI.hotbars.FlushLayout()` and `ui.FlushSettings()` to confirm that the character's stock and pack settings reached disk. Both return success and keep pending changes on a write failure.
-- In Modern, open **Buff & Song Bar Manager** from **EQ → UI Managers** or either tray's frame menu. **Design** styles both trays independently, **Arrange** sets their screen anchors and offsets, and **Presets & Copy** loads either or both bars. **Apply draft** saves each bar in the character's Modern layout. A previously configured tray retains its legacy settings until you apply a draft. Every layout keeps RoF2's fade of an effect's icon under 19 s (CBuffWindow::OnProcessFrame; not a bard's own short song). Once a draft is applied, the tray reads its effects with `hs.BuffSlot`'s `presentationDetails` (a Hailstone extension, `BuffWindow::buff` in `lua_ui_hud.cpp`): each icon's cure counters and limited-use hits come from its own slot (CBuffWindow::PostDraw sums the counters over every effect of the spell), a slot whose counters the server has not sent shows none, and the manager's **Cure counters remaining** and **Limited-use hits remaining** decide whether they show in place of the stock ShowBuffCounters, ShowSongCounters and ShowBuffLimitUse options; a draft starts from those options. A duration bar's full length is `nominalMs`, an estimate for display only (docs/unknowns.md "Buff tray nominal duration"). The draft is kept in memory only, as the Unit Frame Manager's is: closing the manager with its X button while changes are not applied asks to apply or discard them first, but changes not applied are dropped without asking when the window is hidden any other way or the character leaves the world, and the manager opens on a fresh draft of the saved settings. The duration preview can scrub a sample effect without changing any live buff or song. `--ui-demo buff-song-presets` and `--ui-demo buff-song-positions` open the alternate manager screens.
+- In Modern, open **Buff & Song Bar Manager** from **EQ → UI Managers** or either tray's frame menu. **Design** styles both trays independently, **Arrange** sets their screen anchors and offsets, and **Presets & Copy** loads either or both bars. **Apply draft** saves each bar in the character's Modern layout. A previously configured tray retains its legacy settings until you apply a draft. Every layout keeps RoF2's fade of an effect's icon under 19 s (CBuffWindow::OnProcessFrame; not a bard's own short song). Once a draft is applied, the tray reads its effects with `hs.BuffSlot`'s `presentationDetails` (a Hailstone extension, `BuffWindow::buff` in `lua_ui_hud.cpp`): each icon's cure counters and limited-use hits come from its own slot (CBuffWindow::PostDraw sums the counters over every effect of the spell), a slot whose counters the server has not sent shows none, and the manager's **Cure counters remaining** and **Limited-use hits remaining** decide whether they show in place of the stock ShowBuffCounters, ShowSongCounters and ShowBuffLimitUse options; a draft starts from those options. A duration bar's full length is `nominalMs`, an estimate for display only (docs/unknowns.md "Buff tray nominal duration"). The draft is kept in memory only, as the Unit Frame Manager's is: closing the manager with its X button while changes are not applied asks to apply or discard them first, but changes not applied are dropped without asking when the window is hidden any other way or the character leaves the world, and the manager opens on a fresh draft of the saved settings. The duration preview can scrub a sample effect without changing any live buff or song. `--ui-demo buff-song-presets` and `--ui-demo buff-song-positions` open the alternate manager screens. With the timer **On icon**, **Icon timer background opacity** (Element Positions, Timer; 50% by default; it was a fixed 94% before) sets how dark the box behind it is; at 0 the time is drawn alone, and under 50% it keeps its text shadow. **Hit badge background opacity** (Element Positions, Hit badge; 50% by default) does the same for the box behind a limited-use hit count. `--ui-demo buff-song-presets` and `--ui-demo buff-song-positions` open the alternate manager screens.
 - In **Buff Bar → Layout → Order and slots**, **Maximum Visible Slots** sets how many cells to fill when **Show empty slots** is on and **Sort effects** is set to **Slot order**. Use **All effects** and turn off **Hide permanent effects** to show empty slots. Choose 10 to 40, with 40 as the default for saved layouts without a value. The bar drops empty cells first and expands if it needs more room for active buffs. **Apply draft** saves the choice for the character's Buff Bar.
 - Custom duration labels expand the case-sensitive `{slot}`, `{name}`, and `{time}` tokens. Other text is drawn literally. The Live preview and the visible trays share each effect's icon within a frame. Legacy and managed layouts retain their respective counters and hit counts when both presentations are visible.
 - The live trays check visibility before collecting effects. A settings revision prompts a comparison of the relevant layout fields, and each tray keeps its slot records, fitted labels and drawing storage between frames. The manager's **Live effects** preview can request the same slot snapshot.

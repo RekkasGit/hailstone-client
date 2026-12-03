@@ -5,6 +5,7 @@ local API = hs.UI
 local hud = dofile("lib/hud.lua")
 local buffmenu = dofile("lib/buffmenu.lua")
 local Config = dofile("lib/buffconfig.lua")
+local stml = dofile("lib/stml.lua")
 local T, C = hud.T, hud.T.color
 
 local tray = {}
@@ -477,13 +478,13 @@ local function counterText(value, kind, config)
   return kind and (kind .. " " .. value) or tostring(value)
 end
 
-local function addPart(d, at, key, text, px, color, background, fixed)
+local function addPart(d, at, key, text, px, color, background, fixed, backgroundAlpha)
   if not at or text == "" then return end
   local n = #d.parts + 1
   local part = d.partPool[n]
   if not part then part = {}; d.partPool[n] = part end
   part.at, part.key, part.value, part.size = at, key, text, px
-  part.color, part.bg, part.fixed = color, background, fixed
+  part.color, part.bg, part.fixed, part.bgAlpha = color, background, fixed, backgroundAlpha or 0.94
   d.parts[n] = part
 end
 
@@ -505,7 +506,8 @@ local function makeParts(b, c, warning, ring, d)
       or (warning and tint(c.warnColor, C.gold) or tint(c.timerColor, C.muted))
     if at then
       addPart(d, at, "timer", duration(b, c, c.timer == "overlay", d.durations), c.timerSize,
-        timerColor, c.timer == "overlay" and C.window or nil, c.timerFont == "mono" and isTimed(b))
+        timerColor, c.timer == "overlay" and C.window or nil, c.timerFont == "mono" and isTimed(b),
+        c.timer == "overlay" and (c.timerBgOpacity or 50) / 100 or nil)
     end
     if c.cures then
       addPart(d, c.curePlace, "cure", counterText(b.counter, b.counterType, c),
@@ -513,7 +515,8 @@ local function makeParts(b, c, warning, ring, d)
     end
     if c.hits then
       addPart(d, c.hitsPlace, "hits", counterText(b.limit, "H", c),
-        c.counterSize, legacy and C.gold or tint(c.counterColor, C.text), not legacy and badgeBg or nil)
+        c.counterSize, legacy and C.gold or tint(c.counterColor, C.text), not legacy and badgeBg or nil, nil,
+        (c.hitsBgOpacity or 50) / 100)
     end
     if c.statusSymbols then
       addPart(d, c.symbolPlace, "symbol", b.good and "+" or "-", c.counterSize, c.highlight and ring or C.text, badgeBg)
@@ -536,9 +539,11 @@ local function partAt(part, c, s, x, y, maxW, align, d, slot)
   local bw = math.min(maxW, partWidth(part, s))
   if align == "center" then x = x - bw / 2 elseif align == "right" then x = x - bw end
   x, y = x + dx, y + dy
-  if part.bg then fill(x, y - s, bw, px + 2 * s, part.bg, 0.94 * a, 3 * s) end
+  -- an on-icon timer's box at the manager's "Icon timer background opacity"; under half, the text keeps its shadow
+  if part.bg and part.bgAlpha > 0 then fill(x, y - s, bw, px + 2 * s, part.bg, part.bgAlpha * a, 3 * s) end
   local textX = part.bg and x + bw / 2 or placeX(x, x + bw, align)
-  textAt(textX, y, value, part.color or C.text, px, a, part.bg and "center" or align, part.fixed, not part.bg)
+  textAt(textX, y, value, part.color or C.text, px, a, part.bg and "center" or align, part.fixed,
+    not part.bg or part.bgAlpha < 0.5)
 end
 
 local function drawLineParts(parts, position, c, s, x, right, y, height, centered, d, slot)
@@ -680,6 +685,33 @@ local function drawIcon(b, parts, c, s, x, y, icon, warning, ring, d)
   end
 end
 
+-- QoL Buff Slot Details: the hovered buff's effect slot lines under its tooltip (hs.SpellSlotLines, coloured as
+-- Spell Info's). The text comes only when it changed (a new spell, level or colour) and is parsed once then; a frame
+-- on the same buff asks for one number and draws the kept pieces (stml.DrawLine keeps their wrap). nil: the option
+-- is off or the server turns it off. At most SLOT_LINES_MAX spells are kept; past that the cache starts again.
+local SLOT_LINES_MAX = 32
+local slotLines, slotLinesCount = {}, 0
+local function drawSlotLines(spell, s)
+  local entry = slotLines[spell]
+  local rev, text = API.spells.SlotLines(spell, entry and entry.rev)
+  if not rev then return end
+  if text then
+    if not entry then
+      if slotLinesCount >= SLOT_LINES_MAX then slotLines, slotLinesCount = {}, 0 end
+      entry = {}
+      slotLines[spell] = entry
+      slotLinesCount = slotLinesCount + 1
+    end
+    entry.rev, entry.lines = rev, stml.Lines(text)
+  end
+  local lines = entry and entry.lines
+  if not lines or #lines == 0 then return end
+  ui.Separator()
+  local fw, fh = ui.CalcTextSize("Wg il") -- (the font, for the kept wraps)
+  local key, width = fw * 4096 + fh, 380 * s
+  for i = 1, #lines do stml.DrawLine(lines[i], width, nil, key) end
+end
+
 local function drawCell(b, c, g, x, y, w, h, s, sampleFill, interactive, d)
   if b.empty and c.legacy and c.layout == "grid" and not c.names and not c.slotNumbers then return end
   local timed = not b.empty and isTimed(b)
@@ -757,6 +789,7 @@ local function drawCell(b, c, g, x, y, w, h, s, sampleFill, interactive, d)
       end
       ui.TextColored(ring[1], ring[2], ring[3], 1, name)
       ui.TextDisabled(T.LongDuration(b.ms))
+      if b.spell then drawSlotLines(b.spell, s) end
       ui.TextDisabled(buffmenu.Hint(MENU))
       ui.EndTooltip()
     end

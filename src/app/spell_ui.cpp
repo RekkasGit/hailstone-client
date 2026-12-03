@@ -86,8 +86,10 @@ DescriptionPlayer description_player(const net::GameConnection& conn, const game
 }
 
 game::SpellDisplay spell_display(const game::SpellData& spell, const net::GameConnection& conn,
-                                 const game::mechanics::Character* character, bool extended) {
+                                 const game::mechanics::Character* character, bool extended,
+                                 const game::SpellSlotColors& colors) {
     game::SpellDisplayContext ctx;
+    ctx.slot_colors = colors;
     ctx.strings = &conn.strings();
     ctx.character = character;
     ctx.player_level = conn.player_status().level;
@@ -96,6 +98,35 @@ game::SpellDisplay spell_display(const game::SpellData& spell, const net::GameCo
     ctx.show_extended_spell_data = extended;
     ctx.spells = &conn.spell_table();
     return game::build_spell_display(spell, ctx);
+}
+
+std::string spell_slot_text(const game::SpellData& spell, const net::GameConnection& conn,
+                            const game::SpellSlotColors& colors) {
+    game::SpellDisplayContext ctx;
+    ctx.strings = &conn.strings();
+    ctx.player_level = conn.player_status().level;
+    ctx.db_string = [&conn](std::uint32_t id, std::uint32_t type) { return conn.strings().db_string(id, type); };
+    ctx.spells = &conn.spell_table();
+    ctx.slot_colors = colors;
+    return game::spell_slot_stml(spell, ctx);
+}
+
+game::SpellSlotColors spell_slot_colors(const std::function<int(std::string_view option)>& get_option) {
+    game::SpellSlotColors c;
+    if (!get_option) return c;
+    auto read = [&](std::string_view name, std::uint32_t& field) {
+        const int v = get_option(name);
+        if (v >= 0) field = 0xff000000u | (static_cast<std::uint32_t>(v) & 0xffffffu);
+    };
+    read("qol_color_label", c.label);
+    read("qol_color_number", c.number);
+    read("qol_color_duration", c.duration);
+    read("qol_color_message", c.message);
+    read("qol_color_description", c.description);
+    read("qol_color_recast", c.recast);
+    read("qol_color_effect", c.effect);
+    read("qol_color_slot_text", c.slot_text);
+    return c;
 }
 
 std::int64_t gem_recast_left_ms(const game::SpellGem& gem, const game::SpellData& spell, const game::SpellState& st,

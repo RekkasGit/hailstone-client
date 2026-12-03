@@ -957,9 +957,36 @@ hides the book unless it was open before, mode 2 goes on, else the cast window r
 - Hailstone: hovering a memorized gem shows a countdown ("Recast in") while its recast overlay is active. Both
   shipped packs and the C++ spell bar read it from the same display timer as the overlay (`hs.UI.spells.GemInfo`'s
   `left` field, in milliseconds), so the global recovery alone shows none.
-- Hailstone: **Show extended spell data** (per character, on by default) adds recovery and recast times, range, area
+- Hailstone: **Spell Slot Details** (`show_extended_spell_data`, the QoL tab; per character, on by default) adds recovery and recast times, range, area
   range, each effect slot (MacroQuest's ParseSpellEffect text) and the landing and wear-off messages to Spell Info and
-  the books' details. CSpellDisplayWnd::SetSpell shows none of them.
+  the books' details. CSpellDisplayWnd::SetSpell shows none of them. With it, a detrimental spell also shows its
+  resist type and adjustment (MacroQuest's names), and an instant one with mana its damage per mana: the losses of
+  its HP slots (SPA 0) at the reader's level by MacroQuest's CalcValue, over the mana, "(per target)" for an area
+  spell, with no focus, critical or resist in it; a spell with a duration shows none.
+- Hailstone: the same switch, in the item window: the effect slots of each item and augment spell, under its
+  authored description or in its place (off, the authored text alone, as the original), a proc's rate modifier ("Proc Rate: +50%", the proc block's last
+  dword, signed) and required level ("Proc Required Level: 60", the effect's level2, EQEmu's ProcLevel2 and
+  MacroQuest's RequiredLevel; red while the player is below it), and a weapon's delay over its damage
+  ("Delay/Damage Ratio: 1.50"). A server's `[qol] spell_slot_details = off` turns all of it off.
+- Hailstone (QoL: Buff Slot Details, `qol_buff_slot_details`, on by default; `[qol] buff_slot_details`): a buff or
+  song's tooltip in the modern pack lists the spell's effect slots, coloured as above, with the values at the
+  player's level (the caster's level is not known for another's buff, as in Spell Info).
+- Hailstone: both windows colour these lines (game/spell_slot_colors.h; the original has no such colours). By default:
+  labels ("Slot 1:", "Range:", "Proc Rate:") in soft teal `#6FC8C8`, each number in a slot line in gold
+  `#E6C86E`, the duration in soft green `#8FD18F` and the landing and wear-off messages in pale yellow `#EDE3A6`.
+  Values beside a label stay white; an unmet proc level stays red. The original's own lines get the teal label too:
+  in Spell Info "Level:", "Skill:", "Mana:", "Cast:" and "Spell Effect:"; in the item window "Effect:", "Recast
+  Time:", "Recast Type:", "Focus Effect:", "Spell Effect:", "Level for effect:", "Bane:" and the skill mod (a label
+  of up to 32 plain characters before its colon), and Spell Info's duration takes the duration colour. The text after
+  a label has its own colour on some lines: a spell's description after "Spell Effect:" soft wheat `#E8D9B5`, an
+  item's recast time and type and Spell Info's Recast light lime `#B8E07A`, the effect after "Effect:" and "Focus
+  Effect:" periwinkle `#8AA3FF`, and the words of an effect slot line pale aqua `#BFE6DC` (its numbers nested in
+  gold). Those lines of
+  the original's are coloured with Spell Slot Details off too; the extra lines come and go with it. Each colour can be
+  changed in Options > QoL (`qol_color_label`, `_number`, `_duration`, `_message`, `_description`, `_recast`, `_effect`,
+  `_slot_text`, 0xRRGGBB;
+  hailstone.ini `qol.color_*` as RRGGBB, written only when not the default; -1 or Default Colors restores it). The
+  older C++ item window shows plain text.
 
 A gem click that cannot cast while a bard song plays stops the song (ClearBardTwist, StopCurrentSpellCast(0): "Your
 song ends.") instead of "You haven't recovered yet..."; the next click casts. Songs stay cast after landing (EQEmu's

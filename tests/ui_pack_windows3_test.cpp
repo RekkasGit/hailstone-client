@@ -68,9 +68,13 @@ TEST_CASE("UI packs (modern): Buff & Song Bar Manager opens from the EQ menu and
         assert(#C.Presets == 13 and C.Sample(buffs, 'mixed')[4].slot == 5)
         full.trackTemplate = '{name} = 100%; {time}'
         full.trackX, full.good = -12, '#12AABB'
+        assert(full.timerBgOpacity == 50) -- the on-icon timer's box, half see-through
+        assert(full.hitsBgOpacity == 50)
+        full.timerBgOpacity, full.hitsBgOpacity = 35, 20
         assert(C.Write(songs, full) and ui.FlushSettings())
         local saved = C.Read(songs)
         assert(saved.trackTemplate == full.trackTemplate and saved.trackX == -12 and saved.good == '#12aabb')
+        assert(saved.timerBgOpacity == 35 and saved.hitsBgOpacity == 20)
         assert(saved.trackFillSource == 'status' and C.Read(buffs).trackFillSource == 'fixed')
         assert(C.Read(buffs).timer == 'off' and not C.HasCustom(buffs))
         local prior = C.Stored(songs)
@@ -4192,6 +4196,11 @@ TEST_CASE("UI packs: the item display compares the item with what you wear") {
                 lua_settop(L, 0);
                 return b;
             };
+            // With the teal "Effect:" label (Spell Slot Details) a pack may draw the line in runs: the label, then
+            // the words.
+            auto seen_label_line = [&](const std::string& label, const std::string& last_word, const std::string& whole) {
+                return seen(whole) || (seen(label) && seen(last_word));
+            };
             s.frames(3);
             // The HP change for you beside the item's HP in the stat grid, not as a line of its own below it.
             const std::string heading = pack == std::string("modern") ? "vs your Old Helm (Head)"
@@ -4201,7 +4210,7 @@ TEST_CASE("UI packs: the item display compares the item with what you wear") {
             CHECK(seen("60"));
             CHECK(seen("+50"));
             CHECK(seen("Gains Proc: Frost & Fire"));
-            CHECK(seen("Effect: Frost & Fire (Combat)"));
+            CHECK(seen_label_line("Effect:", "(Combat)", "Effect: Frost & Fire (Combat)"));
             CHECK_FALSE(seen("+50 HP"));
             CHECK_FALSE(seen("+50 HP (" + std::to_string(ch.max_hp(true)) + " to " + std::to_string(ch.max_hp(true) + 50) + ")"));
             CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
@@ -4238,7 +4247,7 @@ TEST_CASE("UI packs: the item display compares the item with what you wear") {
             CHECK_FALSE(seen(heading));
             CHECK_FALSE(seen("+50"));
             CHECK_FALSE(seen("Gains Proc: Frost & Fire"));
-            CHECK(seen("Effect: Frost & Fire (Combat)"));
+            CHECK(seen_label_line("Effect:", "(Combat)", "Effect: Frost & Fire (Combat)"));
         }
         ImGui::DestroyContext(ctx);
     }

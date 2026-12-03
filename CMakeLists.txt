@@ -308,6 +308,7 @@ add_library(hailstone_engine STATIC
   src/game/item_display.cpp
   src/game/augments.cpp
   src/game/spell_display.cpp
+  src/game/spell_slot_colors.cpp
   src/game/targeting.cpp
   src/game/gamepad_bindings.cpp
   src/game/clicks.cpp
@@ -384,6 +385,7 @@ add_library(hailstone_engine STATIC
   src/app/perf_ui.cpp
   src/app/shared_memory_options.cpp
   src/app/fast_camp_option.cpp
+  src/app/qol_policy.cpp
   src/app/frame_bench.cpp
   src/app/stats_ui.cpp
   src/app/actions_ui.cpp
@@ -606,6 +608,7 @@ add_library(hailstone_engine STATIC
   src/game/item_options.cpp
   src/game/nameplate_overlap.cpp
   src/game/nameplate_style.cpp
+  src/game/qol_options.cpp
   src/game/accessibility.cpp
   src/game/option_commands.cpp
   src/game/output_file.cpp
@@ -651,6 +654,7 @@ add_library(hailstone_engine STATIC
   src/app/lua_ui_group_search.cpp
   src/app/lua_ui_marketplace.cpp
   src/app/lua_ui_map.cpp
+  src/app/map_pick.cpp
   src/app/lua_ui_map_overlay.cpp
   src/app/lua_ui_player.cpp
   src/app/window_notify_run.cpp
@@ -1005,10 +1009,15 @@ if(WIN32)
 endif()
 # The Lua UI packs (ui/<name>) next to the executable, kept in step with the source (cmake/SyncUiPacks.cmake): a
 # changed script is copied, a removed one deleted, the others left as they are (so the running client reloads only
-# what changed); other packs there are left alone.
-add_custom_command(TARGET hailstone POST_BUILD
+# what changed); other packs there are left alone. A target of its own with no output, so it runs on every build, not
+# only when the executable relinks (a Lua-only change used to reach the folder only with a manual copy); hailstone
+# depends on it, so building just that target (Visual Studio's F5) syncs too.
+add_custom_target(hailstone_ui_sync ALL
   COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/ui -DDST=$<TARGET_FILE_DIR:hailstone>/ui
-          -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/SyncUiPacks.cmake)
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/SyncUiPacks.cmake
+  COMMENT "Syncing the Lua UI packs"
+  VERBATIM)
+add_dependencies(hailstone hailstone_ui_sync)
 add_custom_command(TARGET hailstone POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/icons $<TARGET_FILE_DIR:hailstone>/icons
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/pictures $<TARGET_FILE_DIR:hailstone>/pictures
@@ -1456,6 +1465,9 @@ if(HAILSTONE_BUILD_TESTS)
     tests/plate_test_test.cpp
     tests/nameplate_overlap_test.cpp
     tests/nameplate_style_test.cpp
+    tests/qol_options_test.cpp
+    tests/qol_policy_test.cpp
+    tests/map_pick_test.cpp
     tests/accessibility_test.cpp
     tests/nameplate_canvas_api_test.cpp
     tests/lua_nameplate_lifetime_test.cpp

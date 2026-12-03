@@ -29,6 +29,7 @@
 #include "game/char_select_camera.h"
 #include "game/hotbuttons.h"
 #include "game/pet_buttons.h"
+#include "game/spell_slot_colors.h"
 #include "mq/tlo.h"
 #include "plugin/consent.h"
 #include "ui/ui_packs.h"
@@ -129,6 +130,9 @@ struct UiHost {
     // The options the options window changes, by name ("music", "effects", "realism": 0..100; "environment",
     // "combat_music": 0 / 1): hailstone.ini's audio.* keys.
     std::function<int(std::string_view option)> get_option;
+    // Spell Slot Details' colours as the player set them (Options > QoL; the client's QolOptions::slot_colors), read
+    // in place of the eight qol_color_* options (app/spell_ui.h spell_slot_colors). nullptr: read the options.
+    const game::SpellSlotColors* slot_colors = nullptr;
     std::function<void(std::string_view option, int value)> set_option;
     // The option by name, nullopt for one the client does not have (hs.Option), and the choices of one the client
     // lists (hs.OptionChoices: "resolution").
@@ -240,6 +244,9 @@ struct UiHost {
     // The Find window's Walk there: the navigator walks the player to the NPC (/nav id), the guide path showing;
     // "" when the walk started, else why not.
     std::function<std::string(std::uint32_t spawn)> walk_to;
+    // The QoL tab's Shift + click on a map's open ground (hs.MapWalkTo): the navigator walks the player to that world
+    // point, its height ignored on arrival; "" when the walk started, else why not.
+    std::function<std::string(const glm::vec3& world)> walk_to_point;
     const std::vector<glm::vec3>* guide_line = nullptr;
 
     // A quantity dialog a window opened (CQuantityWnd::Open with that window as the owner; the stack split's

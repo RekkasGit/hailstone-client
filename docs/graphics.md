@@ -2497,6 +2497,9 @@ premultiplied blend, opaque parts only), drawn before the actors.
     flag. Stock EQEmu sends corpses without it.
   - A targeted GM keeps the green, this client's choice; the original fades the target's tint toward white.
 
+An NPC's plate ends with its level and class, `" [12 WAR]"`, while the QoL tab's NPC Level and NPC Class are on (both
+by default; Hailstone's, the original's name sprites show neither; docs/dev-ui.md "QoL tab").
+
 The other colours are not the original's: it gives every NPC but a mercenary one fixed teal tint (`#17b8ad`) and only
 flashes the target's toward white. The con-coloured target plate is Hailstone's look too (`draw_nameplates`).
 Checked: PlayerClient::SetNameSpriteTint @0x58bf00.

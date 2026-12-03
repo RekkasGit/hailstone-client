@@ -90,6 +90,7 @@
 #include "game/zone_ladders.h"
 #include "game/combat.h"
 #include "game/accessibility.h"
+#include "game/qol_options.h"
 #include "game/picking.h"
 #include "game/zoning.h"
 #include "game/mechanics/character.h"
@@ -1158,6 +1159,8 @@ private:
     // (app/client_app_options.cpp): the display ones above, the window and frame ones (video_option), the names,
     // mouse and sound settings; nullopt for a name the client does not have.
     std::optional<int> option_value(std::string_view name) const;
+    // The server's hailstone.cfg rules for this session (net::GameConnection::server_rules), or null.
+    const plugin::Rules* server_rules() const { return conn_ && conn_->server_rules() ? &*conn_->server_rules() : nullptr; }
     void set_option_value(std::string_view name, int value);
     // Hailstone: the Test button of the Individual Sounds window (audio/individual_sounds.h).
     bool play_sound_test(std::string_view option);
@@ -1845,6 +1848,7 @@ private:
     bool target_plate_through_walls_ = false; // Hailstone: the target's name shown behind walls (display.target_plate_through_walls)
     bool target_plate_highlight_ = true; // Hailstone: the target's name on a dark plate with a marker (display.target_plate_highlight)
     game::PlateStyle plate_style_;    // Hailstone: the name plates' font, size, edge and shrink (game/nameplate_style.h)
+    game::QolOptions qol_;            // Hailstone: the Options window's QoL tab switches (game/qol_options.h)
     // Hailstone: colour vision, con labels, minimum text size and screen effects (game/accessibility.h), also put in
     // force for the process (game::set_accessibility) and the UI layer (ui::ImGuiLayer::set_min_text_size).
     game::Accessibility accessibility_;

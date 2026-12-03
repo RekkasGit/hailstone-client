@@ -535,6 +535,25 @@ needs a new major and an explicit migration.
 The API version is independent of the Hailstone release and the plugin SDK ABI, and describes host support, not a
 server's. Flat `hs` bindings use the same guarded closures as the namespaced methods.
 
+API 1.15 adds, for the QoL tab's Buff Slot Details (docs/dev-ui.md "QoL tab"):
+
+- `hs.UI.spells.SlotLines(id [, known])` (flat `hs.SpellSlotLines`): `rev, stml`: the spell's effect slot lines alone,
+  coloured as Spell Info's (the QoL tab's colours), joined by `<BR>` (`""` for none), at the player's level. `rev`
+  changes when the lines do; pass the last one back as `known` and only `rev` comes back while nothing changed, so a
+  tooltip asking every frame builds and allocates nothing. nil while `qol_buff_slot_details` is off (or the server's
+  `[qol] buff_slot_details` turns it off) or for an unknown spell.
+
+API 1.14 adds, for the QoL tab's map clicks (docs/dev-ui.md "QoL tab"):
+
+- `hs.UI.map.NpcAt(x, y, minimap [, radius])` (flat `hs.MapNpcAt`): the spawn id of the living NPC whose mark the zone
+  map (or, with `minimap`, the minimap) drew nearest that screen point this frame, within `radius` pixels (default 8);
+  nil when there is none, or the view shows another zone.
+- `hs.UI.map.ClickTarget(x, y, minimap [, radius])` (flat `hs.MapClickTarget`, the target capability): targets that
+  NPC. Returns `ok, why`; false while the player's switch or the server's `[qol]` turns the feature off, the
+  server's `[commands]` deny `/target`, or no mark is there.
+- `hs.UI.map.WalkTo(x, y, minimap [, radius])` (flat `hs.MapWalkTo`, the move capability): walks to that NPC, else to
+  the spot (the navigator; `/nav`'s rule applies). Returns `ok, why`.
+
 API 1.13 adds:
 
 - `procRate` and `procLevel` on `hs.DisplayItemData(n)`'s record: the proc's rate modifier (signed) and the level the
@@ -561,7 +580,7 @@ API 1.13 adds:
   ignored). The texts are shared by every character.
 - The `left` field of `hs.UI.spells.GemInfo` (flat `hs.GemInfo`): a memorized gem's recast time left in milliseconds,
   from the timer its cool-down overlay draws (0 when ready).
-- `hs.UI.spells.SpellDetails` (flat `hs.SpellDetails`) text follows the character's **Show extended spell data**
+- `hs.UI.spells.SpellDetails` (flat `hs.SpellDetails`) text follows the character's **Spell Slot Details**
   option (`show_extended_spell_data`, on by default): with it, recovery, recast, range, effect slots and the landing
   and wear-off messages follow the original's lines.
 - For the Hotbar Manager, in `hs.UI.hotbars`: `PageInfo(bar, page, slot [, into])` (any page's slot, without turning

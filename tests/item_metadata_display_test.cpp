@@ -23,6 +23,7 @@
 #include "net/game_connection.h"
 #include "scratch_dir.h"
 #include "ui/item_windows.h"
+#include "stml_plain.h"
 
 using namespace hailstone;
 
@@ -112,24 +113,24 @@ TEST_CASE("Item presentation: bane damage uses the localized label of the proper
     net::Item item;
     item.bane_dmg_body = 700;
     item.bane_dmg_amt = 5;
-    CHECK(game::build_item_display(item, context).description.find("Bane: Draconian +5") != std::string::npos);
+    CHECK(stml_without_colors(game::build_item_display(item, context).description).find("Bane: Draconian +5") != std::string::npos);
 
     item.bane_dmg_body = 701;
-    CHECK(game::build_item_display(item, context).description.find("Bane: Unknown creature +5") != std::string::npos);
+    CHECK(stml_without_colors(game::build_item_display(item, context).description).find("Bane: Unknown creature +5") != std::string::npos);
 
     // An unknown set is eqstr 2455, as for a set with no labelled member (0x5159b0).
     item.bane_dmg_body = 702;
-    CHECK(game::build_item_display(item, context).description.find("Bane: Unknown creature +5") != std::string::npos);
+    CHECK(stml_without_colors(game::build_item_display(item, context).description).find("Bane: Unknown creature +5") != std::string::npos);
 
     // Hailstone: without the file the raw ID is named.
     const game::CharacterPropertySets no_file;
     context.character_property_sets = &no_file;
     item.bane_dmg_body = 700;
-    CHECK(game::build_item_display(item, context).description.find("Bane: body type 700 +5") != std::string::npos);
+    CHECK(stml_without_colors(game::build_item_display(item, context).description).find("Bane: body type 700 +5") != std::string::npos);
 
     item.bane_dmg_body = 700;
     context.character_property_sets = nullptr;
-    CHECK(game::build_item_display(item, context).description.find("Bane: body type 700 +5") != std::string::npos);
+    CHECK(stml_without_colors(game::build_item_display(item, context).description).find("Bane: body type 700 +5") != std::string::npos);
 }
 
 TEST_CASE("Item presentation: extension flags change only the dedicated status line") {
@@ -281,6 +282,53 @@ TEST_CASE("Item presentation: metadata revision refreshes cached Lua labels, des
     CHECK(lua.text(label) == stock_flags);
     CHECK(lua.text(description) == stock_description);
     CHECK(lua.text(name) == "Attunable Sword");
+}
+
+TEST_CASE("Item presentation: a new augment, evolving progress or slot colour builds the display again at once") {
+    // The item window's key is compared field by field (lua_ui_itemdisplay.cpp). The name is not in it, so a new
+    // name shows at once only when a field of the key changed.
+    PresentationGui gui;
+    test::ScratchDir scratch("item_presentation_key");
+    GameDir files(scratch.path());
+    net::GameConnection connection(files, net::ConnectionOptions{});
+    std::vector<net::Item> displays(1);
+    std::vector<std::uint64_t> ids{1};
+    auto& item = displays.front();
+    item.id = 4243;
+    item.serial = "key-copy";
+    item.name = "First";
+    game::SpellSlotColors colors;
+    app::UiHost host;
+    host.conn = &connection;
+    host.game = &files;
+    host.ui_ready = host.in_game = true;
+    host.item_displays = &displays;
+    host.item_display_ids = &ids;
+    host.slot_colors = &colors;
+    app::UiApi api(host);
+    api.load_layout(scratch.path() / "defaults.ini", scratch.path() / "UI_Test_Server.ini", {});
+    PresentationLua lua(api);
+    const char* name = "return (hs.UI.windows.Text('ItemDisplayWindow', 'IDW_ItemInfo1'))";
+    REQUIRE(lua.text(name) == "First");
+
+    item.name = "Second";
+    net::BagItem augment;
+    augment.index = 0;
+    augment.item.id = 77;
+    item.contents.push_back(augment);
+    CHECK(lua.text(name) == "Second");
+
+    item.name = "Third";
+    item.is_evolving = 1;
+    item.evolving.progress = 12.5;
+    CHECK(lua.text(name) == "Third");
+    item.name = "Fourth";
+    item.evolving.progress = 12.75; // (a fraction is a change)
+    CHECK(lua.text(name) == "Fourth");
+
+    item.name = "Fifth";
+    colors.recast = 0xff102030;
+    CHECK(lua.text(name) == "Fifth");
 }
 
 TEST_CASE("Item presentation: installed configuration refreshes cached text and layout without a metadata revision") {

@@ -824,6 +824,15 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [ ] Live: inventory, bags, merchant, loot, a linked item, a two-hander, a ring pair; the gamepad pack.
 - [ ] The Advanced Inventory's bank rows; focus effects by strength; the weights tuned with players.
 
+## QoL tab (docs/dev-ui.md "QoL tab")
+- [x] The tab in both packs; Spell Slot Details moved there; rows for /mapfilter's NPC consider colours and target line.
+- [x] NPC level and class on name plates and in the target window, the level on map labels too (`qol_npc_level`,
+  `qol_npc_class`); no level and no class tag for merchants, bankers and trainers.
+- [x] A click on an NPC's map mark targets it; Shift + click walks there (`qol_map_click_target`, `qol_map_shift_nav`), on the
+  map and the minimap; the minimap's closer zoom steps (40 to 100).
+- [x] Spell Slot Details: damage per mana, the resist type, an item's proc rate and required level, the delay/damage
+  ratio; the item window's generated effect slots follow the switch too.
+
 ## Isometric camera (docs/isometric.md)
 - [x] The camera (type 7): pitch, field of view, free turn, zoom, easing; fog, far plane, region and shadow cascades measured from the player; `/camera`.
 - [x] WASD relative to the camera (or classic: `camera.iso_wasd`), the turn keys turning the camera, the gamepad's sticks.

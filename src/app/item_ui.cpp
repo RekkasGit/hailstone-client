@@ -2,6 +2,7 @@
 
 #include <imgui.h>
 
+#include "app/qol_policy.h"
 #include "core/log.h"
 #include "net/game_connection.h"
 #include "game/server_ext.h"
@@ -75,6 +76,10 @@ void ItemUi::draw(net::GameConnection& conn, const game::mechanics::Character* c
     };
     in.item_effect_context.character = character;
     in.item_effect_context.player_level = conn.player_status().level;
+    // Spell Slot Details (the QoL tab), as the server's [qol] allows it.
+    in.item_effect_context.show_extended_spell_data =
+        conn.client_option(game::ClientOption::ShowExtendedSpellData) &&
+        app::qol_allowed(conn.server_rules() ? &*conn.server_rules() : nullptr, "show_extended_spell_data") != false;
     if (const auto& loot = conn.loot_session(); loot && loot->open) {
         in.corpse_id = loot->corpse_id;
         in.corpse_name = loot->corpse_name;
