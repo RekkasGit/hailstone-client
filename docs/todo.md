@@ -951,6 +951,7 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
   - Frame-time measurements beside the memory ones.
   - Sustained play with zoning; Intel hardware.
 - [ ] Shared GPU textures on Linux (a Unix socket passing opaque FDs) and more than 16 clients (docs/research/shared-gpu-memory.md).
+- [ ] **Device loss recovery** (docs/research/device-loss.md). A GPU reset (Windows TDR, Linux GPU recovery) ends the client today; rebuild the device and reload the scene while the game keeps running.
 
 - [ ] **The layer order does not hold for `net`, `assets` and `platform`: they include headers from above.**
   - The documented order: `app` -> `game` / ... -> `assets` / `net` / `web` -> `core` / `platform` (docs/plan.md and AGENTS.md).
