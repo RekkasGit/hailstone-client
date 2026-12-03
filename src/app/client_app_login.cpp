@@ -545,6 +545,7 @@ void ClientApp::reload_server_files(bool at_login) {
     if (auto strings = game_.find("eqlsstr_us.txt")) net::load_login_strings(*strings);
     bool stats_open = stats_ui_ && stats_ui_->is_open();
     stats_ui_ = std::make_unique<StatsUi>(game_);
+    ui_host_.character = nullptr; // (the last stats window's player went with it)
     stats_ui_->set_open(stats_open);
     // Called from the login screen's actions in draw_ui, before the screen picture is drawn beneath it
     // (draw_screen_picture_behind) and before the Lua UI draws this frame, or at a zone-in before draw_ui. The old
@@ -605,6 +606,7 @@ void ClientApp::back_to_login(std::string message, bool is_error) {
     game_view_.chat.lines.clear();
     ++game_view_.chat.revision;
     if (stats_ui_) stats_ui_->forget(); // its player reads the connection's spell table
+    ui_host_.character = nullptr; // (the player it pointed at went with it)
     retire_world_geometry(); // retire callbacks before the connection they may inspect
     conn_.reset();
     ui_host_.conn = nullptr; // (update_ui_host sets it each frame; the windows must not reach the freed one before)
@@ -879,6 +881,7 @@ void ClientApp::start_game(const net::WorldTicket& ticket) {
         copts.server_access_dir = profile_dir(files_profile_, login_view_.servers_dir) / ".admission";
     }
     if (stats_ui_) stats_ui_->forget(); // its player reads the last connection's spell table
+    ui_host_.character = nullptr; // (the player it pointed at went with it)
     conn_ = std::make_unique<net::GameConnection>(game_, copts);
     ui_host_.conn = conn_.get(); // the last connection is gone
     // The new connection's rules are its own: the last one's serial must not hide them, and character select's
@@ -930,6 +933,7 @@ void ClientApp::camp_finished(std::uint32_t kind) {
     net::WorldTicket ticket = conn_->ticket();
     if (ui_api_) ui_api_->save_layout();
     if (stats_ui_) stats_ui_->forget(); // its player reads the connection's spell table
+    ui_host_.character = nullptr; // (the player it pointed at went with it)
     retire_world_geometry(); // retire callbacks before the connection they may inspect
     conn_.reset();
     ui_host_.conn = nullptr; // (update_ui_host sets it each frame; the windows must not reach the freed one before)
