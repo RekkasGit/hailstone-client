@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Fixed a player trade that could hand your items to someone other than the player in the trade window. EQEmu moves a trade to anyone who answers a trade request, even one you never sent; Hailstone now cancels such answers (the server gives the items back and the trade window closes).
 - The minimap hitches less in busy zones. Each frame it copied every spawn inside its circle a few times over, and asked the server's plugin about each one even when no plugin draws on the maps.
 - Item inspection shows the correct deity restrictions, including Tunare on Blessed Champion Arrows.
 - Hot buttons that run socials, actions, pet commands or leadership abilities work while you cast, and socials work while you are stunned too, so automation hotkeys (plugin and script commands in a social) no longer say "You can't use that command right now" mid-cast or mid-stun. A command in them that would cast or use an item still refuses on its own; spell gem, skill, combat ability, attack and item buttons stay blocked. Options > General "Hot Buttons While Casting" (on by default) turns it off for the original's behaviour.
