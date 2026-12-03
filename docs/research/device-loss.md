@@ -104,7 +104,7 @@ or `spell_particles_`' definitions.
    identifiers); the model-name match it already uses is enough.
 4. Make the device, allocator, swapchain, scene targets and pipelines with the existing `create_device` and
    `recreate_swapchain` paths. The on-disk pipeline cache file is read again, so pipelines build quickly.
-5. Retry on failure every 250 ms for up to 10 seconds (both settings, `display.device_recovery_*`, since driver restart
+5. Retry on failure every second for up to 10 seconds (both settings, `display.device_recovery_*`, since driver restart
    times differ by vendor). The loop iteration keeps running between tries.
 
 The external upscaler (sdk/hailstone_upscaler.h) is dropped with `drop_provider`, which falls back to the client's own
