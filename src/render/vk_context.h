@@ -237,6 +237,9 @@ public:
     bool hud_cache_valid() const { return hud_cache_valid_; }
     // A swapchain rebuild can discard the HUD within begin_frame_commands, after the UI's paint decision.
     bool hud_cache_refresh_pending() const { return resize_pending_ || surface_watch_ > 0; }
+    // The window's framebuffer size the swapchain was made for (its own extent may be the surface's currentExtent
+    // instead, for good on some desktops: render/swapchain_size.h).
+    VkExtent2D swapchain_made_for() const { return made_for_; }
     void invalidate_hud_cache() { hud_cache_valid_ = false; }
     bool begin_hud_cache(const FrameInfo& frame);
     void end_hud_cache(const FrameInfo& frame);

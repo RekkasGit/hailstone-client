@@ -510,16 +510,42 @@ void ImGuiLayer::set_min_text_size(float points) {
     fonts_dirty_ = true; // the UI and name plate fonts are built no smaller
 }
 
+namespace {
+
+// A window drawn on the last frame under `pos`, between frames. ImGui's own FindHoveredWindowEx tests WasActive,
+// which outside a frame is the frame before the last: a window first drawn on the last repaint would not count, and
+// one closed on it still would. Active is the last frame's; the hit test is FindHoveredWindowEx's.
+bool window_at(const ImGuiContext& g, const ImVec2& pos) {
+    const ImVec2 padding_regular = g.Style.TouchExtraPadding;
+    const ImVec2 padding_for_resize =
+        ImMax(g.Style.TouchExtraPadding, ImVec2(g.Style.WindowBorderHoverPadding, g.Style.WindowBorderHoverPadding));
+    for (const ImGuiWindow* window : g.Windows) {
+        if (!window->Active || window->Hidden || (window->Flags & ImGuiWindowFlags_NoMouseInputs)) continue;
+        const ImVec2 pad = (window->Flags & (ImGuiWindowFlags_NoResize | ImGuiWindowFlags_AlwaysAutoResize))
+                               ? padding_regular
+                               : padding_for_resize;
+        if (!window->OuterRectClipped.ContainsWithPad(pos, pad)) continue;
+        if (window->HitTestHoleSize.x != 0) {
+            const ImVec2 hole_pos(window->Pos.x + static_cast<float>(window->HitTestHoleOffset.x),
+                                  window->Pos.y + static_cast<float>(window->HitTestHoleOffset.y));
+            const ImVec2 hole_size(static_cast<float>(window->HitTestHoleSize.x),
+                                   static_cast<float>(window->HitTestHoleSize.y));
+            if (ImRect(hole_pos, ImVec2(hole_pos.x + hole_size.x, hole_pos.y + hole_size.y)).Contains(pos)) continue;
+        }
+        return true;
+    }
+    return false;
+}
+
+} // namespace
+
 bool detail::queued_input_needs_refresh(bool mouse_look) {
     const ImGuiContext& g = *GImGui;
     for (const ImGuiInputEvent& event : g.InputEventsQueue) {
         if (event.Type == ImGuiInputEventType_MousePos) {
             if (mouse_look) continue;
             if (g.IO.WantCaptureMouse) return true; // including leaving a hovered window
-            ImGuiWindow* hovered = nullptr;
-            ImGuiWindow* below = nullptr;
-            ImGui::FindHoveredWindowEx(ImVec2(event.MousePos.PosX, event.MousePos.PosY), false, &hovered, &below);
-            if (hovered) return true;
+            if (window_at(g, ImVec2(event.MousePos.PosX, event.MousePos.PosY))) return true;
         } else {
             return true;
         }

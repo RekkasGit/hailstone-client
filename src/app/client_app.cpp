@@ -285,7 +285,7 @@ int ClientApp::run() {
         if (cached_hud) {
             std::uint32_t width = 0, height = 0;
             window_.framebuffer_size(width, height);
-            const auto size = vk_.swapchain_extent();
+            const auto size = vk_.swapchain_made_for();
             const auto& pad = window_.input().pad;
             const bool pad_changed = std::ranges::any_of(pad.pressed, std::identity{}) ||
                                      std::ranges::any_of(pad.released, std::identity{});
