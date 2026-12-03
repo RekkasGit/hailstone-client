@@ -194,6 +194,7 @@ local descriptors = {
   {"ItemsRevision", "inventory", "ItemsRevision", "function", 0, false},
   {"LastBagSlot", "inventory", "LastBagSlot", "constant", 0, false},
   {"LastWornSlot", "inventory", "LastWornSlot", "constant", 0, false},
+  {"LookupTraderItem", "inventory", "LookupTraderItem", "function", 8, false},
   {"Parcels", "inventory", "Parcels", "function", 0, false},
   {"PlaceClick", "inventory", "PlaceClick", "function", 8, false},
   {"RetrieveParcel", "inventory", "RetrieveParcel", "function", 8, false},

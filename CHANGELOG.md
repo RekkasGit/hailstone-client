@@ -9,6 +9,7 @@
 - The in-game **Box Set** window can start a box set's characters: pick a set, tick who to bring (characters already online are greyed out), and Start opens each in a window of its own, with the set's spacing and grid. The ticks start from the set as saved and are not saved back.
 - UI add-ons can bundle PNG artwork. Packs that identify images by their pixel hash can reuse loaded textures without checking the filesystem on each HUD repaint.
 - Inherited Lua interfaces use less memory, and the client skips preparation for HUD window bodies replaced by a skin. The inventory also reuses private records when drawing equipment and carried items.
+- In the Trader window, Ctrl+Shift+left-click an item icon to search the Bazaar for that item and compare prices.
 - Fixed a crash when a social or hot button ran `/doability` with an ability's name (such as `/doability Distant Strike`). The command read the character from the frame before, which had already been freed, so it crashed now and then and could misjudge the ability before that.
 - HUDs with custom layouts spend less time reading Modern's party, target, player and buff data when they draw their own controls.
 - UI packs that inherit Modern windows use less Lua memory. Windows share compiled helper code while keeping their own settings and local state.

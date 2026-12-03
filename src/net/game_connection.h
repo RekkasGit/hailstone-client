@@ -2998,6 +2998,7 @@ public:
     void close_trader_window();
     const game::TraderState& trader_state() const { return trader_; }
     void trader_select(int slot);                 // a click on a trader slot
+    bool trader_lookup_item(int slot);             // search the Bazaar for the item without selecting it
     void trader_enter_price(std::uint32_t copper); // the money buttons
     void trader_set_price();                      // Set Price
     void trader_add();                            // Add (trader mode)
