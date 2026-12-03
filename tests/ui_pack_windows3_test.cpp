@@ -4,6 +4,7 @@
 #include "ui_pack_session.h"
 #include "core/frame_sections.h"
 #include "game/counter_spas.h"
+#include "game/spells.h"
 #include "mq_test_world.h"
 
 TEST_CASE("UI packs (modern): Buff & Song Bar Manager opens from the EQ menu and keeps separate character settings") {
@@ -2063,13 +2064,17 @@ TEST_CASE("UI packs (modern): Buff Bar slot slider trims empty slots and keeps a
     CHECK(saved.find("maxVisibleSlots=10;") != std::string::npos);
     controls.click("Song Bar##buff-scope-ShortDurationBuffWindow");
     controls.run("assert(slotLimitDrawnAt ~= ui.GetFrameCount())");
+    lua_pushinteger(session.lua.state(), game::kLongBuffSlots);
+    lua_setglobal(session.lua.state(), "lastBuffSlot");
     controls.run(R"lua(
         local C = modern_buff_config
         local config = C.Read('BuffWindow')
         assert(config.emptySlots and config.maxVisibleSlots == 10)
         assert(C.Read('ShortDurationBuffWindow').maxVisibleSlots == nil)
+        visibleSlotLimit = config.maxVisibleSlots
+        assert(lastBuffSlot > visibleSlotLimit)
         effectsForSlotLimit = { {slot = 3, name = 'Guard', ms = -1, good = true},
-                                {slot = 42, name = 'Ward', ms = -1, good = true} }
+                                {slot = lastBuffSlot, name = 'Ward', ms = -1, good = true} }
         modern_buff_tray.LiveItems = function() return effectsForSlotLimit end
         drawnBuffSlots, seenBuffSlots = {}, {}
         local draw = ui.DrawText
@@ -2087,17 +2092,24 @@ TEST_CASE("UI packs (modern): Buff Bar slot slider trims empty slots and keeps a
     session.frames(2);
     controls.run(R"lua(
         local slots = table.concat(drawnBuffSlots, ',')
-        assert(slots == '1,2,3,4,5,6,7,8,9,42', slots)
+        assert(#drawnBuffSlots == visibleSlotLimit, slots)
+        for slot = 1, visibleSlotLimit - 1 do
+            assert(drawnBuffSlots[slot] == slot, slots)
+        end
+        assert(drawnBuffSlots[visibleSlotLimit] == lastBuffSlot, slots)
         drawnBuffSlots, seenBuffSlots = {}, {}
         effectsForSlotLimit = {}
-        for slot = 32, 42 do
+        for slot = lastBuffSlot - visibleSlotLimit, lastBuffSlot do
             effectsForSlotLimit[#effectsForSlotLimit + 1] = {slot = slot, name = 'Ward', ms = -1, good = true}
         end
     )lua");
     session.frames(1);
     controls.run(R"lua(
         local slots = table.concat(drawnBuffSlots, ',')
-        assert(slots == '32,33,34,35,36,37,38,39,40,41,42', slots)
+        assert(#drawnBuffSlots == visibleSlotLimit + 1, slots)
+        for index, effect in ipairs(effectsForSlotLimit) do
+            assert(drawnBuffSlots[index] == effect.slot, slots)
+        end
     )lua");
     CHECK(session.lua.load_status().errors.empty());
 }
