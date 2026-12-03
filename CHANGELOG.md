@@ -1,7 +1,7 @@
 # Changelog
 
-- The minimap hitches less in busy zones. Each frame it copied every spawn inside its circle a few times over, and asked the server's plugin about each one even when no plugin draws on the maps.
 ## Unreleased
+- The minimap hitches less in busy zones. Each frame it copied every spawn inside its circle a few times over, and asked the server's plugin about each one even when no plugin draws on the maps.
 - Item inspection shows the correct deity restrictions, including Tunare on Blessed Champion Arrows.
 - Hot buttons that run socials, actions, pet commands or leadership abilities work while you cast, and socials work while you are stunned too, so automation hotkeys (plugin and script commands in a social) no longer say "You can't use that command right now" mid-cast or mid-stun. A command in them that would cast or use an item still refuses on its own; spell gem, skill, combat ability, attack and item buttons stay blocked. Options > General "Hot Buttons While Casting" (on by default) turns it off for the original's behaviour.
 - `/pet attack <spawn id>` sends your pet after that spawn, as scripts such as E3 send it. It used to look the number up as a spawn name and do nothing. A name still works as before.
