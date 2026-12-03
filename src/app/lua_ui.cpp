@@ -104,23 +104,24 @@ struct UiApi::Impl {
     std::unordered_map<std::string_view, StockWindow*> windows_by_name;
     std::size_t windows_indexed = 0;
     std::map<std::string, std::uint64_t, std::less<>> replaced_at; // screen -> frame of its last hs.ReplaceWindow
-    std::uint64_t frame = 0; // begin_frame's count (64-bit: it never wraps); replaced_at's entries are never after it
+    std::uint64_t frame = 0; // main-loop frame (list snapshots)
+    std::uint64_t ui_frame = 0; // ImGui frames (window replacements and cursor input)
     // hs.ReplaceWindow and hs.WindowShown take any name a script gives (the packs' own windows are not all stock
     // ones): the names kept per window are bounded. Only the last few frames' replacements count (replaces()), so
     // past kMaxNamed names the older ones are dropped; a name past it while all are recent is not kept.
     static constexpr std::size_t kMaxNamed = 1024;
     bool note_replaced(std::string_view name) {
         if (auto it = replaced_at.find(name); it != replaced_at.end()) {
-            it->second = frame;
+            it->second = ui_frame;
             return true;
         }
         if (replaced_at.size() >= kMaxNamed)
-            std::erase_if(replaced_at, [this](const auto& e) { return frame - e.second > 2; });
+            std::erase_if(replaced_at, [this](const auto& e) { return ui_frame - e.second > 2; });
         if (replaced_at.size() >= kMaxNamed) return false;
-        replaced_at.emplace(name, frame);
+        replaced_at.emplace(name, ui_frame);
         return true;
     }
-    ScreenReplacements screens{&replaced_at, &frame}; // hs.LoginScreen .. (app/lua_ui_pregame.cpp)
+    ScreenReplacements screens{&replaced_at, &ui_frame}; // hs.LoginScreen .. (app/lua_ui_pregame.cpp)
     // The cursor's hotbutton: a left press made while it was held, and the frame such a press came up (a click
     // that put it nowhere: it is dropped the next frame, as a click on the world drops CCursorAttachment's button).
     bool pressed_holding = false;
@@ -409,7 +410,7 @@ struct UiApi::Impl {
         // the window (its script calls hs.ReplaceWindow every frame, so by the EQ button's click it has).
         auto replaces = [this](std::string_view name) {
             auto it = replaced_at.find(name);
-            return it != replaced_at.end() && frame - it->second <= 2;
+            return it != replaced_at.end() && ui_frame - it->second <= 2;
         };
         std::function<bool(int)> offered;
         if (!host.keep_cpp_windows) offered = [&](int command) { return menu_command_offered(command, replaces); };
@@ -2760,7 +2761,7 @@ int SetSlider(lua_State* L) {
 // DrawQuantity writes a stack's count in a dark box at its bottom right.
 int CursorAttachment(lua_State* L) {
     auto& m = Impl::of(L);
-    map_entry(m.replaced_at, std::string_view("CursorAttachment")) = m.frame;
+    map_entry(m.replaced_at, std::string_view("CursorAttachment")) = m.ui_frame;
     const net::Item* held = m.host.conn && m.host.in_game ? m.host.conn->inventory().cursor() : nullptr;
     auto icon = held && m.host.textures ? m.host.textures->item_icon(held->icon) : std::nullopt;
     const game::HotButton* button = !held && m.host.in_game && m.host.cursor_button ? &*m.host.cursor_button : nullptr;
@@ -3275,7 +3276,7 @@ int DebugScreens(lua_State* L) {
         lua_pushboolean(L, w->shown(m.host));
         lua_setfield(L, -2, "shown");
         auto it = m.replaced_at.find(w->screen());
-        lua_pushboolean(L, it != m.replaced_at.end() && m.frame - it->second < 3);
+        lua_pushboolean(L, it != m.replaced_at.end() && m.ui_frame - it->second < 3);
         lua_setfield(L, -2, "replaced");
         lua_rawseti(L, -2, ++i);
     }
@@ -3301,9 +3302,10 @@ UiApi::~UiApi() {
     h.show_window = nullptr;
 }
 
-void UiApi::begin_frame() {
+void UiApi::begin_frame(bool has_ui_frame) {
     Impl& m = *impl_;
     ++m.frame;
+    if (has_ui_frame) ++m.ui_frame;
     m.host.hot_range_check = false;
     if (m.reload_layout) { // a copied layout (__CopyLayout's unk_ApplyWindowPositions)
         m.reload_layout = false;
@@ -3313,14 +3315,15 @@ void UiApi::begin_frame() {
     for (auto& w : m.windows) w->frame(m.host);
     if (m.host.in_game) m.context_tips_on_show();
     if (!m.host.in_game) m.host.cursor_button.reset();
-    if (m.host.cursor_button) {
+    if (has_ui_frame && m.host.cursor_button) {
         // Gone with a right click or Escape, or a left click that put it nowhere (last frame's release).
-        if ((m.stray_release && *m.stray_release + 1 == m.frame && m.stray_serial == m.host.cursor_serial) || ImGui::IsMouseClicked(ImGuiMouseButton_Right) ||
-            ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        const bool missed = m.stray_release && *m.stray_release + 1 == m.ui_frame &&
+                            m.stray_serial == m.host.cursor_serial;
+        if (missed || ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
             m.host.cursor_button.reset();
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) m.pressed_holding = true;
         if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && m.pressed_holding) {
-            m.stray_release = m.frame;
+            m.stray_release = m.ui_frame;
             m.stray_serial = m.host.cursor_serial;
         }
     }
@@ -3329,8 +3332,10 @@ void UiApi::begin_frame() {
         // Deactivated when the memorize is sent (CSpellBookWnd::GetSpellMemTicksLeft @0x75db20) and when the book
         // hides (unk_CSpellBookWnd_HideWorker: a type 1 attachment); a right click (mouse-look) or Escape too.
         bool memorizing = m.host.conn && m.host.conn->spell_state().memorizing.has_value();
-        if (!m.host.in_game || !m.host.conn || !m.host.conn->spell_book_open() || (m.cursor_spell_memorizing && !memorizing) ||
-            ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        const bool cancelled = has_ui_frame &&
+            (ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsKeyPressed(ImGuiKey_Escape, false));
+        if (!m.host.in_game || !m.host.conn || !m.host.conn->spell_book_open() ||
+            (m.cursor_spell_memorizing && !memorizing) || cancelled)
             m.host.cursor_spell.reset();
         m.cursor_spell_memorizing = memorizing;
     } else {
@@ -3606,7 +3611,7 @@ bool UiApi::activate_tip_of_day(bool force) {
 bool UiApi::replaces(std::string_view screen) const {
     if (impl_->host.keep_cpp_windows) return false;
     auto it = impl_->replaced_at.find(screen);
-    return it != impl_->replaced_at.end() && impl_->frame - it->second <= 2;
+    return it != impl_->replaced_at.end() && impl_->ui_frame - it->second <= 2;
 }
 
 bool UiApi::shown(std::string_view screen) const {

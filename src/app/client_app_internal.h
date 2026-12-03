@@ -27,6 +27,7 @@
 #include "app/close_camp.h"
 #include "app/login_token_session.h"
 #include "app/input_script.h"
+#include "app/ui_refresh_option.h"
 #include "app/zone_settle.h"
 #include "app/server_links.h"
 #include "app/world_geometry_queries.h"
@@ -1040,7 +1041,8 @@ private:
     game::CameraSweep camera_sweep() const;
     // The player's eye: its z plus PlayerClient_GetEyeHeight (game/spawn_heights.h).
     glm::vec3 eye_position() const;
-    void draw_ui(float fps);
+    void draw_ui(float fps, const AbilityView& ability);
+    bool update_in_game_ui(AbilityView& ability);
     // The listener's place, environment and room (audio/listener.h) and the global music selections
     // (audio/music_manager.h), once a frame.
     void update_listener();
@@ -1052,7 +1054,7 @@ private:
     // The floor game::WorldState::ground_npcs measures a spawn against: the zone's and the doors', the higher.
     std::optional<float> grounding_floor(const glm::vec3& p) const;
     void draw_nameplates(const render::FrameInfo& frame, const glm::mat4& view_proj, const glm::mat4& scene_view_proj,
-                         VkExtent2D extent, float far_plane);
+                         VkExtent2D extent, float far_plane, float dt, double seconds);
     // The 3D target indicator (app/target_ring.cpp, game/target_indicator.h): the ring at the target's feet, drawn
     // over the scene's depth (render/target_ring_renderer.h), so in the scene after begin_translucent (the classic
     // lighting, which has no other use for the copy, takes it when target_ring_shown).
@@ -1895,6 +1897,7 @@ private:
     bool mouse_invert_y_ = false, mouse_wheel_zoom_ = true;
     int mouse_sensitivity_ = 10;
     int background_fps_ = kBackgroundFpsDefault; // display.background_fps: the frame cap while unfocused (0 as max_fps)
+    int ui_refresh_fps_ = kDefaultUiRefreshFps; // ui.refresh_fps: passive in-game UI draws per second
     // MousePointerSpeedMod (/mousespeed, mouse.pointer_speed): the cursor's speed (platform::Window::set_pointer_speed);
     // test runs (--input-script, --auto-user) never take the desktop's cursor.
     void set_pointer_speed(int speed) {

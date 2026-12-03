@@ -205,6 +205,18 @@ traceback shows the library as a function defined at line 1 rather than as a mai
 
 A server or `hailstone.ini` that names `classic` (the removed Classic UI) gets Modern (`ui::find_ui_pack`).
 
+### UI refresh rate
+
+**UI Refresh Rate** is under Options > Display > Interface in Modern and Options > Interface in Gamepad. It
+applies immediately and is shared across characters. The default is 30 FPS, with settings from 15 to 120 FPS
+and an **Uncapped** endpoint. Gamepad changes the rate in 5 FPS steps. In `hailstone.ini`,
+`ui.refresh_fps = 0` selects Uncapped.
+
+The setting caps routine in-game HUD refreshes. Between refreshes, the client composites the existing HUD image at
+full output resolution. Input and immediate interactions can refresh sooner. The scene, camera-relative nameplates,
+and other live overlays continue at their usual cadence. Login, loading, and modal dialogs can redraw every frame.
+The setting is independent of the game frame cap, VSync, and render scale.
+
 ### Lua UI performance
 
 Lua windows draw on the frame's time budget, and what they allocate is work for the collector on later frames
@@ -1193,6 +1205,8 @@ Besides the average over every frame, the table gives "per run", the average in 
   the next login; it quits regardless 60 s later). With
   `--no-vsync` the client presents unthrottled for that run too. `tools/perf_track.py` runs it each night (docs/ci.md
   "Nightly performance").
+- The client also logs `bench-ui:` for HUD work, `bench-hud:` for repaint reasons, and `bench-gpu:` for mean GPU pass times. The GPU timings are read
+  when a frame slot can be reused, so they arrive a couple of frames behind the CPU timings.
 
 #### Lua garbage collection
 

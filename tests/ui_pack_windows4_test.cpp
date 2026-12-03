@@ -1318,7 +1318,7 @@ TEST_CASE("UI packs: Options changes the Find trail style, Tab targeting and res
                     return (module ~= "interfaces" or member ~= "Status") and supports(module, member)
                 end
                 local combo, selectable, checkbox, text = ui.BeginCombo, ui.Selectable, ui.Checkbox, ui.DrawText
-                local button, wrapped = ui.Button, ui.TextWrapped
+                local button, wrapped, slider = ui.Button, ui.TextWrapped, ui.SliderInt
                 local buttons = { ["Open caption settings"] = "action", ["Open visibility settings"] = "visibility action" }
                 local notices = { ["captions: Captions are active."] = "section notice",
                     ["captions: Captions own the brackets."] = "captions reason",
@@ -1331,6 +1331,16 @@ TEST_CASE("UI packs: Options changes the Find trail style, Tab targeting and res
                     local clicked = button(label, ...)
                     if buttons[label] then record(buttons[label]) end
                     return clicked
+                end
+                ui.SliderInt = function(label, value, low, high, fmt)
+                    local newValue, changed = slider(label, value, low, high, fmt)
+                    if label == "##ui_refresh_fps" then
+                        local x0, y0, x1, y1 = ui.GetItemRect()
+                        widgets["refresh minimum"] = { x0 + 3, (y0 + y1) / 2 }
+                        widgets["refresh uncapped"] = { x1 - 3, (y0 + y1) / 2 }
+                        refreshText = fmt
+                    end
+                    return newValue, changed
                 end
                 ui.TextWrapped = function(label, ...)
                     wrapped(label, ...)
@@ -1365,6 +1375,7 @@ TEST_CASE("UI packs: Options changes the Find trail style, Tab targeting and res
                     end
                     local key = notices[label] or buttons[label]
                     if key or label == "Interface" or label == "Find trail" or label == "Bracket Invis vs. Undead"
+                        or label == "UI Refresh Rate"
                         or label == "Target through walls and doors" or label == "Target off-screen" then
                         local x, y = ...
                         local w, h = ui.CalcTextSize(label)
@@ -1512,6 +1523,26 @@ TEST_CASE("UI packs: Options changes the Find trail style, Tab targeting and res
             CHECK(settings.at("tab_target_offscreen") == 0);
             CHECK(changes["tab_target_through_walls"] == std::vector<int>{1, 0});
             CHECK(changes["tab_target_offscreen"] == std::vector<int>{1, 0});
+
+            settings["ui_refresh_fps"] = 30;
+            if (std::string_view(pack) == "modern") {
+                s.frames(3);
+                REQUIRE(luaL_dostring(L, "assert(refreshText == '30 FPS')") == LUA_OK);
+                click(point("refresh minimum"));
+                CHECK(settings.at("ui_refresh_fps") == 15);
+                click(point("refresh uncapped"));
+                CHECK(settings.at("ui_refresh_fps") == 0);
+                REQUIRE(luaL_dostring(L, "assert(refreshText == 'Uncapped')") == LUA_OK);
+            } else {
+                ImGui::GetIO().AddMouseWheelEvent(0, 10);
+                s.frames(3);
+                click(point("UI Refresh Rate"));
+                CHECK(settings.at("ui_refresh_fps") == 35);
+                settings["ui_refresh_fps"] = 120;
+                s.frames(1);
+                click(point("UI Refresh Rate"));
+                CHECK(settings.at("ui_refresh_fps") == 0);
+            }
             CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
         }
     }

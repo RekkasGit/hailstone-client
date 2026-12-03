@@ -921,6 +921,7 @@ hailstone_add_shaders(hailstone_shaders
   shaders/clouds.comp
   shaders/fg_synth.frag
   shaders/fg_composite.frag
+  shaders/hud_cache.frag
 )
 add_dependencies(hailstone_engine hailstone_shaders)
 hailstone_add_shader_variant(hailstone_actor_preview_shader actor_preview.frag shaders/actor.frag -DHAILSTONE_PREVIEW=1)
@@ -1526,6 +1527,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/window_notify_test.cpp
     tests/window_child_test.cpp
     tests/imgui_frame_test.cpp
+    tests/hud_refresh_test.cpp
     tests/popup_test.cpp
     tests/typed_escapes_test.cpp
     tests/notify_state_test.cpp

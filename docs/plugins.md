@@ -989,6 +989,19 @@ A plugin that draws with Dear ImGui must be built with the client's Dear ImGui v
 the draw callbacks), so the client does not call `OnUpdateImGui` of a plugin built for an older ABI (it logs that when the
 plugin loads), and `imgui_context` and `web_view` give such a plugin nothing. Rebuild it against this SDK.
 
+`OnUpdateImGui` and Lua draw callbacks (`mq.imgui`) follow the UI refresh rate (Options "UI Refresh Rate",
+`ui.refresh_fps`, 30 by default): in game, the client paints the HUD only on a repaint and shows that image over
+the scene frames between, so these callbacks run only on a repaint. Input, a window change or an item on the cursor
+repaints at once. What follows from that:
+
+- Keep game work in `OnPulse` or the script's event handlers, which still run every frame.
+- Anything a callback draws is part of the HUD image, the background and foreground draw lists included. Marks drawn
+  at a world position (ESP boxes, path lines, labels over spawns) stay where the last repaint put them while the
+  camera moves, until the next repaint. "Uncapped" draws the HUD, and calls these callbacks, every frame.
+- ImGui's input state (`ImGui::IsKeyPressed`, `IsMouseClicked` and the like) changes only at a repaint. Read it
+  inside the draw callback; read from `OnPulse` it holds the last repaint's state on each frame between, so one
+  press can be seen on several of them.
+
 #### Fonts
 
 Besides `ImGui::GetFont()`, the UI's own face, a plugin drawing with the client's Dear ImGui can push:

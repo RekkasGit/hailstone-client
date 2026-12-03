@@ -622,6 +622,7 @@ const ActorRenderer::GpuModel* ActorRenderer::install(const assets::CharacterMes
         g.parts.push_back(part);
     }
     std::stable_sort(g.parts.begin(), g.parts.end(), [](const Part& a, const Part& b) { return a.pass < b.pass; });
+    g.pass_offsets = pass_offsets_of(g.parts);
     g.used = true;
     g.last_frame = vk_.frames_begun();
     g.last_ms = now_ms_;
@@ -1201,6 +1202,7 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
     stats_.draws = 0;
     stats_.unposed = 0;
     prepared_.assign(actors.size(), Prepared{});
+    seen_view_.reset();
     // Upload new models first: that may add textures, and the descriptor
     // sets must be complete before they are bound.
     for (std::size_t i = 0; i < actors.size(); ++i)
@@ -1427,21 +1429,24 @@ void ActorRenderer::record(const FrameInfo& frame, const glm::mat4& view_proj, c
     bool bound_set = false;
     int bound_pipeline = -1;
     // Only what can show in this view (posed for a shadow is not seen), tested once for the passes.
-    const Frustum frustum = frustum_from(view_proj);
-    seen_.assign(prepared_.size(), 0);
-    for (std::size_t i = 0; i < prepared_.size(); ++i)
-        seen_[i] = prepared_[i].gpu && box_in_frustum(frustum, sphere_box(prepared_[i].center, prepared_[i].radius));
+    if (!seen_view_ || *seen_view_ != view_proj) {
+        seen_view_ = view_proj;
+        const Frustum frustum = frustum_from(view_proj);
+        seen_.resize(prepared_.size());
+        for (std::size_t i = 0; i < prepared_.size(); ++i)
+            seen_[i] = prepared_[i].gpu && box_in_frustum(frustum, sphere_box(prepared_[i].center, prepared_[i].radius));
+    }
     // The dynamic states set only when they change (unknown on entry: another renderer set them last).
     int cull = -1, front = -1;
     for (int pass = first_pass; pass < end_pass; ++pass) {
         for (std::size_t i = 0; i < prepared_.size(); ++i) {
             if (!seen_[i]) continue;
             const Prepared& p = prepared_[i];
+            static_assert(static_cast<int>(Pass::Opaque) == 0 && static_cast<int>(Pass::Blended) == 1);
+            const auto [first_part, end_part] = pass_part_range(p.gpu->pass_offsets, pass, p.alpha < 1.0f);
             bool any = false;
-            for (std::size_t part_index = 0; part_index < p.gpu->parts.size(); ++part_index) {
+            for (std::size_t part_index = first_part; part_index < end_part; ++part_index) {
                 const auto& part = p.gpu->parts[part_index];
-                const Pass draw_pass = p.alpha < 1.0f && part.pass == Pass::Opaque ? Pass::Blended : part.pass;
-                if (static_cast<int>(draw_pass) != pass) continue;
                 if (!bound_set) {
                     VkDescriptorSet sets[2] = {frame_set(frame), vk_.shadow_set()};
                     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
