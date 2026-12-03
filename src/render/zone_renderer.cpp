@@ -2478,11 +2478,10 @@ bool ZoneRenderer::water_in_view(const glm::mat4& view_proj) const {
     if (water_draws_.empty()) return false;
     const Frustum frustum = frustum_from(view_proj);
     for (const Draw* water : water_draws_) {
-        if ((water->distant || water->land_trees) && !show_distant_) continue;
-        if (!box_in_frustum(frustum, {water->box_min, water->box_max})) continue;
         const auto chunks = std::span(chunks_).subspan(water->first_chunk, water->chunk_count);
-        for (const Chunk& chunk : chunks)
-            if (box_in_frustum(frustum, {chunk.box_min, chunk.box_max})) return true;
+        if (water_draw_seen(frustum, show_distant_, water->distant || water->land_trees,
+                            {water->box_min, water->box_max}, chunks))
+            return true;
     }
     return false;
 }

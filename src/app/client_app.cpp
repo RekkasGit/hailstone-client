@@ -4,6 +4,7 @@
 #include "app/ui_visibility.h"
 #include "app/frame_bench.h"
 #include "app/frame_pace.h"
+#include "app/hud_refresh.h"
 #include "assets/zone_flora.h"
 #include "platform/precise_sleep.h"
 #include "core/build_info.h"
@@ -21,8 +22,6 @@ namespace client_internal {
 namespace {
 // How long --bench waits for its /camp desktop (30 s for a player, at once for a GM) before it quits regardless.
 constexpr double kBenchCampSeconds = 60.0;
-
-enum class HudPaintReason { FreeRunning, Deadline, Cache, Window, Cursor, Input, GameRequest, Count };
 
 struct UiBenchSample {
     bool repaint = false;
@@ -274,10 +273,14 @@ int ClientApp::run() {
                                              zone_settling(), automation_ && automation_->plugin_consent().has_value()));
         if (actions_ui_ && (screen_ != Screen::InGame || !player_ready_ || zone_settling()))
             actions_ui_->discard_hotbar_bindings();
-        const bool cached_hud = ui_refresh_fps_ > 0 && ui_.visible() && screen_ == Screen::InGame &&
-                                player_ready_ && !zone_settling() && !ui_host_.client_confirm &&
-                                !(automation_ && automation_->plugin_consent().has_value()) &&
-                                vk_.hud_cache_supported();
+        HudCacheInputs cache_in;
+        cache_in.refresh_fps = ui_refresh_fps_;
+        cache_in.ui_visible = ui_.visible();
+        cache_in.in_game = screen_ == Screen::InGame && player_ready_;
+        cache_in.settling = zone_settling();
+        cache_in.modal = ui_host_.client_confirm || (automation_ && automation_->plugin_consent().has_value());
+        cache_in.cache_supported = vk_.hud_cache_supported();
+        const bool cached_hud = hud_cache_used(cache_in);
         bool draw_hud = true;
         if (cached_hud) {
             std::uint32_t width = 0, height = 0;
@@ -288,13 +291,22 @@ int ClientApp::run() {
                                      std::ranges::any_of(pad.released, std::identity{});
             const bool dragging = ui_host_.cursor_button || ui_host_.cursor_spell || conn_->inventory().cursor() ||
                 std::ranges::any_of(conn_->cursor_coins(), [](std::uint32_t amount) { return amount != 0; });
-            auto reason = HudPaintReason::Deadline;
-            if (!vk_.hud_cache_valid() || refresh_unsubmitted) reason = HudPaintReason::Cache;
-            else if (vk_.hud_cache_refresh_pending() || width != size.width || height != size.height)
-                reason = HudPaintReason::Window;
-            else if (dragging) reason = HudPaintReason::Cursor;
-            else if (ui_host_.close_top_window) reason = HudPaintReason::GameRequest;
-            else if (pad_changed || ui_.needs_refresh(mouse_look_.active)) reason = HudPaintReason::Input;
+            HudPaintInputs paint_in;
+            paint_in.cache_valid = vk_.hud_cache_valid();
+            paint_in.refresh_unsubmitted = refresh_unsubmitted;
+            paint_in.refresh_pending = vk_.hud_cache_refresh_pending();
+            paint_in.framebuffer_width = width;
+            paint_in.framebuffer_height = height;
+            paint_in.swapchain_width = size.width;
+            paint_in.swapchain_height = size.height;
+            paint_in.dragging = dragging;
+            paint_in.close_top_window = ui_host_.close_top_window;
+            HudPaintReason reason = hud_paint_reason(paint_in);
+            // The input last: needs_refresh looks for the hovered window, which the other reasons make moot.
+            if (reason == HudPaintReason::Deadline) {
+                paint_in.input = pad_changed || ui_.needs_refresh(mouse_look_.active);
+                reason = hud_paint_reason(paint_in);
+            }
             draw_hud = hud_schedule.due(now, ui_refresh_fps_, reason != HudPaintReason::Deadline);
             bench_ui_frame.reason = reason;
         } else {

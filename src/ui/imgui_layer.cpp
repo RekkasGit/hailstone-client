@@ -510,6 +510,23 @@ void ImGuiLayer::set_min_text_size(float points) {
     fonts_dirty_ = true; // the UI and name plate fonts are built no smaller
 }
 
+bool detail::queued_input_needs_refresh(bool mouse_look) {
+    const ImGuiContext& g = *GImGui;
+    for (const ImGuiInputEvent& event : g.InputEventsQueue) {
+        if (event.Type == ImGuiInputEventType_MousePos) {
+            if (mouse_look) continue;
+            if (g.IO.WantCaptureMouse) return true; // including leaving a hovered window
+            ImGuiWindow* hovered = nullptr;
+            ImGuiWindow* below = nullptr;
+            ImGui::FindHoveredWindowEx(ImVec2(event.MousePos.PosX, event.MousePos.PosY), false, &hovered, &below);
+            if (hovered) return true;
+        } else {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool ImGuiLayer::needs_refresh(bool mouse_look) const {
     const ImGuiContext& g = *GImGui;
     if (pending_ini_ || fonts_dirty_ || window_changed_ || !focus_request_.empty() || pad_nav_ != pad_nav_applied_ ||
@@ -524,19 +541,7 @@ bool ImGuiLayer::needs_refresh(bool mouse_look) const {
         ((pad.active || fast.active) && (pointer.x != g.IO.MousePos.x || pointer.y != g.IO.MousePos.y)) ||
         (pad.active && (pad.wheel != 0.0f || pad.left != pointer_left_ || pad.right != pointer_right_)))
         return true;
-    for (const ImGuiInputEvent& event : g.InputEventsQueue) {
-        if (event.Type == ImGuiInputEventType_MousePos) {
-            if (mouse_look) continue;
-            if (g.IO.WantCaptureMouse) return true; // including leaving a hovered window
-            ImGuiWindow* hovered = nullptr;
-            ImGuiWindow* below = nullptr;
-            ImGui::FindHoveredWindowEx(ImVec2(event.MousePos.PosX, event.MousePos.PosY), false, &hovered, &below);
-            if (hovered) return true;
-        } else {
-            return true;
-        }
-    }
-    return false;
+    return detail::queued_input_needs_refresh(mouse_look);
 }
 
 void ImGuiLayer::new_frame() {

@@ -37,6 +37,11 @@ inline constexpr char kRobotoFontName[] = "RobotoRegular";
 inline constexpr char kRobotoLargeFontName[] = "RobotoRegular (Large)";
 void add_bundled_fonts(ImFontAtlas& atlas, const std::filesystem::path& dir, float scale);
 
+// The current context's queued input events want a fresh cached HUD (ImGuiLayer::needs_refresh): any event but a
+// mouse move, and a mouse move over a window or while the UI holds the mouse. Mouse moves under mouse look are the
+// camera's.
+bool queued_input_needs_refresh(bool mouse_look);
+
 // The current context's settings file from `ini_path` (io.IniFilename points into it) to `to` (UTF-8; empty: none),
 // outside a frame. Once ImGui has loaded its settings, those of the file left are saved to it first; then a `to` that
 // exists is loaded in their place (ImGui moves the windows already open to its places), and one that does not yet

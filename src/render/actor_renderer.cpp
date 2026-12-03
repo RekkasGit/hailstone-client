@@ -622,8 +622,7 @@ const ActorRenderer::GpuModel* ActorRenderer::install(const assets::CharacterMes
         g.parts.push_back(part);
     }
     std::stable_sort(g.parts.begin(), g.parts.end(), [](const Part& a, const Part& b) { return a.pass < b.pass; });
-    for (const Part& part : g.parts) ++g.pass_offsets[static_cast<std::size_t>(part.pass) + 1];
-    for (std::size_t i = 1; i < g.pass_offsets.size(); ++i) g.pass_offsets[i] += g.pass_offsets[i - 1];
+    g.pass_offsets = pass_offsets_of(g.parts);
     g.used = true;
     g.last_frame = vk_.frames_begun();
     g.last_ms = now_ms_;
@@ -1443,15 +1442,8 @@ void ActorRenderer::record(const FrameInfo& frame, const glm::mat4& view_proj, c
         for (std::size_t i = 0; i < prepared_.size(); ++i) {
             if (!seen_[i]) continue;
             const Prepared& p = prepared_[i];
-            const auto& offsets = p.gpu->pass_offsets;
-            const auto pass_index = static_cast<std::size_t>(pass);
-            std::size_t first_part = offsets[pass_index];
-            std::size_t end_part = offsets[pass_index + 1];
-            // A faded actor moves its opaque parts into the blended pass, still in the same order.
-            if (p.alpha < 1.0f) {
-                if (pass == static_cast<int>(Pass::Opaque)) end_part = first_part;
-                if (pass == static_cast<int>(Pass::Blended)) first_part = 0;
-            }
+            static_assert(static_cast<int>(Pass::Opaque) == 0 && static_cast<int>(Pass::Blended) == 1);
+            const auto [first_part, end_part] = pass_part_range(p.gpu->pass_offsets, pass, p.alpha < 1.0f);
             bool any = false;
             for (std::size_t part_index = first_part; part_index < end_part; ++part_index) {
                 const auto& part = p.gpu->parts[part_index];

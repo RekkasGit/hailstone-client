@@ -18,6 +18,7 @@
 
 #include "assets/object_animation.h"
 #include "assets/zone_flora.h"
+#include "render/culling.h"
 #include "render/gpu.h"
 #include "render/horizon.h"
 #include "render/lod_bands.h"
@@ -227,6 +228,17 @@ public:
     bool has_water() const { return !water_draws_.empty(); }
     // Conservative test for the water pass's opaque-scene colour dependency. Use the same camera as draw().
     bool water_in_view(const glm::mat4& view_proj) const;
+    // One water draw's part of water_in_view: a distant one only while the distant land shows, its box in the
+    // frustum, and one of its chunks' boxes in it too (chunks: anything with box_min and box_max).
+    template <class Chunks>
+    static bool water_draw_seen(const Frustum& frustum, bool show_distant, bool distant, const Box& box,
+                                const Chunks& chunks) {
+        if (distant && !show_distant) return false;
+        if (!box_in_frustum(frustum, box)) return false;
+        for (const auto& chunk : chunks)
+            if (box_in_frustum(frustum, {chunk.box_min, chunk.box_max})) return true;
+        return false;
+    }
     // The zone's animation clock (assets/object_animation.h), ms since the zone was loaded: the objects that play their
     // own animation are drawn where it has them at this time, from the next pass of the frame on.
     void set_animation_time(std::uint64_t ms) { animation_ms_ = ms; }
