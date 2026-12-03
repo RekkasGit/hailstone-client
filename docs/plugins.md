@@ -989,6 +989,9 @@ A plugin that draws with Dear ImGui must be built with the client's Dear ImGui v
 the draw callbacks), so the client does not call `OnUpdateImGui` of a plugin built for an older ABI (it logs that when the
 plugin loads), and `imgui_context` and `web_view` give such a plugin nothing. Rebuild it against this SDK.
 
+`OnUpdateImGui` and Lua draw callbacks follow the UI refresh rate. The client can reuse a completed HUD image
+across several scene frames. Keep nonvisual game work in `OnPulse` or the script's event handlers.
+
 #### Fonts
 
 Besides `ImGui::GetFont()`, the UI's own face, a plugin drawing with the client's Dear ImGui can push:

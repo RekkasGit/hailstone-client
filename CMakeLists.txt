@@ -917,6 +917,7 @@ hailstone_add_shaders(hailstone_shaders
   shaders/clouds.comp
   shaders/fg_synth.frag
   shaders/fg_composite.frag
+  shaders/hud_cache.frag
 )
 add_dependencies(hailstone_engine hailstone_shaders)
 hailstone_add_shader_variant(hailstone_actor_preview_shader actor_preview.frag shaders/actor.frag -DHAILSTONE_PREVIEW=1)

@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -13,6 +14,7 @@
 struct ImFont;
 struct ImFontAtlas;
 struct ImFontConfig;
+struct ImDrawList;
 
 namespace hailstone::platform { class Window; }
 namespace hailstone::render { class VkContext; struct FrameInfo; }
@@ -86,13 +88,19 @@ public:
     ImGuiLayer(const ImGuiLayer&) = delete;
     ImGuiLayer& operator=(const ImGuiLayer&) = delete;
 
-    // Starts a UI frame. Call once per loop iteration after Window::poll_events,
+    // Starts a UI frame after Window::poll_events,
     // then issue ImGui calls, then render() inside the frame's rendering.
     void new_frame();
+    // A queued event or an interaction in progress wants a fresh screen UI.
+    bool needs_refresh(bool mouse_look) const;
+    // Scene-relative draws use independent lists when the screen UI is cached.
+    void start_live_overlays(bool cached);
+    ImDrawList* world_draw_list();
+    ImDrawList* foreground_draw_list();
     // Ends the frame's scene (VkContext::begin_overlay) and records the UI over it.
     // Call before VkContext::end_frame. If the frame was skipped, call
     // end_frame_without_render() instead so ImGui's frame is closed.
-    void render(const render::FrameInfo& frame);
+    void render(const render::FrameInfo& frame, bool cached = false);
     void end_frame_without_render();
     // Presentation only: hiding retires input/drag/focus, not a window's shown state or saved layout.
     void set_visible(bool visible);
@@ -164,12 +172,16 @@ private:
     bool plate_bold_ = false;
     float min_text_points_ = 0.0f;
     bool fonts_dirty_ = false;
+    bool window_changed_ = false;
     bool frame_open_ = false;
     detail::ImGuiVisibility visibility_;
     int keyboard_request_ = -1; // the last frame's SetNextFrameWantCaptureKeyboard (-1: none), read before NewFrame
     bool pad_nav_ = false;
     bool mouse_locked_ = false;
     std::vector<std::string> pad_windows_; // request_window_focus's windows, newest last
+    struct LiveOverlays;
+    std::unique_ptr<LiveOverlays> live_overlays_;
+    bool live_overlays_active_ = false;
     bool pad_nav_applied_ = false;
     void* nav_pad_ = nullptr;                  // the SDL_Gamepad ImGui's backend was given
     bool pointer_left_ = false, pointer_right_ = false; // the pad pointer's buttons as ImGui has them

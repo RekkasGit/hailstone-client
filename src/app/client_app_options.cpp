@@ -6,6 +6,7 @@
 #include <limits>
 #include "app/fast_camp_option.h"
 #include "app/frame_pace.h"
+#include "app/ui_refresh_option.h"
 #include "audio/individual_sounds.h"
 #include "core/ascii_case.h"
 #include "core/extensions.h"
@@ -70,6 +71,7 @@ std::optional<int> ClientApp::video_option(std::string_view name) const {
     if (name == "vsync") return static_cast<int>(vk_.vsync());
     if (name == "max_fps") return opts_.max_fps;
     if (name == "background_fps") return background_fps_;
+    if (name == "ui_refresh_fps") return ui_refresh_fps_;
     if (name == "fov") return static_cast<int>(std::lround(camera_.fov_units * kDegreesPerFovUnit));
     if (name == "ui_scale") return std::clamp(config_.get_int("ui.scale", 0), 0, 300);
     if (name == "ui_scale_now") return static_cast<int>(std::lround(ui::ui_scale() * 100.0f));
@@ -142,6 +144,9 @@ bool ClientApp::set_video_option(std::string_view name, int value) {
     } else if (name == "background_fps") {
         background_fps_ = background_fps_setting(value);
         config_.set_int("display.background_fps", background_fps_);
+    } else if (name == "ui_refresh_fps") {
+        ui_refresh_fps_ = normalize_ui_refresh_fps(value);
+        config_.set_int("ui.refresh_fps", ui_refresh_fps_);
     } else if (name == "fov") {
         // Degrees across (below an aspect of 2); below 0 the original's 90 units (63.3 degrees).
         float units = value < 0 ? game::kStockFovUnits : std::clamp(static_cast<float>(value), 45.0f, 120.0f) / kDegreesPerFovUnit;
@@ -167,6 +172,7 @@ void ClientApp::apply_frame_options() {
     const int max_fps = max_fps_arg_ ? *max_fps_arg_ : config_.get_int("display.max_fps", 0);
     opts_.max_fps = max_fps == kMaxFpsAuto ? kMaxFpsAuto : std::max(0, max_fps); // as read before auto came
     background_fps_ = background_fps_setting(config_.get_int("display.background_fps", kBackgroundFpsDefault));
+    ui_refresh_fps_ = normalize_ui_refresh_fps(config_.get_int("ui.refresh_fps", kDefaultUiRefreshFps));
     float fov = config_float("display.fov", 0.0f);
     (iso() ? iso_saved_fov_ : camera_.fov_units) = fov > 0.0f ? fov : game::kStockFovUnits;
 }
