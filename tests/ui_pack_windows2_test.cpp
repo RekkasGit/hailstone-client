@@ -279,6 +279,48 @@ TEST_CASE("UI packs (modern): the hidden Box Set window makes no garbage each fr
     CHECK(unchanged <= none + 256);
 }
 
+TEST_CASE("UI packs: the Box Set window shows the server's sets with their ticks, and reads them only while shown") {
+    for (const char* pack : {"modern", "gamepad"}) {
+        CAPTURE(pack);
+        test::ScratchDir scratch(std::string("ui_pack_boxsets_") + pack);
+        const auto dir = scratch.path();
+        fs::create_directories(dir / "game");
+        fs::copy(fs::path(__FILE__).parent_path().parent_path() / "ui" / pack, dir / pack, fs::copy_options::recursive);
+        std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ctx(ImGui::CreateContext(), ImGui::DestroyContext);
+        ImGui::GetIO().IniFilename = nullptr;
+        ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        ui::BoxPickView pick;
+        pick.sets = {"Raid", "Duo"};
+        pick.selected = 0;
+        pick.rows = {{"main", "Mainchar", "World", "", false, false, true},
+                     {"alt1", "Altone", "World", "healers", true, false, false},
+                     {"alt2", "Alttwo", "World", "", false, true, false},
+                     {"alt3", "", "World", "", true, false, false}};
+        pick.ticked = 2;
+        Session s(dir, pack);
+        s.host.box_pick = &pick;
+        auto no_errors = [] { return ImGui::FindWindowByName("UI errors") == nullptr; };
+        s.frames(3);
+        CHECK_FALSE(s.host.box_pick_asked); // hidden: the status files are not read
+        s.api.show("BoxLaunchWnd", true);
+        s.frames(3);
+        CHECK(s.host.box_pick_asked);
+        CHECK(no_errors());
+        // with a launch running beside the sets, and with no set to start
+        ui::BoxLaunchView launch;
+        launch.set = "Raid";
+        launch.rows = {{"main", "Mainchar", "World", "", "inWorld", "", true, true, 1},
+                       {"alt1", "Altone", "World", "", "loggingIn", "", false, true, 1}};
+        s.host.box_launch = &launch;
+        s.frames(3);
+        CHECK(no_errors());
+        pick.rows.clear();
+        pick.blocked = "This server has no box sets: make one on the login screen's Box set.";
+        s.frames(3);
+        CHECK(no_errors());
+    }
+}
+
 TEST_CASE("UI packs (modern): warmed hot bars and the manager keep Lua allocations bounded") {
     test::ScratchDir scratch("ui_pack_hotbar_allocations");
     const auto dir = scratch.path();

@@ -149,6 +149,8 @@ void ClientApp::update_box_launch() {
             log::info("box: the window for {} closed ({})", box_launcher_.windows()[*i].entry.username, code);
     }
     if (screen_ == Screen::Loading || screen_ == Screen::InGame) box_entering_ = false;
+    update_box_pick(now);
+    update_box_self_status(now);
 
     // on the login screen: which of the picked set's accounts have a window running (the copy leaves them alone)
     if (screen_ == Screen::Login && now >= box_online_at_) {
@@ -208,6 +210,202 @@ void ClientApp::update_box_launch() {
     if (auto i = box_launcher_.due(now)) start_box_window(*i, now);
     // another set can play once this one has nothing queued and none of its windows runs (this one aside)
     login_view_.box_launching = box_launcher_.queued() || box_clients_.running() > 0;
+}
+
+std::string ClientApp::box_self_account() const {
+    if (opts_.box_child) return opts_.account;
+    return login_view_.username;
+}
+
+namespace {
+
+std::string pick_key(std::string_view set, std::string_view account) {
+    return lower(set) + "\n" + lower(account);
+}
+
+} // namespace
+
+void ClientApp::update_box_pick(Clock::time_point now) {
+    const bool in_game = screen_ == Screen::InGame;
+    ui_host_.box_pick = in_game ? &box_pick_view_ : nullptr;
+    if (!in_game) {
+        ui_host_.box_pick_action.reset();
+        ui_host_.box_pick_asked = false;
+        return;
+    }
+    if (auto act = std::exchange(ui_host_.box_pick_action, std::nullopt))
+        box_pick_action(static_cast<ui::BoxPickAction>(act->first), act->second);
+    // the status files are read only while the window reads the view (shown), and every few seconds at most
+    if (!std::exchange(ui_host_.box_pick_asked, false) || now < box_pick_at_) return;
+    box_pick_at_ = now + kBoxOnline;
+    refresh_box_pick();
+}
+
+void ClientApp::refresh_box_pick() {
+    ui::BoxPickView& v = box_pick_view_;
+    const BoxSets& all = login_view_.box.sets;
+    const std::string id = ui::selected_profile_id(login_view_);
+    const std::string self = box_self_account();
+    v.sets.clear();
+    for (const auto& set : all.sets) v.sets.push_back(set.name);
+    // the set shown: the one picked here before, else the first holding this window's account, else the login
+    // screen's
+    const BoxSet* set = box_pick_set_.empty() ? nullptr : find_box_set(all, box_pick_set_);
+    if (!set && !self.empty())
+        for (const auto& s : all.sets)
+            if (std::any_of(s.entries.begin(), s.entries.end(),
+                            [&](const BoxEntry& e) { return iequals(e.username, self); })) {
+                set = &s;
+                break;
+            }
+    if (!set) set = ui::selected_box_set(login_view_);
+    if (!set && !all.sets.empty()) set = &all.sets.front();
+    box_pick_set_ = set ? set->name : std::string();
+    v.selected = set ? static_cast<int>(set - all.sets.data()) : -1;
+    v.rows.clear();
+    v.ticked = 0;
+    v.missing.clear();
+    v.blocked.clear();
+    if (id.empty()) {
+        v.blocked = "Box sets belong to a saved server, and this login has none.";
+        return;
+    }
+    if (!set) {
+        v.blocked = "This server has no box sets: make one on the login screen's Box set.";
+        return;
+    }
+    const auto dir = box_status_dir(id);
+    const std::int64_t wall = box_now_seconds();
+    std::vector<std::size_t> ticked;
+    for (std::size_t k = 0; k < set->entries.size(); ++k) {
+        const BoxEntry& e = set->entries[k];
+        ui::BoxPickRow r;
+        r.username = e.username;
+        r.character = e.character;
+        r.world = e.world;
+        r.tag = e.tag;
+        r.self = !self.empty() && iequals(e.username, self);
+        if (!r.self)
+            if (auto st = read_box_status(dir, e.username); st && box_status_fresh(*st, wall)) {
+                r.online = true;
+                if (!st->character.empty()) r.character = st->character;
+            }
+        const auto pick = box_picks_.find(pick_key(set->name, e.username));
+        r.on = !r.self && !r.online && (pick != box_picks_.end() ? pick->second : e.on);
+        if (r.on) {
+            ++v.ticked;
+            ticked.push_back(k);
+        }
+        v.rows.push_back(std::move(r));
+    }
+    v.missing = ui::box_missing_passwords(login_view_, *set, ticked);
+}
+
+void ClientApp::box_pick_action(ui::BoxPickAction action, int index) {
+    using A = ui::BoxPickAction;
+    ui::BoxPickView& v = box_pick_view_;
+    const BoxSet* set = find_box_set(login_view_.box.sets, box_pick_set_);
+    const bool row = set && index >= 0 && index < static_cast<int>(v.rows.size()) &&
+                     v.rows.size() == set->entries.size();
+    switch (action) {
+    case A::PickSet:
+        if (index >= 0 && index < static_cast<int>(login_view_.box.sets.sets.size())) {
+            box_pick_set_ = login_view_.box.sets.sets[static_cast<std::size_t>(index)].name;
+            v.status = {};
+        }
+        break;
+    case A::Toggle:
+        if (row) {
+            const ui::BoxPickRow& r = v.rows[static_cast<std::size_t>(index)];
+            if (!r.self && !r.online) box_picks_[pick_key(set->name, r.username)] = !r.on;
+        }
+        break;
+    case A::All:
+        if (set)
+            for (const auto& r : v.rows)
+                if (!r.self && !r.online) box_picks_[pick_key(set->name, r.username)] = index != 0;
+        break;
+    case A::Start:
+        start_box_entries();
+        break;
+    case A::None:
+        break;
+    }
+    box_pick_at_ = {};
+    ui_host_.box_pick_asked = true; // (the window shows it at once)
+}
+
+void ClientApp::start_box_entries() {
+    ui::BoxPickView& v = box_pick_view_;
+    refresh_box_pick(); // who is online now, just before starting
+    const BoxSet* found = find_box_set(login_view_.box.sets, box_pick_set_);
+    const std::string id = ui::selected_profile_id(login_view_);
+    if (!found || id.empty() || !v.blocked.empty() || v.rows.size() != found->entries.size()) return;
+    std::vector<std::size_t> entries;
+    for (std::size_t k = 0; k < v.rows.size(); ++k)
+        if (v.rows[k].on) entries.push_back(k);
+    if (entries.empty()) {
+        v.status = {"Nothing ticked to start.", true};
+        return;
+    }
+    if (!v.missing.empty()) {
+        v.status = {"No saved password for " + join(v.missing) + ": save them on the login screen's Box set (Passwords).",
+                    true};
+        return;
+    }
+    if (!box_launcher_.empty() && !iequals(box_launcher_.set().name, found->name)) {
+        if (box_launcher_.queued() || box_clients_.running() > 0) {
+            v.status = {"The set " + box_launcher_.set().name +
+                            " still runs from this window: close its windows or let it finish first.",
+                        true};
+            return;
+        }
+        box_launcher_.clear();
+        box_launch_view_ = {};
+    }
+    const BoxSet set = *found;
+    if (addons_) addons_->wait_moves(); // an add-on install under way finishes before anything of it may load
+    std::vector<BoxRect> rects;
+    if (set.arrange) {
+        std::vector<BoxRect> displays;
+        for (const auto& d : platform::Window::usable_display_areas()) displays.push_back({d.x, d.y, d.w, d.h});
+        rects = arrange_box_windows(entries.size(), displays); // (this window stays where it is)
+    }
+    box_server_id_ = id;
+    box_dir_ = box_status_dir(id);
+    const std::size_t n = box_launcher_.add(set, entries, box_self_account(), rects);
+    v.status = n == 0 ? ui::StatusLine{"Nothing to start: those windows run or wait already.", false}
+                      : ui::StatusLine{std::format("Starting {} window{} of {}.", n, n == 1 ? "" : "s", set.name),
+                                       false};
+    log::info("box: in the world, starting {} of the set {}", n, set.name);
+    box_poll_at_ = {};
+}
+
+void ClientApp::update_box_self_status(Clock::time_point now) {
+    // a box window writes its own (update_box_child)
+    std::string account;
+    if (!opts_.box_child)
+        for (const auto& w : box_launcher_.windows())
+            if (w.self) account = w.entry.username;
+    // (back at the login screen and logged in to another account, this window no longer plays it)
+    if (!account.empty() && !iequals(account, box_self_account())) account.clear();
+    if (account.empty() || box_dir_.empty()) {
+        if (!box_self_written_.empty()) remove_box_status(box_self_dir_, box_self_written_);
+        box_self_written_.clear();
+        return;
+    }
+    if (!box_self_written_.empty() && (box_self_written_ != account || box_self_dir_ != box_dir_))
+        remove_box_status(box_self_dir_, box_self_written_);
+    const BoxStatus s = own_box_status();
+    const bool changed = box_self_written_ != account || box_self_dir_ != box_dir_ || s.state != box_self_last_.state ||
+                         s.character != box_self_last_.character || s.note != box_self_last_.note;
+    if (changed || now >= box_self_beat_at_) {
+        write_box_status(box_dir_, account, s);
+        box_self_written_ = account;
+        box_self_dir_ = box_dir_;
+        box_self_last_ = s;
+        box_self_beat_at_ = now + kBoxStatusBeat;
+    }
 }
 
 void ClientApp::box_launch_action(ui::BoxLaunchAction action, int index) {
@@ -340,6 +538,9 @@ void ClientApp::end_box_child() {
     // the online list in that time would count the character as playing. A crash still leaves it to go stale.
     if (opts_.box_child && !opts_.account.empty() && !box_child_dir_.empty())
         remove_box_status(box_child_dir_, opts_.account);
+    // the same for a window that played in a launch it started (update_box_self_status)
+    if (!box_self_written_.empty()) remove_box_status(box_self_dir_, box_self_written_);
+    box_self_written_.clear();
 }
 
 bool ClientApp::box_login_retry(std::string_view kind) {

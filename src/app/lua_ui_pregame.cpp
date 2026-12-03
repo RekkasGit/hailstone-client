@@ -1184,6 +1184,78 @@ int BoxLaunchDo(lua_State* L) {
     return 1;
 }
 
+// view = hs.BoxSets([revision])   -- in the world: the server's box sets for the in-game Box Set window (Hailstone's
+// own), the picked one's characters and which are ticked to start; nil elsewhere. revision: as hs.LoginScreen's.
+// view: revision, sets {names}, selected (1-based; 0 none), rows {username, character, world, tag, on (ticked),
+//   online (its window runs now: never ticked), self (this window: never ticked)}, ticked, missing {accounts with no
+//   saved password}, blocked ("" a set can start; else why not), status {text, error}.
+// The ticks start from the set's own and last this run only: nothing here changes the saved set.
+int BoxSets(lua_State* L) {
+    UiHost& h = host_of(L);
+    if (!h.box_pick || plugin_window() || !h.trusted_ui) {
+        lua_pushnil(L);
+        return 1;
+    }
+    h.box_pick_asked = true;
+    const ui::BoxPickView& v = *h.box_pick;
+    return push_view(L, 1, [&v](auto& o) {
+        emit_strings(o, "sets", v.sets);
+        o.integer("selected", v.selected + 1);
+        o.table();
+        for (std::size_t i = 0; i < v.rows.size(); ++i) {
+            const ui::BoxPickRow& r = v.rows[i];
+            o.table();
+            o.str("username", r.username);
+            o.str("character", r.character);
+            o.str("world", r.world);
+            o.str("tag", r.tag);
+            o.boolean("on", r.on);
+            o.boolean("online", r.online);
+            o.boolean("self", r.self);
+            o.close(i);
+        }
+        o.close("rows");
+        o.integer("ticked", v.ticked);
+        emit_strings(o, "missing", v.missing);
+        o.str("blocked", v.blocked);
+        o.table();
+        o.str("text", v.status.text);
+        o.boolean("error", v.status.is_error);
+        o.close("status");
+    });
+}
+
+// ok = hs.BoxSetsDo(action [, i]): the in-game Box Set window's controls. "pick", i shows set i; "toggle", i ticks row
+// i or not (an online row or this window's cannot be); "all", on ticks every row that can be (on true) or none;
+// "start" starts the ticked rows, each in a window of its own, this window's launch (hs.BoxLaunch) showing them.
+// False outside the world or with no such set or row.
+int BoxSetsDo(lua_State* L) {
+    UiHost& h = host_of(L);
+    if (!h.box_pick || plugin_window() || !h.trusted_ui) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    using A = ui::BoxPickAction;
+    const std::string_view what = luaL_checkstring(L, 1);
+    std::optional<std::pair<int, int>> act;
+    if (what == "pick") {
+        const int i = index_arg(L, 2, h.box_pick->sets.size());
+        if (i >= 0) act = {static_cast<int>(A::PickSet), i};
+    } else if (what == "toggle") {
+        const int i = index_arg(L, 2, h.box_pick->rows.size());
+        if (i >= 0) act = {static_cast<int>(A::Toggle), i};
+    } else if (what == "all") {
+        act = {static_cast<int>(A::All), lua_toboolean(L, 2) ? 1 : 0};
+    } else if (what == "start") {
+        if (h.box_pick->blocked.empty()) act = {static_cast<int>(A::Start), 0};
+    } else {
+        return luaL_error(L, "hs.BoxSetsDo: no action %s", lua_tostring(L, 1));
+    }
+    if (act) h.box_pick_action = act;
+    lua_pushboolean(L, act.has_value());
+    return 1;
+}
+
 // ---------------------------------------------------------------- server select
 
 // view = hs.ServerSelect([revision])   -- nil unless the client shows its server select; reading it draws the screen
@@ -1583,6 +1655,7 @@ int CharacterCreateDo(lua_State* L) {
 
 void register_pregame_api(lua_State* L, UiHost& host, ScreenReplacements& screens) {
     static const luaL_Reg fns[] = {{"BoxLaunch", BoxLaunch}, {"BoxLaunchDo", BoxLaunchDo},
+                                   {"BoxSets", BoxSets},                 {"BoxSetsDo", BoxSetsDo},
                                    {"LoginScreen", LoginScreen},         {"LoginSet", LoginSet},
                                    {"LoginDo", LoginDo},                 {"ServerSelect", ServerSelect},
                                    {"ServerSelectDo", ServerSelectDo},   {"CharacterSelect", CharacterSelect},

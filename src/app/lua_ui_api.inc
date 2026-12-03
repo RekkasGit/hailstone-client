@@ -339,6 +339,8 @@ UI_METHOD("SetPluginOption", "plugins", "SetOption", 0)
 // pregame
 UI_METHOD("BoxLaunch", "pregame", "BoxLaunch", 0)
 UI_METHOD("BoxLaunchDo", "pregame", "BoxLaunchDo", 0)
+UI_METHOD("BoxSets", "pregame", "BoxSets", 0)
+UI_METHOD("BoxSetsDo", "pregame", "BoxSetsDo", 0)
 UI_METHOD("CharacterCreate", "pregame", "CharacterCreate", 0)
 UI_METHOD("CharacterCreateDo", "pregame", "CharacterCreateDo", 0)
 UI_METHOD("CharacterCreateHelp", "pregame", "CharacterCreateHelp", 0)

@@ -585,6 +585,10 @@ TEST_CASE("Login accounts: kept per server, passwords only in the keyring, the b
     in.box.sets.sets[0].entries.push_back({"alt", "", "", "", true, false});
     CHECK_FALSE(ui::box_ready(in)); // alt has no saved password
     CHECK(ui::box_missing_passwords(in) == std::vector<std::string>{"alt"});
+    // the in-game Box Set window asks only for the entries ticked there
+    CHECK(ui::box_missing_passwords(in, in.box.sets.sets[0], {0}).empty());
+    CHECK(ui::box_missing_passwords(in, in.box.sets.sets[0], {0, 1}) == std::vector<std::string>{"alt"});
+    CHECK(ui::box_missing_passwords(in, in.box.sets.sets[0], {7}).empty()); // no such entry
     in.box.sets.sets[0].entries[1].on = false; // left out: it can play
     CHECK(ui::box_ready(in));
     in.box_launching = true;

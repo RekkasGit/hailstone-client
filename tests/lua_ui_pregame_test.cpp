@@ -1201,7 +1201,7 @@ TEST_CASE("hs.LoginScreen(revision) and the other screens: true while nothing ch
     CHECK(ui("held = hs.CharacterSelect(held.revision) return held.selected") == "1");
 }
 
-TEST_CASE("hs.LoginDo box...: the box set screen makes, edits, imports and plays sets; hs.BoxLaunch shows a launch") {
+TEST_CASE("hs.LoginDo box...: the box set screen makes, edits, imports and plays sets; hs.BoxLaunch shows a launch, hs.BoxSets the in-game sets") {
     test::ScratchDir dir("lua_ui_pregame_box_test");
     Ui ui;
     ui::LoginView v = login_view(dir.path());
@@ -1313,4 +1313,39 @@ TEST_CASE("hs.LoginDo box...: the box set screen makes, edits, imports and plays
     CHECK(ui("return hs.BoxLaunchDo('focus', 5)") == "false");
     CHECK(ui("return hs.BoxLaunchDo('closeAll')") == "true");
     CHECK(ui("return (pcall(hs.BoxLaunchDo, 'explode'))") == "false");
+
+    // the in-game Box Set window's sets: nil outside the world
+    CHECK(ui("return hs.BoxSets()") == "nil");
+    CHECK(ui("return hs.BoxSetsDo('start')") == "false");
+    ui::BoxPickView pick;
+    pick.sets = {"Raid", "Duo"};
+    pick.selected = 0;
+    pick.rows = {{"second", "Cid", "World One", "", false, false, true},
+                 {"first", "Ann", "World Two", "tanks", true, false, false},
+                 {"third", "Bo", "World One", "", false, true, false}};
+    pick.ticked = 1;
+    ui.host.box_pick = &pick;
+    ui.host.box_pick_asked = false;
+    CHECK(ui("local v = hs.BoxSets() return v.sets[v.selected] .. ' ' .. #v.rows .. ' ' .. tostring(v.rows[1].self) .. "
+             "' ' .. tostring(v.rows[2].on) .. ' ' .. tostring(v.rows[3].online) .. ' ' .. v.ticked .. ' ' .. v.blocked "
+             ".. #v.missing") == "Raid 3 true true true 1 0");
+    CHECK(ui.host.box_pick_asked); // read: the client refreshes the online states
+    CHECK(ui("local v = hs.BoxSets() return tostring(hs.BoxSets(v.revision))") == "true");
+    CHECK(ui("return hs.BoxSetsDo('pick', 2)") == "true");
+    REQUIRE(ui.host.box_pick_action);
+    CHECK(ui.host.box_pick_action->first == static_cast<int>(ui::BoxPickAction::PickSet));
+    CHECK(ui.host.box_pick_action->second == 1);
+    CHECK(ui("return hs.BoxSetsDo('pick', 3)") == "false");
+    CHECK(ui("return hs.BoxSetsDo('toggle', 3)") == "true");
+    CHECK(ui.host.box_pick_action->first == static_cast<int>(ui::BoxPickAction::Toggle));
+    CHECK(ui.host.box_pick_action->second == 2);
+    CHECK(ui("return hs.BoxSetsDo('toggle', 0)") == "false");
+    CHECK(ui("return hs.BoxSetsDo('all', false)") == "true");
+    CHECK(ui.host.box_pick_action->first == static_cast<int>(ui::BoxPickAction::All));
+    CHECK(ui.host.box_pick_action->second == 0);
+    CHECK(ui("return hs.BoxSetsDo('start')") == "true");
+    CHECK(ui.host.box_pick_action->first == static_cast<int>(ui::BoxPickAction::Start));
+    pick.blocked = "This server has no box sets.";
+    CHECK(ui("return hs.BoxSetsDo('start')") == "false");
+    CHECK(ui("return (pcall(hs.BoxSetsDo, 'explode'))") == "false");
 }

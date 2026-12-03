@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "core/box_sets.h"
@@ -55,6 +56,13 @@ public:
     // A new launch of `set`'s entries that are on. With `self_plays`, the first is this window's (already logging
     // in: the caller does it). `rects` (when not empty) gives each entry's window its place, in order.
     void start(const BoxSet& set, bool self_plays, Clock::time_point now, std::vector<BoxRect> rects = {});
+    // Adds the entries of `set` at `entries` (indices into set.entries) from a window already playing (the in-game
+    // Box Set window). The entry whose account is `self_account` is this window's: shown, never started. With no
+    // launch yet this becomes one of `set`; an entry already in the launch waits to start again (as relaunch()). The
+    // set's pacing, background_fps and relaunch apply from here on. `rects` (when not empty) places the windows in
+    // the order of `entries`. Returns how many now wait to start.
+    std::size_t add(const BoxSet& set, const std::vector<std::size_t>& entries, std::string_view self_account,
+                    std::vector<BoxRect> rects = {});
     void clear() { windows_.clear(); }
 
     const std::vector<Window>& windows() const { return windows_; }

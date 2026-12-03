@@ -676,7 +676,8 @@ While a set plays, the window that started it and each window it started talk th
 `cache/box/<server>/`:
 
 - `<account>.status`: `[Box] state, character, note, beat`, written by the started window when its state changes and
-  every 5 seconds (`core/box_status.h`). A status older than 20 seconds counts as gone.
+  every 5 seconds (`core/box_status.h`). The starting window writes its own too while it plays a character of the
+  set, so another window's Box Set counts that character as online. A status older than 20 seconds counts as gone.
 - `<account>.cmd`: `focus` or `quit` from the starting window, read and removed once.
 
 A copy of a character's settings (the Box set's Copy settings) backs up every file it replaces or adds first, under

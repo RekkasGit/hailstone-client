@@ -1265,6 +1265,20 @@ std::vector<std::string> box_missing_passwords(const LoginView& view) {
     return out;
 }
 
+std::vector<std::string> box_missing_passwords(const LoginView& view, const BoxSet& set,
+                                               const std::vector<std::size_t>& entries) {
+    std::vector<std::string> out;
+    const bool keyring = can_save_passwords(view);
+    for (const std::size_t k : entries) {
+        if (k >= set.entries.size()) continue;
+        const BoxEntry& e = set.entries[k];
+        const auto a = std::find_if(view.accounts.begin(), view.accounts.end(),
+                                    [&](const SavedAccount& s) { return iequals(s.username, e.username); });
+        if (!keyring || a == view.accounts.end() || !a->save_password) out.push_back(e.username);
+    }
+    return out;
+}
+
 bool box_ready(const LoginView& view) {
     const BoxSet* set = selected_box_set(view);
     if (!set || view.box_launching || selected_profile_id(view).empty()) return false;

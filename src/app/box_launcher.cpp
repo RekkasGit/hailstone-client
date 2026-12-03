@@ -94,6 +94,45 @@ void BoxLauncher::start(const BoxSet& set, bool self_plays, Clock::time_point no
     }
 }
 
+std::size_t BoxLauncher::add(const BoxSet& set, const std::vector<std::size_t>& entries,
+                             std::string_view self_account, std::vector<BoxRect> rects) {
+    if (windows_.empty()) any_started_ = false; // (this window is already playing: the first start need not wait)
+    set_ = set;
+    if (!self_account.empty() && !find_account(self_account)) {
+        const auto e = std::find_if(set.entries.begin(), set.entries.end(),
+                                    [&](const BoxEntry& x) { return iequals(x.username, self_account); });
+        if (e != set.entries.end()) {
+            Window w;
+            w.entry = *e;
+            w.self = true;
+            w.state = BoxWindowState::InWorld; // (its own status follows, report())
+            w.launches = 1;
+            windows_.insert(windows_.begin(), std::move(w));
+        }
+    }
+    std::size_t waiting = 0;
+    for (std::size_t k = 0; k < entries.size(); ++k) {
+        if (entries[k] >= set.entries.size()) continue;
+        const BoxEntry& e = set.entries[entries[k]];
+        std::optional<BoxRect> rect;
+        if (k < rects.size()) rect = rects[k];
+        if (!self_account.empty() && iequals(e.username, self_account)) continue;
+        if (const auto i = find_account(e.username)) {
+            if (!relaunch(*i)) continue; // this window's, or running, or already waiting
+            windows_[*i].entry = e;
+            if (rect) windows_[*i].rect = rect;
+            ++waiting;
+            continue;
+        }
+        Window w;
+        w.entry = e;
+        w.rect = rect;
+        windows_.push_back(std::move(w));
+        ++waiting;
+    }
+    return waiting;
+}
+
 bool BoxLauncher::queued() const {
     return std::any_of(windows_.begin(), windows_.end(),
                        [](const Window& w) { return w.state == BoxWindowState::Waiting && !w.skipped; });

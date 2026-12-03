@@ -218,6 +218,33 @@ struct BoxLaunchView {
 // What the launch's buttons ask (hs.BoxLaunchDo); the row is UiHost::box_launch_index.
 enum class BoxLaunchAction { None, Focus, Relaunch, Skip, Close, Stop, CloseAll, Clear };
 
+// The in-game Box Set window's sets (Hailstone's own, hs.BoxSets): the server's sets, the one picked, and its
+// characters, each ticked for the next Start or not. The ticks start from the set's own (BoxEntry::on, as the login
+// screen loaded them) and last this run only: nothing in game writes boxsets.ini.
+struct BoxPickRow {
+    std::string username;
+    std::string character;
+    std::string world;
+    std::string tag;
+    bool on = false;     // ticked: Start starts it
+    bool online = false; // its window runs now (a fresh status file, core/box_status.h): never ticked
+    bool self = false;   // this window plays it: never ticked
+};
+
+struct BoxPickView {
+    std::vector<std::string> sets; // the server's sets, by name, in their order
+    int selected = -1;             // index into sets (-1: none)
+    std::vector<BoxPickRow> rows;  // the picked set's entries, in its order
+    int ticked = 0;
+    std::vector<std::string> missing; // ticked accounts with no saved password: Start refuses
+    std::string blocked;              // why no set can start from here ("" it can)
+    StatusLine status;                // what the last Start did
+};
+
+// What the window asks (hs.BoxSetsDo), with an index: PickSet the set, Toggle the row, All 1 ticks every row that can
+// be and 0 none, Start the ticked rows.
+enum class BoxPickAction { None, PickSet, Toggle, All, Start };
+
 // The fields are the picked saved server's (core/server_profile.h), as the player edits them; Save or Login
 // writes them back to its servers/<id>/server.ini.
 struct LoginView {
@@ -340,6 +367,9 @@ const BoxSet* selected_box_set(const LoginView& view);
 BoxSet* selected_box_set(LoginView& view);
 // The selected set's entries that are on and whose account has no saved password (empty: it can play).
 std::vector<std::string> box_missing_passwords(const LoginView& view);
+// The same for `set`'s entries at `entries` alone (the in-game Box Set window's ticks).
+std::vector<std::string> box_missing_passwords(const LoginView& view, const BoxSet& set,
+                                               const std::vector<std::size_t>& entries);
 // Whether the selected set can play: it has an entry that is on, each such one's password is saved, and no launch
 // runs from this window.
 bool box_ready(const LoginView& view);

@@ -115,6 +115,45 @@ TEST_CASE("Box launcher: Skip and Stop leave windows out; a stale status does no
     CHECK(l.windows()[2].state == BoxWindowState::Crashed);
 }
 
+TEST_CASE("Box launcher: added from a window already playing, its own row by account and the rest chosen") {
+    BoxSet set = set_of(5, BoxPacing::Delay, 5);
+    set.entries[3].on = false; // off in the set, but chosen: the window's ticks win
+    BoxLauncher l;
+    const std::vector<BoxRect> rects{{0, 0, 10, 10}, {10, 0, 10, 10}, {20, 0, 10, 10}};
+    CHECK(l.add(set, {1, 2, 3}, "ACCT2", rects) == 2); // acct2 is this window's: never started
+    REQUIRE(l.windows().size() == 3);
+    CHECK(l.windows()[0].self);
+    CHECK(l.windows()[0].entry.username == "acct2");
+    CHECK(l.windows()[0].state == BoxWindowState::InWorld);
+    CHECK(l.windows()[1].entry.username == "acct1");
+    CHECK(l.windows()[2].entry.username == "acct3");
+    REQUIRE(l.windows()[1].rect);
+    CHECK(*l.windows()[1].rect == rects[0]); // the rects follow the chosen entries' order
+    CHECK(*l.windows()[2].rect == rects[2]);
+    CHECK(l.loading(t0) == 0);              // (this window is in the world: it holds no one up)
+    REQUIRE(l.due(t0) == std::size_t{1});   // the first at once
+    l.started(1, 7, t0);
+    CHECK_FALSE(l.due(t0 + seconds(4)));
+    REQUIRE(l.due(t0 + seconds(5)) == std::size_t{2});
+    l.started(2, 8, t0 + seconds(5));
+
+    // more of the same set: a running window is left as it is, one that ended starts again, a new one joins
+    CHECK(l.exited(8, 0) == false);
+    CHECK(l.add(set, {1, 3, 4}, "acct2") == 2);
+    REQUIRE(l.windows().size() == 4);
+    CHECK(l.windows()[1].process == 7); // acct1 still runs
+    CHECK(l.windows()[2].state == BoxWindowState::Waiting);
+    CHECK(l.windows()[3].entry.username == "acct4");
+    CHECK(l.add(set, {3, 4}, "acct2") == 0); // both wait already
+    CHECK(l.add(set, {9}, "acct2") == 0);    // no such entry
+
+    // a window whose account is in no set entry has no row of its own
+    BoxLauncher solo;
+    CHECK(solo.add(set, {0}, "elsewhere") == 1);
+    REQUIRE(solo.windows().size() == 1);
+    CHECK_FALSE(solo.windows()[0].self);
+}
+
 TEST_CASE("Box launcher: the windows' grid shares the displays by area") {
     CHECK(arrange_box_windows(0, {{0, 0, 1920, 1080}}).empty());
     CHECK(arrange_box_windows(3, {}).empty());
