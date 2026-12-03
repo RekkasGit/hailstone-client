@@ -344,7 +344,7 @@ local PAGES = {
           next = math.max(15, math.min(120, refresh + dir * 5))
         end
         if next ~= refresh then API.settings.SetOption("ui_refresh_fps", next) end
-      end, option = "ui_refresh_fps" }
+      end, option = "ui_refresh_fps", ext = true }
     end
     rows[#rows + 1] = { section = "section:nameplates" }
     -- A third field true marks a Hailstone extension (Modern's tooltip for it starts "Hailstone:"); the row shows a

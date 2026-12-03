@@ -560,7 +560,7 @@ local function displayTab()
     local refresh = API.settings.Option("ui_refresh_fps")
     if refresh ~= nil then
       local uncapped = 121 -- slider endpoint after 120 FPS, saved as 0 by the host option
-      row("UI Refresh Rate", "Caps routine HUD redraws independently of the game frame rate. Input can refresh the HUD immediately.", function()
+      row("UI Refresh Rate", "Hailstone: caps routine HUD redraws independently of the game frame rate. Input can refresh the HUD immediately. Uncapped redraws it every frame.", function()
         local shown = refresh == 0 and "Uncapped" or (refresh .. " FPS")
         local v, changed = ui.SliderInt("##ui_refresh_fps", refresh == 0 and uncapped or refresh, 15, uncapped, shown)
         if changed then setOption("ui_refresh_fps", v >= uncapped and 0 or v) end
