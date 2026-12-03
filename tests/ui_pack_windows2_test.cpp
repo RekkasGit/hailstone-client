@@ -2272,6 +2272,11 @@ local rows = {
   "Inventory", "Options", "Help", "Everquest Help", "Box Set", "Lua Scripts", "Web Browser", "Report a Bug", "Camp & Quit",
   "Marketplace", "Real Estate", "Manage", "Plot Search", "Real Estate Items", "Plugins",
 }
+if modernPack then
+  for _, row in ipairs({"UI Managers", "Buff & Song Bar Manager", "Hotbar Manager", "Unit Frame Manager"}) do
+    rows[#rows + 1] = row
+  end
+end
 local missing = {}
 ui.Begin("menu icons test")
 for _, t in ipairs(rows) do
@@ -2298,6 +2303,8 @@ return table.concat(missing, ", ")
             s.api.begin_frame();
             ImGui::NewFrame();
             lua_State* L = s.lua.state();
+            lua_pushboolean(L, std::string_view(pack) == "modern");
+            lua_setglobal(L, "modernPack");
             int rc = luaL_dostring(L, kScript);
             std::string out = lua_tostring(L, -1) ? lua_tostring(L, -1) : "";
             INFO(out);

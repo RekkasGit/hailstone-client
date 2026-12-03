@@ -2,6 +2,7 @@
 
 - The minimap hitches less in busy zones. Each frame it copied every spawn inside its circle a few times over, and asked the server's plugin about each one even when no plugin draws on the maps.
 ## Unreleased
+- The Modern EQ menu groups Buff & Song Bar Manager, Hotbar Manager, and Unit Frame Manager under **UI Managers**. Unit Frame Manager now previews, arranges, and styles the Pet window. Apply a preset or adjust its health, target, command buttons, buffs, and additional pet rows.
 - M2 weapons and shields show when the texture pack is set in a character's own settings. The character select screen had already built the game's models of the items, and those stayed for the whole session; held items are now built again whenever the pack changes.
 - A chat tab that is already highlighted for new messages no longer starts blinking again with each new line, so a busy tab you have not looked at settles on its highlight colour instead of blinking forever.
 - `/log on` and `/log off` say where the chat log is: the message shows the file's full path (`.../eqlog_<character>_<server>.txt`) instead of `eqlog.txt`.
