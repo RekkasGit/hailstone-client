@@ -535,6 +535,18 @@ needs a new major and an explicit migration.
 The API version is independent of the Hailstone release and the plugin SDK ABI, and describes host support, not a
 server's. Flat `hs` bindings use the same guarded closures as the namespaced methods.
 
+API 1.16 adds two packaged artwork reads, both returning a texture, its pixel width and height, or nil.
+`API.assets.InterfaceImage(relativeUiPath)` searches the calling folder, selected interface and approved bases.
+It checks the file's size and modification time on each request for editable artwork.
+`API.assets.InterfaceImageByHash("assets/<64 lowercase SHA-256 hex>.png")` checks the caller's decoded PNG on first use
+against the SHA-256 of its little-endian uint32 width and height followed by its top-first RGBA8 pixels and serves that immutable image from the bounded texture cache. A removed or reloaded owner loses
+its grant. Eviction requires the next caller to resolve and verify the image again. Acquire a current texture
+for every frame. A missing file, mismatched digest or undecodable raster returns nil.
+
+`API.inventory.CanReuseItemRecord(reader)` identifies the host's `Item` reader. A slot painter can opt into
+the third output-table argument when `CanReuseItemRecord(API.inventory.Item)` returns true.
+An overridden reader continues to receive its usual slot and bag arguments.
+
 API 1.15 adds, for the QoL tab's Buff Slot Details (docs/dev-ui.md "QoL tab"):
 
 - `hs.UI.spells.SlotLines(id [, known])` (flat `hs.SpellSlotLines`): `rev, stml`: the spell's effect slot lines alone,

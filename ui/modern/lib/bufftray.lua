@@ -869,7 +869,7 @@ function tray.Preview(window, config, items, x, y, width, height, sampleFill, op
 end
 
 function tray.Register(name, window)
-  local win = { frameMenu = true, panel = false }
+  local win = { frameMenu = true, panel = false, bodyOnlySize = true }
   local items, occupied, geometry, drawing = {}, {}, { lineHeights = {} }, newDrawScratch()
   local resizeMinimum, context = {12, 10}, {}
   local c, count, total, demo, custom
@@ -897,6 +897,8 @@ function tray.Register(name, window)
     oldW, oldH = tonumber(sw) or 0, tonumber(sh) or 0
     local maxW, maxH = math.max(1, io.width / scale), math.max(1, io.height / scale)
     measure(window, c, items, geometry, maxW, maxH, wrap, c.legacy and oldW, c.legacy and oldH)
+  end
+  local function resizing()
     win.resizable = c.allowResize and resizeMinimum or nil
     win.resizeEdge = c.layout == "rail" and "bottom" or "left"
   end
@@ -918,6 +920,7 @@ function tray.Register(name, window)
     if demo then
       demoConfig = demoConfig or Config.Preset(window, window == "BuffWindow" and "Numbered Spell List" or "Full-Width Countdown")
       c, custom = demoConfig, false
+      resizing()
       return true
     end
     if movedX and not ui.IsMouseDown(ui.Mouse.Left) then
@@ -927,30 +930,28 @@ function tray.Register(name, window)
     end
     if not shown then return false end
     c, custom = Config.Live(window)
+    resizing()
     if arranging then return true end
     local ctx = c.combatOnly and API.hotbars.Context(context)
     return c.show and not (ctx and not ctx.combat)
   end
   function win.hideWhen()
+    if not c.hideEmpty then return false end
     collect()
-    return c.hideEmpty and count == 0
+    return count == 0
   end
   function win.locked()
-    collect()
     return T.Setting("hud.locked") == "1" or win.localLock()
   end
   function win.localLock()
-    collect()
     return c.legacy and T.Setting(lockKey) == "1" or not c.legacy and c.locked
   end
   function win.setLocalLock(locked)
-    collect()
     if demo then return end
     if c.legacy then ui.SetSetting(lockKey, locked)
     else save({locked = locked}) end
   end
   function win.position(x, y, W, H, w, h)
-    collect()
     if c.anchor == "auto" then return x, y end
     local scale = ui.GetIO().uiScale or 1
     local px, py = (movedX or c.offsetX) * scale, (movedY or c.offsetY) * scale
@@ -973,6 +974,7 @@ function tray.Register(name, window)
   end
   function win.onResize(width, height)
     if demo then return end
+    collect()
     if c.legacy then
       if win.resizeEdge == "bottom" then oldH = round(height) else oldW = round(width) end
       ui.SetSetting(sizeKey, string.format("%d,%d", oldW, oldH))
@@ -993,6 +995,7 @@ function tray.Register(name, window)
     if ui.MenuItem("Buff & Song Bar Manager") then openManager() end
   end
   local function body(x, y, w, h, s)
+    collect()
     local simulated = demo and tonumber(T.Setting("test.buffManager.fill")) or nil
     draw(window, c, items, total, x, y, w, h, s, geometry, simulated, not demo, drawing)
     if not demo and buffmenu.Draw(window) then openManager() end

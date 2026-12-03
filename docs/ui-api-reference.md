@@ -10,7 +10,7 @@ does not bypass a function's own caller, screen or server-state checks.
 `API.version`, `API.Supports(module[, member])` and `API.Describe([module[, member]])`
 provide contract version and structural discovery. They confer no permissions.
 
-Coverage: **391/391 method implementation links**, **258/391 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
+Coverage: **394/394 method implementation links**, **261/394 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
 
 Unresolved method implementations: none.
 Unresolved constant implementations: none.
@@ -57,6 +57,8 @@ Unresolved constant implementations: none.
 | --- | --- | --- | --- | --- |
 | `API.assets.Animation` | `texture, u0, v0, u1, v1, width, height = hs.UiAnimation(name)`<br>`Explicitly requested stock XML art retains the frame's original aspect.` | `hs.UiAnimation` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.assets.Image` | `texture, width, height = hs.UiImage(relativeGamePath)`<br>`A read-only raster image in the indexed game-asset layers, independent of game_art; nil when missing or invalid.`<br>`Supports DDS, TGA, PNG, BMP and JPEG. The caller supplies atlas UVs to ui.DrawImage; no layout metadata is read.` | `hs.UiImage` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
+| `API.assets.InterfaceImage` | `texture, width, height = hs.UI.assets.InterfaceImage(relativeUiPath)`<br>`An editable raster in the current caller's folder, selected UI or its approved bases.` | `hs.UiInterfaceImage` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
+| `API.assets.InterfaceImageByHash` | `texture, width, height = hs.UI.assets.InterfaceImageByHash(relativeUiPath)`<br>`An owner-approved, content-addressed RGBA image; reacquire its current texture each frame.` | `hs.UiInterfaceImageByHash` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.assets.ItemIcon` | `texture, u0, v0, u1, v1 = hs.ItemIcon(icon)   -- nil when the icon's sheet is missing` | `hs.ItemIcon` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.assets.Texture` | `texture, w, h = hs.UiTexture(file)   -- a texture from uifiles/default (window art), nil if missing` | `hs.UiTexture` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 
@@ -288,6 +290,7 @@ Unresolved constant implementations: none.
 | `API.inventory.BankSeen` | `live, age = hs.BankSeen(): live, the bank's rows are the bank as the server has it now; else they are the copy as`<br>`last seen at a bank, age seconds ago (nil: never seen, so no bank rows)` | `hs.BankSeen` · [source](../src/app/lua_ui_inventory_manager.cpp) | none (outer gate) | closed |
 | `API.inventory.BankSlotClick` | **See binding** | `hs.BankSlotClick` · [source](../src/app/lua_ui_exchange.cpp) | actions | closed |
 | `API.inventory.BulkItems` | **See binding** | `hs.BulkItems` · [source](../src/app/lua_ui_inventory_manager.cpp) | actions | closed |
+| `API.inventory.CanReuseItemRecord` | `ok = hs.CanReuseItemRecord(reader) -- whether reader is the stock Item function accepting a private output`<br>`record. A Lua or hook dispatcher keeps receiving its historical arguments and may return its own table.` | `hs.CanReuseItemRecord` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.inventory.ClaimAllParcels` | **See binding** | `hs.ClaimAllParcels` · [source](../src/app/lua_ui.cpp) | actions | closed |
 | `API.inventory.ClickSlot` | **See binding** | `hs.ClickSlot` · [source](../src/app/lua_ui.cpp) | actions | closed |
 | `API.inventory.CursorSlot` | `= 33` | `hs.CursorSlot` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
@@ -297,7 +300,7 @@ Unresolved constant implementations: none.
 | `API.inventory.FirstWornSlot` | `= 0` | `hs.FirstWornSlot` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.inventory.HasSlot` | `ok = hs.HasSlot(slot, bagSlot\|nil)   -- true when ClickSlot can act on that slot now: in game, a possessions`<br>`slot (worn 0..22, general 23..32, the cursor 33), and with bagSlot a place (0-based) inside the bag in that`<br>`general slot. An empty slot or bag place counts: ClickSlot drops the cursor's item there.` | `hs.HasSlot` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.inventory.InventorySpace` | `free, total = hs.InventorySpace()   -- the empty places in the general slots and their bags (a general slot with a`<br>`bag counts as the bag's slots)` | `hs.InventorySpace` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
-| `API.inventory.Item` | `hs.Item(slot [, bagSlot]) -> nil or { name, id, icon, count, charges, stackSize, stackable, bagSlots, weight,`<br>`magic, lore, type, size, ac, hp, mana, cooldown, cooldownLeftMs }; cooldown is the slot's recast shading fraction.`<br>`cooldownLeftMs is the remaining milliseconds. Both fields are absent while idle.` | `hs.Item` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
+| `API.inventory.Item` | `hs.Item(slot [, bagSlot [, into]]) -> nil or { name, id, icon, count, charges, stackSize, stackable, bagSlots, weight,`<br>`magic, lore, type, size, ac, hp, mana, category, sellable, cooldown, cooldownLeftMs }; cooldown is the slot's recast shading fraction.`<br>`cooldownLeftMs is the remaining milliseconds. Both fields are absent while idle.`<br>`A plain into table receives the current fields, preserves caller fields and is returned. Empty slots return nil`<br>`without changing into. Omitting into or passing a value with a metatable or of another type gives a fresh record.` | `hs.Item` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.inventory.ItemJob` | `done, total, mode, where = hs.ItemJob()   -- the job running (mode: "sort", "stack", "tidy", "sell", "destroy",`<br>`"tribute", "withdraw"; where:`<br>`"inventory", "bank" or "bag"); nil when none is` | `hs.ItemJob` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.inventory.ItemKept` | **See binding** | `hs.ItemKept` · [source](../src/app/lua_ui_inventory_manager.cpp) | none (outer gate) | closed |
 | `API.inventory.ItemStats` | **See binding** | `hs.ItemStats` · [source](../src/app/lua_ui_inventory_manager.cpp) | none (outer gate) | closed |

@@ -783,6 +783,20 @@ target_include_directories(hailstone_engine PRIVATE ${PROJECT_BINARY_DIR}/genera
 # Lua 5.5.1 (third_party/lua, MIT), for the Lua UI (src/ui/lua): compiled as C.
 file(GLOB HAILSTONE_LUA_SOURCES CONFIGURE_DEPENDS third_party/lua/*.c)
 add_library(hailstone_lua STATIC ${HAILSTONE_LUA_SOURCES})
+if(CMAKE_C_COMPILER_ID STREQUAL "MSVC" AND CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+  get_filename_component(hailstone_lua_linker "${CMAKE_LINKER}" NAME_WE)
+  get_filename_component(hailstone_lua_librarian "${CMAKE_AR}" NAME_WE)
+  string(TOLOWER "${hailstone_lua_linker}" hailstone_lua_linker)
+  string(TOLOWER "${hailstone_lua_librarian}" hailstone_lua_librarian)
+  if(hailstone_lua_linker STREQUAL "link" AND hailstone_lua_librarian STREQUAL "lib")
+    # Optimize the interpreter and instruction-count checks together in production builds.
+    set_property(SOURCE third_party/lua/lvm.c third_party/lua/ldebug.c APPEND PROPERTY
+      COMPILE_OPTIONS "$<$<CONFIG:Release>:/GL>")
+    set_property(TARGET hailstone_lua APPEND PROPERTY
+      STATIC_LIBRARY_OPTIONS "$<$<CONFIG:Release>:/LTCG>")
+    target_link_options(hailstone_lua INTERFACE "$<$<CONFIG:Release>:/LTCG>")
+  endif()
+endif()
 target_include_directories(hailstone_lua PUBLIC third_party/lua)
 set_target_properties(hailstone_lua PROPERTIES LINKER_LANGUAGE C)
 if(NOT MSVC)
