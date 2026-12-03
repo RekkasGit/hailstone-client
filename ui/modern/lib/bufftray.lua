@@ -466,13 +466,13 @@ local function counterText(value, kind, config)
   return kind and (kind .. " " .. value) or tostring(value)
 end
 
-local function addPart(d, at, key, text, px, color, background, fixed)
+local function addPart(d, at, key, text, px, color, background, fixed, backgroundAlpha)
   if not at or text == "" then return end
   local n = #d.parts + 1
   local part = d.partPool[n]
   if not part then part = {}; d.partPool[n] = part end
   part.at, part.key, part.value, part.size = at, key, text, px
-  part.color, part.bg, part.fixed = color, background, fixed
+  part.color, part.bg, part.fixed, part.bgAlpha = color, background, fixed, backgroundAlpha or 0.94
   d.parts[n] = part
 end
 
@@ -494,7 +494,8 @@ local function makeParts(b, c, warning, ring, d)
       or (warning and tint(c.warnColor, C.gold) or tint(c.timerColor, C.muted))
     if at then
       addPart(d, at, "timer", duration(b, c, c.timer == "overlay", d.durations), c.timerSize,
-        timerColor, c.timer == "overlay" and C.window or nil, c.timerFont == "mono" and isTimed(b))
+        timerColor, c.timer == "overlay" and C.window or nil, c.timerFont == "mono" and isTimed(b),
+        c.timer == "overlay" and (c.timerBgOpacity or 50) / 100 or nil)
     end
     if c.cures then
       addPart(d, c.curePlace, "cure", counterText(b.counter, b.counterType, c),
@@ -502,7 +503,8 @@ local function makeParts(b, c, warning, ring, d)
     end
     if c.hits then
       addPart(d, c.hitsPlace, "hits", counterText(b.limit, "H", c),
-        c.counterSize, legacy and C.gold or tint(c.counterColor, C.text), not legacy and badgeBg or nil)
+        c.counterSize, legacy and C.gold or tint(c.counterColor, C.text), not legacy and badgeBg or nil, nil,
+        (c.hitsBgOpacity or 50) / 100)
     end
     if c.statusSymbols then
       addPart(d, c.symbolPlace, "symbol", b.good and "+" or "-", c.counterSize, c.highlight and ring or C.text, badgeBg)
@@ -525,9 +527,11 @@ local function partAt(part, c, s, x, y, maxW, align, d, slot)
   local bw = math.min(maxW, partWidth(part, s))
   if align == "center" then x = x - bw / 2 elseif align == "right" then x = x - bw end
   x, y = x + dx, y + dy
-  if part.bg then fill(x, y - s, bw, px + 2 * s, part.bg, 0.94 * a, 3 * s) end
+  -- an on-icon timer's box at the manager's "Icon timer background opacity"; under half, the text keeps its shadow
+  if part.bg and part.bgAlpha > 0 then fill(x, y - s, bw, px + 2 * s, part.bg, part.bgAlpha * a, 3 * s) end
   local textX = part.bg and x + bw / 2 or placeX(x, x + bw, align)
-  textAt(textX, y, value, part.color or C.text, px, a, part.bg and "center" or align, part.fixed, not part.bg)
+  textAt(textX, y, value, part.color or C.text, px, a, part.bg and "center" or align, part.fixed,
+    not part.bg or part.bgAlpha < 0.5)
 end
 
 local function drawLineParts(parts, position, c, s, x, right, y, height, centered, d, slot)

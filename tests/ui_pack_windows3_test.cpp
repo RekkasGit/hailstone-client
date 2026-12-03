@@ -58,9 +58,13 @@ TEST_CASE("UI packs (modern): Buff & Song Bar Manager opens from the EQ menu and
         assert(#C.Presets == 13 and C.Sample(buffs, 'mixed')[4].slot == 5)
         full.trackTemplate = '{name} = 100%; {time}'
         full.trackX, full.good = -12, '#12AABB'
+        assert(full.timerBgOpacity == 50) -- the on-icon timer's box, half see-through
+        assert(full.hitsBgOpacity == 50)
+        full.timerBgOpacity, full.hitsBgOpacity = 35, 20
         assert(C.Write(songs, full) and ui.FlushSettings())
         local saved = C.Read(songs)
         assert(saved.trackTemplate == full.trackTemplate and saved.trackX == -12 and saved.good == '#12aabb')
+        assert(saved.timerBgOpacity == 35 and saved.hitsBgOpacity == 20)
         assert(saved.trackFillSource == 'status' and C.Read(buffs).trackFillSource == 'fixed')
         assert(C.Read(buffs).timer == 'off' and not C.HasCustom(buffs))
         local prior = C.Stored(songs)
