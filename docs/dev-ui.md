@@ -243,6 +243,9 @@ CONTRIBUTING.md link here.
 - Aim for zero avoidable allocations and minimal work on warmed frames with unchanged inputs, in Lua and C++, and for
   none at all in hidden callbacks. Keep visible idle draws close to their baseline.
 - Check visibility before building view data, and skip draw-only preparation for hidden windows.
+- A HUD whose size callback prepares only its own body can set `bodyOnlySize = true`. A derived UI that supplies
+  both the body and its dimensions can skip that callback. Visibility, input, menus and placement still work
+  independently of body preparation. An on-demand view of the original body calls its size callback first.
 - Cache labels and formatted text until their displayed values change. Reuse Lua records and draw options, and update
   static layout data only when its settings, contents or dimensions change.
 - Keep temporary tables, closures, repeated bridge calls and full-list copies out of per-frame loops. Clip long lists so

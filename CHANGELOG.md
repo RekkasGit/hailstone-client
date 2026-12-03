@@ -3,6 +3,7 @@
 ## Unreleased
 - UI add-ons can bundle PNG artwork. Packs that identify images by their pixel hash can reuse loaded textures without checking the filesystem on each HUD repaint.
 - Fixed a crash when a social or hot button ran `/doability` with an ability's name (such as `/doability Distant Strike`). The command read the character from the frame before, which had already been freed, so it crashed now and then and could misjudge the ability before that.
+- HUDs with custom layouts spend less time reading Modern's party, target, player and buff data when they draw their own controls.
 - UI packs that inherit Modern windows use less Lua memory. Windows share compiled helper code while keeping their own settings and local state.
 - Fixed a player trade that could hand your items to someone other than the player in the trade window. EQEmu moves a trade to anyone who answers a trade request, even one you never sent; Hailstone now cancels such answers (the server gives the items back and the trade window closes).
 - With the UI Refresh Rate capped, a window that has just opened reacts to the mouse at once instead of after the next HUD repaint, and on desktops where the screen surface keeps a size other than the window's the HUD is no longer redrawn every frame.
