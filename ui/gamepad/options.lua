@@ -356,6 +356,7 @@ local PAGES = {
         { "Target off-screen", "tab_target_offscreen", true }, { "Gem replaces spell", "replace_gem_spell", true },
         { "Buff timers", "show_buff_timer" }, { "Song timers", "show_song_timer" },
         { "Compare items with what you wear", "item_compare", true }, { "Upgrade / downgrade verdict", "item_compare_verdict", true },
+        { "Show Item ID", "item_show_id", true },
         { "Context menus", "context_menus", true }, { "Player right-click menu", "player_menu", true },
         { "Right-click to consider", "right_click_consider" }, { "Right-click corpse consider", "right_click_corpse_consider" },
         { "More hot button states", "hotbutton_extras", true },

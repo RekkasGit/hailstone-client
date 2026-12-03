@@ -339,6 +339,11 @@ public:
             std::string solvent = host.conn ? host.conn->augment_solvent_text(static_cast<std::uint32_t>(window_key(host)))
                                             : std::string();
             if (!solvent.empty()) *out.text += solvent + "<BR>";
+            if (const auto* it = item(host);
+                it && (!host.find_option || host.find_option("item_show_id").value_or(1) != 0)) {
+                if (!out.text->empty() && !out.text->ends_with("<BR>")) *out.text += "<BR>";
+                *out.text += std::format("Item ID: {}<BR>", it->id);
+            }
             return;
         }
         if (id == "Hailstone_EvolvingFinalResult") {
