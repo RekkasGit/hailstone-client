@@ -304,7 +304,7 @@ spaces, hyphens or underscores and match without regard to case.
 
 #### Modern Hotbar Manager
 
-Open **Hotbar Manager** in the Modern EQ menu or a hotbar's frame menu. Drag its title bar to move the manager.
+Open **Hotbar Manager** from **EQ → UI Managers** in Modern or from a hotbar's frame menu. Drag its title bar to move the manager.
 The manager remembers its position per character. Selecting a visible bar in the sidebar outlines and labels
 it on the HUD. The preview explains why a selected bar is hidden, and **Visibility settings** takes you to its rules.
 **Place bars** gives each enabled bar and the selected bar a handle, including bars hidden by a condition.

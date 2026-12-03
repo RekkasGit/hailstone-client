@@ -414,10 +414,13 @@ struct UiApi::Impl {
         };
         std::function<bool(int)> offered;
         if (!host.keep_cpp_windows) offered = [&](int command) { return menu_command_offered(command, replaces); };
-        const bool profiles = layout_profiles_ready() && replaces("LayoutProfilesWindow");
-        const bool hotbars = host.trusted_ui && replaces("HotbarManagerWindow");
-        const bool buff_bars = host.trusted_ui && replaces("BuffSongBarManagerWindow");
-        cascade.load(*host.game, expansions, host.conn ? host.conn->pvp_rules() : 0, offered, profiles, hotbars, buff_bars);
+        const CascadeWindowAvailability menu_windows{
+            .layout_profiles = layout_profiles_ready() && replaces("LayoutProfilesWindow"),
+            .hotbar_manager = host.trusted_ui && replaces("HotbarManagerWindow"),
+            .buff_manager = host.trusted_ui && replaces("BuffSongBarManagerWindow"),
+            .unit_frame_manager = replaces("UnitFrameManagerWindow"),
+        };
+        cascade.load(*host.game, expansions, host.conn ? host.conn->pvp_rules() : 0, offered, menu_windows);
     }
 
     explicit Impl(UiHost& h) : host(h) {
@@ -982,7 +985,7 @@ bool may_replace(std::string_view name, const UiHost& host) {
     static constexpr std::string_view kPackOnly[] = {
         "PluginConsent", "AddonPolicy", "ServerManagement", "ConfirmationDialogBox", "TradeWnd", "GiveWnd", "QuantityWnd",
         "BazaarConfirmationWnd", "GroupInvite", "RespawnWnd", "LargeDialogWindow", "TaskSelectWnd", "LayoutProfilesWindow",
-        "HotbarManagerWindow", "BuffSongBarManagerWindow"};
+        "HotbarManagerWindow", "BuffSongBarManagerWindow", "UnitFrameManagerWindow"};
     if (!host.trusted_ui && (name == "PluginConsent" || name == "AddonPolicy" || name == "ServerManagement")) return false;
     if (ui::lua::LuaUi::caller_tag().empty()) return true;
     return std::find(std::begin(kPackOnly), std::end(kPackOnly), name) == std::end(kPackOnly);
@@ -2914,6 +2917,8 @@ int CascadeClick(lua_State* L) {
     } else if (cmd && *cmd == kMenuBuffSongBarManager) {
         if (m.host.trusted_ui)
             if (StockWindow* w = m.window("BuffSongBarManagerWindow")) w->set_shown(m.host, true);
+    } else if (cmd && *cmd == kMenuUnitFrameManager) {
+        if (StockWindow* w = m.window("UnitFrameManagerWindow")) w->set_shown(m.host, true);
     } else if (cmd && *cmd >= kMenuPluginFirst) { // a plugin's entry: its command line, as the plugin
         run_plugin_menu(m.host, static_cast<std::size_t>(*cmd - kMenuPluginFirst));
     } else if (cmd && m.host.run_command) m.host.run_command(*cmd);
@@ -3404,6 +3409,7 @@ void UiApi::clear_layout_profile_undo() {
     show("LayoutProfilesWindow", false);
     show("HotbarManagerWindow", false);
     show("BuffSongBarManagerWindow", false);
+    show("UnitFrameManagerWindow", false);
 }
 
 const std::filesystem::path& UiApi::layout_file() const { return impl_->layout_file; }

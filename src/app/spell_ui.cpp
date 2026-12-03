@@ -169,14 +169,18 @@ SpellUi::SpellUi(render::VkContext& vk, const GameDir& game) {
 
 SpellUi::~SpellUi() = default;
 
-bool SpellUi::update(net::GameConnection& conn) {
-    const bool toggle = std::exchange(toggle_, false);
+bool SpellUi::apply_book_toggle(net::GameConnection& conn, bool toggle) {
     // CSpellBookWnd's rules are the connection's (game/spell_book.h): opening may be refused, it sits the player
     // down, and standing up, moving or zoning close it.
     if (toggle) {
         if (conn.spell_book_open()) conn.close_spell_book();
         else conn.open_spell_book();
     }
+    return toggle;
+}
+
+bool SpellUi::update(net::GameConnection& conn) {
+    const bool toggle = apply_book_toggle(conn, std::exchange(toggle_, false));
     book_.open = conn.spell_book_open();
     return toggle;
 }

@@ -28,6 +28,9 @@ public:
 
     // Apply a pending book toggle even when the HUD reuses its last image. Returns whether one was consumed.
     bool update(net::GameConnection& conn);
+    // update's toggle: opens the book when it is closed and closes it when open (the connection's rules may refuse
+    // the opening). Returns `toggle`.
+    static bool apply_book_toggle(net::GameConnection& conn, bool toggle);
     // `character` (the stats port) gives the descriptions CalcAffectChange and SpellDuration.
     void draw(net::GameConnection& conn, const game::mechanics::Character* character = nullptr);
     // Asks the connection to open or close the book on the next update

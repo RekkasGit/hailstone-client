@@ -128,7 +128,8 @@ constexpr int kGcLuaMajorMul = 1000;
 constexpr int kGcMinorMul = 20; // Lua's default (LUAI_GENMINORMUL): a minor collection each 20 % the heap grows
 // A major collection this long or longer is logged.
 constexpr float kGcMajorLogMs = 8.0f;
-constexpr std::array<std::string_view, 5> kBuiltinManagedFrames{"Player", "Target", "Party", "Cast", "Extended Targets"};
+constexpr std::array<std::string_view, 6> kBuiltinManagedFrames{
+    "Player", "Target", "Pet", "Party", "Cast", "Extended Targets"};
 // The live heap is what the cycle found reachable (gc_live_bytes), not the heap when it ended: a sweep spread over
 // many frames ends with all the garbage the windows made meanwhile, which only the next cycle frees. Counted as
 // live, it raised both thresholds, so the next sweep was longer and its garbage more: a night with the Triune loot

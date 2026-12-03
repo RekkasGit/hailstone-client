@@ -437,6 +437,8 @@ local BY_TEXT = {
   ["Blocked Pet Buffs"] = "blockedpet", ["Auras"] = "auras", ["Character"] = "character",
   ["Inventory"] = "inventory", ["Advanced Inventory"] = "advinventory", ["Options"] = "options", ["Camp & Quit"] = "camp",
   ["Layout Profiles"] = "hotkeys",
+  ["UI Managers"] = "options", ["Buff & Song Bar Manager"] = "buffs",
+  ["Hotbar Manager"] = "hotkeys", ["Unit Frame Manager"] = "card",
   ["Report a Bug"] = "bug", ["Web Browser"] = "globe", ["Lua Scripts"] = "script", ["Box Set"] = "boxset", ["Ability Book"] = "abilitybook", ["Aggro Meter"] = "aggro",
   ["Help"] = "help", ["Everquest Help"] = "help", ["Mail"] = "mail", ["Mercenaries"] = "mercenary",
   ["NPC Journal"] = "npcjournal", ["PvP Stats"] = "pvp", ["Storyline"] = "story", ["Tribute"] = "tribute",

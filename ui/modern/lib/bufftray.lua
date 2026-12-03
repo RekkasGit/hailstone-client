@@ -221,26 +221,38 @@ local order = {
 }
 
 local function sorted(window, cfg, items, rows, occupied)
-  local n, last = 0, 0
+  if Config.ShowsEmptySlots(cfg) then
+    local last = 0
+    for _, buff in ipairs(items) do
+      occupied[buff.slot] = buff
+      last = math.max(last, buff.slot)
+    end
+    local displayed = cfg.legacy and last or cfg.maxVisibleSlots or Config.Capacity(window)
+    -- Reserve room for active effects, even those in slots above the chosen limit.
+    local blanks, visible = displayed - #items, 0
+    for slot = 1, math.max(displayed, last) do
+      local buff = occupied[slot]
+      if buff then
+        visible = visible + 1
+        rows[visible], occupied[slot] = buff, nil
+      elseif blanks > 0 then
+        visible = visible + 1
+        rows[visible], blanks = slots[slot], blanks - 1
+      end
+    end
+    for i = #rows, visible + 1, -1 do rows[i] = nil end
+    return #items
+  end
+  local n = 0
   for _, buff in ipairs(items) do
     if (cfg.filter == "all" or (cfg.filter == "beneficial" and buff.good)
         or (cfg.filter == "detrimental" and not buff.good)) and (not cfg.hidePermanent or isTimed(buff)) then
       n = n + 1
       rows[n] = buff
     end
-    last = math.max(last, buff.slot)
   end
   for i = #rows, n + 1, -1 do rows[i] = nil end
-  if cfg.emptySlots and cfg.sort == "slot" and cfg.filter == "all" and not cfg.hidePermanent then
-    for _, buff in ipairs(rows) do occupied[buff.slot] = buff end
-    local displayed = cfg.legacy and last or Config.Capacity(window)
-    for slot = 1, displayed do
-      rows[slot] = occupied[slot] or slots[slot]
-      occupied[slot] = nil
-    end
-  else
-    table.sort(rows, order[cfg.sort] or bySlot)
-  end
+  table.sort(rows, order[cfg.sort] or bySlot)
   return n
 end
 

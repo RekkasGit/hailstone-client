@@ -10,6 +10,9 @@ C.Scenarios = { {"mixed", "Mixed effects"}, {"raid", "Raid load"}, {"bard", "Bar
 
 function C.Title(window) return window == SONG and "Song Bar" or "Buff Bar" end
 function C.Capacity(window) return window == SONG and 20 or 42 end
+function C.ShowsEmptySlots(config)
+  return config.emptySlots and config.sort == "slot" and config.filter == "all" and not config.hidePermanent
+end
 
 local function put(target, changes)
   for key, value in pairs(changes or {}) do target[key] = value end
@@ -22,8 +25,8 @@ end
 local function choice(key, label, default, options, enabled)
   return {key = key, label = label, type = "select", default = default, options = options, enabled = enabled}
 end
-local function range(key, label, default, min, max, enabled)
-  return {key = key, label = label, type = "range", default = default, min = min, max = max, enabled = enabled}
+local function range(key, label, default, min, max, enabled, window)
+  return {key = key, label = label, type = "range", default = default, min = min, max = max, enabled = enabled, window = window}
 end
 local function color(key, label, default, enabled)
   return {key = key, label = label, type = "color", default = default, enabled = enabled}
@@ -73,7 +76,9 @@ C.Pages = {
     group("Order and slots", choice("direction", "Growth direction", "forward", {{"forward", "Forward"}, {"reverse", "Reverse"}}),
       choice("sort", "Sort effects", "slot", {{"slot", "Slot order"}, {"expiry", "Shortest first"}, {"name", "Spell name"},
         {"detrimental", "Detrimental first"}, {"hits", "Limited-use hits first"}}),
-      check("emptySlots", "Show empty slots", false), check("slotNumbers", "Show slot numbers", false))),
+      check("emptySlots", "Show empty slots", false),
+      range("maxVisibleSlots", "Maximum Visible Slots", C.Capacity(BUFF), 10, C.Capacity(BUFF), C.ShowsEmptySlots, BUFF),
+      check("slotNumbers", "Show slot numbers", false))),
   page("Element Positions",
     group("Slot number", positioned({check("slotNumbers", "Show slot numbers", false),
       choice("slotPlace", "Slot number position", "icon-tl", slot_corners, on("slotNumbers")),
@@ -163,7 +168,9 @@ end
 function C.Default(window, out)
   out = out or {}
   out.preset = "Modern defaults"
-  for key, f in pairs(fields) do out[key] = f.default end
+  for key, f in pairs(fields) do
+    if not f.window or f.window == window then out[key] = f.default else out[key] = nil end
+  end
   if window == SONG then out.iconSize, out.warnAt, out.offsetY = 26, 6, 35 end
   return out
 end
@@ -178,17 +185,19 @@ function C.Normalize(window, config, out)
   config = config or {}
   for key, f in pairs(fields) do
     local value = config[key]
-    if f.type == "checkbox" then
-      if value == true or value == "1" then out[key] = true end
-      if value == false or value == "0" then out[key] = false end
-    elseif f.type == "range" then
-      local number = tonumber(value)
-      if number and number == number then out[key] = math.floor(math.max(f.min, math.min(f.max, number)) + 0.5) end
-    elseif f.type == "select" then
-      for _, option in ipairs(f.options) do if value == option[1] then out[key] = value; break end end
-    elseif f.type == "color" then
-      if type(value) == "string" and value:match("^#%x%x%x%x%x%x$") then out[key] = value:lower() end
-    else out[key] = clean_text(value, out[key], 120) end
+    if value ~= nil and out[key] ~= nil then
+      if f.type == "checkbox" then
+        if value == true or value == "1" then out[key] = true end
+        if value == false or value == "0" then out[key] = false end
+      elseif f.type == "range" then
+        local number = tonumber(value)
+        if number and number == number then out[key] = math.floor(math.max(f.min, math.min(f.max, number)) + 0.5) end
+      elseif f.type == "select" then
+        for _, option in ipairs(f.options) do if value == option[1] then out[key] = value; break end end
+      elseif f.type == "color" then
+        if type(value) == "string" and value:match("^#%x%x%x%x%x%x$") then out[key] = value:lower() end
+      else out[key] = clean_text(value, out[key], 120) end
+    end
   end
   out.preset = clean_text(config.preset, out.preset, 48)
   return out
@@ -305,7 +314,9 @@ function C.Write(window, config)
   if window ~= BUFF and window ~= SONG then return false, "Unknown effect bar." end
   local normalized = C.Normalize(window, config)
   local n = {"preset=" .. encode(normalized.preset) .. ";"}
-  for _, key in ipairs(ordered) do n[#n + 1] = key .. "=" .. encode(normalized[key]) .. ";" end
+  for _, key in ipairs(ordered) do
+    if normalized[key] ~= nil then n[#n + 1] = key .. "=" .. encode(normalized[key]) .. ";" end
+  end
   if not ui.SetSetting(setting(window), table.concat(n)) then return false, "Could not save the " .. C.Title(window) .. "." end
   return true
 end
