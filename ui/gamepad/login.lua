@@ -40,7 +40,8 @@ local ROW_H, GAP = 64, 10
 local st = {
   page = "main",      -- "setup", "main", "account", "server", "more", "boxset", "boxlaunch", "boxaccount", "addons",
                       -- "notes"
-  acct = { username = "", password = "", world = "", character = "" }, -- the box set's New account (not kept)
+  -- the box set's New account (not kept); copyFrom: the account whose character's settings the new one gets
+  acct = { username = "", password = "", world = "", character = "", copyFrom = nil, copyParts = 64 },
   acctSent = false,   -- New account was asked: back to the set once the status says it was added
   setupStep = 1,      -- the Setup page's step (1 game files, 2 server, 3 account)
   edit = nil,         -- the keys up: { field, title, buf, password, digits, noBlank, back, submit, done }
@@ -900,8 +901,37 @@ local function boxPage(v, x0, y, x1, w)
   return y + px(72)
 end
 
+-- What New account copies from another character (core/character_copy.h CopyPart bits).
+local ACCT_COPY = { { 64, "Window and frame rate" }, { 63, "Everything (client settings, layout, hot buttons, chat, options, scripts)" } }
+
+-- New account's source character in the set (its index and entry), when one is picked.
+local function acctCopySource(set, f)
+  if not set or not f.copyFrom then return nil, nil end
+  for i, e in ipairs(set.entries) do
+    if e.character ~= "" and e.username:lower() == f.copyFrom:lower() then return i, e end
+  end
+  return nil, nil
+end
+
+-- Whether New account's fields can be sent, and sends them (Add to the set, or Start).
+local function acctReady(v, set, f)
+  local saved = accountOf(v, f.username)
+  local from = acctCopySource(set, f)
+  return f.username ~= "" and (f.password ~= "" or (saved and saved.passwordSaved) or false)
+    and (from == nil or f.character ~= "")
+end
+local function acctSend(v, set, f)
+  if not acctReady(v, set, f) then return end
+  local fromIndex = acctCopySource(set, f)
+  API.pregame.LoginDo("boxAccountNew", f.username, f.password, f.world, f.character, fromIndex or 0,
+    fromIndex and f.copyParts or 0)
+  f.password = ""
+  st.acctSent = true
+end
+
 -- New account (hs.LoginDo "boxAccountNew"): an account and the character it plays added to the set without logging
--- in. The character is assumed to exist; the account's first character select checks it.
+-- in. The character is assumed to exist; the account's first character select checks it. Settings from: another
+-- character's settings copied to the new one, ready for its first login.
 local function boxAccountPage(v, x0, y, x1, w)
   local rh, gap = px(ROW_H), px(GAP)
   local f = st.acct
@@ -909,7 +939,7 @@ local function boxAccountPage(v, x0, y, x1, w)
   if st.acctSent and v.boxStatus.text ~= "" then
     st.acctSent = false
     if not v.boxStatus.error then
-      f.username, f.world, f.character = "", "", ""
+      f.username, f.world, f.character, f.copyFrom = "", "", "", nil
       st.page = "boxset"
       F:want("##boxacctopen")
       return y
@@ -951,17 +981,43 @@ local function boxAccountPage(v, x0, y, x1, w)
       done = function(t) f.character = t end })
   end
   y = y + rh + gap
+  local _, from = acctCopySource(set, f)
+  local hw = (w - gap) / 2
+  P.at(x0, y)
+  if P.field(F, "##acctcopy", "Settings from", from and from.character or "", from and hw or w, rh,
+        { placeholder = "None copied", labelW = 160, chevron = true }) then
+    local items = { { label = "None copied", current = from == nil, fn = function() f.copyFrom = nil end } }
+    for _, e in ipairs(set and set.entries or {}) do
+      if e.character ~= "" then
+        items[#items + 1] = { label = e.character .. "  \194\183  " .. e.username, current = from == e,
+          fn = function() f.copyFrom = e.username end }
+      end
+    end
+    openPick("Copy another character's settings to it", items, "##acctcopy")
+  end
+  if from then
+    ui.SameLine(0, gap)
+    local what = ACCT_COPY[1][2]
+    for _, o in ipairs(ACCT_COPY) do if o[1] == f.copyParts then what = o[2] end end
+    if P.field(F, "##acctcopywhat", "Copy", what, hw, rh, { labelW = 90, chevron = true }) then
+      local items = {}
+      for _, o in ipairs(ACCT_COPY) do
+        items[#items + 1] = { label = o[2], current = o[1] == f.copyParts, fn = function() f.copyParts = o[1] end }
+      end
+      openPick("What to copy", items, "##acctcopywhat")
+    end
+  end
+  y = y + rh + gap
+  if from and f.character == "" then y = lines("Name the character to copy settings to it.", x0, y, x1) + gap end
   y = lines("Nothing is checked with the server now: the account's first login checks the character.", x0, y, x1) + gap
   if v.boxStatus.text ~= "" and v.boxStatus.error then y = lines(v.boxStatus.text, x0, y, x1) + gap end
   y = y + px(8)
-  local ready = f.username ~= "" and (f.password ~= "" or (saved and saved.passwordSaved))
+  local ready = acctReady(v, set, f)
   local bw = (w - gap) / 2
   P.at(x0, y)
   if P.button(F, "##acctadd", "Add to the set", w - bw - gap, px(72), { primary = ready, disabled = not ready,
         glyph = "start", align = 0.5 }) then
-    API.pregame.LoginDo("boxAccountNew", f.username, f.password, f.world, f.character)
-    f.password = ""
-    st.acctSent = true
+    acctSend(v, set, f)
   end
   ui.SameLine(0, gap)
   if P.button(F, "##acctback", "Back", bw, px(72), { glyph = "b", align = 0.5 }) then
@@ -1490,14 +1546,7 @@ local function shortcuts(v)
     return
   end
   if st.page == "boxaccount" then
-    if P.press("start") and st.acct.username ~= "" then
-      local saved = accountOf(v, st.acct.username)
-      if st.acct.password ~= "" or (saved and saved.passwordSaved) then
-        API.pregame.LoginDo("boxAccountNew", st.acct.username, st.acct.password, st.acct.world, st.acct.character)
-        st.acct.password = ""
-        st.acctSent = true
-      end
-    end
+    if P.press("start") then acctSend(v, v.boxSets[v.boxSet], st.acct) end
     if P.press("b") or (keys and ui.IsKeyPressed(ui.Key.Escape)) then
       st.acct.password = ""
       st.page = "boxset"

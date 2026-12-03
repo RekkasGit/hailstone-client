@@ -23,6 +23,7 @@
 
 #include "app/lua_ui_windows.h"
 #include "core/ascii_case.h"
+#include "core/character_copy.h"
 #include "core/lua_keep.h"
 #include "core/wipe.h"
 #include "core/server_profile.h"
@@ -819,7 +820,7 @@ bool box_do(lua_State* L, ui::LoginView& v, std::string_view what, std::optional
             if (!set || v.box_launching) return false;
             const int from = index_arg(L, 2, set->entries.size());
             auto to = index_list(L, 3, set->entries.size());
-            const auto parts = static_cast<unsigned>(luaL_optinteger(L, 4, 0)) & 63u;
+            const auto parts = static_cast<unsigned>(luaL_optinteger(L, 4, 0)) & kCopyAll;
             if (from < 0 || to.empty() || parts == 0) return false;
             b.copy_from = from;
             b.copy_to = std::move(to);
@@ -856,6 +857,8 @@ bool box_do(lua_State* L, ui::LoginView& v, std::string_view what, std::optional
             core::wipe(pw);
             b.new_world = luaL_optstring(L, 4, "");
             b.new_character = luaL_optstring(L, 5, "");
+            b.new_copy_from = index_arg(L, 6, set->entries.size());
+            b.new_copy_parts = static_cast<unsigned>(luaL_optinteger(L, 7, 0)) & kCopyAll;
             action = A::BoxAccountNew;
         } else {
             return luaL_error(L, "hs.LoginDo: no action %s", lua_tostring(L, 1)) != 0;
@@ -897,12 +900,16 @@ bool box_do(lua_State* L, ui::LoginView& v, std::string_view what, std::optional
 //   "boxPlay"          play the picked set (boxReady)
 //   "boxCopy", from, {to...}, parts  copy entry from's character's settings to the others' (core/character_copy.h
 //                      CopyPart bits: 1 layout, 2 hot buttons and socials, 4 chat, 8 options, 16 client settings and
-//                      keys, 32 the Lua scripts' autorun); the characters playing now are left out. "boxCopyUndo" undoes the last copy
+//                      keys, 32 the Lua scripts' autorun, 64 only the window and frame-rate keys of the client
+//                      settings, merged into the target's own); the characters playing now are left out.
+//                      "boxCopyUndo" undoes the last copy
 //   "boxPasswords", password, {account...}  save one password for these accounts in the keyring
-//   "boxAccountNew", account, password [, world [, character]]  an account and the character it plays added to the
-//                      picked set without logging in: the account saved (password in the keyring; "" keeps a saved
-//                      one), the character kept unchecked until a character select shows it (characters[].checked),
-//                      and the account's entry playing it. boxStatus says what was done or why not
+//   "boxAccountNew", account, password [, world [, character [, from, parts]]]  an account and the character it
+//                      plays added to the picked set without logging in: the account saved (password in the keyring;
+//                      "" keeps a saved one), the character kept unchecked until a character select shows it
+//                      (characters[].checked), and the account's entry playing it. With from (an entry of the set)
+//                      and parts (boxCopy's bits), that entry's character's settings are then copied to the new one,
+//                      ready for its first login. boxStatus says what was done or why not
 //   "character", name, c  the character it enters, on its world ("" choose at character select)
 //   "addonInspect"     fetch the add-on link's manifest (addons.offer, the install card)
 //   "addonInstall" [, "older"]  install the offer (the player said yes to what it asks); an offer older than the

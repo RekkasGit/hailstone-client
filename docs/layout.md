@@ -697,6 +697,13 @@ Undo puts the last copy's files back and removes the ones it added. The parts an
 | Options | `options.ini` |
 | Client settings and keys | the character's `hailstone.ini` |
 | Lua scripts' autorun | `scripts.ini` |
+| Window and frame rate | only `window.*`, `display.window_mode`, `display.resolution`, `display.max_fps` and `display.background_fps` of the character's `hailstone.ini`, set in the target's own file (nothing more with Client settings and keys) |
+
+Window and frame rate merges keys rather than replacing a file: the target's other settings and keys stay. A target
+that has no `hailstone.ini` yet (a character that has never logged in) gets one that starts with `hailstone.ini`'s
+keys that are not shared, as its first login would, then the copied keys. The window's place is copied too, so the
+target's window opens where the source's does until it is moved. `window.*`, the mode and the resolution are read from
+a character's file only in a box set's windows.
 
 #### Deleting a server
 

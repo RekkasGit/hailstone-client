@@ -3,7 +3,9 @@
 // settings copy and passwords.
 
 #include <algorithm>
+#include <cctype>
 #include <format>
+#include <utility>
 
 #include "app/client_app_internal.h"
 #include "app/updater.h"
@@ -579,7 +581,7 @@ void ClientApp::box_copy_settings() {
                             tm->tm_hour, tm->tm_min, tm->tm_sec);
     const auto root = copy_backups_dir(id, login_view_.servers_dir);
     const CopyReport r = copy_character_settings(id, {from.world, from.character}, to, b.copy_parts, root, stamp,
-                                                 login_view_.servers_dir);
+                                                 login_view_.servers_dir, config_path_);
     std::string text = std::format("Copied {}'s {} to {} character{} ({} file{}).", from.character,
                                    copy_parts_text(b.copy_parts), r.characters, r.characters == 1 ? "" : "s", r.files,
                                    r.files == 1 ? "" : "s");
@@ -638,6 +640,11 @@ void ClientApp::box_save_passwords() {
 
 void ClientApp::box_add_account() {
     ui::BoxSetsView& b = login_view_.box;
+    std::string username = b.new_username;
+    while (!username.empty() && std::isspace(static_cast<unsigned char>(username.front()))) username.erase(0, 1);
+    while (!username.empty() && std::isspace(static_cast<unsigned char>(username.back()))) username.pop_back();
+    const int copy_from = std::exchange(b.new_copy_from, -1);
+    const unsigned copy_parts = std::exchange(b.new_copy_parts, 0u);
     if (const std::string why = ui::box_add_account(login_view_); !why.empty()) {
         b.status = {why, true};
         return;
@@ -646,7 +653,25 @@ void ClientApp::box_add_account() {
     if (ui::store_login_settings(login_view_, config_)) config_.save(config_path_);
     else b.status = {"The account could not be saved: " + login_view_.status.text, true};
     box_sets_changed();
-    if (!b.status.is_error) b.status = added;
+    if (b.status.is_error) return;
+    b.status = added;
+    // Another character's settings for the new one, so its first login starts with them (its folder is made now).
+    const BoxSet* set = ui::selected_box_set(login_view_);
+    if (!set || copy_from < 0 || copy_parts == 0 || copy_from >= static_cast<int>(set->entries.size())) return;
+    const auto to = std::find_if(set->entries.begin(), set->entries.end(),
+                                 [&](const BoxEntry& e) { return iequals(e.username, username); });
+    if (to == set->entries.end() || to->character.empty()) {
+        b.status = {added.text + " Nothing copied: it plays no character yet.", true};
+        return;
+    }
+    const int k = static_cast<int>(to - set->entries.begin());
+    if (k == copy_from) return;
+    b.copy_from = copy_from;
+    b.copy_to = {k};
+    b.copy_parts = copy_parts;
+    b.status = {};
+    box_copy_settings();
+    b.status = b.status.text.empty() ? added : ui::StatusLine{added.text + " " + b.status.text, b.status.is_error};
 }
 
 } // namespace hailstone::app::client_internal

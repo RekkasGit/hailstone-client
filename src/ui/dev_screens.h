@@ -196,6 +196,10 @@ struct BoxSetsView {
     std::string new_password;
     std::string new_world;
     std::string new_character;
+    // and, once added, the selected set's entry new_copy_from's settings copied to it (new_copy_parts, CopyPart bits;
+    // -1 or 0: nothing copied). Left as they are by box_add_account: the copy is the app's (core/character_copy.h).
+    int new_copy_from = -1;
+    unsigned new_copy_parts = 0;
 };
 
 // A box set's launch as its window shows it (app/box_launcher.h): a row a window, in the set's order.

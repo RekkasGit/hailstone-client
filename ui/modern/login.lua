@@ -681,7 +681,8 @@ local box = {
   copyTag = "",
   password = "",    -- the password saved for the accounts without one
   launchSeen = nil, -- the launch the Launch tab last opened for
-  acct = { username = "", password = "", world = "", character = "" }, -- New account's fields (the password not kept)
+  -- New account's fields (the password not kept); copyFrom: the account whose character's settings the new one gets
+  acct = { username = "", password = "", world = "", character = "", copyFrom = nil, copyParts = 64 },
   acctSent = false, -- New account was asked: its fields clear once the status says it was added
 }
 local COPY_PARTS = {
@@ -691,7 +692,23 @@ local COPY_PARTS = {
   { 8, "Game options", "The Options window's game settings" },
   { 16, "Client settings and keys", "Graphics, sound, mouse and key bindings kept for the character" },
   { 32, "Lua scripts' autorun", "Which Lua scripts start by themselves for the character (the Scripts window's Autorun); the scripts and their own settings are shared already" },
+  { 64, "Window and frame rate", "Only the window's place, size, mode and resolution and the frame rates, from the client settings; the character's other settings and keys stay" },
 }
+
+-- The copy's parts as checkboxes, two to a row; returns the parts as ticked. Window and frame rate is part of Client
+-- settings and keys, so it is shown ticked and greyed out while that is ticked.
+local function copyPartChecks(parts, s)
+  for k, p in ipairs(COPY_PARTS) do
+    if k % 2 == 0 then ui.SameLine(280 * s) end
+    local within = p[1] == 64 and (parts & 16) ~= 0
+    ui.BeginDisabled(within)
+    local v, changed = ui.Checkbox(p[2] .. "##copypart" .. p[1], within or (parts & p[1]) ~= 0)
+    ui.EndDisabled()
+    if changed then parts = v and (parts | p[1]) or (parts & ~p[1]) end
+    P.Tip(within and "Included: Client settings and keys copies the whole file" or p[3])
+  end
+  return parts
+end
 local BG_FPS = { { 0, "Each window's own setting" }, { 30, "30 frames a second" }, { 10, "10 frames a second" },
   { 5, "5 frames a second" }, { -1, "Nothing (only the focused window draws)" } }
 
@@ -849,10 +866,10 @@ end
 
 -- New account: an account and the character it plays, added to the set without logging in (hs.LoginDo
 -- "boxAccountNew"). The character is assumed to exist; the account's first character select checks it.
-local function boxNewAccount(view, s)
+local function boxNewAccount(view, set, s)
   local f = box.acct
   if box.acctSent and view.boxStatus.text ~= "" then
-    if not view.boxStatus.error then f.username, f.world, f.character = "", "", "" end
+    if not view.boxStatus.error then f.username, f.world, f.character, f.copyFrom = "", "", "", nil end
     box.acctSent = false
   end
   if not ui.BeginPopup("##boxacct") then return end
@@ -879,10 +896,33 @@ local function boxNewAccount(view, s)
   end
   ui.SetNextItemWidth(w)
   f.character = ui.InputTextWithHint("##acctchar", "Character (empty: character select)", f.character, 64)
+  -- another character's settings for the new one, ready for its first login
+  local fromIndex, from = nil, nil
+  for i, e in ipairs(set.entries) do
+    if e.character ~= "" and f.copyFrom and lower(e.username) == lower(f.copyFrom) then fromIndex, from = i, e end
+  end
+  ui.SetNextItemWidth(w)
+  if ui.BeginCombo("##acctcopy", from and ("Settings of " .. from.character) or "No settings copied",
+      ui.ComboFlags.HeightLarge) then
+    if ui.Selectable("No settings copied", from == nil) then f.copyFrom = nil end
+    for _, e in ipairs(set.entries) do
+      if e.character ~= "" then
+        ui.PushID(e.username)
+        if ui.Selectable(e.character .. "  \194\183  " .. e.username, from == e) then f.copyFrom = e.username end
+        ui.PopID()
+      end
+    end
+    ui.EndCombo()
+  end
+  P.Tip("Copies that character's settings to the new one now, so its first login starts with them. Its files are "
+    .. "backed up as Copy settings does: Undo puts them back.")
+  if from then f.copyParts = copyPartChecks(f.copyParts, s) end
   local ready = f.username ~= "" and (f.password ~= "" or (saved and saved.passwordSaved))
+    and (from == nil or (f.copyParts ~= 0 and f.character ~= ""))
   ui.BeginDisabled(not ready)
   if ui.Button("Add to the set") then
-    API.pregame.LoginDo("boxAccountNew", f.username, f.password, f.world, f.character)
+    API.pregame.LoginDo("boxAccountNew", f.username, f.password, f.world, f.character, fromIndex or 0,
+      from and f.copyParts or 0)
     f.password = ""
     box.acctSent = true
     ui.CloseCurrentPopup()
@@ -931,7 +971,7 @@ local function boxCharacters(view, set, s, bh)
   ui.EndDisabled()
   P.Tip(view.canSavePasswords and "Add an account and the character it plays without logging in with it"
     or NO_KEYRING_NOTE)
-  boxNewAccount(view, s)
+  boxNewAccount(view, set, s)
   ui.SameLine()
   ui.SetNextItemWidth(170 * s)
   box.filter = ui.InputTextWithHint("##boxfilter", "Search", box.filter, 64)
@@ -1167,13 +1207,7 @@ local function boxCopy(view, set, s)
   ui.EndTable()
   end
   P.Muted("What")
-  for k, p in ipairs(COPY_PARTS) do
-    if k % 2 == 0 then ui.SameLine(280 * s) end
-    local on = (box.copyParts & p[1]) ~= 0
-    local v, changed = ui.Checkbox(p[2], on)
-    if changed then box.copyParts = v and (box.copyParts | p[1]) or (box.copyParts & ~p[1]) end
-    P.Tip(p[3])
-  end
+  box.copyParts = copyPartChecks(box.copyParts, s)
   -- the targets
   local to, playing, unset = {}, 0, 0
   for i, e in ipairs(set.entries) do

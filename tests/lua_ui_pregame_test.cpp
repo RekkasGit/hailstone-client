@@ -1285,6 +1285,8 @@ TEST_CASE("hs.LoginDo box...: the box set screen makes, edits, imports and plays
     CHECK(v.box.copy_to == std::vector<int>{1});
     CHECK(v.box.copy_parts == 3u);
     CHECK(ui("return hs.LoginDo('boxCopy', 1, {}, 3)") == "false");
+    CHECK(ui("return hs.LoginDo('boxCopy', 1, {2}, 64 + 256)") == "true"); // Window and frame rate; no such bit 256
+    CHECK(v.box.copy_parts == 64u);
     CHECK(ui("return hs.LoginDo('boxCopyUndo')") == "false"); // no copy yet
     CHECK(ui("return hs.LoginDo('boxPasswords', 'pw', {'second', 'nobody'})") == "true");
     CHECK(ui.host.login_action == static_cast<int>(A::BoxPasswords));
@@ -1298,6 +1300,14 @@ TEST_CASE("hs.LoginDo box...: the box set screen makes, edits, imports and plays
     CHECK(v.box.new_password == "pw");
     CHECK(v.box.new_world == "World One");
     CHECK(v.box.new_character == "Newchar");
+    CHECK(v.box.new_copy_from == -1); // no settings copied
+    CHECK(v.box.new_copy_parts == 0u);
+    // with another character's settings copied to it
+    CHECK(ui("return hs.LoginDo('boxAccountNew', 'newbie', 'pw', 'World One', 'Newchar', 2, 64)") == "true");
+    CHECK(v.box.new_copy_from == 1);
+    CHECK(v.box.new_copy_parts == 64u);
+    CHECK(ui("return hs.LoginDo('boxAccountNew', 'newbie', 'pw', 'World One', 'Newchar', 99, 64)") == "true");
+    CHECK(v.box.new_copy_from == -1); // no such entry: nothing copied
     v.accounts[0].characters.push_back({"Typed", "World One", 0, ""});
     CHECK(ui("for _, c in ipairs(hs.LoginScreen().accounts[1].characters) do if c.name == 'Typed' then "
              "return tostring(c.checked) end end") == "false");

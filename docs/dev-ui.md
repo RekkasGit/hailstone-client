@@ -1076,7 +1076,10 @@ Hailstone's own login, server select, character select and creation screens, dra
       left empty for an account whose password is saved already), the world (from the worlds the server listed, or
       typed) and the character. The character is assumed to exist and shows "not checked yet" until the account's
       first character select confirms it (or drops it, and that window stops at character select saying why). An
-      account already in the set gets its entry switched to that character. The Characters list leaves unchecked
+      account already in the set gets its entry switched to that character. *Settings from* picks another of the
+      set's characters whose settings are copied to the new one once it is added (Window and frame rate by default,
+      or any of Copy settings' parts; the Gamepad pack offers Window and frame rate or everything), so its first
+      login starts with them; it is backed up and undone as Copy settings is. The Characters list leaves unchecked
       characters out. The Gamepad pack has it as a page under the Box set page.
     - *Options*: start spacing, either *Wait until ready* (start the next window once fewer than `max_loading` are
       still logging in or entering the world; a window slower than three minutes stops holding the queue) or a fixed
@@ -1084,8 +1087,10 @@ Hailstone's own login, server select, character select and creation screens, dra
       the started windows' background frame rate; start a crashed window again (three times at most); and open the
       in-game Box Set window.
     - *Copy settings*: one character's window layout, hot buttons and socials, chat, options, client settings and Lua
-      scripts' autorun (any of them) to any of the set's other characters, while logged out. Every copy backs up first; Undo
-      puts the last one back.
+      scripts' autorun (any of them) to any of the set's other characters, while logged out. *Window and frame rate*
+      copies only the window's place, size, mode and resolution and the frame rates out of the client settings,
+      merged into each target's own (docs/layout.md "Box sets"). Every copy backs up first; Undo puts the last one
+      back.
     - *Playing*: the launch below.
 
     A password missing from the keyring is named under Play, with one field that saves the same password for several
