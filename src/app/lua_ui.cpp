@@ -796,9 +796,9 @@ int Gauge(lua_State* L) {
 }
 
 // current, maximum, percent = hs.GaugeValues(eqType [, petIndex [, requestExact]])
-// Group HP (11–15), pet HP (16–21), group mana (31–35) and endurance (36–40). Missing readings return nil.
+// Group HP (11â€“15), pet HP (16â€“21), group mana (31â€“35) and endurance (36â€“40). Missing readings return nil.
 // For type 16, petIndex 1 (the default) selects the focused pet and 2/3 select the extra Pet window rows.
-// Percent is 0–100. Pass false for requestExact to read available readings without polling for exact points.
+// Percent is 0â€“100. Pass false for requestExact to read available readings without polling for exact points.
 int GaugeValues(lua_State* L) {
     const int type = held_int(luaL_checkinteger(L, 1));
     const int pet_index = held_int(luaL_optinteger(L, 2, 1));
@@ -945,6 +945,36 @@ int UiImage(lua_State* L) {
     plugin::cxx_guard(L, [&] {
         const auto path = ui::ui_image_path(std::string_view(relative, length));
         if (path && h.textures) texture = h.textures->game_file(*path);
+    });
+    if (!texture) { lua_pushnil(L); return 1; }
+    lua_pushlightuserdata(L, texture->id);
+    lua_pushinteger(L, texture->width);
+    lua_pushinteger(L, texture->height);
+    return 3;
+}
+
+// texture, width, height = hs.UI.assets.InterfaceImage(relativeUiPath)
+// A raster owned by the active UI, its approved bases, or the current plugin folder.
+template<bool content_addressed>
+int UiInterfaceImage(lua_State* L) {
+    auto& h = Impl::of(L).host;
+    std::size_t length = 0;
+    const char* relative = luaL_checklstring(L, 1, &length);
+    const ui::UiTextures::Texture* texture = nullptr;
+    plugin::cxx_guard(L, [&] {
+        if (!h.textures) return;
+        const std::string_view name(relative, length);
+        if constexpr (content_addressed) {
+            if (name.size() != 75 || !name.starts_with("assets/") || !name.ends_with(".png")) return;
+            const auto scope = ui::lua::interface_image_scope(L);
+            if (!scope) return;
+            texture = h.textures->cached_interface_content(scope, name);
+            if (texture) return;
+            if (const auto path = ui::lua::interface_image_path(L, name))
+                texture = h.textures->load_interface_content(scope, name, *path);
+        } else if (const auto path = ui::lua::interface_image_path(L, name)) {
+            texture = h.textures->interface_file(*path);
+        }
     });
     if (!texture) { lua_pushnil(L); return 1; }
     lua_pushlightuserdata(L, texture->id);
@@ -3805,7 +3835,7 @@ void UiApi::register_functions(lua_State* L) {
         {"ClassName", ClassName}, {"ClassNamesRevision", ClassNamesRevision},
         {"Item", Item}, {"ItemIcon", ItemIcon}, {"Money", Money}, {"Label", Label}, {"Gauge", Gauge},
         {"GaugeValues", GaugeValues}, {"PulsingSong", PulsingSong},
-        {"ClickSlot", ClickSlot}, {"HasSlot", HasSlot}, {"AltCurrencies", AltCurrencies}, {"UiTexture", UiTexture}, {"UiImage", UiImage}, {"UiAnimation", UiAnimation},
+        {"ClickSlot", ClickSlot}, {"HasSlot", HasSlot}, {"AltCurrencies", AltCurrencies}, {"UiTexture", UiTexture}, {"UiImage", UiImage}, {"UiInterfaceImage", UiInterfaceImage<false>}, {"UiInterfaceImageByHash", UiInterfaceImage<true>}, {"UiAnimation", UiAnimation},
         {"ReplaceWindow", ReplaceWindow}, {"WindowPlaced", WindowPlaced}, {"ShowWindow", ShowWindow}, {"WindowButton", WindowButton},
         {"WindowText", WindowText}, {"ChildShown", ChildShown}, {"WindowList", WindowList}, {"ChildArt", ChildArtFn},
         {"GemTint", GemTint}, {"GemOverlay", GemOverlay}, {"GemInfo", GemInfo}, {"ButtonCoolDown", ButtonCoolDown}, {"CoolDownColor", CoolDownColor}, {"ItemPreview", ItemPreview}, {"ItemPreviewImage", ItemPreviewImage}, {"ItemPreviewControl", ItemPreviewControl}, {"BuffSlot", BuffSlot}, {"BuffOverlay", BuffOverlay}, {"ClickChild", ClickChild}, {"ClickChildAt", ClickChildAt},
@@ -3845,7 +3875,7 @@ void UiApi::register_functions(lua_State* L) {
     static constexpr std::string_view kReads[] = {
         "InGame", "UiReady", "GameState", "Name", "SlotName", "Item", "ItemIcon", "Money", "Label", "Gauge", "GaugeValues",
         "PulsingSong", "HasSlot",
-        "AltCurrencies", "UiTexture", "UiImage", "UiAnimation", "ReplaceWindow", "WindowShown", "WindowPlaced", "WindowText", "ChildShown",
+        "AltCurrencies", "UiTexture", "UiImage", "UiInterfaceImage", "UiInterfaceImageByHash", "UiAnimation", "ReplaceWindow", "WindowShown", "WindowPlaced", "WindowText", "ChildShown",
         "WindowList", "ChildArt", "GemTint", "GemOverlay", "ButtonCoolDown", "CoolDownColor", "ItemPreviewImage",
         "BuffSlot", "BuffOverlay", "HotButton", "HotButtonFace", "HotButtonChecked", "HotButtonState", "HotButtonInfo", "HotButtonPageInfo",
         "GemInfo", "HoldingButton", "SlotItem", "ListInfo", "ListRow", "ChildState", "WindowTitle", "ChildGauge",

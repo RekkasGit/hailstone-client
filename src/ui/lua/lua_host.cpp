@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -30,6 +31,7 @@
 #include "core/log.h"
 #include "core/lua_keep.h"
 #include "ui/layout_profile.h"
+#include "ui/ui_textures.h"
 #include "ui/settings_revision.h"
 
 namespace hailstone::ui::lua {
@@ -139,6 +141,7 @@ constexpr std::array<std::string_view, 6> kBuiltinManagedFrames{
 struct LuaUi::Impl {
     lua_State* L = nullptr;
     fs::path dir;      // the scripts
+    std::map<std::string, std::uint64_t> image_scopes;
     fs::path root;     // dofile paths are relative to it (the UI's folder)
     std::vector<fs::path> bases; // approved pack bases, nearest first; no settings/global environment of their own
     std::array<CompiledLibrary, kReusableLibraries.size()> compiled_libraries;
@@ -570,6 +573,7 @@ struct LuaUi::Impl {
     }
 
     void load_file(Script& s) {
+        image_scopes.erase(s.tag);
         callback_generations[s.file]=std::make_shared<int>(0);
         maintain_callbacks();
         if (std::erase_if(managed_frames, [&](const auto& entry) { return entry.second.source == s.file; }))
@@ -673,7 +677,11 @@ struct LuaUi::Impl {
                 ++i;
             }
         }
-        std::erase_if(scripts, [&](const Script& x) { return x.file == file; });
+        std::erase_if(scripts, [&](const Script& x) {
+            if (x.file != file) return false;
+            image_scopes.erase(x.tag);
+            return true;
+        });
         maintain_callbacks();
     }
 
@@ -2021,6 +2029,46 @@ void push_wrapping(lua_State* L, int real, int cache, int tag) {
 int load_base_file(lua_State* L) { return lua_import_file(L, ImportKind::Base); }
 int load_data_file(lua_State* L) { return lua_import_file(L, ImportKind::Data); }
 
+std::uint64_t interface_image_scope(lua_State* L) {
+    const bool managed = lua_getfield(L, LUA_REGISTRYINDEX, kPackStateKey) == LUA_TBOOLEAN && lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    if (!managed) return 0;
+    auto& ui = LuaUi::Impl::of(L);
+    if (const auto found = ui.image_scopes.find(g_caller_tag); found != ui.image_scopes.end()) return found->second;
+    if (!g_caller_tag.empty() && !ui.folder_dir(g_caller_tag)) return 0;
+    static std::atomic<std::uint64_t> next{1};
+    const auto scope = next.fetch_add(1, std::memory_order_relaxed);
+    ui.image_scopes.emplace(g_caller_tag, scope);
+    return scope;
+}
+
+std::optional<fs::path> interface_image_path(lua_State* L, std::string_view relative) {
+    const bool managed = lua_getfield(L, LUA_REGISTRYINDEX, kPackStateKey) == LUA_TBOOLEAN && lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    if (!managed || !ui_image_path(relative)) return std::nullopt;
+    // Validate with the game-raster grammar, but preserve the package's actual
+    // spelling: addon paths must also work on case-sensitive filesystems.
+    std::string name(relative);
+    std::replace(name.begin(), name.end(), '\\', '/');
+    auto& ui = LuaUi::Impl::of(L);
+    std::vector<fs::path> roots;
+    if (!g_caller_tag.empty()) {
+        const auto* own = ui.folder_dir(g_caller_tag);
+        if (!own) return std::nullopt;
+        roots.push_back(*own);
+    }
+    roots.push_back(ui.root);
+    roots.insert(roots.end(), ui.bases.begin(), ui.bases.end());
+    std::error_code ec;
+    for (const auto& root : roots) {
+        const auto file = inside(root, name);
+        if (!file || !fs::is_regular_file(*file, ec)) continue;
+        const auto size = fs::file_size(*file, ec);
+        if (!ec && size > 0 && size <= UiTextures::kMaxInterfaceImageBytes) return file;
+    }
+    return std::nullopt;
+}
+
 // A plugin folder's globals: its own table, over a layer it cannot reach that holds its _G (the table itself), its
 // hs (functions running as the folder), its ui (read-only, ui.window running as the folder), its dofile and load,
 // and read-only standard libraries, over the pack's globals (read only through the layer: a write lands in the
@@ -2549,6 +2597,7 @@ void LuaUi::set_folders(std::vector<Folder> folders) {
     for(const auto& old:impl_->folders) {
         const auto found=std::find_if(folders.begin(),folders.end(),[&](const Folder& f){return f.tag==old.tag&&f.dir==old.dir;});
         if(found==folders.end()) {
+            impl_->image_scopes.erase(old.tag);
             impl_->callback_generations.erase("@owner:"+old.tag);
             for(const auto& script:impl_->scripts)if(script.tag==old.tag)impl_->callback_generations.erase(script.file);
             if (std::erase_if(impl_->managed_frames, [&](const auto& entry) { return entry.second.owner == old.tag; }))

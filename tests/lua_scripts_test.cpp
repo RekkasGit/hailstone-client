@@ -102,7 +102,7 @@ hs=setmetatable({InGame=function() return 4 end,CursorSlot=33,
  gamepad=setmetatable({connected=function() return true end},{__index=function() return noop end})},
  {__index=function() return noop end})
 local API=TEST_UI_API_ATTACH(hs)
-assert(API.version.major==1 and API.version.minor==15)
+assert(API.version.major==1 and API.version.minor==16)
 assert(API.Supports('session') and API.Supports('session','InGame'))
 assert(not API.Supports('session','UiReady') and not API.Supports('invented'))
 assert(API.Supports('inventory','CursorSlot') and API.inventory.CursorSlot==33)
@@ -836,7 +836,7 @@ assert(f.Readout(c, hp) == "1,234,567 / 2,000,000 (62%)")
 hp.current, hp.fraction = 765432, .38
 assert(f.Readout(c, hp) == "765,432 / 2,000,000 (38%)")
 settings.readout = "Missing"
-assert(f.Readout(c, hp) == "−1,234,568")
+assert(f.Readout(c, hp) == "âˆ’1,234,568")
 settings.readout = "Current"
 hp.current = -1234567890
 assert(f.Readout(c, hp) == "-1,234,567,890")
@@ -849,7 +849,7 @@ assert(f.Readout(c, hp) == "1.2k")
 hp.maximum = nil
 assert(f.Readout(c, hp) == "38%")
 settings.fallback = "Dash"
-assert(f.Readout(c, hp) == "—")
+assert(f.Readout(c, hp) == "â€”")
 settings.hideFull, hp.fraction = true, 1
 assert(f.Readout(c, hp) == nil)
 )lua";
