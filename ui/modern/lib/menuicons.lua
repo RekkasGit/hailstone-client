@@ -426,7 +426,7 @@ local BY_TEXT = {
   ["Compass"] = "compass", ["Find"] = "find", ["Navigation"] = "map",
   ["Group Status"] = "group", ["Guild"] = "guild", ["Raid"] = "raid", ["Friends/Ignore"] = "friends",
   ["Players"] = "players",
-  ["Combat Abilities"] = "swords", ["Target"] = "target", ["Extended Target"] = "xtarget",
+  ["Combat Abilities"] = "swords", ["Discipline Window"] = "swords", ["Target"] = "target", ["Extended Target"] = "xtarget",
   ["Bandolier"] = "bandolier", ["Actions"] = "bolt",
   ["Alarm"] = "alarm",
   ["Expeditions"] = "expedition", ["Quest Journal"] = "journal", ["Quests"] = "quests",

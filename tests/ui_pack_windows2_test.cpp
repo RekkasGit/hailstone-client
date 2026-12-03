@@ -1,6 +1,8 @@
 // The shipped UIs over Dear ImGui, part 2 (part 1, tests/ui_pack_windows_test.cpp, says what they cover).
 #include <doctest/doctest.h>
 
+#include <cstdlib>
+
 #include "core/frame_sections.h"
 #include "platform/credentials.h"
 #include "ui_pack_session.h"
@@ -336,6 +338,121 @@ TEST_CASE("UI packs (modern): warmed hot bars and the manager keep Lua allocatio
         state.mode = 'bind'
     )lua") == LUA_OK);
     measure("bindings");
+}
+
+TEST_CASE("UI packs (modern): warmed Discipline, Actions and their manager previews bound Lua allocations") {
+    const char* reference = std::getenv("HAILSTONE_ACTION_WINDOWS_BASELINE");
+    const bool report = reference || std::getenv("HAILSTONE_ACTION_WINDOWS_BENCH");
+    const fs::path source = reference ? fs::path(reference) : fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    test::ScratchDir scratch("ui_pack_action_windows_allocations");
+    const auto dir = scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(source, dir / "modern", fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    Config config;
+    app::ActionsUi actions(config, dir / "hailstone.ini");
+    Session s(dir, "modern");
+    net::PlayerProfile profile;
+    profile.class_ = 1;
+    profile.level = 60;
+    s.conn.set_profile_for_test(profile);
+    s.host.actions = &actions;
+    s.host.hot_buttons = &actions.hot_buttons();
+    s.lua.set_entry_scripts({"actions.lua", "combatability.lua", "hotbar_manager.lua"});
+    REQUIRE(s.lua.set_setting("hud.pos.ActionsWindow", "24,48"));
+    REQUIRE(s.lua.set_setting("hud.pos.CombatAbilityWnd", "380,48"));
+    s.api.show("ActionsWindow", false);
+    s.api.show("CombatAbilityWnd", false);
+    s.api.show("HotbarManagerWindow", false);
+
+    namespace sections = core::frame_sections;
+    const int frames = report ? 600 : 60;
+    const char* discipline_name = reference ? "Lua window Combat Abilities" : "Lua window Discipline Window";
+    auto measure = [&](std::string_view phase, bool changing = false) {
+        CAPTURE(phase);
+        s.frames(60);
+        sections::take();
+        sections::take_bytes();
+        for (int frame = 0; frame < frames; ++frame) {
+            if (changing && frame % 60 == 0) {
+                lua_pushinteger(s.lua.state(), 24 - frame / 60);
+                lua_setglobal(s.lua.state(), "sampleCooldown");
+            }
+            s.frames(1);
+        }
+        const auto times = sections::take();
+        const auto bytes = sections::take_bytes();
+        for (const std::string_view name : {std::string_view(discipline_name), std::string_view("Lua window Actions"),
+                                            std::string_view("Lua window Hotbar Manager")}) {
+            CAPTURE(name);
+            const auto time_row = std::ranges::find_if(times, [name](const auto& item) { return item.first == name; });
+            const auto byte_row = std::ranges::find_if(bytes, [name](const auto& item) { return item.first == name; });
+            REQUIRE(time_row != times.end());
+            REQUIRE(byte_row != bytes.end());
+            if (phase == "closed") CHECK(byte_row->second == 0);
+            else if (!reference) CHECK(byte_row->second < 512 * static_cast<std::size_t>(frames));
+            if (report) {
+                std::printf("ACTION_WINDOWS_BENCH,%.*s,%.*s,KB/frame=%.6f,ms/frame=%.6f\n",
+                            static_cast<int>(phase.size()), phase.data(), static_cast<int>(name.size()), name.data(),
+                            static_cast<double>(byte_row->second) / (1024.0 * frames),
+                            static_cast<double>(time_row->second) / frames);
+            }
+        }
+        for (const auto& error : s.lua.load_status().errors) { MESSAGE(error); }
+        REQUIRE(s.lua.load_status().errors.empty());
+        CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+    };
+
+    measure("closed");
+    s.api.show("ActionsWindow", true);
+    s.api.show("CombatAbilityWnd", true);
+    measure("default HUD");
+    CHECK(ImGui::FindWindowByName("Actions###modern.ActionsWindow") != nullptr);
+    const auto* discipline = ImGui::FindWindowByName(reference ? "Combat Abilities###modern.CombatAbilityWnd"
+                                                               : "Discipline Window###modern.CombatAbilityWnd");
+    REQUIRE(discipline);
+    CHECK(discipline->WasActive);
+    REQUIRE(s.lua.run_for_test("", R"lua(
+        sampleCooldown = 24
+        local text, cooldown = hs.WindowText, hs.ButtonCoolDown
+        hs.WindowText = function(window, child)
+            if window == 'CombatAbilityWnd' and child == 'CAW_Button1' then return 'Defensive Discipline' end
+            return text(window, child)
+        end
+        hs.ButtonCoolDown = function(window, child, from, to)
+            if window == 'CombatAbilityWnd' and child == 'CAW_Button1' then
+                return from, 0, 0, 0, 0.25, sampleCooldown * 1000, 60000
+            end
+            return cooldown(window, child, from, to)
+        end
+        return true
+    )lua") == "true");
+    measure("changing cooldown", true);
+    s.api.show("ActionsWindow", false);
+    s.api.show("CombatAbilityWnd", false);
+    s.api.show("HotbarManagerWindow", true);
+    measure("hotbar editor");
+    if (!reference) {
+        for (const char* editor : {"Discipline Window", "Actions"}) {
+            lua_pushstring(s.lua.state(), editor);
+            lua_setglobal(s.lua.state(), "sampleEditor");
+            REQUIRE(s.lua.run_for_test("", R"lua(
+                sampleSelect = ui.Selectable
+                sampleSelected = false
+                ui.Selectable = function(label, ...)
+                    local hit = sampleSelect(label, ...)
+                    if label == sampleEditor then sampleSelected = true; return true end
+                    return hit
+                end
+                return true
+            )lua") == "true");
+            s.frames(1);
+            REQUIRE(s.lua.run_for_test("", "ui.Selectable = sampleSelect; return sampleSelected") == "true");
+            measure(editor);
+        }
+    }
 }
 
 TEST_CASE("UI packs (modern): switching warmed hotbar pages keeps slot records and reads both key banks once") {
