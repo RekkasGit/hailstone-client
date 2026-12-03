@@ -173,7 +173,7 @@ Covered by packet-driven bridge tests and headless Dear ImGui/Lua tests. Not cov
 
 #### Syncing Lua-only edits
 
-The client target copies the UI packs after linking. For a Lua-only edit that does not relink, run `cmake/SyncUiPacks.cmake` with absolute `SRC` (source UI folder) and `DST` (built client's UI folder). It copies changed scripts and leaves pack settings alone.
+Every build syncs the UI packs beside the client (the `hailstone_ui_sync` target, which `hailstone` depends on, so a Lua-only edit needs only a build, in Ninja or Visual Studio, F5 included). To sync without building, run `cmake/SyncUiPacks.cmake` with absolute `SRC` (source UI folder) and `DST` (built client's UI folder). It copies changed scripts and leaves pack settings alone.
 
 ## The Lua windows
 
