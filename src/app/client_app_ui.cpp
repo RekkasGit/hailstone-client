@@ -68,6 +68,9 @@ bool ClientApp::update_in_game_ui(AbilityView& ability) {
     // no key or click follows.
     if (item_ui_) prune_bag_windows(*conn_);
     if (stats_ui_) stats_ui_->update(*conn_);
+    // The rebuild freed last frame's player, which UiHost still points at until update_ui_host. The socials and hot
+    // buttons below run commands that reach it (a /doability by name, a plugin's use_ability).
+    ui_host_.character = stats_ui_ ? stats_ui_->character() : nullptr;
     if (actions_ui_ && player_ready_) {
         const auto* character = stats_ui_ ? stats_ui_->character() : nullptr;
         ability = ability_view();
