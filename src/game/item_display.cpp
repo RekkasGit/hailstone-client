@@ -694,7 +694,9 @@ ItemDisplay build_item_display(const net::Item& item, const ItemDisplayContext& 
         info(t.a);
         if (!t.b.empty()) info(t.b);
     }
-    // The deities (no label): 9 on the first line. In the item mask, bit 0 is Agnostic.
+    // The deities (no label): 9 on the first line. A fixed RoF2 bug: BuildItemInfo (@0x6a9b98) names bit k-1 as
+    // deity 200+k, one off from its own CanUseItemDeity (@0x4462c0: Agnostic, 396, is bit 0 and deity d bit d-200),
+    // so a Tunare item read Veeshan. The names here follow CanUseItemDeity, the rule the equip check uses.
     if (std::uint32_t deity = m::item_deity(item)) {
         TwoLines t;
         for (std::uint32_t bit = 0; bit < 17; ++bit)
