@@ -367,6 +367,7 @@ void emit_saved_character(Out& o, const SavedCharacter& c) {
     o.str("world", c.world);
     o.integer("level", c.level);
     o.str("classes", c.classes);
+    o.boolean("checked", !c.unchecked());
 }
 
 // The picked server's box sets (core/box_sets.h) and the box set screen's state.
@@ -556,7 +557,8 @@ void emit_login(Out& o, const ui::LoginView& v) {
 //   sessionTicketAvailable (the app holds a returned ticket for this endpoint; no ticket value is exposed),
 //   servers {name, host, port, id, ui}, selected (0: a new server), name, host, port, username, password, remember,
 //   savePassword, canSavePasswords, music, ui, defaultUi, uiPacks {id, name, description, input, available, reason},
-//   accounts {username, passwordSaved, box, canBox, world, character, characters {name, world, level, classes}},
+//   accounts {username, passwordSaved, box, canBox, world, character, characters {name, world, level, classes,
+//   checked (false: typed in on the box set screen, not seen at character select yet)}},
 //   worlds, characters {name, world, level, classes, account, passwordSaved, last}, quick (0: none),
 //   gameFolders {path, label, live, usable} (the one in use first), gameFolderFixed, assetsDir, boxCount, boxReady,
 //   firstStart (the first-start setup: no login has gone through yet, and no saved server keeps an account),
@@ -847,6 +849,16 @@ bool box_do(lua_State* L, ui::LoginView& v, std::string_view what, std::optional
             b.password = std::move(pw);
             b.password_for = std::move(names);
             action = A::BoxPasswords;
+        } else if (what == "boxAccountNew") {
+            // an account and its character, without logging in (ui::box_add_account says what it took)
+            if (!set || v.box_launching || !ui::can_save_passwords(v)) return false;
+            std::string pw = luaL_optstring(L, 3, "");
+            b.new_username = luaL_checkstring(L, 2);
+            b.new_password = std::move(pw);
+            core::wipe(pw);
+            b.new_world = luaL_optstring(L, 4, "");
+            b.new_character = luaL_optstring(L, 5, "");
+            action = A::BoxAccountNew;
         } else {
             return luaL_error(L, "hs.LoginDo: no action %s", lua_tostring(L, 1)) != 0;
         }
@@ -889,6 +901,10 @@ bool box_do(lua_State* L, ui::LoginView& v, std::string_view what, std::optional
 //                      CopyPart bits: 1 layout, 2 hot buttons and socials, 4 chat, 8 options, 16 client settings and
 //                      keys, 32 the Lua scripts' autorun); the characters playing now are left out. "boxCopyUndo" undoes the last copy
 //   "boxPasswords", password, {account...}  save one password for these accounts in the keyring
+//   "boxAccountNew", account, password [, world [, character]]  an account and the character it plays added to the
+//                      picked set without logging in: the account saved (password in the keyring; "" keeps a saved
+//                      one), the character kept unchecked until a character select shows it (characters[].checked),
+//                      and the account's entry playing it. boxStatus says what was done or why not
 //   "character", name, c  the character it enters, on its world ("" choose at character select)
 //   "addonInspect"     fetch the add-on link's manifest (addons.offer, the install card)
 //   "addonInstall" [, "older"]  install the offer (the player said yes to what it asks); an offer older than the

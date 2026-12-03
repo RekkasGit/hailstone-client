@@ -1064,7 +1064,13 @@ Hailstone's own login, server select, character select and creation screens, dra
     - *Characters*: the set's accounts in order with what each plays (a character, or character select), a tag, whether
       it is on and starts minimized. Search, a tag filter, a selection that turns several rows on or off, tags or
       minimizes them, a right click moves a row, and which ones are online already (another Hailstone window
-      plays them on this computer).
+      plays them on this computer). *New account* (`hs.LoginDo("boxAccountNew", ...)`, `ui::box_add_account`) adds
+      an account and the character it plays without logging in: the username, the password (kept in the keyring;
+      left empty for an account whose password is saved already), the world (from the worlds the server listed, or
+      typed) and the character. The character is assumed to exist and shows "not checked yet" until the account's
+      first character select confirms it (or drops it, and that window stops at character select saying why). An
+      account already in the set gets its entry switched to that character. The Characters list leaves unchecked
+      characters out. The Gamepad pack has it as a page under the Box set page.
     - *Options*: start spacing, either *Wait until ready* (start the next window once fewer than `max_loading` are
       still logging in or entering the world; a window slower than three minutes stops holding the queue) or a fixed
       delay in seconds; whether this window plays the first account; arrange the windows in a grid over the displays;

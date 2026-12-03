@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Box sets: **New account** adds an account and the character it plays without logging in with it first. Type the username, password, world and character; the password goes to your system's keyring and the character shows "not checked yet" until that account's first login confirms it.
 - The in-game **Box Set** window can start a box set's characters: pick a set, tick who to bring (characters already online are greyed out), and Start opens each in a window of its own, with the set's spacing and grid. The ticks start from the set as saved and are not saved back.
 - The minimap hitches less in busy zones. Each frame it copied every spawn inside its circle a few times over, and asked the server's plugin about each one even when no plugin draws on the maps.
 - Item inspection shows the correct deity restrictions, including Tunare on Blessed Champion Arrows.

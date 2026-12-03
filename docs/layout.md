@@ -190,6 +190,11 @@ Names from a server (a world's or character's name, kept as a `char:<name>@<worl
 lines (`core/ini_file.h`): in a key, a line break or `=` becomes `_` (also a leading `;`, `#` or `[`); in a section
 name, a line break or `]` does. The saved list is compared in that form.
 
+A `char:<name>@<world>` key's value is the character's level and classes (`12 WAR`). A character typed in on the box
+set screen's New account, not yet seen at character select, is `0` with no classes (`SavedCharacter::unchecked`). The
+account's next character select replaces that world's characters with the server's list, so a real one gets its level
+and classes and a mistyped one goes.
+
 ### Shared archive memory
 
 Clients started from the same data folder can share the bytes of some immutable assets in RAM. It is off by default.

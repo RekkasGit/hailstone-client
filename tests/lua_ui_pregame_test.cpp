@@ -1291,6 +1291,18 @@ TEST_CASE("hs.LoginDo box...: the box set screen makes, edits, imports and plays
     CHECK(v.box.password == "pw");
     CHECK(v.box.password_for == std::vector<std::string>{"second"});
     CHECK(ui("return hs.LoginDo('boxPasswords', '', {'second'})") == "false");
+    // New account: the fields handed to the client, which adds the account (ui::box_add_account)
+    CHECK(ui("return hs.LoginDo('boxAccountNew', 'newbie', 'pw', 'World One', 'Newchar')") == "true");
+    CHECK(ui.host.login_action == static_cast<int>(A::BoxAccountNew));
+    CHECK(v.box.new_username == "newbie");
+    CHECK(v.box.new_password == "pw");
+    CHECK(v.box.new_world == "World One");
+    CHECK(v.box.new_character == "Newchar");
+    v.accounts[0].characters.push_back({"Typed", "World One", 0, ""});
+    CHECK(ui("for _, c in ipairs(hs.LoginScreen().accounts[1].characters) do if c.name == 'Typed' then "
+             "return tostring(c.checked) end end") == "false");
+    CHECK(ui("return tostring(hs.LoginScreen().accounts[1].characters[1].checked)") == "true");
+    v.accounts[0].characters.pop_back();
     CHECK(ui("return (pcall(hs.LoginDo, 'boxDance'))") == "false");
     v.box_launching = true;
     CHECK(ui("return hs.LoginDo('boxPlay')") == "false"); // one launch at a time

@@ -190,6 +190,12 @@ struct BoxSetsView {
     // BoxPasswords: the password saved for these accounts (wiped once saved).
     std::vector<std::string> password_for;
     std::string password;
+    // BoxAccountNew (box_add_account): an account and its character added to the picked set without logging in.
+    // The password is wiped once saved (or refused).
+    std::string new_username;
+    std::string new_password;
+    std::string new_world;
+    std::string new_character;
 };
 
 // A box set's launch as its window shows it (app/box_launcher.h): a row a window, in the set's order.
@@ -330,7 +336,7 @@ enum class LoginAction {
     AddonInspect, AddonInstall, AddonCancel, AddonUpdate, AddonRemove, AddonAuto, AddonFolder, AddonPage, AddonCheck,
     AddonRevoke, AddonAskAgain, AddonSuggestLook, AddonSuggestLater, AddonSuggestNever, AddonBrowse, AddonStoreLook,
     AddonStart, ResumeToken, AddonEnabled,
-    BoxSetsChanged, BoxPlay, BoxCopy, BoxCopyUndo, BoxPasswords
+    BoxSetsChanged, BoxPlay, BoxCopy, BoxCopyUndo, BoxPasswords, BoxAccountNew
 };
 
 // A row of the login screen's Characters list: a character one of the server's accounts was seen to have.
@@ -373,6 +379,13 @@ std::vector<std::string> box_missing_passwords(const LoginView& view, const BoxS
 // Whether the selected set can play: it has an entry that is on, each such one's password is saved, and no launch
 // runs from this window.
 bool box_ready(const LoginView& view);
+// The box set screen's New account (Hailstone's own; BoxSetsView::new_*): puts the account in the server's saved
+// accounts (when it is not there), its password in the keyring (when one is typed), the character on its world
+// among the account's characters as unchecked (SavedCharacter::unchecked) and the account in the picked set (its
+// entry playing that character, when it is in the set already). Nothing is checked with the server: the character is
+// assumed to exist, and the account's first character select confirms it. "" when added, else why not; the password
+// is wiped either way. The caller saves the server and the sets.
+std::string box_add_account(LoginView& view);
 // The account's box window runs now (BoxSetsView::online).
 bool box_online(const LoginView& view, std::string_view username);
 // The picked server's address as the keyring knows it (platform::credential_server).

@@ -490,6 +490,8 @@ BoxStatus ClientApp::own_box_status() const {
         // its character still to be entered: loading as far as the queue is concerned
         s.state = (box_entering_ || !box_character_.empty()) ? BoxWindowState::Entering
                                                               : BoxWindowState::CharacterSelect;
+        // (its character not on the account, a name typed in on the box set screen: the launch shows why it stopped)
+        if (char_view_.status.is_error) s.note = char_view_.status.text;
         break;
     case Screen::Loading:
         s.state = BoxWindowState::Entering;
@@ -649,6 +651,19 @@ void ClientApp::box_save_passwords() {
                    : ui::StatusLine{"The keyring refused the password for " + join(failed) + ": " +
                                         login_view_.credentials->error(),
                                     true};
+}
+
+void ClientApp::box_add_account() {
+    ui::BoxSetsView& b = login_view_.box;
+    if (const std::string why = ui::box_add_account(login_view_); !why.empty()) {
+        b.status = {why, true};
+        return;
+    }
+    const ui::StatusLine added = b.status; // (saving the server reads its profiles again)
+    if (ui::store_login_settings(login_view_, config_)) config_.save(config_path_);
+    else b.status = {"The account could not be saved: " + login_view_.status.text, true};
+    box_sets_changed();
+    if (!b.status.is_error) b.status = added;
 }
 
 } // namespace hailstone::app::client_internal

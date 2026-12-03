@@ -208,6 +208,9 @@ void ClientApp::login_action(ui::LoginAction action) {
     case ui::LoginAction::BoxPasswords:
         box_save_passwords();
         break;
+    case ui::LoginAction::BoxAccountNew:
+        box_add_account();
+        break;
     case ui::LoginAction::PlayCharacter:
         play_character();
         break;

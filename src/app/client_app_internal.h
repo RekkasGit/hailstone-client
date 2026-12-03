@@ -838,6 +838,7 @@ private:
     void box_copy_settings();
     void box_copy_undo();
     void box_save_passwords();
+    void box_add_account(); // the box set screen's New account (ui::box_add_account), then saved
     // Once a frame: the launch's windows (their processes, their status files), the next start, the panel's view
     // and its buttons; on the login screen, which accounts' windows run.
     void update_box_launch();
