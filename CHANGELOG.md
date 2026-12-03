@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The game keeps running when the graphics driver resets (a Windows "display driver stopped responding and has recovered", a Linux GPU recovery). The screen shows the loading screen for a few seconds while the graphics are rebuilt and the zone is loaded again; you stay logged in and in place. If it happens again within 30 seconds, frame generation and the temporal upscalers are turned off until the next start; a third time, the client closes with an error as before. `/debug_gpulost` tries it without a driver reset.
 - Box sets: **New account** can copy another character's settings to the new one (**Settings from**), so its first login already has them. Copy settings has a new **Window and frame rate** part: just the window's place, size, mode and resolution and the frame rates, leaving the character's other settings and keys as they are.
 - Box sets no longer have the option to lay their windows out in a grid. Each character's window opens where it was last left, as it did with the option off, and the grid's position no longer competes with it. Sets saved with the option on still load; it is ignored.
 - `/doability <name>` takes the name in double quotes too (`/doability "Bash"`), and names the ability it could not find: "No ability by that name [Flying Kick]."

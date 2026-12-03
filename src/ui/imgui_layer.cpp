@@ -329,6 +329,11 @@ ImGuiLayer::ImGuiLayer(platform::Window& window, render::VkContext& vk, const Im
     // (apply_pad_navigation), never opening pads itself.
     ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, nullptr, 0);
 
+    attach_device();
+}
+
+void ImGuiLayer::attach_device() {
+    if (backend_ready_) return;
     // The backend's own textures (the font atlas, made again as it grows). The client's (item icon sheets, spell
     // icons, the stock UI art the Lua windows draw, browser tabs) come from pools of their own that grow as they fill
     // (ui/imgui_vk_textures.h).
@@ -358,13 +363,22 @@ ImGuiLayer::ImGuiLayer(platform::Window& window, render::VkContext& vk, const Im
     info.CheckVkResultFn = check_vk;
     if (!ImGui_ImplVulkan_Init(&info)) throw std::runtime_error("ImGui_ImplVulkan_Init failed");
     init_imgui_textures(vk_.device());
+    backend_ready_ = true;
+}
+
+void ImGuiLayer::release_device() {
+    if (!backend_ready_) return;
+    vk_.wait_idle();
+    shutdown_imgui_textures();
+    // Its textures (the font atlas) are marked destroyed; ImGui asks for them again once a backend is up
+    // (ImFontAtlasUpdateNewFrame: a texture the backend destroyed is created again).
+    ImGui_ImplVulkan_Shutdown();
+    backend_ready_ = false;
 }
 
 ImGuiLayer::~ImGuiLayer() {
-    vk_.wait_idle();
-    shutdown_imgui_textures();
     window_.set_event_listener({});
-    ImGui_ImplVulkan_Shutdown();
+    release_device();
     ImGui_ImplSDL3_Shutdown();
     live_overlays_.reset();
     ImGui::DestroyContext();

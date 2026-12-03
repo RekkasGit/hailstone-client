@@ -254,6 +254,7 @@ These are not in the original client.
 | `/perf` | The performance window. |
 | `/servermanagement` | Open the policy editor in the built-in Modern interface when the server enables it and your account meets the GM status threshold. |
 | `/debug_animinfo` | For finding animation faults: your target's (or your own) model and where its clips come from, what its upper and lower body play (time, cross-fade, `(lent)` for a clip borrowed from another model, `?` for one the model does not hold), and the bones the pose leaves at their rest frame (points left out). |
+| `/debug_gpulost` | For testing recovery from a graphics driver reset: the GPU device is treated as lost at the next frame, and the client rebuilds its graphics and loads the zone again as it would after a real reset (docs/research/device-loss.md). Not for scripts or plugins. |
 | `/chattabs [help]` | List Hailstone's chat tab commands. |
 | `/chattabs status` | List chat windows by ID and bracket the selected tab in each window. |
 | `/chattabs next`, `/chattabs prev` | Cycle through tabs in the current chat window. |

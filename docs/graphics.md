@@ -186,6 +186,16 @@ Below 100 % `begin_overlay` runs AMD FidelityFX FSR 1 (`third_party/fsr1`, MIT; 
 The UI is drawn after, at window size. Textures keep their LOD bias (none yet). With `display.upscaler = taa` the
 temporal upscaler replaces FSR 1 (Temporal upscaling, below).
 
+### Device loss
+
+A lost GPU device (a Windows TDR, a Linux GPU recovery, a driver crash or update) does not end the game. The frame
+that finds it is skipped; at the top of the next frame everything holding the device's objects is torn down,
+`VkContext` is made again in place (tried for up to 10 seconds while the driver restarts), the renderers are made
+again and the zone is loaded again behind the loading screen. The connection, the game and the UI's windows carry
+on. A second loss within 30 seconds turns frame generation and the temporal and external upscalers off for the
+session; a third ends the client with the error box. `/debug_gpulost` simulates a loss. Details, and what new GPU code
+must do to take part: [Device loss recovery](research/device-loss.md).
+
 ### Worker threads
 
 The frame hands some loops to a worker pool (`core/worker_pool.h`): one fewer than the hardware threads, at most 6

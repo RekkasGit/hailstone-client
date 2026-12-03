@@ -27,10 +27,11 @@
 
 namespace hailstone::app::client_internal {
 
-void ClientApp::load_zone(const std::string& short_name) {
+void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
     log_memory("zone load: before unload");
-    unload_zone();
-    if (audio_) {
+    unload_zone(gpu_reload);
+    loaded_zone_name_ = short_name; // unload_zone clears it again, a failed load included
+    if (audio_ && !gpu_reload) {
         audio_->set_zone(short_name);
         sound_events_->reset();
     }
@@ -206,7 +207,7 @@ void ClientApp::load_zone(const std::string& short_name) {
         log::warn("cannot load zone {}: {}", short_name, e.what());
         game_view_.chat.add(ui::ChatChannel::Error,
                             "This zone's scenery cannot be loaded (" + short_name + "); spawns are still shown.");
-        unload_zone();
+        unload_zone(gpu_reload);
     }
     world_objects_->set_zone(zone_ ? &*zone_ : nullptr, nullptr);
     try {
@@ -345,7 +346,7 @@ void ClientApp::update_zone_settle() {
     zone_entered_ = now;
 }
 
-void ClientApp::unload_zone() {
+void ClientApp::unload_zone(bool gpu_reload) {
     close_character_import();
     retire_world_geometry();
     zone_settle_.cancel();
@@ -357,15 +358,17 @@ void ClientApp::unload_zone() {
         camera_.fov_units = pre_game_saved_fov_;
     }
     pre_game_world_.reset();
-    missiles_.clear(); // CEverQuest_ClearZoneWorldState -> EQMissile_UpdateAll
-    missile_particle_cues_.clear();
-    weather_.reset();
-    weather_look_ = {};
-    haze_blend_.reset();
-    // CEverQuest_ClearZoneWorldState @0x4939b0: Weather_StopEffect, EmitterSetRaining(0), EmitterSetWind(0). The
-    // original's emitters fade out over their release time; set_zone("") cuts the loops at once during the load
-    // screen (a deliberate presentation choice, audio/audio_system.cpp).
-    if (audio_) audio_->set_zone("");
+    missile_particle_cues_.clear(); // for the spell effects, made again after a lost device too
+    if (!gpu_reload) {
+        missiles_.clear(); // CEverQuest_ClearZoneWorldState -> EQMissile_UpdateAll
+        weather_.reset();
+        weather_look_ = {};
+        haze_blend_.reset();
+        // CEverQuest_ClearZoneWorldState @0x4939b0: Weather_StopEffect, EmitterSetRaining(0), EmitterSetWind(0). The
+        // original's emitters fade out over their release time; set_zone("") cuts the loops at once during the load
+        // screen (a deliberate presentation choice, audio/audio_system.cpp).
+        if (audio_) audio_->set_zone("");
+    }
     if (zone_renderer_ || world_geometry_renderer_ || world_decal_renderer_) vk_.wait_idle();
     world_geometry_renderer_.reset();
     world_decal_renderer_.reset();
@@ -409,6 +412,7 @@ void ClientApp::unload_zone() {
     zone_line_.set_buried({});
     if (world_objects_) world_objects_->set_zone(nullptr, nullptr); // its models read the zone's archives
     zone_.reset();
+    loaded_zone_name_.clear();
 }
 
 void ClientApp::load_precipitation() {
