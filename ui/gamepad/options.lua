@@ -460,6 +460,7 @@ local PAGES = {
       optionRow("Frame generation (Temporal, FSR 3.1)", "frame_gen", "bool"),
       optionRow("Ambient occlusion", "ao", "bool"),
       optionRow("Depth pre-pass", "depth_prepass", "bool"),
+      optionRow("Ground relief", "relief", "bool"),
       optionRow("Grass", "grass", "bool"),
       optionRow("Grass distance", "flora_distance", { 400, 1200, 100, " units" }),
       optionRow("Grass density", "grass_density", { 25, 300, 25, " %" }),
