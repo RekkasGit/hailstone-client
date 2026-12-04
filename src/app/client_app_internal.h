@@ -1724,6 +1724,8 @@ private:
     std::uint32_t grounded_doors_ = 0;                      // world_objects_' floor_generation the spawns were grounded on
     // The land round an outdoor zone in the modern lighting (render/horizon.h); display.horizon_hills.
     bool horizon_hills_ = true;
+    // A texture pack's height maps drawn in relief on the zone (render/zone_renderer.h set_relief); display.relief.
+    bool relief_ = true;
     // The modern sky's volumetric clouds (render/cloud_renderer.h); display.volumetric_clouds.
     bool volumetric_clouds_ = true;
     // The modern lighting's darkness controls, percent (100 as before, 0 none): the fill light in the dark

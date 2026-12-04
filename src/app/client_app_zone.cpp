@@ -920,6 +920,7 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
     if (name == "depth_prepass") return config_.get_bool("display.depth_prepass", false) ? 1 : 0;
     if (name == "color_grade") return config_.get_bool("display.color_grade", true) ? 1 : 0;
     if (name == "horizon_hills") return horizon_hills_ ? 1 : 0;
+    if (name == "relief") return relief_ ? 1 : 0;
     if (name == "volumetric_clouds") return volumetric_clouds_ ? 1 : 0;
     // Hailstone: the modern lighting's darkness controls, percent (render::daylight's ambient and baked_lamps).
     if (name == "ambient_light") return ambient_light_;
@@ -1003,6 +1004,13 @@ bool ClientApp::set_display_option(std::string_view name, int value) {
     if (name == "grass_density") {
         grass_density_ = render::grass_density_percent(value);
         config_.set_int("display.grass_density", grass_density_);
+        save_config_soon();
+        return true;
+    }
+    if (name == "relief") {
+        // A texture pack's height maps in relief (render/zone_renderer.h set_relief), from the next frame.
+        relief_ = value != 0;
+        config_.set_bool("display.relief", relief_);
         save_config_soon();
         return true;
     }

@@ -820,6 +820,7 @@ int ClientApp::run() {
                     zone_renderer_->set_lighting(lighting);
                     zone_renderer_->set_depth_prepass(vk_.scene_options().depth_prepass);
                     zone_renderer_->set_lod_scale(static_cast<float>(tree_detail_) / 100.0f);
+                    zone_renderer_->set_relief(relief_);
                 }
                 // The zone's exits for the map and its zone finder (UiHost::zone_exits), once its zone points are in.
                 if (in_game && zone_ && conn_ && ui_host_.zone_exits_zone == 0 && conn_->zone_id() != 0 &&
