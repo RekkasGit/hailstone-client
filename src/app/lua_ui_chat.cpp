@@ -34,6 +34,7 @@
 #include "core/game_dir.h"
 #include "core/ini_file.h"
 #include "core/log.h"
+#include "ui/lua/paint_tracking.h"
 #include "core/path_utf8.h"
 #include "game/chat_windows.h"
 #include "game/combat.h"
@@ -1720,6 +1721,7 @@ int ChatWindows(lua_State* L) {
             lua_setfield(L, -2, "tell");
             lua_pushboolean(L, tab.scrollbar);
             lua_setfield(L, -2, "scrollbar");
+            if (tab.highlight) ui::lua::paint::note(ui::lua::paint::kVolatile, "ChatWindows flash"); // (it flashes with the clock)
             lua_pushboolean(L, tab.highlight);
             lua_setfield(L, -2, "flash");
             if (tab.highlight_color) lua_pushinteger(L, *tab.highlight_color);

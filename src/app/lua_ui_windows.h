@@ -442,6 +442,8 @@ void add_login_windows(std::vector<std::unique_ptr<StockWindow>>& out);        /
 struct ScreenReplacements {
     std::map<std::string, std::uint64_t, std::less<>>* at = nullptr;
     const std::uint64_t* frame = nullptr;
+    void (*note)(void* owner, std::string_view screen) = nullptr; // replaces `at`'s write when set (UiApi's)
+    void* owner = nullptr;
 };
 void register_pregame_api(lua_State* L, UiHost& host, ScreenReplacements& screens);
 // CHelpWnd::SetFile on the help window (help\\<file>).

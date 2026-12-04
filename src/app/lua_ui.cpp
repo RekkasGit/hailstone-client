@@ -148,7 +148,10 @@ struct UiApi::Impl {
         note_replacer(name);
         return true;
     }
-    ScreenReplacements screens{&replaced_at, &ui_frame}; // hs.LoginScreen .. (app/lua_ui_pregame.cpp)
+    // hs.LoginScreen .. (app/lua_ui_pregame.cpp): as hs.ReplaceWindow, so a kept window keeps its screen (window_kept).
+    ScreenReplacements screens{&replaced_at, &ui_frame,
+                               [](void* impl, std::string_view name) { static_cast<Impl*>(impl)->note_replaced(name); },
+                               this};
     // The cursor's hotbutton: a left press made while it was held, and the frame such a press came up (a click
     // that put it nowhere: it is dropped the next frame, as a click on the world drops CCursorAttachment's button).
     bool pressed_holding = false;
@@ -200,7 +203,7 @@ struct UiApi::Impl {
         const auto now = q.now();
         game::update_item_cool_down(cd, item_recast_of(*host.conn, item), now, q.fast_now());
         if (auto f = cd.overlay_fraction(now)) {
-            ui::lua::paint::note(ui::lua::paint::kVolatile); // the shading moves with the clock until it ends
+            ui::lua::paint::note(ui::lua::paint::kVolatile, "item recast"); // the shading moves with the clock until it ends
             lua_pushnumber(L, *f);
             lua_setfield(L, -2, "cooldown");
             if (host.conn->inventory().at(item->slot) == item) {
@@ -839,7 +842,7 @@ int Gauge(lua_State* L) {
     GaugeValue g = ui_gauge(Impl::of(L).host, type, mark_invisibility);
     switch (type) { // the gauges stock_gauge works out from the clock (the cast bar, the air, memorizing, scribing, a
     case 7: case 8: case 9: case 10: case 26: case 28: case 29: // discipline, the respawn and combat timers), while
-        if (g.value != -1) ui::lua::paint::note(ui::lua::paint::kVolatile); // they show one: one starts with a packet
+        if (g.value != -1) ui::lua::paint::note(ui::lua::paint::kVolatile, "Gauge timer"); // they show one: one starts with a packet
         break;                                                              // or an action
     default: break;
     }
@@ -874,7 +877,7 @@ int GaugeValues(lua_State* L) {
 int PulsingSong(lua_State* L) {
     const auto& host = Impl::of(L).host;
     const auto* song = host.conn && host.in_game ? host.conn->pulsing_song(net::GameConnection::now_ms()) : nullptr;
-    if (song) ui::lua::paint::note(ui::lua::paint::kVolatile); // it stops pulsing with the clock
+    if (song) ui::lua::paint::note(ui::lua::paint::kVolatile, "PulsingSong pulse"); // it stops pulsing with the clock
     if (!song) {
         lua_pushnil(L);
         return 1;
@@ -1400,6 +1403,7 @@ int push_art(Impl& m, lua_State* L, const ChildArt& a) {
     case ChildArt::None: lua_pushboolean(L, false); return 1;
     case ChildArt::Image: push_cell(L, a.cell); return 5;
     case ChildArt::Anim:
+        ui::lua::paint::note(ui::lua::paint::kVolatile, "ChildArt animation"); // (its frames move with the clock)
         if (auto cell = m.host.textures ? m.host.textures->animation(a.anim) : std::nullopt) {
             push_cell(L, *cell);
             return 5;
@@ -1500,7 +1504,7 @@ int GemInfo(lua_State* L) {
     plugin::set_string_field(L, "tooltip", c.tooltip ? c.tooltip->c_str() : ""); // (no new string while unchanged)
     lua_pushinteger(L, c.gem_overlay ? static_cast<lua_Integer>(c.cool_down_left) : 0);
     lua_setfield(L, -2, "left");
-    if (c.gem_overlay) ui::lua::paint::note(ui::lua::paint::kVolatile); // a recast's shading moves with the clock
+    if (c.gem_overlay) ui::lua::paint::note(ui::lua::paint::kVolatile, "GemInfo recast"); // a recast's shading moves with the clock
     set_art_fields(L, push_art(m, L, c.spellicon));
     const std::array<float, 4> t = c.gem_tint.value_or(std::array<float, 4>{1, 1, 1, 1});
     set_number(L, "tintR", t[0]);
@@ -1660,6 +1664,8 @@ int BuffSlot(lua_State* L) {
         lua_pushnil(L);
         return 1;
     }
+    // A countdown under a minute, or the fade under 19 s, moves faster than a kept window's 1 s redraw shows.
+    if (b->fade < 1.0f || (b->ms_left >= 0 && b->ms_left < 60000)) ui::lua::paint::note(ui::lua::paint::kVolatile, "BuffSlot countdown");
     lua_pushinteger(L, b->spell);
     lua_pushinteger(L, b->ms_left);
     if (previous && b->name == std::string_view(previous, previous_size)) lua_pushvalue(L, 6);
@@ -3199,7 +3205,7 @@ int TakeWindowMenu(lua_State* L) {
     bool yes = !h.window_menu.empty() && h.window_menu == luaL_checkstring(L, 1);
     if (yes) {
         h.window_menu.clear();
-        ui::lua::paint::note(ui::lua::paint::kEffect); // (a right click's request: taken on an input's repaint)
+        ui::lua::paint::note(ui::lua::paint::kEffect, "TakeWindowMenu taken"); // (a right click's request: taken on an input's repaint)
     }
     lua_pushboolean(L, yes);
     return 1;
@@ -3208,7 +3214,7 @@ int TakeWindowMenu(lua_State* L) {
 int TakeCloseTopWindow(lua_State* L) {
     const bool took = std::exchange(Impl::of(L).host.close_top_window, false);
     // A press is waiting only on a repaint that draws every window (HudPaintReason::GameRequest); taking it closes one.
-    if (took) ui::lua::paint::note(ui::lua::paint::kEffect);
+    if (took) ui::lua::paint::note(ui::lua::paint::kEffect, "TakeCloseTopWindow taken");
     lua_pushboolean(L, took);
     return 1;
 }
@@ -3868,25 +3874,35 @@ std::optional<ui::lua::paint::Classes> hs_read_classes(std::string_view binding)
         // Volatile while a song pulses or a gem's recast shades it (PulsingSong, GemInfo); the coins on the cursor.
         "PulsingSong", "GemInfo", "CursorCoin",
         // A merchant's parcels: from its packets.
-        "Parcels"};
+        "Parcels",
+        // The connection's models (packets), and the UI's own state changed by input, a command (Hooks::command bumps
+        // the Ui revision) or an hs call that acts: the achievements, the item preview and reward windows, the EQ
+        // menu and the game menus, the group's and pets' gauges, the hot bars' paging and its context (modifiers are
+        // input; combat, the pet and the target come with packets), the chat windows' tabs and their stamp formats,
+        // and the box set being launched (ClientApp::update_box_launch bumps the Game revision when its view changes).
+        "Achievements", "ItemPreview", "RewardSelection", "CascadeMenus", "GameMenus", "GaugeValues", "HotBarPaging",
+        "HotBarContext", "ChatTimestamps", "BoxLaunch",
+        // Volatile while a buff fades or is under a minute (its countdown), a chat tab flashes (BuffSlot, ChatWindows).
+        "BuffSlot", "ChatWindows",
+        // Takes the request: an Effect when there is one (LuaSocialEditRequest).
+        "LuaSocialEditRequest"};
     // hs.ReplaceWindow and hs.CursorAttachment stamp the UI frame, which a kept window's stamps follow
     // (UiApi::window_kept).
-    static constexpr std::string_view kStampReads[] = {"ReplaceWindow", "CursorAttachment"};
-    // The pre-game screens' replacements stamp it too (ScreenReplacements::mark), with no such follow.
-    static constexpr std::string_view kFrameReads[] = {"LoginScreen", "CharacterSelect", "ServerSelect",
-                                                       "CharacterCreate"};
+    // The pre-game screens' replacements stamp through the same (ScreenReplacements::note).
+    static constexpr std::string_view kStampReads[] = {"ReplaceWindow", "CursorAttachment", "LoginScreen",
+                                                       "CharacterSelect", "ServerSelect", "CharacterCreate"};
     // The stock windows' contents and the labels: some show a distance or a location.
     static constexpr std::string_view kMotionReads[] = {
         "Label", "WindowText", "ChildState", "ListInfo", "ListRow", "WindowList", "ChildColor", "ChildTooltip",
-        "ComboInfo", "ChildRect", "WindowClient"};
+        "ComboInfo", "ChildRect", "WindowClient",
+        // Volatile when it is an animation the UI draws (push_art).
+        "ChildArt"};
     for (std::string_view name : kGameReads)
         if (binding == name) return ui::lua::paint::kGame;
     for (std::string_view name : kMotionReads)
         if (binding == name) return static_cast<ui::lua::paint::Classes>(ui::lua::paint::kGame | ui::lua::paint::kMotion);
     for (std::string_view name : kStampReads)
         if (binding == name) return ui::lua::paint::kGame;
-    for (std::string_view name : kFrameReads)
-        if (binding == name) return static_cast<ui::lua::paint::Classes>(ui::lua::paint::kGame | ui::lua::paint::kFrame);
     // Not reads, though they are not in register_functions' kReads: each runs every frame as a window lays out or
     // takes the frame's request, and changes nothing another window reads.
     static constexpr std::string_view kPerFrame[] = {"SizeWindow", "HotBarFlushLayout", "WindowPlaced"};

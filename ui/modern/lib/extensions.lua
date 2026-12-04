@@ -23,7 +23,7 @@ end
 local registered={}
 function E.Used(window,section)
   if not available() then return false end
-  local frame,key=ui.GetTime(),window.."|"..section
+  local frame,key=ui.MemoFrame(),window.."|"..section
   local seen=registered[key]
   if seen and seen.frame==frame then return seen.used end
   local actions=API.extensions.ListActions(window,section,{})
@@ -34,7 +34,7 @@ end
 -- A context is built at most once a frame (both the presenter and its fresh() read it).
 local built={}
 local function once(key,build)
-  local frame=ui.GetTime() -- the frame's time: the same throughout one
+  local frame=ui.MemoFrame()
   local hit=built[key]
   if hit and hit.frame==frame then return hit.context end
   local context=build()

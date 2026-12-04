@@ -1077,6 +1077,7 @@ int lua_managed_frame_take_open(lua_State* L) {
     if (!g_caller_tag.empty() || g_drawing != "Unit Frame Manager") return 0;
     for (auto& [key, frame] : LuaUi::Impl::of(L).managed_frames) {
         if (!std::exchange(frame.open_requested, false)) continue;
+        paint::note(paint::kEffect, "managed_frame_take_open taken");
         lua_pushlstring(L, key.data(), key.size());
         return 1;
     }
@@ -2680,10 +2681,13 @@ void LuaUi::set_kept_listener(std::function<void(std::string_view)> listener) {
     impl_->kept_listener = std::move(listener);
 }
 
-std::vector<std::pair<std::string, std::string>> LuaUi::volatile_windows() const {
+std::vector<std::pair<std::string, std::string>> LuaUi::volatile_windows(bool frame_stamped) const {
     std::vector<std::pair<std::string, std::string>> out;
-    for (const Window& w : impl_->windows)
-        if (w.enabled && !w.failed && !w.paint.volatile_call.empty()) out.emplace_back(w.name, w.paint.volatile_call);
+    for (const Window& w : impl_->windows) {
+        if (!w.enabled || w.failed || w.paint.volatile_call.empty()) continue;
+        const bool every = (w.paint.classes & (paint::kVolatile | paint::kEffect)) != 0;
+        if (every != frame_stamped) out.emplace_back(w.name, w.paint.volatile_call);
+    }
     return out;
 }
 

@@ -12,6 +12,7 @@
 #include "core/ascii_case.h"
 #include "core/character_copy.h"
 #include "core/path_utf8.h"
+#include "core/ui_revision.h"
 #include "core/wipe.h"
 #include "platform/local_time.h"
 
@@ -129,7 +130,10 @@ void ClientApp::start_box_window(std::size_t i, Clock::time_point now) {
 
 void ClientApp::update_box_launch() {
     const auto now = Clock::now();
-    ui_host_.box_launch = box_launcher_.empty() ? nullptr : &box_launch_view_;
+    ui::BoxLaunchView* const launch = box_launcher_.empty() ? nullptr : &box_launch_view_;
+    // hs.BoxLaunch is kept by a cached HUD while its view stands still (lua_ui.cpp hs_read_classes).
+    if (launch != ui_host_.box_launch) core::ui_revision::bump(core::ui_revision::Source::Game);
+    ui_host_.box_launch = launch;
     if (auto act = std::exchange(ui_host_.box_launch_action, std::nullopt))
         box_launch_action(static_cast<ui::BoxLaunchAction>(act->first), act->second);
     for (const auto& [process, code] : box_clients_.poll()) {
@@ -197,6 +201,7 @@ void ClientApp::update_box_launch() {
             else if (w.state == BoxWindowState::Crashed || w.state == BoxWindowState::AtLogin) ++v.failed;
             v.rows.push_back(std::move(r));
         }
+        if (!(v == box_launch_view_)) core::ui_revision::bump(core::ui_revision::Source::Game);
         box_launch_view_ = std::move(v);
     }
     if (auto i = box_launcher_.due(now)) start_box_window(*i, now);

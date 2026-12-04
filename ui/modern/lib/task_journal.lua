@@ -35,7 +35,8 @@ function Q.tasks()
   if cache.frame == frame then return cache.value end
   local revision, selected
   if API.tasks.Revision then revision, selected = API.tasks.Revision() end
-  local now = ui.GetTime and ui.GetTime() or 0
+  -- (whole seconds: a cached HUD keeps the windows that read them, ui.Seconds)
+  local now = ui.Seconds and ui.Seconds() or (ui.GetTime and ui.GetTime() or 0)
   local fresh = cache.frame == -1 or not API.tasks.Revision or revision ~= cache.revision or
     selected ~= cache.selected or now - (cache.time or 0) >= REFRESH or now < (cache.time or 0)
   cache.frame = frame

@@ -758,6 +758,14 @@ public:
                     text += std::format("{}{} ({})", text.empty() ? "" : ", ", window, call);
                 lines.push_back(std::format("Lua windows drawn every refresh ({}): {}", every.size(),
                                             text.empty() ? "none" : text));
+                auto stamped = lua_ui_->volatile_windows(true);
+                std::sort(stamped.begin(), stamped.end());
+                text.clear();
+                for (const auto& [window, call] : stamped)
+                    text += std::format("{}{} ({})", text.empty() ? "" : ", ", window, call);
+                if (!stamped.empty())
+                    lines.push_back(std::format("Lua windows never kept but no bar to a skip, frame stamps ({}): {}",
+                                                stamped.size(), text));
                 std::string drawn, kept;
                 std::size_t drawn_count = 0, kept_count = 0;
                 for (const auto& w : lua_ui_->other_windows()) {

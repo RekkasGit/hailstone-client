@@ -29,7 +29,8 @@ inline constexpr Classes kFrame = 16;
 // The windows' classes so far this draw. Recording is on only around a window's draw (Recording).
 Classes current();
 // For a C++ function whose answer depends on the moment only some of the time (an item's recast while it runs).
-void note(Classes classes);
+// `what` names it for /debug_hudstats when it is the first to make the draw Volatile (Recording::first_volatile).
+void note(Classes classes, const char* what = "(a C++ read)");
 
 class Recording {
 public:

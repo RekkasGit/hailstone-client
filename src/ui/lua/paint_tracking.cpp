@@ -16,13 +16,14 @@ Classes g_mask = kPure;
 int g_begin_floor = -1;
 std::string g_first_volatile; // the first call that made this draw Volatile (Recording::first_volatile)
 
-void mark(Classes classes, lua_State* L, int name_index) {
+void mark(Classes classes, lua_State* L, int name_index, const char* what = "(a C++ read)") {
     if (!g_on) return;
     // (Frame too: what keeps the window from being kept while others draw.)
     if ((classes & (kVolatile | kEffect | kFrame)) && g_first_volatile.empty()) {
         std::size_t n = 0;
         const char* name = L ? lua_tolstring(L, name_index, &n) : nullptr;
-        g_first_volatile.assign(name ? name : "(a C++ read)", name ? n : 12);
+        if (name) g_first_volatile.assign(name, n);
+        else g_first_volatile = what;
     }
     g_mask = static_cast<Classes>(g_mask | classes);
 }
@@ -154,6 +155,9 @@ constexpr std::string_view kPureUi[] = {
     "GetWindowId", "WindowUp", "StateRevision", "Invalidate",
     // The frame number for a cache within one frame: the cached value comes from reads tracked themselves.
     "MemoFrame",
+    // A rect in the window: a move over a window, or out of one, repaints the HUD as input (IsItemHovered). Not
+    // GetMousePos: a move over the world repaints nothing (ImGuiLayer::needs_refresh).
+    "IsMouseHoveringRect",
     // LuaUi's: the window beneath draws inside this one's recording.
     "base_window"};
 
@@ -181,6 +185,13 @@ Classes classify_ui_binding(std::string_view name) {
         return kGame;
     if (name == "GetFrameCount") return kFrame;
     if (name == "DisableWindow") return kEffect;
+    // Whole seconds: a kept window is drawn again within kMaxReplayAge anyway.
+    if (name == "Seconds") return kGame;
+    // Takes the request (an Effect when there is one, lua_managed_frame_take_open).
+    if (name == "managed_frame_take_open") return kGame;
+    // Draws over every window, outside the window's own draw list: not kept, though a refresh the whole HUD skips
+    // keeps it as it is (as kFrame does).
+    if (name == "Foreground") return kFrame;
     return kVolatile; // time, input state, the foreground list, focus, the clipboard, the editor, registrations
 }
 
@@ -193,8 +204,8 @@ void track_ui_state(lua_State* L) {
 
 Classes current() { return g_mask; }
 
-void note(Classes classes) {
-    mark(classes, nullptr, 0);
+void note(Classes classes, const char* what) {
+    mark(classes, nullptr, 0, what);
     if (classes & kEffect) core::ui_revision::bump(core::ui_revision::Source::Ui);
 }
 

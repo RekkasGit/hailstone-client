@@ -176,7 +176,9 @@ TEST_CASE("Paint tracking: the ImGui bindings, os and math.random") {
     CHECK(paint::classify_ui_binding("BeginChild") == paint::kPure);
     CHECK(paint::classify_ui_binding("GetTime") == paint::kVolatile);
     CHECK(paint::classify_ui_binding("GetMousePos") == paint::kVolatile);
-    CHECK(paint::classify_ui_binding("Foreground") == paint::kVolatile);
+    CHECK(paint::classify_ui_binding("Foreground") == paint::kFrame); // (not kept: drawn outside the window)
+    CHECK(paint::classify_ui_binding("IsMouseHoveringRect") == paint::kPure);
+    CHECK(paint::classify_ui_binding("Seconds") == paint::kGame);
     CHECK(paint::classify_ui_binding("GetSetting") == paint::kGame);
     CHECK(paint::classify_ui_binding("SetSetting") == paint::kGame); // (a changed value bumps the Ui revision itself)
     CHECK(paint::classify_ui_binding("GetFrameCount") == paint::kFrame);
@@ -454,7 +456,7 @@ TEST_CASE("Kept windows: the hs reads, the facade's aliases and hs.CanReuseItemR
     CHECK(classes_of("pcall(hs.Label, 1)") == (paint::kGame | paint::kMotion));
     CHECK(classes_of("pcall(hs.Gauge, 1)") == paint::kGame);                 // the player's HP
     CHECK(classes_of("pcall(hs.Gauge, 7)") == paint::kGame); // the cast bar with no cast: Volatile only while one runs
-    CHECK((classes_of("pcall(hs.UI.buffs.Slot, 0)") & paint::kVolatile) != 0); // buff timers
+    CHECK(classes_of("pcall(hs.UI.buffs.Slot, 0)") == paint::kGame); // an empty slot (a countdown under a minute: Volatile)
     const auto ui_before = core::ui_revision::get(Source::Ui);
     CHECK((classes_of("hs.ShowWindow('InventoryWindow', true)") & paint::kEffect) != 0);
     CHECK(core::ui_revision::get(Source::Ui) > ui_before);
@@ -506,7 +508,8 @@ TEST_CASE("Kept windows: the shipped packs' kept windows match a live draw of th
             if (w->SkipRefresh && w->Active) kept.push_back({w->Name, w->DrawList->VtxBuffer, w->DrawList->IdxBuffer});
         const auto stats = lua.paint_stats();
         std::map<std::string, int> reasons;
-        for (const auto& [window, call] : lua.volatile_windows()) ++reasons[call];
+        for (const auto& [window, call] : lua.volatile_windows()) ++reasons[window + ": " + call];
+        for (const auto& [window, call] : lua.volatile_windows(true)) ++reasons["(frame) " + window + ": " + call];
         std::string why;
         for (const auto& [call, count] : reasons) why += " " + call + " x" + std::to_string(count);
         MESSAGE(std::string(pack) << ": " << stats.kept << " Lua windows kept, " << stats.live << " drawn; "

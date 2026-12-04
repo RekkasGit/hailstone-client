@@ -213,6 +213,7 @@ struct BoxLaunchRow {
     bool self = false;    // this window
     bool running = false; // its process runs (this window's: always)
     int launches = 0;
+    bool operator==(const BoxLaunchRow&) const = default;
 };
 
 struct BoxLaunchView {
@@ -223,6 +224,7 @@ struct BoxLaunchView {
     int in_world = 0;
     int failed = 0;   // crashed or back at the login screen
     bool queued = false; // something still waits to start (Stop can go)
+    bool operator==(const BoxLaunchView&) const = default;
 };
 
 // What the launch's buttons ask (hs.BoxLaunchDo); the row is UiHost::box_launch_index.

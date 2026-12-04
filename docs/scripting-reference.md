@@ -1059,6 +1059,7 @@ rectangle (`u0, v0, u1, v1`).
 | CaptureKeyboard | () → — | Keyboard goes to the UI next frame |
 | GetIO | () → {width, height, fps, ctrl, shift, alt, wheel, mouseDX, mouseDY, uiScale, nav_active, nav_visible, typing} | One shared table, its values the frame's. Read-only: a write raises an error |
 | GetTime | () → seconds | On a cached HUD a window that reads it, `GetFrameCount` or `GetIO().fps` is drawn on every refresh (docs/dev-ui.md "Kept windows") |
+| Seconds | () → int | `GetTime` in whole seconds. A cached HUD still keeps a window that reads it (a kept window draws at least once a second): for a refresh or a timeout counted in seconds |
 | GetFrameCount | () → int | the frame number: ImGui's count widened to 64 bits, so it only grows and never wraps |
 | StateRevision | () → int | changes whenever a setting, an option or another script action may have changed what windows read: a cache key that does not make the window drawn every refresh |
 | Invalidate | () → — | Lua state other windows read has changed: every window draws on the next refresh instead of being kept |

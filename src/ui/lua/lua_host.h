@@ -161,8 +161,10 @@ public:
         std::size_t live = 0, kept = 0; // windows drawn and kept on the last drawn frame
     };
     PaintStats paint_stats() const;
-    // Each window drawn on every refresh, and the call that made it so (its last live draw's first Volatile one).
-    std::vector<std::pair<std::string, std::string>> volatile_windows() const;
+    // Each window drawn on every refresh, and the call that made it so (its last live draw's first Volatile one): a
+    // routine refresh with one of them is never skipped. With frame_stamped, those that keep a frame-stamped protocol
+    // instead (paint::kFrame): never kept while others draw, but no bar to a skipped refresh.
+    std::vector<std::pair<std::string, std::string>> volatile_windows(bool frame_stamped = false) const;
 
     lua_State* state() const;
     // Every byte the state has allocated since it was made, freed since or not (it wraps: take differences). Each
