@@ -264,7 +264,7 @@ struct UiHost {
     std::int32_t air = -1, max_air = 0; // the air supply (PlayerMovement; -1 not yet counted) and its maximum
     // A search for the Advanced Inventory (/finditem <text>), until its window takes it (hs.TakeItemSearch).
     std::optional<std::string> item_search;
-        bool body_tint_open = false; // BodyTintWnd (the inventory's Tint button opens it; app/lua_ui_tint.cpp)
+        bool body_tint_open = false; // BodyTintWnd (the inventory's Dye button opens it; app/lua_ui_tint.cpp)
     // The player customization window (PlayerCustomizationWnd, app/lua_ui_customization.cpp): the character library
     // and the model the player is drawn with (the window tries features on it), and the window's camera: -1 while
     // it is closed, else CharSelect_PositionCameraForModel's zoom (100 the face, 0 the whole body).

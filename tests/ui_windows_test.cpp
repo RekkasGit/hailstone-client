@@ -46,6 +46,7 @@
 #include "net/notice_packets.h"
 #include "net/opcodes.h"
 #include "net/pet_packets.h"
+#include "net/player_packets.h"
 #include "net/settings_packets.h"
 #include "net/social_packets.h"
 #include "net/spell_packets.h"
@@ -3640,6 +3641,119 @@ TEST_CASE("Colour picker: a swatch, then Accept answers the caller") {
     CHECK(t.api->click_child("ColorPickerWnd", "CPW_Accept_Button"));
     CHECK(got == 0xfff07f00u);
     CHECK_FALSE(t.api->shown("ColorPickerWnd"));
+}
+
+
+TEST_CASE("Armor dye saves equipped edits with the character's other saved tints") {
+    using namespace std::chrono_literals;
+    test::ScratchDir profile_dir("armor_dye_profile");
+    test::ManualClock clock;
+    auto options = test::quick_options();
+    options.servers_dir = profile_dir.path();
+    options.session.clock = clock.source();
+    test::Rig rig(test::MockConfig::standard(), options);
+    REQUIRE(rig.to_zone());
+
+    auto& conn = rig.conn;
+    REQUIRE(conn.profile());
+    auto profile = *conn.profile();
+    profile.equipment_tint.assign(9, 0);
+    profile.equipment_tint[game::kSlotChest] = 0xff202030u;
+    profile.equipment_tint[game::kSlotArms] = 0xff08090au;
+    conn.set_profile_for_test(profile);
+
+    auto& inventory = net::GameConnectionTestAccess::inventory(conn);
+    for (const auto slot : {net::kSlotHead, net::kSlotChest, net::kSlotLegs}) {
+        REQUIRE(inventory.put(net::ItemSlot::possessions(slot), test::make_item(1000u + static_cast<std::uint32_t>(slot), "Armor", slot)));
+    }
+    auto bag_slot = net::ItemSlot::possessions(net::kSlotGeneral1);
+    auto dye_slot = net::ItemSlot::possessions(net::kSlotGeneral1, 0);
+    auto bag = test::make_item(1003, "Bag", bag_slot.slot);
+    bag.item_class = 1;
+    bag.bag_slots = 4;
+    REQUIRE(inventory.put(bag_slot, bag));
+    auto dye = test::make_item(net::kPrismaticDye, "Prismatic Dye", dye_slot.slot);
+    REQUIRE(inventory.put(dye_slot, dye));
+    REQUIRE(inventory.put(net::ItemSlot::possessions(net::kSlotCursor),
+                          test::make_item(net::kPrismaticDye, "Cursor Dye", net::kSlotCursor, 4)));
+
+    const auto own_id = conn.world().player_id;
+    auto wear = [&](std::uint8_t slot, std::uint32_t tint) {
+        net::WearChange result;
+        result.spawn_id = static_cast<std::uint16_t>(own_id);
+        result.slot = slot;
+        result.tint = tint;
+        conn.receive_zone_packet_for_test(net::encode(result));
+    };
+    wear(game::kSlotHead, 0x00502010u); // The worn item's intrinsic color.
+    wear(game::kSlotChest, profile.equipment_tint[game::kSlotChest]);
+
+    Harness t(rig.game, options);
+    t.host.conn = &conn;
+    constexpr auto window = "BodyTintWnd";
+    t.host.customization_shown = true;
+    REQUIRE(t.api->click_child("InventoryWindow", "IW_Tinting"));
+    CHECK_FALSE(t.api->shown(window));
+    t.host.customization_shown = false;
+    REQUIRE(t.api->click_child("InventoryWindow", "IW_Tinting"));
+    REQUIRE(t.api->shown(window));
+
+    auto brush = [&](const char* swatch) {
+        REQUIRE(t.api->click_child(window, "TINT_CurBrushBtn"));
+        REQUIRE(t.api->click_child("ColorPickerWnd", swatch));
+        REQUIRE(t.api->click_child("ColorPickerWnd", "CPW_Accept_Button"));
+    };
+    brush("CPW_TC0Button");
+    REQUIRE(t.api->click_child(window, "TINT_ChestBtn"));
+    REQUIRE(t.api->click_child(window, "TINT_LegsBtn"));
+    REQUIRE(t.api->click_child(window, "TINT_HandsBtn")); // No gloves equipped.
+    CHECK(t.api->child_text(window, "TINT_ReagentsNeeded") == "Reagents Needed: 2");
+    CHECK(t.api->child_text(window, "TINT_ReagentsLabel") == "Reagents Available: 1");
+    REQUIRE(t.api->click_child(window, "TINT_SaveTint"));
+    CHECK_FALSE(conn.armor_dye_pending()); // Direct clicks still require enough vials.
+    CHECK(t.api->child_text(window, "TINT_ReagentsNeeded") == "Reagents Needed: 2");
+
+    dye.max_stack = 20;
+    dye.stack_count = 2;
+    REQUIRE(inventory.put(dye_slot, dye));
+    REQUIRE(t.api->click_child(window, "TINT_SaveTint"));
+    auto expect_packet = [&](int count, const std::vector<std::uint32_t>& colors) {
+        const auto& packets = rig.server.zone_log;
+        REQUIRE(rig.until([&] {
+            clock.advance(2ms);
+            return test::MockEqServer::count(packets, net::Op::Dye) == count;
+        }));
+        const auto sent = std::find_if(packets.rbegin(), packets.rend(),
+                                      [](const net::AppPacket& p) { return p.opcode == net::to_wire(net::Op::Dye); });
+        REQUIRE(sent != packets.rend());
+        ByteReader data(sent->data);
+        for (const auto tint : colors) CHECK(data.le<std::uint32_t>() == tint);
+        CHECK(data.remaining() == 0);
+    };
+    auto expected = profile.equipment_tint;
+    expected[game::kSlotChest] = 0xfff00000u;
+    expected[game::kSlotLegs] = 0xfff00000u;
+    expect_packet(1, expected);
+
+    // One slot succeeded and the server refused the rest. The wear update confirms only that slot.
+    wear(game::kSlotChest, expected[game::kSlotChest]);
+    CHECK(conn.profile()->equipment_tint[game::kSlotChest] == expected[game::kSlotChest]);
+    CHECK(conn.profile()->equipment_tint[game::kSlotLegs] == 0);
+    CHECK(conn.armor_dye_pending());
+    brush("CPW_TC2Button");
+    REQUIRE(t.api->click_child(window, "TINT_LegsBtn"));
+    REQUIRE(t.api->click_child(window, "TINT_SaveTint"));
+    CHECK(t.api->child_text(window, "TINT_ReagentsNeeded") == "Reagents Needed: 1");
+
+    clock.hold();
+    clock.advance(6s);
+    REQUIRE_FALSE(conn.armor_dye_pending());
+    REQUIRE(t.api->click_child(window, "TINT_SaveTint"));
+    expected[game::kSlotLegs] = 0xff0000f0u;
+    expect_packet(2, expected);
+    wear(game::kSlotLegs, expected[game::kSlotLegs]);
+    CHECK_FALSE(conn.armor_dye_pending());
+    CHECK(conn.profile()->equipment_tint == expected);
 }
 
 TEST_CASE("Options window: the Colors page saves a user colour to the character's chat.ini, not eqclient.ini") {

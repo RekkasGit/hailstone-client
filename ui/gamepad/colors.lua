@@ -137,8 +137,9 @@ local SLOTS = { { "Head", "Head" }, { "Chest", "Chest" }, { "Arms", "Arms" }, { 
 -- A swatch button w x h at the cursor for the child `id`: A or a click is its click.
 local function swatchButton(id, w, h, sub)
   local r, g, b = G.tint(BT, id)
-  local clicked, focused, x0, y0, x1, y1 = T.button("##" .. id, "", w, h, {}, pad)
-  G.swatch(x0 + T.px(8), y0 + T.px(8), x1 - T.px(8), y1 - T.px(8), r, g, b)
+  local enabled = G.enabled(BT, id)
+  local clicked, focused, x0, y0, x1, y1 = T.button("##" .. id, enabled and "" or "Empty", w, h, {}, pad, not enabled)
+  if enabled then G.swatch(x0 + T.px(8), y0 + T.px(8), x1 - T.px(8), y1 - T.px(8), r, g, b) end
   if sub then
     T.font(16)
     T.textIn(x0, y0, x1, y1, sub, (r + g + b) / 3 > 0.55 and { 0, 0, 0, 1 } or { 1, 1, 1, 1 }, 0.5, 0.8)

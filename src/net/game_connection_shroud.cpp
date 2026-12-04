@@ -300,6 +300,7 @@ void GameConnection::apply_shroud_transition(ShroudTransition transition) {
     }
     if (!transition.profile) return;
     apply_spawn(spawn);
+    pending_armor_dye_.reset();
     profile_ = std::move(transition.profile);
     if (std::exchange(shroud_restoring_, false)) {
         shroud_mode_ = ShroudMode::Normal;

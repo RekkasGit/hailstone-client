@@ -59,7 +59,9 @@ local function drawWindow(x, y, w, h, s)
       end
       ui.TableNextColumn()
       local dr, dg, db = K.Tint(WINDOW, dye)
-      if K.Swatch("##" .. dye, dr, dg, db, rowH - 4 * s, s,
+      if API.windows.ChildState(WINDOW, dye) == false then
+        K.Caption("Empty")
+      elseif K.Swatch("##" .. dye, dr, dg, db, rowH - 4 * s, s,
           { width = ui.GetContentRegionAvail(), tooltip = "Its new dye (" .. K.Hex(dr, dg, db) .. "); click to paint it with the brush" }) then
         API.windows.ClickChild(WINDOW, dye, "left")
       end
