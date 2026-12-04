@@ -3854,7 +3854,8 @@ std::string_view hs_binding(std::string_view path) {
 
 // The hs calls a window may be kept with (ui/lua/window_replay.h): side-effect free reads of state that changes only
 // through a game packet, a packet sent, a chat line, a script's action or (kMotion) a spawn's movement; their
-// answers move with the clock only in whole seconds, which the windows' one-second redraw (kMaxReplayAge) covers.
+// answers move with the clock only in whole seconds, which the windows' redraw every 1 to 1.5 s (kMaxReplayAge)
+// covers.
 // hs.Item and the slot readers mark themselves Volatile while a recast shades the slot (set_item_cool_down).
 // Everything not listed is Volatile, the old every-refresh drawing.
 std::optional<ui::lua::paint::Classes> hs_read_classes(std::string_view binding) {

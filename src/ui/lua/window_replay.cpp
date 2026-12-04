@@ -65,7 +65,16 @@ bool paint_inputs_changed(const PaintRecord& record, const PaintRevisions& now, 
             if ((areas & kBits[i]) && record.revisions.game[i] != now.game[i]) return true;
     }
     if ((record.classes & paint::kMotion) && record.revisions.motion != now.motion) return true;
-    return t - record.drawn >= kMaxReplayAge;
+    return t - record.drawn >= record.max_age;
+}
+
+std::chrono::milliseconds replay_age_for(std::string_view name) {
+    std::uint32_t h = 2166136261u; // FNV-1a: no std::hash, which differs between standard libraries
+    for (const char c : name) {
+        h ^= static_cast<std::uint8_t>(c);
+        h *= 16777619u;
+    }
+    return kMaxReplayAge + std::chrono::milliseconds(h % static_cast<std::uint32_t>(kReplayAgeSpread.count() + 1));
 }
 
 int begin_live_draw() {

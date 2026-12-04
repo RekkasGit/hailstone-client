@@ -281,7 +281,9 @@ wrapped when they are registered, and each call adds its class to the drawing wi
 - A kept window draws again anyway when it is hovered, holds the active item, is being moved or holds the
   gamepad's navigation cursor; when a popup, menu or tooltip was up in it, or another window began the same ImGui
   window; when the display or the font atlas changed (`AtlasSignature`); when a texture id it drew was freed; and at
-  least once a second (`kMaxReplayAge`), which bounds what no classification catches: Lua state another window or a
+  least every 1 to 1.5 seconds (`kMaxReplayAge` plus a share of `kReplayAgeSpread` by the window's name, so the
+  windows one repaint drew together do not all draw again on one later refresh), which bounds what no classification
+  catches: Lua state another window or a
   callback changed, a C++ answer that moves with the clock and is not marked.
 - The font bakes a kept window uses are marked used (`keep_font_bakes`), so a live window's new glyphs do not take
   their space. If the atlas changes under a kept window anyway, the next frame repaints at once with every window

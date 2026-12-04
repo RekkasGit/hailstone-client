@@ -241,6 +241,27 @@ TEST_CASE("Kept windows: what a window's inputs say") {
     }
 }
 
+TEST_CASE("Kept windows: each window's safety redraw has its own limit, spread by its name") {
+    using namespace std::chrono_literals;
+    std::map<long long, int> limits;
+    for (const char* name : {"Player", "Target", "Group", "Buffs", "Songs", "Chat 1", "Hotbuttons", "Hotbuttons 2",
+                             "Inventory", "Map", "Minimap", "Pet"}) {
+        const auto age = ui::lua::replay_age_for(name);
+        CHECK(age >= ui::lua::kMaxReplayAge);
+        CHECK(age <= ui::lua::kMaxReplayAge + ui::lua::kReplayAgeSpread);
+        CHECK(age == ui::lua::replay_age_for(name)); // the same every time
+        ++limits[age.count()];
+    }
+    CHECK(limits.size() >= 10); // (spread: not all on one refresh)
+    ui::lua::PaintRecord r;
+    r.recorded = r.captured = true;
+    r.classes = paint::kPure;
+    r.drawn = ui::lua::PaintClock::time_point{} + 10s;
+    r.max_age = 1300ms;
+    CHECK_FALSE(ui::lua::paint_inputs_changed(r, r.revisions, r.drawn + 1200ms));
+    CHECK(ui::lua::paint_inputs_changed(r, r.revisions, r.drawn + 1300ms));
+}
+
 TEST_CASE("Kept windows: a window that read nothing changing keeps its ImGui windows and children as drawn") {
     ReplayRig rig(kTwoWindows);
     rig.frame(false);
@@ -352,7 +373,8 @@ end)
     rig.frame(true);
     const auto now = std::chrono::steady_clock::now();
     CHECK_FALSE(rig.lua->paint_needed(now));
-    CHECK(rig.lua->paint_needed(now + ui::lua::kMaxReplayAge + std::chrono::milliseconds(1)));
+    // (its own limit: kMaxReplayAge plus its share of the spread)
+    CHECK(rig.lua->paint_needed(now + ui::lua::kMaxReplayAge + ui::lua::kReplayAgeSpread + std::chrono::milliseconds(1)));
     core::ui_revision::bump(Source::Ui);
     CHECK(rig.lua->paint_needed(now));
     rig.frame(true);

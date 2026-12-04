@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <iterator>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <imgui.h>
@@ -29,8 +30,14 @@ struct PaintRevisions {
 };
 
 // A window that may be kept still draws at least this often: what it read but no classification caught (a Lua
-// table another window changes, a value that changes with the clock and was not marked) is never older than this.
+// table another window changes, a value that changes with the clock and was not marked) is never older than this
+// plus its share of kReplayAgeSpread. Each window has its own limit (replay_age_for, PaintRecord::max_age): the
+// windows a repaint drew together (after a click, a command) reach theirs on different refreshes, not all on one,
+// which would draw nearly the whole HUD in one frame once a second.
 inline constexpr std::chrono::milliseconds kMaxReplayAge{1000};
+inline constexpr std::chrono::milliseconds kReplayAgeSpread{500};
+// kMaxReplayAge plus 0 .. kReplayAgeSpread by the window's name: the same on every run and every platform.
+std::chrono::milliseconds replay_age_for(std::string_view name);
 
 // The font atlas's texture and packing: a kept draw list's glyph coordinates hold only while it is the same.
 struct AtlasSignature {
@@ -47,6 +54,7 @@ struct PaintRecord {
     bool captured = false;                     // its ImGui windows can be kept as drawn
     PaintRevisions revisions;                  // as the last live draw began
     PaintClock::time_point drawn{};
+    std::chrono::milliseconds max_age = kMaxReplayAge; // the window's own (replay_age_for)
     std::uint64_t texture_removals = 0;
     AtlasSignature atlas;
     int font_frame = 0; // the atlas builder's frame of the live draw (keep_font_bakes)

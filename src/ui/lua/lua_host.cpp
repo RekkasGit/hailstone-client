@@ -1221,6 +1221,7 @@ int lua_window(lua_State* L) {
     w.draw_ref = ref;
     w.enabled = ui.saved_enabled(name) && ui.saved_enabled(name, tag);
     w.managed_frame_settings = managed_settings;
+    w.paint.max_age = replay_age_for(name); // (spread: the windows' safety redraws fall on different refreshes)
     ui.windows.push_back(std::move(w));
     ui.window_coverage_dirty = true;
     return 0;
