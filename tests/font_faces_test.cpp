@@ -138,6 +138,40 @@ TEST_CASE("UI fonts: the shipped Roboto is MacroQuest's RobotoRegular, with Font
     CHECK(none.Fonts.Size == 0);
 }
 
+TEST_CASE("UI fonts: FontAwesome's icons merge into the UI's own face, replacing none of its glyphs") {
+    // MQ scripts draw icons.FA_LOCK in their window's font, the default one: the player's face, here Roboto Bold.
+    const std::string dir = HAILSTONE_CLIENT_FONTS_DIR;
+    const ImFontConfig cfg = detail::ui_font_config();
+    ImFontAtlas atlas, plain;
+    ImFont* face = atlas.AddFontFromFileTTF((dir + "/Roboto-Bold.ttf").c_str(), 18.0f, &cfg);
+    ImFont* alone = plain.AddFontFromFileTTF((dir + "/Roboto-Bold.ttf").c_str(), 18.0f, &cfg);
+    REQUIRE(face);
+    REQUIRE(alone);
+    CHECK(detail::merge_icons(atlas, dir, 18.0f));
+    CHECK(atlas.Fonts.Size == 1); // merged into the face, not a font of its own
+    REQUIRE(detail::build_ui_font_atlas(atlas));
+    REQUIRE(detail::build_ui_font_atlas(plain));
+    ImFontBaked* baked = face->GetFontBaked(18.0f);
+    ImFontBaked* plain_baked = alone->GetFontBaked(18.0f);
+    REQUIRE(baked);
+    REQUIRE(plain_baked);
+    CHECK(baked->FindGlyphNoFallback(0xf023)); // FA_LOCK
+    CHECK(baked->FindGlyphNoFallback(0xf09c)); // FA_UNLOCK
+    CHECK_FALSE(plain_baked->FindGlyphNoFallback(0xf023));
+    for (ImWchar c : {ImWchar('A'), ImWchar('g'), ImWchar(' '), ImWchar('0')}) {
+        const ImFontGlyph* g = baked->FindGlyphNoFallback(c);
+        const ImFontGlyph* p = plain_baked->FindGlyphNoFallback(c);
+        REQUIRE(g);
+        REQUIRE(p);
+        CHECK(g->AdvanceX == p->AdvanceX);
+    }
+    // No icon file: nothing merged.
+    ImFontAtlas none;
+    none.AddFontFromFileTTF((dir + "/Roboto-Bold.ttf").c_str(), 18.0f, &cfg);
+    CHECK_FALSE(detail::merge_icons(none, HAILSTONE_TEST_DATA_DIR, 18.0f));
+    CHECK_FALSE(detail::merge_icons(none, {}, 18.0f));
+}
+
 TEST_CASE("UI fonts: installed regular and bold faces retain their typographic chat glyphs") {
     const auto faces = scan_font_faces(system_font_dirs());
     FontFiles files;

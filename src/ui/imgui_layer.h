@@ -36,6 +36,10 @@ bool build_ui_font_atlas(ImFontAtlas& atlas);
 inline constexpr char kRobotoFontName[] = "RobotoRegular";
 inline constexpr char kRobotoLargeFontName[] = "RobotoRegular (Large)";
 void add_bundled_fonts(ImFontAtlas& atlas, const std::filesystem::path& dir, float scale);
+// FontAwesome 4.7's icons (dir/fontawesome-webfont.ttf) merged into the font the atlas added last, a `font_px` one, at
+// MacroQuest's size for them (14 px to 16). Only code points it lacks: none of the font's own glyph is replaced. False
+// when the file is missing or does not load.
+bool merge_icons(ImFontAtlas& atlas, const std::filesystem::path& dir, float font_px);
 
 // The current context's queued input events want a fresh cached HUD (ImGuiLayer::needs_refresh): any event but a
 // mouse move, and a mouse move over a window or while the UI holds the mouse. Mouse moves under mouse look are the

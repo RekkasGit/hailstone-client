@@ -256,7 +256,7 @@ Lua 5.5 state and runs as a coroutine resumed once a frame; `mq.delay` yields to
 | `mq.luaDir`, `mq.configDir` | |
 | `mq.ExtractLinks(text)`, `mq.ParseItemLink(link)`, `mq.StripTextLinks(text)`, `mq.LinkTypes` | the chat links in a line (an event's with `keepLinks`); see "Chat links" below |
 | `mq.CreateTexture(file)` | a picture for `ImGui.Image` / `ImageButton`: `{fileName, size = {x, y}, GetTextureID()}`, nil when it cannot be read. A file in the script's folders ("Databases and files"), else a relative name in the game folder |
-| `require('mq/icons')` | MacroQuest's icon names (`icons.FA_LOCK`): the icon's character as text. The `FA_` ones are in the client's fonts (Font Awesome 4.7); the `MD_` ones (Material Design) are not, and show as a missing glyph |
+| `require('mq/icons')` | MacroQuest's icon names (`icons.FA_LOCK`): the icon's character as text. The `FA_` ones draw in any window: Font Awesome 4.7 is merged into the UI's own face, the default font, as MacroQuest merges it into its own; the `MD_` ones (Material Design) are not shipped, and show as a missing glyph |
 | `debug.getinfo([thread,] level \| fn [, what])`, `debug.traceback(...)` | only where code is: the `S`, `l`, `n`, `u`, `t` and `r` fields, never `f` or `L`. Source names have `\` between folders on every system, as MQ's scripts split them |
 | `mq.addon(name)` | the version of the add-on of that name (a script or a plugin) that runs now, `""` for one put in by hand, or nil (docs/addons.md "Dependencies") |
 | `print(...)`, `printf(fmt, ...)` | the chat window |
@@ -1123,7 +1123,8 @@ repaints at once. What follows from that:
 
 #### Fonts
 
-Besides `ImGui::GetFont()`, the UI's own face, a plugin drawing with the client's Dear ImGui can push:
+Besides `ImGui::GetFont()`, the UI's own face (with FontAwesome 4.7's icons merged in too, as in MacroQuest's default
+font), a plugin drawing with the client's Dear ImGui can push:
 
 - **"RobotoRegular"** (16 px) and **"RobotoRegular (Large)"** (22 px): the names MacroQuest gives its default and
   large fonts, found by name in `ImGui::GetIO().Fonts->Fonts` (`GetDebugName()`). Both are Roboto 3.016 with
