@@ -232,7 +232,10 @@ Lua 5.5 state and runs as a coroutine resumed once a frame; `mq.delay` yields to
   refused with a chat line, so code that cannot read files cannot run the data folder's other files as chat. A file
   already running is not run inside itself, and one `/loadcfg` runs at most 1000 lines in all, its nested files'
   included.
-- **Memory.** 256 MB a script; past it, "not enough memory".
+- **Memory.** 256 MB a script; past it, "not enough memory". A script's state runs Lua's generational collector, as the
+  UI packs' does, with Lua's own thresholds, and TLO values (`mq.TLO`'s, `mq.getAllSpawns`' spawns) have no finalizer,
+  so the garbage of a script that polls goes as it is made. Before, a script reading 750 spawns' names each second
+  under the incremental collector, with a finalizer on each TLO value, grew its heap until it hit the limit.
 - **No finalizers.** `setmetatable` refuses `__gc` (finalizers cannot be stopped); an `mq.TLO` value's metatable is
   locked (`getmetatable` gives `"mq.TLO"`).
 

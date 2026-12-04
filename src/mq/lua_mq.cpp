@@ -14,6 +14,7 @@
 #include <map>
 #include <sstream>
 #include <system_error>
+#include <type_traits>
 #include <utility>
 
 #include <imgui.h>
@@ -209,49 +210,92 @@ void need(lua_State* L, std::uint32_t cap, const char* what) { need_caps(L, cap,
 
 // ---------------------------------------------------------------- mq.TLO values
 
-struct TloRef {
-    enum class Kind : std::uint8_t { Tlo, Member, Value } kind = Kind::Tlo;
-    std::string name;
-    Value base;
-    // Keep the policy identity of a resolved member or indexed result across server rule changes.
-    std::string lookup_root;
+// A TLO value as a script holds it (mq.TLO.Me, its .Name, a (...) call, a spawn of mq.getAllSpawns): a lookup still to
+// make, or a value made. Plain data only, so the userdata needs no finalizer: one with a __gc waits a whole collection
+// cycle after it dies before its memory goes, which a script that reads TLOs every few frames turns into a heap a few
+// times what it keeps, and an emergency collection (at the memory limit) frees none. Its texts are the userdata's user
+// values instead, Lua strings the script's heap holds and counts (nil when empty): kUvName the TLO's or member's name,
+// kUvBase the base value's text (Value::s), kUvRoot the root TLO whose policy a resolved member or an indexed result
+// keeps (the server's TLO rules, checked again at each read).
+enum class TloKind : std::uint8_t { Tlo, Member, Value };
+struct TloData {
+    TloKind kind = TloKind::Tlo;
+    Value::Kind base_kind = Value::Kind::Nil; // the base value, but for its text
+    bool b = false;
+    std::int64_t i = 0;
+    double f = 0;
+    const Type* type = nullptr;
 };
-
-std::string_view root_name(const TloRef& r) { return r.kind == TloRef::Kind::Tlo ? r.name : r.lookup_root; }
+static_assert(std::is_trivially_destructible_v<TloData> && std::is_trivially_copyable_v<TloData>);
+constexpr int kUvName = 1, kUvBase = 2, kUvRoot = 3, kTloUserValues = 3;
 
 constexpr const char* kTloMeta = "hailstone.mq.tlo";
 
-// A TLO value is pushed in two steps, as Lua is built as C and an error (a failed allocation too) longjmps past the
-// C++ objects of the frames it leaves: ref_slot pushes the metatable and the value's memory, which may raise while no
-// TloRef or Value exists yet; ref_fill builds the TloRef there and sets the metatable, which cannot raise.
-void* ref_slot(lua_State* L) {
-    luaL_getmetatable(L, kTloMeta);
-    return lua_newuserdatauv(L, sizeof(TloRef), 0);
-}
+TloData data_of(const Value& v, TloKind kind) { return {kind, v.kind, v.b, v.i, v.f, v.type}; }
 
-void ref_fill(lua_State* L, void* mem, TloRef&& ref) {
-    new (mem) TloRef(std::move(ref));
-    lua_rotate(L, -2, 1); // the value, then its metatable
-    lua_setmetatable(L, -2);
-}
-
-void push_ref(lua_State* L, TloRef::Kind kind, const char* name) {
-    void* mem = ref_slot(L);
-    ref_fill(L, mem, TloRef{kind, name ? name : "", {}, {}});
-}
-
-TloRef& check_ref(lua_State* L, int i) { return *static_cast<TloRef*>(luaL_checkudata(L, i, kTloMeta)); }
-
-Value resolve(lua_State* L, const TloRef& r, std::string_view index) {
-    need(L, plugin::kCapRead, "mq.TLO");
-    const Context& ctx = ctx_of(L);
-    if (!r.lookup_root.empty() && !reg_of(L).allow_tlo(ctx, r.lookup_root)) return Value::nil();
-    switch (r.kind) {
-    case TloRef::Kind::Tlo: return reg_of(L).tlo(ctx, r.name, index);
-    case TloRef::Kind::Member: return reg_of(L).member(ctx, r.base, r.name, index);
-    case TloRef::Kind::Value: return r.base;
+// Pushes a new TLO value of `d`. `text`, its base value's text, is pushed first, before anything else may run (a
+// collection step), so it may be the Script's scratch string; `name` is the stack index (absolute) of its name, a Lua
+// string, and `from` that of the TLO value whose root it keeps (0: none). May raise (a failed allocation): no C++
+// object with memory of its own may be alive across it.
+void push_tlo(lua_State* L, const TloData& d, std::string_view text, int name, int from) {
+    const bool has_text = !text.empty();
+    if (has_text) lua_pushlstring(L, text.data(), text.size());
+    *static_cast<TloData*>(lua_newuserdatauv(L, sizeof(TloData), kTloUserValues)) = d;
+    luaL_setmetatable(L, kTloMeta);
+    if (has_text) {
+        lua_rotate(L, -2, 1);
+        lua_setiuservalue(L, -2, kUvBase);
     }
-    return Value::nil();
+    if (name) {
+        lua_pushvalue(L, name);
+        lua_setiuservalue(L, -2, kUvName);
+    }
+    if (from) {
+        const auto& src = *static_cast<const TloData*>(lua_touserdata(L, from));
+        lua_getiuservalue(L, from, src.kind == TloKind::Tlo ? kUvName : kUvRoot);
+        lua_setiuservalue(L, -2, kUvRoot);
+    }
+}
+
+const TloData& check_tlo(lua_State* L, int i) {
+    return *static_cast<const TloData*>(luaL_checkudata(L, i, kTloMeta));
+}
+
+// The value of the TLO value at stack index `i` (absolute), looked up now when it is a lookup. need() raises before any
+// C++ object exists; nothing after it raises. The texts are read in place: the TLO value holds them.
+Value resolve(lua_State* L, int i, std::string_view index) {
+    need(L, plugin::kCapRead, "mq.TLO");
+    const TloData& d = *static_cast<const TloData*>(lua_touserdata(L, i));
+    lua_getiuservalue(L, i, kUvName);
+    lua_getiuservalue(L, i, kUvBase);
+    lua_getiuservalue(L, i, kUvRoot);
+    auto text = [L](int at) {
+        std::size_t n = 0;
+        const char* p = lua_tolstring(L, at, &n); // (a string or nil: nothing converted, nothing allocated)
+        return p ? std::string_view(p, n) : std::string_view();
+    };
+    const std::string_view name = text(-3), base_text = text(-2), root = text(-1);
+    auto base = [&] {
+        Value v;
+        v.kind = d.base_kind;
+        v.b = d.b;
+        v.i = d.i;
+        v.f = d.f;
+        v.s = std::string(base_text);
+        v.type = d.type;
+        return v;
+    };
+    const Context& ctx = ctx_of(L);
+    Value out;
+    if (root.empty() || reg_of(L).allow_tlo(ctx, root)) {
+        switch (d.kind) {
+        case TloKind::Tlo: out = reg_of(L).tlo(ctx, name, index); break;
+        case TloKind::Member: out = reg_of(L).member(ctx, base(), name, index); break;
+        case TloKind::Value: out = base(); break;
+        }
+    }
+    lua_pop(L, 3);
+    return out;
 }
 
 // A value's plain form (Registry::plain) for push_plain, its text in the Script's scratch string: made before
@@ -296,47 +340,52 @@ void push_index_text(lua_State* L, int first, int last) {
     luaL_pushresult(&b);
 }
 
-int tlo_gc(lua_State* L) {
-    check_ref(L, 1).~TloRef();
-    return 0;
-}
-
-// (Each pushes once its C++ objects are gone or moved into what was pushed: ref_slot, plain_of, the scratch string.
-// resolve raises only before it makes a Value.)
+// (Each pushes once its C++ objects are gone: the base value's text is moved into the Script's scratch string, which
+// push_tlo reads first.)
 int tlo_index(lua_State* L) {
-    TloRef& r = check_ref(L, 1);
+    check_tlo(L, 1);
     if (lua_type(L, 2) != LUA_TSTRING) {
         lua_pushnil(L);
         return 1;
     }
-    void* mem = ref_slot(L);
-    Value base = resolve(L, r, {});
-    ref_fill(L, mem, TloRef{TloRef::Kind::Member, lua_tostring(L, 2), std::move(base), std::string(root_name(r))});
+    Script& s = Script::of(L);
+    TloData d;
+    {
+        Value base = resolve(L, 1, {});
+        d = data_of(base, TloKind::Member);
+        s.scratch = std::move(base.s);
+    }
+    push_tlo(L, d, s.scratch, 2, 1);
     return 1;
 }
 
 int tlo_call(lua_State* L) {
-    const TloRef& r = check_ref(L, 1);
+    check_tlo(L, 1);
     need(L, plugin::kCapRead, "mq.TLO");
     int top = lua_gettop(L);
     if (top < 2) {
-        const Plain p = plain_of(L, resolve(L, r, {}));
+        const Plain p = plain_of(L, resolve(L, 1, {}));
         push_plain(L, p);
         return 1;
     }
     push_index_text(L, 2, top);
     std::size_t n = 0;
     const char* index = lua_tolstring(L, -1, &n);
-    void* mem = ref_slot(L);
-    Value v = resolve(L, r, std::string_view(index, n));
-    ref_fill(L, mem, TloRef{TloRef::Kind::Value, {}, std::move(v), std::string(root_name(r))});
+    Script& s = Script::of(L);
+    TloData d;
+    {
+        Value v = resolve(L, 1, std::string_view(index, n));
+        d = data_of(v, TloKind::Value);
+        s.scratch = std::move(v.s);
+    }
+    push_tlo(L, d, s.scratch, 0, 1);
     return 1;
 }
 
 int tlo_tostring(lua_State* L) {
-    TloRef& r = check_ref(L, 1);
+    check_tlo(L, 1);
     Script& s = Script::of(L);
-    s.scratch = reg_of(L).text(ctx_of(L), resolve(L, r, {}));
+    s.scratch = reg_of(L).text(ctx_of(L), resolve(L, 1, {}));
     lua_pushlstring(L, s.scratch.data(), s.scratch.size());
     return 1;
 }
@@ -344,7 +393,7 @@ int tlo_tostring(lua_State* L) {
 // An operand's plain value: a TLO value's, or the Lua value itself.
 void push_operand(lua_State* L, int i) {
     if (luaL_testudata(L, i, kTloMeta)) {
-        const Plain p = plain_of(L, resolve(L, *static_cast<TloRef*>(lua_touserdata(L, i)), {}));
+        const Plain p = plain_of(L, resolve(L, i, {}));
         push_plain(L, p);
     } else {
         lua_pushvalue(L, i);
@@ -355,7 +404,7 @@ int tlo_concat(lua_State* L) {
     Script& s = Script::of(L);
     for (int i = 1; i <= 2; ++i) {
         if (luaL_testudata(L, i, kTloMeta)) {
-            s.scratch = reg_of(L).text(ctx_of(L), resolve(L, *static_cast<TloRef*>(lua_touserdata(L, i)), {}));
+            s.scratch = reg_of(L).text(ctx_of(L), resolve(L, i, {}));
             lua_pushlstring(L, s.scratch.data(), s.scratch.size());
         } else {
             luaL_tolstring(L, i, nullptr);
@@ -384,7 +433,7 @@ int tlo_root_index(lua_State* L) {
         lua_pushnil(L);
         return 1;
     }
-    push_ref(L, TloRef::Kind::Tlo, lua_tostring(L, 2));
+    push_tlo(L, TloData{}, {}, 2, 0);
     return 1;
 }
 
@@ -915,8 +964,7 @@ int l_get_all_spawns(lua_State* L) {
     std::sort(ids.begin(), ids.end());
     lua_Integer n = 0;
     for (auto id : ids) {
-        void* mem = ref_slot(L);
-        ref_fill(L, mem, TloRef{TloRef::Kind::Value, {}, Value::object(spawn, id), {}});
+        push_tlo(L, data_of(Value::object(spawn, id), TloKind::Value), {}, 0, 0);
         lua_rawseti(L, -2, ++n);
     }
     return 1;
@@ -1994,6 +2042,12 @@ bool ScriptHost::Impl::open_state(Script& sc, std::string& why) {
     }
     lua_State* L = sc.L;
     *static_cast<Script**>(lua_getextraspace(L)) = &sc;
+    // Lua's generational collector, as the UI packs' (ui/lua/lua_host.cpp): a script that polls makes garbage that dies
+    // young (TLO values, spawn lists, the strings TLO reads give) over a heap that stays, which the minor collections
+    // free as it allocates. Lua's own thresholds for its major collections (minormajor), not the packs': those leave the
+    // majors to their host, timed between windows, and nothing times a script's; a script's heap is its own and small,
+    // and a major runs in the script's slice. collectgarbage('incremental') still turns it back for that script.
+    lua_gc(L, LUA_GCGEN);
     // Only a note: the host reads script tables raw and lifts the memory limit outside ScriptRun, so nothing should
     // raise outside a protected call; when something does, Lua still aborts once this returns.
     lua_atpanic(L, [](lua_State* S) -> int {
@@ -2066,13 +2120,13 @@ bool ScriptHost::Impl::open_state(Script& sc, std::string& why) {
 
     luaL_newmetatable(L, kTloMeta);
     for (auto [n, fn] : std::initializer_list<std::pair<const char*, lua_CFunction>>{
-             {"__gc", tlo_gc}, {"__index", tlo_index}, {"__call", tlo_call}, {"__tostring", tlo_tostring},
+             {"__index", tlo_index}, {"__call", tlo_call}, {"__tostring", tlo_tostring},
              {"__concat", tlo_concat}, {"__eq", tlo_eq}, {"__lt", tlo_lt}, {"__le", tlo_le}}) {
         lua_pushcfunction(L, fn);
         lua_setfield(L, -2, n);
     }
-    // Locked: every TLO value is marked for finalization when it is made, and Lua looks __gc up only when it
-    // collects one, so a script that could reach this table could swap in a finalizer of its own.
+    // Locked: no __gc (TloData), and a script that could reach this table could give every TLO value made after a
+    // finalizer of its own, or another __index.
     lua_pushliteral(L, "mq.TLO");
     lua_setfield(L, -2, "__metatable");
     lua_pop(L, 1);

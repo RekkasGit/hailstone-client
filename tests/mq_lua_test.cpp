@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -1920,6 +1921,55 @@ TEST_CASE("MQ Lua: a script left in scripts/ itself moves into scripts/lua/ when
     CHECK_FALSE(fs::exists(h.world.dir / "oldone.lua"));
     CHECK(fs::exists(h.config_dir / "init.lua"));
     CHECK_FALSE(fs::exists(h.lua_dir / "config"));
+}
+
+TEST_CASE("MQ Lua: a script that polls TLOs and spawns keeps a level heap; scripts start generational") {
+    Host h;
+    for (std::uint32_t id = 100; id < 850; ++id) // 750: where veeshan.lua ran out of memory
+        h.world.add(id, "a_mob" + std::to_string(id), true, 10, {static_cast<float>(id), 0, 0});
+    // veeshan.lua's polling: the zone each tick, every spawn's type and names, an inventory slot and an item search,
+    // the buffs; many times over. TLO values have no finalizer (TloData), so each goes in the cycle it dies.
+    const std::string poll = R"(
+local mq = require('mq')
+local peak, early, npcs = 0, 0, 0
+for iter = 1, 600 do
+    local zone = mq.TLO.Zone.ShortName()
+    npcs = 0
+    for _, sp in ipairs(mq.getAllSpawns()) do
+        if sp.Type() == 'NPC' and sp.Name() and sp.CleanName() then npcs = npcs + 1 end
+    end
+    local charm = mq.TLO.Me.Inventory('charm')()
+    local found = mq.TLO.FindItem('Gem')()
+    for i = 1, 20 do local b = mq.TLO.Me.Buff(i)() end
+    local kb = collectgarbage('count')
+    if kb > peak then peak = kb end
+    if iter == 150 then early = peak end
+    if iter % 10 == 0 then mq.delay(0) end
+end
+print(string.format('heap %s %d %d %d', MODE, npcs, math.floor(early), math.floor(peak)))
+)";
+    h.write("gen.lua", "print('mode', collectgarbage('generational'))\nMODE = 'gen'\n" + poll);
+    h.write("inc.lua", "collectgarbage('incremental')\nMODE = 'inc'\n" + poll);
+    for (const char* name : {"gen", "inc"}) {
+        REQUIRE(h.scripts->run(name, {}));
+        for (int i = 0; i < 100000 && h.scripts->running(name); ++i) h.pulses(1);
+        CHECK_FALSE(h.scripts->running(name));
+    }
+    CHECK(h.printed_line("mode generational")); // collectgarbage(mode) gives the mode it leaves
+    for (const char* mode : {"gen", "inc"}) {
+        int npcs = -1, early = 0, peak = 0;
+        for (const auto& l : h.printed) {
+            char m[8] = {};
+            if (std::sscanf(l.c_str(), "heap %7s %d %d %d", m, &npcs, &early, &peak) == 4 && std::string(m) == mode) break;
+            npcs = -1;
+        }
+        INFO(std::string(mode) << ": early " << early << " KB, peak " << peak << " KB");
+        REQUIRE(npcs >= 750); // ours, and the test world's own
+        // Level, not climbing: after the first quarter the heap grows little, in either collector.
+        CHECK(peak <= early + early / 2 + 512);
+        CHECK(peak < 32 * 1024);
+        MESSAGE(std::string(mode) << ": heap after 150 polls " << early << " KB, peak over 600 " << peak << " KB");
+    }
 }
 
 TEST_CASE("MQ Lua: every script keeps its settings in a folder of its own") {
