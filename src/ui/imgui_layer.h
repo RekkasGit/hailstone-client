@@ -36,9 +36,11 @@ bool build_ui_font_atlas(ImFontAtlas& atlas);
 inline constexpr char kRobotoFontName[] = "RobotoRegular";
 inline constexpr char kRobotoLargeFontName[] = "RobotoRegular (Large)";
 void add_bundled_fonts(ImFontAtlas& atlas, const std::filesystem::path& dir, float scale);
-// FontAwesome 4.7's icons (dir/fontawesome-webfont.ttf) merged into the font the atlas added last, a `font_px` one, at
-// MacroQuest's size for them (14 px to 16). Only code points it lacks: none of the font's own glyph is replaced. False
-// when the file is missing or does not load.
+// MacroQuest's icon fonts merged into the font the atlas added last, a `font_px` one, at MacroQuest's sizes for them
+// (ConfigureDefaultFont): FontAwesome 4.7's (dir/fontawesome-webfont.ttf, 14 px to 16) and Google's Material Icons
+// (dir/MaterialIcons-Regular.ttf, Apache-2.0, shipped as a file of its own: THIRD_PARTY.md), the icons.MD_* scripts
+// draw. Only code points the font lacks: none of its own glyph is replaced. Each is merged when its file is there;
+// false when FontAwesome's is missing or does not load.
 bool merge_icons(ImFontAtlas& atlas, const std::filesystem::path& dir, float font_px);
 
 // The current context's queued input events want a fresh cached HUD (ImGuiLayer::needs_refresh): any event but a

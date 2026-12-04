@@ -123,6 +123,7 @@ TEST_CASE("UI fonts: the shipped Roboto is MacroQuest's RobotoRegular, with Font
         CHECK(baked->FindGlyphNoFallback('A'));
         CHECK(baked->FindGlyphNoFallback(0xf14c)); // E3's FAExternalLinkSquare
         CHECK(baked->FindGlyphNoFallback(0xf013)); // FontAwesome's cog
+        CHECK(baked->FindGlyphNoFallback(0xe5d1)); // Material Icons' fullscreen_exit, as MQ merges it
     }
     for (ImWchar c : {ImWchar('A'), ImWchar('g'), ImWchar(' '), ImWchar('0')}) {
         const ImFontGlyph* merged = regular->GetFontBaked(32.0f)->FindGlyphNoFallback(c);
@@ -157,7 +158,10 @@ TEST_CASE("UI fonts: FontAwesome's icons merge into the UI's own face, replacing
     REQUIRE(plain_baked);
     CHECK(baked->FindGlyphNoFallback(0xf023)); // FA_LOCK
     CHECK(baked->FindGlyphNoFallback(0xf09c)); // FA_UNLOCK
+    CHECK(baked->FindGlyphNoFallback(0xe5d1)); // MD_FULLSCREEN_EXIT (Material Icons)
+    CHECK(baked->FindGlyphNoFallback(0xe8b8)); // MD_SETTINGS
     CHECK_FALSE(plain_baked->FindGlyphNoFallback(0xf023));
+    CHECK_FALSE(plain_baked->FindGlyphNoFallback(0xe5d1));
     for (ImWchar c : {ImWchar('A'), ImWchar('g'), ImWchar(' '), ImWchar('0')}) {
         const ImFontGlyph* g = baked->FindGlyphNoFallback(c);
         const ImFontGlyph* p = plain_baked->FindGlyphNoFallback(c);

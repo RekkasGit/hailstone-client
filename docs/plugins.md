@@ -256,7 +256,7 @@ Lua 5.5 state and runs as a coroutine resumed once a frame; `mq.delay` yields to
 | `mq.luaDir`, `mq.configDir` | |
 | `mq.ExtractLinks(text)`, `mq.ParseItemLink(link)`, `mq.StripTextLinks(text)`, `mq.LinkTypes` | the chat links in a line (an event's with `keepLinks`); see "Chat links" below |
 | `mq.CreateTexture(file)` | a picture for `ImGui.Image` / `ImageButton`: `{fileName, size = {x, y}, GetTextureID()}`, nil when it cannot be read. A file in the script's folders ("Databases and files"), else a relative name in the game folder |
-| `require('mq/icons')` | MacroQuest's icon names (`icons.FA_LOCK`): the icon's character as text. The `FA_` ones draw in any window: Font Awesome 4.7 is merged into the UI's own face, the default font, as MacroQuest merges it into its own; the `MD_` ones (Material Design) are not shipped, and show as a missing glyph |
+| `require('mq/icons')` | MacroQuest's icon names (`icons.FA_LOCK`): the icon's character as text. The `FA_` ones draw in any window: Font Awesome 4.7 is merged into the UI's own face, the default font, as MacroQuest merges it into its own; the `MD_` ones too (Google's Material Icons, shipped in `fonts/` under Apache-2.0) |
 | `debug.getinfo([thread,] level \| fn [, what])`, `debug.traceback(...)` | only where code is: the `S`, `l`, `n`, `u`, `t` and `r` fields, never `f` or `L`. Source names have `\` between folders on every system, as MQ's scripts split them |
 | `mq.addon(name)` | the version of the add-on of that name (a script or a plugin) that runs now, `""` for one put in by hand, or nil (docs/addons.md "Dependencies") |
 | `print(...)`, `printf(fmt, ...)` | the chat window |
@@ -1123,15 +1123,17 @@ repaints at once. What follows from that:
 
 #### Fonts
 
-Besides `ImGui::GetFont()`, the UI's own face (with FontAwesome 4.7's icons merged in too, as in MacroQuest's default
-font), a plugin drawing with the client's Dear ImGui can push:
+Besides `ImGui::GetFont()`, the UI's own face (with FontAwesome 4.7's and Material Icons' icons merged in too, as in
+MacroQuest's default font), a plugin drawing with the client's Dear ImGui can push:
 
 - **"RobotoRegular"** (16 px) and **"RobotoRegular (Large)"** (22 px): the names MacroQuest gives its default and
   large fonts, found by name in `ImGui::GetIO().Fonts->Fonts` (`GetDebugName()`). Both are Roboto 3.016 with
   FontAwesome 4.7's icons (U+F000 to U+F2E0) merged in, as MacroQuest merges them, so a MacroQuest plugin's or
   script's icon labels draw. Hailstone ships both fonts in `fonts/`, under the SIL Open Font License (THIRD_PARTY.md);
-  MacroQuest's Roboto is the older 2.0, so the letters differ slightly. MacroQuest's Material Design icons are not
-  shipped (Apache-2.0).
+  MacroQuest's Roboto is the older 2.0, so the letters differ slightly. Google's Material Icons (U+E000 to U+EB4C,
+  MacroQuest's `MD_` icons) are merged into the same fonts, as MacroQuest merges them; the font is shipped unchanged
+  as `fonts/MaterialIcons-Regular.ttf`, separately licensed data under Apache-2.0 with its licence beside it, read at
+  run time and not compiled in (THIRD_PARTY.md).
 - **EverQuest's font table** with `ui_font` (added later in ABI 4): `HAILSTONE_UI_FONT_EQ` and 0 to 10, MacroQuest's
   `GetEQImFont`, the chat window's `/chatfontsize` fonts: the UI face at 10, 12, 14, 15, 16, 20, 24, 20, 24, 14 and
   40 px, 5, 6 and 10 bold.

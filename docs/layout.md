@@ -17,8 +17,10 @@ hailstone/
                              neither the server nor ui/loadingbackgrounds/ (below) has any
   fonts/                     shipped: fonts for plugins and scripts that name MacroQuest's (docs/plugins.md "Fonts"):
                              Roboto-Regular.ttf and Roboto-Bold.ttf (Roboto 3.016) and fontawesome-webfont.ttf
-                             (FontAwesome 4.7), each with its SIL Open Font License text; Roboto is also in the UI,
-                             name plate and chat tab font lists; replaced by an update
+                             (FontAwesome 4.7), each with its SIL Open Font License text, and
+                             MaterialIcons-Regular.ttf (Google's Material Icons) with its Apache-2.0 text
+                             (MaterialIcons-Apache-2.0.txt); Roboto is also in the UI, name plate and chat tab font
+                             lists; replaced by an update
   flora/                     shipped: Hailstone's flora rules for zones without flora of their own (docs/graphics.md
                              "Zone flora"): default.txt for every outdoor classic zone, <zone>.txt for one, the
                              shared parts and climate families they include; replaced

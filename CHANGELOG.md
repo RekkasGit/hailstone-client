@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- MacroQuest scripts' Material Design icons (`icons.MD_FULLSCREEN_EXIT` and the rest) draw too: Hailstone now ships Google's Material Icons font, unchanged, in `fonts/` with its Apache-2.0 licence, merged into the UI's fonts as MacroQuest merges it.
 - MacroQuest scripts' Font Awesome icons (`icons.FA_LOCK` and the rest) draw in their windows instead of "?": the icons are merged into the UI's own font, as MacroQuest has them in its default font.
 - More of MacroQuest's ImGui forms for Lua scripts: `ImGui.TreeNode(id, fmt, ...)` and `TreeNodeEx(id, flags, fmt, ...)` (lazbis's Empties tab stopped on it), `Selectable` returning the selection and whether it was pressed, `InputText` / `InputTextWithHint` with MQ's flags argument, and `SetTooltip` with a format.
 - Lua scripts that assign to a `for` loop's variable (`for name in ... do name = ... end`) run again, lazbis among them: Lua 5.5 made that variable read-only, and MacroQuest's LuaJIT allows it. Assigning to it never changes the loop.

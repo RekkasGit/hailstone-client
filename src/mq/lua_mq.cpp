@@ -1652,9 +1652,8 @@ constexpr Icon kIcons[] = {
 } // namespace
 
 // require('mq/icons'): MQ's icon table, each name the icon's character as UTF-8 text (ICON_FA_LOCK's glyph for
-// FA_LOCK). The FA_ icons are in the client's fonts (Font Awesome 4.7, merged into the UI's own face, the default font
-// a script's window draws in, and into "RobotoRegular"); the MD_ ones (Material Design Icons) are not, and show as a
-// missing glyph.
+// FA_LOCK). Both sets are in the client's fonts, merged into the UI's own face (the default font a script's window
+// draws in) and into "RobotoRegular": Font Awesome 4.7 for FA_, Google's Material Icons for MD_ (ui/imgui_layer.cpp).
 void push_icons_module(lua_State* L) {
     if (lua_getfield(L, LUA_REGISTRYINDEX, "hailstone.icons") == LUA_TTABLE) return;
     lua_pop(L, 1);

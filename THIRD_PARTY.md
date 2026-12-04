@@ -1,8 +1,9 @@
 # Third-party code and references
 
 Hailstone itself is GPL-2.0-only (it includes MacroQuest code, below); its plugin SDK (`sdk/`) is MIT (NOTICE.md). Everything listed here keeps its own
-licence. All of it is compatible with GPL version 2 except MoltenVK (Apache-2.0). MoltenVK is not compiled in: it is a
-separate library shipped beside the macOS binary, with its licence.
+licence. All of it is compatible with GPL version 2 except MoltenVK and Material Icons (both Apache-2.0). Neither is
+compiled in: MoltenVK is a separate library shipped beside the macOS binary, and Material Icons a font file the client
+reads from `fonts/` at run time, each unchanged and with its licence.
 
 ## Libraries
 
@@ -20,7 +21,8 @@ separate library shipped beside the macOS binary, with its licence.
 | Dear ImGui (github.com/ocornut/imgui, v1.93.0, with its SDL3 and Vulkan backends) | MIT | the immediate-mode UI the Lua UI packs and the developer screens draw with |
 | dr_wav, dr_mp3 (github.com/mackron/dr_libs, tag wav-0.14.5) | public domain or MIT No Attribution | WAV and MP3 decoding (`src/audio/pcm.cpp`) |
 | Roboto 3.016 (github.com/googlefonts/roboto-3-classic, release v3.016, `unhinted/static/Roboto-Regular.ttf` and `Roboto-Bold.ttf`), copyright 2011 The Roboto Project Authors | SIL Open Font License 1.1 (`fonts/Roboto-OFL.txt`) | `fonts/Roboto-Regular.ttf` and `fonts/Roboto-Bold.ttf`, unchanged: MacroQuest's "RobotoRegular" fonts for plugins and scripts (`src/ui/imgui_layer.cpp`), and a face in the UI, name plate and chat tab font lists |
-| Font Awesome 4.7.0 (github.com/FortAwesome/Font-Awesome, tag v4.7.0, `fonts/fontawesome-webfont.ttf`), Font Awesome by Dave Gandy - http://fontawesome.io | SIL Open Font License 1.1 (`fonts/FontAwesome-OFL.txt`) | `fonts/fontawesome-webfont.ttf`, unchanged: icons merged into the "RobotoRegular" fonts |
+| Font Awesome 4.7.0 (github.com/FortAwesome/Font-Awesome, tag v4.7.0, `fonts/fontawesome-webfont.ttf`), Font Awesome by Dave Gandy - http://fontawesome.io | SIL Open Font License 1.1 (`fonts/FontAwesome-OFL.txt`) | `fonts/fontawesome-webfont.ttf`, unchanged: icons merged into the UI's own face and the "RobotoRegular" fonts |
+| Material Icons (Google's material-design-icons 3.0, `iconfont/MaterialIcons-Regular.ttf`, version 1.011, 128180 bytes, sha256 b7f4a3ab562048f28dd1fa691601bc43363a61d0f876d16d8316c52e4f32d696; the file MacroQuest embeds), copyright 2015 Google, Inc. | Apache-2.0 (`fonts/MaterialIcons-Apache-2.0.txt`) | `fonts/MaterialIcons-Regular.ttf`, unchanged and separately licensed data, not compiled in: read at run time and merged into the same fonts as Font Awesome, for MacroQuest scripts' `icons.MD_*` |
 | TinySoundFont (github.com/schellingb/TinySoundFont, commit 853a0a1) | MIT | SoundFont synthesis of the XMI music (`src/audio/xmi_player.cpp`) with a General MIDI SoundFont |
 | stb_image (github.com/nothings/stb, commit 2c980bb) | public domain / MIT | JPEG pictures on the pre-game and loading screens (`src/assets/jpeg_read.cpp`) |
 | Lua 5.5.1 (`third_party/lua`; two changes, see note) | MIT | the Lua UI's scripting (`src/ui/lua`) and the MQ-style scripts (`src/mq`) |

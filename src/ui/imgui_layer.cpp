@@ -160,17 +160,32 @@ void detail::add_bundled_fonts(ImFontAtlas& atlas, const std::filesystem::path& 
 bool detail::merge_icons(ImFontAtlas& atlas, const std::filesystem::path& dir, float font_px) {
     if (dir.empty() || atlas.Fonts.Size == 0) return false;
     std::error_code ec;
+    bool merged = false;
+    // FontAwesome 4.7's glyphs (ICON_MIN_FA .. ICON_MAX_FA), in the Private Use Area text does not use. MQ's faConfig:
+    // at 14 px into its 16 px font, each icon at least that wide.
     const std::filesystem::path awesome = dir / "fontawesome-webfont.ttf";
-    if (!std::filesystem::is_regular_file(awesome, ec)) return false;
-    // FontAwesome 4.7's glyphs (ICON_MIN_FA .. ICON_MAX_FA), in the Private Use Area text does not use.
-    static constexpr ImWchar kIconRanges[] = {0xf000, 0xf2e0, 0};
-    // MQ's faConfig: merged, at 14 px into its 16 px font, each icon at least that wide.
-    ImFontConfig fa = ui_font_config();
-    std::snprintf(fa.Name, sizeof fa.Name, "%s", "FontAwesome");
-    fa.MergeMode = true;
-    const float icon_size = std::round(font_px * 14.0f / 16.0f);
-    fa.GlyphMinAdvanceX = icon_size;
-    return atlas.AddFontFromFileTTF(utf8(awesome).c_str(), icon_size, &fa, kIconRanges) != nullptr;
+    if (std::filesystem::is_regular_file(awesome, ec)) {
+        static constexpr ImWchar kIconRanges[] = {0xf000, 0xf2e0, 0};
+        ImFontConfig fa = ui_font_config();
+        std::snprintf(fa.Name, sizeof fa.Name, "%s", "FontAwesome");
+        fa.MergeMode = true;
+        const float icon_size = std::round(font_px * 14.0f / 16.0f);
+        fa.GlyphMinAdvanceX = icon_size;
+        merged = atlas.AddFontFromFileTTF(utf8(awesome).c_str(), icon_size, &fa, kIconRanges) != nullptr;
+    }
+    // Material Icons (ICON_MIN_MD .. ICON_MAX_MD), also in the Private Use Area. MQ's mdConfig: at the font's size,
+    // each at least that wide, 3 px lower in its 16 px font.
+    const std::filesystem::path material = dir / "MaterialIcons-Regular.ttf";
+    if (std::filesystem::is_regular_file(material, ec)) {
+        static constexpr ImWchar kMaterialRanges[] = {0xe000, 0xeb4c, 0};
+        ImFontConfig md = ui_font_config();
+        std::snprintf(md.Name, sizeof md.Name, "%s", "MaterialDesignIcons");
+        md.MergeMode = true;
+        md.GlyphMinAdvanceX = std::round(font_px);
+        md.GlyphOffset.y = std::round(font_px * 3.0f / 16.0f);
+        atlas.AddFontFromFileTTF(utf8(material).c_str(), std::round(font_px), &md, kMaterialRanges);
+    }
+    return merged;
 }
 
 bool detail::build_ui_font_atlas(ImFontAtlas& atlas) {
