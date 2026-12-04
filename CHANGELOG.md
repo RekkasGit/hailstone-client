@@ -2,6 +2,8 @@
 
 ## Unreleased
 - `/toggleinspect on` and `/toggleinspect off` remember the character's choice after relaunch.
+- Imported and restored Bazaar prices refresh immediately in a prepared Trader window, including when an add-on keeps it hidden. Add-ons can read each Trader satchel item's price without changing the stock selection.
+- Bazaar add-ons can price copies separately before starting Trader, keep those prices when the stock window reopens, and refresh inactive Trader's Satchels without opening the stock window.
 - In the classic lighting, rain and snow bring the fog in as the original does: over the weather's fade-in the fog closes to 100 and its far end to 1000, and the zone's own fog returns when the weather has faded out. A lightning strike lights the scene white for its frame. Legacy particle switches set to come on at night also come on while the weather is in, as in the original.
 - The Modern Hotbar Manager can style and lay out Actions and the renamed Discipline Window. Preview each window, change its palette and tile layout, or reset its appearance without clearing its assigned buttons. Discipline cooldown shading and countdown text have independent switches.
 - Box sets: **New account** can copy another character's settings to the new one (**Settings from**), so its first login already has them. Copy settings has a new **Window and frame rate** part: just the window's place, size, mode and resolution and the frame rates, leaving the character's other settings and keys as they are.
