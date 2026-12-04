@@ -112,6 +112,12 @@ int ClientApp::run() {
     bool refresh_unsubmitted = false;
     for (int frame = 0; !quit_ && window_.poll_events(); ++frame) {
         if (opts_.frames && frame >= opts_.frames) break;
+        // A lost GPU device (render::VkContext::device_lost): made again, with everything drawn with it, between
+        // frames (docs/research/device-loss.md).
+        if (vk_.device_lost()) {
+            recover_device();
+            if (quit_) break;
+        }
         retired_ui_textures_.reset(); // the last frame, which may have drawn it, is submitted (waits for the GPU)
         perf_ui_.begin_frame();
         // The frame cap (display.max_fps, --max-fps), and display.background_fps while another window has the focus:

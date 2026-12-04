@@ -9,6 +9,7 @@
 #include "app/updater.h"
 #include "app/frame_pace.h"
 #include "app/config_save_debounce.h"
+#include "app/device_loss.h"
 #include "platform/process.h"
 #include "core/step_clock.h"
 #include "core/worker_pool.h"
@@ -709,6 +710,17 @@ public:
             conn_->ui_message("[debug_animinfo] " + who + ":");
             for (const auto& line : lines) conn_->ui_message("  " + line);
         });
+        // /debug_gpulost: the GPU device taken as lost at the next frame (the device really idle first), so recovery
+        // (recover_device, docs/research/device-loss.md) can be tried without a GPU reset. The player's alone.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_gpulost", [this](std::string_view) {
+            if (!plugin::caller_name().empty()) {
+                if (conn_) conn_->ui_message(std::format("[MQ] {}: /debug_gpulost is the player's", plugin::caller_name()));
+                return;
+            }
+            log::info("/debug_gpulost: the GPU device is taken as lost at the next frame");
+            if (conn_) conn_->ui_message("[debug_gpulost] The GPU device is taken as lost; the renderer is made again.");
+            vk_.simulate_device_lost();
+        });
         // /web [address]: the in-game browser (docs/browser.md; a client extension), on the address in a new tab.
         // The player's own: a script or plugin opens pages with /url, under its 'web' permission.
         automation_->hooks().add_command(plugin::Hooks::kClient, "/web", [this](std::string_view args) {
@@ -776,13 +788,8 @@ public:
             std::filesystem::create_directories(platform::ui_packs_dir() / ui::kPictureFolder, ec);
         }
         audio_->music_selection(audio::kMusicLogin, pregame_music_); // CDisplay_InitDisplay
-        spell_particles_ = std::make_unique<SpellParticles>(vk_, game_, shader_dir_, [this] {
-            return collision_ ? &*collision_ : nullptr;
-        });
+        make_effect_renderers();
         log_memory("startup: spell particles");
-        spell_bolts_ = std::make_unique<SpellBolts>(vk_, shader_dir_);
-        actor_emitters_ = std::make_unique<ActorEmitters>(vk_, game_, shader_dir_);
-        actor_glows_ = std::make_unique<ActorGlows>(vk_, game_, shader_dir_);
         apply_particle_densities();
         weather_renderer_ = std::make_unique<render::WeatherRenderer>(vk_, shader_dir_);
         load_precipitation();
@@ -990,8 +997,18 @@ private:
     // /channel, /url, /www and /outputfile (app/client_app_info.cpp).
     bool client_info_command(std::string_view handler, const std::string& args);
     void outputfile_command(const std::string& args);
-    void load_zone(const std::string& short_name);
-    void unload_zone();
+    // `gpu_reload`: the same zone again after a lost GPU device (recover_device): its weather, missiles in flight
+    // and sounds go on, as they would have had the device not been lost.
+    void load_zone(const std::string& short_name, bool gpu_reload = false);
+    void unload_zone(bool gpu_reload = false);
+    // A lost GPU device (docs/research/device-loss.md, app/client_app_device.cpp): everything holding the device's
+    // objects goes, the device is made again (tried for a while) and so is all of it; the zone is loaded again behind
+    // the loading screen. The connection, the game and the UI's state carry on. Throws when it gives up.
+    // A new member that owns GPU objects (and is not per zone) must be reset and made again there.
+    void recover_device();
+    // The spell effects, bolts, emitters and glows (made at start, again when the game files change and after a lost
+    // device).
+    void make_effect_renderers();
     // The precipitation's definitions (Resources/Precipitation/default.ini) and textures, and the sky's colour maps
     // (Resources/Sky), once the asset folder is known.
     void load_precipitation();
@@ -1308,6 +1325,8 @@ private:
             scene.render_scale = 1.0f;
             scene.frame_gen = false;
         }
+        // A second lost device soon after another (recover_device): no frame generation for the rest of the session.
+        if (safe_graphics_) scene.frame_gen = false;
         vk_.set_scene_options(scene, shader_dir_);
     }
     // hailstone.ini a moment after the Options window's last change (app/config_save_debounce.h): the settings
@@ -1319,6 +1338,8 @@ private:
     }
     ConfigSaveDebounce config_save_;
     std::uint32_t msaa_at_start_ = 0; // apply_scene_options: display.msaa as the client started, 0 before
+    DeviceLossPolicy device_loss_; // recover_device: when to give up
+    bool safe_graphics_ = false;   // recover_device: frame generation and upscalers off after a second lost device
     std::optional<render::Upscaler> upscaler_at_start_; // and display.upscaler
     // The upscaler providers installed (render/upscaler_provider.h installed_upscaler_providers): the Options window
     // asks every frame it is open, so the folder is listed once and again only after the add-on manager changed
@@ -1576,6 +1597,7 @@ private:
     bool auto_enter_sent_ = false;
 
     std::optional<assets::Zone> zone_;
+    std::string loaded_zone_name_; // load_zone's short name while its zone is loaded (recover_device loads it again)
     std::unique_ptr<render::ZoneRenderer> zone_renderer_;
     std::unique_ptr<render::SkyRenderer> sky_renderer_; // outdoor zones (OP_NewZone sky > 0)
     bool outdoor_light_ = false;                        // time-of-day light (time type 1, 2 or 5)
