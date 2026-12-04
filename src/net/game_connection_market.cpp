@@ -363,10 +363,11 @@ void GameConnection::trader_clear_price() {
 }
 
 bool GameConnection::stall_under_player() const {
-    if (!touching_switch_) return false;
-    for (const auto& d : doors_)
-        if (d.id == *touching_switch_) return game::is_trader_stall(d.type);
-    return false;
+    if (touching_switch_)
+        for (const auto& d : doors_)
+            if (d.id == *touching_switch_ && game::is_trader_stall(d.type)) return true;
+    // Hailstone: an overlapping static surface can hide a stall rug from the movement floor sweep.
+    return trader_stall_probe_ && trader_stall_probe_();
 }
 
 int GameConnection::trader_start() {
@@ -374,10 +375,13 @@ int GameConnection::trader_start() {
     // not in a trader spot (eqstr 6743), -2 when nothing has a price (6754).
     // The spot is 0x4431a0: a bazaar zone, and the switch under the player (pTouchingSwitch, +0x2d4, set by the
     // floor test's CollsnCallbackForFloor) has type 0x99 or 0x9b (0x5101b0: EQSwitch +0x26), the stalls.
-    if (trader_.end_pending || !game::is_bazaar_zone(zone_id()) || !stall_under_player()) {
-        bazaar_text(15, eq(strings_, 6743));
-        return -1;
-    }
+    const auto blocked = [this](int result, std::string reason) {
+        bazaar_text(15, reason);
+        show_chat(std::move(reason), 13);
+        return result;
+    };
+    if (trader_.end_pending) return blocked(-1, "Wait for Trader mode to end before starting it again.");
+    if (!game::is_bazaar_zone(zone_id()) || !stall_under_player()) return blocked(-1, eq(strings_, 6743));
     TraderBegin b;
     int n = 0;
     for (std::size_t i = 0; i < trader_.slots.size(); ++i) {
@@ -394,12 +398,13 @@ int GameConnection::trader_start() {
         s.active = true;
         ++n;
     }
-    if (n == 0) {
-        bazaar_text(15, eq(strings_, 6754));
-        return -2;
+    if (n == 0) return blocked(-2, eq(strings_, 6754));
+    if (!send_zone(encode(b))) {
+        for (auto& s : trader_.slots) s.active = false;
+        return blocked(0, "Could not send Begin Trader to the server.");
     }
-    send_zone(encode(b));
     trader_.start_pending = true;
+    log::info("Queued Bazaar Trader start with {} priced wares", n);
     return 1;
 }
 
