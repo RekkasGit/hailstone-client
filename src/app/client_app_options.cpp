@@ -998,6 +998,7 @@ void ClientApp::apply_settings() {
                               render::kFloraReach, render::kMaxFloraReach);
     grass_density_ = render::grass_density_percent(config_.get_int("display.grass_density", 100));
     horizon_hills_ = config_.get_bool("display.horizon_hills", true);
+    relief_ = config_.get_bool("display.relief", true);
     volumetric_clouds_ = config_.get_bool("display.volumetric_clouds", true);
     ambient_light_ = std::clamp(config_.get_int("display.ambient_light", 100), 0, 100);
     baked_lamp_light_ = std::clamp(config_.get_int("display.baked_lamp_light", 100), 0,

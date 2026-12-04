@@ -82,7 +82,7 @@ void ClientApp::load_zone(const std::string& short_name) {
                 if (door.particle && switch_particles_ && !switch_particles_->active(door)) door.particle = false;
                 if (conn_)
                     if (const auto time = conn_->current_time_of_day())
-                        game::update_particle_switch_day_night(door, time->hour);
+                        game::update_particle_switch_day_night(door, time->hour, weather_.rain_screen());
             };
             door_particles_.start = [this](game::Door& door, std::int32_t effect) {
                 const auto* me = conn_ ? conn_->world().player() : nullptr;
@@ -493,6 +493,13 @@ game::SceneFogFrame ClientApp::scene_fog_frame(float sky_hour, double t) {
     in.actor_light = player_light_.update(static_cast<std::uint32_t>(t * 1000.0), feet_ + glm::vec3(0, 0, floor_offset_),
                                           collision_ ? &*collision_ : nullptr);
     in.clip_plane = opts_.clip_plane;
+    // bRain: while a weather is on, the fog keeps the band it moved (game/weather.h), and a lightning strike's frame
+    // lights the scene white (CDisplay_UpdateSkyWeatherAndFog). The modern lighting has its own storm haze and
+    // lightning (render::weather_haze, render::lightning_flash), which would come on top of these: it keeps the
+    // zone's fog, and the band ApplyWeatherState moves is put back each frame.
+    const bool classic = lighting_mode_ == render::LightingMode::Classic;
+    in.raining = classic && weather_.weather_fog();
+    in.lightning = classic && weather_flash_;
     if (step_clock_.fixed()) in.steps = static_cast<int>(frame_steps_.size()); // per step of the game clock
     return scene_fog_.frame(in);
 }
@@ -920,6 +927,7 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
     if (name == "depth_prepass") return config_.get_bool("display.depth_prepass", false) ? 1 : 0;
     if (name == "color_grade") return config_.get_bool("display.color_grade", true) ? 1 : 0;
     if (name == "horizon_hills") return horizon_hills_ ? 1 : 0;
+    if (name == "relief") return relief_ ? 1 : 0;
     if (name == "volumetric_clouds") return volumetric_clouds_ ? 1 : 0;
     // Hailstone: the modern lighting's darkness controls, percent (render::daylight's ambient and baked_lamps).
     if (name == "ambient_light") return ambient_light_;
@@ -1003,6 +1011,13 @@ bool ClientApp::set_display_option(std::string_view name, int value) {
     if (name == "grass_density") {
         grass_density_ = render::grass_density_percent(value);
         config_.set_int("display.grass_density", grass_density_);
+        save_config_soon();
+        return true;
+    }
+    if (name == "relief") {
+        // A texture pack's height maps in relief (render/zone_renderer.h set_relief), from the next frame.
+        relief_ = value != 0;
+        config_.set_bool("display.relief", relief_);
         save_config_soon();
         return true;
     }
