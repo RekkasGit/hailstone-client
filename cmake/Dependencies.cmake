@@ -98,7 +98,7 @@ target_include_directories(hailstone_sqlite SYSTEM PUBLIC ${sqlite_SOURCE_DIR})
 # Double-quoted string literals stay accepted (SQLite's default, not SQLITE_DQS=0): MQ scripts write SQL in single-quoted
 # Lua strings, with their text values in double quotes.
 target_compile_definitions(hailstone_sqlite PRIVATE SQLITE_OMIT_LOAD_EXTENSION SQLITE_OMIT_DEPRECATED SQLITE_USE_URI=0
-                           SQLITE_TEMP_STORE=2)
+                           SQLITE_TEMP_STORE=3) # 3: always in memory, whatever PRAGMA temp_store says
 set_target_properties(hailstone_sqlite PROPERTIES LINKER_LANGUAGE C POSITION_INDEPENDENT_CODE ON)
 target_compile_options(hailstone_sqlite PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/w,-w>)
 find_package(Threads REQUIRED)

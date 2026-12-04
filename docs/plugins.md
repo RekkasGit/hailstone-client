@@ -375,10 +375,14 @@ The sandbox:
   why. It opens to read with `sqlite3.OPEN_READONLY` (the script folders too) and otherwise to write
   (`mq.configDir` only). Other flags, URI names and a link as the database file are not accepted. `':memory:'` and
   `''` are a private database in memory.
+  A path on a drive or network share (`//host/share/x.db`) that none of the script folders is on is refused before
+  anything looks at it.
 - `ATTACH` of a file and `VACUUM INTO` are refused (23, SQLite's `SQLITE_AUTH`, which lsqlite3 has no name for). `ATTACH ':memory:'` and a plain `VACUUM` work.
 - A database is at most 256 MiB, and a script has at most 32 open at once (`nil, sqlite3.FULL` past them; `close`
   one, or let the collector take it). `PRAGMA max_page_count` and `PRAGMA page_size` cannot be set.
 - SQLite's memory for every script together is held to 500 MiB, apart from each script's Lua heap.
+- Temporary tables and indexes stay in memory whatever `PRAGMA temp_store` says (SQLite is built with
+  `SQLITE_TEMP_STORE=3`), so they count against that memory and never reach the system's temporary folder.
 - A query is held to the script's runaway limit as its Lua is. Past it, SQLite stops the query
   (`sqlite3.INTERRUPT`), and the script is stopped as soon as its Lua runs again.
 - A database opened to write is switched to WAL with `PRAGMA synchronous = NORMAL`, so a commit does not wait

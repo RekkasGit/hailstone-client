@@ -23,6 +23,7 @@
 #include "assets/zone_flora.h"
 #include "core/game_dir.h"
 #include "core/log.h"
+#include "game/bazaar.h"
 #include "game/coords.h"
 #include "net/game_connection.h"
 
@@ -756,6 +757,13 @@ void WorldObjects::sweep_floor_switches(game::SphereSweep& sweep, std::vector<Do
         if (p.model && p.floor_switch &&
             game::sweep_sphere(p.collision_shape(), p.transform, p.inverse, p.scale, sweep) && hits)
             hits->push_back({id, p.type, sweep.t});
+}
+
+bool WorldObjects::trader_stall_at(const glm::vec3& feet) const {
+    for (const auto& [id, p] : doors_)
+        if (p.model && p.visible && p.floor_switch &&
+            game::trader_stall_at_feet(p.type, p.collision_shape(), p.inverse, feet)) return true;
+    return false;
 }
 
 void WorldObjects::touch_overlap(game::SphereSweep& sweep, std::vector<DoorHit>& hits) const {

@@ -825,6 +825,10 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 - **Bazaar.** `player`
   - A failed purchase is recognised by EQEmu's echo (trader id and already-sold 0xffffffff). Not tried live.
   - The trader stall check uses the movement's `pTouchingSwitch` (the floor switch under the player, `game/mechanics/touching_switch.h`).
+    When a static floor or decorative mat stops that sweep first, Begin Trader also checks the live stall model's
+    solid surface directly under the grounded player's feet. This fallback accepts only the two Trader switch types
+    and a surface within 0.125 units below the feet. Bastion's overlapping Bazaar mats measured up to 0.099 units
+    above the stall rug in the asset probe. Nearby platforms measured more than a unit higher.
   - The NMS server's `bazaar` porch stalls (open types 153 and 155) lie outside the zone's geometry; only its FRUGS302
     rugs (type 155) inside the hall work. Elsewhere Begin Trader refuses (6743), as the original would.
   - Hide Traders and Hide Buyers hide spawns from drawing, names, mouse picks and the PC / NPC target keys (0x5c58c0's
