@@ -1246,6 +1246,24 @@ Nothing goes to the server, so stock EQEmu needs nothing. Checks run again at co
 Marking an offered item Keep ends the active trader or buyer session; an unpriced satchel item does not.
 `hs.SetItemsKept` validates a batch, then saves it and bumps the Keep revision once.
 
+## Bazaar Trader price updates
+
+Hailstone: the exact Trader list selection saves prices by serial. Begin Trader sends each priced copy with
+its saved amount. On stock EQEmu, adding a missing serial during Trader mode can list all satchel copies of
+its item ID at one price. Repricing an active item can also group copies, and a removal can withdraw the whole
+item ID. Exact live listing actions require a unique item ID among the Trader’s Satchels and known active
+listings. The client asks for Trader List when it refuses a grouped exact action and after an exact Add reply.
+End Trader to change prices by copy, then start it again. Legacy selection and its grouped actions still work.
+
+Hailstone: RoF2 applies a Trader price reply to the selected slot. The client sends one live price update at a
+time and applies the serial-less reply to the submitted copy, even if the selection changes. After five seconds
+without a response, it requests a complete Trader List on the same reliable, ordered zone stream. The earlier
+List replies are accounted for separately. A late price reply still belongs to the original update. A complete
+reply to the recovery List also retires that update and refreshes the active listings before queued updates
+continue. If neither confirmation arrives, the queue stays paused until Trader ends or the session changes.
+This includes servers that omit a List reply when there are no active listings.
+When Trader ends, the inactive list returns to the saved prices for the next start.
+
 ## The bank as last seen
 
 A Hailstone addition. EQEmu's `Inventory:LazyLoadBank` (on by default) leaves the bank and shared bank out of
@@ -1457,6 +1475,10 @@ common item is the key with adjusted Pick Lock (35); any other cursor item is th
 
 In the original a trader opens its shop, a buyer its barter window, and any other player is inspected with
 /toggleinspect on. Checked: CEverQuest::RightClickedOnPlayer @0x536d80.
+
+`/toggleinspect on` or `off` saves the character's choice in `options.ini` under `[Defaults] InspectOthers`.
+The asset folder's `eqclient.ini` supplies the choice until the character sets it. Hailstone defaults to on when
+neither file sets it. Automatic inspection applies when a right-click bypasses the player menu.
 
 A deliberate difference (`game::opens_player_menu`, `app::player_menu_rows`): right-clicking another player who is
 not a trader or buyer targets them and opens a menu: their name, Send Tell, Invite to Group, Invite to Raid, Trade and

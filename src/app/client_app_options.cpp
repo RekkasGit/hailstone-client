@@ -541,6 +541,7 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
     // default. Read by the UI packs only.
     if (o == "item_compare") return config_.get_bool("items.compare", true) ? 1 : 0;
     if (o == "item_compare_verdict") return config_.get_bool("items.compare_verdict", true) ? 1 : 0;
+    if (o == "item_show_id") return config_.get_bool("items.show_id", true) ? 1 : 0;
     // Hailstone: the target's name on a dark plate edged in its colour with a bobbing marker (draw_nameplates), on by default.
     if (o == "target_plate_highlight") return target_plate_highlight_ ? 1 : 0;
     // Hailstone: names a nearer name covers fade (draw_nameplates), on by default.
@@ -731,6 +732,11 @@ void ClientApp::set_option_value(std::string_view o, int v) {
     }
     if (o == "item_compare" || o == "item_compare_verdict") {
         config_.set_bool(o == "item_compare" ? "items.compare" : "items.compare_verdict", v != 0);
+        save_config_soon();
+        return;
+    }
+    if (o == "item_show_id") {
+        config_.set_bool("items.show_id", v != 0);
         save_config_soon();
         return;
     }
@@ -994,6 +1000,7 @@ void ClientApp::apply_settings() {
                               render::kFloraReach, render::kMaxFloraReach);
     grass_density_ = render::grass_density_percent(config_.get_int("display.grass_density", 100));
     horizon_hills_ = config_.get_bool("display.horizon_hills", true);
+    relief_ = config_.get_bool("display.relief", true);
     volumetric_clouds_ = config_.get_bool("display.volumetric_clouds", true);
     ambient_light_ = std::clamp(config_.get_int("display.ambient_light", 100), 0, 100);
     baked_lamp_light_ = std::clamp(config_.get_int("display.baked_lamp_light", 100), 0,

@@ -151,7 +151,7 @@ number is a name.
 | `/acompare`, `/aclearcompare` | Compare achievements with your target (a player within 20 units); clear the comparison. |
 | `/inspect`, `/open` | Inspect and open an adventure chest. |
 | `/reveal` | Ask the server to reveal your target, within 75 units. Stock EQEmu does not answer it. |
-| `/toggleinspect` | Allow or refuse being inspected. |
+| `/toggleinspect [on\|off]` | Set automatic inspection when right-clicking another player without opening the player menu. The choice is saved per character. With no argument, show the current setting. |
 | `/invwinlabels [on\|off]` | Labels in the inventory window. |
 
 ## Spells, abilities and progression
@@ -452,8 +452,10 @@ Housing item placement has its keys on Shift+Z, Shift+Q, Shift+W, Shift+E, Shift
 
 F10 toggles all in-game UI presentations, including addon windows, captions and selection/navigation overlays. Press it again to restore the interface; its window visibility and layout settings are retained. Remap **Toggle UI Display** in Options > Keys > Windows (either binding). Loading and pregame screens remain visible.
 
-Bound by default but doing nothing in Hailstone yet: F11 (network statistics), Alt+W (selector
-window), Alt+K (music player), Shift+Alt+R (release the mouse cursor), and the voice
+F11 toggles the **Network Bar**, which starts hidden. It uses the existing network statistics binding in Options > Keys.
+
+Bound by default but doing nothing in Hailstone yet: Alt+W (selector window),
+Alt+K (music player), Shift+Alt+R (release the mouse cursor), and the voice
 keys Num + and Ctrl+Tab (Hailstone has no voice chat).
 
 ### Fixed shortcuts

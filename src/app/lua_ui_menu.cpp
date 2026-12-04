@@ -41,6 +41,7 @@ std::vector<std::string> split(const std::string& line) {
 const char* toggle_command_window(int command) {
     using C = game::KeyCommand;
     static constexpr std::pair<C, const char*> kToggles[] = {
+        {C::NETSTAT, "NetworkBarWindow"},
         {C::TOGGLE_PLAYERWIN, "PlayerWindow"},     {C::TOGGLE_TARGETWIN, "TargetWindow"},
         {C::TOGGLE_PARTYWIN, "GroupWindow"},       {C::TOGGLE_PETINFOWIN, "PetInfoWindow"},
         {C::TOGGLE_SPELLSWIN, "CastSpellWnd"},     {C::TOGGLE_BUFFWIN, "BuffWindow"},
@@ -218,6 +219,7 @@ std::string_view CascadeMenu::hailstone_layout() {
            "0^2\n"
            "0^1^4^Mail^TOGGLE_MAILWIN\n"
            "0^1^11^Claims^CMD_TOGGLE_CLAIM_WIN\n"
+           "0^1^-1^Network Bar^NETSTAT\n"
            "0^1^2^Options^TOGGLE_OPTIONSWIN\n"
            "0^2\n"
            "0^1^1^Help^TOGGLE_HELPWIN\n"
