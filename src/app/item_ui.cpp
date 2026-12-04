@@ -59,7 +59,7 @@ void ItemUi::close_bags_when_bank_hides(net::GameConnection& conn) {
 
 void ItemUi::link_clicked(net::GameConnection& conn, const game::ItemLink& link) { conn.request_item(link); }
 
-void ItemUi::draw(net::GameConnection& conn, const game::mechanics::Character* character) {
+void ItemUi::draw(net::GameConnection& conn, const game::mechanics::Character* character, bool show_item_id) {
     while (auto item = conn.take_item_display()) ui::show_item_info(state_, std::move(*item));
     while (auto item = conn.take_item_refresh()) ui::refresh_item_info(state_, *item);
 
@@ -67,6 +67,7 @@ void ItemUi::draw(net::GameConnection& conn, const game::mechanics::Character* c
     in.inventory = &conn.inventory();
     in.coins = conn.coins();
     in.class_mask = conn.player_class_mask();
+    in.show_item_id = show_item_id;
     in.item_flags = [&conn](const net::Item& item, std::string_view flags) { return conn.server_ext().item_flags(conn, item, flags); };
     in.item_description_append = [&conn](const net::Item& item) { return conn.server_ext().item_description_append(conn, item); };
     in.item_effect_context.strings = &conn.strings();

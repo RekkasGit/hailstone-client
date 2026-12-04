@@ -1,11 +1,11 @@
 // The item display's text (game/item_display.h): CItemDisplayWnd_BuildItemInfo's lines and grid.
 #include <doctest/doctest.h>
 
-#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -20,6 +20,8 @@
 #include "game/item_display.h"
 #include "game/server_ext.h"
 #include "game/spells.h"
+#include "mock_server/harness.h"
+#include "net/augment_packets.h"
 #include "net/game_connection.h"
 #include "scratch_dir.h"
 #include "ui/item_windows.h"
@@ -209,19 +211,71 @@ TEST_CASE("Item presentation: appended plaintext is escaped once in STML and rem
     CHECK(game::build_item_display(item, context).description == changed.description);
     CHECK(changed.description.find("<a WndNotify") == std::string::npos);
 
-    const auto native = ui::item_info_lines(item, {}, context.item_description_append);
-    REQUIRE(native.size() == native_stock.size() + 4);
-    CHECK(std::equal(native_stock.begin(), native_stock.end(), native.begin()));
-    CHECK(native[native_stock.size()] == "First <a WndNotify=\"27,test\">&lt;</a>");
-    CHECK(native[native_stock.size() + 1] == "Use \"x\" & 'y'");
-    CHECK(native[native_stock.size() + 2] == "Last");
-    CHECK(native[native_stock.size() + 3] == "End");
+    const auto native_without_id = ui::item_info_lines(item, {}, {}, {}, false);
+    auto expected = native_without_id;
+    expected.push_back("Item ID: 4242");
+    CHECK(native_stock == expected);
+    expected = native_without_id;
+    expected.insert(expected.end(), {"First <a WndNotify=\"27,test\">&lt;</a>", "Use \"x\" & 'y'", "Last", "End"});
+    CHECK(ui::item_info_lines(item, {}, context.item_description_append, {}, false) == expected);
+    expected.push_back("Item ID: 4242");
+    CHECK(ui::item_info_lines(item, {}, context.item_description_append) == expected);
     context.item_description_append = [](const net::Item&) -> std::optional<std::string> { return std::nullopt; };
     CHECK(game::build_item_display(item, context).description == stock.description);
     CHECK(ui::item_info_lines(item, {}, context.item_description_append) == native_stock);
     context.item_description_append = [](const net::Item&) { return std::optional(std::string()); };
     CHECK(game::build_item_display(item, context).description == stock.description);
     CHECK(ui::item_info_lines(item, {}, context.item_description_append) == native_stock);
+}
+
+TEST_CASE("Item presentation: item IDs are optional footers on open item descriptions") {
+    PresentationGui gui;
+    auto extension = std::make_shared<PresentationExtension>();
+    extension->enabled = true;
+    extension->description = "Extension details";
+    auto options = test::quick_options();
+    options.plugins = extension;
+    test::Rig rig(test::MockConfig::standard(), options);
+    REQUIRE(rig.to_zone());
+
+    std::vector<net::Item> displays(2);
+    displays[0].id = 4242;
+    displays[0].name = "Test augment";
+    displays[0].instance_id = 9876;
+    displays[1].id = 5252;
+    displays[1].name = "Test equipment";
+    std::vector<std::uint64_t> window_ids{7, 8};
+    rig.conn.request_augment_info(100, 7);
+    rig.conn.receive_zone_packet_for_test(net::encode(net::AugmentInfo{100, 7, "Test distiller", 0}));
+
+    std::optional<int> show_id;
+    app::UiHost host;
+    host.conn = &rig.conn;
+    host.game = &rig.game;
+    host.ui_ready = host.in_game = true;
+    host.item_displays = &displays;
+    host.item_display_ids = &window_ids;
+    app::UiApi api(host);
+    PresentationLua lua(api);
+    const char* first = "return (hs.UI.windows.Text('ItemDisplayWindow', 'ItemDescription'))";
+    const char* second = "return (hs.UI.windows.Text('ItemDisplayWindow#2', 'ItemDescription'))";
+    const auto first_default = lua.text(first);
+    const auto second_default = lua.text(second);
+    CHECK(first_default.ends_with("Item ID: 4242<BR>"));
+    CHECK(second_default.ends_with("Item ID: 5252<BR>"));
+    CHECK(first_default.find("Extension details") < first_default.find("Test distiller"));
+    CHECK(first_default.find("Test distiller") < first_default.find("Item ID: 4242"));
+    CHECK(second_default.find("Test distiller") == std::string::npos);
+
+    host.find_option = [&](std::string_view option) { return option == "item_show_id" ? show_id : std::nullopt; };
+    CHECK(lua.text(first) == first_default);
+
+    show_id = 0;
+    CHECK(lua.text(first) + "Item ID: 4242<BR>" == first_default);
+    CHECK(lua.text(second).find("Item ID:") == std::string::npos);
+    show_id = 1;
+    CHECK(lua.text(first) == first_default);
+    CHECK(lua.text(second) == second_default);
 }
 
 TEST_CASE("Item presentation: metadata revision refreshes cached Lua labels, description and measured layout") {

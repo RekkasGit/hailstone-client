@@ -4357,6 +4357,7 @@ TEST_CASE("UI packs: the item display compares the item with what you wear") {
         ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures; // 1.92: the atlas is built by NewFrame
         {
             Session s(dir, pack);
+            if (pack == std::string_view("gamepad")) s.lua.set_entry_scripts({"itemdisplay.lua"});
             namespace mech = game::mechanics;
             mech::GameTables tables;
             tables.class_levels.parse("60^1^400^0^300^3^6^0.9^0^1.25\n");
@@ -4375,8 +4376,12 @@ TEST_CASE("UI packs: the item display compares the item with what you wear") {
             mech::Character ch(sheet, tables, [](std::int32_t) -> const game::SpellData* { return nullptr; });
             ch.process_all_stats();
             s.host.character = &ch;
-            int option = 1;
-            s.host.find_option = [&](std::string_view o) -> std::optional<int> { return o == "item_compare" ? option : 1; };
+            int compare_option = 1;
+            std::optional<int> item_id_option;
+            s.host.find_option = [&](std::string_view o) -> std::optional<int> {
+                if (o == "item_show_id") return item_id_option;
+                return o == "item_compare" ? compare_option : 1;
+            };
 
             net::Item helm = old_helm;
             helm.id = 1001;
@@ -4417,6 +4422,7 @@ TEST_CASE("UI packs: the item display compares the item with what you wear") {
             CHECK(seen("+50"));
             CHECK(seen("Gains Proc: Frost & Fire"));
             CHECK(seen_label_line("Effect:", "(Combat)", "Effect: Frost & Fire (Combat)"));
+            CHECK(seen("Item ID: 1001"));
             CHECK_FALSE(seen("+50 HP"));
             CHECK_FALSE(seen("+50 HP (" + std::to_string(ch.max_hp(true)) + " to " + std::to_string(ch.max_hp(true) + 50) + ")"));
             CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
@@ -4447,13 +4453,46 @@ TEST_CASE("UI packs: the item display compares the item with what you wear") {
                 REQUIRE(luaL_dostring(L, "ui.window('Compare tooltip test', function() end)") == LUA_OK);
             }
 
-            option = 0;
+            compare_option = 0;
             REQUIRE(luaL_dostring(L, "test_seen = {}") == LUA_OK);
             s.frames(2);
             CHECK_FALSE(seen(heading));
             CHECK_FALSE(seen("+50"));
             CHECK_FALSE(seen("Gains Proc: Frost & Fire"));
             CHECK(seen_label_line("Effect:", "(Combat)", "Effect: Frost & Fire (Combat)"));
+
+            item_id_option = 0;
+            REQUIRE(luaL_dostring(L, "test_seen = {}") == LUA_OK);
+            s.frames(1);
+            CHECK_FALSE(seen("Item ID: 1001"));
+            CHECK(seen_label_line("Effect:", "(Combat)", "Effect: Frost & Fire (Combat)"));
+
+            item_id_option = 1;
+            REQUIRE(luaL_dostring(L, "test_seen = {}") == LUA_OK);
+            s.frames(1);
+            CHECK(seen("Item ID: 1001"));
+
+            if (pack == std::string_view("gamepad")) {
+                auto& long_item = displays.front();
+                ++long_item.id;
+                for (int i = 0; i < 420; ++i) long_item.effects[net::kEffectProc].name += " Frost and fire";
+                s.frames(3);
+                auto* details = ImGui::FindWindowByName("Item Details");
+                REQUIRE(details);
+                REQUIRE(details->DC.ChildWindows.Size == 1);
+                const auto* content = details->DC.ChildWindows.front();
+                REQUIRE(content->ScrollMax.y > 0.0f);
+                ImGui::FocusWindow(details);
+                ImGui::GetIO().AddMousePosEvent(content->Pos.x + content->Size.x / 2,
+                                               content->Pos.y + content->Size.y / 2);
+                s.frames(2);
+                const auto* hovered = ImGui::GetCurrentContext()->HoveredWindow;
+                INFO((hovered ? hovered->Name : "No hovered window"));
+                REQUIRE(hovered == content);
+                ImGui::GetIO().AddMouseWheelEvent(0.0f, -100.0f);
+                s.frames(2);
+                CHECK(content->Scroll.y == content->ScrollMax.y);
+            }
         }
         ImGui::DestroyContext(ctx);
     }

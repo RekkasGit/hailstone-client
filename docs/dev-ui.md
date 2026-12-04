@@ -924,6 +924,10 @@ BodyTintWnd and ColorPickerWnd. CColorPickerWnd serves any caller (`UiHost::pick
 
 ItemDisplayWindow (.. #6) over `game/item_display.h`, pieces placed where the game places them (`hs.ChildRect`, relative to the parent).
 
+- **Show Item ID** adds the item's numeric ID to the end of its description. The option is on by default and updates
+  open item windows as soon as it changes. Find it under **Options → Display → Interface** in Modern or
+  **Options → Interface** in Gamepad. The choice is saved as `items.show_id` in the character's `hailstone.ini`.
+  In Gamepad's Item Details, use the right stick or mouse wheel to scroll through long descriptions.
 - The description has CreatePlaceableString's "This item is placeable in ..." line, the collection hint and a trophy's benefit lines. `net::Item::placeable_flags`, `collectible`, `no_destroy` and `trophy_benefit` read fields EQEmu's struct calls unknown; `ItemDisplayContext::trophy_benefit` gives the benefit.
 - A left click on `IconButton` (`hs.ClickChild(window, "IconButton", "left")`) links the item into the active chat input (the Always Chat Here one when set), as Link All does (`request_chat_link_all`); not while `game::benefit_flag_max` is above 0.
 
