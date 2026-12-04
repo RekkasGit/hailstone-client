@@ -1458,6 +1458,10 @@ common item is the key with adjusted Pick Lock (35); any other cursor item is th
 In the original a trader opens its shop, a buyer its barter window, and any other player is inspected with
 /toggleinspect on. Checked: CEverQuest::RightClickedOnPlayer @0x536d80.
 
+`/toggleinspect on` or `off` saves the character's choice in `options.ini` under `[Defaults] InspectOthers`.
+The asset folder's `eqclient.ini` supplies the choice until the character sets it. Hailstone defaults to on when
+neither file sets it. Automatic inspection applies when a right-click bypasses the player menu.
+
 A deliberate difference (`game::opens_player_menu`, `app::player_menu_rows`): right-clicking another player who is
 not a trader or buyer targets them and opens a menu: their name, Send Tell, Invite to Group, Invite to Raid, Trade and
 Inspect. Each row runs its command's path (`/invite`, `/raidinvite`, the trade request, `/inspect` regardless of

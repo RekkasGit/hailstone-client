@@ -151,7 +151,7 @@ number is a name.
 | `/acompare`, `/aclearcompare` | Compare achievements with your target (a player within 20 units); clear the comparison. |
 | `/inspect`, `/open` | Inspect and open an adventure chest. |
 | `/reveal` | Ask the server to reveal your target, within 75 units. Stock EQEmu does not answer it. |
-| `/toggleinspect` | Allow or refuse being inspected. |
+| `/toggleinspect [on\|off]` | Set automatic inspection when right-clicking another player without opening the player menu. The choice is saved per character. With no argument, show the current setting. |
 | `/invwinlabels [on\|off]` | Labels in the inventory window. |
 
 ## Spells, abilities and progression
