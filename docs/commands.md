@@ -451,8 +451,10 @@ Housing item placement has its keys on Shift+Z, Shift+Q, Shift+W, Shift+E, Shift
 
 F10 toggles all in-game UI presentations, including addon windows, captions and selection/navigation overlays. Press it again to restore the interface; its window visibility and layout settings are retained. Remap **Toggle UI Display** in Options > Keys > Windows (either binding). Loading and pregame screens remain visible.
 
-Bound by default but doing nothing in Hailstone yet: F11 (network statistics), Alt+W (selector
-window), Alt+K (music player), Shift+Alt+R (release the mouse cursor), and the voice
+F11 toggles the **Network Bar**, which starts hidden. It uses the existing network statistics binding in Options > Keys.
+
+Bound by default but doing nothing in Hailstone yet: Alt+W (selector window),
+Alt+K (music player), Shift+Alt+R (release the mouse cursor), and the voice
 keys Num + and Ctrl+Tab (Hailstone has no voice chat).
 
 ### Fixed shortcuts

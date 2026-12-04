@@ -655,6 +655,14 @@ Testing: `test.open.<screen>=1` (JournalNPCWnd, JournalCatWnd, AlertHistoryWnd, 
 
 Helpers: `lib/hudx_tiles.lua`, `lib/hudx_blocked.lua`.
 
+- **Network Bar** (`NetworkBarWindow`): press F11 or choose **Network Bar** in the EQ menu. It starts hidden.
+  **Compact** shows ping and FPS, **Signal** shows ping and incoming packet loss, and **History** shows ping and FPS
+  with inline trends for the last 30 seconds. Right-click to choose a layout, select readings, or change the
+  bar's scale. It follows the HUD scale, and each character keeps its own visibility, position, scale, layout and
+  readings.
+  Ping is a round trip to the zone server. Incoming loss uses the zone session's packet counters, and jitter is
+  variation in round-trip time. FPS and frame time measure the cadence of real frames. A dash denotes a reading
+  that is not available yet.
 - **ActionsWindow**: tabs, reflowing tiles; a tile dragged to a bar gives its hot button.
 - **BandolierWnd**, **PotionBeltWnd** and **AuraWindow** (frames).
 - **BlockedBuffWnd** and **BlockedPetBuffWnd**.

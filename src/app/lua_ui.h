@@ -61,6 +61,7 @@ struct UiHost {
     std::function<std::vector<ui::UiPack>()> interface_list;
     std::function<ui::InterfaceStatus()> interface_status;
     net::GameConnection* conn = nullptr;   // the world / zone connection, null before login
+    float real_fps = 0.0f, real_frame_ms = 0.0f; // successful real presents; zero before measured
     // Wall-clock seconds for display timers; empty uses the system clock.
     std::function<std::int64_t()> unix_time;
     bool in_game = false;                  // a character is in the world

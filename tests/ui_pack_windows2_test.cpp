@@ -2428,7 +2428,8 @@ local rows = {
   "Alternate Advancement", "Buffs", "Short Duration Buffs", "Buffs (Short Duration)", "Leadership", "Skills",
   "Blocked Buffs", "Blocked Pet Buffs", "Auras",
   "Miscellaneous", "Bazaar Search", "Barter Search", "Tribute", "PvP Stats", "Mail", "Mercenaries",
-  "Inventory", "Options", "Help", "Everquest Help", "Box Set", "Lua Scripts", "Web Browser", "Report a Bug", "Camp & Quit",
+  "Inventory", "Network Bar", "Options", "Help", "Everquest Help", "Box Set", "Lua Scripts", "Web Browser", "Report a Bug",
+  "Camp & Quit",
   "Marketplace", "Real Estate", "Manage", "Plot Search", "Real Estate Items", "Plugins",
 }
 if modernPack then

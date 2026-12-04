@@ -1264,11 +1264,11 @@ int ClientApp::run() {
         try {
             const auto outcome = vk_.end_frame(*f);
             if (in_game && automation_) automation_->world_finish(outcome.submitted, outcome.presented);
+            perf_ui_.set_presented(vk_.frames_presented(), vk_.frame_generated(), outcome.presented);
         } catch (...) {
             retire_world_geometry();
             throw;
         }
-        perf_ui_.set_presented(vk_.frames_presented(), vk_.frame_generated());
         perf_ui_.mark(FramePhase::Present);
         settle_frame_.scene = in_game;
         update_zone_settle();

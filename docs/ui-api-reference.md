@@ -10,7 +10,7 @@ does not bypass a function's own caller, screen or server-state checks.
 `API.version`, `API.Supports(module[, member])` and `API.Describe([module[, member]])`
 provide contract version and structural discovery. They confer no permissions.
 
-Coverage: **395/395 method implementation links**, **262/395 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
+Coverage: **396/396 method implementation links**, **263/396 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
 
 Unresolved method implementations: none.
 Unresolved constant implementations: none.
@@ -413,6 +413,12 @@ called it, by priority and registration order.
 | `API.nameplates.Register` | `NameplateRegister([name,] callback) -> opaque handle, or nil, reason. The owner-scoped callback receives a`<br>`current candidate frame and returns bounded local-coordinate drawing models; nil preserves stock captions.` | `hs.NameplateRegister` · [source](../src/app/lua_ui.cpp) | read, ui, extend | closed |
 | `API.nameplates.Unregister` | `NameplateUnregister(handle) -> bool. Only the registration's live source owner can remove it.` | `hs.NameplateUnregister` · [source](../src/app/lua_ui.cpp) | read, ui, extend | closed |
 | `API.nameplates.Version` | `= 1` | `hs.NameplateCanvasVersion` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
+
+## network
+
+| Member | Documented signature / binding comment | Existing binding | Required capabilities | Hook policy |
+| --- | --- | --- | --- | --- |
+| `API.network.Stats` | `pingMs, incomingLossPct, jitterMs, fps, frameMs, sessionEpoch, networkSample = hs.GetNetworkStats()`<br>`Drive the HUD with measured zone RTT after outbound buffering, inbound datagram loss from the last server reply,`<br>`and smoothed variation between acknowledged RTT samples. Missing measurements return nil individually.`<br>`FPS is averaged over real presents; frameMs is their latest interval. Generated frames do not count.`<br>`sessionEpoch changes with the zone connection, and networkSample changes when a new RTT sample arrives.` | `hs.GetNetworkStats` · [source](../src/app/lua_ui_stats.cpp) | none (outer gate) | closed |
 
 ## plugins
 

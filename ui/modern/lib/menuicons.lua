@@ -292,6 +292,11 @@ local ICONS = {
     line(-0.1, 0.5, 0.55, -0.4)  -- a sword on the page
     line(-0.08, 0.17, 0.18, 0.37)
   end,
+  network = function()
+    line(-0.55, 0.6, -0.55, 0.18)
+    line(0, 0.6, 0, -0.14)
+    line(0.55, 0.6, 0.55, -0.6)
+  end,
   aggro = function()
     arc(0, 0.35, 0.8, 180, 360)
     line(-0.8, 0.35, 0.8, 0.35)
@@ -437,6 +442,7 @@ local BY_TEXT = {
   ["Blocked Pet Buffs"] = "blockedpet", ["Auras"] = "auras", ["Character"] = "character",
   ["Inventory"] = "inventory", ["Advanced Inventory"] = "advinventory", ["Options"] = "options", ["Camp & Quit"] = "camp",
   ["Layout Profiles"] = "hotkeys",
+  ["Network Bar"] = "network",
   ["UI Managers"] = "options", ["Buff & Song Bar Manager"] = "buffs",
   ["Hotbar Manager"] = "hotkeys", ["Unit Frame Manager"] = "card",
   ["Report a Bug"] = "bug", ["Web Browser"] = "globe", ["Lua Scripts"] = "script", ["Box Set"] = "boxset", ["Ability Book"] = "abilitybook", ["Aggro Meter"] = "aggro",

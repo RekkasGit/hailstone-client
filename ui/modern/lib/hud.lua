@@ -549,6 +549,7 @@ end
 --                                title bar is drawn and the frame is as tall as it (opts.titleHeight, design pixels);
 --                                the body draws the title bar itself (the frame does not draw one)
 --   opts.titleHeight = 26        the title bar's height in design pixels (a rolled up frame's height)
+--   opts.allowSmall = true       a fixed-size frame can be shorter than ImGui's default minimum height
 --   body(x, y, w, h, s)          draws into the frame's screen rectangle
 function hud.Window(screen, title, opts, body)
   opts.screen = screen
@@ -644,7 +645,7 @@ function hud.Window(screen, title, opts, body)
   if opts.behindEditor then flags = flags | ui.WindowFlags.NoBringToFrontOnFocus end
   -- a rolled up frame is a title bar, and shorter than ImGui's smallest window (its WindowMinSize): it may be one
   -- (its size is set here every frame, so the auto-resize has nothing to do)
-  if rolled then flags = flags | ui.WindowFlags.AlwaysAutoResize end
+  if rolled or opts.allowSmall then flags = flags | ui.WindowFlags.AlwaysAutoResize end
 
   local alpha = windowAlpha(key, k, layout, opts.appearance)
   noteRect(key, x, y, w, h)

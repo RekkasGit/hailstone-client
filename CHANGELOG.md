@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **F11** toggles the compact **Network Bar**, hidden by default. Choose Compact, Signal or History and pick which readings to show. Right-click the bar to change its scale or readings.
 - The Modern Hotbar Manager can style and lay out Actions and the renamed Discipline Window. Preview each window, change its palette and tile layout, or reset its appearance without clearing its assigned buttons. Discipline cooldown shading and countdown text have independent switches.
 - Box sets: **New account** can copy another character's settings to the new one (**Settings from**), so its first login already has them. Copy settings has a new **Window and frame rate** part: just the window's place, size, mode and resolution and the frame rates, leaving the character's other settings and keys as they are.
 - Box sets no longer have the option to lay their windows out in a grid. Each character's window opens where it was last left, as it did with the option off, and the grid's position no longer competes with it. Sets saved with the option on still load; it is ignored.

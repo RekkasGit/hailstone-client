@@ -331,6 +331,9 @@ UI_METHOD("NameplateRegister", "nameplates", "Register", plugin::kCapRead | plug
 UI_METHOD("NameplateUnregister", "nameplates", "Unregister", plugin::kCapRead | plugin::kCapUi | plugin::kCapExtend)
 UI_CONSTANT("NameplateCanvasVersion", "nameplates", "Version")
 
+// network
+UI_METHOD("GetNetworkStats", "network", "Stats", 0)
+
 // plugins
 UI_METHOD("AnswerPluginConsent", "plugins", "AnswerConsent", 0)
 UI_METHOD("PluginConsent", "plugins", "Consent", 0)
