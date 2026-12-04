@@ -2912,8 +2912,7 @@ public:
     std::uint8_t click_through_mask() const {
         return static_cast<std::uint8_t>(client_options_.get(game::ClientOption::ClickThroughMask));
     }
-    bool inspect_others() const { return inspect_others_; }
-    void set_inspect_others(bool on) { inspect_others_ = on; }
+    bool inspect_others() const { return client_option(game::ClientOption::InspectOthers); }
     // CEverQuest::RightClickedOnPlayer for a trader or buyer (player or NPC): its shop or barter window; for any
     // other player: inspect.
     void right_click_player(std::uint32_t spawn_id);
@@ -4144,7 +4143,6 @@ private:
     game::DuelState duel_;
     std::optional<game::InspectView> inspect_;
     std::int64_t inspect_check_ms_ = 0;
-    bool inspect_others_ = true; // eqclient.ini [Defaults] InspectOthers (TRUE unless set)
     std::optional<Confirmation> confirmation_;
     std::vector<game::BandolierSet> bandolier_;
     std::optional<BookView> book_;
