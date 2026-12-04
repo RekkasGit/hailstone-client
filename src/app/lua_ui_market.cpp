@@ -133,7 +133,7 @@ public:
         if (int n = index_after(id, "BZR_BazaarSlot"); n >= 0) {
             if (button == "left" && n < static_cast<int>(t.slots.size())) {
                 const UiKeys keys = ui_keys();
-                if (keys.ctrl && keys.shift && !keys.alt) c.trader_lookup_item(n);
+                if (keys.ctrl && keys.shift && !keys.alt) c.trader_lookup_item(n); // Hailstone: Bazaar lookup
                 else c.trader_select(n);
             } else if ((button == "right" || button == "rightup") && n < static_cast<int>(t.slots.size())) {
                 item_right_click(host, t.slots[static_cast<std::size_t>(n)].where);

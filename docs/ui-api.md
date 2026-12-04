@@ -803,7 +803,7 @@ method. Hooks do not cross independent script/plugin Lua states.
 
 ## Trader item lookups
 
-UI API 1.16 adds `hs.UI.inventory.LookupTraderItem(slot)`, the same lookup as Ctrl+Shift+left-click in the Trader window.
+UI API 1.17 adds `hs.UI.inventory.LookupTraderItem(slot)`, the same lookup as Ctrl+Shift+left-click in the Trader window.
 Pass a 0-based Trader slot index, matching the suffix in `BZR_BazaarSlot0`, `BZR_BazaarSlot1`, and so on.
 The call requires `actions`. It returns true when it opens Bazaar Search and submits the clicked item's name
 with the default filters. It returns false if Trader is closed, the slot has no current item, or a search is

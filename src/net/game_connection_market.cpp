@@ -115,6 +115,8 @@ void GameConnection::trader_select(int slot) {
 }
 
 bool GameConnection::trader_lookup_item(int slot) {
+    // Hailstone: the Trader window's Ctrl+Shift+click lookup is not the original's; it sends the ordinary search
+    // (action 7) a Bazaar Search query with the window's defaults would send.
     // Bazaar replies have no query identifier. Wait for the current results before requesting another set.
     if (!trader_.window_open || bazaar_.searching || slot < 0 || slot >= static_cast<int>(trader_.slots.size()))
         return false;

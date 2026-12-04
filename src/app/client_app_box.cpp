@@ -39,6 +39,7 @@ std::string copy_parts_text(unsigned parts) {
     if (parts & static_cast<unsigned>(CopyPart::Options)) names.push_back("game options");
     if (parts & static_cast<unsigned>(CopyPart::Settings)) names.push_back("client settings and keys");
     if (parts & static_cast<unsigned>(CopyPart::Scripts)) names.push_back("scripts");
+    if (parts & static_cast<unsigned>(CopyPart::Window)) names.push_back("window and frame rate");
     std::string out;
     for (std::size_t i = 0; i < names.size(); ++i)
         out += (i == 0 ? "" : i + 1 == names.size() ? " and " : ", ") + names[i];
