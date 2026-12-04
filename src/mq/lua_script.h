@@ -243,6 +243,8 @@ struct Script {
     std::string error;
     bool stop_requested = false;
     int busy = 0; // entered (resuming, a bind, a window): closing waits
+    bool drawing_window = false; // an mq.imgui window's function runs (draw_windows): os.execute's link may open
+    int link_frame = -1;         // the ImGui frame os.execute last opened a link in (one a click)
     bool closing = false; // close() runs: the state's last code may give the client nothing more
     std::size_t memory = 0;
     int limited = 0;              // >0: the script's own code runs (ScriptRun), so kMemoryLimit holds

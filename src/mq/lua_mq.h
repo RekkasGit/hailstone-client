@@ -94,6 +94,9 @@ struct ScriptEnv {
     // the script wants the texture (the cache may have let it go). Empty: none.
     std::function<std::optional<ScriptTexture>(const std::filesystem::path& file, std::string_view game_relative)>
         texture;
+    // os.execute's one use, a link (MQ scripts' os.execute('start "" "<url>"')): opened as the player's page (the
+    // in-game browser, else the system's), and only on the player's click in the script's window; null: none.
+    std::function<void(const std::string& url)> open_link;
     // Whether a compiled plugin (installed, loaded or the add-on manager's) has this name, any case: such a script's
     // hailstone.server_dir and character_dir are not the plugin's plugin-config/<name>/ (lua_hailstone.cpp). Asked
     // once a script; null: none has.

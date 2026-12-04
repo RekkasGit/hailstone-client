@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- MacroQuest scripts' links open when you click them: `os.execute('start "" "<url>"')` (lazbis's links) opens the page in the in-game browser, or your web browser without it. It runs no other command, and opens a link only on your click in that script's window, for a script with the server's `web` permission.
 - MacroQuest scripts read whole numbers from actor messages as MacroQuest's LuaJIT does: 13 arrives as 13, not 13.0, and a TLO given a float (`mq.TLO.InvSlot(26 / 2)`) reads it as 13. lazbis listed every gear slot as "charm" because of it.
 - MacroQuest scripts' Material Design icons (`icons.MD_FULLSCREEN_EXIT` and the rest) draw too: Hailstone now ships Google's Material Icons font, unchanged, in `fonts/` with its Apache-2.0 licence, merged into the UI's fonts as MacroQuest merges it.
 - MacroQuest scripts' Font Awesome icons (`icons.FA_LOCK` and the rest) draw in their windows instead of "?": the icons are merged into the UI's own font, as MacroQuest has them in its default font.

@@ -58,6 +58,7 @@ struct Host {
     std::function<std::optional<std::string>(std::string_view)> addon_version;
     // mq.CreateTexture's pictures (mq::ScriptEnv::texture).
     std::function<std::optional<mq::ScriptTexture>(const fs::path&, std::string_view)> texture;
+    std::vector<std::string> links; // os.execute's links (mq::ScriptEnv::open_link)
 
     // old_scripts: the world's folder is scripts/ from before scripts/lua/ (lua_dir is its lua/), for the run's fallback.
     explicit Host(std::uint32_t unlisted_caps = plugin::kCapAll, plugin::WebAccess* web = nullptr,
@@ -106,6 +107,7 @@ struct Host {
         se.texture = [this](const fs::path& file, std::string_view game) {
             return texture ? texture(file, game) : std::optional<mq::ScriptTexture>();
         };
+        se.open_link = [this](const std::string& url) { links.push_back(url); };
         scripts = std::make_unique<mq::ScriptHost>(se);
     }
     ~Host() {
@@ -1024,14 +1026,14 @@ mq.pickle('settings/test.lua', {a = 1, b = {'x', 'y'}, name = 'bob'})
 local t = dofile('settings/test.lua')
 print(t.a, t.b[2], t.name)
 print(pcall(mq.pickle, '../outside.lua', {}))
-print(load, io, os.execute)
+print(load, io, os.remove, os.exit, os.getenv)
 )");
     REQUIRE(h.scripts->run("cfg", {}));
     h.pulses(1);
     CHECK(fs::exists(h.config_dir / "cfg" / "settings" / "test.lua"));
     CHECK(h.printed_line("1 y bob"));
     CHECK_FALSE(fs::exists(h.world.dir / "outside.lua"));
-    CHECK(h.printed_line("nil nil nil"));
+    CHECK(h.printed_line("nil nil nil nil nil")); // (os.execute opens only a link: its own test)
 }
 
 TEST_CASE("MQ Lua: loadfile and dofile give back only data, never a function a file made") {
@@ -2214,6 +2216,59 @@ struct ImGuiFrame {
 };
 
 } // namespace
+
+TEST_CASE("MQ Lua: os.execute opens only a link, only on the player's click in the script's window") {
+    Host h;
+    h.write("links.lua", R"(
+local mq = require('mq')
+print('none', os.execute())
+print('cmd', os.execute('del /q *.*'))
+print('file', os.execute('start "" "file:///C:/x"'))
+print('local', os.execute('xdg-open http://127.0.0.1/'))
+print('outside', os.execute('start "" "https://example.org/a"'))
+local frame = 0
+mq.imgui.init('Links', function()
+    frame = frame + 1
+    ImGui.SetNextWindowPos(10, 10)
+    ImGui.SetNextWindowSize(200, 100)
+    ImGui.Begin('Links')
+    ImGui.Text('a link')
+    print('click' .. frame, os.execute('start "" "https://example.org/lazbis"'))
+    if frame == 2 then print('again', os.execute('explorer https://example.org/b')) end
+    ImGui.End()
+end)
+mq.delay(100000)
+)");
+    REQUIRE(h.scripts->run("links", {}));
+    h.pulses(1);
+    {
+        ImGuiFrame f;
+        h.scripts->imgui(); // no click: refused
+        ImGui::Render();
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddMousePosEvent(60, 60); // inside the window (10, 10, 200 x 100)
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        ImGui::NewFrame();
+        h.scripts->imgui(); // the click: opens, once
+    }
+    CHECK(h.printed_line("none false"));
+    CHECK(h.printed_line("cmd nil os.execute: Hailstone runs no commands; only a link to open"));
+    CHECK(h.printed_line("file nil os.execute: only an http(s) page off this computer and its network opens"));
+    CHECK(h.printed_line("local nil os.execute: only an http(s) page off this computer and its network opens"));
+    CHECK(h.printed_line("outside nil os.execute: a link opens only on the player's click in the script's window"));
+    CHECK(h.printed_line("click1 nil os.execute: a link opens only on the player's click in the script's window"));
+    CHECK(h.printed_line("click2 true exit 0"));
+    CHECK(h.printed_line("again nil os.execute: one link a click"));
+    CHECK(h.links == std::vector<std::string>{"https://example.org/lazbis"});
+
+    // Without the server's 'web' permission: never.
+    Host noweb(plugin::kCapRead | plugin::kCapUi);
+    noweb.write("w.lua", "print('noweb', os.execute('start \"\" \"https://example.org/\"'))\n");
+    REQUIRE(noweb.scripts->run("w", {}));
+    noweb.pulses(1);
+    CHECK(noweb.printed_line("noweb nil os.execute: opening a link needs the server's 'web' permission"));
+    CHECK(noweb.links.empty());
+}
 
 TEST_CASE("MQ Lua: a script's tables cannot have __gc; nothing it registers outlives it") {
     Host h;

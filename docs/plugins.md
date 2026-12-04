@@ -422,8 +422,11 @@ clipboard may hold a password, and what a script puts there is pasted where the 
 #### Left out on purpose
 
 - `load` and `string.dump`: no running code from strings.
-- `io` and `os.execute`, and every other `os` function except the clock: no process access, and files only through
-  `mq.pickle`, `lsqlite3` and `lfs`, in the script's folders ("Databases and files").
+- `io` and every `os` function but the clock: no process access, and files only through `mq.pickle`, `lsqlite3` and
+  `lfs`, in the script's folders ("Databases and files"). `os.execute` runs no command: it only opens a link, on the
+  player's click in the script's own window, for a script with `web` (docs/scripting-reference.md). That page is the
+  player's, as a link clicked in chat, so the server's `[web]` hosts do not bound it; one on this computer or its
+  network never opens.
 - The `debug` library, but for `debug.getinfo`'s fields that say where code is and `debug.traceback`: the rest
   reaches every function, local and upvalue.
 - Lua's own `package` searchers: `require` only finds files the server's rules allow.

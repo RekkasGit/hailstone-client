@@ -555,6 +555,9 @@ public:
             return plugin::UiIconImage{reinterpret_cast<std::uintptr_t>(cell->id), cell->u0, cell->v0, cell->u1,
                                        cell->v1};
         };
+        // os.execute's link, which the script host lets through only on the player's click in that script's window:
+        // opened as the player's page, as a link the player clicks in chat (open_web_page).
+        aenv.open_link = [this](const std::string& url) { open_web_page(url); };
         // mq.CreateTexture: a script's own picture file (checked by the script host), or a game folder image.
         aenv.script_texture = [this](const std::filesystem::path& file,
                                      std::string_view game_relative) -> std::optional<mq::ScriptTexture> {

@@ -720,7 +720,14 @@ whoever ran the command, both together.
 `available()` says whether the browser helper is installed. docs/plugins.md "Web pages" has the rules and limits.
 
 **Not available:** `load`, `loadstring`, `string.dump`, `io`, and every `os` function except `os.clock`, `os.time`,
-`os.date` and `os.difftime`. Tables cannot have a `__gc` finalizer.
+`os.date`, `os.difftime` and a narrow `os.execute`. Tables cannot have a `__gc` finalizer.
+
+**`os.execute(command)`** runs no command. Its one use in MQ's scripts, opening a link the player clicked
+(`os.execute('start "" "<url>"')`, also `explorer <url>`, `xdg-open <url>`, `open <url>`), opens the page as the
+player's: in the in-game browser window, else the system's browser. Only when the script has `web`, the address is
+http(s) and not on this computer or its network, and the call comes from the script's `mq.imgui` window in a frame where
+the player clicked in that window, once a click; it then returns `true, "exit", 0`. Anything else returns `nil` and
+why. `os.execute()` returns `false` (no shell).
 
 **Limits:** each script has its own Lua 5.5 state. It is paused after 3 ms without yielding and stopped if it cannot
 pause for 5 s; a long string match (a pattern that backtracks) cannot pause, and is stopped at that limit too. Once

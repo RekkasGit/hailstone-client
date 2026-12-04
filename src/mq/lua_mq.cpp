@@ -28,6 +28,7 @@
 #include "core/path_utf8.h"
 #include "core/saturate.h"
 #include "core/sha256.h"
+#include "core/web_url.h"
 #include "core/windows_names.h"
 #include "game/eq_names.h"
 #include "game/item_links.h"
@@ -38,6 +39,7 @@
 #include "plugin/ui_bridge.h"
 #include "net/game_connection.h"
 #include "ui/lua/lua_host.h"
+#include "web/page_rules.h"
 
 namespace hailstone::mq {
 
@@ -1136,6 +1138,81 @@ std::optional<fs::path> script_file(const Script& s, std::string_view given, Fil
 
 namespace {
 
+// The address an "open this page" command names, as MQ scripts write them for Windows (start [""] "<url>",
+// explorer <url>) or for Linux and macOS (xdg-open <url>, open <url>); empty for any other command.
+std::string link_in_command(std::string_view cmd) {
+    std::vector<std::pair<std::string, bool>> words; // the word, and whether it was in quotes
+    for (std::size_t i = 0; i < cmd.size();) {
+        if (cmd[i] == ' ' || cmd[i] == '\t') {
+            ++i;
+            continue;
+        }
+        if (cmd[i] == '"') {
+            const std::size_t close = cmd.find('"', i + 1);
+            if (close == std::string_view::npos) return {};
+            words.emplace_back(std::string(cmd.substr(i + 1, close - i - 1)), true);
+            i = close + 1;
+            continue;
+        }
+        std::size_t end = cmd.find_first_of(" \t", i);
+        if (end == std::string_view::npos) end = cmd.size();
+        words.emplace_back(std::string(cmd.substr(i, end - i)), false);
+        i = end;
+    }
+    if (words.size() < 2 || words.front().second) return {};
+    const std::string verb = lower(words.front().first);
+    std::size_t at = 1;
+    if (verb == "start") {
+        if (words.size() == 3 && words[1].second) at = 2; // start "title" "<url>": the window title, "" mostly
+    } else if (verb != "explorer" && verb != "xdg-open" && verb != "open") {
+        return {};
+    }
+    return at + 1 == words.size() ? words[at].first : std::string();
+}
+
+// os.execute(command): Hailstone runs no command. Its one use in MQ's scripts, opening a link the player clicked
+// (lazbis: os.execute('start "" "<url>"') on a click in its window), opens the page as the player's (ScriptEnv::
+// open_link), and only then: an http(s) address not on this computer or its network, a script with the server's
+// 'web' permission, called from its mq.imgui window in a frame where the player clicked in that window, once a frame.
+// Otherwise nil and why. os.execute() is false: there is no shell.
+int l_os_execute(lua_State* L) {
+    if (lua_isnoneornil(L, 1)) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
+    const char* given = luaL_checkstring(L, 1);
+    Script& s = Script::of(L);
+    const char* why = nullptr;
+    bool opened = false;
+    plugin::cxx_guard(L, [&] {
+        const std::string url = link_in_command(given);
+        if (url.empty()) why = "os.execute: Hailstone runs no commands; only a link to open";
+        else if (!web::url_allowed(url, {}) || !web::script_url_allowed(url, {}))
+            why = "os.execute: only an http(s) page off this computer and its network opens";
+        else if (!(s.caps & plugin::kCapWeb)) why = "os.execute: opening a link needs the server's 'web' permission";
+        else if (!s.host->env.open_link) why = "os.execute: this client opens no links";
+        else if (!s.drawing_window || !ImGui::GetCurrentContext() || !ImGui::IsMouseClicked(ImGuiMouseButton_Left) ||
+                 !ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows))
+            why = "os.execute: a link opens only on the player's click in the script's window";
+        else if (s.link_frame == ImGui::GetFrameCount()) why = "os.execute: one link a click";
+        else {
+            s.link_frame = ImGui::GetFrameCount();
+            log::info("lua: {} opens {}", s.name, url);
+            s.host->env.open_link(url);
+            opened = true;
+        }
+    });
+    if (opened) {
+        lua_pushboolean(L, true);
+        lua_pushliteral(L, "exit");
+        lua_pushinteger(L, 0);
+        return 3;
+    }
+    lua_pushnil(L);
+    lua_pushstring(L, why);
+    return 2;
+}
+
 // tex:GetTextureID() of an mq.CreateTexture texture (upvalues: the file, and whether it is a game folder path):
 // asked again each time, as the client's picture cache may have let it go and loaded it again under another ID.
 int l_texture_id(lua_State* L) {
@@ -2140,6 +2217,8 @@ bool ScriptHost::Impl::open_state(Script& sc, std::string& why) {
         lua_getfield(L, -2, keep);
         lua_setfield(L, -2, keep);
     }
+    lua_pushcfunction(L, l_os_execute); // a link the player clicked, nothing else
+    lua_setfield(L, -2, "execute");
     lua_setglobal(L, "os");
     lua_pop(L, 1);
     for (auto [n, fn] : std::initializer_list<std::pair<const char*, lua_CFunction>>{
@@ -2632,7 +2711,9 @@ void ScriptHost::Impl::draw_windows(Script& s) {
         int st = 0;
         {
             ScriptRun run(s);
+            s.drawing_window = true;
             st = lua_pcall(s.L, 0, 0, 0);
+            s.drawing_window = false;
         }
         // What the script left open is closed, error or not: the next windows (the consent prompt among them) do
         // not nest in it or take its next-window settings.
