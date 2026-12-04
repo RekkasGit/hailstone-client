@@ -579,35 +579,55 @@ bool window_at(const ImGuiContext& g, const ImVec2& pos) {
 
 } // namespace
 
-detail::InputRefresh detail::queued_input_refresh(bool mouse_look) {
+detail::InputRefresh detail::queued_input_refresh(bool mouse_look, InputReads* reads) {
     const ImGuiContext& g = *GImGui;
     InputRefresh refresh = InputRefresh::None;
+    InputReads reached;
+    ImVec2 mouse = g.IO.MousePos; // where each button event happens
     for (const ImGuiInputEvent& event : g.InputEventsQueue) {
         if (event.Type == ImGuiInputEventType_MousePos) {
+            mouse = ImVec2(event.MousePos.PosX, event.MousePos.PosY);
             if (mouse_look) continue;
             // (including leaving a hovered window: the window left draws again, can_replay)
             if (g.IO.WantCaptureMouse || window_at(g, ImVec2(event.MousePos.PosX, event.MousePos.PosY)))
-                refresh = InputRefresh::Quiet;
+                refresh = std::max(refresh, InputRefresh::Quiet);
         } else if (event.Type == ImGuiInputEventType_Text && g.IO.WantTextInput) {
-            refresh = InputRefresh::Quiet; // (the field's window holds the active item)
-        } else if (event.Type == ImGuiInputEventType_Key && g.IO.WantTextInput) {
-            // A modifier changes what other windows show (a hot bar's page, Alt's move handles); Enter, Escape and
-            // Tab end the typing (ui.GetIO().typing) or move the focus; another key goes to the field.
+            refresh = std::max(refresh, InputRefresh::Quiet); // (the field's window holds the active item)
+        } else if (event.Type == ImGuiInputEventType_Key) {
+            // A modifier changes what other windows show (a hot bar's page, Alt's move handles); in a field Enter,
+            // Escape and Tab end the typing (ui.GetIO().typing) or move the focus, and another key goes to the field.
+            // A key the game takes reaches the windows that read keys, and a command it runs bumps the Ui revision.
             const ImGuiKey key = event.Key.Key;
-            if ((key & ImGuiMod_Mask_) || (key >= ImGuiKey_LeftCtrl && key <= ImGuiKey_RightSuper) ||
-                key == ImGuiKey_Enter || key == ImGuiKey_KeypadEnter || key == ImGuiKey_Escape || key == ImGuiKey_Tab)
+            if ((key & ImGuiMod_Mask_) || (key >= ImGuiKey_LeftCtrl && key <= ImGuiKey_RightSuper))
                 return InputRefresh::Full;
-            refresh = InputRefresh::Quiet;
+            if (!g.IO.WantTextInput) {
+                refresh = std::max(refresh, InputRefresh::Keys);
+                reached.keys = true;
+                continue;
+            }
+            if (key == ImGuiKey_Enter || key == ImGuiKey_KeypadEnter || key == ImGuiKey_Escape || key == ImGuiKey_Tab)
+                return InputRefresh::Full;
+            refresh = std::max(refresh, InputRefresh::Quiet);
+        } else if (event.Type == ImGuiInputEventType_MouseButton &&
+                   (event.MouseButton.Button == ImGuiMouseButton_Left ||
+                    event.MouseButton.Button == ImGuiMouseButton_Right) &&
+                   g.OpenPopupStack.Size == 0 && !g.ActiveId && !window_at(g, mouse)) {
+            // Over the world (turning the camera, a click on a spawn): ImGui only drops the focus, and the windows
+            // that read this button see it (a click elsewhere closing a menu); what the click does in the world comes
+            // through the revisions (a target, a packet sent).
+            refresh = std::max(refresh, InputRefresh::Keys);
+            (event.MouseButton.Button == ImGuiMouseButton_Left ? reached.left : reached.right) = true;
         } else {
             return InputRefresh::Full;
         }
     }
+    if (reads) *reads = reached;
     return refresh;
 }
 
 bool detail::queued_input_needs_refresh(bool mouse_look) { return queued_input_refresh(mouse_look) != InputRefresh::None; }
 
-detail::InputRefresh ImGuiLayer::input_refresh(bool mouse_look) const {
+detail::InputRefresh ImGuiLayer::input_refresh(bool mouse_look, detail::InputReads* reads) const {
     using detail::InputRefresh;
     const ImGuiContext& g = *GImGui;
     if (pending_ini_ || fonts_dirty_ || window_changed_ || !focus_request_.empty() || pad_nav_ != pad_nav_applied_ ||
@@ -622,7 +642,7 @@ detail::InputRefresh ImGuiLayer::input_refresh(bool mouse_look) const {
         ((pad.active || fast.active) && (pointer.x != g.IO.MousePos.x || pointer.y != g.IO.MousePos.y)) ||
         (pad.active && (pad.wheel != 0.0f || pad.left != pointer_left_ || pad.right != pointer_right_)))
         return InputRefresh::Full;
-    const InputRefresh queued = detail::queued_input_refresh(mouse_look);
+    const InputRefresh queued = detail::queued_input_refresh(mouse_look, reads);
     // A held item (a drag, a slider) or a text field with the keyboard repaints every frame: only its window changes.
     if (queued == InputRefresh::None && (g.ActiveId || g.IO.WantTextInput)) return InputRefresh::Quiet;
     return queued;

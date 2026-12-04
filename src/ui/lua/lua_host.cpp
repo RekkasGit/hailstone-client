@@ -181,6 +181,7 @@ struct LuaUi::Impl {
     std::vector<HudOtherWindow> other_windows; // the non-Lua ImGui windows on it
     bool replayed = false;               // a window was kept on it
     Interaction last_interaction;        // the hovered, active and focused windows on the last repaint (can_replay)
+    paint::Classes input_reads = 0;      // a key's or world click's repaint: who read what it reached draws
     AtlasSignature replay_atlas;         // the font atlas as its windows were kept
     bool replay_stale = false;           // the atlas changed under a kept window: repaint at once, every window live
     LuaUi::PaintStats paint_stats;
@@ -2636,11 +2637,12 @@ std::string LuaUi::run_for_test(std::string_view tag_view, const std::string& co
     return out;
 }
 
-void LuaUi::set_paint_cache(bool cache, bool replay) {
+void LuaUi::set_paint_cache(bool cache, bool replay, paint::Classes input_reads) {
     Impl& m = *impl_;
     if (!cache && m.paint_cache) invalidate_paint();
     m.paint_cache = cache;
     m.replay_allowed = cache && replay;
+    m.input_reads = input_reads;
 }
 
 LuaUi::PaintNeed LuaUi::paint_need(std::chrono::steady_clock::time_point now) const {
@@ -2691,6 +2693,13 @@ std::vector<std::pair<std::string, std::string>> LuaUi::volatile_windows(bool fr
         const bool every = (w.paint.classes & (paint::kVolatile | paint::kEffect)) != 0;
         if (every != frame_stamped) out.emplace_back(w.name, w.paint.volatile_call);
     }
+    return out;
+}
+
+std::vector<std::string> LuaUi::windows_reading(paint::Classes classes) const {
+    std::vector<std::string> out;
+    for (const Window& w : impl_->windows)
+        if (w.enabled && !w.failed && w.paint.recorded && (w.paint.classes & classes)) out.push_back(w.name);
     return out;
 }
 
@@ -2771,7 +2780,8 @@ void LuaUi::frame(bool draw) {
         Window& w = m.windows[i];
         if (!w.enabled || w.failed || (i < m.window_coverage.size() && m.window_coverage[i])) continue;
         const PaintRevisions paint_before = m.revisions_for(w.tag);
-        if (replaying && !paint_inputs_changed(w.paint, paint_before, paint_now) &&
+        if (replaying && !(w.paint.classes & m.input_reads) &&
+            !paint_inputs_changed(w.paint, paint_before, paint_now) &&
             can_replay(w.paint, texture_removals, m.last_interaction) && replay(w.paint)) {
             m.replayed = true;
             ++m.paint_stats.kept;

@@ -19,6 +19,8 @@
 #include <utility>
 #include <vector>
 
+#include "ui/lua/paint_tracking.h"
+
 struct lua_State;
 struct ImFont;
 
@@ -136,8 +138,10 @@ public:
     void frame(bool draw = true);
     // The cached HUD (docs/dev-ui.md "UI refresh rate"), set before each frame. `cache` records what each window's
     // draw reads and which ImGui windows it begins (ui/lua/window_replay.h); `replay` lets a window whose inputs have
-    // not changed keep its last drawing instead of running. Turning the cache off forgets every recording.
-    void set_paint_cache(bool cache, bool replay);
+    // not changed keep its last drawing instead of running; `input_reads`, on a key's or a world click's repaint, draws
+    // again the windows whose last draw read what it reached (paint::kKeys, kMouseLeft, kMouseRight). Turning the cache
+    // off forgets every recording.
+    void set_paint_cache(bool cache, bool replay, paint::Classes input_reads = 0);
     // Whether a routine HUD refresh would show anything new: a window's inputs changed (or it reads what changes all
     // the time), or something other than the Lua windows was drawn on the last refresh.
     bool paint_needed(std::chrono::steady_clock::time_point now) const;
@@ -165,6 +169,9 @@ public:
     // routine refresh with one of them is never skipped. With frame_stamped, those that keep a frame-stamped protocol
     // instead (paint::kFrame): never kept while others draw, but no bar to a skipped refresh.
     std::vector<std::pair<std::string, std::string>> volatile_windows(bool frame_stamped = false) const;
+    // The windows whose last live draw read any of `classes` (paint::kKeys, kMouseLeft, kMouseRight): what a key's or
+    // a world click's repaint draws again.
+    std::vector<std::string> windows_reading(paint::Classes classes) const;
 
     lua_State* state() const;
     // Every byte the state has allocated since it was made, freed since or not (it wraps: take differences). Each

@@ -45,14 +45,22 @@ bool merge_icons(ImFontAtlas& atlas, const std::filesystem::path& dir, float fon
 
 // How much of a cached HUD an input may change (ImGuiLayer::input_refresh). Quiet: only the windows under the mouse,
 // holding the active item or the text cursor, or losing focus, which a cached HUD draws again anyway
-// (ui/lua/window_replay.h can_replay): a mouse move, a held button, typing in a text field. Full: anything (a click,
-// the wheel, a modifier, a key the game takes, the pad, a focus or window change).
-enum class InputRefresh : std::uint8_t { None, Quiet, Full };
+// (ui/lua/window_replay.h can_replay): a mouse move, a held button, typing in a text field. Keys: also the windows
+// that read the keys (paint::kKeys), for a key no text field takes (a movement key; a key that runs a command bumps
+// the Ui revision as it does, ClientApp::update_player), or that read a mouse button (paint::kMouseLeft /
+// kMouseRight), for its press or release over the world with no popup open and no item held (the right button that
+// turns the camera). Full: anything (a click on a window, another button, the wheel, a modifier, Enter, Escape or Tab
+// in a field, the pad, a focus or window change). In that order: the larger wins.
+enum class InputRefresh : std::uint8_t { None, Quiet, Keys, Full };
+// What a Keys refresh reached: a key, the left or the right button.
+struct InputReads {
+    bool keys = false, left = false, right = false;
+};
 
 // The current context's queued input events: a mouse move over a window or while the UI holds the mouse, and text
-// and keys (not modifiers) while a text field has the keyboard, are Quiet; any other event Full. Mouse moves under
-// mouse look are the camera's.
-InputRefresh queued_input_refresh(bool mouse_look);
+// and keys (not modifiers) while a text field has the keyboard, are Quiet; another key (not a modifier) Keys; any
+// other event Full. Mouse moves under mouse look are the camera's.
+InputRefresh queued_input_refresh(bool mouse_look, InputReads* reads = nullptr);
 bool queued_input_needs_refresh(bool mouse_look); // queued_input_refresh is not None
 
 // The current context's settings file from `ini_path` (io.IniFilename points into it) to `to` (UTF-8; empty: none),
@@ -111,7 +119,7 @@ public:
     void new_frame();
     // A queued event or an interaction in progress wants a fresh screen UI (needs_refresh), and how much of it may
     // change (detail::InputRefresh).
-    detail::InputRefresh input_refresh(bool mouse_look) const;
+    detail::InputRefresh input_refresh(bool mouse_look, detail::InputReads* reads = nullptr) const;
     bool needs_refresh(bool mouse_look) const { return input_refresh(mouse_look) != detail::InputRefresh::None; }
     // Scene-relative draws use independent lists when the screen UI is cached.
     void start_live_overlays(bool cached);

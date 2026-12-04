@@ -233,9 +233,15 @@ request) draws only what may have changed:
   focus and z-order (`ui/lua/window_replay.h`). A quiet input's repaint keeps windows too: a mouse move over the HUD,
   a held button or slider, typing in a text field (`ui::detail::InputRefresh`). It changes only the windows that draw
   again anyway: the one hovered, holding the active item or moved, and the ones hovered or holding it on the last
-  repaint, or gaining or losing focus (`can_replay`). A click, the wheel, a modifier, Enter, Escape or Tab, a key the
-  game takes, the pad or a window change is a full input: that repaint and the one after it draw every window, so
-  what it changed reaches them all (`hud_replay_allowed`).
+  repaint, or gaining or losing focus (`can_replay`). A key no text field takes (a movement key) also draws the
+  windows whose last draw read the keys (`ui.IsKeyPressed`, `ui.IsKeyDown`: the Keys class); a key that runs a
+  command but movement bumps Ui as it does (`ClientApp::update_player`), so every window draws on that repaint. A
+  left or right button's press or release over the world (no window under the mouse, no popup open, no item held:
+  turning the camera, a click on a spawn) draws the windows that read that button (MouseLeft, MouseRight); what it
+  does in the world comes through the revisions. Pack code reads a button only where it matters (`lib/hud.lua` asks
+  about the right button on the hovered frame alone). A click on a window, another button, the wheel, a modifier,
+  Enter, Escape or Tab in a field, the pad or a window change is a full input: that
+  repaint and the one after it draw every window, so what it changed reaches them all (`hud_replay_allowed`).
 
 What a window's inputs are is recorded while it draws (`ui/lua/paint_tracking.h`). The functions scripts call are
 wrapped when they are registered, and each call adds its class to the drawing window:
@@ -246,6 +252,8 @@ wrapped when they are registered, and each call adds its class to the drawing wi
 | Game | game and UI state that changes only through `core::ui_revision`'s sources (below) | draws when Ui or a game area it reads moved |
 | Motion | also positions: the labels, the stock windows' contents | also when Motion moved |
 | Frame | a frame-stamped protocol: `ui.GetFrameCount`, `ui.Foreground` | draws on every refresh that draws, but does not stop a skipped one |
+| Keys | the keys' state: `ui.IsKeyPressed`, `ui.IsKeyDown` | also draws on a key's repaint |
+| MouseLeft, MouseRight | that button's state: `ui.IsMouseDown`, `IsMouseClicked`, `IsMouseReleased`, `IsMouseDoubleClicked`, `IsMouseDragging` | also draws on a repaint for that button over the world |
 | Volatile | time, input state, animation, a per-frame request taken, or not classified | draws on every refresh |
 | Effect | an action (the `hs` functions outside `register_functions`' reads) | Volatile, and bumps Ui |
 

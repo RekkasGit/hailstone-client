@@ -14,8 +14,11 @@ namespace hailstone::app {
 
 // Why the in-game HUD was painted on a frame (ClientApp::run, --bench's log). Deadline: only the HUD refresh rate's
 // own deadline (ui::RefreshSchedule) asks; every other reason repaints at once.
-// QuietInput: an input that changes only the windows a cached HUD draws again anyway (ui::detail::InputRefresh).
-enum class HudPaintReason { FreeRunning, Deadline, Cache, Window, Cursor, Input, GameRequest, QuietInput, Count };
+// QuietInput: an input that changes only the windows a cached HUD draws again anyway; KeyInput: a key no text field
+// takes or a button over the world, which also draws the windows that read it (ui::detail::InputRefresh).
+enum class HudPaintReason {
+    FreeRunning, Deadline, Cache, Window, Cursor, Input, GameRequest, QuietInput, KeyInput, Count
+};
 
 // What decides whether the HUD is kept as a cached image between repaints at all.
 struct HudCacheInputs {
@@ -46,6 +49,7 @@ struct HudPaintInputs {
     bool close_top_window = false;    // the game asked to close the top window (Escape)
     bool input = false;               // a pad press or release, or ImGuiLayer::needs_refresh
     bool quiet_input = false;         // with input: only a Quiet one (ImGuiLayer::input_refresh)
+    bool key_input = false;           // with input: a Keys one at most (a key, a click on the world)
     bool replay_stale = false;        // the font atlas changed under a kept Lua window (LuaUi::replay_stale)
 };
 
@@ -56,7 +60,10 @@ constexpr HudPaintReason hud_paint_reason(const HudPaintInputs& in) {
         return HudPaintReason::Window;
     if (in.dragging) return HudPaintReason::Cursor;
     if (in.close_top_window) return HudPaintReason::GameRequest;
-    if (in.input) return in.quiet_input ? HudPaintReason::QuietInput : HudPaintReason::Input;
+    if (in.input)
+        return in.quiet_input ? HudPaintReason::QuietInput
+             : in.key_input   ? HudPaintReason::KeyInput
+                              : HudPaintReason::Input;
     return HudPaintReason::Deadline;
 }
 
@@ -73,7 +80,9 @@ constexpr bool hud_deadline_paints(bool paint_needed, std::chrono::steady_clock:
 // the first after a repaint for any other reason, so what a click, a key or a request changed reaches every window,
 // whichever drew first on that repaint.
 constexpr bool hud_replay_allowed(HudPaintReason reason, HudPaintReason previous) {
-    auto keeps = [](HudPaintReason r) { return r == HudPaintReason::Deadline || r == HudPaintReason::QuietInput; };
+    auto keeps = [](HudPaintReason r) {
+        return r == HudPaintReason::Deadline || r == HudPaintReason::QuietInput || r == HudPaintReason::KeyInput;
+    };
     return keeps(reason) && keeps(previous);
 }
 
@@ -187,7 +196,8 @@ inline HudRefreshMeter::Rates HudRefreshMeter::rates(Clock::time_point now) cons
 }
 
 inline constexpr const char* kHudPaintReasonNames[] = {"free running", "the refresh rate", "the cache", "the window",
-                                                       "the cursor", "input", "a game request", "quiet input"};
+                                                       "the cursor", "input", "a game request", "quiet input",
+                                                       "a key or a click on the world"};
 static_assert(std::size(kHudPaintReasonNames) == static_cast<std::size_t>(HudPaintReason::Count));
 inline constexpr const char* kHudRoutineCauseNames[] = {"skipped", "a Lua window's inputs", "other windows",
                                                         "a timed request", "the once-a-second repaint"};

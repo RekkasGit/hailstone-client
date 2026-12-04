@@ -1202,11 +1202,34 @@ int IsItemDisabled(lua_State *L) {
 }
 int IsItemFocused(lua_State *L) { return Ret(L, ImGui::IsItemFocused()); } // the gamepad's navigation cursor is on it
 int IsWindowHovered(lua_State *L) { return Ret(L, ImGui::IsWindowHovered(I(L, 1))); }
-int IsMouseDoubleClicked(lua_State *L) { return Ret(L, MouseButtonOk(I(L, 1)) && ImGui::IsMouseDoubleClicked(I(L, 1))); }
-int IsMouseClicked(lua_State *L) { return Ret(L, MouseButtonOk(I(L, 1)) && ImGui::IsMouseClicked(I(L, 1))); }
-int IsMouseReleased(lua_State *L) { return Ret(L, MouseButtonOk(I(L, 1)) && ImGui::IsMouseReleased(I(L, 1))); }
-int IsMouseDown(lua_State *L) { return Ret(L, MouseButtonOk(I(L, 1)) && ImGui::IsMouseDown(I(L, 1))); }
-int IsMouseDragging(lua_State *L) { return Ret(L, MouseButtonOk(I(L, 1)) && ImGui::IsMouseDragging(I(L, 1))); }
+// The button a query asks about, for a cached HUD (paint::kMouseLeft / kMouseRight): its press or release over the
+// world draws the windows that read it. The others' events repaint every window.
+int MouseButtonRead(lua_State *L) {
+	const int button = I(L, 1);
+	if (button == ImGuiMouseButton_Left) paint::note(paint::kMouseLeft);
+	else if (button == ImGuiMouseButton_Right) paint::note(paint::kMouseRight);
+	return button;
+}
+int IsMouseDoubleClicked(lua_State *L) {
+	const int b = MouseButtonRead(L);
+	return Ret(L, MouseButtonOk(b) && ImGui::IsMouseDoubleClicked(b));
+}
+int IsMouseClicked(lua_State *L) {
+	const int b = MouseButtonRead(L);
+	return Ret(L, MouseButtonOk(b) && ImGui::IsMouseClicked(b));
+}
+int IsMouseReleased(lua_State *L) {
+	const int b = MouseButtonRead(L);
+	return Ret(L, MouseButtonOk(b) && ImGui::IsMouseReleased(b));
+}
+int IsMouseDown(lua_State *L) {
+	const int b = MouseButtonRead(L);
+	return Ret(L, MouseButtonOk(b) && ImGui::IsMouseDown(b));
+}
+int IsMouseDragging(lua_State *L) {
+	const int b = MouseButtonRead(L);
+	return Ret(L, MouseButtonOk(b) && ImGui::IsMouseDragging(b));
+}
 int IsMouseHoveringRect(lua_State *L) {
 	return Ret(L, ImGui::IsMouseHoveringRect(ImVec2(F(L, 1), F(L, 2)), ImVec2(F(L, 3), F(L, 4))));
 }

@@ -180,6 +180,8 @@ TEST_CASE("Paint tracking: the ImGui bindings, os and math.random") {
     CHECK(paint::classify_ui_binding("Foreground") == paint::kFrame); // (not kept: drawn outside the window)
     CHECK(paint::classify_ui_binding("IsMouseHoveringRect") == paint::kPure);
     CHECK(paint::classify_ui_binding("Seconds") == paint::kGame);
+    CHECK(paint::classify_ui_binding("IsKeyPressed") == paint::kKeys); // (drawn on a key's repaint)
+    CHECK(paint::classify_ui_binding("IsMouseDown") == paint::kPure);  // (a click repaints every window)
     CHECK(paint::classify_ui_binding("GetSetting") == paint::kGame);
     CHECK(paint::classify_ui_binding("SetSetting") == paint::kGame); // (a changed value bumps the Ui revision itself)
     CHECK(paint::classify_ui_binding("GetFrameCount") == paint::kFrame);
@@ -294,6 +296,44 @@ TEST_CASE("Kept windows: a window that read nothing changing keeps its ImGui win
     // Without replay (an input's repaint) every window draws.
     rig.frame(false);
     CHECK(rig.global("kept_draws") == after_leaving + 1);
+}
+
+TEST_CASE("Kept windows: a key's repaint draws the windows that read the keys, and keeps the others") {
+    ReplayRig rig(R"(
+ui.window("Keys", function()
+    key_draws = (key_draws or 0) + 1
+    ui.SetNextWindowPos(10, 10)
+    ui.SetNextWindowSize(200, 100)
+    ui.Begin("Keys")
+    ui.Text(ui.IsKeyPressed(ui.Key.Escape) and "escape" or "-")
+    ui.End()
+end)
+ui.window("Plain", function()
+    plain_draws = (plain_draws or 0) + 1
+    ui.SetNextWindowPos(400, 10)
+    ui.SetNextWindowSize(200, 100)
+    ui.Begin("Plain")
+    ui.Text("hello")
+    ui.End()
+end)
+)");
+    rig.frame(false);
+    rig.frame(false);
+    rig.frame(true);
+    REQUIRE(rig.global("key_draws") == 2); // kept on a routine refresh: no key since
+    REQUIRE(rig.global("plain_draws") == 2);
+    auto key_paint = [&] {
+        ImGui::NewFrame();
+        rig.lua->set_paint_cache(true, true, paint::kKeys);
+        rig.lua->frame(true);
+        ImGui::Render();
+        rig.lua->after_render();
+    };
+    key_paint();
+    CHECK(rig.global("key_draws") == 3);
+    CHECK(rig.global("plain_draws") == 2);
+    rig.frame(true);
+    CHECK(rig.global("key_draws") == 3);
 }
 
 TEST_CASE("Kept windows: whether a routine refresh would draw anything new") {
@@ -554,6 +594,17 @@ TEST_CASE("Kept windows: the shipped packs' kept windows match a live draw of th
                 CHECK(std::memcmp(w->DrawList->VtxBuffer.Data, k.vertices.Data,
                                   sizeof(ImDrawVert) * static_cast<std::size_t>(k.vertices.Size)) == 0);
         }
+        // What a key, or the right or left button over the world, draws again (the windows that read it).
+        auto names = [](const std::vector<std::string>& v) {
+            std::string s;
+            for (const auto& n : v) s += " " + n;
+            return s;
+        };
+        const auto keys = lua.windows_reading(paint::kKeys), right = lua.windows_reading(paint::kMouseRight),
+                   left = lua.windows_reading(paint::kMouseLeft);
+        MESSAGE(std::string(pack) << ": read the keys:" << names(keys) << "; the right button:" << names(right)
+                                  << "; the left button:" << names(left));
+        CHECK(right.size() < 10); // (turning the camera with the right button draws these, not the HUD)
         // What each game area draws again (core/ui_revision.h): a refresh after its bump against one after none.
         frame(true);
         std::string woken;

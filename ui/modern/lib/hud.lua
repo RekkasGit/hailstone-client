@@ -296,7 +296,9 @@ end
 -- After a piece's hit box (T.Hit) on a frame whose pieces cover it (group cards, the menu button): dragging the
 -- piece moves the frame. True while this press has moved it (the piece's click is then not a click).
 function hud.DragItem()
-  if not ui.IsMouseDown(ui.Mouse.Left) and not ui.IsMouseReleased(ui.Mouse.Left) then pressMoved = false end
+  -- (the button read only while a press moved: a cached HUD draws the windows that read a button again when it goes
+  -- down or up over the world, and keeps the others)
+  if pressMoved and not ui.IsMouseDown(ui.Mouse.Left) and not ui.IsMouseReleased(ui.Mouse.Left) then pressMoved = false end
   if not current or current.locked then return pressMoved end
   if ui.IsItemActive() and ui.IsMouseDragging(ui.Mouse.Left) then
     local io = ui.GetIO()
@@ -710,7 +712,7 @@ function hud.Window(screen, title, opts, body)
     ui.SetWindowFontScale(hudScale * ownScale)
     T.ResetRightClick()
     ui.PushStyleVar(ui.StyleVar.Alpha, alpha)
-    if not ui.IsMouseDown(ui.Mouse.Left) then drags[key] = nil end
+    if drags[key] ~= nil and not ui.IsMouseDown(ui.Mouse.Left) then drags[key] = nil end
     -- this frame, for moveBy and hud.DragItem
     if not st then
       st = { key = key, keys = k }
@@ -722,7 +724,7 @@ function hud.Window(screen, title, opts, body)
     st.scale = s
     st.moveOpts = opts
     st.moving, st.locked = false, locked and not layout
-    if not ui.IsMouseDown(ui.Mouse.Left) then st.resize = nil end
+    if st.resize and not ui.IsMouseDown(ui.Mouse.Left) then st.resize = nil end
     local resizeEdge = opts.resizable and opts.onResize and not rolled and not io.alt and opts.resizeEdge or nil
     local edgeSize = resizeEdge and math.max(2, math.floor(5 * s)) or 0
     -- the frame's own drag handle, under its pieces: the empty spots move it
@@ -815,8 +817,9 @@ function hud.Window(screen, title, opts, body)
 
     -- right click: the game window's own menu (hs.WindowContextMenu) unless a piece took the click or Alt is held;
     -- else this UI's frame menu
-    if not opts.editorHandle and ((io.alt and not T.AltRightClickTaken()) or not T.RightClickTaken()) and ui.IsMouseClicked(ui.Mouse.Right)
-        and ui.IsWindowHovered(ui.HoveredFlags.ChildWindows) then
+    -- (hovered first: only the hovered frame reads the button)
+    if not opts.editorHandle and ui.IsWindowHovered(ui.HoveredFlags.ChildWindows)
+        and ((io.alt and not T.AltRightClickTaken()) or not T.RightClickTaken()) and ui.IsMouseClicked(ui.Mouse.Right) then
       if opts.frameMenu or io.alt or layout or not (screen and API.menus.WindowContext(screen)) then hud.OpenFrameMenu() end
     end
     if not opts.editorHandle and screen and API.menus.TakeWindow(screen) then hud.OpenFrameMenu() end

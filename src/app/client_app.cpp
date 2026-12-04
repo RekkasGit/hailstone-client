@@ -203,8 +203,9 @@ int ClientApp::run() {
                 log::info("bench-gpu: mean_ms={:.5f} samples={} pass={}", pass.ms / pass.samples, pass.samples, pass.name);
             const auto& reasons = bench_ui.reasons;
             log::info("bench-hud: free_running={} deadline={} cache={} window={} cursor={} input={} game_request={} "
-                      "quiet_input={} unchanged={} lua_windows_kept={} lua_windows_drawn={}",
+                      "quiet_input={} key_input={} unchanged={} lua_windows_kept={} lua_windows_drawn={}",
                       reasons[0], reasons[1], reasons[2], reasons[3], reasons[4], reasons[5], reasons[6], reasons[7],
+                      reasons[8],
                       bench_ui.unchanged, bench_ui.kept, bench_ui.live);
             log_memory("bench", true);
             bench_left_at = t;
@@ -304,6 +305,7 @@ int ClientApp::run() {
         const bool cached_hud = hud_cache_used(cache_in);
         bool draw_hud = true;
         HudPaintReason frame_reason = HudPaintReason::FreeRunning;
+        ui::detail::InputReads input_reads; // a key's or world click's repaint: what it reached (set_paint_cache)
         if (cached_hud) {
             std::uint32_t width = 0, height = 0;
             window_.framebuffer_size(width, height);
@@ -327,9 +329,10 @@ int ClientApp::run() {
             HudPaintReason reason = hud_paint_reason(paint_in);
             // The input last: needs_refresh looks for the hovered window, which the other reasons make moot.
             if (reason == HudPaintReason::Deadline) {
-                const auto input = ui_.input_refresh(mouse_look_.active);
+                const auto input = ui_.input_refresh(mouse_look_.active, &input_reads);
                 paint_in.input = pad_changed || input != ui::detail::InputRefresh::None;
                 paint_in.quiet_input = !pad_changed && input == ui::detail::InputRefresh::Quiet;
+                paint_in.key_input = !pad_changed && input == ui::detail::InputRefresh::Keys;
                 reason = hud_paint_reason(paint_in);
             }
             draw_hud = hud_schedule.due(now, ui_refresh_fps_, reason != HudPaintReason::Deadline);
@@ -468,7 +471,12 @@ int ClientApp::run() {
             const std::size_t lua_bytes = lua_ui_->allocated_bytes();
             // The cached HUD's Lua windows: what each reads is recorded, and a routine refresh keeps those whose
             // inputs did not change (ui/lua/window_replay.h).
-            lua_ui_->set_paint_cache(cached_hud, hud_replay_allowed(frame_reason, previous_paint));
+            namespace paint = ui::lua::paint;
+            const paint::Classes reached = frame_reason != HudPaintReason::KeyInput ? 0
+                : static_cast<paint::Classes>((input_reads.keys ? paint::kKeys : 0) |
+                                              (input_reads.left ? paint::kMouseLeft : 0) |
+                                              (input_reads.right ? paint::kMouseRight : 0));
+            lua_ui_->set_paint_cache(cached_hud, hud_replay_allowed(frame_reason, previous_paint), reached);
             lua_ui_->frame(draw_hud && ui_.visible());
             if (draw_hud) ui_host_.close_top_window = false; // (a press no window took this frame)
             static constexpr const char* kLuaFrame = "Lua UI frame"; // one address for both (names match by it)

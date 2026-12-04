@@ -25,6 +25,14 @@ inline constexpr Classes kEffect = 8;   // acts (a click, an option): Volatile, 
 // the last frames"). Such a window cannot be kept while others draw, but a refresh the whole HUD skips is fine: the
 // ImGui and UI frame counters stand still with it.
 inline constexpr Classes kFrame = 16;
+// Reads the keys (ui.IsKeyPressed, ui.IsKeyDown): drawn again on a key's repaint (ui::detail::InputRefresh::Keys),
+// which keeps the windows that read none.
+inline constexpr Classes kKeys = 32;
+// Reads the left or right mouse button's state (ui.IsMouseDown and the other button queries, by their button): drawn
+// again on a repaint for that button's press or release over the world (no window under the mouse, no popup), which
+// keeps the windows that read neither. A click on a window repaints every window.
+inline constexpr Classes kMouseLeft = 64;
+inline constexpr Classes kMouseRight = 128;
 // The game areas a kGame or kMotion read depends on (core/ui_revision.h Source); one with none of them depends on
 // kAreaDefault, set as it is recorded. No read shows a spawn's animation: that area has no bit.
 inline constexpr Classes kAreaOther = 1u << 8;   // Source::Game

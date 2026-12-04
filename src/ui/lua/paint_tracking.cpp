@@ -149,11 +149,11 @@ constexpr std::string_view kPureUi[] = {
     "PushChatFont", "ChatFontSize",
     // Display size, scale, modifiers, wheel: input or a resize repaints everything; its fps notes itself Volatile.
     "GetIO",
-    // The buttons' and keys' state: it changes only with an input event, which repaints the whole HUD with every
-    // window drawn (ui.IsKeyPressed has no repeat; the mouse's position, which moves over the scene without a
-    // repaint, stays Volatile).
-    "IsMouseDown", "IsMouseClicked", "IsMouseReleased", "IsMouseDoubleClicked", "IsMouseDragging", "IsKeyDown",
-    "IsKeyPressed",
+    // The buttons' state: a click on a window repaints the whole HUD with every window drawn; a left or right
+    // button's press or release over the world, the windows that read it (they note kMouseLeft / kMouseRight,
+    // lua_imgui.cpp). The mouse's position, which moves over the scene without a repaint, stays Volatile; the keys:
+    // kKeys.
+    "IsMouseDown", "IsMouseClicked", "IsMouseReleased", "IsMouseDoubleClicked", "IsMouseDragging",
     // A window's liveness from ImGui (held while kept), and the Ui revision itself (every window reads it).
     "GetWindowId", "WindowUp", "StateRevision", "Invalidate",
     // The frame number for a cache within one frame: the cached value comes from reads tracked themselves.
@@ -188,6 +188,8 @@ Classes classify_ui_binding(std::string_view name) {
         return kGame;
     if (name == "GetFrameCount") return kFrame;
     if (name == "DisableWindow") return kEffect;
+    // A key's repaint draws the windows that read the keys, and keeps the rest (ui.IsKeyPressed has no repeat).
+    if (name == "IsKeyPressed" || name == "IsKeyDown") return kKeys;
     // Whole seconds: a kept window is drawn again within kMaxReplayAge anyway.
     if (name == "Seconds") return kGame;
     // Takes the request (an Effect when there is one, lua_managed_frame_take_open).
