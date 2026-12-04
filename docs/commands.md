@@ -113,7 +113,8 @@ follow the RoF2 client; the ones Hailstone adds are marked as Hailstone's. For t
 
 `/doability <name>` uses the player's skill, discipline or activated AA of that name, in any case, as its Ability
 Book row uses it. A name more than one kind has is the skill's first, then the discipline's, then the AA's. A
-discipline's name may leave out its rank.
+discipline's name may leave out its rank. The name may be in double quotes (`/doability "Bash"`); quoted, even a
+number is a name.
 
 ## Movement and position
 

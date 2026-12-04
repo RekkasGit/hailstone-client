@@ -2436,6 +2436,90 @@ TEST_CASE("UI packs (modern): Hotbar Manager Apply writes toolbar and bar edits 
     CHECK(s.lua.load_status().errors.empty());
 }
 
+TEST_CASE("UI packs (modern): Hotbar Manager stages and saves Discipline and Actions settings independently") {
+    HotbarManagerFixture fixture("ui_pack_managed_action_windows");
+    auto& s = fixture.session;
+    const auto& controls = fixture.controls;
+    s.lua.set_entry_scripts({"actions.lua", "combatability.lua", "hotbar_manager.lua", "hotbuttons.lua"});
+    s.api.show("ActionsWindow", false);
+    s.api.show("CombatAbilityWnd", false);
+    REQUIRE(s.lua.set_setting("hud.pos.CombatAbilityWnd", "324,200"));
+    REQUIRE(s.lua.set_setting("hud.size.CombatAbilityWnd", "340,220"));
+    controls.run(R"lua(
+        local beginTab = ui.BeginTabItem
+        ui.BeginTabItem = function(label, ...)
+            local visible = beginTab(label, ...)
+            if label == 'Socials' then hotbarTestRects['Preview Socials'] = { ui.GetItemRect() } end
+            return visible
+        end
+    )lua");
+    s.frames(3);
+    for (const auto& failure : s.lua.load_status().errors) { MESSAGE(failure); }
+    REQUIRE(s.lua.load_status().errors.empty());
+
+    controls.click("Discipline Window");
+    controls.click("Show cooldown overlay");
+    controls.click("Show cooldown timers");
+    controls.run(R"lua(
+        local S = dofile('lib/managed_action_windows.lua')
+        local discipline = S.get('CombatAbilityWnd')
+        assert(not discipline.overlay and not discipline.timers and S.dirty())
+        assert(ui.GetSetting('hud.actionWindow.CombatAbilityWnd.overlay', '') == '')
+    )lua");
+    controls.click("Actions");
+    controls.click("Preview Socials");
+    controls.run(R"lua(
+        assert(hotbarTestText['Page 1 of 10'] == ui.GetFrameCount())
+        assert(hs.UI.windows.TabPage('ActionsWindow', 'ACTW_ActionsSubwindows') == 0)
+    )lua");
+    controls.click("Show tile borders");
+    controls.click("Lock position");
+    controls.run(R"lua(
+        local S = dofile('lib/managed_action_windows.lua')
+        local actions = S.get('ActionsWindow')
+        assert(not actions.borders and actions.positionLocked)
+        assert(not S.get('CombatAbilityWnd').overlay)
+    )lua");
+    CHECK_FALSE(s.api.shown("ActionsWindow"));
+    CHECK_FALSE(s.api.shown("CombatAbilityWnd"));
+
+    controls.click("Revert");
+    controls.run(R"lua(
+        local S = dofile('lib/managed_action_windows.lua')
+        local discipline, actions = S.get('CombatAbilityWnd'), S.get('ActionsWindow')
+        assert(discipline.overlay and discipline.timers and actions.borders and not actions.positionLocked)
+        assert(not S.dirty())
+    )lua");
+
+    controls.click("Lock position");
+    controls.click("Discipline Window");
+    controls.click("Show cooldown overlay");
+    controls.click("Show cooldown timers");
+    controls.click("Apply changes");
+    const auto saved = fixture.saved_settings();
+    CHECK(saved.find("hud.actionWindow.CombatAbilityWnd.overlay=0\n") != std::string::npos);
+    CHECK(saved.find("hud.actionWindow.CombatAbilityWnd.timers=0\n") != std::string::npos);
+    CHECK(saved.find("hud.actionWindow.ActionsWindow.positionLocked=1\n") != std::string::npos);
+
+    s.api.show("HotbarManagerWindow", false);
+    s.frames(2);
+    s.api.show("HotbarManagerWindow", true);
+    s.frames(3);
+    controls.click("Discipline Window");
+    controls.click("Reset window");
+    controls.click("Apply changes");
+    CHECK(s.lua.setting("hud.pos.CombatAbilityWnd").empty());
+    CHECK(s.lua.setting("hud.size.CombatAbilityWnd").empty());
+    controls.run(R"lua(
+        local S = dofile('lib/managed_action_windows.lua')
+        local discipline = S.get('CombatAbilityWnd')
+        assert(discipline.overlay and discipline.timers and S.get('ActionsWindow').positionLocked)
+        assert(not S.dirty())
+    )lua");
+    REQUIRE(s.lua.load_status().errors.empty());
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}
+
 TEST_CASE("UI packs (modern): Place bars preserves live positions and lets the mouse move absolute and anchored bars") {
     HotbarManagerFixture f("ui_pack_hotbar_placement_coordinates");
     auto& s = f.session;
@@ -4004,6 +4088,128 @@ TEST_CASE("UI packs (modern): an item display draws the shown item's stats, and 
         CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
     }
     ImGui::DestroyContext(ctx);
+}
+
+TEST_CASE("Modern inventory can reuse a paint record while public slot snapshots stay independent") {
+    test::ScratchDir scratch("ui_pack_inventory_records");
+    const auto dir = scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern", dir / "modern",
+             fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    Session s(dir, "modern");
+    lua_State* L = s.lua.state();
+    auto run = [&](const char* code) {
+        const int rc = luaL_dostring(L, code);
+        REQUIRE_MESSAGE(rc == LUA_OK, (rc == LUA_OK ? "" : lua_tostring(L, -1)));
+    };
+    auto& inventory = net::GameConnectionTestAccess::inventory(s.conn);
+    const auto slot = net::ItemSlot::possessions(23);
+    net::Item item;
+    item.id = 1001;
+    item.name = "An unusually long inventory item name for a stable paint";
+    item.effects[net::kEffectClick].effect = 123;
+    item.effects[net::kEffectClick].extra[2] = 900;
+    item.effects[net::kEffectClick].extra[3] = 14;
+    REQUIRE(inventory.put(slot, item));
+    run(R"lua(
+        local get = hs.UI.inventory.Item
+        storage = { mine = 15, cooldown = 0.2, cooldownLeftMs = 50 }
+        local fresh = get(23)
+        assert(get(23, nil, storage) == storage and storage.mine == 15)
+        for k,v in pairs(fresh) do assert(storage[k] == v, k) end
+        for k,v in pairs(storage) do assert(k == "mine" or fresh[k] == v, k) end
+        local protected = setmetatable({}, {__metatable = false, __newindex = function() error("callback") end})
+        assert(get(23, nil, protected).id == fresh.id and next(protected) == nil)
+        assert(get(23, nil, false).id == fresh.id and fresh ~= get(23))
+        function repeatedReads()
+          for i = 1, 60 do assert(get(23, nil, storage) == storage) end
+        end
+
+        local items = dofile("lib/items.lua")
+        items.Slot = function(id, x, y, w, scale, item) painted = item end
+        function draw() return items.DrawInvSlot(23, nil, 0, 0, 32, 1) end
+        function publicSlot() return items.InvSlot(23, nil, 0, 0, 32, 1) end
+        first = publicSlot()
+        assert(first == painted and first ~= publicSlot())
+        assert(select("#", draw()) == 0)
+        drawRecord = painted
+        assert(drawRecord ~= first and drawRecord.id == first.id)
+        draw()
+        assert(painted == drawRecord)
+        local decorated = {id=777, name="hook result"}
+        hs.UI.inventory.Item = function() return decorated end
+        draw()
+        assert(painted == decorated)
+        hs.UI.inventory.Item = get
+        draw()
+        assert(painted == drawRecord and decorated.id == 777)
+        hs.UI.inventory.Item = function(...)
+          assert(select("#", ...) == 2)
+          return decorated
+        end
+        local preloaded = dofile("lib/items.lua")
+        preloaded.Slot = function(_, _, _, _, _, value) painted = value end
+        preloaded.DrawInvSlot(23, nil, 0, 0, 32, 1)
+        assert(painted == decorated)
+        hs.UI.inventory.Item = get
+        local original = items.InvSlot
+        local sawOverride = false
+        items.InvSlot = function(...)
+          assert(select("#", ...) == 7)
+          local fresh = original(...)
+          assert(fresh == painted and fresh ~= drawRecord and fresh ~= first)
+          sawOverride = true
+          return fresh
+        end
+        draw()
+        assert(sawOverride)
+        items.InvSlot = original
+        items.DrawInvSlot(23, nil, 0, 0, 32, 1, nil, items)
+        assert(painted ~= drawRecord and painted ~= first)
+        local replayed = false
+        local inherited = setmetatable({InvSlot = function(...) replayed = true return original(...) end}, {__index=items})
+        inherited.DrawInvSlot(23, nil, 0, 0, 32, 1, nil, inherited)
+        assert(replayed and painted ~= drawRecord and painted ~= first)
+    )lua");
+    lua_getglobal(L, "repeatedReads");
+    const auto before = s.lua.allocated_bytes();
+    REQUIRE(lua_pcall(L, 0, 0, 0) == LUA_OK);
+    CHECK(s.lua.allocated_bytes() - before < 256);
+
+    auto revision = inventory.revision();
+    s.conn.set_item_recast_timer(nullptr, 150, 14);
+    run(R"lua(
+        draw()
+        assert(painted == drawRecord and painted.cooldownLeftMs > 0 and painted.cooldown ~= nil)
+        heldDuringCooldown = publicSlot()
+        assert(first.cooldownLeftMs == nil and heldDuringCooldown.cooldownLeftMs > 0)
+    )lua");
+    s.conn.reset_all_item_recast_timers();
+    CHECK(inventory.revision() == revision);
+    run("draw(); assert(painted.cooldown == nil and painted.cooldownLeftMs == nil and heldDuringCooldown.cooldown ~= nil)");
+    REQUIRE(inventory.take(slot).has_value());
+    run(R"lua(
+        draw()
+        assert(painted == nil and publicSlot() == nil)
+        assert(hs.Item(23, nil, storage) == nil and hs.Item(65536, nil, storage) == nil)
+        assert(storage.id == 1001 and storage.mine == 15)
+    )lua");
+    net::Item bag;
+    bag.id = 1002;
+    bag.name = "Different bag";
+    bag.item_class = 1;
+    bag.bag_slots = 4;
+    REQUIRE(inventory.put(slot, bag));
+    run(R"lua(
+        draw()
+        assert(painted == drawRecord and painted.id == 1002 and painted.bagSlots == 4)
+        assert(first.id == 1001 and first.bagSlots == 0 and heldDuringCooldown.id == 1001)
+        local latest = publicSlot()
+        assert(latest == painted and latest ~= drawRecord and latest.name == "Different bag")
+    )lua");
 }
 
 TEST_CASE("Modern bag tooltip shows the carried item's remaining recast") {
