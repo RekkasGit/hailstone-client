@@ -19,6 +19,7 @@
 #include "app/lua_ui.h"
 #include "core/ui_revision.h"
 #include "game/hotbuttons.h"
+#include "ui/dev_screens.h"
 #include "scratch_dir.h"
 #include "ui/lua/lua_host.h"
 #include "ui/lua/paint_tracking.h"
@@ -239,6 +240,19 @@ TEST_CASE("Kept windows: what a window's inputs say") {
         CHECK_FALSE(ui::lua::paint_inputs_changed(c, base, t0, ui::lua::PaintScope::WholeHud));
         CHECK(ui::lua::paint_inputs_changed(c, ui::lua::PaintRevisions{{6, 5, 5, 5, 5}, 7, 9, 0}, t0, ui::lua::PaintScope::WholeHud));
     }
+}
+
+TEST_CASE("Kept windows: a line the client writes into the chat view draws the chat windows again") {
+    ui::ChatView view;
+    const auto chat = core::ui_revision::get(Source::Chat);
+    view.add(ui::ChatChannel::System, "a client line"); // (not through the connection's chat)
+    CHECK(core::ui_revision::get(Source::Chat) > chat);
+    const auto before_group = core::ui_revision::get(Source::Chat);
+    view.add_chat_group("Group", {"one", "two"});
+    CHECK(core::ui_revision::get(Source::Chat) > before_group);
+    const auto before_toggle = core::ui_revision::get(Source::Chat);
+    view.toggle_chat_group(view.lines.back());
+    CHECK(core::ui_revision::get(Source::Chat) > before_toggle);
 }
 
 TEST_CASE("Kept windows: each window's safety redraw has its own limit, spread by its name") {

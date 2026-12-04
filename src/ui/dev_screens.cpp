@@ -18,6 +18,7 @@
 #include "core/ascii_case.h"
 #include "core/character_copy.h"
 #include "core/config.h"
+#include "core/ui_revision.h"
 #include "core/wipe.h"
 #include "game/chat_windows.h"
 #include "game/eq_names.h"
@@ -2241,6 +2242,9 @@ void ChatView::add(ChatChannel channel, std::string text, std::uint32_t rgb, std
                      static_cast<std::int64_t>(std::time(nullptr)), ++revision, {}, false, from_code, route});
     while (lines.size() > max_lines) lines.pop_front();
     scroll_to_bottom = true;
+    // A line the client writes here itself (not through the connection's chat: GameConnection::enqueue_chat): the
+    // chat windows a cached HUD keeps draw it on the next refresh.
+    core::ui_revision::bump(core::ui_revision::Source::Chat);
 }
 
 void ChatView::add_chat_group(std::string title, std::vector<std::string> messages, bool from_code) {
@@ -2258,6 +2262,7 @@ void ChatView::toggle_chat_group(ChatLine& line) {
     if (line.group_messages.empty()) return;
     line.group_expanded = !line.group_expanded;
     ++group_revision;
+    core::ui_revision::bump(core::ui_revision::Source::Chat);
 }
 
 void hud_panel(const HudView& view, bool& show_chat, bool& show_spawns, InGameActions& actions) {

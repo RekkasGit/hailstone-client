@@ -614,6 +614,7 @@ void ClientApp::back_to_login(std::string message, bool is_error) {
     save_chat_history(true);
     game_view_.chat.lines.clear();
     ++game_view_.chat.revision;
+    core::ui_revision::bump(core::ui_revision::Source::Chat);
     if (stats_ui_) stats_ui_->forget(); // its player reads the connection's spell table
     ui_host_.character = nullptr; // (the player it pointed at went with it)
     retire_world_geometry(); // retire callbacks before the connection they may inspect
@@ -965,6 +966,7 @@ void ClientApp::camp_finished(std::uint32_t kind) {
     save_chat_history(true);
     game_view_.chat.lines.clear();
     ++game_view_.chat.revision; // the Lua chat windows ask again (hs.ChatText's version)
+    core::ui_revision::bump(core::ui_revision::Source::Chat);
     char_view_.status = {};
     char_view_.busy = false;
     start_game(ticket);
