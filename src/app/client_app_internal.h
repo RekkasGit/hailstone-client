@@ -1855,6 +1855,7 @@ private:
     bool particle_offscreen_hold_ = true;
     std::optional<glm::mat4> emitter_view_proj_;
     game::Weather weather_;                                 // OP_Weather played out (game/weather.h)
+    bool weather_flash_ = false; // a lightning strike in this frame's weather steps (the scene fog's flash)
     render::WeatherLook weather_look_;                      // its wet ground, snow and storm light
     render::HazeBlend haze_blend_;                          // the modern haze, eased between places (zone-in resets)
     render::AmbientProbe ambient_probe_;                    // the zone's baked light round a point (characters, doors)

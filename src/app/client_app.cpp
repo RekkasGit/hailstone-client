@@ -512,12 +512,14 @@ int ClientApp::run() {
         // Run weather before the mixer even when no frame will be drawn. The destination can send its initial
         // weather before scenery loads, so wait until the game is ready to consume it.
         const bool outdoor = time_type_ == 1 || time_type_ == 2 || time_type_ == 5;
+        weather_flash_ = false;
         if (in_world && conn_) {
             for (const auto& w : conn_->take_weather()) weather_.handle_message(w.kind, w.intensity);
             auto random = [this] { return std::uniform_int_distribution<std::int32_t>(0, 0x7fff)(weather_random_); };
             const std::uint16_t zone_id = conn_->zone_id();
             auto weather_step = [&](double at) {
-                weather_.update(at, outdoor, random, zone_id);
+                weather_.update(at, outdoor, random, zone_id, &scene_fog_);
+                weather_flash_ = weather_flash_ || weather_.lightning();
                 if (std::int32_t sound = weather_.thunder(); sound && audio_)
                     audio_->play_group_2d(sound, audio::SoundGroup::Thunder);
                 if (std::uint32_t message = weather_.message()) conn_->show_eqstr(message);
