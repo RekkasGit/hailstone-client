@@ -249,7 +249,7 @@ void usage() {
         "                     shot <file>, state, close, droplink; app/input_script.h; a virtual pad is attached; testing)\n"
         "  --window-size WxH  the window's size in pixels (default: the client's window as it last closed, else\n"
         "                     1280x720; a --window-size run does not save its window)\n"
-        "  --window-rect X,Y,W,H  the window's place and size (a box set's grid); not saved either\n"
+        "  --window-rect X,Y,W,H  the window's place and size; not saved either\n"
         "  --minimized        start the window minimized\n"
         "  --background-fps N display.background_fps for this run (-1: draw nothing while another window has the\n"
         "                     focus)\n"
@@ -616,7 +616,7 @@ Options parse_args(int argc, char** argv) {
             std::sscanf(argv[++i], "%dx%d", &o.window_width, &o.window_height);
             o.window_size_given = true;
         } else if (arg("--window-rect")) {
-            // X,Y,W,H: the window's place and size (a box set's grid), not saved
+            // X,Y,W,H: the window's place and size, not saved
             need(1);
             int x = 0, y = 0, w = 0, h = 0;
             if (std::sscanf(argv[++i], "%d,%d,%d,%d", &x, &y, &w, &h) == 4 && w >= 160 && h >= 120) {

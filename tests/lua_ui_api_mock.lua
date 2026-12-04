@@ -24,6 +24,8 @@ local descriptors = {
   {"AddonPolicyAction", "addons", "PolicyAction", "function", 0, false},
   {"UiAnimation", "assets", "Animation", "function", 0, false},
   {"UiImage", "assets", "Image", "function", 0, false},
+  {"UiInterfaceImage", "assets", "InterfaceImage", "function", 0, false},
+  {"UiInterfaceImageByHash", "assets", "InterfaceImageByHash", "function", 0, false},
   {"ItemIcon", "assets", "ItemIcon", "function", 0, false},
   {"UiTexture", "assets", "Texture", "function", 0, false},
   {"BuffOverlay", "buffs", "Overlay", "function", 0, false},
@@ -175,6 +177,7 @@ local descriptors = {
   {"BankSeen", "inventory", "BankSeen", "function", 0, false},
   {"BankSlotClick", "inventory", "BankSlotClick", "function", 8, false},
   {"BulkItems", "inventory", "BulkItems", "function", 8, false},
+  {"CanReuseItemRecord", "inventory", "CanReuseItemRecord", "function", 0, false},
   {"ClaimAllParcels", "inventory", "ClaimAllParcels", "function", 8, false},
   {"ClickSlot", "inventory", "ClickSlot", "function", 8, false},
   {"CursorSlot", "inventory", "CursorSlot", "constant", 0, false},
@@ -191,6 +194,7 @@ local descriptors = {
   {"ItemsRevision", "inventory", "ItemsRevision", "function", 0, false},
   {"LastBagSlot", "inventory", "LastBagSlot", "constant", 0, false},
   {"LastWornSlot", "inventory", "LastWornSlot", "constant", 0, false},
+  {"LookupTraderItem", "inventory", "LookupTraderItem", "function", 8, false},
   {"Parcels", "inventory", "Parcels", "function", 0, false},
   {"PlaceClick", "inventory", "PlaceClick", "function", 8, false},
   {"RetrieveParcel", "inventory", "RetrieveParcel", "function", 8, false},
@@ -276,6 +280,8 @@ local descriptors = {
   {"SetPluginOption", "plugins", "SetOption", "function", 0, false},
   {"BoxLaunch", "pregame", "BoxLaunch", "function", 0, false},
   {"BoxLaunchDo", "pregame", "BoxLaunchDo", "function", 0, false},
+  {"BoxSets", "pregame", "BoxSets", "function", 0, false},
+  {"BoxSetsDo", "pregame", "BoxSetsDo", "function", 0, false},
   {"CharacterCreate", "pregame", "CharacterCreate", "function", 0, false},
   {"CharacterCreateDo", "pregame", "CharacterCreateDo", "function", 0, false},
   {"CharacterCreateHelp", "pregame", "CharacterCreateHelp", "function", 0, false},
@@ -407,7 +413,7 @@ return function(root)
     end
     return value
   end
-  local API, modules = {version={major=1,minor=15}}, {}
+  local API, modules = {version={major=1,minor=17}}, {}
   for _, row in ipairs(descriptors) do
     local module = modules[row[2]]
     if not module then module={};modules[row[2]]=module end
@@ -448,7 +454,7 @@ return function(root)
       if member~=nil then local row=modules[module][member];return row and describeMember(row) or nil end
       return describeModule(module)
     end
-    local names,result={}, {version={major=1,minor=15},modules={}}
+    local names,result={}, {version={major=1,minor=17},modules={}}
     for name in pairs(modules) do names[#names+1]=name end
     table.sort(names)
     for _, name in ipairs(names) do result.modules[#result.modules+1]=describeModule(name) end

@@ -195,8 +195,9 @@ A pack's `ui.ini` holds:
 
 Scripts `dofile` paths relative to their UI's folder (`"lib/theme.lua"`). A new UI is a folder with a `ui.ini` and window scripts over the same `ui.*` and `hs.*` API; it may copy `lib/` from modern or gamepad.
 
-The pack's `dofile` reuses compiled code for frequently loaded Modern libraries (`kReusableLibraries` in
-`src/ui/lua/lua_host.cpp`). Every import still runs the file with fresh local state and returns its own results. An
+The pack's `dofile` and `hs.UI.interfaces.LoadBase` reuse compiled code for frequently loaded Modern libraries
+(`kReusableLibraries` in `src/ui/lua/lua_host.cpp`). Each approved base has its own cache in the active Lua state.
+Every import still runs the file with fresh local state and returns its own results. An
 import checks the resolved path and file contents for edits. A plugin's `dofile` uses its own folder lookup and
 globals as usual. The library is compiled once per edit inside a maker, `return function(_ENV) return function(...)
 <file> end end`, with Lua's public API alone; each import calls the maker with the globals, which makes a new closure
@@ -234,6 +235,9 @@ CONTRIBUTING.md link here.
   read when the API provides one, or pass retained storage to APIs such as [`hs.UI.chat.Windows(into)`](ui-api.md#chat-tabs-and-windows).
   Its next fill may overwrite the same records. Keep caches scoped to their owner and invalidate them when the owning
   window, character session or other source of the data changes.
+- For inventory slots, Modern's `lib/items.lua` offers `DrawInvSlot` for painting and `InvSlot` for callers that
+  need to keep the item they drew. The draw-only helper supplies its last record to
+  `hs.UI.inventory.Item(slot, bagSlot, into)`; the host refreshes the item and its live recast on every read.
 - When a window reads native data every frame, prefer native scalars, revision checks or caller-owned records. A native
   function that builds a fresh Lua table or pushes a long string on each call still adds collector work.
 
@@ -242,6 +246,9 @@ CONTRIBUTING.md link here.
 - Aim for zero avoidable allocations and minimal work on warmed frames with unchanged inputs, in Lua and C++, and for
   none at all in hidden callbacks. Keep visible idle draws close to their baseline.
 - Check visibility before building view data, and skip draw-only preparation for hidden windows.
+- A HUD whose size callback prepares only its own body can set `bodyOnlySize = true`. A derived UI that supplies
+  both the body and its dimensions can skip that callback. Visibility, input, menus and placement still work
+  independently of body preparation. An on-demand view of the original body calls its size callback first.
 - Cache labels and formatted text until their displayed values change. Reuse Lua records and draw options, and update
   static layout data only when its settings, contents or dimensions change.
 - Keep temporary tables, closures, repeated bridge calls and full-list copies out of per-frame loops. Clip long lists so
@@ -625,7 +632,8 @@ Testing: `test.tab.TaskWnd.TaskSubwindows=2`, `test.tab.TributeBenefitWnd=guild`
 Helpers: `lib/markets.lua` (coin chips; `M.Table`, a sortable, filterable table over a copy of a list child's rows) and `lib/markets_points.lua`.
 
 - **BazaarSearchWnd**: filters in a side column; results sortable by item, quantity, price, trader or a picked stat; double-click buys, right-click inspects (Alt+right-click previews), Alt+left-click inspects.
-- **BazaarWnd**, **BazaarConfirmationWnd**, **BarterWnd**, **BarterMerchantWnd**, **BarterSearchWnd**.
+- **BazaarWnd**: (a Hailstone extension) Ctrl+Shift+left-click an item icon to open Bazaar Search and look up its name with the default filters. The Trader's selection and price entry are preserved. The shortcut is available once the current search finishes.
+- **BazaarConfirmationWnd**, **BarterWnd**, **BarterMerchantWnd**, **BarterSearchWnd**.
 - **PointMerchantWnd** and **NewPointMerchantWnd**: right-click inspects, Alt+right-click previews, and Alt+left-click inspects too.
 - **MarketplaceWnd**: category tree, the shelf as grid, list or landing page, quantity, buy pages and 3D preview (`hs.ItemPreviewImage(w, h, "marketplace")`).
 - Mercenary windows: MMTW_MerchantWnd, MMGW_ManageWnd, MIW_InfoWnd.
@@ -1071,15 +1079,26 @@ Hailstone's own login, server select, character select and creation screens, dra
     - *Characters*: the set's accounts in order with what each plays (a character, or character select), a tag, whether
       it is on and starts minimized. Search, a tag filter, a selection that turns several rows on or off, tags or
       minimizes them, a right click moves a row, and which ones are online already (another Hailstone window
-      plays them on this computer).
+      plays them on this computer). *New account* (`hs.LoginDo("boxAccountNew", ...)`, `ui::box_add_account`) adds
+      an account and the character it plays without logging in: the username, the password (kept in the keyring;
+      left empty for an account whose password is saved already), the world (from the worlds the server listed, or
+      typed) and the character. The character is assumed to exist and shows "not checked yet" until the account's
+      first character select confirms it (or drops it, and that window stops at character select saying why). An
+      account already in the set gets its entry switched to that character. *Settings from* picks another of the
+      set's characters whose settings are copied to the new one once it is added (Window and frame rate by default,
+      or any of Copy settings' parts; the Gamepad pack offers Window and frame rate or everything), so its first
+      login starts with them; it is backed up and undone as Copy settings is. The Characters list leaves unchecked
+      characters out. The Gamepad pack has it as a page under the Box set page.
     - *Options*: start spacing, either *Wait until ready* (start the next window once fewer than `max_loading` are
       still logging in or entering the world; a window slower than three minutes stops holding the queue) or a fixed
-      delay in seconds; whether this window plays the first account; arrange the windows in a grid over the displays;
+      delay in seconds; whether this window plays the first account;
       the started windows' background frame rate; start a crashed window again (three times at most); and open the
       in-game Box Set window.
     - *Copy settings*: one character's window layout, hot buttons and socials, chat, options, client settings and Lua
-      scripts' autorun (any of them) to any of the set's other characters, while logged out. Every copy backs up first; Undo
-      puts the last one back.
+      scripts' autorun (any of them) to any of the set's other characters, while logged out. *Window and frame rate*
+      copies only the window's place, size, mode and resolution and the frame rates out of the client settings,
+      merged into each target's own (docs/layout.md "Box sets"). Every copy backs up first; Undo puts the last one
+      back.
     - *Playing*: the launch below.
 
     A password missing from the keyring is named under Play, with one field that saves the same password for several
@@ -1089,6 +1108,15 @@ Hailstone's own login, server select, character select and creation screens, dra
     entering the world, in the world, at the login screen, closed, crashed), Focus, Close, Skip and Start again, with
     Stop (start no more) and Close all. It shows on the Playing tab and in BoxLaunchWnd (the EQ menu's Box Set row),
     which opens by itself in the world while windows still wait. Started windows open without taking the focus.
+  - **Starting from the world** (`hs.BoxSets`, `hs.BoxSetsDo`): BoxLaunchWnd also lists the server's box sets. Pick
+    one (it opens on the set holding this window's account) and tick its characters, then Start launches the ticked
+    ones, each in a window of its own, with the set's pacing, grid, background frame rate and relaunch. The ticks
+    start from the set's own, as the login screen loaded them, and last until the client quits: nothing in the world
+    writes `boxsets.ini`. A character whose window already runs (a fresh status file, from any window) or that this
+    window plays is greyed out and unticked. The started windows join this window's launch (`BoxLauncher::add`), so
+    the launch's table and buttons work on them; this window is never moved by the grid. A box window can start
+    characters too, and is then the one that relaunches them after a crash. The status files are read every 3 seconds
+    while the window is shown, not when it is hidden. A login with no saved server (`--host`) has no sets.
   - **First start** (`view.firstStart`): a Setup with three steps, game files, server and account, with Skip setup.
     It shows until a login has gone through once (hailstone.ini `login.first_login_done`). It never shows for a player
     whose saved server already keeps an account (`ui::load_login_settings`, `ui::finish_first_start`). The server step

@@ -1,8 +1,19 @@
 # Changelog
 
 ## Unreleased
+- The Modern Hotbar Manager can style and lay out Actions and the renamed Discipline Window. Preview each window, change its palette and tile layout, or reset its appearance without clearing its assigned buttons. Discipline cooldown shading and countdown text have independent switches.
+- Box sets: **New account** can copy another character's settings to the new one (**Settings from**), so its first login already has them. Copy settings has a new **Window and frame rate** part: just the window's place, size, mode and resolution and the frame rates, leaving the character's other settings and keys as they are.
+- Box sets no longer have the option to lay their windows out in a grid. Each character's window opens where it was last left, as it did with the option off, and the grid's position no longer competes with it. Sets saved with the option on still load; it is ignored.
+- `/doability <name>` takes the name in double quotes too (`/doability "Bash"`), and names the ability it could not find: "No ability by that name [Flying Kick]."
+- Box sets: **New account** adds an account and the character it plays without logging in with it first. Type the username, password, world and character; the password goes to your system's keyring and the character shows "not checked yet" until that account's first login confirms it.
+- The in-game **Box Set** window can start a box set's characters: pick a set, tick who to bring (characters already online are greyed out), and Start opens each in a window of its own, with the set's spacing and grid. The ticks start from the set as saved and are not saved back.
+- UI add-ons can bundle PNG artwork. Packs that identify images by their pixel hash can reuse loaded textures without checking the filesystem on each HUD repaint.
+- Inherited Lua interfaces use less memory, and the client skips preparation for HUD window bodies replaced by a skin. The inventory also reuses private records when drawing equipment and carried items.
+- In the Trader window, Ctrl+Shift+left-click an item icon to search the Bazaar for that item and compare prices.
 - Texture packs built with photo ground materials and maps now give the ground real depth up close: stones, pebbles and grass clumps hide one another as the camera moves and cast small shadows in the sun. Rebuild the pack in Hailstone Texture Studio to add the height maps (only they are made). Modern lighting only; the Material maps setting turns it off.
 - Fixed a crash when a social or hot button ran `/doability` with an ability's name (such as `/doability Distant Strike`). The command read the character from the frame before, which had already been freed, so it crashed now and then and could misjudge the ability before that.
+- HUDs with custom layouts spend less time reading Modern's party, target, player and buff data when they draw their own controls.
+- UI packs that inherit Modern windows use less Lua memory. Windows share compiled helper code while keeping their own settings and local state.
 - Fixed a player trade that could hand your items to someone other than the player in the trade window. EQEmu moves a trade to anyone who answers a trade request, even one you never sent; Hailstone now cancels such answers (the server gives the items back and the trade window closes).
 - With the UI Refresh Rate capped, a window that has just opened reacts to the mouse at once instead of after the next HUD repaint, and on desktops where the screen surface keeps a size other than the window's the HUD is no longer redrawn every frame.
 - The minimap hitches less in busy zones. Each frame it copied every spawn inside its circle a few times over, and asked the server's plugin about each one even when no plugin draws on the maps.
