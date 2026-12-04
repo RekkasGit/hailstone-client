@@ -62,6 +62,7 @@ struct GameConnectionTestAccess {
     static game::GroupState& group(GameConnection& c) { return touch(c, c.group_); }
     static game::GuildState& guild(GameConnection& c) { return c.guild_; }
     static game::RaidState& raid(GameConnection& c) { return touch(c, c.raid_); }
+    static GameConnection::Expedition& expedition(GameConnection& c) { return c.expedition_; }
     static GameConnection::Leadership& leadership(GameConnection& c) { return touch(c, c.leadership_); }
     static std::vector<std::pair<std::uint32_t, game::BuffSlot>>& pet_buffs(GameConnection& c) { return c.pet_buffs_; }
     static std::vector<game::BandolierSet>& bandolier(GameConnection& c) { return c.bandolier_; }

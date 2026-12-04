@@ -117,6 +117,12 @@ struct AbilityState {
 
 // What a stock window's child shows, for Window[w].Child[c] (the client's UiApi::window_child: the window's own
 // state, the same answers it draws with, with no drawing needed).
+// A picture a script shows (mq.CreateTexture, mq/lua_mq.cpp): the ImTextureID the ui functions draw, and its size.
+struct ScriptTexture {
+    void* id = nullptr;
+    int width = 0, height = 0;
+};
+
 struct WindowChild {
     std::optional<std::string> text;
     std::optional<bool> enabled; // nullopt: the window leaves it as its XML has it

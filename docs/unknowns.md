@@ -1362,6 +1362,10 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 
 ## UI
 
+- **The Expedition window's lockout time text.** `player` (DynamicZoneWnd's DZ_TimerList, first column).
+  - Now: `1d 1h 0m`, `1h 0m`, `5m 10s` or `Expired` (app/lua_ui_adventure.cpp `dz_time_left`). Scripts read it as
+    text (lazbis: `${Window[DynamicZoneWnd/DZ_TimerList].List[row,1]}`).
+  - Settle: the original's format for that column (the DynamicZoneWnd's timer list fill).
 - **Character INI duplicates and trailing spaces in `/import`.** `trace` (docs/layout.md "Character settings
   import").
   - Now: a key written twice in a section takes its last value (as Hailstone's `IniFile` does), and a social command

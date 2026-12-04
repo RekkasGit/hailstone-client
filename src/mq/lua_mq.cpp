@@ -1094,7 +1094,11 @@ std::optional<fs::path> script_file(const Script& s, std::string_view given, Fil
     const fs::path own = script_config_dir(s);
     const fs::path own_root = own.empty() ? fs::path() : fs::weakly_canonical(own, ec);
     if (ec) return std::nullopt;
-    fs::path p = utf8_path(given);
+    // MQ scripts are written for Windows: '\\' separates folders on every system (a name with a '\\' in it is not
+    // reached on Linux or macOS).
+    std::string name(given);
+    std::replace(name.begin(), name.end(), '\\', '/');
+    fs::path p = utf8_path(name);
     if (p.is_relative()) {
         if (own_root.empty()) return std::nullopt;
         p = own_root / p;
@@ -1121,6 +1125,71 @@ std::optional<fs::path> script_file(const Script& s, std::string_view given, Fil
 }
 
 namespace {
+
+// tex:GetTextureID() of an mq.CreateTexture texture (upvalues: the file, and whether it is a game folder path):
+// asked again each time, as the client's picture cache may have let it go and loaded it again under another ID.
+int l_texture_id(lua_State* L) {
+    const Script& s = Script::of(L);
+    const char* file = lua_tostring(L, lua_upvalueindex(1));
+    const bool game = lua_toboolean(L, lua_upvalueindex(2));
+    std::optional<ScriptTexture> t;
+    plugin::cxx_guard(L, [&] {
+        if (!s.host->env.texture || !file) return;
+        t = game ? s.host->env.texture(fs::path(), file) : s.host->env.texture(utf8_path(file), {});
+    });
+    if (!t) lua_pushnil(L);
+    else lua_pushlightuserdata(L, t->id);
+    return 1;
+}
+
+// mq.CreateTexture(file): MQ's MQTexture for a picture file (PNG, JPEG, BMP, TGA, DDS): {fileName, size = {x, y},
+// GetTextureID()}, for ImGui.Image and ImageButton; nil when it cannot be read. The file is one the script may read
+// (its folders, docs/plugins.md "Databases and files"), else, for a relative name, an image of the game folder
+// (MQ's "uiresources\\..." paths are its own folder's, which the client has not).
+int l_create_texture(lua_State* L) {
+    const char* given = luaL_checkstring(L, 1);
+    Script& s = Script::of(L);
+    bool game = false;
+    std::optional<ScriptTexture> t;
+    plugin::cxx_guard(L, [&] {
+        s.scratch.clear();
+        if (!s.host->env.texture) return;
+        if (const auto p = script_file(s, given, FileAccess::Read)) {
+            std::error_code ec;
+            if (fs::is_regular_file(*p, ec)) {
+                t = s.host->env.texture(*p, {});
+                s.scratch = path_utf8(*p);
+            }
+        }
+        if (!t && !utf8_path(given).is_absolute()) {
+            std::string relative(given);
+            std::replace(relative.begin(), relative.end(), '\\', '/');
+            t = s.host->env.texture(fs::path(), relative);
+            if (t) {
+                s.scratch = relative;
+                game = true;
+            }
+        }
+    });
+    if (!t) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, 0, 3);
+    lua_pushstring(L, given);
+    lua_setfield(L, -2, "fileName");
+    lua_createtable(L, 0, 2);
+    lua_pushinteger(L, t->width);
+    lua_setfield(L, -2, "x");
+    lua_pushinteger(L, t->height);
+    lua_setfield(L, -2, "y");
+    lua_setfield(L, -2, "size");
+    lua_pushlstring(L, s.scratch.data(), s.scratch.size());
+    lua_pushboolean(L, game);
+    lua_pushcclosure(L, l_texture_id, 2);
+    lua_setfield(L, -2, "GetTextureID");
+    return 1;
+}
 
 // mq._write_config(path, text): mq.pickle's file write, within kMaxConfigFileBytes for the file and kMaxConfigFiles
 // / kMaxConfigBytes for the script's config directory.
@@ -1362,6 +1431,11 @@ int find_module(lua_State* L, const char* given) {
         push_packageman_module(L);
         return 2;
     }
+    for (const char* icons : {"mq/icons", "mq/Icons", "mq.icons", "mq.Icons"})
+        if (std::strcmp(given, icons) == 0) {
+            push_icons_module(L);
+            return 2;
+        }
     Script& s = Script::of(L);
     ModuleFile& m = plugin::lua_keep<ModuleFile>(L);
     plugin::cxx_guard(L, [&] { search_module(s, given, m); });
@@ -1389,6 +1463,105 @@ int l_require(lua_State* L) {
     lua_pushvalue(L, -2);
     lua_setfield(L, -2, name);
     lua_pop(L, 1);
+    return 1;
+}
+
+// The `debug` table MQ scripts read (the library itself is not loaded: it reaches every function, local and upvalue).
+// Only what tells where code is: getinfo's S, l, n, u, t and r fields, never 'f' or 'L', and traceback. A source name
+// is given with '\\' between its parts on every system, as MQ's scripts, written for Windows, split it (a script's
+// folder from debug.getinfo(1, 'S').short_src).
+void push_windows_separators(lua_State* L, const char* text) {
+    luaL_Buffer b;
+    luaL_buffinit(L, &b);
+    for (const char* c = text; *c; ++c) luaL_addchar(&b, *c == '/' ? '\\' : *c);
+    luaL_pushresult(&b);
+}
+
+// debug.getinfo([thread,] level | function [, what])
+int l_debug_getinfo(lua_State* L) {
+    lua_State* L1 = L;
+    int arg = 0;
+    if (lua_isthread(L, 1)) {
+        L1 = lua_tothread(L, 1);
+        arg = 1;
+    }
+    const char* asked = luaL_optstring(L, arg + 2, "Slnrtu");
+    char what[16] = {'>'}; // what[0] is for a function's '>'
+    std::size_t n = 1;
+    for (const char* c = asked; *c && n + 1 < sizeof what; ++c)
+        if (std::strchr("Slnrtu", *c) && !std::memchr(what + 1, *c, n - 1)) what[n++] = *c;
+    what[n] = '\0';
+    lua_Debug ar{};
+    if (lua_isfunction(L, arg + 1)) {
+        lua_pushvalue(L, arg + 1);
+        lua_getinfo(L, what, &ar); // (pops the function)
+    } else {
+        const lua_Integer level = luaL_checkinteger(L, arg + 1);
+        if (level < 0 || level > 1000000 || !lua_getstack(L1, static_cast<int>(level), &ar)) {
+            lua_pushnil(L);
+            return 1;
+        }
+        lua_getinfo(L1, what + 1, &ar);
+    }
+    lua_createtable(L, 0, 12);
+    if (std::strchr(what, 'S')) {
+        push_windows_separators(L, ar.source ? ar.source : "");
+        lua_setfield(L, -2, "source");
+        push_windows_separators(L, ar.short_src);
+        lua_setfield(L, -2, "short_src");
+        lua_pushinteger(L, ar.linedefined);
+        lua_setfield(L, -2, "linedefined");
+        lua_pushinteger(L, ar.lastlinedefined);
+        lua_setfield(L, -2, "lastlinedefined");
+        lua_pushstring(L, ar.what);
+        lua_setfield(L, -2, "what");
+    }
+    if (std::strchr(what, 'l')) {
+        lua_pushinteger(L, ar.currentline);
+        lua_setfield(L, -2, "currentline");
+    }
+    if (std::strchr(what, 'u')) {
+        lua_pushinteger(L, ar.nups);
+        lua_setfield(L, -2, "nups");
+        lua_pushinteger(L, ar.nparams);
+        lua_setfield(L, -2, "nparams");
+        lua_pushboolean(L, ar.isvararg);
+        lua_setfield(L, -2, "isvararg");
+    }
+    if (std::strchr(what, 'n')) {
+        lua_pushstring(L, ar.name);
+        lua_setfield(L, -2, "name");
+        lua_pushstring(L, ar.namewhat);
+        lua_setfield(L, -2, "namewhat");
+    }
+    if (std::strchr(what, 't')) {
+        lua_pushboolean(L, ar.istailcall);
+        lua_setfield(L, -2, "istailcall");
+    }
+    if (std::strchr(what, 'r')) {
+        lua_pushinteger(L, ar.ftransfer);
+        lua_setfield(L, -2, "ftransfer");
+        lua_pushinteger(L, ar.ntransfer);
+        lua_setfield(L, -2, "ntransfer");
+    }
+    return 1;
+}
+
+// debug.traceback([thread,] [message [, level]]), as Lua's: a message that is not a string is given back as it is.
+int l_debug_traceback(lua_State* L) {
+    lua_State* L1 = L;
+    int arg = 0;
+    if (lua_isthread(L, 1)) {
+        L1 = lua_tothread(L, 1);
+        arg = 1;
+    }
+    const char* msg = lua_tostring(L, arg + 1);
+    if (!msg && !lua_isnoneornil(L, arg + 1)) {
+        lua_pushvalue(L, arg + 1);
+        return 1;
+    }
+    const lua_Integer level = luaL_optinteger(L, arg + 2, L == L1 ? 1 : 0);
+    luaL_traceback(L, L1, msg, static_cast<int>(level < 0 ? 0 : level > 1000000 ? 1000000 : level));
     return 1;
 }
 
@@ -1448,6 +1621,54 @@ return PackageMan
 )lua";
 
 } // namespace
+
+namespace {
+
+// MacroQuest's mq/Icons.lua: each icon's name and code point (tools/gen_mq_icons.py).
+struct Icon {
+    const char* name;
+    std::uint32_t code_point;
+};
+constexpr Icon kIcons[] = {
+#define HAILSTONE_MQ_ICON(name, code_point) {name, code_point},
+#include "mq/mq_icons.inc"
+#undef HAILSTONE_MQ_ICON
+};
+
+} // namespace
+
+// require('mq/icons'): MQ's icon table, each name the icon's character as UTF-8 text (ICON_FA_LOCK's glyph for
+// FA_LOCK). The FA_ icons are in the client's fonts (Font Awesome 4.7, merged into "RobotoRegular"); the MD_ ones
+// (Material Design Icons) are not, and show as a missing glyph.
+void push_icons_module(lua_State* L) {
+    if (lua_getfield(L, LUA_REGISTRYINDEX, "hailstone.icons") == LUA_TTABLE) return;
+    lua_pop(L, 1);
+    lua_createtable(L, 0, static_cast<int>(std::size(kIcons)));
+    for (const Icon& icon : kIcons) {
+        char utf8[4];
+        std::size_t n = 0;
+        const std::uint32_t c = icon.code_point;
+        if (c < 0x80) {
+            utf8[n++] = static_cast<char>(c);
+        } else if (c < 0x800) {
+            utf8[n++] = static_cast<char>(0xC0 | (c >> 6));
+            utf8[n++] = static_cast<char>(0x80 | (c & 0x3F));
+        } else if (c < 0x10000) {
+            utf8[n++] = static_cast<char>(0xE0 | (c >> 12));
+            utf8[n++] = static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            utf8[n++] = static_cast<char>(0x80 | (c & 0x3F));
+        } else {
+            utf8[n++] = static_cast<char>(0xF0 | (c >> 18));
+            utf8[n++] = static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+            utf8[n++] = static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            utf8[n++] = static_cast<char>(0x80 | (c & 0x3F));
+        }
+        lua_pushlstring(L, utf8, n);
+        lua_setfield(L, -2, icon.name);
+    }
+    lua_pushvalue(L, -1);
+    lua_setfield(L, LUA_REGISTRYINDEX, "hailstone.icons");
+}
 
 void push_packageman_module(lua_State* L) {
     if (lua_getfield(L, LUA_REGISTRYINDEX, "hailstone.packageman") == LUA_TTABLE) return;
@@ -1623,6 +1844,103 @@ ImGuiComboFlags = ui.ComboFlags
 ImGuiSelectableFlags = ui.SelectableFlags
 ImGuiMouseButton = ui.Mouse
 ImGuiHoveredFlags = ui.HoveredFlags
+ImGuiTreeNodeFlags = ui.TreeNodeFlags
+ImGuiSortDirection = ui.SortDirection
+
+-- MQ's ImGui calls whose arguments or results differ from the client's ui functions (MacroQuest's lua_ImGuiCore.cpp
+-- and lua_ImGuiWidgets.cpp, the emulator build): vectors as {x, y} / {x, y, z, w} tables or numbers, results as MQ
+-- gives them.
+local function vec2(v, x, y)
+    if type(v) == 'table' then return v.x or v[1] or x, v.y or v[2] or y end
+    return x, y
+end
+local function vec4(v)
+    if type(v) == 'table' then return v.x or v[1], v.y or v[2], v.z or v[3], v.w or v[4] end
+end
+function ImGui.PushStyleColor(idx, a, b, c, d)
+    if type(a) == 'table' then return ui.PushStyleColor(idx, vec4(a)) end
+    if b == nil and math.type(a) == 'integer' then -- an ImU32: IM_COL32's a << 24 | b << 16 | g << 8 | r
+        return ui.PushStyleColor(idx, (a & 0xFF) / 255, ((a >> 8) & 0xFF) / 255, ((a >> 16) & 0xFF) / 255,
+            ((a >> 24) & 0xFF) / 255)
+    end
+    return ui.PushStyleColor(idx, a, b, c, d)
+end
+function ImGui.Image(tex, size, uv0, uv1)
+    local w, h = vec2(size, 0, 0)
+    local u0, v0 = vec2(uv0, 0, 0)
+    local u1, v1 = vec2(uv1, 1, 1)
+    return ui.Image(tex, w, h, u0, v0, u1, v1)
+end
+function ImGui.ImageButton(id, tex, size, uv0, uv1)
+    if type(id) ~= 'string' then -- MQ's obsolete form: no id
+        return ImGui.ImageButton('##NOID', id, tex, size, uv0)
+    end
+    local w, h = vec2(size, 0, 0)
+    local u0, v0 = vec2(uv0, 0, 0)
+    local u1, v1 = vec2(uv1, 1, 1)
+    return ui.ImageButton(id, tex, w, h, u0, v0, u1, v1)
+end
+function ImGui.TreeNodeEx(label, flags) return ui.TreeNode(label, flags or 0) end
+function ImGui.BeginPopupModal(name, open, flags)
+    if open == nil then return ui.BeginPopupModal(name, nil, flags), true end
+    return ui.BeginPopupModal(name, open, flags)
+end
+function ImGui.GetCursorPosX() return (ui.GetCursorPos()) end
+function ImGui.GetCursorPosY() return select(2, ui.GetCursorPos()) end
+function ImGui.SetCursorPosX(x) ui.SetCursorPos(x, select(2, ui.GetCursorPos())) end
+function ImGui.SetCursorPosY(y) ui.SetCursorPos((ui.GetCursorPos()), y) end
+function ImGui.GetItemRectMin() local x0, y0 = ui.GetItemRect() return x0, y0 end
+function ImGui.GetItemRectMax() local _, _, x1, y1 = ui.GetItemRect() return x1, y1 end
+function ImGui.GetItemRectSize() local x0, y0, x1, y1 = ui.GetItemRect() return x1 - x0, y1 - y0 end
+-- MQ's ImGuiTableSortSpecs: SpecsCount, Specs(n) (1-based) and a SpecsDirty the script sets false once it sorted.
+local sort_specs_meta = {
+    __index = function(t, k)
+        if k == 'SpecsDirty' then return rawget(t, '_dirty') end
+        if k == 'Specs' then return function(self, n) return rawget(self, '_specs')[n] end end
+    end,
+    __newindex = function(t, k, v)
+        if k == 'SpecsDirty' then rawset(t, '_dirty', v and true or false) ui.TableSetSortSpecsDirty(v) else rawset(t, k, v) end
+    end,
+}
+function ImGui.TableGetSortSpecs()
+    local dirty, specs = ui.TableSortSpecs()
+    if dirty == nil then return nil end
+    return setmetatable({SpecsCount = #specs, _specs = specs, _dirty = dirty}, sort_specs_meta)
+end
+
+-- MQ's bit32 (its lua_Bit32.cpp): unsigned 32-bit results; bor, band and bxor take any number of values.
+bit32 = {}
+local function u32(v) return math.tointeger(v) & 0xFFFFFFFF end
+function bit32.bnot(a) return ~u32(a) & 0xFFFFFFFF end
+function bit32.band(a, ...)
+    local r = u32(a)
+    for i = 1, select('#', ...) do r = r & u32((select(i, ...))) end
+    return r
+end
+function bit32.bor(a, ...)
+    local r = u32(a)
+    for i = 1, select('#', ...) do r = r | u32((select(i, ...))) end
+    return r
+end
+function bit32.bxor(a, ...)
+    local r = u32(a)
+    for i = 1, select('#', ...) do r = r ~ u32((select(i, ...))) end
+    return r
+end
+function bit32.lshift(a, b) return (u32(a) << u32(b)) & 0xFFFFFFFF end
+function bit32.rshift(a, b) return u32(a) >> u32(b) end
+function bit32.rol(a, b)
+    a, b = u32(a), u32(b) & 31
+    return ((a << b) | (a >> ((32 - b) & 31))) & 0xFFFFFFFF
+end
+function bit32.ror(a, b)
+    a, b = u32(a), u32(b) & 31
+    return ((a >> b) | (a << ((32 - b) & 31))) & 0xFFFFFFFF
+end
+function bit32.setflag(a, b, enable)
+    if enable then return bit32.bor(a, b) end
+    return bit32.band(a, bit32.bnot(b))
+end
 )lua";
 
 } // namespace
@@ -1799,7 +2117,7 @@ bool ScriptHost::Impl::open_state(Script& sc, std::string& why) {
              {"exit", l_exit}, {"event", l_event}, {"unevent", l_unevent}, {"flushevents", l_flushevents},
              {"_next_event", l_next_event}, {"bind", l_bind}, {"unbind", l_unbind},
              {"getAllSpawns", l_get_all_spawns}, {"_write_config", l_write_config}, {"_dry", l_dry},
-             {"addon", l_addon}, {"_in_actor", l_in_actor}}) {
+             {"addon", l_addon}, {"_in_actor", l_in_actor}, {"CreateTexture", l_create_texture}}) {
         lua_pushcfunction(L, fn);
         lua_setfield(L, -2, n);
     }
@@ -1818,6 +2136,7 @@ bool ScriptHost::Impl::open_state(Script& sc, std::string& why) {
     lua_setfield(L, -2, "imgui");
     push_web_module(L); // mq.web (mq/lua_mq_web.cpp)
     lua_setfield(L, -2, "web");
+    add_link_functions(L); // mq.ExtractLinks, ... (mq/lua_mq_links.cpp)
     // The folder the script was found in (the server's or the player's).
     std::string lua_dir = env.dirs.empty() ? std::string() : env.dirs.front().string();
     for (const auto& d : dirs()) {
@@ -1836,6 +2155,12 @@ bool ScriptHost::Impl::open_state(Script& sc, std::string& why) {
     lua_setfield(L, LUA_REGISTRYINDEX, "hailstone.mq");
     lua_pushvalue(L, -1);
     lua_setglobal(L, "mq");
+    lua_createtable(L, 0, 2); // debug: getinfo and traceback only
+    lua_pushcfunction(L, l_debug_getinfo);
+    lua_setfield(L, -2, "getinfo");
+    lua_pushcfunction(L, l_debug_traceback);
+    lua_setfield(L, -2, "traceback");
+    lua_setglobal(L, "debug");
     register_hailstone(L);
     if (luaL_loadbufferx(L, kPrelude, std::strlen(kPrelude), "=mq", "t") != LUA_OK) {
         std::string err = lua_tostring(L, -1);

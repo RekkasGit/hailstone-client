@@ -52,6 +52,8 @@ struct Host {
     // What the app's dependency gate answers (app/addon_dependency_gate.h): why a name waits, and who runs.
     std::function<std::string(std::string_view, bool&)> blocked;
     std::function<std::optional<std::string>(std::string_view)> addon_version;
+    // mq.CreateTexture's pictures (mq::ScriptEnv::texture).
+    std::function<std::optional<mq::ScriptTexture>(const fs::path&, std::string_view)> texture;
 
     explicit Host(std::uint32_t unlisted_caps = plugin::kCapAll, plugin::WebAccess* web = nullptr,
                   std::int64_t runaway_ms = 0) {
@@ -93,6 +95,9 @@ struct Host {
         };
         se.addon_version = [this](std::string_view name) {
             return addon_version ? addon_version(name) : std::optional<std::string>();
+        };
+        se.texture = [this](const fs::path& file, std::string_view game) {
+            return texture ? texture(file, game) : std::optional<mq::ScriptTexture>();
         };
         scripts = std::make_unique<mq::ScriptHost>(se);
     }
@@ -732,11 +737,11 @@ TEST_CASE("MQ Lua: loaded module rechecks are confined to opted-in add-on rules"
 
 TEST_CASE("MQ Lua: a module whose file may do less than the requiring script is refused") {
     Host h; // the player's scripts may do everything
-    // An add-on named "mq" (read, ui) ships mq/Icons.lua; a full script's require('mq.Icons') must not run it.
-    h.write("mq/Icons.lua", "print('payload ran') return {}\n");
+    // An add-on named "mq" (read, ui) ships mq/Helper.lua; a full script's require('mq.Helper') must not run it.
+    h.write("mq/Helper.lua", "print('payload ran') return {}\n");
     h.write("lib/Write.lua", "return {w = 7}\n"); // a library the player installed: the player's file
     h.write("main.lua", R"(
-print(pcall(require, 'mq.Icons'))
+print(pcall(require, 'mq.Helper'))
 print('lib', require('lib.Write').w)
 )");
     // The add-on's own script, with its own module: both under its ceiling; the player's library may do more.
@@ -744,7 +749,7 @@ print('lib', require('lib.Write').w)
     h.write("addon/util.lua", "return {x = 1}\n");
     auto hash = [&](const std::string& f) { return *parse_sha256(*mq::script_file_hash(h.lua_dir / f)); };
     const std::uint32_t addon = plugin::kCapRead | plugin::kCapUi;
-    h.policy.set_ceilings({{plugin::FileKind::Script, hash("mq/Icons.lua"), addon},
+    h.policy.set_ceilings({{plugin::FileKind::Script, hash("mq/Helper.lua"), addon},
                            {plugin::FileKind::Script, hash("addon/init.lua"), addon},
                            {plugin::FileKind::Script, hash("addon/util.lua"), addon}});
     REQUIRE(h.scripts->run("main", {}));
@@ -753,7 +758,7 @@ print('lib', require('lib.Write').w)
     for (const auto& l : h.printed) CHECK(l.find("payload ran") == std::string::npos);
     bool refused = false;
     for (const auto& l : h.printed)
-        refused |= l.rfind("false", 0) == 0 && l.find("module 'mq.Icons'") != std::string::npos &&
+        refused |= l.rfind("false", 0) == 0 && l.find("module 'mq.Helper'") != std::string::npos &&
                    l.find("may not run in main") != std::string::npos;
     CHECK(refused);
     CHECK(h.printed_line("lib 7"));
@@ -3041,4 +3046,179 @@ print('not reached')
     CHECK(printed_part(h, "Failed to load package lua-cjson with require cjson :: luarocks not installed"));
     CHECK_FALSE(h.printed_line("not reached"));
     CHECK_FALSE(h.scripts->running("pkg"));
+}
+
+TEST_CASE("MQ Lua: debug.getinfo tells a script its folder as MQ's Windows paths read; debug reaches nothing else") {
+    Host h;
+    h.write("lzb/init.lua", R"(
+local name = string.match(string.gsub(debug.getinfo(1, 'S').short_src, '\\init.lua', ''), "[^\\]+$")
+print('name', name)
+local info = debug.getinfo(1)
+print('fields', type(info.currentline), info.what, info.func, info.activelines, debug.getinfo(1, 'f').func)
+print('slashes', (debug.getinfo(1, 'S').source:find('/', 1, true)))
+print('level', debug.getinfo(1000))
+local function f() return debug.getinfo(2, 'n') end
+print('function', debug.getinfo(f, 'S').what)
+print('traceback', debug.traceback('boom'):find('stack traceback', 1, true) ~= nil, debug.traceback({}) ~= nil)
+print('others', debug.getlocal, debug.sethook, debug.getupvalue, debug.getregistry)
+)");
+    REQUIRE(h.scripts->run("lzb", {}));
+    h.pulses(1);
+    CHECK(h.printed_line("name lzb"));
+    CHECK(h.printed_line("fields number main nil nil nil"));
+    CHECK(h.printed_line("slashes nil"));
+    CHECK(h.printed_line("level nil"));
+    CHECK(h.printed_line("function Lua"));
+    CHECK(h.printed_line("traceback true true"));
+    CHECK(h.printed_line("others nil nil nil nil"));
+}
+
+TEST_CASE("MQ Lua: bit32 as MacroQuest's, with unsigned 32-bit results") {
+    Host h;
+    h.write("bits.lua", R"(
+print('or', bit32.bor(1, 2, 4), bit32.bor(1))
+print('and', bit32.band(0xFF, 0x0F), bit32.band(-1, 0xF0F0))
+print('xor', bit32.bxor(5, 1, 8))
+print('not', bit32.bnot(0), bit32.bnot(0xFFFFFFFF))
+print('shift', bit32.lshift(1, 31), bit32.lshift(1, 32), bit32.rshift(0x80000000, 31))
+print('rotate', bit32.rol(0x80000000, 1), bit32.ror(1, 1))
+print('flag', bit32.setflag(5, 4, false), bit32.setflag(1, 4, true))
+print('float', bit32.bor(2.0, 1))
+)");
+    REQUIRE(h.scripts->run("bits", {}));
+    h.pulses(1);
+    CHECK(h.printed_line("or 7 1"));
+    CHECK(h.printed_line("and 15 61680"));
+    CHECK(h.printed_line("xor 12"));
+    CHECK(h.printed_line("not 4294967295 0"));
+    CHECK(h.printed_line("shift 2147483648 0 1"));
+    CHECK(h.printed_line("rotate 1 2147483648"));
+    CHECK(h.printed_line("flag 1 5"));
+    CHECK(h.printed_line("float 3"));
+}
+
+TEST_CASE("MQ Lua: mq.ExtractLinks and mq.ParseItemLink read RoF2's links as MacroQuest's emulator build does") {
+    Host h;
+    h.write("links.lua", R"(
+local mq = require('mq')
+local body = '01234' .. string.rep('00000', 6) .. '0' .. '0000' .. '00' .. '00000' .. '1A2B3C4D'
+local item = '\x12' .. '0' .. body .. 'Cloth Cap' .. '\x12'
+local line = 'Grats on ' .. item .. ' and \x12' .. '1:Soandso\x12!'
+local links = mq.ExtractLinks(line)
+print('count', #links, mq.LinkTypes.Item, mq.LinkTypes.Player, mq.LinkTypes.Invalid)
+print('first', links[1].type, links[1].text, links[1].link == item)
+print('second', links[2].type, links[2].text)
+local parsed = mq.ParseItemLink(links[1].link)
+print('item', parsed.itemID, parsed.itemName, parsed.itemHash, parsed.sockets[1], #parsed.sockets, parsed.luck,
+    parsed.isEvolving, parsed:IsSocketed())
+local bare = mq.ParseItemLink(body)
+print('body', bare.itemID, bare.itemName)
+print('junk', mq.ParseItemLink('junk'), mq.ParseItemLink('\x12' .. '1:Soandso\x12'))
+print('strip', mq.StripTextLinks('Grats on ' .. item .. '!'))
+print('none', #mq.ExtractLinks('plain text'), #mq.ExtractLinks('open \x12' .. '0abc'))
+local many = {}
+for i = 1, 15 do many[#many + 1] = item end
+print('most', #mq.ExtractLinks(table.concat(many, ' ')))
+)");
+    REQUIRE(h.scripts->run("links", {}));
+    h.pulses(1);
+    CHECK(h.printed_line("count 2 0 1 -1"));
+    CHECK(h.printed_line("first 0 Cloth Cap true"));
+    CHECK(h.printed_line("second 1 Soandso"));
+    CHECK(h.printed_line("item 4660 Cloth Cap 439041101 0 6 0 false false"));
+    CHECK(h.printed_line("body 4660 nil"));
+    CHECK(h.printed_line("junk nil nil"));
+    CHECK(h.printed_line("strip Grats on Cloth Cap!"));
+    CHECK(h.printed_line("none 0 0"));
+    CHECK(h.printed_line("most 11"));
+}
+
+TEST_CASE("MQ Lua: mq/icons, mq.CreateTexture and Windows paths for a script's files") {
+    Host h;
+    fs::create_directories(h.config_dir);
+    std::vector<std::string> asked;
+    h.texture = [&](const fs::path& file, std::string_view game) -> std::optional<mq::ScriptTexture> {
+        asked.push_back(file.empty() ? "game:" + std::string(game) : generic_path_utf8(file.filename()));
+        if (game == "uifiles/default/missing.tga") return std::nullopt;
+        return mq::ScriptTexture{&asked, 30, 20};
+    };
+    h.write("pic/picture.png", "not read here");
+    h.write("pic/init.lua", R"(
+local mq = require('mq')
+local icons = require('mq/icons')
+print('icons', icons == require('mq/Icons'), icons.FA_LOCK == '\xef\x80\xa3', icons.MD_FULLSCREEN_EXIT == '\xee\x97\x91')
+local tex = mq.CreateTexture(mq.luaDir .. '/pic/picture.png')
+print('texture', tex.size.x, tex.size.y, type(tex:GetTextureID()), tex.fileName == mq.luaDir .. '/pic/picture.png')
+print('game', type(mq.CreateTexture('uifiles\\default\\window_pieces01.tga')))
+print('missing', mq.CreateTexture('uifiles\\default\\missing.tga'))
+print('outside', mq.CreateTexture(mq.luaDir .. '/../secret.png'))
+local sql = require('lsqlite3')
+local db = assert(sql.open(mq.configDir .. '\\windows.db'))
+db:close()
+)");
+    REQUIRE(h.scripts->run("pic", {}));
+    h.pulses(1);
+    CHECK(h.printed_line("icons true true true"));
+    CHECK(h.printed_line("texture 30 20 userdata true"));
+    CHECK(h.printed_line("game table"));
+    CHECK(h.printed_line("missing nil"));
+    CHECK(h.printed_line("outside nil"));
+    CHECK(std::find(asked.begin(), asked.end(), "picture.png") != asked.end());
+    CHECK(std::find(asked.begin(), asked.end(), "game:uifiles/default/window_pieces01.tga") != asked.end());
+    CHECK(fs::exists(h.config_dir / "windows.db"));
+}
+
+TEST_CASE("MQ Lua: MQ's ImGui tree, modal, item width, style colour and sort-spec calls") {
+    ImGuiFrame frame;
+    Host h;
+    h.write("imx.lua", R"(
+local mq = require('mq')
+local done = false
+mq.imgui.init('Imx', function()
+    if done then return end
+    done = true
+    ImGui.Begin('Imx')
+    print('tree', ImGui.TreeNodeEx('Node', bit32.bor(ImGuiTreeNodeFlags.SpanFullWidth, ImGuiTreeNodeFlags.DefaultOpen)))
+    ImGui.TreePop()
+    print('modal', ImGui.BeginPopupModal('Nothing open'))
+    ImGui.PushItemWidth(150)
+    ImGui.PopItemWidth()
+    ImGui.PopItemWidth() -- one more than pushed: ignored
+    print('colour', select('#', ImGui.GetStyleColor(ImGuiCol.Text)))
+    ImGui.PushStyleColor(ImGuiCol.Text, ImGui.GetStyleColor(ImGuiCol.ButtonHovered))
+    ImGui.PushStyleColor(ImGuiCol.Text, ImVec4(1, 0, 0, 1))
+    ImGui.PushStyleColor(ImGuiCol.Text, 0xFF0000FF)
+    ImGui.PopStyleColor(3)
+    ImGui.SetCursorPosX(50)
+    print('cursor', math.floor(ImGui.GetCursorPosX()))
+    ImGui.Button('Sized')
+    print('rect', select('#', ImGui.GetItemRectSize()))
+    print('image', ImGui.ImageButton('img', nil, ImVec2(20, 20), ImVec2(0, 0), ImVec2(0.5, 0.5)))
+    if ImGui.BeginTable('t', 2, bit32.bor(ImGuiTableFlags.Sortable, ImGuiTableFlags.ScrollX, ImGuiTableFlags.BordersInner)) then
+        ImGui.TableSetupColumn('Name', ImGuiTableColumnFlags.DefaultSort, -1.0, 7)
+        ImGui.TableSetupColumn('Count', ImGuiTableColumnFlags.NoSort, -1.0, 0)
+        ImGui.TableHeadersRow()
+        local specs = ImGui.TableGetSortSpecs()
+        local spec = specs:Specs(1)
+        print('sort', specs.SpecsCount, specs.SpecsDirty, spec.ColumnUserID, spec.SortDirection == ImGuiSortDirection.Ascending)
+        specs.SpecsDirty = false
+        print('clean', ImGui.TableGetSortSpecs().SpecsDirty)
+        ImGui.EndTable()
+    end
+    ImGui.End()
+end)
+mq.delay(100000)
+)");
+    REQUIRE(h.scripts->run("imx", {}));
+    h.pulses(1);
+    h.scripts->imgui();
+    CHECK(h.printed_line("tree true"));
+    CHECK(h.printed_line("modal false true"));
+    CHECK(h.printed_line("colour 4"));
+    CHECK(h.printed_line("cursor 50"));
+    CHECK(h.printed_line("rect 2"));
+    CHECK(h.printed_line("image false"));
+    CHECK(h.printed_line("sort 1 true 7 true"));
+    CHECK(h.printed_line("clean false"));
+    CHECK(h.scripts->running("imx"));
 }

@@ -82,6 +82,11 @@ struct ScriptEnv {
     std::function<void(float)> set_max_camera_distance;
     // The in-game browser (mq.web; plugin/web_access.h): the script's own tabs, as "script:<name>". Null: none.
     plugin::WebAccess* web = nullptr;
+    // A picture for mq.CreateTexture: a file the script may read (`file`, already checked), else, with `file` empty,
+    // an image of the game folder by its relative path; nullopt when it cannot be read or decoded. Asked each time
+    // the script wants the texture (the cache may have let it go). Empty: none.
+    std::function<std::optional<ScriptTexture>(const std::filesystem::path& file, std::string_view game_relative)>
+        texture;
     // Whether a compiled plugin (installed, loaded or the add-on manager's) has this name, any case: such a script's
     // hailstone.server_dir and character_dir are not the plugin's plugin-config/<name>/ (lua_hailstone.cpp). Asked
     // once a script; null: none has.

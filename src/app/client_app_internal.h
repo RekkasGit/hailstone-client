@@ -555,6 +555,16 @@ public:
             return plugin::UiIconImage{reinterpret_cast<std::uintptr_t>(cell->id), cell->u0, cell->v0, cell->u1,
                                        cell->v1};
         };
+        // mq.CreateTexture: a script's own picture file (checked by the script host), or a game folder image.
+        aenv.script_texture = [this](const std::filesystem::path& file,
+                                     std::string_view game_relative) -> std::optional<mq::ScriptTexture> {
+            if (!ui_textures_) return std::nullopt;
+            const ui::UiTextures::Texture* t = nullptr;
+            if (!file.empty()) t = ui_textures_->interface_file(file);
+            else if (const auto path = ui::ui_image_path(game_relative)) t = ui_textures_->game_file(*path);
+            if (!t || !ui::texture_id_live(t->id)) return std::nullopt;
+            return mq::ScriptTexture{t->id, t->width, t->height};
+        };
         aenv.set_max_camera_distance = [this](float d) {
             max_camera_distance_ = d;
             camera_distance_ = std::min(camera_distance_, d);

@@ -240,6 +240,10 @@ Lua 5.5 state and runs as a coroutine resumed once a frame; `mq.delay` yields to
 | `mq.getAllSpawns()`, `mq.getFilteredSpawns(fn)` | spawn values |
 | `mq.pickle(path, table)`, `dofile(path)` / `loadfile(path)` | settings files under `mq.configDir`; see "Settings files" below |
 | `mq.luaDir`, `mq.configDir` | |
+| `mq.ExtractLinks(text)`, `mq.ParseItemLink(link)`, `mq.StripTextLinks(text)`, `mq.LinkTypes` | the chat links in a line (an event's with `keepLinks`); see "Chat links" below |
+| `mq.CreateTexture(file)` | a picture for `ImGui.Image` / `ImageButton`: `{fileName, size = {x, y}, GetTextureID()}`, nil when it cannot be read. A file in the script's folders ("Databases and files"), else a relative name in the game folder |
+| `require('mq/icons')` | MacroQuest's icon names (`icons.FA_LOCK`): the icon's character as text. The `FA_` ones are in the client's fonts (Font Awesome 4.7); the `MD_` ones (Material Design) are not, and show as a missing glyph |
+| `debug.getinfo([thread,] level \| fn [, what])`, `debug.traceback(...)` | only where code is: the `S`, `l`, `n`, `u`, `t` and `r` fields, never `f` or `L`. Source names have `\` between folders on every system, as MQ's scripts split them |
 | `mq.addon(name)` | the version of the add-on of that name (a script or a plugin) that runs now, `""` for one put in by hand, or nil (docs/addons.md "Dependencies") |
 | `print(...)`, `printf(fmt, ...)` | the chat window |
 | `require('mq')`, `require('ImGui')`, `require('mymodule')` | modules next to the script or in the script folders; see "Modules" below |
@@ -281,6 +285,20 @@ A script whose `events` permission the server takes away gets no more lines: tho
 - A bind runs with the script's capabilities and those of whoever ran the command (another script, a plugin, the
   player) together, at its start and after each `mq.delay`.
 - At most 256 binds a script; binding a command again replaces it (an error past them).
+
+#### Chat links
+
+As MacroQuest's emulator build reads RoF2's links (eqlib's `ExtractLink` and `ParseItemLink`):
+
+- `mq.ExtractLinks(text)`: the links in order, at most 11, each `{type, link, text}`. `link` is the whole link with
+  its `\x12` markers, as a script puts it in a chat command; `text` is what it shows. An unclosed link ends the list.
+- `mq.LinkTypes`: `Item` 0, `Player` 1, `Spam` 2, `Achievement` 3, `Dialog` 4, `Command` 5, `Spell` 6,
+  `Faction` 7, `Invalid` -1.
+- `mq.ParseItemLink(link)`: a whole item link, or its body alone, as `{itemID, sockets (6 augment ids),
+  isEvolving, evolutionGroup, evolutionLevel, ornamentationIconID, itemHash, itemName (a whole link's only),
+  IsSocketed()}`. RoF2 links have no luck: `socketLuck` and `luck` are 0. nil for anything else.
+- `mq.StripTextLinks(text)`: the line as the player reads it.
+- Not here yet: `ParseSpellLink`, `ParseDialogLink`, `FormatItemLink` and the other `Format*Link`, `ExecuteTextLink`.
 
 #### Settings files
 
@@ -394,6 +412,8 @@ clipboard may hold a password, and what a script puts there is pasted where the 
 - `load` and `string.dump`: no running code from strings.
 - `io` and `os.execute`, and every other `os` function except the clock: no process access, and files only through
   `mq.pickle`, `lsqlite3` and `lfs`, in the script's folders ("Databases and files").
+- The `debug` library, but for `debug.getinfo`'s fields that say where code is and `debug.traceback`: the rest
+  reaches every function, local and upvalue.
 - Lua's own `package` searchers: `require` only finds files the server's rules allow.
 
 ### TLOs
@@ -401,10 +421,11 @@ clipboard may hold a password, and what a script puts there is pasted where the 
 `Me`, `Target`, `Spawn[...]`, `SpawnCount[...]`, `NearestSpawn[n, ...]`, `Group`, `Zone`, `Spell[id|name]`, `Cursor`,
 `FindItem[name|=exact]`, `FindItemCount[...]`, `FindItemBank[...]`, `FindItemBankCount[...]`, `AltAbility[name|id]`,
 `Pet`, `Window[name]` (`.Open`, `.DoOpen`, `.DoClose`, and `.Child[child]` with `.Text`, `.Enabled`, `.Value`,
-`.List[...]`, `.Open`, `.Name` and the methods `.LeftMouseUp`, `.RightMouseUp`; docs/scripting-reference.md),
-`Plugin[name]` (`.IsLoaded`), `Time`,
-`GameTime`, `EverQuest` (`.GameState`, `.Server`), `MacroQuest` (`.Path[config]`: `scripts/config/` in Hailstone's
-folder, without a trailing separator; MQ's other folder names are NULL. `.Build`: MQ's build target, 4 for Emu.
+`.List[...]`, `.Open`, `.Name` and the methods `.LeftMouseUp`, `.RightMouseUp`; docs/scripting-reference.md;
+`Window[window/child]` is `Window[window].Child[child]`, as MQ's path), `Plugin[name]` (`.IsLoaded`; `mq2mono`
+answers while HSMono, which runs MQ2Mono's programs such as E3Next, is loaded), `Time`,
+`GameTime`, `EverQuest` (`.GameState`, `.Server`), `MacroQuest` (`.Path[config]` and `.Path[resources]`:
+`scripts/config/` in Hailstone's folder, without a trailing separator; MQ's other folder names are NULL. `.Build`: MQ's build target, 4 for Emu.
 `.BuildDate`: the day the client was built, as an int, yyyymmdd. `.Version`: Hailstone's release version. Other
 members are `EverQuest`'s, as in MQ, so `.Server` is the server's name), `Hailstone` (the same members as
 `MacroQuest`),

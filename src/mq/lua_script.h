@@ -99,6 +99,11 @@ void push_lsqlite3_module(lua_State* L);
 void push_lfs_module(lua_State* L);
 // require('mq/PackageMan') (lua_mq.cpp): MacroQuest's package installer, over the modules built in.
 void push_packageman_module(lua_State* L);
+// require('mq/icons') (lua_mq.cpp): MacroQuest's icon names (mq/mq_icons.inc).
+void push_icons_module(lua_State* L);
+// MacroQuest's chat link functions (mq/lua_mq_links.cpp): ExtractLinks, ParseItemLink, StripTextLinks and LinkTypes,
+// set in the mq table on top of the stack.
+void add_link_functions(lua_State* L);
 
 struct ScriptHost::Impl {
     ScriptHost* self = nullptr;

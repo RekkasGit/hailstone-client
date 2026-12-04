@@ -166,6 +166,7 @@ add_library(hailstone_engine STATIC
   src/mq/lua_mq_actors.cpp
   src/mq/lua_mq_sqlite.cpp
   src/mq/lua_mq_lfs.cpp
+  src/mq/lua_mq_links.cpp
   src/mq/actor_value.cpp
   src/plugin/native_plugins.cpp
   src/plugin/native_nameplates.cpp

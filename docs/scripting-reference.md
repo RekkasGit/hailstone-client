@@ -852,10 +852,20 @@ to take MQ's argument and return order:
 - `ImGui.Button(label, w, h | ImVec2)`, `ImGui.SetNextWindowSize(w, h, cond | ImVec2, cond)`,
   `ImGui.SetNextWindowPos(x, y, cond | ImVec2, cond)` and
   `ImGui.SetNextWindowSizeConstraints(min_w, min_h, max_w, max_h | ImVec2 min, ImVec2 max)`.
+- `ImGui.PushStyleColor(idx, r, g, b, a | ImVec4 | {r, g, b, a} | ImU32)`, `ImGui.Image(tex, ImVec2 [, uv0, uv1])`
+  and `ImGui.ImageButton(id, tex, ImVec2 [, uv0, uv1])`, with MQ's vectors.
+- MQ's names over `ui`'s: `TreeNodeEx(label [, flags])` (`ui.TreeNode`), `BeginPopupModal(name [, open [, flags]])`
+  (always `visible, open`), `GetCursorPosX` / `GetCursorPosY` / `SetCursorPosX` / `SetCursorPosY`,
+  `GetItemRectMin` / `GetItemRectMax` / `GetItemRectSize` (`x, y` each).
+- `ImGui.TableGetSortSpecs()` returns MQ's object, not `ui`'s pair: `SpecsCount`, `specs:Specs(n)` (1-based:
+  `ColumnUserID`, `ColumnIndex`, `SortOrder`, `SortDirection`) and `SpecsDirty`, which the script sets `false`
+  once it sorted. nil outside a table.
 - Globals: `ImVec2(x, y)` and `ImVec4(x, y, z, w)` (plain tables), plus `ImGuiWindowFlags`, `ImGuiCond`, `ImGuiCol`,
   `ImGuiStyleVar`, `ImGuiTableFlags`, `ImGuiTableColumnFlags`, `ImGuiInputTextFlags`, `ImGuiComboFlags`,
-  `ImGuiSelectableFlags`, `ImGuiMouseButton` (= ui.Mouse) and `ImGuiHoveredFlags`. There are no aliases for
-  ButtonFlags, Key, TabItemFlags or TabBarFlags.
+  `ImGuiSelectableFlags`, `ImGuiMouseButton` (= ui.Mouse), `ImGuiHoveredFlags`, `ImGuiTreeNodeFlags` and
+  `ImGuiSortDirection`. There are no aliases for ButtonFlags, Key, TabItemFlags or TabBarFlags.
+- `bit32` as MacroQuest's: `band`, `bor`, `bxor` (any number of values), `bnot`, `lshift`, `rshift`, `rol`,
+  `ror`, `setflag(a, b, enable)`, with unsigned 32-bit results.
 - Any MQ ImGui function that is not in `ui` is nil, so check before porting a script that uses a rarer one.
 
 ### `ui`
@@ -944,7 +954,7 @@ rectangle (`u0, v0, u1, v1`).
 | ColorButton | (label, r, g, b [, a [, flags [, w, h]]]) → bool | A colour swatch; flags from ui.ColorEditFlags |
 | ColorPicker3 / ColorEdit3 | (label, r, g, b [, flags]) → r, g, b, changed | Two functions. No alpha; components 0..1 |
 | CollapsingHeader | (label [, flags]) → bool | |
-| TreeNode | (label) → bool | |
+| TreeNode | (label [, flags]) → bool | flags: `ui.TreeNodeFlags` |
 | TreePop | () → — | |
 | Image | (tex, w, h [, u0, v0, u1, v1 [, r, g, b, a]]) → — | r, g, b, a tint it (white by default). Draws a Dummy if tex is invalid |
 
@@ -960,6 +970,7 @@ rectangle (`u0, v0, u1, v1`).
 | PushID | (string\|number) → — | |
 | PopID | () → — | |
 | SetNextItemWidth | (w) → — | |
+| PushItemWidth, PopItemWidth | (w) → —, () → — | The items between; an extra pop is ignored |
 | GetContentRegionAvail | () → w, h | |
 | GetCursorPos | () → x, y | Window-relative |
 | SetCursorPos | (x, y) → — | |
@@ -982,12 +993,14 @@ rectangle (`u0, v0, u1, v1`).
 | EndTable | () → — | |
 | TableNextRow | () → — | |
 | TableNextColumn | () → bool | |
-| TableSetupColumn | (label [, flags [, width]]) → — | |
+| TableSetupColumn | (label [, flags [, width [, user_id]]]) → — | `user_id` comes back in `TableSortSpecs` |
 | TableSetupScrollFreeze | (cols, rows) → — | |
 | TableHeadersRow | () → — | |
 | TableHeadersRowClicked | () → column\|-1 | Draws the header row. Gives the column clicked this frame |
 | TableGetHoveredColumn | () → column\|-1 | |
 | TableGetSortSpecs | () → column, ascending \| nothing | Only when the sort changed this frame |
+| TableSortSpecs | () → dirty, specs \| nothing | Each sorted column `{ColumnIndex, ColumnUserID, SortOrder, SortDirection}`; leaves the change flag as it is |
+| TableSetSortSpecsDirty | (dirty) → — | Marks the sort handled (false) |
 
 #### Tabs, tooltips, popups, menus
 
@@ -1002,6 +1015,7 @@ rectangle (`u0, v0, u1, v1`).
 | SetTooltip | (text) → — | |
 | OpenPopup | (id) → — | |
 | BeginPopup | (id) → bool | |
+| BeginPopupModal | (name [, open [, flags]]) → visible [, open] | A modal popup, opened with `OpenPopup`; ends with `EndPopup` |
 | BeginPopupContextItem | ([id]) → bool | |
 | BeginPopupContextWindow | ([id]) → bool | Right click on the window off any item |
 | EndPopup | () → — | |
@@ -1054,6 +1068,7 @@ rectangle (`u0, v0, u1, v1`).
 | PopStyleVar | ([n=1]) → — | Pops no more than the window's code pushed |
 | PushStyleVars | ({idx,x,y\|false, …}) → n | |
 | GetStyleAlpha | () → number | The style's opacity now, a disabled scope's included |
+| GetStyleColor | (col) → r, g, b, a | A style colour (`ui.Col`) as it is now, pushes included |
 | PushFont | ([fontIndex=3 [, px]]) → — | EQ UI font 1..6; px (Hailstone): its face at px pixels at UI scale 1, 4 to 64 |
 | PushChatFont | ([index=2]) → — | Chat font 0..10. Pop with PopFont |
 | PopFont | () → — | Pops no more than the window's code pushed |
@@ -1081,7 +1096,7 @@ rectangle (`u0, v0, u1, v1`).
 
 `WindowFlags`, `Cond`, `TableFlags`, `Col`, `StyleVar`, `TableColumnFlags`, `InputTextFlags`, `ComboFlags`,
 `ColorEditFlags`, `SelectableFlags`, `Mouse` (Left/Right/Middle), `ButtonFlags`, `Key` (Escape, Enter, arrows, Space, A..Z, "0".."9"),
-`TabItemFlags`, `TabBarFlags`, `HoveredFlags`. Each holds a subset of ImGui's enum: see `register_ui_api` in `src/ui/lua/lua_imgui.cpp`.
+`TabItemFlags`, `TabBarFlags`, `HoveredFlags`, `TreeNodeFlags`, `SortDirection`. Each holds a subset of ImGui's enum: see `register_ui_api` in `src/ui/lua/lua_imgui.cpp`.
 
 ### `hs`
 

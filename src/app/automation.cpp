@@ -367,6 +367,7 @@ Automation::Automation(AutomationEnv env) : impl_(std::make_unique<Impl>()) {
     se.nameplates = &m.nameplates;
     se.ui = &m.plugin_ui;
     se.web = m.env.web;
+    se.texture = m.env.script_texture;
     se.connection = [&m] { return m.conn(); };
     se.hold_autoskill = [&m](const std::string& script, bool hold) {
         if (hold) m.autoskill_holds.insert(script);
