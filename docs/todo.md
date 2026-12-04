@@ -153,7 +153,8 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 
 - [x] Explicit-position legacy particle switches drawn from server door records and the player's `spells.eff`/global sprites, waterfall cascades included.
 - [x] **Live waterfall rendering acceptance.** Seen live in the Stonebrunt Mountains (effect-142 switches, doors 41 and 44). Open: the level gates of the second and third slots (tested with a level-69 character).
-- [ ] Connect the native day/night switch mode-2 rain-screen override and one-second shutdown tail (unknowns.md).
+- [x] Connect the native day/night switch mode-2 rain-screen override (bRainScreen from the weather's fade).
+- [ ] The legacy particle switches' one-second shutdown tail (unknowns.md).
 
 ### Server map ownership
 
@@ -886,6 +887,7 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 
 ## 4. Check live (implemented, not confirmed)
 
+- [ ] **Weather fog band and lightning frame (classic lighting)**: rain started with the GM `#weather` command outdoors on the test server; the fog closes over about a second and returns once the rain fades; a mode-2 particle switch comes on once it is in (docs/graphics.md "Weather").
 - [x] Shift-click / Ctrl-click quantity flags (checked live).
 - [x] Modern quantity dialog: opened again for another request while its box has the keyboard, the box shows the new amount.
 - [x] Equip slot availability (the profile's slot mask) and auto-inventory's use check, ported.
