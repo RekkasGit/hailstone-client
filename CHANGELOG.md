@@ -3,6 +3,7 @@
 ## Unreleased
 - `/toggleinspect on` and `/toggleinspect off` remember the character's choice after relaunch.
 - In the classic lighting, rain and snow bring the fog in as the original does: over the weather's fade-in the fog closes to 100 and its far end to 1000, and the zone's own fog returns when the weather has faded out. A lightning strike lights the scene white for its frame. Legacy particle switches set to come on at night also come on while the weather is in, as in the original.
+- **F11** toggles the compact **Network Bar**, hidden by default. Choose Compact, Signal or History and pick which readings to show. Right-click the bar to change its scale or readings.
 - The Modern Hotbar Manager can style and lay out Actions and the renamed Discipline Window. Preview each window, change its palette and tile layout, or reset its appearance without clearing its assigned buttons. Discipline cooldown shading and countdown text have independent switches.
 - Box sets: **New account** can copy another character's settings to the new one (**Settings from**), so its first login already has them. Copy settings has a new **Window and frame rate** part: just the window's place, size, mode and resolution and the frame rates, leaving the character's other settings and keys as they are.
 - Box sets no longer have the option to lay their windows out in a grid. Each character's window opens where it was last left, as it did with the option off, and the grid's position no longer competes with it. Sets saved with the option on still load; it is ignored.

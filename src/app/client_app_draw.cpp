@@ -417,6 +417,8 @@ void ClientApp::sync_item_preview(PreviewSlot& slot, const net::GameConnection::
 void ClientApp::update_ui_host() {
     UiHost& h = ui_host_;
     h.conn = conn_.get();
+    h.real_fps = perf_ui_.real_fps();
+    h.real_frame_ms = perf_ui_.real_frame_ms();
     if (!h.item_preview_image) {
         h.item_preview_image = [this](int w, int ht, int view) -> void* {
             auto& slot = previews_[view == 1 ? 1 : 0];

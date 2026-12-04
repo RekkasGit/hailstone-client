@@ -810,6 +810,23 @@ with the default filters. It returns false if Trader is closed, the slot has no 
 already running. Wait for `hs.UI.windows.ChildState("BazaarSearchWnd", "BZR_QueryButton")` to report enabled
 before reading the results in `BZR_ItemList` with `hs.UI.windows.ListInfo` and `hs.UI.windows.ListRow`.
 
+## Network and rendering telemetry
+
+UI API 1.18 adds `hs.UI.network.Stats()` for compact network meters. The seven return values, in order, are
+`pingMs, incomingLossPct, jitterMs, fps, frameMs, sessionEpoch, networkSample`. Unavailable values are nil.
+
+- Ping is the most recent measured round trip from a UDP send to its reliable acknowledgment or periodic
+  session-stat reply. The local send buffer's wait is excluded.
+  Jitter is smoothed absolute variation between successive RTTs from reliable acknowledgments and needs at least two.
+- Incoming loss is the percentage of server datagrams missing on this session, estimated from the cumulative
+  counters in the latest session-stat exchange. The zone's regular exchange runs every 30 seconds.
+- FPS counts real frames successfully presented over a short sample. Frame time is the latest interval between
+  those frames in milliseconds. Generated frames and the frequency of Lua HUD redraws do not affect the count.
+- The opaque session epoch changes when the zone connection changes. The sample number changes on each new RTT.
+  A history display can use the epoch to clear old data and the sample number to skip duplicate readings.
+
+Reading the metrics sends no requests. Network values are only available while the zone connection is active.
+
 ## Adding a new client feature
 
 1. Implement its authoritative model and public Lua binding in the client, with tests. Server-specific

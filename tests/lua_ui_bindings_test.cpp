@@ -211,7 +211,8 @@ TEST_CASE("EQ menu: Hailstone's layout") {
     // In alphabetical order: the submenus, the other rows, then Help, Report a Bug and Camp & Quit.
     CHECK(menu.row_texts(0) == std::vector<std::string>{"Actions >", "Character >", "Hotkeys >", "Inventory >",
                                                         "Navigation >", "Players >", "Quests >", "Real Estate >", "-",
-                                                        "Box Set", "Claims", "Lua Scripts", "Mail", "Marketplace", "Options",
+                                                        "Box Set", "Claims", "Lua Scripts", "Mail", "Marketplace",
+                                                        "Network Bar", "Options",
                                                         "Web Browser", "-", "Help", "Report a Bug", "Camp & Quit"});
     // (the Advanced Inventory, added after Inventory, first)
     CHECK(menu.row_texts(2) == std::vector<std::string>{"Advanced Inventory", "Bandolier", "Barter Search",
