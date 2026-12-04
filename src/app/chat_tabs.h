@@ -61,5 +61,8 @@ bool set_highlight(int tab, bool on);
 bool set_color(int tab, std::optional<std::uint32_t> rgb);
 bool set_scrollbar(int tab, bool on);
 bool highlight_visible(int tab, double now);
+// Seconds from `now` until highlight_visible changes (it blinks every half second for 5 s, then stays lit); none when
+// it no longer changes.
+std::optional<double> highlight_next_change(int tab, double now);
 
 } // namespace hailstone::app::chat_tabs

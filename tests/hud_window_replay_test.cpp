@@ -260,6 +260,9 @@ TEST_CASE("Kept windows: each window's safety redraw has its own limit, spread b
     r.max_age = 1300ms;
     CHECK_FALSE(ui::lua::paint_inputs_changed(r, r.revisions, r.drawn + 1200ms));
     CHECK(ui::lua::paint_inputs_changed(r, r.revisions, r.drawn + 1300ms));
+    r.redraw_at = r.drawn + 400ms; // a read asked to draw again then (paint::note_redraw_in)
+    CHECK_FALSE(ui::lua::paint_inputs_changed(r, r.revisions, r.drawn + 399ms));
+    CHECK(ui::lua::paint_inputs_changed(r, r.revisions, r.drawn + 400ms));
 }
 
 TEST_CASE("Kept windows: a window that read nothing changing keeps its ImGui windows and children as drawn") {
@@ -355,6 +358,28 @@ end)
     CHECK(rig.global("plain_draws") == 2);
     rig.frame(true);
     CHECK(rig.global("key_draws") == 3);
+}
+
+TEST_CASE("Kept windows: a window that asks for a timed redraw is kept until then (ui.Clock, ui.RedrawIn)") {
+    ReplayRig rig(R"(
+ui.window("Timed", function()
+    timed_draws = (timed_draws or 0) + 1
+    ui.SetNextWindowPos(10, 10)
+    ui.SetNextWindowSize(200, 100)
+    ui.Begin("Timed")
+    ui.Text(string.format("%d", math.floor(ui.Clock())))
+    ui.RedrawIn(0.3)
+    ui.End()
+end)
+)");
+    rig.frame(false);
+    rig.frame(false);
+    rig.frame(true);
+    const auto now = std::chrono::steady_clock::now();
+    CHECK(rig.global("timed_draws") == 2); // ui.Clock does not draw it on every refresh
+    CHECK_FALSE(rig.lua->paint_needed(now));
+    CHECK(rig.lua->paint_needed(now + std::chrono::milliseconds(301))); // drawn again when it asked
+    CHECK(rig.lua->volatile_windows().empty());
 }
 
 TEST_CASE("Kept windows: whether a routine refresh would draw anything new") {

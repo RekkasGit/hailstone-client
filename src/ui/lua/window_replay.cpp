@@ -65,6 +65,7 @@ bool paint_inputs_changed(const PaintRecord& record, const PaintRevisions& now, 
             if ((areas & kBits[i]) && record.revisions.game[i] != now.game[i]) return true;
     }
     if ((record.classes & paint::kMotion) && record.revisions.motion != now.motion) return true;
+    if (t >= record.redraw_at) return true; // a countdown's next second, a blink's toggle (paint::note_redraw_in)
     return t - record.drawn >= record.max_age;
 }
 
@@ -89,6 +90,7 @@ void end_live_draw(PaintRecord& record, int first_order, const paint::Recording&
     const paint::Classes classes = recording.classes();
     record.classes = classes;
     record.volatile_call = recording.first_volatile();
+    record.redraw_at = recording.redraw_at();
     record.revisions = before;
     record.drawn = now;
     record.recorded = ok;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -49,6 +50,10 @@ Classes current();
 // For a C++ function whose answer depends on the moment only some of the time (an item's recast while it runs).
 // `what` names it for /debug_hudstats when it is the first to make the draw Volatile (Recording::first_volatile).
 void note(Classes classes, const char* what = "(a C++ read)");
+// For an answer that changes with the clock at a known time (a countdown's next second, a blink's next toggle): the
+// window drawing is kept until then and draws again at that time, instead of on every refresh (ui.RedrawIn). The
+// earliest asked wins; 0 draws it again on the next refresh.
+void note_redraw_in(std::chrono::steady_clock::duration delay);
 
 class Recording {
 public:
@@ -57,11 +62,14 @@ public:
     Recording(const Recording&) = delete;
     Recording& operator=(const Recording&) = delete;
     Classes classes() const;
+    // The earliest time a read asked to draw again at (note_redraw_in); time_point::max() when none did.
+    std::chrono::steady_clock::time_point redraw_at() const;
     // The name of the first call that made the draw Volatile or an Effect (empty: none), for /perf and the tests.
     const std::string& first_volatile() const;
 
 private:
     Classes saved_;
+    std::chrono::steady_clock::time_point saved_redraw_at_;
     bool was_on_;
 };
 

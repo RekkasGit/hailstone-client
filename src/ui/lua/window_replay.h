@@ -55,6 +55,7 @@ struct PaintRecord {
     PaintRevisions revisions;                  // as the last live draw began
     PaintClock::time_point drawn{};
     std::chrono::milliseconds max_age = kMaxReplayAge; // the window's own (replay_age_for)
+    PaintClock::time_point redraw_at = PaintClock::time_point::max(); // a read asked to draw again then
     std::uint64_t texture_removals = 0;
     AtlasSignature atlas;
     int font_frame = 0; // the atlas builder's frame of the live draw (keep_font_bakes)

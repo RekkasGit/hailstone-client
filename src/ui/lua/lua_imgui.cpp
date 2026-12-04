@@ -1249,6 +1249,18 @@ int Seconds(lua_State *L) { // GetTime in whole seconds: a cached HUD keeps a wi
 	lua_pushinteger(L, static_cast<lua_Integer>(ImGui::GetTime()));
 	return 1;
 }
+// GetTime that keeps a cached HUD's window: what it draws from the time says when that changes (RedrawIn).
+int Clock(lua_State *L) {
+	lua_pushnumber(L, ImGui::GetTime());
+	return 1;
+}
+// The window drawing is kept until `seconds` from now at most (0: drawn again on the next refresh).
+int RedrawIn(lua_State *L) {
+	const double seconds = std::max(luaL_checknumber(L, 1), 0.0);
+	paint::note_redraw_in(std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+		std::chrono::duration<double>(std::min(seconds, 3600.0))));
+	return 0;
+}
 int IsKeyDown(lua_State *L) {
 	int key = I(L, 1);
 	bool named = key >= ImGuiKey_NamedKey_BEGIN && key < ImGuiKey_NamedKey_END;
@@ -1805,7 +1817,7 @@ void register_ui_api(lua_State *L) {
 		{"OpenPopup", OpenPopup}, {"BeginPopup", BeginPopup}, {"BeginPopupModal", BeginPopupModal}, {"BeginPopupContextItem", BeginPopupContextItem},
 		{"BeginPopupContextWindow", BeginPopupContextWindow}, {"EndPopup", EndPopup}, {"BeginMenu", BeginMenu}, {"EndMenu", EndMenu}, {"CloseCurrentPopup", CloseCurrentPopup}, {"MenuItem", MenuItem}, {"SetNextWindowFocus", SetNextWindowFocus}, {"SetNextItemAllowOverlap", SetNextItemAllowOverlap},
 		{"IsItemHovered", IsItemHovered}, {"IsItemClicked", IsItemClicked}, {"IsItemActive", IsItemActive}, {"IsItemDisabled", IsItemDisabled}, {"IsWindowHovered", IsWindowHovered},
-		{"IsMouseDoubleClicked", IsMouseDoubleClicked}, {"IsMouseClicked", IsMouseClicked}, {"IsMouseReleased", IsMouseReleased}, {"IsMouseDown", IsMouseDown}, {"IsMouseDragging", IsMouseDragging}, {"IsMouseHoveringRect", IsMouseHoveringRect}, {"GetTime", GetTime}, {"Seconds", Seconds}, {"GetFrameCount", GetFrameCount}, {"GetItemID", GetItemID}, {"IsKeyDown", IsKeyDown}, {"IsKeyPressed", IsKeyPressed}, {"CaptureKeyboard", CaptureKeyboard}, {"GetIO", GetIO},
+		{"IsMouseDoubleClicked", IsMouseDoubleClicked}, {"IsMouseClicked", IsMouseClicked}, {"IsMouseReleased", IsMouseReleased}, {"IsMouseDown", IsMouseDown}, {"IsMouseDragging", IsMouseDragging}, {"IsMouseHoveringRect", IsMouseHoveringRect}, {"GetTime", GetTime}, {"Seconds", Seconds}, {"Clock", Clock}, {"RedrawIn", RedrawIn}, {"GetFrameCount", GetFrameCount}, {"GetItemID", GetItemID}, {"IsKeyDown", IsKeyDown}, {"IsKeyPressed", IsKeyPressed}, {"CaptureKeyboard", CaptureKeyboard}, {"GetIO", GetIO},
 		{"BeginDragDropSource", BeginDragDropSource}, {"SetDragDropPayload", SetDragDropPayload},
 		{"EndDragDropSource", EndDragDropSource}, {"BeginDragDropTarget", BeginDragDropTarget},
 		{"AcceptDragDropPayload", AcceptDragDropPayload}, {"EndDragDropTarget", EndDragDropTarget},

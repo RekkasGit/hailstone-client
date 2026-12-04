@@ -89,7 +89,6 @@ local function update(slot, c)
   -- (a selection goes with lines numbered afresh, or once every line of it has gone)
   local _, e = textselect.Range(c.sel)
   if reset or (e and e.line <= (c.dropped or 0)) then c.sel.anchor, c.sel.caret, c.sel.dragging = nil, nil, false end
-  c.lastLine = ui.GetTime()
 end
 
 local function copySelection(c)
@@ -356,16 +355,22 @@ for slot = 1, 32 do
     if c.tab ~= tab then c.version, c.tab = -1, tab end
     update(slot, c)
     local title = win.windowTitle or (win.tells and "Tells" or ("Chat " .. slot))
-    -- quieter while nobody is using it
-    local busy = c.editing or ui.GetTime() - (c.hoverTime or -100) < 2
+    -- quieter while nobody is using it: 2 s after the mouse left (ui.Clock keeps a cached HUD's window; it asks to be
+    -- drawn again when the time it shows changes, ui.RedrawIn)
+    local clock = ui.Clock or ui.GetTime
+    local now = clock()
+    local since = now - (c.hoverTime or -100)
+    local busy = c.editing or since < 2
+    if since < 2 and ui.RedrawIn then ui.RedrawIn(2 - since) end
     -- a tell window flashes once, a ring in the accent colour fading out over a second, when a tell comes in
     local glow = nil
     if win.tells then
       -- (a window a tell has just opened flashes too: it is first seen with a tell in it)
-      if (win.tellsIn or 0) > (c.tellsIn or 0) then c.flash = ui.GetTime() end
+      if (win.tellsIn or 0) > (c.tellsIn or 0) then c.flash = now end
       c.tellsIn = win.tellsIn or 0
-      local k = c.flash and 1 - (ui.GetTime() - c.flash) / FLASH or 0
+      local k = c.flash and 1 - (now - c.flash) / FLASH or 0
       if k > 0 then
+        if ui.RedrawIn then ui.RedrawIn(0) end -- (fading: every refresh while it lasts)
         glow = c.glow or {}
         glow[1], glow[2], glow[3], glow[4] = C.accent[1], C.accent[2], C.accent[3], k
         c.glow = glow
@@ -378,7 +383,7 @@ for slot = 1, 32 do
     c.win = win
     c.winOpts.titleHeight = headerHeight(slot) -- (a rolled up frame is the strip's height)
     c.body = c.body or function(x, y, w, h, s)
-      if ui.IsMouseHoveringRect(x, y, x + w, y + h) then c.hoverTime = ui.GetTime() end
+      if ui.IsMouseHoveringRect(x, y, x + w, y + h) then c.hoverTime = (ui.Clock or ui.GetTime)() end
       c.editing = body(slot, c, c.win, x, y, w, h, s)
     end
     hud.Window(window, title, c.winOpts, c.body)

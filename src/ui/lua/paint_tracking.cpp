@@ -15,6 +15,7 @@ bool g_on = false;
 Classes g_mask = kPure;
 int g_begin_floor = -1;
 std::string g_first_volatile; // the first call that made this draw Volatile (Recording::first_volatile)
+std::chrono::steady_clock::time_point g_redraw_at = std::chrono::steady_clock::time_point::max();
 
 void mark(Classes classes, lua_State* L, int name_index, const char* what = "(a C++ read)") {
     if (!g_on) return;
@@ -147,6 +148,8 @@ constexpr std::string_view kPureUi[] = {
     "GetItemRect", "GetStyleAlpha", "DrawRect", "DrawRectGradient", "DrawLine", "DrawCircleFilled", "DrawCircle",
     "DrawTriangleFilled", "DrawRectFilled", "DrawText", "DrawImage", "GetCursorScreenPos", "PushFont", "PopFont",
     "PushChatFont", "ChatFontSize",
+    // A clock read that keeps the window (it asks for its own redraw: ui.RedrawIn, note_redraw_in).
+    "Clock", "RedrawIn",
     // Display size, scale, modifiers, wheel: input or a resize repaints everything; its fps notes itself Volatile.
     "GetIO",
     // The buttons' state: a click on a window repaints the whole HUD with every window drawn; a left or right
@@ -214,6 +217,12 @@ void note(Classes classes, const char* what) {
     if (classes & kEffect) core::ui_revision::bump(core::ui_revision::Source::Ui);
 }
 
+void note_redraw_in(std::chrono::steady_clock::duration delay) {
+    if (!g_on) return;
+    const auto at = std::chrono::steady_clock::now() + std::max(delay, std::chrono::steady_clock::duration::zero());
+    if (at < g_redraw_at) g_redraw_at = at;
+}
+
 void set_begin_floor(int first_order) { g_begin_floor = first_order; }
 
 void note_window_begun(int begin_order) {
@@ -223,8 +232,9 @@ void note_window_begun(int begin_order) {
     }
 }
 
-Recording::Recording() : saved_(g_mask), was_on_(g_on) {
+Recording::Recording() : saved_(g_mask), saved_redraw_at_(g_redraw_at), was_on_(g_on) {
     g_mask = kPure;
+    g_redraw_at = std::chrono::steady_clock::time_point::max();
     g_on = true;
     if (!was_on_) g_first_volatile.clear();
 }
@@ -232,10 +242,12 @@ Recording::Recording() : saved_(g_mask), was_on_(g_on) {
 Recording::~Recording() {
     const Classes mine = g_mask;
     g_mask = was_on_ ? static_cast<Classes>(saved_ | mine) : saved_;
+    g_redraw_at = was_on_ ? std::min(saved_redraw_at_, g_redraw_at) : saved_redraw_at_;
     g_on = was_on_;
 }
 
 Classes Recording::classes() const { return g_mask; }
+std::chrono::steady_clock::time_point Recording::redraw_at() const { return g_redraw_at; }
 const std::string& Recording::first_volatile() const { return g_first_volatile; }
 
 void track_table(lua_State* L, int index, const Classifier& classify, int depth) {

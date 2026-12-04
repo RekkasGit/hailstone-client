@@ -1664,8 +1664,16 @@ int BuffSlot(lua_State* L) {
         lua_pushnil(L);
         return 1;
     }
-    // A countdown under a minute, or the fade under 19 s, moves faster than a kept window's 1 s redraw shows.
-    if (b->fade < 1.0f || (b->ms_left >= 0 && b->ms_left < 60000)) ui::lua::paint::note(ui::lua::paint::kVolatile, "BuffSlot countdown");
+    // The fade under 19 s moves every frame; a countdown changes its seconds once a second, and under a minute its
+    // bar every frame: drawn again at its next second, and under a minute at least every 250 ms, a step a bar shows
+    // as smooth (paint::note_redraw_in).
+    if (b->fade < 1.0f) {
+        ui::lua::paint::note(ui::lua::paint::kVolatile, "BuffSlot fade");
+    } else if (b->ms_left >= 0) {
+        auto next = std::chrono::milliseconds(b->ms_left % 1000 + 1);
+        if (b->ms_left < 60000) next = std::min(next, std::chrono::milliseconds(250));
+        ui::lua::paint::note_redraw_in(next);
+    }
     lua_pushinteger(L, b->spell);
     lua_pushinteger(L, b->ms_left);
     if (previous && b->name == std::string_view(previous, previous_size)) lua_pushvalue(L, 6);

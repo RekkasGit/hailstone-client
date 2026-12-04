@@ -1721,7 +1721,10 @@ int ChatWindows(lua_State* L) {
             lua_setfield(L, -2, "tell");
             lua_pushboolean(L, tab.scrollbar);
             lua_setfield(L, -2, "scrollbar");
-            if (tab.highlight) ui::lua::paint::note(ui::lua::paint::kVolatile, "ChatWindows flash"); // (it flashes with the clock)
+            // (it blinks with the clock: drawn again at its next toggle, until it stays lit)
+            if (const auto next = chat_tabs::highlight_next_change(tab.slot, now))
+                ui::lua::paint::note_redraw_in(std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    std::chrono::duration<double>(*next)));
             lua_pushboolean(L, tab.highlight);
             lua_setfield(L, -2, "flash");
             if (tab.highlight_color) lua_pushinteger(L, *tab.highlight_color);
@@ -2687,6 +2690,15 @@ bool highlight_visible(int tab, double now) {
     if (!start) return false;
     const double elapsed = std::max(now - *start, 0.0);
     return elapsed >= 5.0 || static_cast<int>(elapsed * 2.0) % 2 == 0;
+}
+
+std::optional<double> highlight_next_change(int tab, double now) {
+    if (!group_of(tab)) return std::nullopt;
+    const auto start = wnd(tab - 1).unread_at;
+    if (!start) return std::nullopt;
+    const double elapsed = std::max(now - *start, 0.0);
+    if (elapsed >= 5.0) return std::nullopt; // lit for good
+    return (std::floor(elapsed * 2.0) + 1.0) / 2.0 - elapsed;
 }
 
 } // namespace chat_tabs

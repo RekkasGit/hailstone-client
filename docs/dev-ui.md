@@ -297,20 +297,80 @@ layout solved again) calls `ui.Invalidate()` so kept windows draw again. Modern'
 (`lib/hud.lua`: the default layout's `noteFrame` and the managed frames' anchors use `ui.WindowUp`, a solve or an
 anchor that moved calls `ui.Invalidate`; fades read the clock only while a window fades or eases; `lib/theme.lua`'s
 settings cache is keyed on `ui.StateRevision` and its bars read the clock only while they ease; `lib/escape.lua`
-orders windows by a counter). Input state (`ui.IsMouseDown`, `IsKeyDown`, `IsKeyPressed` and the clicks) is pure:
-it changes only with an input, which draws every window; `ui.GetMousePos` is not.
-`LuaUi::volatile_windows` names each window drawn every time and the call that made it so. To see how well it works:
+orders windows by a counter). The input reads are classified by what reaches them: the mouse buttons by button
+(MouseLeft, MouseRight), the keys (Keys); hover and the item queries are pure (the hovered window draws);
+`ui.GetMousePos` is Volatile. `LuaUi::volatile_windows` names each window drawn every time and the call that made it so. To see how well it works:
 `/debug_hudstats` (chat and the log: refreshes skipped, why the rest painted, windows drawn and kept per paint, the
 windows drawn every refresh and why, the plugins' and the client's windows drawn or kept), the performance window's
 "HUD refresh" ([The performance window](#the-performance-window)), `--bench`'s `unchanged=` (refreshes skipped),
 `lua_windows_kept=` and `lua_windows_drawn=`, and `/perf`'s frame sections' "Lua windows kept".
+
+#### Writing a window a cached HUD can keep
+
+Read this before adding or changing a Lua window, an `hs` read, a C++ view a window reads, or a packet handler. A
+window that breaks one of these rules still draws correctly: it is drawn on every refresh, or draws again on every
+packet, and costs the HUD its savings. One that misreports what it reads draws stale for up to 1.5 seconds. Check
+the result with `/debug_hudstats` and the shipped-pack test (below).
+
+A window's draw is recorded: every `ui` and `hs` call it makes adds its class, and what the classes say decides when
+it is kept.
+
+**In the window's Lua (packs, add-ons):**
+
+- Read game and client state through `hs` (`hs.UI`), not through state your own script keeps from frame to frame
+  for other windows. A read that is not classified makes the window draw on every refresh; `/debug_hudstats` names
+  it ("Lua windows drawn every refresh (n): Window (the call)").
+- Time: `ui.GetTime`, `ui.GetFrameCount`, `GetIO().fps`, `os.clock`, `os.time` and `math.random` draw the window on
+  every refresh. Use `ui.Seconds()` for a count in whole seconds (a kept window draws again within 1.5 s anyway).
+  For anything else that changes with the clock, read `ui.Clock()` and say when what you drew from it next changes
+  with `ui.RedrawIn(seconds)` (`0` for every refresh, while a fade or animation runs). Read a clock only while
+  something actually moves.
+- Once-per-frame caches key on `ui.MemoFrame()`, not `ui.GetFrameCount()` (which makes the window frame-stamped:
+  never kept while others draw). Caches of settings or options key on `ui.StateRevision()`.
+- Whether another window is up: `ui.WindowUp(name or id)`, not a frame number it stamps as it draws (a kept window
+  is still up and stamps nothing).
+- Lua state other windows read (a shared layout, a selection) that changes without an `hs` action: call
+  `ui.Invalidate()` after changing it.
+- Input: ask about a mouse button or a key only where it matters (a hovered frame, a drag or a resize in progress, an
+  open menu or dialog). A window whose draw reads the right button draws again whenever the player turns the camera;
+  one that reads the keys, on every key the game takes. `lib/hud.lua` checks `ui.IsWindowHovered` before
+  `ui.IsMouseClicked(ui.Mouse.Right)` for that reason.
+- `ui.Foreground` draws outside the window's own list: such a window is never kept while others draw. Use it only
+  while something is held or dragged.
+
+**In C++ (an `hs` read or the view behind it):**
+
+- A new read gets a class in `hs_read_classes` (`app/lua_ui.cpp`), or it stays Volatile. Game state is `kGame` with
+  the areas it reads: `kAreaChat` for the chat alone, `kAreaOther` for state no hit point update changes (windows,
+  inventory, money, options), none for the default (other, vitals, spawn hit points). Positions add `kMotion`.
+- An answer that moves with the clock some of the time says so as it is read: `paint::note(paint::kVolatile, "what")`
+  while it moves every frame (a cooldown's sweep, a fade), or `paint::note_redraw_in(delay)` when it next changes at a
+  known time (a countdown's next second, a blink's next toggle).
+- A read that takes a one-time request (a menu asked for, an editor to open) notes `paint::kEffect` when it takes one.
+- Client state a window reads that changes without a packet, a command or an `hs` action bumps a revision
+  (`core::ui_revision::bump`: `Source::Ui`, or the game area it belongs to). A command bumps Ui itself
+  (`plugin::Hooks::command`); so do the key commands but movement.
+
+**In a packet handler:** every packet bumps every game area unless the receive loop in `GameConnection` lists it
+with the areas its handler changes. Add one there only when it is frequent, and only after checking what its
+handler changes.
+
+**Checking:**
+
+- `/debug_hudstats` with the window open: it should not be in "drawn every refresh" unless it animates, and
+  "per paint" should show it kept.
+- The shipped-pack test (`tests/hud_window_replay_test.cpp`, "the shipped packs' kept windows match a live draw")
+  draws both packs live and kept and compares every kept window's vertices with a live draw of the same state, prints
+  the windows drawn every time and why, and what each game area, the keys and each mouse button draw again. A window
+  of a new kind (shown only in some state) can be opened there with `api.show`.
 
 ### Lua UI performance
 
 Lua windows draw on the frame's time budget, and what they allocate is work for the collector on later frames
 ([Lua garbage collection](#lua-garbage-collection)). Read this section before designing, editing or reviewing a Lua
 window or its native draw or bridge path. It is the one place these rules are written down; AGENTS.md and
-CONTRIBUTING.md link here.
+CONTRIBUTING.md link here. With the HUD cached, a window is kept between its inputs' changes: also follow
+[Writing a window a cached HUD can keep](#writing-a-window-a-cached-hud-can-keep).
 
 **Where the work goes.**
 
