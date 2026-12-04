@@ -33,6 +33,7 @@
 #include "core/character_files.h"
 #include "core/process_serial.h"
 #include "core/server_profile.h"
+#include "core/ui_revision.h"
 #include "game/alt_adv.h"
 #include "game/animation_types.h"
 #include "game/appearance.h"
@@ -4316,7 +4317,10 @@ private:
     std::optional<std::string> random_name_;
     std::vector<int> context_tips_;
     std::vector<std::string> web_links_;
-    void context_tip(int tip) { context_tips_.push_back(tip); }
+    void context_tip(int tip) {
+        context_tips_.push_back(tip);
+        core::ui_revision::bump_game(); // (from a packet that may bump only the chat or the points)
+    }
     std::function<int(std::string_view, std::string_view, int)> char_ini_get_;
     std::function<void(std::string_view, std::string_view, const std::string&)> char_ini_put_;
     bool handle_name_change(const AppPacket& p);

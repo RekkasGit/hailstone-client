@@ -155,13 +155,13 @@ TEST_CASE("Paint tracking: classified functions are wrapped once, record their c
         paint::Recording recording;
         REQUIRE(luaL_dostring(L, "return t.Read()") == LUA_OK);
         CHECK(lua_tointeger(L, -1) == 42); // the original's upvalue
-        CHECK(recording.classes() == paint::kGame);
+        CHECK(paint::base_classes(recording.classes()) == paint::kGame);
         REQUIRE(luaL_dostring(L, "t.Layout()") == LUA_OK);
-        CHECK(recording.classes() == paint::kGame);
+        CHECK(paint::base_classes(recording.classes()) == paint::kGame);
         const auto ui_before = core::ui_revision::get(Source::Ui);
         REQUIRE(luaL_dostring(L, "t.Act()") == LUA_OK);
         CHECK(core::ui_revision::get(Source::Ui) == ui_before + 1);
-        CHECK(recording.classes() == (paint::kGame | paint::kEffect));
+        CHECK(paint::base_classes(recording.classes()) == (paint::kGame | paint::kEffect));
         REQUIRE(luaL_dostring(L, "t.Unknown()") == LUA_OK);
         CHECK((recording.classes() & paint::kVolatile) != 0);
     }
@@ -190,7 +190,7 @@ TEST_CASE("Kept windows: what a window's inputs say") {
     using namespace std::chrono_literals;
     ui::lua::PaintRecord r;
     const auto t0 = ui::lua::PaintClock::time_point{} + 10s;
-    const ui::lua::PaintRevisions base{5, 7, 9, 0};
+    const ui::lua::PaintRevisions base{{5, 5, 5, 5, 5}, 7, 9, 0};
     CHECK(ui::lua::paint_inputs_changed(r, base, t0)); // never recorded
     r.recorded = true;
     r.classes = paint::kPure;
@@ -213,8 +213,18 @@ TEST_CASE("Kept windows: what a window's inputs say") {
     };
     CHECK(with([](auto& n) { n.ui++; }, paint::kPure));      // every window: a script's action
     CHECK(with([](auto& n) { n.script++; }, paint::kPure));  // its folder's callbacks ran
-    CHECK_FALSE(with([](auto& n) { n.game++; }, paint::kPure));
-    CHECK(with([](auto& n) { n.game++; }, paint::kGame));
+    CHECK_FALSE(with([](auto& n) { n.game[0]++; }, paint::kPure));
+    CHECK(with([](auto& n) { n.game[0]++; }, paint::kGame));
+    // The game's areas (core/ui_revision.h kGameAreas: other, chat, animation, vitals, spawn hit points). A read
+    // naming none reads the default ones: not the chat, and no read shows a spawn's animation.
+    CHECK_FALSE(with([](auto& n) { n.game[1]++; }, paint::kGame));
+    CHECK_FALSE(with([](auto& n) { n.game[2]++; }, paint::kGame));
+    CHECK(with([](auto& n) { n.game[3]++; }, paint::kGame));
+    CHECK(with([](auto& n) { n.game[4]++; }, paint::kGame));
+    CHECK(with([](auto& n) { n.game[1]++; }, paint::kGame | paint::kAreaChat));
+    CHECK_FALSE(with([](auto& n) { n.game[0]++; }, paint::kGame | paint::kAreaChat));
+    CHECK_FALSE(with([](auto& n) { n.game[3]++; }, paint::kGame | paint::kAreaOther)); // the player's points
+    CHECK_FALSE(with([](auto& n) { n.game[2]++; }, paint::kGame | paint::kAreaMask));  // (a swing: nothing)
     CHECK_FALSE(with([](auto& n) { n.motion++; }, paint::kGame));
     CHECK(with([](auto& n) { n.motion++; }, paint::kGame | paint::kMotion));
     CHECK(with([](auto&) {}, paint::kVolatile));
@@ -224,7 +234,7 @@ TEST_CASE("Kept windows: what a window's inputs say") {
         ui::lua::PaintRecord c = r;
         c.classes = paint::kFrame | paint::kGame;
         CHECK_FALSE(ui::lua::paint_inputs_changed(c, base, t0, ui::lua::PaintScope::WholeHud));
-        CHECK(ui::lua::paint_inputs_changed(c, ui::lua::PaintRevisions{6, 7, 9, 0}, t0, ui::lua::PaintScope::WholeHud));
+        CHECK(ui::lua::paint_inputs_changed(c, ui::lua::PaintRevisions{{6, 5, 5, 5, 5}, 7, 9, 0}, t0, ui::lua::PaintScope::WholeHud));
     }
 }
 
@@ -451,12 +461,17 @@ TEST_CASE("Kept windows: the hs reads, the facade's aliases and hs.CanReuseItemR
         return recording.classes();
     };
     // (pcall: the class is recorded as the call starts, whatever it makes of its arguments)
-    CHECK(classes_of("pcall(hs.Item, 0)") == paint::kGame);
-    CHECK(classes_of("pcall(hs.UI.character.Money)") == paint::kGame);
-    CHECK(classes_of("pcall(hs.Label, 1)") == (paint::kGame | paint::kMotion));
-    CHECK(classes_of("pcall(hs.Gauge, 1)") == paint::kGame);                 // the player's HP
-    CHECK(classes_of("pcall(hs.Gauge, 7)") == paint::kGame); // the cast bar with no cast: Volatile only while one runs
-    CHECK(classes_of("pcall(hs.UI.buffs.Slot, 0)") == paint::kGame); // an empty slot (a countdown under a minute: Volatile)
+    CHECK(classes_of("pcall(hs.Item, 0)") == (paint::kGame | paint::kAreaOther)); // no hit points or chat
+    CHECK(classes_of("pcall(hs.UI.character.Money)") == (paint::kGame | paint::kAreaOther));
+    CHECK(classes_of("pcall(hs.Label, 1)") == (paint::kGame | paint::kMotion | paint::kAreaDefault));
+    CHECK(classes_of("pcall(hs.Gauge, 1)") == (paint::kGame | paint::kAreaDefault)); // the player's HP
+    // the cast bar with no cast: Volatile only while one runs
+    CHECK(classes_of("pcall(hs.Gauge, 7)") == (paint::kGame | paint::kAreaDefault));
+    // an empty slot (a countdown under a minute: Volatile)
+    CHECK(classes_of("pcall(hs.UI.buffs.Slot, 0)") == (paint::kGame | paint::kAreaDefault));
+    CHECK(classes_of("pcall(hs.ChatText, 1)") == (paint::kGame | paint::kAreaChat)); // the chat alone
+    // Mixed reads keep each one's areas.
+    CHECK(classes_of("pcall(hs.ChatText, 1); pcall(hs.Item, 0)") == (paint::kGame | paint::kAreaChat | paint::kAreaOther));
     const auto ui_before = core::ui_revision::get(Source::Ui);
     CHECK((classes_of("hs.ShowWindow('InventoryWindow', true)") & paint::kEffect) != 0);
     CHECK(core::ui_revision::get(Source::Ui) > ui_before);
@@ -528,6 +543,24 @@ TEST_CASE("Kept windows: the shipped packs' kept windows match a live draw of th
                 CHECK(std::memcmp(w->DrawList->VtxBuffer.Data, k.vertices.Data,
                                   sizeof(ImDrawVert) * static_cast<std::size_t>(k.vertices.Size)) == 0);
         }
+        // What each game area draws again (core/ui_revision.h): a refresh after its bump against one after none.
+        frame(true);
+        std::string woken;
+        for (const auto& [source, name] : {std::pair{Source::Animation, "animation"}, std::pair{Source::Chat, "chat"},
+                                           std::pair{Source::Vitals, "vitals"}, std::pair{Source::SpawnHp, "spawn hp"},
+                                           std::pair{Source::Game, "other"}}) {
+            frame(true);
+            const std::size_t idle = lua.paint_stats().live;
+            core::ui_revision::bump(source);
+            frame(true);
+            const std::size_t live = lua.paint_stats().live;
+            woken += std::string(" ") + name + " +" + std::to_string(live > idle ? live - idle : 0);
+            if (source == Source::Animation) CHECK(live == idle); // no window reads a spawn's animation
+            // A chat line, or a fight's hit point and mana updates, draw again a few windows, not the HUD (206 in
+            // modern; about 16 read the points when this was written).
+            if (source != Source::Game) CHECK(live - std::min(live, idle) < 40);
+        }
+        MESSAGE(std::string(pack) << ": windows drawn again by one bump of each game area:" << woken);
     }
 }
 

@@ -3858,6 +3858,31 @@ std::string_view hs_binding(std::string_view path) {
 // hs.Item and the slot readers mark themselves Volatile while a recast shades the slot (set_item_cool_down).
 // Everything not listed is Volatile, the old every-refresh drawing.
 std::optional<ui::lua::paint::Classes> hs_read_classes(std::string_view binding) {
+    using namespace ui::lua::paint;
+    // The reads of the chat alone (core/ui_revision.h Source::Chat): a chat line draws these windows again, and only
+    // these.
+    static constexpr std::string_view kChatReads[] = {"ChatText", "ChatWindows", "ChatTimestamps"};
+    for (std::string_view name : kChatReads)
+        if (binding == name) return static_cast<Classes>(kGame | kAreaChat);
+    // Game reads of neither the player's points nor another spawn's hit points (nor the chat): a fight's hit point
+    // and mana updates leave the windows reading only these kept. The level, the money, the inventory, the options
+    // and the windows' state come with packets that bump every area (GameConnection's bump_for_packet).
+    static constexpr std::string_view kOtherReads[] = {
+        "InGame", "UiReady", "GameState", "SlotName", "ClassName", "ClassNamesRevision", "Money", "AltCurrencies",
+        "HasSlot", "CanReuseItemRecord", "Item", "SlotItem", "BagSlotItem", "BagInfo", "InventorySpace",
+        "ItemsRevision", "ItemIcon", "UiTexture", "UiImage", "UiInterfaceImage", "UiInterfaceImageByHash",
+        "SpellIcon", "Option", "OptionChoices", "UiIni", "TasksRevision", "HotBarSettingsRevision",
+        "LayoutProfilesGeneration", "Achievement", "Achievements", "ItemExpTransfer", "PluginConsent", "AddonPolicy",
+        "TakeCloseTopWindow", "TakeWindowMenu", "CursorCoin", "Parcels", "ItemPreview", "RewardSelection",
+        "CascadeMenus", "GameMenus", "HotBarPaging", "BoxLaunch", "LuaSocialEditRequest",
+        // Whether the game has a window up, and its title and page: opened and closed by input, a command, an hs
+        // call that acts or a packet; never by hit points. hs.ReplaceWindow, hs.CursorAttachment and the pre-game
+        // screens stamp the UI frame, which a kept window's stamps follow (UiApi::window_kept,
+        // ScreenReplacements::note).
+        "WindowShown", "WindowTitle", "TabPage", "ReplaceWindow", "CursorAttachment", "LoginScreen",
+        "CharacterSelect", "ServerSelect", "CharacterCreate"};
+    for (std::string_view name : kOtherReads)
+        if (binding == name) return static_cast<Classes>(kGame | kAreaOther);
     static constexpr std::string_view kGameReads[] = {
         "InGame", "UiReady", "GameState", "Name", "SlotName", "ClassName", "ClassNamesRevision", "Money",
         "AltCurrencies", "HasSlot", "CanReuseItemRecord", "Item", "SlotItem", "BagSlotItem", "BagInfo",
@@ -3886,11 +3911,6 @@ std::optional<ui::lua::paint::Classes> hs_read_classes(std::string_view binding)
         "BuffSlot", "ChatWindows",
         // Takes the request: an Effect when there is one (LuaSocialEditRequest).
         "LuaSocialEditRequest"};
-    // hs.ReplaceWindow and hs.CursorAttachment stamp the UI frame, which a kept window's stamps follow
-    // (UiApi::window_kept).
-    // The pre-game screens' replacements stamp through the same (ScreenReplacements::note).
-    static constexpr std::string_view kStampReads[] = {"ReplaceWindow", "CursorAttachment", "LoginScreen",
-                                                       "CharacterSelect", "ServerSelect", "CharacterCreate"};
     // The stock windows' contents and the labels: some show a distance or a location.
     static constexpr std::string_view kMotionReads[] = {
         "Label", "WindowText", "ChildState", "ListInfo", "ListRow", "WindowList", "ChildColor", "ChildTooltip",
@@ -3901,8 +3921,6 @@ std::optional<ui::lua::paint::Classes> hs_read_classes(std::string_view binding)
         if (binding == name) return ui::lua::paint::kGame;
     for (std::string_view name : kMotionReads)
         if (binding == name) return static_cast<ui::lua::paint::Classes>(ui::lua::paint::kGame | ui::lua::paint::kMotion);
-    for (std::string_view name : kStampReads)
-        if (binding == name) return ui::lua::paint::kGame;
     // Not reads, though they are not in register_functions' kReads: each runs every frame as a window lays out or
     // takes the frame's request, and changes nothing another window reads.
     static constexpr std::string_view kPerFrame[] = {"SizeWindow", "HotBarFlushLayout", "WindowPlaced"};

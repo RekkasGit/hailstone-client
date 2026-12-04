@@ -54,7 +54,16 @@ bool paint_inputs_changed(const PaintRecord& record, const PaintRevisions& now, 
     if (record.classes & (paint::kVolatile | paint::kEffect)) return true;
     if (scope == PaintScope::Keep && (!record.captured || (record.classes & paint::kFrame))) return true;
     if (record.revisions.ui != now.ui || record.revisions.script != now.script) return true;
-    if ((record.classes & (paint::kGame | paint::kMotion)) && record.revisions.game != now.game) return true;
+    if (record.classes & (paint::kGame | paint::kMotion)) {
+        // The areas it read (kAreaDefault for a record made before any were named); the animation area none.
+        paint::Classes areas = record.classes & paint::kAreaMask;
+        if (!areas) areas = paint::kAreaDefault;
+        static constexpr paint::Classes kBits[] = {paint::kAreaOther, paint::kAreaChat, 0, paint::kAreaVitals,
+                                                   paint::kAreaSpawnHp}; // kGameAreas' order
+        static_assert(std::size(kBits) == std::size(core::ui_revision::kGameAreas));
+        for (std::size_t i = 0; i < std::size(kBits); ++i)
+            if ((areas & kBits[i]) && record.revisions.game[i] != now.game[i]) return true;
+    }
     if ((record.classes & paint::kMotion) && record.revisions.motion != now.motion) return true;
     return t - record.drawn >= kMaxReplayAge;
 }

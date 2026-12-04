@@ -239,14 +239,25 @@ wrapped when they are registered, and each call adds its class to the drawing wi
 | Class | What | The window |
 |---|---|---|
 | pure | ImGui's layout and draw calls, hover and click queries | is kept |
-| Game | game and UI state that changes only through `core::ui_revision`'s sources (below) | draws when Game or Ui moved |
+| Game | game and UI state that changes only through `core::ui_revision`'s sources (below) | draws when Ui or a game area it reads moved |
 | Motion | also positions: the labels, the stock windows' contents | also when Motion moved |
-| Frame | a frame-stamped protocol: `ui.GetFrameCount`, `hs.ReplaceWindow`, the screen replacements | draws on every refresh that draws, but does not stop a skipped one |
+| Frame | a frame-stamped protocol: `ui.GetFrameCount`, `ui.Foreground` | draws on every refresh that draws, but does not stop a skipped one |
 | Volatile | time, input state, animation, a per-frame request taken, or not classified | draws on every refresh |
 | Effect | an action (the `hs` functions outside `register_functions`' reads) | Volatile, and bumps Ui |
 
-- The revisions (`core/ui_revision.h`): **Game** moves with every game packet other than movement, every packet
-  sent and every chat line; **Motion** with `OP_ClientUpdate` / `OP_NPCMoveUpdate` and the player's own movement and
+- The revisions (`core/ui_revision.h`): the game's state is split into areas, so that the packets a fight brings
+  many times a second draw again only the windows that read their area:
+  - **Chat**: a chat line. Read by `hs.ChatText`, `hs.ChatWindows` and `hs.ChatTimestamps` alone.
+  - **Animation**: `OP_Animation`, and `OP_Damage` between two other spawns (the flinch). No read shows it.
+  - **Vitals**: the player's own points (`OP_HPUpdate`, `OP_ManaUpdate`, `OP_EnduranceUpdate`).
+  - **SpawnHp**: another spawn's hit points (`OP_MobHealth`, `OP_HPUpdate`).
+  - **Game**, the rest: every other packet, every packet sent and a plugin's packet bump every area
+    (`bump_game`). The chat messages (`OP_FormattedMessage`, `OP_SimpleMessage`, `OP_ChannelMessage`, `OP_Emote`)
+    bump only the chat their line adds; a context tip or a duel's decline among them bumps every area.
+
+  A Game read names the areas it reads (`paint::kAreaChat` and the rest, `hs_read_classes`); one naming none reads
+  Game, Vitals and SpawnHp. The windows' state, the inventory, the money, the options and the menus read Game alone,
+  so a fight's hit point updates leave those windows kept. **Motion** with `OP_ClientUpdate` / `OP_NPCMoveUpdate` and the player's own movement and
   turns; **Ui** with an Effect, a changed `ui.SetSetting`, the settings loaded, the managed frames' registrations, a
   managed frame's published rect that moved, and `ui.Invalidate`.
 - A managed frame's rect (`ui.managed_frame_publish_rect`) is stamped again each frame the window that published it

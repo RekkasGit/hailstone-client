@@ -12,12 +12,23 @@
 // A bump never says what changed, only that a window reading this kind of state should draw again.
 namespace hailstone::core::ui_revision {
 
+// The game's state is split in areas, so that the packets a fight brings many times a second (a swing, a hit point
+// update, a chat line) draw again only the windows that read that area. A packet whose handler is not known to touch
+// only some areas bumps them all (bump_game).
 enum class Source : std::uint8_t {
-    Game,   // a game packet other than movement, a packet sent, a chat line
-    Motion, // a spawn's or the player's movement
-    Ui,     // a script call that acts (a click, an option, a setting)
+    Game,      // the game's state outside the areas below
+    Motion,    // a spawn's or the player's movement
+    Ui,        // a script call that acts (a click, an option, a setting), a command
+    Chat,      // a chat line, and the chat windows' own state
+    Animation, // a spawn's animation (OP_Animation, a hit's flinch): no HUD read shows it
+    Vitals,    // the player's own hit points, mana and endurance
+    SpawnHp,   // another spawn's hit points
     Count
 };
+
+// The game areas, in PaintRevisions::game's order (ui/lua/window_replay.h).
+inline constexpr Source kGameAreas[] = {Source::Game, Source::Chat, Source::Animation, Source::Vitals,
+                                        Source::SpawnHp};
 
 namespace detail {
 inline std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(Source::Count)> g_revisions{};
@@ -30,6 +41,11 @@ inline void bump(Source source) {
 
 inline std::uint64_t get(Source source) {
     return detail::g_revisions[static_cast<std::size_t>(source)].load(std::memory_order_relaxed);
+}
+
+// Every game area: a packet handled, or sent, that may change any of them.
+inline void bump_game() {
+    for (Source area : kGameAreas) bump(area);
 }
 
 // A plugin keeping its windows as drawn (ImGui's skip-refresh) asks for a HUD repaint no later than `by`, when its

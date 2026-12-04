@@ -15,7 +15,7 @@ struct lua_State;
 // as every window did before.
 namespace hailstone::ui::lua::paint {
 
-using Classes = std::uint8_t;
+using Classes = std::uint16_t;
 inline constexpr Classes kPure = 0;     // draws or reads nothing that changes without input (ImGui's layout calls)
 inline constexpr Classes kGame = 1;     // game or UI state that changes only through core::ui_revision's sources
 inline constexpr Classes kMotion = 2;   // also positions (a distance, a location label)
@@ -25,6 +25,16 @@ inline constexpr Classes kEffect = 8;   // acts (a click, an option): Volatile, 
 // the last frames"). Such a window cannot be kept while others draw, but a refresh the whole HUD skips is fine: the
 // ImGui and UI frame counters stand still with it.
 inline constexpr Classes kFrame = 16;
+// The game areas a kGame or kMotion read depends on (core/ui_revision.h Source); one with none of them depends on
+// kAreaDefault, set as it is recorded. No read shows a spawn's animation: that area has no bit.
+inline constexpr Classes kAreaOther = 1u << 8;   // Source::Game
+inline constexpr Classes kAreaChat = 1u << 9;    // Source::Chat
+inline constexpr Classes kAreaVitals = 1u << 10; // Source::Vitals
+inline constexpr Classes kAreaSpawnHp = 1u << 11; // Source::SpawnHp
+inline constexpr Classes kAreaMask = kAreaOther | kAreaChat | kAreaVitals | kAreaSpawnHp;
+inline constexpr Classes kAreaDefault = kAreaOther | kAreaVitals | kAreaSpawnHp; // not the chat
+// The class a read was given, without its areas (for the tests and /perf).
+constexpr Classes base_classes(Classes c) { return static_cast<Classes>(c & ~kAreaMask); }
 
 // The windows' classes so far this draw. Recording is on only around a window's draw (Recording).
 Classes current();

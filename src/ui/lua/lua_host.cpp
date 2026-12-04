@@ -193,8 +193,10 @@ struct LuaUi::Impl {
     }
     PaintRevisions revisions_for(std::string_view tag) const {
         using core::ui_revision::Source;
-        PaintRevisions r{core::ui_revision::get(Source::Game), core::ui_revision::get(Source::Motion),
-                         core::ui_revision::get(Source::Ui), 0};
+        PaintRevisions r;
+        for (std::size_t i = 0; i < r.game.size(); ++i) r.game[i] = core::ui_revision::get(core::ui_revision::kGameAreas[i]);
+        r.motion = core::ui_revision::get(Source::Motion);
+        r.ui = core::ui_revision::get(Source::Ui);
         if (auto it = script_revisions.find(tag); it != script_revisions.end()) r.script = it->second;
         return r;
     }

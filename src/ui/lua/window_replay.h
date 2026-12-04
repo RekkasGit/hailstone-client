@@ -1,12 +1,15 @@
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <cstdint>
+#include <iterator>
 #include <string>
 #include <vector>
 
 #include <imgui.h>
 
+#include "core/ui_revision.h"
 #include "ui/lua/paint_tracking.h"
 
 // A cached HUD's Lua windows drawn only when what they show may have changed (docs/dev-ui.md "UI refresh rate").
@@ -20,7 +23,8 @@ using PaintClock = std::chrono::steady_clock;
 
 // The core::ui_revision counters, and the window's script folder's own (its callbacks run outside a draw).
 struct PaintRevisions {
-    std::uint64_t game = 0, motion = 0, ui = 0, script = 0;
+    std::array<std::uint64_t, std::size(core::ui_revision::kGameAreas)> game{}; // in kGameAreas' order
+    std::uint64_t motion = 0, ui = 0, script = 0;
     bool operator==(const PaintRevisions&) const = default;
 };
 

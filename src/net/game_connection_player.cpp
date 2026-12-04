@@ -162,6 +162,7 @@ void GameConnection::duel_decline_message(std::vector<std::string>& args) {
     if (args.empty() || args[0].empty()) args = {it->second.name};
     if (args[0] != it->second.name) return;
     duel_.challenged = 0;
+    core::ui_revision::bump_game(); // (its packet bumps only the chat: GameConnection's packet loop)
 }
 
 void GameConnection::handle_duel_request(std::uint32_t challenger) {

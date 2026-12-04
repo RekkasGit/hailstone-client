@@ -25,6 +25,9 @@ void mark(Classes classes, lua_State* L, int name_index, const char* what = "(a 
         if (name) g_first_volatile.assign(name, n);
         else g_first_volatile = what;
     }
+    // A game read that names no area reads the default ones (kAreaDefault): a window's mask keeps them however its
+    // reads mix.
+    if ((classes & (kGame | kMotion)) && !(classes & kAreaMask)) classes = static_cast<Classes>(classes | kAreaDefault);
     g_mask = static_cast<Classes>(g_mask | classes);
 }
 
