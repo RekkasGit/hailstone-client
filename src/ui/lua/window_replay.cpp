@@ -119,9 +119,17 @@ void end_live_draw(PaintRecord& record, int first_order, const paint::Recording&
     record.captured = true;
 }
 
-bool can_replay(const PaintRecord& record, std::uint64_t texture_removals) {
+Interaction current_interaction() {
+    if (!ImGui::GetCurrentContext()) return {};
+    const ImGuiContext& g = *GImGui;
+    auto root = [](const ImGuiWindow* w) { return w && w->RootWindow ? w->RootWindow->ID : ImGuiID{0}; };
+    return {root(g.HoveredWindow), root(g.ActiveIdWindow), root(g.NavWindow)};
+}
+
+bool can_replay(const PaintRecord& record, std::uint64_t texture_removals, const Interaction& last) {
     if (!record.captured || !ImGui::GetCurrentContext()) return false;
     ImGuiContext& g = *GImGui;
+    const Interaction now = current_interaction();
     if (record.display_w != g.IO.DisplaySize.x || record.display_h != g.IO.DisplaySize.y) return false;
     if (!(record.atlas == atlas_signature())) return false;
     const bool textures_removed = texture_removals != record.texture_removals;
@@ -135,6 +143,9 @@ bool can_replay(const PaintRecord& record, std::uint64_t texture_removals) {
         if (w->BeginCountPreviousFrame != 1) return false;
         if (root_of(g.HoveredWindow, w) || root_of(g.ActiveIdWindow, w) || root_of(g.MovingWindow, w)) return false;
         if (g.NavCursorVisible && root_of(g.NavWindow, w)) return false;
+        // The window the mouse left or let go of; focus moved to or from it.
+        if (root.id == last.hovered || root.id == last.active) return false;
+        if (now.focused != last.focused && (root.id == now.focused || root.id == last.focused)) return false;
         if (!lists_keepable(*w, textures_removed)) return false;
     }
     return true;

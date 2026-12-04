@@ -203,8 +203,8 @@ int ClientApp::run() {
                 log::info("bench-gpu: mean_ms={:.5f} samples={} pass={}", pass.ms / pass.samples, pass.samples, pass.name);
             const auto& reasons = bench_ui.reasons;
             log::info("bench-hud: free_running={} deadline={} cache={} window={} cursor={} input={} game_request={} "
-                      "unchanged={} lua_windows_kept={} lua_windows_drawn={}",
-                      reasons[0], reasons[1], reasons[2], reasons[3], reasons[4], reasons[5], reasons[6],
+                      "quiet_input={} unchanged={} lua_windows_kept={} lua_windows_drawn={}",
+                      reasons[0], reasons[1], reasons[2], reasons[3], reasons[4], reasons[5], reasons[6], reasons[7],
                       bench_ui.unchanged, bench_ui.kept, bench_ui.live);
             log_memory("bench", true);
             bench_left_at = t;
@@ -327,7 +327,9 @@ int ClientApp::run() {
             HudPaintReason reason = hud_paint_reason(paint_in);
             // The input last: needs_refresh looks for the hovered window, which the other reasons make moot.
             if (reason == HudPaintReason::Deadline) {
-                paint_in.input = pad_changed || ui_.needs_refresh(mouse_look_.active);
+                const auto input = ui_.input_refresh(mouse_look_.active);
+                paint_in.input = pad_changed || input != ui::detail::InputRefresh::None;
+                paint_in.quiet_input = !pad_changed && input == ui::detail::InputRefresh::Quiet;
                 reason = hud_paint_reason(paint_in);
             }
             draw_hud = hud_schedule.due(now, ui_refresh_fps_, reason != HudPaintReason::Deadline);

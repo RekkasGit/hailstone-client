@@ -281,9 +281,13 @@ TEST_CASE("Kept windows: a window that read nothing changing keeps its ImGui win
     // Hovered, it draws live (its widgets answer the mouse); left, it is kept again.
     rig.frame(true, ImVec2(50, 50));
     CHECK(rig.global("kept_draws") == 4);
-    rig.frame(true, ImVec2(1000, 700));
+    rig.frame(true, ImVec2(60, 50)); // (a quiet input's repaint: still hovered)
+    CHECK(rig.global("kept_draws") == 5);
+    rig.frame(true, ImVec2(1000, 700)); // the mouse left: drawn once more, its hover gone
+    CHECK(rig.global("kept_draws") == 6);
     rig.frame(true, ImVec2(1000, 700));
     const auto after_leaving = rig.global("kept_draws");
+    CHECK(after_leaving == 6);
     rig.frame(true, ImVec2(1000, 700));
     CHECK(rig.global("kept_draws") == after_leaving);
 

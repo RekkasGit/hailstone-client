@@ -43,10 +43,17 @@ void add_bundled_fonts(ImFontAtlas& atlas, const std::filesystem::path& dir, flo
 // false when FontAwesome's is missing or does not load.
 bool merge_icons(ImFontAtlas& atlas, const std::filesystem::path& dir, float font_px);
 
-// The current context's queued input events want a fresh cached HUD (ImGuiLayer::needs_refresh): any event but a
-// mouse move, and a mouse move over a window or while the UI holds the mouse. Mouse moves under mouse look are the
-// camera's.
-bool queued_input_needs_refresh(bool mouse_look);
+// How much of a cached HUD an input may change (ImGuiLayer::input_refresh). Quiet: only the windows under the mouse,
+// holding the active item or the text cursor, or losing focus, which a cached HUD draws again anyway
+// (ui/lua/window_replay.h can_replay): a mouse move, a held button, typing in a text field. Full: anything (a click,
+// the wheel, a modifier, a key the game takes, the pad, a focus or window change).
+enum class InputRefresh : std::uint8_t { None, Quiet, Full };
+
+// The current context's queued input events: a mouse move over a window or while the UI holds the mouse, and text
+// and keys (not modifiers) while a text field has the keyboard, are Quiet; any other event Full. Mouse moves under
+// mouse look are the camera's.
+InputRefresh queued_input_refresh(bool mouse_look);
+bool queued_input_needs_refresh(bool mouse_look); // queued_input_refresh is not None
 
 // The current context's settings file from `ini_path` (io.IniFilename points into it) to `to` (UTF-8; empty: none),
 // outside a frame. Once ImGui has loaded its settings, those of the file left are saved to it first; then a `to` that
@@ -102,8 +109,10 @@ public:
     // Starts a UI frame after Window::poll_events,
     // then issue ImGui calls, then render() inside the frame's rendering.
     void new_frame();
-    // A queued event or an interaction in progress wants a fresh screen UI.
-    bool needs_refresh(bool mouse_look) const;
+    // A queued event or an interaction in progress wants a fresh screen UI (needs_refresh), and how much of it may
+    // change (detail::InputRefresh).
+    detail::InputRefresh input_refresh(bool mouse_look) const;
+    bool needs_refresh(bool mouse_look) const { return input_refresh(mouse_look) != detail::InputRefresh::None; }
     // Scene-relative draws use independent lists when the screen UI is cached.
     void start_live_overlays(bool cached);
     ImDrawList* world_draw_list();

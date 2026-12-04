@@ -180,6 +180,7 @@ struct LuaUi::Impl {
     bool foreign_content = true;         // something else drawn on it (other_hud_windows)
     std::vector<HudOtherWindow> other_windows; // the non-Lua ImGui windows on it
     bool replayed = false;               // a window was kept on it
+    Interaction last_interaction;        // the hovered, active and focused windows on the last repaint (can_replay)
     AtlasSignature replay_atlas;         // the font atlas as its windows were kept
     bool replay_stale = false;           // the atlas changed under a kept window: repaint at once, every window live
     LuaUi::PaintStats paint_stats;
@@ -2771,7 +2772,7 @@ void LuaUi::frame(bool draw) {
         if (!w.enabled || w.failed || (i < m.window_coverage.size() && m.window_coverage[i])) continue;
         const PaintRevisions paint_before = m.revisions_for(w.tag);
         if (replaying && !paint_inputs_changed(w.paint, paint_before, paint_now) &&
-            can_replay(w.paint, texture_removals) && replay(w.paint)) {
+            can_replay(w.paint, texture_removals, m.last_interaction) && replay(w.paint)) {
             m.replayed = true;
             ++m.paint_stats.kept;
             m.restamp_managed_rects(w.name);
@@ -2831,6 +2832,7 @@ void LuaUi::frame(bool draw) {
         core::frame_sections::add_bytes(drawn.section, m.allocated - allocated_before);
     }
     if (draw) m.paint_last = ImGui::GetCurrentContext() ? GImGui->WindowsActiveCount : 0;
+    if (draw) m.last_interaction = current_interaction();
     if (draw) m.draw_errors();
     m.save_settings_if_due();
     lap.mark("Lua errors, settings");

@@ -230,8 +230,12 @@ request) draws only what may have changed:
 - **Kept windows.** On a refresh that does draw, a Lua window whose inputs did not change is kept: its Lua does not
   run, and its ImGui windows are begun with ImGui's skip-refresh policy (`ImGuiWindowRefreshFlags_TryToAvoidRefresh`),
   which keeps their draw lists, children, scroll and layout as last drawn while they still take part in hovering,
-  focus and z-order (`ui/lua/window_replay.h`). Not on the first routine refresh after any other repaint, so what an
-  input changed reaches every window (`hud_replay_allowed`).
+  focus and z-order (`ui/lua/window_replay.h`). A quiet input's repaint keeps windows too: a mouse move over the HUD,
+  a held button or slider, typing in a text field (`ui::detail::InputRefresh`). It changes only the windows that draw
+  again anyway: the one hovered, holding the active item or moved, and the ones hovered or holding it on the last
+  repaint, or gaining or losing focus (`can_replay`). A click, the wheel, a modifier, Enter, Escape or Tab, a key the
+  game takes, the pad or a window change is a full input: that repaint and the one after it draw every window, so
+  what it changed reaches them all (`hud_replay_allowed`).
 
 What a window's inputs are is recorded while it draws (`ui/lua/paint_tracking.h`). The functions scripts call are
 wrapped when they are registered, and each call adds its class to the drawing window:

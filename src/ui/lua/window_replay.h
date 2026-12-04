@@ -73,9 +73,18 @@ int begin_live_draw();
 void end_live_draw(PaintRecord& record, int first_order, const paint::Recording& recording, bool ok,
                    const PaintRevisions& before, PaintClock::time_point now);
 
-// Whether ImGui still has the windows as captured, none is hovered, held, moved or holds the navigation cursor, the
-// display and font atlas are the same and every texture they draw is alive.
-bool can_replay(const PaintRecord& record, std::uint64_t texture_removals);
+// The root windows hovered, holding the active item and focused, as LuaUi saw them on its last repaint: the window
+// the mouse left must draw its hover away, and focus moving draws both windows again.
+struct Interaction {
+    ImGuiID hovered = 0, active = 0, focused = 0;
+    bool operator==(const Interaction&) const = default;
+};
+Interaction current_interaction();
+
+// Whether ImGui still has the windows as captured, none is hovered, held, moved or holds the navigation cursor, nor
+// was hovered or held on the last repaint, nor gained or lost focus since (`last`), the display and font atlas are the
+// same and every texture they draw is alive.
+bool can_replay(const PaintRecord& record, std::uint64_t texture_removals, const Interaction& last = {});
 // False when ImGui refreshed one of them after all (can_replay mirrors its rules): the window then draws live, its
 // ImGui windows begun again (appended to) by its own draw.
 bool replay(const PaintRecord& record);

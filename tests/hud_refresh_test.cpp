@@ -58,6 +58,7 @@ TEST_CASE("HUD repaint reasons: anything but the deadline repaints at once, in a
     CHECK(with([](auto& c) { c.dragging = true; }) == HudPaintReason::Cursor);
     CHECK(with([](auto& c) { c.close_top_window = true; }) == HudPaintReason::GameRequest);
     CHECK(with([](auto& c) { c.input = true; }) == HudPaintReason::Input);
+    CHECK(with([](auto& c) { c.input = c.quiet_input = true; }) == HudPaintReason::QuietInput);
     CHECK(with([](auto& c) { c.replay_stale = true; }) == HudPaintReason::Cache); // a kept window's glyphs moved
     // The first reason wins: a lost cache over a resize over a drag over input.
     CHECK(with([](auto& c) {
@@ -150,8 +151,13 @@ TEST_CASE("HUD window tally: each other window's paints by name, including one m
     CHECK(tally.totals(t0 + 10s).paints == 0);
 }
 
-TEST_CASE("HUD kept windows: only on a routine refresh after a routine one") {
+TEST_CASE("HUD kept windows: only on a routine or quiet input's refresh after one of those") {
     CHECK(app::hud_replay_allowed(HudPaintReason::Deadline, HudPaintReason::Deadline));
+    // A mouse move or typing changes only the windows drawn again anyway (can_replay).
+    CHECK(app::hud_replay_allowed(HudPaintReason::QuietInput, HudPaintReason::Deadline));
+    CHECK(app::hud_replay_allowed(HudPaintReason::Deadline, HudPaintReason::QuietInput));
+    CHECK(app::hud_replay_allowed(HudPaintReason::QuietInput, HudPaintReason::QuietInput));
+    CHECK_FALSE(app::hud_replay_allowed(HudPaintReason::QuietInput, HudPaintReason::Input));
     for (auto other : {HudPaintReason::FreeRunning, HudPaintReason::Cache, HudPaintReason::Window,
                        HudPaintReason::Cursor, HudPaintReason::Input, HudPaintReason::GameRequest}) {
         CHECK_FALSE(app::hud_replay_allowed(other, HudPaintReason::Deadline));
@@ -241,6 +247,44 @@ TEST_CASE("HUD repaint input: queued events between repaints") {
     io.AddMouseWheelEvent(0.0f, 1.0f);
     CHECK(ui::detail::queued_input_needs_refresh(false));
     hud.paint();
+}
+
+TEST_CASE("HUD repaint input: a quiet input changes only the windows drawn again anyway") {
+    using ui::detail::InputRefresh;
+    HudContext hud;
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(700, 500);
+    hud.paint();
+    hud.paint();
+    CHECK(ui::detail::queued_input_refresh(false) == InputRefresh::None);
+    io.AddMousePosEvent(200, 200); // over the window: its hover
+    CHECK(ui::detail::queued_input_refresh(false) == InputRefresh::Quiet);
+    io.AddMouseButtonEvent(0, true); // a click: anything
+    CHECK(ui::detail::queued_input_refresh(false) == InputRefresh::Full);
+    hud.paint();
+    io.AddMouseButtonEvent(0, false);
+    hud.paint();
+    io.AddKeyEvent(ImGuiKey_A, true); // a key the game takes (no field has the keyboard)
+    CHECK(ui::detail::queued_input_refresh(false) == InputRefresh::Full);
+    hud.paint();
+    io.AddKeyEvent(ImGuiKey_A, false);
+    hud.paint();
+    // Typing in a field: its window holds the active item. A modifier, Enter, Escape and Tab reach other windows.
+    auto typing = [&](auto queue) {
+        hud.paint();
+        io.WantTextInput = true; // (as a text field with the keyboard left it on the last frame)
+        queue();
+        const InputRefresh r = ui::detail::queued_input_refresh(false);
+        hud.paint();
+        return r;
+    };
+    CHECK(typing([&] { io.AddInputCharacter('a'); }) == InputRefresh::Quiet);
+    CHECK(typing([&] { io.AddKeyEvent(ImGuiKey_Backspace, true); }) == InputRefresh::Quiet);
+    CHECK(typing([&] { io.AddKeyEvent(ImGuiKey_Backspace, false); }) == InputRefresh::Quiet);
+    CHECK(typing([&] { io.AddKeyEvent(ImGuiMod_Shift, true); }) == InputRefresh::Full);
+    CHECK(typing([&] { io.AddKeyEvent(ImGuiMod_Shift, false); }) == InputRefresh::Full);
+    CHECK(typing([&] { io.AddKeyEvent(ImGuiKey_Enter, true); }) == InputRefresh::Full);
+    CHECK(typing([&] { io.AddKeyEvent(ImGuiKey_Enter, false); }) == InputRefresh::Full);
 }
 
 namespace {
