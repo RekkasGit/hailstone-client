@@ -324,8 +324,8 @@ std::string GameConnection::send_parcel(const ItemSlot& slot, std::uint32_t quan
 
 std::string GameConnection::send_parcel_money(const std::array<std::uint32_t, 4>& coins, const std::string& to,
                                               const std::string& note) {
-    // The money page: the coin goes to the trade location (EQEmu keeps it as the parcel's, m_parcel_*), then the
-    // parcel with money_flag 1 and its copper value. A refused parcel gives the coin back (DoParcelCancel).
+    // The trade location holds the coin for the parcel. Update the purse as each move goes out: EQEmu refreshes
+    // the purse when it returns refused coin (DoParcelCancel), but a successful send need not send MoneyUpdate.
     if (auto why = parcel_send_blocked(to); !why.empty()) return why;
     const std::array<std::uint32_t, 4> have{coins_.platinum, coins_.gold, coins_.silver, coins_.copper};
     std::uint64_t copper = 0;
@@ -335,21 +335,42 @@ std::string GameConnection::send_parcel_money(const std::array<std::uint32_t, 4>
     }
     if (copper == 0) return "Put in some money to send.";
     if (copper > 0x7fffffffu) return "That is too much to send at once.";
-    for (std::size_t i = 0; i < 4; ++i) {
-        if (!coins[i]) continue;
-        const int type = 3 - static_cast<int>(i); // wire: 0 copper .. 3 platinum
-        send_zone(encode(MoveCoin{kCoinInventory, kCoinTrade, type, type, static_cast<std::int32_t>(coins[i])}));
-    }
     ParcelSend s;
     s.npc_id = merchant_->npc_id;
     s.quantity = static_cast<std::uint32_t>(copper);
     s.money_flag = 1;
     s.to = to;
     s.note = note;
-    send_zone(encode(s));
+    const auto serial = merchant_->serial;
+    const auto same_merchant = [this, serial] {
+        return state_ == ConnectionState::InZone && merchant_ && merchant_->open && merchant_->serial == serial;
+    };
     merchant_->parcel_sending = true;
     merchant_->parcel_send_ms = now_ms();
-    merchant_->parcel_coin = -1; // the money has gone: no coin button stays outlined for it
+
+    bool staged = false;
+    const auto send_failed = [&] {
+        if (same_merchant()) {
+            if (staged) close_merchant(); // ShopEnd returns any coin already moved to the parcel.
+            else merchant_->parcel_sending = false;
+        }
+        return "Could not send the money parcel.";
+    };
+    for (std::size_t i = 0; i < coins.size(); ++i) {
+        const int type = 3 - static_cast<int>(i); // wire: 0 copper .. 3 platinum
+        auto& pile = *coin_pile(kCoinInventory, type);
+        for (auto remaining = coins[i]; remaining > 0;) {
+            const auto count = exact_coin_packet_amount(remaining);
+            const auto can_move = [&] { return same_merchant() && pile >= count; };
+            if (!send_zone(encode(MoveCoin{kCoinInventory, kCoinTrade, type, type, static_cast<std::int32_t>(count)}),
+                           true, can_move)) return send_failed();
+            remaining -= count;
+            pile -= count;
+            staged = true;
+        }
+    }
+    if (!send_zone(encode(s), true, same_merchant)) return send_failed();
+    merchant_->parcel_coin = -1;
     return {};
 }
 
@@ -677,8 +698,8 @@ void GameConnection::handle_commerce(Op op, const AppPacket& p) {
         if (auto d = decode_parcel_retrieve(p); d && merchant_) merchant_->parcels.erase(d->parcel_slot);
         break;
     case Op::ShopSendParcel:
-        // CMerchantWnd::HandleSendParcelReply @0x6f34f0: the answer (slot -1; an empty one comes first for a parcel
-        // sent) ends the request. The item left by the server's own delete; the coin by its money update.
+        // CMerchantWnd::HandleSendParcelReply @0x6f34f0: the nonempty answer (slot -1) ends the request. The same
+        // answer comes on success and refusal. A coin refund arrives separately in MoneyUpdate.
         if (merchant_ && p.data.size() >= 8) merchant_->parcel_sending = false;
         break;
     case Op::ShopRetrieveParcel:
