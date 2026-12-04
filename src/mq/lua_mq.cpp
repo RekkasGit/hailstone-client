@@ -1894,7 +1894,41 @@ function ImGui.ImageButton(id, tex, size, uv0, uv1)
     local u1, v1 = vec2(uv1, 1, 1)
     return ui.ImageButton(id, tex, w, h, u0, v0, u1, v1)
 end
-function ImGui.TreeNodeEx(label, flags) return ui.TreeNode(label, flags or 0) end
+-- MQ's TreeNode(label) and TreeNode(str_id, fmt, ...), TreeNodeEx(label [, flags]) and TreeNodeEx(str_id, flags, fmt,
+-- ...) (lua_ImGuiWidgets.cpp): with a format, the node's id is str_id's alone (after '###') and the text it shows is
+-- the format's. An id that is not a string (MQ's pointer form) is the value's tostring.
+-- MQ's Selectable(label [, selected [, flags [, size]]]) and (label, selected, flags, w, h): the selection after the
+-- press (ImGui flips it), and whether it was pressed.
+function ImGui.Selectable(label, selected, flags, w, h)
+    selected = selected and true or false
+    local sw, sh
+    if type(w) == 'number' then sw, sh = w, h or 0 else sw, sh = vec2(w, 0, 0) end
+    local pressed = ui.Selectable(label, selected, flags or 0, sw, sh)
+    if pressed then selected = not selected end
+    return selected, pressed
+end
+-- MQ's InputText(label, text [, flags]) and InputTextWithHint(label, hint, text [, flags]): flags where ui's take the
+-- buffer's size, which grows with the text (MQ's is a std::string). MQ's callback is not taken. (text, changed).
+local function text_room(text) return math.max(256, #(text or '') * 2 + 64) end
+function ImGui.InputText(label, text, flags)
+    text = text or ''
+    return ui.InputText(label, text, text_room(text), flags or 0)
+end
+function ImGui.InputTextWithHint(label, hint, text, flags)
+    text = text or ''
+    return ui.InputTextWithHint(label, hint, text, text_room(text), flags or 0)
+end
+-- MQ's SetTooltip(fmt, ...).
+function ImGui.SetTooltip(fmt, ...) ui.SetTooltip(fmt_text(fmt, ...)) end
+local function tree_label(id, fmt, ...) return fmt_text(fmt, ...) .. '###' .. tostring(id) end
+function ImGui.TreeNode(id, fmt, ...)
+    if fmt == nil then return ui.TreeNode(tostring(id), 0) end
+    return ui.TreeNode(tree_label(id, fmt, ...), 0)
+end
+function ImGui.TreeNodeEx(id, flags, fmt, ...)
+    if fmt == nil then return ui.TreeNode(tostring(id), flags or 0) end
+    return ui.TreeNode(tree_label(id, fmt, ...), flags or 0)
+end
 function ImGui.BeginPopupModal(name, open, flags)
     if open == nil then return ui.BeginPopupModal(name, nil, flags), true end
     return ui.BeginPopupModal(name, open, flags)

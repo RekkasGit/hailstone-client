@@ -3378,6 +3378,16 @@ mq.imgui.init('Imx', function()
     ImGui.Begin('Imx')
     print('tree', ImGui.TreeNodeEx('Node', bit32.bor(ImGuiTreeNodeFlags.SpanFullWidth, ImGuiTreeNodeFlags.DefaultOpen)))
     ImGui.TreePop()
+    -- MQ's id-and-format forms (lazbis: ImGui.TreeNode('%s', char)).
+    print('tree fmt', ImGui.TreeNode('%s', 'Bob'), ImGui.TreeNode('plain'))
+    print('tree ex fmt', ImGui.TreeNodeEx('##c', ImGuiTreeNodeFlags.DefaultOpen, 'Char %d of %s', 7, 'nine'))
+    ImGui.TreePop()
+    -- MQ's results and argument orders: Selectable (selection, pressed), InputText's flags, SetTooltip's format.
+    print('selectable', ImGui.Selectable('on', true), ImGui.Selectable('off', false, 0, ImVec2(50, 0)))
+    print('selectable wh', select('#', ImGui.Selectable('sized', false, 0, 40, 10)))
+    print('input', ImGui.InputText('Name', 'Bob', ImGuiInputTextFlags.CharsUppercase))
+    print('hint', ImGui.InputTextWithHint('##f', 'Search...', 'abc', 0))
+    ImGui.SetTooltip('%d of %s', 3, 'four')
     print('modal', ImGui.BeginPopupModal('Nothing open'))
     ImGui.PushItemWidth(150)
     ImGui.PopItemWidth()
@@ -3411,6 +3421,12 @@ mq.delay(100000)
     h.pulses(1);
     h.scripts->imgui();
     CHECK(h.printed_line("tree true"));
+    CHECK(h.printed_line("tree fmt false false")); // closed, as a node is until opened
+    CHECK(h.printed_line("tree ex fmt true"));
+    CHECK(h.printed_line("selectable true false false")); // (the first call gives one value: not last)
+    CHECK(h.printed_line("selectable wh 2"));
+    CHECK(h.printed_line("input Bob false"));
+    CHECK(h.printed_line("hint abc false"));
     CHECK(h.printed_line("modal false true"));
     CHECK(h.printed_line("colour 4"));
     CHECK(h.printed_line("cursor 50"));

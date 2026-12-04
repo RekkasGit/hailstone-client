@@ -854,7 +854,13 @@ to take MQ's argument and return order:
   `ImGui.SetNextWindowSizeConstraints(min_w, min_h, max_w, max_h | ImVec2 min, ImVec2 max)`.
 - `ImGui.PushStyleColor(idx, r, g, b, a | ImVec4 | {r, g, b, a} | ImU32)`, `ImGui.Image(tex, ImVec2 [, uv0, uv1])`
   and `ImGui.ImageButton(id, tex, ImVec2 [, uv0, uv1])`, with MQ's vectors.
-- MQ's names over `ui`'s: `TreeNodeEx(label [, flags])` (`ui.TreeNode`), `BeginPopupModal(name [, open [, flags]])`
+- `ImGui.TreeNode(label)` and `TreeNode(str_id, fmt, ...)`, `TreeNodeEx(label [, flags])` and
+  `TreeNodeEx(str_id, flags, fmt, ...)`: with a format, the node's id is `str_id` and the text it shows is the
+  formatted one, as MQ's.
+- `ImGui.Selectable(label [, selected [, flags [, ImVec2 | w, h]]])` returns `selected, pressed` (the selection after
+  the press). `ImGui.InputText(label, text [, flags])` and `InputTextWithHint(label, hint, text [, flags])` take MQ's
+  flags and return `text, changed` (no callback). `ImGui.SetTooltip(fmt, ...)` formats.
+- MQ's names over `ui`'s: `BeginPopupModal(name [, open [, flags]])`
   (always `visible, open`), `GetCursorPosX` / `GetCursorPosY` / `SetCursorPosX` / `SetCursorPosY`,
   `GetItemRectMin` / `GetItemRectMax` / `GetItemRectSize` (`x, y` each).
 - `ImGui.TableGetSortSpecs()` returns MQ's object, not `ui`'s pair: `SpecsCount`, `specs:Specs(n)` (1-based:
