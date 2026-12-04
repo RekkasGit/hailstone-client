@@ -635,7 +635,8 @@ whose name ends with it, and must match exactly one client.
 
 **Values.** Values go as MQ's do:
 
-- numbers as doubles, so 3 arrives as 3.0;
+- numbers as doubles. A whole one (within 2^53) arrives as a Lua integer, so 3 arrives as 3, as it reads in MQ's
+  LuaJIT, where 3.0 and 3 are one value (a Hailstone change: Lua 5.5 would print a float 3.0 as "3.0");
 - booleans and strings unchanged;
 - tables by their string keys and their whole-number keys 0..4294967295.
 

@@ -5,6 +5,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -329,11 +330,19 @@ void push_plain(lua_State* L, const Plain& p) {
 
 // Arguments from `first` on, as MQ's index text ("a,b").
 // (Lua errors are longjmps here: the text is built in a Lua buffer, so no C++ object is left half alive.)
+// A float as MQ's LuaJIT writes it (%.14g): 13.0 as "13", where Lua 5.5 writes "13.0", which no TLO reads as the
+// number (lazbis's InvSlot(slot) with a slot an actor message brought: slot 0, the charm).
 void push_index_text(lua_State* L, int first, int last) {
     luaL_Buffer b;
     luaL_buffinit(L, &b);
     for (int i = first; i <= last; ++i) {
         if (i > first) luaL_addchar(&b, ',');
+        if (lua_type(L, i) == LUA_TNUMBER && !lua_isinteger(L, i)) {
+            char num[64];
+            const int n = std::snprintf(num, sizeof num, "%.14g", static_cast<double>(lua_tonumber(L, i)));
+            luaL_addlstring(&b, num, n > 0 ? static_cast<std::size_t>(n) : 0);
+            continue;
+        }
         luaL_tolstring(L, i, nullptr);
         luaL_addvalue(&b);
     }

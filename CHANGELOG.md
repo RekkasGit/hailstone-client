@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- MacroQuest scripts read whole numbers from actor messages as MacroQuest's LuaJIT does: 13 arrives as 13, not 13.0, and a TLO given a float (`mq.TLO.InvSlot(26 / 2)`) reads it as 13. lazbis listed every gear slot as "charm" because of it.
 - MacroQuest scripts' Material Design icons (`icons.MD_FULLSCREEN_EXIT` and the rest) draw too: Hailstone now ships Google's Material Icons font, unchanged, in `fonts/` with its Apache-2.0 licence, merged into the UI's fonts as MacroQuest merges it.
 - MacroQuest scripts' Font Awesome icons (`icons.FA_LOCK` and the rest) draw in their windows instead of "?": the icons are merged into the UI's own font, as MacroQuest has them in its default font.
 - More of MacroQuest's ImGui forms for Lua scripts: `ImGui.TreeNode(id, fmt, ...)` and `TreeNodeEx(id, flags, fmt, ...)` (lazbis's Empties tab stopped on it), `Selectable` returning the selection and whether it was pressed, `InputText` / `InputTextWithHint` with MQ's flags argument, and `SetTooltip` with a format.

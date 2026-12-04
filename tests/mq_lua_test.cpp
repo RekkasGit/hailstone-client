@@ -2007,6 +2007,21 @@ print('captured', seen[1](), seen[2]())
     CHECK(h.printed_line("captured p q"));
 }
 
+TEST_CASE("MQ Lua: a float TLO index reads as LuaJIT writes it: InvSlot(13.0) is slot 13, not the charm") {
+    Host h;
+    // lazbis: a slot number an actor message brought (a double) into InvSlot(n).Name().
+    h.write("idx.lua", R"(
+local mq = require('mq')
+print('slot', mq.TLO.InvSlot(13).Name(), mq.TLO.InvSlot(26 / 2).Name() == mq.TLO.InvSlot(13).Name(),
+      mq.TLO.InvSlot(0).Name())
+print('fraction', mq.TLO.InvSlot(13.5).Name(), mq.TLO.InvSlot('13').Name() == mq.TLO.InvSlot(13).Name())
+)");
+    REQUIRE(h.scripts->run("idx", {}));
+    h.pulses(1);
+    CHECK(h.printed_line("slot mainhand true charm"));
+    CHECK(h.printed_line("fraction charm true")); // "13.5" is no slot number: slot 0, as MQ
+}
+
 TEST_CASE("MQ Lua: every script keeps its settings in a folder of its own") {
     Host h(plugin::kCapRead | plugin::kCapCommands); // the player's scripts (an add-on's ceiling alike)
     fs::create_directories(h.config_dir);
