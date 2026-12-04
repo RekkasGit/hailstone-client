@@ -13,6 +13,7 @@
 #include <utility>
 
 #include <imgui.h>
+#include <sqlite3.h>
 
 #include "core/frame_sections.h"
 #include "core/ini_file.h"
@@ -3178,7 +3179,9 @@ print('meta', getmetatable(db))
 db:close()
 )");
     const std::string abs = generic_path_utf8(h.world.dir / "abs.db");
-    h.write("sqlabs.lua", "local sql = require('lsqlite3')\nprint('absolute', sql.open('" + abs + "'))\n");
+    h.write("sqlabs.lua", "local sql = require('lsqlite3')\nprint('absolute', sql.open('" + abs + "'))\n"
+                          "print('share', sql.open('//nohost.invalid/share/x.db'))\n"
+                          "print('share back', sql.open('\\\\\\\\nohost.invalid\\\\share\\\\x.db'))\n");
     REQUIRE(h.scripts->run("sqlbox", {}));
     h.pulses(1);
     CHECK(fs::exists(h.config_dir / "sqlbox" / "own.db"));
@@ -3200,7 +3203,17 @@ db:close()
     REQUIRE(h.scripts->run("sqlabs", {}));
     h.pulses(1);
     CHECK(printed_part(h, "absolute nil 3 "));
+    // On Windows a network share's server is never asked (script_file refuses another root name first).
+    CHECK(printed_part(h, "share nil 3 "));
+    CHECK(printed_part(h, "share back nil 3 "));
     CHECK_FALSE(fs::exists(h.world.dir / "abs.db"));
+}
+
+TEST_CASE("MQ Lua: SQLite keeps temporary tables in memory, whatever PRAGMA temp_store asks") {
+    // A temp_store=FILE database would be written to the system's temporary folder, past the script's folder and
+    // its size limit; SQLITE_TEMP_STORE=3 keeps every one in memory.
+    CHECK(sqlite3_compileoption_used("TEMP_STORE=3") == 1);
+    CHECK(sqlite3_compileoption_used("OMIT_LOAD_EXTENSION") == 1);
 }
 
 TEST_CASE("MQ Lua: a long lsqlite3 query is stopped at the runaway limit, inside SQLite") {
@@ -3243,6 +3256,7 @@ print('missing', lfs.attributes('nothing.txt') == nil)
 print('rmdir full', lfs.rmdir('sub') == nil)
 print('write script folder', lfs.mkdir(mq.luaDir .. '/newdir'))
 print('touch', lfs.touch('sub/a.lua', 1000000000), lfs.attributes('sub/a.lua', 'modification'))
+print('touch nan', pcall(lfs.touch, 'sub/a.lua', 0/0))
 print('cwd', lfs.currentdir() == mq.luaDir)
 print('chdir', lfs.chdir('/'))
 print('bad name', pcall(lfs.attributes, 'sub', 'nope'))
@@ -3265,6 +3279,7 @@ print('rmdir', lfs.rmdir('sub2') == nil, lfs.mkdir('sub2'), lfs.rmdir('sub2'), l
     CHECK(printed_part(h, "write script folder nil '"));
     CHECK_FALSE(fs::exists(h.lua_dir / "newdir"));
     CHECK(h.printed_line("touch true 1000000000"));
+    CHECK(printed_part(h, "touch nan false ")); // NaN is refused, not cast to a time
     CHECK(h.printed_line("cwd true"));
     CHECK(printed_part(h, "chdir nil lfs.chdir is not available in Hailstone"));
     CHECK(printed_part(h, "bad name false "));

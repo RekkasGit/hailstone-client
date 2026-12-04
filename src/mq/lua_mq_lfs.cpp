@@ -310,6 +310,7 @@ int l_touch(lua_State* L) {
     // Seconds since 1970, held to a range every time_t and file clock can take.
     auto seconds = [L](int idx) {
         const lua_Number v = luaL_checknumber(L, idx);
+        luaL_argcheck(L, v == v, idx, "not a number"); // NaN passes both range tests below
         return static_cast<std::time_t>(v < 0 ? 0 : v > 4e9 ? 4e9 : v);
     };
     const std::time_t atime = has_atime ? seconds(2) : 0;

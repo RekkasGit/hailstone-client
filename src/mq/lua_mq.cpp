@@ -1113,8 +1113,19 @@ std::optional<fs::path> script_file(const Script& s, std::string_view given, Fil
     fs::path p = utf8_path(name);
     if (p.is_relative()) {
         if (own_root.empty()) return std::nullopt;
-        p = own_root / p;
+        p = own_root / p; // (a Windows "D:x.db" keeps its own drive)
     }
+    std::vector<fs::path> readable = s.host->dirs();
+    readable.insert(readable.end(), s.host->env.module_dirs.begin(), s.host->env.module_dirs.end());
+    // Nothing on a drive or network share that none of the script's folders is on is looked at: weakly_canonical
+    // would reach a //host/share path's server (on Windows, offering it the player's login) before the checks below
+    // refuse it. Linux and macOS paths have no root name, so this refuses nothing there.
+    const std::string root = windows_file_key(generic_path_utf8(p.root_name()));
+    const auto same_root = [&root](const fs::path& d) {
+        return !d.empty() && windows_file_key(generic_path_utf8(d.root_name())) == root;
+    };
+    if (!same_root(own) && !same_root(own_root) && std::none_of(readable.begin(), readable.end(), same_root))
+        return std::nullopt;
     p = fs::weakly_canonical(p, ec);
     if (ec) return std::nullopt;
     if (!own_root.empty() && same_or_inside(own_root, p)) return p;
@@ -1124,8 +1135,6 @@ std::optional<fs::path> script_file(const Script& s, std::string_view given, Fil
     const fs::path& base = s.host->env.config_dir;
     std::error_code bec;
     const fs::path shared = base.empty() ? fs::path() : fs::weakly_canonical(base, bec);
-    std::vector<fs::path> readable = s.host->dirs();
-    readable.insert(readable.end(), s.host->env.module_dirs.begin(), s.host->env.module_dirs.end());
     for (const auto& d : readable) {
         std::error_code dec;
         const fs::path dir = fs::weakly_canonical(d, dec);
