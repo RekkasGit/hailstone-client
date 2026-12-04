@@ -11,7 +11,7 @@ local at
 local state = {}
 
 function M.State()
-  local frame = ui.GetFrameCount()
+  local frame = ui.MemoFrame()
   if at == frame then return state end
   local casting = API.windows.Shown(M.window)
   state.casting, state.fraction, state.name, state.remaining, state.pulsing = casting, 0, nil, nil, nil

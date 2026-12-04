@@ -31,7 +31,7 @@ local function prune(old, new)
 end
 
 function Q.tasks()
-  local frame = ui.GetFrameCount()
+  local frame = ui.MemoFrame()
   if cache.frame == frame then return cache.value end
   local revision, selected
   if API.tasks.Revision then revision, selected = API.tasks.Revision() end

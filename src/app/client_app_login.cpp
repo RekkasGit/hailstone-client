@@ -479,6 +479,7 @@ void ClientApp::use_ui_pack(std::string_view id, bool force) {
     if (options_open && !options_section.empty()) lua_ui_->set_setting("options.section", options_section);
     lua_ui_->set_show_control(game_view_.dev_windows);
     lua_ui_->add_ui_api([this](lua_State* L) { register_ui_api(L); });
+    lua_ui_->set_kept_listener([this](std::string_view window) { if (ui_api_) ui_api_->window_kept(window); });
     lua_ui_->set_caller_scope(lua_caller_scope());
     lua_ui_->set_clipboard_check(lua_clipboard_check());
     ui_textures_->set_all_art(pack->game_art);

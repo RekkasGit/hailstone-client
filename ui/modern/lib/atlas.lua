@@ -669,7 +669,7 @@ end
 -- The exit to a zone in your zone (hs.ZoneExits), or nil.
 local exitsCache = { frame = -1, list = {} }
 local function exits()
-  local f = ui.GetFrameCount()
+  local f = ui.MemoFrame()
   if exitsCache.frame ~= f then exitsCache.frame, exitsCache.list = f, API.map.ZoneExits and API.map.ZoneExits() or {} end
   return exitsCache.list
 end

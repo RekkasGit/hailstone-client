@@ -1,0 +1,95 @@
+#pragma once
+
+#include <chrono>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include <imgui.h>
+
+#include "ui/lua/paint_tracking.h"
+
+// A cached HUD's Lua windows drawn only when what they show may have changed (docs/dev-ui.md "UI refresh rate").
+// A window's live draw records what it read (ui/lua/paint_tracking.h) and which ImGui windows it began. On a later
+// HUD refresh with nothing it read changed, its Lua does not run: its ImGui windows are begun again with ImGui's
+// skip-refresh policy (ImGuiWindowRefreshFlags_TryToAvoidRefresh), which keeps their draw lists, children, layout and
+// scroll as they were last drawn, and still takes part in hovering, focus and z-order.
+namespace hailstone::ui::lua {
+
+using PaintClock = std::chrono::steady_clock;
+
+// The core::ui_revision counters, and the window's script folder's own (its callbacks run outside a draw).
+struct PaintRevisions {
+    std::uint64_t game = 0, motion = 0, ui = 0, script = 0;
+    bool operator==(const PaintRevisions&) const = default;
+};
+
+// A window that may be kept still draws at least this often: what it read but no classification caught (a Lua
+// table another window changes, a value that changes with the clock and was not marked) is never older than this.
+inline constexpr std::chrono::milliseconds kMaxReplayAge{1000};
+
+// The font atlas's texture and packing: a kept draw list's glyph coordinates hold only while it is the same.
+struct AtlasSignature {
+    const void* texture = nullptr;
+    int width = 0, height = 0, discarded_rects = 0, discarded_bakes = 0;
+    bool operator==(const AtlasSignature&) const = default;
+};
+AtlasSignature atlas_signature();
+
+struct PaintRecord {
+    paint::Classes classes = paint::kVolatile; // what the last live draw read
+    std::string volatile_call;                 // the first call that made it Volatile (Recording::first_volatile)
+    bool recorded = false;                     // classes and revisions are from a live draw with the cache on
+    bool captured = false;                     // its ImGui windows can be kept as drawn
+    PaintRevisions revisions;                  // as the last live draw began
+    PaintClock::time_point drawn{};
+    std::uint64_t texture_removals = 0;
+    AtlasSignature atlas;
+    int font_frame = 0; // the atlas builder's frame of the live draw (keep_font_bakes)
+    float display_w = 0.0f, display_h = 0.0f;
+    struct Root {
+        ImGuiID id = 0;
+        std::string name;
+        ImGuiWindowFlags flags = 0;
+        bool profile_marker = false; // the pack's layout-profile marker was set (lua_imgui.cpp Begin)
+    };
+    std::vector<Root> roots;
+};
+
+// What the window's inputs say, without ImGui: true when it must draw (never recorded, volatile, a revision it reads
+// moved, or kMaxReplayAge passed). Keep: while other windows draw, which a frame-stamped one (paint::kFrame) or one
+// with nothing captured cannot do. WholeHud: on a refresh the whole HUD skips.
+enum class PaintScope { Keep, WholeHud };
+bool paint_inputs_changed(const PaintRecord& record, const PaintRevisions& now, PaintClock::time_point t,
+                          PaintScope scope = PaintScope::Keep);
+
+// Around a live draw: where the frame's window count stood, then what it began. The record is captured only for a
+// draw that ran to its end with no volatile read.
+int begin_live_draw();
+void end_live_draw(PaintRecord& record, int first_order, const paint::Recording& recording, bool ok,
+                   const PaintRevisions& before, PaintClock::time_point now);
+
+// Whether ImGui still has the windows as captured, none is hovered, held, moved or holds the navigation cursor, the
+// display and font atlas are the same and every texture they draw is alive.
+bool can_replay(const PaintRecord& record, std::uint64_t texture_removals);
+// False when ImGui refreshed one of them after all (can_replay mirrors its rules): the window then draws live, its
+// ImGui windows begun again (appended to) by its own draw.
+bool replay(const PaintRecord& record);
+// The atlas may drop a font size not used for two frames (ImFontAtlasTextureMakeSpace); a kept window's glyphs are
+// in use, so every bake used since `font_frame` is marked used now.
+void keep_font_bakes(int font_frame);
+
+// After the frame's Render: the ImGui windows begun outside the Lua windows' range [first, last) (a C++ window, a
+// plugin's, a script's), each drawn or kept as drawn (ImGui's skip-refresh), into `out` (its storage reused). True
+// when something new was drawn: such a window drawn, or anything on ImGui's foreground or background list.
+struct HudOtherWindow {
+    ImGuiID id = 0;
+    bool kept = false;
+};
+bool other_hud_windows(int first_order, int last_order, std::vector<HudOtherWindow>& out);
+bool foreign_windows_drawn(int first_order, int last_order);
+
+// The ImGuiStorage key lua_imgui.cpp's Begin sets for the layout profiles' snapshot (snapshot_pack_window_rects).
+ImGuiID layout_profile_marker();
+
+} // namespace hailstone::ui::lua

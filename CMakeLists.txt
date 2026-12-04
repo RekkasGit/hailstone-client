@@ -619,6 +619,8 @@ add_library(hailstone_engine STATIC
   src/ui/lua/managed_frame.cpp
   src/ui/lua/lua_gc_live.cpp
   src/ui/lua/lua_imgui.cpp
+  src/ui/lua/paint_tracking.cpp
+  src/ui/lua/window_replay.cpp
   src/ui/lua/lua_code_editor.cpp
   src/ui/code_syntax.cpp
   src/ui/clipped_rows.cpp
@@ -1556,6 +1558,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/window_child_test.cpp
     tests/imgui_frame_test.cpp
     tests/hud_refresh_test.cpp
+    tests/hud_window_replay_test.cpp
     tests/hud_game_updates_test.cpp
     tests/popup_test.cpp
     tests/typed_escapes_test.cpp

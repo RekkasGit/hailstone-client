@@ -317,7 +317,7 @@ end
 -- are not kept past the next call).
 local listedFrame, bySlot, listed = -1, {}, {}
 local function chatWindow(slot)
-  local frame = ui.GetFrameCount()
+  local frame = ui.MemoFrame()
   if frame ~= listedFrame then
     listedFrame = frame
     for k in pairs(bySlot) do bySlot[k] = nil end
@@ -331,7 +331,7 @@ end
 -- windows' own check: zoning shows no character for a while, and keeps it all.)
 local checkedFrame, lastName, lastAtSelect = -1, nil, false
 local function forgetOnCharacterChange()
-  local frame = ui.GetFrameCount()
+  local frame = ui.MemoFrame()
   if frame == checkedFrame then return end
   checkedFrame = frame
   local gs = API.session.GameState and API.session.GameState()

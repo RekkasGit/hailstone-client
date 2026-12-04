@@ -218,6 +218,68 @@ full output resolution. Input and immediate interactions can refresh sooner. The
 and other live overlays continue at their usual cadence. Login, loading, and modal dialogs can redraw every frame.
 The setting is independent of the game frame cap, VSync, and render scale.
 
+#### Kept windows
+
+With the HUD cached, a routine refresh (the refresh rate's deadline, not an input, a resize, a drag or a game
+request) draws only what may have changed:
+
+- **Skipped refreshes.** When no Lua window's inputs changed and nothing else was drawn on the last refresh (a C++
+  window, an MQ script's ImGui, anything on ImGui's foreground or background list), the refresh is skipped and the
+  cached image stays (`LuaUi::paint_needed`, `hud_deadline_paints`). The HUD still repaints at least once a second
+  (`kMaxHudIdle`), since `ClientApp::draw_ui` runs only on repaints.
+- **Kept windows.** On a refresh that does draw, a Lua window whose inputs did not change is kept: its Lua does not
+  run, and its ImGui windows are begun with ImGui's skip-refresh policy (`ImGuiWindowRefreshFlags_TryToAvoidRefresh`),
+  which keeps their draw lists, children, scroll and layout as last drawn while they still take part in hovering,
+  focus and z-order (`ui/lua/window_replay.h`). Not on the first routine refresh after any other repaint, so what an
+  input changed reaches every window (`hud_replay_allowed`).
+
+What a window's inputs are is recorded while it draws (`ui/lua/paint_tracking.h`). The functions scripts call are
+wrapped when they are registered, and each call adds its class to the drawing window:
+
+| Class | What | The window |
+|---|---|---|
+| pure | ImGui's layout and draw calls, hover and click queries | is kept |
+| Game | game and UI state that changes only through `core::ui_revision`'s sources (below) | draws when Game or Ui moved |
+| Motion | also positions: the labels, the stock windows' contents | also when Motion moved |
+| Frame | a frame-stamped protocol: `ui.GetFrameCount`, `hs.ReplaceWindow`, the screen replacements | draws on every refresh that draws, but does not stop a skipped one |
+| Volatile | time, input state, animation, a per-frame request taken, or not classified | draws on every refresh |
+| Effect | an action (the `hs` functions outside `register_functions`' reads) | Volatile, and bumps Ui |
+
+- The revisions (`core/ui_revision.h`): **Game** moves with every game packet other than movement, every packet
+  sent and every chat line; **Motion** with `OP_ClientUpdate` / `OP_NPCMoveUpdate` and the player's own movement and
+  turns; **Ui** with an Effect, a changed `ui.SetSetting`, the settings loaded, the managed frames' registrations, a
+  managed frame's published rect that moved, and `ui.Invalidate`.
+- A managed frame's rect (`ui.managed_frame_publish_rect`) is stamped again each frame the window that published it
+  is kept, so it stays as fresh as if that window had drawn. A plugin folder's
+  windows also draw after any of its callbacks ran.
+- Some reads classify themselves by their answer: `hs.Item` and the slot readers are Volatile while a recast shades
+  the slot, `hs.Gauge` for the gauges worked out from the clock (the cast bar, air, memorizing, scribing, a
+  discipline, the respawn and combat timers), `ui.GetIO()` when its `fps` is read.
+- A kept window draws again anyway when it is hovered, holds the active item, is being moved or holds the
+  gamepad's navigation cursor; when a popup, menu or tooltip was up in it, or another window began the same ImGui
+  window; when the display or the font atlas changed (`AtlasSignature`); when a texture id it drew was freed; and at
+  least once a second (`kMaxReplayAge`), which bounds what no classification catches: Lua state another window or a
+  callback changed, a C++ answer that moves with the clock and is not marked.
+- The font bakes a kept window uses are marked used (`keep_font_bakes`), so a live window's new glyphs do not take
+  their space. If the atlas changes under a kept window anyway, the next frame repaints at once with every window
+  live (`LuaUi::replay_stale`).
+
+To make a window keepable, read through the `hs` calls classified Game or Motion, avoid `ui.GetTime`,
+`ui.GetFrameCount` and `GetIO().fps` unless it animates, and keep frame stamps out of state other windows read.
+For checks between windows use `ui.WindowUp(name or id)` (ImGui's own: a kept window is still up), and key caches
+on `ui.StateRevision()`, not the frame count. Lua state other windows read that changes outside an action (a shared
+layout solved again) calls `ui.Invalidate()` so kept windows draw again. Modern's HUD frames do this
+(`lib/hud.lua`: the default layout's `noteFrame` and the managed frames' anchors use `ui.WindowUp`, a solve or an
+anchor that moved calls `ui.Invalidate`; fades read the clock only while a window fades or eases; `lib/theme.lua`'s
+settings cache is keyed on `ui.StateRevision` and its bars read the clock only while they ease; `lib/escape.lua`
+orders windows by a counter). Input state (`ui.IsMouseDown`, `IsKeyDown`, `IsKeyPressed` and the clicks) is pure:
+it changes only with an input, which draws every window; `ui.GetMousePos` is not.
+`LuaUi::volatile_windows` names each window drawn every time and the call that made it so. To see how well it works:
+`/debug_hudstats` (chat and the log: refreshes skipped, why the rest painted, windows drawn and kept per paint, the
+windows drawn every refresh and why, the plugins' and the client's windows drawn or kept), the performance window's
+"HUD refresh" ([The performance window](#the-performance-window)), `--bench`'s `unchanged=` (refreshes skipped),
+`lua_windows_kept=` and `lua_windows_drawn=`, and `/perf`'s frame sections' "Lua windows kept".
+
 ### Lua UI performance
 
 Lua windows draw on the frame's time budget, and what they allocate is work for the collector on later frames
@@ -253,6 +315,8 @@ CONTRIBUTING.md link here.
   static layout data only when its settings, contents or dimensions change.
 - Keep temporary tables, closures, repeated bridge calls and full-list copies out of per-frame loops. Clip long lists so
   work follows visible rows.
+- On a cached HUD a window that reads nothing time- or frame-dependent is not run at all while its inputs stay the
+  same ([Kept windows](#kept-windows)).
 
 **Measuring.**
 
@@ -1250,6 +1314,18 @@ Besides the average over every frame, the table gives "per run", the average in 
   draw keeps a nearby candidate list until the view moves beyond its margin or the map lines change.
 - "KB/frame" is what the Lua state allocated in "Lua UI frame" and each window (`LuaUi::allocated_bytes`; `core::frame_sections::add_bytes`): the collector's future work. Short strings (40 bytes or less) are interned and free on reuse; per-frame tables, closures and long strings are what it counts.
 - The Actors row counts instances not posed this frame.
+
+**HUD refresh** (the last 5 seconds, `app::HudRefreshMeter`): with the UI Refresh Rate capped, how often the HUD was
+drawn (and how often the cached image was shown instead), how many routine refreshes were skipped and what painted
+the rest (a Lua window's inputs, other windows, a timed request from a plugin or this window, the once-a-second
+repaint), paints for other reasons (input, the cursor, a game request ...), and per paint how many Lua windows ran and
+how many were kept, and the same for the other ImGui windows (the client's, plugins' such as HSMono's scripts',
+scripts'). Two lists below: the Lua windows drawn on every refresh with the call that makes them
+(`LuaUi::volatile_windows`), and the other windows on the last paint, drawn or kept (`LuaUi::other_windows`). The
+window itself updates twice a second and keeps its drawing between (ImGui's skip-refresh, `PerfUi::keep_drawing`),
+asking for a repaint for its next update, so having it open does not keep the HUD from skipping refreshes; its
+requests show as timed requests, about two a second. **Update every refresh** draws it every time instead.
+`/debug_hudstats` prints the same, once, in chat and the log, and draws nothing: the clean measure.
 
 **GPU passes.** The "GPU passes" table shows each pass's time, averaged the same way, with the total: sun cascades, cover and water maps, light cubes, sky, zone, objects, characters, translucent, AO, bloom, post, UI and frame generation.
 

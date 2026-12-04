@@ -33,7 +33,7 @@ end
 
 -- (asked for per slot drawn: the character's name is read once a frame)
 local function prefs()
-  local frame = ui.GetFrameCount()
+  local frame = ui.MemoFrame()
   if S.prefs and S.prefsFrame == frame then return S.prefs end
   S.prefsFrame = frame
   local who = (API.character.Label(1)) or ""
@@ -84,7 +84,7 @@ function M.Junk(item) return item ~= nil and prefs().junk[item.id] == true end
 -- a frame: asked for per slot drawn.
 local kept = { frame = -1, rev = -1, ids = {} }
 local function keptIds()
-  local frame = ui.GetFrameCount()
+  local frame = ui.MemoFrame()
   if kept.frame == frame then return kept.ids end
   kept.frame = frame
   local _, rev = API.inventory.ItemsRevision()

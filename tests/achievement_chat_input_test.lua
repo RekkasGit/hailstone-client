@@ -65,7 +65,7 @@ for _,pack in ipairs({"modern","gamepad"})do
     area=function()return 0,0,1500,900,1500,900 end,finish=function()return false end,pressed=function()return false end}
   local enum=setmetatable({},{__index=function()return 0 end})
   ui=setmetatable({window=function(name,fn)windows[name]=fn end,
-    GetTime=function()return frameNumber end,GetFrameCount=function()return frameNumber end,
+    GetTime=function()return frameNumber end,GetFrameCount=function()return frameNumber end,MemoFrame=function()return frameNumber end,
     GetSetting=function()return nil end,GetWindowPos=function()return 0,0 end,
     GetCursorScreenPos=function()return 0,0 end,GetContentRegionAvail=function()return 800,600 end,
     GetIO=function()return {alt=false,wheel=0}end,CalcTextSize=function(text)return #text*8,16 end,

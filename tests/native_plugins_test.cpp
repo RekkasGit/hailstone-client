@@ -13,6 +13,7 @@
 #include <stdexcept>
 
 #include "core/frame_sections.h"
+#include "core/ui_revision.h"
 #include "core/sha256.h"
 #include "core/binary_measurement.h"
 #include "net/item_packets.h"
@@ -1610,6 +1611,30 @@ TEST_CASE("native plugins: frame_section charges a plugin's parts to rows of its
     CHECK(rows.count("Plugin HostProbe/part31") == 0);
     CHECK(rows["Plugin HostProbe/(more)"] == doctest::Approx(0.5f)); // part31 and part32
     CHECK(fsec::kind_of("Plugin HostProbe/alpha") == fsec::Kind::Plugin);
+}
+
+TEST_CASE("native plugins: request_ui_refresh asks the HUD to repaint by then, from any thread, with 'ui'") {
+    using Clock = std::chrono::steady_clock;
+    {
+        Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
+        h.approve(plugin::kCapCommands); // no 'ui': refused
+        REQUIRE(h.plugins->load("HostProbe"));
+        core::ui_revision::refresh_done(Clock::now() + std::chrono::hours(1)); // (none pending)
+        h.run("/proberefresh 0");
+        CHECK(h.printed_line("[Probe] refresh: 0, thread 0"));
+        CHECK_FALSE(core::ui_revision::refresh_due(Clock::now()));
+    }
+    Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
+    h.approve(plugin::kCapCommands | plugin::kCapUi);
+    REQUIRE(h.plugins->load("HostProbe"));
+    h.run("/proberefresh 5000");
+    CHECK(h.printed_line("[Probe] refresh: 1, thread 1"));
+    CHECK_FALSE(core::ui_revision::refresh_due(Clock::now()));
+    CHECK(core::ui_revision::refresh_due(Clock::now() + std::chrono::seconds(6)));
+    h.run("/proberefresh 0"); // the earliest wins
+    CHECK(core::ui_revision::refresh_due(Clock::now()));
+    core::ui_revision::refresh_done(Clock::now()); // painted: met
+    CHECK_FALSE(core::ui_revision::refresh_due(Clock::now() + std::chrono::seconds(6)));
 }
 
 TEST_CASE("native plugins: write_chat_group writes bounded local chat without chat permission") {

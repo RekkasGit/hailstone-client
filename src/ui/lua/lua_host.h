@@ -42,6 +42,7 @@ void set_ui_scale(float scale); // testing: the scale without an ImGui layer
 
 namespace lua {
 
+struct HudOtherWindow; // ui/lua/window_replay.h
 void register_ui_api(lua_State* L); // the global `ui` table (lua_imgui.cpp)
 
 // Whether a Lua window stands in for the stock window `screen` (its XML screen name: "PlayerWindow",
@@ -133,6 +134,35 @@ public:
     // lifetimes, saves settings and collects garbage. draw=false skips window/control/error rendering only;
     // source initializers still run under their ordinary owner scope when files change.
     void frame(bool draw = true);
+    // The cached HUD (docs/dev-ui.md "UI refresh rate"), set before each frame. `cache` records what each window's
+    // draw reads and which ImGui windows it begins (ui/lua/window_replay.h); `replay` lets a window whose inputs have
+    // not changed keep its last drawing instead of running. Turning the cache off forgets every recording.
+    void set_paint_cache(bool cache, bool replay);
+    // Whether a routine HUD refresh would show anything new: a window's inputs changed (or it reads what changes all
+    // the time), or something other than the Lua windows was drawn on the last refresh.
+    bool paint_needed(std::chrono::steady_clock::time_point now) const;
+    // paint_needed's reason: none (a routine refresh would show nothing new), the cache is off, the font atlas
+    // changed under a kept window, something other than the Lua windows was drawn, a Lua window's inputs changed.
+    enum class PaintNeed : std::uint8_t { None, NotCached, ReplayStale, OtherWindows, LuaWindows };
+    PaintNeed paint_need(std::chrono::steady_clock::time_point now) const;
+    // The last drawn frame's ImGui windows that are not the Lua windows' (C++, plugins', scripts'), each drawn or kept
+    // (ui/lua/window_replay.h HudOtherWindow), for the performance window.
+    const std::vector<HudOtherWindow>& other_windows() const;
+    // After a drawn frame's ImGui Render.
+    void after_render();
+    // The font atlas changed under a kept window on the last frame: its glyphs may be wrong until a refresh with
+    // every window live, which the next frame (set_paint_cache) does.
+    bool replay_stale() const;
+    void invalidate_paint(); // forget every recording (a lost device)
+    // Called with each window kept instead of drawn (its name), for host state its draw renews every frame (the
+    // screens it replaces: app UiApi::window_kept).
+    void set_kept_listener(std::function<void(std::string_view)> listener);
+    struct PaintStats {
+        std::size_t live = 0, kept = 0; // windows drawn and kept on the last drawn frame
+    };
+    PaintStats paint_stats() const;
+    // Each window drawn on every refresh, and the call that made it so (its last live draw's first Volatile one).
+    std::vector<std::pair<std::string, std::string>> volatile_windows() const;
 
     lua_State* state() const;
     // Every byte the state has allocated since it was made, freed since or not (it wraps: take differences). Each

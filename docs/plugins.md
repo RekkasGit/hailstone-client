@@ -1124,6 +1124,17 @@ repaints at once. What follows from that:
 - ImGui's input state (`ImGui::IsKeyPressed`, `IsMouseClicked` and the like) changes only at a repaint. Read it
   inside the draw callback; read from `OnPulse` it holds the last repaint's state on each frame between, so one
   press can be seen on several of them.
+- A routine refresh with nothing new to show is skipped (docs/dev-ui.md "Kept windows"), and any window a plugin
+  draws counts as new, so a plugin with a window up keeps every refresh painting. A plugin whose windows show the
+  same thing for a while (data it reads every 250 ms) can keep them as last drawn instead: begin each with
+  `ImGui::SetNextWindowRefreshPolicy(ImGuiWindowRefreshFlags_TryToAvoidRefresh)` and end it at once, without
+  drawing it again (Dear ImGui keeps its draw lists, children and layout, and it still takes the mouse). Draw it
+  anyway when it is hovered or held, a popup of it is open, it was not up on the last frame, or the font atlas
+  changed. A window kept that way does not count as new, so `OnUpdateImGui` may then run only when something else
+  repaints: call `request_ui_refresh(host, delay_ms)` (added later in ABI 4, needs `ui`; test
+  `HAILSTONE_HOST_HAS(host, request_ui_refresh)`) for when the kept drawing is next due, after each draw, and with 0
+  when something it shows changed. HSMono does this for a script's windows that ask for it
+  (`MonoCore.E3ImGUI.imgui_RecordBegin`, `imgui_RecordEnd`, `imgui_KeepWindows`; E3's `RegisterWindow` keep time).
 
 #### Fonts
 

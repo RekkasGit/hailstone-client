@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "core/ascii_case.h"
+#include "core/ui_revision.h"
 #include "core/game_dir.h"
 #include "core/byte_io.h"
 #include "core/ini_file.h"
@@ -255,6 +256,7 @@ bool GameConnection::prepare_chat(ChatEvent& event, std::optional<std::string> d
 }
 
 void GameConnection::enqueue_chat(ChatEvent event) {
+    core::ui_revision::bump(core::ui_revision::Source::Game); // the chat windows show it
     chat_.push_back(std::move(event));
     if (chat_.size() > 500) chat_.pop_front();
 }
@@ -405,6 +407,7 @@ void GameConnection::update() {
             if (!p) break;
             if (!options_.hooks || options_.hooks->packet(plugin::Stream::World, plugin::Direction::In, *p) == plugin::Flow::Continue)
                 handle_world(*p);
+            core::ui_revision::bump(core::ui_revision::Source::Game); // (a plugin that took it may have acted on it)
         }
         if (world_session_ && world_session_->state() == SessionState::Disconnected) {
             bool expected = state_ == ConnectionState::ZoneConnecting || state_ == ConnectionState::ZoneEntering ||
@@ -466,6 +469,11 @@ void GameConnection::update() {
             if (!p) break;
             if (!options_.hooks || options_.hooks->packet(plugin::Stream::Zone, plugin::Direction::In, *p) == plugin::Flow::Continue)
                 handle_zone(*p);
+            // What the HUD shows may have changed: a spawn's movement, or anything else (core/ui_revision.h).
+            const Op in_op = from_wire(p->opcode);
+            core::ui_revision::bump(in_op == Op::ClientUpdate || in_op == Op::NPCMoveUpdate
+                                        ? core::ui_revision::Source::Motion
+                                        : core::ui_revision::Source::Game);
         }
         // CTaskWnd::OnProcessFrame: the task compass mark looked for again once marked (0x76ff70).
         if (task_compass_dirty_ && state_ == ConnectionState::InZone) update_task_compass();
@@ -639,6 +647,7 @@ bool GameConnection::new_armor_membership_changed() {
 
 void GameConnection::send_world(const AppPacket& p) {
     invalidate_character(); // an action: what it changed at once, the TLOs' shared character no longer shows
+    core::ui_revision::bump(core::ui_revision::Source::Game); // and what the HUD shows
     if (!world_session_) return;
     if (options_.hooks && options_.hooks->has_packet_hooks(plugin::Stream::World, plugin::Direction::Out)) {
         AppPacket copy = p;
@@ -651,6 +660,9 @@ void GameConnection::send_world(const AppPacket& p) {
 
 bool GameConnection::send_zone(const AppPacket& p, bool reliable, const std::function<bool()>& still_current) {
     invalidate_character(); // an action (an item move, a click-off): what it changed at once, the cache no longer shows
+    // The HUD's too; the player's own position updates are movement (core/ui_revision.h).
+    core::ui_revision::bump(from_wire(p.opcode) == Op::ClientUpdate ? core::ui_revision::Source::Motion
+                                                                    : core::ui_revision::Source::Game);
     if (!zone_session_ || zone_session_->state() != SessionState::Connected) return false;
     if (still_current && !still_current()) return false;
     const auto* session = zone_session_.get();

@@ -9,6 +9,8 @@
 #include "platform/precise_sleep.h"
 #include "core/build_info.h"
 #include "core/frame_sections.h"
+#include "core/ui_revision.h"
+#include "ui/lua/window_replay.h"
 #include "core/wipe.h"
 #include "render/culling.h"
 #include "game/visual_surface_patch.h"
@@ -26,6 +28,8 @@ constexpr double kBenchCampSeconds = 60.0;
 struct UiBenchSample {
     bool repaint = false;
     bool reused = false;
+    bool unchanged = false;              // a routine refresh skipped: nothing it would draw changed
+    std::size_t kept = 0, live = 0;      // Lua windows kept and drawn on a repaint (LuaUi::paint_stats)
     double lua_ms = 0.0, record_ms = 0.0;
     std::size_t lua_bytes = 0;
     std::optional<float> gpu_ms;
@@ -33,7 +37,8 @@ struct UiBenchSample {
 };
 
 struct UiBenchTotals {
-    int paints = 0, reuses = 0;
+    int paints = 0, reuses = 0, unchanged = 0;
+    std::size_t kept = 0, live = 0;
     double lua_ms = 0.0, record_ms = 0.0, lua_bytes = 0.0;
     double gpu_ms = 0.0;
     int gpu_samples = 0;
@@ -43,6 +48,9 @@ struct UiBenchTotals {
         paints += frame.repaint;
         if (frame.repaint) ++reasons[static_cast<std::size_t>(frame.reason)];
         reuses += frame.reused;
+        unchanged += frame.unchanged;
+        kept += frame.kept;
+        live += frame.live;
         lua_ms += frame.lua_ms;
         record_ms += frame.record_ms;
         lua_bytes += static_cast<double>(frame.lua_bytes);
@@ -110,6 +118,10 @@ int ClientApp::run() {
     std::vector<BenchGpuPass> bench_gpu_passes;
     ui::RefreshSchedule hud_schedule;
     bool refresh_unsubmitted = false;
+    // The cached HUD's last repaint, and why (hud_replay_allowed); the player's pose as last seen (Motion revision).
+    auto last_hud_paint = Clock::time_point{};
+    HudPaintReason previous_paint = HudPaintReason::FreeRunning;
+    std::optional<std::pair<glm::vec3, float>> player_pose;
     for (int frame = 0; !quit_ && window_.poll_events(); ++frame) {
         if (opts_.frames && frame >= opts_.frames) break;
         // A lost GPU device (render::VkContext::device_lost): made again, with everything drawn with it, between
@@ -190,8 +202,10 @@ int ClientApp::run() {
             for (const auto& pass : bench_gpu_passes)
                 log::info("bench-gpu: mean_ms={:.5f} samples={} pass={}", pass.ms / pass.samples, pass.samples, pass.name);
             const auto& reasons = bench_ui.reasons;
-            log::info("bench-hud: free_running={} deadline={} cache={} window={} cursor={} input={} game_request={}",
-                      reasons[0], reasons[1], reasons[2], reasons[3], reasons[4], reasons[5], reasons[6]);
+            log::info("bench-hud: free_running={} deadline={} cache={} window={} cursor={} input={} game_request={} "
+                      "unchanged={} lua_windows_kept={} lua_windows_drawn={}",
+                      reasons[0], reasons[1], reasons[2], reasons[3], reasons[4], reasons[5], reasons[6],
+                      bench_ui.unchanged, bench_ui.kept, bench_ui.live);
             log_memory("bench", true);
             bench_left_at = t;
             window_close_request();
@@ -279,6 +293,7 @@ int ClientApp::run() {
                                              zone_settling(), automation_ && automation_->plugin_consent().has_value()));
         if (actions_ui_ && (screen_ != Screen::InGame || !player_ready_ || zone_settling()))
             actions_ui_->discard_hotbar_bindings();
+        HudFrameSample hud_sample; // this frame, for "HUD refresh" and /debug_hudstats (hud_meter_)
         HudCacheInputs cache_in;
         cache_in.refresh_fps = ui_refresh_fps_;
         cache_in.ui_visible = ui_.visible();
@@ -288,6 +303,7 @@ int ClientApp::run() {
         cache_in.cache_supported = vk_.hud_cache_supported();
         const bool cached_hud = hud_cache_used(cache_in);
         bool draw_hud = true;
+        HudPaintReason frame_reason = HudPaintReason::FreeRunning;
         if (cached_hud) {
             std::uint32_t width = 0, height = 0;
             window_.framebuffer_size(width, height);
@@ -307,6 +323,7 @@ int ClientApp::run() {
             paint_in.swapchain_height = size.height;
             paint_in.dragging = dragging;
             paint_in.close_top_window = ui_host_.close_top_window;
+            paint_in.replay_stale = lua_ui_ && lua_ui_->replay_stale();
             HudPaintReason reason = hud_paint_reason(paint_in);
             // The input last: needs_refresh looks for the hovered window, which the other reasons make moot.
             if (reason == HudPaintReason::Deadline) {
@@ -314,7 +331,25 @@ int ClientApp::run() {
                 reason = hud_paint_reason(paint_in);
             }
             draw_hud = hud_schedule.due(now, ui_refresh_fps_, reason != HudPaintReason::Deadline);
+            // A routine refresh that would show nothing new is skipped: its deadline passes as if painted.
+            if (draw_hud && reason == HudPaintReason::Deadline && lua_ui_) {
+                const auto need = lua_ui_->paint_need(now);
+                const bool requested = core::ui_revision::refresh_due(now);
+                hud_sample.routine = true;
+                if (!hud_deadline_paints(need != ui::lua::LuaUi::PaintNeed::None || requested, now - last_hud_paint)) {
+                    draw_hud = false;
+                    hud_schedule.painted(now, ui_refresh_fps_);
+                    bench_ui_frame.unchanged = true;
+                    hud_sample.cause = HudRoutineCause::Skipped;
+                } else {
+                    hud_sample.cause = need == ui::lua::LuaUi::PaintNeed::OtherWindows ? HudRoutineCause::OtherWindows
+                                     : need != ui::lua::LuaUi::PaintNeed::None         ? HudRoutineCause::LuaWindows
+                                     : requested                                        ? HudRoutineCause::PluginRequest
+                                                                                        : HudRoutineCause::Idle;
+                }
+            }
             bench_ui_frame.reason = reason;
+            frame_reason = reason;
         } else {
             hud_schedule.reset();
             vk_.invalidate_hud_cache();
@@ -335,6 +370,12 @@ int ClientApp::run() {
             conn_->smooth_vehicles(dt);
         }
         if (screen_ == Screen::InGame && player_ready_) update_player(dt);
+        if (const game::Spawn* me = conn_ && screen_ == Screen::InGame ? conn_->world().player() : nullptr) {
+            // The player's own movement and turns, for the HUD windows that show a location or a direction.
+            const std::pair<glm::vec3, float> pose{me->position, me->heading};
+            if (pose != player_pose) core::ui_revision::bump(core::ui_revision::Source::Motion);
+            player_pose = pose;
+        }
         update_lap.mark("player update");
         if (conn_) {
             // Moving spawns follow the floor between server updates.
@@ -395,6 +436,7 @@ int ClientApp::run() {
         if (ui_.visible() && screen_ == Screen::InGame && conn_ && update_in_game_ui(ability) && !draw_hud) {
             draw_hud = true;
             bench_ui_frame.reason = HudPaintReason::GameRequest;
+            frame_reason = HudPaintReason::GameRequest;
             ui_.new_frame();
         }
         update_lap.mark("in-game UI state");
@@ -422,6 +464,9 @@ int ClientApp::run() {
             lap.mark("hs api begin_frame");
             const auto lua_start = opts_.bench_frames ? Clock::now() : Clock::time_point{};
             const std::size_t lua_bytes = lua_ui_->allocated_bytes();
+            // The cached HUD's Lua windows: what each reads is recorded, and a routine refresh keeps those whose
+            // inputs did not change (ui/lua/window_replay.h).
+            lua_ui_->set_paint_cache(cached_hud, hud_replay_allowed(frame_reason, previous_paint));
             lua_ui_->frame(draw_hud && ui_.visible());
             if (draw_hud) ui_host_.close_top_window = false; // (a press no window took this frame)
             static constexpr const char* kLuaFrame = "Lua UI frame"; // one address for both (names match by it)
@@ -481,6 +526,10 @@ int ClientApp::run() {
             }
             perf.camera = camera_.position;
             perf.display = glm::vec2(ImGui::GetIO().DisplaySize.x, ImGui::GetIO().DisplaySize.y);
+            perf.hud = &hud_meter_;
+            perf.lua_ui = lua_ui_.get();
+            perf.ui_refresh_fps = ui_refresh_fps_;
+            perf.hud_cached = cached_hud;
             if (draw_hud && ui_.visible()) perf_ui_.draw(perf);
             lap.mark("perf window");
         }
@@ -1261,6 +1310,32 @@ int ClientApp::run() {
         lap.mark("scene other");
         const auto ui_record_start = opts_.bench_frames ? Clock::now() : Clock::time_point{};
         ui_.render(*f, cached_hud);
+        if (draw_hud && lua_ui_ && ui_.visible()) {
+            lua_ui_->after_render();
+            const auto stats = lua_ui_->paint_stats();
+            bench_ui_frame.kept = stats.kept;
+            bench_ui_frame.live = stats.live;
+            hud_sample.lua_drawn = stats.live;
+            hud_sample.lua_kept = stats.kept;
+            hud_windows_.paint(now);
+            for (const auto& w : lua_ui_->other_windows()) {
+                ++(w.kept ? hud_sample.other_kept : hud_sample.other_drawn);
+                if (const ImGuiWindow* window = ImGui::FindWindowByID(w.id)) {
+                    std::string_view name(window->Name);
+                    if (const auto id = name.find("##"); id != 0 && id != std::string_view::npos) name = name.substr(0, id);
+                    hud_windows_.add(name, w.kept, now);
+                }
+            }
+        }
+        hud_sample.painted = draw_hud && ui_.visible();
+        hud_sample.reused = cached_hud && !draw_hud && vk_.hud_cache_valid();
+        hud_sample.reason = frame_reason;
+        hud_meter_.add(hud_sample, now);
+        if (draw_hud) {
+            last_hud_paint = now;
+            core::ui_revision::refresh_done(now); // (a plugin's request met)
+            previous_paint = cached_hud ? frame_reason : HudPaintReason::FreeRunning;
+        }
         if (cached_hud && draw_hud && vk_.hud_cache_valid()) hud_schedule.painted(now, ui_refresh_fps_);
         if (opts_.bench_frames) {
             bench_ui_frame.repaint = draw_hud && ui_.visible();

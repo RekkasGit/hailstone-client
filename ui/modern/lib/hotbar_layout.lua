@@ -121,7 +121,7 @@ end
 -- HUD windows the player has open. The manager can pass isolated manual preview values to L.shown.
 local contextFrame, context = nil, {}
 function L.context()
-  local frame = ui.GetFrameCount()
+  local frame = ui.MemoFrame()
   if frame ~= contextFrame then
     contextFrame = frame
     if API.hotbars.Context then context = API.hotbars.Context(context) end

@@ -10,6 +10,7 @@
 #include "app/frame_pace.h"
 #include "app/config_save_debounce.h"
 #include "app/device_loss.h"
+#include "app/hud_refresh.h"
 #include "platform/process.h"
 #include "core/step_clock.h"
 #include "core/worker_pool.h"
@@ -57,6 +58,7 @@
 
 #include <SDL3/SDL_filesystem.h>
 #include <imgui.h>
+#include <imgui_internal.h> // /debug_hudstats: the windows' names
 
 #include "app/character_import_ui.h"
 #include "core/character_import_source.h"
@@ -178,6 +180,7 @@
 #include <bit>
 #include <lua.hpp>
 #include "ui/imgui_layer.h"
+#include "ui/lua/window_replay.h"
 #include "core/web_url.h"
 #include "ui/web_textures.h"
 #include "web/browser_host.h"
@@ -431,6 +434,9 @@ public:
         lua_ui_->set_show_control(game_view_.dev_windows);
         ui_api_ = std::make_unique<UiApi>(ui_host_);
         ui::lua::set_replaced_check([this](std::string_view screen) { return ui_api_ && ui_api_->replaces(screen); });
+        // As use_ui_pack sets it on a pack loaded at the login: without it a kept window's screens lapse, and their
+        // C++ windows are drawn into the cached HUD between its live draws.
+        lua_ui_->set_kept_listener([this](std::string_view window) { if (ui_api_) ui_api_->window_kept(window); });
         lua_ui_->set_caller_scope(lua_caller_scope());
         lua_ui_->set_clipboard_check(lua_clipboard_check());
         // Plugins and MacroQuest Lua scripts (app/automation.h): under the server's hailstone.cfg, from the zone-in.
@@ -733,6 +739,46 @@ public:
             log::info("/debug_gpulost: the GPU device is taken as lost at the next frame");
             if (conn_) conn_->ui_message("[debug_gpulost] The GPU device is taken as lost; the renderer is made again.");
             vk_.simulate_device_lost();
+        });
+        // /debug_hudstats: the HUD's last seconds (docs/dev-ui.md "Kept windows"), in chat and the log: how often it was
+        // drawn and why, the routine refreshes skipped, the windows drawn and kept per paint, the Lua windows drawn
+        // every refresh with the call that makes them, and the other windows (the client's, plugins', scripts') drawn
+        // and kept on the last paint. It draws nothing itself, unlike the performance window.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_hudstats", [this](std::string_view) {
+            std::vector<std::string> lines;
+            if (ui_refresh_fps_ <= 0) lines.emplace_back("UI Refresh Rate: Uncapped (the HUD is drawn every frame)");
+            else lines.push_back(std::format("UI Refresh Rate: {} FPS", ui_refresh_fps_));
+            for (auto& line : hud_rates_text(hud_meter_.rates(std::chrono::steady_clock::now())))
+                lines.push_back(std::move(line));
+            if (lua_ui_) {
+                auto every = lua_ui_->volatile_windows();
+                std::sort(every.begin(), every.end());
+                std::string text;
+                for (const auto& [window, call] : every)
+                    text += std::format("{}{} ({})", text.empty() ? "" : ", ", window, call);
+                lines.push_back(std::format("Lua windows drawn every refresh ({}): {}", every.size(),
+                                            text.empty() ? "none" : text));
+                std::string drawn, kept;
+                std::size_t drawn_count = 0, kept_count = 0;
+                for (const auto& w : lua_ui_->other_windows()) {
+                    const ImGuiWindow* window = ImGui::GetCurrentContext() ? ImGui::FindWindowByID(w.id) : nullptr;
+                    if (!window) continue;
+                    std::string_view name(window->Name);
+                    if (const auto id = name.find("##"); id != 0 && id != std::string_view::npos) name = name.substr(0, id);
+                    std::string& list = w.kept ? kept : drawn;
+                    list += std::format("{}{}", list.empty() ? "" : ", ", name);
+                    ++(w.kept ? kept_count : drawn_count);
+                }
+                lines.push_back(std::format("other windows drawn ({}): {}", drawn_count, drawn.empty() ? "none" : drawn));
+                lines.push_back(std::format("other windows kept ({}): {}", kept_count, kept.empty() ? "none" : kept));
+                if (auto tally = hud_window_tally_text(hud_windows_.totals(std::chrono::steady_clock::now()));
+                    !tally.empty())
+                    lines.push_back(std::move(tally));
+            }
+            for (const auto& line : lines) {
+                log::info("/debug_hudstats: {}", line);
+                if (conn_) conn_->ui_message("[debug_hudstats] " + line);
+            }
         });
         // /web [address]: the in-game browser (docs/browser.md; a client extension), on the address in a new tab.
         // The player's own: a script or plugin opens pages with /url, under its 'web' permission.
@@ -1958,6 +2004,8 @@ private:
     int mouse_sensitivity_ = 10;
     int background_fps_ = kBackgroundFpsDefault; // display.background_fps: the frame cap while unfocused (0 as max_fps)
     int ui_refresh_fps_ = kDefaultUiRefreshFps; // ui.refresh_fps: passive in-game UI draws per second
+    HudWindowTally hud_windows_; // the other windows each paint drew or kept, by name (/debug_hudstats)
+    HudRefreshMeter hud_meter_; // the HUD's last seconds: the performance window's "HUD refresh", /debug_hudstats
     // MousePointerSpeedMod (/mousespeed, mouse.pointer_speed): the cursor's speed (platform::Window::set_pointer_speed);
     // test runs (--input-script, --auto-user) never take the desktop's cursor.
     void set_pointer_speed(int speed) {

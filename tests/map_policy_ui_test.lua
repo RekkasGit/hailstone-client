@@ -45,7 +45,7 @@ local function rig(pack)
  ui={Mouse={Left=0,Right=1},InputTextFlags={EnterReturnsTrue=1,AutoSelectAll=2}}
  ui.window=function(name,body)s.windows[name]=body end
  ui.GetTime=function()return s.time end
- ui.GetFrameCount=function()return s.frameCount end
+ ui.GetFrameCount=function()return s.frameCount end;ui.MemoFrame=ui.GetFrameCount
  ui.GetSetting=function(key)return s.settings[key]or""end
  ui.SetSetting=function(key,value)s.writes[#s.writes+1]={key,value};s.settings[key]=tostring(value)end
  ui.GetIO=function()return{alt=false,wheel=0,mouseDX=0,mouseDY=0}end

@@ -28,6 +28,7 @@
 #include "core/atomic_file.h"
 #include "core/binary_measurement.h"
 #include "core/frame_sections.h"
+#include "core/ui_revision.h"
 #include "core/log.h"
 #include "core/path_utf8.h"
 #include "core/process_serial.h"
@@ -975,6 +976,16 @@ int h_frame_section(void* h, const char* name, float ms) {
         }
     }
     core::frame_sections::add(it->second, std::min(ms, 60000.0f));
+    return 1;
+}
+
+// A kept drawing's repaint (core/ui_revision.h request_refresh_by): any thread, as the plugin's own timers may run
+// on one.
+int h_request_ui_refresh(void* h, std::uint32_t delay_ms) {
+    const Loaded& l = Loaded::of(h);
+    if (!l.can(kCapUi)) return 0;
+    const auto delay = std::chrono::milliseconds(std::min<std::uint32_t>(delay_ms, 60000));
+    core::ui_revision::request_refresh_by(std::chrono::steady_clock::now() + delay);
     return 1;
 }
 
@@ -3921,6 +3932,7 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
     p.table.ui_icon = main_only<h_ui_icon>;
     p.table.ui_font = main_only<h_ui_font>;
     p.table.frame_section = main_only<h_frame_section>;
+    p.table.request_ui_refresh = h_request_ui_refresh;
     p.table.addon_version = main_only<h_addon_version>;
     Hooks& hooks = *m.env.hooks;
     Loaded* lp = &p;

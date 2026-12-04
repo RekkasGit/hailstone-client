@@ -1,0 +1,638 @@
+// The cached HUD's kept Lua windows (ui/lua/paint_tracking.h, ui/lua/window_replay.h): what a window's draw reads
+// is recorded, and a refresh with nothing it read changed keeps its ImGui windows as last drawn instead of running it.
+#include <doctest/doctest.h>
+
+#include <cfloat>
+#include <chrono>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <string>
+
+#include <imgui.h>
+#include <imgui_internal.h>
+#include <lua.hpp>
+
+#include "app/lua_ui.h"
+#include "core/ui_revision.h"
+#include "scratch_dir.h"
+#include "ui/lua/lua_host.h"
+#include "ui/lua/paint_tracking.h"
+#include "ui/lua/window_replay.h"
+
+using namespace hailstone;
+namespace fs = std::filesystem;
+namespace paint = ui::lua::paint;
+using core::ui_revision::Source;
+
+namespace {
+
+int returns_one(lua_State* L) {
+    lua_pushinteger(L, 1);
+    return 1;
+}
+
+struct LuaState {
+    lua_State* L = luaL_newstate();
+    ~LuaState() { lua_close(L); }
+};
+
+// A Lua UI over a scratch folder of one script, under its own ImGui context; frame() is one HUD repaint.
+struct ReplayRig {
+    test::ScratchDir scratch{"hud_window_replay"};
+    std::unique_ptr<ImGuiContext, void (*)(ImGuiContext*)> context{ImGui::CreateContext(), ImGui::DestroyContext};
+    std::unique_ptr<ui::lua::LuaUi> lua;
+
+    explicit ReplayRig(const std::string& script) {
+        fs::create_directories(scratch.path() / "ui");
+        std::ofstream(scratch.path() / "ui" / "windows.lua") << script;
+        ImGuiIO& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures; // 1.92: the atlas is built by NewFrame
+        io.DisplaySize = ImVec2(1280, 800);
+        lua = std::make_unique<ui::lua::LuaUi>(scratch.path() / "ui", scratch.path() / "settings.txt");
+    }
+
+    void frame(bool replay, ImVec2 mouse = ImVec2(-FLT_MAX, -FLT_MAX)) {
+        ImGuiIO& io = ImGui::GetIO();
+        io.DeltaTime = 1.0f / 60.0f;
+        io.AddMousePosEvent(mouse.x, mouse.y);
+        ImGui::NewFrame();
+        lua->set_paint_cache(true, replay);
+        lua->frame(true);
+        ImGui::Render();
+        lua->after_render();
+    }
+
+    lua_Integer global(const char* name) {
+        lua_State* L = lua->state();
+        lua_getglobal(L, name);
+        const lua_Integer value = lua_tointeger(L, -1);
+        lua_pop(L, 1);
+        return value;
+    }
+
+    static bool in_draw_data(const ImGuiWindow* w) {
+        const ImDrawData* data = ImGui::GetDrawData();
+        for (const ImDrawList* list : data->CmdLists)
+            if (list == w->DrawList) return true;
+        return false;
+    }
+};
+
+constexpr const char* kTwoWindows = R"(
+ui.window("Kept", function()
+    kept_draws = (kept_draws or 0) + 1
+    ui.SetNextWindowPos(10, 10)
+    ui.SetNextWindowSize(200, 150)
+    ui.Begin("Kept")
+    ui.Text("hello")
+    ui.BeginChild("inner", 120, 40, true)
+    ui.Text("a child")
+    ui.EndChild()
+    ui.End()
+end)
+ui.window("Clock", function()
+    clock_draws = (clock_draws or 0) + 1
+    ui.SetNextWindowPos(600, 10)
+    ui.SetNextWindowSize(200, 100)
+    ui.Begin("Clock")
+    ui.Text(string.format("%.3f", ui.GetTime()))
+    ui.End()
+end)
+)";
+
+} // namespace
+
+TEST_CASE("Paint tracking: classified functions are wrapped once, record their class and keep their upvalues") {
+    LuaState s;
+    lua_State* L = s.L;
+    lua_newtable(L);
+    lua_pushinteger(L, 41);
+    lua_pushcclosure(L, [](lua_State* S) -> int {
+        lua_pushinteger(S, lua_tointeger(S, lua_upvalueindex(1)) + 1);
+        return 1;
+    }, 1);
+    lua_pushvalue(L, -1);
+    lua_setfield(L, -3, "Read");
+    lua_newtable(L); // UI.module.Read: the facade's alias of the same function
+    lua_newtable(L);
+    lua_pushvalue(L, -3);
+    lua_setfield(L, -2, "Read");
+    lua_setfield(L, -2, "module");
+    lua_setfield(L, -3, "UI");
+    lua_pop(L, 1);
+    lua_pushcfunction(L, &returns_one);
+    lua_setfield(L, -2, "Act");
+    lua_pushcfunction(L, &returns_one);
+    lua_setfield(L, -2, "Layout");
+    lua_pushcfunction(L, &returns_one);
+    lua_setfield(L, -2, "Unknown");
+    paint::track_table(L, -1, [](std::string_view path) -> paint::Classes {
+        if (path == "Read" || path == "UI.module.Read") return paint::kGame;
+        if (path == "Act") return paint::kEffect;
+        if (path == "Layout") return paint::kPure;
+        return paint::kVolatile;
+    });
+    lua_setglobal(L, "t");
+
+    lua_getglobal(L, "t");
+    lua_getfield(L, -1, "Layout");
+    CHECK_FALSE(paint::is_tracked(L, -1)); // pure: left as it was
+    lua_pop(L, 1);
+    lua_getfield(L, -1, "Read");
+    REQUIRE(paint::is_tracked(L, -1));
+    REQUIRE(luaL_dostring(L, "return t.UI.module.Read") == LUA_OK);
+    CHECK(lua_rawequal(L, -1, -2)); // the alias has the same wrapper
+    paint::push_unwrapped(L, -1);
+    CHECK_FALSE(paint::is_tracked(L, -1));
+    lua_settop(L, 0);
+
+    {
+        paint::Recording recording;
+        REQUIRE(luaL_dostring(L, "return t.Read()") == LUA_OK);
+        CHECK(lua_tointeger(L, -1) == 42); // the original's upvalue
+        CHECK(recording.classes() == paint::kGame);
+        REQUIRE(luaL_dostring(L, "t.Layout()") == LUA_OK);
+        CHECK(recording.classes() == paint::kGame);
+        const auto ui_before = core::ui_revision::get(Source::Ui);
+        REQUIRE(luaL_dostring(L, "t.Act()") == LUA_OK);
+        CHECK(core::ui_revision::get(Source::Ui) == ui_before + 1);
+        CHECK(recording.classes() == (paint::kGame | paint::kEffect));
+        REQUIRE(luaL_dostring(L, "t.Unknown()") == LUA_OK);
+        CHECK((recording.classes() & paint::kVolatile) != 0);
+    }
+    {
+        paint::Recording recording; // a fresh one starts empty
+        CHECK(recording.classes() == paint::kPure);
+    }
+}
+
+TEST_CASE("Paint tracking: the ImGui bindings, os and math.random") {
+    CHECK(paint::classify_ui_binding("Text") == paint::kPure);
+    CHECK(paint::classify_ui_binding("BeginChild") == paint::kPure);
+    CHECK(paint::classify_ui_binding("GetTime") == paint::kVolatile);
+    CHECK(paint::classify_ui_binding("GetMousePos") == paint::kVolatile);
+    CHECK(paint::classify_ui_binding("Foreground") == paint::kVolatile);
+    CHECK(paint::classify_ui_binding("GetSetting") == paint::kGame);
+    CHECK(paint::classify_ui_binding("SetSetting") == paint::kGame); // (a changed value bumps the Ui revision itself)
+    CHECK(paint::classify_ui_binding("GetFrameCount") == paint::kFrame);
+    CHECK(paint::classify_ui_binding("DisableWindow") == paint::kEffect);
+    CHECK(paint::classify_ui_binding("SomethingNew") == paint::kVolatile); // not classified: every refresh
+}
+
+TEST_CASE("Kept windows: what a window's inputs say") {
+    using namespace std::chrono_literals;
+    ui::lua::PaintRecord r;
+    const auto t0 = ui::lua::PaintClock::time_point{} + 10s;
+    const ui::lua::PaintRevisions base{5, 7, 9, 0};
+    CHECK(ui::lua::paint_inputs_changed(r, base, t0)); // never recorded
+    r.recorded = true;
+    r.classes = paint::kPure;
+    r.revisions = base;
+    r.drawn = t0;
+    CHECK(ui::lua::paint_inputs_changed(r, base, t0));                                       // nothing captured
+    CHECK_FALSE(ui::lua::paint_inputs_changed(r, base, t0, ui::lua::PaintScope::WholeHud)); // (all skipped: fine)
+    r.captured = true;
+    r.classes = paint::kPure;
+    r.revisions = base;
+    r.drawn = t0;
+    CHECK_FALSE(ui::lua::paint_inputs_changed(r, base, t0 + 500ms));
+    CHECK(ui::lua::paint_inputs_changed(r, base, t0 + ui::lua::kMaxReplayAge)); // the redraw at least once a second
+    auto with = [&](auto change, paint::Classes classes) {
+        ui::lua::PaintRecord c = r;
+        c.classes = classes;
+        ui::lua::PaintRevisions now = base;
+        change(now);
+        return ui::lua::paint_inputs_changed(c, now, t0);
+    };
+    CHECK(with([](auto& n) { n.ui++; }, paint::kPure));      // every window: a script's action
+    CHECK(with([](auto& n) { n.script++; }, paint::kPure));  // its folder's callbacks ran
+    CHECK_FALSE(with([](auto& n) { n.game++; }, paint::kPure));
+    CHECK(with([](auto& n) { n.game++; }, paint::kGame));
+    CHECK_FALSE(with([](auto& n) { n.motion++; }, paint::kGame));
+    CHECK(with([](auto& n) { n.motion++; }, paint::kGame | paint::kMotion));
+    CHECK(with([](auto&) {}, paint::kVolatile));
+    CHECK(with([](auto&) {}, paint::kEffect));
+    CHECK(with([](auto&) {}, paint::kFrame)); // frame-stamped: not kept while others draw
+    {
+        ui::lua::PaintRecord c = r;
+        c.classes = paint::kFrame | paint::kGame;
+        CHECK_FALSE(ui::lua::paint_inputs_changed(c, base, t0, ui::lua::PaintScope::WholeHud));
+        CHECK(ui::lua::paint_inputs_changed(c, ui::lua::PaintRevisions{6, 7, 9, 0}, t0, ui::lua::PaintScope::WholeHud));
+    }
+}
+
+TEST_CASE("Kept windows: a window that read nothing changing keeps its ImGui windows and children as drawn") {
+    ReplayRig rig(kTwoWindows);
+    rig.frame(false);
+    rig.frame(false); // (a new window may be hidden for its first frame while ImGui measures it)
+    REQUIRE(rig.global("kept_draws") == 2);
+    ImGuiWindow* kept = ImGui::FindWindowByName("Kept");
+    REQUIRE(kept != nullptr);
+    REQUIRE(kept->DC.ChildWindows.Size == 1);
+    ImGuiWindow* child = kept->DC.ChildWindows[0];
+    const ImVector<ImDrawVert> drawn = kept->DrawList->VtxBuffer;
+    const ImVector<ImDrawVert> child_drawn = child->DrawList->VtxBuffer;
+    REQUIRE(!drawn.empty());
+
+    rig.frame(true);
+    CHECK(rig.global("kept_draws") == 2);  // not run
+    CHECK(rig.global("clock_draws") == 3); // ui.GetTime: every refresh
+    CHECK(rig.lua->paint_stats().kept == 1);
+    CHECK(rig.lua->paint_stats().live == 1);
+    // ImGui keeps it up, in the draw data, with what it drew.
+    CHECK(kept->Active);
+    CHECK(child->Active);
+    CHECK(ReplayRig::in_draw_data(kept));
+    CHECK(ReplayRig::in_draw_data(child));
+    REQUIRE(kept->DrawList->VtxBuffer.Size == drawn.Size);
+    CHECK(std::memcmp(kept->DrawList->VtxBuffer.Data, drawn.Data, sizeof(ImDrawVert) * drawn.Size) == 0);
+    REQUIRE(child->DrawList->VtxBuffer.Size == child_drawn.Size);
+    CHECK(std::memcmp(child->DrawList->VtxBuffer.Data, child_drawn.Data, sizeof(ImDrawVert) * child_drawn.Size) == 0);
+
+    rig.frame(true);
+    CHECK(rig.global("kept_draws") == 2);
+    core::ui_revision::bump(Source::Game); // it read no game state
+    rig.frame(true);
+    CHECK(rig.global("kept_draws") == 2);
+    core::ui_revision::bump(Source::Ui); // a script acted: every window draws again
+    rig.frame(true);
+    CHECK(rig.global("kept_draws") == 3);
+    rig.frame(true);
+    CHECK(rig.global("kept_draws") == 3);
+
+    // Hovered, it draws live (its widgets answer the mouse); left, it is kept again.
+    rig.frame(true, ImVec2(50, 50));
+    CHECK(rig.global("kept_draws") == 4);
+    rig.frame(true, ImVec2(1000, 700));
+    rig.frame(true, ImVec2(1000, 700));
+    const auto after_leaving = rig.global("kept_draws");
+    rig.frame(true, ImVec2(1000, 700));
+    CHECK(rig.global("kept_draws") == after_leaving);
+
+    // Without replay (an input's repaint) every window draws.
+    rig.frame(false);
+    CHECK(rig.global("kept_draws") == after_leaving + 1);
+}
+
+TEST_CASE("Kept windows: whether a routine refresh would draw anything new") {
+    ReplayRig rig(R"(
+ui.window("Static", function()
+    static_draws = (static_draws or 0) + 1
+    ui.SetNextWindowPos(10, 10)
+    ui.SetNextWindowSize(200, 150)
+    ui.Begin("Static")
+    ui.Text("unchanging")
+    ui.End()
+end)
+)");
+    rig.frame(false);
+    rig.frame(false);
+    rig.frame(true);
+    const auto now = std::chrono::steady_clock::now();
+    CHECK_FALSE(rig.lua->paint_needed(now));
+    CHECK(rig.lua->paint_needed(now + ui::lua::kMaxReplayAge + std::chrono::milliseconds(1)));
+    core::ui_revision::bump(Source::Ui);
+    CHECK(rig.lua->paint_needed(now));
+    rig.frame(true);
+    CHECK(rig.global("static_draws") == 3);
+    CHECK_FALSE(rig.lua->paint_needed(std::chrono::steady_clock::now()));
+
+    // Anything else drawn on the HUD (a C++ window) is drawn on every refresh.
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    ImGui::NewFrame();
+    rig.lua->set_paint_cache(true, true);
+    rig.lua->frame(true);
+    ImGui::Begin("Native");
+    ImGui::Text("C++");
+    ImGui::End();
+    ImGui::Render();
+    rig.lua->after_render();
+    CHECK(rig.lua->paint_needed(std::chrono::steady_clock::now()));
+    CHECK(rig.lua->paint_need(std::chrono::steady_clock::now()) == ui::lua::LuaUi::PaintNeed::OtherWindows);
+    REQUIRE(rig.lua->other_windows().size() == 1);
+    CHECK(rig.lua->other_windows()[0].id == ImGui::FindWindowByName("Native")->ID);
+    CHECK_FALSE(rig.lua->other_windows()[0].kept);
+    // The same window kept as drawn (a plugin's, ImGui's skip-refresh): listed, kept, and nothing new. (Drawn once
+    // more first: ImGui hides a new window for its first frame, and keeps only one that was up.)
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    ImGui::NewFrame();
+    rig.lua->set_paint_cache(true, true);
+    rig.lua->frame(true);
+    ImGui::Begin("Native");
+    ImGui::Text("C++");
+    ImGui::End();
+    ImGui::Render();
+    rig.lua->after_render();
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    ImGui::NewFrame();
+    rig.lua->set_paint_cache(true, true);
+    rig.lua->frame(true);
+    ImGui::SetNextWindowRefreshPolicy(ImGuiWindowRefreshFlags_TryToAvoidRefresh);
+    ImGui::Begin("Native");
+    ImGui::End();
+    ImGui::Render();
+    rig.lua->after_render();
+    REQUIRE(rig.lua->other_windows().size() == 1);
+    CHECK(rig.lua->other_windows()[0].kept);
+    CHECK(rig.lua->paint_need(std::chrono::steady_clock::now()) == ui::lua::LuaUi::PaintNeed::None);
+
+    // Off (an uncached HUD) every window draws, and the recordings go.
+    rig.lua->set_paint_cache(false, false);
+    CHECK(rig.lua->paint_needed(std::chrono::steady_clock::now()));
+}
+
+TEST_CASE("Kept windows: ui.WindowUp holds while a window is kept; ui.Invalidate draws every window again") {
+    ReplayRig rig(R"(
+ui.window("Kept", function()
+    kept_draws = (kept_draws or 0) + 1
+    ui.SetNextWindowPos(10, 10)
+    ui.SetNextWindowSize(200, 100)
+    ui.Begin("Kept")
+    kept_id = ui.GetWindowId()
+    ui.Text("kept")
+    ui.End()
+end)
+ui.window("Watcher", function()
+    ui.GetTime() -- drawn on every refresh
+    kept_up = ui.WindowUp("Kept")
+    kept_up_by_id = kept_id ~= nil and ui.WindowUp(kept_id)
+    nothing_up = ui.WindowUp("Nothing by this name")
+    if invalidate then
+        invalidate = false
+        ui.Invalidate()
+    end
+end)
+)");
+    lua_State* L = rig.lua->state();
+    auto truth = [&](const char* name) {
+        lua_getglobal(L, name);
+        const bool value = lua_toboolean(L, -1);
+        lua_pop(L, 1);
+        return value;
+    };
+    rig.frame(false);
+    rig.frame(false);
+    rig.frame(true);
+    rig.frame(true);
+    CHECK(rig.global("kept_draws") == 2);
+    CHECK(truth("kept_up")); // kept, not drawn: still up
+    CHECK(truth("kept_up_by_id"));
+    CHECK_FALSE(truth("nothing_up"));
+    const auto revision = core::ui_revision::get(Source::Ui);
+    REQUIRE(luaL_dostring(L, "invalidate = true") == LUA_OK);
+    rig.frame(true); // the watcher draws after the kept window: it draws again on the next refresh
+    CHECK(core::ui_revision::get(Source::Ui) > revision);
+    rig.frame(true);
+    CHECK(rig.global("kept_draws") == 3);
+    REQUIRE(luaL_dostring(L, "return ui.StateRevision()") == LUA_OK);
+    CHECK(static_cast<std::uint64_t>(lua_tointeger(L, -1)) == core::ui_revision::get(Source::Ui));
+    lua_settop(L, 0);
+}
+
+TEST_CASE("Kept windows: a window appended to by another is drawn every time, and so is the other") {
+    ReplayRig rig(R"(
+ui.window("Owner", function()
+    owner_draws = (owner_draws or 0) + 1
+    ui.SetNextWindowPos(10, 10)
+    ui.SetNextWindowSize(200, 150)
+    ui.Begin("Owner")
+    ui.Text("mine")
+    ui.End()
+end)
+ui.window("Appender", function()
+    appender_draws = (appender_draws or 0) + 1
+    ui.Begin("Owner")
+    ui.Text("theirs")
+    ui.End()
+end)
+)");
+    rig.frame(false);
+    rig.frame(false);
+    rig.frame(true);
+    rig.frame(true);
+    CHECK(rig.global("owner_draws") == 4);    // two Begins on one ImGui window: never kept
+    CHECK(rig.global("appender_draws") == 4); // it began a window another began first
+    CHECK(rig.lua->paint_stats().kept == 0);
+}
+
+TEST_CASE("Kept windows: the hs reads, the facade's aliases and hs.CanReuseItemRecord") {
+    test::ScratchDir scratch("hud_window_replay_hs");
+    fs::create_directories(scratch.path() / "ui");
+    std::unique_ptr<ImGuiContext, void (*)(ImGuiContext*)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGui::GetIO().IniFilename = nullptr;
+    app::UiHost host;
+    app::UiApi api(host);
+    ui::lua::LuaUi lua(scratch.path() / "ui", scratch.path() / "settings.txt");
+    lua.add_ui_api([&](lua_State* L) { api.register_functions(L); });
+    lua_State* L = lua.state();
+    auto truth = [&](const char* code) {
+        const int rc = luaL_dostring(L, code);
+        REQUIRE_MESSAGE(rc == LUA_OK, (rc == LUA_OK ? "" : lua_tostring(L, -1)));
+        const bool value = lua_toboolean(L, -1);
+        lua_settop(L, 0);
+        return value;
+    };
+    CHECK(truth("return hs.CanReuseItemRecord(hs.Item)"));
+    CHECK(truth("return hs.CanReuseItemRecord(hs.UI.inventory.Item)"));
+    CHECK(truth("return hs.UI.inventory.Item == hs.Item"));
+    CHECK_FALSE(truth("return hs.CanReuseItemRecord(hs.Money)"));
+    auto classes_of = [&](const char* code) {
+        paint::Recording recording;
+        const int rc = luaL_dostring(L, code);
+        CHECK_MESSAGE(rc == LUA_OK, (rc == LUA_OK ? "" : lua_tostring(L, -1)));
+        lua_settop(L, 0);
+        return recording.classes();
+    };
+    // (pcall: the class is recorded as the call starts, whatever it makes of its arguments)
+    CHECK(classes_of("pcall(hs.Item, 0)") == paint::kGame);
+    CHECK(classes_of("pcall(hs.UI.character.Money)") == paint::kGame);
+    CHECK(classes_of("pcall(hs.Label, 1)") == (paint::kGame | paint::kMotion));
+    CHECK(classes_of("pcall(hs.Gauge, 1)") == paint::kGame);                 // the player's HP
+    CHECK(classes_of("pcall(hs.Gauge, 7)") == paint::kGame); // the cast bar with no cast: Volatile only while one runs
+    CHECK((classes_of("pcall(hs.UI.buffs.Slot, 0)") & paint::kVolatile) != 0); // buff timers
+    const auto ui_before = core::ui_revision::get(Source::Ui);
+    CHECK((classes_of("hs.ShowWindow('InventoryWindow', true)") & paint::kEffect) != 0);
+    CHECK(core::ui_revision::get(Source::Ui) > ui_before);
+}
+
+#include "mock_server/harness.h"
+
+TEST_CASE("Kept windows: the shipped packs' kept windows match a live draw of the same state") {
+    for (const char* pack : {"modern", "gamepad"}) {
+        INFO(pack);
+        test::Rig rig;
+        REQUIRE(rig.to_zone());
+        test::ScratchDir scratch("hud_window_replay_pack");
+        const auto scripts = fs::path(__FILE__).parent_path().parent_path() / "ui" / pack;
+        std::unique_ptr<ImGuiContext, void (*)(ImGuiContext*)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+        ImGui::GetIO().IniFilename = nullptr;
+        ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        app::UiHost host;
+        host.game = &rig.game;
+        host.conn = &rig.conn;
+        host.in_game = host.ui_ready = true;
+        app::UiApi api(host);
+        ui::lua::LuaUi lua(scripts, scratch.path() / "ui.txt");
+        lua.add_ui_api([&](lua_State* L) { api.register_functions(L); });
+        lua.set_kept_listener([&](std::string_view window) { api.window_kept(window); });
+        api.load_layout(scratch.path() / "defaults.ini", scratch.path() / "UI_Test_Server.ini", {});
+        api.show("InventoryWindow", true);
+        const auto frame = [&](bool replay) {
+            ImGui::GetIO().DisplaySize = ImVec2(1600, 900);
+            ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+            api.begin_frame();
+            ImGui::NewFrame();
+            lua.set_paint_cache(true, replay);
+            lua.frame();
+            ImGui::Render();
+            lua.after_render();
+        };
+        for (int i = 0; i < 4; ++i) frame(false); // warmed: layouts settled, every window measured
+        frame(true);
+        const bool needed = lua.paint_needed(std::chrono::steady_clock::now());
+        // The ImGui windows kept on this refresh, as ImGui drew them.
+        struct Kept {
+            std::string name;
+            ImVector<ImDrawVert> vertices;
+            ImVector<ImDrawIdx> indices;
+        };
+        std::vector<Kept> kept;
+        for (ImGuiWindow* w : GImGui->Windows)
+            if (w->SkipRefresh && w->Active) kept.push_back({w->Name, w->DrawList->VtxBuffer, w->DrawList->IdxBuffer});
+        const auto stats = lua.paint_stats();
+        std::map<std::string, int> reasons;
+        for (const auto& [window, call] : lua.volatile_windows()) ++reasons[call];
+        std::string why;
+        for (const auto& [call, count] : reasons) why += " " + call + " x" + std::to_string(count);
+        MESSAGE(std::string(pack) << ": " << stats.kept << " Lua windows kept, " << stats.live << " drawn; "
+                                  << kept.size() << " ImGui windows kept; a routine refresh "
+                                  << (needed ? "is" : "is not") << " needed; drawn every time for:" << why);
+        CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+        // The same state drawn live gives the same vertices.
+        frame(false);
+        for (const Kept& k : kept) {
+            INFO(k.name);
+            const ImGuiWindow* w = ImGui::FindWindowByName(k.name.c_str());
+            REQUIRE(w != nullptr);
+            CHECK(w->DrawList->VtxBuffer.Size == k.vertices.Size);
+            CHECK(w->DrawList->IdxBuffer.Size == k.indices.Size);
+            if (w->DrawList->VtxBuffer.Size == k.vertices.Size)
+                CHECK(std::memcmp(w->DrawList->VtxBuffer.Data, k.vertices.Data,
+                                  sizeof(ImDrawVert) * static_cast<std::size_t>(k.vertices.Size)) == 0);
+        }
+    }
+}
+
+#include "mq_test_world.h"
+
+// A stock window a Lua window draws in its place stays replaced while that window is kept: the client's own C++
+// window (group_ui.cpp's, when ui::lua::replaces is false) never shows beside the kept one.
+TEST_CASE("Kept windows: a kept window's stock window stays replaced (no C++ fallback beside it)") {
+    test::Rig rig;
+    REQUIRE(rig.to_zone());
+    auto& group = net::GameConnectionTestAccess::group(rig.conn);
+    group.active = true;
+    group.slots[0].name = "Leader";
+    group.slots[1].name = "Member";
+    test::ScratchDir scratch("hud_window_replay_group");
+    const auto scripts = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    std::unique_ptr<ImGuiContext, void (*)(ImGuiContext*)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    app::UiHost host;
+    host.game = &rig.game;
+    host.conn = &rig.conn;
+    host.in_game = host.ui_ready = true;
+    app::UiApi api(host);
+    ui::lua::LuaUi lua(scripts, scratch.path() / "ui.txt");
+    lua.add_ui_api([&](lua_State* L) { api.register_functions(L); });
+    lua.set_kept_listener([&](std::string_view window) { api.window_kept(window); });
+    api.load_layout(scratch.path() / "defaults.ini", scratch.path() / "UI_Test_Server.ini", {});
+    api.show("GroupWindow", true);
+    const auto frame = [&](bool replay) {
+        ImGui::GetIO().DisplaySize = ImVec2(1600, 900);
+        ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+        api.begin_frame();
+        ImGui::NewFrame();
+        lua.set_paint_cache(true, replay);
+        lua.frame();
+        ImGui::Render();
+        lua.after_render();
+    };
+    for (int i = 0; i < 4; ++i) frame(false);
+    REQUIRE(api.replaces("GroupWindow"));
+    std::size_t kept = 0;
+    for (int i = 0; i < 12; ++i) {
+        frame(true);
+        kept += lua.paint_stats().kept;
+        INFO("refresh " << i);
+        CHECK(api.replaces("GroupWindow"));
+    }
+    CHECK(kept > 0);
+    const ImGuiWindow* group_window = nullptr;
+    for (ImGuiWindow* w : GImGui->Windows)
+        if (std::string_view(w->Name).find("GroupWindow") != std::string_view::npos && w->Active) group_window = w;
+    MESSAGE("group window " << (group_window ? group_window->Name : "(none)") << ", kept "
+                            << (group_window && group_window->SkipRefresh ? "yes" : "no"));
+}
+
+// Another window asking for the same screen (the EQ menu asks for the windows it toggles) does not take the screen
+// from the kept window that draws it: when the asker stops asking, the screen stays replaced while the drawer is kept.
+TEST_CASE("Kept windows: a screen stays replaced by its kept drawer when another window stops asking for it") {
+    test::ScratchDir scratch("hud_window_replay_askers");
+    fs::create_directories(scratch.path() / "ui");
+    std::ofstream(scratch.path() / "ui" / "windows.lua") << R"(
+ui.window("Drawer", function()
+    drawer_draws = (drawer_draws or 0) + 1
+    if not hs.WindowShown("GroupWindow") then end
+    ui.SetNextWindowPos(10, 10)
+    ui.SetNextWindowSize(200, 100)
+    ui.Begin("Drawer")
+    ui.Text("group")
+    ui.End()
+end)
+ui.window("Asker", function()
+    ui.GetTime() -- drawn on every refresh
+    if asking then hs.WindowShown("GroupWindow") end
+end)
+)";
+    std::unique_ptr<ImGuiContext, void (*)(ImGuiContext*)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    io.DisplaySize = ImVec2(1280, 800);
+    app::UiHost host;
+    host.ui_ready = true;
+    app::UiApi api(host);
+    ui::lua::LuaUi lua(scratch.path() / "ui", scratch.path() / "settings.txt");
+    lua.add_ui_api([&](lua_State* L) { api.register_functions(L); });
+    lua.set_kept_listener([&](std::string_view window) { api.window_kept(window); });
+    lua_State* L = lua.state();
+    const auto frame = [&](bool replay) {
+        io.DeltaTime = 1.0f / 60.0f;
+        api.begin_frame();
+        ImGui::NewFrame();
+        lua.set_paint_cache(true, replay);
+        lua.frame(true);
+        ImGui::Render();
+        lua.after_render();
+    };
+    REQUIRE(luaL_dostring(L, "asking = true") == LUA_OK);
+    frame(false);
+    frame(false);
+    frame(true); // the drawer kept; the asker asked last
+    REQUIRE(luaL_dostring(L, "asking = false") == LUA_OK);
+    for (int i = 0; i < 6; ++i) {
+        frame(true);
+        INFO("refresh " << i);
+        CHECK(api.replaces("GroupWindow"));
+    }
+    lua_getglobal(L, "drawer_draws");
+    CHECK(lua_tointeger(L, -1) == 2); // kept all along
+    lua_pop(L, 1);
+}

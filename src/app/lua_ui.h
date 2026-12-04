@@ -520,6 +520,9 @@ public:
     // Whether a Lua window stands in for the stock window `screen` (its script asked for it with hs.ReplaceWindow
     // during the last frames), so the matching temporary C++ window stays off.
     bool replaces(std::string_view screen) const;
+    // A cached HUD kept Lua window `window` instead of drawing it (ui::lua::LuaUi::set_kept_listener): the screens its
+    // last draw replaced stay replaced.
+    void window_kept(std::string_view window);
     // The stock window's open state, as the game's show / hide calls change it (keys, buttons).
     bool shown(std::string_view screen) const;
     void show(std::string_view screen, bool show);

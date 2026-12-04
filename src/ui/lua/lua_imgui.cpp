@@ -15,9 +15,12 @@
 #include "ui/layout_profile.h"
 #include "ui/lua/lua_draw_scope.h"
 #include "ui/lua/lua_host.h"
+#include "ui/lua/paint_tracking.h"
+#include "ui/lua/window_replay.h"
 #include "ui/text_floor.h"
 #include "ui/texture_ids.h"
 #include "core/lua_keep.h"
+#include "core/ui_revision.h"
 
 #include <lua.hpp>
 
@@ -242,6 +245,7 @@ int Begin(lua_State *L) {
 	bool visible = ImGui::Begin(name, hasOpen ? &open : nullptr, flags);
 	style.WindowMenuButtonPosition = menuButton;
 	ImGuiWindow* window = ImGui::GetCurrentWindow();
+	paint::note_window_begun(window->BeginOrderWithinContext);
 	begun().push_back({window, false, ImGui::GetWindowDrawList()->_ClipRectStack.Size});
 	if (own_pack) {
 		window->StateStorage.SetInt(profile_window_marker(), open && !window->Hidden ? ImGui::GetFrameCount() : -1);
@@ -288,6 +292,7 @@ int BeginChild(lua_State *L) {
 		return Ret(L, false);
 	}
 	const bool visible = ImGui::BeginChild(id, size, childFlags, flags);
+	paint::note_window_begun(ImGui::GetCurrentWindow()->BeginOrderWithinContext);
 	begun().push_back({ImGui::GetCurrentWindow(), true, ImGui::GetWindowDrawList()->_ClipRectStack.Size});
 	return Ret(L, visible);
 }
@@ -913,6 +918,43 @@ int IsWindowFocused(lua_State *L) { return Ret(L, ImGui::IsWindowFocused(I(L, 1,
 int IsWindowAppearing(lua_State *L) { // false outside a window (ImGui would read a null window)
 	return Ret(L, ImGui::GetCurrentContext()->CurrentWindow && ImGui::IsWindowAppearing());
 }
+// id = ui.GetWindowId(): the current window's ImGui id (0 outside one), for ui.WindowUp.
+int GetWindowId(lua_State *L) {
+	const ImGuiWindow *w = ImGui::GetCurrentContext()->CurrentWindow;
+	lua_pushinteger(L, w ? static_cast<lua_Integer>(w->ID) : 0);
+	return 1;
+}
+// up = ui.WindowUp(nameOrId [, frames = 1]): the ImGui window was up within the last `frames` frames, drawn or kept
+// by a cached HUD (ui/lua/window_replay.h). Unlike a frame stamp the window sets as it draws, this holds while the
+// window is kept, so liveness checks between windows (a layout giving a closed frame's room back) see it.
+int WindowUp(lua_State *L) {
+	// (Anything but a name or an id, nil included, names no window: false, not an error, as a liveness check of an
+	// entry kept from before its name was noted.)
+	const int type = lua_type(L, 1);
+	const ImGuiWindow *w = type == LUA_TNUMBER ? ImGui::FindWindowByID(static_cast<ImGuiID>(lua_tointeger(L, 1)))
+		: type == LUA_TSTRING ? ImGui::FindWindowByName(lua_tostring(L, 1)) : nullptr;
+	const lua_Integer frames = luaL_optinteger(L, 2, 1);
+	return Ret(L, w && ImGui::GetFrameCount() - w->LastFrameActive <= frames);
+}
+// frame = ui.MemoFrame(): the frame number, as ui.GetFrameCount, for a cache kept within one frame only (a value read
+// once a frame for every slot drawn). Unlike ui.GetFrameCount it does not keep a cached HUD from keeping the window
+// (ui/lua/paint_tracking.h): never use it to tell whether another window, or this one, drew on the last frame.
+int MemoFrame(lua_State *L) {
+	lua_pushinteger(L, static_cast<lua_Integer>(imgui_frame()));
+	return 1;
+}
+// ui.Invalidate(): Lua state other windows read has changed (a shared layout solved again, a shared cache refilled):
+// every window of a cached HUD draws on its next refresh instead of being kept (core/ui_revision.h).
+int Invalidate(lua_State *) {
+	core::ui_revision::bump(core::ui_revision::Source::Ui);
+	return 0;
+}
+// rev = ui.StateRevision(): a number that changes whenever a setting, an option or another script action may have
+// changed what the windows read: a cache key that, unlike ui.GetFrameCount, does not make a window drawn every time.
+int StateRevision(lua_State *L) {
+	lua_pushinteger(L, static_cast<lua_Integer>(core::ui_revision::get(core::ui_revision::Source::Ui) & 0x7fffffffffffffffull));
+	return 1;
+}
 // ui.SetWindowFocus(name): that window focused and on top; nil takes the focus from every window.
 int SetWindowFocus(lua_State *L) {
 	ImGui::SetWindowFocus(lua_isnoneornil(L, 1) ? nullptr : S(L, 1));
@@ -1197,6 +1239,20 @@ int IsKeyPressed(lua_State *L) {
 // to sweep). uiScale is set on each call (an option may change it within the frame). Read-only: what the caller gets
 // is a view of it whose writes raise, so no window (a plugin's) can change what the windows after it read.
 int ReadOnlyWrite(lua_State *L) { return luaL_error(L, "ui.GetIO(): the table is read-only"); }
+// The view's __index (upvalue 1 the real table): fps alone moves with the clock, so only a window that reads it is
+// drawn on every refresh of a cached HUD (paint_tracking.h); the rest changes with input or the display.
+int IoIndex(lua_State *L) {
+	std::size_t n = 0;
+	const char *key = lua_tolstring(L, 2, &n);
+	if (key && std::string_view(key, n) == "fps") {
+		paint::note(paint::kVolatile);
+		lua_pushnumber(L, ImGui::GetIO().Framerate);
+		return 1;
+	}
+	lua_pushvalue(L, 2);
+	lua_rawget(L, lua_upvalueindex(1));
+	return 1;
+}
 int GetIO(lua_State *L) {
 	static const char kView = 0, kReal = 0, kFrame = 0;
 	const auto frame = static_cast<lua_Integer>(imgui_frame());
@@ -1208,6 +1264,7 @@ int GetIO(lua_State *L) {
 		lua_newtable(L); // the view
 		lua_createtable(L, 0, 3);
 		lua_pushvalue(L, -3);
+		lua_pushcclosure(L, &IoIndex, 1);
 		lua_setfield(L, -2, "__index");
 		lua_pushcfunction(L, &ReadOnlyWrite);
 		lua_setfield(L, -2, "__newindex");
@@ -1226,7 +1283,6 @@ int GetIO(lua_State *L) {
 		ImGuiIO &io = ImGui::GetIO();
 		lua_pushnumber(L, io.DisplaySize.x); lua_setfield(L, real, "width");
 		lua_pushnumber(L, io.DisplaySize.y); lua_setfield(L, real, "height");
-		lua_pushnumber(L, io.Framerate); lua_setfield(L, real, "fps");
 		lua_pushboolean(L, io.KeyCtrl); lua_setfield(L, real, "ctrl");
 		lua_pushboolean(L, io.KeyShift); lua_setfield(L, real, "shift");
 		lua_pushboolean(L, io.KeyAlt); lua_setfield(L, real, "alt");
@@ -1524,6 +1580,8 @@ void SetInts(lua_State *L, const char *table, std::initializer_list<std::pair<co
 
 } // namespace
 
+ImGuiID layout_profile_marker() { return profile_window_marker(); }
+
 WindowDrawScope::WindowDrawScope() : before_(g_foregroundFrame) { g_foregroundFrame = -1; }
 WindowDrawScope::~WindowDrawScope() { g_foregroundFrame = before_; }
 
@@ -1682,7 +1740,7 @@ bool ContextOnly(std::string_view name) {
 		"SetNextWindowSize", "SetNextWindowSizeConstraints", "SetNextWindowPos", "SetNextWindowBgAlpha",
 		"SetNextWindowCollapsed", "SetNextWindowFocus",
 		"SetNextItemWidth", "SetNextItemAllowOverlap", "CaptureKeyboard", "SetNavCursorVisible",
-		"SetClipboardText", "GetClipboardText"})
+		"SetClipboardText", "GetClipboardText", "GetWindowId", "WindowUp", "Invalidate", "StateRevision", "MemoFrame"})
 		if (name == allowed) return true;
 	return false;
 }
@@ -1709,7 +1767,8 @@ void register_ui_api(lua_State *L) {
 		{"GetContentRegionAvail", GetContentRegionAvail}, {"GetCursorPos", GetCursorPos}, {"SetCursorPos", SetCursorPos}, {"SetCursorScreenPos", SetCursorScreenPos}, {"GetScrollY", GetScrollY}, {"SetScrollY", SetScrollY}, {"GetScrollMaxY", GetScrollMaxY}, {"GetMousePos", GetMousePos}, {"GetWindowPos", GetWindowPos}, {"Foreground", Foreground},
 		{"GetWindowSize", GetWindowSize}, {"FindWindowRect", FindWindowRect}, {"PushClipRect", PushClipRect}, {"PopClipRect", PopClipRect},
 		{"SetScrollHereY", SetScrollHereY}, {"IsWindowFocused", IsWindowFocused},
-		{"IsWindowAppearing", IsWindowAppearing}, {"SetWindowFocus", SetWindowFocus}, {"IsItemFocused", IsItemFocused},
+		{"IsWindowAppearing", IsWindowAppearing}, {"GetWindowId", GetWindowId}, {"WindowUp", WindowUp},
+		{"Invalidate", Invalidate}, {"StateRevision", StateRevision}, {"MemoFrame", MemoFrame}, {"SetWindowFocus", SetWindowFocus}, {"IsItemFocused", IsItemFocused},
 		{"BeginTable", BeginTable}, {"EndTable", EndTable}, {"TableNextRow", TableNextRow},
 		{"TableNextColumn", TableNextColumn}, {"TableGetHoveredColumn", TableGetHoveredColumn}, {"BeginDisabled", BeginDisabled}, {"EndDisabled", EndDisabled}, {"TableSetupColumn", TableSetupColumn}, {"TableHeadersRow", TableHeadersRow}, {"TableHeadersRowClicked", TableHeadersRowClicked},
 		{"TableSetupScrollFreeze", TableSetupScrollFreeze}, {"TableGetSortSpecs", TableGetSortSpecs},

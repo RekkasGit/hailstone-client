@@ -58,6 +58,7 @@ TEST_CASE("HUD repaint reasons: anything but the deadline repaints at once, in a
     CHECK(with([](auto& c) { c.dragging = true; }) == HudPaintReason::Cursor);
     CHECK(with([](auto& c) { c.close_top_window = true; }) == HudPaintReason::GameRequest);
     CHECK(with([](auto& c) { c.input = true; }) == HudPaintReason::Input);
+    CHECK(with([](auto& c) { c.replay_stale = true; }) == HudPaintReason::Cache); // a kept window's glyphs moved
     // The first reason wins: a lost cache over a resize over a drag over input.
     CHECK(with([](auto& c) {
               c.cache_valid = false;
@@ -74,6 +75,88 @@ TEST_CASE("HUD repaint reasons: anything but the deadline repaints at once, in a
               c.close_top_window = true;
               c.input = true;
           }) == HudPaintReason::Cursor);
+}
+
+TEST_CASE("HUD routine refreshes: skipped while nothing changed, never for more than a second") {
+    using namespace std::chrono_literals;
+    CHECK(app::hud_deadline_paints(true, 0ms));
+    CHECK_FALSE(app::hud_deadline_paints(false, 0ms));
+    CHECK_FALSE(app::hud_deadline_paints(false, 999ms));
+    CHECK(app::hud_deadline_paints(false, app::kMaxHudIdle));
+}
+
+TEST_CASE("HUD refresh meter: the last whole seconds' rates, per second and per paint") {
+    using namespace std::chrono_literals;
+    using Clock = app::HudRefreshMeter::Clock;
+    app::HudRefreshMeter meter;
+    const auto t0 = Clock::time_point{} + 100s;
+    CHECK(meter.rates(t0).seconds == 0.0f);
+    CHECK(app::hud_rates_text(meter.rates(t0)).front() == "no HUD frames counted yet");
+    // Two whole seconds of 10 frames: 4 painted (2 routine with 3 Lua windows drawn and 7 kept, 1 input, 1 routine
+    // for other windows), 6 routine refreshes skipped with the cached HUD shown.
+    for (int s = 0; s < 2; ++s)
+        for (int f = 0; f < 10; ++f) {
+            app::HudFrameSample x;
+            x.painted = f < 4;
+            x.reused = !x.painted;
+            x.reason = f == 2 ? HudPaintReason::Input : HudPaintReason::Deadline;
+            x.routine = f != 2;
+            x.cause = f < 2 ? app::HudRoutineCause::LuaWindows
+                    : f == 3 ? app::HudRoutineCause::OtherWindows : app::HudRoutineCause::Skipped;
+            if (x.painted) x.lua_drawn = 3, x.lua_kept = 7, x.other_drawn = 1;
+            meter.add(x, t0 + std::chrono::seconds(s) + std::chrono::milliseconds(f * 90));
+        }
+    const auto r = meter.rates(t0 + 2s + 10ms); // (the running second does not count)
+    CHECK(r.seconds == 2.0f);
+    CHECK(r.frames == doctest::Approx(10.0f));
+    CHECK(r.paints == doctest::Approx(4.0f));
+    CHECK(r.reused == doctest::Approx(6.0f));
+    CHECK(r.routine == doctest::Approx(9.0f));
+    CHECK(r.by_cause[static_cast<std::size_t>(app::HudRoutineCause::Skipped)] == doctest::Approx(6.0f));
+    CHECK(r.by_cause[static_cast<std::size_t>(app::HudRoutineCause::LuaWindows)] == doctest::Approx(2.0f));
+    CHECK(r.by_reason[static_cast<std::size_t>(HudPaintReason::Input)] == doctest::Approx(1.0f));
+    CHECK(r.lua_drawn == doctest::Approx(3.0f));
+    CHECK(r.lua_kept == doctest::Approx(7.0f));
+    CHECK(r.other_drawn == doctest::Approx(1.0f));
+    const auto text = app::hud_rates_text(r);
+    REQUIRE(text.size() == 4);
+    CHECK(text[1] == "routine refreshes 9.0/s, 6.0 skipped (67%); painted for a Lua window's inputs 2.0/s, "
+                     "other windows 1.0/s");
+    CHECK(text[2] == "other paints: input 1.0/s");
+    CHECK(text[3] == "per paint: Lua windows 3.0 drawn, 7.0 kept (70% kept); other windows 1.0 drawn, 0.0 kept");
+    // Seconds older than kSeconds drop out.
+    CHECK(meter.rates(t0 + 10s).seconds == 0.0f);
+}
+
+TEST_CASE("HUD window tally: each other window's paints by name, including one missing from the last paint") {
+    using namespace std::chrono_literals;
+    using Clock = app::HudWindowTally::Clock;
+    app::HudWindowTally tally;
+    const auto t0 = Clock::time_point{} + 100s;
+    CHECK(app::hud_window_tally_text(tally.totals(t0)).empty());
+    // 10 paints: a plugin's window drawn on every one, a stock window on 3, a kept one on 6.
+    for (int f = 0; f < 10; ++f) {
+        const auto at = t0 + std::chrono::milliseconds(f * 90);
+        tally.paint(at);
+        tally.add("E3 PlayerInfo Hud", false, at);
+        if (f % 3 == 0 && f < 9) tally.add("Player", false, at);
+        if (f < 6) tally.add("E3 Party Hud", true, at);
+    }
+    const auto totals = tally.totals(t0 + 1s + 10ms);
+    CHECK(totals.paints == 10);
+    CHECK(totals.windows.at("Player").drawn == 3);
+    CHECK(app::hud_window_tally_text(totals) ==
+          "other windows over 10 paints: E3 Party Hud drawn 0, kept 6, E3 PlayerInfo Hud drawn 10, Player drawn 3");
+    CHECK(tally.totals(t0 + 10s).paints == 0);
+}
+
+TEST_CASE("HUD kept windows: only on a routine refresh after a routine one") {
+    CHECK(app::hud_replay_allowed(HudPaintReason::Deadline, HudPaintReason::Deadline));
+    for (auto other : {HudPaintReason::FreeRunning, HudPaintReason::Cache, HudPaintReason::Window,
+                       HudPaintReason::Cursor, HudPaintReason::Input, HudPaintReason::GameRequest}) {
+        CHECK_FALSE(app::hud_replay_allowed(other, HudPaintReason::Deadline));
+        CHECK_FALSE(app::hud_replay_allowed(HudPaintReason::Deadline, other)); // the repaint after an input's
+    }
 }
 
 namespace {

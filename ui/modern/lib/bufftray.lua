@@ -137,7 +137,7 @@ end
 
 local live, liveWithPresentation = {}, {}
 function tray.LiveItems(window, modernCounters)
-  local frame = ui.GetFrameCount()
+  local frame = ui.MemoFrame()
   local sources = modernCounters and liveWithPresentation or live
   local otherSources = modernCounters and live or liveWithPresentation
   local source = sources[window]
@@ -879,7 +879,7 @@ function tray.Register(name, window)
   local demoConfig
   local movedX, movedY -- a fixed-anchor tray's offsets while it is dragged, saved once the mouse is let go
   local function collect()
-    local now = ui.GetFrameCount()
+    local now = ui.MemoFrame()
     if now == frame then return end
     frame = now
     local scale = hud.WindowScale(window)

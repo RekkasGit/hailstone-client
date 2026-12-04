@@ -30,9 +30,13 @@
 #include "core/frame_sections.h"
 #include "core/log.h"
 #include "core/lua_keep.h"
+#include "core/ui_revision.h"
 #include "ui/layout_profile.h"
 #include "ui/ui_textures.h"
 #include "ui/settings_revision.h"
+#include "ui/texture_ids.h"
+#include "ui/lua/paint_tracking.h"
+#include "ui/lua/window_replay.h"
 
 namespace hailstone::ui::lua {
 
@@ -80,6 +84,7 @@ struct Window {
     bool managed_frame_settings = false;
     std::string error;        // with no file (registered outside its folder's loading): its error, shown on its own
     const char* section = nullptr; // its name in the frame's timed sections (core/frame_sections.h)
+    PaintRecord paint; // what its last live draw read and began, for a cached HUD (window_replay.h)
 };
 
 using Clock = std::chrono::steady_clock;
@@ -161,8 +166,38 @@ struct LuaUi::Impl {
     bool window_coverage_dirty = true;
     std::map<std::string, managed_frame::Descriptor, std::less<>> managed_frames;
     std::uint64_t managed_frame_revision = 0;
+    // Their registrations changed: managed_frame_revision's readers draw again (window_replay.h).
+    void managed_frames_moved() {
+        ++managed_frame_revision;
+        core::ui_revision::bump(core::ui_revision::Source::Ui);
+    }
     std::array<std::optional<managed_frame::Rect>, kBuiltinManagedFrames.size()> managed_builtin_rects;
     std::uint64_t managed_frame_stamp = 0;
+    // The cached HUD's kept windows (window_replay.h), set each frame by set_paint_cache.
+    bool paint_cache = false, replay_allowed = false;
+    std::map<std::string, std::uint64_t, std::less<>> script_revisions; // a folder's callbacks ran (its state moved)
+    int paint_first = 0, paint_last = 0; // the Lua windows' ImGui window range on the last drawn frame
+    bool foreign_content = true;         // something else drawn on it (other_hud_windows)
+    std::vector<HudOtherWindow> other_windows; // the non-Lua ImGui windows on it
+    bool replayed = false;               // a window was kept on it
+    AtlasSignature replay_atlas;         // the font atlas as its windows were kept
+    bool replay_stale = false;           // the atlas changed under a kept window: repaint at once, every window live
+    LuaUi::PaintStats paint_stats;
+    std::function<void(std::string_view)> kept_listener; // set_kept_listener
+    // A kept window published its managed frames' rects when it last drew: they stay fresh while it is kept.
+    void restamp_managed_rects(std::string_view window) {
+        for (auto& rect : managed_builtin_rects)
+            if (rect && rect->window == window) rect->frame = managed_frame_stamp;
+        for (auto& [key, frame] : managed_frames)
+            if (frame.rect && frame.rect->window == window) frame.rect->frame = managed_frame_stamp;
+    }
+    PaintRevisions revisions_for(std::string_view tag) const {
+        using core::ui_revision::Source;
+        PaintRevisions r{core::ui_revision::get(Source::Game), core::ui_revision::get(Source::Motion),
+                         core::ui_revision::get(Source::Ui), 0};
+        if (auto it = script_revisions.find(tag); it != script_revisions.end()) r.script = it->second;
+        return r;
+    }
     std::string running_file, running_tag; // the script loading or the window drawing (ui.window's file)
     std::string drawing_tag; // the tag of the layer drawing (ui.base_window)
     std::shared_ptr<void> callback_lifetime=std::make_shared<int>(0);
@@ -373,6 +408,7 @@ struct LuaUi::Impl {
         return write_file_atomic(file, settings_text(values));
     }
     void load_settings() {
+        core::ui_revision::bump(core::ui_revision::Source::Ui); // every setting may have changed (window_replay.h)
         settings = read_settings(settings_file);
         plugin_settings.clear();
         bump_settings_revision();
@@ -461,6 +497,7 @@ struct LuaUi::Impl {
             (key.size() > kPluginSettingKey || value.size() > kPluginSettingValue)) return false;
         const std::string* now = get_setting(key);
         if (now && *now == value) return true;
+        core::ui_revision::bump(core::ui_revision::Source::Ui); // the windows reading it draw again (window_replay.h)
         if (per_character(key)) {
             // A quest's flag at its default (not tracked, expanded, on Objectives) is dropped, not written: these
             // keys never fall back to the shared file, so a missing one reads as the default, and the file does
@@ -579,7 +616,7 @@ struct LuaUi::Impl {
         callback_generations[s.file]=std::make_shared<int>(0);
         maintain_callbacks();
         if (std::erase_if(managed_frames, [&](const auto& entry) { return entry.second.source == s.file; }))
-            ++managed_frame_revision;
+            managed_frames_moved();
         // Drop the windows this file registered before; the reloaded script registers them again.
         for (std::size_t i = 0; i < windows.size();) {
             if (windows[i].file == s.file) {
@@ -609,7 +646,7 @@ struct LuaUi::Impl {
         }
         if (status != LUA_OK) {
             if (std::erase_if(managed_frames, [&](const auto& entry) { return entry.second.source == s.file; }))
-                ++managed_frame_revision;
+                managed_frames_moved();
             report(s, lua_tostring(L, -1));
             lua_pop(L, 1);
         }
@@ -671,7 +708,7 @@ struct LuaUi::Impl {
     void unload_file(const std::string& file) {
         callback_generations.erase(file);
         if (std::erase_if(managed_frames, [&](const auto& entry) { return entry.second.source == file; }))
-            ++managed_frame_revision;
+            managed_frames_moved();
         for (std::size_t i = 0; i < windows.size();) {
             if (windows[i].file == file) {
                 erase_window(i);
@@ -957,7 +994,7 @@ int lua_managed_frame_register(lua_State* L) {
             auto key = frame.key;
             registered = ui.managed_frames.emplace(std::move(key), std::move(frame)).second;
         });
-        if (registered) ++ui.managed_frame_revision;
+        if (registered) ui.managed_frames_moved();
         return registered;
     }());
     return 1;
@@ -971,7 +1008,7 @@ int lua_managed_frame_unregister(lua_State* L) {
     if (!id.empty() && !owner.empty() && ui.folder_dir(owner)) {
         core::cxx_guard(L, [&] { removed = ui.managed_frames.erase(managed_frame::key(owner, id)) != 0; });
     }
-    if (removed) ++ui.managed_frame_revision;
+    if (removed) ui.managed_frames_moved();
     lua_pushboolean(L, removed);
     return 1;
 }
@@ -1123,7 +1160,10 @@ int lua_managed_frame_publish_rect(lua_State* L) {
         const auto [x, y, w, h] = rect.xywh;
         if (w <= 0 || h <= 0 || !std::isfinite(x + w) || !std::isfinite(y + h)) return false;
         rect.frame = LuaUi::Impl::of(L).managed_frame_stamp;
-        *slot = rect;
+        rect.window = g_drawing;
+        // Readers anchored to it draw again when it moved (window_replay.h).
+        if (!*slot || (*slot)->xywh != rect.xywh) core::ui_revision::bump(core::ui_revision::Source::Ui);
+        *slot = std::move(rect);
         return true;
     }());
     return 1;
@@ -2318,6 +2358,7 @@ LuaUi::LuaUi(fs::path scripts, fs::path settings, std::vector<fs::path> approved
         lua_pushcfunction(L, fn);
         lua_setfield(L, -2, name);
     }
+    paint::track_ui_state(L); // what each window's draw reads (paint_tracking.h); hs is tracked by its registrar
     lua_getglobal(L, "ui");
     m.ui_ref = luaL_ref(L, LUA_REGISTRYINDEX);
     lua_pop(L, 1);
@@ -2369,6 +2410,7 @@ void LuaUi::set_character_settings(const fs::path& file) {
     m.save_settings_now();
     m.character_file = file;
     m.character_settings = file.empty() ? Impl::Settings{} : Impl::read_settings(file);
+    core::ui_revision::bump(core::ui_revision::Source::Ui); // (window_replay.h)
     m.plugin_settings.clear(); // (counted again)
     bump_settings_revision();
 }
@@ -2383,6 +2425,7 @@ void LuaUi::copy_character_layout(const fs::path& from) {
         for (auto& [k, v] : Impl::read_settings(from))
             if (layout_setting(Impl::plugin_key_rest(k))) copied[k] = std::move(v);
     m.character_settings = std::move(copied);
+    core::ui_revision::bump(core::ui_revision::Source::Ui);
     m.plugin_settings.clear(); // (counted again)
     m.character_dirty = true;
     bump_settings_revision();
@@ -2409,6 +2452,7 @@ bool LuaUi::apply_layout_profile_settings(std::string_view snapshot) {
         if (layout_profile_setting(key) && Impl::storable(key, value)) updated[key] = std::move(value);
     if (!write_file_atomic(m.character_file, Impl::settings_text(updated))) return false;
     m.character_settings = std::move(updated);
+    core::ui_revision::bump(core::ui_revision::Source::Ui);
     m.character_dirty = false;
     bump_settings_revision();
     return true;
@@ -2444,7 +2488,7 @@ void LuaUi::set_limits_for_test(std::size_t memory, std::chrono::milliseconds pa
 
 std::string_view LuaUi::drawing_window() { return g_drawing; }
 std::string_view LuaUi::caller_tag() { return g_caller_tag; }
-void LuaUi::managed_frames_changed(lua_State* L) { ++Impl::of(L).managed_frame_revision; }
+void LuaUi::managed_frames_changed(lua_State* L) { Impl::of(L).managed_frames_moved(); }
 bool LuaUi::matches_managed_frame(lua_State* L, std::string_view key, std::string_view owner, std::string_view id) {
     const auto& frames = Impl::of(L).managed_frames;
     const auto frame = frames.find(key);
@@ -2502,6 +2546,8 @@ std::optional<LuaUi::CallbackOwner> LuaUi::callback_owner(lua_State* L) {
             Impl::Acting acting(*host,tag);
             status=lua_pcall(state,args,results,0);
         }
+        // Its folder's state may have changed: that folder's windows draw again (window_replay.h).
+        ++host->script_revisions[tag];
         if(status==LUA_OK)return Call::kRan;
         // The budget hook records the cutoff itself: the raised text can carry a source location, and the clock at
         // this point cannot tell a callback stopped at the frame's end from one that used up a budget of its own.
@@ -2586,6 +2632,61 @@ std::string LuaUi::run_for_test(std::string_view tag_view, const std::string& co
     return out;
 }
 
+void LuaUi::set_paint_cache(bool cache, bool replay) {
+    Impl& m = *impl_;
+    if (!cache && m.paint_cache) invalidate_paint();
+    m.paint_cache = cache;
+    m.replay_allowed = cache && replay;
+}
+
+LuaUi::PaintNeed LuaUi::paint_need(std::chrono::steady_clock::time_point now) const {
+    const Impl& m = *impl_;
+    if (!m.paint_cache) return PaintNeed::NotCached;
+    if (m.replay_stale) return PaintNeed::ReplayStale;
+    if (m.foreign_content) return PaintNeed::OtherWindows;
+    for (std::size_t i = 0; i < m.windows.size(); ++i) {
+        const Window& w = m.windows[i];
+        if (!w.enabled || w.failed || (i < m.window_coverage.size() && m.window_coverage[i])) continue;
+        if (paint_inputs_changed(w.paint, m.revisions_for(w.tag), now, PaintScope::WholeHud)) return PaintNeed::LuaWindows;
+    }
+    return PaintNeed::None;
+}
+
+bool LuaUi::paint_needed(std::chrono::steady_clock::time_point now) const { return paint_need(now) != PaintNeed::None; }
+
+const std::vector<HudOtherWindow>& LuaUi::other_windows() const { return impl_->other_windows; }
+
+void LuaUi::after_render() {
+    Impl& m = *impl_;
+    if (!m.paint_cache) {
+        m.foreign_content = true;
+        m.other_windows.clear();
+        return;
+    }
+    m.foreign_content = other_hud_windows(m.paint_first, m.paint_last, m.other_windows);
+    if (m.replayed && !(atlas_signature() == m.replay_atlas)) m.replay_stale = true;
+}
+
+bool LuaUi::replay_stale() const { return impl_->replay_stale; }
+
+void LuaUi::invalidate_paint() {
+    for (Window& w : impl_->windows) w.paint.recorded = w.paint.captured = false;
+    impl_->foreign_content = true;
+}
+
+LuaUi::PaintStats LuaUi::paint_stats() const { return impl_->paint_stats; }
+
+void LuaUi::set_kept_listener(std::function<void(std::string_view)> listener) {
+    impl_->kept_listener = std::move(listener);
+}
+
+std::vector<std::pair<std::string, std::string>> LuaUi::volatile_windows() const {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (const Window& w : impl_->windows)
+        if (w.enabled && !w.failed && !w.paint.volatile_call.empty()) out.emplace_back(w.name, w.paint.volatile_call);
+    return out;
+}
+
 void LuaUi::add_ui_api(const Registrar& r) {
     lua_State* L = impl_->L;
     lua_rawgeti(L, LUA_REGISTRYINDEX, impl_->host_api_ref);
@@ -2612,7 +2713,7 @@ void LuaUi::set_folders(std::vector<Folder> folders) {
             impl_->callback_generations.erase("@owner:"+old.tag);
             for(const auto& script:impl_->scripts)if(script.tag==old.tag)impl_->callback_generations.erase(script.file);
             if (std::erase_if(impl_->managed_frames, [&](const auto& entry) { return entry.second.owner == old.tag; }))
-                ++impl_->managed_frame_revision;
+                impl_->managed_frames_moved();
         }
     }
     impl_->folders = std::move(folders);
@@ -2623,7 +2724,7 @@ void LuaUi::set_folders(std::vector<Folder> folders) {
 
 void LuaUi::frame(bool draw) {
     Impl& m = *impl_;
-    ++m.managed_frame_stamp;
+    ++m.managed_frame_stamp; // (a kept window's managed rects are stamped again as it is kept: restamp_managed_rects)
     lua_State* L = m.L;
     core::frame_sections::Lap lap;
     core::lua_scratch_new_generation(); // (no Lua runs here: a scratch box still held was left by a raise)
@@ -2639,9 +2740,43 @@ void LuaUi::frame(bool draw) {
     if (draw && m.show_control) m.draw_control();
     // Each name's top layer draws (Window); by index, since a draw function can add windows.
     if (draw) m.refresh_window_coverage();
+    // A cached HUD records what each window reads; a refresh with nothing it read changed keeps its last drawing
+    // (window_replay.h, docs/dev-ui.md "UI refresh rate").
+    const bool caching = draw && m.paint_cache;
+    const bool replaying = caching && m.replay_allowed && !m.replay_stale;
+    const Clock::time_point paint_now = Clock::now();
+    const std::uint64_t texture_removals = texture_id_removals();
+    if (draw) {
+        m.replay_stale = false;
+        m.replayed = false;
+        m.paint_stats = {};
+        m.paint_first = ImGui::GetCurrentContext() ? GImGui->WindowsActiveCount : 0;
+        m.replay_atlas = atlas_signature();
+        if (replaying) {
+            // A live window's new glyphs must not take the space of a kept window's.
+            int oldest = -1;
+            for (const Window& w : m.windows)
+                if (w.paint.captured && (oldest < 0 || w.paint.font_frame < oldest)) oldest = w.paint.font_frame;
+            if (oldest >= 0) keep_font_bakes(oldest);
+        }
+    }
     for (std::size_t i = 0; draw && i < m.windows.size(); ++i) {
         Window& w = m.windows[i];
         if (!w.enabled || w.failed || (i < m.window_coverage.size() && m.window_coverage[i])) continue;
+        const PaintRevisions paint_before = m.revisions_for(w.tag);
+        if (replaying && !paint_inputs_changed(w.paint, paint_before, paint_now) &&
+            can_replay(w.paint, texture_removals) && replay(w.paint)) {
+            m.replayed = true;
+            ++m.paint_stats.kept;
+            m.restamp_managed_rects(w.name);
+            if (m.kept_listener) m.kept_listener(w.name);
+            static constexpr const char* kKept = "Lua windows kept"; // one address (names match by it)
+            lap.mark(kKept);
+            continue;
+        }
+        const int paint_first_order = caching ? begin_live_draw() : 0;
+        std::optional<paint::Recording> recording;
+        if (caching) recording.emplace();
         ImGuiErrorRecoveryState state;
         ImGui::ErrorRecoveryStoreState(&state);
         const std::size_t begun = windows_begun();
@@ -2667,6 +2802,10 @@ void LuaUi::frame(bool draw) {
         ImGui::ErrorRecoveryTryToRecoverState(&state);
         end_script_windows(begun);
         Window& drawn = m.windows[i];
+        if (caching) end_live_draw(drawn.paint, paint_first_order, *recording, status == LUA_OK, paint_before, paint_now);
+        else drawn.paint.recorded = drawn.paint.captured = false;
+        recording.reset();
+        ++m.paint_stats.live;
         if (status != LUA_OK) {
             m.report_window(drawn, lua_tostring(L, -1)); // stays off until the script is fixed and reloads
             lua_pop(L, 1);
@@ -2685,6 +2824,7 @@ void LuaUi::frame(bool draw) {
         lap.mark(drawn.section);
         core::frame_sections::add_bytes(drawn.section, m.allocated - allocated_before);
     }
+    if (draw) m.paint_last = ImGui::GetCurrentContext() ? GImGui->WindowsActiveCount : 0;
     if (draw) m.draw_errors();
     m.save_settings_if_due();
     lap.mark("Lua errors, settings");

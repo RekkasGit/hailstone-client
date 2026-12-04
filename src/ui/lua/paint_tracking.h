@@ -1,0 +1,72 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <string_view>
+
+struct lua_State;
+
+// What a Lua window's draw read, recorded while it draws, so that a cached HUD can redraw only the windows whose
+// inputs changed (ui/lua/window_replay.h, docs/dev-ui.md "UI refresh rate").
+//
+// The functions the scripts call are wrapped once, when they are registered: a wrapped call adds its class to the
+// mask of the window drawing. Anything not classified is Volatile: a window that calls it draws on every HUD refresh,
+// as every window did before.
+namespace hailstone::ui::lua::paint {
+
+using Classes = std::uint8_t;
+inline constexpr Classes kPure = 0;     // draws or reads nothing that changes without input (ImGui's layout calls)
+inline constexpr Classes kGame = 1;     // game or UI state that changes only through core::ui_revision's sources
+inline constexpr Classes kMotion = 2;   // also positions (a distance, a location label)
+inline constexpr Classes kVolatile = 4; // time, input state, animation, or not classified: draws on every refresh
+inline constexpr Classes kEffect = 8;   // acts (a click, an option): Volatile, and bumps the Ui revision
+// Keeps a frame-stamped protocol with other windows or the client (ui.GetFrameCount, hs.ReplaceWindow: "drawn within
+// the last frames"). Such a window cannot be kept while others draw, but a refresh the whole HUD skips is fine: the
+// ImGui and UI frame counters stand still with it.
+inline constexpr Classes kFrame = 16;
+
+// The windows' classes so far this draw. Recording is on only around a window's draw (Recording).
+Classes current();
+// For a C++ function whose answer depends on the moment only some of the time (an item's recast while it runs).
+void note(Classes classes);
+
+class Recording {
+public:
+    Recording();
+    ~Recording();
+    Recording(const Recording&) = delete;
+    Recording& operator=(const Recording&) = delete;
+    Classes classes() const;
+    // The name of the first call that made the draw Volatile or an Effect (empty: none), for /perf and the tests.
+    const std::string& first_volatile() const;
+
+private:
+    Classes saved_;
+    bool was_on_;
+};
+
+// The frame's ImGui window count as the window's draw began (-1: none drawing). A ui.Begin or ui.BeginChild of an
+// ImGui window first begun before it (another window's, appended to) makes the draw Volatile: a kept window's draw
+// list would hold the other's content, or lose its own.
+void set_begin_floor(int first_order);
+void note_window_begun(int begin_order);
+
+// Classifies one name. Paths are the table's prefix and the key ("Item", "UI.inventory.Item", "gamepad.down").
+using Classifier = std::function<Classes(std::string_view path)>;
+
+// Wraps the functions of the table at `index`, and of its sub-tables down to `depth` levels, by `classify`; a value
+// classified kPure stays as it is. A function met twice (the hs.UI facade's aliases) gets the same wrapper; one
+// already wrapped is left. Wrappers keep the original's upvalues: they call it.
+void track_table(lua_State* L, int index, const Classifier& classify, int depth = 2);
+
+// The Lua UI state's own tables: the ImGui bindings (the global `ui`, lua_imgui.cpp and LuaUi's additions) by name,
+// and os.clock / os.time / os.date and math.random (Volatile).
+Classes classify_ui_binding(std::string_view name);
+void track_ui_state(lua_State* L);
+
+// The function a wrapper calls (the value itself when it is not one), at the top of the stack.
+void push_unwrapped(lua_State* L, int index);
+bool is_tracked(lua_State* L, int index);
+
+} // namespace hailstone::ui::lua::paint

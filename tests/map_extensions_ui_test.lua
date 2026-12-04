@@ -121,7 +121,7 @@ local function rig(pack)
  ui={Mouse={Left=0,Right=1},ButtonFlags={EnableNav=1},StyleVar={FramePadding=1,ItemSpacing=2},WindowFlags={AlwaysAutoResize=1,NoSavedSettings=2},
   Cond={Always=1,Appearing=2},InputTextFlags={EnterReturnsTrue=1,AutoSelectAll=2}}
  ui.window=function(name,body)s.windows[name]=body end
- ui.GetFrameCount=function()return s.frame end;ui.GetTime=function()return s.time end
+ ui.GetFrameCount=function()return s.frame end;ui.MemoFrame=ui.GetFrameCount;ui.GetTime=function()return s.time end
  ui.GetSetting=function(key,fallback)return s.settings[key]or fallback or""end
  ui.SetSetting=function(key,value)s.settings[key]=tostring(value);s.writes[#s.writes+1]={key,value};return true end
  ui.GetCursorScreenPos=function()return s.x,s.y end;ui.SetCursorScreenPos=function(x,y)s.x,s.y=x,y end
