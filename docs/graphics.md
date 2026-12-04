@@ -1321,7 +1321,22 @@ planet, ray-marched (`render/cloud_renderer.h`, `shaders/clouds.comp`), replacin
    within a second. Snow turns the wind on at those times instead.
 
 Each strike plays thunder1 or thunder2 (sounds 0x8f, 0x90) at random with the flash, a second strike the other one.
-The fades count game updates and continue when the window skips drawing. The fog band is not applied.
+The fades count game updates and continue when the window skips drawing.
+
+The fog band (classic lighting; `game::SceneFog::set_weather_fog`), as `ApplyWeatherState` @0x5a9700 moves it:
+
+- Its first fade-in step takes a 64th of the way from CDisplay's stored fog start and end (+0x134, +0x138) to 100
+  and 1000; each step moves them in by that much, no closer than 100 and 1000. A fog already inside them stays.
+- The fade out moves them back by the same step, 43 times. When it ends bRain (+0x158) is cleared, and the next
+  frame's `CDisplay_ApplyWeatherFog` puts the zone's own fog back.
+- While bRain is set the per-frame fog keeps the stored distances, and SetFog does not pull the far end in by the
+  fade margin.
+- A lightning strike's frame lights the scene white, its fog colour no darker than the player's light level
+  (`CDisplay_UpdateSkyWeatherAndFog`).
+- The modern lighting keeps the zone's fog and has its own storm haze and lightning (Haze, Lightning).
+
+bRainScreen (+0x159) is set once a weather has faded in, and cleared when its fade out ends. While it is set, the
+legacy particle switches of day/night mode 2 are on as at night (`CDisplay_UpdateDayNightSwitch` @0x488030).
 A zero-intensity packet clears the current weather, so a generic EQEmu clear also fades out snow.
 
 This is a deliberate change to RoF2 (a fixed bug), in `game::Weather::update`. Weather_StartEffect @0x5a9cf0 fades
