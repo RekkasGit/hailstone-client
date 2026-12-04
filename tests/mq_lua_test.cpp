@@ -1972,6 +1972,41 @@ print(string.format('heap %s %d %d %d', MODE, npcs, math.floor(early), math.floo
     }
 }
 
+TEST_CASE("MQ Lua: a for loop's variable may be assigned, as in LuaJIT and Lua 5.4, without changing the loop") {
+    Host h;
+    // lazbis: 'for itemName in split(item, '/') do ... itemName = nameAndID[2]' (Lua 5.5 made the name read-only).
+    h.write("loops.lua", R"(
+local out = ''
+for part in ('a|1/b|2/c'):gmatch('[^/]+') do
+    if part:find('|', 1, true) then part = part:sub(1, 1):upper() end
+    out = out .. part
+end
+print('gmatch', out)
+local n = 0
+for k, v in pairs({x = 1, y = 2, z = 3}) do k = nil; v = 0; n = n + 1 end
+print('pairs', n)
+local sum, steps = 0, 0
+for i = 1, 3 do i = i * 10; sum = sum + i; steps = steps + 1 end
+print('numeric', sum, steps)
+for f = 0.5, 1.5, 0.5 do f = -1; steps = steps + 1 end
+print('float', steps)
+local fns = {}
+for i = 1, 3 do fns[i] = function() return i end; i = i + 100 end
+print('closures', fns[1](), fns[2](), fns[3]())
+local seen = {}
+for _, word in ipairs({'p', 'q'}) do seen[#seen + 1] = function() return word end end
+print('captured', seen[1](), seen[2]())
+)");
+    REQUIRE(h.scripts->run("loops", {}));
+    h.pulses(1);
+    CHECK(h.printed_line("gmatch ABc"));
+    CHECK(h.printed_line("pairs 3"));
+    CHECK(h.printed_line("numeric 60 3"));
+    CHECK(h.printed_line("float 6"));
+    CHECK(h.printed_line("closures 101 102 103")); // each iteration's own copy, as Lua 5.4's
+    CHECK(h.printed_line("captured p q"));
+}
+
 TEST_CASE("MQ Lua: every script keeps its settings in a folder of its own") {
     Host h(plugin::kCapRead | plugin::kCapCommands); // the player's scripts (an add-on's ceiling alike)
     fs::create_directories(h.config_dir);

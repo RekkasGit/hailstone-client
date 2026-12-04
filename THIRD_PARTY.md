@@ -23,7 +23,7 @@ separate library shipped beside the macOS binary, with its licence.
 | Font Awesome 4.7.0 (github.com/FortAwesome/Font-Awesome, tag v4.7.0, `fonts/fontawesome-webfont.ttf`), Font Awesome by Dave Gandy - http://fontawesome.io | SIL Open Font License 1.1 (`fonts/FontAwesome-OFL.txt`) | `fonts/fontawesome-webfont.ttf`, unchanged: icons merged into the "RobotoRegular" fonts |
 | TinySoundFont (github.com/schellingb/TinySoundFont, commit 853a0a1) | MIT | SoundFont synthesis of the XMI music (`src/audio/xmi_player.cpp`) with a General MIDI SoundFont |
 | stb_image (github.com/nothings/stb, commit 2c980bb) | public domain / MIT | JPEG pictures on the pre-game and loading screens (`src/assets/jpeg_read.cpp`) |
-| Lua 5.5.1 (`third_party/lua`; one change, see note) | MIT | the Lua UI's scripting (`src/ui/lua`) and the MQ-style scripts (`src/mq`) |
+| Lua 5.5.1 (`third_party/lua`; two changes, see note) | MIT | the Lua UI's scripting (`src/ui/lua`) and the MQ-style scripts (`src/mq`) |
 | SQLite 3.54.1 (sqlite.org, the amalgamation `sqlite-amalgamation-3540100.zip`) | public domain | the MQ-style scripts' databases (`require('lsqlite3')`, `src/mq/lua_mq_sqlite.cpp`) |
 | lsqlite3 0.9.6 (`third_party/lsqlite3`, from lua.sqlite.org, check-in fc2c936; changed, see note), copyright 2002-2016 Tiago Dionizio, Doug Currie | MIT | the MQ-style scripts' `require('lsqlite3')` |
 | Recast Navigation (github.com/recastnavigation/recastnavigation, tag v1.6.0) | zlib | navigation meshes and path queries (`src/nav`) |
@@ -40,8 +40,12 @@ separate library shipped beside the macOS binary, with its licence.
 
 Notes on the table:
 
-- **Lua**: the one change is marked "Hailstone" in `lstrlib.c`. A pattern match calls the function a state's registry
-  holds under `hailstone.match_check` every 65536 steps, so a match is held to the time limit of the code that runs it.
+- **Lua**: the two changes are marked "Hailstone".
+  - `lstrlib.c`: a pattern match calls the function a state's registry holds under `hailstone.match_check` every 65536
+    steps, so a match is held to the time limit of the code that runs it.
+  - `lparser.c` (`forbody`): the name a `for` loop declares is a local of its own, copied from the hidden control
+    variable at the start of each iteration, as in Lua 5.4 and LuaJIT. Lua 5.5 made it read-only; MacroQuest's scripts
+    assign to it. An assignment never changes the iteration.
 - **lsqlite3**: changed for the scripts' sandbox; the top of `lsqlite3.c` lists the changes, each marked "Hailstone:"
   where it is made (`sqlite3.open` through the host, `exec`'s callback in a protected call of its own, the functions
   that call Lua from inside SQLite removed). `lsqlite3_host.h` is Hailstone's.

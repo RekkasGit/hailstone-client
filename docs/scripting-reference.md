@@ -55,9 +55,9 @@ this page says so.
 - **`${...}` is expanded once, innermost first.** Text that comes out of a value is never parsed again, so a spawn
   named `${Me.Name}` stays that text. This is a deliberate difference from MQ (docs/plugins.md "MQ commands").
 - **Lua version.** Scripts, plugin windows and the UI packs run on Lua 5.5. Code written for 5.4 or older mostly runs
-  unchanged, but a `for` loop's variable is read-only (`for line in ... do line = line:sub(2) end` no longer
-  loads: copy it into a `local` first). `global` is a keyword for 5.5's global declarations, but it may still be
-  used as a name.
+  unchanged. A `for` loop's variable may be assigned, as in 5.4 and LuaJIT (`for line in ... do line = line:sub(2)
+  end`), though stock 5.5 made it read-only: Hailstone's Lua keeps it a copy, and assigning it never changes the loop
+  (THIRD_PARTY.md). `global` is a keyword for 5.5's global declarations, but it may still be used as a name.
 
 ## Capabilities
 
