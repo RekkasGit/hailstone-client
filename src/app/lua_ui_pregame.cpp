@@ -853,7 +853,7 @@ bool box_do(lua_State* L, ui::LoginView& v, std::string_view what, std::optional
             if (!set || v.box_launching || !ui::can_save_passwords(v)) return false;
             std::string pw = luaL_optstring(L, 3, "");
             b.new_username = luaL_checkstring(L, 2);
-            b.new_password = std::move(pw);
+            b.new_password = pw;
             core::wipe(pw);
             b.new_world = luaL_optstring(L, 4, "");
             b.new_character = luaL_optstring(L, 5, "");

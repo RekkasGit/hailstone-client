@@ -195,8 +195,9 @@ A pack's `ui.ini` holds:
 
 Scripts `dofile` paths relative to their UI's folder (`"lib/theme.lua"`). A new UI is a folder with a `ui.ini` and window scripts over the same `ui.*` and `hs.*` API; it may copy `lib/` from modern or gamepad.
 
-The pack's `dofile` reuses compiled code for frequently loaded Modern libraries (`kReusableLibraries` in
-`src/ui/lua/lua_host.cpp`). Every import still runs the file with fresh local state and returns its own results. An
+The pack's `dofile` and `hs.UI.interfaces.LoadBase` reuse compiled code for frequently loaded Modern libraries
+(`kReusableLibraries` in `src/ui/lua/lua_host.cpp`). Each approved base has its own cache in the active Lua state.
+Every import still runs the file with fresh local state and returns its own results. An
 import checks the resolved path and file contents for edits. A plugin's `dofile` uses its own folder lookup and
 globals as usual. The library is compiled once per edit inside a maker, `return function(_ENV) return function(...)
 <file> end end`, with Lua's public API alone; each import calls the maker with the globals, which makes a new closure
@@ -234,6 +235,9 @@ CONTRIBUTING.md link here.
   read when the API provides one, or pass retained storage to APIs such as [`hs.UI.chat.Windows(into)`](ui-api.md#chat-tabs-and-windows).
   Its next fill may overwrite the same records. Keep caches scoped to their owner and invalidate them when the owning
   window, character session or other source of the data changes.
+- For inventory slots, Modern's `lib/items.lua` offers `DrawInvSlot` for painting and `InvSlot` for callers that
+  need to keep the item they drew. The draw-only helper supplies its last record to
+  `hs.UI.inventory.Item(slot, bagSlot, into)`; the host refreshes the item and its live recast on every read.
 - When a window reads native data every frame, prefer native scalars, revision checks or caller-owned records. A native
   function that builds a fresh Lua table or pushes a long string on each call still adds collector work.
 
@@ -242,6 +246,9 @@ CONTRIBUTING.md link here.
 - Aim for zero avoidable allocations and minimal work on warmed frames with unchanged inputs, in Lua and C++, and for
   none at all in hidden callbacks. Keep visible idle draws close to their baseline.
 - Check visibility before building view data, and skip draw-only preparation for hidden windows.
+- A HUD whose size callback prepares only its own body can set `bodyOnlySize = true`. A derived UI that supplies
+  both the body and its dimensions can skip that callback. Visibility, input, menus and placement still work
+  independently of body preparation. An on-demand view of the original body calls its size callback first.
 - Cache labels and formatted text until their displayed values change. Reuse Lua records and draw options, and update
   static layout data only when its settings, contents or dimensions change.
 - Keep temporary tables, closures, repeated bridge calls and full-list copies out of per-frame loops. Clip long lists so
@@ -625,7 +632,8 @@ Testing: `test.tab.TaskWnd.TaskSubwindows=2`, `test.tab.TributeBenefitWnd=guild`
 Helpers: `lib/markets.lua` (coin chips; `M.Table`, a sortable, filterable table over a copy of a list child's rows) and `lib/markets_points.lua`.
 
 - **BazaarSearchWnd**: filters in a side column; results sortable by item, quantity, price, trader or a picked stat; double-click buys, right-click inspects (Alt+right-click previews), Alt+left-click inspects.
-- **BazaarWnd**, **BazaarConfirmationWnd**, **BarterWnd**, **BarterMerchantWnd**, **BarterSearchWnd**.
+- **BazaarWnd**: (a Hailstone extension) Ctrl+Shift+left-click an item icon to open Bazaar Search and look up its name with the default filters. The Trader's selection and price entry are preserved. The shortcut is available once the current search finishes.
+- **BazaarConfirmationWnd**, **BarterWnd**, **BarterMerchantWnd**, **BarterSearchWnd**.
 - **PointMerchantWnd** and **NewPointMerchantWnd**: right-click inspects, Alt+right-click previews, and Alt+left-click inspects too.
 - **MarketplaceWnd**: category tree, the shelf as grid, list or landing page, quantity, buy pages and 3D preview (`hs.ItemPreviewImage(w, h, "marketplace")`).
 - Mercenary windows: MMTW_MerchantWnd, MMGW_ManageWnd, MIW_InfoWnd.

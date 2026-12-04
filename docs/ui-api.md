@@ -535,6 +535,18 @@ needs a new major and an explicit migration.
 The API version is independent of the Hailstone release and the plugin SDK ABI, and describes host support, not a
 server's. Flat `hs` bindings use the same guarded closures as the namespaced methods.
 
+API 1.16 adds two packaged artwork reads, both returning a texture, its pixel width and height, or nil.
+`API.assets.InterfaceImage(relativeUiPath)` searches the calling folder, selected interface and approved bases.
+It checks the file's size and modification time on each request for editable artwork.
+`API.assets.InterfaceImageByHash("assets/<64 lowercase SHA-256 hex>.png")` checks the caller's decoded PNG on first use
+against the SHA-256 of its little-endian uint32 width and height followed by its top-first RGBA8 pixels and serves that immutable image from the bounded texture cache. A removed or reloaded owner loses
+its grant. Eviction requires the next caller to resolve and verify the image again. Acquire a current texture
+for every frame. A missing file, mismatched digest or undecodable raster returns nil.
+
+`API.inventory.CanReuseItemRecord(reader)` identifies the host's `Item` reader. A slot painter can opt into
+the third output-table argument when `CanReuseItemRecord(API.inventory.Item)` returns true.
+An overridden reader continues to receive its usual slot and bag arguments.
+
 API 1.15 adds, for the QoL tab's Buff Slot Details (docs/dev-ui.md "QoL tab"):
 
 - `hs.UI.spells.SlotLines(id [, known])` (flat `hs.SpellSlotLines`): `rev, stml`: the spell's effect slot lines alone,
@@ -788,6 +800,15 @@ fields).
 
 Limits: 128 registrations per VM, 16 per source, 16 per method. After 8 nested hooked calls, calls use the original
 method. Hooks do not cross independent script/plugin Lua states.
+
+## Trader item lookups
+
+UI API 1.17 adds `hs.UI.inventory.LookupTraderItem(slot)`, the same lookup as Ctrl+Shift+left-click in the Trader window.
+Pass a 0-based Trader slot index, matching the suffix in `BZR_BazaarSlot0`, `BZR_BazaarSlot1`, and so on.
+The call requires `actions`. It returns true when it opens Bazaar Search and submits the clicked item's name
+with the default filters. It returns false if Trader is closed, the slot has no current item, or a search is
+already running. Wait for `hs.UI.windows.ChildState("BazaarSearchWnd", "BZR_QueryButton")` to report enabled
+before reading the results in `BZR_ItemList` with `hs.UI.windows.ListInfo` and `hs.UI.windows.ListRow`.
 
 ## Adding a new client feature
 
