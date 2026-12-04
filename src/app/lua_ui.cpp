@@ -3880,7 +3880,11 @@ std::optional<ui::lua::paint::Classes> hs_read_classes(std::string_view binding)
         // screens stamp the UI frame, which a kept window's stamps follow (UiApi::window_kept,
         // ScreenReplacements::note).
         "WindowShown", "WindowTitle", "TabPage", "ReplaceWindow", "CursorAttachment", "LoginScreen",
-        "CharacterSelect", "ServerSelect", "CharacterCreate"};
+        "CharacterSelect", "ServerSelect", "CharacterCreate",
+        // The hot bars' own: a hot button on the cursor (picked up and dropped by a click, which repaints, or an hs
+        // call that acts; while one is held the HUD repaints every frame), the frame's range check (a flag for the
+        // window's own PageInfo calls), the bars' settings and key bindings (changed by an action or a command).
+        "HoldingButton", "HotBarCheckRange", "HotBarSetting", "HotbarBindings"};
     for (std::string_view name : kOtherReads)
         if (binding == name) return static_cast<Classes>(kGame | kAreaOther);
     static constexpr std::string_view kGameReads[] = {
@@ -3916,7 +3920,10 @@ std::optional<ui::lua::paint::Classes> hs_read_classes(std::string_view binding)
         "Label", "WindowText", "ChildState", "ListInfo", "ListRow", "WindowList", "ChildColor", "ChildTooltip",
         "ComboInfo", "ChildRect", "WindowClient",
         // Volatile when it is an animation the UI draws (push_art).
-        "ChildArt"};
+        "ChildArt",
+        // A hot button: a spell's range to the target moves with either; Volatile while its cool-down runs or for a
+        // Lua social, whose face and run state are its script's (hot_button_info, the hot bar window's hot_button).
+        "HotButton", "HotButtonFace", "HotButtonState", "HotButtonChecked", "HotButtonInfo", "HotButtonPageInfo"};
     for (std::string_view name : kGameReads)
         if (binding == name) return ui::lua::paint::kGame;
     for (std::string_view name : kMotionReads)

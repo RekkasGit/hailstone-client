@@ -27,6 +27,7 @@
 #include "app/lua_ui_hotbar.h"
 #include "app/ui_input.h"
 #include "ui/ui_ini.h"
+#include "ui/lua/paint_tracking.h"
 #include "game/hot_button_menu.h"
 #include "game/hot_button_sets.h"
 #include "net/market_packets.h"
@@ -1031,14 +1032,20 @@ public:
             if (auto look = g_cast_spell_window ? g_cast_spell_window->gem_look(host, b.slot) : std::nullopt) {
                 info.gem_tint = look->first;
                 info.cool_down = look->second;
-                if (info.cool_down) info.cool_down_left = g_cast_spell_window->gem_cool_down_left(b.slot);
+                if (info.cool_down) {
+                    info.cool_down_left = g_cast_spell_window->gem_cool_down_left(b.slot);
+                    ui::lua::paint::note(ui::lua::paint::kVolatile, "hot button cool-down");
+                }
             }
             return info;
         }
         game::HotButtonDisplay& d = displays_[static_cast<std::size_t>(n - 1)];
         info.checked = info.checked || d.checked; // the pet window's check (hot_button_info) or the button's own
         info.cool_down = d.cool_down.overlay_fraction(now);
-        if (info.cool_down) info.cool_down_left = d.cool_down.left(now);
+        if (info.cool_down) {
+            info.cool_down_left = d.cool_down.left(now);
+            ui::lua::paint::note(ui::lua::paint::kVolatile, "hot button cool-down"); // (it moves with the clock)
+        }
         return info;
     }
 
@@ -1160,6 +1167,7 @@ HotButtonInfo hot_button_info(UiHost& host, const game::HotButton& b, std::strin
         const game::Social& s = host.hot_buttons->social(b.slot);
         info.color = social_text_color(s.color);
         if (s.is_lua() && host.scripts) {
+            ui::lua::paint::note(ui::lua::paint::kVolatile, "Lua social face"); // (its script's, any time)
             info.lua = true;
             info.running = host.scripts->button_running(b.slot);
             const mq::ButtonFace* face = evaluate_face ? &host.scripts->button_face(b.slot, s.name, s.lua) : nullptr;

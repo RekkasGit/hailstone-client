@@ -18,6 +18,7 @@
 
 #include "app/lua_ui.h"
 #include "core/ui_revision.h"
+#include "game/hotbuttons.h"
 #include "scratch_dir.h"
 #include "ui/lua/lua_host.h"
 #include "ui/lua/paint_tracking.h"
@@ -493,12 +494,15 @@ TEST_CASE("Kept windows: the shipped packs' kept windows match a live draw of th
         host.game = &rig.game;
         host.conn = &rig.conn;
         host.in_game = host.ui_ready = true;
+        game::HotButtonStore hot_buttons; // (the hot bars draw their buttons: empty ones)
+        host.hot_buttons = &hot_buttons;
         app::UiApi api(host);
         ui::lua::LuaUi lua(scripts, scratch.path() / "ui.txt");
         lua.add_ui_api([&](lua_State* L) { api.register_functions(L); });
         lua.set_kept_listener([&](std::string_view window) { api.window_kept(window); });
         api.load_layout(scratch.path() / "defaults.ini", scratch.path() / "UI_Test_Server.ini", {});
         api.show("InventoryWindow", true);
+        api.show("HotButtonWnd", true); // (the first hot bar: kept while no button on it has a cool-down running)
         const auto frame = [&](bool replay) {
             ImGui::GetIO().DisplaySize = ImVec2(1600, 900);
             ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
@@ -523,7 +527,10 @@ TEST_CASE("Kept windows: the shipped packs' kept windows match a live draw of th
             if (w->SkipRefresh && w->Active) kept.push_back({w->Name, w->DrawList->VtxBuffer, w->DrawList->IdxBuffer});
         const auto stats = lua.paint_stats();
         std::map<std::string, int> reasons;
-        for (const auto& [window, call] : lua.volatile_windows()) ++reasons[window + ": " + call];
+        for (const auto& [window, call] : lua.volatile_windows()) {
+            ++reasons[window + ": " + call];
+            CHECK_MESSAGE(!window.starts_with("Hotbuttons"), window << " drawn every time for " << call);
+        }
         for (const auto& [window, call] : lua.volatile_windows(true)) ++reasons["(frame) " + window + ": " + call];
         std::string why;
         for (const auto& [call, count] : reasons) why += " " + call + " x" + std::to_string(count);
