@@ -14,6 +14,7 @@
 #include "core/frame_sections.h"
 #include "core/ini_file.h"
 #include "core/log.h"
+#include "core/path_utf8.h"
 #include "core/sha256.h"
 #include "game/coords.h"
 #include "mq/commands.h"
@@ -2822,4 +2823,222 @@ print('bad ' .. tostring(pcall(mq.addon)))
     CHECK(h.printed_line("byhand []"));
     CHECK(h.printed_line("none nil"));
     CHECK(h.printed_line("bad false"));
+}
+
+TEST_CASE("MQ Lua: lsqlite3 keeps databases in mq.configDir, and mq/PackageMan loads it") {
+    Host h;
+    h.write("sqlfiles.lua", R"(
+local mq = require('mq')
+local PackageMan = require('mq/PackageMan')
+local sql = PackageMan.Require('lsqlite3')
+print('same', sql == require('lsqlite3'), sql == require('lsqlite3complete'), sql.OK, sql.ROW, sql.DONE)
+local db = assert(sql.open('test.db'))
+print('exec', db:exec("CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO t(name) VALUES('a'), ('b');"))
+local st = db:prepare('INSERT INTO t(name) VALUES(?)')
+st:bind_values('c')
+print('step', st:step(), st:finalize())
+print('rowid', db:last_insert_rowid())
+local names = {}
+for row in db:nrows('SELECT name FROM t ORDER BY id') do names[#names + 1] = row.name end
+print('nrows', table.concat(names, ','))
+for id, name in db:urows('SELECT id, name FROM t WHERE id = 2') do print('urows', id, name) end
+local seen = 0
+print('callback', db:exec('SELECT * FROM t', function(udata, cols, values, colnames)
+    seen = seen + 1
+    return 0
+end), seen)
+print('callback error', db:exec('SELECT 1', function() error('boom') end))
+print('close', db:close())
+local again = assert(sql.open(mq.configDir .. '/test.db'))
+print('again', again:exec('SELECT 1'), again:errmsg())
+for mode in again:urows('PRAGMA journal_mode') do print('journal', mode) end
+for level in again:urows('PRAGMA synchronous') do print('synchronous', level) end
+again:close()
+local m = sql.open_memory()
+print('memory', m:exec('SELECT 1'))
+for mode in m:urows('PRAGMA journal_mode') do print('memory journal', mode) end
+m:close()
+local open = {}
+for i = 1, 32 do open[i] = assert(sql.open_memory()) end
+print('too many', sql.open_memory())
+open[1]:close()
+print('one more', sql.open_memory() ~= nil)
+)");
+    REQUIRE(h.scripts->run("sqlfiles", {}));
+    h.pulses(1);
+    CHECK(fs::exists(h.config_dir / "test.db"));
+    CHECK(h.printed_line("same true true 0 100 101"));
+    CHECK(h.printed_line("exec 0"));
+    CHECK(h.printed_line("step 101 0"));
+    CHECK(h.printed_line("rowid 3"));
+    CHECK(h.printed_line("nrows a,b,c"));
+    CHECK(h.printed_line("urows 2 b"));
+    CHECK(h.printed_line("callback 0 3"));
+    CHECK(h.printed_line("callback error 4")); // SQLITE_ABORT: the error stayed in its own protected call
+    CHECK(h.printed_line("close 0"));
+    CHECK(h.printed_line("again 0 not an error"));
+    CHECK(h.printed_line("journal wal"));
+    CHECK(h.printed_line("synchronous 1")); // NORMAL
+    CHECK(h.printed_line("memory journal memory"));
+    CHECK(h.printed_line("memory 0"));
+    CHECK(h.printed_line("too many nil 13 too many open databases"));
+    CHECK(h.printed_line("one more true"));
+}
+
+TEST_CASE("MQ Lua: lsqlite3 cannot reach past the script's folder, attach a file or load code") {
+    Host h(plugin::kCapRead | plugin::kCapCommands); // a folder of its own: config/sqlbox/
+    h.write("sqlbox.lua", R"(
+local sql = require('lsqlite3')
+print('up', sql.open('../outside.db'))
+print('read only up', sql.open('../outside.db', sql.OPEN_READONLY))
+local db = assert(sql.open('own.db'))
+print('attach', db:exec("ATTACH '../attached.db' AS e"))
+print('attach memory', db:exec("ATTACH ':memory:' AS m"))
+print('vacuum into', db:exec("VACUUM INTO '../copy.db'"))
+print('vacuum', db:exec('VACUUM'))
+print('max_page_count', db:exec('PRAGMA max_page_count = 1000000000'))
+print('page_size', db:exec('PRAGMA page_size = 65536'))
+print('extension', pcall(db.load_extension, db, 'x'))
+print('function', pcall(db.create_function, db, 'f', 0, function() end))
+print('open_ptr', pcall(sql.open_ptr))
+print('meta', getmetatable(db))
+db:close()
+)");
+    const std::string abs = generic_path_utf8(h.world.dir / "abs.db");
+    h.write("sqlabs.lua", "local sql = require('lsqlite3')\nprint('absolute', sql.open('" + abs + "'))\n");
+    REQUIRE(h.scripts->run("sqlbox", {}));
+    h.pulses(1);
+    CHECK(fs::exists(h.config_dir / "sqlbox" / "own.db"));
+    CHECK(printed_part(h, "up nil 3 '../outside.db' is outside the script's folders"));
+    CHECK(printed_part(h, "read only up nil 3 "));
+    CHECK(h.printed_line("attach 23")); // SQLITE_AUTH
+    CHECK(h.printed_line("attach memory 0"));
+    CHECK(h.printed_line("vacuum into 23"));
+    CHECK(h.printed_line("vacuum 0"));
+    CHECK(h.printed_line("max_page_count 23"));
+    CHECK(h.printed_line("page_size 23"));
+    CHECK(printed_part(h, "extension false lsqlite3: load_extension is not available in Hailstone"));
+    CHECK(printed_part(h, "function false lsqlite3: create_function is not available in Hailstone"));
+    CHECK(printed_part(h, "open_ptr false lsqlite3: open_ptr is not available in Hailstone"));
+    CHECK(h.printed_line("meta :sqlite3"));
+    CHECK_FALSE(fs::exists(h.config_dir / "outside.db"));
+    CHECK_FALSE(fs::exists(h.config_dir / "attached.db"));
+    CHECK_FALSE(fs::exists(h.config_dir / "copy.db"));
+    REQUIRE(h.scripts->run("sqlabs", {}));
+    h.pulses(1);
+    CHECK(printed_part(h, "absolute nil 3 "));
+    CHECK_FALSE(fs::exists(h.world.dir / "abs.db"));
+}
+
+TEST_CASE("MQ Lua: a long lsqlite3 query is stopped at the runaway limit, inside SQLite") {
+    Host h(plugin::kCapAll, nullptr, 50);
+    h.write("sqlspin.lua", R"(
+local db = require('lsqlite3').open_memory()
+db:exec('WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c')
+while true do end
+)");
+    REQUIRE(h.scripts->run("sqlspin", {}));
+    h.pulses(1);
+    CHECK(printed_part(h, "ran longer than 50 ms (in a database query)"));
+    CHECK_FALSE(h.scripts->running("sqlspin"));
+}
+
+TEST_CASE("MQ Lua: lfs reads the script's folders and writes only in mq.configDir") {
+    Host h;
+    fs::create_directories(h.config_dir);
+    std::ofstream(h.world.dir / "secret.txt") << "no";
+    h.write("files.lua", R"(
+local mq = require('mq')
+local lfs = require('lfs')
+print('pm', require('mq/PackageMan').Require('luafilesystem', 'lfs') == lfs, lfs._VERSION)
+print('mkdir', lfs.mkdir(mq.configDir .. '/sub'))
+print('exists', lfs.mkdir('sub') == nil)
+mq.pickle('sub/a.lua', {1})
+print('mode', lfs.attributes('sub', 'mode'), lfs.attributes('sub/a.lua').mode, lfs.attributes('sub/a.lua', 'size') > 0)
+local names = {}
+for f in lfs.dir(mq.configDir .. '/sub') do names[#names + 1] = f end
+table.sort(names)
+print('dir', table.concat(names, ','))
+local d = select(2, lfs.dir('sub'))
+print('next', d:next(), d:next())
+d:close()
+print('closed', pcall(d.next, d))
+print('script', lfs.attributes(mq.luaDir .. '/files.lua', 'mode'))
+print('outside', lfs.attributes(mq.luaDir .. '/../secret.txt'))
+print('outside dir', pcall(lfs.dir, mq.luaDir .. '/..'))
+print('missing', lfs.attributes('nothing.txt') == nil)
+print('rmdir full', lfs.rmdir('sub') == nil)
+print('write script folder', lfs.mkdir(mq.luaDir .. '/newdir'))
+print('touch', lfs.touch('sub/a.lua', 1000000000), lfs.attributes('sub/a.lua', 'modification'))
+print('cwd', lfs.currentdir() == mq.luaDir)
+print('chdir', lfs.chdir('/'))
+print('bad name', pcall(lfs.attributes, 'sub', 'nope'))
+print('rmdir', lfs.rmdir('sub2') == nil, lfs.mkdir('sub2'), lfs.rmdir('sub2'), lfs.attributes('sub2') == nil)
+)");
+    REQUIRE(h.scripts->run("files", {}));
+    h.pulses(1);
+    CHECK(h.printed_line("pm true LuaFileSystem 1.8.0 (Hailstone)"));
+    CHECK(h.printed_line("mkdir true"));
+    CHECK(h.printed_line("exists true"));
+    CHECK(h.printed_line("mode directory file true"));
+    CHECK(h.printed_line("dir .,..,a.lua"));
+    CHECK(h.printed_line("next . .."));
+    CHECK(printed_part(h, "closed false "));
+    CHECK(h.printed_line("script file"));
+    CHECK(printed_part(h, "outside nil '"));
+    CHECK(printed_part(h, "outside dir false cannot open "));
+    CHECK(h.printed_line("missing true"));
+    CHECK(h.printed_line("rmdir full true"));
+    CHECK(printed_part(h, "write script folder nil '"));
+    CHECK_FALSE(fs::exists(h.lua_dir / "newdir"));
+    CHECK(h.printed_line("touch true 1000000000"));
+    CHECK(h.printed_line("cwd true"));
+    CHECK(printed_part(h, "chdir nil lfs.chdir is not available in Hailstone"));
+    CHECK(printed_part(h, "bad name false "));
+    CHECK(h.printed_line("rmdir true true true true"));
+}
+
+TEST_CASE("MQ Lua: lfs keeps an add-on out of the other scripts' config folders") {
+    Host h(plugin::kCapRead | plugin::kCapCommands); // a folder of its own: config/lfsbox/
+    fs::create_directories(h.config_dir / "other");
+    std::ofstream(h.config_dir / "other" / "x.lua") << "return {}\n";
+    h.write("lfsbox.lua", R"(
+local mq = require('mq')
+local lfs = require('lfs')
+print('own', lfs.mkdir(mq.configDir))
+print('other', lfs.attributes(mq.configDir .. '/../other/x.lua'))
+print('shared', pcall(lfs.dir, mq.configDir .. '/..'))
+print('script', lfs.attributes(mq.luaDir .. '/lfsbox.lua', 'mode'))
+)");
+    REQUIRE(h.scripts->run("lfsbox", {}));
+    h.pulses(1);
+    CHECK(h.printed_line("own true"));
+    CHECK(fs::is_directory(h.config_dir / "lfsbox"));
+    CHECK(printed_part(h, "other nil '"));
+    CHECK(printed_part(h, "shared false cannot open "));
+    CHECK(h.printed_line("script file"));
+}
+
+TEST_CASE("MQ Lua: mq/PackageMan installs nothing, and Require ends the script for a package not built in") {
+    Host h;
+    h.write("pkg.lua", R"(
+local PackageMan = require('mq/PackageMan')
+print('same', PackageMan == require('mq.PackageMan'))
+print('install', PackageMan.Install('lsqlite3'))
+print('none', PackageMan.Install())
+print('other', (select(1, PackageMan.Install('lua-cjson'))))
+print('load', PackageMan.InstallAndLoad('luafilesystem') == require('lfs'))
+PackageMan.Require('lua-cjson', 'cjson')
+print('not reached')
+)");
+    REQUIRE(h.scripts->run("pkg", {}));
+    h.pulses(1);
+    CHECK(h.printed_line("same true"));
+    CHECK(h.printed_line("install 0 success"));
+    CHECK(h.printed_line("none 4 no package"));
+    CHECK(h.printed_line("other 1"));
+    CHECK(h.printed_line("load true"));
+    CHECK(printed_part(h, "Failed to load package lua-cjson with require cjson :: luarocks not installed"));
+    CHECK_FALSE(h.printed_line("not reached"));
+    CHECK_FALSE(h.scripts->running("pkg"));
 }

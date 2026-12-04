@@ -24,6 +24,8 @@ separate library shipped beside the macOS binary, with its licence.
 | TinySoundFont (github.com/schellingb/TinySoundFont, commit 853a0a1) | MIT | SoundFont synthesis of the XMI music (`src/audio/xmi_player.cpp`) with a General MIDI SoundFont |
 | stb_image (github.com/nothings/stb, commit 2c980bb) | public domain / MIT | JPEG pictures on the pre-game and loading screens (`src/assets/jpeg_read.cpp`) |
 | Lua 5.5.1 (`third_party/lua`; one change, see note) | MIT | the Lua UI's scripting (`src/ui/lua`) and the MQ-style scripts (`src/mq`) |
+| SQLite 3.54.1 (sqlite.org, the amalgamation `sqlite-amalgamation-3540100.zip`) | public domain | the MQ-style scripts' databases (`require('lsqlite3')`, `src/mq/lua_mq_sqlite.cpp`) |
+| lsqlite3 0.9.6 (`third_party/lsqlite3`, from lua.sqlite.org, check-in fc2c936; changed, see note), copyright 2002-2016 Tiago Dionizio, Doug Currie | MIT | the MQ-style scripts' `require('lsqlite3')` |
 | Recast Navigation (github.com/recastnavigation/recastnavigation, tag v1.6.0) | zlib | navigation meshes and path queries (`src/nav`) |
 | cgltf (github.com/jkuhlmann/cgltf, v1.15) | MIT | binary glTF reading for replacement models (`src/assets/gltf_mesh.cpp`) |
 | bzip2 (sourceware.org/bzip2, 1.0.8) | bzip2 licence (BSD-style) | bzip2-compressed MPQ sectors (`src/assets/mpq/mpq.cpp`), with the M2 models extension only (`cmake/extensions/m2.cmake`) |
@@ -40,6 +42,11 @@ Notes on the table:
 
 - **Lua**: the one change is marked "Hailstone" in `lstrlib.c`. A pattern match calls the function a state's registry
   holds under `hailstone.match_check` every 65536 steps, so a match is held to the time limit of the code that runs it.
+- **lsqlite3**: changed for the scripts' sandbox; the top of `lsqlite3.c` lists the changes, each marked "Hailstone:"
+  where it is made (`sqlite3.open` through the host, `exec`'s callback in a protected call of its own, the functions
+  that call Lua from inside SQLite removed). `lsqlite3_host.h` is Hailstone's.
+- **LuaFileSystem**: `require('lfs')` (`src/mq/lua_mq_lfs.cpp`) is written for Hailstone over `std::filesystem`,
+  following LuaFileSystem 1.8's documented API (MIT, keplerproject.github.io/luafilesystem); none of its code is used.
 - **FidelityFX SDK**: the copied files are the `gpu/` headers and the Vulkan backend's `*_pass.glsl`. Two storage
   formats were changed; see its README. `src/render/fsr3_upscaler.cpp` ports the SDK's `ffx_fsr3upscaler.cpp` host
   logic (MIT).

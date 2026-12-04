@@ -1593,6 +1593,12 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   (AltAdvManager::GetAAById with the player's level), which is not decoded. Now: the player's owned rank when they have
   one (the rank they cast), else the first rank the AA table holds. Settle: GetAAById's use of the level argument.
 
+- **`lfs.currentdir()` and lfs's file times** `player` (docs/plugins.md "Databases and files").
+  - Unknown: what MacroQuest's `lfs.currentdir()` answers in a script (the process's working folder, which is not
+    checked), and whether scripts rely on `access` and `change` differing from `modification`.
+  - Now: `currentdir` is `mq.luaDir` (nothing else could be read from it); `access` and `change` are the modification
+    time, as `std::filesystem` keeps only that.
+  - Settle: `print(lfs.currentdir())` in a MacroQuest script, and the scripts that read the times.
 - **The first zone-in's `.cfg` files against `InGame.cfg`.** `player` (docs/autoexec.md) At a world entry Hailstone
   runs `InGame`, `<server>_<character>` and `<Class>` before the first zone's `<zone>.cfg` and `zoned.cfg`. MacroQuest
   loads the first set when its game state turns to "in game" and the second at the end of a zone-in, only while in

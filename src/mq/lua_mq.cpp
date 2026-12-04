@@ -23,6 +23,7 @@
 #include "core/frame_sections.h"
 #include "core/ini_file.h"
 #include "core/log.h"
+#include "core/path_utf8.h"
 #include "core/saturate.h"
 #include "core/sha256.h"
 #include "core/windows_names.h"
@@ -1060,6 +1061,67 @@ bool path_within(const fs::path& dir, const fs::path& file) {
     return !rel.empty() && *rel.begin() != ".." && *rel.begin() != ".";
 }
 
+} // namespace
+
+namespace {
+
+// Whether `file` is `dir` or inside it, both canonical, compared as written.
+bool same_or_inside(const fs::path& dir, const fs::path& file) {
+    const fs::path rel = file.lexically_relative(dir);
+    return !rel.empty() && *rel.begin() != "..";
+}
+
+// The same, as Windows or a case-insensitive macOS volume would see it (core/windows_names.h): what a check that
+// refuses uses, so another spelling of the folder ("Config", "config.") is refused too.
+bool same_or_inside_key(const fs::path& dir, const fs::path& file) {
+    std::string dk = windows_file_key(generic_path_utf8(dir));
+    const std::string fk = windows_file_key(generic_path_utf8(file));
+    while (!dk.empty() && dk.back() == '/') dk.pop_back();
+    return fk == dk || (fk.size() > dk.size() && fk.compare(0, dk.size(), dk) == 0 && fk[dk.size()] == '/');
+}
+
+fs::path utf8_path(std::string_view text) {
+    return fs::path(std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size()));
+}
+
+} // namespace
+
+// A relative name is taken from mq.configDir, as MQ scripts write mq.configDir .. '/x.db' or just 'x.db'. Links are
+// followed before the checks (weakly_canonical), so one leading out of a folder is outside it.
+std::optional<fs::path> script_file(const Script& s, std::string_view given, FileAccess access) {
+    if (given.empty() || given.find('\0') != std::string_view::npos) return std::nullopt;
+    std::error_code ec;
+    const fs::path own = script_config_dir(s);
+    const fs::path own_root = own.empty() ? fs::path() : fs::weakly_canonical(own, ec);
+    if (ec) return std::nullopt;
+    fs::path p = utf8_path(given);
+    if (p.is_relative()) {
+        if (own_root.empty()) return std::nullopt;
+        p = own_root / p;
+    }
+    p = fs::weakly_canonical(p, ec);
+    if (ec) return std::nullopt;
+    if (!own_root.empty() && same_or_inside(own_root, p)) return p;
+    if (access == FileAccess::Write) return std::nullopt;
+    // The script folders, read only. Not the config folder (another script's mq.configDir, mq.pickle's data), under
+    // any spelling: a script with every capability already has all of it as its own.
+    const fs::path& base = s.host->env.config_dir;
+    std::error_code bec;
+    const fs::path shared = base.empty() ? fs::path() : fs::weakly_canonical(base, bec);
+    for (const auto& d : s.host->dirs()) {
+        std::error_code dec;
+        const fs::path dir = fs::weakly_canonical(d, dec);
+        if (dec || !same_or_inside(dir, p)) continue;
+        if ((!shared.empty() && same_or_inside_key(shared, p)) || same_or_inside_key(dir / "config", p) ||
+            in_config_dir(dir, p))
+            return std::nullopt;
+        return p;
+    }
+    return std::nullopt;
+}
+
+namespace {
+
 // mq._write_config(path, text): mq.pickle's file write, within kMaxConfigFileBytes for the file and kMaxConfigFiles
 // / kMaxConfigBytes for the script's config directory.
 int l_write_config(lua_State* L) {
@@ -1286,6 +1348,20 @@ int find_module(lua_State* L, const char* given) {
             lua_getglobal(L, global);
             return 2;
         }
+    // Built in (docs/plugins.md "Databases and files"), ahead of any file of the same name. lsqlite3complete is the
+    // LuaRocks package that has SQLite in it; it loads the same module.
+    if (std::strcmp(given, "lsqlite3") == 0 || std::strcmp(given, "lsqlite3complete") == 0) {
+        push_lsqlite3_module(L);
+        return 2;
+    }
+    if (std::strcmp(given, "lfs") == 0) {
+        push_lfs_module(L);
+        return 2;
+    }
+    if (std::strcmp(given, "mq/PackageMan") == 0 || std::strcmp(given, "mq.PackageMan") == 0) {
+        push_packageman_module(L);
+        return 2;
+    }
     Script& s = Script::of(L);
     ModuleFile& m = plugin::lua_keep<ModuleFile>(L);
     plugin::cxx_guard(L, [&] { search_module(s, given, m); });
@@ -1315,6 +1391,77 @@ int l_require(lua_State* L) {
     lua_pop(L, 1);
     return 1;
 }
+
+// MacroQuest's mq/PackageMan (its PackageMan.lua, version 1.2: Install, InstallAndLoad and Require, with their
+// result codes) over the modules built in: nothing is installed. A package built in "installs" at once (0, the
+// LuaRocks names lsqlite3, lsqlite3complete and luafilesystem); any other answers 1, as MQ does without LuaRocks.
+// Require loads `require_name` as MQ does (so a module file of that name in the script folders works too) and, failing
+// that, prints why and ends the script. Extension: with no require_name, a package built in loads its own module
+// (luafilesystem: lfs), where MQ would require the package's name.
+constexpr const char* kPackageMan = R"lua(
+local mq, require, print = ...
+local PackageMan = { _version = '1.2', repoUrl = '', repoName = 'Hailstone', debug = false }
+local builtin = { lsqlite3 = 'lsqlite3', lsqlite3complete = 'lsqlite3', luafilesystem = 'lfs', lfs = 'lfs' }
+
+local function include(name)
+    local ok, module = pcall(require, name)
+    if ok then return module end
+    return nil
+end
+
+function PackageMan.Install(package_name)
+    if not package_name then return 4, 'no package' end
+    if builtin[package_name] then return 0, 'success' end
+    return 1, "luarocks not installed: Hailstone installs no packages, and '" .. tostring(package_name) ..
+        "' is not built in"
+end
+
+function PackageMan.InstallAndLoad(package_name, require_name)
+    local message = 'no package name specified'
+    local result = nil
+    if package_name then
+        require_name = require_name or builtin[package_name] or package_name
+        result, message = PackageMan.Install(package_name)
+        if result == 0 then return include(require_name), message end
+    end
+    return result, message
+end
+
+function PackageMan.Require(package_name, require_name, fail_message)
+    if not package_name then
+        print('\arPackageMan.Require: Package Name cannot be nil')
+        mq.exit()
+    end
+    require_name = require_name or builtin[package_name] or package_name
+    if not fail_message then
+        fail_message = '\arFailed to load package ' .. package_name
+        if require_name ~= package_name then fail_message = fail_message .. ' with require ' .. require_name end
+    end
+    local my_package = include(require_name)
+    if my_package then return my_package end
+    local _, result_message = PackageMan.Install(package_name)
+    print(fail_message .. ' :: ' .. result_message)
+    mq.exit()
+end
+
+return PackageMan
+)lua";
+
+} // namespace
+
+void push_packageman_module(lua_State* L) {
+    if (lua_getfield(L, LUA_REGISTRYINDEX, "hailstone.packageman") == LUA_TTABLE) return;
+    lua_pop(L, 1);
+    if (luaL_loadbufferx(L, kPackageMan, std::strlen(kPackageMan), "=mq/PackageMan", "t") != LUA_OK) lua_error(L);
+    lua_getfield(L, LUA_REGISTRYINDEX, "hailstone.mq");
+    lua_pushcfunction(L, l_require);
+    lua_pushcfunction(L, l_print);
+    lua_call(L, 3, 1);
+    lua_pushvalue(L, -1);
+    lua_setfield(L, LUA_REGISTRYINDEX, "hailstone.packageman");
+}
+
+namespace {
 
 // The Lua half of the mq module and MQ's ImGui table over the client's `ui` (ui/lua/lua_imgui.cpp).
 constexpr const char* kPrelude = R"lua(

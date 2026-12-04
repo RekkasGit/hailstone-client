@@ -243,6 +243,7 @@ Lua 5.5 state and runs as a coroutine resumed once a frame; `mq.delay` yields to
 | `mq.addon(name)` | the version of the add-on of that name (a script or a plugin) that runs now, `""` for one put in by hand, or nil (docs/addons.md "Dependencies") |
 | `print(...)`, `printf(fmt, ...)` | the chat window |
 | `require('mq')`, `require('ImGui')`, `require('mymodule')` | modules next to the script or in the script folders; see "Modules" below |
+| `require('lsqlite3')`, `require('lfs')`, `require('mq/PackageMan')` | SQLite databases and LuaFileSystem, built in and held to the script's folders; MQ's package installer over them; see "Databases and files" below |
 | `ImGui.*`, `ImGuiWindowFlags`, `ImGuiCond`, `ImGuiCol`, ..., `ImVec2`, `ImVec4` | MQ's ImGui names and argument orders over the client's `ui` functions |
 | `ImGui.GetClipboardText()`, `ImGui.SetClipboardText(text)` (also `ui.*`) | the player's clipboard; see "The clipboard" below |
 
@@ -293,6 +294,89 @@ A script whose `events` permission the server takes away gets no more lines: tho
   (an error). The folder is counted at a script's first write and kept up to date by the writes after it; files
   added or removed there by other means count from the next script's start.
 
+#### Databases and files
+
+`lsqlite3` (SQLite through lsqlite3 0.9.6) and `lfs` (LuaFileSystem 1.8's API) are built into the client, so
+`require('lsqlite3')` and `require('lfs')` work with nothing installed. A file of either name in the script folders
+is not used in their place. `require('lsqlite3complete')` gives the same module as `lsqlite3`.
+
+`require('mq/PackageMan')` is MacroQuest's package installer, with its `Install`, `InstallAndLoad` and `Require` and
+their result codes, but it installs nothing:
+
+- `Install` answers `0, "success"` for a package built in (`lsqlite3`, `lsqlite3complete`, `luafilesystem`) and
+  `1, "luarocks not installed: ..."` for any other.
+- `Require(package [, require_name [, fail_message]])` loads `require_name` (the package's name when there is none)
+  and, as in MQ, prints why and ends the script when that fails.
+- An extension: with no `require_name`, a package built in loads its own module, so
+  `PackageMan.Require('luafilesystem')` gives `lfs`.
+
+```lua
+local PackageMan = require('mq/PackageMan')
+local sql = PackageMan.Require('lsqlite3')
+local db = sql.open(mq.configDir .. '/MyScript.db') -- or sql.open('MyScript.db')
+```
+
+Where they reach:
+
+| | Read | Write |
+|---|---|---|
+| `mq.configDir` and what it holds | yes | yes |
+| the script folders (`mq.luaDir`), but for the config folder of other scripts | yes | no |
+| anywhere else (the game folder, the rest of the disk) | no | no |
+
+- A relative name is taken from `mq.configDir`. Links are followed before the check, so one that leads out of a
+  folder is outside it.
+- A script without every capability has its own `mq.configDir` (above), so it cannot reach another script's settings
+  or databases.
+- Nothing is written in a dry run or while the script stops.
+
+**lsqlite3.** The usual API works:
+
+- `sqlite3.open`, `open_memory`, `backup_init`, `version`, `complete` and the constants (`sqlite3.OK`, `ROW`,
+  `DONE`, ...);
+- on a database: `exec` (with or without a callback), `prepare`, `rows`, `nrows`, `urows`, `close`,
+  `last_insert_rowid`, `changes`, `errmsg`, `busy_timeout`, `interrupt`, `close_vm`, ...;
+- on a statement: `step`, `reset`, `finalize`, `bind`, `bind_values`, `bind_names`, the `get_*` readers, `rows`,
+  `nrows`, `urows`.
+
+The sandbox:
+
+- `sqlite3.open(name [, flags])` opens in the script's folders only, otherwise it answers `nil, sqlite3.PERM` and
+  why. It opens to read with `sqlite3.OPEN_READONLY` (the script folders too) and otherwise to write
+  (`mq.configDir` only). Other flags, URI names and a link as the database file are not accepted. `':memory:'` and
+  `''` are a private database in memory.
+- `ATTACH` of a file and `VACUUM INTO` are refused (23, SQLite's `SQLITE_AUTH`, which lsqlite3 has no name for). `ATTACH ':memory:'` and a plain `VACUUM` work.
+- A database is at most 256 MiB, and a script has at most 32 open at once (`nil, sqlite3.FULL` past them; `close`
+  one, or let the collector take it). `PRAGMA max_page_count` and `PRAGMA page_size` cannot be set.
+- SQLite's memory for every script together is held to 500 MiB, apart from each script's Lua heap.
+- A query is held to the script's runaway limit as its Lua is. Past it, SQLite stops the query
+  (`sqlite3.INTERRUPT`), and the script is stopped as soon as its Lua runs again.
+- A database opened to write is switched to WAL with `PRAGMA synchronous = NORMAL`, so a commit does not wait
+  for the disk with the client's frame stopped, and readers and a writer do not block each other. A power cut can
+  lose the last commits, not the file. The switch stays in the file. Memory and read-only opens are left as they are,
+  and a script can set either pragma again (`PRAGMA journal_mode = DELETE`, `PRAGMA synchronous = FULL`).
+- A locked database is waited for 20 ms by default. `db:busy_timeout(ms)` sets up to 500 ms; the client's frame
+  waits too.
+- An error inside `exec`'s callback, or a raise from the runaway limit there, ends that `exec` with `sqlite3.ABORT`.
+  It never passes through SQLite.
+- Left out, as they call Lua from inside SQLite or reach past the sandbox: `create_function`, `create_aggregate`,
+  `create_collation`, `load_extension`, `trace`, `progress_handler`, `busy_handler`, `update_hook`,
+  `commit_hook`, `rollback_hook`, `get_ptr`, `open_ptr`, `temp_directory`. Each is an error that says so.
+- The database objects' metatables are locked.
+
+**lfs.**
+
+| Function | What it does |
+|---|---|
+| `attributes(path [, name \| table])`, `symlinkattributes(...)` | `mode`, `size`, `modification`, `permissions`, `nlink`, and `target` for a link. `access` and `change` are the modification time (std::filesystem keeps one). `dev`, `ino`, `uid`, `gid`, `rdev`, `blocks` and `blksize` are 0 |
+| `dir(path)` | the names, `.` and `..` first, as LuaFileSystem lists them, read when `dir` is called; also `dir_obj:next()` and `:close()`, and closed when a generic `for` leaves. At most 100000 names. A folder outside raises an error, as LuaFileSystem does for one it cannot open |
+| `mkdir(path)`, `rmdir(path)` | one folder; `rmdir` only an empty one; `mq.configDir` only |
+| `touch(path [, atime [, mtime]])` | the modification time (`mtime`, else `atime`, else now) of something that exists; `mq.configDir` only |
+| `currentdir()` | `mq.luaDir` |
+| `chdir`, `lock`, `unlock`, `lock_dir`, `link`, `setmode` | `nil` and a message |
+
+A failure answers `nil`, a message and an error number, as LuaFileSystem does.
+
 #### Modules
 
 **A module runs with the requiring script's capabilities, so its own file must be allowed at least those.** An
@@ -308,7 +392,8 @@ clipboard may hold a password, and what a script puts there is pasted where the 
 #### Left out on purpose
 
 - `load` and `string.dump`: no running code from strings.
-- `io` and `os.execute`, and every other `os` function except the clock: no file or process access.
+- `io` and `os.execute`, and every other `os` function except the clock: no process access, and files only through
+  `mq.pickle`, `lsqlite3` and `lfs`, in the script's folders ("Databases and files").
 - Lua's own `package` searchers: `require` only finds files the server's rules allow.
 
 ### TLOs

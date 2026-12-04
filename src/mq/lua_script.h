@@ -87,6 +87,18 @@ void release_plugin(Script& s);
 void invalidate_plugin_lifecycle(Script& s);
 // The script's mq.configDir: env.config_dir for a script with every capability, config/<name>/ for another.
 fs::path script_config_dir(const Script& s);
+// What a script's lsqlite3 and lfs may reach (docs/plugins.md "Databases and files"): `given` (UTF-8; relative to
+// mq.configDir) as an absolute, canonical path, or none. Write: inside the script's mq.configDir. Read: mq.configDir
+// itself and what it holds, and the script folders (mq.luaDir) but for the config folder of other scripts. Calls no
+// Lua.
+enum class FileAccess { Read, Write };
+std::optional<fs::path> script_file(const Script& s, std::string_view given, FileAccess access);
+// require('lsqlite3') and require('lfs') (mq/lua_mq_sqlite.cpp, mq/lua_mq_lfs.cpp): the module's table pushed, made
+// once per state.
+void push_lsqlite3_module(lua_State* L);
+void push_lfs_module(lua_State* L);
+// require('mq/PackageMan') (lua_mq.cpp): MacroQuest's package installer, over the modules built in.
+void push_packageman_module(lua_State* L);
 
 struct ScriptHost::Impl {
     ScriptHost* self = nullptr;
@@ -252,6 +264,8 @@ struct Script {
     // actor handler or reply callback runs (mq.delay says why it cannot wait).
     std::shared_ptr<ScriptActors> actors;
     int actor_handler = 0;
+    // Its lsqlite3 connections open now (mq/lua_mq_sqlite.cpp), held to a limit.
+    int databases = 0;
 
     struct Event {
         std::string name;
