@@ -157,8 +157,11 @@ struct Context {
     std::string server_name;
     std::string ui_skin = "default";
     // MacroQuest.Path[config] and Hailstone.Path[config]: the folder the scripts' settings go in (<data folder>/scripts/config, as UTF-8, with no
-    // trailing separator, as MQ gives its paths); empty answers nil.
+    // trailing separator, as MQ gives its paths); empty answers nil. A script asking gets caller_config_path's.
     std::string config_path;
+    // The running script's own folder (its mq.configDir, config/<name>/), which MacroQuest.Path[config] answers in
+    // its place while a script asks; nullopt (or null) while the player, a macro or a plugin asks.
+    std::function<std::optional<std::string>()> caller_config_path;
 };
 
 // Who registered a TLO: the client itself, or an add-on (a compiled plugin's AddTopLevelObject). The Server

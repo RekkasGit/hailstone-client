@@ -85,7 +85,7 @@ void register_hailstone(lua_State* L);
 void release_plugin(Script& s);
 // A live capability/activation or whole-hook-source change invalidates source-owned interactions.
 void invalidate_plugin_lifecycle(Script& s);
-// The script's mq.configDir: env.config_dir for a script with every capability, config/<name>/ for another.
+// The script's mq.configDir: its own config/<name>/ in env.config_dir.
 fs::path script_config_dir(const Script& s);
 // What a script's lsqlite3 and lfs may reach (docs/plugins.md "Databases and files"): `given` (UTF-8; relative to
 // mq.configDir) as an absolute, canonical path, or none. Write: inside the script's mq.configDir. Read: mq.configDir
@@ -186,8 +186,6 @@ struct ScriptHost::Impl {
     };
     // A new script's Lua state with the libraries, the mq module and ImGui; false with the reason.
     bool open_state(Script& sc, std::string& why);
-    // Moves a script's config/ folder from the name it had before script_folder_name, when that is unambiguous.
-    void migrate_config_dir(const Script& s) const;
     // The character's autorun list (set_autorun_file): the file and its names, lower case, in file order.
     fs::path autorun_file;
     std::vector<std::string> autorun;

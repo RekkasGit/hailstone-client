@@ -2,9 +2,11 @@
 // server's rules.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <thread>
 #include <utility>
@@ -36,6 +38,7 @@ struct Host {
     mq_test::World world{"hailstone_mq_lua_test"};
     fs::path lua_dir = world.dir / "lua";
     fs::path config_dir = world.dir / "config";
+    fs::path modules_dir = world.dir / "lua_modules";
     plugin::Hooks hooks;
     plugin::Policy policy;
     mq::Registry reg;
@@ -55,8 +58,9 @@ struct Host {
     // mq.CreateTexture's pictures (mq::ScriptEnv::texture).
     std::function<std::optional<mq::ScriptTexture>(const fs::path&, std::string_view)> texture;
 
+    // old_scripts: the world's folder is scripts/ from before scripts/lua/ (lua_dir is its lua/), for the run's fallback.
     explicit Host(std::uint32_t unlisted_caps = plugin::kCapAll, plugin::WebAccess* web = nullptr,
-                  std::int64_t runaway_ms = 0) {
+                  std::int64_t runaway_ms = 0, bool old_scripts = false) {
         fs::create_directories(lua_dir);
         mq::register_game_tlos(reg);
         ctx.registry = &reg;
@@ -86,6 +90,8 @@ struct Host {
         se.print = ce.echo;
         se.run = ce.run;
         se.dirs = {lua_dir};
+        se.module_dirs = {modules_dir};
+        if (old_scripts) se.old_script_dirs = {world.dir};
         se.config_dir = config_dir;
         se.now_ms = [this] { return clock; };
         se.web = web;
@@ -1021,7 +1027,7 @@ print(load, io, os.execute)
 )");
     REQUIRE(h.scripts->run("cfg", {}));
     h.pulses(1);
-    CHECK(fs::exists(h.config_dir / "settings" / "test.lua"));
+    CHECK(fs::exists(h.config_dir / "cfg" / "settings" / "test.lua"));
     CHECK(h.printed_line("1 y bob"));
     CHECK_FALSE(fs::exists(h.world.dir / "outside.lua"));
     CHECK(h.printed_line("nil nil nil"));
@@ -1029,9 +1035,9 @@ print(load, io, os.execute)
 
 TEST_CASE("MQ Lua: loadfile and dofile give back only data, never a function a file made") {
     Host h;
-    fs::create_directories(h.config_dir);
+    fs::create_directories(h.config_dir / "cfg_data");
     auto put = [&](const char* name, const char* text) {
-        std::ofstream(h.config_dir / name, std::ios::binary) << text;
+        std::ofstream(h.config_dir / "cfg_data" / name, std::ios::binary) << text;
     };
     put("data.lua", "local t = {a = 1, list = {'x', 'y'}} t.self = t return t, 'second'\n");
     put("closure.lua", "return {run = function(mq) mq.cmd('/sit') end}\n");
@@ -1809,7 +1815,114 @@ while true do mq.delay(1000) end
 }
 #endif
 
-TEST_CASE("MQ Lua: a script without every capability keeps its settings in a folder of its own") {
+TEST_CASE("MQ Lua: require finds the shared modules in lua_modules/ after the script folders; none runs as a script") {
+    Host h;
+    fs::create_directories(h.modules_dir / "util");
+    std::ofstream(h.modules_dir / "shared.lua", std::ios::binary) << "return {v = 5}\n";
+    std::ofstream(h.modules_dir / "util" / "init.lua", std::ios::binary) << "return {w = 6}\n";
+    std::ofstream(h.modules_dir / "order.lua", std::ios::binary) << "return {from = 'lua_modules'}\n";
+    h.write("order.lua", "return {from = 'lua'}\n");
+    h.write("user.lua", "print('mods', require('shared').v, require('util').w, require('order').from)\n");
+    std::string why;
+    CHECK_FALSE(h.scripts->run("shared", {}, &why));
+    CHECK(why.find("no script named") != std::string::npos);
+    CHECK_FALSE(h.scripts->run("util", {}));
+    REQUIRE(h.scripts->run("user", {}));
+    h.pulses(1);
+    CHECK(h.printed_line("mods 5 6 lua"));
+
+    // A native library (a LuaRocks C module) is never loaded; require says what it found.
+    std::ofstream(h.modules_dir / "native.dll", std::ios::binary) << "MZ";
+    fs::create_directories(h.modules_dir / "rock");
+    std::ofstream(h.modules_dir / "rock" / "core.so", std::ios::binary) << "\x7f" "ELF";
+    h.write("natives.lua", "print('dll', pcall(require, 'native'))\nprint('so', pcall(require, 'rock.core'))\n"
+                           "print('none', pcall(require, 'absent'))\n");
+    REQUIRE(h.scripts->run("natives", {}));
+    h.pulses(1);
+    auto printed_with = [](const Host& host, const std::string& start, const std::string& part) {
+        return std::any_of(host.printed.begin(), host.printed.end(), [&](const std::string& l) {
+            return l.rfind(start, 0) == 0 && l.find(part) != std::string::npos;
+        });
+    };
+    CHECK(printed_with(h, "dll false", "native.dll is a native library; scripts load only Lua"));
+    CHECK(printed_with(h, "so false", "core.so is a native library; scripts load only Lua"));
+    CHECK(printed_with(h, "none false", "module 'absent' not found"));
+    CHECK_FALSE(printed_with(h, "none false", "native library"));
+}
+
+TEST_CASE("MQ Lua: what is left in scripts/ itself moves into scripts/lua/; the layout's own folders never do") {
+    test::ScratchDir dir("move_old_scripts");
+    const fs::path root = dir.path(), lua = root / "lua";
+    auto put = [](const fs::path& f, const char* text) {
+        fs::create_directories(f.parent_path());
+        std::ofstream(f, std::ios::binary) << text;
+    };
+    auto text = [](const fs::path& f) {
+        std::ifstream in(f, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    put(root / "hand.lua", "a");
+    put(root / "addon" / "init.lua", "b");
+    put(root / "lib" / "util.lua", "c"); // a module folder too: require looked in scripts/ before
+    put(root / "taken.lua", "old");
+    put(lua / "taken.lua", "new");
+    put(root / "config" / "mine" / "s.lua", "d");
+    put(root / "LUA_MODULES" / "m.lua", "e");
+    put(root / ".git" / "HEAD", "f");
+#ifndef _WIN32
+    put(root / "Config." / "x.lua", "g"); // the settings folder as Windows would read the name
+#endif
+    // One script by name (a /lua run that found nothing in lua/).
+    CHECK(mq::move_old_scripts(root, "ADDON") == std::vector<std::string>{"addon"});
+    CHECK(text(lua / "addon" / "init.lua") == "b");
+    CHECK_FALSE(fs::exists(root / "addon"));
+    CHECK(fs::exists(root / "hand.lua"));
+    CHECK(mq::move_old_scripts(root, "nothing").empty());
+    // Everything else at the start.
+    auto moved = mq::move_old_scripts(root);
+    std::sort(moved.begin(), moved.end());
+    CHECK(moved == std::vector<std::string>{"hand.lua", "lib"});
+    CHECK(text(lua / "hand.lua") == "a");
+    CHECK(text(lua / "lib" / "util.lua") == "c");
+    CHECK(text(lua / "taken.lua") == "new"); // lua/ has the name already: the old one stays
+    CHECK(text(root / "taken.lua") == "old");
+    CHECK(text(root / "config" / "mine" / "s.lua") == "d");
+    CHECK(text(root / "LUA_MODULES" / "m.lua") == "e");
+    CHECK(text(root / ".git" / "HEAD") == "f");
+#ifndef _WIN32
+    CHECK(text(root / "Config." / "x.lua") == "g");
+#endif
+    CHECK(mq::move_old_scripts(root).empty()); // a second start moves nothing
+    // lua/ that is not a folder: nothing moves.
+    test::ScratchDir odd("move_old_scripts_odd");
+    put(odd.path() / "lua", "a file");
+    put(odd.path() / "s.lua", "x");
+    CHECK(mq::move_old_scripts(odd.path()).empty());
+    CHECK(fs::exists(odd.path() / "s.lua"));
+}
+
+TEST_CASE("MQ Lua: a script left in scripts/ itself moves into scripts/lua/ when it is run") {
+    Host h(plugin::kCapAll, nullptr, 0, true); // the world's folder is scripts/, h.lua_dir its lua/
+    std::ofstream(h.world.dir / "oldone.lua", std::ios::binary) << "print('old ran')\n";
+    fs::create_directories(h.world.dir / "oldfolder");
+    std::ofstream(h.world.dir / "oldfolder" / "init.lua", std::ios::binary) << "print('folder ran')\n";
+    fs::create_directories(h.config_dir);
+    std::ofstream(h.config_dir / "init.lua", std::ios::binary) << "print('config ran')\n";
+    REQUIRE(h.scripts->run("oldone", {}));
+    REQUIRE(h.scripts->run("OldFolder", {}));
+    CHECK_FALSE(h.scripts->run("config", {})); // the settings folder is never taken for a script
+    h.pulses(1);
+    CHECK(h.printed_line("old ran"));
+    CHECK(h.printed_line("folder ran"));
+    CHECK_FALSE(h.printed_line("config ran"));
+    CHECK(fs::exists(h.lua_dir / "oldone.lua"));
+    CHECK(fs::exists(h.lua_dir / "oldfolder" / "init.lua"));
+    CHECK_FALSE(fs::exists(h.world.dir / "oldone.lua"));
+    CHECK(fs::exists(h.config_dir / "init.lua"));
+    CHECK_FALSE(fs::exists(h.lua_dir / "config"));
+}
+
+TEST_CASE("MQ Lua: every script keeps its settings in a folder of its own") {
     Host h(plugin::kCapRead | plugin::kCapCommands); // the player's scripts (an add-on's ceiling alike)
     fs::create_directories(h.config_dir);
     std::ofstream(h.config_dir / "Shared.lua", std::ios::binary) << "return {owner = 'server'}\n";
@@ -1839,30 +1952,41 @@ print('rel', pcall(mq.pickle, 'Rel.lua', {v = 2}))
     std::ifstream in(h.config_dir / "Shared.lua", std::ios::binary);
     CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == "return {owner = 'server'}\n");
 
-    // A script with every capability keeps the shared folder, and reaches the others' folders.
+    // A script with every capability too: its own folder, made as it starts, and none of the others'.
     Host f;
     f.write("full.lua", R"(
 local mq = require('mq')
 print('dir', mq.configDir)
-mq.pickle('capped/Theirs.lua', {v = 3})
+print('made', require('lfs').attributes(mq.configDir, 'mode'))
+mq.pickle('capped/Mine.lua', {v = 3})
+print('theirs', pcall(mq.pickle, '../capped/Theirs.lua', {v = 4}))
 )");
     REQUIRE(f.scripts->run("full", {}));
     f.pulses(1);
-    CHECK(f.printed_line("dir " + f.config_dir.string()));
-    CHECK(fs::exists(f.config_dir / "capped" / "Theirs.lua"));
+    CHECK(f.printed_line("dir " + (f.config_dir / "full").string()));
+    CHECK(f.printed_line("made directory"));
+    CHECK(fs::exists(f.config_dir / "full" / "capped" / "Mine.lua"));
+    CHECK(printed_part(f, "theirs false"));
+    CHECK_FALSE(fs::exists(f.config_dir / "capped" / "Theirs.lua"));
 }
 
 TEST_CASE("MQ Lua: the config directory's files are data, never started or required as code") {
     Host h;
-    h.write("config/evil.lua", "print('ran evil')\n");
-    h.write("config/init.lua", "print('ran init')\n");
-    h.write("user.lua", "print(pcall(require, 'config.evil'))\n");
+    // The settings folder is beside the script folder, not in it; a link in the script folder that leads there finds
+    // nothing either.
+    fs::create_directories(h.config_dir / "user");
+    std::ofstream(h.config_dir / "evil.lua", std::ios::binary) << "print('ran evil')\n";
+    std::ofstream(h.config_dir / "init.lua", std::ios::binary) << "print('ran init')\n";
+    std::error_code ec;
+    fs::create_directory_symlink(h.config_dir, h.lua_dir / "settings", ec);
+    if (ec) return; // no links here (Windows without the right)
+    h.write("user.lua", "print(pcall(require, 'settings.evil'))\n");
     std::string why;
-    CHECK_FALSE(h.scripts->run("config/evil", {}, &why));
+    CHECK_FALSE(h.scripts->run("settings/evil", {}, &why));
     CHECK(why.find("no script named") != std::string::npos);
-    CHECK_FALSE(h.scripts->run("CONFIG/evil.lua", {}));
-    CHECK_FALSE(h.scripts->run("config", {}));
-    h.run("/lua run config/evil");
+    CHECK_FALSE(h.scripts->run("SETTINGS/evil.lua", {}));
+    CHECK_FALSE(h.scripts->run("settings", {}));
+    h.run("/lua run settings/evil");
     REQUIRE(h.scripts->run("user", {}));
     h.pulses(2);
     for (const auto& l : h.printed) CHECK(l.find("ran ") == std::string::npos);
@@ -1871,7 +1995,7 @@ TEST_CASE("MQ Lua: the config directory's files are data, never started or requi
     CHECK(refused);
 }
 
-TEST_CASE("MQ Lua: a script name stays in the script folders; the config directory in any case or spelling") {
+TEST_CASE("MQ Lua: a script name stays in the script folders; a folder named config is a script's like any other") {
     Host h;
     std::ofstream(h.world.dir / "outside.lua", std::ios::binary) << "print('ran outside')\n";
     const std::string abs = (h.world.dir / "outside").generic_string();
@@ -1880,20 +2004,20 @@ TEST_CASE("MQ Lua: a script name stays in the script folders; the config directo
     CHECK(why.find("no script named") != std::string::npos);
     CHECK_FALSE(h.scripts->run(abs + ".lua", {}));
     h.run("/lua run " + abs);
-    // The config directory as Windows or a case-insensitive volume would take it.
-    h.write("Config/evil.lua", "print('ran evil')\n");
-    CHECK_FALSE(h.scripts->run("Config/evil", {}));
-    h.write("config./evil2.lua", "print('ran evil')\n");
-    CHECK_FALSE(h.scripts->run("config./evil2", {}));
+    // scripts/lua/config/ is no settings folder (that is scripts/config/, beside it): a script like any other.
+    h.write("config/init.lua", "print('config ran')\n");
+    CHECK(h.scripts->run("config", {}));
+    h.pulses(1);
+    CHECK(h.printed_line("config ran"));
     // A link inside the folder to a file outside it.
     std::error_code ec;
     fs::create_symlink(h.world.dir / "outside.lua", h.lua_dir / "link.lua", ec);
     if (!ec) CHECK_FALSE(h.scripts->run("link", {}));
-    // require: nothing absolute either, and the config directory in another case is still data.
-    h.write("user.lua", "print(pcall(require, '" + abs + "'))\nprint(pcall(require, 'Config.evil'))\n");
+    // require: nothing absolute either.
+    h.write("user.lua", "print(pcall(require, '" + abs + "'))\n");
     REQUIRE(h.scripts->run("user", {}));
     h.pulses(2);
-    for (const auto& l : h.printed) CHECK(l.find("ran ") == std::string::npos);
+    for (const auto& l : h.printed) CHECK(l.find("ran outside") == std::string::npos);
 }
 
 TEST_CASE("MQ Lua: a script started by a plugin or script gets no more than its starter may do") {
@@ -2549,25 +2673,14 @@ TEST_CASE("MQ Lua: no two scripts share a config folder; an old shared name move
     CHECK(mq::script_folder_name("") == "%");
 
     Host h(plugin::kCapRead);
-    // "my script"'s settings from before, in config/my_script/: no other script had that name, so they move.
-    fs::create_directories(h.config_dir / "my_script");
-    std::ofstream(h.config_dir / "my_script" / "Old.lua", std::ios::binary) << "return {v = 7}\n";
-    h.write("my script.lua", "local mq = require('mq') print('old', dofile(mq.configDir .. '/Old.lua').v)\n");
-    REQUIRE(h.scripts->run("my script", {}));
-    h.pulses(1);
-    CHECK(h.printed_line("old 7"));
-    CHECK(fs::exists(h.config_dir / "my script" / "Old.lua"));
-    CHECK_FALSE(fs::exists(h.config_dir / "a_b"));
-    // "a b" and "a_b" both there: config/a_b is a_b's, and "a b" starts with a folder of its own.
-    fs::create_directories(h.config_dir / "a_b");
-    std::ofstream(h.config_dir / "a_b" / "Theirs.lua", std::ios::binary) << "return {v = 1}\n";
+    // "a b" and "a_b" never share a folder; each is made as its script starts.
     h.write("a_b.lua", "print('a_b')\n");
-    h.write("a b.lua", "local mq = require('mq') print('dir', mq.configDir) print('theirs', pcall(dofile, mq.configDir .. '/Theirs.lua'))\n");
+    h.write("a b.lua", "local mq = require('mq') print('dir', mq.configDir)\n");
     REQUIRE(h.scripts->run("a b", {}));
     h.pulses(1);
     CHECK(h.printed_line("dir " + (h.config_dir / "a b").string()));
-    CHECK(printed_with(h, "theirs false", ""));
-    CHECK(fs::exists(h.config_dir / "a_b" / "Theirs.lua"));
+    CHECK(fs::is_directory(h.config_dir / "a b"));
+    CHECK_FALSE(fs::exists(h.config_dir / "a_b"));
 }
 
 TEST_CASE("Lua socials: hailstone.server_dir in a dry run gives the folder and makes none") {
@@ -2871,7 +2984,7 @@ print('one more', sql.open_memory() ~= nil)
 )");
     REQUIRE(h.scripts->run("sqlfiles", {}));
     h.pulses(1);
-    CHECK(fs::exists(h.config_dir / "test.db"));
+    CHECK(fs::exists(h.config_dir / "sqlfiles" / "test.db"));
     CHECK(h.printed_line("same true true 0 100 101"));
     CHECK(h.printed_line("exec 0"));
     CHECK(h.printed_line("step 101 0"));
@@ -3010,14 +3123,14 @@ TEST_CASE("MQ Lua: lfs keeps an add-on out of the other scripts' config folders"
     h.write("lfsbox.lua", R"(
 local mq = require('mq')
 local lfs = require('lfs')
-print('own', lfs.mkdir(mq.configDir))
+print('own', lfs.attributes(mq.configDir, 'mode'))
 print('other', lfs.attributes(mq.configDir .. '/../other/x.lua'))
 print('shared', pcall(lfs.dir, mq.configDir .. '/..'))
 print('script', lfs.attributes(mq.luaDir .. '/lfsbox.lua', 'mode'))
 )");
     REQUIRE(h.scripts->run("lfsbox", {}));
     h.pulses(1);
-    CHECK(h.printed_line("own true"));
+    CHECK(h.printed_line("own directory")); // made as the script started
     CHECK(fs::is_directory(h.config_dir / "lfsbox"));
     CHECK(printed_part(h, "other nil '"));
     CHECK(printed_part(h, "shared false cannot open "));
@@ -3165,7 +3278,7 @@ db:close()
     CHECK(h.printed_line("outside nil"));
     CHECK(std::find(asked.begin(), asked.end(), "picture.png") != asked.end());
     CHECK(std::find(asked.begin(), asked.end(), "game:uifiles/default/window_pieces01.tga") != asked.end());
-    CHECK(fs::exists(h.config_dir / "windows.db"));
+    CHECK(fs::exists(h.config_dir / "pic" / "windows.db"));
 }
 
 TEST_CASE("MQ Lua: MQ's ImGui tree, modal, item width, style colour and sort-spec calls") {

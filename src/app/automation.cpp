@@ -297,6 +297,13 @@ Automation::Automation(AutomationEnv env) : impl_(std::make_unique<Impl>()) {
     m.ctx.can_see = m.env.can_see;
     m.ctx.line_of_sight = m.env.line_of_sight;
     m.ctx.config_path = path_utf8(m.env.data_dir / "scripts" / "config"); // the scripts' config_dir below
+    // A script's own folder in it (plugin::caller_name() is the running script's or plugin's name; a plugin of a
+    // running script's name would get that folder, which it may write anyway).
+    m.ctx.caller_config_path = [&m]() -> std::optional<std::string> {
+        const std::string_view caller = plugin::caller_name();
+        if (caller.empty() || !m.scripts) return std::nullopt;
+        return m.scripts->config_dir_of(caller);
+    };
 
     mq::CommandEnv ce;
     ce.hooks = &m.hooks;
@@ -360,7 +367,10 @@ Automation::Automation(AutomationEnv env) : impl_(std::make_unique<Impl>()) {
     se.print = ce.echo;
     se.zone_notice = [&m](const std::string& t, const std::string& subject, bool stop) { m.zone_notice(t, subject, stop); };
     se.run = ce.run;
-    se.dirs = search_dirs(m.env.data_dir / "scripts", m.env.install_dir / "scripts");
+    // Scripts run from scripts/lua/ alone; scripts/lua_modules/ holds the modules they share.
+    se.dirs = search_dirs(m.env.data_dir / "scripts" / "lua", m.env.install_dir / "scripts" / "lua");
+    se.module_dirs = search_dirs(m.env.data_dir / "scripts" / "lua_modules", m.env.install_dir / "scripts" / "lua_modules");
+    se.old_script_dirs = search_dirs(m.env.data_dir / "scripts", m.env.install_dir / "scripts");
     se.config_dir = m.env.data_dir / "scripts" / "config";
     // Scripts as plugins (mq/lua_hailstone.cpp): the same chain, UI bridge and packets as the compiled plugins.
     se.extensions = m.extensions.get();
@@ -734,7 +744,7 @@ void Automation::Impl::dev_window() {
         }
         std::string folders;
         if (policy.received() && !policy.current()->dir.empty()) folders = (policy.current()->dir / "scripts").string();
-        for (const auto& d : search_dirs(env.data_dir / "scripts", env.install_dir / "scripts"))
+        for (const auto& d : search_dirs(env.data_dir / "scripts" / "lua", env.install_dir / "scripts" / "lua"))
             folders += (folders.empty() ? "" : ", ") + d.string();
         ImGui::TextDisabled("Folders: %s", folders.c_str());
     }

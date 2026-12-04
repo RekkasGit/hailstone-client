@@ -1380,13 +1380,15 @@ void register_misc_types() {
     add(g.everquest, "UIScale", [](const Context&, const Value&, std::string_view) { return V::number(1.0); });
 
     // MacroQuest.Path[name]: MQ's folders by name. "config" is the scripts' settings folder; so is "resources",
-    // MQ's shared data folder, where scripts keep their databases (lazbis' lazbis.db): the scripts' sandbox writes
-    // nowhere else (docs/plugins.md "Databases and files"). MQ's other names (root, macros, logs, plugins, ...) and
-    // no name answer nil until one is settled. Hailstone.Path[name] is the same member under the client's own name.
+    // MQ's shared data folder, where scripts keep their databases (lazbis' lazbis.db). A script asking gets its own
+    // folder in it (its mq.configDir), the only one its sandbox writes in (docs/plugins.md "Databases and files").
+    // MQ's other names (root, macros, logs, plugins, ...) and no name answer nil until one is settled.
+    // Hailstone.Path[name] is the same member under the client's own name.
     auto path = [](const Context& c, const Value&, std::string_view index) -> V {
-        if ((iequals(index, "config") || iequals(index, "resources")) && !c.config_path.empty())
-            return V::string(c.config_path);
-        return V::nil();
+        if (!iequals(index, "config") && !iequals(index, "resources")) return V::nil();
+        if (c.caller_config_path)
+            if (auto own = c.caller_config_path()) return V::string(std::move(*own));
+        return c.config_path.empty() ? V::nil() : V::string(c.config_path);
     };
     add(g.macroquest, "Path", path);
     add(g.hailstone, "Path", path);

@@ -922,22 +922,21 @@ int l_get_all_spawns(lua_State* L) {
     return 1;
 }
 
-// Whether `file` is in the config directory under the script folder `dir` (mq.configDir is <scripts>/config):
-// mq.pickle's data, which a script writes as it likes, is never run as a script or module. Both paths are taken
-// canonical (links followed) and compared as Windows and a case-insensitive macOS volume would see them
-// (core/windows_names.h: any case, a part's trailing dots and spaces dropped), so "Config", "config." or a link
-// into it are the config directory too.
-bool in_config_dir(const fs::path& dir, const fs::path& file) {
+// Whether `file` is in the scripts' settings folder `config` (env.config_dir, scripts/config/): mq.pickle's data and
+// what scripts write there is never run as a script or module, even through a link in a script folder that leads in.
+// Both paths are taken canonical (links followed) and compared as Windows and a case-insensitive macOS volume would
+// see them (core/windows_names.h: any case, a part's trailing dots and spaces dropped).
+bool in_config_dir(const fs::path& config, const fs::path& file) {
+    if (config.empty()) return false;
     std::error_code ec;
-    fs::path d = fs::weakly_canonical(dir, ec);
-    if (ec) d = dir.lexically_normal();
+    fs::path d = fs::weakly_canonical(config, ec);
+    if (ec) d = config.lexically_normal();
     fs::path f = fs::weakly_canonical(file, ec);
     if (ec) f = file.lexically_normal();
-    std::string dk = windows_file_key(d.generic_string()), fk = windows_file_key(f.generic_string());
+    std::string dk = windows_file_key(d.generic_string());
+    const std::string fk = windows_file_key(f.generic_string());
     while (!dk.empty() && dk.back() == '/') dk.pop_back();
-    if (fk.size() <= dk.size() + 1 || fk.compare(0, dk.size(), dk) != 0 || fk[dk.size()] != '/') return false;
-    const std::string_view rest = std::string_view(fk).substr(dk.size() + 1);
-    return rest.starts_with("config/");
+    return fk.size() > dk.size() && fk.compare(0, dk.size(), dk) == 0 && fk[dk.size()] == '/';
 }
 
 } // namespace
@@ -969,59 +968,13 @@ std::string script_folder_name(std::string_view name) {
     return out;
 }
 
-namespace {
 
-// config/'s folder for a script before script_folder_name: every byte but letters, digits, '-', '_' and '.' as '_'
-// (so "a b" and "a_b" shared one). What open_state moves to the new name (migrate_config_dir).
-std::string old_config_folder(std::string_view name) {
-    std::string folder(name);
-    for (char& c : folder)
-        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '_' && c != '.') c = '_';
-    if (folder.empty() || folder.find_first_not_of('.') == std::string::npos) folder = "_";
-    return folder;
-}
-
-} // namespace
-
-// The script's config directory (mq.configDir): the shared one for a script that may do everything; a folder of its
-// own under it (config/<name>/, script_folder_name) for any other, so an add-on cannot rewrite or read the settings
-// another script (a server's, the player's) keeps there. mq.configDir .. '/MyScript.lua', MQ's usual path, works
-// either way.
+// The script's config directory (mq.configDir): a folder of its own in the scripts' settings folder,
+// config/<name>/ (script_folder_name), made as the script starts (open_state). MQ's usual mq.configDir ..
+// '/MyScript.lua' lands in it; no script reads or writes another's.
 fs::path script_config_dir(const Script& s) {
     const fs::path& base = s.host->env.config_dir;
-    if (base.empty() || s.caps == plugin::kCapAll) return base;
-    return base / script_folder_name(s.name);
-}
-
-// A script whose folder in config/ was another name before script_folder_name (old_config_folder: a name with a
-// space or another such byte) gets that folder moved to its own name, once, when nothing else could have used it: its
-// own folder is not there yet, and no other script in the script folders had the old name. Otherwise it starts with
-// an empty folder, and the old one stays where it was.
-void ScriptHost::Impl::migrate_config_dir(const Script& s) const {
-    const fs::path to = script_config_dir(s);
-    const fs::path& base = env.config_dir;
-    if (to == base || to.empty()) return;
-    const std::string old_name = old_config_folder(s.name);
-    if (old_name == script_folder_name(s.name)) return;
-    std::error_code ec;
-    const fs::path from = base / old_name;
-    if (fs::exists(to, ec) || !fs::is_directory(from, ec)) return;
-    for (const auto& d : dirs())
-        for (fs::directory_iterator it(d, ec), end; !ec && it != end; it.increment(ec)) {
-            const fs::path& p = it->path();
-            std::error_code fec;
-            std::string other;
-            if (it->is_directory(fec) && fs::is_regular_file(p / "init.lua", fec)) other = lower(p.filename().string());
-            else if (it->is_regular_file(fec) && lower(p.extension().string()) == ".lua") other = lower(p.stem().string());
-            else continue;
-            if (other != s.name && (old_config_folder(other) == old_name || script_folder_name(other) == old_name)) {
-                log::info("lua: {}: {} may be {}'s too: left where it is", s.name, from.string(), other);
-                return;
-            }
-        }
-    fs::rename(from, to, ec);
-    if (ec) log::warn("lua: {}: cannot move {} to {}: {}", s.name, from.string(), to.string(), ec.message());
-    else log::info("lua: {}: its settings moved from {} to {}", s.name, from.string(), to.string());
+    return base.empty() ? base : base / script_folder_name(s.name);
 }
 
 namespace {
@@ -1107,18 +1060,18 @@ std::optional<fs::path> script_file(const Script& s, std::string_view given, Fil
     if (ec) return std::nullopt;
     if (!own_root.empty() && same_or_inside(own_root, p)) return p;
     if (access == FileAccess::Write) return std::nullopt;
-    // The script folders, read only. Not the config folder (another script's mq.configDir, mq.pickle's data), under
-    // any spelling: a script with every capability already has all of it as its own.
+    // The script and module folders, read only. Not the settings folder (another script's mq.configDir), under any
+    // spelling, where a link in a script folder leads there.
     const fs::path& base = s.host->env.config_dir;
     std::error_code bec;
     const fs::path shared = base.empty() ? fs::path() : fs::weakly_canonical(base, bec);
-    for (const auto& d : s.host->dirs()) {
+    std::vector<fs::path> readable = s.host->dirs();
+    readable.insert(readable.end(), s.host->env.module_dirs.begin(), s.host->env.module_dirs.end());
+    for (const auto& d : readable) {
         std::error_code dec;
         const fs::path dir = fs::weakly_canonical(d, dec);
         if (dec || !same_or_inside(dir, p)) continue;
-        if ((!shared.empty() && same_or_inside_key(shared, p)) || same_or_inside_key(dir / "config", p) ||
-            in_config_dir(dir, p))
-            return std::nullopt;
+        if (!shared.empty() && same_or_inside_key(shared, p)) return std::nullopt;
         return p;
     }
     return std::nullopt;
@@ -1332,13 +1285,14 @@ void search_module(Script& s, std::string_view given, ModuleFile& out) {
     // Inside the folders only: no "..", nothing absolute or rooted (operator/ would take it in place of the folder).
     if (const fs::path rel_path(rel); rel.find("..") == std::string::npos && !rel.empty() && rel.front() != '/' &&
                                    rel.front() != '\\' && !rel_path.has_root_name() && !rel_path.is_absolute()) {
+        // The script's own folder, the script folders (MQ resolves require from its lua folder), then the shared
+        // modules (scripts/lua_modules/).
         std::vector<fs::path> roots{s.root};
         for (const auto& d : s.host->dirs()) roots.push_back(d);
+        roots.insert(roots.end(), s.host->env.module_dirs.begin(), s.host->env.module_dirs.end());
         for (const auto& r : roots) {
             for (const fs::path& cand : {r / (rel + ".lua"), r / rel / "init.lua"}) {
-                const auto& dirs = s.host->dirs();
-                if (std::any_of(dirs.begin(), dirs.end(), [&](const fs::path& d) { return in_config_dir(d, cand); }))
-                    continue;
+                if (in_config_dir(s.host->env.config_dir, cand)) continue;
                 auto text = read_file(cand);
                 if (!text) continue;
                 for (const auto& addon : s.host->managed) {
@@ -1390,6 +1344,18 @@ void search_module(Script& s, std::string_view given, ModuleFile& out) {
                 return;
             }
         }
+        // A native library where Lua's own require would have found one (a LuaRocks C module in lua_modules/): never
+        // loaded, as it would run outside the sandbox (docs/plugins.md "MacroQuest Lua scripts"). Said, so the
+        // player is not left looking for a missing file.
+        for (const auto& r : roots)
+            for (const char* ext : {".dll", ".so", ".dylib"}) {
+                const fs::path cand = r / (rel + ext);
+                std::error_code ec;
+                if (!fs::is_regular_file(cand, ec)) continue;
+                out.msg = std::format("module '{}' not found: {} is a native library; scripts load only Lua", name,
+                                      path_utf8(cand));
+                return;
+            }
     }
     out.msg = "module '" + name + "' not found";
 }
@@ -1971,7 +1937,7 @@ std::optional<fs::path> ScriptHost::Impl::resolve(const std::string& name) const
             const auto spelled = script_spelled_path(d, relative.lexically_normal());
             if (!spelled) continue;
             const fs::path& cand = *spelled;
-            if (in_config_dir(d, cand) || !fs::is_regular_file(cand, ec)) continue;
+            if (in_config_dir(env.config_dir, cand) || !fs::is_regular_file(cand, ec)) continue;
             // It must stay in the folder once links are followed.
             const fs::path rel = fs::weakly_canonical(cand, ec).lexically_relative(root);
             if (ec || rel.empty() || *rel.begin() == "..") continue;
@@ -2148,8 +2114,13 @@ bool ScriptHost::Impl::open_state(Script& sc, std::string& why) {
     }
     lua_pushstring(L, lua_dir.c_str());
     lua_setfield(L, -2, "luaDir");
-    migrate_config_dir(sc);
-    lua_pushstring(L, script_config_dir(sc).string().c_str());
+    // mq.configDir is there before the script's first line, for io, lsqlite3 or a plugin to write in; not in a dry run.
+    if (const fs::path config = script_config_dir(sc); !config.empty() && !sc.dry) {
+        std::error_code ec;
+        fs::create_directories(config, ec);
+        if (ec) log::warn("lua: {}: cannot make {}: {}", sc.name, path_utf8(config), ec.message());
+    }
+    lua_pushstring(L, path_utf8(script_config_dir(sc)).c_str());
     lua_setfield(L, -2, "configDir");
     lua_pushvalue(L, -1);
     lua_setfield(L, LUA_REGISTRYINDEX, "hailstone.mq");
@@ -2204,6 +2175,14 @@ bool ScriptHost::run_file(const std::string& name, const std::vector<std::string
     // would close later, and its close takes the name's UI registrations away: the new one's too.
     if (Script* old = m.find(key); old && !old->closing) return refuse(key + " is still stopping: run it again");
     auto entry = m.resolve(key);
+    if (!entry) {
+        // One left in scripts/ itself from before scripts/lua/ moves there first (its folder: a "name/x" too).
+        const std::string top = key.substr(0, key.find_first_of("/\\"));
+        bool moved = false;
+        if (!top.empty() && top.find("..") == std::string::npos)
+            for (const auto& d : m.env.old_script_dirs) moved |= !move_old_scripts(d, top).empty();
+        if (moved) entry = m.resolve(key);
+    }
     if (!entry) return refuse("no script named " + name);
     auto text = read_file(*entry);
     if (!text) return refuse("cannot read " + entry->string());
@@ -2802,8 +2781,6 @@ std::vector<ScriptHost::Found> ScriptHost::found() const {
             const fs::path& p = it->path();
             std::error_code fec;
             if (it->is_directory(fec)) {
-                // mq.configDir's settings, not a script
-                if (windows_file_key(p.filename().generic_string()) == "config") continue;
                 if (fs::is_regular_file(p / "init.lua", fec)) here.emplace_back(lower(p.filename().string()), p / "init.lua");
             } else if (it->is_regular_file(fec) && lower(p.extension().string()) == ".lua") {
                 here.emplace_back(lower(p.stem().string()), p);
@@ -2838,6 +2815,47 @@ std::vector<ScriptHost::Found> ScriptHost::found() const {
 }
 
 std::vector<fs::path> ScriptHost::folders() const { return impl_->dirs(); }
+
+std::vector<std::string> move_old_scripts(const fs::path& scripts_dir, std::string_view only) {
+    std::vector<std::string> moved;
+    std::error_code ec;
+    if (scripts_dir.empty() || !fs::is_directory(scripts_dir, ec)) return moved;
+    const std::string want = lower(only);
+    std::vector<fs::path> entries;
+    for (fs::directory_iterator it(scripts_dir, ec), end; !ec && it != end; it.increment(ec)) entries.push_back(it->path());
+    const fs::path to = scripts_dir / "lua";
+    for (const fs::path& from : entries) {
+        const std::string name = path_utf8(from.filename());
+        const std::string key = windows_file_key(name);
+        if (name.empty() || name.front() == '.' || key == "lua" || key == "lua_modules" || key == "config") continue;
+        if (!want.empty() && lower(name) != want && lower(name) != want + ".lua") continue;
+        std::error_code mec;
+        fs::create_directories(to, mec);
+        if (!fs::is_directory(to, mec)) {
+            log::warn("lua: {} is not a folder: the scripts in {} stay there", path_utf8(to), path_utf8(scripts_dir));
+            return moved;
+        }
+        const fs::path target = to / from.filename();
+        if (fs::exists(fs::symlink_status(target, mec))) {
+            log::warn("lua: {} stays where it is: {} is there already", path_utf8(from), path_utf8(target));
+            continue;
+        }
+        fs::rename(from, target, mec);
+        if (mec) {
+            log::warn("lua: cannot move {} to {}: {}", path_utf8(from), path_utf8(target), mec.message());
+            continue;
+        }
+        log::info("lua: moved {} to {}", path_utf8(from), path_utf8(target));
+        moved.push_back(name);
+    }
+    return moved;
+}
+
+std::optional<std::string> ScriptHost::config_dir_of(std::string_view script) const {
+    const Script* s = impl_->find(script);
+    if (!s) return std::nullopt;
+    return path_utf8(script_config_dir(*s));
+}
 
 void ScriptHost::set_autorun_file(const fs::path& file, bool zone_policy) {
     Impl& m = *impl_;

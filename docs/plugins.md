@@ -22,10 +22,17 @@ The folders are in the Hailstone folder (`docs/layout.md`).
 
 - A compiled plugin's binary sits in `plugins/` or its own `plugins/<name>/`. `host->config_dir` points at that
   folder, so the plugin keeps its settings beside its binary.
-- A script that may do everything keeps its `mq.pickle` files in `scripts/config/` (`mq.configDir`).
-- One that may not (an add-on with a ceiling, the player's scripts under a server's `player_caps`) gets
-  `scripts/config/<script>/` and reads and writes only there, so it cannot touch a more trusted script's settings.
-- `mq.configDir .. '/MyScript.lua'`, the usual MQ path, works either way.
+- Scripts run from `scripts/lua/` only (a `<name>.lua` file or a `<name>/init.lua` folder). Modules the scripts
+  share go in `scripts/lua_modules/`: `require` finds them, `/lua run` does not.
+- Every script keeps its settings in a folder of its own, `scripts/config/<script>/` (`mq.configDir`), made as the
+  script starts. It reads and writes only there, so no script touches another's settings. `mq.configDir ..
+  '/MyScript.lua'`, the usual MQ path, lands in it.
+- This layout replaced one with the scripts in `scripts/` itself and a shared `scripts/config/`. Each start moves
+  what is left in `scripts/` itself (add-ons installed into `scripts/<name>/`, the player's scripts and module
+  folders) into `scripts/lua/`, but never `lua/`, `lua_modules/` or `config/` (in any case) or a hidden name. A name
+  `scripts/lua/` already has stays where it is (the log says so). A script run with `/lua run` that is not in
+  `scripts/lua/` but is in `scripts/` moves first. Settings are not moved: a script's old files in the shared
+  `scripts/config/` are moved into its `scripts/config/<script>/` by hand.
 
 The folder is the script's name, with `%XX` for `%`, control characters, non-ASCII bytes, `/ \ : * ? " < > |`, a
 last `.` or space, and the first letter of a device name (`con`, `nul`, ...). A folder named the 0.6 way (other bytes as `_`) is
@@ -202,7 +209,11 @@ capabilities (`src/mq/commands.cpp`).
 
 Only Lua scripts are supported, not MQ's `.mac` macro language.
 
-A script is `scripts/<name>.lua` or `scripts/<name>/init.lua`, as in MacroQuest's `lua/` folder. Each gets its own
+A script is `scripts/lua/<name>.lua` or `scripts/lua/<name>/init.lua`, as in MacroQuest's `lua/` folder (a server's
+own scripts are in `servers/<profile>/scripts/`). `require` looks next to the script, then in the script folders,
+then in `scripts/lua_modules/`. Only Lua source loads: a native library (a LuaRocks C module's `.dll`, `.so`
+or `.dylib`) would run outside the sandbox, so `require` names it and refuses it. SQLite and LuaFileSystem are built
+in ("Databases and files"); other native code is a compiled plugin's. Each gets its own
 Lua 5.5 state and runs as a coroutine resumed once a frame; `mq.delay` yields to the next frame.
 
 #### Time and memory limits
@@ -302,8 +313,7 @@ As MacroQuest's emulator build reads RoF2's links (eqlib's `ExtractLink` and `Pa
 
 #### Settings files
 
-`mq.pickle` and `dofile` / `loadfile` work on files under `mq.configDir` (`scripts/config/`, or
-`scripts/config/<script>/` for a script without every capability, above).
+`mq.pickle` and `dofile` / `loadfile` work on files under `mq.configDir` (`scripts/config/<script>/`, above).
 
 - They are read back as data: the file runs with an empty environment.
 - `loadfile` hands back only what it returned, and refuses a file whose values are or hold a function (`nil` and why;
@@ -339,13 +349,12 @@ Where they reach:
 | | Read | Write |
 |---|---|---|
 | `mq.configDir` and what it holds | yes | yes |
-| the script folders (`mq.luaDir`), but for the config folder of other scripts | yes | no |
+| the script folders (`mq.luaDir`) and `scripts/lua_modules/` | yes | no |
 | anywhere else (the game folder, the rest of the disk) | no | no |
 
 - A relative name is taken from `mq.configDir`. Links are followed before the check, so one that leads out of a
   folder is outside it.
-- A script without every capability has its own `mq.configDir` (above), so it cannot reach another script's settings
-  or databases.
+- Every script has its own `mq.configDir` (above), so none reaches another script's settings or databases.
 - Nothing is written in a dry run or while the script stops.
 
 **lsqlite3.** The usual API works:
@@ -425,7 +434,8 @@ clipboard may hold a password, and what a script puts there is pasted where the 
 `Window[window/child]` is `Window[window].Child[child]`, as MQ's path), `Plugin[name]` (`.IsLoaded`; `mq2mono`
 answers while HSMono, which runs MQ2Mono's programs such as E3Next, is loaded), `Time`,
 `GameTime`, `EverQuest` (`.GameState`, `.Server`), `MacroQuest` (`.Path[config]` and `.Path[resources]`:
-`scripts/config/` in Hailstone's folder, without a trailing separator; MQ's other folder names are NULL. `.Build`: MQ's build target, 4 for Emu.
+`scripts/config/` in Hailstone's folder, without a trailing separator, and a script's own `scripts/config/<script>/`
+(its `mq.configDir`) while a script asks; MQ's other folder names are NULL. `.Build`: MQ's build target, 4 for Emu.
 `.BuildDate`: the day the client was built, as an int, yyyymmdd. `.Version`: Hailstone's release version. Other
 members are `EverQuest`'s, as in MQ, so `.Server` is the server's name), `Hailstone` (the same members as
 `MacroQuest`),
@@ -780,7 +790,7 @@ gave goes with it. Its hooks run on its own Lua state with its capabilities and 
 script itself is running (a hook reached from its own command) they give the stock answer. An error in a hook ends the
 script.
 
-A script folder (`scripts/<name>/init.lua`) with a `ui/<pack>/` beside it has windows for each UI pack.
+A script folder (`scripts/lua/<name>/init.lua`) with a `ui/<pack>/` beside it has windows for each UI pack.
 
 #### Starting a script
 
@@ -799,8 +809,8 @@ entries it registers. A script that stops and reruns itself from its own code is
 
 #### What is never a script
 
-- Nothing under `scripts/config/` (`mq.configDir`, where `mq.pickle` writes) runs or loads as a module, in any case,
-  with trailing dots or spaces (`Config/`, `config./`), or through links.
+- Nothing under `scripts/config/` (the scripts' `mq.configDir`s) runs or loads as a module, even through a link in a
+  script folder that leads there. Nothing in `scripts/lua_modules/` runs as a script.
 - A script or module name is a path inside the script folders. An absolute one (`/lua run /home/x/evil`,
   `require('/x')`), or a link leading out of the folder, is not found.
 - A `:` in a name is refused.
@@ -936,7 +946,7 @@ Host functions:
 - `host->lend_thread(host->host, 1 / 0)`: lends the client's thread to the plugin's own threads while its callback
   waits for them (see **Threads** below). Added later in ABI 4: test `HAILSTONE_HOST_HAS(host, lend_thread)` first;
 - `host->get_scripts_config_dir(host->host, out, size)`: the scripts' settings folder, `scripts/config/` in
-  Hailstone's folder (`${MacroQuest.Path[config]}`, Lua's `mq.configDir`), shared by every plugin and script. Made
+  Hailstone's folder (`${MacroQuest.Path[config]}`; each Lua script's `mq.configDir` is its `<script>/` in it). Made
   on demand and written as `config_dir` writes its folder; 0 when the client has none. Needs no capability. Added
   later in ABI 4: test `HAILSTONE_HOST_HAS(host, get_scripts_config_dir)` first;
 - `host->addon_version(host->host, name, out, size)`: whether another add-on (a script or a plugin, by name) runs now,
@@ -1224,7 +1234,7 @@ ABI 3, so test `HAILSTONE_HOST_HAS(host, set_class_name)` first. Lua:
   - `character_config_dir` is the character's `characters/<world>/<character>/plugin-config/<name>/` (0 before there
     is one);
   - `config_dir` stays the folder for every server;
-  - `get_scripts_config_dir` is `scripts/config/`, the folder the scripts' settings share;
+  - `get_scripts_config_dir` is `scripts/config/`, the folder that holds each script's settings folder;
   - `write_chat_color` writes a line in one of the game's chat colours, and `zone_name` gives a zone's short name.
 - **read and write packets** with the SDK's `hailstone_byte_io.h` (C++20, header only): the client's own
   `ByteReader` and `ByteWriter`.

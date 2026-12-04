@@ -688,7 +688,7 @@ The global `mq` (also `require('mq')`) in every script, Lua social and Lua plugi
 | `mq.pickle(path, table)` | | writes the table as Lua to `path` under `mq.configDir`, read back with `dofile` / `loadfile`. Data only: a table holding a function is refused. At most 8 MiB a file; `mq.configDir` at most 1000 files or 64 MiB |
 | `mq.web.*` | `web` | the script's own browser tabs (below) |
 | `mq.luaDir` | | the script folder the script was found in |
-| `mq.configDir` | | the folder `mq.pickle` writes to: `scripts/config/`, or `scripts/config/<script>/` for a script without every capability |
+| `mq.configDir` | | the folder `mq.pickle` writes to: the script's own `scripts/config/<script>/`, made as it starts |
 | `print(...)`, `printf(fmt, ...)` | | a line in the chat window; MacroQuest's colour codes (`\ag`, `\ax` ...) colour it (docs/plugins.md "Colour codes") |
 | `require(name)` | | `mq`, `ImGui`, `hailstone`, or a module file next to the script or in the script folders |
 
