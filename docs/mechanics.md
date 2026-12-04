@@ -1248,6 +1248,15 @@ Marking an offered item Keep ends the active trader or buyer session; an unprice
 
 ## Bazaar Trader price updates
 
+Begin Trader reports a blocked start in game chat as well as the stock Trader window, so the reason is
+visible when an add-on invokes it with the stock window hidden. A start stays pending only after the
+request has been queued to the zone server. The server still decides whether the listings can go live.
+
+Hailstone: if a decorative surface wins the normal movement floor sweep, Begin Trader can also find a
+visible Trader switch's solid geometry at the grounded player's exact horizontal position. The probe
+reaches 0.125 units below the feet and checks only the two Trader switch types. It leaves the movement
+contact unchanged.
+
 Hailstone: the exact Trader list selection saves prices by serial. Begin Trader sends each priced copy with
 its saved amount. On stock EQEmu, adding a missing serial during Trader mode can list all satchel copies of
 its item ID at one price. Repricing an active item can also group copies, and a removal can withdraw the whole

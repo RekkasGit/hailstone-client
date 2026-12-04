@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Begin Trader recognizes the live Bazaar stall rug under your feet when an overlapping decorative mat stops the floor sweep first. Local start refusals appear in game chat, including when an add-on starts Trader with the stock window hidden.
 - `/toggleinspect on` and `/toggleinspect off` remember the character's choice after relaunch.
 - The game keeps running when the graphics driver resets (a Windows "display driver stopped responding and has recovered", a Linux GPU recovery). The screen shows the loading screen for a few seconds while the graphics are rebuilt and the zone is loaded again; you stay logged in and in place. If it happens again within 30 seconds, frame generation and the temporal upscalers are turned off until the next start; a third time, the client closes with an error as before. `/debug_gpulost` tries it without a driver reset.
 - Imported and restored Bazaar prices refresh immediately in a prepared Trader window, including when an add-on keeps it hidden. Add-ons can read each Trader satchel item's price without changing the stock selection.

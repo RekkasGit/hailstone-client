@@ -3006,7 +3006,7 @@ public:
     void trader_add();                            // Add (trader mode)
     void trader_remove();                         // Remove (trader mode)
     void trader_clear_price();                    // Clear
-    int trader_start();                           // Begin Trader: 1 sent, -1 not here (6743), -2 nothing priced (6754)
+    int trader_start();                           // Begin Trader: 1 queued, 0 send failed, -1 blocked, -2 nothing priced
     void trader_end();                            // End Trader
     void trader_list();                           // the listing (trader mode)
     // A right click on a trader: OP_TraderShop 28; on approval merchant() opens with trader set.
@@ -3044,6 +3044,7 @@ public:
     // (CollsnCallbackForFloor), or none. The trader stall check (0x4431a0) reads it.
     void set_touching_switch(std::optional<std::uint8_t> door) { touching_switch_ = door; }
     std::optional<std::uint8_t> touching_switch() const { return touching_switch_; }
+    void set_trader_stall_probe(std::function<bool()> probe) { trader_stall_probe_ = std::move(probe); }
     void set_profile_for_test(const PlayerProfile& p) {
         invalidate_character();
         profile_ = p;
@@ -4184,6 +4185,7 @@ private:
     game::BarterSearchState barter_search_;
     game::BarterWindowState barter_window_;
     std::optional<std::uint8_t> touching_switch_; // PlayerClient +0x2d4
+    std::function<bool()> trader_stall_probe_; // same-floor rug contact when geometry stopped the regular sweep
     Titles titles_;
     Leadership leadership_;
     GroupMentor group_mentor_;
