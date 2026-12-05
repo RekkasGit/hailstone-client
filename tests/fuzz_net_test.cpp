@@ -66,6 +66,8 @@
 #include "net/tribute_packets.h"
 #include "net/world_packets.h"
 #include "net/zone_packets.h"
+#include "net/zone_compatibility_packets.h"
+#include "net/neighborhood_poll_packets.h"
 #if defined(HAILSTONE_HAS_NMS)
 #include "nms_packets.h"
 #endif

@@ -110,6 +110,7 @@
 #include "net/server_files.h"
 #include "net/merchant_packets.h"
 #include "net/movement_packets.h"
+#include "net/neighborhood_poll_packets.h"
 #include "net/quest_npc_packets.h"
 #include "net/player_packets.h"
 #include "net/rename_packets.h"
@@ -121,6 +122,7 @@
 #include "net/spell_packets.h"
 #include "net/world_packets.h"
 #include "net/zone_packets.h"
+#include "net/zone_compatibility_packets.h"
 
 namespace hailstone { class GameDir; }
 namespace hailstone::game::mechanics { struct GameTables; }
@@ -382,6 +384,8 @@ struct ConnectionOptions {
     // Hailstone: the bank as last seen is read from and saved to the character's bank.dat (game/bank_snapshot.h).
     // Off: kept for the session only (tests, which share character names).
     bool bank_snapshot_file = false;
+    // Read the current settings when entering a zone with the graphical client.
+    std::function<ZoneAudioSettings()> zone_audio_settings;
 };
 
 // The modifier keys of a click on an item slot (CXWndManager::GetKeyboardFlags: Shift, Ctrl, Alt).
@@ -1082,12 +1086,26 @@ public:
     struct PvP {
         std::optional<PvPStats> stats;
         std::optional<PvPLeaderboard> leaderboard;
+        std::optional<PvPLeaderboardDetail> detail;
+        std::string detail_name;
+        bool detail_pending = false;
         bool stats_open = false, leaderboard_open = false;
     };
     const PvP& pvp() const { return pvp_; }
     void set_pvp_stats_open(bool open) { pvp_.stats_open = open; }
     void set_pvp_leaderboard_open(bool open);
     void pvp_leaderboard_request(std::uint32_t sort);
+    bool pvp_leaderboard_detail_request(std::size_t row);
+    void close_pvp_leaderboard_detail();
+
+    struct ZoneInstancePicker {
+        std::optional<ZoneInstanceList> list;
+        std::uint64_t revision = 0;
+    };
+    const ZoneInstancePicker& zone_instance_picker() const { return zone_instance_picker_; }
+    bool choose_zone_instance(std::size_t row, std::uint64_t revision);
+    void close_zone_instance_picker();
+
     const std::optional<CrystalCounts>& crystals() const { return crystals_; }
 
     // ---- the alarm (/alarm, CMD_TOGGLE_ALARM: AlarmWnd): a warning once the time set passes (client-side).
@@ -1261,6 +1279,11 @@ public:
         int changes = 0;            // bumped by every real estate packet (the windows refresh on it)
     };
     const game::RealEstateManager& real_estate() const { return real_estate_; }
+    const NeighborhoodPolls& neighborhood_polls() const { return neighborhood_polls_; }
+    bool neighborhood_poll_vote_pending(std::uint32_t poll_id) const;
+    bool can_vote_in_neighborhood_poll(std::uint32_t poll_id, std::uint32_t response_id, bool enabled) const;
+    bool vote_in_neighborhood_poll(std::uint32_t poll_id, std::uint32_t response_id, bool enabled);
+    void dismiss_neighborhood_polls();
     const RealEstateUi& real_estate_ui() const { return re_ui_; }
     enum class ReWindow { Items, Manage, Neighborhood, PlotSearch, Purchase };
     void set_real_estate_window(ReWindow w, bool open);
@@ -1641,6 +1664,8 @@ public:
 
     // ---- spells (game/spells.h; net/game_connection_spells.cpp) ----
     const game::SpellTable& spell_table() const { return *spell_table_; }
+    const std::optional<ZoneSpellRequirements>& zone_spell_requirements() const { return spell_requirements_; }
+    void report_zone_view_distances(const ZoneViewDistances& settings);
     std::uint32_t spell_id_limit() const { return spell_id_limit_; }
     bool spell_data_ready() const {
         return spell_id_limit_ > game::kRof2StockMaxSpellId && spell_table_->compatible_with_wire_limit(spell_id_limit_);
@@ -3224,6 +3249,10 @@ private:
     void handle_world(const AppPacket& p);
     bool handle_world_admission(const AppPacket& p);
     bool handle_zone_session_control(const AppPacket& p);
+    bool handle_neighborhood_poll(const AppPacket& p);
+    void reset_neighborhood_polls();
+    NeighborhoodPolls neighborhood_polls_;
+    bool handle_zone_compatibility(const AppPacket& p);
     void request_pending_zone_assignment();
     void finish_pending_zone_assignment();
     void reject_zone_admission(std::string message);
@@ -3573,6 +3602,9 @@ private:
     float distance_to(std::uint32_t spawn_id) const;
     bool is_ignored(const std::string& name) const;
     void reset_player_for_zone();
+    void handle_zone_instance_list(const AppPacket& p);
+    void handle_pvp_leaderboard_detail(const AppPacket& p);
+    void gameplay_offer_tick();
     void handle_player(Op op, const AppPacket& p);
     void handle_duel_request(std::uint32_t challenger);
     void handle_duel_refusal(const DuelRefusal& r);
@@ -3885,6 +3917,7 @@ private:
 
     // Spells.
     std::shared_ptr<const game::SpellTable> spell_table_;
+    std::optional<ZoneSpellRequirements> spell_requirements_;
     std::uint32_t spell_id_limit_ = game::kRof2StockMaxSpellId;
     void select_zone_spell_limit();
     game::HitModes hit_modes_{};
@@ -4468,6 +4501,9 @@ private:
     void unwind_question(const Confirmation& c);
     void auto_consume();
     PvP pvp_;
+    ZoneInstancePicker zone_instance_picker_;
+    std::int64_t zone_instance_deadline_ms_ = 0;
+    std::int64_t pvp_detail_deadline_ms_ = 0;
     LFGuild lfguild_;
     std::optional<CrystalCounts> crystals_;
     std::vector<AuraUpdate> auras_;

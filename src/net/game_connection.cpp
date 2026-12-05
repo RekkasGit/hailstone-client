@@ -198,6 +198,10 @@ void GameConnection::select_zone_spell_limit() {
 }
 
 void GameConnection::fail(std::string message) {
+    reset_neighborhood_polls();
+    close_zone_instance_picker();
+    close_pvp_leaderboard_detail();
+    spell_requirements_.reset();
     close_server_management();
     close_evolving_transfer();
     reset_fellowship();
@@ -348,6 +352,10 @@ std::vector<GameConnection::ZoneClientMessage> GameConnection::take_zone_client_
 }
 
 void GameConnection::start(const WorldTicket& ticket) {
+    reset_neighborhood_polls();
+    close_zone_instance_picker();
+    close_pvp_leaderboard_detail();
+    spell_requirements_.reset();
     service_endpoint_text_ = {};
     reset_identity_for_character();
     server_feature_rules_ = false;
@@ -599,6 +607,7 @@ void GameConnection::update() {
     update_shroud_bank();
     real_estate_tick();
     adventure_frame();
+    gameplay_offer_tick();
     if (alarm_due_ms_ && now_ms() >= alarm_due_ms_) {
         alarm_due_ms_ = 0;
         ui_message("Your alarm has gone off."); // this client's line (the original's is not decoded)
@@ -1701,6 +1710,7 @@ void GameConnection::lfguild_search_guilds(std::uint32_t level, std::uint32_t aa
 
 void GameConnection::set_pvp_leaderboard_open(bool open) {
     pvp_.leaderboard_open = open;
+    if (!open) close_pvp_leaderboard_detail();
     if (open && !pvp_.leaderboard) pvp_leaderboard_request(0);
 }
 
@@ -1863,7 +1873,9 @@ std::optional<TimeOfDay> GameConnection::current_time_of_day() const {
 
 void GameConnection::handle_zone(const AppPacket& p) {
     if (options_.zone_packet_tap) options_.zone_packet_tap(p);
+    if (handle_neighborhood_poll(p)) return;
     if (handle_zone_session_control(p)) return;
+    if (handle_zone_compatibility(p)) return;
     if (handle_identity_packet(p, false) || handle_race_change_packet(p)) return;
     if (p.opcode == kOpHsGroupVitals) {
         handle_group_vitals(p);
@@ -2199,6 +2211,8 @@ void GameConnection::handle_zone(const AppPacket& p) {
         finish_zone_in();
         send_server_filter(); // the Options' chat filters, for the zone to apply
         send_target_group_buff_setting();
+        if (options_.zone_audio_settings)
+            send_zone(encode_zone_audio_settings(options_.zone_audio_settings()));
         merc_zone_in(); // CDisplay::StartWorldDisplay → Merc_RequestTimerAndData
         chat(ChatEvent::Kind::System, "You have entered " +
                                           (world_.zone_long_name.empty() ? world_.zone_short_name : world_.zone_long_name) + ".");
@@ -2794,6 +2808,12 @@ void GameConnection::handle_zone(const AppPacket& p) {
     case Op::PVPLeaderBoardReply:
         if (auto v = decode_pvp_leaderboard(p)) pvp_.leaderboard = std::move(*v);
         break;
+    case Op::PVPLeaderBoardDetailsReply:
+        handle_pvp_leaderboard_detail(p);
+        break;
+    case Op::PickZoneWindow:
+        handle_zone_instance_list(p);
+        break;
     case Op::CrystalCountUpdate:
         if (auto v = decode_crystal_counts(p)) crystals_ = *v;
         break;
@@ -3260,6 +3280,10 @@ void GameConnection::send_eye_position(bool force) {
 }
 
 void GameConnection::leave_zone_dropped() {
+    reset_neighborhood_polls();
+    close_zone_instance_picker();
+    close_pvp_leaderboard_detail();
+    spell_requirements_.reset();
     close_race_change();
     race_change_.pending = false;
     discard_questions([](const Confirmation& c) {
@@ -3326,6 +3350,10 @@ void GameConnection::simulate_link_loss() {
 }
 
 void GameConnection::disconnect() {
+    reset_neighborhood_polls();
+    close_zone_instance_picker();
+    close_pvp_leaderboard_detail();
+    spell_requirements_.reset();
     clear_chat_copy();
     reset_identity_for_character();
     close_server_management();

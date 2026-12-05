@@ -755,6 +755,18 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 
 ## Items, inventory and commerce
 
+- **Pending item completion variants (`0x1E3A`, `0x360F`, `0x69D0`).** `trace`
+  - These incoming messages advance a shared pending queue and record a completion marker. A trace pairing each completion with its initiating action is needed to associate it with the correct pending operation.
+
+- **Zone resource and timed reports (`0x3A02`, `0x40CF`).** `trace`
+  - The resource report carries a renderer-specific memory mode. The timed status field still needs a verified meaning and source.
+
+- **Client integrity reports and challenges (`0x0BFA`, `0x214A`, `0x259F`, `0x26C0`, `0x2AFF`, `0x475E`, `0x49E2`, `0x56FE`, `0x7D39`).** `server`
+  - A server-defined verification contract is needed for measurements from this client's own build and runtime.
+
+- **Instance picker and PvP leaderboard server data.** `server`
+  - End-to-end acceptance needs a server that supplies selectable instances and processes their selection, and returns populated leaderboard details.
+
 - **A tradeskill window whose bag left its slot.** `player`
   - Now: a tradeskill window showing a bag closes once the slot no longer holds that bag (picked up or swapped), as
     the bag's own window does.

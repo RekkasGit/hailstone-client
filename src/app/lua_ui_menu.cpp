@@ -78,6 +78,7 @@ const char* toggle_command_window(int command) {
         {C::CMD_MARKETPLACE, "MarketplaceWnd"}, // __ExecuteCmd case 132: Cmd_marketplace @0x4ed930, the toggle
         {C::CMD_REAL_ESTATE_ITEMS_WINDOW, "RealEstateItemsWnd"}, {C::CMD_REAL_ESTATE_MANAGE_WINDOW, "RealEstateManageWnd"},
         {C::CMD_REAL_ESTATE_PLOT_SEARCH_WINDOW, "RealEstatePlotSearchWnd"},
+        {C::CMD_VOTE_RESULTS, "VoteWnd"},
         // __ExecuteCmd cases 164 / 165 (no pack draws ZoneGuideWnd yet; ZonePathWnd refuses to show without a path)
         {C::TOGGLE_ZONE_GUIDE_WINDOW, "ZoneGuideWnd"}, {C::TOGGLE_ZONE_PATH_WINDOW, "ZonePathWnd"},
     };
