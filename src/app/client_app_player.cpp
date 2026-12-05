@@ -528,6 +528,13 @@ void ClientApp::update_player(float dt) {
     bool accept = conn_->player_status().stand_state != net::kStandFreeze && !conn_->interface_locked();
     for (const auto& e : key_events_)
         if (game::mechanics::is_movement_command(e.command)) movement_command(e.command, e.down, accept);
+    // A key command but movement may change what any window shows (a window toggled, a target, a hot button's
+    // press): a cached HUD's kept windows draw again, as on this frame's repaint before the windows draw. A key's
+    // repaint keeps them otherwise (ui::detail::InputRefresh::Keys); movement shows through the Motion revision.
+    if (std::ranges::any_of(key_events_, [](const game::KeyMap::Event& e) {
+            return !game::mechanics::is_movement_command(e.command);
+        }))
+        core::ui_revision::bump(core::ui_revision::Source::Ui);
     mk.move_down = actions_ui_->keymap().held(game::KeyCommand::CMD_MOVE_DOWN);
     // Spell sight lines test the current scene, including doors and moving objects.
     // Each new connection is given its hooks once. (Not a test on the connection's address: a new connection can be

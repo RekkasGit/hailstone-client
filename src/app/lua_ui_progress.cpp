@@ -382,7 +382,8 @@ public:
             bool reusable = owned && owned->refresh > 0;
             if (id == "HotButton") out.enabled = reusable && !host.cursor_button;
             else if (!reusable) out.text = std::string();
-            else if (std::int32_t left = c.aa_readiness(owned->id).remaining; left < 1) out.text = c.strings().format(0xc27, {});
+            else if (std::int32_t left = c.aa_readiness(owned->id, host.character).remaining; left < 1)
+                out.text = c.strings().format(0xc27, {});
             else out.text = std::format("{:02d}:{:02d}:{:02d}", left / 3600, left / 60 % 60, left % 60);
         }
         else if (id == "CanPurchaseFilter") out.checked = filter_.trainable_only;
@@ -430,7 +431,7 @@ public:
             out.text = s;
         } else if (id == "ModernReuse") {
             if (a->spell > 0) {
-                auto r = c.aa_readiness(a->id);
+                auto r = c.aa_readiness(a->id, host.character);
                 out.text = std::format("{}\t{}", r.total > 0 ? r.total : a->refresh, r.remaining);
             }
         }

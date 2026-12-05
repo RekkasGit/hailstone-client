@@ -59,5 +59,17 @@ void build_sheet_into(CharacterSheet& s, const net::PlayerProfile& profile, cons
                       const SpellState& spells, const LiveState& live, const SheetAbilitiesInto& abilities,
                       const net::NewZone* zone = nullptr, const WorldState* world = nullptr);
 
+// Hailstone: a fingerprint of what build_sheet_into reads, so a caller that wants the player every frame (the stats
+// window's, which the hot bars, movement and the windows read) builds the sheet and runs ProcessAllStats again only
+// when it changed. A field build_sheet_into reads goes in here too. The same fingerprint means the same sheet, but:
+//   - an item changed in place through Inventory::at() (a stack count, charges, the stats-disabled bytes), which the
+//     inventory's revision does not count: the caller rebuilds now and then anyway (StatsUi, every second);
+//   - sitting_ms counts by the minute past the first (all regen reads of it: game/mechanics/regen.cpp);
+//   - a buff caster's distance counts only for a spell with a distance modifier (Character::scale_by_distance).
+// `abilities`: a fingerprint of the owned AA ranks (the caller's: AltAdvState is not this layer's).
+std::uint64_t sheet_inputs_fingerprint(const net::PlayerProfile& profile, const Inventory& inventory,
+                                       const SpellState& spells, const LiveState& live, std::uint64_t abilities,
+                                       const net::NewZone* zone, const WorldState* world, const SpellLookup& spells_by_id);
+
 } // namespace mechanics
 } // namespace hailstone::game

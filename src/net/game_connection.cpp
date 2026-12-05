@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "core/ascii_case.h"
+#include "core/ui_revision.h"
 #include "core/game_dir.h"
 #include "core/byte_io.h"
 #include "core/ini_file.h"
@@ -172,7 +173,10 @@ void GameConnection::reload_game_files() {
     world_.luclin_elementals = game::eqclient_ini_bool(ini.get("Defaults", "UseLuclinElementals"), true);
 }
 
-GameConnection::~GameConnection() { disconnect(); }
+GameConnection::~GameConnection() {
+    disconnect();
+    close_chat_log(); // the file thread lets the log go once its lines are out (core/file_writer.h)
+}
 
 void GameConnection::select_zone_spell_limit() {
     spell_id_limit_ = game::kRof2StockMaxSpellId;
@@ -255,6 +259,7 @@ bool GameConnection::prepare_chat(ChatEvent& event, std::optional<std::string> d
 }
 
 void GameConnection::enqueue_chat(ChatEvent event) {
+    core::ui_revision::bump(core::ui_revision::Source::Chat); // the chat windows show it
     chat_.push_back(std::move(event));
     if (chat_.size() > 500) chat_.pop_front();
 }
@@ -405,6 +410,7 @@ void GameConnection::update() {
             if (!p) break;
             if (!options_.hooks || options_.hooks->packet(plugin::Stream::World, plugin::Direction::In, *p) == plugin::Flow::Continue)
                 handle_world(*p);
+            core::ui_revision::bump_game(); // (a plugin that took it may have acted on it)
         }
         if (world_session_ && world_session_->state() == SessionState::Disconnected) {
             bool expected = state_ == ConnectionState::ZoneConnecting || state_ == ConnectionState::ZoneEntering ||
@@ -466,6 +472,45 @@ void GameConnection::update() {
             if (!p) break;
             if (!options_.hooks || options_.hooks->packet(plugin::Stream::Zone, plugin::Direction::In, *p) == plugin::Flow::Continue)
                 handle_zone(*p);
+            // What the HUD shows may have changed (core/ui_revision.h): the areas this packet's handler changes, for
+            // the packets a fight brings many times a second, checked against each handler; any other, every area.
+            // OP_Animation sets the spawn's action alone; OP_MobHealth another's hit points; OP_HPUpdate the player's
+            // or another's; OP_ManaUpdate and OP_EnduranceUpdate the player's points; OP_Emote, OP_SimpleMessage,
+            // OP_FormattedMessage and OP_ChannelMessage a chat line, which bumps the chat itself (enqueue_chat; the
+            // formatted message's faction tip and duel decline bump every area: context_tip, duel_decline_message);
+            // OP_Damage between two others the victim's flinch and the line (report_successful_hit). The movement
+            // updates, OP_WearChange and OP_SpawnAppearance bump by the spawn they are about, in their handlers.
+            using core::ui_revision::Source;
+            switch (from_wire(p->opcode)) {
+            case Op::ClientUpdate:
+            case Op::NPCMoveUpdate:
+            case Op::WearChange:
+            case Op::SpawnAppearance: break; // (by the spawn it is about: handle_zone, handle_combat)
+            case Op::Animation: core::ui_revision::bump(Source::Animation); break;
+            case Op::MobHealth: core::ui_revision::bump(Source::SpawnHp); break;
+            case Op::HPUpdate:
+                core::ui_revision::bump(Source::Vitals);
+                core::ui_revision::bump(Source::SpawnHp);
+                break;
+            case Op::ManaUpdate:
+            case Op::EnduranceUpdate: core::ui_revision::bump(Source::Vitals); break;
+            case Op::Emote:
+            case Op::SimpleMessage:
+            case Op::FormattedMessage:
+            case Op::ChannelMessage: break;
+            case Op::Damage:
+                if (auto d = decode_combat_damage(*p); d && d->target != world_.player_id && d->source != world_.player_id) {
+                    core::ui_revision::bump(Source::Animation);
+                    break;
+                }
+                core::ui_revision::bump_game();
+                note_catch_all(p->opcode);
+                break;
+            default:
+                core::ui_revision::bump_game();
+                note_catch_all(p->opcode);
+                break;
+            }
         }
         // CTaskWnd::OnProcessFrame: the task compass mark looked for again once marked (0x76ff70).
         if (task_compass_dirty_ && in_zone_before_exit()) update_task_compass();
@@ -642,6 +687,7 @@ bool GameConnection::new_armor_membership_changed() {
 
 void GameConnection::send_world(const AppPacket& p) {
     invalidate_character(); // an action: what it changed at once, the TLOs' shared character no longer shows
+    core::ui_revision::bump_game(); // and what the HUD shows
     if (!world_session_) return;
     if (options_.hooks && options_.hooks->has_packet_hooks(plugin::Stream::World, plugin::Direction::Out)) {
         AppPacket copy = p;
@@ -654,6 +700,13 @@ void GameConnection::send_world(const AppPacket& p) {
 
 bool GameConnection::send_zone(const AppPacket& p, bool reliable, const std::function<bool()>& still_current) {
     invalidate_character(); // an action (an item move, a click-off): what it changed at once, the cache no longer shows
+    // The HUD's too; the player's own position updates are movement (core/ui_revision.h).
+    if (from_wire(p.opcode) == Op::ClientUpdate) {
+        core::ui_revision::bump(core::ui_revision::Source::Motion);
+        core::ui_revision::bump(core::ui_revision::Source::SpawnMotion);
+    } else {
+        core::ui_revision::bump_game();
+    }
     if (!zone_session_ || zone_session_->state() != SessionState::Connected) return false;
     if (still_current && !still_current()) return false;
     const auto* session = zone_session_.get();
@@ -1886,6 +1939,11 @@ void GameConnection::handle_zone(const AppPacket& p) {
         auto u = op == Op::NPCMoveUpdate ? decode_npc_move_update(p) : decode_spawn_position_update(p);
         if (!u) break;
         rider_update(u->spawn_id, u->motion);
+        // What the HUD shows (core/ui_revision.h): any spawn's place (the minimap, a list's distances); the player's
+        // and its target's also the distances and ranges the windows show (the target's, a hot button's).
+        core::ui_revision::bump(core::ui_revision::Source::SpawnMotion);
+        if (u->spawn_id != 0 && (u->spawn_id == world_.player_id || u->spawn_id == world_.target_id))
+            core::ui_revision::bump(core::ui_revision::Source::Motion);
         break;
     }
     case Op::DeleteSpawn:
@@ -1976,7 +2034,7 @@ void GameConnection::handle_zone(const AppPacket& p) {
             if (it != world_.spawns.end())
                 game::apply_wear_change(it->second.appearance, w->slot, w->armor.material, w->armor.hero_forge_model,
                                         w->tint, w->armor.unknown1, w->armor.elite_material, w->armor.material2);
-            // A matching self wear change confirms this slot even if the server later refuses another slot.
+   // A matching self wear change confirms this slot even if the server later refuses another slot.
             if (w->spawn_id == world_.player_id && pending_armor_dye_ && profile_ &&
                 w->slot < pending_armor_dye_->colors.size() && w->slot < profile_->equipment_tint.size() &&
                 pending_armor_dye_->colors[w->slot] == w->tint) {
@@ -1985,6 +2043,9 @@ void GameConnection::handle_zone(const AppPacket& p) {
                 if (std::ranges::none_of(pending_armor_dye_->colors, [](const auto& color) { return color.has_value(); }))
                     pending_armor_dye_.reset();
             }
+            // A spawn's model alone: no HUD window shows another's gear (core/ui_revision.h); the player's own, an
+            // appearance or item preview may.
+            if (w->spawn_id != 0 && w->spawn_id == world_.player_id) core::ui_revision::bump(core::ui_revision::Source::Game);
         }
         break;
     case Op::Dye:
@@ -3409,6 +3470,11 @@ void GameConnection::handle_combat(Op op, const AppPacket& p) {
     case Op::SpawnAppearance:
         if (auto a = decode_spawn_appearance(p)) {
             std::uint32_t id = a->spawn_id ? a->spawn_id : me;
+            // What the HUD shows (core/ui_revision.h): the player's, its target's, its pet's or a group member's state
+            // (a stand state, invisibility, linkdead, a level), anything; another spawn's only the maps' marks and the
+            // stock lists (the Tracking and guild lists): Source::SpawnMotion. A guild line it writes bumps the chat.
+            if (hud_shows_spawn(id)) core::ui_revision::bump_game();
+            else core::ui_revision::bump(core::ui_revision::Source::SpawnMotion);
             if (a->type == kAppearancePet) {
                 if (auto* s = spawn(id)) s->pet_owner_id = a->parameter; // MasterID (Handle_OP_SpawnAppearance case 0x19)
             }
@@ -3566,6 +3632,37 @@ void GameConnection::request_zone_links() {
     if (!hailstone_script_ || zone_links_asked_ || !zone_session_) return;
     zone_links_asked_ = true;
     send_zone(encode_zone_links_request());
+}
+
+void GameConnection::note_catch_all(std::uint16_t wire) {
+    const std::int64_t second =
+        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    CatchAllSecond& b = catch_all_[static_cast<std::size_t>(second % static_cast<std::int64_t>(catch_all_.size()))];
+    if (b.second != second) b = CatchAllSecond{second, {}};
+    if (b.counts.size() < 64 || b.counts.contains(wire)) ++b.counts[wire]; // (bounded: a flood of new opcodes)
+}
+
+std::map<std::uint16_t, std::uint32_t> GameConnection::catch_all_packets(std::chrono::steady_clock::time_point now,
+                                                                         int seconds) const {
+    const std::int64_t current = std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()).count();
+    std::map<std::uint16_t, std::uint32_t> out;
+    for (const CatchAllSecond& b : catch_all_) // the whole seconds before the running one, as HudRefreshMeter
+        if (b.second >= 0 && b.second < current && current - b.second <= seconds)
+            for (const auto& [wire, n] : b.counts) out[wire] += n;
+    return out;
+}
+
+bool GameConnection::hud_shows_spawn(std::uint32_t id) const {
+    if (id == 0) return false;
+    if (id == world_.player_id || id == world_.target_id) return true;
+    auto it = world_.spawns.find(id);
+    if (it == world_.spawns.end()) return false;
+    const game::Spawn& s = it->second;
+    if (s.pet_owner_id != 0 && s.pet_owner_id == world_.player_id) return true;
+    if (group_.active)
+        for (const auto& member : group_.slots)
+            if (!member.name.empty() && member.name == s.name) return true;
+    return false;
 }
 
 } // namespace hailstone::net

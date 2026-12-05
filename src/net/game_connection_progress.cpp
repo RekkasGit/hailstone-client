@@ -417,6 +417,14 @@ game::AAReadiness GameConnection::aa_readiness(std::uint32_t rank_id) const {
     return aa_readiness_bulk(id).front();
 }
 
+game::AAReadiness GameConnection::aa_readiness(std::uint32_t rank_id, const game::mechanics::Character* player) const {
+    if (!player || !profile_) return aa_readiness(rank_id);
+    const game::AltAbility* a = alt_adv_.get(rank_id);
+    if (!a) return game::AAReadiness{};
+    const std::int32_t reduction = a->refresh != 0 ? player->total_effect(264, true, a->group, true, true) : 0;
+    return alt_adv_.readiness(*a, reduction, unix_now());
+}
+
 std::vector<game::AAReadiness> GameConnection::aa_readiness_bulk(std::span<const std::uint32_t> rank_ids) const {
     std::vector<game::AAReadiness> out;
     out.reserve(rank_ids.size());

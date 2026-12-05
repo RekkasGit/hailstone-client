@@ -45,7 +45,8 @@ bool plugin_window() { return !ui::lua::LuaUi::caller_tag().empty(); }
 // The window drawing this screen keeps it from the client.
 void mark(lua_State* L, std::string_view screen) {
     auto* s = static_cast<ScreenReplacements*>(lua_touserdata(L, lua_upvalueindex(2)));
-    if (s && s->at && s->frame) (*s->at)[std::string(screen)] = *s->frame;
+    if (s && s->note) s->note(s->owner, screen);
+    else if (s && s->at && s->frame) (*s->at)[std::string(screen)] = *s->frame;
 }
 
 void set_int(lua_State* L, const char* key, lua_Integer value) {

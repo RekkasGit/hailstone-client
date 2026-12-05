@@ -33,6 +33,7 @@
 #include "core/character_files.h"
 #include "core/process_serial.h"
 #include "core/server_profile.h"
+#include "core/ui_revision.h"
 #include "game/alt_adv.h"
 #include "game/animation_types.h"
 #include "game/appearance.h"
@@ -88,7 +89,6 @@
 #include "game/world_state.h"
 #include "game/zoning.h"
 #include "game/position_tracker.h"
-#include "net/chat_log.h"
 #include "net/login.h"
 #include "net/opcodes.h"
 #include "net/adventure_packets.h"
@@ -2359,6 +2359,10 @@ public:
     std::vector<const game::AltAbility*> aa_list(std::int32_t type, const game::AAFilter& filter) const;
     // AltAdvManager::IsAbilityReady (SPA 264 reduces the reuse time).
     game::AAReadiness aa_readiness(std::uint32_t rank_id) const;
+    // The same with `player`'s effects for the SPA 264 reduction: the character the client keeps for this frame (the
+    // stats window's, built from the same profile, inventory, buffs and AA effects), so a caller asking every frame
+    // (the hot bars' AA buttons) does not have a whole sheet built for each ability. Null: as aa_readiness above.
+    game::AAReadiness aa_readiness(std::uint32_t rank_id, const game::mechanics::Character* player) const;
     // AltAdvManager::IsAbilityReady for many owned ranks at once: aa_readiness builds the character the SPA 264
     // reduction needs for every rank; this builds it once for the call. The answers are in rank_ids' order; an id the
     // AA table does not hold reads as AAReadiness{} (its defaults).
@@ -3175,6 +3179,12 @@ public:
     // Events 0x0d (the merchant list arrived) seen so far: the merchant window refills on a change.
     std::uint32_t merc_list_serial() const { return merc_list_serial_; }
 
+    // The zone packets that bumped every game area (the receive loop's catch-all, core/ui_revision.h bump_game), by
+    // wire opcode, over the last whole seconds (at most `seconds`): what wakes every window reading the game. For
+    // /debug_hudstats, so a frequent one can be checked and narrowed to the areas its handler changes.
+    std::map<std::uint16_t, std::uint32_t> catch_all_packets(std::chrono::steady_clock::time_point now,
+                                                             int seconds = 5) const;
+
 private:
     void fail(std::string message);
     void handle_world(const AppPacket& p);
@@ -3504,8 +3514,9 @@ private:
     std::string safelock_;
     std::filesystem::path chat_log_path_;
     std::string server_short_name_; // __ServerName, OP_LogServer's worldshortname (+0x24)
-    // Writes the log's lines on a thread of its own (net/chat_log.h); made at the first line.
-    std::unique_ptr<ChatLogWriter> chat_log_;
+    // The file the log's lines last went to (core/file_writer.h writes them on the file thread); closed there when
+    // the log stops or moves to another file.
+    std::filesystem::path chat_log_written_;
     bool seconds_log_ = false;
     float distance_to(std::uint32_t spawn_id) const;
     bool is_ignored(const std::string& name) const;
@@ -4331,7 +4342,10 @@ private:
     std::optional<std::string> random_name_;
     std::vector<int> context_tips_;
     std::vector<std::string> web_links_;
-    void context_tip(int tip) { context_tips_.push_back(tip); }
+    void context_tip(int tip) {
+        context_tips_.push_back(tip);
+        core::ui_revision::bump_game(); // (from a packet that may bump only the chat or the points)
+    }
     std::function<int(std::string_view, std::string_view, int)> char_ini_get_;
     std::function<void(std::string_view, std::string_view, const std::string&)> char_ini_put_;
     bool handle_name_change(const AppPacket& p);
@@ -4388,6 +4402,16 @@ private:
     game::MercManager merc_;
     std::array<bool, 3> merc_windows_{}; // merchant, manage, info
     std::uint32_t merc_list_serial_ = 0;
+    // catch_all_packets: per whole second (steady clock), the wire opcodes that bumped every area.
+    struct CatchAllSecond {
+        std::int64_t second = -1;
+        std::map<std::uint16_t, std::uint32_t> counts;
+    };
+    std::array<CatchAllSecond, 8> catch_all_{};
+    void note_catch_all(std::uint16_t wire);
+    // A spawn whose state the HUD's windows show apart from the maps and lists: the player, its target, its pet, a
+    // group member (OP_SpawnAppearance's revision bumps).
+    bool hud_shows_spawn(std::uint32_t id) const;
 
     // Groups and pets.
     game::GroupState group_;

@@ -21,6 +21,7 @@
 #include "app/lua_ui_windows.h"
 #include "app/ui_input.h"
 #include "core/ascii_case.h"
+#include "core/file_writer.h"
 #include "core/web_url.h"
 #include "game/eq_names.h"
 #include "game/fellowship_categories.h"
@@ -812,6 +813,7 @@ private:
         notes_path_ = path;
         notes_file_ = {};
         if (path.empty()) return;
+        core::file_writer().settle(path);
         std::ifstream in(path, std::ios::binary);
         std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         auto now = static_cast<std::uint32_t>(std::time(nullptr)); // Util::FastTime
@@ -821,8 +823,7 @@ private:
     // SavePersonalNotes ("%08X %s %s\n" lines).
     void save_notes() {
         if (notes_path_.empty()) return;
-        std::ofstream out(notes_path_, std::ios::binary | std::ios::trunc);
-        if (out) out << notes_file_.format();
+        core::file_writer().replace(notes_path_, notes_file_.format()); // (Hailstone: on the file thread)
     }
     std::string personal_note(UiHost& host, const std::string& name) {
         load_notes(host);

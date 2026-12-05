@@ -178,7 +178,7 @@ struct AddonsView {
 struct BoxSetsView {
     BoxSets sets;
     int selected = -1; // index into sets.sets (-1: none)
-    // The accounts (lower case) whose box window runs now (a fresh status file, core/box_status.h), refreshed every
+    // The accounts (lower case) whose box window runs now (its lock held, core/box_status.h), refreshed every
     // few seconds on the login screen: the settings copy leaves their characters alone.
     std::vector<std::string> online;
     std::string copy_backup; // the last settings copy, described ("" none): Undo can go
@@ -213,6 +213,7 @@ struct BoxLaunchRow {
     bool self = false;    // this window
     bool running = false; // its process runs (this window's: always)
     int launches = 0;
+    bool operator==(const BoxLaunchRow&) const = default;
 };
 
 struct BoxLaunchView {
@@ -223,6 +224,7 @@ struct BoxLaunchView {
     int in_world = 0;
     int failed = 0;   // crashed or back at the login screen
     bool queued = false; // something still waits to start (Stop can go)
+    bool operator==(const BoxLaunchView&) const = default;
 };
 
 // What the launch's buttons ask (hs.BoxLaunchDo); the row is UiHost::box_launch_index.
@@ -237,7 +239,7 @@ struct BoxPickRow {
     std::string world;
     std::string tag;
     bool on = false;     // ticked: Start starts it
-    bool online = false; // its window runs now (a fresh status file, core/box_status.h): never ticked
+    bool online = false; // its window runs now (its lock held, core/box_status.h): never ticked
     bool self = false;   // this window plays it: never ticked
 };
 

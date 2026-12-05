@@ -700,6 +700,11 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
   from `uifiles/default` only; the Lua packs' (`UiTextures::spell_icon`) take as many sheets as the UI's
   `A_SpellIcons` lists, so a server UI with more sheets shows its later icons in the packs only.
 - [ ] Map legacy window placement to matching pack-specific windows where the Modern and Gamepad layouts can use it.
+- [ ] **Kept windows in the shipped packs** (docs/dev-ui.md "Kept windows"). Modern's HUD lib (`lib/hud.lua`,
+  `lib/escape.lua`, `lib/theme.lua`) no longer stamps frames or reads the clock while settled. Left: the windows'
+  own frame stamps (`chat.lua`, `target.lua`, `hotbuttons.lua`, `raid.lua`, `spellbook.lua`, `lib/bufftray.lua`,
+  `lib/itemtools.lua`, ...), Gamepad's windows, and the Volatile reads `LuaUi::volatile_windows` names (`hs.BuffSlot`,
+  `hs.GemInfo`, chat's `hs.UI.chat.Windows`) classified by what they actually read.
 - [x] **Accessibility** (presentation, so Hailstone's own, not a RoF2 rule; docs/dev-ui.md "Accessibility").
   - [x] Colour Vision (deuteranopia, protanopia, tritanopia): the con colours everywhere `game::con_rgb` reaches, and
     the packs' health, good and bad colours. Con Labels for the target.

@@ -278,7 +278,6 @@ add_library(hailstone_engine STATIC
   src/net/game_connection_rewards.cpp
   src/net/game_connection_achievements.cpp
   src/net/social_packets.cpp
-  src/net/chat_log.cpp
   src/net/chat_server.cpp
   src/net/actor_bus.cpp
   src/net/actor_mesh.cpp
@@ -339,6 +338,7 @@ add_library(hailstone_engine STATIC
   src/core/character_import_source.cpp
   src/core/character_import_transaction.cpp
   src/core/atomic_file.cpp
+  src/core/file_writer.cpp
   src/core/config.cpp
   src/core/ini_file.cpp
   src/core/old_ui_settings.cpp
@@ -620,6 +620,8 @@ add_library(hailstone_engine STATIC
   src/ui/lua/managed_frame.cpp
   src/ui/lua/lua_gc_live.cpp
   src/ui/lua/lua_imgui.cpp
+  src/ui/lua/paint_tracking.cpp
+  src/ui/lua/window_replay.cpp
   src/ui/lua/lua_code_editor.cpp
   src/ui/code_syntax.cpp
   src/ui/clipped_rows.cpp
@@ -1329,6 +1331,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/target_indicator_test.cpp
     tests/item_options_test.cpp
     tests/option_commands_test.cpp
+    tests/file_writer_test.cpp
     tests/client_flags_test.cpp
     tests/close_camp_test.cpp
     tests/font_faces_test.cpp
@@ -1558,6 +1561,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/window_child_test.cpp
     tests/imgui_frame_test.cpp
     tests/hud_refresh_test.cpp
+    tests/hud_window_replay_test.cpp
     tests/hud_game_updates_test.cpp
     tests/popup_test.cpp
     tests/typed_escapes_test.cpp
