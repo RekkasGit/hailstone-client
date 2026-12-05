@@ -1159,7 +1159,11 @@ public:
 
     // ---- dyes (OP_Dye): the values to change, in visible armor slot order.
     using ArmorDye = std::array<std::optional<std::uint32_t>, game::kSlotFeet + 1>;
-    std::optional<std::uint32_t> armor_dye_slot_rgb(std::size_t slot) const;
+    struct ArmorDyeSlot {
+        const Item* item;
+        std::uint32_t saved_rgb;
+    };
+    std::optional<ArmorDyeSlot> armor_dye_slot(std::size_t slot) const;
     bool armor_dye_pending() const;
     bool dye_armor(const ArmorDye& colors);
     // How many Vials of Prismatic Dye the possessions hold.

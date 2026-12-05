@@ -3644,7 +3644,7 @@ TEST_CASE("Colour picker: a swatch, then Accept answers the caller") {
 }
 
 
-TEST_CASE("Armor dye saves equipped edits with the character's other saved tints") {
+TEST_CASE("Armor dye previews local edits and saves them with the character's other saved tints") {
     using namespace std::chrono_literals;
     test::ScratchDir profile_dir("armor_dye_profile");
     test::ManualClock clock;
@@ -3691,6 +3691,9 @@ TEST_CASE("Armor dye saves equipped edits with the character's other saved tints
     Harness t(rig.game, options);
     t.host.conn = &conn;
     constexpr auto window = "BodyTintWnd";
+    REQUIRE(conn.world().player());
+    const auto confirmed = conn.world().player()->appearance;
+    CHECK_FALSE(t.host.armor_dye_preview());
     t.host.customization_shown = true;
     REQUIRE(t.api->click_child("InventoryWindow", "IW_Tinting"));
     CHECK_FALSE(t.api->shown(window));
@@ -3703,7 +3706,41 @@ TEST_CASE("Armor dye saves equipped edits with the character's other saved tints
         REQUIRE(t.api->click_child("ColorPickerWnd", swatch));
         REQUIRE(t.api->click_child("ColorPickerWnd", "CPW_Accept_Button"));
     };
+    CHECK(t.host.armor_dye_preview() == confirmed);
+    brush("CPW_TC14Button");
+    REQUIRE(t.api->click_child(window, "TINT_ChestBtn"));
+    auto preview = t.host.armor_dye_preview();
+    REQUIRE(preview);
+    CHECK(preview->tint[game::kSlotChest] == 0xff000000u);
+    CHECK(conn.world().player()->appearance == confirmed);
+    CHECK(conn.profile()->equipment_tint == profile.equipment_tint);
+    REQUIRE(t.api->click_child(window, "TINT_ResetBodytTint"));
+    CHECK(t.host.armor_dye_preview() == confirmed);
+
     brush("CPW_TC0Button");
+    REQUIRE(t.api->click_child(window, "TINT_ChestBtn"));
+    t.api->show(window, false);
+    CHECK_FALSE(t.host.armor_dye_preview());
+    t.api->show(window, true);
+    CHECK(t.host.armor_dye_preview() == confirmed);
+
+    REQUIRE(t.api->click_child(window, "TINT_ChestBtn"));
+    ++t.host.zone_entry; // A draft cannot follow the player into the next zone.
+    CHECK_FALSE(t.host.armor_dye_preview());
+    CHECK_FALSE(t.api->shown(window));
+    t.api->show(window, true);
+
+    REQUIRE(t.api->click_child(window, "TINT_ChestBtn"));
+    const auto chest_slot = net::ItemSlot::possessions(net::kSlotChest);
+    REQUIRE(inventory.at(chest_slot));
+    const auto worn_chest = *inventory.at(chest_slot);
+    auto other_chest = worn_chest;
+    other_chest.serial = "different";
+    REQUIRE(inventory.put(chest_slot, other_chest));
+    CHECK(t.host.armor_dye_preview() == confirmed);
+    REQUIRE(inventory.put(chest_slot, worn_chest));
+    CHECK(t.api->child_text(window, "TINT_ReagentsNeeded") == "Reagents Needed: 0");
+
     REQUIRE(t.api->click_child(window, "TINT_ChestBtn"));
     REQUIRE(t.api->click_child(window, "TINT_LegsBtn"));
     REQUIRE(t.api->click_child(window, "TINT_HandsBtn")); // No gloves equipped.
@@ -3712,11 +3749,18 @@ TEST_CASE("Armor dye saves equipped edits with the character's other saved tints
     REQUIRE(t.api->click_child(window, "TINT_SaveTint"));
     CHECK_FALSE(conn.armor_dye_pending()); // Direct clicks still require enough vials.
     CHECK(t.api->child_text(window, "TINT_ReagentsNeeded") == "Reagents Needed: 2");
+    preview = t.host.armor_dye_preview();
+    REQUIRE(preview);
+    CHECK(preview->tint[game::kSlotChest] == 0xfff00000u);
+    CHECK(preview->tint[game::kSlotLegs] == 0xfff00000u);
+    CHECK(preview->tint[game::kSlotHands] == confirmed.tint[game::kSlotHands]);
+    CHECK(conn.world().player()->appearance == confirmed);
 
     dye.max_stack = 20;
     dye.stack_count = 2;
     REQUIRE(inventory.put(dye_slot, dye));
     REQUIRE(t.api->click_child(window, "TINT_SaveTint"));
+    CHECK(t.host.armor_dye_preview() == confirmed);
     auto expect_packet = [&](int count, const std::vector<std::uint32_t>& colors) {
         const auto& packets = rig.server.zone_log;
         REQUIRE(rig.until([&] {
@@ -3740,6 +3784,7 @@ TEST_CASE("Armor dye saves equipped edits with the character's other saved tints
     CHECK(conn.profile()->equipment_tint[game::kSlotChest] == expected[game::kSlotChest]);
     CHECK(conn.profile()->equipment_tint[game::kSlotLegs] == 0);
     CHECK(conn.armor_dye_pending());
+    CHECK(t.host.armor_dye_preview() == conn.world().player()->appearance);
     brush("CPW_TC2Button");
     REQUIRE(t.api->click_child(window, "TINT_LegsBtn"));
     REQUIRE(t.api->click_child(window, "TINT_SaveTint"));

@@ -551,7 +551,7 @@ Helper: `lib/dialogs_kit.lua`.
 - **NoteWindow** and **BookWindow**: paper-toned pages, side by side or stacked.
 - **AlarmWnd**, **BreathWindow** (a frame; the air bar pulses in its last quarter), **RespawnWnd**.
 - **ColorPickerWnd**: preview, hex, red / green / blue, presets.
-- **BodyTintWnd** opens with **Dye** in Inventory in both shipped UI packs. It shows current and staged armor colors, plus the number of vials required and available.
+- **BodyTintWnd** opens with **Dye** in Inventory in both shipped UI packs. Choose a brush color and apply it to an equipped slot's **Dye** swatch. The preview renders the local character's equipped armor with the draft colors. Drag the model to turn it, or use the right stick in Gamepad. **Reset** and closing the window discard unsaved edits. **Save Dye** sends the selected changes to the server and requires one vial per changed slot.
 - **BugReportWindow**, **ClaimWnd**.
 
 #### Progress windows
@@ -938,6 +938,8 @@ claim the dialog for that frame.
 #### `lua_ui_tint.cpp`
 
 BodyTintWnd and ColorPickerWnd. CColorPickerWnd serves any caller (`UiHost::pick_color(rgb, done)`, notification 0x25): the tint brush, map toolbar colours, label window, Options' Colors page.
+The Modern and Gamepad armor dye brush adds a hue wheel to the picker. It changes the same RGB values as the
+sliders, and Accept uses the selected color as the brush.
 
 #### `lua_ui_itemdisplay.cpp`
 

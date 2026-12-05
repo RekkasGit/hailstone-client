@@ -1409,13 +1409,15 @@ void GameConnection::claim_reward(std::uint32_t claim_id) {
     if (state_ == ConnectionState::InZone) send_zone(encode_vet_claim(claim_id));
 }
 
-std::optional<std::uint32_t> GameConnection::armor_dye_slot_rgb(std::size_t slot) const {
+std::optional<GameConnection::ArmorDyeSlot> GameConnection::armor_dye_slot(std::size_t slot) const {
     // The material slot for both bracers is saved through the first wrist slot.
     constexpr std::array<std::int16_t, game::kSlotFeet + 1> inventory_slots{
         kSlotHead, kSlotChest, kSlotArms, kSlotWrist1, kSlotHands, kSlotLegs, kSlotFeet};
-    if (slot >= inventory_slots.size() || !profile_ || slot >= profile_->equipment_tint.size() ||
-        !inventory_.at(ItemSlot::possessions(inventory_slots[slot]))) return std::nullopt;
-    return profile_->equipment_tint[slot] & 0xffffffu;
+    if (slot >= inventory_slots.size() || !profile_ || slot >= profile_->equipment_tint.size())
+        return std::nullopt;
+    const auto* item = inventory_.at(ItemSlot::possessions(inventory_slots[slot]));
+    if (!item) return std::nullopt;
+    return ArmorDyeSlot{item, profile_->equipment_tint[slot] & 0xffffffu};
 }
 
 bool GameConnection::armor_dye_pending() const {
@@ -1433,8 +1435,8 @@ bool GameConnection::dye_armor(const ArmorDye& colors) {
     std::uint32_t needed = 0;
     for (std::size_t slot = 0; slot < colors.size(); ++slot) {
         if (!colors[slot]) continue;
-        const auto saved = armor_dye_slot_rgb(slot);
-        if (!saved || *colors[slot] == *saved) continue;
+        const auto worn = armor_dye_slot(slot);
+        if (!worn || *colors[slot] == worn->saved_rgb) continue;
         tints[slot] = 0xff000000u | *colors[slot];
         changes[slot] = tints[slot];
         ++needed;

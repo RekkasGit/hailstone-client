@@ -1818,6 +1818,14 @@ TEST_CASE("UI packs: inventory buttons open appearance and armor dye") {
             REQUIRE(rig.to_zone());
             Session s(dir, std::string(pack));
             s.host.conn = &rig.conn;
+            int preview_requests = 0;
+            s.host.item_preview_image = [&](int width, int height, int view) -> void* {
+                CHECK(view == app::UiHost::kArmorDyePreviewView);
+                CHECK(width > 0);
+                CHECK(height > 0);
+                ++preview_requests;
+                return nullptr; // the headless UI has no GPU texture
+            };
             auto* L = s.lua.state();
             lua_pushstring(L, gamepad ? control.gamepad_id : control.modern_id);
             lua_setglobal(L, "inventoryControlId");
@@ -1836,6 +1844,7 @@ end
             s.api.show("InventoryWindow", true);
             s.frames(30); // past the gamepad's settling time after inventory takes focus
             CHECK_FALSE(s.api.shown(control.screen));
+            CHECK(preview_requests == 0);
             REQUIRE(luaL_dostring(L, "return table.unpack(assert(inventoryControl))") == LUA_OK);
             const auto button_id = static_cast<ImGuiID>(lua_tointeger(L, -3));
             const auto x = static_cast<float>(lua_tonumber(L, -2));
@@ -1867,10 +1876,17 @@ end
             CHECK((dialog && dialog->Active));
             CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
             if (std::string_view(control.screen) == "BodyTintWnd") {
+                CHECK(preview_requests > 0);
                 CHECK(s.api.click_child("InventoryWindow", "IW_Tinting"));
                 CHECK(s.api.shown(control.screen));
                 s.api.show("InventoryWindow", false);
                 CHECK(s.api.shown(control.screen));
+                s.api.show(control.screen, false);
+                const int previous_requests = preview_requests;
+                s.frames(2);
+                CHECK(preview_requests == previous_requests);
+            } else {
+                CHECK(preview_requests == 0);
             }
         }
         ImGui::DestroyContext(ctx);

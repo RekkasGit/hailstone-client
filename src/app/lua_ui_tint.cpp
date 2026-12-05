@@ -21,22 +21,59 @@ namespace {
 constexpr int kTintSlots = game::kSlotFeet + 1;
 constexpr const char* kSlotNames[kTintSlots] = {"Head", "Chest", "Arms", "ForeArm", "Hands", "Legs", "Feet"};
 
-struct TintState {
-    net::GameConnection::ArmorDye edited;
-    std::uint32_t brush = 0xffffff; // 0xRRGGBB
-};
-
 std::array<float, 4> rgba(std::uint32_t rgb) {
     auto c = [&](int shift) { return static_cast<float>((rgb >> shift) & 0xff) / 255.0f; };
     return {c(16), c(8), c(0), 1.0f};
 }
 
 // The player's tint of a slot now (its wear changes), 0xRRGGBB; untinted reads as white.
-std::uint32_t current_tint(UiHost& host, int slot) {
-    const game::Spawn* me = host.conn ? host.conn->world().player() : nullptr;
-    if (!me) return 0xffffff;
-    const auto tint = me->appearance.tint[static_cast<std::size_t>(slot)];
+std::uint32_t current_tint(const game::Spawn& me, std::size_t slot) {
+    const auto tint = me.appearance.tint[slot];
     return tint ? (tint & 0xffffffu) : 0xffffffu;
+}
+
+const game::Spawn* dye_player(const UiHost& host) {
+    return host.in_game && host.conn && host.conn->state() == net::ConnectionState::InZone
+        ? host.conn->world().player() : nullptr;
+}
+
+void clear_brush_picker(UiHost& host) {
+    if (host.color_pick && host.color_pick->mode == UiHost::ColorPickMode::DyeWheel) host.color_pick.reset();
+}
+
+void close_dye(UiHost& host) {
+    host.armor_dye_draft.reset();
+    clear_brush_picker(host);
+}
+
+const game::Spawn* active_dye_player(UiHost& host) {
+    if (!host.armor_dye_draft) return nullptr;
+    const auto& draft = *host.armor_dye_draft;
+    const auto* me = dye_player(host);
+    if (me && draft.connection == host.conn && draft.zone_entry == host.zone_entry &&
+        draft.player_id == me->id && draft.player_incarnation == me->incarnation) return me;
+    close_dye(host);
+    return nullptr;
+}
+
+// Remove a draft if the worn item changed or the requested color already applies.
+std::optional<std::uint32_t> draft_tint(UiHost& host, const game::Spawn& me, std::size_t slot) {
+    if (!host.armor_dye_draft) return std::nullopt;
+    auto& edit = host.armor_dye_draft->edits[slot];
+    if (!edit) return std::nullopt;
+    const auto worn = host.conn->armor_dye_slot(slot);
+    if (!worn || edit->item_id != worn->item->id || edit->item_serial != worn->item->serial ||
+        edit->rgb == current_tint(me, slot) || edit->rgb == worn->saved_rgb) {
+        edit.reset();
+        return std::nullopt;
+    }
+    return edit->rgb;
+}
+
+net::GameConnection::ArmorDye draft_colors(UiHost& host, const game::Spawn& me) {
+    net::GameConnection::ArmorDye colors;
+    for (std::size_t slot = 0; slot < colors.size(); ++slot) colors[slot] = draft_tint(host, me, slot);
+    return colors;
 }
 
 // The slot a TINT_<Name>Btn (new) or TINT_O<Name>ColorBtn (now) names, else -1.
@@ -50,51 +87,59 @@ int slot_of(std::string_view id, bool original) {
 
 class BodyTintWindow : public StockWindow {
 public:
-    explicit BodyTintWindow(std::shared_ptr<TintState> s) : StockWindow("BodyTintWnd", false), s_(std::move(s)) {}
+    BodyTintWindow() : StockWindow("BodyTintWnd", false) {}
 
-    bool shown(UiHost& host) override { return host.body_tint_open && host.in_game; }
+    bool shown(UiHost& host) override { return host.armor_dye_shown(); }
     void set_shown(UiHost& host, bool show) override {
-        if (show && host.customization_shown) return;
-        host.body_tint_open = show;
-        if (!show) reset(host);
+        if (!show) {
+            close_dye(host);
+        } else if (!host.customization_shown && !host.armor_dye_shown()) {
+            if (const auto* me = dye_player(host))
+                host.armor_dye_draft = UiHost::ArmorDyeDraft{host.conn, host.zone_entry, me->id, me->incarnation};
+        }
     }
 
     void child(UiHost& host, std::string_view id, Child& out) override {
-        if (!host.conn) return;
+        const auto* me = active_dye_player(host);
+        if (!me) me = dye_player(host); // Scripts can still inspect the controls of the closed window.
+        if (!me) return;
         if (int n = slot_of(id, true); n >= 0) {
-            out.tint = rgba(current_tint(host, n));
+            out.tint = rgba(current_tint(*me, static_cast<std::size_t>(n)));
         } else if (int m = slot_of(id, false); m >= 0) {
-            out.enabled = host.conn->armor_dye_slot_rgb(static_cast<std::size_t>(m)).has_value();
-            out.tint = rgba(edit(host, m).value_or(current_tint(host, m)));
+            const auto slot = static_cast<std::size_t>(m);
+            out.enabled = host.conn->armor_dye_slot(slot).has_value();
+            out.tint = rgba(draft_tint(host, *me, slot).value_or(current_tint(*me, slot)));
         } else if (id == "TINT_CurBrushBtn") {
-            out.tint = rgba(s_->brush);
+            out.tint = rgba(*brush_);
         } else if (id == "TINT_ReagentsNeeded") {
-            out.text = std::format("Reagents Needed: {}", needed(host));
+            out.text = std::format("Reagents Needed: {}", needed(host, *me));
         } else if (id == "TINT_ReagentsLabel") {
             out.text = std::format("Reagents Available: {}", host.conn->prismatic_dye_count());
         } else if (id == "TINT_SaveTint") {
-            int k = needed(host);
+            int k = needed(host, *me);
             out.enabled = k > 0 && static_cast<std::uint32_t>(k) <= host.conn->prismatic_dye_count() &&
                           !host.conn->armor_dye_pending();
         }
     }
 
     bool click(UiHost& host, std::string_view id, std::string_view button, bool) override {
-        if (!host.conn || button != "left") return false;
+        const auto* me = active_dye_player(host);
+        if (!me || button != "left") return false;
         if (int m = slot_of(id, false); m >= 0) {
-            if (host.conn->armor_dye_slot_rgb(static_cast<std::size_t>(m)))
-                s_->edited[static_cast<std::size_t>(m)] = s_->brush;
+            const auto slot = static_cast<std::size_t>(m);
+            if (const auto worn = host.conn->armor_dye_slot(slot))
+                host.armor_dye_draft->edits[slot] = UiHost::ArmorDyeDraft::Edit{
+                    *brush_, worn->item->id, worn->item->serial};
         } else if (int n = slot_of(id, true); n >= 0) {
-            s_->brush = current_tint(host, n); // the colour now becomes the brush
+            *brush_ = current_tint(*me, static_cast<std::size_t>(n)); // the colour now becomes the brush
         } else if (id == "TINT_CurBrushBtn") {
-            auto st = s_;
-            host.pick_color(s_->brush, [st](std::uint32_t argb) { st->brush = argb & 0xffffff; }, this);
+            auto brush = brush_;
+            host.pick_color(*brush, [brush](std::uint32_t argb) { *brush = argb & 0xffffff; }, this,
+                            UiHost::ColorPickMode::DyeWheel);
         } else if (id == "TINT_ResetBodytTint") {
             reset(host);
         } else if (id == "TINT_SaveTint") {
-            net::GameConnection::ArmorDye colors;
-            for (int i = 0; i < kTintSlots; ++i) colors[static_cast<std::size_t>(i)] = edit(host, i);
-            if (host.conn->dye_armor(colors)) reset(host);
+            if (host.conn->dye_armor(draft_colors(host, *me))) reset(host);
         } else {
             return false;
         }
@@ -102,27 +147,17 @@ public:
     }
 
 private:
-    std::optional<std::uint32_t> edit(UiHost& host, int slot) const {
-        const auto i = static_cast<std::size_t>(slot);
-        const auto edited = s_->edited[i];
-        if (!edited || *edited == current_tint(host, slot)) return std::nullopt;
-        const auto saved = host.conn->armor_dye_slot_rgb(i);
-        return saved && *edited != *saved ? edited : std::nullopt;
+    static int needed(UiHost& host, const game::Spawn& me) {
+        return static_cast<int>(std::ranges::count_if(draft_colors(host, me),
+                                                      [](const auto& color) { return color.has_value(); }));
     }
 
-    int needed(UiHost& host) const {
-        int n = 0;
-        for (int i = 0; i < kTintSlots; ++i)
-            if (edit(host, i)) ++n;
-        return n;
+    static void reset(UiHost& host) {
+        host.armor_dye_draft->edits = {};
+        clear_brush_picker(host);
     }
 
-    void reset(UiHost& host) {
-        s_->edited = {};
-        if (host.color_pick && host.color_pick->caller == this) host.color_pick.reset(); // the brush's picker closes
-    }
-
-    std::shared_ptr<TintState> s_;
+    std::shared_ptr<std::uint32_t> brush_ = std::make_shared<std::uint32_t>(0xffffff);
 };
 
 // CColorPickerWnd. Open @0x659af0: the caller, the colour into the three
@@ -147,6 +182,10 @@ public:
     }
     void child(UiHost& host, std::string_view id, Child& out) override {
         if (!host.color_pick) return;
+        if (id == "CPW_DyeWheel") {
+            out.shown = host.color_pick->mode == UiHost::ColorPickMode::DyeWheel;
+            return;
+        }
         if (int n = swatch(id); n >= 0) {
             std::uint32_t c = n == 15 ? rgb() : kSwatches[static_cast<std::size_t>(n)];
             out.tint = std::array<float, 4>{static_cast<float>((c >> 16) & 0xff) / 255.0f,
@@ -241,9 +280,20 @@ private:
 
 } // namespace
 
+bool UiHost::armor_dye_shown() { return active_dye_player(*this) != nullptr; }
+
+std::optional<game::Appearance> UiHost::armor_dye_preview() {
+    const auto* me = active_dye_player(*this);
+    if (!me) return std::nullopt;
+    game::Appearance appearance = me->appearance;
+    const auto colors = draft_colors(*this, *me);
+    for (std::size_t slot = 0; slot < colors.size(); ++slot)
+        if (colors[slot]) appearance.tint[slot] = 0xff000000u | *colors[slot];
+    return appearance;
+}
+
 void add_tint_windows(std::vector<std::unique_ptr<StockWindow>>& out) {
-    auto s = std::make_shared<TintState>();
-    out.push_back(std::make_unique<BodyTintWindow>(s));
+    out.push_back(std::make_unique<BodyTintWindow>());
     out.push_back(std::make_unique<ColorPickerWindow>());
 }
 
