@@ -136,11 +136,12 @@ const SavedAccount* find_account(const ServerProfile& profile, std::string_view 
 
 // Records the character an account entered on a world (SavedAccount::character and world) in
 // servers/<id>/server.ini, read fresh so another Hailstone's changes stay. Only for an account the profile has; false
-// when nothing was written.
+// when nothing changed. The save goes to the file thread without waiting (core/file_writer.h); a load_profile right
+// after reads the new text.
 bool note_account_character(std::string_view id, std::string_view username, std::string_view world,
                             std::string_view character, const std::filesystem::path& servers = platform::servers_dir());
 // Replaces the account's characters on this world with the ones its character select lists (those of other worlds
-// stay); false when nothing changed or the account is not saved.
+// stay); false when nothing changed or the account is not saved. Saved as note_account_character saves.
 bool note_account_characters(std::string_view id, std::string_view username, std::string_view world,
                              const std::vector<SavedCharacter>& characters,
                              const std::filesystem::path& servers = platform::servers_dir());

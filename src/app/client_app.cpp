@@ -273,7 +273,7 @@ int ClientApp::run() {
         update_lap.mark("automation");
         if (conn_ && screen_ == Screen::InGame && player_ready_) update_local_animation();
         if (conn_ && world_objects_ && screen_ == Screen::InGame && player_ready_) {
-            world_objects_->update(*conn_, collision_ ? &*collision_ : nullptr);
+            world_objects_->update(*conn_, collision_ ? &*collision_ : nullptr, &hidden_objects_);
             // A door that came or moved (a portal stone's base is one) is floor for ground_npcs.
             if (world_objects_->floor_generation() != grounded_doors_) {
                 grounded_doors_ = world_objects_->floor_generation();
@@ -643,7 +643,14 @@ int ClientApp::run() {
         }
         if (zone_particles_ && (in_world || pre_game)) zone_particles_->update(dt, camera_.position);
         if (switch_particles_ && in_world && conn_) {
-            switch_particles_->reconcile(conn_->doors());
+            if (hidden_objects_.empty()) {
+                switch_particles_->reconcile(conn_->doors());
+            } else { // (/debug_hide: a hidden particle switch's cloud goes too)
+                std::vector<game::Door> shown;
+                for (const auto& d : conn_->doors())
+                    if (!hidden_objects_.hidden(d)) shown.push_back(d);
+                switch_particles_->reconcile(shown);
+            }
             switch_particles_->update(dt, camera_.position);
         }
         if (spell_particles_ && in_world && conn_) {

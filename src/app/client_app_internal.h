@@ -9,6 +9,7 @@
 #include "app/updater.h"
 #include "app/frame_pace.h"
 #include "app/config_save_debounce.h"
+#include "app/debug_hide.h"
 #include "app/device_loss.h"
 #include "app/hud_refresh.h"
 #include "platform/process.h"
@@ -750,6 +751,22 @@ public:
             if (conn_) conn_->ui_message("[debug_gpulost] The GPU device is taken as lost; the renderer is made again.");
             vk_.simulate_device_lost();
         });
+        // /debug_hide: doors or ground objects of a type taken out of the world and put back (app/debug_hide.h), to
+        // find which one causes a problem in a zone. The player's alone.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_hide", [this](std::string_view args) {
+            if (!conn_) return;
+            if (!plugin::caller_name().empty()) {
+                conn_->ui_message(std::format("[MQ] {}: /debug_hide is the player's", plugin::caller_name()));
+                return;
+            }
+            ObjectTypeCounts present;
+            for (const auto& d : conn_->doors()) ++present.doors[d.type];
+            for (const auto& o : conn_->ground_objects()) ++present.ground[o.type];
+            for (const auto& line : run_debug_hide(hidden_objects_, args, present)) {
+                log::info("/debug_hide: {}", line);
+                conn_->ui_message(line);
+            }
+        });
         // /debug_hudstats: the HUD's last seconds (docs/dev-ui.md "Kept windows"), in chat and the log: how often it was
         // drawn and why, the routine refreshes skipped, the windows drawn and kept per paint, the Lua windows drawn
         // every refresh with the call that makes them, and the other windows (the client's, plugins', scripts') drawn
@@ -847,9 +864,9 @@ public:
                 const auto files = core::file_writer().stats();
                 const auto frame = core::frame_thread_writes();
                 lines.push_back(std::format("file thread: {} saved, {} unchanged (not written), {} superseded, {} failed, "
-                                            "{} KB appended, {} jobs; saves on the frame's thread: {}{}",
+                                            "{} KB appended, {} jobs, {} reads; saves on the frame's thread: {}{}",
                                             files.replaced, files.unchanged, files.coalesced, files.failed,
-                                            files.appended / 1024, files.jobs, frame.count,
+                                            files.appended / 1024, files.jobs, files.reads, frame.count,
                                             frame.last.empty() ? "" : " (last " + frame.last + ")"));
             }
             for (const auto& line : lines) {
@@ -1681,8 +1698,8 @@ private:
     std::string box_server_id_;
     std::filesystem::path box_dir_;
     Clock::time_point box_poll_at_{};
-    // The other windows' status files, read on the file thread: the launch's, the login screen's running accounts,
-    // and the in-game box set window's.
+    // The other windows' status files, read on the reader thread (core/file_writer.h): the launch's, the login
+    // screen's running accounts, and the in-game box set window's.
     BoxStatusWatch box_launch_watch_, box_online_watch_, box_pick_watch_;
     ui::BoxLaunchView box_launch_view_;
     ui::BoxPickView box_pick_view_;
@@ -1697,7 +1714,7 @@ private:
     BoxStatus box_self_last_;
     platform::HeldLock box_self_lock_;
     // A box window's own side (--box-child --account): its status file and what it wrote last, its account's lock,
-    // when it last looked for a command (and the look under way on the file thread), and its login's retries when the
+    // when it last looked for a command (and the look under way on the reader thread), and its login's retries when the
     // login server does not answer.
     std::filesystem::path box_child_dir_;
     BoxStatus box_child_written_;
@@ -1789,7 +1806,7 @@ private:
     std::string plugin_ui_pack_;          // filesystem fallback is rescanned with the UI, not on every frame
     std::vector<std::pair<std::string, std::filesystem::path>> plugin_ui_sources_;
     std::chrono::steady_clock::time_point plugin_ui_rescan_{};
-    // The plugins' UI folders being worked out on the file thread (sync_plugin_windows), for that pack and sources.
+    // The plugins' UI folders being worked out on the reader thread (sync_plugin_windows), for that pack and sources.
     std::future<std::vector<ui::lua::LuaUi::Folder>> plugin_ui_resolving_;
     std::string plugin_ui_resolving_pack_;
     std::vector<std::pair<std::string, std::filesystem::path>> plugin_ui_resolving_sources_;
@@ -1939,6 +1956,7 @@ private:
     bool browser_tried_ = false;
     bool web_text_input_ = false;                    // a page has the keyboard this frame
     std::unique_ptr<WorldObjects> world_objects_;           // doors and ground objects (app/world_objects.h)
+    HiddenObjectTypes hidden_objects_; // /debug_hide: door and ground object types left out (app/debug_hide.h)
     std::uint32_t grounded_doors_ = 0;                      // world_objects_' floor_generation the spawns were grounded on
     // The land round an outdoor zone in the modern lighting (render/horizon.h); display.horizon_hills.
     bool horizon_hills_ = true;

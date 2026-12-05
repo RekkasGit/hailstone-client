@@ -1138,7 +1138,7 @@ BrowserWnd (`ui/modern/browser.lua`, `ui/gamepad/browser.lua`; docs/browser.md) 
 
 #### `lua_ui_scripts.cpp`
 
-ScriptsWnd (`ui/modern/scripts.lua`, `ui/gamepad/scripts.lua`; docs/plugins.md "The Scripts window") and the EQ menu's Lua Scripts row (`kMenuScripts`). `hs.Scripts([rescan])` reads the folders at most once a second, on the file thread (`core/file_writer.h`); `rescan` reads them at once.
+ScriptsWnd (`ui/modern/scripts.lua`, `ui/gamepad/scripts.lua`; docs/plugins.md "The Scripts window") and the EQ menu's Lua Scripts row (`kMenuScripts`). `hs.Scripts([rescan])` reads the folders at most once a second, on the file writer's reader thread (`core/file_writer.h`); `rescan` reads them at once.
 
 #### `lua_ui_luasocial.cpp`
 

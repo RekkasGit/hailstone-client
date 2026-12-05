@@ -208,9 +208,15 @@ The client writes its files on one thread of their own (`core/file_writer.h`), n
 snapshot, kept items, notes, address books, map layers and zone links), the box status files and the logs (`/log`,
 the barter log, the chat history). A file is saved whole through a new file renamed over the old one, and not at
 all when it already holds that text; a save that fails is tried again a few times. Appended lines go out in a batch
-at most once a second. The listings of the Lua UI's folders, the Scripts window's and the dev plugin list's run there
-too, every second; the frame loads only the files that changed. `/debug_hudstats` shows the thread's counts and any
-save still made on the frame's thread.
+at most once a second. The listings of the Lua UI's folders, the Scripts window's and the dev plugin list's, each
+plugin's UI folder and the box status reads run every second or so on a second, reader thread, so a slow disk or
+network folder under a scan never holds up a save or the frame's wait for one; the frame loads only the files that
+changed. A read of a file with a save on its way takes the queued text, or waits for the save when the text is not
+known yet (lines still to append, a job of its own). Only an editor's explicit save and the exit wait for the
+thread, and a save waits only for its own file's jobs (and those handed over before them), not for later ones or
+other files' lines; the saves made while playing (hot buttons and their sets, chat filters and colours, autosplit,
+the account notes at character select) are handed over and a failure is logged and tried again. `/debug_hudstats`
+shows the threads' counts and any save still made on the frame's thread.
 
 ### Shared archive memory
 
@@ -715,7 +721,7 @@ While a set plays, the window that started it and each window it started talk th
   another window's Box Set counts that character as online.
 - `<account>.cmd`: `focus` or `quit` from the starting window, read and removed once.
 
-The windows write and read these files on the file thread (`core/file_writer.h`), not on the frame.
+The windows write these files on the file thread and read them on its reader thread (`core/file_writer.h`), not on the frame.
 
 A copy of a character's settings (the Box set's Copy settings) backs up every file it replaces or adds first, under
 `servers/<profile>/copy-backups/<date>-<time>/`, with a `manifest.txt` naming the characters written and their files.

@@ -544,10 +544,10 @@ void set_user_color(UiHost& host, int index, std::uint32_t rgb) {
     if (chat_ini.empty()) return;
     std::string base = std::format("User_{}_", index + 1);
     std::string red = base + "Red", green = base + "Green", blue = base + "Blue";
-    if (!save_chat_settings(chat_ini, "TextColors",
-                            {{red, std::to_string((rgb >> 16) & 0xff)},
-                             {green, std::to_string((rgb >> 8) & 0xff)},
-                             {blue, std::to_string(rgb & 0xff)}})) log::warn("cannot write {}", path_utf8(chat_ini));
+    save_chat_settings(chat_ini, "TextColors",
+                       {{red, std::to_string((rgb >> 16) & 0xff)},
+                        {green, std::to_string((rgb >> 8) & 0xff)},
+                        {blue, std::to_string(rgb & 0xff)}});
 }
 
 // CChatWindowManager::GetRGBAFromIndex @0x6508a0: the basic colours below 256, the eqclient.ini user colours from 256
