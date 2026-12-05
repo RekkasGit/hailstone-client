@@ -5,9 +5,15 @@
 #include <string>
 #include <string_view>
 
+namespace hailstone::game { struct Spawn; }
+
 namespace hailstone::app {
 
+struct ChatBubbleOptions;
 enum class ChatBubbleChannel : std::uint8_t { Say, Group, Guild, Raid, Shout, Tell, Emote, Ooc };
+
+bool chat_bubble_speaker_selected(const ChatBubbleOptions& options, ChatBubbleChannel channel,
+                                  const game::Spawn& speaker, std::uint32_t self);
 
 inline constexpr std::uint32_t chat_bubble_channel_color(ChatBubbleChannel channel) {
     constexpr std::array<std::uint32_t, 8> palette{

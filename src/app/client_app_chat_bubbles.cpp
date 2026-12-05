@@ -22,12 +22,6 @@ std::optional<ChatBubbleChannel> bubble_channel(net::ChatEvent::Kind kind) {
     }
 }
 
-bool speaker_selected(const ChatBubbleOptions& options, const game::Spawn& speaker, std::uint32_t self) {
-    if (speaker.id == self) return options.own;
-    if (speaker.pet_owner_id) return options.pets;
-    return speaker.is_npc ? options.npcs : options.players;
-}
-
 bool channel_selected(const ChatBubbleOptions& options, ChatBubbleChannel channel) {
     switch (channel) {
     case ChatBubbleChannel::Say: return options.channel_say;
@@ -52,7 +46,7 @@ void ClientApp::receive_chat_bubble(const net::ChatEvent& event) {
     if (!channel || !channel_selected(options, *channel)) return;
     const auto& world = conn_->world();
     const auto found = world.spawns.find(event.speech.speaker);
-    if (found == world.spawns.end() || found->second.is_corpse || !speaker_selected(options, found->second, world.player_id)) return;
+    if (found == world.spawns.end() || !chat_bubble_speaker_selected(options, *channel, found->second, world.player_id)) return;
     const auto& spawn = found->second;
     if (spawn.incarnation != event.speech.incarnation || conn_->spawn_invisible(spawn, viewer_see_invisible_rank())) return;
     const auto base = spawn.display_valid ? spawn.display_position : spawn.position;
@@ -92,7 +86,7 @@ void ClientApp::draw_chat_bubbles(const glm::mat4& view_proj, Clock::time_point 
         const auto found = world.spawns.find(message.speaker);
         if (found == world.spawns.end()) continue;
         const auto& spawn = found->second;
-        if (spawn.incarnation != message.incarnation || spawn.is_corpse || !speaker_selected(options, spawn, world.player_id)) continue;
+        if (spawn.incarnation != message.incarnation || !chat_bubble_speaker_selected(options, message.channel, spawn, world.player_id)) continue;
         const auto base = spawn.display_valid ? spawn.display_position : spawn.position;
         const float distance = spawn.id == world.player_id ? 0.0f : glm::distance(base, feet_);
         if (!std::isfinite(distance) || distance > max_distance) continue;

@@ -1,8 +1,10 @@
 #include "app/chat_bubble_feed.h"
 
+#include "app/chat_bubbles_settings.h"
 #include "game/eq_names.h"
 #include "game/item_links.h"
 #include "game/mq_colors.h"
+#include "game/world_state.h"
 
 #include <algorithm>
 
@@ -26,6 +28,15 @@ std::string plain_speech(std::string_view text) {
 }
 
 } // namespace
+
+bool chat_bubble_speaker_selected(const ChatBubbleOptions& options, ChatBubbleChannel channel,
+                                  const game::Spawn& speaker, std::uint32_t self) {
+    if (speaker.is_corpse) return false;
+    if (speaker.id == self) return options.own;
+    if (speaker.pet_owner_id) return options.pets;
+    // The optional NPC source covers regular spoken dialogue. NPC emotes and shouts stay in chat.
+    return speaker.is_npc ? options.npcs && channel == ChatBubbleChannel::Say : options.players;
+}
 
 void ChatBubbleFeed::receive(std::uint32_t speaker, std::uint64_t incarnation, ChatBubbleChannel channel,
                              std::string_view name, std::string_view text, std::uint32_t level,

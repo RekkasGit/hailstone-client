@@ -22,7 +22,7 @@ struct ChatBubbleOptions {
     bool enabled = false;
     bool channel_say = true, channel_group = false, channel_guild = false, channel_raid = false;
     bool channel_shout = false, channel_tell = false, channel_emote = false, channel_ooc = false;
-    bool own = true, players = true, npcs = true, pets = false;
+    bool own = true, players = true, npcs = false, pets = false;
 
     Preset preset = Preset::Classic;
     int size = 14, width = 234, opacity = 90;
@@ -35,7 +35,7 @@ struct ChatBubbleOptions {
     float fade = 0.4f; // seconds after the full-opacity duration
     Stack stack = Stack::Replace;
 
-    int distance = 65, limit = 6;
+    int distance = 65, limit = 4;
     Overlap overlap = Overlap::Shift;
     bool los = true, combat = false;
 

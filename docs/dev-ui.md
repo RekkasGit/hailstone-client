@@ -133,14 +133,17 @@ its host's frame, the tab that was up selected. Tell tabs are not saved, as in t
 
 Open **Chat Window Manager → Chat-wide settings → Chat bubbles** in Modern. The character's setting starts off,
 and the preview works while it is off. **Appearance** controls presets, size, width, background and text colors,
-opacity, channel or class coloring, speaker names, level and class badges, and tails. **Sources** selects channels
-and includes separate controls for your character, other players, NPCs, and pets.
+opacity, channel or class coloring, speaker names, level and class badges, and tails. When first enabled, bubbles
+show Say from your character and nearby players. Use **Sources → NPC Say dialogue** to also show nearby NPC speech
+sent as Say, including regular scripted dialogue. Pets have their own source toggle.
 
 **Behavior** controls one-line truncation, wrapping, hover or click to expand, the maximum lines, height,
-message duration, fade, and replacing or stacking two messages from one speaker. **Visibility** sets range,
-screen count, overlap handling, line of sight from the camera, and whether combat hides bubbles. The screen limit
-favors nearby speakers. First-person view has no visible model for your own speech. Sample scenes in the settings
-can demonstrate long or busy chat, combat, and an obstructed speaker. **Replay messages** previews the timing.
+message duration, fade, and replacing or stacking two messages from one speaker. Long messages start on one line
+with an ellipsis and expand to a maximum of four lines by default. The wrapped line limit ranges from two to six.
+**Visibility** sets range, screen count, overlap handling, line of sight from the camera, and whether combat hides
+bubbles. The screen limit starts at four, ranges from one to ten, and favors nearby speakers. First-person view
+has no visible model for your own speech. Sample scenes in the settings can demonstrate long or busy chat, combat,
+and an obstructed speaker. **Replay messages** previews the timing.
 
 The character's `UI.ini` saves these settings in `[ChatBubbles]`. The world renderer takes live speech after
 message hooks and shared text filters. It uses the current zone's spawn identity and discards speech on zone exit.

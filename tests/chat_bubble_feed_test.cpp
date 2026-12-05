@@ -4,12 +4,42 @@
 #include <string>
 
 #include "app/chat_bubble_feed.h"
+#include "app/chat_bubbles_settings.h"
 #include "core/byte_io.h"
 #include "game/item_links.h"
 #include "mock_server/harness.h"
 #include "net/social_packets.h"
 
 using namespace hailstone;
+
+TEST_CASE("Chat bubbles: NPC opt-in is limited to Say and leaves pets separate") {
+    using Channel = app::ChatBubbleChannel;
+    app::ChatBubbleOptions options;
+    options.enabled = true;
+    game::Spawn player;
+    player.id = 7;
+    game::Spawn npc;
+    npc.id = 11;
+    npc.is_npc = true;
+    game::Spawn pet;
+    pet.id = 12;
+    pet.is_npc = true;
+    pet.pet_owner_id = player.id;
+    auto visible = [&](Channel channel, const game::Spawn& speaker) {
+        return app::chat_bubble_speaker_selected(options, channel, speaker, player.id);
+    };
+    CHECK(visible(Channel::Say, player));
+    CHECK_FALSE(visible(Channel::Say, npc));
+    options.npcs = true;
+    CHECK(visible(Channel::Say, npc));
+    CHECK_FALSE(visible(Channel::Emote, npc));
+    CHECK_FALSE(visible(Channel::Shout, npc));
+    CHECK_FALSE(visible(Channel::Say, pet));
+    options.pets = true;
+    CHECK(visible(Channel::Say, pet));
+    npc.is_corpse = true;
+    CHECK_FALSE(visible(Channel::Say, npc));
+}
 
 TEST_CASE("Chat bubbles: network speech is opt in and tied to a known spawn incarnation") {
     test::Rig rig;
