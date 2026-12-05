@@ -312,6 +312,7 @@ void set_chat_tab_font(UiHost& host, int slot, int px) {
     // (the default is kept as no setting, so a later default is the window's too)
     host.set_layout_setting(tab_font_key(slot), px == kChatTabFontDefault || px < kChatTabFontMin || px > kChatTabFontMax
                                                     ? "" : std::to_string(px));
+    chat_tabs::settings_changed();
 }
 
 void register_modern_chat_tabs(lua_State* L, UiHost& host) {

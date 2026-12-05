@@ -13,6 +13,7 @@
 #include <format>
 #include <limits>
 
+#include "core/ascii_case.h"
 #include "core/log.h"
 #include "net/cast_line.h"
 #include "game/chat_windows.h"
@@ -209,6 +210,8 @@ void GameConnection::send_command(const std::string& typed) {
         if (word == "/abilitybook" && client_commands_ && client_commands_("Hailstone_abilitybook", std::string(rest)))
             return;
         if (word == "/camera" && client_commands_ && client_commands_("Hailstone_camera", std::string(rest))) return;
+        if (word == "/chatmanager" && client_commands_ && client_commands_("Hailstone_chatmanager", std::string(rest)))
+            return;
         if (word == "/chattabs" && client_commands_ && client_commands_("Hailstone_chattabs", std::string(rest)))
             return;
         if (word == "/import" && client_commands_ && client_commands_("Hailstone_import", std::string(rest)))
@@ -587,7 +590,7 @@ void GameConnection::say_to_channel(std::uint32_t channel, const std::string& te
     std::uint32_t c = color_of_channel(channel);
     std::uint32_t echo_color = c == 256 ? 307 : c >= 258 && c <= 262 ? c + 51 : c;
     if (std::uint32_t echo = game::own_chat_echo(channel))
-        echo_channel_chat(kind_of_channel(channel), fmt_eq(strings_, echo, {said}), echo_color);
+        echo_channel_chat(kind_of_channel(channel), fmt_eq(strings_, echo, {said}), echo_color, static_cast<int>(channel));
 }
 
 void GameConnection::say_command(const std::string& text) {
@@ -611,7 +614,7 @@ void GameConnection::say_command(const std::string& text) {
     send_channel(8, t->second.name, said);
     std::int32_t graft = 0;
     with_character([&](game::mechanics::Character& ch) { graft = ch.total_effect(0x4b, true, 0, true, true); });
-    if (graft == 0) echo_channel_chat(ChatEvent::Kind::Say, fmt_eq(strings_, 13086, {said}), 0x133);
+    if (graft == 0) echo_channel_chat(ChatEvent::Kind::Say, fmt_eq(strings_, 13086, {said}), 0x133, 8);
 }
 
 void GameConnection::send_tell(const std::string& name, const std::string& text) {
@@ -657,7 +660,7 @@ void GameConnection::emote_command(const std::string& args) {
     // 0x13a), which dsp_chat converts as a whole line.
     send_channel(22, {}, expand_chat_text(text));
     // An add-on's /emote echoes as a typed one does: hooks see the caller, the chat windows route it as an emote.
-    echo_channel_chat(ChatEvent::Kind::Emote, expand_chat_text(character_ + " " + text, false), 0x13a);
+    echo_channel_chat(ChatEvent::Kind::Emote, expand_chat_text(character_ + " " + text, false), 0x13a, 22, character_);
 }
 
 void GameConnection::social_emote(const game::SocialEmote& e, const std::string& args) {
@@ -703,7 +706,7 @@ void GameConnection::social_emote(const game::SocialEmote& e, const std::string&
         a.speed = 10;
         send_zone(encode(a));
     }
-    if (!text.echo.empty()) echo_channel_chat(ChatEvent::Kind::Emote, text.echo, 0); // as /emote's echo
+    if (!text.echo.empty()) echo_channel_chat(ChatEvent::Kind::Emote, text.echo, 0, 22); // as /emote's echo
 }
 
 // ---------------------------------------------------------------- chat in
@@ -802,7 +805,10 @@ bool GameConnection::handle_zone_chat_notice(const AppPacket& p) {
             if (chat_filters_.mode(game::kFilterGroup) == 0) {
                 auto name = game::display_name(actor.name);
                 auto line = fmt_eq(strings_, 1451, {name, message->text});
-                chat(ChatEvent::Kind::Group, std::move(line), 0, 0x102, std::move(name));
+                auto presentation = chat_presentation(2, actor.name, name, message->text, &actor);
+                presentation.body = message->text;
+                chat(ChatEvent::Kind::Group, std::move(line), 0, 0x102, std::move(name), std::nullopt, true, false, 0,
+                     std::move(presentation));
             }
             break;
         }
@@ -823,6 +829,49 @@ bool GameConnection::handle_zone_chat_notice(const AppPacket& p) {
     return true;
 }
 
+ChatPresentation GameConnection::chat_presentation(int channel, std::string_view identity,
+                                                   std::string_view shown, std::string_view body,
+                                                   const game::Spawn* spawn, bool local_identity) const {
+    ChatPresentation result;
+    result.channel = channel;
+    result.speaker = shown;
+    const bool own = local_identity && iequals(identity, character_);
+    if (!own && !identity.empty() && !character_.empty()) {
+        // An item or achievement link is an object, rather than an address to a player.
+        while (!body.empty()) {
+            const auto link = body.find('\x12');
+            const auto end = link == std::string_view::npos ? link : body.find('\x12', link + 1);
+            if (chat_mention_position(body.substr(0, end == std::string_view::npos ? end : link), character_) !=
+                std::string_view::npos) {
+                result.mention = character_;
+                break;
+            }
+            if (end == std::string_view::npos) break;
+            body.remove_prefix(end + 1);
+        }
+    }
+    if (!local_identity || identity.empty()) return result;
+    const auto known = [&](std::uint32_t class_id, std::uint32_t level) {
+        if (class_id >= 1 && class_id <= 16) result.class_id = static_cast<std::uint8_t>(class_id);
+        if (level <= 255) result.level = static_cast<std::uint8_t>(level);
+    };
+    if (own && profile_) {
+        known(profile_->class_, profile_->level);
+    } else if (spawn) {
+        if (!spawn->is_npc && !spawn->is_corpse) known(spawn->class_id, spawn->level);
+    } else if (raid_.active) {
+        if (const auto* member = raid_.find(std::string(identity))) known(member->class_, member->level);
+    }
+    if (!spawn && result.class_id == 0 && result.level == 0 && guild_.in_guild()) {
+        for (const auto& member : guild_.members) {
+            if (!iequals(member.name, identity)) continue;
+            known(member.class_, member.level);
+            break;
+        }
+    }
+    return result;
+}
+
 void GameConnection::handle_channel_message(const ChannelMessage& m) {
     // msg_new_text @0x4c0080: the spam flag under filter 31 first.
     if (m.spam && chat_filters_.mode(game::kFilterSpam) == 1) return;
@@ -833,8 +882,9 @@ void GameConnection::handle_channel_message(const ChannelMessage& m) {
         if (m.channel == 7 || m.channel == 0xe) {
             bool digit = !m.target.empty() && std::isdigit(static_cast<unsigned char>(m.target.back()));
             std::string to = digit ? game::display_name(m.target) : m.target;
+            auto presentation = chat_presentation(7, character_, {}, {}, world_.player());
             chat(ChatEvent::Kind::Tell, fmt_eq(strings_, 1400, {to, digit ? game::display_name(m.message) : m.message}),
-                 0, 308, digit ? std::string() : to);
+                 0, 308, digit ? std::string() : to, std::nullopt, true, false, 0, std::move(presentation));
         }
         return;
     }
@@ -862,7 +912,16 @@ void GameConnection::handle_channel_message(const ChannelMessage& m) {
             std::all_of(m.message.begin(), m.message.begin() + static_cast<std::ptrdiff_t>(at),
                         [](char ch) { return std::isalpha(static_cast<unsigned char>(ch)) != 0; }))
             speaker = m.message.substr(0, at);
-        chat(ChatEvent::Kind::Other, m.message, 0, m.color, speaker);
+        // The relayed sentence may name someone other than the zone packet's sender.
+        auto presentation = chat_presentation(20, m.sender, speaker, {}, sender, iequals(m.sender, speaker));
+        if (m.color >= 0x123 && m.color <= 0x12c) {
+            const auto index = static_cast<std::size_t>(m.color - 0x123);
+            const auto joined = chat_channels();
+            presentation.channel_number = static_cast<int>(index + 1);
+            if (index < joined.size()) presentation.channel_name = joined[index];
+        }
+        chat(ChatEvent::Kind::Other, m.message, 0, m.color, speaker, std::nullopt, true, false, 0,
+             std::move(presentation));
         return;
     }
     // GetLanguageSkill: the listener's skill in the language (the profile's languages).
@@ -894,7 +953,11 @@ void GameConnection::handle_channel_message(const ChannelMessage& m) {
     auto fmt = game::channel_format(m.channel);
     std::string line = fmt.has_language_slot ? fmt_eq(strings_, fmt.eqstr, {sender_name, language, text})
                                              : fmt_eq(strings_, fmt.eqstr, {sender_name, text});
-    chat(kind_of_channel(m.channel), std::move(line), 0, color_of_channel(m.channel), sender_name);
+    auto presentation = chat_presentation(static_cast<int>(m.channel), m.sender, sender_name, text, sender);
+    if (language.empty() && (game::own_chat_echo(m.channel) != 0 || m.channel == 7 || m.channel == 14 || m.channel == 17))
+        presentation.body = std::move(text);
+    chat(kind_of_channel(m.channel), std::move(line), 0, color_of_channel(m.channel), std::move(sender_name),
+         std::nullopt, true, false, 0, std::move(presentation));
 }
 
 void GameConnection::away_reply(const ChannelMessage& m) {
@@ -2181,7 +2244,13 @@ std::optional<std::string> GameConnection::take_window_toggle() {
 bool GameConnection::chat_server_connected() const { return chat_server_ && chat_server_->connected(); }
 
 std::vector<std::string> GameConnection::chat_channels() const {
-    return chat_server_ ? chat_server_->channels() : std::vector<std::string>{};
+    const auto names = chat_channel_names();
+    return {names.begin(), names.end()};
+}
+
+std::span<const std::string> GameConnection::chat_channel_names() const {
+    if (!chat_server_) return {};
+    return chat_server_->channels();
 }
 
 void GameConnection::send_chat_server_message(const std::string& text, bool via_world) {
@@ -2326,6 +2395,7 @@ void GameConnection::handle_chat_server_event(const ChatServerEvent& e) {
         social_.friends.clear();
         social_.ignored.clear();
         autojoined_ = false;
+        core::ui_revision::bump(core::ui_revision::Source::Chat); // the manager's joined channel choices may go away
         handle_mail_event(e);
         break;
     case K::MailboxList:
@@ -2383,10 +2453,42 @@ void GameConnection::handle_chat_server_event(const ChatServerEvent& e) {
                 }
             }
         }
-        if (!line.empty()) chat(ChatEvent::Kind::Other, line, 0, color);
+        if (!line.empty()) {
+            ChatPresentation presentation;
+            // A UCS sender with another server's prefix can share a local player's name.
+            const auto dot = e.sender.rfind('.');
+            const bool local = dot == std::string::npos ||
+                (!server_short_name_.empty() && iequals(std::string_view(e.sender).substr(0, dot), server_short_name_));
+            const game::Spawn* spawn = nullptr;
+            if (local && !sender.empty()) {
+                for (const auto& [id, candidate] : world_.spawns) {
+                    if (!iequals(candidate.name, sender)) continue;
+                    spawn = &candidate;
+                    break;
+                }
+            }
+            if (!e.channel.empty() && e.channel[0] != '$' && !sender.empty()) {
+                presentation = chat_presentation(20, sender, me ? std::string_view() : std::string_view(sender), text,
+                                                 spawn, local);
+                presentation.channel_name = after_last_dot(e.channel);
+                const auto it = std::find_if(chans.begin(), chans.end(), [&](const std::string& name) {
+                    return iequals(name, presentation.channel_name);
+                });
+                if (it != chans.end()) presentation.channel_number = static_cast<int>(it - chans.begin()) + 1;
+                if (!me) presentation.body = text;
+            } else if (color == 0x101) {
+                presentation = chat_presentation(7, sender, sender, text, spawn, local);
+                presentation.body = text;
+            } else if (color == 0x134) {
+                presentation = chat_presentation(7, character_, {}, {}, world_.player());
+            }
+            chat(ChatEvent::Kind::Other, std::move(line), 0, color, {}, std::nullopt, true, false, 0,
+                 std::move(presentation));
+        }
         break;
     }
     case K::Channels:
+        core::ui_revision::bump(core::ui_revision::Source::Chat); // joined channel names and filter availability
         break;
     case K::Buddy: {
         auto it = std::find_if(social_.friends.begin(), social_.friends.end(),

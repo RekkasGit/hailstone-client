@@ -68,6 +68,24 @@ while (window.poll_events()) {
 
 ### Modern chat tabs
 
+Open **EQ → UI Managers → Chat Window Manager**, choose it from a chat context menu, or enter `/chatmanager`.
+The cards show the open frames and the tabs in each frame. Select a frame to manage its name, tab-label size,
+position lock, and tabs. Select a tab to edit its incoming filters, formatting, appearance, and placement.
+**Filters** shows what the selected tab receives and what is available to move into it. Adding a message type
+moves that route to the selected tab. Removing it sends the route back to Main Chat. **Chat-wide settings** holds
+tell windows, melee and spell hit modes, and the existing `/filter name` list shared by all characters.
+
+**Formatting** offers an opt-in player level, abbreviated or full class label, class-colored names, local name
+mentions, channel labels, and timestamp formats and color. It starts with the existing chat format. The preview
+uses sample messages and **Try compact format** applies its settings to the selected tab immediately. Player details
+use the current local character, live player spawns, and available roster data. An unknown speaker keeps their
+ordinary name and color. Reformatting uses the message's structured fields where available. Incoming routing and
+shared text filters use the original message.
+
+The editor's Lua window requests the native settings snapshot by revision only while shown. It reuses the native
+records and refreshes its filter and preview lists only when their inputs change. The HUD can keep the editor
+between updates. The actual chat rendering uses the standard path until a tab enables an optional format.
+
 After changing zones, routine Lua and compiled plug-in lifecycle notices appear in a gold **Client System Messages [n]** row in the window that receives those system messages. Select the row to expand it, and select it again to collapse it. The initial entry after signing in shows the notices individually. Only stops that a restart cancels go in the row: a script or plug-in the new zone stops and nothing starts again shows its stop notice as a line of its own. Server messages, add-on errors, and manual command responses still appear individually. Add-ons can post groups with their own titles through the Lua module or compiled plug-in SDK.
 
 Right-click any tab or the chat output for the chat menu: create, rename and close tabs and windows, detach, move

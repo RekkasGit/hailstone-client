@@ -140,6 +140,45 @@ TEST_CASE("Zone actor chat uses the group, player spell, NPC spell, and bard fil
     CHECK_FALSE(rig.conn.poll_chat());
 }
 
+TEST_CASE("Zone chat keeps trusted speaker metadata separate from the original line") {
+    test::Rig rig;
+    std::ofstream(rig.dir.path() / "eqstr_us.txt", std::ios::app) << "1410 %1 says%2, '%3'\n";
+    rig.conn.reload_game_files();
+    auto friend_spawn = test::make_spawn("Mira", 103, 0, 1, -285, -148, 3.5f);
+    friend_spawn.class_ = 2;
+    friend_spawn.level = 65;
+    rig.server.config.zones.at(2).spawns.push_back(friend_spawn);
+    REQUIRE(rig.to_zone());
+    rig.chat();
+
+    net::ChannelMessage say;
+    say.sender = "Mira";
+    say.channel = 8;
+    say.language_skill = 100;
+    say.message = "gEnNrO, bring a map.";
+    rig.conn.receive_zone_packet_for_test(net::encode(say));
+    auto line = rig.conn.poll_chat();
+    REQUIRE(line);
+    CHECK(line->text == "Mira says, 'gEnNrO, bring a map.'");
+    CHECK(line->peer == "Mira");
+    CHECK(line->presentation.channel == 8);
+    CHECK(line->presentation.body == say.message);
+    CHECK(line->presentation.speaker == "Mira");
+    CHECK(line->presentation.class_id == 2);
+    CHECK(line->presentation.level == 65);
+    CHECK(line->presentation.mention == "Gennro");
+
+    say.sender = "Fenwick";
+    say.message = "Gennroforge is over there.";
+    rig.conn.receive_zone_packet_for_test(net::encode(say));
+    line = rig.conn.poll_chat();
+    REQUIRE(line);
+    CHECK(line->presentation.speaker == "Fenwick");
+    CHECK(line->presentation.class_id == 0);
+    CHECK(line->presentation.level == 0);
+    CHECK(line->presentation.mention.empty());
+}
+
 TEST_CASE("Chat colours: environmental hits, considers, randoms and deaths keep the original's colours") {
     test::Rig rig;
     std::ofstream(rig.dir.path() / "eqstr_us.txt", std::ios::app)

@@ -1290,7 +1290,8 @@ void ClientApp::update_connection() {
         if (c->group.empty())
             game_view_.chat.add(chat_channel(c->kind), std::move(c->text), c->rgb, c->color, std::move(c->peer),
                                 c->from_code,
-                                game::chat_channel_of_message(static_cast<std::int32_t>(c->color), c->string_id));
+                                game::chat_channel_of_message(static_cast<std::int32_t>(c->color), c->string_id),
+                                std::move(c->presentation));
         else
             game_view_.chat.add_chat_group(std::move(c->text), std::move(c->group), c->from_code);
     }

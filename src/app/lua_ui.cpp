@@ -451,6 +451,7 @@ struct UiApi::Impl {
             .hotbar_manager = host.trusted_ui && replaces("HotbarManagerWindow"),
             .buff_manager = host.trusted_ui && replaces("BuffSongBarManagerWindow"),
             .unit_frame_manager = replaces("UnitFrameManagerWindow"),
+            .chat_window_manager = replaces("ChatWindowManagerWindow"),
         };
         cascade.load(*host.game, expansions, host.conn ? host.conn->pvp_rules() : 0, offered, menu_windows);
     }
@@ -1088,7 +1089,7 @@ bool may_replace(std::string_view name, const UiHost& host) {
     static constexpr std::string_view kPackOnly[] = {
         "PluginConsent", "AddonPolicy", "ServerManagement", "ConfirmationDialogBox", "TradeWnd", "GiveWnd", "QuantityWnd",
         "BazaarConfirmationWnd", "GroupInvite", "RespawnWnd", "LargeDialogWindow", "TaskSelectWnd", "LayoutProfilesWindow",
-        "HotbarManagerWindow", "BuffSongBarManagerWindow", "UnitFrameManagerWindow"};
+        "HotbarManagerWindow", "BuffSongBarManagerWindow", "UnitFrameManagerWindow", "ChatWindowManagerWindow"};
     if (!host.trusted_ui && (name == "PluginConsent" || name == "AddonPolicy" || name == "ServerManagement")) return false;
     if (ui::lua::LuaUi::caller_tag().empty()) return true;
     return std::find(std::begin(kPackOnly), std::end(kPackOnly), name) == std::end(kPackOnly);
@@ -3042,6 +3043,8 @@ int CascadeClick(lua_State* L) {
             if (StockWindow* w = m.window("BuffSongBarManagerWindow")) w->set_shown(m.host, true);
     } else if (cmd && *cmd == kMenuUnitFrameManager) {
         if (StockWindow* w = m.window("UnitFrameManagerWindow")) w->set_shown(m.host, true);
+    } else if (cmd && *cmd == kMenuChatWindowManager) {
+        if (StockWindow* w = m.window("ChatWindowManagerWindow")) w->set_shown(m.host, true);
     } else if (cmd && *cmd >= kMenuPluginFirst) { // a plugin's entry: its command line, as the plugin
         run_plugin_menu(m.host, static_cast<std::size_t>(*cmd - kMenuPluginFirst));
     } else if (cmd && m.host.run_command) m.host.run_command(*cmd);
@@ -3560,6 +3563,7 @@ void UiApi::clear_layout_profile_undo() {
     show("HotbarManagerWindow", false);
     show("BuffSongBarManagerWindow", false);
     show("UnitFrameManagerWindow", false);
+    show("ChatWindowManagerWindow", false);
 }
 
 const std::filesystem::path& UiApi::layout_file() const { return impl_->layout_file; }
@@ -3907,6 +3911,9 @@ std::optional<ui::lua::paint::Classes> hs_read_classes(std::string_view binding)
                                                       "ChatTakeFocus"};
     for (std::string_view name : kChatReads)
         if (binding == name) return static_cast<Classes>(kGame | kAreaChat);
+    if (binding == "ChatManagerState" || binding == "ChatManagerFilters")
+        return static_cast<Classes>(kGame | kAreaChat | kAreaOther);
+    if (binding == "ChatManagerPreview") return static_cast<Classes>(kGame | kAreaChat);
     // Game reads of neither the player's points nor another spawn's hit points (nor the chat): a fight's hit point
     // and mana updates leave the windows reading only these kept. The level, the money, the inventory, the options
     // and the windows' state come with packets that bump every area (GameConnection's bump_for_packet).

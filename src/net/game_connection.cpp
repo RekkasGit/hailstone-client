@@ -235,6 +235,7 @@ bool GameConnection::prepare_chat(ChatEvent& event, std::optional<std::string> d
     if (!event.from_code && !client_codes) {
         std::erase(event.text, game::kMqColorCode);
         if (display_text) std::erase(*display_text, game::kMqColorCode);
+        std::erase(event.presentation.body, game::kMqColorCode);
     }
     if (filter && options_.hooks) { // OnIncomingChat, OnFilterChat (a server's client may drop lines in dsp_chat)
         // A deliberate difference from MQ, whose hook hangs off dsp_chat and sees a hit line as displayed: hooks get
@@ -244,7 +245,16 @@ bool GameConnection::prepare_chat(ChatEvent& event, std::optional<std::string> d
         line.origin_caps = plugin::caller_caps();
         if (options_.hooks->chat(line) == plugin::Flow::Drop) return false;
         // A hook's replacement is authoritative; a precomputed abbreviation no longer describes it.
-        if (line.text != event.text) display_text.reset();
+        if (line.text != event.text) {
+            display_text.reset();
+            const int channel = event.presentation.channel;
+            const int number = event.presentation.channel_number;
+            auto name = std::move(event.presentation.channel_name);
+            event.presentation = {};
+            event.presentation.channel = channel;
+            event.presentation.channel_number = number;
+            event.presentation.channel_name = std::move(name);
+        }
         event.text = std::move(line.text);
         event.rgb = line.color;
     }
@@ -273,15 +283,17 @@ void GameConnection::enqueue_chat(ChatEvent event) {
 
 void GameConnection::chat(ChatEvent::Kind kind, std::string text, std::uint32_t rgb, std::uint32_t color,
                           std::string peer, std::optional<std::string> display_text, bool filter, bool client_codes,
-                          std::uint32_t string_id) {
-    ChatEvent event{kind, std::move(text), rgb, color, std::move(peer), {}};
-    event.string_id = string_id;
+                          std::uint32_t string_id, ChatPresentation presentation) {
+    ChatEvent event{kind, std::move(text), rgb, color, std::move(peer), {}, false, string_id, false,
+                    std::move(presentation)};
     if (!prepare_chat(event, std::move(display_text), filter, false, client_codes)) return;
     enqueue_chat(std::move(event));
 }
 
-void GameConnection::echo_channel_chat(ChatEvent::Kind kind, std::string text, std::uint32_t color) {
+void GameConnection::echo_channel_chat(ChatEvent::Kind kind, std::string text, std::uint32_t color, int channel,
+                                       std::string_view speaker) {
     ChatEvent event{kind, std::move(text), 0, color, {}, {}};
+    event.presentation = chat_presentation(channel, character_, speaker, {}, world_.player());
     if (!prepare_chat(event, std::nullopt, true)) return;
     // Hooks see the command's caller. The client writes the echo and routes it by its channel colour.
     event.from_code = false;

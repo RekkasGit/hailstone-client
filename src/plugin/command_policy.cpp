@@ -23,6 +23,7 @@ constexpr ExtendedCommand kExtended[] = {
     {"/afollow", "Follow a target or spawn along its path.", kMovement},
     {"/beep", "Play the Beep sound, or a game sound by name.", kHelpers},
     {"/camera", "Change camera mode and settings."},
+    {"/chatmanager", "Open the Chat Window Manager."},
     {"/chattabs", "Manage tabs and windows in chat."},
     {"/click", "Left- or right-click your target as the mouse would."},
     {"/ctrlkey", "Run a command with Ctrl held for its clicks.", kHelpers},
