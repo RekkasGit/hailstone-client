@@ -567,6 +567,9 @@ void GameConnection::handle_group(Op op, const AppPacket& p) {
         if (auto target = decode_assist(p); target && *target && world_.spawns.contains(*target))
             update_target(*target);
         break;
+    case Op::ClearLeadershipAbilities:
+        leadership_.ranks.fill(0);
+        break;
     case Op::UpdateLeadershipAA:
         if (auto u = decode_leadership_rank(p); u && u->ability < leadership_.ranks.size()) {
             leadership_.ranks[u->ability] = u->rank;

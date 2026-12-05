@@ -302,6 +302,13 @@ AppPacket encode_recipe_details_request(std::uint32_t recipe_id) {
     return make_packet(Op::RecipeDetails, std::move(w));
 }
 
+AppPacket encode_recipe_inspect_request(std::uint32_t recipe_id) {
+    ByteWriter w;
+    w.le(recipe_id);
+    w.zeros(17 * sizeof(std::uint32_t));
+    return make_packet(Op::TradeSkillRecipeInspect, std::move(w));
+}
+
 std::optional<RecipeDetails> decode_recipe_details(const AppPacket& p) {
     if (p.data.size() < 4) return std::nullopt;
     return decode_with(p, [](ByteReader& r) {

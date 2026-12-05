@@ -223,6 +223,7 @@ void ClientApp::draw_ui(float fps, const AbilityView& ability) {
             char_view_.busy = true;
             break;
         case ui::CharacterSelectAction::Create:
+            if (!conn_->has_character_slot()) break;
             create_view_ = {};
             create_choice_ = {}; // the model is dressed for creation again
             char_create_look_ = {};

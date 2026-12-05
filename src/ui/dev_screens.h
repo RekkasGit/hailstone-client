@@ -496,6 +496,7 @@ struct CharacterSelectView {
     // The character select scene is drawn behind (the model in the middle of the screen): the dialog stands at the
     // left.
     bool scene = false;
+    bool can_create = true;
 };
 
 enum class CharacterSelectAction { None, EnterWorld, Back, Logout, Create, Delete, ReturnHome };

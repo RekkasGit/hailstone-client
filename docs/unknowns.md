@@ -250,13 +250,10 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
     skipping temporary pets, mercenaries and corpses (`group_pet_of`, net/game_connection_group.cpp).
   - Settle: the writers of PetID in the spawn and charm handlers, or a live RoF2 session with a mercenary and a charm.
 - **Login: already online and kick.** `server`
-  - EQEmu's login server never answers 302/114. Its "already online" is 111, a plain refusal, and only with
-    `World:EnforceCharacterLimitAtLogin`. It has no kick request (0x16) or reply (0x32).
-  - The Yes / No question, the kick and the second play request follow eqmain, tested against the mock only.
+  - Mock tests cover both replies to a confirmed session removal. Live coverage is pending.
   - The login reply's two leading bytes (EQEmu sends 0, 0) are not copied by `LoginClient::OnPlayerLogin`; their use is unknown.
   - The handshake reply's extra string is read and unused, as in eqmain.
-  - Server pushes 0x25 to 0x31 are logged and ignored. EQEmu sends only 0x31 (OP_LoginExpansionPacketData,
-    with `display_expansions`), which eqmain passes to LoginClient's callback +0x70 (the expansion offers, not followed).
+  - Server pushes 0x25–0x2d and 0x31 are logged and ignored. Handling the expansion offers sent on 0x31 remains open.
 - **Server select: Play for every world.** `player`
   - Now: Play is offered for every world, whatever its status. eqmain's play handler
     (`ServerSelectWnd::WndNotification` @0x10038310) and its row builder (@0x10036750) check none; not every caller of the button was read.

@@ -185,6 +185,37 @@ TEST_CASE("mock server: world auth, character select and zone-in, with the origi
     check_full_zone_in(rig);
 }
 
+TEST_CASE("mock server: the advertised character limit gates creation until the roster shrinks") {
+    Rig rig;
+    auto& conn = rig.conn;
+    auto& server = rig.server;
+    REQUIRE(rig.to_character_select());
+    REQUIRE(conn.characters().size() == 1);
+    CHECK(conn.has_character_slot());
+
+    std::vector<std::byte> limit(12);
+    limit[0] = std::byte{1};
+    server.world.send_reliable(AppPacket(0x5475, std::move(limit)));
+    REQUIRE(rig.until([&] { return !conn.has_character_slot(); }));
+
+    conn.create_character("Newname", {});
+    CHECK(conn.state() == ConnectionState::CharacterSelect);
+    CHECK(conn.error() == "This account has reached its character limit.");
+
+    server.world.send_reliable(AppPacket(0x5475, {std::byte{2}, std::byte{0}, std::byte{0}}));
+    const auto serial = conn.characters_serial();
+    server.world.send_reliable(encode(conn.characters()));
+    REQUIRE(rig.until([&] { return conn.characters_serial() != serial; }));
+    CHECK_FALSE(conn.has_character_slot());
+
+    conn.delete_character("Gennro");
+    REQUIRE(rig.until([&] { return conn.characters().empty(); }));
+    REQUIRE(conn.has_character_slot());
+    CHECK(MockEqServer::count(server.world_log, Op::ApproveName) == 0);
+    conn.create_character("Newname", {});
+    REQUIRE(rig.until([&] { return MockEqServer::count(server.world_log, Op::ApproveName) == 1; }));
+}
+
 TEST_CASE("mock server: extended spell capability is ready before ZoneEntry only for compatible data and an opt-in") {
     struct Extension final : game::ServerExtension {
         std::uint32_t limit = 90000;

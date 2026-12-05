@@ -11,6 +11,11 @@
 - Guild rosters show new membership changes and offline status. Guild creation, neighborhood, banner and diplomacy notices are displayed.
 - Groups and raids handle server-directed assists and leadership updates, including NPC inspection reports and leadership denial messages.
 - More zone chat notices respect the existing language, speaker and filter settings. Sharing copies of zone chat with a named recipient requires confirmation and stops when you leave the zone or enter `/chatcopy off`.
+- The player window shows when parcels are waiting or over the parcel limit.
+- Character select uses the server's character-slot limit to determine when you can create a character.
+- Leadership ability resets clear the purchased ranks shown by the client until the server supplies updated ranks.
+- Tradeskill recipes offer **Inspect Result** to open the finished item's details.
+- You can end an offline Trader or Buyer session and continue joining the selected world on servers that send a cancellation acknowledgment.
 - Normal maps on zones, placed objects and characters (EQG zone materials, Hero's Forge armour and held items, and texture packs) light smoothly across each surface in the modern lighting: Hailstone now works out the meshes' tangents as zones load and characters are dressed, instead of guessing them per pixel. Triangle edges no longer show through the bumps, and they shimmer less at grazing angles. Turn off `display.mesh_tangents` to compare with the old look.
 - Normal maps everywhere (zones, objects, characters' armor and texture packs) were lit inside out in the modern lighting: bumps shaded as dents and grooves as ridges. They now light the right way round, matching a texture pack's relief.
 - Nearest-NPC and NPC-cycle keys work through roofs and walls cut away by the isometric camera. Solid scenery outside the cut still blocks targeting.

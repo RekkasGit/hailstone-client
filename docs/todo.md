@@ -413,8 +413,8 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 - [x] /guildstatus sends the original's 140-byte GuildStatus_Struct, which EQEmu accepts (it dropped the 128-byte one).
 - [x] The trade partner leaving the zone cancels and closes the trade, as msgEQRmPlayer does.
 - [x] Keep-alive packets: `00 06` after 15 s idle (14.8 s login, 44 s chat) (515e7ef; checked live; EQEmu drops an idle client at 60 s without them).
-- [x] Login: the kick request after 302/114 (eqmain's 0x16 / 0x32) with a Yes/No box (5c3a3cc; EQEmu never sends 302/114, mock tests only).
-- [ ] Login: the reply's two leading bytes (unused by OnPlayerLogin), pushes 0x25 to 0x30 (EQEmu sends only 0x31).
+- [x] Login: remove an existing session after confirmation. Handle the kick reply and the offline Trader or Buyer cancellation flow through the final play result.
+- [ ] Login: the reply's two leading bytes and pushes 0x25 to 0x2d.
 - [x] **The world and zone link-death timeout is the original's 180 s of silence** (Params 0x12, UdpConnection +0x15c), not 15 s.
   - 15 s is the keepalive delay (Params 0xe) and /offlinemode's exit window (0x3a98 @0x53ddc3).
   - Login (14.8 s) and chat (44 s) keep the client's limits (docs/unknowns.md). Checked live 2026-10-31.

@@ -122,7 +122,7 @@ It sends no `OP_SaveOnZoneReq` / `OP_DeleteSpawn`. Outside the game (character s
 | EnterWorld | W→C | 0x578f | cstr name |
 | PostEnterWorld | W→C | 0x6259 | empty |
 | ExpansionInfo | W→C | 0x590d | 68 B, u32 mask at +64 |
-| SendMaxCharacters | W→C | 0x5475 | 12 B, u32 max at +0 |
+| SendMaxCharacters | W→C | 0x5475 | 12 B, u32 max at +0. Character creation is available while the roster is smaller than this limit. If the packet is absent, creation remains available. |
 | SendMembership | W→C | 0x7acc | 116 B: u32 level (0 free, 1 silver, 2 gold), u32 races, u32 classes, u32 count, count × i32 (EQEmu 25; the client keeps the first 22) |
 | SendMembershipDetails | W→C | 0x057b | u32 count, count × {u32 level 0..2, u32 feature, i32 value} (EQEmu 72, the last 6 zero); u32 count, × {u32 purchase id, u32 bits} for races, the same for classes; two strings (u32 length + text, EQEmu empty) |
 | GuildsList | W→C | 0x507a | 64 zero bytes, u32 count, {u32 id, cstr name}… (note 1) |
@@ -385,6 +385,7 @@ Only OP_ShopPlayerBuy/Sell (field copies) and OP_CancelTrade have a RoF2 transla
 | ShopPlayerSell | Z→C | 0x791b | same with the copper paid; slot -1 = refused (1364, colour 0x113). The sold count leaves the stack (no item packet); the copper is credited, wave 0x8a (the cash register) plays and 1361 "You receive%1 from %2 for the %3(s)." prints in the Merchants colour 0x114 (FinishSellingItem @0x6f4200), then OP_MoneyUpdate with the new coin |
 | ShopEnd | C→Z | 0x30a8 | 8 B: u32 merchant, u32 me; answered by an empty OP_ShopEndConfirm (0x3196) |
 | ShopDelItem | Z→C | 0x724f | 12 B: u32 merchant, u32 player, u32 merchant slot (sold out) |
+| ShopParcelIcon | Z→C | 0x46f0 | u32 parcel status. 0 hides the notification, 1 shows parcels waiting, 2 shows the limit warning. |
 | TradeRequest | both | 0x77b5 | 8 B: u32 the other side, u32 the sender. See note 3 |
 | TradeRequestAck | both | 0x14bf | 8 B: {the other side, the sender}. See note 4 |
 | TradeAcceptClick | both | 0x69e2 | 8 B: u32 partner, u8 ready (1), 3 unset bytes. The server forwards it to a player partner (byte +4 = their ready flag); for an NPC it finishes the trade |
@@ -632,6 +633,7 @@ The client decides locally whether a skill may be used and sends one request; th
 | RecipesFavorite / RecipesSearch | C→Z | 0x71b1 / 0x6290 | 2008 B {u32 container type, u32 bag item id (0 world), 500 × u32 recipe ids} / 80 B {type, id, u32 min trivial, u32 max trivial, `char[56]` partial name, u32 0x300, u32}; one RecipeReply each |
 | RecipeReply | Z→C | 0x1db6 | 84 B: type, id, u32 component count, u32 recipe id, u32 trivial, `char[64]` name |
 | RecipeDetails | both | 0x6e02 | C→Z {u32 recipe id}; Z→C big-endian recipe id, then ten entries, each a BE 0xffffffff (unused) or {BE item id, BE icon, name} (note 3) |
+| TradeSkillRecipeInspect | C→Z | 0x4f7e | 72 B, u32 recipe id followed by 68 zero bytes. The server returns the result through the ordinary item display packet. |
 | RecipeAutoCombine | both | 0x40d7 | 40 B: type, id, container slot (12 B, echoed), 12 B slot, u32 recipe id, u32 reply (0 made, 0xfffffff5 failed; the server says why) |
 
 1. GroundSpawn actor name: e.g. `IT63_ACTORDEF`. EQG models go through Resources/OnDemandResources.txt, e.g. `IT10804` in tradeskill_objects.eqg.
@@ -1147,6 +1149,7 @@ Tried live against EQEmu with two clients (playprobe `--duel`, `--duel-wait`, `-
 | AltCurrencyPurchase / SellSelection / Sell | C→Z | 0x3788 / 0x532a / 0x40b6 | 12 B {npc, item id, 1} / 80 B {npc, 8 B typeless slot, 17 × u32} (the answer is EQEmu's 88-byte reply, the name at +10, the cost at +76) / 20 B {npc, slot, charges, cost} |
 | LeadershipExpToggle / PurchaseLeadershipAA | C→Z | 0x74bd / 0x6c55 | 1 B on / off; u32 ability index (0..15 group, 16..31 raid) |
 | UpdateLeadershipAA / LeadershipExpUpdate | Z→C | 0x0026 / 0x2797 | 12 B {ability, new rank, points left} / 28 B {f64 group exp, u32 group points, u32, f64 raid exp, u32 raid points} |
+| ClearLeadershipAbilities | Z→C | 0x6da5 | Empty. Clears personal purchased ranks. Active group and raid abilities, experience and available points retain their separate updates. |
 | BlockedBuffs / RemoveBlockedBuffs | both | 0x3033 / 0x0de7 | 128 B: 30 × i32 spell (-1 none), u32 count, u8 pet, u8 initialise (1 replaces the list), u16 flags (note 6) |
 | AggroMeterTargetInfo / AggroMeterUpdate / AggroMeterLockTarget | Z→C / Z→C / C→Z | 0x16bc / 0x1781 / 0x1643 | 8 B {lock id, target id} / {u8 secondary changed, [u32 secondary id], u8 count, × {u8 type: 0 us, 1 secondary, 2..6 group, 7..26 extended targets; u16 percent}} / u32 spawn (0 unlocks) |
 | SendFindableNPCs | Z→C | 0x4613 | 112 B {u32 0 add / 1 remove, spawn id, `char[64]` name, `char[32]` surname, race, u8 class, 3 bytes unread} (note 7) |
