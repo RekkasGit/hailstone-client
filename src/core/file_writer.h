@@ -9,9 +9,11 @@
 // - replace: a file's whole new text, saved as core/atomic_file.h saves it (a temporary file, synced, renamed over
 //   the old one). The latest text for a path wins over one not yet written, and text the file already holds is not
 //   written again. A save that fails is tried again a few times.
-// - post / run: a job of the caller's own (a read-back merge, a folder listing), in order with the writes.
+// - post / run: a job of the caller's own (a read-back merge), in order with the writes.
+// - read: a job that only reads (a folder listing, a poll of another program's file), on a second thread of its own,
+//   so a slow disk or network folder under a scan holds up neither the saves nor the frame's waits for them.
 //
-// flush() waits for what was handed over; stop() drains and ends the thread, after which every call works on the
+// flush() waits for what was handed over; stop() drains and ends the threads, after which every call works on the
 // caller's thread (the last saves at exit).
 
 #include <chrono>
@@ -66,6 +68,18 @@ public:
         return result;
     }
 
+    // Runs `job` on the reader thread, with its result (poll it with wait_for(0s)). Not in order with the writes, so
+    // only for a job that writes nothing this writer writes: a read of a file with a save on its way still waits for
+    // that save (read_text_file and IniFile::load settle first), and the writes never wait for a read.
+    template <class F> auto read(F job) -> std::future<std::invoke_result_t<F&>> {
+        using R = std::invoke_result_t<F&>;
+        auto task = std::make_shared<std::packaged_task<R()>>(std::move(job));
+        auto result = task->get_future();
+        post_read([task] { (*task)(); });
+        return result;
+    }
+    void post_read(std::function<void()> job);
+
     // Waits until everything handed over so far is done, appended lines included without waiting out the interval.
     // Not from a job on the file thread (it returns at once there).
     void flush();
@@ -81,6 +95,8 @@ public:
     bool stopped() const;
     // True on the file thread (a job that needs to know).
     bool on_file_thread() const;
+    // True on the reader thread.
+    bool on_reader_thread() const;
 
     struct Stats {
         std::uint64_t replaced = 0; // files saved
@@ -89,6 +105,7 @@ public:
         std::uint64_t failed = 0;    // saves that failed (each try)
         std::uint64_t appended = 0;  // bytes appended
         std::uint64_t jobs = 0;      // post / run jobs
+        std::uint64_t reads = 0;     // read jobs
     };
     Stats stats() const;
 
@@ -131,6 +148,8 @@ private:
     };
 
     void run_thread();
+    void run_reader();
+    void stop_reader();
     void push_locked(Job job);
     void promote_staged_locked();
     void process(std::vector<Job>& jobs);
@@ -155,6 +174,7 @@ private:
     Clock::time_point last_append_{};
     std::uint64_t queued_ = 0, done_ = 0; // jobs handed over and jobs done (ids)
     bool flush_now_ = false;
+    bool rearm_ = false; // a new deadline (the first staged append) for a thread that may be waiting without one
     bool stop_ = false, stopped_ = false;
     Stats stats_;
     std::thread::id thread_id_;
@@ -164,9 +184,16 @@ private:
     std::mutex file_mutex_;
     std::vector<OpenFile> open_;
     std::thread thread_;
+    // The reader thread's own: its queue (read_mutex_, never held with mutex_), started with the file thread.
+    mutable std::mutex read_mutex_;
+    std::condition_variable read_wake_;
+    std::vector<std::function<void()>> reads_;
+    bool read_stop_ = false, read_stopped_ = false;
+    std::thread::id reader_id_;
+    std::thread reader_;
 };
 
-// The client's one file thread, started on first use. ClientApp stops it at exit.
+// The client's one file thread (and its reader), started on first use. ClientApp stops it at exit.
 FileWriter& file_writer();
 
 // The guard: saves made on the program's own thread (the frame's) rather than the file thread, which

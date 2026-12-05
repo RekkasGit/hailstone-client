@@ -509,7 +509,7 @@ void ClientApp::sync_plugin_windows() {
     plugin::UiBridge* bridge = automation_ ? &automation_->plugin_ui() : nullptr;
     ui_host_.plugin_ui = bridge;
     const auto now = std::chrono::steady_clock::now();
-    // Each plugin's UI folder is worked out on the file thread (core/file_writer.h): ui::plugin_ui_folder checks up
+    // Each plugin's UI folder is worked out on the reader thread (core/file_writer.h): ui::plugin_ui_folder checks up
     // to three folders a plugin, each through two weakly_canonical calls that check every folder up the path, which
     // with a few plugins took a frame-time spike every second. The frame takes the result while it is still for the
     // running pack and the bridge's plugins (LuaUi::set_folders does nothing when the folders are the same).
@@ -534,7 +534,7 @@ void ClientApp::sync_plugin_windows() {
     }
     plugin_ui_resolving_pack_ = ui_name_;
     plugin_ui_resolving_sources_ = plugin_ui_sources_;
-    plugin_ui_resolving_ = core::file_writer().run([sources = plugin_ui_sources_, pack = *pack] {
+    plugin_ui_resolving_ = core::file_writer().read([sources = plugin_ui_sources_, pack = *pack] {
         std::vector<ui::lua::LuaUi::Folder> folders;
         for (const auto& [name, folder] : sources) {
             auto path = ui::plugin_ui_folder(folder, pack);

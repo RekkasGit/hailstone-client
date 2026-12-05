@@ -57,13 +57,20 @@ void FileWriter::CloseFile::operator()(std::FILE* f) const noexcept {
 
 FileWriter::FileWriter(std::chrono::milliseconds append_interval) : append_interval_(append_interval) {
     thread_ = std::thread([this] { run_thread(); });
-    std::lock_guard lock(mutex_);
-    thread_id_ = thread_.get_id();
+    {
+        std::lock_guard lock(mutex_);
+        thread_id_ = thread_.get_id();
+    }
+    reader_ = std::thread([this] { run_reader(); });
+    std::lock_guard lock(read_mutex_);
+    reader_id_ = reader_.get_id();
 }
 
 FileWriter::~FileWriter() { stop(); }
 
 void FileWriter::stop() {
+    // The reader first: a read may wait for a save (settle), never a save for a read.
+    stop_reader();
     {
         std::lock_guard lock(mutex_);
         if (!thread_.joinable()) return;
@@ -81,6 +88,11 @@ bool FileWriter::stopped() const {
 bool FileWriter::on_file_thread() const {
     std::lock_guard lock(mutex_);
     return std::this_thread::get_id() == thread_id_;
+}
+
+bool FileWriter::on_reader_thread() const {
+    std::lock_guard lock(read_mutex_);
+    return std::this_thread::get_id() == reader_id_;
 }
 
 FileWriter::Stats FileWriter::stats() const {
@@ -125,6 +137,8 @@ void FileWriter::append(const std::filesystem::path& path, std::string text) {
         if (!first) return; // the thread already waits for the batch's time
         // A line after a quiet spell goes out at once; the lines after it wait out the interval and go together.
         append_due_ = std::max(Clock::now(), last_append_ + append_interval_);
+        // (the thread may be asleep with no deadline: it wakes to take this one's)
+        rearm_ = true;
     }
     wake_.notify_all();
 }
@@ -212,6 +226,23 @@ void FileWriter::post(const std::filesystem::path& path, std::function<void()> j
     wake_.notify_all();
 }
 
+void FileWriter::post_read(std::function<void()> job) {
+    {
+        std::lock_guard lock(mutex_);
+        ++stats_.reads;
+    }
+    {
+        std::unique_lock lock(read_mutex_);
+        if (!read_stopped_) {
+            reads_.push_back(std::move(job));
+            lock.unlock();
+            read_wake_.notify_all();
+            return;
+        }
+    }
+    do_run(job);
+}
+
 void FileWriter::flush() {
     std::unique_lock lock(mutex_);
     if (stopped_ || std::this_thread::get_id() == thread_id_) return;
@@ -257,6 +288,7 @@ void FileWriter::run_thread() {
             }
         }
         flush_now_ = false;
+        rearm_ = false;
         if (!queue_.empty()) {
             std::vector<Job> jobs;
             jobs.swap(queue_);
@@ -279,7 +311,7 @@ void FileWriter::run_thread() {
         if (!staged_.empty()) deadline = std::min(deadline, append_due_);
         for (const Failed& f : failed_)
             if (!f.given_up) deadline = std::min(deadline, f.retry_at);
-        auto ready = [&] { return stop_ || flush_now_ || !queue_.empty(); };
+        auto ready = [&] { return stop_ || flush_now_ || rearm_ || !queue_.empty(); };
         if (deadline == Clock::time_point::max()) wake_.wait(lock, ready);
         else wake_.wait_until(lock, deadline, ready);
     }
@@ -287,6 +319,35 @@ void FileWriter::run_thread() {
     lock.unlock();
     std::lock_guard file_lock(file_mutex_);
     close_all_files();
+}
+
+// The reader: read jobs in the order handed over, apart from the writes. Drained at stop, so no future the frame
+// polls is left without its result.
+void FileWriter::run_reader() {
+    std::vector<std::function<void()>> batch;
+    std::unique_lock lock(read_mutex_);
+    for (;;) {
+        read_wake_.wait(lock, [&] { return read_stop_ || !reads_.empty(); });
+        if (reads_.empty()) {
+            read_stopped_ = true; // under the lock: a read handed over from here on runs on its caller's thread
+            break;
+        }
+        batch.swap(reads_);
+        lock.unlock();
+        for (const auto& job : batch) do_run(job);
+        batch.clear();
+        lock.lock();
+    }
+}
+
+void FileWriter::stop_reader() {
+    {
+        std::lock_guard lock(read_mutex_);
+        if (!reader_.joinable()) return;
+        read_stop_ = true;
+    }
+    read_wake_.notify_all();
+    reader_.join();
 }
 
 void FileWriter::process(std::vector<Job>& jobs) {

@@ -102,9 +102,14 @@ TEST_CASE("file writer: texts handed over before the thread gets to them are sav
     const std::filesystem::path path = dir.path() / "a.ini";
     core::FileWriter writer;
     // A job that holds the thread while the texts queue behind it.
-    std::promise<void> release;
+    std::promise<void> release, started;
     std::shared_future<void> released = release.get_future().share();
-    writer.post([released] { released.wait(); });
+    auto running = started.get_future();
+    writer.post([released, &started] {
+        started.set_value();
+        released.wait();
+    });
+    running.wait(); // (the texts then queue behind it, not in its batch)
     writer.replace(path, "1\n");
     writer.replace(path, "2\n");
     writer.replace(path, "3\n");
@@ -129,6 +134,50 @@ TEST_CASE("file writer: jobs run in order with the writes, and their results com
     writer.post([] { throw std::runtime_error("boom"); });
     auto after = writer.run([] { return 7; });
     CHECK(after.get() == 7);
+}
+
+TEST_CASE("file writer: a read that stalls holds up neither the saves nor a wait for them") {
+    test::ScratchDir dir("hailstone_file_writer_reader");
+    const std::filesystem::path path = dir.path() / "a.ini";
+    core::FileWriter writer;
+    // A read that holds the reader thread (a folder listing on a slow disk), and one queued behind it.
+    std::promise<void> release;
+    std::shared_future<void> released = release.get_future().share();
+    auto stalled = writer.read([released] {
+        released.wait();
+        return 1;
+    });
+    auto queued = writer.read([&] { return writer.on_reader_thread(); });
+    writer.replace(path, "saved\n");
+    CHECK(writer.flush(path)); // returns while the read still waits
+    CHECK(read_file(path) == "saved\n");
+    CHECK(stalled.wait_for(std::chrono::seconds(0)) == std::future_status::timeout);
+    auto job = writer.run([&] { return writer.on_file_thread() && !writer.on_reader_thread(); });
+    CHECK(job.get());
+    release.set_value();
+    CHECK(stalled.get() == 1);
+    CHECK(queued.get());
+    CHECK_FALSE(writer.on_reader_thread());
+    CHECK(writer.stats().reads == 2);
+}
+
+TEST_CASE("file writer: stop runs the reads still queued, and later reads run on the caller's thread") {
+    core::FileWriter writer;
+    std::promise<void> release;
+    std::shared_future<void> released = release.get_future().share();
+    auto first = writer.read([released] {
+        released.wait();
+        return 1;
+    });
+    auto second = writer.read([] { return 2; });
+    std::thread stopper([&] { writer.stop(); });
+    release.set_value();
+    stopper.join();
+    CHECK(first.get() == 1);
+    CHECK(second.get() == 2); // drained, not dropped (a dropped one would throw broken_promise)
+    const auto caller = std::this_thread::get_id();
+    auto after = writer.read([caller] { return std::this_thread::get_id() == caller; });
+    CHECK(after.get());
 }
 
 TEST_CASE("file writer: after stop, calls write on the caller's thread") {
