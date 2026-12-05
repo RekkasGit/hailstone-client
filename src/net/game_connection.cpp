@@ -198,6 +198,7 @@ void GameConnection::select_zone_spell_limit() {
 }
 
 void GameConnection::fail(std::string message) {
+    reset_staff_tools();
     close_server_management();
     close_evolving_transfer();
     reset_fellowship();
@@ -348,6 +349,7 @@ std::vector<GameConnection::ZoneClientMessage> GameConnection::take_zone_client_
 }
 
 void GameConnection::start(const WorldTicket& ticket) {
+    reset_staff_tools();
     service_endpoint_text_ = {};
     reset_identity_for_character();
     server_feature_rules_ = false;
@@ -970,8 +972,6 @@ bool GameConnection::handle_zone_session_control(const AppPacket& p) {
             ask(std::move(question));
         }
         return true;
-    case kOpPetitionQueueUpdate:
-        return true;
     default:
         return false;
     }
@@ -993,7 +993,14 @@ void GameConnection::note_user_activity() {
 }
 
 void GameConnection::session_control_tick() {
+    update_petition_requests();
+    update_soulmarks();
     const auto now = session_now_ms();
+    if (staff_zone_pending_ && now >= staff_zone_pending_->expires_ms) {
+        staff_zone_pending_.reset();
+        if (in_zone_before_exit() && !zone_change_pending_)
+            chat(ChatEvent::Kind::System, "The staff travel request timed out.");
+    }
     if (state_ == ConnectionState::EnteringWorld && world_entry_request_ && pending_zone_assignment_ &&
         pending_zone_assignment_->deadline_ms != 0) {
         if (now >= pending_zone_assignment_->deadline_ms) {
@@ -1133,6 +1140,7 @@ void GameConnection::handle_world(const AppPacket& p) {
         // OP_WorldComplete, then the zone is connected once world has dropped the link (case @0x4cac19; EQEmu
         // closes it on OP_WorldComplete). The fresh zone connection replaces any old one.
         zone_session_.reset();
+        reset_staff_tools();
         idle_status_sent_ = false;
         invalidate_interaction_context();
         server_management_offered_ = false;
@@ -1529,6 +1537,8 @@ void GameConnection::apply_spawn(const Spawn& s) {
     out.targetable = s.targetable;
     out.cyclable = s.targetable_with_hotkey;
     out.show_name = s.show_name;
+    out.npc_name = false;
+    out.npc_combat_level_cap.reset();
     out.click_through = (s.bitfield >> 31) != 0;
     out.mercenary = s.is_mercenary != 0;
     out.body_type = s.body_type;
@@ -1864,6 +1874,7 @@ std::optional<TimeOfDay> GameConnection::current_time_of_day() const {
 void GameConnection::handle_zone(const AppPacket& p) {
     if (options_.zone_packet_tap) options_.zone_packet_tap(p);
     if (handle_zone_session_control(p)) return;
+    if (handle_petitions(p) || handle_soulmark_packet(p) || handle_staff_action(p) || handle_staff_lookup(p)) return;
     if (handle_identity_packet(p, false) || handle_race_change_packet(p)) return;
     if (p.opcode == kOpHsGroupVitals) {
         handle_group_vitals(p);
@@ -3260,6 +3271,7 @@ void GameConnection::send_eye_position(bool force) {
 }
 
 void GameConnection::leave_zone_dropped() {
+    reset_staff_tools();
     close_race_change();
     race_change_.pending = false;
     discard_questions([](const Confirmation& c) {
@@ -3326,6 +3338,7 @@ void GameConnection::simulate_link_loss() {
 }
 
 void GameConnection::disconnect() {
+    reset_staff_tools();
     clear_chat_copy();
     reset_identity_for_character();
     close_server_management();
@@ -3823,7 +3836,10 @@ void GameConnection::handle_combat(Op op, const AppPacket& p) {
                     s->fly_mode = static_cast<std::uint8_t>(a->parameter);
                     ++s->fly_mode_sets;
                     break;
-                case 20: s->gm = a->parameter != 0; break;
+                case 20:
+                    s->gm = a->parameter != 0;
+                    if (id == world_.player_id && !s->gm) reset_staff_actions();
+                    break;
                 case 21:
                     s->anon = static_cast<std::uint8_t>(a->parameter);
                     // Handle_OP_SpawnAppearance 0x15 for us: Options/Anonymous takes the flags (and the save).
@@ -3863,6 +3879,7 @@ void GameConnection::handle_combat(Op op, const AppPacket& p) {
                     s->guild_rank = a->parameter;
                     break;
                 }
+                case 31: s->npc_name = a->parameter != 0; break;
                 case 52: s->guild_show = a->parameter != 0; break; // bGuildShowAnim
                 case 53: s->offline = a->parameter != 0; break;    // bOfflineMode
                 case 24:

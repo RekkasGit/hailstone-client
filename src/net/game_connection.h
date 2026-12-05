@@ -97,6 +97,8 @@
 #include "net/dz_packets.h"
 #include "net/group_packets.h"
 #include "net/guild_bank_packets.h"
+#include "net/petition_packets.h"
+#include "net/soulmarks.h"
 #include "net/fellowship_packets.h"
 #include "net/guild_banner_packets.h"
 #include "net/item_packets.h"
@@ -2428,6 +2430,18 @@ public:
         const game::Spawn* me = world_.player();
         return me && me->gm;
     }
+    bool can_use_petitions() const;
+    const PetitionDesk& petitions() const { return petitions_; }
+    bool refresh_petitions();
+    bool checkout_petition(std::uint32_t number);
+    bool submit_petition_action(PetitionAction action, std::uint32_t number, std::uint32_t urgency,
+                                std::string_view note, bool player_unavailable = false);
+    const SoulmarkState& soulmarks() const;
+    bool open_soulmarks(std::string_view name, std::string_view account,
+                        SoulmarkCategory compose = SoulmarkCategory::None);
+    bool add_soulmark(SoulmarkCategory category, std::string_view text);
+    bool change_soulmark(std::size_t index, std::uint64_t revision, bool remove, std::string_view text);
+    void close_soulmarks();
     // 0x7b28a0 with the features ProcessAllStats passes (UseItem 0x13, Ornament 0x15) over the worn slots
     // 0..0x15 (game/item_stats_disabled.h), as ProcessAllStats' first loop runs it.
     void refresh_worn_stats_disabled();
@@ -3224,6 +3238,32 @@ private:
     void handle_world(const AppPacket& p);
     bool handle_world_admission(const AppPacket& p);
     bool handle_zone_session_control(const AppPacket& p);
+    bool handle_petitions(const AppPacket& p);
+    void update_petition_requests();
+    bool handle_soulmark_packet(const AppPacket& p);
+    void update_soulmarks();
+    void reset_soulmarks();
+    bool soulmark_command(std::string_view handler, std::string_view args);
+    bool staff_lookup_command(std::string_view command, std::string_view args);
+    bool handle_staff_lookup(const AppPacket& p);
+    bool staff_action_command(std::string_view command, std::string_view args);
+    bool handle_staff_action(const AppPacket& p);
+    void apply_staff_travel(const game::TeleportBArgs& travel);
+    void reset_staff_actions();
+    void reset_staff_tools();
+    struct PendingStaffLookup {
+        std::string target;
+        std::int64_t expires_ms;
+    };
+    struct PendingStaffZone {
+        std::uint32_t zone;
+        std::int64_t expires_ms;
+    };
+    std::optional<PendingStaffLookup> staff_lookup_pending_, staff_corpse_pending_, staff_goto_pending_;
+    std::optional<PendingStaffZone> staff_zone_pending_;
+    std::optional<bool> staff_approval_;
+    PetitionDesk petitions_;
+    SoulmarkState soulmarks_;
     void request_pending_zone_assignment();
     void finish_pending_zone_assignment();
     void reject_zone_admission(std::string message);

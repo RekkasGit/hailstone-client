@@ -183,6 +183,10 @@ void ClientApp::xtarget_command(const std::string& args) {
 }
 
 bool ClientApp::client_command(std::string_view h, const std::string& args) {
+    if (h == "Hailstone_petitionqueue") {
+        staff_petition_open_ = true;
+        return true;
+    }
     if (!conn_) return false;
     net::GameConnection& c = *conn_;
     auto eqstr = [&](std::uint32_t id) { return c.strings().format(id, {}); };

@@ -146,7 +146,7 @@ It sends no `OP_SaveOnZoneReq` / `OP_DeleteSpawn`. Outside the game (character s
 | ZonePlayerRejected / ZoneAddPlayerRejected | Z→C | 0x30b4 / 0x6a0d | Admission diagnostics. The following session close owns the transition. |
 | EntryRaceUnavailable | W→C | 0x69d4 | u32 status. Zero cancels entry with eqstr 5118 (the race needs an expansion). Hailstone treats a nonzero value as an interim wait (docs/unknowns.md). |
 | ZoneDisconnect | Z→C | 0x16ce | Empty. Complete the current zone exit, or return an active character to selection. |
-| PetitionQueueUpdate | W/Z→C | 0x1901 | 184 B staff record. u32 number, u32 priority, i32 status, u32 time, `char[32]` account, `char[64]` assignee, u32 queue total, `char[64]` character, 4 trailing bytes. Both receive paths recognize the packet. Display and the staff workflow require a petition queue and verified staff access. |
+| PetitionQueueUpdate | W/Z→C | 0x1901 | 184 B staff record. u32 number, u32 priority, i32 status, u32 time, `char[32]` account, `char[64]` assignee, u32 queue total, `char[64]` character, 4 trailing bytes. Active zone records feed the staff queue. World admission records are discarded. |
 | PendingZoneAssignment | W→C | 0x74fb | u16 zone and u16 instance. During a pending character entry, request the assignment using `OP_ZoneChange` on World. A matching reply completes the assignment, with a bounded retry for “not ready.” Replay the original `OP_EnterWorld` on completion or timeout. |
 | ZoneTransfer | Z→C | 0x5052 | 28 B. u16 zone, u16 instance, 4 reserved bytes, f32 y, x, z and heading, u32 reason. Start the usual `OP_ZoneChange` exchange with the transferred coordinates and reason, including for the current zone. After acceptance, the re-entry spawn supplies the player's authoritative heading. |
 | Zone heartbeat | C→Z | 0x2405 | The four-byte sender runs every 300 ms only after a separate marker-based exchange. Keep the regular session keepalive until the trigger and marker contract can be verified independently. |
@@ -1166,6 +1166,47 @@ The request must name the current character. The client asks before sharing with
 the named recipient. A zone change, a cancellation from the zone, or
 `/chatcopy off` ends sharing. Copies cover normal zone chat sent by or shown to
 the player, including tells. UCS chat and mail stay on their own connection.
+
+### Staff commands and support windows
+
+The zone server authorizes every action. The client uses the local spawn's current GM flag for GM commands.
+Guide windows use the current zone's authenticated petition queue as evidence of guide access. A guide can open
+`/petitionqueue` and request that queue even when their visible GM flag is off. Queue records and pending requests
+belong to the zone session.
+
+| Wire | Direction | Behavior |
+| --- | --- | --- |
+| 0x4a8f | Z↔C | `/gmfind` uses the supplied character or selected actor. The 152-byte record contains two 64-byte names, u32 result, u32 zone, three f32 coordinates and a trailing u32. A reply must match the active lookup and requester. |
+| 0x08c1 | C→Z | `/servers` sends the local spawn ID as u32. Status arrives in chat. |
+| 0x357c | Z↔C | `/searchcorpse` sends the name at 64 and a zero u32 at 128. An optional matching reply supplies the zone there. Server chat and popups follow their usual paths. |
+| 0x1cfd, 0x458e | C→Z | Zone and world announcements carry a 512-byte padded message. `/emotezone` uses the zone packet. `/emoteworld` uses the server broadcast command and `/emoteworldpacket` selects the native packet for servers that accept it. |
+| 0x2097 | C→Z | `/toggletell` uses 64 reserved bytes and u32 zero to block tells or one to receive them. |
+| 0x26a7 | Z↔C | `/kick` sends a 129-byte record with target and staff names at 0 and 64. On receipt the target character disconnects with the staff removal message. |
+| 0x2fab | C→Z | `/hideme on|off` sends an appearance record with a zero parameter for hiding and one for showing. |
+| 0x3ae1 | Z↔C | `/becomenpc <maximum level>` sends the selected player's u32 spawn ID and i32 level. An addressed server reply applies the local combat level cap and displays the NPC mode notice. Spawn appearance type 31 sets the NPC nameplate color while preserving player identity. |
+| 0x607e | C→Z | `/delcorpse` sends the selected corpse and staff names in the same 129-byte layout as kick. |
+| 0x486f, 0x7d8e | Z↔C | `/summon` and `/goto` use 152-byte actor and coordinate records with names at 0 and 64, zone at 132 and f32 y/x/z at 136. A summon moves the addressed client. An alternate goto reply must match the local staff member and requested target. Servers also use the regular zone change message for both actions. |
+| 0x62ac | Z↔C | `/zone` requests the destination's safe coordinates. Eighty-eight bytes contain the character name, u32 zone, f32 x/y/z/heading and u32 result. A matching success goes through the normal teleport or zone request. |
+| 0x7e1a | C→Z | `/zonesafe` sends a u32 zone ID for the server-driven safe-point path. |
+| 0x7cb8 | C→Z | `/testbuffme` sends an empty packet. Enabled servers can run their Test Buff event. |
+| 0x6db5 | C→Z | `/approval on|off` sends a 64-byte name and u32 state. An effect requires server support. |
+
+`/guidehelp` submits a player petition. `/petitionqueue` opens the guide queue and sends empty refresh
+`0x166c`. On `0x1901`, status −1 with a nonzero timestamp hides a checked-out row. Status −1 with zero
+timestamp removes the row, or clears the queue when its ID is zero. `0x376b` sends the petition ID for checkout
+and returns a 2220-byte detail record. A leading signed −1 signals checkout failure. `0x0dd4` displays a
+NUL-terminated reminder to the player. The window waits for a matching checkout before enabling review actions.
+
+Check-in `0x09d3` and logging `0x4b36`, `0x36d5`, `0x5f21` send the petition ID, priority at 4,
+unavailability count at 160 and a 1024-byte note at 1196. Uncheckout, resolve and delete use
+`0x012c`, `0x381c` and `0x4e42` with a u32 petition ID. The queue remains authoritative after each action.
+
+The Soulmark window opens from a checked-out petition or from `/inquire`, `/praise` or `/warn` with a
+character and account. `0x1256` sends 192 bytes with requester, 32 reserved bytes, target character and
+account fields. The reply has a 64-byte header and twelve 456-byte slots. `0x50f5` adds one 456-byte entry.
+`0x4d38` updates a snapshot of the twelve slots. A removed row retains its identity and text and sets its
+type to zero. Changes wait for a server list before showing the new history. The server resolves authorization
+and current record revisions. [Server petition and Soulmark protocol](https://github.com/EQEmu/EQEmu/pull/5151)
 
 ### Duels, inspect and player commands (`net/player_packets.h`, `GameConnection` in `net/game_connection_player.cpp`, rules in `game/interact.{h,cpp}`)
 

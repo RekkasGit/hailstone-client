@@ -21,6 +21,10 @@ An entry that could be `player` or `trace` is `player`. The 1.0 known-issues pag
 
 Short entries stay on one line.
 
+## Staff tools
+
+- **Server acceptance for staff commands and support windows.** `server` Loopback fixtures cover eligibility, addressed responses and moderation updates. In-game acceptance still needs a server with petition and Soulmark support, an enabled Test Buff event, and staff approval and native world announcement handlers where those packets are used.
+
 ## Spirit Shrouds and Monster Missions
 
 - **Live acceptance.** `server` Needs a server with Spirit Shrouds, Monster Mission roles and Shroud Bank storage enabled.
