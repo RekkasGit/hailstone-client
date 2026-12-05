@@ -259,6 +259,8 @@ struct ChatServerInfo {
     std::string character;
     char connection_type = 0; // EQ::versions::ucs* letter
     std::string mail_key;     // 8 hex digits
+
+    bool operator==(const ChatServerInfo&) const = default;
 };
 std::optional<ChatServerInfo> decode_chat_server(const AppPacket& p);
 

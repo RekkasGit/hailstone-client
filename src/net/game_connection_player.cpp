@@ -95,6 +95,7 @@ bool GameConnection::is_ignored(const std::string& name) const {
 }
 
 void GameConnection::reset_player_for_zone() {
+    clear_chat_copy();
     inspect_.reset();
     book_.reset();
     discard_questions(); // the shown one and those waiting: they were about the zone left
@@ -405,6 +406,13 @@ void GameConnection::answer_confirmation(bool yes) {
         confirmation_ = std::move(confirm_queue_.front());
         confirm_queue_.pop_front();
     }
+    if (c.id == kConfirmChatCopy) {
+        if (yes && in_zone_before_exit() && c.value == chat_copy_requested_) {
+            chat_copy_recipient_ = std::move(c.value);
+            chat(ChatEvent::Kind::System, "Zone chat copying is on. Enter /chatcopy off to stop.");
+        }
+        return;
+    }
     if (c.id == kConfirmDzInvite) return answer_dz_invite(yes); // a no answers too
     if (c.id == kConfirmMarketplaceResult || c.id == kConfirmMarketplaceNotice) {
         // The window's popup callback (0x6d8570): a purchase's answer goes back to the main page (a Results OK
@@ -451,6 +459,11 @@ void GameConnection::answer_confirmation(bool yes) {
         // 0x7e (/veteranReward): yes: 3600 and opcode 0x7d89 (not in EQEmu's table); no: 3601. Colour 0xf.
         system(yes ? 3600 : 3601, {}, 0xf);
         if (yes && in_zone_before_exit()) send_zone(encode_veteran_reward_claim());
+        return;
+    }
+    if (c.id == kConfirmGuildWar || c.id == kConfirmGuildPeace) {
+        if (!in_zone_before_exit() || !guild_.in_guild() || guild_.guild_id != c.data || guild_.rank != 1) return;
+        if (auto reply = answer_guild_war_peace(c.offer, character_, yes)) send_zone(*reply);
         return;
     }
     if (c.id == kConfirmNameResult) return;

@@ -33,6 +33,7 @@
 #include "net/group_packets.h"
 #include "net/packet_io.h"
 #include "net/player_packets.h"
+#include "net/social_packets.h"
 #include "net/spell_packets.h"
 #include "net/tribute_packets.h"
 #include "platform/udp_socket.h"
@@ -2123,6 +2124,135 @@ TEST_CASE("mock server: the chat server named by OP_SetChatServer2 is connected 
     for (std::byte b : rig.server.ucs_log.front().data) text.push_back(static_cast<char>(std::to_integer<unsigned char>(b)));
     CHECK(text.find("mock.Gennro") != std::string::npos);
     CHECK(text.find("12345678") != std::string::npos);
+}
+
+TEST_CASE("mock server: a rejected chat login requests fresh credentials once per outage") {
+    MockConfig config = MockConfig::standard();
+    config.send_chat_server = true;
+    Rig rig(std::move(config));
+    REQUIRE(rig.to_zone());
+    REQUIRE(rig.until([&] { return rig.server.ucs_log.size() == 1; }));
+    auto count_queries = [&] { return MockEqServer::count(rig.server.zone_log, Op::QueryUCSServerStatus); };
+    auto send_login_result = [&](bool accepted) {
+        ByteWriter w;
+        w.le<std::uint8_t>(accepted ? 1 : 0);
+        if (accepted) {
+            w.le<std::uint32_t>(1);
+            w.le<std::uint32_t>(0);
+            detail::write_cstring(w, "SOE.EQ.mock.Gennro");
+        }
+        rig.server.ucs.send_reliable(AppPacket(ucs::kMailLogin, w.take()));
+    };
+    auto send_endpoint = [&](std::string_view name, int port) {
+        ByteWriter w;
+        detail::write_cstring(w, "127.0.0.1," + std::to_string(port) +
+                                    ",mock." + std::string(name) + ",C87654321");
+        rig.server.zone.send_reliable(make_packet(Op::SetChatServer2, std::move(w)));
+    };
+    send_login_result(false);
+    REQUIRE(rig.until([&] { return count_queries() == 1; }));
+    for (const auto& p : rig.server.zone_log)
+        if (is_op(p, Op::QueryUCSServerStatus)) CHECK(p.data.empty());
+
+    rig.server.zone.send_reliable(make_empty(Op::SetChatServer2));
+    send_endpoint("SomeoneElse", rig.server.ucs.port());
+    rig.run_for(std::chrono::milliseconds(50));
+    CHECK(count_queries() == 1);
+    CHECK(rig.server.ucs.sessions() == 1);
+    send_endpoint("Gennro", rig.server.ucs.port());
+    send_endpoint("SomeoneElse", rig.server.ucs.port());
+    send_endpoint("Gennro", 0);
+    REQUIRE(rig.until([&] { return rig.server.ucs_log.size() == 2; }));
+    CHECK(rig.server.ucs.sessions() == 2);
+    const auto& key_bytes = rig.server.ucs_log.back().data;
+    const std::string_view login(reinterpret_cast<const char*>(key_bytes.data()), key_bytes.size());
+    CHECK(login.find("87654321") != std::string_view::npos);
+    send_login_result(true);
+    REQUIRE(rig.until([&] { return rig.conn.chat_server_connected(); }));
+    send_endpoint("Gennro", rig.server.ucs.port());
+    send_endpoint("Gennro", 0);
+    rig.run_for(std::chrono::milliseconds(50));
+    CHECK(rig.conn.chat_server_connected());
+    CHECK(rig.server.ucs.sessions() == 2);
+    CHECK(count_queries() == 1);
+}
+
+TEST_CASE("mock server: copies of zone chat require consent and stop on cancellation") {
+    Rig rig;
+    REQUIRE(rig.to_zone());
+    auto request = [&](std::string_view character, std::string_view recipient) {
+        ByteWriter w;
+        w.fixed_string(character, 64);
+        detail::write_cstring(w, recipient);
+        rig.server.zone.send_reliable(AppPacket(kOpChatCopyRequest, w.take()));
+    };
+    auto count_copies = [&] {
+        return std::count_if(rig.server.zone_log.begin(), rig.server.zone_log.end(),
+                             [](const AppPacket& p) { return p.opcode == kOpChatCopyLine; });
+    };
+    rig.server.zone.send_reliable(AppPacket(kOpChatCopyRequest, std::vector<std::byte>(128, std::byte{0x61})));
+    request("OtherCharacter", "Listener");
+    rig.run_for(std::chrono::milliseconds(40));
+    CHECK_FALSE(rig.conn.confirmation());
+
+    request("Gennro", "Listener");
+    REQUIRE(rig.until([&] { return rig.conn.confirmation().has_value(); }));
+    REQUIRE(rig.conn.confirmation()->id == kConfirmChatCopy);
+    CHECK(rig.conn.confirmation()->text.find("private tells") != std::string::npos);
+    CHECK(rig.conn.confirmation()->text.find("Listener") != std::string::npos);
+    rig.conn.say("while pending");
+    rig.conn.answer_confirmation(false);
+    rig.conn.say("after declining");
+    request("Gennro", "Listener");
+    rig.run_for(std::chrono::milliseconds(40));
+    CHECK_FALSE(rig.conn.confirmation());
+    CHECK(count_copies() == 0);
+
+    request("gennro", "OtherListener");
+    REQUIRE(rig.until([&] { return rig.conn.confirmation().has_value(); }));
+    rig.conn.answer_confirmation(true);
+    rig.conn.say("outgoing line");
+    ChannelMessage incoming;
+    incoming.sender = "Friend";
+    incoming.target = "Gennro";
+    incoming.channel = 7;
+    incoming.language_skill = 100;
+    incoming.message = "incoming tell";
+    rig.server.zone.send_reliable(encode(incoming));
+    REQUIRE(rig.until([&] { return count_copies() == 2; }));
+    for (const auto& p : rig.server.zone_log) {
+        if (p.opcode != kOpChatCopyLine) continue;
+        ByteReader r(p.data);
+        CHECK(r.fixed_string(64) == "OtherListener");
+        auto target = r.fixed_string(64);
+        auto sender = r.fixed_string(64);
+        const auto channel = r.le<std::uint32_t>();
+        if (channel == 8) {
+            CHECK(target.empty());
+            CHECK(sender == "Gennro");
+            CHECK(r.cstring() == "outgoing line");
+        } else {
+            CHECK(channel == 7);
+            CHECK(target == "Gennro");
+            CHECK(sender == "Friend");
+            CHECK(r.cstring() == "incoming tell");
+        }
+        REQUIRE(r.remaining() == 4);
+        CHECK(r.le<std::uint32_t>() == 0);
+    }
+    rig.conn.say("/chatcopy off");
+    rig.conn.say("after turning it off");
+    request("Gennro", "ThirdListener");
+    REQUIRE(rig.until([&] { return rig.conn.confirmation().has_value(); }));
+    rig.conn.answer_confirmation(true);
+
+    ByteWriter cancel;
+    detail::write_cstring(cancel, "Gennro");
+    rig.server.zone.send_reliable(AppPacket(kOpChatCopyCancel, cancel.take()));
+    REQUIRE(rig.until([&] { return has_line(rig.chat(), "Zone chat copying has stopped."); }));
+    rig.conn.say("after cancellation");
+    rig.run_for(std::chrono::milliseconds(40));
+    CHECK(count_copies() == 2);
 }
 
 TEST_CASE("mock server: mail is addressed with OP_LogServer's short name, before and after the chat server") {

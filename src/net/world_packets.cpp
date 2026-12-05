@@ -533,20 +533,21 @@ std::optional<ChatServerInfo> decode_chat_server(const AppPacket& p) {
     std::size_t c1 = s.find(',');
     std::size_t c2 = c1 == std::string::npos ? c1 : s.find(',', c1 + 1);
     std::size_t c3 = c2 == std::string::npos ? c2 : s.find(',', c2 + 1);
-    if (c3 == std::string::npos) return std::nullopt;
+    if (c3 == std::string::npos || c1 == 0) return std::nullopt;
     ChatServerInfo v;
     v.host = s.substr(0, c1);
     unsigned port = 0;
     auto [ptr, ec] = std::from_chars(s.data() + c1 + 1, s.data() + c2, port);
-    if (ec != std::errc{} || ptr != s.data() + c2 || port > 0xffff) return std::nullopt;
+    if (ec != std::errc{} || ptr != s.data() + c2 || port == 0 || port > 0xffff) return std::nullopt;
     v.port = static_cast<std::uint16_t>(port);
     std::string who = s.substr(c2 + 1, c3 - c2 - 1);
     std::size_t dot = who.find('.');
-    if (dot == std::string::npos) return std::nullopt;
+    // The mailbox address adds the "SOE.EQ." prefix to this field.
+    if (dot == std::string::npos || dot == 0 || dot + 1 == who.size() || who.size() > 56) return std::nullopt;
     v.server_short_name = who.substr(0, dot);
     v.character = who.substr(dot + 1);
     std::string tail = s.substr(c3 + 1);
-    if (tail.empty()) return std::nullopt;
+    if (tail.size() < 2 || tail.size() > 63) return std::nullopt;
     v.connection_type = tail[0];
     v.mail_key = tail.substr(1);
     return v;
