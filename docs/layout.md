@@ -212,10 +212,11 @@ at most once a second. The listings of the Lua UI's folders, the Scripts window'
 plugin's UI folder and the box status reads run every second or so on a second, reader thread, so a slow disk or
 network folder under a scan never holds up a save or the frame's wait for one; the frame loads only the files that
 changed. A read of a file with a save on its way takes the queued text, or waits for the save when the text is not
-known yet (lines still to append, a job of its own). Only an editor's explicit save and the exit wait for the thread;
-the saves made while playing (hot buttons and their sets, chat filters and colours, autosplit, the account notes at
-character select) are handed over and a failure is logged and tried again. `/debug_hudstats` shows the threads' counts and
-any save still made on the frame's thread.
+known yet (lines still to append, a job of its own). Only an editor's explicit save and the exit wait for the
+thread, and a save waits only for its own file's jobs (and those handed over before them), not for later ones or
+other files' lines; the saves made while playing (hot buttons and their sets, chat filters and colours, autosplit,
+the account notes at character select) are handed over and a failure is logged and tried again. `/debug_hudstats`
+shows the threads' counts and any save still made on the frame's thread.
 
 ### Shared archive memory
 

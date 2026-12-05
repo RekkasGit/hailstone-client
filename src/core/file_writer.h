@@ -84,10 +84,13 @@ public:
     // Waits until everything handed over so far is done, appended lines included without waiting out the interval.
     // Not from a job on the file thread (it returns at once there).
     void flush();
-    // flush(), then whether `path`'s last replace is on the disk (true when it had none, or the text was there).
+    // Waits for `path`'s own jobs (its lines to append included), not the ones handed over after them or the other
+    // files' lines still to append; at once when it has none. Then whether its last replace is on the disk (true
+    // when it had none, or the text was there). The thread works in order, so the jobs handed over before `path`'s
+    // still go first.
     bool flush(const std::filesystem::path& path);
-    // Before reading `path`: waits (flush()) only when something for it is still to be written, so a load never
-    // reads the text from before a save that is on its way. Costs a lock otherwise.
+    // Before reading `path`: flush(path), so a load never reads the text from before a save that is on its way.
+    // Costs a lock when nothing for it is pending.
     void settle(const std::filesystem::path& path);
     // The text `path` will hold once the queue reaches it, when that is known without waiting: its last pending
     // change is a replace still in the queue (not appended lines, a job of its own, or one the thread is writing).
@@ -127,6 +130,11 @@ private:
         std::string text;
         std::function<void()> fn;
         int attempt = 0; // Replace: tries already failed
+        std::uint64_t id = 0; // in the order handed over (push_locked); a superseded text keeps its job's
+    };
+    struct Busy {
+        std::filesystem::path path;
+        std::uint64_t id = 0;
     };
     struct Staged {
         std::filesystem::path path;
@@ -157,6 +165,8 @@ private:
     void stop_reader();
     void push_locked(Job job);
     void promote_staged_locked();
+    void promote_staged_locked(const std::filesystem::path& path);
+    std::uint64_t last_job_locked(const std::filesystem::path& path) const; // 0: none to wait for
     void process(std::vector<Job>& jobs);
     bool do_replace(const std::filesystem::path& path, const std::string& text);
     void do_append(const std::filesystem::path& path, const std::string& text);
@@ -172,12 +182,12 @@ private:
     std::condition_variable wake_;
     std::condition_variable done_cv_;
     std::vector<Job> queue_;
-    std::vector<std::filesystem::path> busy_; // the paths of the jobs the thread is working through
+    std::vector<Busy> busy_; // the jobs with a path the thread is working through
     std::vector<Staged> staged_;
     std::vector<Failed> failed_;
     Clock::time_point append_due_{};
     Clock::time_point last_append_{};
-    std::uint64_t queued_ = 0, done_ = 0; // jobs handed over and jobs done (ids)
+    std::uint64_t queued_ = 0, done_ = 0; // the last job handed over, and the last done (ids, done in order)
     bool flush_now_ = false;
     bool rearm_ = false; // a new deadline (the first staged append) for a thread that may be waiting without one
     bool stop_ = false, stopped_ = false;

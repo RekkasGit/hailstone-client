@@ -103,14 +103,31 @@ FileWriter::Stats FileWriter::stats() const {
 // ---------------------------------------------------------------- handing over
 
 void FileWriter::push_locked(Job job) {
+    job.id = ++queued_;
     queue_.push_back(std::move(job));
-    ++queued_;
 }
 
 void FileWriter::promote_staged_locked() {
     for (Staged& s : staged_) push_locked({Kind::Append, std::move(s.path), std::move(s.text), {}, 0});
     if (!staged_.empty()) last_append_ = Clock::now();
     staged_.clear();
+}
+
+void FileWriter::promote_staged_locked(const std::filesystem::path& path) {
+    auto it = std::find_if(staged_.begin(), staged_.end(), [&](const Staged& s) { return s.path == path; });
+    if (it == staged_.end()) return;
+    push_locked({Kind::Append, std::move(it->path), std::move(it->text), {}, 0});
+    staged_.erase(it);
+    last_append_ = Clock::now();
+}
+
+std::uint64_t FileWriter::last_job_locked(const std::filesystem::path& path) const {
+    std::uint64_t last = 0;
+    for (const Busy& b : busy_)
+        if (b.path == path) last = std::max(last, b.id);
+    for (const Job& j : queue_)
+        if (j.path == path) last = std::max(last, j.id);
+    return last;
 }
 
 bool FileWriter::queued_replace_locked(const std::filesystem::path& path) const {
@@ -254,28 +271,23 @@ void FileWriter::flush() {
 }
 
 bool FileWriter::flush(const std::filesystem::path& path) {
-    flush();
-    std::lock_guard lock(mutex_);
+    std::unique_lock lock(mutex_);
+    if (!stopped_ && std::this_thread::get_id() != thread_id_) {
+        promote_staged_locked(path); // (its lines only: the other files' wait out their interval)
+        if (const std::uint64_t target = last_job_locked(path)) {
+            wake_.notify_all();
+            done_cv_.wait(lock, [&] { return done_ >= target || stopped_; });
+        }
+    }
     return std::none_of(failed_.begin(), failed_.end(), [&](const Failed& f) { return f.path == path; });
 }
 
-void FileWriter::settle(const std::filesystem::path& path) {
-    {
-        std::lock_guard lock(mutex_);
-        if (stopped_ || std::this_thread::get_id() == thread_id_) return;
-        const bool pending =
-            std::any_of(queue_.begin(), queue_.end(), [&](const Job& j) { return j.path == path; }) ||
-            std::any_of(staged_.begin(), staged_.end(), [&](const Staged& s) { return s.path == path; }) ||
-            std::any_of(busy_.begin(), busy_.end(), [&](const std::filesystem::path& p) { return p == path; });
-        if (!pending) return;
-    }
-    flush();
-}
+void FileWriter::settle(const std::filesystem::path& path) { (void)flush(path); }
 
 std::optional<std::string> FileWriter::queued_text(const std::filesystem::path& path) const {
     std::lock_guard lock(mutex_);
     if (stopped_ || std::this_thread::get_id() == thread_id_) return std::nullopt;
-    if (std::any_of(busy_.begin(), busy_.end(), [&](const std::filesystem::path& p) { return p == path; }) ||
+    if (std::any_of(busy_.begin(), busy_.end(), [&](const Busy& b) { return b.path == path; }) ||
         std::any_of(staged_.begin(), staged_.end(), [&](const Staged& s) { return s.path == path; }))
         return std::nullopt;
     const Job* last = nullptr;
@@ -307,13 +319,11 @@ void FileWriter::run_thread() {
             jobs.swap(queue_);
             busy_.clear();
             for (const Job& j : jobs)
-                if (!j.path.empty()) busy_.push_back(j.path);
+                if (!j.path.empty()) busy_.push_back({j.path, j.id});
             lock.unlock();
-            process(jobs);
+            process(jobs); // (done_ advances job by job)
             lock.lock();
             busy_.clear();
-            done_ += jobs.size();
-            done_cv_.notify_all();
             continue;
         }
         if (stop_) {
@@ -363,8 +373,17 @@ void FileWriter::stop_reader() {
     reader_.join();
 }
 
+// Each job is done (done_, which flush(path) waits on) once it is on the disk: at once, or for the jobs from the first
+// append on, once the batch's appended lines are flushed at its end.
 void FileWriter::process(std::vector<Job>& jobs) {
     bool appended = false;
+    auto mark_done = [this](std::uint64_t id) {
+        {
+            std::lock_guard lock(mutex_);
+            done_ = id;
+        }
+        done_cv_.notify_all();
+    };
     for (Job& job : jobs) {
         switch (job.kind) {
         case Kind::Run:
@@ -395,10 +414,14 @@ void FileWriter::process(std::vector<Job>& jobs) {
             break;
         }
         }
+        if (!appended) mark_done(job.id);
     }
     if (appended) {
-        std::lock_guard file_lock(file_mutex_);
-        flush_open_files();
+        {
+            std::lock_guard file_lock(file_mutex_);
+            flush_open_files();
+        }
+        mark_done(jobs.back().id);
     }
 }
 

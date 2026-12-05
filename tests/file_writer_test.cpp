@@ -209,6 +209,40 @@ TEST_CASE("file writer: a save still queued is read from the queue, unless what 
     CHECK(read_file(path) == "2\nline\n");
 }
 
+TEST_CASE("file writer: flush(path) waits for that file's jobs, not the ones after them or other files' lines") {
+    test::ScratchDir dir("hailstone_file_writer_flush_path");
+    const std::filesystem::path path = dir.path() / "a.ini";
+    const std::filesystem::path idle = dir.path() / "idle.ini";
+    const std::filesystem::path log = dir.path() / "log.txt";
+    const std::filesystem::path other_log = dir.path() / "other.txt";
+    core::FileWriter writer(std::chrono::hours(1));
+    // The interval's first line goes out at once; the next one waits out the hour.
+    writer.append(other_log, "first\n");
+    CHECK(writer.flush(other_log));
+    writer.append(other_log, "waits\n");
+    // A save, then a job behind it that holds the thread.
+    writer.replace(path, "saved\n");
+    std::promise<void> release, started;
+    std::shared_future<void> released = release.get_future().share();
+    auto running = started.get_future();
+    writer.post([released, &started] {
+        started.set_value();
+        released.wait();
+    });
+    CHECK(writer.flush(path)); // the save is out; the job after it still runs
+    CHECK(read_file(path) == "saved\n");
+    CHECK(writer.flush(idle)); // nothing for it: at once
+    running.wait();
+    release.set_value();
+    // A file's own lines go out with its flush; another file's keep waiting out the interval.
+    writer.append(log, "mine\n");
+    CHECK(writer.flush(log));
+    CHECK(read_file(log) == "mine\n");
+    CHECK(read_file(other_log) == "first\n");
+    writer.flush();
+    CHECK(read_file(other_log) == "first\nwaits\n");
+}
+
 TEST_CASE("file writer: after stop, calls write on the caller's thread") {
     test::ScratchDir dir("hailstone_file_writer_stop");
     const std::filesystem::path path = dir.path() / "a.ini";
