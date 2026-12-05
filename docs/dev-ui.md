@@ -129,6 +129,24 @@ frame, 1..32), `_TabOrder`, `_Highlight` and `_HighlightColor` per chat window, 
 `_Name` per frame. An older file (`ChatWindow<n>_Dock` and `_Up`) loads as it was: a docked window becomes a tab of
 its host's frame, the tab that was up selected. Tell tabs are not saved, as in the original.
 
+#### Chat bubbles
+
+Open **Chat Window Manager → Chat-wide settings → Chat bubbles** in Modern. The character's setting starts off,
+and the preview works while it is off. **Appearance** controls presets, size, width, background and text colors,
+opacity, channel or class coloring, speaker names, level and class badges, and tails. **Sources** selects channels
+and includes separate controls for your character, other players, NPCs, and pets.
+
+**Behavior** controls one-line truncation, wrapping, hover or click to expand, the maximum lines, height,
+message duration, fade, and replacing or stacking two messages from one speaker. **Visibility** sets range,
+screen count, overlap handling, line of sight from the camera, and whether combat hides bubbles. The screen limit
+favors nearby speakers. First-person view has no visible model for your own speech. Sample scenes in the settings
+can demonstrate long or busy chat, combat, and an obstructed speaker. **Replay messages** previews the timing.
+
+The character's `UI.ini` saves these settings in `[ChatBubbles]`. The world renderer takes live speech after
+message hooks and shared text filters. It uses the current zone's spawn identity and discards speech on zone exit.
+Nameplate switches remain independent. Named NPCs follow the same level and class policy as nameplates. Chat tabs,
+logs, and message routing keep their existing behavior.
+
 ### Extended chat channels
 
 Channels 57..107 and user colours 355..408 (docs/mechanics.md "Extended chat routing") are Hailstone's, used only

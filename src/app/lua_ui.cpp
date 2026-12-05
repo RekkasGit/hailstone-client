@@ -3438,6 +3438,7 @@ UiApi::UiApi(UiHost& host) : impl_(std::make_unique<Impl>(host)) {
 UiApi::~UiApi() {
     UiHost& h = impl_->host;
     chat_host_gone(h, impl_->layout);
+    h.chat_bubble_settings.detach();
     // The handlers the windows installed on the host reach into this object: the host outlives it (a /loadskin).
     h.open_social_editor = nullptr;
     h.open_help = nullptr;
@@ -3526,6 +3527,8 @@ void UiApi::load_layout(const std::filesystem::path& defaults, const std::filesy
     m.lists_changed();
     m.layout.save();
     m.layout.load(defaults, file, seed);
+    if (!file.empty()) m.host.chat_bubble_settings.load(m.layout);
+    else m.host.chat_bubble_settings.detach();
     m.layout_defaults = defaults, m.layout_file = file, m.layout_seed = seed;
     m.last_place.clear();
     m.last_shown.clear();
@@ -3915,6 +3918,7 @@ std::optional<ui::lua::paint::Classes> hs_read_classes(std::string_view binding)
     if (binding == "ChatManagerState" || binding == "ChatManagerFilters")
         return static_cast<Classes>(kGame | kAreaChat | kAreaOther);
     if (binding == "ChatManagerPreview") return static_cast<Classes>(kGame | kAreaChat);
+    if (binding == "ChatBubbleSettings") return static_cast<Classes>(kGame | kAreaOther);
     // Game reads of neither the player's points nor another spawn's hit points (nor the chat): a fight's hit point
     // and mana updates leave the windows reading only these kept. The level, the money, the inventory, the options
     // and the windows' state come with packets that bump every area (GameConnection's bump_for_packet).
@@ -4050,6 +4054,7 @@ void UiApi::register_functions(lua_State* L) {
     lua_pop(L,1);
     lua_pushinteger(L,1);lua_setfield(L,-2,"NameplateCanvasVersion");
     register_chat_api(L, impl_->host);
+    register_chat_bubble_api(L, impl_->host);
     register_modern_chat_tabs(L, impl_->host);
     register_gamepad_api(L, impl_->host);
     register_spellbook_api(L, impl_->host);

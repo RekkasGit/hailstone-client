@@ -1331,6 +1331,7 @@ int ClientApp::run() {
                                            glm::vec4(view_area_.x, view_area_.y, view_area_.w, view_area_.h));
                     draw_nameplates(*f, plain_vp, vp, f->extent, lit.far_plane, dt, t);
                     lap.mark("nameplates");
+                    if (!chat_bubbles_.empty()) draw_chat_bubbles(plain_vp, now);
                     draw_text_overlay();
                     lap.mark("text overlay");
                 }
@@ -1429,6 +1430,7 @@ int ClientApp::run() {
 void ClientApp::retire_world_geometry() {
     if (automation_) automation_->world_placement_cancel();
     world_anchors_.clear();
+    clear_chat_bubbles();
     world_scene_ = {};
     if (++world_epoch_ == 0) ++world_epoch_;
     if (automation_) automation_->world_unavailable();

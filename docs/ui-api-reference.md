@@ -10,7 +10,7 @@ does not bypass a function's own caller, screen or server-state checks.
 `API.version`, `API.Supports(module[, member])` and `API.Describe([module[, member]])`
 provide contract version and structural discovery. They confer no permissions.
 
-Coverage: **401/401 method implementation links**, **269/401 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
+Coverage: **403/403 method implementation links**, **271/403 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
 
 Unresolved method implementations: none.
 Unresolved constant implementations: none.
@@ -91,6 +91,7 @@ Unresolved constant implementations: none.
 | --- | --- | --- | --- | --- |
 | `API.chat.Activate` | `hs.ChatActivate(slot)   -- the window's tab that is up becomes the active window (where Enter and the chat keys go)` | `hs.ChatActivate` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |
 | `API.chat.AddTextFilter` | `added = hs.ChatAddTextFilter(text)   -- Hailstone: /filter name add; false for an empty text, "*" alone or one listed already` | `hs.ChatAddTextFilter` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |
+| `API.chat.BubbleSettings` | `revision[, settings] = hs.ChatBubbleSettings(revision[, into]); the caller owns the optional reused record.`<br>`RGB fields are 0xRRGGBB integers. Duration and fade are in seconds. The record is filled only on a revision change.` | `hs.ChatBubbleSettings` · [source](../src/app/lua_ui_chat_bubbles.cpp) | none (outer gate) | closed |
 | `API.chat.Clear` | `hs.ChatClear(slot [, tab])   -- empties the selected tab or the given tab position.` | `hs.ChatClear` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |
 | `API.chat.CloseTab` | `hs.ChatCloseTab(slot, tab)   -- closes one tab and returns its channels to Main Chat` | `hs.ChatCloseTab` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |
 | `API.chat.CloseWindow` | `hs.ChatCloseWindow(slot)   -- closes a window (not the main one) with its tabs` | `hs.ChatCloseWindow` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |
@@ -117,6 +118,7 @@ Unresolved constant implementations: none.
 | `API.chat.ReorderTab` | `moved = hs.ChatReorderTab(windowSlot, tab, delta)   -- moves left for a negative offset or right for a positive one.` | `hs.ChatReorderTab` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |
 | `API.chat.SelectTab` | `hs.ChatSelectTab(slot, tab)   -- the tab that is up (a click on it)` | `hs.ChatSelectTab` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |
 | `API.chat.SetAlwaysHere` | `hs.ChatSetAlwaysHere(slot, on)   -- the menu's Always Chat Here for the tab that is up (set_locked)` | `hs.ChatSetAlwaysHere` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |
+| `API.chat.SetBubbleSetting` | `ok = hs.ChatSetBubbleSetting(key, value); validate and apply a setting to the active character.` | `hs.ChatSetBubbleSetting` · [source](../src/app/lua_ui_chat_bubbles.cpp) | commands | closed |
 | `API.chat.SetDefault` | `hs.ChatSetDefault(slot, index)   -- the Channel menu's item for the tab that is up (a disabled one does nothing)` | `hs.ChatSetDefault` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |
 | `API.chat.SetFilter` | `hs.ChatSetFilter(slot, id, on)   -- the channel to the tab that is up (on) or back to the main window; id may be a`<br>`group's name (hs.ChatFilters' group): its ALL` | `hs.ChatSetFilter` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |
 | `API.chat.SetFont` | `hs.ChatSetFont(slot, font)   -- the font of the tab that is up (CChatWindow::SetChatFont's index)` | `hs.ChatSetFont` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |

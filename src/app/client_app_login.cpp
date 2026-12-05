@@ -1114,6 +1114,9 @@ void ClientApp::show_zone_client_messages(bool collapse) {
 void ClientApp::update_connection() {
     if (!conn_) return;
     if (window_.input().user_activity) conn_->note_user_activity();
+    const bool bubbles_on = ui_host_.chat_bubble_settings.options().enabled && screen_ == Screen::InGame;
+    conn_->set_chat_speech_enabled(bubbles_on);
+    if (!bubbles_on && !chat_bubbles_.empty()) clear_chat_bubbles();
     conn_->update();
     // A new hailstone.cfg may change which of the server's assets folder counts ([assets] player).
     bool assets_ruled = false;
@@ -1287,6 +1290,7 @@ void ClientApp::update_connection() {
         if (automation_ &&
             automation_->chat_text_filters().hides_game_line(c->text, c->from_code, c->unfiltered, !c->group.empty()))
             continue;
+        if (c->speech.speaker) receive_chat_bubble(*c);
         if (c->group.empty())
             game_view_.chat.add(chat_channel(c->kind), std::move(c->text), c->rgb, c->color, std::move(c->peer),
                                 c->from_code,

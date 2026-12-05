@@ -845,6 +845,23 @@ UI API 1.18 adds `hs.UI.network.Stats()` for compact network meters. The seven r
 
 Reading the metrics sends no requests. Network values are only available while the zone connection is active.
 
+## Chat bubble settings
+
+UI API 1.19 adds `hs.UI.chat.BubbleSettings([revision[, into]])` and
+`hs.UI.chat.SetBubbleSetting(key, value)`. The reader returns the current revision and, when it differs from the
+argument, a settings record. Pass a retained plain table as `into` to reuse it. The writer requires `commands`
+and an active character layout. It returns false for unknown keys, out-of-range values, or values of the wrong type.
+
+- Boolean keys include `enabled`, `channelSay`, `channelGroup`, `channelGuild`, `channelRaid`, `channelShout`,
+  `channelTell`, `channelEmote`, `channelOOC`, `own`, `players`, `npcs`, `pets`, `showName`, `showBadge`, `tail`,
+  `los` and `combat`.
+- Numeric keys include `size` and `width` (pixels), `opacity` (percent), `lines`, `offset` (pixels), `duration` and
+  `fade` (seconds), `distance` (world units), and `limit`. The three colors (`background`, `textColor`, `border`)
+  are RGB integers.
+- Choice keys include `preset` (`classic`, `color`, `contrast`, `custom`), `colorMode` (`neutral`, `channel`,
+  `class`), `longMode` (`expand`, `wrap`, `clip`), `stack` (`replace`, `stack`), and `overlap` (`shift`, `hide`).
+  Applying a preset changes its appearance fields together. Editing one of those fields selects Custom.
+
 ## Adding a new client feature
 
 1. Implement its authoritative model and public Lua binding in the client, with tests. Server-specific
