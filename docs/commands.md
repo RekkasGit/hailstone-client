@@ -166,6 +166,7 @@ number is a name.
 | `/stoptracking`, `/trackplayers`, `/trackpets`, `/trackmercs`, `/tracksort`, `/trackfilter` | Tracking options. |
 | `/surname <name>` | Set your surname. |
 | `/changename`, `/changepetname`, `/changemercname` | Rename, where the server allows it. |
+| `/racechange` | Choose and confirm a race change when the server offers choices for your character. |
 | `/claim`, `/veteranReward` | The claim window; claim a veteran reward. |
 
 ## Group, raid, guild and tasks
@@ -182,6 +183,7 @@ number is a name.
 | `/lfguild` | The looking-for-guild window. |
 | `/taskaddplayer`, `/taskremoveplayer`, `/taskplayerlist`, `/taskmakeleader`, `/tasktimers`, `/taskquit`, `/taskhelp` | Shared tasks. |
 | `/dzaddplayer`, `/dzremoveplayer`, `/dzswapplayer`, `/dzmakeleader`, `/dzplayerlist`, `/dzlisttimers`, `/dzquit`, `/dzhelp` | Expeditions (dynamic zones). |
+| `/kickplayers exp`, `/kickplayers task` | An expedition leader can remove everyone from their expedition, and a shared-task leader can end their task for everyone. Both actions require confirmation and include the leader. |
 | `/comparetaskraid`, `/compareexpedraid` | Who is in the task or expedition but not the raid, and the other way round. |
 | `/mercwindows`, `/stance <name>`, `/mercassist [on\|off]`, `/mercswitch <n>`, `/merclog` | Mercenaries. |
 
@@ -321,7 +323,7 @@ These are in the original client's table but answer "not supported by this clien
 own services or test commands with nothing behind them on an EQEmu server.
 
 `/adriver` `/sdriver` `/aggressive` `/beta` `/betabuff` `/dopropertinting` `/eqplayersguildupdate`
-`/eqplayersupdate` `/facebook` `/fb` `/gems` `/kickplayers` `/mcicontrol` `/racechange` `/resetCreationServer`
+`/eqplayersupdate` `/facebook` `/fb` `/gems` `/kickplayers` `/mcicontrol` `/resetCreationServer`
 `/share` `/system` `/testbuffme` `/testcopy` `/tweet` `/twitter` `/voicechat` `/webupdate` `/welcomescreen`
 
 Left out on purpose, so they answer as unknown commands: the voice macros (`/vplay`, `/vtell`, `/vgroup`,

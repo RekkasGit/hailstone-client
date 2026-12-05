@@ -298,6 +298,7 @@ struct PlayerProfile {
     std::uint32_t endurance = 0;
     std::string name;
     std::string last_name;
+    std::string character_title;
     std::uint32_t birthday = 0, last_login = 0, time_played_min = 0, expansions = 0;
     // The slots the character may use (PcBase_SetInventorySlotBitmask, CharacterBase +0x341c): bit n for slot n.
     std::uint32_t inventory_slot_mask = 0xffffffffu;

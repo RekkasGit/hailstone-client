@@ -103,6 +103,55 @@ AppPacket encode_skill_update(const SkillUpdate& v) {
     return make_packet(Op::SkillUpdate, std::move(w));
 }
 
+std::optional<ProfileLevelUpdate> decode_profile_level_update(const AppPacket& p) {
+    return detail::decode_with(p, [](ByteReader& r) {
+        return ProfileLevelUpdate{r.le<std::uint32_t>(), r.le<std::uint8_t>()};
+    });
+}
+
+std::optional<PlayerLevelNotice> decode_player_level_notice(const AppPacket& p) {
+    return detail::decode_with(p, [](ByteReader& r) {
+        return PlayerLevelNotice{r.le<std::uint32_t>(), r.f32()};
+    });
+}
+
+std::optional<IndexedProfileValue> decode_indexed_profile_value(const AppPacket& p) {
+    if (p.data.size() != 12) return std::nullopt;
+    return detail::decode_with(p, [&](ByteReader& r) {
+        IndexedProfileValue value;
+        value.spawn_id = r.le<std::uint32_t>();
+        value.index = r.le<std::uint32_t>();
+        value.value = p.opcode == kOpProfileLanguage ? r.le<std::uint8_t>() : r.le<std::int32_t>();
+        return value;
+    });
+}
+
+std::optional<ExpansionSettings> decode_expansion_settings(const AppPacket& p) {
+    return detail::decode_with(p, [](ByteReader& r) {
+        r.skip(4);
+        ExpansionSettings settings;
+        settings.name = r.fixed_string(64);
+        settings.mask = r.le<std::uint32_t>();
+        settings.staff_only = r.le<std::uint8_t>() != 0;
+        return settings;
+    });
+}
+
+std::optional<std::uint32_t> decode_zone_expansion_flags(const AppPacket& p) {
+    return detail::decode_with(p, [](ByteReader& r) {
+        r.skip(8);
+        return r.le<std::uint32_t>();
+    });
+}
+
+std::optional<ServerFeatureSettings> decode_server_feature_settings(const AppPacket& p) {
+    return detail::decode_with(p, [](ByteReader& r) {
+        const bool enabled = r.le<std::uint8_t>() != 0;
+        r.skip(3);
+        return ServerFeatureSettings{enabled, r.le<std::int32_t>()};
+    });
+}
+
 std::optional<AppPacket> encode_skill_send(const game::mechanics::SkillSend& s) {
     using K = game::mechanics::SkillSend::Kind;
     if (s.raw) {

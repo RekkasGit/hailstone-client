@@ -171,11 +171,13 @@ inline constexpr std::uint32_t kConfirmSurname = 0x6f, kConfirmClearSurname = 0x
                                kConfirmAttune = 0x7a, kConfirmVeteranReward = 0x7e;
 // A transformation mold's combine (CContainerWnd::HandleCombine's dialog 0x86, offer the OP_TradeSkillCombine packet).
 inline constexpr std::uint32_t kConfirmMoldCombine = 0x86;
+inline constexpr std::uint32_t kConfirmAccountSessionKick = 0x88;
 // The mercenary manager's own ConfirmationDialog (dialog 2, the dismissal; the manager's callback, not
 // CEverQuest's, so its id is kept apart from the ids above).
 inline constexpr std::uint32_t kConfirmMercDismiss = 0x10002;
 // The expedition invitation (OP_DzExpeditionInvite): this client's own question; a no sends the declining answer.
 inline constexpr std::uint32_t kConfirmDzInvite = 0x10003;
+inline constexpr std::uint32_t kConfirmKickExpedition = 0x1000b, kConfirmKickSharedTask = 0x1000c;
 // A translocation offered (OP_Translocate: a Translocate spell, NMS's waypoints) and a resurrection offered
 // (OP_RezzRequest): this client's questions; the answer echoes the server's packet with the yes or no.
 inline constexpr std::uint32_t kConfirmTranslocate = 0x10004, kConfirmRezz = 0x10005;
@@ -211,6 +213,9 @@ inline constexpr std::uint32_t kConfirmOfflineMode = 0x8f;
 inline constexpr std::uint32_t kConfirmMarketplaceResult = 0x10300, kConfirmMarketplaceNotice = 0x10301;
 inline constexpr std::uint32_t kConfirmNameChange = 0x7c, kConfirmPetNameChange = 0x8c, kConfirmMercNameChange = 0x8d,
                                kConfirmNameReminderOff = 0x10200, kConfirmNameResult = 0x10201;
+inline constexpr std::uint32_t kConfirmCharacterNameApproval = 0x6a, kConfirmNameChangeApproval = 0x7d,
+                               kConfirmRaceChange = 0x10202, kConfirmRaceReminderOff = 0x10203,
+                               kConfirmCharacterFallback = 0x10204;
 
 // A book or note the server sent (Handle_OP_ReadBook @0x4c0ea0): type 0 the
 // note window, 1 the book window, 2 an item display.
@@ -443,6 +448,7 @@ public:
     // ---- character select ----
     const std::vector<CharacterSelectEntry>& characters() const { return characters_; }
     bool has_character_slot() const { return !character_limit_ || characters_.size() < *character_limit_; }
+    const ServiceEndpointText& service_endpoint_text() const { return service_endpoint_text_; }
     // Changes with each character list and each change of a character's classes (classes_mask), unique in the
     // process; 0 before the first list.
     std::uint32_t characters_serial() const { return characters_serial_; }
@@ -468,6 +474,7 @@ public:
     // return_home: the character select's Return Home (the character goes to its home city). World refuses it, and
     // drops the connection, unless the character's go_home flag in the list allowed it.
     void enter_world(const std::string& name, bool return_home = false);
+    void quit_character_select();
 
     // The world and zone sessions' traffic (the performance window); nullopt while there is no session.
     std::optional<SessionStats> world_session_stats() const {
@@ -944,8 +951,12 @@ public:
     void dz_quit();
     void dz_list_timers();
     void dz_player_list();
+    std::optional<std::uint32_t> dz_entrance_switch() const;
+    void dz_find_entrance();
     void dz_choose_zone(int index); // -1 closes the switch list without choosing
     bool dz_is_leader() const;
+    bool kick_players_available(KickPlayersScope scope) const;
+    void request_kick_players(KickPlayersScope scope);
     // The expedition commands (/dzaddplayer .. /dzquit, /dzhelp, /compareexpedraid): false for another handler.
     bool dz_command(std::string_view handler, const std::string& args);
     // The points the compass marks, in zone-file coordinates: the expedition switches (OP_DzCompass) and the current
@@ -1119,6 +1130,18 @@ public:
     void set_visible_chat_text(std::function<std::string()> fn) { visible_chat_text_ = std::move(fn); }
     // The windows' constructors: the reminder flags read from the character ini (the character entered the world).
     void load_name_change_flags();
+    struct RaceChangeWindow {
+        bool open = false, requested = false, received = false, pending = false, reminder_disabled = false;
+        std::vector<CharCreateCombo> choices;
+        std::optional<std::size_t> selected;
+    };
+    const RaceChangeWindow& race_change() const { return race_change_; }
+    bool race_change_option_available(std::size_t choice) const;
+    bool select_race_change_option(std::size_t choice);
+    void request_race_change_confirmation();
+    void ask_disable_race_reminder();
+    void close_race_change();
+    std::string skill_rank_text(std::uint32_t skill, std::uint32_t value) const;
 
     // The context tips the connection's events ask for (CTipWnd::Activate(pinstCTipWnd_2, id, 0) in the original's
     // handlers: sitting 0x16, level 10 0x18, consider 0x1d, the faction messages 0x1e); the app activates them.
@@ -1320,7 +1343,9 @@ public:
         std::uint32_t recruiter = 0;     // the recruiter whose window is open
         std::string npc_text;            // OP_AdventureInfo: the recruiter's words or the server's refusal
         std::string offer;               // OP_AdventureDetails: awaiting accept / decline
+        std::string notice;
         AdventureData data;              // the current adventure (assigned false: none)
+        std::optional<AdventureTimer::Phase> timer_phase;
         std::int64_t data_at = 0;        // when it came (session_now_ms); its times count down from there
         AdventureCount count;
         AdventurePoints points;
@@ -1331,6 +1356,9 @@ public:
         AdventureLeaderboardSelection leaderboard_selection;
         std::optional<AdventureLeaderboardSelection> leaderboard_inflight;
         bool stats_queued = false, leaderboard_queued = false, leaderboard_failed = false;
+        bool entry_phase() const {
+            return timer_phase ? *timer_phase == AdventureTimer::Phase::Entry : data.time_to_enter != 0;
+        }
     };
     const Adventure& adventure() const { return adventure_; }
     bool open_adventure_recruiter(std::uint32_t npc);
@@ -1656,6 +1684,7 @@ public:
     std::uint8_t spell_level_needed(const game::SpellData& spell, std::uint32_t class_id) const;
     // CEverQuest::GetClassDesc(id).
     std::string class_desc(std::int32_t id) const { return game::class_name(static_cast<std::uint32_t>(id)); }
+    std::string race_desc(std::uint32_t id) const { return game::race_name(id); }
     // For plugins (with send_zone_packet): clear the global spell recovery (SpellCooldownETA), and the player's
     // points.
     void clear_spell_recovery() { spells_.recovery_ready = 0; }
@@ -2671,7 +2700,7 @@ public:
     // The reply keys' place in last_tells (0xde21d8; game::cycle_last_tell steps it).
     int& last_tell_index() { return social_.last_tell_index; }
     // The user gave input this frame (keys, mouse, pad, typing): the AFK keepalive's activity (game/social.h).
-    void note_user_activity() { afk_keepalive_.last_input_ms = now_ms(); }
+    void note_user_activity();
     const game::GuildState& guild() const { return guild_; }
     // LocalPC_HasGuildPermission @0x4241f0 (game/guild_ranks.h): a GM always; else the rank's bit of the table
     // OP_GuildUpdate action 5 fills.
@@ -3193,6 +3222,13 @@ public:
 private:
     void fail(std::string message);
     void handle_world(const AppPacket& p);
+    bool handle_world_admission(const AppPacket& p);
+    bool handle_zone_session_control(const AppPacket& p);
+    void request_pending_zone_assignment();
+    void finish_pending_zone_assignment();
+    void reject_zone_admission(std::string message);
+    void answer_account_session_kick(bool yes);
+    void session_control_tick();
     void handle_zone(const AppPacket& p);
     // Through the plugins' outgoing packet hooks (ConnectionOptions::hooks).
     void send_world(const AppPacket& p);
@@ -3226,6 +3262,7 @@ private:
     void handle_item(Op op, const AppPacket& p);
     void handle_ability(Op op, const AppPacket& p);
     bool handle_zone_chat_notice(const AppPacket& p);
+    bool handle_profile_progression(Op op, const AppPacket& p);
     void handle_door(Op op, const AppPacket& p);
     void handle_progress(Op op, const AppPacket& p);
     void handle_shroud(Op op, const AppPacket& p);
@@ -3255,7 +3292,9 @@ private:
     std::int64_t reward_now_ms() const;
     bool progress_command(std::string_view handler, const std::string& args);
     void handle_skill_update(const AppPacket& p);
-    void handle_level_update(std::uint32_t new_level);
+    void handle_level_update(std::uint32_t previous, std::uint32_t new_level, bool award_practice);
+    void apply_profile_level(std::uint8_t level);
+    void recalculate_profile_skills();
     void reset_progress_for_zone();
     void request_aa_data();
     // A client-side "buy all ranks" (aa_train with train_all on a server without action 4): once the rank last
@@ -3670,6 +3709,20 @@ private:
     // the character stays in the world, so the server's rules and the game state the plugins see stay as they were.
     bool zone_reentry_ = false;
     bool world_login_sent_ = false;
+    std::optional<EnterWorld> world_entry_request_;
+    struct PendingZoneAssignment {
+        std::uint16_t zone = 0, instance = 0;
+        std::int64_t deadline_ms = 0;
+        std::int64_t retry_ms = 0;
+    };
+    std::optional<PendingZoneAssignment> pending_zone_assignment_;
+    struct AccountSessionKick {
+        std::uint64_t epoch = 0;
+        std::int64_t deadline_ms = 0;
+    };
+    std::optional<AccountSessionKick> account_session_kick_;
+    std::optional<std::int64_t> last_session_input_ms_;
+    bool idle_status_sent_ = false;
     // ZoneServerInfo's hand-off (4.4): OP_WorldComplete went out and the zone is connected once world drops the
     // link (NetMgr_WaitForDisconnect, 30 s).
     bool world_drop_pending_ = false;
@@ -3686,6 +3739,7 @@ private:
 
     std::vector<CharacterSelectEntry> characters_;
     std::optional<std::uint32_t> character_limit_;
+    ServiceEndpointText service_endpoint_text_;
     std::uint32_t characters_serial_ = 0;
     // server_ext(): ConnectionOptions::plugins.
     game::ExtensionChain ext_chain_;
@@ -4278,6 +4332,8 @@ private:
     void reset_tribute_bonuses();
     void handle_tribute(Op op, const AppPacket& p);
     Expedition expedition_;
+    std::uint32_t expedition_assignment_revision_ = 0;
+    void confirm_kick_players(const Confirmation& confirmation);
     Adventure adventure_;
     std::uint64_t adventure_assignment_revision_ = 0;
     std::uint32_t adventure_requested_recruiter_ = 0;
@@ -4290,6 +4346,8 @@ private:
     // An NPC-origin Find never becomes a PC/unknown path when its id disappears or is reused.
     struct NpcFindIdentity { std::uint32_t id; std::uint64_t actor, player, context, policy; };
     std::optional<NpcFindIdentity> npc_find_identity_;
+    struct ExpeditionFindIdentity { std::uint32_t switch_id, assignment_revision; };
+    std::optional<ExpeditionFindIdentity> expedition_find_identity_;
     game::PlayerPath::FloorFn path_floor_;
     std::optional<FailedFind> failed_find_;
     std::uint32_t find_replies_ = 0;
@@ -4355,6 +4413,10 @@ private:
     std::int64_t alarm_due_ms_ = 0;
     std::array<NameChangeWindow, kNameKinds> name_change_{};
     std::uint32_t world_expansions_ = 0;
+    bool server_feature_rules_ = false;
+    std::int32_t server_feature_mask_ = 0;
+    std::optional<std::uint8_t> level_before_snapshot_;
+    std::optional<std::uint8_t> last_level_gain_notice_;
     std::vector<JournalLine> journal_lines_;
     std::optional<std::string> random_name_;
     std::vector<int> context_tips_;
@@ -4382,6 +4444,19 @@ private:
     void open_name_change(int kind, bool remind);
     void set_name_reminder_disabled(int kind, bool disabled);
     void answer_name_change(const Confirmation& c, bool yes);
+    bool handle_identity_packet(const AppPacket& p, bool world);
+    bool handle_race_change_packet(const AppPacket& p);
+    void reset_identity_for_character();
+    void answer_identity_question(const Confirmation& c, bool yes);
+    void request_race_change_options();
+    void load_race_change_reminder();
+    void open_race_change(bool force_reminder);
+    bool can_change_race();
+    void set_race_reminder_disabled(bool disabled);
+    void show_character_fallback_notice();
+    std::vector<SkillRankText> skill_rank_text_;
+    RaceChangeWindow race_change_;
+    bool character_fallback_pending_ = false;
     bool consume_pending_ = false; // an OP_Consume awaits the server's OP_Stamina
     // Server offers waiting behind the question on screen (one ConfirmationDialog at a time).
     std::deque<Confirmation> confirm_queue_;
@@ -4407,6 +4482,8 @@ private:
     void reset_real_estate_for_zone();
     void server_coin(Op op, const AppPacket& p); // begging and pick-pocket coin (net/game_connection_abilities.cpp)
     void handle_adventure(Op op, const AppPacket& p);
+    bool handle_adventure_status(const AppPacket& p);
+    bool handle_task_status(const AppPacket& p);
     void clear_adventure_assignment();
     void handle_adventure_leave_denial(const SpecialMessage& m);
     void handle_dz(Op op, const AppPacket& p);

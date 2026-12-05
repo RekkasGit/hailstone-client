@@ -5,6 +5,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -38,6 +39,7 @@
 #include "net/tribute_packets.h"
 #include "platform/udp_socket.h"
 #include "plugin/hooks.h"
+#include "scratch_dir.h"
 
 using namespace hailstone;
 using namespace hailstone::net;
@@ -58,6 +60,217 @@ bool near(float a, float b, float eps = 0.2f) { return std::fabs(a - b) <= eps; 
 } // namespace
 
 // ---------------------------------------------------------------- world and zone-in
+
+TEST_CASE("mock server: identity prompts, character preview and matching character replies") {
+    Rig rig;
+    auto& conn = rig.conn;
+    auto& server = rig.server;
+    REQUIRE(rig.to_character_select());
+    ByteWriter creation;
+    creation.le<std::uint32_t>(4);
+    creation.fixed_string("Help", 4);
+    for (int i = 1; i < 16; ++i) creation.le<std::uint32_t>(0);
+    server.world.send_reliable(AppPacket(0x03d9, creation.take()));
+    REQUIRE(rig.until([&] { return conn.service_endpoint_text()[0] == "Help"; }));
+    CHECK(conn.service_endpoint_text()[15].empty());
+    server.world.send_reliable(AppPacket(0x03d9, std::vector<std::byte>(11)));
+
+    auto gender = [](std::uint32_t id, std::string_view name, std::uint8_t value) {
+        ByteWriter w;
+        w.le(id);
+        w.fixed_string(name, 64);
+        w.le(value);
+        return AppPacket(0x2807, w.take());
+    };
+    const auto roster_serial = conn.characters_serial();
+    server.world.send_reliable(gender(0, "Gennro", 1));
+    REQUIRE(rig.until([&] { return conn.characters_serial() != roster_serial; }));
+    CHECK(conn.characters()[0].gender == 1);
+    CHECK(conn.service_endpoint_text()[0] == "Help");
+    conn.enter_world("Gennro");
+    REQUIRE(rig.until_state(ConnectionState::InZone));
+    REQUIRE(conn.profile());
+    const auto own = conn.world().player_id;
+    server.zone.send_reliable(gender(own, "", 1));
+    REQUIRE(rig.until([&] { return conn.profile()->gender == 1; }));
+    REQUIRE(conn.world().player());
+    CHECK(conn.world().player()->gender == 1);
+
+    auto title = [](std::string_view name) {
+        ByteWriter w;
+        w.fixed_string(name, 64);
+        w.zeros(64);
+        w.fixed_string("Skilled", 68);
+        w.le<std::uint32_t>(1);
+        return AppPacket(0x207d, w.take());
+    };
+    server.zone.send_reliable(title("Different"));
+    server.zone.send_reliable(gender(own, "Different", 0));
+    server.zone.send_reliable(encode_character_time({"Different", "Asker", 0, 0}));
+    server.zone.send_reliable(encode_character_time({"Gennro", "Asker", 0, 0}));
+    auto replies = [&](std::uint16_t opcode) {
+        return std::ranges::count_if(server.zone_log, [=](const AppPacket& p) { return p.opcode == opcode; });
+    };
+    REQUIRE(rig.until([&] { return replies(0x0522) == 1; }));
+    CHECK(conn.profile()->character_title.empty());
+    CHECK(conn.profile()->gender == 1);
+    server.zone.send_reliable(title("Gennro"));
+    REQUIRE(rig.until([&] { return conn.profile()->character_title == "Skilled"; }));
+    const auto time_packet = std::ranges::find_if(server.zone_log, [](const AppPacket& p) { return p.opcode == 0x0522; });
+    auto time = decode_character_time(*time_packet);
+    REQUIRE(time);
+    CHECK(time->target == "Asker");
+    CHECK(time->requester == "Gennro");
+    CHECK(time->birthday == conn.profile()->birthday);
+    CHECK(time->minutes == conn.profile()->time_played_min);
+
+    for (const auto [opcode, approve] :
+         {std::pair<std::uint16_t, bool>{0x69e6, true}, {0x4013, false}}) {
+        ByteWriter w;
+        w.fixed_string("Before", 64);
+        w.fixed_string("Handle", 32);
+        w.fixed_string("After", 64);
+        w.le<std::uint32_t>(1);
+        w.le<std::uint32_t>(1);
+        w.zeros(68);
+        auto data = w.take();
+        server.zone.send_reliable(AppPacket(opcode, data));
+        REQUIRE(rig.until([&] { return conn.confirmation().has_value(); }));
+        CHECK(conn.confirmation()->text.find("After") != std::string::npos);
+        conn.answer_confirmation(approve);
+        REQUIRE(rig.until([&] { return replies(opcode) == 1; }));
+        data[232] = approve ? std::byte{1} : std::byte{0};
+        const auto it = std::ranges::find_if(server.zone_log, [=](const AppPacket& p) { return p.opcode == opcode; });
+        CHECK(it->data == data);
+    }
+
+    ByteWriter ranks;
+    ranks.le<std::uint32_t>(2);
+    for (const auto [threshold, label] : {std::pair{10u, "Trained"}, {20u, "Advanced"}}) {
+        ranks.le<std::uint32_t>(5);
+        ranks.le(threshold);
+        const std::string_view text(label);
+        ranks.fixed_string(text, text.size() + 1);
+    }
+    server.zone.send_reliable(AppPacket(0x100e, ranks.take()));
+    server.zone.send_reliable(AppPacket(0x40b1));
+    REQUIRE(rig.until([&] { return conn.confirmation().has_value(); }));
+    CHECK(conn.confirmation()->id == kConfirmCharacterFallback);
+    CHECK(conn.confirmation()->timeout_ms == 6000);
+    CHECK(conn.confirmation()->ok_only);
+    CHECK(conn.skill_rank_text(5, 9).empty());
+    CHECK(conn.skill_rank_text(5, 19) == "Trained");
+    CHECK(conn.skill_rank_text(5, 20) == "Advanced");
+    conn.disconnect();
+    CHECK_FALSE(conn.confirmation());
+    CHECK(conn.skill_rank_text(5, 20).empty());
+}
+
+TEST_CASE("mock server: race change options, reminder and authoritative results") {
+    ScratchDir directory("race_change");
+    auto connection_options = quick_options();
+    connection_options.profile_id = "race-fixture";
+    connection_options.servers_dir = directory.path();
+    Rig rig(MockConfig::standard(), connection_options);
+    auto& conn = rig.conn;
+    auto& server = rig.server;
+    const auto preferences = character_files(connection_options.profile_id, server.ticket().server_name, "Gennro",
+                                             directory.path()).options_ini();
+    IniFile ini;
+    ini.set_int("Preferences", "DisableRaceChangeReminder", 1);
+    REQUIRE(ini.save(preferences));
+    REQUIRE(rig.to_zone());
+    auto sent = [&](std::uint16_t opcode) {
+        return std::ranges::count_if(server.zone_log, [=](const AppPacket& p) { return p.opcode == opcode; });
+    };
+    REQUIRE(rig.until([&] { return sent(0x754e) == 1; }));
+    CHECK(std::ranges::find_if(server.zone_log, [](const AppPacket& p) { return p.opcode == 0x754e; })->data.empty());
+
+    REQUIRE(conn.profile());
+    const auto before = conn.profile()->race;
+    auto entitled = *conn.profile();
+    entitled.expansions = 0x40;
+    conn.set_profile_for_test(entitled);
+    REQUIRE(conn.race_change().reminder_disabled);
+    server.zone.send_reliable(AppPacket(0x19e9));
+    ByteWriter options;
+    options.le<std::uint8_t>(0);
+    options.le<std::uint32_t>(1);
+    options.zeros(60);
+    options.le<std::uint32_t>(3);
+    for (auto cls : {static_cast<std::uint32_t>(conn.profile()->class_), 99u}) {
+        for (auto word : {0x40u, 128u, cls, 396u, 0u, 24u}) options.le(word);
+    }
+    for (auto word : {0x80u, 130u, static_cast<std::uint32_t>(conn.profile()->class_), 396u, 0u, 24u}) options.le(word);
+    auto data = options.take();
+    server.zone.send_reliable(AppPacket(0x4f2b, data));
+    REQUIRE(rig.until([&] { return conn.race_change().received; }));
+    CHECK_FALSE(conn.race_change().open);
+    REQUIRE(conn.race_change().choices.size() == 3);
+    CHECK(conn.race_change_option_available(0));
+    CHECK_FALSE(conn.race_change_option_available(1));
+    CHECK_FALSE(conn.race_change_option_available(2));
+
+    server.zone.send_reliable(AppPacket(0x2105));
+    REQUIRE(rig.until([&] { return conn.race_change().open; }));
+    CHECK_FALSE(conn.race_change().reminder_disabled);
+    REQUIRE(ini.load(preferences));
+    CHECK(ini.get_int("Preferences", "DisableRaceChangeReminder", -1) == 0);
+    conn.ask_disable_race_reminder();
+    REQUIRE(conn.confirmation());
+    conn.answer_confirmation(true);
+    CHECK(conn.race_change().reminder_disabled);
+    CHECK_FALSE(conn.race_change().open);
+    conn.send_command("/racechange");
+    CHECK(conn.race_change().open);
+    CHECK_FALSE(conn.select_race_change_option(2));
+    CHECK_FALSE(conn.select_race_change_option(4));
+    REQUIRE(conn.select_race_change_option(0));
+    conn.request_race_change_confirmation();
+    REQUIRE(conn.confirmation());
+    conn.answer_confirmation(false);
+    CHECK_FALSE(conn.race_change().pending);
+    CHECK(sent(0x6995) == 0);
+    conn.request_race_change_confirmation();
+    REQUIRE(conn.confirmation());
+    auto unavailable = entitled;
+    unavailable.expansions = 0;
+    conn.set_profile_for_test(unavailable);
+    conn.answer_confirmation(true);
+    CHECK_FALSE(conn.race_change().pending);
+    conn.set_profile_for_test(entitled);
+    conn.request_race_change_confirmation();
+    conn.answer_confirmation(true);
+    REQUIRE(rig.until([&] { return sent(0x6995) == 1; }));
+    CHECK(conn.race_change().pending);
+    CHECK(conn.profile()->race == before);
+    const auto request = std::ranges::find_if(server.zone_log, [](const AppPacket& p) { return p.opcode == 0x6995; });
+    ByteReader r(request->data);
+    CHECK(r.le<std::uint32_t>() == 128);
+    CHECK(r.le<std::uint32_t>() == 396);
+    CHECK(r.le<std::uint32_t>() == 24);
+    CHECK(r.le<std::uint32_t>() == 0);
+
+    ByteWriter refusal;
+    refusal.le<std::uint32_t>(0xffffffffu);
+    server.zone.send_reliable(AppPacket(0x6995, refusal.take()));
+    REQUIRE(rig.until([&] { return !conn.race_change().pending; }));
+    CHECK(conn.race_change().open);
+    CHECK(conn.profile()->race == before);
+    conn.request_race_change_confirmation();
+    conn.answer_confirmation(true);
+    REQUIRE(rig.until([&] { return sent(0x6995) == 2; }));
+    server.zone.send_reliable(AppPacket(0x6995, std::vector<std::byte>(3)));
+    ByteWriter applied;
+    for (auto word : {128u, 396u, 0u, 24u}) applied.le(word);
+    server.zone.send_reliable(AppPacket(0x6995, applied.take()));
+    REQUIRE(rig.until([&] { return conn.profile()->race == 128; }));
+    CHECK(conn.profile()->deity == 396);
+    REQUIRE(conn.world().player());
+    CHECK(conn.world().player()->race == 128);
+    CHECK(conn.characters()[0].race == 128);
+    CHECK_FALSE(conn.race_change().open);
+}
 
 namespace {
 
@@ -327,6 +540,127 @@ TEST_CASE("mock server: a session key too long for OP_SendLoginInfo fails the wo
     CHECK(rig.server.login_infos.empty());
 }
 
+TEST_CASE("mock server: an alternate world authentication notice ends the attempted login") {
+    plugin::Hooks hooks;
+    hooks.on_packet(plugin::Hooks::kClient, plugin::Stream::World, plugin::Direction::In, to_wire(Op::SendCharInfo),
+                    [](AppPacket&) { return plugin::Flow::Drop; });
+    auto options = quick_options();
+    options.hooks = &hooks;
+    Rig rig(MockConfig::standard(), options);
+    std::uint16_t opcode = 0;
+    std::string error;
+    SUBCASE("character still in world") {
+        opcode = kOpCharacterStillInZone;
+        error = "still in the world";
+    }
+    SUBCASE("invalid world login") {
+        opcode = kOpWorldInvalidLogin;
+        error = "rejected your login";
+    }
+    rig.conn.start(rig.server.ticket());
+    REQUIRE(rig.until([&] { return !rig.server.login_infos.empty(); }));
+    REQUIRE(rig.conn.state() == ConnectionState::WorldAuth);
+    rig.server.world.send_reliable(AppPacket(opcode));
+    REQUIRE(rig.until_state(ConnectionState::Disconnected));
+    CHECK(rig.conn.error().find(error) != std::string::npos);
+    CHECK(rig.server.zone_entries == 0);
+}
+
+TEST_CASE("mock server: alternate zone admission notices leave character selection usable") {
+    plugin::Hooks hooks;
+    bool hold_address = true;
+    hooks.on_packet(plugin::Hooks::kClient, plugin::Stream::World, plugin::Direction::In, to_wire(Op::ZoneServerInfo),
+                    [&](AppPacket&) { return hold_address ? plugin::Flow::Drop : plugin::Flow::Continue; });
+    auto options = quick_options();
+    options.hooks = &hooks;
+    Rig rig(MockConfig::standard(), options);
+    REQUIRE(rig.to_character_select());
+    rig.conn.enter_world("Gennro");
+    REQUIRE(rig.until([&] { return MockEqServer::count(rig.server.world_log, Op::EnterWorld) == 1; }));
+    AppPacket notice;
+    std::string error;
+    SUBCASE("locked") {
+        notice = AppPacket(kOpZoneLocked);
+        error = "locked";
+    }
+    SUBCASE("capacity") {
+        notice = AppPacket(kOpZoneCapacity);
+        error = "full";
+    }
+    SUBCASE("unavailable after an interim notice") {
+        ByteWriter status;
+        status.le<std::uint32_t>(1);
+        rig.server.world.send_reliable(AppPacket(kOpSelectedZoneUnavailable, status.take()));
+        REQUIRE(rig.until([&] { return rig.conn.status() == "Waiting for the selected zone"; }));
+        CHECK(rig.conn.state() == ConnectionState::EnteringWorld);
+        notice = AppPacket(kOpSelectedZoneUnavailable, std::vector<std::byte>(4));
+        error = "unavailable";
+    }
+    rig.server.world.send_reliable(notice);
+    REQUIRE(rig.until_state(ConnectionState::CharacterSelect));
+    CHECK(rig.conn.error().find(error) != std::string::npos);
+    CHECK(rig.server.zone_entries == 0);
+    hold_address = false;
+    rig.conn.enter_world("Gennro");
+    REQUIRE(rig.until_state(ConnectionState::InZone));
+}
+
+TEST_CASE("mock server: a pending world zone assignment replays EnterWorld after the matching response") {
+    plugin::Hooks hooks;
+    bool hold_address = true;
+    hooks.on_packet(plugin::Hooks::kClient, plugin::Stream::World, plugin::Direction::In, to_wire(Op::ZoneServerInfo),
+                    [&](AppPacket&) { return hold_address ? plugin::Flow::Drop : plugin::Flow::Continue; });
+    auto options = quick_options();
+    options.hooks = &hooks;
+    Rig rig(MockConfig::standard(), options);
+    REQUIRE(rig.to_character_select());
+    rig.conn.enter_world("Gennro", true);
+    REQUIRE(rig.until([&] { return MockEqServer::count(rig.server.world_log, Op::EnterWorld) == 1; }));
+    ByteWriter assignment;
+    assignment.le<std::uint16_t>(2);
+    assignment.le<std::uint16_t>(7);
+    rig.server.world.send_reliable(AppPacket(kOpPendingZoneAssignment, assignment.take()));
+    REQUIRE(rig.until([&] { return MockEqServer::count(rig.server.world_log, Op::ZoneChange) == 1; }));
+    const auto& sent = rig.server.world_log.back();
+    REQUIRE(is_op(sent, Op::ZoneChange));
+    auto change = decode_zone_change(sent);
+    REQUIRE(change);
+    CHECK(change->zone_id == 2);
+    CHECK(change->instance_id == 7);
+    CHECK(change->zone_reason == 0xffffffffu);
+    change->instance_id = 8;
+    change->success = 1;
+    rig.server.world.send_reliable(encode(*change));
+    rig.run_for(20ms);
+    CHECK(MockEqServer::count(rig.server.world_log, Op::EnterWorld) == 1);
+    change->instance_id = 7;
+    hold_address = false;
+    rig.server.world.send_reliable(encode(*change));
+    REQUIRE(rig.until_state(ConnectionState::InZone));
+    CHECK(MockEqServer::count(rig.server.world_log, Op::EnterWorld) == 2);
+    for (const auto& p : rig.server.world_log) {
+        if (!is_op(p, Op::EnterWorld)) continue;
+        auto entry = decode_enter_world(p);
+        REQUIRE(entry);
+        CHECK(entry->name == "Gennro");
+        CHECK(entry->return_home == 0x101);
+    }
+}
+
+TEST_CASE("mock server: quitting character selection notifies World before closing") {
+    Rig rig;
+    REQUIRE(rig.to_character_select());
+    std::jthread quit([&] { rig.conn.quit_character_select(); });
+    const bool received = test::pump([&] { rig.server.poll(); }, [&] {
+        return rig.server.world.client_disconnected() && std::ranges::any_of(rig.server.world_log, [](const AppPacket& p) {
+            return p.opcode == kOpQuitCharacterSelect && p.data.empty();
+        });
+    });
+    quit.join();
+    CHECK(received);
+    CHECK(rig.conn.state() == ConnectionState::Disconnected);
+}
+
 TEST_CASE("mock server: the same zone-in with the zone stream compressed and XORed") {
     // EQEmu may compress the zone stream (Network:CompressZoneStream); the profile alone is ~25 KB, so this also
     // reassembles dozens of compressed fragments.
@@ -334,6 +668,184 @@ TEST_CASE("mock server: the same zone-in with the zone stream compressed and XOR
     config.zone_params.passes = {soe::EncodePass::Compression, soe::EncodePass::Xor};
     Rig rig(std::move(config));
     check_full_zone_in(rig);
+}
+
+TEST_CASE("mock server: an alternate zone transfer uses the normal zone-change path") {
+    Rig rig;
+    REQUIRE(rig.to_zone());
+    std::uint16_t zone = 0, instance = 0;
+    bool same_zone = false;
+    SUBCASE("refused move to another zone") {
+        zone = 1;
+        instance = 7;
+        rig.server.zone_change_answers = {-2};
+    }
+    SUBCASE("accepted move to the current zone") {
+        same_zone = true;
+        zone = rig.conn.zone_id();
+        instance = rig.conn.zone_instance();
+        rig.server.zone_def(zone).start_heading = 192.0f;
+        rig.server.zone.send_reliable(AppPacket(kOpAccountSessionKick));
+        REQUIRE(rig.until([&] { return rig.conn.confirmation() && rig.conn.confirmation()->id == kConfirmAccountSessionKick; }));
+    }
+    ByteWriter transfer;
+    transfer.le(zone);
+    transfer.le(instance);
+    transfer.zeros(4);
+    transfer.f32(11.0f);
+    transfer.f32(22.0f);
+    transfer.f32(33.0f);
+    transfer.f32(44.0f);
+    transfer.le<std::uint32_t>(9);
+    AppPacket request(kOpZoneTransfer, transfer.take());
+    auto truncated = request;
+    truncated.data.pop_back();
+    rig.server.zone.send_reliable(truncated);
+    rig.server.zone.send_reliable(request);
+    rig.server.zone.send_reliable(request);
+    REQUIRE(rig.until([&] { return MockEqServer::count(rig.server.zone_log, Op::ZoneChange) == 1; }));
+    const auto sent = std::ranges::find_if(rig.server.zone_log, [](const AppPacket& p) { return is_op(p, Op::ZoneChange); });
+    REQUIRE(sent != rig.server.zone_log.end());
+    auto change = decode_zone_change(*sent);
+    REQUIRE(change);
+    CHECK(change->char_name == "Gennro");
+    CHECK(change->zone_id == zone);
+    CHECK(change->instance_id == instance);
+    CHECK(change->unknown068 == 0xffffffffu);
+    CHECK(change->unknown072 == 0xffffffffu);
+    CHECK(change->y == 11.0f);
+    CHECK(change->x == 22.0f);
+    CHECK(change->z == 33.0f);
+    CHECK(change->zone_reason == 9);
+    if (same_zone) {
+        rig.conn.answer_confirmation(true);
+        REQUIRE(rig.until([&] {
+            return rig.server.zone_entries == 2 && rig.conn.state() == ConnectionState::InZone;
+        }));
+        CHECK(rig.server.own_delete_spawns == 1);
+        CHECK(rig.conn.zone_id() == zone);
+        CHECK(rig.conn.zone_instance() == instance);
+        CHECK(near(rig.conn.player_heading(), 192.0f));
+        CHECK_FALSE(rig.conn.confirmation());
+        CHECK_FALSE(std::ranges::any_of(rig.server.zone_log, [](const AppPacket& p) { return p.opcode == kOpAccountSessionKick; }));
+    } else {
+        REQUIRE(rig.until([&] { return !rig.conn.zone_change_pending(); }));
+    }
+    CHECK(rig.conn.state() == ConnectionState::InZone);
+    CHECK(MockEqServer::count(rig.server.zone_log, Op::ZoneChange) == 1);
+}
+
+TEST_CASE("mock server: zone session notices preserve or end the current zone as appropriate") {
+    Rig rig;
+    REQUIRE(rig.to_zone());
+    rig.server.zone.send_reliable(AppPacket(kOpZonePlayerRejected));
+    rig.server.zone.send_reliable(AppPacket(kOpZoneAddPlayerRejected));
+    rig.run_for(25ms);
+    CHECK(rig.conn.state() == ConnectionState::InZone);
+    std::uint16_t notice = 0;
+    SUBCASE("zone disconnect") { notice = kOpZoneDisconnect; }
+    SUBCASE("server logout") { notice = kOpLogoutPlayer; }
+    rig.server.zone.send_reliable(AppPacket(notice));
+    REQUIRE(rig.until_state(ConnectionState::Disconnected));
+    REQUIRE(rig.conn.camped_out());
+    CHECK(*rig.conn.camped_out() == 0);
+    CHECK_FALSE(rig.conn.link_death());
+    REQUIRE(rig.to_character_select());
+    REQUIRE(rig.conn.characters().size() == 1);
+    CHECK(rig.conn.characters().front().name == "Gennro");
+    rig.conn.enter_world("Gennro");
+    REQUIRE(rig.until_state(ConnectionState::InZone));
+}
+
+TEST_CASE("mock server: a same-account session kick requires consent on the current zone link") {
+    ManualClock clock;
+    auto options = quick_options();
+    options.session.clock = clock.source();
+    Rig rig(MockConfig::standard(), options);
+    REQUIRE(rig.to_zone());
+    clock.hold();
+    rig.server.zone.send_reliable(AppPacket(kOpAccountSessionKick, {std::byte{0}}));
+    rig.run_for(25ms);
+    CHECK_FALSE(rig.conn.confirmation());
+    rig.server.zone.send_reliable(AppPacket(kOpAccountSessionKick));
+    rig.server.zone.send_reliable(AppPacket(kOpAccountSessionKick));
+    REQUIRE(rig.until([&] { return rig.conn.confirmation() && rig.conn.confirmation()->id == kConfirmAccountSessionKick; }));
+    bool allow = false;
+    SUBCASE("yes") { allow = true; rig.conn.answer_confirmation(true); }
+    SUBCASE("no") { rig.conn.answer_confirmation(false); }
+    SUBCASE("timeout refuses") { clock.advance(30s); }
+    REQUIRE(rig.until([&] {
+        return std::ranges::any_of(rig.server.zone_log, [](const AppPacket& p) { return p.opcode == kOpAccountSessionKick; });
+    }));
+    CHECK_FALSE(rig.conn.confirmation());
+    CHECK(rig.conn.state() == ConnectionState::InZone);
+    std::size_t replies = 0;
+    for (const auto& p : rig.server.zone_log) {
+        if (p.opcode != kOpAccountSessionKick) continue;
+        ++replies;
+        REQUIRE(p.data.size() == 72);
+        ByteReader reader(p.data);
+        CHECK(reader.le<std::uint32_t>() == (allow ? 0u : 1u));
+        CHECK(std::ranges::all_of(reader.bytes(68), [](std::byte b) { return b == std::byte{0}; }));
+    }
+    CHECK(replies == 1);
+}
+
+TEST_CASE("mock server: player idle status changes once at fifteen minutes and on renewed input") {
+    ManualClock clock;
+    auto options = quick_options();
+    options.session.clock = clock.source();
+    options.session.idle_timeout = 0ms;
+    options.session.reliable_timeout_ms = 1800000;
+    Rig rig(MockConfig::standard(), options);
+    REQUIRE(rig.to_zone());
+    clock.hold();
+    rig.conn.note_user_activity();
+    auto status = [&] {
+        std::vector<std::byte> flags;
+        for (const auto& p : rig.server.zone_log) {
+            if (p.opcode != kOpPlayerIdleStatus) continue;
+            REQUIRE(p.data.size() == 8);
+            CHECK(std::ranges::all_of(std::span(p.data).subspan(1), [](std::byte b) { return b == std::byte{0}; }));
+            flags.push_back(p.data[0]);
+        }
+        return flags;
+    };
+    clock.advance(15min);
+    rig.run_for(25ms);
+    CHECK(status().empty());
+    clock.advance(1ms);
+    REQUIRE(rig.until([&] { return status().size() == 1; }));
+    CHECK(status().front() == std::byte{'I'});
+    rig.conn.note_user_activity();
+    REQUIRE(rig.until([&] { return status().size() == 2; }));
+    CHECK(status().back() == std::byte{'A'});
+}
+
+TEST_CASE("world packet: staff petition records use fixed bounded fields") {
+    ByteWriter record;
+    record.le<std::uint32_t>(11);
+    record.le<std::uint32_t>(2);
+    record.le<std::int32_t>(-1);
+    record.le<std::uint32_t>(0x10203040);
+    record.fixed_string("account", 32);
+    record.fixed_string("Guide", 64);
+    record.le<std::uint32_t>(3);
+    record.fixed_string("Player", 64);
+    record.zeros(4);
+    AppPacket p(kOpPetitionQueueUpdate, record.take());
+    auto update = decode_petition_queue_update(p);
+    REQUIRE(update);
+    CHECK(update->number == 11);
+    CHECK(update->priority == 2);
+    CHECK(update->status == -1);
+    CHECK(update->sent_at == 0x10203040);
+    CHECK(update->account == "account");
+    CHECK(update->assigned_to == "Guide");
+    CHECK(update->queue_total == 3);
+    CHECK(update->character == "Player");
+    p.data.pop_back();
+    CHECK_FALSE(decode_petition_queue_update(p));
 }
 
 // ---------------------------------------------------------------- gameplay traffic

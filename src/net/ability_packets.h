@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 
 #include "game/mechanics/abilities.h"
 #include "net/packet.h"
@@ -43,6 +44,44 @@ struct SkillUpdate {
 };
 std::optional<SkillUpdate> decode_skill_update(const AppPacket& p);
 AppPacket encode_skill_update(const SkillUpdate& v); // server direction, for tests
+
+inline constexpr std::uint16_t kOpZoneExpansionFlags = 0x0767, kOpOwnExpansionSettings = 0x0e48,
+                               kOpOtherExpansionSettings = 0x2b10, kOpServerFeatureSettings = 0x7c23,
+                               kOpProfileLevel = 0x0ed4, kOpLevelGain = 0x70f2, kOpPlayerLevelNotice = 0x61f8,
+                               kOpProfileLanguage = 0x2009, kOpProfileSkill = 0x173e, kOpRecalculateSkills = 0x4958;
+
+struct ProfileLevelUpdate {
+    std::uint32_t spawn_id = 0;
+    std::uint8_t level = 0;
+};
+std::optional<ProfileLevelUpdate> decode_profile_level_update(const AppPacket& p);
+
+struct PlayerLevelNotice {
+    std::uint32_t spawn_id = 0;
+    float factor = 0;
+};
+std::optional<PlayerLevelNotice> decode_player_level_notice(const AppPacket& p);
+
+struct IndexedProfileValue {
+    std::uint32_t spawn_id = 0;
+    std::uint32_t index = 0;
+    std::int32_t value = 0;
+};
+std::optional<IndexedProfileValue> decode_indexed_profile_value(const AppPacket& p);
+
+struct ExpansionSettings {
+    std::string name;
+    std::uint32_t mask = 0;
+    bool staff_only = false;
+};
+std::optional<ExpansionSettings> decode_expansion_settings(const AppPacket& p);
+std::optional<std::uint32_t> decode_zone_expansion_flags(const AppPacket& p);
+
+struct ServerFeatureSettings {
+    bool enabled = false;
+    std::int32_t mask = 0;
+};
+std::optional<ServerFeatureSettings> decode_server_feature_settings(const AppPacket& p);
 
 // The packet for one of UseSkill's sends: the bytes the UseSkill port built (`raw`), else the kind's packet (empty
 // packets for hide, sneak, forage, mend, ...).

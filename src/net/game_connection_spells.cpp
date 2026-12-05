@@ -923,7 +923,8 @@ std::uint32_t GameConnection::rest_downtime_left() const {
 
 bool GameConnection::resting_for_fast_regen() const {
     // No active detrimental effect that stops regen (spell +0x23b BypassRegenCheck), out of combat, no
-    // downtime left. (The server rule 0xddfd36 / 0xddfd38 is not known to the client: off.)
+    // downtime left. An enabled server feature mask may disable fast regeneration.
+    if (server_feature_rules_ && server_feature_mask_ < 0x800) return false;
     for (const auto& b : spells_.buffs) {
         if (b.empty()) continue;
         const auto* s = spell_table_->get(b.spell);
