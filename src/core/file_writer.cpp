@@ -272,6 +272,19 @@ void FileWriter::settle(const std::filesystem::path& path) {
     flush();
 }
 
+std::optional<std::string> FileWriter::queued_text(const std::filesystem::path& path) const {
+    std::lock_guard lock(mutex_);
+    if (stopped_ || std::this_thread::get_id() == thread_id_) return std::nullopt;
+    if (std::any_of(busy_.begin(), busy_.end(), [&](const std::filesystem::path& p) { return p == path; }) ||
+        std::any_of(staged_.begin(), staged_.end(), [&](const Staged& s) { return s.path == path; }))
+        return std::nullopt;
+    const Job* last = nullptr;
+    for (const Job& j : queue_)
+        if (j.kind != Kind::Close && j.path == path) last = &j;
+    if (!last || last->kind != Kind::Replace) return std::nullopt;
+    return last->text;
+}
+
 // ---------------------------------------------------------------- the thread
 
 void FileWriter::run_thread() {

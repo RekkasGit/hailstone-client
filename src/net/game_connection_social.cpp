@@ -1148,10 +1148,9 @@ void GameConnection::change_chat_filter(int filter, std::int32_t value) {
     set_chat_filter(filter, value);
     // The original writes eqclient.ini [Options]; here the character's chat.ini (the asset folder is only read).
     std::filesystem::path chat_ini = own_files().chat_ini();
-    if (!chat_ini.empty() &&
-        !save_chat_setting(chat_ini, "Options", game::ChatFilters::ini_key(filter),
-                           std::to_string(chat_filters_.settings[static_cast<std::size_t>(filter)])))
-        log::warn("cannot write {}", chat_ini.string());
+    if (!chat_ini.empty())
+        save_chat_setting(chat_ini, "Options", game::ChatFilters::ini_key(filter),
+                          std::to_string(chat_filters_.settings[static_cast<std::size_t>(filter)]));
     send_server_filter();
 }
 
@@ -1428,8 +1427,7 @@ void GameConnection::set_autosplit(bool checked, std::uint32_t message, std::uin
     const SpawnAppearance appearance{static_cast<std::uint16_t>(world_.player_id), 28, checked ? 1u : 0u};
     if (!send_zone(encode(appearance))) return;
     const auto path = own_files().options_ini();
-    if (!save_chat_setting(path, kAutosplitSection, kAutosplitKey, checked ? "1" : "0"))
-        log::warn("cannot write {}", path.string());
+    save_chat_setting(path, kAutosplitSection, kAutosplitKey, checked ? "1" : "0");
 }
 
 bool GameConnection::set_character_setting(std::string_view name, int value) {

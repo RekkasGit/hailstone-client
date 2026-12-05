@@ -5,6 +5,7 @@
 #include <fstream>
 #include <future>
 #include <iterator>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -178,6 +179,34 @@ TEST_CASE("file writer: stop runs the reads still queued, and later reads run on
     const auto caller = std::this_thread::get_id();
     auto after = writer.read([caller] { return std::this_thread::get_id() == caller; });
     CHECK(after.get());
+}
+
+TEST_CASE("file writer: a save still queued is read from the queue, unless what follows it is not known") {
+    test::ScratchDir dir("hailstone_file_writer_queued");
+    const std::filesystem::path path = dir.path() / "a.ini";
+    const std::filesystem::path other = dir.path() / "b.ini";
+    core::FileWriter writer(std::chrono::hours(1));
+    std::promise<void> release, started;
+    std::shared_future<void> released = release.get_future().share();
+    auto running = started.get_future();
+    writer.post([released, &started] {
+        started.set_value();
+        released.wait();
+    });
+    running.wait();
+    CHECK_FALSE(writer.queued_text(path)); // nothing pending: the disk's
+    writer.replace(path, "1\n");
+    writer.replace(path, "2\n");
+    CHECK(writer.queued_text(path) == std::optional<std::string>("2\n")); // the latest, without waiting
+    writer.replace(other, "b\n");
+    writer.post(other, [] {}); // a job of its own after the text: not known
+    CHECK_FALSE(writer.queued_text(other));
+    writer.append(path, "line\n"); // lines to append after it: not known
+    CHECK_FALSE(writer.queued_text(path));
+    release.set_value();
+    writer.flush();
+    CHECK_FALSE(writer.queued_text(path)); // written: the disk's again
+    CHECK(read_file(path) == "2\nline\n");
 }
 
 TEST_CASE("file writer: after stop, calls write on the caller's thread") {

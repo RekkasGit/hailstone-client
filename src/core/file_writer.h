@@ -25,6 +25,7 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -88,6 +89,10 @@ public:
     // Before reading `path`: waits (flush()) only when something for it is still to be written, so a load never
     // reads the text from before a save that is on its way. Costs a lock otherwise.
     void settle(const std::filesystem::path& path);
+    // The text `path` will hold once the queue reaches it, when that is known without waiting: its last pending
+    // change is a replace still in the queue (not appended lines, a job of its own, or one the thread is writing).
+    // Then a read takes it instead of settle(), so a load right after a save waits for nothing.
+    std::optional<std::string> queued_text(const std::filesystem::path& path) const;
 
     // Drains everything (failed saves tried once more), closes the files, ends the thread. Later calls write on the
     // caller's thread. Called at exit, before the folders the files are in may go away.
