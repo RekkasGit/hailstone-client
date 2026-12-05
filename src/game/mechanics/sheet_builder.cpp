@@ -166,6 +166,7 @@ void build_sheet_into(CharacterSheet& s, const net::PlayerProfile& p, const Inve
     s.zone_suspends_buffs = spells.zone_suspends_buffs;
     s.attacking = live.attacking;
     s.running = live.running;
+    s.berserk = live.berserk;
     if (zone) {
         s.fast_regen_hp_divisor = static_cast<std::int32_t>(zone->fast_regen_hp);
         s.fast_regen_mana_divisor = static_cast<std::int32_t>(zone->fast_regen_mana);
@@ -179,6 +180,12 @@ void build_sheet_into(CharacterSheet& s, const net::PlayerProfile& p, const Inve
     // The server's PvP rule set (global 0xdcee70, OP_LogServer +4): CacheBuffSlotEffects scales a player's
     // negative SPA 46..50 / 370 by 1.5 under any rule set.
     s.pvp_ruleset = live.pvp_rules != 0;
+    if (live.regen_divisors) {
+        const auto& [hp, mana, endurance] = *live.regen_divisors;
+        s.fast_regen_hp_divisor = hp;
+        s.fast_regen_mana_divisor = mana;
+        s.fast_regen_endurance_divisor = endurance;
+    }
 }
 
 namespace {
@@ -252,6 +259,9 @@ std::uint64_t sheet_inputs_fingerprint(const net::PlayerProfile& p, const Invent
     f.add(live.fast_regen_resting);
     f.add(live.attacking);
     f.add(live.running);
+    f.add(live.berserk);
+    f.add(live.regen_divisors.has_value());
+    if (live.regen_divisors) f.add(*live.regen_divisors);
     f.add_optional(live.drunkenness);
     f.add(live.owner_status);
     f.add(live.player_id);

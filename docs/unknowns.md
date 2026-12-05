@@ -21,6 +21,11 @@ An entry that could be `player` or `trace` is `player`. The 1.0 known-issues pag
 
 Short entries stay on one line.
 
+## Directed movement
+
+- **Remote spell-driven movement.** `server` Local flight uses the movement sweep and reports floor contact. Remote actors use interpolation and floor contact. The exact secondary arc flag and physics-effect strength scaling still need a matching encounter capture.
+- **Vehicle-relative corrections.** `server` Corrections use the current deck transform. Pitch and heading across a server-directed vehicle transfer still need an in-game check.
+
 ## Spirit Shrouds and Monster Missions
 
 - **Live acceptance.** `server` Needs a server with Spirit Shrouds, Monster Mission roles and Shroud Bank storage enabled.
@@ -461,7 +466,7 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
     from other windows' tables.
 - **Position history** `trace` (OP_FloatListThing).
   - Taken: at the last good position after a move, before each OP_ClientUpdate, at zone lines, in DoTeleportB and from spells.
-  - Not taken: the GM and server teleport handlers' samples (OP_Translocate, the rez, opcode 0x4fd9,
+  - Not taken: the teleport handlers' samples (OP_Translocate, the rez,
     HandleWorldMessage's reasons 5 and 7), the camera's (`CRender::LocalViewSetup`), the vehicle-relative sample.
   - The send when the local player is created goes nowhere (the samples are only forgotten).
 - **Close request on a loading screen.** `player` Waits for the next screen (as the original's queued message would); a second one quits at once.
@@ -660,7 +665,7 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - Floor flag: an entry with the floor flag (.prt +0x5c) is made on the floor below its point (a sweep down, + 0.05)
     with the actor's matrix and no point, so it does not follow the actor. What makes it again as the actor moves was
     not traced, so the client keeps it on its point.
-  - The emitter-scaling radius (spawn +0x1220) is -1 from stock EQEmu, so shapes and counts are not scaled.
+  - A negative emitter radius (spawn +0x1220) keeps authored shapes and counts. Exact particle-count parity for scaled spawn emitters remains unverified.
   - Not drawn: +0x178's orientation angle (a column of the attachment's matrix projected on the screen).
   - The DLL's random tables (filled at run time) are replaced by this client's generator.
   - Alpha test: whether particles pass it (ALPHAREF 1, compare function not set by the particle render state) is
@@ -1170,7 +1175,6 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 - **Animation fields not traced** `player` (`docs/mechanics.md` "Animations"). 0x4afe60 and 0x58af10 read more than
   Hailstone fills. Not passed to the classic choice:
   - the mount fields beyond GetMount's motion;
-  - +0x1229 (a nonzero value stops the fidget; Hailstone leaves it 0);
   - the spell book's slot 0x94 (the local player's open book; left 0);
   - +0x1198 (1: the ship / zone 84 branch; left 0);
   - the jump and fall fields (+0x10 the jump strength, left at 1.35; +0x163; +0x180).

@@ -32,6 +32,7 @@
 #include "net/evolving_packets.h"
 #include "net/chat_server.h"
 #include "net/door_packets.h"
+#include "net/directed_motion_packets.h"
 #include "net/dz_packets.h"
 #include "net/group_packets.h"
 #include "net/fellowship_packets.h"

@@ -121,6 +121,8 @@ game::mechanics::LiveState GameConnection::live_state() const {
     // mount's SpeedRun is published separately; PhysicsObject::vf8 leaves its rider's SpeedRun at zero.
     const game::Spawn* player = world_.player();
     live.running = running_ && speed_run_ != 0.0f && player && player->mount_id == 0 && world_.eye_id == 0;
+    live.berserk = pstatus_.berserk;
+    live.regen_divisors = regen_divisors_;
     live.drunkenness = drunkenness_;
     live.owner_status = pstatus_.owner_status;
     live.player_id = world_.player_id;

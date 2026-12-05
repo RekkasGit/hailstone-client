@@ -380,6 +380,16 @@ void SoundEvents::update_spawn(std::uint32_t id, const game::Spawn& s, bool loca
         animation(s, action, local, local ? &me : nullptr, now_ms, st);
     st.action_seq = s.action_seq;
     st.seq_seen = true;
+    constexpr std::uint32_t timed_gasp_interval_ms = 2500;
+    if (s.animation_sound_until_ms && !s.is_corpse && s.race != 127 &&
+        net::GameConnection::now_ms() < s.animation_sound_until_ms &&
+        (!st.last_timed_gasp_ms || now_ms - st.last_timed_gasp_ms > timed_gasp_interval_ms)) {
+        const auto wave = audio_.spawn_sounds(s.race, s.gender)[game::SoundKind::Gasp2];
+        if (wave > 0 && rand_.between(1, 100) <= 20) {
+            play_at(s, wave, local, audio_.settings().individual[audio::SoundGroup::CreatureAmbient]);
+            st.last_timed_gasp_ms = now_ms;
+        }
+    }
     if (local) {
         update_local(s, me, now_ms, st);
         return;

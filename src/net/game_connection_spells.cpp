@@ -487,7 +487,7 @@ int GameConnection::spell_landing_slot(std::uint32_t spell, std::optional<std::u
         ctx.strings = &strings_;
         ctx.class_id = profile_->class_;
         ctx.level = pstatus_.level;
-        ctx.mana = static_cast<std::int32_t>(profile_->mana);
+        ctx.mana = static_cast<std::int32_t>(pstatus_.mana);
         ctx.now_ms = static_cast<std::uint32_t>(now_ms());
         ctx.pvp_rules = pvp_rules_;
         ctx.emu_stacking = emu_stacking_;
@@ -1265,6 +1265,42 @@ void GameConnection::spell_missile_hit(const game::Missile& missile) {
     handle_spell_action(action, now_ms(), false);
 }
 
+bool GameConnection::handle_spell_updates(const AppPacket& p) {
+    if (p.opcode == kOpSpellDefinitions) {
+        const auto batch = decode_spell_definitions(p);
+        if (!batch || batch->records.empty()) return true;
+        auto table = std::make_shared<game::SpellTable>(*spell_table_);
+        if (table->apply_definitions(batch->records)) {
+            spell_table_ = std::move(table);
+            invalidate_character();
+        }
+        return true;
+    }
+    if (p.opcode != kOpSpellbookReplacement) return false;
+    const auto replacement = decode_spellbook_replacement(p);
+    if (!replacement || !profile_) return true;
+    static_assert(game::kSpellBookSize == kSpellbookReplacementSlots);
+    spells_.book = replacement->book;
+    profile_->spell_book.assign(spells_.book.begin(), spells_.book.end());
+    system(9033);
+    constexpr std::uint32_t forget_matching_gems = 3;
+    for (std::size_t i = 0; i < game::kSpellGems; ++i) {
+        auto& gem = spells_.gems[i];
+        if (replacement->forget_mode == forget_matching_gems && replacement->forgotten_spell != gem.spell) continue;
+        if (const auto* spell = spell_table_->get(gem.spell)) spell_message(12496, {spell->name});
+        gem = {};
+        if (i < profile_->mem_spells.size()) profile_->mem_spells[i] = game::kNoSpell;
+    }
+    spells_.memorizing.reset();
+    spells_.scribing.reset();
+    spells_.memorize_last_tick = 0;
+    spells_.scribe_last_tick = 0;
+    book_swap_slot_ = -1;
+    set_mem_ = {};
+    invalidate_character();
+    return true;
+}
+
 void GameConnection::handle_spell(Op op, const AppPacket& p) {
     const std::uint32_t me = world_.player_id;
     const auto now = now_ms();
@@ -1582,7 +1618,7 @@ void GameConnection::land_spell_on_me(const Action& a, std::int64_t now) {
     ctx.strings = &strings_;
     ctx.class_id = profile_->class_;
     ctx.level = pstatus_.level;
-    ctx.mana = static_cast<std::int32_t>(profile_->mana);
+    ctx.mana = static_cast<std::int32_t>(pstatus_.mana);
     ctx.drunkenness = drunkenness_;
     ctx.velocity = velocity_;
     ctx.now_ms = static_cast<std::uint32_t>(now);

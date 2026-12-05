@@ -320,8 +320,9 @@ AppPacket encode(const Spawn& v) {
     w.le(v.temp_pet);
     w.le(v.pet_owner_id);
     w.le(v.find_bits);
-    for (auto x : {v.player_state, v.npc_tint_id, v.primary_tint, v.secondary_tint, v.weapon_tint1, v.weapon_tint2})
+    for (auto x : {v.player_state, v.npc_tint_id, v.primary_tint, v.secondary_tint})
         w.le(x);
+    for (auto column : v.weapon_animation_columns) w.le(column);
     auto texture = [&](const EquipTexture& t) {
         for (auto x : {t.material, t.unknown1, t.elite_material, t.hero_forge_model, t.material2}) w.le(x);
     };
@@ -420,9 +421,9 @@ std::optional<Spawn> decode_spawn(const AppPacket& p) {
         v.temp_pet = r.le<std::uint8_t>();
         v.pet_owner_id = r.le<std::uint32_t>();
         v.find_bits = r.le<std::uint8_t>();
-        for (std::uint32_t* x : {&v.player_state, &v.npc_tint_id, &v.primary_tint, &v.secondary_tint,
-                                 &v.weapon_tint1, &v.weapon_tint2})
+        for (std::uint32_t* x : {&v.player_state, &v.npc_tint_id, &v.primary_tint, &v.secondary_tint})
             *x = r.le<std::uint32_t>();
+        for (auto& column : v.weapon_animation_columns) column = r.le<std::int32_t>();
         auto texture = [&](EquipTexture& t) {
             for (std::uint32_t* x : {&t.material, &t.unknown1, &t.elite_material, &t.hero_forge_model, &t.material2})
                 *x = r.le<std::uint32_t>();
@@ -501,14 +502,33 @@ AppPacket encode(const SpawnPositionUpdate& v) {
     return make_packet(Op::ClientUpdate, std::move(w));
 }
 
+namespace {
+
+SpawnPositionUpdate read_spawn_position_update(ByteReader& r) {
+    SpawnPositionUpdate update;
+    update.spawn_id = r.le<std::uint16_t>();
+    update.vehicle_id = r.le<std::uint16_t>();
+    update.motion = read_update_position(r);
+    return update;
+}
+
+} // namespace
+
 std::optional<SpawnPositionUpdate> decode_spawn_position_update(const AppPacket& p) {
     if (p.data.size() < kSpawnPositionUpdateSize) return std::nullopt;
+    return decode_with(p, read_spawn_position_update);
+}
+
+std::optional<std::vector<SpawnPositionUpdate>> decode_spawn_position_batch(const AppPacket& p) {
     return decode_with(p, [](ByteReader& r) {
-        SpawnPositionUpdate v;
-        v.spawn_id = r.le<std::uint16_t>();
-        v.vehicle_id = r.le<std::uint16_t>();
-        v.motion = read_update_position(r);
-        return v;
+        const auto count = r.le<std::uint32_t>();
+        if (r.remaining() % kSpawnPositionUpdateSize != 0 || count != r.remaining() / kSpawnPositionUpdateSize ||
+            count > 4096)
+            throw std::out_of_range("invalid movement batch size");
+        std::vector<SpawnPositionUpdate> updates;
+        updates.reserve(count);
+        for (std::uint32_t i = 0; i < count; ++i) updates.push_back(read_spawn_position_update(r));
+        return updates;
     });
 }
 
@@ -1575,6 +1595,89 @@ AppPacket encode(const ZonePlayerToBind& v) {
     w.le<std::uint8_t>(1); // save items
     w.zeros(12);           // hp, mana, endurance
     return make_packet(Op::ZonePlayerToBind, std::move(w));
+}
+
+std::optional<std::vector<SpawnSpellVisual>> decode_spawn_spell_visuals(const AppPacket& p) {
+    constexpr std::size_t record_size = 8, max_records = 1024;
+    if (p.data.empty() || p.data.size() % record_size != 0 || p.data.size() > record_size * max_records ||
+        (p.opcode == kOpSpawnSpellVisual && p.data.size() != record_size)) return std::nullopt;
+    return decode_with(p, [](ByteReader& r) {
+        std::vector<SpawnSpellVisual> result;
+        result.reserve(r.remaining() / record_size);
+        while (!r.empty()) {
+            const auto spawn = r.le<std::uint32_t>();
+            const auto spell = r.le<std::uint32_t>();
+            result.push_back({spawn, spell});
+        }
+        return result;
+    });
+}
+
+std::optional<SpawnFlagUpdate> decode_spawn_flag_update(const AppPacket& p) {
+    // The flag follows the ID. Senders may include structure padding.
+    if (p.data.size() < 5 || p.data.size() > 8) return std::nullopt;
+    return decode_with(p, [](ByteReader& r) {
+        const auto id = r.le<std::uint32_t>();
+        return SpawnFlagUpdate{id, r.le<std::uint8_t>() != 0};
+    });
+}
+
+std::optional<SpawnValueUpdate> decode_spawn_value_update(const AppPacket& p) {
+    if (!exact(p, 8)) return std::nullopt;
+    return decode_with(p, [](ByteReader& r) {
+        const auto id = r.le<std::uint32_t>();
+        return SpawnValueUpdate{id, r.le<std::uint32_t>()};
+    });
+}
+
+std::optional<std::uint32_t> decode_pending_spawn_removal(const AppPacket& p) {
+    if (!exact(p, 4)) return std::nullopt;
+    return decode_with(p, [](ByteReader& r) { return r.le<std::uint32_t>(); });
+}
+
+std::optional<std::string> decode_remove_spawn_name(const AppPacket& p) {
+    if (p.data.empty() || p.data.size() > 64) return std::nullopt;
+    auto name = decode_with(p, [](ByteReader& r) { return r.cstring(); });
+    return name && !name->empty() ? std::move(name) : std::nullopt;
+}
+
+std::optional<SpawnRadiusUpdate> decode_spawn_radius_update(const AppPacket& p) {
+    if (!exact(p, 8)) return std::nullopt;
+    auto result = decode_with(p, [](ByteReader& r) {
+        const auto id = r.le<std::uint32_t>();
+        return SpawnRadiusUpdate{id, r.f32()};
+    });
+    if (!result || !std::isfinite(result->radius)) return std::nullopt;
+    return result;
+}
+
+std::optional<SpawnAppearanceValues> decode_spawn_appearance_values(const AppPacket& p) {
+    if (!exact(p, 12)) return std::nullopt;
+    return decode_with(p, [](ByteReader& r) {
+        SpawnAppearanceValues values;
+        values.spawn_id = r.le<std::uint32_t>();
+        values.first = r.le<std::uint32_t>();
+        values.second = r.le<std::uint32_t>();
+        return values;
+    });
+}
+
+std::optional<LocalAnimationCommand> decode_local_animation_command(const AppPacket& p) {
+    if (p.data.size() < 7 || p.data.size() > 8) return std::nullopt;
+    return decode_with(p, [](ByteReader& r) {
+        LocalAnimationCommand cmd;
+        cmd.spell_id = r.le<std::uint32_t>();
+        cmd.skill = r.le<std::uint8_t>();
+        cmd.item_type = r.le<std::uint8_t>();
+        cmd.range = r.le<std::uint8_t>();
+        return cmd;
+    });
+}
+
+AppPacket encode_local_animation_duration(std::uint32_t duration_ms) {
+    ByteWriter w;
+    w.le(duration_ms);
+    return AppPacket(kOpLocalAnimationDuration, w.take());
 }
 
 std::optional<ZonePlayerToBind> decode_zone_player_to_bind(const AppPacket& p) {

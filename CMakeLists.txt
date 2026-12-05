@@ -212,6 +212,7 @@ add_library(hailstone_engine STATIC
   src/net/game_connection_cast.cpp
   src/net/game_connection_spell_book.cpp
   src/net/game_connection_vehicle.cpp
+  src/net/game_connection_directed_motion.cpp
   src/net/game_connection_items.cpp
   src/net/game_connection_augments.cpp
   src/net/game_connection_evolving.cpp
@@ -327,6 +328,7 @@ add_library(hailstone_engine STATIC
   src/net/opcodes.cpp
   src/net/world_packets.cpp
   src/net/zone_packets.cpp
+  src/net/directed_motion_packets.cpp
   src/core/game_dir.cpp
   src/core/asset_folder.cpp
   src/core/asset_folder_choice.cpp
@@ -506,6 +508,7 @@ add_library(hailstone_engine STATIC
   src/game/zone_lines.cpp
   src/game/zone_exits.cpp
   src/game/world_state.cpp
+  src/game/directed_motion.cpp
   src/game/useful_npcs.cpp
   src/game/path_trail.cpp
   src/game/boats.cpp
