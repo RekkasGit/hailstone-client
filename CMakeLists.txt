@@ -434,6 +434,7 @@ add_library(hailstone_engine STATIC
   src/assets/texture_overrides.cpp
   src/assets/gltf_mesh.cpp
   src/assets/ground_refine.cpp
+  src/assets/mesh_tangents.cpp
   src/assets/model_overrides.cpp
   src/assets/object_animation.cpp
   src/assets/sky.cpp
@@ -1339,6 +1340,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/flora_test.cpp
     tests/flora_growth_test.cpp
     tests/ground_refine_test.cpp
+    tests/mesh_tangents_test.cpp
     tests/zone_flora_test.cpp
     tests/client_info_commands_test.cpp
     tests/gameplay_commands_test.cpp

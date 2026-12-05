@@ -216,7 +216,7 @@ bool GameConnection::switch_in_reach(const game::Door& d, const game::Spawn* eye
 
 bool GameConnection::use_switch(std::uint8_t door_id, std::uint32_t user, float actor_radius, std::int32_t key,
                                 std::int32_t skill, std::optional<glm::vec3> hit) {
-    if (state_ != ConnectionState::InZone) return false;
+    if (!in_zone_before_exit()) return false;
     const game::Door* d = door(door_id);
     if (!d) return false;
     const auto actor = world_.spawns.find(user);
@@ -248,7 +248,7 @@ void GameConnection::set_door_state_now(std::uint8_t door_id, std::uint8_t state
 }
 
 bool GameConnection::click_object(std::uint32_t drop_id) {
-    if (state_ != ConnectionState::InZone) return false;
+    if (!in_zone_before_exit()) return false;
     auto it = std::find_if(ground_objects_.begin(), ground_objects_.end(),
                            [&](const game::GroundObject& o) { return o.drop_id == drop_id; });
     if (it == ground_objects_.end()) return false;
@@ -309,7 +309,7 @@ bool no_ground(const Item& item) { // ItemBase_IsNoGround (the bag's contents to
 } // namespace
 
 bool GameConnection::request_drop_cursor() {
-    if (state_ != ConnectionState::InZone) return false;
+    if (!in_zone_before_exit()) return false;
     const Item* item = inventory_.cursor();
     if (!item) return false;
     if (refuse_kept(item, "drop")) return false; // Hailstone: a kept item stays on the cursor (game/kept_items.h)
@@ -341,7 +341,7 @@ std::string GameConnection::drop_confirm_text() const {
 }
 
 bool GameConnection::drop_cursor_on_ground(bool announce) {
-    if (state_ != ConnectionState::InZone) return false;
+    if (!in_zone_before_exit()) return false;
     const Item* item = inventory_.cursor();
     if (refuse_kept(item, "drop")) return false;
     game::DropInput in;

@@ -8,6 +8,7 @@
 #include "app/qol_policy.h"
 #include "app/frame_pace.h"
 #include "app/ui_refresh_option.h"
+#include "assets/mesh_tangents.h"
 #include "audio/individual_sounds.h"
 #include "core/ascii_case.h"
 #include "core/extensions.h"
@@ -983,6 +984,9 @@ void ClientApp::apply_settings() {
         assets::texture_folder_setting(config_.get_string("display.texture_folder", ""), platform::textures_dir());
     if (textures != assets::texture_overrides().folder() || !settings_applied_) assets::texture_overrides().set_folder(textures);
     assets::texture_overrides().set_material_maps(config_.get_bool("display.material_maps", true));
+    // display.mesh_tangents: the normal maps on the meshes' own tangents (assets/mesh_tangents.h), or off the per-pixel
+    // frame as before; zones loaded after the change.
+    assets::set_mesh_tangents_enabled(config_.get_bool("display.mesh_tangents", true));
     // The built-in extensions' settings (core/extensions.h, docs/extensions.md); before any zone loads with them.
     extensions::configure(config_);
     pc_names_ = config_.get_bool("display.pc_names", true);

@@ -415,7 +415,7 @@ public:
     bool zone_reentry() const { return state_ == ConnectionState::EnteringWorld && zone_reentry_; }
     // In a zone, the camp's 30 s included (the player is still there): what the plugins see as in_zone.
     bool in_zone() const { return state_ == ConnectionState::InZone || state_ == ConnectionState::Camping; }
-    // Actions that remain available during the countdown stop when the zone exit starts.
+    // The camp countdown is still in the zone. Actions that can run while seated stop when logout starts.
     bool in_zone_before_exit() const { return in_zone() && zone_exit_ == ZoneExit::None; }
     const std::string& error() const { return error_; }
     // Where a finished camp goes (the camp kind at 0xdd2664: 0 character select, 1 the desktop, 2 the server list), once the
@@ -965,6 +965,8 @@ public:
         bool operator==(const ActorRef&) const = default;
     };
     std::uint64_t interaction_context() const;
+    // Tracks the current actors through the camp countdown and cancellation for active windows and visible Find.
+    std::uint64_t zone_action_context() const;
     std::optional<ActorRef> captureActorRef(std::uint32_t id) const;
     bool matches(const ActorRef& actor) const;
     void find_target(const std::string& name = {});
@@ -1157,8 +1159,15 @@ public:
     static constexpr std::uint32_t kAutoEatLevel = 3000; // this client's threshold (the original's is not decoded)
     bool consume(const ItemSlot& slot, bool automatic = false);
 
-    // ---- dyes (OP_Dye): sends the armour tints; the server answers with the wear changes.
-    void dye_armor(const std::array<std::uint32_t, 9>& tints);
+    // ---- dyes (OP_Dye): the values to change, in visible armor slot order.
+    using ArmorDye = std::array<std::optional<std::uint32_t>, game::kSlotFeet + 1>;
+    struct ArmorDyeSlot {
+        const Item* item;
+        std::uint32_t saved_rgb;
+    };
+    std::optional<ArmorDyeSlot> armor_dye_slot(std::size_t slot) const;
+    bool armor_dye_pending() const;
+    bool dye_armor(const ArmorDye& colors);
     // How many Vials of Prismatic Dye the possessions hold.
     std::uint32_t prismatic_dye_count() const;
 
@@ -2958,7 +2967,6 @@ public:
         game::TrackList list;
     };
     const Tracking& tracking() const { return tracking_; }
-    std::uint64_t tracking_context() const;
     bool tracking_admitted() const;
     // CTrackingWnd::AboutToShow: Activate (the list cleared, the controls), then OP_Track.
     void open_tracking(bool skill_admitted = false);
@@ -3675,6 +3683,11 @@ private:
     std::string character_;
 
     std::optional<PlayerProfile> profile_;
+    struct PendingArmorDye {
+        ArmorDye colors;
+        std::int64_t expires_ms;
+    };
+    std::optional<PendingArmorDye> pending_armor_dye_;
     std::optional<NewZone> new_zone_;
     std::optional<TimeOfDay> time_;
     std::chrono::steady_clock::time_point time_received_{};
@@ -3919,7 +3932,7 @@ private:
         ConnectionState state = ConnectionState::Idle;
         bool dead = false;
     };
-    mutable InteractionContext interaction_, tracking_interaction_;
+    mutable InteractionContext interaction_, zone_action_interaction_;
     std::uint64_t context_for(InteractionContext& context, ConnectionState state) const;
     void invalidate_interaction_context();
     std::optional<ActorRef> capture_actor_ref(std::uint32_t id, std::uint64_t context) const;

@@ -1282,7 +1282,7 @@ send a request. `OpenTask` changes the journal selection and visibility, not tas
 | ItemJob | () → done, total, mode, where \| nil | The running item job | — |
 | StopItemJob | () → — | Stop it | actions |
 | ItemPreview | () → {open, show, name, onPlayer, serial} \| nil | Object preview window state | — |
-| ItemPreviewImage | (w, h [, "marketplace"]) → tex\|nil | The preview's 3D view for this frame | — |
+| ItemPreviewImage | (w, h [, view]) → tex\|nil | The preview's 3D view for this frame. Use `"marketplace"` or `"armor_dye"` for those windows. | — |
 | ItemPreviewControl | (what [, x [, y [, view]]]) → — | "rotate", "pan", "zoom" or "reset" the preview camera | — |
 
 #### Parcels (lua_ui.cpp)
