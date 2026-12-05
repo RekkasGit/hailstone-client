@@ -27,6 +27,8 @@
 #include "app/progress_ui.h"
 #include "app/market_ui.h"
 #include "app/client_app.h"
+#include "app/chat_bubble_feed.h"
+#include "app/chat_bubble_renderer.h"
 #include "app/close_camp.h"
 #include "app/login_token_session.h"
 #include "app/input_script.h"
@@ -157,6 +159,8 @@
 #include "app/world_objects.h"
 #include "app/zone_move_world.h"
 #include "app/group_ui.h"
+#include "app/soulmark_ui.h"
+#include "app/staff_petition_window.h"
 #include "app/social_ui.h"
 #include "app/sound_events.h"
 #include "app/actor_emitters.h"
@@ -1164,6 +1168,10 @@ private:
     void load_precipitation();
     // One frame of the falling drops and flakes (game/precipitation.h): after weather_.update.
     void update_precipitation(float dt, float sky_hour);
+    void update_zone_environment();
+    void update_zone_environment_emitters();
+    void set_zone_sky_model(std::uint8_t sky);
+    void update_zone_post_effects(double now);
     // The scene behind character select and creation (app/client_app_pregame.cpp): CEverQuest::StartNetworkGame's
     // zone 190 (clz) with the model player (the local player of GameState 1 / 2) at 0, 0 on the floor, noon, and the
     // EQCamera_User of game/char_select_camera.h. update_pre_game loads it, keeps the model on the character selected
@@ -1183,6 +1191,7 @@ private:
     // The missiles in flight (game/missiles.h): the server's new ones launched (their source's attack animation,
     // its length the delay), stepped, and handed to the world objects to draw. Once a frame in game.
     void update_missiles();
+    void update_local_animation();
     void apply_missile_particle_cues();
     // The spell bolts' clock (app/spell_bolts.h), in seconds.
     static double bolt_clock() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
@@ -1234,6 +1243,10 @@ private:
     std::optional<float> grounding_floor(const glm::vec3& p) const;
     void draw_nameplates(const render::FrameInfo& frame, const glm::mat4& view_proj, const glm::mat4& scene_view_proj,
                          VkExtent2D extent, float far_plane, float dt, double seconds);
+    glm::vec3 actor_nameplate_head(const game::Spawn& spawn, glm::vec3 base) const;
+    void receive_chat_bubble(const net::ChatEvent& event);
+    void draw_chat_bubbles(const glm::mat4& view_proj, Clock::time_point now);
+    void clear_chat_bubbles();
     // The 3D target indicator (app/target_ring.cpp, game/target_indicator.h): the ring at the target's feet, drawn
     // over the scene's depth (render/target_ring_renderer.h), so in the scene after begin_translucent (the classic
     // lighting, which has no other use for the copy, takes it when target_ring_shown).
@@ -1523,7 +1536,7 @@ private:
     // Mouse picking as the original does it (game/picking.h, game/clicks.h):
     // the actor under a window point, from last frame's camera.
     struct PickTarget {
-        enum class Kind : std::uint8_t { None, Spawn, Door, Object, Placed, Ladder };
+        enum class Kind : std::uint8_t { None, Spawn, Door, Object, Placed, Ladder, SceneLadder };
         Kind kind = Kind::None;
         std::uint32_t id = 0; // Ladder: the index in zone_ladders_
         glm::vec3 point{0.0f};
@@ -1596,6 +1609,16 @@ private:
     // Declared after vk_, so it is destroyed before the Vulkan device it holds objects of: draw_nameplates makes it at its
     // first use.
     std::unique_ptr<NameplateLayer> plate_layer_; // draw_nameplates, made at its first use
+    ChatBubbleFeed chat_bubbles_;
+    ChatBubbleRenderer chat_bubble_renderer_;
+    struct ChatBubbleSight {
+        std::uint64_t incarnation = 0, checked_ms = 0;
+        std::uint32_t revision = 0;
+        glm::vec3 camera{0.0f}, head{0.0f};
+        bool visible = false;
+    };
+    std::array<ChatBubbleSight, ChatBubbleFeed::capacity> chat_bubble_sight_{};
+    bool chat_bubble_press_ = false;
     // The scene's draws recorded on the worker threads (render/scene_recorder.h; display.parallel_record), made in
     // run(); after vk_, so it goes before the device.
     std::unique_ptr<render::SceneRecorder> scene_recorder_;
@@ -1878,6 +1901,9 @@ private:
     int melee_test_phase_ = 0;                   // --melee-test
     Clock::time_point melee_test_at_{}, melee_test_fight_{};
     GroupUi group_ui_;                  // group window, invitation, pet window (app/group_ui.h)
+    StaffPetitionWindow staff_petition_window_;
+    SoulmarkUi soulmark_ui_;
+    bool staff_petition_open_ = false;
     SocialUi social_ui_;                // guild, raid and friends windows (app/social_ui.h)
     Clock::time_point items_since_{};   // --show-items timer
     glm::vec2 right_down_pos_{0.0f};    // where the right button went down (the right click's place)
@@ -1914,6 +1940,7 @@ private:
     // The plugins' world frame (their hooks, on this thread); true when they left batches to record.
     bool record_world_geometry(const glm::mat4& view_projection);
     void record_world_geometry_batches(const render::FrameInfo& frame, const glm::mat4& view_projection); // a lane's job
+    void record_spline_lines(const render::FrameInfo& frame, const glm::mat4& view_projection);
     void report_world_geometry(); // after rec.flush
     std::uint64_t world_record_frame_ = 0;
     std::vector<std::pair<std::size_t, std::uint32_t>> world_recorded_; // batch index, vertices recorded
@@ -2022,6 +2049,12 @@ private:
     bool particle_offscreen_hold_ = true;
     std::optional<glm::mat4> emitter_view_proj_;
     game::Weather weather_;                                 // OP_Weather played out (game/weather.h)
+    std::optional<net::ZoneEnvironmentOverrides> environment_overrides_applied_;
+    struct ActiveZonePostEffect {
+        net::ZonePostEffect update;
+        double received = 0.0;
+    };
+    std::array<ActiveZonePostEffect, net::kZonePostEffectCount> zone_post_effects_;
     bool weather_flash_ = false; // a lightning strike in this frame's weather steps (the scene fog's flash)
     render::WeatherLook weather_look_;                      // its wet ground, snow and storm light
     render::HazeBlend haze_blend_;                          // the modern haze, eased between places (zone-in resets)

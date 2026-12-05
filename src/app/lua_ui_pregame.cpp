@@ -1367,6 +1367,7 @@ int ServerSelectDo(lua_State* L) {
 template <class Out>
 void emit_char_select(Out& o, const UiHost& h, const ui::CharacterSelectView& v) {
     o.boolean("busy", v.busy);
+    o.boolean("canCreate", v.can_create);
     emit_status(o, v.status);
     o.str("world", v.server_name);
     o.str("server", h.login_server);
@@ -1426,8 +1427,9 @@ int CharacterSelectDo(lua_State* L) {
             ok = i >= 0 && i < static_cast<int>(v.characters.size());
             if (ok) v.selected = i;
             if (ok && what == "enter") action = A::EnterWorld;
-        } else if (what == "create") action = A::Create;
-        else if (what == "delete") {
+        } else if (what == "create") {
+            if (v.can_create) action = A::Create;
+        } else if (what == "delete") {
             // Deleting is permanent, so the client owns the question. The shipped packs' own code asks first in its
             // own look (ui/*/charselect.lua) and takes this as its answer; any other caller (a script or plugin window
             // under a shipped pack, any code of an interface Hailstone does not ship) gets the client's own window

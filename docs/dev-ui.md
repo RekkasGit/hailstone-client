@@ -68,12 +68,33 @@ while (window.poll_events()) {
 
 ### Modern chat tabs
 
+Open **EQ → UI Managers → Chat Window Manager**, choose it by right-clicking a chat tab or the chat output, or enter
+`/chatmanager`.
+The cards show the open frames and the tabs in each frame. Select a frame to manage its name, tab-label size,
+position lock, and tabs. Select a tab to edit its incoming filters, formatting, appearance, and placement.
+**Filters** shows what the selected tab receives and what is available to move into it. Adding a message type
+moves that route to the selected tab. Removing it sends the route back to Main Chat. **Chat-wide settings** holds
+tell windows and the `/filter name` list shared by all characters. Set melee or spell hit reports in bulk, or
+expand **Individual hit modes…** to set each report type.
+
+**Formatting** offers an opt-in player level, abbreviated or full class label, class-colored names, local name
+mentions, channel labels, and timestamp formats and color. It starts with the existing chat format. The preview
+uses sample messages and **Try compact format** applies its settings to the selected tab immediately. Player details
+use the current local character, live player spawns, and available roster data. An unknown speaker keeps their
+ordinary name and color. Reformatting uses the message's structured fields where available. Incoming routing and
+shared text filters use the original message.
+
+The editor's Lua window requests the native settings snapshot by revision only while shown. It reuses the native
+records and refreshes its filter and preview lists only when their inputs change. The HUD can keep the editor
+between updates. The actual chat rendering uses the standard path until a tab enables an optional format.
+
 After changing zones, routine Lua and compiled plug-in lifecycle notices appear in a gold **Client System Messages [n]** row in the window that receives those system messages. Select the row to expand it, and select it again to collapse it. The initial entry after signing in shows the notices individually. Only stops that a restart cancels go in the row: a script or plug-in the new zone stops and nothing starts again shows its stop notice as a line of its own. Server messages, add-on errors, and manual command responses still appear individually. Add-ons can post groups with their own titles through the Lua module or compiled plug-in SDK.
 
-Right-click any tab or the chat output for the chat menu: create, rename and close tabs and windows, detach, move
-or reorder a tab, and combine windows into the one you clicked. **Switch Tab** lists that window's tabs, **Chat
-Windows** every window's IDs and tabs. The menu also has the tab's scrollbar and highlight settings, chat routing and
-the **Window** layout menu. An overflow button lists all tabs when the strip fills.
+Right-click any tab or the chat output for the shortcut menu when the interface draws the Chat Window Manager. It
+offers the manager, the **Window** layout menu, **Always Chat Here**, reply and tell shortcuts, **Channel**,
+**Language**, unread highlight and color, **Use Tell Windows**, and actions to clear or close chat. Use the manager
+to create, rename, detach, move, reorder, and combine tabs and windows or change routing, hit modes, and appearance.
+An overflow button lists all tabs when the strip fills.
 
 Moving a tab keeps its filters, output and scroll position. Background tabs flash in their colour every half second
 for five seconds, then stay highlighted until selected. Later messages to a tab that is already highlighted do
@@ -87,13 +108,12 @@ Any active UI pack replacement for `Chat1` through `Chat32` suppresses the built
 in the remaining frames when moves or combines leave frame 1 empty. The fallback is available when the pack
 provides no chat, and `ui.cpp_windows=1` can show it alongside the pack for debugging.
 
-The menu's first rows are the original's, in its order (Window, Scrollbar, New Chat Window, Rename Window, Always
-Chat Here, the tell menus, Filters, Channel, Language, Hit Modes); the tab rows, highlight settings, Font Size, Font,
-Tab Font Size, Use Tell Windows and Timestamps are Hailstone's and follow. **Tab Font Size** sets the size of the
-window's tab names, or of its name when it has one tab: 10 to 30 px in the UI font's face, 13 by default. It is the
-window's, not a tab's, saved per character with the Modern layout and in layout profiles (`chat.tabFont.<window>`), as
-the chat windows themselves are, and a detached tab's new window starts with it. The strip grows to fit sizes above 16 px. Font Size and Font still set the chat text. Rename Window renames the frame, Rename Tab the chat window it
-shows; both take 15 characters, as the original's. Checked: CChatWindowManager::InitContextMenu @0x6513c0.
+The full `hs.ChatMenu` and interfaces without the manager offer the original menu rows in their stock order, followed
+by Hailstone's tab and appearance actions. **Tab label size** in the manager (the full menu's **Tab Font Size**) sets
+the frame's tab names, or its name when it has one tab. It ranges from 10 to 30 px in the UI font's face, with 13 by
+default. The frame saves the size per character with the Modern layout and in layout profiles (`chat.tabFont.<window>`).
+A detached tab's new window starts with that setting. The strip grows to fit sizes above 16 px. Font Size and Font set
+the chat text. Window and tab names each take 15 characters, as in CChatWindowManager::InitContextMenu @0x6513c0.
 
 The output's text can be selected with the mouse and copied, a Hailstone addition (`ui/modern/lib/textselect.lua`):
 drag to select, double-click for a word, triple-click for the line, Shift+click to extend. A plain click clears it;
@@ -108,6 +128,27 @@ Tabs are kept in the character's `UI.ini` `[ChatManager]` beside the original's 
 frame, 1..32), `_TabOrder`, `_Highlight` and `_HighlightColor` per chat window, and `ChatGroup<g>_Selected` and
 `_Name` per frame. An older file (`ChatWindow<n>_Dock` and `_Up`) loads as it was: a docked window becomes a tab of
 its host's frame, the tab that was up selected. Tell tabs are not saved, as in the original.
+
+#### Chat bubbles
+
+Open **Chat Window Manager → Chat-wide settings → Chat bubbles** in Modern. The character's setting starts off,
+and the preview works while it is off. **Appearance** controls presets, size, width, background and text colors,
+opacity, channel or class coloring, speaker names, level and class badges, and tails. When first enabled, bubbles
+show Say from your character and nearby players. Use **Sources → NPC Say dialogue** to also show nearby NPC speech
+sent as Say, including regular scripted dialogue. Pets have their own source toggle.
+
+**Behavior** controls one-line truncation, wrapping, hover or click to expand, the maximum lines, height,
+message duration, fade, and replacing or stacking two messages from one speaker. Long messages start on one line
+with an ellipsis and expand to a maximum of four lines by default. The wrapped line limit ranges from two to six.
+**Visibility** sets range, screen count, overlap handling, line of sight from the camera, and whether combat hides
+bubbles. The screen limit starts at four, ranges from one to ten, and favors nearby speakers. First-person view
+has no visible model for your own speech. Sample scenes in the settings can demonstrate long or busy chat, combat,
+and an obstructed speaker. **Replay messages** previews the timing.
+
+The character's `UI.ini` saves these settings in `[ChatBubbles]`. The world renderer takes live speech after
+message hooks and shared text filters. It uses the current zone's spawn identity and discards speech on zone exit.
+Nameplate switches remain independent. Named NPCs follow the same level and class policy as nameplates. Chat tabs,
+logs, and message routing keep their existing behavior.
 
 ### Extended chat channels
 
@@ -586,6 +627,7 @@ Each entry names the window and what is particular to it; the `hs.*` calls behin
 #### HUD windows
 
 - **PlayerWindow**: level badge, health / mana / endurance, experience and AA experience, and the spell being cast (the game's CastingWindow). While auto attack is on: a pulsing red ring (`T.Panel`'s `glowWidth`), a red wash and a red level badge.
+  The player HUD shows a parcel icon when deliveries are waiting and a warning icon when the parcel limit is exceeded. Hover the icon to read its status. A text indicator appears when the icon art is unavailable.
   In the Modern frame's right-click menu, **Mana readout** and **Endurance readout** each offer **None** (the default), **Percentage**, **Value** (current / maximum), and **Both**. The choices are saved separately in the Modern pack settings (`player.manaReadout` and `player.enduranceReadout`). Hovering either bar still shows its current and maximum values.
   The Modern frame's right-click menu opens **Cast Frame Settings** in Unit Frame Manager. Under **Cast → Cast progress → Visibility**, **Show cast bar** set to **Always** keeps the empty bar visible between casts. **Show pulsing bard songs** keeps the song name and **Pulsing** visible after the initial cast and while the bard keeps singing. Both are Hailstone extensions: RoF2's CastingWindow shows only during the cast itself. These settings apply whether Cast is attached to Player or has its own window. The former Player menu's choices (`player.alwaysShowCastBar`, `player.showPulsingSongs`) are Cast's defaults: **Show cast bar** starts at **Always** while the first is on, and **Show pulsing bard songs** follows the second, until either is set under Cast. **Stock** shows the bar only while a spell is cast, as **Casting** does.
 
@@ -616,12 +658,12 @@ Each entry names the window and what is particular to it; the `hs.*` calls behin
 - **Chat windows**: tabs, the channel chip, the chat menu.
   - A button at the strip's right end folds the window into its tab strip.
   - Always Chat Here (`hs.ChatSetAlwaysHere`, `hs.ChatInfo`'s fifth value) picks the window Enter and '/' start a line in; the main window by default.
-  - Right-click a chat window and open **Font** to draw that tab in a face of its own: **Same as UI** (the default,
-    the UI font's face), or any family of the UI font list, Hailstone's Roboto among them. Font Size still picks the
-    size (`/chatfontsize`), and the bold sizes (5, 6 and 10) use the face's bold file when it has one. Each tab keeps
-    its own (`ChatWindow<n>_FontFace` in the character's UI ini, `hs.ChatFontFace` / `hs.ChatSetFontFace`); a face
-    the system no longer has draws in the UI's.
-  - Right-click a chat window and open **Timestamps** to choose **Off**, 12-hour with seconds (`[09:07:43 PM]`),
+  - In the Chat Window Manager, select a tab and open **Appearance** to set its font face and text size. **UI default**
+    uses the UI's font face. Other options come from the UI font list, including Hailstone's Roboto. Set the active
+    tab's size with `/chatfontsize`. Bold sizes (5, 6 and 10) use the face's bold file when available. A saved font
+    face (`ChatWindow<n>_FontFace` in the character's UI ini, `hs.ChatFontFace` / `hs.ChatSetFontFace`) that is missing
+    from the system falls back to the UI's face.
+  - Under **Formatting**, use **Timestamps** to choose **Off**, 12-hour with seconds (`[09:07:43 PM]`),
     24-hour without seconds (`[21:07]`), or 24-hour with seconds (`[21:07:43]`) for that tab. Each tab keeps its
     own (`ChatWindow<n>_Timestamps` in the character's UI ini, `hs.ChatTimestamps` / `hs.ChatSetTimestamps`), and it
     applies to the tab's existing lines too, using each line's local arrival time. Off is the default.
@@ -1264,6 +1306,9 @@ A pre-world window answers `StockWindow::pre_game()`.
 #### `lua_ui_pregame.cpp`
 
 Hailstone's own login, server select, character select and creation screens, drawn by each pack (`ui/<pack>/login.lua`, `serverselect.lua`, `charselect.lua`, `charcreate.lua`) from `hs.LoginScreen()`, `hs.ServerSelect()`, `hs.CharacterSelect()` and `hs.CharacterCreate()` (`ui::LoginView`, `ServerSelectView`, `CharacterSelectView`, `CharacterCreateView`). Each is nil while another screen shows; creation's also while customization is up.
+
+`hs.CharacterSelect().canCreate` reflects whether the roster has room under the server's advertised character limit.
+`hs.CharacterSelectDo("create")` returns false when all slots are full.
 
 - **Revisions**: the first three views carry `view.revision`. Passing it back gives `true` while nothing changed, so a window keeps its table; a script that writes into its held view must read the whole view next frame.
 - **Actions** (`hs.LoginSet`, `hs.LoginDo`, `hs.ServerSelectDo`, `hs.CharacterSelectDo`, `hs.CharacterCreateDo`; lists 1-based; the file's comments list them) do what the ImGui screens do. The login view has `view.version` (`build_version()`, shown at the foot) and the updater's `view.update` with `"updateDownload"`, `"updateRestart"`, `"updateSkip"` and `"updateNotes"` (docs/updater.md).

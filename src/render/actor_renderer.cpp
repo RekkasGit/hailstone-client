@@ -1796,6 +1796,8 @@ void ActorRenderer::prepare_spawns(const FrameInfo& frame, const glm::vec3& came
         in.attacking = player_motion_.attacking;
         in.owner_id = s.pet_owner_id;
         in.first_person = is_player && player_motion_.first_person;
+        in.suppress_fidgets = s.suppress_fidgets;
+        in.weapon_animation_column = s.weapon_animation_columns[0];
         if (!new_style) in.follow_up = layers.follow_up;
         in.colliding_type = is_player && player_motion_.valid ? player_motion_.colliding_type : s.colliding_type;
         // 0x4afc90's flags: +0x129 (UseLuclinElementals) and the animation set's +0x34, which
@@ -1861,7 +1863,7 @@ void ActorRenderer::prepare_spawns(const FrameInfo& frame, const glm::vec3& came
         } else if (s.action_seq != st.action_seq) {
             st.action_seq = s.action_seq;
             game::ActionGate gate{s.class_id, in.stand_state, game::holds_instrument(s)};
-            game::NewStyleTrackInput track_in{s.player_state, st.anim.anim, -1, mount != nullptr};
+            game::NewStyleTrackInput track_in{s.player_state, st.anim.anim, in.weapon_animation_column, mount != nullptr};
             std::uint8_t playing = s.action;
             std::uint8_t normalized = s.action;
             bool stand_request = false;

@@ -811,6 +811,13 @@ void ActionsUi::update(net::GameConnection& conn, const mech::Character* ch, con
     if (cleared.hide) state_.hidden = false;
     if (cleared.sneak) state_.sneaking = false;
     while (auto p = conn.poll_ability_packet()) {
+        if (p->opcode == net::kOpAbilityReuseTimer) {
+            if (const auto reuse = net::decode_skill_reuse_update(*p)) {
+                state_.timers.apply_reuse_update(reuse->skill, reuse->seconds * 1000u,
+                    static_cast<std::uint32_t>(net::GameConnection::now_ms()));
+            }
+            continue;
+        }
         auto op = net::from_wire(p->opcode);
         if (op == net::Op::SpawnAppearance) {
             auto a = net::decode_spawn_appearance(*p);

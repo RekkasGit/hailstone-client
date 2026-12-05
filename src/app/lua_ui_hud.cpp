@@ -263,10 +263,16 @@ public:
             bool on = m && (role == 1 ? m->main_tank : role == 2 ? m->main_assist : m->puller);
             out.shown = on;
             out.tooltip = on ? role_name(role) : "";
-        } else if (id == "PW_NewMailIcon" || id == "PW_ParcelsIcon" || id == "PW_ParcelsOverLimitIcon" ||
+        } else if (id == "PW_ParcelsIcon") {
+            out.shown = c.parcel_status() == net::ParcelStatus::Waiting;
+            out.tooltip = "Parcels waiting";
+        } else if (id == "PW_ParcelsOverLimitIcon") {
+            out.shown = c.parcel_status() == net::ParcelStatus::OverLimit;
+            out.tooltip = "Parcel limit exceeded";
+        } else if (id == "PW_NewMailIcon" ||
                    id == "PW_VoiceVolume" || id == "PW_AggroPctPlayerLabel" || id == "PW_AggroPctSecondaryLabel" ||
                    id == "PW_AggroNameSecondaryLabel") {
-            out.shown = false; // no mail, parcels, voice chat or aggro meter on this client (docs/unknowns.md)
+            out.shown = false; // no mail, voice chat or aggro meter on this client (docs/unknowns.md)
         } else if (id.starts_with("A_AttackIndicatorAnim")) {
             // CPlayerWnd::Draw: drawn while auto attack is on, tinted 0xFFFFvv vv with v pulsing 0..254 every 250 ms.
             out.shown = c.auto_attack();

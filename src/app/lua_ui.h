@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "app/bug_report.h"
+#include "app/chat_bubbles_settings.h"
 #include "app/server_management_view.h"
 #include "game/ability_book.h"
 #include "game/appearance.h"
@@ -165,6 +166,7 @@ struct UiHost {
     std::function<void()> toggle_spell_book;
     const GameDir* game = nullptr;          // eqclient.ini (the chat colours)
     ui::ChatView* chat = nullptr;           // the client's chat lines (one main chat window)
+    ChatBubbleSettings chat_bubble_settings;
     std::function<void(const std::string& line)> submit_chat;    // a typed line (CEverQuest::InterpretCmd)
     std::function<void(const game::ItemLink& link)> click_link;  // an item link clicked in chat
     float heading = 0.0f;                   // the player's heading, 0..512 (the compass and the map)
@@ -415,6 +417,8 @@ struct UiHost {
     std::function<void(int tip)> activate_tip;
     // A window's Activate on another stock window (the inventory's Face button: CPlayerCustomizationWnd).
     std::function<void(std::string_view screen)> show_window;
+    // Whether the active interface asked to present this screen in a recent UI frame.
+    std::function<bool(std::string_view screen)> window_presented;
     // The layout copy window (app/lua_ui_layout.cpp, UiApi's __CopyLayout): the layouts there are to copy
     // (a UI ini and the resolution its keys are stored for: "1280x1024", "Windowed"), and the copy, which answers
     // the eqstr of a refusal and its arguments (none: copied).

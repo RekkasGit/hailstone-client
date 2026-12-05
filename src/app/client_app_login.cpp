@@ -625,6 +625,7 @@ void ClientApp::make_effect_renderers() {
 }
 
 void ClientApp::back_to_login(std::string message, bool is_error) {
+    if (!is_error && screen_ == Screen::Characters && conn_) conn_->quit_character_select();
     const bool was_token = token_login_active_;
     token_login_active_ = false;
     core::wipe(opts_.login_launch.ticket);
@@ -889,6 +890,13 @@ void ClientApp::start_game(const net::WorldTicket& ticket) {
     // The add-on policy is decided against the rules this world session's zone-in brings, never the cached ones.
     addon_admission_.reset();
     net::ConnectionOptions copts;
+    copts.zone_audio_settings = [this] {
+        const auto settings = audio_ ? audio_->settings() : audio::load_audio_settings(config_);
+        return net::ZoneAudioSettings{settings.environment, settings.combat_music,
+                                      static_cast<std::uint32_t>(std::clamp(settings.realism, 0, 100)),
+                                      static_cast<std::uint32_t>(std::clamp(settings.music, 0, 100)),
+                                      static_cast<std::uint32_t>(std::clamp(settings.effects, 0, 100))};
+    };
     if (automation_) {
         copts.hooks = &automation_->hooks();
         copts.plugins = automation_->extensions(); // the plugins' server extensions (sdk/hailstone_plugin.h, ABI 2)
@@ -1027,6 +1035,7 @@ void ClientApp::window_close_request() {
         close_camp_.camped(); // a zone change that ends this camp camps again (app/close_camp.h)
         return;
     }
+    if ((screen_ == Screen::Characters || screen_ == Screen::Create) && conn_) conn_->quit_character_select();
     log::info("window close request: quitting");
     quit_ = true;
 }
@@ -1112,6 +1121,9 @@ void ClientApp::show_zone_client_messages(bool collapse) {
 void ClientApp::update_connection() {
     if (!conn_) return;
     if (window_.input().user_activity) conn_->note_user_activity();
+    const bool bubbles_on = ui_host_.chat_bubble_settings.options().enabled && screen_ == Screen::InGame;
+    conn_->set_chat_speech_enabled(bubbles_on);
+    if (!bubbles_on && !chat_bubbles_.empty()) clear_chat_bubbles();
     conn_->update();
     // A new hailstone.cfg may change which of the server's assets folder counts ([assets] player).
     bool assets_ruled = false;
@@ -1155,6 +1167,7 @@ void ClientApp::update_connection() {
     if (state != conn_->state()) player_ready_ = false;
     switch (state) {
     case S::CharacterSelect: {
+        char_view_.can_create = conn_->has_character_slot();
         // The rows are built again when the list or a character's classes change, not each frame.
         if (conn_->characters_serial() != characters_listed_serial_) {
             characters_listed_serial_ = conn_->characters_serial();
@@ -1284,10 +1297,12 @@ void ClientApp::update_connection() {
         if (automation_ &&
             automation_->chat_text_filters().hides_game_line(c->text, c->from_code, c->unfiltered, !c->group.empty()))
             continue;
+        if (c->speech.speaker) receive_chat_bubble(*c);
         if (c->group.empty())
             game_view_.chat.add(chat_channel(c->kind), std::move(c->text), c->rgb, c->color, std::move(c->peer),
                                 c->from_code,
-                                game::chat_channel_of_message(static_cast<std::int32_t>(c->color), c->string_id));
+                                game::chat_channel_of_message(static_cast<std::int32_t>(c->color), c->string_id),
+                                std::move(c->presentation));
         else
             game_view_.chat.add_chat_group(std::move(c->text), std::move(c->group), c->from_code);
     }

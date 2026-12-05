@@ -264,8 +264,7 @@ public:
                                   {"Zone", 100}, {"Public Note", 120}, {"", 15}, {"", 10}});
             for (const auto* m : shown_) {
                 ListRow r;
-                std::string zone;
-                if (m->online()) zone = m->zone_id == 0xffff ? host.conn->strings().format(3122, {}) : game::zone_long_name(m->zone_id);
+                std::string zone = game::guild_member_zone(*m, host.conn->strings());
                 r.texts = {m->name, std::to_string(m->level), host.conn->guild_member_class(m->class_),
                            g.rank_name(m->rank), m->alt ? "A" : "", last_on(m->last_on), zone, m->public_note, "", ""};
                 r.color = m->online() ? Rgb{1, 1, 1} : argb_to_rgb(0xffc0c0c0);

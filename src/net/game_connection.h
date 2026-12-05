@@ -44,6 +44,7 @@
 #include "game/barter.h"
 #include "game/bazaar.h"
 #include "game/chat_text.h"
+#include "core/chat_presentation.h"
 #include "game/client_options.h"
 #include "game/character_property_sets.h"
 #include "game/combat.h"
@@ -90,6 +91,7 @@
 #include "game/zoning.h"
 #include "game/position_tracker.h"
 #include "net/login.h"
+#include "net/notice_packets.h"
 #include "net/opcodes.h"
 #include "net/adventure_packets.h"
 #include "net/aggro_packets.h"
@@ -97,6 +99,8 @@
 #include "net/dz_packets.h"
 #include "net/group_packets.h"
 #include "net/guild_bank_packets.h"
+#include "net/petition_packets.h"
+#include "net/soulmarks.h"
 #include "net/fellowship_packets.h"
 #include "net/guild_banner_packets.h"
 #include "net/item_packets.h"
@@ -106,14 +110,19 @@
 #include "net/settings_packets.h"
 #include "net/server_management_packets.h"
 #include "net/zone_link_packets.h"
+#include "net/zone_guide_packets.h"
 #include "plugin/policy.h"
 #include "net/server_files.h"
 #include "net/merchant_packets.h"
 #include "net/movement_packets.h"
+#include "net/neighborhood_poll_packets.h"
 #include "net/quest_npc_packets.h"
 #include "net/player_packets.h"
 #include "net/rename_packets.h"
 #include "net/tribute_packets.h"
+#include "net/item_transaction_packets.h"
+#include "net/commerce_compat_packets.h"
+#include "net/inventory_reconcile_packets.h"
 #include "net/marketplace_packets.h"
 #include "net/session.h"
 #include "net/shroud_packets.h"
@@ -121,6 +130,7 @@
 #include "net/spell_packets.h"
 #include "net/world_packets.h"
 #include "net/zone_packets.h"
+#include "net/zone_compatibility_packets.h"
 
 namespace hailstone { class GameDir; }
 namespace hailstone::game::mechanics { struct GameTables; }
@@ -166,16 +176,21 @@ struct Confirmation {
     bool plain_text = false; // escape extension/user text before rendering the confirmation as STML
     bool ok_only = false; // flags 1: an OK button alone (a refusal to read), else Yes / No (0xc)
     std::uint32_t data = 0, data2 = 0; // what the yes acts on (a corpse slot, an ability, an item id, ...)
+    std::chrono::steady_clock::time_point expires_at{}; // receive-time deadline for certain server offers
 };
 inline constexpr std::uint32_t kConfirmSurname = 0x6f, kConfirmClearSurname = 0x75, kConfirmGuildDelete = 0x6d,
                                kConfirmAttune = 0x7a, kConfirmVeteranReward = 0x7e;
 // A transformation mold's combine (CContainerWnd::HandleCombine's dialog 0x86, offer the OP_TradeSkillCombine packet).
 inline constexpr std::uint32_t kConfirmMoldCombine = 0x86;
+inline constexpr std::uint32_t kConfirmAccountSessionKick = 0x88;
+inline constexpr std::uint32_t kConfirmPvp = 0x6b, kConfirmReAnchor = 0x8a;
+inline constexpr std::uint32_t kConfirmFirstUseAlert = 0x10400, kConfirmPollList = 0x10401;
 // The mercenary manager's own ConfirmationDialog (dialog 2, the dismissal; the manager's callback, not
 // CEverQuest's, so its id is kept apart from the ids above).
 inline constexpr std::uint32_t kConfirmMercDismiss = 0x10002;
 // The expedition invitation (OP_DzExpeditionInvite): this client's own question; a no sends the declining answer.
 inline constexpr std::uint32_t kConfirmDzInvite = 0x10003;
+inline constexpr std::uint32_t kConfirmKickExpedition = 0x1000d, kConfirmKickSharedTask = 0x1000e;
 // A translocation offered (OP_Translocate: a Translocate spell, NMS's waypoints) and a resurrection offered
 // (OP_RezzRequest): this client's questions; the answer echoes the server's packet with the yes or no.
 inline constexpr std::uint32_t kConfirmTranslocate = 0x10004, kConfirmRezz = 0x10005;
@@ -196,11 +211,14 @@ inline constexpr std::uint32_t kConfirmDestroy = 0x10101, kConfirmNotice = 0x101
 // ConfirmationDialog); the answer is CRaid::SendInviteResponse's.
 inline constexpr std::uint32_t kConfirmRaidInvite = 0x10007;
 inline constexpr std::uint32_t kConfirmFellowshipInvite = 0x1000a;
+inline constexpr std::uint32_t kConfirmChatCopy = 0x1000b;
+inline constexpr std::uint32_t kConfirmGuildWar = 0x68, kConfirmGuildPeace = 0x69;
 // /decaycorpse's question (dialog 0x64 on its own handler object, vtable 0x9c69bc; data the corpse, data2 the player).
 inline constexpr std::uint32_t kConfirmDecayCorpse = 0x10008;
 // /offlinemode's question with Options/OfflineModeConfirm on (CEverQuest's dialog 0x8f, eqstr 13345, 60 s); a yes
 // sends opcode 0x53d3 (ConfirmationDialog_HandleResponse @0x52ea0b).
 inline constexpr std::uint32_t kConfirmOfflineMode = 0x8f;
+inline constexpr std::uint32_t kConfirmSacrifice = 0x65;
 // The name changes (ConfirmationDialog_HandleResponse 0x7c, 0x8c, 0x8d; value the new name), a name change window's
 // Disable Reminder question (the window's own dialog 100; data the window, GameConnection::NameKind) and the
 // server's answer shown as dialog 0xb (OK only).
@@ -209,6 +227,9 @@ inline constexpr std::uint32_t kConfirmOfflineMode = 0x8f;
 inline constexpr std::uint32_t kConfirmMarketplaceResult = 0x10300, kConfirmMarketplaceNotice = 0x10301;
 inline constexpr std::uint32_t kConfirmNameChange = 0x7c, kConfirmPetNameChange = 0x8c, kConfirmMercNameChange = 0x8d,
                                kConfirmNameReminderOff = 0x10200, kConfirmNameResult = 0x10201;
+inline constexpr std::uint32_t kConfirmCharacterNameApproval = 0x6a, kConfirmNameChangeApproval = 0x7d,
+                               kConfirmRaceChange = 0x10202, kConfirmRaceReminderOff = 0x10203,
+                               kConfirmCharacterFallback = 0x10204;
 
 // A book or note the server sent (Handle_OP_ReadBook @0x4c0ea0): type 0 the
 // note window, 1 the book window, 2 an item display.
@@ -268,6 +289,15 @@ struct ChatEvent {
     std::uint32_t string_id = 0;
     // Hailstone: never hidden by /filter name's texts (its own replies, as MacroQuest's never go through its filter).
     bool unfiltered = false;
+    ChatPresentation presentation;
+    // Carried only to the live UI. Chat history and formatters do not retain bubble speech.
+    struct Speech {
+        std::uint32_t speaker = 0;
+        Kind channel = Kind::System;
+        std::string body;
+        bool use_line = false;
+        std::uint64_t incarnation = 0;
+    } speech{};
 };
 
 // Something the client plays a sound for (audio/; the wave each gets is
@@ -284,6 +314,7 @@ struct SoundCue {
         NewMail,     // MailMgr_OnNewMail @0x469a30: the "YouveGotMail" sound (MailMgr +0xdc), WavePlay(id, 0)
         CastInterrupted, // Hailstone: OP_InterruptCast for spawn `source`; it plays nothing of the game's, and ends
                          // an extension's sound for the cast (app::SoundEvents)
+        PositionalWave, // server wave-table cue with a fixed hearing radius
     };
     Kind kind = Kind::Hit;
     std::uint32_t source = 0, target = 0;
@@ -318,6 +349,12 @@ struct SpellEffectCue {
     // Hailstone: a cast stage the client adds for a spell that landed without an OP_BeginCast (an item, weapon or
     // augment proc; GameConnection::handle_spell). Not a cast the player is making: no held projectile for it.
     bool proc = false;
+    std::uint64_t spawn_visual_incarnation = 0; // direct visual cue for the observed actor
+};
+
+struct LocalAnimationOffer {
+    LocalAnimationCommand command;
+    std::uint64_t incarnation = 0;
 };
 
 // An effect the server plays by number (a spellsnew.eff index, not a spell): OP_SpellEffect's add and remove
@@ -345,6 +382,7 @@ struct PlayerStatus {
     std::uint8_t stand_state = 100; // 100 standing, 110 sitting (SpawnAppearance animation)
     std::int8_t owner_status = 0; // CharacterBase status: active 0, unconscious 3, dead 4
     bool dead = false;              // own OP_Death seen; cleared by the next zone-in
+    bool berserk = false;
 };
 
 struct ConnectionOptions {
@@ -375,6 +413,8 @@ struct ConnectionOptions {
     // Hailstone: the bank as last seen is read from and saved to the character's bank.dat (game/bank_snapshot.h).
     // Off: kept for the session only (tests, which share character names).
     bool bank_snapshot_file = false;
+    // Read the current settings when entering a zone with the graphical client.
+    std::function<ZoneAudioSettings()> zone_audio_settings;
 };
 
 // The modifier keys of a click on an item slot (CXWndManager::GetKeyboardFlags: Shift, Ctrl, Alt).
@@ -392,7 +432,7 @@ public:
     game::WorldState& world_for_test() { invalidate_character(); return world_; }
     void set_spell_table_for_test(std::shared_ptr<const game::SpellTable> t) {
         invalidate_character();
-        spell_table_ = std::move(t);
+        spell_table_ = file_spell_table_ = std::move(t);
     }
     // The MQ TLOs' shared character (with_cached_character) is built again on its next read: the state it was built
     // from changed outside update() without a packet sent.
@@ -440,6 +480,8 @@ public:
 
     // ---- character select ----
     const std::vector<CharacterSelectEntry>& characters() const { return characters_; }
+    bool has_character_slot() const { return !character_limit_ || characters_.size() < *character_limit_; }
+    const ServiceEndpointText& service_endpoint_text() const { return service_endpoint_text_; }
     // Changes with each character list and each change of a character's classes (classes_mask), unique in the
     // process; 0 before the first list.
     std::uint32_t characters_serial() const { return characters_serial_; }
@@ -465,6 +507,7 @@ public:
     // return_home: the character select's Return Home (the character goes to its home city). World refuses it, and
     // drops the connection, unless the character's go_home flag in the list allowed it.
     void enter_world(const std::string& name, bool return_home = false);
+    void quit_character_select();
 
     // The world and zone sessions' traffic (the performance window); nullopt while there is no session.
     std::optional<SessionStats> world_session_stats() const {
@@ -476,6 +519,12 @@ public:
 
     // ---- in zone ----
     const game::WorldState& world() const { return world_; }
+    std::optional<game::FlingMotion> take_local_fling() {
+        if (!in_zone_before_exit() || zone_change_pending_) local_fling_motion_.reset();
+        return std::exchange(local_fling_motion_, {});
+    }
+    void cancel_local_fling() { local_fling_motion_.reset(); }
+    glm::vec3 physics_effect_offset(std::uint32_t spawn_id) const;
     // Eases spawns' display positions toward their latest positions (call every frame).
     // `actor_model`: CreatePlayerActor's height fix-up for the spawns whose actor can be made (WorldState::make_actors).
     void smooth(float dt, const game::WorldState::FloorFn& floor = {},
@@ -544,6 +593,11 @@ public:
     std::optional<TimeOfDay> current_time_of_day() const;
     // The OP_Weather messages since the last call (game::Weather::handle_message takes them).
     std::vector<Weather> take_weather() { return std::exchange(weather_messages_, {}); }
+    const std::optional<ZoneEnvironmentOverrides>& environment_overrides() const { return environment_overrides_; }
+    std::vector<NamedEnvironmentEmitter> take_environment_emitters() { return std::exchange(environment_emitters_, {}); }
+    std::optional<std::string> take_zone_mp3() { return std::exchange(zone_mp3_, {}); }
+    auto take_zone_post_effects() { return std::exchange(zone_post_effects_, {}); }
+    const std::string& welcome_screen_url() const { return welcome_screen_url_; }
     // The zone the server put us in, once per zone-in: load its geometry. Not while the server's files come.
     std::optional<std::string> take_zone_to_load();
     // A zone the server put us in that take_zone_to_load has not handed over yet.
@@ -559,6 +613,7 @@ public:
     // Reads the connection's own game files again (the constructor's: strings, spells, race data; the stat tables).
     void reload_game_files();
     std::optional<ChatEvent> poll_chat();
+    void set_chat_speech_enabled(bool enabled) { chat_speech_enabled_ = enabled; }
     // A line the UI prints (CEverQuest::dsp_chat): `rgb` 0 for the system colour, or a chat colour index (`color`, as
     // MacroQuest's WriteChatColor gives it).
     void ui_message(std::string text, std::uint32_t rgb = 0, std::uint32_t color = 0) {
@@ -589,6 +644,8 @@ public:
     // The spell effect stages queued since the last call, in order (cast stages from OP_BeginCast and procs, impact
     // stages from OP_Action 231); a zone change drops those not yet taken.
     std::vector<SpellEffectCue> take_spell_effect_cues() { return std::exchange(effect_cues_, {}); }
+    std::vector<LocalAnimationOffer> take_local_animation_offers() { return std::exchange(local_animation_offers_, {}); }
+    void answer_local_animation(const LocalAnimationOffer& offer, std::uint32_t duration_ms);
     // The effect packets since the last call, in order (app/spell_particles.h plays them).
     std::vector<EffectPacketCue> take_effect_packets() { return std::exchange(effect_packets_, {}); }
     std::vector<std::uint32_t> take_blood_spurts() { return std::exchange(blood_spurts_, {}); }
@@ -941,8 +998,12 @@ public:
     void dz_quit();
     void dz_list_timers();
     void dz_player_list();
+    std::optional<std::uint32_t> dz_entrance_switch() const;
+    void dz_find_entrance();
     void dz_choose_zone(int index); // -1 closes the switch list without choosing
     bool dz_is_leader() const;
+    bool kick_players_available(KickPlayersScope scope) const;
+    void request_kick_players(KickPlayersScope scope);
     // The expedition commands (/dzaddplayer .. /dzquit, /dzhelp, /compareexpedraid): false for another handler.
     bool dz_command(std::string_view handler, const std::string& args);
     // The points the compass marks, in zone-file coordinates: the expedition switches (OP_DzCompass) and the current
@@ -989,6 +1050,13 @@ public:
     bool npc_find_allowed(std::uint32_t spawn_id) const;
     // Per-row visibility after the caller has read the map policy for the whole Find list.
     bool npc_find_visible(std::uint32_t spawn_id, bool server_only) const;
+    void request_find_locations();
+    const std::vector<FindLocation>& find_locations() const { return find_locations_; }
+    const std::vector<FindZoneConnection>& find_zone_connections() const { return find_zone_connections_; }
+    std::uint64_t find_locations_revision() const { return find_locations_revision_; }
+    bool find_server_location(bool connection, std::size_t index, std::uint64_t revision);
+    const std::optional<ZoneGuideData>& zone_guide() const { return zone_guide_; }
+    std::uint64_t zone_guide_revision() const { return zone_guide_revision_; }
     // PlayerPath_FindMapLocation (MapViewMap::HandleRButtonDown): the path to a point of the map, world coordinates
     // at the player's height.
     void find_map_location(const glm::vec3& at);
@@ -1068,13 +1136,32 @@ public:
     struct PvP {
         std::optional<PvPStats> stats;
         std::optional<PvPLeaderboard> leaderboard;
+        std::optional<PvPLeaderboardDetail> detail;
+        std::string detail_name;
+        bool detail_pending = false;
         bool stats_open = false, leaderboard_open = false;
     };
     const PvP& pvp() const { return pvp_; }
     void set_pvp_stats_open(bool open) { pvp_.stats_open = open; }
     void set_pvp_leaderboard_open(bool open);
     void pvp_leaderboard_request(std::uint32_t sort);
+    bool pvp_leaderboard_detail_request(std::size_t row);
+    void close_pvp_leaderboard_detail();
+
+    struct ZoneInstancePicker {
+        std::optional<ZoneInstanceList> list;
+        std::uint64_t revision = 0;
+    };
+    const ZoneInstancePicker& zone_instance_picker() const { return zone_instance_picker_; }
+    bool choose_zone_instance(std::size_t row, std::uint64_t revision);
+    void close_zone_instance_picker();
+
     const std::optional<CrystalCounts>& crystals() const { return crystals_; }
+    std::optional<std::uint32_t> power_source_drain(const Item& inspected) const;
+    std::uint32_t crystal_create_limit(CrystalKind kind) const;
+    bool create_crystals(CrystalKind kind, std::uint32_t count);
+    bool can_reclaim_crystals() const;
+    bool reclaim_crystals();
 
     // ---- the alarm (/alarm, CMD_TOGGLE_ALARM: AlarmWnd): a warning once the time set passes (client-side).
     bool alarm_open() const { return alarm_open_; }
@@ -1116,10 +1203,26 @@ public:
     void set_visible_chat_text(std::function<std::string()> fn) { visible_chat_text_ = std::move(fn); }
     // The windows' constructors: the reminder flags read from the character ini (the character entered the world).
     void load_name_change_flags();
+    struct RaceChangeWindow {
+        bool open = false, requested = false, received = false, pending = false, reminder_disabled = false;
+        std::vector<CharCreateCombo> choices;
+        std::optional<std::size_t> selected;
+    };
+    const RaceChangeWindow& race_change() const { return race_change_; }
+    bool race_change_option_available(std::size_t choice) const;
+    bool select_race_change_option(std::size_t choice);
+    void request_race_change_confirmation();
+    void ask_disable_race_reminder();
+    void close_race_change();
+    std::string skill_rank_text(std::uint32_t skill, std::uint32_t value) const;
 
     // The context tips the connection's events ask for (CTipWnd::Activate(pinstCTipWnd_2, id, 0) in the original's
     // handlers: sitting 0x16, level 10 0x18, consider 0x1d, the faction messages 0x1e); the app activates them.
     std::vector<int> take_context_tips() { return std::exchange(context_tips_, {}); }
+    std::vector<ServerWindowRequest> take_server_window_requests() {
+        if (!in_zone_before_exit() || zone_change_pending_) server_window_requests_.clear();
+        return std::exchange(server_window_requests_, {});
+    }
     // The addresses the server sent to open (OP_Weblink, oldest first), taken once a frame.
     std::vector<std::string> take_web_links() { return std::exchange(web_links_, {}); }
     // A window's OK-only ConfirmationDialog (the journal category window's 3182): nothing follows the OK.
@@ -1235,6 +1338,11 @@ public:
         int changes = 0;            // bumped by every real estate packet (the windows refresh on it)
     };
     const game::RealEstateManager& real_estate() const { return real_estate_; }
+    const NeighborhoodPolls& neighborhood_polls() const { return neighborhood_polls_; }
+    bool neighborhood_poll_vote_pending(std::uint32_t poll_id) const;
+    bool can_vote_in_neighborhood_poll(std::uint32_t poll_id, std::uint32_t response_id, bool enabled) const;
+    bool vote_in_neighborhood_poll(std::uint32_t poll_id, std::uint32_t response_id, bool enabled);
+    void dismiss_neighborhood_polls();
     const RealEstateUi& real_estate_ui() const { return re_ui_; }
     enum class ReWindow { Items, Manage, Neighborhood, PlotSearch, Purchase };
     void set_real_estate_window(ReWindow w, bool open);
@@ -1317,7 +1425,9 @@ public:
         std::uint32_t recruiter = 0;     // the recruiter whose window is open
         std::string npc_text;            // OP_AdventureInfo: the recruiter's words or the server's refusal
         std::string offer;               // OP_AdventureDetails: awaiting accept / decline
+        std::string notice;
         AdventureData data;              // the current adventure (assigned false: none)
+        std::optional<AdventureTimer::Phase> timer_phase;
         std::int64_t data_at = 0;        // when it came (session_now_ms); its times count down from there
         AdventureCount count;
         AdventurePoints points;
@@ -1328,6 +1438,9 @@ public:
         AdventureLeaderboardSelection leaderboard_selection;
         std::optional<AdventureLeaderboardSelection> leaderboard_inflight;
         bool stats_queued = false, leaderboard_queued = false, leaderboard_failed = false;
+        bool entry_phase() const {
+            return timer_phase ? *timer_phase == AdventureTimer::Phase::Entry : data.time_to_enter != 0;
+        }
     };
     const Adventure& adventure() const { return adventure_; }
     bool open_adventure_recruiter(std::uint32_t npc);
@@ -1374,7 +1487,13 @@ public:
         std::int64_t time_left(std::int64_t now) const;
     };
     const GuildTribute& guild_tribute() const { return guild_tribute_; }
-    void close_guild_tribute_master() { guild_tribute_.master_id = 0; }
+    const TrophyTributeState& trophy_tribute() const { return trophy_tribute_; }
+    bool toggle_trophy_tribute(bool guild);
+    bool set_trophy_benefit(std::uint32_t index, const TrophyBenefit& benefit);
+    bool can_edit_trophy_tribute() const;
+    bool edit_guild_trophy_tribute(bool editing);
+    bool save_guild_trophy_tribute(const std::array<TrophyBenefit, kGuildTrophySlots>& benefits);
+    void close_guild_tribute_master();
     void guild_tribute_describe(std::uint32_t tribute_id, std::uint32_t tier = 0);
     bool can_change_guild_tribute() const;
     // Saves the guild's two benefits (OP_GuildSaveActiveTributes, then OP_GuildModifyBenefits).
@@ -1423,8 +1542,13 @@ public:
         PointMerchantList list;          // the server's answer
         std::optional<AltCurrencyQuote> quote; // what the selected inventory item would fetch
         ItemSlot quoted = ItemSlot::invalid();
+        std::uint32_t quoted_item_id = 0;
+        std::string quoted_serial;
     };
     const PointMerchant& point_merchant() const { return point_merchant_; }
+    std::string item_commerce_description(std::uint32_t item_id) const;
+    std::uint64_t item_commerce_revision() const { return item_commerce_revision_; }
+    const std::optional<CharityPointCounts>& charity_points() const { return charity_points_; }
     bool open_point_merchant(std::uint32_t npc);
     void close_point_merchant();
     // Adventure merchants (classes 59, 61, 67, 68: NewPointMerchantWnd), paid in LDoN points, PvP points or crystals.
@@ -1604,12 +1728,27 @@ public:
     void report_env_damage(std::uint32_t damage, std::uint8_t type);
     // OP_SafeFallSuccess (ApplyFallDamage, when Safe Fall reduced a fall).
     void report_safe_fall();
+    // An armed local fling reached the floor.
+    void report_fling_landing();
+    // Report the integrated pose below the zone boundary and return its configured recovery destination.
+    std::optional<game::TeleportBArgs> report_underworld_crossing();
+    struct ServerMotionCorrection {
+        std::optional<glm::vec3> position;
+        std::optional<float> heading;
+        bool settle_on_ground = false;
+    };
+    std::optional<ServerMotionCorrection> take_server_motion_correction() {
+        return std::exchange(server_motion_correction_, std::nullopt);
+    }
+    bool server_frozen() const { return server_frozen_; }
     // __RunWalkState: OP_SetRunMode when it changes (DoPassageOfTime).
     void set_running(bool running);
     bool running() const { return running_; }
 
     // ---- spells (game/spells.h; net/game_connection_spells.cpp) ----
     const game::SpellTable& spell_table() const { return *spell_table_; }
+    const std::optional<ZoneSpellRequirements>& zone_spell_requirements() const { return spell_requirements_; }
+    void report_zone_view_distances(const ZoneViewDistances& settings);
     std::uint32_t spell_id_limit() const { return spell_id_limit_; }
     bool spell_data_ready() const {
         return spell_id_limit_ > game::kRof2StockMaxSpellId && spell_table_->compatible_with_wire_limit(spell_id_limit_);
@@ -1653,6 +1792,7 @@ public:
     std::uint8_t spell_level_needed(const game::SpellData& spell, std::uint32_t class_id) const;
     // CEverQuest::GetClassDesc(id).
     std::string class_desc(std::int32_t id) const { return game::class_name(static_cast<std::uint32_t>(id)); }
+    std::string race_desc(std::uint32_t id) const { return game::race_name(id); }
     // For plugins (with send_zone_packet): clear the global spell recovery (SpellCooldownETA), and the player's
     // points.
     void clear_spell_recovery() { spells_.recovery_ready = 0; }
@@ -2123,6 +2263,7 @@ public:
     void merchant_sell(const ItemSlot& slot, std::uint32_t quantity);
     // Picks an inventory item for selling (an inventory click while the merchant is open).
     void merchant_select(const ItemSlot& slot);
+    ParcelStatus parcel_status() const { return parcel_status_; }
     // EQEmu's parcels at the open parcel merchant (MerchantSession::parcels): take one (OP_ShopRetrieveParcel), or
     // all of them one after another, each asked for when the server has answered the last (Hailstone's Claim all).
     void retrieve_parcel(std::uint32_t slot);
@@ -2187,6 +2328,9 @@ public:
     // Changes when bank_live() or bank_seen() does (a window's cache).
     std::uint64_t bank_view_revision() const { return bank_view_revision_; }
     const game::BankCoins& bank_coins() const { return bank_coins_; }
+    bool can_exchange_bank_coins() const;
+    bool exchange_bank_coins();
+    void notify_container_opened(const ItemSlot& slot);
     // Coin on the cursor by wire type (0 copper .. 3 platinum).
     const std::array<std::uint32_t, 4>& cursor_coins() const { return cursor_coins_; }
     std::optional<std::pair<int, std::uint32_t>> held_coin() const;
@@ -2279,6 +2423,13 @@ public:
     void set_door_target(std::optional<std::uint8_t> id) { door_target_ = id; }
     const game::Door* door(std::uint8_t id) const;
     const std::vector<game::GroundObject>& ground_objects() const { return ground_objects_; }
+    const std::unordered_map<std::uint32_t, game::GroundObject>& loose_coins() const { return loose_coins_; }
+    const std::vector<game::NamedSceneObject>& named_scene_objects() const { return named_scene_objects_; }
+    struct SplineLine {
+        glm::vec3 from, to;
+        std::uint32_t argb = 0;
+    };
+    const std::vector<SplineLine>& spline_lines() const { return spline_lines_; }
     // CEverQuest::ClickedSwitch -> EQSwitch::UseSwitch: refuses unusable or
     // moving switches, says "You can't reach that, get closer." out of reach
     // (at the hit point, or using the scaled actor radius when there is no hit), else sends
@@ -2395,6 +2546,18 @@ public:
         const game::Spawn* me = world_.player();
         return me && me->gm;
     }
+    bool can_use_petitions() const;
+    const PetitionDesk& petitions() const { return petitions_; }
+    bool refresh_petitions();
+    bool checkout_petition(std::uint32_t number);
+    bool submit_petition_action(PetitionAction action, std::uint32_t number, std::uint32_t urgency,
+                                std::string_view note, bool player_unavailable = false);
+    const SoulmarkState& soulmarks() const;
+    bool open_soulmarks(std::string_view name, std::string_view account,
+                        SoulmarkCategory compose = SoulmarkCategory::None);
+    bool add_soulmark(SoulmarkCategory category, std::string_view text);
+    bool change_soulmark(std::size_t index, std::uint64_t revision, bool remove, std::string_view text);
+    void close_soulmarks();
     // 0x7b28a0 with the features ProcessAllStats passes (UseItem 0x13, Ornament 0x15) over the worn slots
     // 0..0x15 (game/item_stats_disabled.h), as ProcessAllStats' first loop runs it.
     void refresh_worn_stats_disabled();
@@ -2407,13 +2570,19 @@ public:
         bool on_player = false;     // on a copy of the player (preview_appearance), else the item's own model
         std::optional<Item> item;   // the reply's item
         std::uint32_t serial = 0;   // counts the replies (and the requests without an item)
+        std::uint32_t requested = 0;
+        std::optional<game::Spawn> actor;
+        std::uint32_t effect = 0;
     };
     const ItemPreview& item_preview() const { return item_preview_; }
     // Send_OP_ItemPreviewRequest @0x6fff10 for an item (null: the view hides, nothing is sent) and the window shown;
     // @0x6ffc20 by item id (0: the same as a null item).
     void preview_item(const Item* item);
     void preview_item_id(std::uint32_t item_id);
-    void set_item_preview_open(bool open) { item_preview_.open = open; }
+    void set_item_preview_open(bool open) {
+        item_preview_.open = open;
+        if (!open) item_preview_.requested = 0;
+    }
 
     // ---- the marketplace (CMarketplaceWnd; game/marketplace.h; net/game_connection_marketplace.cpp) ----
     struct Marketplace {
@@ -2524,6 +2693,7 @@ public:
     void tradeskill_show_favorites();
     void tradeskill_search(std::uint32_t min_trivial, std::uint32_t max_trivial, const std::string& text);
     void tradeskill_select(std::uint32_t recipe_id);
+    bool tradeskill_inspect(std::uint32_t recipe_id);
     void tradeskill_favorite(std::uint32_t recipe_id, bool add);
     bool tradeskill_combine();
     // Hailstone: the selected recipe's components against what the character carries (game::recipe_needs; empty
@@ -2666,7 +2836,7 @@ public:
     // The reply keys' place in last_tells (0xde21d8; game::cycle_last_tell steps it).
     int& last_tell_index() { return social_.last_tell_index; }
     // The user gave input this frame (keys, mouse, pad, typing): the AFK keepalive's activity (game/social.h).
-    void note_user_activity() { afk_keepalive_.last_input_ms = now_ms(); }
+    void note_user_activity();
     const game::GuildState& guild() const { return guild_; }
     // LocalPC_HasGuildPermission @0x4241f0 (game/guild_ranks.h): a GM always; else the rank's bit of the table
     // OP_GuildUpdate action 5 fills.
@@ -2871,6 +3041,7 @@ public:
     std::optional<std::string> take_window_toggle();
     // The chat server's joined channels, in /1../10 order.
     std::vector<std::string> chat_channels() const;
+    std::span<const std::string> chat_channel_names() const;
     // Send_OP_Camp @0x5317a0: nothing while out of control (stand state 0x66); a second /camp cancels the camp
     // (12290); refused under SPA 31 (12368); sits (12291 when it cannot; Hailstone camps a mounted player without
     // sitting, where the original refuses with 12291 or 12292), saves (Save(0, 1, 0x21): OP_Save), sends
@@ -3188,6 +3359,49 @@ public:
 private:
     void fail(std::string message);
     void handle_world(const AppPacket& p);
+    bool handle_world_admission(const AppPacket& p);
+    bool handle_zone_session_control(const AppPacket& p);
+    bool handle_petitions(const AppPacket& p);
+    void update_petition_requests();
+    bool handle_soulmark_packet(const AppPacket& p);
+    void update_soulmarks();
+    void reset_soulmarks();
+    bool soulmark_command(std::string_view handler, std::string_view args);
+    bool staff_lookup_command(std::string_view command, std::string_view args);
+    bool handle_staff_lookup(const AppPacket& p);
+    bool staff_action_command(std::string_view command, std::string_view args);
+    bool handle_staff_action(const AppPacket& p);
+    void apply_staff_travel(const game::TeleportBArgs& travel);
+    void reset_staff_actions();
+    void reset_staff_tools();
+    struct PendingStaffLookup {
+        std::string target;
+        std::int64_t expires_ms;
+    };
+    struct PendingStaffZone {
+        std::uint32_t zone;
+        std::int64_t expires_ms;
+    };
+    std::optional<PendingStaffLookup> staff_lookup_pending_, staff_corpse_pending_, staff_goto_pending_;
+    std::optional<PendingStaffZone> staff_zone_pending_;
+    std::optional<bool> staff_approval_;
+    PetitionDesk petitions_;
+    SoulmarkState soulmarks_;
+    bool handle_neighborhood_poll(const AppPacket& p);
+    void reset_neighborhood_polls();
+    NeighborhoodPolls neighborhood_polls_;
+    bool handle_zone_compatibility(const AppPacket& p);
+    bool handle_item_transactions(const AppPacket& p);
+    void reset_item_transactions();
+    bool handle_inventory_reconcile(const AppPacket& p);
+    void reset_inventory_reconcile();
+    bool handle_commerce_compat(const AppPacket& p);
+    void reset_commerce_compat();
+    void request_pending_zone_assignment();
+    void finish_pending_zone_assignment();
+    void reject_zone_admission(std::string message);
+    void answer_account_session_kick(bool yes);
+    void session_control_tick();
     void handle_zone(const AppPacket& p);
     // Through the plugins' outgoing packet hooks (ConnectionOptions::hooks).
     void send_world(const AppPacket& p);
@@ -3204,14 +3418,23 @@ private:
     // `client_codes`: the client's own line keeps the MQ colour codes it wrote (client_message).
     void chat(ChatEvent::Kind kind, std::string text, std::uint32_t rgb = 0, std::uint32_t color = 0,
               std::string peer = {}, std::optional<std::string> display_text = std::nullopt, bool filter = true,
-              bool client_codes = false, std::uint32_t string_id = 0);
-    void echo_channel_chat(ChatEvent::Kind kind, std::string text, std::uint32_t color);
+              bool client_codes = false, std::uint32_t string_id = 0, ChatPresentation presentation = {},
+              ChatEvent::Speech speech = {});
+    void echo_channel_chat(ChatEvent::Kind kind, std::string text, std::uint32_t color, int channel = -1,
+                           std::string_view speaker = {}, std::string_view speech_body = {}, bool speech_uses_line = false);
+    ChatPresentation chat_presentation(int channel, std::string_view identity, std::string_view shown,
+                                       std::string_view body, const game::Spawn* spawn, bool local_identity = true) const;
+    const game::Spawn* speech_spawn(std::string_view name) const;
+    ChatEvent::Speech make_chat_speech(const game::Spawn* spawn, ChatEvent::Kind kind, std::string_view body = {},
+                                      bool use_line = false) const;
     bool prepare_chat(ChatEvent& event, std::optional<std::string> display_text, bool filter,
                       bool group_member = false, bool client_codes = false);
     void enqueue_chat(ChatEvent event);
     // ReportSuccessfulHit's melee line for an attack by `source`, through the chat filters (`report`: its argument).
     void report_hit(const game::HitLine& line, std::uint32_t source, bool report = true);
     void handle_combat(Op op, const AppPacket& p);
+    bool handle_alternate_combat(const AppPacket& p);
+    bool handle_spell_updates(const AppPacket& p);
     void handle_spell(Op op, const AppPacket& p);
     // An OP_Action of type 231; from_server false: a local presentation (spell 859's missile, spell_missile_hit).
     void handle_spell_action(const Action& action, std::int64_t now, bool from_server);
@@ -3220,7 +3443,17 @@ private:
     void land_spell_on_me(const Action& a, std::int64_t now);
     void handle_item(Op op, const AppPacket& p);
     void handle_ability(Op op, const AppPacket& p);
+    bool handle_zone_chat_notice(const AppPacket& p);
+    bool handle_profile_progression(Op op, const AppPacket& p);
     void handle_door(Op op, const AppPacket& p);
+    bool handle_scene_object(const AppPacket& p);
+    void clear_zone_environment();
+    void upsert_door(const DoorRecord& record, bool update_definition = false);
+    void replace_spline_paths(std::vector<SplinePath> paths);
+    void apply_spline_control(const SplineControl& control);
+    void remove_spline_attachment(std::uint32_t spawn_id);
+    void update_spline_actors();
+    void rebuild_spline_lines();
     void handle_progress(Op op, const AppPacket& p);
     void handle_shroud(Op op, const AppPacket& p);
     void handle_shroud_bank(Op op, const AppPacket& p);
@@ -3249,7 +3482,9 @@ private:
     std::int64_t reward_now_ms() const;
     bool progress_command(std::string_view handler, const std::string& args);
     void handle_skill_update(const AppPacket& p);
-    void handle_level_update(std::uint32_t new_level);
+    void handle_level_update(std::uint32_t previous, std::uint32_t new_level, bool award_practice);
+    void apply_profile_level(std::uint8_t level);
+    void recalculate_profile_skills();
     void reset_progress_for_zone();
     void request_aa_data();
     // A client-side "buy all ranks" (aa_train with train_all on a server without action 4): once the rank last
@@ -3283,6 +3518,12 @@ private:
     // Handle_OP_ClientUpdate's rider rule @0x4b3e0a: false when the update is for a mount that has a rider (dropped);
     // a rider's update also moves its mount.
     bool rider_update(std::uint32_t spawn_id, const Motion& m);
+    void apply_spawn_position_update(const SpawnPositionUpdate& update);
+    bool handle_movement_packet(const AppPacket& p);
+    void reset_server_movement();
+    void apply_server_heading(float heading);
+    void apply_server_position(const glm::vec3& position, std::optional<float> heading, bool settle_on_ground);
+    void set_server_control_frozen(bool frozen);
     void spawn_leaving(std::uint32_t id);
     // PlayerClient_ApplyNewArmorFilter's inputs for one spawn (Appearance::new_armor_bits): its kind, and whether it
     // is the local player, a group or a raid member.
@@ -3302,6 +3543,9 @@ private:
     void close_trade(bool completed);
     void reset_commerce_for_zone();
     void handle_group(Op op, const AppPacket& p);
+    bool handle_additional_group_packet(const AppPacket& p);
+    void handle_leadership_inspect_npc(const LeadershipInspectNpc& report);
+    bool update_target(std::uint32_t spawn_id);
     bool handle_fellowship(const AppPacket& p);
     void reset_fellowship(bool zoning = false);
     bool handle_guild_banner(Op op, const AppPacket& p);
@@ -3438,7 +3682,11 @@ private:
     void away_reply(const ChannelMessage& m);
     void handle_social(Op op, const AppPacket& p);
     void handle_world_social(Op op, const AppPacket& p);
+    void handle_guild_directory(Op op, const AppPacket& p);
     void handle_channel_message(const ChannelMessage& m);
+    void handle_chat_copy_control(const AppPacket& p);
+    void send_chat_copy(const ChannelMessage& m, std::string_view text);
+    void clear_chat_copy();
     void handle_special_message(const SpecialMessage& m);
     // `keep_target`: the target CastSpell would change (a pet or owner spell) stays (Handle_OP_ItemVerifyReply's
     // dispatch restores pinstTarget). `send`: CastSpell's sixth argument, whether OP_CastSpell goes out.
@@ -3521,6 +3769,9 @@ private:
     float distance_to(std::uint32_t spawn_id) const;
     bool is_ignored(const std::string& name) const;
     void reset_player_for_zone();
+    void handle_zone_instance_list(const AppPacket& p);
+    void handle_pvp_leaderboard_detail(const AppPacket& p);
+    void gameplay_offer_tick();
     void handle_player(Op op, const AppPacket& p);
     void handle_duel_request(std::uint32_t challenger);
     void handle_duel_refusal(const DuelRefusal& r);
@@ -3657,6 +3908,20 @@ private:
     // the character stays in the world, so the server's rules and the game state the plugins see stay as they were.
     bool zone_reentry_ = false;
     bool world_login_sent_ = false;
+    std::optional<EnterWorld> world_entry_request_;
+    struct PendingZoneAssignment {
+        std::uint16_t zone = 0, instance = 0;
+        std::int64_t deadline_ms = 0;
+        std::int64_t retry_ms = 0;
+    };
+    std::optional<PendingZoneAssignment> pending_zone_assignment_;
+    struct AccountSessionKick {
+        std::uint64_t epoch = 0;
+        std::int64_t deadline_ms = 0;
+    };
+    std::optional<AccountSessionKick> account_session_kick_;
+    std::optional<std::int64_t> last_session_input_ms_;
+    bool idle_status_sent_ = false;
     // ZoneServerInfo's hand-off (4.4): OP_WorldComplete went out and the zone is connected once world drops the
     // link (NetMgr_WaitForDisconnect, 30 s).
     bool world_drop_pending_ = false;
@@ -3672,6 +3937,8 @@ private:
     bool tributes_requested_ = false; // Tribute_SendPendingRequests' flags (+0x1c, +0x60): once per session
 
     std::vector<CharacterSelectEntry> characters_;
+    std::optional<std::uint32_t> character_limit_;
+    ServiceEndpointText service_endpoint_text_;
     std::uint32_t characters_serial_ = 0;
     // server_ext(): ConnectionOptions::plugins.
     game::ExtensionChain ext_chain_;
@@ -3695,6 +3962,12 @@ private:
     bool own_spawn_seen_ = false;
     bool weather_seen_ = false;
     std::vector<Weather> weather_messages_;
+    std::optional<Weather> zone_weather_;
+    std::optional<ZoneEnvironmentOverrides> environment_overrides_;
+    std::vector<NamedEnvironmentEmitter> environment_emitters_;
+    std::optional<std::string> zone_mp3_;
+    std::array<std::optional<ZonePostEffect>, kZonePostEffectCount> zone_post_effects_;
+    std::string welcome_screen_url_;
     bool client_spawn_requested_ = false;
     bool zone_ready_ = false;
     // The instrument bit as last published to the zone (OP_PlayerStateAdd / Remove). The local bit may be set before
@@ -3706,6 +3979,7 @@ private:
     bool server_files_changed_ = false;
     void finish_server_files();
     std::deque<ChatEvent> chat_;
+    bool chat_speech_enabled_ = false;
     struct ZoneClientNotice {
         std::string text, subject;
         bool stop = false;
@@ -3726,6 +4000,10 @@ private:
     bool moving_ = false;
     bool motion_dirty_ = false;
     bool motion_known_ = false;
+    bool server_frozen_ = false;
+    enum class UnderworldState { Above, Reported, RecoveryChecked };
+    UnderworldState underworld_state_ = UnderworldState::Above;
+    std::optional<ServerMotionCorrection> server_motion_correction_;
     game::PositionTracker position_tracker_; // its sample count is OP_ClientUpdate's sequence
     std::uint32_t position_history_sent_ = 0; // PlayerClient +0x1e8c
     std::uint32_t position_history_packets_ = 0; // OP_FloatListThing packets sent (log)
@@ -3775,6 +4053,13 @@ private:
     bool helm_moving_ = false;
     std::uint32_t standing_on_ = 0;     // the local player's +0x150
     void handle_control_boat(const AppPacket& p);
+    bool handle_vehicle_transfer(const AppPacket& p);
+    bool handle_directed_motion(const AppPacket& p);
+    std::optional<game::FlingMotion> local_fling_motion_;
+    void reset_vehicle_session();
+    std::uint32_t announced_boat_ = 0;
+    std::string vehicle_transfer_name_;
+    bool vehicle_transfer_pending_ = false;
     std::int32_t group_member_targeted_ = -1; // PlayerClient +0x1214 GroupMemberTargeted
     bool book_was_sitting_ = false; // CSpellBookWnd +0x248
     game::SpellLoadouts spell_loadouts_;
@@ -3817,6 +4102,9 @@ private:
 
     // Spells.
     std::shared_ptr<const game::SpellTable> spell_table_;
+    std::shared_ptr<const game::SpellTable> file_spell_table_;
+    std::optional<std::array<std::int32_t, 3>> regen_divisors_;
+    std::optional<ZoneSpellRequirements> spell_requirements_;
     std::uint32_t spell_id_limit_ = game::kRof2StockMaxSpellId;
     void select_zone_spell_limit();
     game::HitModes hit_modes_{};
@@ -3939,11 +4227,30 @@ private:
     bool matches_actor_ref(const ActorRef& actor, std::uint64_t context) const;
     game::SwitchClock switch_clock_;
     std::vector<game::GroundObject> ground_objects_;
+    std::unordered_map<std::uint32_t, game::GroundObject> loose_coins_;
+    std::vector<game::NamedSceneObject> named_scene_objects_;
+    struct SplineActor {
+        std::uint32_t path_id = 0;
+        std::uint64_t incarnation = 0;
+        std::int64_t last_update_ms = 0;
+        SplineAttachment attach;
+        glm::vec3 origin{0.0f}, rotation{0.0f};
+        bool paused = false;
+    };
+    std::unordered_map<std::uint32_t, SplinePath> spline_paths_;
+    std::unordered_map<std::uint32_t, SplineActor> spline_actors_;
+    struct SplineDisplay {
+        std::uint32_t path_id = 0, samples = 100;
+        bool show_samples = false, show_controls = false;
+        glm::vec3 origin{0.0f}, rotation{0.0f};
+    } spline_display_;
+    std::vector<SplineLine> spline_lines_;
     std::optional<game::WorldContainer> world_container_;
     std::optional<std::uint32_t> world_container_requested_;
     std::uint32_t door_moves_seen_ = 0;
     std::vector<SoundCue> sound_cues_;
     std::vector<SpellEffectCue> effect_cues_;
+    std::vector<LocalAnimationOffer> local_animation_offers_;
     std::vector<EffectPacketCue> effect_packets_;
     std::vector<std::uint32_t> blood_spurts_; // local player landed sharp-weapon hit target IDs
     // Per caster, the spell whose cast stage has played (its OP_BeginCast, or the one added for a proc) and until when
@@ -3995,6 +4302,8 @@ private:
     void load_bank_snapshot();
     std::int64_t bank_check_ms_ = 0; // CBankWnd::NextRefreshTime
     game::BankCoins bank_coins_;
+    std::int64_t banker_change_deadline_ms_ = 0;
+    std::int64_t crystal_reply_deadline_ms_ = 0;
     std::array<std::uint32_t, 4> cursor_coins_{};
     std::optional<QuantityRequest> quantity_;
     struct ItemJob {
@@ -4018,6 +4327,7 @@ private:
     void update_bulk_job(std::int64_t now); // Destroy and Tribute's steps
     void next_parcel_claim(); // Claim all: the next parcel, when none is being taken
     std::string parcel_send_blocked(const std::string& to) const;
+    ParcelStatus parcel_status_ = ParcelStatus::None;
     std::uint32_t parcel_money_picks_ = 0; // MerchantSession::ParcelMoneyPick::serial
     struct LastHit {
         std::uint32_t target = 0, source = 0;
@@ -4067,7 +4377,9 @@ private:
     std::uint32_t who_count_ = 0;
     std::unique_ptr<ChatServer> chat_server_;
     std::optional<ChatServerInfo> chat_server_info_; // OP_SetChatServer2, until the zone is up
-    std::string chat_server_target_;
+    bool chat_server_refresh_requested_ = false;
+    std::string chat_copy_requested_;
+    std::string chat_copy_recipient_;
     std::string afk_message_;
     bool afk_manual_ = false;            // the AFK flag came from /afk (the zone's own AFK: false)
     game::AfkKeepalive afk_keepalive_;
@@ -4219,12 +4531,17 @@ private:
     void send_lfg(const LfgCommand& v); // Send_OP_LFGCommand: also the local player's LFG flag
     std::map<std::uint32_t, AltCurrency> alt_currencies_;
     PointMerchant point_merchant_;
+    std::unordered_map<std::uint32_t, ItemCommerceText> item_commerce_text_;
+    std::uint64_t item_commerce_revision_ = 0;
+    std::optional<CharityPointCounts> charity_points_;
+    std::unordered_map<std::uint32_t, Coins> loose_coin_balances_;
     std::array<std::vector<std::int32_t>, 2> blocked_buffs_; // player, pet
     void save_blocked_buffs(bool pet) const;
     void remove_newly_blocked(bool pet, std::int32_t spell_id);
     void resend_blocked_buffs();
     Tribute tribute_;
     GuildTribute guild_tribute_;
+    TrophyTributeState trophy_tribute_;
     struct PendingTributeDonation {
         bool guild = false;
         ItemSlot slot;
@@ -4261,6 +4578,8 @@ private:
     void reset_tribute_bonuses();
     void handle_tribute(Op op, const AppPacket& p);
     Expedition expedition_;
+    std::uint32_t expedition_assignment_revision_ = 0;
+    void confirm_kick_players(const Confirmation& confirmation);
     Adventure adventure_;
     std::uint64_t adventure_assignment_revision_ = 0;
     std::uint32_t adventure_requested_recruiter_ = 0;
@@ -4273,6 +4592,23 @@ private:
     // An NPC-origin Find never becomes a PC/unknown path when its id disappears or is reused.
     struct NpcFindIdentity { std::uint32_t id; std::uint64_t actor, player, context, policy; };
     std::optional<NpcFindIdentity> npc_find_identity_;
+    struct ExpeditionFindIdentity { std::uint32_t switch_id, assignment_revision; };
+    std::optional<ExpeditionFindIdentity> expedition_find_identity_;
+    struct FindLocationIdentity {
+        bool connection = false;
+        std::size_t index = 0;
+        std::uint64_t revision = 0;
+        bool operator==(const FindLocationIdentity&) const = default;
+    };
+    std::optional<FindLocationIdentity> find_location_identity_;
+    std::vector<FindLocation> find_locations_;
+    std::vector<FindZoneConnection> find_zone_connections_;
+    std::uint64_t find_locations_revision_ = 0;
+    bool find_locations_requested_ = false;
+    std::optional<ZoneGuideData> zone_guide_;
+    std::uint64_t zone_guide_revision_ = 0;
+    bool handle_find_location_data(const AppPacket& p);
+    void reset_find_locations();
     game::PlayerPath::FloorFn path_floor_;
     std::optional<FailedFind> failed_find_;
     std::uint32_t find_replies_ = 0;
@@ -4338,6 +4674,10 @@ private:
     std::int64_t alarm_due_ms_ = 0;
     std::array<NameChangeWindow, kNameKinds> name_change_{};
     std::uint32_t world_expansions_ = 0;
+    bool server_feature_rules_ = false;
+    std::int32_t server_feature_mask_ = 0;
+    std::optional<std::uint8_t> level_before_snapshot_;
+    std::optional<std::uint8_t> last_level_gain_notice_;
     std::vector<JournalLine> journal_lines_;
     std::optional<std::string> random_name_;
     std::vector<int> context_tips_;
@@ -4351,6 +4691,8 @@ private:
     bool handle_name_change(const AppPacket& p);
     // OP_GMLastName, OP_LevelAppearance (net/game_connection_rename.cpp).
     bool handle_spawn_rename(const AppPacket& p);
+    bool handle_spawn_presentation(const AppPacket& p);
+    void remove_zone_spawn(std::uint32_t id, bool decayed);
     void apply_gm_last_name(const GMLastName& r);
     void apply_level_appearance(const LevelAppearance& r);
     std::uint32_t find_spawn_by_name(std::string_view name) const; // 0 = none (GetSpawnByName @0x599b40)
@@ -4365,6 +4707,19 @@ private:
     void open_name_change(int kind, bool remind);
     void set_name_reminder_disabled(int kind, bool disabled);
     void answer_name_change(const Confirmation& c, bool yes);
+    bool handle_identity_packet(const AppPacket& p, bool world);
+    bool handle_race_change_packet(const AppPacket& p);
+    void reset_identity_for_character();
+    void answer_identity_question(const Confirmation& c, bool yes);
+    void request_race_change_options();
+    void load_race_change_reminder();
+    void open_race_change(bool force_reminder);
+    bool can_change_race();
+    void set_race_reminder_disabled(bool disabled);
+    void show_character_fallback_notice();
+    std::vector<SkillRankText> skill_rank_text_;
+    RaceChangeWindow race_change_;
+    bool character_fallback_pending_ = false;
     bool consume_pending_ = false; // an OP_Consume awaits the server's OP_Stamina
     // Server offers waiting behind the question on screen (one ConfirmationDialog at a time).
     std::deque<Confirmation> confirm_queue_;
@@ -4376,6 +4731,9 @@ private:
     void unwind_question(const Confirmation& c);
     void auto_consume();
     PvP pvp_;
+    ZoneInstancePicker zone_instance_picker_;
+    std::int64_t zone_instance_deadline_ms_ = 0;
+    std::int64_t pvp_detail_deadline_ms_ = 0;
     LFGuild lfguild_;
     std::optional<CrystalCounts> crystals_;
     std::vector<AuraUpdate> auras_;
@@ -4386,10 +4744,17 @@ private:
     void guild_bank_tick();
     // The real estate packets (both dispatchers' cases); false: not one of them.
     bool handle_real_estate(const AppPacket& p);
+    bool handle_optional_ui_packet(const AppPacket& p);
+    std::unordered_map<std::uint32_t, FirstUseAlert> first_use_alerts_;
+    std::vector<ServerWindowRequest> server_window_requests_;
+    std::vector<PollSummary> polls_;
+    std::vector<std::uint32_t> eligible_poll_ids_;
     void real_estate_tick();
     void reset_real_estate_for_zone();
     void server_coin(Op op, const AppPacket& p); // begging and pick-pocket coin (net/game_connection_abilities.cpp)
     void handle_adventure(Op op, const AppPacket& p);
+    bool handle_adventure_status(const AppPacket& p);
+    bool handle_task_status(const AppPacket& p);
     void clear_adventure_assignment();
     void handle_adventure_leave_denial(const SpecialMessage& m);
     void handle_dz(Op op, const AppPacket& p);
@@ -4400,6 +4765,8 @@ private:
     // Mail.
     game::MailState mail_;
     game::MercManager merc_;
+    bool answer_merc_offer(const Confirmation& choice, bool yes);
+    std::uint64_t merc_offer_deadline_ = 0;
     std::array<bool, 3> merc_windows_{}; // merchant, manage, info
     std::uint32_t merc_list_serial_ = 0;
     // catch_all_packets: per whole second (steady clock), the wire opcodes that bumped every area.

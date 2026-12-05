@@ -1747,7 +1747,8 @@ CharacterSelectAction character_select_screen(CharacterSelectView& view) {
     if (view.characters.empty()) {
         ImGui::BeginChild("empty", ImVec2(0.0f, -footer), ImGuiChildFlags_Borders);
         ImGui::Spacing();
-        ImGui::TextColored(kDimColor, "No characters on this account yet. Use Create Character.");
+        ImGui::TextColored(kDimColor, view.can_create ? "No characters on this account yet. Use Create Character."
+                                                      : "No characters on this account yet.");
         ImGui::EndChild();
     } else {
         constexpr ImGuiTableFlags kTable = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersOuter |
@@ -1793,11 +1794,12 @@ CharacterSelectAction character_select_screen(CharacterSelectView& view) {
     }
     ImGui::EndDisabled();
 
-    status_line(view.status, view.busy);
+    if (!view.can_create && view.status.text.empty()) status_line({"Character slots full.", false}, view.busy);
+    else status_line(view.status, view.busy);
     bool can_enter = !view.busy && view.selected >= 0 && view.selected < static_cast<int>(view.characters.size());
     if (ImGui::Button("Logout")) action = CharacterSelectAction::Logout;
     ImGui::SameLine();
-    ImGui::BeginDisabled(view.busy);
+    ImGui::BeginDisabled(view.busy || !view.can_create);
     if (ImGui::Button("Create Character")) action = CharacterSelectAction::Create;
     ImGui::SameLine();
     ImGui::EndDisabled();
@@ -2237,9 +2239,10 @@ std::string ChatLine::group_label() const {
 }
 
 void ChatView::add(ChatChannel channel, std::string text, std::uint32_t rgb, std::uint32_t color, std::string peer,
-                   bool from_code, int route) {
+                   bool from_code, int route, ChatPresentation presentation) {
     lines.push_back({channel, std::move(text), rgb, color, std::move(peer), 0, false,
-                     static_cast<std::int64_t>(std::time(nullptr)), ++revision, {}, false, from_code, route});
+                     static_cast<std::int64_t>(std::time(nullptr)), ++revision, {}, false, from_code, route,
+                     std::move(presentation)});
     while (lines.size() > max_lines) lines.pop_front();
     scroll_to_bottom = true;
     // A line the client writes here itself (not through the connection's chat: GameConnection::enqueue_chat): the

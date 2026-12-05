@@ -148,6 +148,7 @@ add_library(hailstone_engine STATIC
   src/net/server_management_packets.cpp
   src/net/quest_npc_packets.cpp
   src/net/zone_link_packets.cpp
+  src/net/zone_guide_packets.cpp
   src/net/server_files_packets.cpp
   src/net/server_files.cpp
   src/mq/calc.cpp
@@ -212,12 +213,20 @@ add_library(hailstone_engine STATIC
   src/net/game_connection_cast.cpp
   src/net/game_connection_spell_book.cpp
   src/net/game_connection_vehicle.cpp
+  src/net/game_connection_directed_motion.cpp
   src/net/game_connection_items.cpp
   src/net/game_connection_augments.cpp
   src/net/game_connection_evolving.cpp
   src/net/game_connection_item_use.cpp
   src/net/game_connection_commerce.cpp
   src/net/game_connection_bank.cpp
+  src/net/game_connection_item_transactions.cpp
+  src/net/item_transaction_packets.cpp
+  src/net/commerce_compat_packets.cpp
+  src/net/game_connection_commerce_compat.cpp
+  src/net/inventory_reconcile_packets.cpp
+  src/net/game_connection_inventory_reconcile.cpp
+  src/net/mercenary_support_packets.cpp
   src/net/game_connection_item_sort.cpp
   src/net/merchant_packets.cpp
   src/net/trade_packets.cpp
@@ -242,6 +251,12 @@ add_library(hailstone_engine STATIC
   src/net/game_connection_social.cpp
   src/net/game_connection_options.cpp
   src/net/game_connection_client.cpp
+  src/net/game_connection_petitions.cpp
+  src/net/game_connection_soulmarks.cpp
+  src/net/game_connection_staff_actions.cpp
+  src/net/game_connection_staff_lookup.cpp
+  src/net/game_connection_zone_compatibility.cpp
+  src/net/game_connection_polls.cpp
   src/net/game_connection_progress.cpp
   src/net/game_connection_shroud.cpp
   src/net/game_connection_player.cpp
@@ -253,6 +268,10 @@ add_library(hailstone_engine STATIC
   src/net/game_connection_mail.cpp
   src/net/game_connection_merc.cpp
   src/net/player_packets.cpp
+  src/net/petition_packets.cpp
+  src/net/soulmark_packets.cpp
+  src/net/staff_action_packets.cpp
+  src/net/staff_lookup_packets.cpp
   src/net/market_packets.cpp
   src/net/marketplace_packets.cpp
   src/game/interact.cpp
@@ -327,6 +346,9 @@ add_library(hailstone_engine STATIC
   src/net/opcodes.cpp
   src/net/world_packets.cpp
   src/net/zone_packets.cpp
+  src/net/directed_motion_packets.cpp
+  src/net/zone_compatibility_packets.cpp
+  src/net/neighborhood_poll_packets.cpp
   src/core/game_dir.cpp
   src/core/asset_folder.cpp
   src/core/asset_folder_choice.cpp
@@ -407,6 +429,8 @@ add_library(hailstone_engine STATIC
   src/app/commerce_ui.cpp
   src/app/progress_ui.cpp
   src/app/market_ui.cpp
+  src/app/soulmark_ui.cpp
+  src/app/staff_petition_window.cpp
   src/ui/group_windows.cpp
   src/app/ui_demo.cpp
   src/assets/pfs.cpp
@@ -506,6 +530,7 @@ add_library(hailstone_engine STATIC
   src/game/zone_lines.cpp
   src/game/zone_exits.cpp
   src/game/world_state.cpp
+  src/game/directed_motion.cpp
   src/game/useful_npcs.cpp
   src/game/path_trail.cpp
   src/game/boats.cpp
@@ -668,7 +693,10 @@ add_library(hailstone_engine STATIC
   src/app/lua_ui_mail.cpp
   src/app/lua_ui_merc.cpp
   src/app/lua_ui_chat.cpp
+  src/app/lua_ui_chat_bubbles.cpp
   src/app/chat_tab_bar.cpp
+  src/app/chat_bubble_feed.cpp
+  src/app/chat_bubble_renderer.cpp
   src/app/chat_tabs_command.cpp
   src/app/lua_ui_spellbook.cpp
   src/app/lua_ui_abilities.cpp
@@ -685,6 +713,7 @@ add_library(hailstone_engine STATIC
   src/app/lua_ui_compare.cpp
   src/app/lua_ui_find.cpp
   src/app/lua_ui_fellowship.cpp
+  src/app/lua_ui_polls.cpp
   src/app/lua_ui_story.cpp
   src/app/lua_ui_journal.cpp
   src/app/lua_ui_login.cpp
@@ -1016,6 +1045,7 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/plugins/projecttriune/CMakeLists.txt)
 endif()
 
 add_executable(hailstone src/app/main.cpp src/app/client_app.cpp src/app/client_app_ui.cpp src/app/client_app_draw.cpp src/app/target_ring.cpp src/app/client_app_input.cpp src/app/client_app_testdrive.cpp src/app/client_app_pick.cpp src/app/client_app_iso.cpp src/app/client_app_items.cpp src/app/client_app_player.cpp src/app/client_app_zone.cpp src/app/client_app_device.cpp src/app/client_app_pregame.cpp src/app/client_app_options.cpp src/app/client_app_commands.cpp src/app/client_app_info.cpp src/app/client_app_web.cpp src/app/client_app_login.cpp src/app/client_app_gamepad.cpp src/app/client_app_bugreport.cpp src/app/client_app_update.cpp src/app/client_app_addons.cpp src/app/client_app_addon_upscaler.cpp src/app/input_script.cpp src/app/model_viewer.cpp ${HAILSTONE_WIN_MANIFEST} ${HAILSTONE_WIN_CLIENT_RESOURCES})
+target_sources(hailstone PRIVATE src/app/client_app_chat_bubbles.cpp)
 target_sources(hailstone PRIVATE src/app/client_app_import.cpp)
 target_compile_options(hailstone PRIVATE ${HAILSTONE_WARNINGS})
 # Windows: a Release (or MinSizeRel) client is a GUI program, so no console window opens beside it; main() stays the
@@ -1345,6 +1375,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/zone_flora_test.cpp
     tests/client_info_commands_test.cpp
     tests/gameplay_commands_test.cpp
+    tests/gameplay_candidates_test.cpp
     tests/mouse_look_test.cpp
     tests/mouse_capture_test.cpp
     tests/asset_picker_test.cpp
@@ -1431,6 +1462,10 @@ if(HAILSTONE_BUILD_TESTS)
     tests/chat_filter_routes_test.cpp
     tests/chat_filter_menu_test.cpp
     tests/chat_stock_colors_test.cpp
+    tests/chat_bubble_feed_test.cpp
+    tests/chat_bubble_manager_test.cpp
+    tests/chat_bubble_renderer_test.cpp
+    tests/chat_bubbles_settings_test.cpp
     tests/hot_button_drag_test.cpp
     tests/ui_keyboard_capture_test.cpp
     tests/inventory_hot_button_test.cpp
@@ -1516,6 +1551,10 @@ if(HAILSTONE_BUILD_TESTS)
     tests/passage_of_time_test.cpp
     tests/eye_control_test.cpp
     tests/item_packets_test.cpp
+    tests/commerce_compat_test.cpp
+    tests/inventory_reconcile_test.cpp
+    tests/item_transaction_test.cpp
+    tests/mercenary_trophy_test.cpp
     tests/augments_test.cpp
     tests/evolving_transfer_test.cpp
     tests/item_preview_test.cpp
@@ -1708,6 +1747,10 @@ if(HAILSTONE_BUILD_TESTS)
     tests/mock_session_test.cpp
     tests/mock_login_test.cpp
     tests/mock_game_test.cpp
+    tests/soulmark_test.cpp
+    tests/staff_action_test.cpp
+    tests/staff_lookup_test.cpp
+    tests/staff_petition_test.cpp
     tests/hover_respawn_test.cpp
     tests/tracking_death_test.cpp
     tests/mock_eqemu_compat_test.cpp
@@ -1720,6 +1763,8 @@ if(HAILSTONE_BUILD_TESTS)
     tests/loot_test.cpp
     tests/player_menu_test.cpp
     tests/connection_state_test.cpp
+    tests/zone_compatibility_test.cpp
+    tests/neighborhood_polls_test.cpp
     tests/texpack_test.cpp
     tests/texpack_materials_test.cpp
     tests/gltf_mesh_test.cpp

@@ -408,8 +408,6 @@ Options parse_args(int argc, char** argv) {
         auto need = [&](int n) {
             if (i + n >= argc) throw std::runtime_error(std::string(argv[i]) + " needs " + std::to_string(n) + " value(s)");
         };
-        // The options in two chains of else-ifs: MSVC counts each else-if as a nested block and stops at 128 (C1061),
-        // which one chain of every option passed. The second chain runs when the first matched nothing.
         bool matched = true;
         if (arg("--validation")) {
             o.validation = true;
@@ -618,200 +616,203 @@ Options parse_args(int argc, char** argv) {
         } else {
             matched = false;
         }
-        if (matched) {
-            // (the first chain took it)
-        } else if (arg("--ui-demo")) {
-            need(1);
-            hailstone::app::DemoScreen screen{};
-            if (!hailstone::app::parse_demo_screen(argv[++i], screen))
-                throw std::runtime_error(std::string("unknown --ui-demo screen: ") + argv[i]);
-            o.ui_demo = screen;
-        } else if (arg("--window-size")) {
-            need(1);
-            std::sscanf(argv[++i], "%dx%d", &o.window_width, &o.window_height);
-            o.window_size_given = true;
-        } else if (arg("--window-rect")) {
-            // X,Y,W,H: the window's place and size, not saved
-            need(1);
-            int x = 0, y = 0, w = 0, h = 0;
-            if (std::sscanf(argv[++i], "%d,%d,%d,%d", &x, &y, &w, &h) == 4 && w >= 160 && h >= 120) {
-                o.window_position = {{x, y}};
-                o.window_width = w;
-                o.window_height = h;
+        // Two chains, not one: MSVC counts each else-if as a nested block and stops at 128
+        // (C1061, "blocks nested too deeply"). Add new flags to the shorter one.
+        if (!matched) {
+            matched = true;
+            if (arg("--ui-demo")) {
+                need(1);
+                hailstone::app::DemoScreen screen{};
+                if (!hailstone::app::parse_demo_screen(argv[++i], screen))
+                    throw std::runtime_error(std::string("unknown --ui-demo screen: ") + argv[i]);
+                o.ui_demo = screen;
+            } else if (arg("--window-size")) {
+                need(1);
+                std::sscanf(argv[++i], "%dx%d", &o.window_width, &o.window_height);
                 o.window_size_given = true;
+            } else if (arg("--window-rect")) {
+                // X,Y,W,H: the window's place and size, not saved
+                need(1);
+                int x = 0, y = 0, w = 0, h = 0;
+                if (std::sscanf(argv[++i], "%d,%d,%d,%d", &x, &y, &w, &h) == 4 && w >= 160 && h >= 120) {
+                    o.window_position = {{x, y}};
+                    o.window_width = w;
+                    o.window_height = h;
+                    o.window_size_given = true;
+                }
+            } else if (arg("--minimized")) {
+                o.start_minimized = true;
+            } else if (arg("--background-fps")) {
+                need(1); // (display.background_fps for this run: app/display_flags.h)
+                ++i;
+            } else if (arg("--ui-scale")) {
+                need(1);
+                o.ui_scale = std::strtof(argv[++i], nullptr);
+            } else if (arg("--host")) {
+                need(1);
+                o.host = argv[++i];
+                if (o.host.empty()) throw std::runtime_error("--host needs a login server address.");
+            } else if (arg("--server")) {
+                need(1);
+                o.server = argv[++i];
+                if (o.server.empty()) throw std::runtime_error("--server needs a saved server id or name.");
+            } else if (arg("--account")) {
+                need(1);
+                o.account = argv[++i];
+            } else if (arg(hailstone::app::kBoxChildArg)) {
+                o.box_child = true;
+            } else if (arg("--no-enter")) {
+                o.no_enter = true;
+            } else if (arg("--port")) {
+                need(1);
+                const std::string_view text(argv[++i]);
+                const auto result = std::from_chars(text.data(), text.data() + text.size(), o.port);
+                if (result.ec != std::errc() || result.ptr != text.data() + text.size() || o.port < 1 || o.port > 65535)
+                    throw std::runtime_error("--port must be an integer between 1 and 65535.");
+            } else if (arg("--user")) {
+                need(1);
+                o.user = argv[++i];
+            } else if (arg("--password")) {
+                need(1);
+                o.password = argv[++i];
+            } else if (arg("--auto-walk")) {
+                need(1);
+                o.auto_walk = std::strtof(argv[++i], nullptr);
+            } else if (arg("--watch")) {
+                need(1);
+                o.watch = argv[++i];
+            } else if (arg("--auto-target")) {
+                o.auto_target = true;
+            } else if (arg("--pick-test")) {
+                o.pick_test = true;
+            } else if (arg("--auto-cast")) {
+                need(1);
+                o.auto_cast = std::atoi(argv[++i]);
+            } else if (arg("--auto-scribe")) {
+                o.auto_scribe = true;
+            } else if (arg("--watch-turn")) {
+                need(1);
+                o.watch_turn = std::strtof(argv[++i], nullptr);
+            } else if (arg("--auto-door")) {
+                need(1);
+                o.auto_door = std::atoi(argv[++i]);
+            } else if (arg("--auto-commands")) {
+                need(1);
+                o.auto_commands = argv[++i];
+            } else if (arg("--auto-keys")) {
+                need(1);
+                o.auto_keys = argv[++i];
+            } else if (arg("--input-script")) {
+                need(1);
+                o.input_script = argv[++i];
+            } else if (arg("--melee-test")) {
+                need(1);
+                o.melee_test = std::atoi(argv[++i]);
+            } else if (arg("--abilities-test")) {
+                need(1);
+                o.abilities_test = argv[++i];
+            } else if (arg("--no-audio")) {
+                o.no_audio = true;
+            } else if (arg("--no-vsync")) {
+                o.no_vsync = true;
+            } else if (arg("--frame-dt")) {
+                need(1);
+                o.frame_dt = std::strtof(argv[++i], nullptr);
+            } else if (arg("--record")) {
+                need(1);
+                o.model.record = argv[++i];
+            } else if (arg("--record-every")) {
+                need(1);
+                o.model.record_every = std::max(1, std::atoi(argv[++i]));
+            } else if (arg("--record-width")) {
+                need(1);
+                o.model.record_width = std::max(0, std::atoi(argv[++i]));
+            } else if (arg("--orbit")) {
+                need(1);
+                o.model.orbit = std::strtof(argv[++i], nullptr);
+            } else if (arg("--spin")) {
+                need(1);
+                o.model.spin = std::strtof(argv[++i], nullptr);
+            } else if (arg("--fly")) {
+                need(3);
+                const float x = std::strtof(argv[++i], nullptr);
+                const float y = std::strtof(argv[++i], nullptr);
+                o.fly = glm::vec3(x, y, std::strtof(argv[++i], nullptr));
+            } else if (arg("--pan")) {
+                need(1);
+                o.pan = std::strtof(argv[++i], nullptr);
+            } else if (arg("--auto-accept")) {
+                o.auto_accept_invite = true;
+            } else if (arg("--max-fps")) {
+                need(1);
+                ++i;
+                o.max_fps = std::string_view(argv[i]) == "auto" ? hailstone::app::kMaxFpsAuto : std::atoi(argv[i]);
+            } else if (arg("--load-stall")) {
+                need(1);
+                o.load_stall_ms = std::atoi(argv[++i]);
+            } else if (arg("--move-test")) {
+                need(1);
+                o.move_test = argv[++i];
+            } else if (arg("--stats")) {
+                o.show_stats = true;
+            } else if (arg("--show-items")) {
+                need(1);
+                o.show_items = std::atoi(argv[++i]);
+            } else if (arg("--camera-distance")) {
+                need(1);
+                o.camera_distance = std::strtof(argv[++i], nullptr);
+            } else if (arg("--character")) {
+                need(1);
+                o.character = argv[++i];
+            } else if (arg("--model")) {
+                need(1);
+                std::string list = argv[++i];
+                for (std::size_t p = 0; p <= list.size();) {
+                    std::size_t q = std::min(list.find(',', p), list.size());
+                    if (q > p) o.model.codes.push_back(list.substr(p, q - p));
+                    p = q + 1;
+                }
+            } else if (arg("--luclin")) {
+                o.model.luclin = true;
+            } else if (arg("--ride")) {
+                o.model.ride = true;
+            } else if (arg("--dress")) {
+                need(1);
+                o.model.look = argv[++i];
+            } else if (arg("--anim")) {
+                need(1);
+                o.model.anim = argv[++i];
+            } else if (arg("--upper-anim")) {
+                need(1);
+                o.model.upper_anim = argv[++i];
+            } else if (arg("--spell-stage")) {
+                need(1);
+                o.model.spell_stage = std::atoi(argv[++i]);
+            } else if (arg("--spell-id")) {
+                need(1);
+                o.model.spell_id = std::atoi(argv[++i]);
+            } else if (arg("--anim-time")) {
+                need(1);
+                o.model.anim_time = std::strtof(argv[++i], nullptr);
+            } else if (arg("--size")) {
+                need(1);
+                o.model.size = std::strtof(argv[++i], nullptr);
+            } else if (arg("--heading")) {
+                need(1);
+                o.model.heading = std::strtof(argv[++i], nullptr);
+            } else if (arg("--model-at")) {
+                need(3);
+                o.model.at = glm::vec3(std::strtof(argv[i + 1], nullptr), std::strtof(argv[i + 2], nullptr),
+                                       std::strtof(argv[i + 3], nullptr));
+                i += 3;
+            } else if (arg("--verbose")) {
+                hailstone::log::set_level(hailstone::log::Level::Debug);
+            } else if (arg("--help") || arg("-h")) {
+                usage();
+                std::exit(0);
+            } else {
+                unknown.emplace_back(argv[i]);
             }
-        } else if (arg("--minimized")) {
-            o.start_minimized = true;
-        } else if (arg("--background-fps")) {
-            need(1); // (display.background_fps for this run: app/display_flags.h)
-            ++i;
-        } else if (arg("--ui-scale")) {
-            need(1);
-            o.ui_scale = std::strtof(argv[++i], nullptr);
-        } else if (arg("--host")) {
-            need(1);
-            o.host = argv[++i];
-            if (o.host.empty()) throw std::runtime_error("--host needs a login server address.");
-        } else if (arg("--server")) {
-            need(1);
-            o.server = argv[++i];
-            if (o.server.empty()) throw std::runtime_error("--server needs a saved server id or name.");
-        } else if (arg("--account")) {
-            need(1);
-            o.account = argv[++i];
-        } else if (arg(hailstone::app::kBoxChildArg)) {
-            o.box_child = true;
-        } else if (arg("--no-enter")) {
-            o.no_enter = true;
-        } else if (arg("--port")) {
-            need(1);
-            const std::string_view text(argv[++i]);
-            const auto result = std::from_chars(text.data(), text.data() + text.size(), o.port);
-            if (result.ec != std::errc() || result.ptr != text.data() + text.size() || o.port < 1 || o.port > 65535)
-                throw std::runtime_error("--port must be an integer between 1 and 65535.");
-        } else if (arg("--user")) {
-            need(1);
-            o.user = argv[++i];
-        } else if (arg("--password")) {
-            need(1);
-            o.password = argv[++i];
-        } else if (arg("--auto-walk")) {
-            need(1);
-            o.auto_walk = std::strtof(argv[++i], nullptr);
-        } else if (arg("--watch")) {
-            need(1);
-            o.watch = argv[++i];
-        } else if (arg("--auto-target")) {
-            o.auto_target = true;
-        } else if (arg("--pick-test")) {
-            o.pick_test = true;
-        } else if (arg("--auto-cast")) {
-            need(1);
-            o.auto_cast = std::atoi(argv[++i]);
-        } else if (arg("--auto-scribe")) {
-            o.auto_scribe = true;
-        } else if (arg("--watch-turn")) {
-            need(1);
-            o.watch_turn = std::strtof(argv[++i], nullptr);
-        } else if (arg("--auto-door")) {
-            need(1);
-            o.auto_door = std::atoi(argv[++i]);
-        } else if (arg("--auto-commands")) {
-            need(1);
-            o.auto_commands = argv[++i];
-        } else if (arg("--auto-keys")) {
-            need(1);
-            o.auto_keys = argv[++i];
-        } else if (arg("--input-script")) {
-            need(1);
-            o.input_script = argv[++i];
-        } else if (arg("--melee-test")) {
-            need(1);
-            o.melee_test = std::atoi(argv[++i]);
-        } else if (arg("--abilities-test")) {
-            need(1);
-            o.abilities_test = argv[++i];
-        } else if (arg("--no-audio")) {
-            o.no_audio = true;
-        } else if (arg("--no-vsync")) {
-            o.no_vsync = true;
-        } else if (arg("--frame-dt")) {
-            need(1);
-            o.frame_dt = std::strtof(argv[++i], nullptr);
-        } else if (arg("--record")) {
-            need(1);
-            o.model.record = argv[++i];
-        } else if (arg("--record-every")) {
-            need(1);
-            o.model.record_every = std::max(1, std::atoi(argv[++i]));
-        } else if (arg("--record-width")) {
-            need(1);
-            o.model.record_width = std::max(0, std::atoi(argv[++i]));
-        } else if (arg("--orbit")) {
-            need(1);
-            o.model.orbit = std::strtof(argv[++i], nullptr);
-        } else if (arg("--spin")) {
-            need(1);
-            o.model.spin = std::strtof(argv[++i], nullptr);
-        } else if (arg("--fly")) {
-            need(3);
-            const float x = std::strtof(argv[++i], nullptr);
-            const float y = std::strtof(argv[++i], nullptr);
-            o.fly = glm::vec3(x, y, std::strtof(argv[++i], nullptr));
-        } else if (arg("--pan")) {
-            need(1);
-            o.pan = std::strtof(argv[++i], nullptr);
-        } else if (arg("--auto-accept")) {
-            o.auto_accept_invite = true;
-        } else if (arg("--max-fps")) {
-            need(1);
-            ++i;
-            o.max_fps = std::string_view(argv[i]) == "auto" ? hailstone::app::kMaxFpsAuto : std::atoi(argv[i]);
-        } else if (arg("--load-stall")) {
-            need(1);
-            o.load_stall_ms = std::atoi(argv[++i]);
-        } else if (arg("--move-test")) {
-            need(1);
-            o.move_test = argv[++i];
-        } else if (arg("--stats")) {
-            o.show_stats = true;
-        } else if (arg("--show-items")) {
-            need(1);
-            o.show_items = std::atoi(argv[++i]);
-        } else if (arg("--camera-distance")) {
-            need(1);
-            o.camera_distance = std::strtof(argv[++i], nullptr);
-        } else if (arg("--character")) {
-            need(1);
-            o.character = argv[++i];
-        } else if (arg("--model")) {
-            need(1);
-            std::string list = argv[++i];
-            for (std::size_t p = 0; p <= list.size();) {
-                std::size_t q = std::min(list.find(',', p), list.size());
-                if (q > p) o.model.codes.push_back(list.substr(p, q - p));
-                p = q + 1;
-            }
-        } else if (arg("--luclin")) {
-            o.model.luclin = true;
-        } else if (arg("--ride")) {
-            o.model.ride = true;
-        } else if (arg("--dress")) {
-            need(1);
-            o.model.look = argv[++i];
-        } else if (arg("--anim")) {
-            need(1);
-            o.model.anim = argv[++i];
-        } else if (arg("--upper-anim")) {
-            need(1);
-            o.model.upper_anim = argv[++i];
-        } else if (arg("--spell-stage")) {
-            need(1);
-            o.model.spell_stage = std::atoi(argv[++i]);
-        } else if (arg("--spell-id")) {
-            need(1);
-            o.model.spell_id = std::atoi(argv[++i]);
-        } else if (arg("--anim-time")) {
-            need(1);
-            o.model.anim_time = std::strtof(argv[++i], nullptr);
-        } else if (arg("--size")) {
-            need(1);
-            o.model.size = std::strtof(argv[++i], nullptr);
-        } else if (arg("--heading")) {
-            need(1);
-            o.model.heading = std::strtof(argv[++i], nullptr);
-        } else if (arg("--model-at")) {
-            need(3);
-            o.model.at = glm::vec3(std::strtof(argv[i + 1], nullptr), std::strtof(argv[i + 2], nullptr),
-                                   std::strtof(argv[i + 3], nullptr));
-            i += 3;
-        } else if (arg("--verbose")) {
-            hailstone::log::set_level(hailstone::log::Level::Debug);
-        } else if (arg("--help") || arg("-h")) {
-            usage();
-            std::exit(0);
-        } else {
-            unknown.emplace_back(argv[i]);
         }
         // The display flags the client takes too, for this run only (app/display_flags.h).
         if (auto setting = hailstone::app::display_flag_setting(argv[flag_at], i > flag_at ? argv[i] : ""))
