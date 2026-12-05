@@ -190,6 +190,11 @@ picks the binary (default `build/playprobe`) and `LIVE_SMOKE_LOGS` the log folde
   the item. The melee step passes only when the server reports our hits (OP_Damage from us to it, or the killing
   blow in OP_Death) and it dies. An NPC flees at low HP faster than the runner's `#goto` can follow, so one that
   runs after our hits landed is finished with `#damage` beside it.
+- `commerce.quest`: put on a summoned shirt and dye it twice with colours that share the blue byte, so EQEmu sends
+  no OP_WearChange and only its OP_Dye reply confirms the dye; send 7 copper by parcel to ourselves at a parcel
+  merchant (the purse drops at once and still reads the same after the server's answer), then claim it back; turn
+  `#gm` off, `/camp`, dye once more during the countdown and `/camp` again to stay. EQEmu camps a GM at once, which
+  is why `#gm` goes off for that part.
 - `spells.quest`: clear the buffs (`#nukebuffs`), memorize Courage, cast it on ourselves, see the buff arrive and
   click it off (OP_BuffRemoveRequest, answered by the server); memorize Yaulp, cast it and wait for the server's fade
   (OP_Buff, about 24 s on); memorize Strike and cast it on a spawned NPC. A cast passes when the server lands the
@@ -202,8 +207,8 @@ skipped, with a `SKIP` line, not a failure. Each memorize forgets the spell firs
 the memorize always runs; gem 8 is used and keeps the last spell. Scripts are marked for the caster with a
 `# live-smoke: caster` line.
 
-`items.quest`, `npc.quest` and `combat.quest` end with `#nukeitem` on the item they summon or loot, and check that
-the client saw it go, so nightly runs do not fill the character's bags.
+`items.quest`, `npc.quest`, `combat.quest` and `commerce.quest` end with `#nukeitem` on the items they summon or loot, and check that
+the client saw them go, so nightly runs do not fill the character's bags.
 
 The runner waits 20 seconds between scripts (`LIVE_SMOKE_PAUSE`), so the last script's zone has shut down, and
 gives each playprobe 480 seconds (`--seconds`); a run still going then camps out all the same. A script that ran no step never reached the world (the server refused the login, or answered "That zone is not available"
