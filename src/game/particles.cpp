@@ -239,7 +239,8 @@ std::int32_t ParticleSystem::create(const SpellEmitterRequest& r) {
     return emitters_.back().counts.length_ms;
 }
 
-bool ParticleSystem::add_fixture(std::size_t definition, const glm::mat4& node, std::uint32_t key) {
+bool ParticleSystem::add_fixture(std::size_t definition, const glm::mat4& node, std::uint32_t key,
+                                 std::int32_t lifetime_ms, float density) {
     if (definition < 1 || definition >= definitions_.size()) return false;
     const auto& d = definitions_[definition];
     Emitter e;
@@ -251,9 +252,10 @@ bool ParticleSystem::add_fixture(std::size_t definition, const glm::mat4& node, 
     // The owner scale getter: the first row's length.
     float s = glm::length(rot[0]);
     e.scale = std::isfinite(s) && s > 0.0f ? s : 1.0f;
-    e.duration = emitter_duration_seconds(d.duration, kFixtureDurationMs);
-    e.counts = emitter_counts(d, 1.0f, e.duration);
-    e.persistent = true;
+    e.duration = emitter_duration_seconds(d.duration, lifetime_ms > 0 ? lifetime_ms : kFixtureDurationMs);
+    e.density = density;
+    e.counts = emitter_counts(d, density, e.duration);
+    e.persistent = lifetime_ms <= 0;
     emitters_.push_back(std::move(e));
     return true;
 }

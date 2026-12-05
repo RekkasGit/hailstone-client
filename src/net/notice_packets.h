@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "net/opcodes.h"
@@ -142,5 +143,40 @@ std::optional<CoinFind> decode_pick_pocket(const AppPacket& p);
 // OP_Bind_Wound (RoF2 BindWound_Struct, 8 bytes): u16 target, u16, u16 type (3 start, 1 done, 4 target dead, 5 it
 // left the zone, 7 no bandage), u16.
 std::optional<std::uint16_t> decode_bind_wound(const AppPacket& p);
+
+inline constexpr std::uint16_t kOpFirstUseCatalog = 0x42c4, kOpFirstUseDisplay = 0x05a8;
+inline constexpr std::uint16_t kOpServerWindow = 0x18d3, kOpWindowVisibility = 0x5bd2;
+inline constexpr std::uint16_t kOpPollList = 0x7a4d, kOpPvpPrompt = 0x3588, kOpTestCopySimulation = 0x1ff4;
+inline constexpr std::uint16_t kOpPollCatalog = 0x15e2, kOpPollUpdate = 0x39bb, kOpPollEligibility = 0x7497;
+
+struct FirstUseAlert {
+    std::uint32_t id = 0;
+    std::string text;
+    std::int32_t string_id = -1;
+};
+std::optional<std::vector<FirstUseAlert>> decode_first_use_catalog(const AppPacket& p);
+std::optional<std::uint32_t> decode_first_use_alert_id(const AppPacket& p);
+
+enum class WindowVisibility { Show, Hide, Toggle };
+struct ServerWindowRequest {
+    std::string_view window; // a canonical stock window from the packet allowlist
+    WindowVisibility visibility = WindowVisibility::Show;
+};
+std::optional<ServerWindowRequest> decode_server_window_request(const AppPacket& p);
+
+struct PollList {
+    std::uint32_t selected_id = 0; // zero requests all eligible polls
+    std::string heading;
+};
+std::optional<PollList> decode_poll_list(const AppPacket& p);
+
+struct PollSummary {
+    std::uint32_t id = 0;
+    std::string title;
+    bool open = false;
+    bool listed = false;
+};
+std::optional<std::vector<PollSummary>> decode_poll_catalog(const AppPacket& p);
+std::optional<std::vector<std::uint32_t>> decode_poll_eligibility(const AppPacket& p);
 
 } // namespace hailstone::net

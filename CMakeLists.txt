@@ -148,6 +148,7 @@ add_library(hailstone_engine STATIC
   src/net/server_management_packets.cpp
   src/net/quest_npc_packets.cpp
   src/net/zone_link_packets.cpp
+  src/net/zone_guide_packets.cpp
   src/net/server_files_packets.cpp
   src/net/server_files.cpp
   src/mq/calc.cpp

@@ -127,7 +127,8 @@ void WorldState::smooth_vehicles(float dt, double now) {
     const float one = dt * 1000.0f;
     const std::span<const float> steps = physics_steps ? std::span<const float>(*physics_steps) : std::span<const float>(&one, 1);
     for (auto& [id, s] : spawns) {
-        if (id == player_id || id == controlled_id || id == driven_id || !is_vehicle_race(s.race, s.gender)) continue;
+        if (s.spline_motion || id == player_id || id == controlled_id || id == driven_id ||
+            !is_vehicle_race(s.race, s.gender)) continue;
         const bool fresh = now - s.update_time <= mechanics::kSpawnStaleMs / 1000.0;
         step_vehicle(s, dt, fresh, steps);
         if (fresh && !steps.empty() && physics_step_time_ms) s.physics_step_ms = physics_step_time_ms;
@@ -156,6 +157,7 @@ void WorldState::smooth(float dt, double now, const FloorFn& floor, const Region
     for (auto& [id, s] : spawns) {
         if (physics_offset && !s.physics_effects.empty()) s.physics_effect_offset = physics_offset(id);
         s.display_correction_velocity = glm::vec2(0.0f);
+        if (s.spline_motion) continue;
         if (id != player_id && id != controlled_id && is_vehicle_race(s.race, s.gender)) continue;
         // A spawn an update put on a vehicle's deck rides it (game/boats.h) until an update puts it elsewhere.
         if (id != player_id && id != controlled_id && !s.mount_id && !s.fling) {

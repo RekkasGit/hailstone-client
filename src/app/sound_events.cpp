@@ -333,6 +333,14 @@ void SoundEvents::play_cue(net::GameConnection& conn, const net::SoundCue& c) {
         if (const game::Spawn* at = find_spawn(conn.world(), c.target))
             play_at(*at, static_cast<std::int32_t>(c.spell), c.target == my_id_);
         break;
+    case net::SoundCue::Kind::PositionalWave:
+        if (const auto* at = find_spawn(conn.world(), c.target)) {
+            audio::SoundControl control;
+            control.position = at->display_valid ? at->display_position : at->position;
+            control.min_distance = control.max_distance = 100.0f;
+            audio_.play_wave(static_cast<std::int32_t>(c.spell), control);
+        }
+        break;
     }
 }
 

@@ -1149,6 +1149,10 @@ private:
     void load_precipitation();
     // One frame of the falling drops and flakes (game/precipitation.h): after weather_.update.
     void update_precipitation(float dt, float sky_hour);
+    void update_zone_environment();
+    void update_zone_environment_emitters();
+    void set_zone_sky_model(std::uint8_t sky);
+    void update_zone_post_effects(double now);
     // The scene behind character select and creation (app/client_app_pregame.cpp): CEverQuest::StartNetworkGame's
     // zone 190 (clz) with the model player (the local player of GameState 1 / 2) at 0, 0 on the floor, noon, and the
     // EQCamera_User of game/char_select_camera.h. update_pre_game loads it, keeps the model on the character selected
@@ -1509,7 +1513,7 @@ private:
     // Mouse picking as the original does it (game/picking.h, game/clicks.h):
     // the actor under a window point, from last frame's camera.
     struct PickTarget {
-        enum class Kind : std::uint8_t { None, Spawn, Door, Object, Placed, Ladder };
+        enum class Kind : std::uint8_t { None, Spawn, Door, Object, Placed, Ladder, SceneLadder };
         Kind kind = Kind::None;
         std::uint32_t id = 0; // Ladder: the index in zone_ladders_
         glm::vec3 point{0.0f};
@@ -1903,6 +1907,7 @@ private:
     // The plugins' world frame (their hooks, on this thread); true when they left batches to record.
     bool record_world_geometry(const glm::mat4& view_projection);
     void record_world_geometry_batches(const render::FrameInfo& frame, const glm::mat4& view_projection); // a lane's job
+    void record_spline_lines(const render::FrameInfo& frame, const glm::mat4& view_projection);
     void report_world_geometry(); // after rec.flush
     std::uint64_t world_record_frame_ = 0;
     std::vector<std::pair<std::size_t, std::uint32_t>> world_recorded_; // batch index, vertices recorded
@@ -2010,6 +2015,12 @@ private:
     bool particle_offscreen_hold_ = true;
     std::optional<glm::mat4> emitter_view_proj_;
     game::Weather weather_;                                 // OP_Weather played out (game/weather.h)
+    std::optional<net::ZoneEnvironmentOverrides> environment_overrides_applied_;
+    struct ActiveZonePostEffect {
+        net::ZonePostEffect update;
+        double received = 0.0;
+    };
+    std::array<ActiveZonePostEffect, net::kZonePostEffectCount> zone_post_effects_;
     bool weather_flash_ = false; // a lightning strike in this frame's weather steps (the scene fog's flash)
     render::WeatherLook weather_look_;                      // its wet ground, snow and storm light
     render::HazeBlend haze_blend_;                          // the modern haze, eased between places (zone-in resets)

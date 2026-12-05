@@ -4,6 +4,8 @@
 // docs/unknowns.md has the row.
 
 #include <doctest/doctest.h>
+#include <algorithm>
+#include <chrono>
 
 #include <algorithm>
 #include <cmath>
@@ -39,6 +41,7 @@
 #include "net/packet_io.h"
 #include "net/player_packets.h"
 #include "net/social_packets.h"
+#include "net/precipitation_request.h"
 #include "net/spell_packets.h"
 #include "net/tribute_packets.h"
 #include "platform/udp_socket.h"
@@ -1783,6 +1786,150 @@ TEST_CASE("mock server: zoning discards queued weather from the departing zone")
     CHECK(weather.front().intensity == 0);
 }
 
+TEST_CASE("mock server: zone environment updates are bounded and discarded on zoning") {
+    Rig rig;
+    REQUIRE(rig.to_zone());
+    auto& conn = rig.conn;
+    auto& server = rig.server;
+    auto send = [&](std::uint16_t wire, ByteWriter body) {
+        server.zone.send_reliable(AppPacket(wire, body.take()));
+    };
+    ByteWriter sky;
+    sky.le<std::uint32_t>(1);
+    sky.fixed_string("forest", 32);
+    sky.fixed_string("clouds", 32);
+    sky.fixed_string("cavern", 32);
+    sky.fixed_string("clear", 32);
+    sky.le<std::uint32_t>(22);
+    sky.le<std::uint32_t>(6);
+    sky.le<std::int32_t>(9);
+    send(kZoneEnvironmentOverrides, std::move(sky));
+    auto emitter = [&](const char* name, std::int32_t lifetime) {
+        ByteWriter body;
+        body.fixed_string(name, 64);
+        body.f32(0.0f);
+        body.f32(20.0f);
+        body.f32(0.0f);
+        body.le(lifetime);
+        send(kNamedEnvironmentEmitter, std::move(body));
+    };
+    emitter("Smoke", 7000);
+    emitter("smoke", -1);
+
+    auto effect = [&](std::uint32_t slot, std::uint32_t state) {
+        ByteWriter body;
+        body.le(state);
+        body.le(slot);
+        body.f32(75.0f);
+        body.le<std::uint32_t>(1000);
+        body.le<std::uint32_t>(0x007a4020);
+        send(kZonePostEffect, std::move(body));
+    };
+    effect(2, 1);
+    effect(4, 3);
+    effect(99, 1);
+    effect(2, 99);
+
+    auto wave = [&](std::uint32_t spawn) {
+        ByteWriter body;
+        body.le(spawn);
+        body.le<std::int32_t>(42);
+        send(kPositionalWave, std::move(body));
+    };
+    wave(conn.world().player_id);
+    wave(0xffff);
+
+    auto send_text = [&](std::uint16_t wire, std::string_view value) {
+        ByteWriter body;
+        detail::write_cstring(body, value);
+        send(wire, std::move(body));
+    };
+    send_text(to_wire(Op::PlayMP3), "rain.MP3");
+    send_text(to_wire(Op::PlayMP3), "../rain.mp3");
+    send_text(to_wire(Op::PlayMP3), "https://example.invalid/rain.mp3");
+    send_text(to_wire(Op::PlayMP3), "CON.mp3");
+    send_text(kWelcomeScreenUrl, "https://example.invalid/welcome");
+    REQUIRE(rig.until([&] { return !conn.welcome_screen_url().empty(); }));
+
+    REQUIRE(conn.environment_overrides());
+    CHECK(conn.environment_overrides()->environment_override == "cavern");
+    CHECK(conn.environment_overrides()->secondary_parameter == 9);
+    CHECK(conn.environment_overrides()->lighting_hour() == 6);
+    auto emitters = conn.take_environment_emitters();
+    REQUIRE(emitters.size() == 1);
+    CHECK(emitters.front().name == "smoke");
+    CHECK(emitters.front().lifetime_ms == -1);
+    CHECK(emitters.front().position.y == 20.0f);
+    auto effects = conn.take_zone_post_effects();
+    REQUIRE(effects[2]);
+    REQUIRE(effects[4]);
+    CHECK(effects[2]->rgb == 0x007a4020);
+    CHECK(effects[2]->amount(250.0) == doctest::Approx(0.1875f));
+    CHECK(effects[4]->amount(250.0) == doctest::Approx(0.5625f));
+    CHECK(effects[4]->amount(1100.0) == 0.0f);
+    auto cues = conn.take_sound_cues();
+    REQUIRE(std::count_if(cues.begin(), cues.end(), [](const auto& cue) {
+        return cue.kind == SoundCue::Kind::PositionalWave && cue.spell == 42;
+    }) == 1);
+    CHECK(conn.take_zone_mp3() == "rain.MP3");
+
+    send_text(to_wire(Op::PlayMP3), "");
+    std::optional<std::string> track;
+    REQUIRE(rig.until([&] { return (track = conn.take_zone_mp3()).has_value(); }));
+    CHECK(track->empty());
+    emitter("smoke", 0);
+    effect(0, 2);
+    wave(conn.world().player_id);
+    send_text(to_wire(Op::PlayMP3), "other.mp3");
+    REQUIRE(conn.request_zone_change(1, 0, glm::vec3(10.0f, 20.0f, 3.0f)));
+    REQUIRE(rig.until([&] { return server.zone_entries == 2 && conn.state() == ConnectionState::InZone; }));
+    CHECK_FALSE(conn.environment_overrides());
+    CHECK(conn.take_environment_emitters().empty());
+    CHECK_FALSE(conn.take_zone_post_effects()[0]);
+    CHECK_FALSE(conn.take_zone_mp3());
+    CHECK(conn.welcome_screen_url().empty());
+    cues = conn.take_sound_cues();
+    CHECK(std::none_of(cues.begin(), cues.end(), [](const auto& cue) { return cue.kind == SoundCue::Kind::PositionalWave; }));
+}
+
+TEST_CASE("mock server: precipitation commands send the requested intensity for a GM") {
+    Rig rig;
+    REQUIRE(rig.to_zone());
+    auto& conn = rig.conn;
+    auto& server = rig.server;
+    const auto sent = [&] {
+        return std::count_if(server.zone_log.begin(), server.zone_log.end(),
+                             [](const auto& p) { return p.opcode == kRainSnowOpcode; });
+    };
+    conn.send_command("/rain 55");
+    rig.run_for(std::chrono::milliseconds(30));
+    CHECK(sent() == 0);
+    server.zone.send_reliable(encode(SpawnAppearance{static_cast<std::uint16_t>(conn.world().player_id), 20, 1}));
+    REQUIRE(rig.until([&] { return conn.player_is_gm(); }));
+    conn.send_command("/rain 155 4");
+    REQUIRE(rig.until([&] { return sent() == 1; }));
+    conn.send_command("/snow off");
+    REQUIRE(rig.until([&] { return sent() == 2; }));
+    const auto first = std::find_if(server.zone_log.begin(), server.zone_log.end(),
+                                    [](const auto& p) { return p.opcode == kRainSnowOpcode; });
+    REQUIRE(first->data.size() == 20);
+    ByteReader rain(first->data);
+    CHECK(rain.le<std::uint32_t>() == 1);
+    CHECK(rain.le<std::uint32_t>() == 0);
+    CHECK(rain.le<std::uint32_t>() == 100);
+    CHECK(rain.le<std::uint32_t>() <= 23);
+    CHECK(rain.le<std::uint32_t>() == 4);
+    const auto last = std::find_if(server.zone_log.rbegin(), server.zone_log.rend(),
+                                   [](const auto& p) { return p.opcode == kRainSnowOpcode; });
+    REQUIRE(last->data.size() == 20);
+    ByteReader snow(last->data);
+    CHECK(snow.le<std::uint32_t>() == 0);
+    CHECK(snow.le<std::uint32_t>() == 1);
+    CHECK(snow.le<std::uint32_t>() == 0);
+    CHECK(snow.le<std::uint32_t>() == 0);
+    CHECK(snow.le<std::uint32_t>() == 1);
+}
+
 TEST_CASE("mock server: zone lines and server-requested zoning go through world again") {
     // docs/protocol/rof2-packets.md, "Zoning, camp": C->Z OP_ClientUpdate and OP_ZoneChange (success 0); the zone
     // answers success 1; the client leaves, reconnects to world with LoginInfo::zoning and enters the new zone.
@@ -2026,6 +2173,177 @@ TEST_CASE("mock server: a refused zone line reports the real position again; no 
 }
 
 // ---------------------------------------------------------------- doors and portals
+
+TEST_CASE("zone door definitions update and remove a clickable switch") {
+    Rig rig;
+    REQUIRE(rig.to_zone());
+    auto& conn = rig.conn;
+    auto& zone = rig.server.zone;
+    const auto at = conn.world().player()->position;
+    DoorRecord gate;
+    gate.door_id = 38;
+    gate.name = "PORTC1";
+    gate.x = at.y;
+    gate.y = at.x;
+    gate.z = at.z;
+    auto single = encode_spawn_doors({gate});
+    single.opcode = kOpAddDoor;
+    zone.send_reliable(single);
+    REQUIRE(rig.until([&] { return conn.door(gate.door_id); }));
+    REQUIRE(conn.click_door(gate.door_id, 0.0f));
+    REQUIRE(rig.until([&] { return MockEqServer::count(rig.server.zone_log, Op::ClickDoor) == 1; }));
+
+    gate.name = "PORTC2";
+    single = encode_spawn_doors({gate});
+    single.opcode = kOpDoorDefinition;
+    zone.send_reliable(single);
+    ByteWriter spell;
+    spell.le<std::uint32_t>(gate.door_id);
+    spell.le<std::int32_t>(1234);
+    zone.send_reliable(AppPacket(kOpDoorSpell, spell.take()));
+    REQUIRE(rig.until([&] { return conn.door(gate.door_id)->param == 1234; }));
+    CHECK(conn.door(gate.door_id)->name == "PORTC2");
+    CHECK(conn.doors().size() == 1);
+
+    gate.visible = 0;
+    single = encode_spawn_doors({gate});
+    single.opcode = kOpDoorDefinition;
+    conn.set_door_target(gate.door_id);
+    zone.send_reliable(single);
+    REQUIRE(rig.until([&] { return !conn.door(gate.door_id); }));
+    CHECK_FALSE(conn.door_target());
+    CHECK_FALSE(conn.click_door(gate.door_id, 0.0f));
+
+    ByteWriter reason;
+    detail::write_cstring(reason, "Keep closed");
+    zone.send_reliable(AppPacket(kOpDoorText, reason.take()));
+    REQUIRE(rig.until([&] { return has_line(rig.chat(), "DOOR Keep closed"); }));
+}
+
+TEST_CASE("zone coin removal stays separate from ordinary ground items and named props") {
+    Rig rig;
+    REQUIRE(rig.to_zone());
+    const auto& conn = rig.conn;
+    auto& zone = rig.server.zone;
+    constexpr std::uint32_t id = 500;
+    GroundObject item;
+    item.name = "IT63_ACTORDEF";
+    item.drop_id = id;
+    item.object_type = 1;
+    zone.send_reliable(encode(item));
+
+    ByteWriter pile;
+    pile.zeros(8);
+    pile.le<std::uint32_t>(5);
+    pile.zeros(12);
+    pile.le(id);
+    pile.zeros(28);
+    for (auto component : {10.0f, 20.0f, 30.0f, 64.0f}) pile.f32(component);
+    pile.zeros(8);
+    pile.fixed_string("IT63_ACTORDEF", 32);
+    zone.send_reliable(AppPacket(kOpLooseCoin, pile.take()));
+    REQUIRE(rig.until([&] { return conn.loose_coins().contains(id) && !conn.ground_objects().empty(); }));
+    CHECK(conn.loose_coins().at(id).position == game::server_to_world({20.0f, 10.0f, 30.0f}));
+
+    ByteWriter prop;
+    prop.zeros(16);
+    prop.fixed_string("TOWER", 20);
+    prop.fixed_string("TOWER01", 28);
+    for (auto component : {1.0f, 10.0f, 20.0f, 30.0f, 64.0f, 4.0f}) prop.f32(component);
+    const AppPacket named(kOpNamedSceneObject, prop.take());
+    zone.send_reliable(named);
+    zone.send_reliable(named);
+
+    ByteWriter removal;
+    removal.le(id);
+    removal.le<std::uint32_t>(conn.world().player_id);
+    zone.send_reliable(AppPacket(kOpLooseCoinRemoved, removal.take()));
+    REQUIRE(rig.until([&] { return !conn.loose_coins().contains(id); }));
+    REQUIRE(conn.named_scene_objects().size() == 1);
+    CHECK(conn.named_scene_objects().front().actor.tilt_y == 4.0f);
+    REQUIRE(conn.ground_objects().size() == 1);
+    CHECK(conn.ground_objects().front().drop_id == id);
+}
+
+TEST_CASE("zone spline definitions drive remote actors and both path overlays") {
+    ManualClock clock;
+    auto options = quick_options();
+    options.session.clock = clock.source();
+    Rig rig(MockConfig::standard(), options);
+    REQUIRE(rig.to_zone());
+    clock.hold();
+    constexpr std::uint32_t target = 101, path_id = 24;
+    auto& conn = rig.conn;
+    auto& zone = rig.server.zone;
+    REQUIRE(conn.world().spawns.contains(target));
+    const auto& spawn = conn.world().spawns.at(target);
+    const auto player_at = conn.world().player()->position;
+
+    ByteWriter paths;
+    paths.le<std::uint32_t>(1);
+    detail::write_cstring(paths, "ferry");
+    paths.le(path_id);
+    for (const float value : {10.0f, 20.0f, 30.0f, 0.0f}) paths.f32(value);
+    paths.le<std::uint8_t>(0);
+    paths.le<std::uint32_t>(3);
+    for (const float distance : {0.0f, 50.0f, 100.0f}) {
+        for (const float value : {distance, 0.0f, 0.0f, 40.0f, 0.0f, 0.0f, 32.0f, distance, 0.0f}) paths.f32(value);
+    }
+    paths.le<std::uint32_t>(1);
+    paths.le(target);
+    paths.le<std::uint8_t>(1);
+    paths.zeros(6);
+    paths.f32(20.0f);
+    paths.zeros(24);
+    auto snapshot = AppPacket(kOpSplinePaths, paths.take());
+    REQUIRE(decode_spline_paths(snapshot));
+    zone.send_reliable(snapshot);
+    REQUIRE(rig.until([&] { return spawn.spline_motion; }));
+    CHECK(spawn.position == glm::vec3(30.0f, 20.0f, 30.0f));
+    CHECK(spawn.heading == doctest::Approx(32.0f));
+    clock.advance(100ms);
+    rig.step();
+    CHECK(spawn.position.x == doctest::Approx(34.0f));
+    CHECK(conn.world().player()->position == player_at);
+
+    auto control = [&](SplineAction action, std::uint32_t actor, std::uint8_t opt, float distance) {
+        ByteWriter body;
+        body.le(static_cast<std::uint32_t>(action));
+        body.le(actor);
+        body.le(path_id);
+        body.le(opt);
+        body.zeros(7);
+        body.le<std::uint32_t>(4);
+        body.f32(distance);
+        body.le(opt);
+        body.zeros(27);
+        zone.send_reliable(AppPacket(kOpSplineControl, body.take()));
+    };
+    control(SplineAction::ShowControlPoints, 0, 1, 0);
+    REQUIRE(rig.until([&] { return conn.spline_lines().size() == 2; }));
+    CHECK(conn.spline_lines().front().from == glm::vec3(10.0f, 20.0f, 30.0f));
+    CHECK(conn.spline_lines().front().to == glm::vec3(60.0f, 20.0f, 30.0f));
+    control(SplineAction::ShowSamples, 0, 1, 0);
+    REQUIRE(rig.until([&] { return conn.spline_lines().size() == 5; }));
+    CHECK(conn.spline_lines()[2].to == glm::vec3(35.0f, 20.0f, 30.0f));
+
+    control(SplineAction::SetPaused, target, 1, 40);
+    REQUIRE(rig.until([&] { return spawn.position.x == 50.0f; }));
+    clock.advance(100ms);
+    rig.step();
+    CHECK(spawn.position.x == 50.0f);
+    control(SplineAction::SetDistance, target, 0, 75);
+    REQUIRE(rig.until([&] { return spawn.position.x == 85.0f; }));
+    control(SplineAction::Unbind, target, 0, 0);
+    REQUIRE(rig.until([&] { return !spawn.spline_motion; }));
+
+    snapshot.data.pop_back();
+    CHECK_FALSE(decode_spline_paths(snapshot));
+    ByteWriter empty;
+    empty.le<std::uint32_t>(0);
+    zone.send_reliable(AppPacket(kOpSplinePaths, empty.take()));
+    REQUIRE(rig.until([&] { return conn.spline_lines().empty(); }));
+}
 
 TEST_CASE("mock server: a portcullis moves only on the zone's door packets") {
     ManualClock clock;

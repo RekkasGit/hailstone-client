@@ -565,6 +565,11 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 - **Stacked floors** `player` (docs/navigation.md "Floors over floors"). A corner or the end counts as reached within 8
   in height; a goal's floor is chosen with height weighing four times distance across (our numbers). Floors closer than
   8 apart could still be confused. Not yet tried live.
+- **Zone spline rider behavior.** `trace` Registry paths can move remote actors and draw the two diagnostics. The
+  local, controlled, and driven spawns stay with their movement controllers. Rider interactions and the per-point
+  pitch and roll channels still need in-game coverage.
+- **Loose coin pickup.** `trace` Piles appear and disappear on zone messages. The pickup request and cursor-coin
+  transfer await a complete send/receive capture. The removal message's recipient field is parsed for that follow-up.
 - **Doors on a walk.** `player` A walk clicks a closed door it stalls in front of. RoF2's door record has no teleport
   destination (the server decides on the click), so a door that zones the player would be clicked too;
   `/nav option doors off` stops it. Not tried live.
@@ -1439,7 +1444,9 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
     on their page number, kept as `hotbar.vertical.<window>`. With Show Spinner off there is no page number to click.
 - **Mem. This Page.** `trace` The spell book's buttons do nothing in RoF2: the window looks them up but never handles
   them, and its layout makes them 1 x 1. Neither pack shows them.
-- **No data on EQEmu.** `server` The trophy tribute, zone guide and zone path windows have no data on EQEmu servers.
+- **Zone Guide and Find locations.** `server` The alternate Find lists and Zone Guide feed have loopback fixtures.
+  Live path requests to a server providing those lists remain unverified.
+- **No data on EQEmu.** `server` The trophy tribute window has no data on EQEmu servers.
 - **The Find window's quest givers** `server` (server/README.md).
   - The NPCs whose own quest file has a say or hand-in handler, by the file's text.
   - Missed: a handler a Perl plugin or an encounter adds at run time. Counted wrongly: a file that has the handler but does nothing in it.
@@ -1568,8 +1575,8 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - The 0x21ea binding of an NPC item to a placement session (ItemPlacement +0x24 / +0x28) is not built.
 - **`/outputfile`.** `server` `/outputfile realestate` writes only the header: the rows (0x5b3600) are not in the
   analysis. `/outputfile guildhall`'s file is not traced either (5439 always).
-- **Not built:** `server` the neighborhood polls (0x15e2, 0x3311, 0x39bb, 0x52b5, 0x6860, 0x7497, 0x593a) and the vote
-  window (the manage window's vote button).
+- **Neighborhood polling.** `server` Poll listings use the catalog, status and eligibility updates. The voting and results flows still need the remaining poll messages (0x3311, 0x52b5, 0x6860, 0x593a).
+- **Housing item text.** `server` The text-entry callback sends 352 bytes on 0x3c8b with action 2, the estate and item IDs at 8 and 12, a u32 value of 2 at 28 and text at 32. A server implementation is needed to confirm the action before connecting it to the Items window.
 - **The windows.** `server`
   - Access edits are sent at once as the whole table on 0x3146; the original queues them (SendQueuedUpdates @0x747ed0, not traced).
   - "May manage" (0x4ff6c0 with 0xc) is read as "your own plot, or a GM". The opt-out and upkeep checks (0x5b09d0,

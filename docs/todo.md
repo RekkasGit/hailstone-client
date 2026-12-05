@@ -1002,7 +1002,7 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 
 ## Not planned
 
-Voice macros and audio triggers; the commercial-service windows (the marketplace's funding pages among them); the zone guide, zone path and tribute trophies (no data on EQEmu); Miles' reverb DSP and DLS synthesis; the client's own graphics settings.
+Voice macros and audio triggers; the commercial-service windows (the marketplace's funding pages among them); tribute trophies; Miles' reverb DSP and DLS synthesis; the client's own graphics settings.
 
 ## Memory
 

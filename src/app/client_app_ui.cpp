@@ -108,6 +108,12 @@ bool ClientApp::update_in_game_ui(AbilityView& ability) {
     conn_->set_spellbook_open(conn_->spell_book_open()); // /book's flag follows the book (it closes itself)
     for (int tip : conn_->take_context_tips()) // the connection's events' context tips
         if (ui_api_ && ui_api_->activate_tip(tip)) refresh = true;
+    for (const auto& request : conn_->take_server_window_requests()) {
+        if (!ui_api_ || !conn_->in_zone_before_exit()) continue;
+        const bool show = request.visibility == net::WindowVisibility::Show ||
+            (request.visibility == net::WindowVisibility::Toggle && !ui_api_->window_shown(request.window));
+        refresh |= ui_api_->show_window(request.window, show);
+    }
     for (const std::string& url : conn_->take_web_links()) {
         open_server_link(url);
         refresh = true;

@@ -136,6 +136,13 @@ bool ClientApp::click_world(const PickTarget& hit) {
         climb_ladder(zone_ladders_[hit.id].ladder);
         return true;
     }
+    if (hit.kind == PickTarget::Kind::SceneLadder) {
+        if (auto ladder = world_objects_->scene_ladder(hit.id)) {
+            climb_ladder(*ladder);
+            return true;
+        }
+        return false;
+    }
     if (hit.kind != PickTarget::Kind::Object) return false;
     if (auto ladder = world_objects_->ladder(*conn_, hit.id)) {
         climb_ladder(*ladder);
@@ -257,6 +264,7 @@ ClientApp::PickTarget ClientApp::pick_at(float x, float y, std::uint32_t require
         world_objects_->pick_actors(actors, wrefs, true);
         for (const auto& r : wrefs) {
             if (r.is_placed) refs.push_back({PickTarget::Kind::Placed, 0, {}, r.re, r.item});
+            else if (r.is_scene_ladder) refs.push_back({PickTarget::Kind::SceneLadder, r.id, {}});
             else refs.push_back({r.is_door ? PickTarget::Kind::Door : PickTarget::Kind::Object, r.id, {}});
         }
     }
@@ -295,7 +303,7 @@ ClientApp::PickTarget ClientApp::pick_at(float x, float y, std::uint32_t require
         out.point = hit.point;
     }
     if (!why) return out; // quiet (the isometric camera's hover, each frame)
-    static constexpr const char* kKinds[] = {"nothing", "spawn", "door", "object", "placed object", "ladder"};
+    static constexpr const char* kKinds[] = {"nothing", "spawn", "door", "object", "placed object", "ladder", "scene ladder"};
     std::string name;
     if (out.kind == PickTarget::Kind::Spawn)
         if (auto it = world.spawns.find(out.id); it != world.spawns.end()) name = " " + it->second.name;

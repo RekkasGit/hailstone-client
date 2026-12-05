@@ -248,23 +248,65 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         // the time type is never read for it.
         outdoor_light_ = z->time_type == 1 || z->time_type == 2 || z->time_type == 5;
         time_type_ = z->time_type;
-        sky_renderer_.reset();
-        if (z->sky > 0 && zone_renderer_) {
-            try {
-                if (auto sky = assets::load_sky(game_, z->sky))
-                    sky_renderer_ = std::make_unique<render::SkyRenderer>(vk_, *sky, shader_dir_, &game_, zone_ ? zone_->name : std::string());
-                else
-                    log::warn("{}: sky {} not found in sky.s3d", short_name, z->sky);
-            } catch (const std::exception& e) {
-                log::warn("{}: sky {} unavailable: {}", short_name, z->sky, e.what());
-            }
-        }
+        set_zone_sky_model(z->sky);
     }
     if (loading_since_)
         zone_loaded_ms_ = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - *loading_since_).count();
     // A retained scene or another instance must not answer for the current world.
     if (conn_ && zone_ && collision_ && short_name == conn_->world().zone_short_name)
         world_scene_ = {conn_.get(), world_epoch_, conn_->zone_id(), conn_->zone_instance(), short_name};
+}
+
+void ClientApp::set_zone_sky_model(std::uint8_t id) {
+    if (sky_renderer_) vk_.wait_idle();
+    sky_renderer_.reset();
+    if (id == 0 || !zone_renderer_) return;
+    try {
+        if (auto sky = assets::load_sky(game_, id))
+            sky_renderer_ = std::make_unique<render::SkyRenderer>(vk_, *sky, shader_dir_, &game_,
+                                                                  zone_ ? zone_->name : std::string());
+        else
+            log::warn("{}: sky {} not found in sky.s3d", loaded_zone_name_, id);
+    } catch (const std::exception& e) {
+        log::warn("{}: sky {} unavailable: {}", loaded_zone_name_, id, e.what());
+    }
+}
+
+void ClientApp::update_zone_environment() {
+    if (!conn_ || !conn_->zone_info() || !zone_renderer_) return;
+    const auto& update = conn_->environment_overrides();
+    if (!update || update == environment_overrides_applied_) return;
+    const auto previous_sky = environment_overrides_applied_ ? environment_overrides_applied_->sky : conn_->zone_info()->sky;
+    if (update->sky != previous_sky) set_zone_sky_model(update->sky);
+    scene_fog_.set_zone_sky(update->sky != 0);
+    sky_state_.set_sky(update->environment_override.empty() ? update->environment : update->environment_override);
+    const auto& weather = update->secondary_environment_override.empty()
+                              ? update->secondary_environment : update->secondary_environment_override;
+    sky_state_.set_weather(weather, static_cast<float>(update->secondary_parameter));
+    environment_overrides_applied_ = update;
+}
+
+void ClientApp::update_zone_post_effects(double now) {
+    const auto updates = conn_->take_zone_post_effects();
+    std::array<float, net::kZonePostEffectCount> strengths{};
+    for (std::size_t slot = 0; slot < updates.size(); ++slot) {
+        auto& active = zone_post_effects_[slot];
+        if (updates[slot]) active = {*updates[slot], now};
+        strengths[slot] = active.update.amount((now - active.received) * 1000.0);
+    }
+    vk_.set_zone_post_effects(strengths, zone_post_effects_[2].update.rgb);
+}
+
+void ClientApp::update_zone_environment_emitters() {
+    if (!zone_ || !zone_particles_) return;
+    bool fires_changed = false;
+    for (const auto& emitter : conn_->take_environment_emitters())
+        fires_changed |= zone_particles_->update_named_emitter(emitter.name, emitter.position, emitter.lifetime_ms);
+    if (!fires_changed) return;
+    zone_fires_.clear();
+    const auto meshes = assets::placement_fires(*zone_);
+    for (const auto& fire : assets::merge_fires(meshes, zone_particles_->fires()))
+        render::add_fire_sources(fire, zone_fires_);
 }
 
 namespace {
@@ -363,9 +405,12 @@ void ClientApp::unload_zone(bool gpu_reload) {
         camera_.fov_units = pre_game_saved_fov_;
     }
     pre_game_world_.reset();
+    environment_overrides_applied_.reset();
     missile_particle_cues_.clear(); // for the spell effects, made again after a lost device too
     if (!gpu_reload) {
         missiles_.clear(); // CEverQuest_ClearZoneWorldState -> EQMissile_UpdateAll
+        zone_post_effects_ = {};
+        vk_.set_zone_post_effects({}, 0);
         weather_.reset();
         weather_look_ = {};
         haze_blend_.reset();
