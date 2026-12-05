@@ -150,6 +150,8 @@ constexpr std::string_view kPureUi[] = {
     "PushChatFont", "ChatFontSize",
     // A clock read that keeps the window (it asks for its own redraw: ui.RedrawIn, note_redraw_in).
     "Clock", "RedrawIn",
+    // Whole seconds: it asks for a redraw at the next one itself (lua_imgui.cpp Seconds).
+    "Seconds",
     // Display size, scale, modifiers, wheel: input or a resize repaints everything; its fps notes itself Volatile.
     "GetIO",
     // The buttons' state: a click on a window repaints the whole HUD with every window drawn; a left or right
@@ -196,8 +198,6 @@ Classes classify_ui_binding(std::string_view name) {
     if (name == "DisableWindow") return kEffect;
     // A key's repaint draws the windows that read the keys, and keeps the rest (ui.IsKeyPressed has no repeat).
     if (name == "IsKeyPressed" || name == "IsKeyDown") return kKeys;
-    // Whole seconds: a kept window is drawn again within kMaxReplayAge anyway.
-    if (name == "Seconds") return kGame;
     // Takes the request (an Effect when there is one, lua_managed_frame_take_open).
     if (name == "managed_frame_take_open") return kGame;
     // Draws over every window, outside the window's own draw list: not kept, though a refresh the whole HUD skips

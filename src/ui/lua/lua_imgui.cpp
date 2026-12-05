@@ -1326,8 +1326,14 @@ int GetTime(lua_State *L) { // seconds since ImGui started
 	lua_pushnumber(L, ImGui::GetTime());
 	return 1;
 }
-int Seconds(lua_State *L) { // GetTime in whole seconds: a cached HUD keeps a window that reads it (paint_tracking.cpp)
-	lua_pushinteger(L, static_cast<lua_Integer>(ImGui::GetTime()));
+// GetTime in whole seconds: a cached HUD keeps a window that reads it, and draws it again at the next whole second
+// (paint::note_redraw_in).
+int Seconds(lua_State *L) {
+	const double t = ImGui::GetTime();
+	const double next = std::floor(t) + 1.0 - t;
+	paint::note_redraw_in(std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+		std::chrono::duration<double>(next)));
+	lua_pushinteger(L, static_cast<lua_Integer>(t));
 	return 1;
 }
 // GetTime that keeps a cached HUD's window: what it draws from the time says when that changes (RedrawIn).

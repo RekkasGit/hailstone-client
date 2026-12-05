@@ -34,9 +34,10 @@ struct PaintRevisions {
 // table another window changes, a value that changes with the clock and was not marked) is never older than this
 // plus its share of kReplayAgeSpread. Each window has its own limit (replay_age_for, PaintRecord::max_age): the
 // windows a repaint drew together (after a click, a command) reach theirs on different refreshes, not all on one,
-// which would draw nearly the whole HUD in one frame once a second.
-inline constexpr std::chrono::milliseconds kMaxReplayAge{1000};
-inline constexpr std::chrono::milliseconds kReplayAgeSpread{500};
+// which would draw nearly the whole HUD in one frame once a second. 3 to 5 s: a read that changes with the clock asks
+// for its own redraw (paint::note_redraw_in), so this only bounds what no classification catches.
+inline constexpr std::chrono::milliseconds kMaxReplayAge{3000};
+inline constexpr std::chrono::milliseconds kReplayAgeSpread{2000};
 // kMaxReplayAge plus 0 .. kReplayAgeSpread by the window's name: the same on every run and every platform.
 std::chrono::milliseconds replay_age_for(std::string_view name);
 

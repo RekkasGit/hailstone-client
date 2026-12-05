@@ -181,7 +181,7 @@ TEST_CASE("Paint tracking: the ImGui bindings, os and math.random") {
     CHECK(paint::classify_ui_binding("GetMousePos") == paint::kVolatile);
     CHECK(paint::classify_ui_binding("Foreground") == paint::kFrame); // (not kept: drawn outside the window)
     CHECK(paint::classify_ui_binding("IsMouseHoveringRect") == paint::kPure);
-    CHECK(paint::classify_ui_binding("Seconds") == paint::kGame);
+    CHECK(paint::classify_ui_binding("Seconds") == paint::kPure); // (it asks for the next second's redraw itself)
     CHECK(paint::classify_ui_binding("IsKeyPressed") == paint::kKeys); // (drawn on a key's repaint)
     CHECK(paint::classify_ui_binding("IsMouseDown") == paint::kPure);  // (a click repaints every window)
     CHECK(paint::classify_ui_binding("GetSetting") == paint::kGame);
@@ -208,7 +208,7 @@ TEST_CASE("Kept windows: what a window's inputs say") {
     r.revisions = base;
     r.drawn = t0;
     CHECK_FALSE(ui::lua::paint_inputs_changed(r, base, t0 + 500ms));
-    CHECK(ui::lua::paint_inputs_changed(r, base, t0 + ui::lua::kMaxReplayAge)); // the redraw at least once a second
+    CHECK(ui::lua::paint_inputs_changed(r, base, t0 + ui::lua::kMaxReplayAge)); // the safety redraw (3 to 5 s)
     auto with = [&](auto change, paint::Classes classes) {
         ui::lua::PaintRecord c = r;
         c.classes = classes;
@@ -1051,4 +1051,25 @@ TEST_CASE("Kept windows: another spawn's step, gear or appearance wakes only the
     sit.spawn_id = kTarget;
     Access::handle_zone(rig.conn, net::encode(sit));
     CHECK(revisions()[0] > before[0]); // the target's: every area
+}
+
+// ui.Seconds keeps the window and draws it again at the next whole second: a count in seconds is not left to the
+// safety redraw (kMaxReplayAge, 3 to 5 s).
+TEST_CASE("Kept windows: a window reading ui.Seconds draws again at the next second") {
+    ReplayRig rig(R"(
+ui.window("Seconds", function()
+    seconds_draws = (seconds_draws or 0) + 1
+    ui.SetNextWindowPos(10, 10)
+    ui.SetNextWindowSize(200, 150)
+    ui.Begin("Seconds")
+    ui.Text(tostring(ui.Seconds()))
+    ui.End()
+end)
+)");
+    rig.frame(false);
+    rig.frame(false);
+    rig.frame(true);
+    const auto now = std::chrono::steady_clock::now();
+    CHECK_FALSE(rig.lua->paint_needed(now)); // kept until then
+    CHECK(rig.lua->paint_needed(now + std::chrono::milliseconds(1001)));
 }

@@ -76,6 +76,7 @@
 #include "ui/dev_screens.h"
 #include "ui/lua/lua_host.h"
 #include "ui/ui_ini.h"
+#include "ui/lua/paint_tracking.h"
 
 namespace hailstone::app {
 
@@ -2483,6 +2484,10 @@ int GameTime(lua_State* L) {
     if (h.game_hour < 1.0f) return 0;
     float t = h.game_hour - 1.0f;
     int hour = static_cast<int>(t), minute = static_cast<int>((t - static_cast<float>(hour)) * 60.0f);
+    // The next game minute, three real seconds apart (game/sky_clock.h): a cached HUD draws the clock again then.
+    const float minutes = t * 60.0f;
+    const float left = 1.0f - (minutes - std::floor(minutes));
+    ui::lua::paint::note_redraw_in(std::chrono::milliseconds(static_cast<std::int64_t>(left * 3000.0f) + 1));
     lua_pushinteger(L, hour % 24);
     lua_pushinteger(L, std::min(minute, 59));
     return 2;

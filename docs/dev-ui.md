@@ -230,7 +230,7 @@ request) draws only what may have changed:
   cached image stays (`LuaUi::paint_needed`, `hud_deadline_paints`). The HUD still repaints at least once a second
   (`kMaxHudIdle`), since `ClientApp::draw_ui` runs only on repaints; that repaint also draws the windows past their
   age, which does not by itself stop a skip (with the ages spread, one would come due on nearly every refresh), so
-  with skipping on the safety redraw comes within about 2.5 s instead of 1.5 s. A routine refresh is not skipped:
+  with skipping on the safety redraw comes within about 6 s instead of 5 s. A routine refresh is not skipped:
   - after a repaint that kept nothing (an input, a resize, a game request): its follow-up draws every window, since
     what the input changed may reach a window that drew before the change. It stays owed until a repaint is made
     (`hud_follow_up_due`);
@@ -309,7 +309,7 @@ wrapped when they are registered, and each call adds its class to the drawing wi
 - A kept window draws again anyway when it is hovered, holds the active item, is being moved or holds the
   gamepad's navigation cursor; when a popup, menu or tooltip was up in it, or another window began the same ImGui
   window; when the display or the font atlas changed (`AtlasSignature`); when a texture id it drew was freed; and at
-  least every 1 to 1.5 seconds (`kMaxReplayAge` plus a share of `kReplayAgeSpread` by the window's name, so the
+  least every 3 to 5 seconds (`kMaxReplayAge` plus a share of `kReplayAgeSpread` by the window's name, so the
   windows one repaint drew together do not all draw again on one later refresh), which bounds what no classification
   catches: Lua state another window or a
   callback changed, a C++ answer that moves with the clock and is not marked.
@@ -337,7 +337,7 @@ windows drawn every refresh and why, the plugins' and the client's windows drawn
 
 Read this before adding or changing a Lua window, an `hs` read, a C++ view a window reads, or a packet handler. A
 window that breaks one of these rules still draws correctly: it is drawn on every refresh, or draws again on every
-packet, and costs the HUD its savings. One that misreports what it reads draws stale for up to 1.5 seconds. Check
+packet, and costs the HUD its savings. One that misreports what it reads draws stale for up to 5 seconds. Check
 the result with `/debug_hudstats` and the shipped-pack test (below).
 
 A window's draw is recorded: every `ui` and `hs` call it makes adds its class, and what the classes say decides when
@@ -349,7 +349,7 @@ it is kept.
   for other windows. A read that is not classified makes the window draw on every refresh; `/debug_hudstats` names
   it ("Lua windows drawn every refresh (n): Window (the call)").
 - Time: `ui.GetTime`, `ui.GetFrameCount`, `GetIO().fps`, `os.clock`, `os.time` and `math.random` draw the window on
-  every refresh. Use `ui.Seconds()` for a count in whole seconds (a kept window draws again within 1.5 s anyway).
+  every refresh. Use `ui.Seconds()` for a count in whole seconds (it draws the window again at the next one).
   For anything else that changes with the clock, read `ui.Clock()` and say when what you drew from it next changes
   with `ui.RedrawIn(seconds)` (`0` for every refresh, while a fade or animation runs). Read a clock only while
   something actually moves.

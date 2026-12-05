@@ -3872,9 +3872,8 @@ std::string_view hs_binding(std::string_view path) {
 
 // The hs calls a window may be kept with (ui/lua/window_replay.h): side-effect free reads of state that changes only
 // through a game packet, a packet sent, a chat line, a script's action or a movement (kMotion: the player's or its
-// target's; kSpawnMotion: any spawn's); their
-// answers move with the clock only in whole seconds, which the windows' redraw every 1 to 1.5 s (kMaxReplayAge)
-// covers.
+// target's; kSpawnMotion: any spawn's). An answer that moves with the clock says when (paint::note_redraw_in); the
+// windows' redraw every 3 to 5 s (kMaxReplayAge) covers what none of this catches.
 // hs.Item and the slot readers mark themselves Volatile while a recast shades the slot (set_item_cool_down).
 // Everything not listed is Volatile, the old every-refresh drawing.
 std::optional<ui::lua::paint::Classes> hs_read_classes(std::string_view binding) {
@@ -3901,8 +3900,8 @@ std::optional<ui::lua::paint::Classes> hs_read_classes(std::string_view binding)
     // Find. Map, Minimap and Server Management read these before checking that they are shown.
     static constexpr std::string_view kOtherReads[] = {
         "MapPolicy", "ServerManagementView", "ZoneName", "MapZoneShown", "FindOpen", "CascadeOpen",
-        // The vanilla maps' switch (/mapfilter, the server's [map]); the game clock in its minutes, about 3 s apart, which
-        // a kept window shows within kMaxReplayAge.
+        // The vanilla maps' switch (/mapfilter, the server's [map]); the game clock in its minutes, 3 s apart, which asks
+        // for the next one's redraw itself (GameTime).
         "MapVanilla", "GameTime",
         "InGame", "UiReady", "GameState", "SlotName", "ClassName", "ClassNamesRevision", "Money", "AltCurrencies",
         "HasSlot", "CanReuseItemRecord", "Item", "SlotItem", "BagSlotItem", "BagInfo", "InventorySpace",
