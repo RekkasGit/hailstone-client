@@ -408,6 +408,9 @@ Options parse_args(int argc, char** argv) {
         auto need = [&](int n) {
             if (i + n >= argc) throw std::runtime_error(std::string(argv[i]) + " needs " + std::to_string(n) + " value(s)");
         };
+        // The options in two chains of else-ifs: MSVC counts each else-if as a nested block and stops at 128 (C1061),
+        // which one chain of every option passed. The second chain runs when the first matched nothing.
+        bool matched = true;
         if (arg("--validation")) {
             o.validation = true;
         } else if (arg("--frames")) {
@@ -612,6 +615,11 @@ Options parse_args(int argc, char** argv) {
         } else if (arg("--exposure")) {
             need(1);
             o.scene.exposure = std::strtof(argv[++i], nullptr);
+        } else {
+            matched = false;
+        }
+        if (matched) {
+            // (the first chain took it)
         } else if (arg("--ui-demo")) {
             need(1);
             hailstone::app::DemoScreen screen{};
