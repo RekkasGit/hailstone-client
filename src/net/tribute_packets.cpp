@@ -418,14 +418,14 @@ std::optional<PersonalTrophySnapshot> decode_personal_trophies(const AppPacket& 
 
 std::optional<TrophySlotUpdate> decode_trophy_slot(const AppPacket& p) {
     if (p.opcode != kOpTrophyTributeSlot || p.data.size() != 12) return std::nullopt;
-    auto v = decode_with(p, [](ByteReader& r) {
+    auto update = decode_with(p, [](ByteReader& r) {
         TrophySlotUpdate v;
         v.slot = r.le<std::uint32_t>();
         v.benefit.id = r.le<std::uint32_t>();
         v.benefit.tier = r.le<std::uint32_t>();
         return v;
     });
-    if (v && v->slot < kPersonalTrophySlots) return v;
+    if (update && update->slot < kPersonalTrophySlots) return update;
     return std::nullopt;
 }
 
