@@ -198,6 +198,10 @@ void GameConnection::select_zone_spell_limit() {
 }
 
 void GameConnection::fail(std::string message) {
+    reset_item_transactions();
+    reset_inventory_reconcile();
+    reset_commerce_compat();
+    crystals_.reset();
     close_server_management();
     close_evolving_transfer();
     reset_fellowship();
@@ -348,6 +352,10 @@ std::vector<GameConnection::ZoneClientMessage> GameConnection::take_zone_client_
 }
 
 void GameConnection::start(const WorldTicket& ticket) {
+    reset_item_transactions();
+    reset_inventory_reconcile();
+    reset_commerce_compat();
+    crystals_.reset();
     service_endpoint_text_ = {};
     reset_identity_for_character();
     server_feature_rules_ = false;
@@ -1133,6 +1141,8 @@ void GameConnection::handle_world(const AppPacket& p) {
         // OP_WorldComplete, then the zone is connected once world has dropped the link (case @0x4cac19; EQEmu
         // closes it on OP_WorldComplete). The fresh zone connection replaces any old one.
         zone_session_.reset();
+        reset_item_transactions();
+        reset_inventory_reconcile();
         idle_status_sent_ = false;
         invalidate_interaction_context();
         server_management_offered_ = false;
@@ -1864,6 +1874,21 @@ std::optional<TimeOfDay> GameConnection::current_time_of_day() const {
 void GameConnection::handle_zone(const AppPacket& p) {
     if (options_.zone_packet_tap) options_.zone_packet_tap(p);
     if (handle_zone_session_control(p)) return;
+    if (handle_item_transactions(p)) return;
+    if (handle_inventory_reconcile(p) || handle_commerce_compat(p)) return;
+    switch (p.opcode) {
+    case kOpTrophyTributeReset:
+    case kOpTrophyTributeUpdate:
+    case kOpTrophyTributeSlot:
+    case kOpTrophyTributeTimer:
+    case kOpGuildTrophyCatalog:
+    case kOpGuildTrophyActive:
+    case kOpGuildTrophyEdit:
+        handle_tribute(Op{}, p);
+        return;
+    default:
+        break;
+    }
     if (handle_identity_packet(p, false) || handle_race_change_packet(p)) return;
     if (p.opcode == kOpHsGroupVitals) {
         handle_group_vitals(p);
@@ -2035,6 +2060,8 @@ void GameConnection::handle_zone(const AppPacket& p) {
             bank_coins_ = {profile_->platinum_bank, profile_->gold_bank, profile_->silver_bank, profile_->copper_bank,
                            profile_->platinum_shared};
             cursor_coins_ = {profile_->copper_cursor, profile_->silver_cursor, profile_->gold_cursor, profile_->platinum_cursor};
+            crystals_ = CrystalCounts{profile_->radiant_crystals, profile_->radiant_crystal_career,
+                                      profile_->ebon_crystals, profile_->ebon_crystal_career};
             leadership_.group_exp = profile_->group_leadership_exp;
             leadership_.raid_exp = profile_->raid_leadership_exp;
             leadership_.group_points = profile_->group_leadership_points;
@@ -2795,7 +2822,10 @@ void GameConnection::handle_zone(const AppPacket& p) {
         if (auto v = decode_pvp_leaderboard(p)) pvp_.leaderboard = std::move(*v);
         break;
     case Op::CrystalCountUpdate:
-        if (auto v = decode_crystal_counts(p)) crystals_ = *v;
+        if (auto v = decode_crystal_counts(p)) {
+            crystals_ = *v;
+            crystal_reply_deadline_ms_ = 0;
+        }
         break;
     case Op::VetRewardsAvaliable:
         if (auto v = decode_vet_rewards(p)) claims_.rewards = std::move(*v);
@@ -3260,6 +3290,9 @@ void GameConnection::send_eye_position(bool force) {
 }
 
 void GameConnection::leave_zone_dropped() {
+    reset_item_transactions();
+    reset_inventory_reconcile();
+    reset_commerce_compat();
     close_race_change();
     race_change_.pending = false;
     discard_questions([](const Confirmation& c) {
@@ -3326,6 +3359,10 @@ void GameConnection::simulate_link_loss() {
 }
 
 void GameConnection::disconnect() {
+    reset_item_transactions();
+    reset_inventory_reconcile();
+    reset_commerce_compat();
+    crystals_.reset();
     clear_chat_copy();
     reset_identity_for_character();
     close_server_management();

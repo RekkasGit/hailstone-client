@@ -114,6 +114,9 @@
 #include "net/player_packets.h"
 #include "net/rename_packets.h"
 #include "net/tribute_packets.h"
+#include "net/item_transaction_packets.h"
+#include "net/commerce_compat_packets.h"
+#include "net/inventory_reconcile_packets.h"
 #include "net/marketplace_packets.h"
 #include "net/session.h"
 #include "net/shroud_packets.h"
@@ -1089,6 +1092,11 @@ public:
     void set_pvp_leaderboard_open(bool open);
     void pvp_leaderboard_request(std::uint32_t sort);
     const std::optional<CrystalCounts>& crystals() const { return crystals_; }
+    std::optional<std::uint32_t> power_source_drain(const Item& inspected) const;
+    std::uint32_t crystal_create_limit(CrystalKind kind) const;
+    bool create_crystals(CrystalKind kind, std::uint32_t count);
+    bool can_reclaim_crystals() const;
+    bool reclaim_crystals();
 
     // ---- the alarm (/alarm, CMD_TOGGLE_ALARM: AlarmWnd): a warning once the time set passes (client-side).
     bool alarm_open() const { return alarm_open_; }
@@ -1405,7 +1413,13 @@ public:
         std::int64_t time_left(std::int64_t now) const;
     };
     const GuildTribute& guild_tribute() const { return guild_tribute_; }
-    void close_guild_tribute_master() { guild_tribute_.master_id = 0; }
+    const TrophyTributeState& trophy_tribute() const { return trophy_tribute_; }
+    bool toggle_trophy_tribute(bool guild);
+    bool set_trophy_benefit(std::uint32_t index, const TrophyBenefit& benefit);
+    bool can_edit_trophy_tribute() const;
+    bool edit_guild_trophy_tribute(bool editing);
+    bool save_guild_trophy_tribute(const std::array<TrophyBenefit, kGuildTrophySlots>& benefits);
+    void close_guild_tribute_master();
     void guild_tribute_describe(std::uint32_t tribute_id, std::uint32_t tier = 0);
     bool can_change_guild_tribute() const;
     // Saves the guild's two benefits (OP_GuildSaveActiveTributes, then OP_GuildModifyBenefits).
@@ -1454,8 +1468,13 @@ public:
         PointMerchantList list;          // the server's answer
         std::optional<AltCurrencyQuote> quote; // what the selected inventory item would fetch
         ItemSlot quoted = ItemSlot::invalid();
+        std::uint32_t quoted_item_id = 0;
+        std::string quoted_serial;
     };
     const PointMerchant& point_merchant() const { return point_merchant_; }
+    std::string item_commerce_description(std::uint32_t item_id) const;
+    std::uint64_t item_commerce_revision() const { return item_commerce_revision_; }
+    const std::optional<CharityPointCounts>& charity_points() const { return charity_points_; }
     bool open_point_merchant(std::uint32_t npc);
     void close_point_merchant();
     // Adventure merchants (classes 59, 61, 67, 68: NewPointMerchantWnd), paid in LDoN points, PvP points or crystals.
@@ -2220,6 +2239,9 @@ public:
     // Changes when bank_live() or bank_seen() does (a window's cache).
     std::uint64_t bank_view_revision() const { return bank_view_revision_; }
     const game::BankCoins& bank_coins() const { return bank_coins_; }
+    bool can_exchange_bank_coins() const;
+    bool exchange_bank_coins();
+    void notify_container_opened(const ItemSlot& slot);
     // Coin on the cursor by wire type (0 copper .. 3 platinum).
     const std::array<std::uint32_t, 4>& cursor_coins() const { return cursor_coins_; }
     std::optional<std::pair<int, std::uint32_t>> held_coin() const;
@@ -2440,13 +2462,19 @@ public:
         bool on_player = false;     // on a copy of the player (preview_appearance), else the item's own model
         std::optional<Item> item;   // the reply's item
         std::uint32_t serial = 0;   // counts the replies (and the requests without an item)
+        std::uint32_t requested = 0;
+        std::optional<game::Spawn> actor;
+        std::uint32_t effect = 0;
     };
     const ItemPreview& item_preview() const { return item_preview_; }
     // Send_OP_ItemPreviewRequest @0x6fff10 for an item (null: the view hides, nothing is sent) and the window shown;
     // @0x6ffc20 by item id (0: the same as a null item).
     void preview_item(const Item* item);
     void preview_item_id(std::uint32_t item_id);
-    void set_item_preview_open(bool open) { item_preview_.open = open; }
+    void set_item_preview_open(bool open) {
+        item_preview_.open = open;
+        if (!open) item_preview_.requested = 0;
+    }
 
     // ---- the marketplace (CMarketplaceWnd; game/marketplace.h; net/game_connection_marketplace.cpp) ----
     struct Marketplace {
@@ -3224,6 +3252,12 @@ private:
     void handle_world(const AppPacket& p);
     bool handle_world_admission(const AppPacket& p);
     bool handle_zone_session_control(const AppPacket& p);
+    bool handle_item_transactions(const AppPacket& p);
+    void reset_item_transactions();
+    bool handle_inventory_reconcile(const AppPacket& p);
+    void reset_inventory_reconcile();
+    bool handle_commerce_compat(const AppPacket& p);
+    void reset_commerce_compat();
     void request_pending_zone_assignment();
     void finish_pending_zone_assignment();
     void reject_zone_admission(std::string message);
@@ -4063,6 +4097,8 @@ private:
     void load_bank_snapshot();
     std::int64_t bank_check_ms_ = 0; // CBankWnd::NextRefreshTime
     game::BankCoins bank_coins_;
+    std::int64_t banker_change_deadline_ms_ = 0;
+    std::int64_t crystal_reply_deadline_ms_ = 0;
     std::array<std::uint32_t, 4> cursor_coins_{};
     std::optional<QuantityRequest> quantity_;
     struct ItemJob {
@@ -4290,12 +4326,17 @@ private:
     void send_lfg(const LfgCommand& v); // Send_OP_LFGCommand: also the local player's LFG flag
     std::map<std::uint32_t, AltCurrency> alt_currencies_;
     PointMerchant point_merchant_;
+    std::unordered_map<std::uint32_t, ItemCommerceText> item_commerce_text_;
+    std::uint64_t item_commerce_revision_ = 0;
+    std::optional<CharityPointCounts> charity_points_;
+    std::unordered_map<std::uint32_t, Coins> loose_coin_balances_;
     std::array<std::vector<std::int32_t>, 2> blocked_buffs_; // player, pet
     void save_blocked_buffs(bool pet) const;
     void remove_newly_blocked(bool pet, std::int32_t spell_id);
     void resend_blocked_buffs();
     Tribute tribute_;
     GuildTribute guild_tribute_;
+    TrophyTributeState trophy_tribute_;
     struct PendingTributeDonation {
         bool guild = false;
         ItemSlot slot;
@@ -4494,6 +4535,8 @@ private:
     // Mail.
     game::MailState mail_;
     game::MercManager merc_;
+    bool answer_merc_offer(const Confirmation& choice, bool yes);
+    std::uint64_t merc_offer_deadline_ = 0;
     std::array<bool, 3> merc_windows_{}; // merchant, manage, info
     std::uint32_t merc_list_serial_ = 0;
     // catch_all_packets: per whole second (steady clock), the wire opcodes that bumped every area.

@@ -461,6 +461,23 @@ EQEmu server, `playprobe --shop/--hail/--handin/--trade-with/--trade-accept`, So
 - **Player trade:** the partner gets OP_TradeRequest, acknowledges, receives the offer as item packet 0x65 and coin as OP_TradeCoins. Both OP_TradeAcceptClick, then OP_MoneyUpdate, the item as 0x67, OP_FinishTrade. A client that disconnects with an open give window gets its item back.
 - **Camp:** on every camp the server sends OP_CancelTrade {own id, action 7}; with no trade open it is ignored.
 
+### Item and commerce packet support
+
+| Workflow | Wire opcodes | Client behavior |
+| --- | --- | --- |
+| Crystal conversion and banker change | `7AEE`, `2439`, `791E` | Create sends currency kind and quantity. Reclaim sends an empty request. Banker change requests a denomination exchange and reads separate purse and bank totals. |
+| Item and merchant notices | `023B`, `4223`, `5F68`, `7485`, `11F5`, `3899`, `6D10` | Update item description text, display augmentation and temporary-item notices, show the parcel limit status, and report alternate-currency purchases. |
+| Item and character previews | `6B5C`, `02B4`, `3BD3` | Apply the fixed appearance record to the appropriate active preview. Play the effect in the item preview. |
+| Merchant catalogs and quotes | `62D6`, `0D68`, `1CE1`, `6858`, `1EBA` | Accept catalog and quote variants, refresh the matching listing, show charity totals, and display the purchase breakdown. |
+| Container interaction | `06C8` | Notify the zone with the carried container's slot when the client opens it. |
+| Inventory reconciliation | `084E`, `0D25`, `2710`, `1C53` | Apply targeted removal, quantity adjustment, item batch updates and named-character removal. |
+| Item instance updates | `4C89`, `1A9E`, `73AC`, `006A` | Update current item power, equipped power source drain, item-only recast timers and the instance script index. |
+| Coin updates and debit exchanges | `2651`, `2818`, `3DB3`, `190C`/`5067`, `3541`/`3CBA`, `50C2`/`4E25`, `172B`/`1888` | Apply purse changes and place the matching ground pickup on an empty local coin cursor. Answer named-character debit requests with the actual amount available. |
+| Named inventory reset | `3E57`, `2022` | Clear carried and equipped slots for the active character and acknowledge the reset. |
+| Mercenary notices and offers | `29EC`, `5DF8`, `4333`, `69CA` | Display notifications and current offers. Send the selected action and wait for the server to confirm its result. |
+| Personal trophies | `7697`, `08BF`, `4B65`, `51AE`, `756A` | Update personal trophy slots, active state and timer. Send slot and toggle actions when the server advertises support. |
+| Guild trophies | `7DB5`, `7DD2`, `7A41`, `039D`, `7C1D`, `378D` | Read the catalog and active benefits, coordinate the edit lock and save, send toggle requests, and report closure of the master window. |
+
 ### Evolving items (`net/evolving_packets.h`, `net/game_connection_evolving.cpp`)
 
 `OP_EvolveItem` is `0x7cfb`. Actions 0 (progress) and 4 (Final Result) are in the item table above. Checked: EQEmu's RoF2 serializer; native handlers `0x6af8e0` (details), `0x6b0230` (selection/confirmation), `0x6b00b0` (confirmed transfer).
@@ -480,7 +497,7 @@ There is no request nonce, so two replies for the same pair cannot be told apart
 
 ### Bank, coin moves and stack splits (`GameConnection` in `net/game_connection_bank.cpp` and `net/game_connection_items.cpp`, rules in `game/bank.{h,cpp}`)
 
-The bank window has no packets of its own.
+The bank window opens locally. Its denomination exchange uses the banker change request and reply.
 
 - A right click on a banker (class 40) within 20 units opens the bank window locally (1465 "%1 tells you, 'Welcome to my bank!'"); it closes with "Come back soon!" (12143) when a 500 ms check finds the banker gone or beyond 20 units.
 - Bank items arrive with the inventory (InventorySlot type 1, slots 0..23; shared bank type 2, slots 0..1).

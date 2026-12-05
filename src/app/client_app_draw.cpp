@@ -392,12 +392,32 @@ bool ClientApp::ensure_preview_view(PreviewSlot& slot) {
 }
 
 void ClientApp::sync_item_preview(PreviewSlot& slot, const net::GameConnection::ItemPreview* ip) {
-    if (!ip || !ip->open || !ip->show || !ip->item) {
+    if (!ip || !ip->open || !ip->show || (!ip->item && !ip->actor)) {
         if (slot.view) slot.view->clear_subject();
         slot.serial = 0xffffffffu;
         return;
     }
     if (!ensure_preview_view(slot)) return;
+    if (ip->actor) {
+        if (ip->serial == slot.serial) return;
+        slot.serial = ip->serial;
+        if (!actor_renderer_) {
+            slot.view->clear_subject();
+            return;
+        }
+        const auto& actor = *ip->actor;
+        auto choice = actor_renderer_->choose_model(actor);
+        if (!choice.model) {
+            slot.view->clear_subject();
+            return;
+        }
+        auto look = game::drawn_appearance(actor.appearance, actor.race);
+        game::resolve_new_armor_filter(look, hero_forge_filter());
+        auto mesh = slot.view->library().dress(*choice.model, look);
+        slot.view->set_subject(choice.model, std::move(mesh), actor.heights.model_scale, 0.0f);
+        slot.view->play_spell_effect(ip->effect, actor.heights.avatar_height);
+        return;
+    }
     const game::Spawn* me = conn_->world().player();
     // 0x577700: on a copy of the player (0x5769a0) or the item's own model (0x577440); built again for a
     // new reply or when the player's own look changed.

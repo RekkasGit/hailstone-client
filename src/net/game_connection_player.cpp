@@ -407,6 +407,7 @@ void GameConnection::answer_confirmation(bool yes) {
         confirmation_ = std::move(confirm_queue_.front());
         confirm_queue_.pop_front();
     }
+    if (answer_merc_offer(c, yes)) return;
     if (c.id == kConfirmChatCopy) {
         if (yes && in_zone_before_exit() && c.value == chat_copy_requested_) {
             chat_copy_recipient_ = std::move(c.value);

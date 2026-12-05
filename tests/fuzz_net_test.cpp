@@ -37,11 +37,15 @@
 #include "net/fellowship_packets.h"
 #include "net/guild_banner_packets.h"
 #include "net/guild_bank_packets.h"
+#include "net/inventory_reconcile_packets.h"
 #include "net/item_packets.h"
 #include "net/login.h"
 #include "net/market_packets.h"
 #include "net/marketplace_packets.h"
 #include "net/merchant_packets.h"
+#include "net/mercenary_support_packets.h"
+#include "net/commerce_compat_packets.h"
+#include "net/item_transaction_packets.h"
 #include "net/movement_packets.h"
 #include "net/notice_packets.h"
 #include "net/quest_npc_packets.h"
@@ -134,6 +138,9 @@ std::vector<std::uint16_t> all_opcodes() {
     std::set<std::uint16_t> s;
     for (std::uint16_t i = 0; i < 0x40; ++i) s.insert(i);
     for (std::uint16_t i = 0; i < static_cast<std::uint16_t>(Op::Count_); ++i) s.insert(to_wire(static_cast<Op>(i)));
+    s.insert({kOpInventoryRemoval, kOpInventoryQuantity, kOpNamedItemRemoval, kOpCoinBalanceDelta, kOpCoinGain,
+              kOpObservedCoinPile, kOpCoinPilePickup, kOpBankDebit, kOpPurseDebit, kOpSharedBankDebit,
+              kOpCrystalDebit, kOpInventoryReset});
     return {s.begin(), s.end()};
 }
 
@@ -303,11 +310,14 @@ TEST_CASE("fuzz: decoders that look at the opcode, over every known opcode value
     const auto ops = all_opcodes();
     const auto pats = patterns();
     for (const char* only : {"decode_chat_server_packet", "decode_duel_refusal", "decode_task_select", "decode_skill_timers",
-                             "decode_move_item", "decode_trade_request", "decode_waypoint_list", "decode_server_auth_stats"}) {
+                             "decode_move_item", "decode_trade_request", "decode_waypoint_list", "decode_server_auth_stats",
+                             "decode_inventory_removal", "decode_inventory_quantity", "decode_named_item_removal",
+                             "decode_coin_balance_delta", "decode_coin_gain", "decode_coin_pile_balance", "decode_coin_pile_pickup",
+                             "decode_coin_debit_request", "decode_inventory_reset"}) {
         for (const auto& dec : decoders()) {
             if (std::string(dec.name) != only) continue;
             for (auto op : ops)
-                for (std::size_t n : {0, 1, 4, 9, 12, 33, 64, 300})
+                for (std::size_t n : {0, 1, 4, 8, 9, 12, 16, 33, 64, 72, 76, 112, 300})
                     for (const auto& pat : {pats[0], pats[1], pats[3]}) {
                         Bytes data(pat.begin(), pat.begin() + static_cast<std::ptrdiff_t>(n));
                         AppPacket p(op, data);
