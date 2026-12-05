@@ -471,7 +471,7 @@ private:
             std::vector<TextureRef> frames;
             TextureRef normal, rough;
             std::optional<TextureRef> texture2;
-            std::optional<TextureRef> native_normal, environment, coverage, secondary;
+            std::optional<TextureRef> native_normal, auxiliary_surface, coverage, secondary;
         };
         std::vector<std::byte> vertices;
         std::vector<PartPlan> parts;
