@@ -572,7 +572,7 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
   - Not yet in a session, with the camera moving, or on an NVIDIA GPU.
 - [x] **Upscaler add-ons, each in its own repository** against `sdk/hailstone_upscaler.h`, released as 1.0.0 for clients from 0.7.2-beta.
   - Intel XeSS (projecthailstone/hailstone-xess): Windows only (the SDK ships no Linux build); any vendor's GPU.
-  - AMD FSR 4 (projecthailstone/hailstone-fsr4): Windows only; RX 7000 and 9000.
+  - AMD FSR 4 (projecthailstone/hailstone-fsr4): on Windows AMD's runtime, RX 7000 and 9000 only; from 1.1.0 on Linux x64 and arm64 Vela's fsr4vk provider (GPL-3.0, FSR 4.1.1 INT8) on any GPU with the Vulkan features it needs. Run on an RX 9060 XT (RADV) and an AYN Odin 3 (Adreno 830, Turnip).
   - NVIDIA DLSS is not planned: its licence forbids use under an open-source licence and puts logo and approval duties on the application.
 - [ ] AMD FSR 4 add-on: the FidelityFX SDK's licence file lists its signed DLLs under MIT; confirm that with AMD.
 - [x] Upscaler add-ons: XeSS and FSR 4 are listed in the add-on index (since 0.7.2-beta).

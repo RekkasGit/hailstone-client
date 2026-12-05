@@ -368,9 +368,10 @@ history drops. The post pass reads its output at view size. `display.sharpness` 
 `upscalers/<name>/` (docs/addons.md "Upscalers"), runs that add-on's temporal upscaler in FSR 3.1's place
 (`render::Upscaler::External`).
 
-This brings in upscalers the client cannot ship. Intel XeSS and AMD FSR 4 are closed binaries, so each is an add-on in
-its own repository, built against `sdk/hailstone_upscaler.h` (MIT; docs/plugins.md "Upscaler providers" has the
-interface) and NOTICE.md's add-on exception. The client never names, links or ships any of them.
+This brings in upscalers the client cannot ship. Intel XeSS and AMD FSR 4 run on vendor binaries or on code under
+other licences, so each is an add-on in its own repository, built against `sdk/hailstone_upscaler.h` (MIT;
+docs/plugins.md "Upscaler providers" has the interface) and NOTICE.md's add-on exception. The client never names, links
+or ships any of them.
 
 - **Loading** (`render/upscaler_provider.*`): at start, before the Vulkan instance, from a copy of its folder in
   `cache/upscalers/<name>-<key>/`, so the add-on manager can replace the folder while the copy is loaded. No server
