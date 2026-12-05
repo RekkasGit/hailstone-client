@@ -428,19 +428,16 @@ std::string channel_tag(const ChatPresentation& presentation, chat_tabs::Channel
 }
 
 SpeakerStyle speaker_style(const ChatPresentation& speaker, const chat_tabs::Formatting& style) {
-    constexpr std::array<std::uint32_t, 16> palette{
-        0xdba774, 0xe9d1a8, 0xbfa6fa, 0xc788b1, 0x9dca8b, 0xebba89, 0xe3d677, 0xc4a4f1,
-        0xf3ac72, 0x85c8c2, 0xbf9bdb, 0xa1b4f5, 0xf3a49c, 0xe0a5ee, 0x87d8ad, 0xeb975b};
-    const bool known_class = speaker.class_id > 0 && speaker.class_id <= palette.size();
+    const auto class_color = game::chat_class_color(speaker.class_id);
     SpeakerStyle result;
     if (style.show_level && speaker.level) result.label = std::to_string(speaker.level);
-    if (known_class && style.class_label != chat_tabs::ClassLabel::Off) {
+    if (class_color && style.class_label != chat_tabs::ClassLabel::Off) {
         if (!result.label.empty()) result.label += ' ';
         result.label += style.class_label == chat_tabs::ClassLabel::Abbreviation
             ? game::class_short_name(speaker.class_id) : game::class_name(speaker.class_id);
     }
     if (!result.label.empty()) result.label = "[" + escape(result.label) + "] ";
-    if (known_class && style.class_color) result.rgb = palette[speaker.class_id - 1];
+    if (style.class_color) result.rgb = class_color;
     if (result.rgb || !result.label.empty()) result.name = speaker.speaker;
     return result;
 }

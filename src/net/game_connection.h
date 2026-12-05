@@ -285,6 +285,14 @@ struct ChatEvent {
     // Hailstone: never hidden by /filter name's texts (its own replies, as MacroQuest's never go through its filter).
     bool unfiltered = false;
     ChatPresentation presentation;
+    // Carried only to the live UI. Chat history and formatters do not retain bubble speech.
+    struct Speech {
+        std::uint32_t speaker = 0;
+        Kind channel = Kind::System;
+        std::string body;
+        bool use_line = false;
+        std::uint64_t incarnation = 0;
+    } speech{};
 };
 
 // Something the client plays a sound for (audio/; the wave each gets is
@@ -598,6 +606,7 @@ public:
     // Reads the connection's own game files again (the constructor's: strings, spells, race data; the stat tables).
     void reload_game_files();
     std::optional<ChatEvent> poll_chat();
+    void set_chat_speech_enabled(bool enabled) { chat_speech_enabled_ = enabled; }
     // A line the UI prints (CEverQuest::dsp_chat): `rgb` 0 for the system colour, or a chat colour index (`color`, as
     // MacroQuest's WriteChatColor gives it).
     void ui_message(std::string text, std::uint32_t rgb = 0, std::uint32_t color = 0) {
@@ -3346,11 +3355,15 @@ private:
     // `client_codes`: the client's own line keeps the MQ colour codes it wrote (client_message).
     void chat(ChatEvent::Kind kind, std::string text, std::uint32_t rgb = 0, std::uint32_t color = 0,
               std::string peer = {}, std::optional<std::string> display_text = std::nullopt, bool filter = true,
-              bool client_codes = false, std::uint32_t string_id = 0, ChatPresentation presentation = {});
+              bool client_codes = false, std::uint32_t string_id = 0, ChatPresentation presentation = {},
+              ChatEvent::Speech speech = {});
     void echo_channel_chat(ChatEvent::Kind kind, std::string text, std::uint32_t color, int channel = -1,
-                           std::string_view speaker = {});
+                           std::string_view speaker = {}, std::string_view speech_body = {}, bool speech_uses_line = false);
     ChatPresentation chat_presentation(int channel, std::string_view identity, std::string_view shown,
                                        std::string_view body, const game::Spawn* spawn, bool local_identity = true) const;
+    const game::Spawn* speech_spawn(std::string_view name) const;
+    ChatEvent::Speech make_chat_speech(const game::Spawn* spawn, ChatEvent::Kind kind, std::string_view body = {},
+                                      bool use_line = false) const;
     bool prepare_chat(ChatEvent& event, std::optional<std::string> display_text, bool filter,
                       bool group_member = false, bool client_codes = false);
     void enqueue_chat(ChatEvent event);
@@ -3900,6 +3913,7 @@ private:
     bool server_files_changed_ = false;
     void finish_server_files();
     std::deque<ChatEvent> chat_;
+    bool chat_speech_enabled_ = false;
     struct ZoneClientNotice {
         std::string text, subject;
         bool stop = false;

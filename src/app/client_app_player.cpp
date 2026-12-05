@@ -78,8 +78,14 @@ void ClientApp::update_mouse_look() {
         // Nameplate selection consumes a complete real mouse gesture before ordinary world picking. Waiting for
         // release lets a drag, a modal UI or a right-button camera look cancel without targeting anything.
         const glm::vec2 plate_at(in.mouse_x, in.mouse_y);
-        bool plate_left = plate_gesture_.id.has_value();
-        if (left_pressed && !plate_input_blocked()) {
+        if (left_pressed && !chat_bubbles_.empty() && ui_host_.chat_bubble_settings.options().enabled && !plate_input_blocked() &&
+            chat_bubble_renderer_.toggle_at({in.mouse_x, in.mouse_y})) {
+            chat_bubble_press_ = true;
+            left_click_pending_.reset();
+        }
+        bool plate_left = plate_gesture_.id.has_value() || chat_bubble_press_;
+        if (left_released) chat_bubble_press_ = false;
+        if (!plate_left && left_pressed && !plate_input_blocked()) {
             if (auto hit = nameplate_at(plate_at)) {
                 const auto observation = std::find_if(plate_hits_.begin(), plate_hits_.end(), [&](const NameplateHit& value) { return value.id == *hit; });
                 if (observation != plate_hits_.end())

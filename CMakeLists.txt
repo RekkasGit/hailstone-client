@@ -682,7 +682,10 @@ add_library(hailstone_engine STATIC
   src/app/lua_ui_mail.cpp
   src/app/lua_ui_merc.cpp
   src/app/lua_ui_chat.cpp
+  src/app/lua_ui_chat_bubbles.cpp
   src/app/chat_tab_bar.cpp
+  src/app/chat_bubble_feed.cpp
+  src/app/chat_bubble_renderer.cpp
   src/app/chat_tabs_command.cpp
   src/app/lua_ui_spellbook.cpp
   src/app/lua_ui_abilities.cpp
@@ -1029,6 +1032,7 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/plugins/projecttriune/CMakeLists.txt)
 endif()
 
 add_executable(hailstone src/app/main.cpp src/app/client_app.cpp src/app/client_app_ui.cpp src/app/client_app_draw.cpp src/app/target_ring.cpp src/app/client_app_input.cpp src/app/client_app_testdrive.cpp src/app/client_app_pick.cpp src/app/client_app_iso.cpp src/app/client_app_items.cpp src/app/client_app_player.cpp src/app/client_app_zone.cpp src/app/client_app_device.cpp src/app/client_app_pregame.cpp src/app/client_app_options.cpp src/app/client_app_commands.cpp src/app/client_app_info.cpp src/app/client_app_web.cpp src/app/client_app_login.cpp src/app/client_app_gamepad.cpp src/app/client_app_bugreport.cpp src/app/client_app_update.cpp src/app/client_app_addons.cpp src/app/client_app_addon_upscaler.cpp src/app/input_script.cpp src/app/model_viewer.cpp ${HAILSTONE_WIN_MANIFEST} ${HAILSTONE_WIN_CLIENT_RESOURCES})
+target_sources(hailstone PRIVATE src/app/client_app_chat_bubbles.cpp)
 target_sources(hailstone PRIVATE src/app/client_app_import.cpp)
 target_compile_options(hailstone PRIVATE ${HAILSTONE_WARNINGS})
 # Windows: a Release (or MinSizeRel) client is a GUI program, so no console window opens beside it; main() stays the
@@ -1444,6 +1448,10 @@ if(HAILSTONE_BUILD_TESTS)
     tests/chat_filter_routes_test.cpp
     tests/chat_filter_menu_test.cpp
     tests/chat_stock_colors_test.cpp
+    tests/chat_bubble_feed_test.cpp
+    tests/chat_bubble_manager_test.cpp
+    tests/chat_bubble_renderer_test.cpp
+    tests/chat_bubbles_settings_test.cpp
     tests/hot_button_drag_test.cpp
     tests/ui_keyboard_capture_test.cpp
     tests/inventory_hot_button_test.cpp

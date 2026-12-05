@@ -26,6 +26,8 @@
 #include "app/progress_ui.h"
 #include "app/market_ui.h"
 #include "app/client_app.h"
+#include "app/chat_bubble_feed.h"
+#include "app/chat_bubble_renderer.h"
 #include "app/close_camp.h"
 #include "app/login_token_session.h"
 #include "app/input_script.h"
@@ -1224,6 +1226,10 @@ private:
     std::optional<float> grounding_floor(const glm::vec3& p) const;
     void draw_nameplates(const render::FrameInfo& frame, const glm::mat4& view_proj, const glm::mat4& scene_view_proj,
                          VkExtent2D extent, float far_plane, float dt, double seconds);
+    glm::vec3 actor_nameplate_head(const game::Spawn& spawn, glm::vec3 base) const;
+    void receive_chat_bubble(const net::ChatEvent& event);
+    void draw_chat_bubbles(const glm::mat4& view_proj, Clock::time_point now);
+    void clear_chat_bubbles();
     // The 3D target indicator (app/target_ring.cpp, game/target_indicator.h): the ring at the target's feet, drawn
     // over the scene's depth (render/target_ring_renderer.h), so in the scene after begin_translucent (the classic
     // lighting, which has no other use for the copy, takes it when target_ring_shown).
@@ -1586,6 +1592,16 @@ private:
     // Declared after vk_, so it is destroyed before the Vulkan device it holds objects of: draw_nameplates makes it at its
     // first use.
     std::unique_ptr<NameplateLayer> plate_layer_; // draw_nameplates, made at its first use
+    ChatBubbleFeed chat_bubbles_;
+    ChatBubbleRenderer chat_bubble_renderer_;
+    struct ChatBubbleSight {
+        std::uint64_t incarnation = 0, checked_ms = 0;
+        std::uint32_t revision = 0;
+        glm::vec3 camera{0.0f}, head{0.0f};
+        bool visible = false;
+    };
+    std::array<ChatBubbleSight, ChatBubbleFeed::capacity> chat_bubble_sight_{};
+    bool chat_bubble_press_ = false;
     // The scene's draws recorded on the worker threads (render/scene_recorder.h; display.parallel_record), made in
     // run(); after vk_, so it goes before the device.
     std::unique_ptr<render::SceneRecorder> scene_recorder_;

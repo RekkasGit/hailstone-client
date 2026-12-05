@@ -257,6 +257,7 @@ bool GameConnection::prepare_chat(ChatEvent& event, std::optional<std::string> d
         // A hook's replacement is authoritative; a precomputed abbreviation no longer describes it.
         if (line.text != event.text) {
             display_text.reset();
+            event.speech = {}; // The speaker's prior words do not describe the replacement.
             const int channel = event.presentation.channel;
             const int number = event.presentation.channel_number;
             auto name = std::move(event.presentation.channel_name);
@@ -293,17 +294,18 @@ void GameConnection::enqueue_chat(ChatEvent event) {
 
 void GameConnection::chat(ChatEvent::Kind kind, std::string text, std::uint32_t rgb, std::uint32_t color,
                           std::string peer, std::optional<std::string> display_text, bool filter, bool client_codes,
-                          std::uint32_t string_id, ChatPresentation presentation) {
+                          std::uint32_t string_id, ChatPresentation presentation, ChatEvent::Speech speech) {
     ChatEvent event{kind, std::move(text), rgb, color, std::move(peer), {}, false, string_id, false,
-                    std::move(presentation)};
+                    std::move(presentation), std::move(speech)};
     if (!prepare_chat(event, std::move(display_text), filter, false, client_codes)) return;
     enqueue_chat(std::move(event));
 }
 
 void GameConnection::echo_channel_chat(ChatEvent::Kind kind, std::string text, std::uint32_t color, int channel,
-                                       std::string_view speaker) {
+                                       std::string_view speaker, std::string_view speech_body, bool speech_uses_line) {
     ChatEvent event{kind, std::move(text), 0, color, {}, {}};
     event.presentation = chat_presentation(channel, character_, speaker, {}, world_.player());
+    event.speech = make_chat_speech(world_.player(), kind, speech_body, speech_uses_line);
     if (!prepare_chat(event, std::nullopt, true)) return;
     // Hooks see the command's caller. The client writes the echo and routes it by its channel colour.
     event.from_code = false;
