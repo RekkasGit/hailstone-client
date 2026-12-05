@@ -68,12 +68,14 @@ while (window.poll_events()) {
 
 ### Modern chat tabs
 
-Open **EQ → UI Managers → Chat Window Manager**, choose it from a chat context menu, or enter `/chatmanager`.
+Open **EQ → UI Managers → Chat Window Manager**, choose it by right-clicking a chat tab or the chat output, or enter
+`/chatmanager`.
 The cards show the open frames and the tabs in each frame. Select a frame to manage its name, tab-label size,
 position lock, and tabs. Select a tab to edit its incoming filters, formatting, appearance, and placement.
 **Filters** shows what the selected tab receives and what is available to move into it. Adding a message type
 moves that route to the selected tab. Removing it sends the route back to Main Chat. **Chat-wide settings** holds
-tell windows, melee and spell hit modes, and the existing `/filter name` list shared by all characters.
+tell windows and the `/filter name` list shared by all characters. Set melee or spell hit reports in bulk, or
+expand **Individual hit modes…** to set each report type.
 
 **Formatting** offers an opt-in player level, abbreviated or full class label, class-colored names, local name
 mentions, channel labels, and timestamp formats and color. It starts with the existing chat format. The preview
@@ -88,10 +90,11 @@ between updates. The actual chat rendering uses the standard path until a tab en
 
 After changing zones, routine Lua and compiled plug-in lifecycle notices appear in a gold **Client System Messages [n]** row in the window that receives those system messages. Select the row to expand it, and select it again to collapse it. The initial entry after signing in shows the notices individually. Only stops that a restart cancels go in the row: a script or plug-in the new zone stops and nothing starts again shows its stop notice as a line of its own. Server messages, add-on errors, and manual command responses still appear individually. Add-ons can post groups with their own titles through the Lua module or compiled plug-in SDK.
 
-Right-click any tab or the chat output for the chat menu: create, rename and close tabs and windows, detach, move
-or reorder a tab, and combine windows into the one you clicked. **Switch Tab** lists that window's tabs, **Chat
-Windows** every window's IDs and tabs. The menu also has the tab's scrollbar and highlight settings, chat routing and
-the **Window** layout menu. An overflow button lists all tabs when the strip fills.
+Right-click any tab or the chat output for the shortcut menu when the interface draws the Chat Window Manager. It
+offers the manager, the **Window** layout menu, **Always Chat Here**, reply and tell shortcuts, **Channel**,
+**Language**, unread highlight and color, **Use Tell Windows**, and actions to clear or close chat. Use the manager
+to create, rename, detach, move, reorder, and combine tabs and windows or change routing, hit modes, and appearance.
+An overflow button lists all tabs when the strip fills.
 
 Moving a tab keeps its filters, output and scroll position. Background tabs flash in their colour every half second
 for five seconds, then stay highlighted until selected. Later messages to a tab that is already highlighted do
@@ -105,13 +108,12 @@ Any active UI pack replacement for `Chat1` through `Chat32` suppresses the built
 in the remaining frames when moves or combines leave frame 1 empty. The fallback is available when the pack
 provides no chat, and `ui.cpp_windows=1` can show it alongside the pack for debugging.
 
-The menu's first rows are the original's, in its order (Window, Scrollbar, New Chat Window, Rename Window, Always
-Chat Here, the tell menus, Filters, Channel, Language, Hit Modes); the tab rows, highlight settings, Font Size, Font,
-Tab Font Size, Use Tell Windows and Timestamps are Hailstone's and follow. **Tab Font Size** sets the size of the
-window's tab names, or of its name when it has one tab: 10 to 30 px in the UI font's face, 13 by default. It is the
-window's, not a tab's, saved per character with the Modern layout and in layout profiles (`chat.tabFont.<window>`), as
-the chat windows themselves are, and a detached tab's new window starts with it. The strip grows to fit sizes above 16 px. Font Size and Font still set the chat text. Rename Window renames the frame, Rename Tab the chat window it
-shows; both take 15 characters, as the original's. Checked: CChatWindowManager::InitContextMenu @0x6513c0.
+The full `hs.ChatMenu` and interfaces without the manager offer the original menu rows in their stock order, followed
+by Hailstone's tab and appearance actions. **Tab label size** in the manager (the full menu's **Tab Font Size**) sets
+the frame's tab names, or its name when it has one tab. It ranges from 10 to 30 px in the UI font's face, with 13 by
+default. The frame saves the size per character with the Modern layout and in layout profiles (`chat.tabFont.<window>`).
+A detached tab's new window starts with that setting. The strip grows to fit sizes above 16 px. Font Size and Font set
+the chat text. Window and tab names each take 15 characters, as in CChatWindowManager::InitContextMenu @0x6513c0.
 
 The output's text can be selected with the mouse and copied, a Hailstone addition (`ui/modern/lib/textselect.lua`):
 drag to select, double-click for a word, triple-click for the line, Shift+click to extend. A plain click clears it;
@@ -635,12 +637,12 @@ Each entry names the window and what is particular to it; the `hs.*` calls behin
 - **Chat windows**: tabs, the channel chip, the chat menu.
   - A button at the strip's right end folds the window into its tab strip.
   - Always Chat Here (`hs.ChatSetAlwaysHere`, `hs.ChatInfo`'s fifth value) picks the window Enter and '/' start a line in; the main window by default.
-  - Right-click a chat window and open **Font** to draw that tab in a face of its own: **Same as UI** (the default,
-    the UI font's face), or any family of the UI font list, Hailstone's Roboto among them. Font Size still picks the
-    size (`/chatfontsize`), and the bold sizes (5, 6 and 10) use the face's bold file when it has one. Each tab keeps
-    its own (`ChatWindow<n>_FontFace` in the character's UI ini, `hs.ChatFontFace` / `hs.ChatSetFontFace`); a face
-    the system no longer has draws in the UI's.
-  - Right-click a chat window and open **Timestamps** to choose **Off**, 12-hour with seconds (`[09:07:43 PM]`),
+  - In the Chat Window Manager, select a tab and open **Appearance** to set its font face and text size. **UI default**
+    uses the UI's font face. Other options come from the UI font list, including Hailstone's Roboto. Set the active
+    tab's size with `/chatfontsize`. Bold sizes (5, 6 and 10) use the face's bold file when available. A saved font
+    face (`ChatWindow<n>_FontFace` in the character's UI ini, `hs.ChatFontFace` / `hs.ChatSetFontFace`) that is missing
+    from the system falls back to the UI's face.
+  - Under **Formatting**, use **Timestamps** to choose **Off**, 12-hour with seconds (`[09:07:43 PM]`),
     24-hour without seconds (`[21:07]`), or 24-hour with seconds (`[21:07:43]`) for that tab. Each tab keeps its
     own (`ChatWindow<n>_Timestamps` in the character's UI ini, `hs.ChatTimestamps` / `hs.ChatSetTimestamps`), and it
     applies to the tab's existing lines too, using each line's local arrival time. Off is the default.

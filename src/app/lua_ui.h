@@ -415,6 +415,8 @@ struct UiHost {
     std::function<void(int tip)> activate_tip;
     // A window's Activate on another stock window (the inventory's Face button: CPlayerCustomizationWnd).
     std::function<void(std::string_view screen)> show_window;
+    // Whether the active interface asked to present this screen in a recent UI frame.
+    std::function<bool(std::string_view screen)> window_presented;
     // The layout copy window (app/lua_ui_layout.cpp, UiApi's __CopyLayout): the layouts there are to copy
     // (a UI ini and the resolution its keys are stored for: "1280x1024", "Windowed"), and the copy, which answers
     // the eqstr of a refusal and its arguments (none: copied).

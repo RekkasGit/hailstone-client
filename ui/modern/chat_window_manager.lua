@@ -12,6 +12,9 @@ local channelLabels = { "Standard", "Full tags", "Short tags" }
 local times = { "off", "12h-seconds", "24h-minutes", "24h-seconds" }
 local timeLabels = { "Off", "12-hour", "24-hour", "24-hour with seconds" }
 local hitModes = { [0] = "Mixed", "Normal", "Abbreviated", "Number only" }
+local hitModeCategories = { "Your Hits", "Your Misses", "You Being Hit", "You Being Missed", "Others' Hits",
+  "Others' Misses", "All hit reports", "Direct Spell Damage", "Damage Over Time", "Healing", "Healing Over Time" }
+local allHitModes = 7 -- the public ChatHitModes/ChatSetHitMode index for both melee and spells
 local tellChannel = { name = "Tell" }
 local tabSizes = { "10", "12", "13", "14", "16", "18", "20", "22", "24", "26", "28", "30" }
 local sizeLabels = {}
@@ -38,6 +41,7 @@ local previewPieces, previewPieceCount, previewRows, previewStep = {}, 0, 0, 0
 local previewWidth, previewScale
 local filterRev, filterSlot, filterQuery, filterCategory, previewRev, previewSlot
 local cardsRev, cardsWidth, cardsScale, cardHeight
+local expandedHitModes, hitModeView, hitModeRevision = false, nil, nil
 local opened, testOpened = false, false
 local scale, viewBottom, bodyTop = 1, 0, 0
 local positionX, positionY, dragX, dragY
@@ -613,6 +617,62 @@ local function windowPage(window, x, y, w)
   return confirm("close-window", window, "Close this window and its tabs? Filters will go to the default chat tab.", x, y + 36 * s, w)
 end
 
+local function hitModeRow(details, x, y, w)
+  local s = scale
+  local selectWidth = math.min(w * 0.47, 126 * s)
+  clippedLabel(x, y + 6 * s, w - selectWidth - 7 * s, 26 * s, details.name)
+  ui.PushID(details.id)
+  local mode = combo("##detail hit mode", details.mode + 1, details.modes, nil, x + w - selectWidth, y, selectWidth)
+  ui.PopID()
+  if mode and mode - 1 ~= details.mode then
+    API.chat.SetHitMode(details.id, mode - 1)
+    revision, hitModeRevision = nil, nil
+    status = "Chat hit reports updated."
+    ui.Invalidate()
+  end
+end
+
+local function individualHitModes(x, y, w)
+  local s = scale
+  if button(expandedHitModes and "Hide individual hit modes" or "Individual hit modes…",
+      x, y, 176 * s, 27 * s, expandedHitModes) then
+    expandedHitModes, hitModeRevision = not expandedHitModes, nil
+    ui.Invalidate()
+  end
+  y = y + 36 * s
+  if not expandedHitModes then return y end
+  if not hitModeView or hitModeRevision ~= revision then
+    hitModeView = API.chat.HitModes()
+    hitModeRevision = revision
+    for _, entry in ipairs(hitModeView) do
+      if entry.name == "" or entry.id == allHitModes then entry.name = hitModeCategories[entry.id] end
+      entry.modes[0] = hitModes[0]
+      for mode = 1, 3 do
+        if entry.modes[mode] == "" then
+          entry.modes[mode] = mode == 3 and entry.id < allHitModes and entry.id % 2 == 0
+              and "Miss only" or hitModes[mode]
+        end
+      end
+    end
+  end
+  rect(x, y, w, 309 * s, panel, 4)
+  outline(x, y, w, 309 * s, border, 4)
+  local left, right, width = x + 12 * s, x + w / 2 + 6 * s, (w - 36 * s) / 2
+  label(left, y + 12 * s, "Melee")
+  label(right, y + 12 * s, "Spells")
+  for _, entry in ipairs(hitModeView) do
+    if entry.id < allHitModes then
+      hitModeRow(entry, left, y + (36 + (entry.id - 1) * 34) * s, width)
+    elseif entry.id > allHitModes then
+      hitModeRow(entry, right, y + (36 + (entry.id - allHitModes - 1) * 34) * s, width)
+    else
+      hitModeRow(entry, left, y + 267 * s, w - 24 * s)
+    end
+  end
+  rect(left, y + 252 * s, w - 24 * s, s, border)
+  return y + 309 * s
+end
+
 local function globalPage(x, y, w)
   local s = scale
   rect(x, y, w, 104 * s, panel, 4)
@@ -654,7 +714,7 @@ local function globalPage(x, y, w)
       ui.PopID()
     end
   end
-  return y + height
+  return individualHitModes(x, y + height + 10 * s, w)
 end
 
 local function drawDetail(x, y, w)
@@ -792,6 +852,7 @@ ui.window(TITLE, function()
   end
   if not opened then
     opened, status, confirmation, query = true, "Changes apply immediately.", nil, ""
+    expandedHitModes, hitModeView, hitModeRevision = false, nil, nil
     page = "Formatting"
     local testPage = ui.GetSetting("test.page.ChatWindowManagerWindow")
     if testPage == "Chat-wide settings" then choose("global")

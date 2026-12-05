@@ -104,10 +104,7 @@ local function chatContext(slot, c)
   end
   if ui.BeginPopup("chatmenu") then
     ui.ChatTabMenu(slot)
-    if API.Supports("chat", "ManagerState") and ui.MenuItem("Chat Window Manager") then
-      API.windows.Show("ChatWindowManagerWindow", true)
-    end
-    -- (after the original's rows and Hailstone's, docs/dev-ui.md "Modern chat tabs")
+    -- Copy depends on the output selection. The native menu also serves the tab strip.
     if textselect.Range(c.sel) then
       ui.Separator()
       if ui.MenuItem("Copy", false, true, "Ctrl+C") then copySelection(c) end

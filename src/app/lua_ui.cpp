@@ -435,15 +435,16 @@ struct UiApi::Impl {
         return true;
     }
 
+    bool presents_window(std::string_view name) const {
+        auto it = replaced_at.find(name);
+        return it != replaced_at.end() && ui_frame - it->second <= 2;
+    }
+
     void load_cascade() {
         if (!host.game) return;
         std::uint32_t expansions = host.character ? host.character->sheet().expansions : 0xffffffffu;
-        // The rows this client runs with this UI pack (menu_command_offered): a window toggle needs the pack to draw
-        // the window (its script calls hs.ReplaceWindow every frame, so by the EQ button's click it has).
-        auto replaces = [this](std::string_view name) {
-            auto it = replaced_at.find(name);
-            return it != replaced_at.end() && ui_frame - it->second <= 2;
-        };
+        // A window toggle needs the pack to draw the window (the script asks again when its draw is kept).
+        auto replaces = [this](std::string_view name) { return presents_window(name); };
         std::function<bool(int)> offered;
         if (!host.keep_cpp_windows) offered = [&](int command) { return menu_command_offered(command, replaces); };
         const CascadeWindowAvailability menu_windows{
@@ -557,6 +558,7 @@ struct UiApi::Impl {
         host.show_window = [this](std::string_view name) {
             if (StockWindow* w = window(name)) w->set_shown(this->host, true);
         };
+        host.window_presented = [this](std::string_view name) { return presents_window(name); };
     }
 
     StockWindow* window(std::string_view name) {
@@ -3444,6 +3446,7 @@ UiApi::~UiApi() {
     h.show_tip_of_day = nullptr;
     h.activate_tip = nullptr;
     h.show_window = nullptr;
+    h.window_presented = nullptr;
 }
 
 void UiApi::begin_frame(bool has_ui_frame) {
@@ -3781,9 +3784,7 @@ void UiApi::window_painted(std::string_view window, bool kept) {
 }
 
 bool UiApi::replaces(std::string_view screen) const {
-    if (impl_->host.keep_cpp_windows) return false;
-    auto it = impl_->replaced_at.find(screen);
-    return it != impl_->replaced_at.end() && impl_->ui_frame - it->second <= 2;
+    return !impl_->host.keep_cpp_windows && impl_->presents_window(screen);
 }
 
 bool UiApi::shown(std::string_view screen) const {

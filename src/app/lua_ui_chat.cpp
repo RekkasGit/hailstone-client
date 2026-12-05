@@ -1599,7 +1599,13 @@ void open_tell(const std::string& name) {
     core::ui_revision::bump(core::ui_revision::Source::Chat); // (a request hs.ChatTakeFocus takes)
 }
 
-std::vector<Row> chat_menu(int w) {
+constexpr std::string_view kChatManagerScreen = "ChatWindowManagerWindow";
+
+bool chat_manager_presented(const UiHost* host) {
+    return host && host->show_window && host->window_presented && host->window_presented(kChatManagerScreen);
+}
+
+std::vector<Row> chat_menu(int w, ChatMenuStyle style) {
     std::vector<Row> rows;
     UiHost* h = chat_host();
     const int host = host_of(w);
@@ -1607,10 +1613,13 @@ std::vector<Row> chat_menu(int w) {
     const auto group = chat_tabs::group(host);
     const auto position = std::find(group.tabs.begin(), group.tabs.end(), tab);
     if (position == group.tabs.end()) return rows;
+    const bool shortcuts = style == ChatMenuStyle::Shortcuts && chat_manager_presented(h);
     const bool multiple_tabs = group.tabs.size() > 1;
     bool other_windows = false;
-    for (int slot = 1; slot <= kMaxChatWindows; ++slot)
-        other_windows = other_windows || (slot != host && group_used(slot));
+    if (!shortcuts) {
+        for (int slot = 1; slot <= kMaxChatWindows; ++slot)
+            other_windows = other_windows || (slot != host && group_used(slot));
+    }
     auto logical = [&](std::string text, std::function<void(int)> fn, bool enabled = true, bool check = false) {
         rows.push_back(action(std::move(text), on_window(w, std::move(fn)), enabled, check));
     };
@@ -1636,15 +1645,26 @@ std::vector<Row> chat_menu(int w) {
         return out;
     };
 
+    if (shortcuts) {
+        rows.push_back(action("Chat Window Manager", [] {
+            if (UiHost* hh = chat_host(); chat_manager_presented(hh)) {
+                hh->show_window(kChatManagerScreen);
+                core::ui_revision::bump(core::ui_revision::Source::Ui);
+            }
+        }));
+        rows.push_back(separator());
+    }
     frame(filter_label(game::kStrWindow, "Window"), [](int slot) {
         if (UiHost* hh = chat_host()) hh->window_menu = std::format("Chat{}", slot);
     });
-    logical(filter_label(game::kStrScrollbar, "Scroll bar"), [](int win) {
-        chat_tabs::set_scrollbar(win + 1, !wnd(win).scrollbar);
-    }, true, wnd(w).scrollbar);
-    rows.push_back(separator());
-    rows.push_back(action(filter_label(game::kStrNewChatWindow, "New Chat Window"), [] { chat_tabs::new_window(); }));
-    frame(filter_label(game::kStrRenameWindow, "Rename Window"), [](int slot) { chat_tabs::prompt_rename_group(slot); });
+    if (!shortcuts) {
+        logical(filter_label(game::kStrScrollbar, "Scroll bar"), [](int win) {
+            chat_tabs::set_scrollbar(win + 1, !wnd(win).scrollbar);
+        }, true, wnd(w).scrollbar);
+        rows.push_back(separator());
+        rows.push_back(action(filter_label(game::kStrNewChatWindow, "New Chat Window"), [] { chat_tabs::new_window(); }));
+        frame(filter_label(game::kStrRenameWindow, "Rename Window"), [](int slot) { chat_tabs::prompt_rename_group(slot); });
+    }
     logical(filter_label(game::kStrAlwaysChatHere, "Always Chat Here"), [](int win) {
         set_locked(win, manager().locked != win);
     }, true, manager().locked == w);
@@ -1660,34 +1680,35 @@ std::vector<Row> chat_menu(int w) {
     }
     rows.push_back(tell_names_row(game::kStrTellRaidMember, "Tell a raidmember...", std::move(raid)));
     rows.push_back(separator());
-    sub(filter_label(game::kStrFilters, "Filters"), [](int win) { return filter_menu(win, game::ChatFilterMenu::Filters); });
+    if (!shortcuts)
+        sub(filter_label(game::kStrFilters, "Filters"), [](int win) { return filter_menu(win, game::ChatFilterMenu::Filters); });
     sub(filter_label(game::kStrChannel, "Channel"), channel_menu, !wnd(w).tell);
     sub(filter_label(game::kStrLanguage, "Language"), language_menu);
-    sub(filter_label(game::kStrHitModes, "Hit Modes"), hit_modes_menu);
+    if (!shortcuts) sub(filter_label(game::kStrHitModes, "Hit Modes"), hit_modes_menu);
 
-    // Hailstone's rows from here on. RoF2 has no tabs, so the rows above stay InitContextMenu @0x6513c0's, in its
-    // order (Window, Scrollbar | New Chat Window, Rename Window, Always Chat Here | the tell menus | Filters, Channel,
-    // Language, Hit Modes).
-    rows.push_back(separator());
-    frame("New Tab", [](int slot) { chat_tabs::new_tab(slot); });
-    logical("Close Tab", [](int win) { chat_tabs::close(win + 1); }, tab != 1);
-    logical("Rename Tab", [](int win) { chat_tabs::prompt_rename_tab(win + 1); });
-    logical("Move Tab Left", [](int win) { chat_tabs::reorder(win + 1, -1); }, position != group.tabs.begin());
-    logical("Move Tab Right", [](int win) { chat_tabs::reorder(win + 1, 1); }, position + 1 != group.tabs.end());
-    sub("Move Tab to Window", [window_label](int win) {
-        std::vector<Row> out;
-        for (int slot = 1; slot <= kMaxChatWindows; ++slot) {
-            const auto target = chat_tabs::group(slot);
-            if (!target.slot || target.slot == host_of(win)) continue;
-            auto move = on_window(win, [slot, serial = group_at(slot).serial](int page) {
-                if (group_used(slot) && group_at(slot).serial == serial) chat_tabs::move(page + 1, slot);
-            });
-            out.push_back(action(window_label(target), std::move(move)));
-        }
-        return out;
-    }, other_windows);
-    logical("Detach Tab", [](int win) { chat_tabs::detach(win + 1); }, multiple_tabs);
-    logical("Clear Tab Text", [](int win) { chat_tabs::clear(win + 1); });
+    // The full menu keeps InitContextMenu @0x6513c0's rows before Hailstone's tab actions.
+    if (!shortcuts) {
+        rows.push_back(separator());
+        frame("New Tab", [](int slot) { chat_tabs::new_tab(slot); });
+        logical("Close Tab", [](int win) { chat_tabs::close(win + 1); }, tab != 1);
+        logical("Rename Tab", [](int win) { chat_tabs::prompt_rename_tab(win + 1); });
+        logical("Move Tab Left", [](int win) { chat_tabs::reorder(win + 1, -1); }, position != group.tabs.begin());
+        logical("Move Tab Right", [](int win) { chat_tabs::reorder(win + 1, 1); }, position + 1 != group.tabs.end());
+        sub("Move Tab to Window", [window_label](int win) {
+            std::vector<Row> out;
+            for (int slot = 1; slot <= kMaxChatWindows; ++slot) {
+                const auto target = chat_tabs::group(slot);
+                if (!target.slot || target.slot == host_of(win)) continue;
+                auto move = on_window(win, [slot, serial = group_at(slot).serial](int page) {
+                    if (group_used(slot) && group_at(slot).serial == serial) chat_tabs::move(page + 1, slot);
+                });
+                out.push_back(action(window_label(target), std::move(move)));
+            }
+            return out;
+        }, other_windows);
+        logical("Detach Tab", [](int win) { chat_tabs::detach(win + 1); }, multiple_tabs);
+        logical("Clear Tab Text", [](int win) { chat_tabs::clear(win + 1); });
+    }
     rows.push_back(separator());
     logical("Highlight New Messages", [](int win) {
         chat_tabs::set_highlight(win + 1, !wnd(win).flash);
@@ -1702,6 +1723,15 @@ std::vector<Row> chat_menu(int w) {
     });
     logical("Reset Tab Highlight Color", [](int win) { chat_tabs::set_color(win + 1, std::nullopt); },
             wnd(w).flash_color.has_value());
+
+    if (shortcuts) {
+        rows.push_back(action("Use Tell Windows", [] { set_tell_windows(!tell_windows_on()); }, true, tell_windows_on()));
+        rows.push_back(separator());
+        logical("Clear Tab Text", [](int win) { chat_tabs::clear(win + 1); });
+        logical("Close Tab", [](int win) { chat_tabs::close(win + 1); }, tab != 1);
+        frame("Close Window", [](int slot) { chat_tabs::close_group(slot); }, !group.main);
+        return rows;
+    }
 
     rows.push_back(separator());
     sub("Switch Tab", [tab_rows](int win) {
@@ -3259,8 +3289,8 @@ int ChatLink(lua_State* L) {
 
 } // namespace
 
-std::vector<UiHost::MenuRow> chat_context_rows(int tab) {
-    return valid_slot(tab) && used(tab - 1) ? chat_menu(tab - 1) : std::vector<UiHost::MenuRow>{};
+std::vector<UiHost::MenuRow> chat_context_rows(int tab, ChatMenuStyle style) {
+    return valid_slot(tab) && used(tab - 1) ? chat_menu(tab - 1, style) : std::vector<UiHost::MenuRow>{};
 }
 
 namespace chat_tabs {

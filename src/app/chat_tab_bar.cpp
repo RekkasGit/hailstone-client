@@ -221,7 +221,7 @@ bool draw_tab_strip(UiHost& host, const tabs::Group& group, ImVec2 pos, float wi
         const auto target = tabs::tab(storage->GetInt(popup_tab));
         if (host.context_menus() && target.slot && tabs::group_of(target.slot) == group.slot &&
             static_cast<int>(target.serial) == storage->GetInt(popup_serial))
-            draw_menu_rows(chat_context_rows(target.slot));
+            draw_menu_rows(chat_context_rows(target.slot, ChatMenuStyle::Shortcuts));
         else
             ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
@@ -251,7 +251,7 @@ int ChatTabMenu(lua_State* L) {
     auto* host = modern_chat_host(L, slot);
     if (!host || !host->context_menus()) return 0;
     const auto group = tabs::group(slot);
-    if (group.selected) draw_menu_rows(chat_context_rows(group.selected));
+    if (group.selected) draw_menu_rows(chat_context_rows(group.selected, ChatMenuStyle::Shortcuts));
     return 0;
 }
 
