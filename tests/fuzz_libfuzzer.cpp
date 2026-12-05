@@ -32,6 +32,8 @@
 #include "core/zip_read.h"
 #include "net/session_codec.h"
 #include "net/zone_packets.h"
+#include "net/zone_compatibility_packets.h"
+#include "net/neighborhood_poll_packets.h"
 #include "platform/gpu_ipc.h"
 #include "render/gpu_cache_protocol.h"
 #if defined(HAILSTONE_FUZZ_M2)

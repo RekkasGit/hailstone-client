@@ -890,6 +890,13 @@ void ClientApp::start_game(const net::WorldTicket& ticket) {
     // The add-on policy is decided against the rules this world session's zone-in brings, never the cached ones.
     addon_admission_.reset();
     net::ConnectionOptions copts;
+    copts.zone_audio_settings = [this] {
+        const auto settings = audio_ ? audio_->settings() : audio::load_audio_settings(config_);
+        return net::ZoneAudioSettings{settings.environment, settings.combat_music,
+                                      static_cast<std::uint32_t>(std::clamp(settings.realism, 0, 100)),
+                                      static_cast<std::uint32_t>(std::clamp(settings.music, 0, 100)),
+                                      static_cast<std::uint32_t>(std::clamp(settings.effects, 0, 100))};
+    };
     if (automation_) {
         copts.hooks = &automation_->hooks();
         copts.plugins = automation_->extensions(); // the plugins' server extensions (sdk/hailstone_plugin.h, ABI 2)

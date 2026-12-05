@@ -33,12 +33,25 @@ While zoning (`LoginInfo::zoning = true`), world skips the guild list and charac
 3. The client waits for its own spawn and `OP_Weather` (`OP_Weather` is ignored until its own spawn arrived), then sends `OP_ReqClientSpawn` (empty).
    - First come `OP_SendAATable` / `OP_UpdateAA` (empty; the server answers with AA data).
    - On the **first zone-in of the session only**: `OP_SendTributes` then `OP_RequestGuildTributes` (4 bytes each, unused; the guild list is asked for in a guild or not). Later zone-ins keep the lists. EQEmu answers both only while the client is connecting (`ConnectingOpcodes`).
-   - RoF2 clients also send 0x2b8e, 0x3a02 (10 B), 0x4f05 (18 B) and 0x7273 around them; none is in EQEmu's RoF2 table, and this client sends none.
+   - The stock opcode table omits zone entry variants `0x2B8E`, `0x3A02` (8-byte payload), `0x4F05` and `0x7273`.
    - **`OP_ReqNewZone` is never sent by the RoF2 client.**
 4. Z→C (`Handle_Connect_OP_ReqClientSpawn`): doors, objects, zone points, `OP_SendAAStats`, `OP_SendExpZonein`, `OP_ClientReady`, `OP_WorldObjectsSent` (all empty). `OP_ZoneServerReady` has no RoF2 opcode and is dropped.
 5. C→Z echo `OP_SendExpZonein` (empty) on receiving it, and echo `OP_WorldObjectsSent` (empty) on receiving it. The second echo makes the server send the zone-in packets (`SendZoneInPackets`: appearance, HP, mana, etc.).
 6. C→Z `OP_ClientReady` (empty), once `OP_SendExpZonein` was seen; the server finishes the connect (`CompleteConnect`) and sends an HP update. The client then waits for the server's `OP_ClientReady` (sent in step 4). Neither wait has a timeout.
 7. In zone: `OP_ClientUpdate` (46 B) when moving.
+
+### Zone compatibility and optional windows
+
+| Wire | Direction | Client behavior |
+| --- | --- | --- |
+| `0x4F05` | C→Z | After zone readiness, the graphical client sends its environment and combat-music switches in two bytes, two reserved bytes, and three percentage values for audio realism, music volume and effects volume. |
+| `0x6CD0` | Z→C | Receives the expected association-file checksum and counted groups of requirement entries. A checksum mismatch is logged against the loaded file. |
+| `0x74F4` | C→Z | On graphical entry, reports the effective actor and zone draw distances and the avatar proximity override flag. |
+| `0x7B32` | Z⇄C | Compares the supplied spell record checksums in descending spell ID order from 45000 through zero. The reply contains a bit count, a 64-bit word count and the mismatching spell IDs as bits. |
+| `0x72D8`, `0xAABA` | Z→C, C→Z | Shows an offered instance list and sends the selected row with its session identifier. The server controls the resulting zone change. |
+| `0x3707`, `0x25B7` | C→Z, Z→C | Requests and displays details for a selected PvP leaderboard character. |
+| `0x7677` action 4 | Z→C | Updates matching item entries in saved Bandolier sets. |
+| `0x3311`, `0x52B5`, `0x593A`, `0x6860` | Z→C | Apply neighborhood poll results, vote receipts, availability and option text. The poll window allows voting when the server supplies a catalog, current state and eligibility. |
 
 ### Zoning, camp
 

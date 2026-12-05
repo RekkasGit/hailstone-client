@@ -248,6 +248,8 @@ add_library(hailstone_engine STATIC
   src/net/game_connection_soulmarks.cpp
   src/net/game_connection_staff_actions.cpp
   src/net/game_connection_staff_lookup.cpp
+  src/net/game_connection_zone_compatibility.cpp
+  src/net/game_connection_polls.cpp
   src/net/game_connection_progress.cpp
   src/net/game_connection_shroud.cpp
   src/net/game_connection_player.cpp
@@ -338,6 +340,8 @@ add_library(hailstone_engine STATIC
   src/net/world_packets.cpp
   src/net/zone_packets.cpp
   src/net/directed_motion_packets.cpp
+  src/net/zone_compatibility_packets.cpp
+  src/net/neighborhood_poll_packets.cpp
   src/core/game_dir.cpp
   src/core/asset_folder.cpp
   src/core/asset_folder_choice.cpp
@@ -702,6 +706,7 @@ add_library(hailstone_engine STATIC
   src/app/lua_ui_compare.cpp
   src/app/lua_ui_find.cpp
   src/app/lua_ui_fellowship.cpp
+  src/app/lua_ui_polls.cpp
   src/app/lua_ui_story.cpp
   src/app/lua_ui_journal.cpp
   src/app/lua_ui_login.cpp
@@ -1362,6 +1367,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/zone_flora_test.cpp
     tests/client_info_commands_test.cpp
     tests/gameplay_commands_test.cpp
+    tests/gameplay_candidates_test.cpp
     tests/mouse_look_test.cpp
     tests/mouse_capture_test.cpp
     tests/asset_picker_test.cpp
@@ -1744,6 +1750,8 @@ if(HAILSTONE_BUILD_TESTS)
     tests/loot_test.cpp
     tests/player_menu_test.cpp
     tests/connection_state_test.cpp
+    tests/zone_compatibility_test.cpp
+    tests/neighborhood_polls_test.cpp
     tests/texpack_test.cpp
     tests/texpack_materials_test.cpp
     tests/gltf_mesh_test.cpp

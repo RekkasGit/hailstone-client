@@ -35,6 +35,7 @@ constexpr float kInspectRange = 20.0f;
 constexpr std::uint8_t kClassLDoNObject = 62; // '>' (Send_OP_LDoNInspect)
 // The HP OP_GMKill's case leaves the named local player at (push 0xffffd8f0 @0x4c8ab0 and @0x4c8ad0).
 constexpr std::int64_t kGmKillHp = -10000;
+constexpr std::int64_t kGameplayOfferMs = 10000;
 
 std::string lower(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -99,6 +100,8 @@ void GameConnection::reset_player_for_zone() {
     regen_divisors_.reset();
     pstatus_.berserk = false;
     ability_packets_.clear();
+    close_zone_instance_picker();
+    close_pvp_leaderboard_detail();
     clear_chat_copy();
     inspect_.reset();
     book_.reset();
@@ -220,6 +223,91 @@ bool GameConnection::handle_optional_ui_packet(const AppPacket& p) {
         return true;
     default:
         return false;
+    }
+}
+
+void GameConnection::handle_zone_instance_list(const AppPacket& p) {
+    if (!in_zone_before_exit() || zone_change_pending_) return;
+    auto decoded = decode_zone_instance_list(p);
+    if (!decoded) return;
+    if (decoded->rows.empty()) {
+        close_zone_instance_picker();
+        return;
+    }
+    ++zone_instance_picker_.revision;
+    zone_instance_picker_.list = std::move(*decoded);
+    zone_instance_deadline_ms_ = session_now_ms() + kGameplayOfferMs;
+}
+
+bool GameConnection::choose_zone_instance(std::size_t row, std::uint64_t revision) {
+    auto current = [&] {
+        return in_zone_before_exit() && !zone_change_pending_ && zone_instance_picker_.list &&
+               revision == zone_instance_picker_.revision && row < zone_instance_picker_.list->rows.size() &&
+               session_now_ms() < zone_instance_deadline_ms_;
+    };
+    if (!current()) return false;
+    const auto packet = encode_zone_instance_selection(zone_instance_picker_.list->session_id, static_cast<std::uint32_t>(row));
+    if (!send_zone(packet, true, current)) return false;
+    close_zone_instance_picker();
+    return true;
+}
+
+void GameConnection::close_zone_instance_picker() {
+    if (!zone_instance_picker_.list) return;
+    zone_instance_picker_.list.reset();
+    core::ui_revision::bump_game();
+}
+
+bool GameConnection::pvp_leaderboard_detail_request(std::size_t row) {
+    if (!in_zone_before_exit() || zone_change_pending_ || !pvp_.leaderboard_open ||
+        pvp_.detail_pending || !pvp_.leaderboard || row >= pvp_.leaderboard->rows.size()) return false;
+    const auto name = pvp_.leaderboard->rows[row].name;
+    if (name.empty() || name.size() >= 64) return false;
+    pvp_.detail_name = name;
+    pvp_.detail.reset();
+    pvp_.detail_pending = true;
+    pvp_detail_deadline_ms_ = session_now_ms() + kGameplayOfferMs;
+    auto current = [&] {
+        return in_zone_before_exit() && !zone_change_pending_ && pvp_.leaderboard_open &&
+               pvp_.detail_pending && pvp_.detail_name == name;
+    };
+    if (send_zone(encode_pvp_leaderboard_detail_request(name), true, current)) return true;
+    if (pvp_.detail_name == name) close_pvp_leaderboard_detail();
+    return false;
+}
+
+void GameConnection::handle_pvp_leaderboard_detail(const AppPacket& p) {
+    if (!in_zone_before_exit() || zone_change_pending_ || !pvp_.leaderboard_open ||
+        !pvp_.detail_pending || session_now_ms() >= pvp_detail_deadline_ms_) return;
+    auto decoded = decode_pvp_leaderboard_detail(p);
+    if (!decoded) return;
+    if (!decoded->player.name.empty()) {
+        if (!iequals(decoded->player.name, pvp_.detail_name)) return;
+        pvp_.detail = std::move(*decoded);
+    }
+    pvp_.detail_pending = false;
+}
+
+void GameConnection::close_pvp_leaderboard_detail() {
+    if (pvp_.detail_name.empty()) return;
+    pvp_.detail_name.clear();
+    pvp_.detail.reset();
+    pvp_.detail_pending = false;
+    core::ui_revision::bump_game();
+}
+
+void GameConnection::gameplay_offer_tick() {
+    if (!zone_instance_picker_.list && pvp_.detail_name.empty()) return;
+    if (!in_zone_before_exit() || zone_change_pending_) {
+        close_zone_instance_picker();
+        close_pvp_leaderboard_detail();
+        return;
+    }
+    const auto now = session_now_ms();
+    if (zone_instance_picker_.list && now >= zone_instance_deadline_ms_) close_zone_instance_picker();
+    if (pvp_.detail_pending && now >= pvp_detail_deadline_ms_) {
+        pvp_.detail_pending = false;
+        core::ui_revision::bump_game();
     }
 }
 
@@ -1245,9 +1333,23 @@ void GameConnection::handle_player(Op op, const AppPacket& p) {
     case Op::ReadBook:
         if (auto r = decode_read_book(p)) handle_read_book(*r);
         break;
-    case Op::Bandolier:
-        // Handle_OP_Bandolier @0x6266f0: action 4 renames an item in the sets (EQEmu does not send it).
+    case Op::Bandolier: {
+        if (auto item = decode_bandolier_item_update(p)) {
+            const int count = std::min(bandolier_sets(), static_cast<int>(bandolier_.size()));
+            for (int index = 0; index < count; ++index) {
+                auto& set = bandolier_[static_cast<std::size_t>(index)];
+                if (set.name.empty()) continue;
+                for (auto& slot : set.items) {
+                    if (slot.id == item->old_item_id) {
+                        slot.id = item->item_id;
+                        slot.icon = item->icon;
+                        slot.name = item->name;
+                    }
+                }
+            }
+        }
         break;
+    }
     case Op::Surname:
         if (auto s = decode_surname(p); s && s->unknown64 == 1 && profile_) profile_->last_name = s->last_name;
         break;

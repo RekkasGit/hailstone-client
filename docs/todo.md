@@ -333,6 +333,8 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 - [ ] The 0x2C loader in EQGraphicsDX9.dll: the fields read past and the polygon flags word (unknowns.md, World rendering).
 
 ### Items and commerce
+- [ ] Confirm the pending item completion owners and the remaining zone report and client verification contracts in [Unknowns](unknowns.md#items-inventory-and-commerce).
+- [ ] Verify instance selection and PvP leaderboard details against a server that produces complete replies.
 - [x] **No OP_MoveItem from an inventory or bag slot while casting** (EQEmu kicks for it; docs/mechanics.md "Item moves while casting"). Tests: `tests/bag_windows_test.cpp`.
 - [x] **The original's item moves while casting, read**: RoF2's slot click does nothing, silently, during a cast that is not a bard song (CInvSlot::HandleLButtonUp @0x695670). Hailstone refuses only a pickup, with a line of its own: a deliberate difference (docs/mechanics.md "Item moves while casting").
 - [x] **A window per bag slot (Pack<n>, BankPack<n>, SharedBankPack<n>); a swapped bag closes its window** (docs/dev-ui.md "Pack1..10"). Tests: `tests/bag_windows_test.cpp`, `tests/inventory_bags_key_test.cpp`.

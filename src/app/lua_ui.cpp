@@ -537,6 +537,7 @@ struct UiApi::Impl {
         add_layout_windows(windows);
         add_video_windows(windows);
         add_zone_guide_windows(windows);
+        add_neighborhood_poll_window(windows);
         add_fellowship_windows(windows);
         add_story_windows(windows);
         add_journal_windows(windows);

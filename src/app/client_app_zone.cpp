@@ -6,6 +6,7 @@
 #include <array>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <format>
 #include <numbers>
 
@@ -644,6 +645,13 @@ void ClientApp::enter_zone() {
     cancel_iso_clicks();
     const game::Spawn* me = conn_->world().player();
     if (!me) return;
+    const double zone_clip = view_.far_plane;
+    if (conn_->zone_info() && zone_clip >= 1.0 && zone_clip <= std::numeric_limits<std::uint32_t>::max()) {
+        const auto actor_setting = std::min(actor_clip_plane_, (std::numeric_limits<int>::max() - 50) / 10);
+        const auto actor_clip = game::actor_clip_distance(actor_setting, view_.far_plane);
+        conn_->report_zone_view_distances({static_cast<std::uint32_t>(actor_clip),
+                                           static_cast<std::uint32_t>(zone_clip)});
+    }
     // AvatarHeight (+0x138): EQPlayer::SetHeights' moddat.ini ROffset (3.125 for the player races, which have
     // none) times the classic model scale (size x 0.2); the spawn's z is the feet plus this. (Measuring it from
     // the server's z over the floor kept any offset a saved position carried, and the collision sphere sits on it.)

@@ -435,6 +435,7 @@ void add_help_windows(std::vector<std::unique_ptr<StockWindow>>& out);         /
 void add_layout_windows(std::vector<std::unique_ptr<StockWindow>>& out);       // app/lua_ui_layout.cpp
 void add_video_windows(std::vector<std::unique_ptr<StockWindow>>& out);        // app/lua_ui_video.cpp
 void add_zone_guide_windows(std::vector<std::unique_ptr<StockWindow>>& out);   // app/lua_ui_zoneguide.cpp
+void add_neighborhood_poll_window(std::vector<std::unique_ptr<StockWindow>>& out); // app/lua_ui_polls.cpp
 void add_fellowship_windows(std::vector<std::unique_ptr<StockWindow>>& out);   // app/lua_ui_fellowship.cpp
 void add_story_windows(std::vector<std::unique_ptr<StockWindow>>& out);        // app/lua_ui_story.cpp
 void add_journal_windows(std::vector<std::unique_ptr<StockWindow>>& out);      // app/lua_ui_journal.cpp
