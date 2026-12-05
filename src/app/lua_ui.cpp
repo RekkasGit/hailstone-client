@@ -1940,7 +1940,7 @@ int HotBarFlushLayout(lua_State* L) {
         return 1;
     }
     model.store_visibility();
-    lua_pushboolean(L, !model.layout.dirty() || model.layout.save());
+    lua_pushboolean(L, model.layout.save_now());
     return 1;
 }
 
@@ -3522,7 +3522,7 @@ void UiApi::load_layout(const std::filesystem::path& defaults, const std::filesy
 
 bool UiApi::save_layout() {
     impl_->store_visibility();
-    return !impl_->layout.dirty() || impl_->layout.save();
+    return impl_->layout.save_now();
 }
 
 std::string UiApi::character_layout_settings() const {

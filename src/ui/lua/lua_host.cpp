@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstdint>
 #include <fstream>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -27,6 +28,7 @@
 
 #include "core/atomic_file.h"
 #include "core/asset_folder_choice.h"
+#include "core/file_writer.h"
 #include "core/frame_sections.h"
 #include "core/log.h"
 #include "core/lua_keep.h"
@@ -408,17 +410,24 @@ struct LuaUi::Impl {
         return out;
     }
     static Settings read_settings(const fs::path& file) {
+        core::file_writer().settle(file); // not the text from before a save still on its way
         std::ifstream input(file);
         return read_settings(input);
     }
-    // Atomically (core/atomic_file.h): a crash, a full disk or another client reading it never finds it half written.
     static std::string settings_text(const Settings& values) {
         std::string text;
         for (const auto& [k, v] : values) text += k + '=' + v + '\n';
         return text;
     }
-    static bool write_settings(const fs::path& file, const Settings& values) {
-        return write_file_atomic(file, settings_text(values));
+    // Saved on the file thread (core/file_writer.h), atomically: a crash, a full disk or another client reading it
+    // never finds it half written, and text the file already holds is not written again. A failure is logged and
+    // tried again there.
+    void hand_over_settings() {
+        if (settings_dirty) core::file_writer().replace(settings_file, settings_text(settings));
+        settings_dirty = false;
+        if (character_dirty && !character_file.empty())
+            core::file_writer().replace(character_file, settings_text(character_settings));
+        character_dirty = false;
     }
     void load_settings() {
         core::ui_revision::bump(core::ui_revision::Source::Ui); // every setting may have changed (window_replay.h)
@@ -426,16 +435,17 @@ struct LuaUi::Impl {
         plugin_settings.clear();
         bump_settings_revision();
     }
+    // Waits for the files: true once they hold the settings (ui.FlushSettings, a character switch, the end).
     bool save_settings_now() {
-        if (settings_dirty) settings_dirty = !write_settings(settings_file, settings);
-        if (character_dirty && !character_file.empty()) character_dirty = !write_settings(character_file, character_settings);
-        if (settings_dirty || character_dirty) settings_changed = Clock::now();
-        return !settings_dirty && !character_dirty;
+        hand_over_settings();
+        bool ok = settings_file.empty() || core::file_writer().flush(settings_file);
+        if (!character_file.empty()) ok = core::file_writer().flush(character_file) && ok;
+        return ok;
     }
     void save_settings_if_due() {
-        // A slider being dragged changes values every frame: write once it settles.
+        // A slider being dragged changes values every frame: hand over once it settles.
         if ((!settings_dirty && !character_dirty) || Clock::now() - settings_changed < std::chrono::seconds(1)) return;
-        save_settings_now();
+        hand_over_settings();
     }
     bool per_character(std::string_view key) const {
         return !character_file.empty() && LuaUi::character_setting(plugin_key_rest(key));
@@ -740,6 +750,7 @@ struct LuaUi::Impl {
     // The UI's folder, then each plugin folder: new and changed scripts load. A folder no longer listed takes its
     // scripts and windows with it.
     void scan(bool force_all) {
+        ++scan_generation; // (a list under way on the file thread is older than this)
         if (folders_changed) {
             folders_changed = false;
             auto listed = [&](const std::string& tag) {
@@ -770,21 +781,33 @@ struct LuaUi::Impl {
         maintain_callbacks();
     }
 
-    void scan_folder(const std::string& tag, const fs::path& folder, bool force_all) {
+    // A folder's scripts as the disk has them: each entry name's nearest file and its time. Only the file system:
+    // the periodic scan lists on the file thread (core/file_writer.h) and the frame applies the list.
+    struct ListedFile {
+        fs::path path;
+        fs::file_time_type written{};
+    };
+    using Listing = std::map<std::string, ListedFile, std::less<>>;
+    struct FolderListing {
+        std::string tag;
+        Listing files;
+    };
+    static Listing list_folder(const std::string& tag, const fs::path& folder, const std::vector<fs::path>& base_dirs,
+                               const std::vector<std::string>& entry_names) {
         std::error_code ec;
-        std::map<std::string, fs::path, std::less<>> files; // nearest file of each entry name wins
+        Listing files; // nearest file of each entry name wins
         auto add = [&](const fs::path& source) {
             auto file = [&](const std::string& name) {
                 const auto path = inside(source, name);
                 if (path && fs::is_regular_file(*path, ec))
-                    files.try_emplace(tag.empty() ? name : tag + "/" + name, *path);
+                    files.try_emplace(tag.empty() ? name : tag + "/" + name, ListedFile{*path, {}});
             };
-            if (tag.empty() && !entries.empty()) {
-                for (const std::string& entry : entries) file(entry);
+            if (tag.empty() && !entry_names.empty()) {
+                for (const std::string& entry : entry_names) file(entry);
             } else {
-                // This runs every second (LuaUi::frame): the folder is resolved once, and a plain file listed in it
-                // is inside it as it is, so only a link pays for inside()'s two weakly_canonical calls, which check
-                // every folder up the path (the whole pack's scan took a 10 ms frame each second).
+                // The folder is resolved once, and a plain file listed in it is inside it as it is, so only a link
+                // pays for inside()'s two weakly_canonical calls, which check every folder up the path (the whole
+                // pack's scan took a 10 ms frame each second when it ran on the frame).
                 const fs::path base = fs::weakly_canonical(source, ec);
                 if (ec) return;
                 for (const auto& entry : fs::directory_iterator(source, ec)) {
@@ -792,18 +815,63 @@ struct LuaUi::Impl {
                     const std::string name = entry.path().filename().string();
                     std::error_code link_ec;
                     if (entry.is_symlink(link_ec) || link_ec) file(name);
-                    else files.try_emplace(tag.empty() ? name : tag + "/" + name, base / name);
+                    else files.try_emplace(tag.empty() ? name : tag + "/" + name, ListedFile{base / name, {}});
                 }
             }
         };
         add(folder);
         if (tag.empty())
-            for (const auto& base : bases) add(base);
+            for (const auto& base : base_dirs) add(base);
+        for (auto& [name, f] : files) f.written = fs::last_write_time(f.path, ec);
+        return files;
+    }
+    static std::vector<FolderListing> list_all(const fs::path& ui_dir, const std::vector<LuaUi::Folder>& plugin_folders,
+                                               const std::vector<fs::path>& base_dirs,
+                                               const std::vector<std::string>& entry_names) {
+        std::vector<FolderListing> out;
+        out.push_back({"", list_folder("", ui_dir, base_dirs, entry_names)});
+        for (const LuaUi::Folder& f : plugin_folders)
+            out.push_back({f.tag, list_folder(f.tag, f.dir, base_dirs, entry_names)});
+        return out;
+    }
+
+    void scan_folder(const std::string& tag, const fs::path& folder, bool force_all) {
+        apply_listing(tag, list_folder(tag, folder, bases, entries), force_all);
+    }
+
+    // The periodic scan (LuaUi::frame): listed on the file thread, then applied here; a list started before a scan
+    // of the frame's own (a folder added, a reload) is dropped.
+    struct PendingListing {
+        std::uint64_t generation = 0;
+        std::vector<FolderListing> folders;
+    };
+    std::future<PendingListing> listing;
+    std::uint64_t scan_generation = 0;
+    bool scan_now = false; // rescan_for_test: the next frame scans on the frame, at once
+    void start_listing() {
+        listing = core::file_writer().run([generation = scan_generation, ui_dir = dir, plugin_folders = folders,
+                                           base_dirs = bases, entry_names = entries] {
+            return PendingListing{generation, list_all(ui_dir, plugin_folders, base_dirs, entry_names)};
+        });
+    }
+    void apply_listings(std::vector<FolderListing>& listed) {
+        for (FolderListing& f : listed) {
+            // (a folder that went since the list was made is not loaded again)
+            if (!f.tag.empty() && std::none_of(folders.begin(), folders.end(),
+                                               [&](const LuaUi::Folder& x) { return x.tag == f.tag; }))
+                continue;
+            apply_listing(f.tag, std::move(f.files), false);
+        }
+        maintain_callbacks();
+    }
+
+    void apply_listing(const std::string& tag, Listing files, bool force_all) {
         std::vector<std::string> gone;
         for (const auto& script : scripts)
             if (script.tag == tag && !files.contains(script.file)) gone.push_back(script.file);
         for (const auto& name : gone) unload_file(name);
-        for (const auto& [name, p] : files) {
+        for (const auto& [name, listed] : files) {
+            const fs::path& p = listed.path;
             Script* s = nullptr;
             for (Script& x : scripts)
                 if (x.file == name) s = &x;
@@ -820,9 +888,8 @@ struct LuaUi::Impl {
                 s->path = p; // an override appeared or was removed, even when both files have the same timestamp
                 force = true;
             }
-            auto written = fs::last_write_time(p, ec);
-            if (force || written != s->written) {
-                s->written = written;
+            if (force || listed.written != s->written) {
+                s->written = listed.written;
                 load_file(*s);
             }
         }
@@ -2465,7 +2532,8 @@ bool LuaUi::apply_layout_profile_settings(std::string_view snapshot) {
     std::istringstream input{std::string(snapshot)};
     for (auto& [key, value] : Impl::read_settings(input))
         if (layout_profile_setting(key) && Impl::storable(key, value)) updated[key] = std::move(value);
-    if (!write_file_atomic(m.character_file, Impl::settings_text(updated))) return false;
+    core::file_writer().replace(m.character_file, Impl::settings_text(updated));
+    if (!core::file_writer().flush(m.character_file)) return false;
     m.character_settings = std::move(updated);
     core::ui_revision::bump(core::ui_revision::Source::Ui);
     m.character_dirty = false;
@@ -2726,7 +2794,7 @@ void LuaUi::add_ui_api(const Registrar& r) {
 
 void LuaUi::set_show_control(bool show) { impl_->show_control = show; }
 
-void LuaUi::rescan_for_test() { impl_->last_scan = Clock::time_point{}; }
+void LuaUi::rescan_for_test() { impl_->scan_now = true; }
 
 void LuaUi::set_entry_scripts(std::vector<std::string> files) { impl_->entries = std::move(files); }
 
@@ -2761,9 +2829,21 @@ void LuaUi::frame(bool draw) {
     if (m.scripts.empty() && m.last_scan == Clock::time_point{}) {
         m.last_scan = Clock::now();
         m.scan(true);
-    } else if (m.folders_changed || Clock::now() - m.last_scan >= std::chrono::seconds(1)) { // reload changed scripts
+    } else if (m.folders_changed || m.scan_now) { // a folder added or gone: on the frame, at once
+        m.scan_now = false;
         m.last_scan = Clock::now();
         m.scan(false);
+    } else {
+        // Changed scripts reload: the folders are listed every second on the file thread (core/file_writer.h), and
+        // the frame loads only the files whose time changed.
+        if (m.listing.valid() && m.listing.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            auto listed = m.listing.get();
+            if (listed.generation == m.scan_generation) m.apply_listings(listed.folders);
+        }
+        if (!m.listing.valid() && Clock::now() - m.last_scan >= std::chrono::seconds(1)) {
+            m.last_scan = Clock::now();
+            m.start_listing();
+        }
     }
     m.maintain_callbacks();
     lap.mark("Lua script scan");

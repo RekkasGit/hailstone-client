@@ -8,6 +8,7 @@
 #include <format>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <sstream>
 
 #include <imgui.h>
@@ -18,6 +19,7 @@
 #include "app/chat_context_menu.h"
 #include "app/lua_ui.h"
 #include "app/lua_ui_windows.h"
+#include "core/file_writer.h"
 #include "core/ini_file.h"
 #include "game/chat_windows.h"
 #include "game/combat.h"
@@ -1670,6 +1672,7 @@ TEST_CASE("Chat windows: a line with a route of its own goes by it, and the chat
         lua.run(kLines + std::string("_G.lines = lines"));
         check(lua, view);
         app::save_chat_history(true);
+        core::file_writer().flush(); // (the file thread writes it)
         api.save_layout(); // the second window and its channel, for the next session
     };
     session([&](Lua& lua, ui::ChatView& view) {
@@ -1737,6 +1740,69 @@ TEST_CASE("Chat windows: a routed line follows Other Messages while its own chan
     ImGui::DestroyContext(ctx);
 }
 
+TEST_CASE("Chat windows: in the world the chat history appends the new lines; a camp writes it whole") {
+    ImGuiContext* ctx = ImGui::CreateContext();
+    hailstone::test::ScratchDir dir_scratch("chat_history_append_test");
+    fs::path dir = dir_scratch.path();
+    fs::create_directories(dir / "game");
+    write_strings(dir / "game");
+    GameDir game(dir / "game");
+    auto read_history = [&] {
+        core::file_writer().flush();
+        for (const auto& e : fs::recursive_directory_iterator(dir))
+            if (e.path().filename() == "chat_history.txt") {
+                std::ifstream in(e.path(), std::ios::binary);
+                return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            }
+        return std::string();
+    };
+    auto count = [](const std::string& text, std::string_view what) {
+        std::size_t n = 0;
+        for (auto at = text.find(what); at != std::string::npos; at = text.find(what, at + 1)) ++n;
+        return n;
+    };
+    auto session = [&](const std::function<void(ui::ChatView&)>& play) {
+        net::GameConnection conn(game);
+        ui::ChatView view;
+        app::UiHost host;
+        host.in_game = host.ui_ready = true;
+        host.game = &game;
+        host.conn = &conn;
+        host.chat = &view;
+        app::UiApi api(host);
+        api.load_layout(dir / "defaults.ini", dir / "UI_Test_Server.ini", {});
+        Lua lua(api);
+        play(view);
+        app::save_chat_history(true);
+    };
+    session([&](ui::ChatView& view) {
+        view.add(ui::ChatChannel::Say, "first");
+        app::save_chat_history(false); // no file yet: written whole
+        view.add(ui::ChatChannel::Say, "second");
+        app::save_chat_history(false); // appended
+        app::save_chat_history(false); // nothing new: nothing written
+        const std::string text = read_history();
+        CHECK(text.starts_with("# Hailstone chat history 2\n"));
+        CHECK(count(text, "\tfirst\n") == 1);
+        CHECK(count(text, "\tsecond\n") == 1);
+    });
+    // The next session: the old lines are not appended again, only the new ones.
+    session([&](ui::ChatView& view) {
+        view.add(ui::ChatChannel::Say, "third");
+        app::save_chat_history(false);
+        const std::string text = read_history();
+        CHECK(count(text, "\tfirst\n") == 1);
+        CHECK(count(text, "\tthird\n") == 1);
+        CHECK(count(text, "chat from before") == 0);
+    });
+    const std::string text = read_history();
+    CHECK(count(text, "# Hailstone chat history 2") == 1);
+    CHECK(count(text, "\tfirst\n") == 1);
+    CHECK(count(text, "\tsecond\n") == 1);
+    CHECK(count(text, "\tthird\n") == 1);
+    ImGui::DestroyContext(ctx);
+}
+
 TEST_CASE("Chat windows: the chat history keeps times and client-message groups, and reads old formats") {
     ImGuiContext* ctx = ImGui::CreateContext();
     hailstone::test::ScratchDir dir_scratch("chat_history_test");
@@ -1758,6 +1824,7 @@ TEST_CASE("Chat windows: the chat history keeps times and client-message groups,
         Lua lua(api);
         check(lua, view);
         app::save_chat_history(true);
+        core::file_writer().flush(); // (the file thread writes it)
     };
     const char* stamped = "local _, l = hs.ChatText(1, nil, false, true) local n = 0 "
                           "for _, s in ipairs(l) do if s:gsub('<[^>]*>', ''):match('^%[%d%d:%d%d:%d%d%] ') then n = n + 1 end end "

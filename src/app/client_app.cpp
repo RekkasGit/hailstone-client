@@ -8,6 +8,7 @@
 #include "assets/zone_flora.h"
 #include "platform/precise_sleep.h"
 #include "core/build_info.h"
+#include "core/file_writer.h"
 #include "core/frame_sections.h"
 #include "core/ui_revision.h"
 #include "ui/lua/window_replay.h"
@@ -1409,6 +1410,7 @@ int ClientApp::run() {
     end_box_child();
     vk_.wait_idle();
     audio_.reset();
+    core::file_writer().flush(); // the last saves are on the disk before the window goes
     return 0;
 }
 

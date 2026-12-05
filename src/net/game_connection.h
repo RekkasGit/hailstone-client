@@ -89,7 +89,6 @@
 #include "game/world_state.h"
 #include "game/zoning.h"
 #include "game/position_tracker.h"
-#include "net/chat_log.h"
 #include "net/login.h"
 #include "net/opcodes.h"
 #include "net/adventure_packets.h"
@@ -3503,8 +3502,9 @@ private:
     std::string safelock_;
     std::filesystem::path chat_log_path_;
     std::string server_short_name_; // __ServerName, OP_LogServer's worldshortname (+0x24)
-    // Writes the log's lines on a thread of its own (net/chat_log.h); made at the first line.
-    std::unique_ptr<ChatLogWriter> chat_log_;
+    // The file the log's lines last went to (core/file_writer.h writes them on the file thread); closed there when
+    // the log stops or moves to another file.
+    std::filesystem::path chat_log_written_;
     bool seconds_log_ = false;
     float distance_to(std::uint32_t spawn_id) const;
     bool is_ignored(const std::string& name) const;

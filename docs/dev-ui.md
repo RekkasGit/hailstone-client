@@ -1096,7 +1096,7 @@ BrowserWnd (`ui/modern/browser.lua`, `ui/gamepad/browser.lua`; docs/browser.md) 
 
 #### `lua_ui_scripts.cpp`
 
-ScriptsWnd (`ui/modern/scripts.lua`, `ui/gamepad/scripts.lua`; docs/plugins.md "The Scripts window") and the EQ menu's Lua Scripts row (`kMenuScripts`). `hs.Scripts([rescan])` reads the folders at most once a second.
+ScriptsWnd (`ui/modern/scripts.lua`, `ui/gamepad/scripts.lua`; docs/plugins.md "The Scripts window") and the EQ menu's Lua Scripts row (`kMenuScripts`). `hs.Scripts([rescan])` reads the folders at most once a second, on the file thread (`core/file_writer.h`); `rescan` reads them at once.
 
 #### `lua_ui_luasocial.cpp`
 
@@ -1318,7 +1318,7 @@ Hailstone's own login, server select, character select and creation screens, dra
     one (it opens on the set holding this window's account) and tick its characters, then Start launches the ticked
     ones, each in a window of its own, with the set's pacing, grid, background frame rate and relaunch. The ticks
     start from the set's own, as the login screen loaded them, and last until the client quits: nothing in the world
-    writes `boxsets.ini`. A character whose window already runs (a fresh status file, from any window) or that this
+    writes `boxsets.ini`. A character whose window already runs (its account's lock held, from any window) or that this
     window plays is greyed out and unticked. The started windows join this window's launch (`BoxLauncher::add`), so
     the launch's table and buttons work on them; this window is never moved by the grid. A box window can start
     characters too, and is then the one that relaunches them after a crash. The status files are read every 3 seconds

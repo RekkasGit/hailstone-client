@@ -143,6 +143,18 @@ public:
     };
     // The plugin files in the directories, with their hashes and what the policy says.
     std::vector<Info> list() const;
+    // list() in two steps, so the dev window lists on the file thread (core/file_writer.h): the job lists the folders
+    // and hashes the files (one whose size and time are those last hashed is not read again), touching nothing of
+    // the host while it runs; list_from() applies the rules and the loaded state, on the frame.
+    struct Listed {
+        std::string name;
+        std::filesystem::path file;
+        std::uintmax_t size = 0;
+        std::filesystem::file_time_type time{};
+        std::optional<Sha256Digest> hash;
+    };
+    std::function<std::vector<Listed>()> list_job() const;
+    std::vector<Info> list_from(const std::vector<Listed>& listed) const;
     // A plugin from the server's folder without the player's yes for its bytes does not load: it joins the
     // question (consent()) and load answers false. Only the player's own load (no plugin or script running:
     // plugin::caller_name() empty) asks; one from a script's or plugin's /plugin <name> load never shows the

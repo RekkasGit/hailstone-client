@@ -30,6 +30,7 @@
 #include "app/lua_ui_record.h"
 #include "app/ui_input.h"
 #include "core/ascii_case.h"
+#include "core/file_writer.h"
 #include "core/character_files.h"
 #include "core/game_dir.h"
 #include "core/ini_file.h"
@@ -144,6 +145,9 @@ struct ChatState {
     int focus_window = -1;                 // the window take_focus goes to instead of the active one (a name link's
                                            // tell window)
     std::filesystem::path history_file;    // Hailstone: the character's chat_history.txt (save_chat_history)
+    // save_chat_history's appends: the file they go to (whole and with the current header), and the last line in it.
+    std::filesystem::path history_appendable;
+    std::uint64_t history_saved_seq = 0;
     bool history_restored = false;         // its lines are in the chat (until the session's end saves them)
     std::optional<std::vector<std::string>> link_all; // the loot window's Link All, for the active window's input
     int page = 0;                          // the PAGEUP (-1) / PAGEDOWN (1) key not yet taken (hs.ChatPage)
@@ -2749,16 +2753,22 @@ void restore_chat_history(UiHost& host, const std::filesystem::path& file) {
     }
     if (s.history_restored || !host.chat || file.empty()) return;
     s.history_restored = true;
+    // Until the file is known to be whole and current, the next save writes it whole (save_chat_history).
+    s.history_appendable.clear();
+    s.history_saved_seq = 0;
+    core::file_writer().settle(file); // the lines appended at the last camp are in
     std::ifstream in(file);
     std::string line;
     if (!in || !std::getline(in, line) || (line != kHistoryHeader && line != kHistoryHeaderV1)) return;
     const bool timed = line == kHistoryHeader;
+    std::size_t records = 0; // the file's lines, to have it written whole again once the appends made it long
     const bool group_markers = timed;
     const int fields = timed ? 5 : 4;
     std::deque<ui::ChatLine> old;
     std::size_t group_begin = 0, group_count = 0;
     std::string group_title;
     while (std::getline(in, line)) {
+        ++records;
         if (group_markers && line.starts_with(kHistoryGroup)) {
             while (old.size() > kHistoryLines) old.pop_front();
             group_count = 0;
@@ -2819,7 +2829,13 @@ void restore_chat_history(UiHost& host, const std::filesystem::path& file) {
             while (old.size() > kHistoryLines) old.pop_front();
     }
     while (old.size() > kHistoryLines) old.pop_front();
-    if (old.empty()) return;
+    // The appends go on in a current file that is not much longer than what it keeps; one an older client wrote, or
+    // one that grew past twice that (sessions that ended without a camp), is written whole at the next save.
+    const bool appendable = timed && records <= 2 * kHistoryLines;
+    if (old.empty()) {
+        if (appendable) s.history_appendable = file; // (the session's lines all to come)
+        return;
+    }
     ui::ChatLine mark;
     mark.text = std::string(kHistoryMark);
     mark.rgb = 0x8a8a8a; // grey
@@ -2835,6 +2851,10 @@ void restore_chat_history(UiHost& host, const std::filesystem::path& file) {
     host.chat->revision += n + 1;
     auto& lines = host.chat->lines;
     for (std::size_t i = 0; i < lines.size(); ++i) lines[i].seq = host.chat->revision - lines.size() + i + 1;
+    if (appendable) {
+        s.history_appendable = file;
+        s.history_saved_seq = lines[n].seq; // the mark: the lines after it are this session's, not in the file
+    }
     trim_windows(*host.chat);
     while (lines.size() > host.chat->max_lines) lines.pop_front();
     log::info("chat history: {} lines from {}", n, file.string());
@@ -2849,37 +2869,66 @@ void UiApi::reload_chat_colors() {
     ++state().colors;
 }
 
+namespace {
+// A chat line's records in chat_history.txt (a group's marker and its messages).
+void format_history_line(std::string& out, const ui::ChatLine& l) {
+    if (l.restored && l.text == kHistoryMark && l.group_messages.empty()) return;
+    const auto write = [&](std::string_view text) {
+        out += std::to_string(static_cast<int>(l.channel));
+        out += '\t';
+        out += std::format("{:x}", l.rgb);
+        out += '\t';
+        out += std::to_string(l.color);
+        if (l.route >= 0) out += ':' + std::to_string(l.route);
+        out += '\t';
+        out += std::to_string(l.time);
+        out += '\t';
+        out += history_escape(l.peer);
+        out += '\t';
+        out += history_escape(text);
+        out += '\n';
+    };
+    if (l.group_messages.empty()) {
+        write(l.text);
+    } else {
+        out += kHistoryGroup;
+        out += std::to_string(l.group_messages.size());
+        out += '\t';
+        out += history_escape(l.text);
+        out += '\n';
+        for (const auto& message : l.group_messages) write(message);
+    }
+}
+} // namespace
+
 void save_chat_history(bool ending) {
+    // On the file thread (core/file_writer.h). While in the world only the lines that came since the last save are
+    // appended (none came: nothing is written); a camp or the end writes the file whole, its last kHistoryLines
+    // lines, which keeps it from growing.
     ChatState& s = state();
     UiHost* h = s.host;
     if (!h || !h->chat || s.history_file.empty() || h->chat->lines.empty()) return;
     const auto& lines = h->chat->lines;
-    std::size_t first = lines.size() > kHistoryLines ? lines.size() - kHistoryLines : 0;
-    std::filesystem::path tmp = s.history_file;
-    tmp += ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::trunc);
-        if (!out) return;
-        out << kHistoryHeader << '\n';
-        for (std::size_t i = first; i < lines.size(); ++i) {
-            const ui::ChatLine& l = lines[i];
-            if (l.restored && l.text == kHistoryMark && l.group_messages.empty()) continue;
-            const auto write = [&](std::string_view text) {
-                out << static_cast<int>(l.channel) << '\t' << std::format("{:x}", l.rgb) << '\t' << l.color;
-                if (l.route >= 0) out << ':' << l.route;
-                out << '\t' << l.time << '\t' << history_escape(l.peer) << '\t' << history_escape(text) << '\n';
-            };
-            if (l.group_messages.empty()) {
-                write(l.text);
-            } else {
-                out << kHistoryGroup << l.group_messages.size() << '\t' << history_escape(l.text) << '\n';
-                for (const auto& message : l.group_messages) write(message);
-            }
+    std::string out;
+    if (ending || s.history_appendable != s.history_file) {
+        const std::size_t first = lines.size() > kHistoryLines ? lines.size() - kHistoryLines : 0;
+        out += kHistoryHeader;
+        out += '\n';
+        for (std::size_t i = first; i < lines.size(); ++i) format_history_line(out, lines[i]);
+        core::file_writer().replace(s.history_file, std::move(out));
+        s.history_appendable = s.history_file;
+    } else {
+        // The lines after the last one saved (seq rises through the buffer; lines leave from anywhere in it).
+        auto from = lines.end();
+        while (from != lines.begin() && std::prev(from)->seq > s.history_saved_seq) --from;
+        for (auto it = from; it != lines.end(); ++it)
+            if (!it->restored) format_history_line(out, *it);
+        if (!out.empty()) {
+            core::file_writer().append(s.history_file, std::move(out));
+            core::file_writer().close(s.history_file); // (every 10 s at most: not held open between)
         }
     }
-    std::error_code ec;
-    std::filesystem::rename(tmp, s.history_file, ec);
-    if (ec) log::warn("chat history: {}", ec.message());
+    s.history_saved_seq = lines.back().seq;
     if (ending) s.history_restored = false;
 }
 

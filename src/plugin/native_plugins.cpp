@@ -170,6 +170,13 @@ struct NativePlugins::Impl {
     NativePlugins* self = nullptr;
     Hooks::Owner owner = 0;
     std::vector<std::unique_ptr<Loaded>> loaded;
+    // list_job's hashes, by file, while its size and time stay the same (list_from keeps them).
+    struct ListedHash {
+        std::uintmax_t size = 0;
+        fs::file_time_type time{};
+        Sha256Digest hash{};
+    };
+    mutable std::map<fs::path, ListedHash> listed_hashes;
     WorldGeometryHost world_geometry;
     Hooks::Owner world_callback_owner = 0;
     WorldPlacementHost world_placement;
@@ -3462,16 +3469,42 @@ NativePlugins::~NativePlugins() {
     if (impl_->env.hooks) impl_->env.hooks->remove(impl_->owner);
 }
 
-std::vector<NativePlugins::Info> NativePlugins::list() const {
+std::vector<NativePlugins::Info> NativePlugins::list() const { return list_from(list_job()()); }
+
+std::function<std::vector<NativePlugins::Listed>()> NativePlugins::list_job() const {
+    return [dirs = impl_->dirs(), known = impl_->listed_hashes] {
+        std::vector<Listed> out;
+        for (const auto& file : plugin_files(dirs)) {
+            Listed l;
+            l.name = plugin_name(file);
+            // A name found again is shadowed by the first (the server's folder comes first): load would not pick it.
+            if (std::any_of(out.begin(), out.end(), [&](const Listed& o) { return iequal(o.name, l.name); })) continue;
+            l.file = file;
+            std::error_code ec;
+            l.size = fs::file_size(file, ec);
+            if (!ec) l.time = fs::last_write_time(file, ec);
+            if (!ec) {
+                if (auto it = known.find(file); it != known.end() && it->second.size == l.size && it->second.time == l.time)
+                    l.hash = it->second.hash;
+                else if (auto bytes = read_file(file))
+                    l.hash = sha256(*bytes);
+            }
+            out.push_back(std::move(l));
+        }
+        return out;
+    };
+}
+
+std::vector<NativePlugins::Info> NativePlugins::list_from(const std::vector<Listed>& listed) const {
     std::vector<Info> out;
-    for (const auto& file : plugin_files(impl_->dirs())) {
+    for (const Listed& e : listed) {
         Info i;
-        i.name = plugin_name(file);
-        // A name found again is shadowed by the first (the server's folder comes first): load would not pick it.
-        if (std::any_of(out.begin(), out.end(), [&](const Info& o) { return iequal(o.name, i.name); })) continue;
-        i.file = file;
-        if (auto bytes = read_file(file)) {
-            Sha256Digest h = sha256(*bytes);
+        i.name = e.name;
+        i.file = e.file;
+        if (e.hash) {
+            const Sha256Digest& h = *e.hash;
+            impl_->listed_hashes[e.file] = {e.size, e.time, h};
+            const fs::path& file = e.file;
             i.sha256 = to_hex(h);
             i.caps = impl_->env.policy ? impl_->env.policy->caps(FileKind::Plugin, h, i.name) : 0;
             i.server = impl_->env.policy && impl_->env.policy->server_file(FileKind::Plugin, h);

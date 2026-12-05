@@ -173,7 +173,10 @@ void GameConnection::reload_game_files() {
     world_.luclin_elementals = game::eqclient_ini_bool(ini.get("Defaults", "UseLuclinElementals"), true);
 }
 
-GameConnection::~GameConnection() { disconnect(); }
+GameConnection::~GameConnection() {
+    disconnect();
+    close_chat_log(); // the file thread lets the log go once its lines are out (core/file_writer.h)
+}
 
 void GameConnection::select_zone_spell_limit() {
     spell_id_limit_ = game::kRof2StockMaxSpellId;

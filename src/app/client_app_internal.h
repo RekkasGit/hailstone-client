@@ -61,6 +61,7 @@
 #include <imgui_internal.h> // /debug_hudstats: the windows' names
 
 #include "app/character_import_ui.h"
+#include "core/file_writer.h"
 #include "core/character_import_source.h"
 #include "game/character_import.h"
 
@@ -291,6 +292,9 @@ public:
         retire_world_geometry();
         if (automation_) automation_->shutdown();
         lua_ui_.reset();
+        // The saves handed to the file thread so far are out (it keeps running for the members' own last saves and
+        // ends, draining, at exit: core/file_writer.h).
+        core::file_writer().flush();
     }
     ClientApp(const ClientApp&) = delete;
     ClientApp& operator=(const ClientApp&) = delete;
@@ -834,6 +838,16 @@ public:
                     lines.push_back(std::format("packets that bump every game area: {}", named.empty() ? "none" : named));
                 }
             }
+            {
+                // The file thread (core/file_writer.h), since the start: and saves still made on the frame's thread.
+                const auto files = core::file_writer().stats();
+                const auto frame = core::frame_thread_writes();
+                lines.push_back(std::format("file thread: {} saved, {} unchanged (not written), {} superseded, {} failed, "
+                                            "{} KB appended, {} jobs; saves on the frame's thread: {}{}",
+                                            files.replaced, files.unchanged, files.coalesced, files.failed,
+                                            files.appended / 1024, files.jobs, frame.count,
+                                            frame.last.empty() ? "" : " (last " + frame.last + ")"));
+            }
             for (const auto& line : lines) {
                 log::info("/debug_hudstats: {}", line);
                 if (conn_) conn_->ui_message("[debug_hudstats] " + line);
@@ -980,6 +994,7 @@ private:
     // The status file of a window that started a launch and plays in it (BoxLauncher's self row), as a box window
     // writes its own, so other windows count its character as online. Removed once it no longer plays in one.
     void update_box_self_status(Clock::time_point now);
+    void take_box_lock(platform::HeldLock& lock, const std::filesystem::path& dir, std::string_view account);
     // Once a frame in a box window: its status file and the launcher's commands; its login tried again.
     void update_box_child();
     void end_box_child(); // a box window leaving: its status file goes, so no one counts it as playing
@@ -1642,24 +1657,30 @@ private:
     std::string box_server_id_;
     std::filesystem::path box_dir_;
     Clock::time_point box_poll_at_{};
-    Clock::time_point box_online_at_{};
+    // The other windows' status files, read on the file thread: the launch's, the login screen's running accounts,
+    // and the in-game box set window's.
+    BoxStatusWatch box_launch_watch_, box_online_watch_, box_pick_watch_;
     ui::BoxLaunchView box_launch_view_;
     ui::BoxPickView box_pick_view_;
     std::string box_pick_set_; // the set the in-game window shows ("" not picked yet)
     // The in-game window's ticks that differ from the set's own, by "<set>\n<account>" (lower case); this run only.
     std::map<std::string, bool> box_picks_;
     Clock::time_point box_pick_at_{};
-    // update_box_self_status: the status file written (its folder and account; empty: none) and when next.
+    // update_box_self_status: the status file written (its folder and account; empty: none), what it said, and the
+    // account's lock, held while this window plays it.
     std::filesystem::path box_self_dir_;
     std::string box_self_written_;
-    Clock::time_point box_self_beat_at_{};
     BoxStatus box_self_last_;
-    // A box window's own side (--box-child --account): its status file, what it wrote last and when, when it last
-    // looked for a command, and its login's retries when the login server does not answer.
+    platform::HeldLock box_self_lock_;
+    // A box window's own side (--box-child --account): its status file and what it wrote last, its account's lock,
+    // when it last looked for a command (and the look under way on the file thread), and its login's retries when the
+    // login server does not answer.
     std::filesystem::path box_child_dir_;
     BoxStatus box_child_written_;
-    Clock::time_point box_child_beat_at_{};
+    platform::HeldLock box_child_lock_;
+    bool box_child_lock_tried_ = false;
     Clock::time_point box_child_cmd_at_{};
+    std::future<std::optional<std::string>> box_child_cmd_;
     std::optional<Clock::time_point> box_retry_at_;
     int box_retries_ = 0;
     bool box_entering_ = false; // its character was entered: loading until the zone is in
@@ -1847,7 +1868,7 @@ private:
     bool right_click_ = false;
     float chase_heading_ = 0.0f;
     Clock::time_point in_zone_since_{};
-    Clock::time_point chat_saved_{}; // the chat history's last save (save_chat_history, every few minutes)
+    Clock::time_point chat_saved_{}; // the chat history's last save (save_chat_history, every 10 s)
     bool auto_cast_done_ = false, auto_shot_ = false;
     int scribe_step_ = 0; // --auto-scribe: 0 sit, 1 scroll on the cursor, 2 scribing, 3 memorizing, 4 done
     Clock::time_point scribe_at_{};
