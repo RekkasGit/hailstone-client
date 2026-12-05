@@ -1765,6 +1765,10 @@ private:
     std::string plugin_ui_pack_;          // filesystem fallback is rescanned with the UI, not on every frame
     std::vector<std::pair<std::string, std::filesystem::path>> plugin_ui_sources_;
     std::chrono::steady_clock::time_point plugin_ui_rescan_{};
+    // The plugins' UI folders being worked out on the file thread (sync_plugin_windows), for that pack and sources.
+    std::future<std::vector<ui::lua::LuaUi::Folder>> plugin_ui_resolving_;
+    std::string plugin_ui_resolving_pack_;
+    std::vector<std::pair<std::string, std::filesystem::path>> plugin_ui_resolving_sources_;
     std::string ui_name_;                    // the one running
     std::string ui_selected_;                // the one picked (ui_name_ unless ui_pack_for_screen stands in)
     AssetFolderSource asset_source_ = AssetFolderSource::Picker; // where game_'s base folder came from

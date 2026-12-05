@@ -1132,6 +1132,26 @@ TEST_CASE("Chat windows: the chat keys fill the active window's input (TELL, CMD
         REQUIRE(submitted.size() >= 3);
         CHECK(std::vector<std::string>(submitted.end() - 3, submitted.end()) ==
               std::vector<std::string>{":waves", "'hi", "/gsay inc"});
+
+        // Left untaken as the session ends: a page and a focus request.
+        app::chat_page_key(1);
+        app::tell_key();
+    }
+    {
+        // The next session's chat does not get them.
+        net::GameConnection conn(game);
+        ui::ChatView view;
+        app::UiHost host;
+        host.in_game = host.ui_ready = true;
+        host.game = &game;
+        host.conn = &conn;
+        host.chat = &view;
+        app::UiApi api(host);
+        api.load_layout(dir / "defaults.ini", dir / "UI_Test_Server.ini", {});
+        Lua lua(api);
+        CHECK(lua.run("local t, r = hs.ChatTakeFocus(1, 'typed'); return tostring(t) .. '|' .. tostring(r)") ==
+              "nil|nil");
+        CHECK(lua.run("return hs.ChatPage(1)") == "nil");
     }
     ImGui::DestroyContext(ctx);
 }

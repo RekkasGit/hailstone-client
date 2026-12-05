@@ -1187,7 +1187,7 @@ HotButtonInfo hot_button_info(UiHost& host, const game::HotButton& b, std::strin
     } else if ((b.type == game::HotButtonType::InventorySlot || b.type == game::HotButtonType::ItemLink) && host.conn) {
         info.kind = "item";
         const auto& inv = host.conn->inventory();
-        if (const auto at = game::hot_button_item_slot(inv, b)) {
+        if (const auto at = hot_button_item_slots().find(inv, b)) {
             if (const auto* it = inv.at(*at)) {
                 if (host.textures) info.icon = host.textures->item_icon(it->icon);
                 info.stack_count = game::hot_button_stack_count(inv, b.type, *it);

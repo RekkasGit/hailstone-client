@@ -20,6 +20,7 @@
 
 #include "app/lua_ui.h"
 #include "game/buff_overlays.h"
+#include "game/hot_button_menu.h"
 #include "game/hot_button_state.h"
 #include "ui/ui_textures.h"
 
@@ -177,6 +178,9 @@ private:
 };
 // An item's ItemRecast when it has a recast clicky (ItemBase_HasRecastClicky), none otherwise or without an item.
 std::optional<HostButtonQueries::ItemRecast> item_recast_of(const net::GameConnection& c, const net::Item* item);
+// The hot bars' item slots (game::HotButtonItemSlots), kept per inventory revision: the frame's cool-downs and the
+// buttons' Lua reads ask for them. Main thread only.
+game::HotButtonItemSlots& hot_button_item_slots();
 // The Hailstone extras of the button states (option hotbutton_extras, hailstone.ini ui.hotbutton_extras; on by
 // default).
 bool hotbutton_extras(UiHost& host);

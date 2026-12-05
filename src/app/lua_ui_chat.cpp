@@ -2934,10 +2934,20 @@ void save_chat_history(bool ending) {
 
 // The chat state keeps the host it was last given: forget one that goes away (a test's, a closed session's), so the
 // user colours do not read through it later (a label's colour without an UiApi).
+void forget_chat_requests() {
+    ChatState& s = state();
+    s.take_focus.reset();
+    s.replace_focus = false;
+    s.focus_window = -1;
+    s.page = 0;
+    s.page_window = -1;
+}
+
 void chat_host_gone(const UiHost& host, const ui::UiIni& ini) {
     if (state().host == &host) {
         state().host = nullptr;
         state().colors_loaded = false;
+        forget_chat_requests(); // a key's request no window took goes with the chat it was for
     }
     if (manager().ini == &ini) manager().ini = nullptr; // the layout it pointed into goes with the API
 }

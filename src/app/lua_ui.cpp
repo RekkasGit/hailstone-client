@@ -47,6 +47,7 @@
 #include "plugin/lua_keep.h"
 #include "plugin/ui_bridge.h"
 #include "core/character_files.h"
+#include "core/frame_sections.h"
 #include "core/ini_file.h"
 #include "core/log.h"
 #include "core/saturate.h"
@@ -3446,12 +3447,23 @@ void UiApi::begin_frame(bool has_ui_frame) {
     ++m.frame;
     if (has_ui_frame) ++m.ui_frame;
     m.host.hot_range_check = false;
+    // Its parts timed on their own (the performance window's Frame sections), within "hs api begin_frame".
+    core::frame_sections::Lap lap;
     if (m.reload_layout) { // a copied layout (__CopyLayout's unk_ApplyWindowPositions)
         m.reload_layout = false;
         load_layout(m.layout_defaults, m.layout_file, m.layout_seed);
         if (std::exchange(m.layout_profile_reloading, false)) ++m.layout_profile_generation;
     }
-    for (auto& w : m.windows) w->frame(m.host);
+    lap.mark("hs api: layout reload");
+    for (auto& w : m.windows) {
+        // Each window's own time, named, when it took more than 0.1 ms (the slow ones, without a row for every
+        // window every frame).
+        const auto start = std::chrono::steady_clock::now();
+        w->frame(m.host);
+        const float ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
+        if (ms > 0.1f) core::frame_sections::add(core::frame_sections::intern("hs window frame: " + w->screen()), ms);
+    }
+    lap.mark("hs api: windows' frame");
     if (m.host.in_game) m.context_tips_on_show();
     if (!m.host.in_game) m.host.cursor_button.reset();
     if (has_ui_frame && m.host.cursor_button) {
@@ -3480,6 +3492,7 @@ void UiApi::begin_frame(bool has_ui_frame) {
     } else {
         m.cursor_spell_memorizing = false;
     }
+    lap.mark("hs api: tips and cursor");
     if (!m.layout.loaded()) return;
     // StoreIniInfo / StoreIniVis: what changed since the last frame goes to the file, written at most every 2 s.
     // Not against a screen that is not there (minimized: 0 x 0), which would put every place off the screen.
@@ -3495,7 +3508,9 @@ void UiApi::begin_frame(bool has_ui_frame) {
         m.layout.store(m.ini_info(name), place.first, static_cast<int>(ds.x), static_cast<int>(ds.y), place.second);
     m.last_place.clear();
     m.store_visibility();
+    lap.mark("hs api: layout store");
     m.layout.save_if_due(std::chrono::steady_clock::now());
+    lap.mark("hs api: layout save");
 }
 
 void UiApi::load_layout(const std::filesystem::path& defaults, const std::filesystem::path& file,

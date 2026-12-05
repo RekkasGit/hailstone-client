@@ -987,6 +987,7 @@ TEST_CASE("Kept windows: a chat key's request draws the chat windows") {
     const auto paged = core::ui_revision::get(Source::Chat);
     app::request_chat_focus("");
     CHECK(core::ui_revision::get(Source::Chat) > paged);
+    app::forget_chat_requests(); // (no chat window here takes them: not for the next test's)
 }
 
 // Buff countdowns are drawn again on the clock's whole seconds (quarter seconds under a minute), not each buff's own:

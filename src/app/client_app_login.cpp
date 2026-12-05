@@ -509,19 +509,39 @@ void ClientApp::sync_plugin_windows() {
     plugin::UiBridge* bridge = automation_ ? &automation_->plugin_ui() : nullptr;
     ui_host_.plugin_ui = bridge;
     const auto now = std::chrono::steady_clock::now();
+    // Each plugin's UI folder is worked out on the file thread (core/file_writer.h): ui::plugin_ui_folder checks up
+    // to three folders a plugin, each through two weakly_canonical calls that check every folder up the path, which
+    // with a few plugins took a frame-time spike every second. The frame takes the result while it is still for the
+    // running pack and the bridge's plugins (LuaUi::set_folders does nothing when the folders are the same).
+    if (plugin_ui_resolving_.valid() &&
+        plugin_ui_resolving_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        auto folders = plugin_ui_resolving_.get();
+        const bool current = plugin_ui_resolving_pack_ == ui_name_ &&
+                             (bridge ? bridge->folders() == plugin_ui_resolving_sources_
+                                     : plugin_ui_resolving_sources_.empty());
+        if (current) lua_ui_->set_folders(std::move(folders));
+    }
     const bool same_sources = bridge ? bridge->folders() == plugin_ui_sources_ : plugin_ui_sources_.empty();
     if (plugin_ui_pack_ == ui_name_ && same_sources && now < plugin_ui_rescan_) return;
+    if (plugin_ui_resolving_.valid()) return; // (one at a time: the next starts once this one is in)
     plugin_ui_pack_ = ui_name_;
     plugin_ui_sources_ = bridge ? bridge->folders() : decltype(plugin_ui_sources_){};
     plugin_ui_rescan_ = now + std::chrono::seconds(1);
-    std::vector<ui::lua::LuaUi::Folder> folders;
     const auto* pack = ui::find_ui_pack(ui_packs_, ui_name_);
-    if (bridge && pack)
-        for (const auto& [name, folder] : plugin_ui_sources_) {
-            const auto path = ui::plugin_ui_folder(folder, *pack);
-            if (!path.empty()) folders.push_back({name, path});
+    if (!bridge || !pack || plugin_ui_sources_.empty()) {
+        lua_ui_->set_folders({}); // (nothing to look for on the disk)
+        return;
+    }
+    plugin_ui_resolving_pack_ = ui_name_;
+    plugin_ui_resolving_sources_ = plugin_ui_sources_;
+    plugin_ui_resolving_ = core::file_writer().run([sources = plugin_ui_sources_, pack = *pack] {
+        std::vector<ui::lua::LuaUi::Folder> folders;
+        for (const auto& [name, folder] : sources) {
+            auto path = ui::plugin_ui_folder(folder, pack);
+            if (!path.empty()) folders.push_back({name, std::move(path)});
         }
-    lua_ui_->set_folders(std::move(folders));
+        return folders;
+    });
 }
 
 std::string ClientApp::wanted_ui_pack() const {

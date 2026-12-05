@@ -657,6 +657,9 @@ void tell_key();
 void reply_target_key();
 void chat_history_key(bool older);
 void chat_page_key(int dir);
+// Drops the chat keys' requests no chat window has taken yet (a focus or text request, a page); chat_host_gone does
+// when its host goes, so they do not reach the next session's chat.
+void forget_chat_requests();
 void clear_chat_buffer();
 // /chatfontsize: the active chat window's font (0..10; false without one). /clearchat, /clearallchat: the active
 // window's lines, or every window's, are not shown again.

@@ -489,9 +489,10 @@ int ClientApp::run() {
         // windows' state, /notify's actions and the scripts' Window reads use it with no UI (a pack that failed to
         // load or is being reloaded; a client that draws nothing).
         update_ui_host();
+        lap.mark("hs host update");
         if (lua_ui_) {
             sync_plugin_windows();
-            lap.mark("hs host update");
+            lap.mark("hs plugin windows sync");
             ui_api_->begin_frame(draw_hud);
             lap.mark("hs api begin_frame");
             const auto lua_start = opts_.bench_frames ? Clock::now() : Clock::time_point{};

@@ -2350,6 +2350,10 @@ public:
     std::vector<const game::AltAbility*> aa_list(std::int32_t type, const game::AAFilter& filter) const;
     // AltAdvManager::IsAbilityReady (SPA 264 reduces the reuse time).
     game::AAReadiness aa_readiness(std::uint32_t rank_id) const;
+    // The same with `player`'s effects for the SPA 264 reduction: the character the client keeps for this frame (the
+    // stats window's, built from the same profile, inventory, buffs and AA effects), so a caller asking every frame
+    // (the hot bars' AA buttons) does not have a whole sheet built for each ability. Null: as aa_readiness above.
+    game::AAReadiness aa_readiness(std::uint32_t rank_id, const game::mechanics::Character* player) const;
     // AltAdvManager::IsAbilityReady for many owned ranks at once: aa_readiness builds the character the SPA 264
     // reduction needs for every rank; this builds it once for the call. The answers are in rank_ids' order; an id the
     // AA table does not hold reads as AAReadiness{} (its defaults).
