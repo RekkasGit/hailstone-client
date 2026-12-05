@@ -36,6 +36,7 @@
 #include "core/log.h"
 #include "ui/lua/paint_tracking.h"
 #include "core/path_utf8.h"
+#include "core/ui_revision.h"
 #include "game/chat_windows.h"
 #include "game/combat.h"
 #include "game/eq_names.h"
@@ -1436,6 +1437,7 @@ Row tell_names_row(std::uint32_t text, std::string_view fallback, std::vector<st
                 if (!word.empty() && word[0] == '/') word.erase(0, 1);
                 ChatState& s = state();
                 s.take_focus = game::tell_menu_text(n, word);
+                core::ui_revision::bump(core::ui_revision::Source::Chat); // (a request hs.ChatTakeFocus takes)
                 s.replace_focus = true;
                 s.focus_window = -1;
                 set_active(active_window());
@@ -1461,6 +1463,7 @@ void open_tell(const std::string& name) {
                 save_manager();
             }
             s.take_focus = std::string();
+            core::ui_revision::bump(core::ui_revision::Source::Chat); // (a request hs.ChatTakeFocus takes)
             s.focus_window = w;
             return;
         }
@@ -1468,6 +1471,7 @@ void open_tell(const std::string& name) {
     std::string word = eqstr(13974); // /tell
     if (!word.empty() && word[0] == '/') word.erase(0, 1);
     s.take_focus = game::tell_menu_text(name, word);
+    core::ui_revision::bump(core::ui_revision::Source::Chat); // (a request hs.ChatTakeFocus takes)
 }
 
 std::vector<Row> chat_menu(int w) {
@@ -3052,17 +3056,20 @@ void chat_layout_loaded(ui::UiIni& ini, UiHost& host, const std::filesystem::pat
 void request_chat_link_all(std::vector<std::string> tags) {
     if (tags.empty()) return;
     state().link_all = std::move(tags);
+    core::ui_revision::bump(core::ui_revision::Source::Chat); // (a request hs.ChatTakeFocus takes)
 }
 
 void request_chat_focus(const std::string& text) {
     ChatState& s = state();
     s.take_focus = s.take_focus.value_or(std::string()) + text;
+    core::ui_revision::bump(core::ui_revision::Source::Chat); // (a request hs.ChatTakeFocus takes)
     s.focus_window = -1;
 }
 
 void put_chat_input(const std::string& text) {
     ChatState& s = state();
     s.take_focus = text;
+    core::ui_revision::bump(core::ui_revision::Source::Chat); // (a request hs.ChatTakeFocus takes)
     s.replace_focus = true;
     s.focus_window = -1;
 }
@@ -3113,6 +3120,7 @@ void chat_history_key(bool older) {
     auto line = step_history(older);
     ChatState& s = state();
     s.take_focus = line.value_or(std::string());
+    core::ui_revision::bump(core::ui_revision::Source::Chat); // (a request hs.ChatTakeFocus takes)
     s.replace_focus = line.has_value();
     s.focus_window = -1;
 }
@@ -3122,6 +3130,7 @@ void chat_page_key(int dir) {
     ChatState& s = state();
     s.page = dir < 0 ? -1 : 1;
     s.page_window = active_window();
+    core::ui_revision::bump(core::ui_revision::Source::Chat); // (the chat windows take it: hs.ChatPage)
 }
 
 bool set_active_chat_default(int channel, const std::string& name, int index) {

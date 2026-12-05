@@ -214,11 +214,12 @@ local function rig(pack)
   current=function()return nil end,selected=function()return nil end}
  local E,MC
  GPSTATE={drawn={},closeAsked={},padSettleUntil=0}
+ local frameShared=originalDofile(CLIENT_ROOT.."/ui/modern/lib/frame_shared.lua")
  dofile=function(path)
   if path=="lib/extensions.lua"then E=E or originalDofile(CLIENT_ROOT.."/ui/"..pack.."/"..path);return E end
   if path=="lib/map_controls.lua"then MC=MC or originalDofile(CLIENT_ROOT.."/ui/"..pack.."/"..path);return MC end
   local helpers={["lib/theme.lua"]=theme,["lib/hud.lua"]=hud,["lib/window.lua"]=window,["lib/pad.lua"]=pad,
-    ["lib/atlas.lua"]=atlas,["lib/find.lua"]=FL}
+    ["lib/atlas.lua"]=atlas,["lib/find.lua"]=FL,["lib/frame_shared.lua"]=frameShared}
   return assert(helpers[path],"Unexpected helper "..path)
  end
  s.api=api;s.extensions=dofile("lib/extensions.lua");s.controls=dofile("lib/map_controls.lua")

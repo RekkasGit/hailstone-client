@@ -436,7 +436,9 @@ public:
         ui::lua::set_replaced_check([this](std::string_view screen) { return ui_api_ && ui_api_->replaces(screen); });
         // As use_ui_pack sets it on a pack loaded at the login: without it a kept window's screens lapse, and their
         // C++ windows are drawn into the cached HUD between its live draws.
-        lua_ui_->set_kept_listener([this](std::string_view window) { if (ui_api_) ui_api_->window_kept(window); });
+        lua_ui_->set_paint_listener([this](std::string_view window, bool kept) {
+            if (ui_api_) ui_api_->window_painted(window, kept);
+        });
         lua_ui_->set_caller_scope(lua_caller_scope());
         lua_ui_->set_clipboard_check(lua_clipboard_check());
         // Plugins and MacroQuest Lua scripts (app/automation.h): under the server's hailstone.cfg, from the zone-in.
@@ -744,10 +746,31 @@ public:
         // drawn and why, the routine refreshes skipped, the windows drawn and kept per paint, the Lua windows drawn
         // every refresh with the call that makes them, and the other windows (the client's, plugins', scripts') drawn
         // and kept on the last paint. It draws nothing itself, unlike the performance window.
-        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_hudstats", [this](std::string_view) {
+        // `/debug_hudstats skip on|off` switches ui.skip_unchanged_refreshes first (saved), to compare the two.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_hudstats", [this](std::string_view args) {
             std::vector<std::string> lines;
+            // The words, lower case, single spaces ("Skip  ON " is "skip on").
+            std::string words;
+            for (char c : args) {
+                if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+                    if (!words.empty() && words.back() != ' ') words += ' ';
+                } else {
+                    words += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                }
+            }
+            if (!words.empty() && words.back() == ' ') words.pop_back();
+            if (words == "skip on" || words == "skip off") {
+                set_video_option("ui_skip_unchanged_refreshes", words == "skip on" ? 1 : 0);
+                lines.push_back(std::format("Skipping unchanged refreshes is now {} (saved). The numbers below cover the "
+                                            "last 5 s, before the switch: run /debug_hudstats again in a few seconds.",
+                                            hud_skip_unchanged_ ? "ON" : "OFF"));
+            } else if (!words.empty()) {
+                lines.emplace_back("Usage: /debug_hudstats [skip on|off]");
+            }
             if (ui_refresh_fps_ <= 0) lines.emplace_back("UI Refresh Rate: Uncapped (the HUD is drawn every frame)");
-            else lines.push_back(std::format("UI Refresh Rate: {} FPS", ui_refresh_fps_));
+            else lines.push_back(std::format("UI Refresh Rate: {} FPS; unchanged refreshes {}", ui_refresh_fps_,
+                                             hud_skip_unchanged_ ? "skipped (ui.skip_unchanged_refreshes = 1)"
+                                                                 : "painted (ui.skip_unchanged_refreshes = 0)"));
             for (auto& line : hud_rates_text(hud_meter_.rates(std::chrono::steady_clock::now())))
                 lines.push_back(std::move(line));
             if (lua_ui_) {
@@ -782,6 +805,34 @@ public:
                 if (auto tally = hud_window_tally_text(hud_windows_.totals(std::chrono::steady_clock::now()));
                     !tally.empty())
                     lines.push_back(std::move(tally));
+                // What woke the routine refreshes that painted for a Lua window: the first window found, and why.
+                const auto wakes = hud_wakes_.totals(std::chrono::steady_clock::now());
+                if (wakes.paints > 0) {
+                    std::vector<std::pair<std::uint32_t, std::string_view>> by;
+                    for (const auto& [what, c] : wakes.windows) by.emplace_back(c.drawn, what);
+                    std::sort(by.begin(), by.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+                    std::string woken;
+                    for (std::size_t i = 0; i < by.size() && i < 8; ++i)
+                        woken += std::format("{}{} x{}", woken.empty() ? "" : ", ", by[i].second, by[i].first);
+                    lines.push_back(std::format("routine refreshes woken by a Lua window ({}), first found: {}",
+                                                wakes.paints, woken));
+                }
+                // The zone packets that bumped every game area (GameConnection's catch-all): each wakes every window
+                // reading the game, closed ones too (their shown checks). A frequent one can be narrowed to its areas.
+                if (conn_) {
+                    std::vector<std::pair<std::uint32_t, std::uint16_t>> packets;
+                    for (const auto& [wire, n] : conn_->catch_all_packets(std::chrono::steady_clock::now()))
+                        packets.emplace_back(n, wire);
+                    std::sort(packets.begin(), packets.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+                    std::string named;
+                    for (std::size_t i = 0; i < packets.size() && i < 10; ++i) {
+                        const net::Op op = net::from_wire(packets[i].second);
+                        named += op == net::Op::Unknown
+                            ? std::format("{}0x{:04x} x{}", named.empty() ? "" : ", ", packets[i].second, packets[i].first)
+                            : std::format("{}OP_{} x{}", named.empty() ? "" : ", ", net::op_name(op), packets[i].first);
+                    }
+                    lines.push_back(std::format("packets that bump every game area: {}", named.empty() ? "none" : named));
+                }
             }
             for (const auto& line : lines) {
                 log::info("/debug_hudstats: {}", line);
@@ -2012,7 +2063,9 @@ private:
     int mouse_sensitivity_ = 10;
     int background_fps_ = kBackgroundFpsDefault; // display.background_fps: the frame cap while unfocused (0 as max_fps)
     int ui_refresh_fps_ = kDefaultUiRefreshFps; // ui.refresh_fps: passive in-game UI draws per second
+    bool hud_skip_unchanged_ = kDefaultSkipUnchangedRefreshes; // ui.skip_unchanged_refreshes (hud_routine_paints)
     HudWindowTally hud_windows_; // the other windows each paint drew or kept, by name (/debug_hudstats)
+    HudWindowTally hud_wakes_;   // a routine refresh's first Lua window that needed drawing, and why (/debug_hudstats)
     HudRefreshMeter hud_meter_; // the HUD's last seconds: the performance window's "HUD refresh", /debug_hudstats
     // MousePointerSpeedMod (/mousespeed, mouse.pointer_speed): the cursor's speed (platform::Window::set_pointer_speed);
     // test runs (--input-script, --auto-user) never take the desktop's cursor.

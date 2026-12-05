@@ -262,7 +262,8 @@ Some keys stay in `hailstone.ini` whoever plays (`Config::is_shared_key`):
   jump when a character enters). A box set's other windows (`--box-child`) are the exception: they keep these per
   character (below);
 - the computer's graphics tier: `display.gpu_tier`;
-- the HUD refresh rate: `ui.refresh_fps`, applied immediately in Options (docs/dev-ui.md "UI refresh rate");
+- the HUD refresh rate: `ui.refresh_fps`, applied immediately in Options (docs/dev-ui.md "UI refresh rate"), and
+  `ui.skip_unchanged_refreshes`;
 - the player's accessibility options: `accessibility.*` (colour vision, con labels, minimum text size, screen effects;
   docs/dev-ui.md "Accessibility");
 - what is taken only at start: `display.msaa`, `display.upscaler`, `ui.name`, `ui.scale`, `ui.cpp_windows`,

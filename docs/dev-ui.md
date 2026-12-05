@@ -223,10 +223,28 @@ The setting is independent of the game frame cap, VSync, and render scale.
 With the HUD cached, a routine refresh (the refresh rate's deadline, not an input, a resize, a drag or a game
 request) draws only what may have changed:
 
-- **Skipped refreshes.** When no Lua window's inputs changed and nothing else was drawn on the last refresh (a C++
+- **Skipped refreshes** (only with `ui.skip_unchanged_refreshes = 1` in `hailstone.ini`, off by default while it is
+  measured apart from kept windows; `/debug_hudstats skip on` or `skip off` switches it and saves it). Off, every
+  refresh of the rate paints and keeps the windows below; on: when no Lua window's inputs changed and nothing else was drawn on the last refresh (a C++
   window, an MQ script's ImGui, anything on ImGui's foreground or background list), the refresh is skipped and the
   cached image stays (`LuaUi::paint_needed`, `hud_deadline_paints`). The HUD still repaints at least once a second
-  (`kMaxHudIdle`), since `ClientApp::draw_ui` runs only on repaints.
+  (`kMaxHudIdle`), since `ClientApp::draw_ui` runs only on repaints; that repaint also draws the windows past their
+  age, which does not by itself stop a skip (with the ages spread, one would come due on nearly every refresh), so
+  with skipping on the safety redraw comes within about 2.5 s instead of 1.5 s. A routine refresh is not skipped:
+  - after a repaint that kept nothing (an input, a resize, a game request): its follow-up draws every window, since
+    what the input changed may reach a window that drew before the change. It stays owed until a repaint is made
+    (`hud_follow_up_due`);
+  - while an add-on draws through a callback that has not opted in to skipped refreshes: a compiled plugin's
+    `OnUpdateImGui` until it calls `request_ui_refresh`, a script's `mq.imgui` window, an imgui hook
+    (`Automation::draws_every_refresh`). Such a callback may open a window from one call to the next with nothing
+    else changed;
+  - while a text field has the keyboard: its caret blinks. An idle field repaints on these refreshes, not on every
+    frame (`detail::idle_input_refresh`); a key typed in it repaints at once;
+  - when a plugin's timed request is due (`request_ui_refresh`). The paint meets it before the draw callbacks run,
+    so a request one makes for its next draw is kept.
+
+  A game request (a window toggled by a command, a context tip, a link) draws every window live, also on a frame that
+  was going to paint for the refresh rate.
 - **Kept windows.** On a refresh that does draw, a Lua window whose inputs did not change is kept: its Lua does not
   run, and its ImGui windows are begun with ImGui's skip-refresh policy (`ImGuiWindowRefreshFlags_TryToAvoidRefresh`),
   which keeps their draw lists, children, scroll and layout as last drawn while they still take part in hovering,
@@ -259,21 +277,31 @@ wrapped when they are registered, and each call adds its class to the drawing wi
 
 - The revisions (`core/ui_revision.h`): the game's state is split into areas, so that the packets a fight brings
   many times a second draw again only the windows that read their area:
-  - **Chat**: a chat line. Read by `hs.ChatText`, `hs.ChatWindows` and `hs.ChatTimestamps` alone.
+  - **Chat**: a chat line. Read by `hs.ChatText`, `hs.ChatWindows`, `hs.ChatTimestamps`, `hs.ChatInfo` and the chat settings (`hs.ChatFontFace`, `hs.ChatFilters`, `hs.ChatFilterGroups`, `hs.ChatTextFilters`, `hs.ChatDefaultChannels`, `hs.ChatTellWindows`, `hs.ChatHitModes`) alone.
   - **Animation**: `OP_Animation`, and `OP_Damage` between two other spawns (the flinch). No read shows it.
   - **Vitals**: the player's own points (`OP_HPUpdate`, `OP_ManaUpdate`, `OP_EnduranceUpdate`).
   - **SpawnHp**: another spawn's hit points (`OP_MobHealth`, `OP_HPUpdate`).
+  - By the spawn they are about: `OP_WearChange` (a model's gear) bumps nothing for another spawn and Game for the
+    player; `OP_SpawnAppearance` (sitting, invisibility, linkdead, a guild) every area for the player, its target, its
+    pet or a group member (`GameConnection::hud_shows_spawn`), and only SpawnMotion (the maps' marks, the lists) for
+    anyone else. `OP_ManaChange` stays every area: the player's cast ending changes its points, gems and cast bar.
   - **Game**, the rest: every other packet, every packet sent and a plugin's packet bump every area
     (`bump_game`). The chat messages (`OP_FormattedMessage`, `OP_SimpleMessage`, `OP_ChannelMessage`, `OP_Emote`)
     bump only the chat their line adds; a context tip or a duel's decline among them bumps every area.
 
   A Game read names the areas it reads (`paint::kAreaChat` and the rest, `hs_read_classes`); one naming none reads
   Game, Vitals and SpawnHp. The windows' state, the inventory, the money, the options and the menus read Game alone,
-  so a fight's hit point updates leave those windows kept. **Motion** with `OP_ClientUpdate` / `OP_NPCMoveUpdate` and the player's own movement and
-  turns; **Ui** with an Effect, a changed `ui.SetSetting`, the settings loaded, the managed frames' registrations, a
+  so a fight's hit point updates leave those windows kept. **Motion** with the player's own movement and turns and
+  `OP_ClientUpdate` / `OP_NPCMoveUpdate` for the player or its target: the stock windows' labels, texts, states and
+  hot buttons (a distance to the target, a spell's range) read it. **SpawnMotion** with any spawn's update: only the
+  minimap (`hs.DrawMinimap`) and the stock windows' lists (`hs.ListInfo`, `hs.ListRow`, `hs.WindowList`: the Tracking
+  list's distances) read it, so other spawns walking about leave the rest of the HUD kept; **Ui** with an Effect, a changed `ui.SetSetting`, the settings loaded, the managed frames' registrations, a
   managed frame's published rect that moved, and `ui.Invalidate`.
 - A managed frame's rect (`ui.managed_frame_publish_rect`) is stamped again each frame the window that published it
-  is kept, so it stays as fresh as if that window had drawn. A plugin folder's
+  is kept, so it stays as fresh as if that window had drawn. The same holds for the stock windows it replaces
+  (`hs.ReplaceWindow`, `hs.WindowShown`). Each live draw publishes both again: a rect or a screen it no longer asks
+  for, an empty set included, is dropped and not renewed while the window is kept afterwards
+  (`LuaUi::set_paint_listener`, `UiApi::window_painted`). A plugin folder's
   windows also draw after any of its callbacks ran.
 - Some reads classify themselves by their answer: `hs.Item` and the slot readers are Volatile while a recast shades
   the slot, `hs.Gauge` for the gauges worked out from the clock (the cast bar, air, memorizing, scribing, a
@@ -325,8 +353,13 @@ it is kept.
   For anything else that changes with the clock, read `ui.Clock()` and say when what you drew from it next changes
   with `ui.RedrawIn(seconds)` (`0` for every refresh, while a fade or animation runs). Read a clock only while
   something actually moves.
-- Once-per-frame caches key on `ui.MemoFrame()`, not `ui.GetFrameCount()` (which makes the window frame-stamped:
-  never kept while others draw). Caches of settings or options key on `ui.StateRevision()`.
+- A value several windows share within a frame (a list read once for all of them) goes through
+  `ui.FrameShared(key, build)` (Modern: `lib/frame_shared.lua`): the reads `build` made are carried with the value
+  to every window given it. A cache filled by hand keyed on `ui.MemoFrame()` records the reads for the window that
+  filled it alone; the others look as if they read nothing and are kept after the data changes. Use a key of the
+  module's own (a local table), so another import of the module has its own value. A cache one window keeps for
+  itself may key on `ui.MemoFrame()`, not `ui.GetFrameCount()` (which makes the window frame-stamped: never kept
+  while others draw). Caches of settings or options key on `ui.StateRevision()`.
 - Whether another window is up: `ui.WindowUp(name or id)`, not a frame number it stamps as it draws (a kept window
   is still up and stamps nothing).
 - Lua state other windows read (a shared layout, a selection) that changes without an `hs` action: call
@@ -342,7 +375,7 @@ it is kept.
 
 - A new read gets a class in `hs_read_classes` (`app/lua_ui.cpp`), or it stays Volatile. Game state is `kGame` with
   the areas it reads: `kAreaChat` for the chat alone, `kAreaOther` for state no hit point update changes (windows,
-  inventory, money, options), none for the default (other, vitals, spawn hit points). Positions add `kMotion`.
+  inventory, money, options), none for the default (other, vitals, spawn hit points). Positions add `kMotion` (the player's or its target's); a read that shows other spawns' positions (a map, a list of spawns with distances) adds `kSpawnMotion` too.
 - An answer that moves with the clock some of the time says so as it is read: `paint::note(paint::kVolatile, "what")`
   while it moves every frame (a cooldown's sweep, a fade), or `paint::note_redraw_in(delay)` when it next changes at a
   known time (a countdown's next second, a blink's next toggle).
@@ -362,7 +395,8 @@ handler changes.
 - The shipped-pack test (`tests/hud_window_replay_test.cpp`, "the shipped packs' kept windows match a live draw")
   draws both packs live and kept and compares every kept window's vertices with a live draw of the same state, prints
   the windows drawn every time and why, and what each game area, the keys and each mouse button draw again. A window
-  of a new kind (shown only in some state) can be opened there with `api.show`.
+  of a new kind (shown only in some state) can be opened there with `api.show`. It also checks that every Modern chat
+  slot reads the chat, not only the one that filled the shared list.
 
 ### Lua UI performance
 
@@ -1424,7 +1458,8 @@ requests show as timed requests, about two a second. **Update every refresh** dr
   the next login; it quits regardless 60 s later). With
   `--no-vsync` the client presents unthrottled for that run too. `tools/perf_track.py` runs it each night (docs/ci.md
   "Nightly performance").
-- The client also logs `bench-ui:` for HUD work, `bench-hud:` for repaint reasons, and `bench-gpu:` for mean GPU pass times. The GPU timings are read
+- The client also logs `bench-ui:` for HUD work, `bench-hud:` for repaint reasons (with `skip_unchanged=`, the
+  `ui.skip_unchanged_refreshes` it ran with), and `bench-gpu:` for mean GPU pass times. The GPU timings are read
   when a frame slot can be reused, so they arrive a couple of frames behind the CPU timings.
 
 #### Lua garbage collection

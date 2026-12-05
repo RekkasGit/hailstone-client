@@ -1128,8 +1128,11 @@ repaints at once. What follows from that:
 - ImGui's input state (`ImGui::IsKeyPressed`, `IsMouseClicked` and the like) changes only at a repaint. Read it
   inside the draw callback; read from `OnPulse` it holds the last repaint's state on each frame between, so one
   press can be seen on several of them.
-- A routine refresh with nothing new to show is skipped (docs/dev-ui.md "Kept windows"), and any window a plugin
-  draws counts as new, so a plugin with a window up keeps every refresh painting. A plugin whose windows show the
+- With `ui.skip_unchanged_refreshes` on (off by default), a routine refresh with nothing new to show is skipped
+  (docs/dev-ui.md "Kept windows"); off, every refresh paints and calls `OnUpdateImGui`. Any window a plugin
+  draws counts as new, so a plugin with a window up keeps every refresh painting. While a loaded plugin has an
+  `OnUpdateImGui` and has not called `request_ui_refresh`, no routine refresh is skipped, so it is called on every
+  one as before (it may open a window from one call to the next); calling it opts the plugin in to the skips. A plugin whose windows show the
   same thing for a while (data it reads every 250 ms) can keep them as last drawn instead: begin each with
   `ImGui::SetNextWindowRefreshPolicy(ImGuiWindowRefreshFlags_TryToAvoidRefresh)` and end it at once, without
   drawing it again (Dear ImGui keeps its draw lists, children and layout, and it still takes the mouse). Draw it
@@ -1137,7 +1140,9 @@ repaints at once. What follows from that:
   changed. A window kept that way does not count as new, so `OnUpdateImGui` may then run only when something else
   repaints: call `request_ui_refresh(host, delay_ms)` (added later in ABI 4, needs `ui`; test
   `HAILSTONE_HOST_HAS(host, request_ui_refresh)`) for when the kept drawing is next due, after each draw, and with 0
-  when something it shows changed. HSMono does this for a script's windows that ask for it
+  when something it shows changed. Call it on the client's thread, as every host function (from a callback; from
+  another thread it does nothing). A request made in the draw callback is for the next draw: the paint meets the due
+  one before the callbacks run. HSMono does this for a script's windows that ask for it
   (`MonoCore.E3ImGUI.imgui_RecordBegin`, `imgui_RecordEnd`, `imgui_KeepWindows`; E3's `RegisterWindow` keep time).
 
 #### Fonts

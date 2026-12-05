@@ -213,7 +213,8 @@ TEST_CASE("UI packs (modern): Buff and Song bars reuse the Lua records of stable
     auto run = [&](const char* code) {
         lua_State* lua = s.lua.state();
         const int rc = luaL_dostring(lua, code);
-        REQUIRE_MESSAGE(rc == LUA_OK, (rc == LUA_OK ? "" : lua_tostring(lua, -1)));
+        INFO(std::string(rc == LUA_OK ? "" : lua_tostring(lua, -1)));
+        REQUIRE(rc == LUA_OK);
     };
     constexpr int kFrames = 60;
     auto measured = [&](const char* phase, std::size_t tray_limit, std::size_t manager_limit, bool edit_unrelated = false) {
@@ -328,6 +329,7 @@ TEST_CASE("UI packs (modern): Buff and Song bars reuse the Lua records of stable
             local window = 'BuffWindow'
             local art, slot = hs.UI.windows.ChildArt, hs.UI.buffs.Slot
             local artCalls, slotCalls = 0, 0
+            ui.Invalidate() -- (the decals are read once per spell, and again after this: each read below shares one)
             hs.UI.windows.ChildArt = function(w, child, part)
                 assert(w == window and part == 'decal')
                 artCalls = artCalls + 1

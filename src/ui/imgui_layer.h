@@ -62,6 +62,12 @@ struct InputReads {
 // other event Full. Mouse moves under mouse look are the camera's.
 InputRefresh queued_input_refresh(bool mouse_look, InputReads* reads = nullptr);
 bool queued_input_needs_refresh(bool mouse_look); // queued_input_refresh is not None
+// With no input queued: a held item (a drag, a slider) repaints every frame, Quiet (only its window changes). A text
+// field with the keyboard and nothing typed does not: only its caret blinks, which a routine refresh shows
+// (ImGuiLayer::text_field_active keeps those painting), so an idle chat input does not repaint the HUD every frame.
+constexpr InputRefresh idle_input_refresh(bool item_held, bool text_field_active) {
+    return item_held && !text_field_active ? InputRefresh::Quiet : InputRefresh::None;
+}
 
 // The current context's settings file from `ini_path` (io.IniFilename points into it) to `to` (UTF-8; empty: none),
 // outside a frame. Once ImGui has loaded its settings, those of the file left are saved to it first; then a `to` that
@@ -121,6 +127,9 @@ public:
     // change (detail::InputRefresh).
     detail::InputRefresh input_refresh(bool mouse_look, detail::InputReads* reads = nullptr) const;
     bool needs_refresh(bool mouse_look) const { return input_refresh(mouse_look) != detail::InputRefresh::None; }
+    // A text field has the keyboard (its caret blinks): a cached HUD paints every routine refresh meanwhile, though
+    // nothing else changed (detail::idle_input_refresh).
+    bool text_field_active() const;
     // Scene-relative draws use independent lists when the screen UI is cached.
     void start_live_overlays(bool cached);
     ImDrawList* world_draw_list();

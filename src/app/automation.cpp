@@ -574,6 +574,12 @@ void Automation::imgui(bool dev) {
     ui::lua::raise_guarded_windows(); // the question above every window drawn this frame
 }
 
+bool Automation::draws_every_refresh() const {
+    const Impl& m = *impl_;
+    return (m.scripts && m.scripts->draws_every_refresh()) || (m.plugins && m.plugins->draws_every_refresh()) ||
+           m.hooks.has_imgui_hooks();
+}
+
 bool Automation::world_wanted() const { return impl_->plugins && impl_->plugins->world_wanted(); }
 
 void Automation::world_frame(HailstoneWorldFrame frame, plugin::WorldQueries queries) {

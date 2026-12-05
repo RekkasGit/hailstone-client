@@ -181,6 +181,10 @@ public:
     void set_server_dir(const std::filesystem::path& dir);
     // Inside the ImGui frame: OnUpdateImGui.
     void imgui();
+    // A loaded plugin's OnUpdateImGui runs, and it has not asked for a timed repaint (request_ui_refresh): it may open a
+    // window from one call to the next with nothing else changed, so a cached HUD paints every routine refresh while
+    // it is loaded, as before it could skip one. A plugin that asks has opted in to the skips.
+    bool draws_every_refresh() const;
 
     // The server's plugins waiting for the player's answer (server left empty: the caller knows its name), nullopt
     // none. Asked by the automatic loads for plugins never answered, and by the player's load() (/plugin <name> load

@@ -185,7 +185,15 @@ struct LuaUi::Impl {
     AtlasSignature replay_atlas;         // the font atlas as its windows were kept
     bool replay_stale = false;           // the atlas changed under a kept window: repaint at once, every window live
     LuaUi::PaintStats paint_stats;
-    std::function<void(std::string_view)> kept_listener; // set_kept_listener
+    std::function<void(std::string_view, bool)> paint_listener; // set_paint_listener
+    // A live draw publishes its window's managed rects again: one it no longer publishes is not its window's any more,
+    // so keeping the window later does not renew it (it goes stale as any rect not published).
+    void release_managed_rects(std::string_view window) {
+        for (auto& rect : managed_builtin_rects)
+            if (rect && rect->window == window) rect->window.clear();
+        for (auto& [key, frame] : managed_frames)
+            if (frame.rect && frame.rect->window == window) frame.rect->window.clear();
+    }
     // A kept window published its managed frames' rects when it last drew: they stay fresh while it is kept.
     void restamp_managed_rects(std::string_view window) {
         for (auto& rect : managed_builtin_rects)
@@ -198,6 +206,7 @@ struct LuaUi::Impl {
         PaintRevisions r;
         for (std::size_t i = 0; i < r.game.size(); ++i) r.game[i] = core::ui_revision::get(core::ui_revision::kGameAreas[i]);
         r.motion = core::ui_revision::get(Source::Motion);
+        r.spawn_motion = core::ui_revision::get(Source::SpawnMotion);
         r.ui = core::ui_revision::get(Source::Ui);
         if (auto it = script_revisions.find(tag); it != script_revisions.end()) r.script = it->second;
         return r;
@@ -2646,7 +2655,8 @@ void LuaUi::set_paint_cache(bool cache, bool replay, paint::Classes input_reads)
     m.input_reads = input_reads;
 }
 
-LuaUi::PaintNeed LuaUi::paint_need(std::chrono::steady_clock::time_point now) const {
+LuaUi::PaintNeed LuaUi::paint_need(std::chrono::steady_clock::time_point now,
+                                   std::pair<std::string_view, PaintChange>* why) const {
     const Impl& m = *impl_;
     if (!m.paint_cache) return PaintNeed::NotCached;
     if (m.replay_stale) return PaintNeed::ReplayStale;
@@ -2654,7 +2664,10 @@ LuaUi::PaintNeed LuaUi::paint_need(std::chrono::steady_clock::time_point now) co
     for (std::size_t i = 0; i < m.windows.size(); ++i) {
         const Window& w = m.windows[i];
         if (!w.enabled || w.failed || (i < m.window_coverage.size() && m.window_coverage[i])) continue;
-        if (paint_inputs_changed(w.paint, m.revisions_for(w.tag), now, PaintScope::WholeHud)) return PaintNeed::LuaWindows;
+        const PaintChange change = paint_change(w.paint, m.revisions_for(w.tag), now, PaintScope::WholeHud);
+        if (change == PaintChange::None) continue;
+        if (why) *why = {w.name, change};
+        return PaintNeed::LuaWindows;
     }
     return PaintNeed::None;
 }
@@ -2683,8 +2696,8 @@ void LuaUi::invalidate_paint() {
 
 LuaUi::PaintStats LuaUi::paint_stats() const { return impl_->paint_stats; }
 
-void LuaUi::set_kept_listener(std::function<void(std::string_view)> listener) {
-    impl_->kept_listener = std::move(listener);
+void LuaUi::set_paint_listener(std::function<void(std::string_view, bool)> listener) {
+    impl_->paint_listener = std::move(listener);
 }
 
 std::vector<std::pair<std::string, std::string>> LuaUi::volatile_windows(bool frame_stamped) const {
@@ -2787,11 +2800,14 @@ void LuaUi::frame(bool draw) {
             m.replayed = true;
             ++m.paint_stats.kept;
             m.restamp_managed_rects(w.name);
-            if (m.kept_listener) m.kept_listener(w.name);
+            if (m.paint_listener) m.paint_listener(w.name, true);
             static constexpr const char* kKept = "Lua windows kept"; // one address (names match by it)
             lap.mark(kKept);
             continue;
         }
+        // What its last draw published (managed rects, replaced screens) is published again by this one, or dropped.
+        m.release_managed_rects(w.name);
+        if (m.paint_listener) m.paint_listener(w.name, false);
         const int paint_first_order = caching ? begin_live_draw() : 0;
         std::optional<paint::Recording> recording;
         if (caching) recording.emplace();

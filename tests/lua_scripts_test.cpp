@@ -688,6 +688,7 @@ settings, frame, gets, colorDepth, varDepth = {}, 1, 0, 0, 0
 -- revision moves with each setting written and each ui.Invalidate (and with each frame here: the checks also write
 -- `settings` directly).
 local begun, current, revision = {}, nil, 0
+local sharedValues = {}
 io_ = { width = 1600, height = 900, uiScale = 1, fps = 60, mouseDX = 0, mouseDY = 0 }
 ui = setmetatable({
   GetSetting = function(k, d) gets = gets + 1 local v = settings[k] if v == nil then return d end return v end,
@@ -702,6 +703,14 @@ ui = setmetatable({
   GetWindowId = function() return current end,
   GetFrameCount = function() return frame end,
   MemoFrame = function() return frame end,
+  -- ui.FrameShared as the client's, without the paint recording: one value per key a frame, for every import.
+  FrameShared = function(key, build)
+    local hit = sharedValues[key]
+    if hit and hit.frame == frame then return hit.value end
+    local value = build()
+    sharedValues[key] = { frame = frame, value = value }
+    return value
+  end,
   GetTime = function() return frame / 60 end,
   GetIO = function() return io_ end,
   GetMousePos = function() return 0, 0 end,
@@ -1610,6 +1619,7 @@ dofile = function(name)
   if name == "lib/vitals.lua" then return load_vitals() end
   if name == "lib/unit_frames.lua" then return load_unit_frames() end
   if name == "lib/player_cast.lua" then return load_player_cast() end
+  if name == "lib/frame_shared.lua" then return function(_, build) return build() end end
   return any
 end
 function frame()

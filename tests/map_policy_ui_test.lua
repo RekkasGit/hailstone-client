@@ -114,6 +114,7 @@ local function rig(pack)
   if path=="lib/window.lua"then return window end
   if path=="lib/pad.lua"then return{}end
   if path=="lib/model.lua"then return{list=nop}end
+  if path=="lib/frame_shared.lua"then return assert(loadfile(CLIENT_ROOT.."/ui/modern/"..path))()end
   if path=="lib/extensions.lua"or path=="lib/map_controls.lua"then
    return assert(loadfile(CLIENT_ROOT.."/ui/"..pack.."/"..path))()
   end
@@ -139,7 +140,7 @@ do
  equal(first.rows()[1].id,44,"Initial native Find rows missing")
  local queried=s.npcReads
  FIND_STATE.sel,FIND_STATE.hover,FIND_STATE.menu,FIND_STATE.why=44,44,s.rows[1],"old reason"
- s.time=s.time+.01;s.policy={custom_spawns=true,stock_npcs=false,npc_find=false,name="Synthetic map owner"}
+ s.time=s.time+.01;s.frameCount=s.frameCount+1;s.policy={custom_spawns=true,stock_npcs=false,npc_find=false,name="Synthetic map owner"}
  equal(#second.rows(),0,"Policy transition exposed the shared 200ms cache")
  check(FIND_STATE.sel==nil and FIND_STATE.hover==nil and FIND_STATE.menu==nil and FIND_STATE.why==nil and FIND_STATE.rowsCache==nil,
   "Policy retirement retained shared selected/hovered/menu/cache state")
@@ -147,7 +148,7 @@ do
  check(not first.marks(),"Saved mark preference bypassed map ownership")
  s.preferences();equal(#s.writes,0,"Policy retirement wrote presentation preferences")
  s.rows={{id=901,name="Fresh NPC",category="merchant",x=7,y=8,distance=10,subtitle="",label="Merchant"}}
- s.policy=nil;s.time=s.time+.01
+ s.policy=nil;s.time=s.time+.01;s.frameCount=s.frameCount+1
  equal(first.rows()[1].id,901,"Restoration reused an old cache before its 200ms expiry")
  equal(s.npcReads,queried+1,"Restoration did not ask for fresh native-filtered rows")
  s.preferences();s.restore()
@@ -178,7 +179,7 @@ for _,name in ipairs({"Map","Minimap"})do
  s.frame(name);check(s.triangles>0,"Stock NPC marks were absent before ownership")
  local queried=s.npcReads
  FIND_STATE.sel,FIND_STATE.hover,FIND_STATE.menu=44,44,s.rows[1]
- s.policy={custom_spawns=true,stock_npcs=false,npc_find=false,name="Synthetic map owner"};s.time=s.time+.01
+ s.policy={custom_spawns=true,stock_npcs=false,npc_find=false,name="Synthetic map owner"};s.time=s.time+.01;s.frameCount=s.frameCount+1
  s.click="##npcs";s.frame(name)
  equal(s.triangles,0,"Owned map drew selected/hovered stock NPC marks")
  equal(s.npcReads,queried,"Owned map read stale or native Find NPCs")
@@ -188,12 +189,12 @@ for _,name in ipairs({"Map","Minimap"})do
  if name=="Map"then check(s.texts["My pin"]and s.hits["##edit"]and s.hits["##labels"]and s.hits["##marks"],"Ownership hid personal pins or stock map editing")end
  s.preferences();equal(#s.actions,0,"Ownership transition called a Find action")
  equal(#s.writes,0,"Ownership transition changed saved UI preferences")
- s.click=nil;s.policy=nil;s.rows={{id=902,name="New visible NPC",category="merchant",x=5,y=6,distance=8,subtitle="",label="Merchant"}};s.time=s.time+.01
+ s.click=nil;s.policy=nil;s.rows={{id=902,name="New visible NPC",category="merchant",x=5,y=6,distance=8,subtitle="",label="Merchant"}};s.time=s.time+.01;s.frameCount=s.frameCount+1
  s.frame(name);check(s.triangles>0,"Restoring stock policy failed to restore saved NPC marks")
  equal(s.npcReads,queried+1,"Map restoration reused a stale filtered NPC list")
  if name=="Map"then check(s.hits["##npcs"]and s.hits["##tabfind"]and s.texts["New visible NPC"],"Find page/control did not return from fresh data")end
  s.preferences();equal(#s.actions,0,"Restoration issued an implicit NPC action")
- s.policy={custom_spawns=true,stock_npcs=false,npc_find=true,name="Overlay-only owner"};s.time=s.time+.01;s.frame(name)
+ s.policy={custom_spawns=true,stock_npcs=false,npc_find=true,name="Overlay-only owner"};s.time=s.time+.01;s.frameCount=s.frameCount+1;s.frame(name)
  FIND_STATE.sel,FIND_STATE.hover=902,902;s.frame(name)
  equal(s.triangles,0,"Selected/hovered stock marks escaped an overlay-only ownership policy")
  if name=="Map"then check(s.hits["##tabfind"]and not s.hits["##npcs"],"Independent NPC Find policy was not respected")end
@@ -259,7 +260,7 @@ do
  second.policy()
  check(FIND_STATE.sel==nil and FIND_STATE.menu==nil and FIND_STATE.rowsCache==nil,"Same-name provider revision retained old state")
  first.rows();FIND_STATE.menu=old;FIND_STATE.why="old reason"
- s.policy.context="connection:2";s.time=s.time+.016 -- same zone, same display name, same numeric actor id; a frame later
+ s.policy.context="connection:2";s.time=s.time+.01;s.frameCount=s.frameCount+16 -- same zone, same display name, same numeric actor id; a frame later
  first.rows()
  check(FIND_STATE.menu==nil and FIND_STATE.why==nil,"Connection context change retained a menu")
  FIND_STATE.sel,FIND_STATE.selToken,FIND_STATE.hover,FIND_STATE.hoverToken=44,old.token,44,old.token
@@ -351,7 +352,7 @@ do
  check(s.hits["##findwalk"]and s.texts["Old NPC"],"Stock Find did not show its original rows and Walk action")
  s.policy={custom_spawns=true,stock_npcs=false,npc_find=true,npc_find_server_only=true,name="Server map"}
  s.rows={{id=904,token="server:npc",name="Server-listed NPC",category="merchant",x=5,y=6,distance=8,subtitle="",label="Merchant"}}
- s.time=s.time+.01;s.frame("Map")
+ s.time=s.time+.01;s.frameCount=s.frameCount+1;s.frame("Map")
  check(s.hits["##tabfind"]and s.texts["Server-listed NPC"]and not s.texts["Old NPC"],"Server policy did not show fresh native Find rows")
  check(s.hits["##findpath"]and not s.hits["##findwalk"]and not s.hits["##npcs"],"Server Find exposed stock marks or Walk controls")
  s.itemId="##fn1";s.itemButton=ui.Mouse.Left;s.frame("Map")

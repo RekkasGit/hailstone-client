@@ -2698,6 +2698,13 @@ void ScriptHost::imgui() {
     m.reap();
 }
 
+bool ScriptHost::draws_every_refresh() const {
+    const Impl& m = *impl_;
+    auto draws = [](const auto& s) { return !s->stop_requested && !s->windows.empty() && (s->caps & plugin::kCapUi) != 0; };
+    return std::any_of(m.scripts.begin(), m.scripts.end(), draws) ||
+           std::any_of(m.buttons.begin(), m.buttons.end(), [&](const auto& b) { return draws(b.second); });
+}
+
 void ScriptHost::Impl::draw_windows(Script& s) {
     if (s.stop_requested || s.windows.empty() || (s.caps & plugin::kCapUi) == 0) return;
     if (!s.imgui_section)

@@ -643,9 +643,16 @@ detail::InputRefresh ImGuiLayer::input_refresh(bool mouse_look, detail::InputRea
         (pad.active && (pad.wheel != 0.0f || pad.left != pointer_left_ || pad.right != pointer_right_)))
         return InputRefresh::Full;
     const InputRefresh queued = detail::queued_input_refresh(mouse_look, reads);
-    // A held item (a drag, a slider) or a text field with the keyboard repaints every frame: only its window changes.
-    if (queued == InputRefresh::None && (g.ActiveId || g.IO.WantTextInput)) return InputRefresh::Quiet;
+    // A held item (a drag, a slider) repaints every frame: only its window changes. An idle text field: its caret, on
+    // the routine refreshes (detail::idle_input_refresh).
+    if (queued == InputRefresh::None) return detail::idle_input_refresh(g.ActiveId != 0, text_field_active());
     return queued;
+}
+
+bool ImGuiLayer::text_field_active() const {
+    const ImGuiContext& g = *GImGui;
+    // (An active text field holds the active item too: InputText keeps ActiveId while it has the keyboard.)
+    return g.IO.WantTextInput && (!g.ActiveId || g.InputTextState.ID == g.ActiveId);
 }
 
 void ImGuiLayer::new_frame() {

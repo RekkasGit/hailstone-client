@@ -375,6 +375,12 @@ bool Hooks::has_spawn_hooks() const {
     return false;
 }
 
+bool Hooks::has_imgui_hooks() const {
+    for (const auto& e : impl_->lists[kImgui])
+        if (e->alive) return true;
+    return false;
+}
+
 void Hooks::imgui() {
     impl_->each(kImgui, [](Entry& e) {
         core::frame_sections::Timed timed(e.section);

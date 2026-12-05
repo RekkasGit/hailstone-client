@@ -318,6 +318,7 @@ struct Loaded {
     bool read_denied = false;   // ... HAILSTONE_CAP_READ (the readers)
     bool web_denied = false;    // ... HAILSTONE_CAP_WEB (web_*)
     std::atomic<bool> thread_warned{false}; // said once that it called the host from another thread
+    bool asks_ui_refresh = false; // it called request_ui_refresh: its OnUpdateImGui may skip routine refreshes
     // write_chat / write_chat_color from one of its own threads (not a lent one): shown at the next pulse, in order,
     // as MacroQuest's WriteChatColor posts a line from another thread to its main thread. Any of its threads may add.
     struct QueuedChat {
@@ -979,11 +980,13 @@ int h_frame_section(void* h, const char* name, float ms) {
     return 1;
 }
 
-// A kept drawing's repaint (core/ui_revision.h request_refresh_by): any thread, as the plugin's own timers may run
-// on one.
+// A kept drawing's repaint (core/ui_revision.h request_refresh_by). The client's thread only, as every host function:
+// the plugin's capabilities and its record are not safe to read from another (a timer of its own asks from its next
+// callback instead).
 int h_request_ui_refresh(void* h, std::uint32_t delay_ms) {
-    const Loaded& l = Loaded::of(h);
+    Loaded& l = Loaded::of(h);
     if (!l.can(kCapUi)) return 0;
+    l.asks_ui_refresh = true; // (NativePlugins::draws_every_refresh)
     const auto delay = std::chrono::milliseconds(std::min<std::uint32_t>(delay_ms, 60000));
     core::ui_revision::request_refresh_by(std::chrono::steady_clock::now() + delay);
     return 1;
@@ -3932,7 +3935,7 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
     p.table.ui_icon = main_only<h_ui_icon>;
     p.table.ui_font = main_only<h_ui_font>;
     p.table.frame_section = main_only<h_frame_section>;
-    p.table.request_ui_refresh = h_request_ui_refresh;
+    p.table.request_ui_refresh = main_only<h_request_ui_refresh>;
     p.table.addon_version = main_only<h_addon_version>;
     Hooks& hooks = *m.env.hooks;
     Loaded* lp = &p;
@@ -4330,6 +4333,12 @@ void NativePlugins::recheck_consent() {
     if (m.pending.size() == before) return;
     ++m.consent_serial;
     for (const auto& f : allowed) load_file(f.name, nullptr, Asker::Rules);
+}
+
+bool NativePlugins::draws_every_refresh() const {
+    return std::any_of(impl_->loaded.begin(), impl_->loaded.end(), [](const auto& l) {
+        return l->update_imgui && !l->asks_ui_refresh && l->can(kCapUi) && l->imgui_compatible();
+    });
 }
 
 void NativePlugins::imgui() {

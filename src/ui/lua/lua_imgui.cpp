@@ -943,6 +943,87 @@ int MemoFrame(lua_State *L) {
 	lua_pushinteger(L, static_cast<lua_Integer>(imgui_frame()));
 	return 1;
 }
+// value = ui.FrameShared(key, build): build() once a frame for every window that asks for `key`, its value shared.
+// The reads build made (their classes, and the earliest ui.RedrawIn) are kept with the value and noted again for each
+// window given it, so a cached HUD keeps a window that got the value from another's build only while what build read
+// is unchanged (window_replay.h). A cache filled by hand from ui.MemoFrame records the reads for the first window
+// alone, and the others look as if they read nothing.
+int FrameShared(lua_State *L) {
+	static const char kShared = 0;
+	luaL_checkany(L, 1);
+	luaL_checktype(L, 2, LUA_TFUNCTION);
+	if (lua_isnil(L, 1)) return luaL_argerror(L, 1, "a key");
+	const auto frame = static_cast<lua_Integer>(imgui_frame());
+	using SteadyClock = std::chrono::steady_clock;
+	if (lua_rawgetp(L, LUA_REGISTRYINDEX, &kShared) != LUA_TTABLE) {
+		lua_pop(L, 1);
+		lua_newtable(L);
+		lua_pushvalue(L, -1);
+		lua_rawsetp(L, LUA_REGISTRYINDEX, &kShared);
+	}
+	const int shared = lua_gettop(L);
+	lua_pushvalue(L, 1);
+	if (lua_rawget(L, shared) == LUA_TTABLE) { // {frame, classes, redraw at (steady ticks; nil: none), value}
+		const int entry = lua_gettop(L);
+		lua_rawgeti(L, entry, 1);
+		const bool same_frame = lua_isinteger(L, -1) && lua_tointeger(L, -1) == frame;
+		lua_pop(L, 1);
+		if (same_frame) {
+			lua_rawgeti(L, entry, 2);
+			auto classes = static_cast<paint::Classes>(lua_tointeger(L, -1));
+			// An action build took (an Effect) is the first window's: the others draw every time, as it does, without
+			// taking it again.
+			if (classes & paint::kEffect)
+				classes = static_cast<paint::Classes>((classes & ~paint::kEffect) | paint::kVolatile);
+			paint::note(classes, "ui.FrameShared");
+			lua_pop(L, 1);
+			if (lua_rawgeti(L, entry, 3) == LUA_TNUMBER) {
+				const SteadyClock::time_point at{SteadyClock::duration(lua_tointeger(L, -1))};
+				paint::note_redraw_in(at - SteadyClock::now());
+			}
+			lua_pop(L, 1);
+			lua_rawgeti(L, entry, 4);
+			return 1;
+		}
+	}
+	const bool reuse = lua_type(L, shared + 1) == LUA_TTABLE; // (the key's entry, refilled: no table a frame)
+	lua_settop(L, reuse ? shared + 1 : shared);
+	paint::Classes classes = paint::kPure;
+	SteadyClock::time_point redraw_at = SteadyClock::time_point::max();
+	int status = LUA_OK;
+	{
+		// (Merged into the window's own recording as it ends; ended before an error is raised again.)
+		paint::Recording recording;
+		lua_pushvalue(L, 2);
+		status = lua_pcall(L, 0, 1, 0);
+		classes = recording.classes();
+		redraw_at = recording.redraw_at();
+	}
+	if (status != LUA_OK) return lua_error(L);
+	const int value = lua_gettop(L);
+	if (reuse) lua_pushvalue(L, shared + 1);
+	else lua_createtable(L, 4, 0);
+	lua_pushinteger(L, frame);
+	lua_rawseti(L, -2, 1);
+	lua_pushinteger(L, static_cast<lua_Integer>(classes));
+	lua_rawseti(L, -2, 2);
+	if (redraw_at != SteadyClock::time_point::max())
+		lua_pushinteger(L, static_cast<lua_Integer>(redraw_at.time_since_epoch().count()));
+	else
+		lua_pushnil(L);
+	lua_rawseti(L, -2, 3);
+	lua_pushvalue(L, value);
+	lua_rawseti(L, -2, 4);
+	if (reuse) {
+		lua_pop(L, 1);
+	} else {
+		lua_pushvalue(L, 1);
+		lua_insert(L, -2);
+		lua_rawset(L, shared);
+	}
+	lua_pushvalue(L, value);
+	return 1;
+}
 // ui.Invalidate(): Lua state other windows read has changed (a shared layout solved again, a shared cache refilled):
 // every window of a cached HUD draws on its next refresh instead of being kept (core/ui_revision.h).
 int Invalidate(lua_State *) {
@@ -1779,7 +1860,7 @@ bool ContextOnly(std::string_view name) {
 		"SetNextWindowSize", "SetNextWindowSizeConstraints", "SetNextWindowPos", "SetNextWindowBgAlpha",
 		"SetNextWindowCollapsed", "SetNextWindowFocus",
 		"SetNextItemWidth", "SetNextItemAllowOverlap", "CaptureKeyboard", "SetNavCursorVisible",
-		"SetClipboardText", "GetClipboardText", "GetWindowId", "WindowUp", "Invalidate", "StateRevision", "MemoFrame"})
+		"SetClipboardText", "GetClipboardText", "GetWindowId", "WindowUp", "Invalidate", "StateRevision", "MemoFrame", "FrameShared"})
 		if (name == allowed) return true;
 	return false;
 }
@@ -1807,7 +1888,7 @@ void register_ui_api(lua_State *L) {
 		{"GetWindowSize", GetWindowSize}, {"FindWindowRect", FindWindowRect}, {"PushClipRect", PushClipRect}, {"PopClipRect", PopClipRect},
 		{"SetScrollHereY", SetScrollHereY}, {"IsWindowFocused", IsWindowFocused},
 		{"IsWindowAppearing", IsWindowAppearing}, {"GetWindowId", GetWindowId}, {"WindowUp", WindowUp},
-		{"Invalidate", Invalidate}, {"StateRevision", StateRevision}, {"MemoFrame", MemoFrame}, {"SetWindowFocus", SetWindowFocus}, {"IsItemFocused", IsItemFocused},
+		{"Invalidate", Invalidate}, {"StateRevision", StateRevision}, {"MemoFrame", MemoFrame}, {"FrameShared", FrameShared}, {"SetWindowFocus", SetWindowFocus}, {"IsItemFocused", IsItemFocused},
 		{"BeginTable", BeginTable}, {"EndTable", EndTable}, {"TableNextRow", TableNextRow},
 		{"TableNextColumn", TableNextColumn}, {"TableGetHoveredColumn", TableGetHoveredColumn}, {"BeginDisabled", BeginDisabled}, {"EndDisabled", EndDisabled}, {"TableSetupColumn", TableSetupColumn}, {"TableHeadersRow", TableHeadersRow}, {"TableHeadersRowClicked", TableHeadersRowClicked},
 		{"TableSetupScrollFreeze", TableSetupScrollFreeze}, {"TableGetSortSpecs", TableGetSortSpecs},

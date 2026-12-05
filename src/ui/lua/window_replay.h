@@ -26,6 +26,7 @@ using PaintClock = std::chrono::steady_clock;
 struct PaintRevisions {
     std::array<std::uint64_t, std::size(core::ui_revision::kGameAreas)> game{}; // in kGameAreas' order
     std::uint64_t motion = 0, ui = 0, script = 0;
+    std::uint64_t spawn_motion = 0; // Source::SpawnMotion (paint::kSpawnMotion)
     bool operator==(const PaintRevisions&) const = default;
 };
 
@@ -71,10 +72,20 @@ struct PaintRecord {
 
 // What the window's inputs say, without ImGui: true when it must draw (never recorded, volatile, a revision it reads
 // moved, or kMaxReplayAge passed). Keep: while other windows draw, which a frame-stamped one (paint::kFrame) or one
-// with nothing captured cannot do. WholeHud: on a refresh the whole HUD skips.
+// with nothing captured cannot do. WholeHud: on a refresh the whole HUD skips; a window's own age does not count
+// there (with the windows' ages spread, one would come due on nearly every refresh), as the HUD repaints at least once
+// a second anyway (app/hud_refresh.h kMaxHudIdle) and that repaint draws every window past its age.
 enum class PaintScope { Keep, WholeHud };
 bool paint_inputs_changed(const PaintRecord& record, const PaintRevisions& now, PaintClock::time_point t,
                           PaintScope scope = PaintScope::Keep);
+// paint_inputs_changed's first reason (None: it need not draw), for /debug_hudstats: what wakes a routine refresh.
+enum class PaintChange : std::uint8_t {
+    None, NotRecorded, Volatile, NotCaptured, Ui, Script, Other, Chat, Animation, Vitals, SpawnHp, Motion, SpawnMotion,
+    Timed, Age
+};
+PaintChange paint_change(const PaintRecord& record, const PaintRevisions& now, PaintClock::time_point t,
+                         PaintScope scope = PaintScope::Keep);
+const char* paint_change_name(PaintChange change);
 
 // Around a live draw: where the frame's window count stood, then what it began. The record is captured only for a
 // draw that ran to its end with no volatile read.

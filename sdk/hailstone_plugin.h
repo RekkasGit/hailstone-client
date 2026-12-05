@@ -1298,7 +1298,8 @@ typedef struct PluginHostApi {
      * change; OnUpdateImGui then runs only when something else repaints, at least once a second. Call this for
      * when the plugin's kept drawing is next due to change (its data refreshes, a timer it shows), and at once when
      * something it shows changed. The earliest request wins, and the repaint that meets it meets every request: ask
-     * again after each draw for the next. Any thread.
+     * again after each draw for the next (a request made inside the draw that meets one counts for the next). The
+     * client's thread only, as every host function: from another it does nothing and returns 0.
      * Returns 1, or 0 without the 'ui' capability. Needs 'ui'. Added later in ABI 4: test
      * HAILSTONE_HOST_HAS(host, request_ui_refresh) first. */
     int (*request_ui_refresh)(void* host, uint32_t delay_ms);

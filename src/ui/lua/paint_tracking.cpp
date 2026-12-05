@@ -159,8 +159,11 @@ constexpr std::string_view kPureUi[] = {
     "IsMouseDown", "IsMouseClicked", "IsMouseReleased", "IsMouseDoubleClicked", "IsMouseDragging",
     // A window's liveness from ImGui (held while kept), and the Ui revision itself (every window reads it).
     "GetWindowId", "WindowUp", "StateRevision", "Invalidate",
-    // The frame number for a cache within one frame: the cached value comes from reads tracked themselves.
+    // The frame number for a cache within one frame. The reads that fill it are recorded for the window that filled
+    // it alone: a value other windows are given goes through FrameShared instead.
     "MemoFrame",
+    // A value shared within one frame: it notes the reads its build made for each window it is given to itself.
+    "FrameShared",
     // A rect in the window: a move over a window, or out of one, repaints the HUD as input (IsItemHovered). Not
     // GetMousePos: a move over the world repaints nothing (ImGuiLayer::needs_refresh).
     "IsMouseHoveringRect",

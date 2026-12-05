@@ -30,9 +30,10 @@ local function prune(old, new)
   end
 end
 
-function Q.tasks()
+-- Read once a frame for the journal and the tracker, with what it read for both (lib/frame_shared.lua).
+local shared = dofile("lib/frame_shared.lua")
+local function readTasks()
   local frame = ui.MemoFrame()
-  if cache.frame == frame then return cache.value end
   local revision, selected
   if API.tasks.Revision then revision, selected = API.tasks.Revision() end
   -- (whole seconds: a cached HUD keeps the windows that read them, ui.Seconds)
@@ -46,7 +47,11 @@ function Q.tasks()
     cache.time, cache.revision, cache.selected = now, revision, selected
     if old and old.revision and old.revision > 0 then prune(old, cache.value) end
   end
-  return cache.value
+  return cache -- (the holder: a read again after invalidate() reaches the windows given it earlier in the frame)
+end
+function Q.tasks()
+  if cache.frame == -1 then return readTasks().value end -- invalidate(): read now
+  return shared(cache, readTasks).value
 end
 
 local function idOf(task)

@@ -3,6 +3,7 @@
 // parts per pass (ActorRenderer::pass_offsets_of, pass_part_range).
 #include <doctest/doctest.h>
 
+#include <string_view>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -10,6 +11,7 @@
 #include <imgui_internal.h>
 
 #include "app/hud_refresh.h"
+#include "app/ui_refresh_option.h"
 #include "render/actor_renderer.h"
 #include "render/culling.h"
 #include "render/zone_renderer.h"
@@ -152,6 +154,38 @@ TEST_CASE("HUD window tally: each other window's paints by name, including one m
     CHECK(tally.totals(t0 + 10s).paints == 0);
 }
 
+// A repaint that kept nothing (a click, a request) owes a follow-up: the next routine refresh paints, every window live,
+// even with nothing changed, and stays owed until a repaint is made.
+// ui.skip_unchanged_refreshes gates only whether a routine refresh may not paint at all: off (the default), every one
+// paints, and it still keeps the windows whose inputs did not change.
+TEST_CASE("HUD refresh: with skipping off every routine refresh paints, keeping windows") {
+    using namespace std::chrono_literals;
+    CHECK_FALSE(app::kDefaultSkipUnchangedRefreshes);
+    CHECK(app::hud_routine_paints(false, false, 0ms));
+    CHECK(app::hud_routine_paints(false, true, 0ms));
+    CHECK_FALSE(app::hud_routine_paints(true, false, 0ms)); // on: nothing changed, skipped
+    CHECK(app::hud_routine_paints(true, true, 0ms));
+    CHECK(app::hud_routine_paints(true, false, app::kMaxHudIdle));
+    CHECK(app::hud_replay_allowed(HudPaintReason::Deadline, HudPaintReason::Deadline)); // (either way)
+    CHECK(std::string_view(app::kHudRoutineCauseNames[static_cast<std::size_t>(app::HudRoutineCause::NotSkipping)]) ==
+          "skipping off");
+}
+
+TEST_CASE("HUD refresh: the follow-up to a repaint that kept nothing is owed until it paints") {
+    for (auto keeps : {HudPaintReason::Deadline, HudPaintReason::QuietInput, HudPaintReason::KeyInput})
+        CHECK_FALSE(app::hud_follow_up_due(keeps));
+    CHECK_FALSE(app::hud_follow_up_due(HudPaintReason::FreeRunning)); // (not cached: every paint draws all anyway)
+    for (auto other : {HudPaintReason::Cache, HudPaintReason::Window, HudPaintReason::Cursor, HudPaintReason::Input,
+                       HudPaintReason::GameRequest}) {
+        CHECK(app::hud_follow_up_due(other));
+        CHECK_FALSE(app::hud_replay_allowed(HudPaintReason::Deadline, other)); // (and it draws every window)
+        // Then it is no longer owed: the follow-up was a routine repaint.
+        CHECK_FALSE(app::hud_follow_up_due(HudPaintReason::Deadline));
+    }
+    CHECK(std::string_view(app::kHudRoutineCauseNames[static_cast<std::size_t>(app::HudRoutineCause::FollowUp)]) ==
+          "the follow-up to an input");
+}
+
 TEST_CASE("HUD kept windows: only on a routine or quiet input's refresh after one of those") {
     CHECK(app::hud_replay_allowed(HudPaintReason::Deadline, HudPaintReason::Deadline));
     // A mouse move or typing changes only the windows drawn again anyway (can_replay).
@@ -251,6 +285,18 @@ TEST_CASE("HUD repaint input: queued events between repaints") {
     io.AddMouseWheelEvent(0.0f, 1.0f);
     CHECK(ui::detail::queued_input_needs_refresh(false));
     hud.paint();
+}
+
+// With nothing queued, a held item repaints every frame (its window), and an idle text field does not: its caret
+// blinks on the routine refreshes, which keep painting meanwhile (HudRoutineCause::TextField).
+TEST_CASE("HUD repaint input: an idle text field waits for the routine refresh; a held item does not") {
+    using ui::detail::InputRefresh;
+    CHECK(ui::detail::idle_input_refresh(false, false) == InputRefresh::None);
+    CHECK(ui::detail::idle_input_refresh(true, false) == InputRefresh::Quiet); // a drag, a slider
+    CHECK(ui::detail::idle_input_refresh(true, true) == InputRefresh::None);   // a text field (it holds the item)
+    CHECK(ui::detail::idle_input_refresh(false, true) == InputRefresh::None);
+    CHECK(std::string_view(app::kHudRoutineCauseNames[static_cast<std::size_t>(app::HudRoutineCause::TextField)]) ==
+          "a text field's caret");
 }
 
 TEST_CASE("HUD repaint input: a quiet input changes only the windows drawn again anyway") {

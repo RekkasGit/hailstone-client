@@ -203,10 +203,11 @@ int ClientApp::run() {
                 log::info("bench-gpu: mean_ms={:.5f} samples={} pass={}", pass.ms / pass.samples, pass.samples, pass.name);
             const auto& reasons = bench_ui.reasons;
             log::info("bench-hud: free_running={} deadline={} cache={} window={} cursor={} input={} game_request={} "
-                      "quiet_input={} key_input={} unchanged={} lua_windows_kept={} lua_windows_drawn={}",
+                      "quiet_input={} key_input={} unchanged={} lua_windows_kept={} lua_windows_drawn={} "
+                      "skip_unchanged={}",
                       reasons[0], reasons[1], reasons[2], reasons[3], reasons[4], reasons[5], reasons[6], reasons[7],
                       reasons[8],
-                      bench_ui.unchanged, bench_ui.kept, bench_ui.live);
+                      bench_ui.unchanged, bench_ui.kept, bench_ui.live, hud_skip_unchanged_ ? 1 : 0);
             log_memory("bench", true);
             bench_left_at = t;
             window_close_request();
@@ -336,20 +337,38 @@ int ClientApp::run() {
                 reason = hud_paint_reason(paint_in);
             }
             draw_hud = hud_schedule.due(now, ui_refresh_fps_, reason != HudPaintReason::Deadline);
-            // A routine refresh that would show nothing new is skipped: its deadline passes as if painted.
-            if (draw_hud && reason == HudPaintReason::Deadline && lua_ui_) {
-                const auto need = lua_ui_->paint_need(now);
-                const bool requested = core::ui_revision::refresh_due(now);
+            // A routine refresh that would show nothing new is skipped, while skipping is on
+            // (ui.skip_unchanged_refreshes): its deadline passes as if painted.
+            if (draw_hud && reason == HudPaintReason::Deadline && lua_ui_ && !hud_skip_unchanged_) {
                 hud_sample.routine = true;
-                if (!hud_deadline_paints(need != ui::lua::LuaUi::PaintNeed::None || requested, now - last_hud_paint)) {
+                hud_sample.cause = HudRoutineCause::NotSkipping;
+            } else if (draw_hud && reason == HudPaintReason::Deadline && lua_ui_) {
+                std::pair<std::string_view, ui::lua::PaintChange> why{{}, ui::lua::PaintChange::None};
+                const auto need = lua_ui_->paint_need(now, &why);
+                const bool requested = core::ui_revision::refresh_due(now);
+                const bool follow_up = hud_follow_up_due(previous_paint);
+                const bool add_on = automation_ && automation_->draws_every_refresh();
+                const bool caret = ui_.text_field_active();
+                hud_sample.routine = true;
+                if (!hud_routine_paints(true,
+                                        need != ui::lua::LuaUi::PaintNeed::None || requested || follow_up || add_on || caret,
+                                        now - last_hud_paint)) {
                     draw_hud = false;
                     hud_schedule.painted(now, ui_refresh_fps_);
                     bench_ui_frame.unchanged = true;
                     hud_sample.cause = HudRoutineCause::Skipped;
                 } else {
+                    // What woke it, by its first window and the input that changed (/debug_hudstats).
+                    if (need == ui::lua::LuaUi::PaintNeed::LuaWindows && !why.first.empty()) {
+                        hud_wakes_.paint(now);
+                        hud_wakes_.add(std::format("{} ({})", why.first, ui::lua::paint_change_name(why.second)), false, now);
+                    }
                     hud_sample.cause = need == ui::lua::LuaUi::PaintNeed::OtherWindows ? HudRoutineCause::OtherWindows
                                      : need != ui::lua::LuaUi::PaintNeed::None         ? HudRoutineCause::LuaWindows
                                      : requested                                        ? HudRoutineCause::PluginRequest
+                                     : follow_up                                        ? HudRoutineCause::FollowUp
+                                     : add_on                                           ? HudRoutineCause::AddOnCallback
+                                     : caret                                            ? HudRoutineCause::TextField
                                                                                         : HudRoutineCause::Idle;
                 }
             }
@@ -378,7 +397,10 @@ int ClientApp::run() {
         if (const game::Spawn* me = conn_ && screen_ == Screen::InGame ? conn_->world().player() : nullptr) {
             // The player's own movement and turns, for the HUD windows that show a location or a direction.
             const std::pair<glm::vec3, float> pose{me->position, me->heading};
-            if (pose != player_pose) core::ui_revision::bump(core::ui_revision::Source::Motion);
+            if (pose != player_pose) {
+                core::ui_revision::bump(core::ui_revision::Source::Motion);
+                core::ui_revision::bump(core::ui_revision::Source::SpawnMotion); // (where the others stand from it)
+            }
             player_pose = pose;
         }
         update_lap.mark("player update");
@@ -436,13 +458,14 @@ int ClientApp::run() {
             trace_spawn(dt);
         }
         update_lap.mark("spawn smoothing");
-        // Game requests and player stats must be serviced at scene cadence, even when their window is cached.
+        // Game requests and player stats must be serviced at scene cadence, even when their window is cached. A request
+        // draws every window live, on a frame that was going to paint anyway too (a routine refresh would keep them).
         AbilityView ability;
-        if (ui_.visible() && screen_ == Screen::InGame && conn_ && update_in_game_ui(ability) && !draw_hud) {
+        if (ui_.visible() && screen_ == Screen::InGame && conn_ && update_in_game_ui(ability)) {
+            if (!draw_hud) ui_.new_frame();
             draw_hud = true;
             bench_ui_frame.reason = HudPaintReason::GameRequest;
             frame_reason = HudPaintReason::GameRequest;
-            ui_.new_frame();
         }
         update_lap.mark("in-game UI state");
         // Ctrl+Shift+D: the developer windows (info panel, spawn list, "Lua UI") on or off.
@@ -456,6 +479,9 @@ int ClientApp::run() {
         sync_item_preview();
         lap.mark("item preview sync");
         loading_under_question_ = automation_ && automation_->plugin_consent().has_value();
+        // A plugin's timed request is met by this paint: cleared before any callback runs, so what a callback asks
+        // for its next draw is kept (core/ui_revision.h refresh_done).
+        if (draw_hud) core::ui_revision::refresh_done(now);
         if (draw_hud && ui_.visible()) draw_ui(fps, ability);
         lap.mark("draw_ui");
         // UiHost's state (its connection, the session) every frame, whether or not a Lua UI draws: the stock
@@ -1343,7 +1369,6 @@ int ClientApp::run() {
         hud_meter_.add(hud_sample, now);
         if (draw_hud) {
             last_hud_paint = now;
-            core::ui_revision::refresh_done(now); // (a plugin's request met)
             previous_paint = cached_hud ? frame_reason : HudPaintReason::FreeRunning;
         }
         if (cached_hud && draw_hud && vk_.hud_cache_valid()) hud_schedule.painted(now, ui_refresh_fps_);

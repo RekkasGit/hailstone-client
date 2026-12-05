@@ -264,6 +264,7 @@ local descriptors = {
   {"GameMenuClick", "menus", "GameMenuClick", "function", 8, false},
   {"GameMenuClose", "menus", "GameMenuClose", "function", 0, false},
   {"GameMenuHover", "menus", "GameMenuHover", "function", 0, false},
+  {"CascadeOpen", "menus", "Open", "function", 0, false},
   {"TakeCloseTopWindow", "menus", "TakeCloseTopWindow", "function", 0, false},
   {"TakeWindowMenu", "menus", "TakeWindow", "function", 0, false},
   {"WindowContextMenu", "menus", "WindowContext", "function", 0, false},

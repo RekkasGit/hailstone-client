@@ -112,6 +112,7 @@ for _,pack in ipairs({"modern","gamepad"})do
   local original=dofile
   dofile=function(path)
     if path=="lib/chatlinks.lua"then return helpers[pack]end
+    if path=="lib/frame_shared.lua"then return function(_,build)return build()end end
     if path=="lib/stml.lua"then return S end
     if path=="lib/textselect.lua"then return assert(loadfile(CLIENT_ROOT.."/ui/modern/lib/textselect.lua"))()end
     if path=="lib/theme.lua"then return T end

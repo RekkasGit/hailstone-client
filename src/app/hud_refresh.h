@@ -75,15 +75,31 @@ constexpr bool hud_deadline_paints(bool paint_needed, std::chrono::steady_clock:
     return paint_needed || since_last_paint >= kMaxHudIdle;
 }
 
-// Whether a repaint may keep Lua windows whose inputs did not change (ui/lua/window_replay.h): a routine one or a
-// quiet input's (the windows it changes draw again anyway: the hovered, active and focused ones, can_replay), and not
-// the first after a repaint for any other reason, so what a click, a key or a request changed reaches every window,
-// whichever drew first on that repaint.
+// Whether a routine refresh paints: always while skipping is off (ui.skip_unchanged_refreshes), else when
+// hud_deadline_paints says so. Kept windows (hud_replay_allowed) do not depend on it.
+constexpr bool hud_routine_paints(bool skipping, bool paint_needed, std::chrono::steady_clock::duration since_last_paint) {
+    return !skipping || hud_deadline_paints(paint_needed, since_last_paint);
+}
+
+// A repaint for this reason may keep Lua windows whose inputs did not change: a routine one, or a quiet input's or a
+// key's (the windows it changes draw again anyway: the hovered, active and focused ones and the readers, can_replay).
+constexpr bool hud_reason_keeps(HudPaintReason reason) {
+    return reason == HudPaintReason::Deadline || reason == HudPaintReason::QuietInput ||
+           reason == HudPaintReason::KeyInput;
+}
+
+// Whether a repaint may keep Lua windows whose inputs did not change (ui/lua/window_replay.h): one whose reason keeps,
+// and not the first after a repaint for any other reason (the follow-up), so what a click, a key or a request changed
+// reaches every window, whichever drew first on that repaint.
 constexpr bool hud_replay_allowed(HudPaintReason reason, HudPaintReason previous) {
-    auto keeps = [](HudPaintReason r) {
-        return r == HudPaintReason::Deadline || r == HudPaintReason::QuietInput || r == HudPaintReason::KeyInput;
-    };
-    return keeps(reason) && keeps(previous);
+    return hud_reason_keeps(reason) && hud_reason_keeps(previous);
+}
+
+// The follow-up to a repaint that kept nothing is still owed: the next routine refresh paints, every window live,
+// even when no window's inputs changed (a window that drew before a click changed shared state would show the old
+// state). It stays owed until a repaint is made (`previous` is the last repaint's reason).
+constexpr bool hud_follow_up_due(HudPaintReason previous) {
+    return previous != HudPaintReason::FreeRunning && !hud_reason_keeps(previous);
 }
 
 // Why a routine refresh painted, or that it was skipped (the performance window's "HUD refresh", HudRefreshMeter).
@@ -92,7 +108,11 @@ enum class HudRoutineCause : std::uint8_t {
     LuaWindows,    // a Lua window's inputs changed, or one reads what changes all the time
     OtherWindows,  // a window that is not a Lua window was drawn (a C++ window, a plugin's, a script's)
     PluginRequest, // a timed request: a plugin's (request_ui_refresh) or the performance window's
+    FollowUp,      // the repaint after one that kept nothing (hud_follow_up_due)
+    AddOnCallback, // an add-on that draws on every refresh (Automation::draws_every_refresh)
     Idle,          // the once-a-second repaint (kMaxHudIdle)
+    NotSkipping,   // skipping is off (ui.skip_unchanged_refreshes): every routine refresh paints
+    TextField,     // a text field has the keyboard: its caret blinks (ImGuiLayer::text_field_active)
     Count
 };
 
@@ -200,7 +220,10 @@ inline constexpr const char* kHudPaintReasonNames[] = {"free running", "the refr
                                                        "a key or a click on the world"};
 static_assert(std::size(kHudPaintReasonNames) == static_cast<std::size_t>(HudPaintReason::Count));
 inline constexpr const char* kHudRoutineCauseNames[] = {"skipped", "a Lua window's inputs", "other windows",
-                                                        "a timed request", "the once-a-second repaint"};
+                                                        "a timed request", "the follow-up to an input",
+                                                        "an add-on drawing every refresh",
+                                                        "the once-a-second repaint", "skipping off",
+                                                        "a text field's caret"};
 static_assert(std::size(kHudRoutineCauseNames) == static_cast<std::size_t>(HudRoutineCause::Count));
 
 // The rates as /debug_hudstats prints them: how often the HUD is drawn and why, the routine refreshes skipped, and

@@ -2780,6 +2780,7 @@ labels.
 | `display.gpu_tier` | low, medium, high | (detected) | tier the first start found (Detected settings); while present, detection does not run; kept in `hailstone.ini` with a character's settings |
 | `ui.scale` | percent, 0 | 0 | UI scale (0: the display's); start-up; `--ui-scale` takes precedence |
 | `ui.refresh_fps` | 0, 15 .. 120 | 30 | routine HUD refresh cap, independent of the game frame rate; 0 Uncapped; docs/dev-ui.md "UI refresh rate" |
+| `ui.skip_unchanged_refreshes` | 0, 1 | 0 | 1: a routine HUD refresh that would show nothing new is not painted (kept windows work either way); docs/dev-ui.md "Kept windows" |
 
 #### Settings: notes
 

@@ -48,25 +48,58 @@ AtlasSignature atlas_signature() {
     return s;
 }
 
-bool paint_inputs_changed(const PaintRecord& record, const PaintRevisions& now, PaintClock::time_point t,
-                          PaintScope scope) {
-    if (!record.recorded) return true;
-    if (record.classes & (paint::kVolatile | paint::kEffect)) return true;
-    if (scope == PaintScope::Keep && (!record.captured || (record.classes & paint::kFrame))) return true;
-    if (record.revisions.ui != now.ui || record.revisions.script != now.script) return true;
+PaintChange paint_change(const PaintRecord& record, const PaintRevisions& now, PaintClock::time_point t,
+                         PaintScope scope) {
+    if (!record.recorded) return PaintChange::NotRecorded;
+    if (record.classes & (paint::kVolatile | paint::kEffect)) return PaintChange::Volatile;
+    if (scope == PaintScope::Keep && (!record.captured || (record.classes & paint::kFrame))) return PaintChange::NotCaptured;
+    if (record.revisions.ui != now.ui) return PaintChange::Ui;
+    if (record.revisions.script != now.script) return PaintChange::Script;
     if (record.classes & (paint::kGame | paint::kMotion)) {
         // The areas it read (kAreaDefault for a record made before any were named); the animation area none.
         paint::Classes areas = record.classes & paint::kAreaMask;
         if (!areas) areas = paint::kAreaDefault;
         static constexpr paint::Classes kBits[] = {paint::kAreaOther, paint::kAreaChat, 0, paint::kAreaVitals,
                                                    paint::kAreaSpawnHp}; // kGameAreas' order
+        static constexpr PaintChange kChanges[] = {PaintChange::Other, PaintChange::Chat, PaintChange::Animation,
+                                                   PaintChange::Vitals, PaintChange::SpawnHp};
         static_assert(std::size(kBits) == std::size(core::ui_revision::kGameAreas));
         for (std::size_t i = 0; i < std::size(kBits); ++i)
-            if ((areas & kBits[i]) && record.revisions.game[i] != now.game[i]) return true;
+            if ((areas & kBits[i]) && record.revisions.game[i] != now.game[i]) return kChanges[i];
     }
-    if ((record.classes & paint::kMotion) && record.revisions.motion != now.motion) return true;
-    if (t >= record.redraw_at) return true; // a countdown's next second, a blink's toggle (paint::note_redraw_in)
-    return t - record.drawn >= record.max_age;
+    if ((record.classes & paint::kMotion) && record.revisions.motion != now.motion) return PaintChange::Motion;
+    if ((record.classes & paint::kSpawnMotion) && record.revisions.spawn_motion != now.spawn_motion)
+        return PaintChange::SpawnMotion;
+    if (t >= record.redraw_at) return PaintChange::Timed; // a countdown's next second, a blink (paint::note_redraw_in)
+    // (The whole HUD's once-a-second repaint covers the windows' ages: PaintScope.)
+    if (scope == PaintScope::Keep && t - record.drawn >= record.max_age) return PaintChange::Age;
+    return PaintChange::None;
+}
+
+bool paint_inputs_changed(const PaintRecord& record, const PaintRevisions& now, PaintClock::time_point t,
+                          PaintScope scope) {
+    return paint_change(record, now, t, scope) != PaintChange::None;
+}
+
+const char* paint_change_name(PaintChange change) {
+    switch (change) {
+    case PaintChange::None: return "nothing";
+    case PaintChange::NotRecorded: return "not drawn yet";
+    case PaintChange::Volatile: return "drawn every refresh";
+    case PaintChange::NotCaptured: return "not captured";
+    case PaintChange::Ui: return "the Ui revision";
+    case PaintChange::Script: return "its folder's callbacks";
+    case PaintChange::Other: return "game: other";
+    case PaintChange::Chat: return "game: chat";
+    case PaintChange::Animation: return "game: animation";
+    case PaintChange::Vitals: return "game: vitals";
+    case PaintChange::SpawnHp: return "game: spawn hp";
+    case PaintChange::Motion: return "motion";
+    case PaintChange::SpawnMotion: return "a spawn's motion";
+    case PaintChange::Timed: return "a timed redraw";
+    case PaintChange::Age: return "its age";
+    }
+    return "?";
 }
 
 std::chrono::milliseconds replay_age_for(std::string_view name) {

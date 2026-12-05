@@ -17,12 +17,13 @@ namespace hailstone::core::ui_revision {
 // only some areas bumps them all (bump_game).
 enum class Source : std::uint8_t {
     Game,      // the game's state outside the areas below
-    Motion,    // a spawn's or the player's movement
+    Motion,    // the player's own movement and turns, and its target's movement (a distance, a range, a location)
     Ui,        // a script call that acts (a click, an option, a setting), a command
     Chat,      // a chat line, and the chat windows' own state
     Animation, // a spawn's animation (OP_Animation, a hit's flinch): no HUD read shows it
     Vitals,    // the player's own hit points, mana and endurance
     SpawnHp,   // another spawn's hit points
+    SpawnMotion, // any spawn's movement (the minimap, a list of spawns with their distances)
     Count
 };
 
@@ -62,8 +63,9 @@ inline bool refresh_due(std::chrono::steady_clock::time_point now) {
     return detail::g_refresh_by.load(std::memory_order_relaxed) <= now.time_since_epoch().count();
 }
 
-// The HUD painted at `now`: once the earliest request is due, every request is met (only the earliest is kept: a
-// plugin asks again, after each of its draws, for the next).
+// The HUD is about to paint at `now`: once the earliest request is due, every request is met (only the earliest is
+// kept: a plugin asks again, after each of its draws, for the next). Called before the draw callbacks run, so a request
+// one makes for its next draw lands in an empty slot rather than behind the one being met.
 inline void refresh_done(std::chrono::steady_clock::time_point now) {
     std::int64_t current = detail::g_refresh_by.load(std::memory_order_relaxed);
     while (current <= now.time_since_epoch().count() &&

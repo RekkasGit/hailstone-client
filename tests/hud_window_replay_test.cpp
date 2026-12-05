@@ -2,6 +2,7 @@
 // is recorded, and a refresh with nothing it read changed keeps its ImGui windows as last drawn instead of running it.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cfloat>
 #include <chrono>
 #include <cstdint>
@@ -231,6 +232,9 @@ TEST_CASE("Kept windows: what a window's inputs say") {
     CHECK_FALSE(with([](auto& n) { n.game[2]++; }, paint::kGame | paint::kAreaMask));  // (a swing: nothing)
     CHECK_FALSE(with([](auto& n) { n.motion++; }, paint::kGame));
     CHECK(with([](auto& n) { n.motion++; }, paint::kGame | paint::kMotion));
+    // Another spawn's step: only the readers of every spawn's place (the minimap, a list's distances).
+    CHECK_FALSE(with([](auto& n) { n.spawn_motion++; }, paint::kGame | paint::kMotion));
+    CHECK(with([](auto& n) { n.spawn_motion++; }, paint::kGame | paint::kMotion | paint::kSpawnMotion));
     CHECK(with([](auto&) {}, paint::kVolatile));
     CHECK(with([](auto&) {}, paint::kEffect));
     CHECK(with([](auto&) {}, paint::kFrame)); // frame-stamped: not kept while others draw
@@ -274,6 +278,23 @@ TEST_CASE("Kept windows: each window's safety redraw has its own limit, spread b
     r.max_age = 1300ms;
     CHECK_FALSE(ui::lua::paint_inputs_changed(r, r.revisions, r.drawn + 1200ms));
     CHECK(ui::lua::paint_inputs_changed(r, r.revisions, r.drawn + 1300ms));
+    // The whole HUD's skip leaves the age to its own once-a-second repaint: with 200 windows' ages spread, one is due
+    // on nearly every refresh.
+    CHECK_FALSE(ui::lua::paint_inputs_changed(r, r.revisions, r.drawn + 1300ms, ui::lua::PaintScope::WholeHud));
+    // (and the reason /debug_hudstats prints)
+    CHECK(ui::lua::paint_change(r, r.revisions, r.drawn + 1300ms) == ui::lua::PaintChange::Age);
+    CHECK(std::string_view(ui::lua::paint_change_name(ui::lua::PaintChange::Age)) == "its age");
+    {
+        ui::lua::PaintRecord m = r;
+        m.classes = paint::kGame | paint::kMotion | paint::kAreaOther;
+        ui::lua::PaintRevisions moved = r.revisions;
+        ++moved.motion;
+        CHECK(ui::lua::paint_change(m, moved, r.drawn) == ui::lua::PaintChange::Motion);
+        ++moved.game[3]; // vitals: not read
+        CHECK(ui::lua::paint_change(m, moved, r.drawn) == ui::lua::PaintChange::Motion);
+        ++moved.game[0];
+        CHECK(ui::lua::paint_change(m, moved, r.drawn) == ui::lua::PaintChange::Other);
+    }
     r.redraw_at = r.drawn + 400ms; // a read asked to draw again then (paint::note_redraw_in)
     CHECK_FALSE(ui::lua::paint_inputs_changed(r, r.revisions, r.drawn + 399ms));
     CHECK(ui::lua::paint_inputs_changed(r, r.revisions, r.drawn + 400ms));
@@ -412,8 +433,9 @@ end)
     rig.frame(true);
     const auto now = std::chrono::steady_clock::now();
     CHECK_FALSE(rig.lua->paint_needed(now));
-    // (its own limit: kMaxReplayAge plus its share of the spread)
-    CHECK(rig.lua->paint_needed(now + ui::lua::kMaxReplayAge + ui::lua::kReplayAgeSpread + std::chrono::milliseconds(1)));
+    // Not for its age alone (kMaxReplayAge plus its share of the spread): the HUD's once-a-second repaint
+    // (kMaxHudIdle) draws it then.
+    CHECK_FALSE(rig.lua->paint_needed(now + ui::lua::kMaxReplayAge + ui::lua::kReplayAgeSpread + std::chrono::milliseconds(1)));
     core::ui_revision::bump(Source::Ui);
     CHECK(rig.lua->paint_needed(now));
     rig.frame(true);
@@ -576,6 +598,21 @@ TEST_CASE("Kept windows: the hs reads, the facade's aliases and hs.CanReuseItemR
     // an empty slot (a countdown under a minute: Volatile)
     CHECK(classes_of("pcall(hs.UI.buffs.Slot, 0)") == (paint::kGame | paint::kAreaDefault));
     CHECK(classes_of("pcall(hs.ChatText, 1)") == (paint::kGame | paint::kAreaChat)); // the chat alone
+    CHECK(classes_of("pcall(hs.ChatInfo, 1)") == (paint::kGame | paint::kAreaChat)); // a window's font, channel
+    CHECK(classes_of("pcall(hs.ChatFontFace, 1)") == (paint::kGame | paint::kAreaChat)); // and the chat settings
+    // A key's request to a chat window bumps Chat as it is made (chat_page_key, request_chat_focus).
+    CHECK(classes_of("pcall(hs.ChatPage, 1)") == (paint::kGame | paint::kAreaChat));
+    CHECK(classes_of("pcall(hs.ChatTakeFocus, 1)") == (paint::kGame | paint::kAreaChat));
+    CHECK(classes_of("pcall(hs.MapPolicy)") == (paint::kGame | paint::kAreaOther)); // a server plugin's state
+    CHECK(classes_of("pcall(hs.ServerManagementView, 0, 0)") == (paint::kGame | paint::kAreaOther));
+    CHECK(classes_of("pcall(hs.ZoneName, true)") == (paint::kGame | paint::kAreaOther)); // zoning
+    CHECK(classes_of("pcall(hs.MapZoneShown)") == (paint::kGame | paint::kAreaOther));
+    CHECK(classes_of("pcall(hs.FindOpen)") == (paint::kGame | paint::kAreaOther)); // (a change: an Effect)
+    CHECK(classes_of("pcall(hs.DrawMinimap, 0, 0, 10, 100)") ==
+          (paint::kGame | paint::kMotion | paint::kSpawnMotion | paint::kAreaDefault)); // every spawn's place
+    CHECK(classes_of("pcall(hs.ListRow, 'TrackingWnd', 'TRW_TrackingList', 0)") ==
+          (paint::kGame | paint::kMotion | paint::kSpawnMotion | paint::kAreaDefault)); // (the Tracking list's distances)
+    CHECK(classes_of("pcall(hs.GameTime)") == (paint::kGame | paint::kAreaOther));
     // Mixed reads keep each one's areas.
     CHECK(classes_of("pcall(hs.ChatText, 1); pcall(hs.Item, 0)") == (paint::kGame | paint::kAreaChat | paint::kAreaOther));
     const auto ui_before = core::ui_revision::get(Source::Ui);
@@ -604,7 +641,7 @@ TEST_CASE("Kept windows: the shipped packs' kept windows match a live draw of th
         app::UiApi api(host);
         ui::lua::LuaUi lua(scripts, scratch.path() / "ui.txt");
         lua.add_ui_api([&](lua_State* L) { api.register_functions(L); });
-        lua.set_kept_listener([&](std::string_view window) { api.window_kept(window); });
+        lua.set_paint_listener([&](std::string_view window, bool kept) { api.window_painted(window, kept); });
         api.load_layout(scratch.path() / "defaults.ini", scratch.path() / "UI_Test_Server.ini", {});
         api.show("InventoryWindow", true);
         api.show("HotButtonWnd", true); // (the first hot bar: kept while no button on it has a cool-down running)
@@ -666,6 +703,15 @@ TEST_CASE("Kept windows: the shipped packs' kept windows match a live draw of th
         MESSAGE(std::string(pack) << ": read the keys:" << names(keys) << "; the right button:" << names(right)
                                   << "; the left button:" << names(left));
         CHECK(right.size() < 10); // (turning the camera with the right button draws these, not the HUD)
+        if (std::string_view(pack) == "modern") {
+            // Every chat slot reads the chat windows, not only the one whose draw filled the list the others are given
+            // (ui.FrameShared): a tell that opens a new group draws its slot on the next refresh.
+            const auto chat = lua.windows_reading(paint::kAreaChat);
+            for (int slot = 1; slot <= 32; ++slot) {
+                const std::string name = "Chat " + std::to_string(slot);
+                CHECK_MESSAGE(std::find(chat.begin(), chat.end(), name) != chat.end(), name << " does not read the chat");
+            }
+        }
         // What each game area draws again (core/ui_revision.h): a refresh after its bump against one after none.
         frame(true);
         std::string woken;
@@ -710,7 +756,7 @@ TEST_CASE("Kept windows: a kept window's stock window stays replaced (no C++ fal
     app::UiApi api(host);
     ui::lua::LuaUi lua(scripts, scratch.path() / "ui.txt");
     lua.add_ui_api([&](lua_State* L) { api.register_functions(L); });
-    lua.set_kept_listener([&](std::string_view window) { api.window_kept(window); });
+    lua.set_paint_listener([&](std::string_view window, bool kept) { api.window_painted(window, kept); });
     api.load_layout(scratch.path() / "defaults.ini", scratch.path() / "UI_Test_Server.ini", {});
     api.show("GroupWindow", true);
     const auto frame = [&](bool replay) {
@@ -770,7 +816,7 @@ end)
     app::UiApi api(host);
     ui::lua::LuaUi lua(scratch.path() / "ui", scratch.path() / "settings.txt");
     lua.add_ui_api([&](lua_State* L) { api.register_functions(L); });
-    lua.set_kept_listener([&](std::string_view window) { api.window_kept(window); });
+    lua.set_paint_listener([&](std::string_view window, bool kept) { api.window_painted(window, kept); });
     lua_State* L = lua.state();
     const auto frame = [&](bool replay) {
         io.DeltaTime = 1.0f / 60.0f;
@@ -794,4 +840,215 @@ end)
     lua_getglobal(L, "drawer_draws");
     CHECK(lua_tointeger(L, -1) == 2); // kept all along
     lua_pop(L, 1);
+}
+
+// A live draw replaces its window's claims, an empty set included: a window that stops replacing a stock window, or
+// stops publishing a managed frame's rect, does not have the old claim renewed while it is kept afterwards.
+TEST_CASE("Kept windows: a live draw that stops claiming a screen or a managed rect drops it while kept") {
+    test::ScratchDir scratch("hud_window_replay_claims");
+    fs::create_directories(scratch.path() / "ui");
+    std::ofstream(scratch.path() / "ui" / "windows.lua") << R"(
+ui.window("Claimer", function()
+    claimer_draws = (claimer_draws or 0) + 1
+    if claiming then
+        hs.WindowShown("GroupWindow")
+        ui.managed_frame_publish_rect('Player', 10, 10, 200, 100)
+    end
+    ui.SetNextWindowPos(10, 10)
+    ui.SetNextWindowSize(200, 100)
+    ui.Begin("Claimer")
+    ui.Text("claims")
+    ui.End()
+end)
+ui.window("Reader", function()
+    ui.GetTime() -- drawn on every refresh
+    rect_seen = ui.managed_frame_rect('Player') ~= nil
+end)
+)";
+    std::unique_ptr<ImGuiContext, void (*)(ImGuiContext*)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    io.DisplaySize = ImVec2(1280, 800);
+    app::UiHost host;
+    host.ui_ready = true;
+    app::UiApi api(host);
+    ui::lua::LuaUi lua(scratch.path() / "ui", scratch.path() / "settings.txt");
+    lua.add_ui_api([&](lua_State* L) { api.register_functions(L); });
+    lua.set_paint_listener([&](std::string_view window, bool kept) { api.window_painted(window, kept); });
+    lua_State* L = lua.state();
+    const auto frame = [&](bool replay) {
+        io.DeltaTime = 1.0f / 60.0f;
+        api.begin_frame();
+        ImGui::NewFrame();
+        lua.set_paint_cache(true, replay);
+        lua.frame(true);
+        ImGui::Render();
+        lua.after_render();
+    };
+    const auto global = [&](const char* name) {
+        lua_getglobal(L, name);
+        const lua_Integer value = lua_isboolean(L, -1) ? lua_toboolean(L, -1) : lua_tointeger(L, -1);
+        lua_pop(L, 1);
+        return value;
+    };
+    REQUIRE(luaL_dostring(L, "claiming = true") == LUA_OK);
+    frame(false);
+    frame(false);
+    for (int i = 0; i < 4; ++i) frame(true); // kept: the claims renewed
+    CHECK(api.replaces("GroupWindow"));
+    CHECK(global("rect_seen") == 1);
+    REQUIRE(luaL_dostring(L, "claiming = false") == LUA_OK);
+    const lua_Integer draws = global("claimer_draws");
+    frame(false); // a live draw that claims nothing
+    REQUIRE(global("claimer_draws") == draws + 1);
+    for (int i = 0; i < 6; ++i) frame(true);
+    CHECK(global("claimer_draws") == draws + 1); // kept all along
+    CHECK_FALSE(api.replaces("GroupWindow"));
+    CHECK(global("rect_seen") == 0);
+}
+
+// A value one window builds and others are given (ui.FrameShared) carries what the build read: a window given it is
+// kept only while that is unchanged, as the window that built it is, and a timed redraw the build asked for reaches it.
+TEST_CASE("Kept windows: a value shared in a frame carries its reads to every window given it") {
+    test::ScratchDir scratch("hud_window_replay_shared");
+    fs::create_directories(scratch.path() / "ui");
+    std::ofstream(scratch.path() / "ui" / "windows.lua") << R"(
+local KEY, TIMED = {}, {}
+local function read() builds = (builds or 0) + 1 return hs.WindowShown("GroupWindow") end
+local function timed() ui.RedrawIn(0) return 1 end
+local function draw(name)
+    ui.SetNextWindowPos(10, 10)
+    ui.SetNextWindowSize(200, 100)
+    ui.Begin(name)
+    ui.Text(tostring(ui.FrameShared(KEY, read)))
+    if blinking then ui.Text(tostring(ui.FrameShared(TIMED, timed))) end
+    ui.End()
+end
+ui.window("First", function() first_draws = (first_draws or 0) + 1 draw("First") end)
+ui.window("Second", function() second_draws = (second_draws or 0) + 1 draw("Second") end)
+)";
+    std::unique_ptr<ImGuiContext, void (*)(ImGuiContext*)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    io.DisplaySize = ImVec2(1280, 800);
+    app::UiHost host;
+    host.ui_ready = true;
+    app::UiApi api(host);
+    ui::lua::LuaUi lua(scratch.path() / "ui", scratch.path() / "settings.txt");
+    lua.add_ui_api([&](lua_State* L) { api.register_functions(L); });
+    lua_State* L = lua.state();
+    const auto frame = [&](bool replay) {
+        io.DeltaTime = 1.0f / 60.0f;
+        api.begin_frame();
+        ImGui::NewFrame();
+        lua.set_paint_cache(true, replay);
+        lua.frame(true);
+        ImGui::Render();
+        lua.after_render();
+    };
+    const auto global = [&](const char* name) {
+        lua_getglobal(L, name);
+        const lua_Integer value = lua_tointeger(L, -1);
+        lua_pop(L, 1);
+        return value;
+    };
+    frame(false);
+    frame(false);
+    CHECK(global("builds") == 2); // once a frame, for both windows
+    for (int i = 0; i < 3; ++i) frame(true);
+    const lua_Integer first = global("first_draws"), second = global("second_draws");
+    CHECK(first == 2); // both kept
+    CHECK(second == 2);
+    CHECK(lua.windows_reading(paint::kAreaOther).size() == 2); // the second window too, given the first's value
+    core::ui_revision::bump(core::ui_revision::Source::Game);
+    frame(true);
+    CHECK(global("first_draws") == first + 1);
+    CHECK(global("second_draws") == second + 1); // what it was given changed: drawn
+    CHECK(global("builds") == 3);
+    // A timed redraw asked by the build (ui.RedrawIn) is the second window's too.
+    REQUIRE(luaL_dostring(L, "blinking = true") == LUA_OK);
+    frame(false);
+    for (int i = 0; i < 3; ++i) {
+        const lua_Integer before = global("second_draws");
+        frame(true);
+        INFO("refresh " << i);
+        CHECK(global("second_draws") == before + 1);
+    }
+}
+
+// A request to a chat window made from a key or a menu bumps the chat area as it is made, so a chat window a cached HUD
+// keeps draws and takes it on the next refresh (hs.ChatPage and hs.ChatTakeFocus are chat reads).
+TEST_CASE("Kept windows: a chat key's request draws the chat windows") {
+    const auto before = core::ui_revision::get(Source::Chat);
+    app::chat_page_key(1);
+    CHECK(core::ui_revision::get(Source::Chat) > before);
+    const auto paged = core::ui_revision::get(Source::Chat);
+    app::request_chat_focus("");
+    CHECK(core::ui_revision::get(Source::Chat) > paged);
+}
+
+// Buff countdowns are drawn again on the clock's whole seconds (quarter seconds under a minute), not each buff's own:
+// a tray of buffs wakes a cached HUD once a second, not once per buff.
+TEST_CASE("Kept windows: buff countdowns share the clock's seconds") {
+    using namespace std::chrono_literals;
+    const auto at = std::chrono::steady_clock::time_point{} + 100s + 300ms;
+    CHECK(app::buff_redraw_in(125'400, at) == 700ms); // two buffs with other seconds: the same next redraw
+    CHECK(app::buff_redraw_in(3'600'999, at) == 700ms);
+    CHECK(app::buff_redraw_in(59'999, at) == 200ms); // under a minute: the next quarter second
+    CHECK(app::buff_redraw_in(0, at + 200ms) == 250ms); // (on a quarter second: the next one)
+}
+
+// The packets narrowed to the spawn they are about (GameConnection::handle_zone): another spawn's step, gear or
+// appearance wakes only the readers of every spawn's place (the minimap, a list); the player's, its target's, its
+// pet's or a group member's also the windows that show them.
+TEST_CASE("Kept windows: another spawn's step, gear or appearance wakes only the maps and lists") {
+    using Access = net::GameConnectionTestAccess;
+    test::Rig rig;
+    REQUIRE(rig.to_zone());
+    auto& world = Access::world(rig.conn);
+    const std::uint32_t me = world.player_id;
+    REQUIRE(me != 0);
+    constexpr std::uint16_t kOther = 900, kTarget = 901;
+    for (std::uint16_t id : {kOther, kTarget}) {
+        game::Spawn s;
+        s.id = id;
+        s.name = id == kOther ? "a_rat00" : "a_bat00";
+        world.spawns[id] = s;
+    }
+    world.target_id = kTarget;
+    auto revisions = [] {
+        return std::array<std::uint64_t, 3>{core::ui_revision::get(Source::Game), core::ui_revision::get(Source::Motion),
+                                            core::ui_revision::get(Source::SpawnMotion)};
+    };
+    auto step = [&](std::uint16_t id) {
+        net::SpawnPositionUpdate u;
+        u.spawn_id = id;
+        Access::handle_zone(rig.conn, net::encode(u));
+    };
+    auto before = revisions();
+    step(kOther);
+    auto after = revisions();
+    CHECK(after[0] == before[0]);
+    CHECK(after[1] == before[1]); // another spawn's step: not the windows' distances
+    CHECK(after[2] > before[2]);  // the minimap's
+    before = after;
+    step(kTarget);
+    after = revisions();
+    CHECK(after[1] > before[1]); // the target's: its distance, a spell's range
+    before = after;
+    net::WearChange wear;
+    wear.spawn_id = kOther;
+    Access::handle_zone(rig.conn, net::encode(wear));
+    CHECK(revisions() == before); // another's gear: no HUD window shows it
+    net::SpawnAppearance sit{kOther, 14, 110};
+    Access::handle_zone(rig.conn, net::encode(sit));
+    after = revisions();
+    CHECK(after[0] == before[0]); // another's stand state: the maps and lists only
+    CHECK(after[2] > before[2]);
+    before = after;
+    sit.spawn_id = kTarget;
+    Access::handle_zone(rig.conn, net::encode(sit));
+    CHECK(revisions()[0] > before[0]); // the target's: every area
 }

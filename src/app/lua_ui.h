@@ -10,6 +10,7 @@
 // Labels and gauges with an EQType read app/lua_ui_values.h, the original's __GetLabelFromEQ and
 // __GetGaugeValueFromEQ.
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -520,9 +521,10 @@ public:
     // Whether a Lua window stands in for the stock window `screen` (its script asked for it with hs.ReplaceWindow
     // during the last frames), so the matching temporary C++ window stays off.
     bool replaces(std::string_view screen) const;
-    // A cached HUD kept Lua window `window` instead of drawing it (ui::lua::LuaUi::set_kept_listener): the screens its
-    // last draw replaced stay replaced.
-    void window_kept(std::string_view window);
+    // Lua window `window` is painted (ui::lua::LuaUi::set_paint_listener). Kept by a cached HUD instead of drawn: the
+    // screens its last draw replaced stay replaced. About to draw live: they are forgotten, and what this draw asks
+    // for (hs.ReplaceWindow) is its list, an empty one included.
+    void window_painted(std::string_view window, bool kept);
     // The stock window's open state, as the game's show / hide calls change it (keys, buttons).
     bool shown(std::string_view screen) const;
     void show(std::string_view screen, bool show);
@@ -632,6 +634,10 @@ bool run_window_act(UiHost& host, UiApi* api, std::string_view window, std::stri
 // The chat keys (game/chat_input.h; app/lua_ui_chat.cpp): the active chat window's input takes the keyboard with
 // `text` added (hs.ChatTakeFocus), and the chat buffer is cleared (slots 479 / 480).
 void request_chat_focus(const std::string& text);
+// A buff countdown's next redraw (hs.BuffSlot): the steady clock's next whole second, or its next quarter second under
+// a minute. On the clock's seconds, not each buff's own: every buff in a tray is drawn on the same refreshes. A buff's
+// own second shows up to that much later, a steady offset.
+std::chrono::milliseconds buff_redraw_in(std::int64_t ms_left, std::chrono::steady_clock::time_point now);
 // Hailstone: the chat's lines to the character's chat_history.txt (what the windows keep, each its last 1000; on
 // camping, quitting, going back to the login and every few minutes). `ending`: the session's lines go now, so the next entry into the world puts them
 // back (chat_layout_loaded) instead of keeping them.

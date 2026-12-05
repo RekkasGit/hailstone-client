@@ -3168,6 +3168,12 @@ public:
     // Events 0x0d (the merchant list arrived) seen so far: the merchant window refills on a change.
     std::uint32_t merc_list_serial() const { return merc_list_serial_; }
 
+    // The zone packets that bumped every game area (the receive loop's catch-all, core/ui_revision.h bump_game), by
+    // wire opcode, over the last whole seconds (at most `seconds`): what wakes every window reading the game. For
+    // /debug_hudstats, so a frequent one can be checked and narrowed to the areas its handler changes.
+    std::map<std::uint16_t, std::uint32_t> catch_all_packets(std::chrono::steady_clock::time_point now,
+                                                             int seconds = 5) const;
+
 private:
     void fail(std::string message);
     void handle_world(const AppPacket& p);
@@ -4379,6 +4385,16 @@ private:
     game::MercManager merc_;
     std::array<bool, 3> merc_windows_{}; // merchant, manage, info
     std::uint32_t merc_list_serial_ = 0;
+    // catch_all_packets: per whole second (steady clock), the wire opcodes that bumped every area.
+    struct CatchAllSecond {
+        std::int64_t second = -1;
+        std::map<std::uint16_t, std::uint32_t> counts;
+    };
+    std::array<CatchAllSecond, 8> catch_all_{};
+    void note_catch_all(std::uint16_t wire);
+    // A spawn whose state the HUD's windows show apart from the maps and lists: the player, its target, its pet, a
+    // group member (OP_SpawnAppearance's revision bumps).
+    bool hud_shows_spawn(std::uint32_t id) const;
 
     // Groups and pets.
     game::GroupState group_;

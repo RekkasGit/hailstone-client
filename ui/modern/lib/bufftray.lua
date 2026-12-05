@@ -148,6 +148,7 @@ function tray.LiveItems(window, modernCounters)
   end
   -- After a period without reads, the same spell may be a new application in the same slot.
   local consecutive = source.frame == frame - 1
+  local stateRev = ui.StateRevision and ui.StateRevision() or 0 -- (the decals read again after it moves)
   local other = otherSources[window]
   local sameFrame = other and other.frame == frame and other.records
   local items, count = source.items, 0
@@ -164,11 +165,17 @@ function tray.LiveItems(window, modernCounters)
         source.records[slot] = b
       end
       -- Both presentations use the same decal. Each still reads its own counters and duration.
-      if prior and prior.spell == spell then
+      -- Read once per spell in the slot (and again after ui.Invalidate, a setting or an action: ui.StateRevision):
+      -- the decal changes only with the spell, and hs.ChildArt counts as moving with the player (another window's art
+      -- turns with it), which would draw the tray on every step.
+      if b.artSpell == spell and b.artRev == stateRev then -- (as read)
+      elseif prior and prior.spell == spell and prior.artRev == stateRev then
         b.tex, b.u0, b.v0, b.u1, b.v1 = prior.tex, prior.u0, prior.v0, prior.u1, prior.v1
+        b.artSpell, b.artRev = spell, stateRev
       else
         local tex, u0, v0, u1, v1 = API.windows.ChildArt(window, id, "decal")
         b.tex, b.u0, b.v0, b.u1, b.v1 = type(tex) == "userdata" and tex or nil, u0, v0, u1, v1
+        b.artSpell, b.artRev = spell, stateRev
       end
       -- Server corrections and differing duration bonuses can outlast a locally calculated spell duration.
       b.totalMs = math.max(consecutive and b.spell == spell and b.totalMs or 0, ms or 0, totalMs or 0)

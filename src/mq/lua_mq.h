@@ -211,6 +211,9 @@ public:
     void pulse();
     // Once a frame inside the ImGui frame: the scripts' mq.imgui windows.
     void imgui();
+    // A running script has an mq.imgui window registered: its draw function may open a window from one call to the
+    // next, so a cached HUD paints every routine refresh while it runs (Automation::draws_every_refresh).
+    bool draws_every_refresh() const;
     // After the server's rules changed: stops the scripts they no longer allow, updates the others' capabilities,
     // and starts the server's scripts its hailstone.cfg names ([scripts] run) and the allowed ones `autoload` names
     // (hailstone.ini scripts.autoload) or the character's autorun list does.

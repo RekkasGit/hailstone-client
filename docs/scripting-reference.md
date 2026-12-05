@@ -1063,6 +1063,7 @@ rectangle (`u0, v0, u1, v1`).
 | RedrawIn | (seconds) → — | The window drawing is kept until then at most (`0`: drawn again on the next refresh). The earliest asked wins |
 | Seconds | () → int | `GetTime` in whole seconds. A cached HUD still keeps a window that reads it (a kept window draws at least once a second): for a refresh or a timeout counted in seconds |
 | GetFrameCount | () → int | the frame number: ImGui's count widened to 64 bits, so it only grows and never wraps |
+| FrameShared | (key, build) → value | `build()` once a frame for every window asking for `key` (any value but nil; a local table keeps it the module's own), its value shared. A cached HUD keeps a window given the value only while what `build` read is unchanged, as if it had read it itself |
 | StateRevision | () → int | changes whenever a setting, an option or another script action may have changed what windows read: a cache key that does not make the window drawn every refresh |
 | Invalidate | () → — | Lua state other windows read has changed: every window draws on the next refresh instead of being kept |
 

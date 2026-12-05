@@ -45,6 +45,7 @@ void set_ui_scale(float scale); // testing: the scale without an ImGui layer
 namespace lua {
 
 struct HudOtherWindow; // ui/lua/window_replay.h
+enum class PaintChange : std::uint8_t; // ui/lua/window_replay.h
 void register_ui_api(lua_State* L); // the global `ui` table (lua_imgui.cpp)
 
 // Whether a Lua window stands in for the stock window `screen` (its XML screen name: "PlayerWindow",
@@ -148,7 +149,9 @@ public:
     // paint_needed's reason: none (a routine refresh would show nothing new), the cache is off, the font atlas
     // changed under a kept window, something other than the Lua windows was drawn, a Lua window's inputs changed.
     enum class PaintNeed : std::uint8_t { None, NotCached, ReplayStale, OtherWindows, LuaWindows };
-    PaintNeed paint_need(std::chrono::steady_clock::time_point now) const;
+    // `why`, when given and a Lua window needs drawing: the first such window and what changed (/debug_hudstats).
+    PaintNeed paint_need(std::chrono::steady_clock::time_point now,
+                         std::pair<std::string_view, PaintChange>* why = nullptr) const;
     // The last drawn frame's ImGui windows that are not the Lua windows' (C++, plugins', scripts'), each drawn or kept
     // (ui/lua/window_replay.h HudOtherWindow), for the performance window.
     const std::vector<HudOtherWindow>& other_windows() const;
@@ -158,9 +161,10 @@ public:
     // every window live, which the next frame (set_paint_cache) does.
     bool replay_stale() const;
     void invalidate_paint(); // forget every recording (a lost device)
-    // Called with each window kept instead of drawn (its name), for host state its draw renews every frame (the
-    // screens it replaces: app UiApi::window_kept).
-    void set_kept_listener(std::function<void(std::string_view)> listener);
+    // Called with each window as it is painted (its name): kept instead of drawn, or before a live draw, for host
+    // state its draw renews every frame (the screens it replaces: app UiApi::window_painted). A kept window's state
+    // stays; a live draw starts it again, so what that draw no longer asks for is dropped.
+    void set_paint_listener(std::function<void(std::string_view window, bool kept)> listener);
     struct PaintStats {
         std::size_t live = 0, kept = 0; // windows drawn and kept on the last drawn frame
     };

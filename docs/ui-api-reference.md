@@ -10,7 +10,7 @@ does not bypass a function's own caller, screen or server-state checks.
 `API.version`, `API.Supports(module[, member])` and `API.Describe([module[, member]])`
 provide contract version and structural discovery. They confer no permissions.
 
-Coverage: **396/396 method implementation links**, **263/396 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
+Coverage: **397/397 method implementation links**, **265/397 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
 
 Unresolved method implementations: none.
 Unresolved constant implementations: none.
@@ -208,7 +208,7 @@ Unresolved constant implementations: none.
 | `API.find.NpcTarget` | **See binding** | `hs.FindNpcTarget` · [source](../src/app/lua_ui_find.cpp) | target | closed |
 | `API.find.NpcWalk` | **See binding** | `hs.FindNpcWalk` · [source](../src/app/lua_ui_find.cpp) | move | closed |
 | `API.find.Npcs` | **See binding** | `hs.FindNpcs` · [source](../src/app/lua_ui_find.cpp) | none (outer gate) | closed |
-| `API.find.Open` | **See binding** | `hs.FindOpen` · [source](../src/app/lua_ui_find.cpp) | commands | closed |
+| `API.find.Open` | `open = hs.FindOpen([open])   -- whether Find is open; with an argument, opens or closes it first. A read a cached`<br>`HUD keeps (lua_ui.cpp hs_read_classes); a change it makes is an action (paint::kEffect: the windows draw again).` | `hs.FindOpen` · [source](../src/app/lua_ui_find.cpp) | commands | closed |
 
 ## gamepad
 
@@ -401,6 +401,7 @@ called it, by priority and registration order.
 | `API.menus.GameMenuClick` | `hs.GameMenuClick(menu, row)   -- 1-based menu, 0-based row` | `hs.GameMenuClick` · [source](../src/app/lua_ui.cpp) | actions | closed |
 | `API.menus.GameMenuClose` | **See binding** | `hs.GameMenuClose` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.menus.GameMenuHover` | `hs.GameMenuHover(menu, row)   -- 1-based menu, 0-based row` | `hs.GameMenuHover` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
+| `API.menus.Open` | `open = hs.CascadeOpen()   -- whether the EQ menu is open (the EQ button pressed): hs.CascadeMenus' answer is empty`<br>`otherwise, without building the menus` | `hs.CascadeOpen` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.menus.TakeCloseTopWindow` | `yes = hs.TakeCloseTopWindow()   -- the close-top-window key (Escape) went down this frame and is the caller's (once)` | `hs.TakeCloseTopWindow` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.menus.TakeWindow` | `yes = hs.TakeWindowMenu(name)   -- a context menu's "Window" row asked for the window's own menu (once)` | `hs.TakeWindowMenu` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.menus.WindowContext` | `taken = hs.WindowContextMenu(name)   -- a right click on the window: its context menu at the mouse, if it has one`<br>`(taken, and nothing opens, while context menus are off: the window's own menu is one too)` | `hs.WindowContextMenu` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
