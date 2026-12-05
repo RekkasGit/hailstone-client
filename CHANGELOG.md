@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- A few NPC and armour models whose files carry a broken bone weight (such as MTH, I00, SHI and some cloth and plate pieces) now load instead of being refused. The broken weight is skipped and the log names the model once.
 - Combat and movement support includes additional vital updates and spell definitions, visual spell cues, spawn appearance and targeting changes, batched positions and server-directed movement.
 - Server-directed position corrections and freeze releases restore local movement through the normal controller. Controllable boats report deck arrival and departure and can hand off across zones.
 - Staff can look up players and corpses, send announcements, and use server-authorized travel and moderation commands. The petition queue and Soulmark windows support review and updates on compatible servers.
