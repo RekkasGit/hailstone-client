@@ -862,7 +862,9 @@ On the merchant's Parcels page (0x698290, `GameConnection::parcel_coin_button`) 
 0x6909a0) and the merchant's item and row are cleared (0x6f2120); any later SelectSlot clears the outline. The
 original puts the answer on the cursor for its SendMoneyWnd. Hailstone (a deliberate difference: no SendMoneyWnd)
 makes it the money picked for sending (`set_parcel_money`, `hs.Parcels()`' sixth value); the coin stays in the
-inventory until Send money (inventory -> trade, then OP_ShopSendParcel), so none is lost or counted twice.
+inventory until Send money (inventory -> trade, then OP_ShopSendParcel). The purse drops as each coin move is
+queued, just as for a bank or trade move. The parcel reply ends the wait, and a refund from the server replaces the
+purse with the returned balance.
 
 ## Marketplace: the shelf after an open
 

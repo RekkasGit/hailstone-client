@@ -11,7 +11,6 @@
 // every bank item and coin move.
 
 #include <algorithm>
-#include <bit>
 #include <ctime>
 #include <fstream>
 #include <iterator>
@@ -33,13 +32,6 @@ constexpr std::uint8_t kClassBanker = 40;
 constexpr float kInteractRange = 20.0f;
 
 ItemSlot cursor_slot() { return ItemSlot::possessions(kSlotCursor); }
-
-std::uint32_t exact_coin_packet_amount(std::uint32_t amount) {
-    // The server may use float arithmetic even when the denomination stays the same.
-    // Round the first packet down to an exact amount, leaving the low bits for a second packet.
-    const int shift = std::max(0, static_cast<int>(std::bit_width(amount)) - std::numeric_limits<float>::digits);
-    return (amount >> shift) << shift;
-}
 
 } // namespace
 
