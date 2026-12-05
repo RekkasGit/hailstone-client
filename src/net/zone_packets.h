@@ -154,7 +154,7 @@ struct Spawn {
     std::uint32_t pet_owner_id = 0;
     std::uint8_t find_bits = 0;
     std::uint32_t player_state = 0, npc_tint_id = 0, primary_tint = 0, secondary_tint = 0;
-    std::uint32_t weapon_tint1 = 0xffffffff, weapon_tint2 = 0xffffffff;
+    std::array<std::int32_t, 2> weapon_animation_columns{-1, -1};
     // Long form (PCs and PC-model races): 9 tints and 9 textures. Short form
     // (other NPC races): textures for slot 0 (zero), primary and secondary only.
     bool long_equipment = true;
@@ -201,6 +201,9 @@ struct SpawnPositionUpdate {
 inline constexpr std::size_t kSpawnPositionUpdateSize = 24;
 AppPacket encode(const SpawnPositionUpdate& v); // server direction, for tests
 std::optional<SpawnPositionUpdate> decode_spawn_position_update(const AppPacket& p);
+// Zone movement batch: u32 count followed by that many complete position updates.
+inline constexpr std::uint16_t kOpSpawnPositionBatch = 0x2b41;
+std::optional<std::vector<SpawnPositionUpdate>> decode_spawn_position_batch(const AppPacket& p);
 // OP_NPCMoveUpdate, zone → client: the same update as a bit stream
 // (Handle_OP_NPCMoveUpdate, game/mechanics/remote_spawns.h); any length.
 std::optional<SpawnPositionUpdate> decode_npc_move_update(const AppPacket& p);
@@ -658,6 +661,52 @@ struct Animation {
 };
 AppPacket encode(const Animation& v);
 std::optional<Animation> decode_animation(const AppPacket& p);
+
+inline constexpr std::uint16_t kOpSpawnSpellVisual = 0x63eb, kOpSpawnSpellVisualBatch = 0x4765,
+                               kOpSpawnParticleRadius = 0x19aa, kOpSpawnClickThrough = 0x4477,
+                               kOpSpawnTargetCycle = 0x44cb, kOpSpawnNameVisible = 0x7b84,
+                               kOpSpawnLookingForGroup = 0x4759, kOpSpawnRemovalPending = 0x67fc,
+                               kOpSpawnRemoveByName = 0x70eb, kOpSpawnWeaponModel = 0x74ec,
+                               kOpSpawnWeaponAnimationColumn = 0x34a7,
+                               kOpSpawnBodyHead = 0xb52f, kOpSpawnAnimationTimer = 0x60ef,
+                               kOpSpawnFidgetControl = 0x66dd, kOpLocalAnimation = 0x2ad4,
+                               kOpLocalAnimationDuration = 0x317b;
+
+struct SpawnSpellVisual {
+    std::uint32_t spawn_id = 0, spell_id = 0;
+};
+std::optional<std::vector<SpawnSpellVisual>> decode_spawn_spell_visuals(const AppPacket& p);
+
+struct SpawnFlagUpdate {
+    std::uint32_t spawn_id = 0;
+    bool enabled = false;
+};
+std::optional<SpawnFlagUpdate> decode_spawn_flag_update(const AppPacket& p);
+
+struct SpawnValueUpdate {
+    std::uint32_t spawn_id = 0, value = 0;
+};
+std::optional<SpawnValueUpdate> decode_spawn_value_update(const AppPacket& p);
+std::optional<std::uint32_t> decode_pending_spawn_removal(const AppPacket& p);
+std::optional<std::string> decode_remove_spawn_name(const AppPacket& p);
+
+struct SpawnRadiusUpdate {
+    std::uint32_t spawn_id = 0;
+    float radius = -1.0f;
+};
+std::optional<SpawnRadiusUpdate> decode_spawn_radius_update(const AppPacket& p);
+
+struct SpawnAppearanceValues {
+    std::uint32_t spawn_id = 0, first = 0, second = 0;
+};
+std::optional<SpawnAppearanceValues> decode_spawn_appearance_values(const AppPacket& p);
+
+struct LocalAnimationCommand {
+    std::uint32_t spell_id = 0xffffffffu;
+    std::uint8_t skill = 0, item_type = 0, range = 0;
+};
+std::optional<LocalAnimationCommand> decode_local_animation_command(const AppPacket& p);
+AppPacket encode_local_animation_duration(std::uint32_t duration_ms);
 
 // OP_ZonePlayerToBind (zone → client, ENCODE(OP_ZonePlayerToBind)): u16 bind
 // zone (0 when the bind is in this zone: the server then expects an

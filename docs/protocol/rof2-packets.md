@@ -259,6 +259,22 @@ It replaces the name on the same spawn, preserving the spawn ID and target selec
 renames the character (0x4d5a10): the connection's character name and the profile's take the new name, so the
 own-corpse and leadership checks and the next zone's entry use it.
 
+### Position correction and player control
+
+| Opcode | Direction | Layout and behavior |
+|---|---|---|
+| 0x2B41 | Z→C | u32 count followed by that many 24 B server `ClientUpdate` records. Process in packet order through ordinary spawn movement. |
+| 0x4420 | Z→C | u32 spawn ID and f32 server y, x, z. Place the known actor at that position, retaining its heading and clearing interpolation and movement. |
+| 0x10F6 | Z→C | 32 B with f32 server y, x, z and heading at +4 through +16, and u32 vehicle ID at +28. Apply to the local player, using the vehicle’s frame when supplied. |
+| 0x4FD9 | Z→C | Restore the local player at the zone’s safe position and settle on its floor when available. Record the resulting position in the local movement history. |
+| 0x2EB3 | C→Z | u32 local spawn ID and f32 server y, x, z. Report the actual position once per excursion below the configured underworld boundary, then use the zone point for the recovery index if available. |
+| 0x65C7 | C→Z | Empty acknowledgement when the local fling reaches the floor. |
+| 0x4322, 0x7A4B | Z→C | NUL-terminated local character name. Stop movement and freeze controls, sending any queued movement history. |
+| 0x3F84, 0x6E5C | Z→C | NUL-terminated local character name. Restore control and stand. |
+| 0x2CDD | Z→C | Restore local control and stand, with a system message. |
+
+Explicit placement clears stale local movement and waits. Zone exit or death clears pending corrections and control state.
+
 ### Combat (`net/zone_packets.h` "combat", `GameConnection::handle_combat`, rules in `game/combat.{h,cpp}`)
 
 | Packet | Dir | Opcode | Layout |
@@ -534,6 +550,19 @@ The online client never finishes a cast itself: it gates the cast, starts its ca
 | SpellEffect | Z→C | 0x5936 | 28 B: u32 effect (a spellsnew.eff index, not a spell), u32 caster, u32 target, u32 stage 1 start ms, u32 stage 2 after it ms, u32 stage 2 length ms, u8 full (emitters at density and opacity 1), u8 add (0 removes), u16 unread. See note 5 |
 | AddNimbusEffect | Z→C | 0xc693 | 8 B: u32 spawn, i32 effect: the effect's impact stage on the spawn (`Mob::AddNimbusEffect`, quests only) |
 | RemoveNimbusEffect | Z→C | 0x7b1e | 8 B: u32 spawn, i32 effect: stops the effect's emitters on the spawn. EQEmu sends it when a buff with a nimbus fades |
+| SpellbookReplacement | Z→C | 0x4101 | u32 reserved, u32 spell ID to forget, u32 forget mode, then 720 × u32 spell ID. Replaces the book. Mode 3 forgets matching gems only. Other modes clear the gems. |
+| SpellDefinitions | Z→C | 0x4fe6 | u32 revision, u32 record count, then each u32 spell ID and 1261 B spell definition. Refreshes lookups and per-spell checksums for the current server connection. |
+| Sacrifice | both | 0x1821 | u32 caster, u32 target, u32 confirmation. The offer has confirmation 0. The target's reply sends caster 0 and confirmation 1 for accept or 0 for decline. |
+| Alternate pool totals | Z→C | 0x14b8 / 0x0698 / 0x7eb5 | u16 spawn, i32 current, i32 maximum for HP, mana and endurance respectively. |
+| Alternate pool percentages | Z→C | 0x7314 / 0x5f5e / 0x4a78 | u16 spawn, i8 percentage for HP, mana and endurance respectively. Updates remote gauges while preserving the player's absolute pools. |
+| Current HP | Z→C | 0x0f83 | u32 spawn, i32 current HP. Keeps the previously reported maximum. |
+| Current mana / endurance | Z→C | 0x31af / 0x133e | u32 unused, u32 current. Changes the player's pool without ending casting. |
+| Regeneration divisors | Z→C | 0x465b | Three i32 values for HP, mana and endurance. Override the current zone's fast-regeneration divisors. Zero disables the corresponding floor. |
+| Berserk state | Z→C | 0x551d / 0x6dbc | Sets or clears the player's berserk flag. |
+| Skill reuse remaining | Z→C | 0x728a | u32 skill, u32 remaining seconds. Zero clears the reuse timer. Shared combat skill slots stay linked. |
+| Sense Trap direction | Z→C | 0x04d6 | f32 y, f32 x. Turns the player toward the trap and reports the direction. |
+| Trap or lock success | Z→C | 0x02c6 | u32 skill ID. 17 reports trap disarm success and 35 reports lock picking success. |
+| Feign Death result | Z→C | 0x52fa | u32 actor, u32 opponent, u8 slain, optional padding. Reports the result and stops automatic attacks for the local actor. |
 
 1. Spell landing text. On itself: CastOnYou; with damage, "%1 You have been healed for %2 points." (4600/4601, negative damage) or "%1  You have taken %2 points of damage." (12203/12204). On others: "<name><CastOnAnother>".
 2. Buff. SpellBuff (88 B): u8 effect type, u8 level, u8, u8, f32 bard modifier, u32 spell, u32 duration tics, u32 caster, u32 num hits, f32 y, x, z, u32, i32 slot data[12]. Z→C fade 1 removes the slot (sent twice, the second with spell 0xffffffff); 2 refreshes it. RoF2 copies the whole `slot_data`; Hailstone keeps its local counters only on fade 2 + same spell + all `slot_data` zero (EQEmu always sends zeros), else overwrites.
@@ -1715,19 +1744,36 @@ The record, in order:
 1. cstr name; u32 spawn id; u8 level; f32 melee radius (size − 0.7); u8 type (0 PC, 1 NPC, 2/3 corpse).
 2. u32 bitfield: gender:2, pet, afk, anon:2, gm, sneak, lfg, betabuffed, invis:12 at 10, linkdead 22, showhelm 23, unknown 24, trader 25, animation-on-pop 26, targetable 27, targetable-with-hotkey 28, showname 29, idle-off 30, click-through 31.
 3. u8 OtherData: bit0 buyer, bit1 offline mode (EQEmu never sets it), bit2 LDoN chest/interactive, bit4 title follows, bit5 suffix follows; destructibles 0xe1.
-4. f32 −1; u32 0.
+4. f32 emitter radius (negative uses the authored shape); u32 0.
 5. [interactive: 3 cstr, u32 appearance, u32 animation, 10×u32 sounds, u8 collidable, u32 type].
 6. u8 property count + count×u32 (EQEmu: 1, body type; 0 for destructibles).
 7. u8 HP %; 6×u8 hair colour, beard colour, eye 1, eye 2, hair style, beard; 3×u32 drakkin heritage, tattoo, details.
 8. u8 texture type (equip_chest2), u8 0, u8 0, u8 helm; f32 size; u8 face; f32 walk; f32 run; u32 race; u8 holding; u32 deity.
 9. u32 guild id, u32 guild rank (NPC: 0xffffffff, 0).
 10. u8 class, pvp, stand state, light, fly mode; cstr last name; u32 AA title; u8 guild show; u8 temp pet; u32 pet owner; u8 FindBits.
-11. u32 player state, npc tint, primary tint, secondary tint; 2×u32 0xffffffff.
+11. u32 player state, npc tint, primary tint, secondary tint; 2×i32 weapon animation columns (`-1` uses the default).
 12. Equipment: PC or PC-model race (≤12, 128, 130, 330, 522) → 9×u32 tints + 9×{5 u32 texture}, else 3×{5 u32} (slot 0 zero, primary, secondary).
 13. Position, 5 dwords: [0] y:19 at 12; [1] Δx:13 at 0, Δheading:10 at 13; [2] Δy:13 at 0, z:19 at 13; [3] x:19 at 0, animation:10 at 19; [4] heading:12 at 0, Δz:13 at 12.
 14. [title cstr]; [suffix cstr].
 15. 2×u32; u8 mercenary; cstr "0000000000000000"; 2×u32 0xffffffff.
 16. 29 zero bytes, which the client reads as u8 always-show-aura, u32 physics effect count (+16 B each), 6×u32 spawn status.
+
+### Spawn presentation updates
+
+| Opcode | Payload | Effect |
+|---|---|---|
+| `0x63EB`, `0x4765` | One or a sequence of `{u32 spawn, u32 spell}` records | Play a spell visual at the actor. The requested fourth stage uses the installed impact stage, since effect records provide three stages. |
+| `0x19AA` | `u32 spawn`, `f32 radius` | Replace the actor's emitter radius. A negative value restores the authored dimensions and count. |
+| `0x4477`, `0x44CB`, `0x7B84`, `0x4759`, `0x66DD` | `u32 spawn`, `u8 enabled`, optional padding through 8 bytes | Independently set click-through, cycle targeting, name visibility, looking for group, or fidget suppression. |
+| `0x67FC` | `u32 spawn` | Mark the actor as pending removal and remove it from Find and target selection. |
+| `0x70EB` | NUL-terminated spawn name, up to 64 bytes including the NUL | Remove the uniquely named non-local spawn using the ordinary removal path. |
+| `0x34A7` | `u32 spawn`, `u32 hand index`, `i32 column` | Set a hand's weapon animation column, with `-1` restoring the default. |
+| `0x74EC` | `u32 spawn`, `u32 primary flag` (low byte), `i32 model` | Update the held model for the selected hand. Nonpositive models clear its visual. |
+| `0xB52F` | `u32 spawn`, `u32 body`, `u32 head` | Set the actor's body and head appearance. |
+| `0x60EF` | `u32 spawn`, `u32 milliseconds` | Enable the actor's timed exertion sound for the given duration. Zero clears the timer. |
+| `0x2AD4` / `0x317B` | `u32 spell`, `u8 skill`, `u8 item type`, `u8 range`, optional padding / `u32 milliseconds` | Play the local animation and return the ranged release delay. Melee returns zero and a missing ranged clip returns 1500 ms. |
+
+The reserved body/head spawn ID `0xFFFFDC19` belongs to the zone heartbeat exchange.
 
 ### PlayerProfile (ENCODE(OP_PlayerProfile))
 
@@ -1855,6 +1901,17 @@ Vitality `0x2cc6` is 28 bytes: normal u64, normal cap u64, AA u32, unused u32, A
 - No XP or vitality arithmetic is done locally.
 
 Fellowship chat uses channel 21 and colour 342.
+
+### Directed motion and vehicle travel
+
+| Direction and wire value | Layout and handling |
+| --- | --- |
+| Z→C `0x2c01` | A u32 spawn ID marks the matching actor as flung. The current movement supplies its initial velocity. |
+| Z→C `0x7fff`, `0x6f80` | u32 collision flag, i32 travel milliseconds, two flag bytes, two padding bytes, f32 vertical speed and f32 y/x/z destination. `0x7fff` adds a u32 spawn ID at 28. The local form uses the player's actor. Unreachable destinations leave the actor where it was. The local collision and landing path reports actual contact. |
+| Z→C `0x7900`, `0x5688` | u32 spell, caster, effect, signed magnitude and u32 target spawn. The first three fields identify an effect on the target. Apply adds or replaces it and remove erases it. Gravity effects contribute a bounded displacement derived from the caster and target positions. |
+| C→Z `0x4211`, `0x7617` | The name of a controllable boat in a 64-byte field on deck contact, and an empty packet on leaving that boat. Helm control uses its existing grant and release exchange. |
+| Z→C `0x650e` | 88 bytes. The first 64 bytes hold the vehicle transfer name. At 64 are u16 zone and instance, followed by f32 y/x/z/heading and a keep-position byte. That mode requires the matching previous transfer name. A new destination uses the regular zone request and response. |
+| Z→C `0x7776` | Rejection clears the outstanding vehicle transfer and returns control to the current zone. |
 
 ## 5. Notes
 

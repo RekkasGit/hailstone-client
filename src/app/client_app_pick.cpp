@@ -26,7 +26,7 @@ bool ClientApp::plate_input_blocked(bool ignore_right_button) const {
 }
 
 bool ClientApp::nameplate_spawn_clickable(const game::Spawn& spawn) const {
-    if (!conn_ || spawn.id == 0) return false;
+    if (!conn_ || spawn.id == 0 || spawn.removal_pending) return false;
     game::MaskSpawn mask;
     mask.type = spawn.is_corpse ? 2 : spawn.is_npc ? 1 : 0;
     mask.click_through = spawn.click_through;
@@ -216,6 +216,7 @@ ClientApp::PickTarget ClientApp::pick_at(float x, float y, std::uint32_t require
     const auto see_invisible = viewer_see_invisible_rank();
     for (std::uint32_t id : ids) {
         const game::Spawn& s = world.spawns.at(id);
+        if (s.removal_pending) continue;
         game::MaskSpawn ms;
         ms.type = s.is_corpse ? 2 : (s.is_npc ? 1 : 0);
         ms.click_through = s.click_through;

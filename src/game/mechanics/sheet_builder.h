@@ -5,6 +5,7 @@
 // status. Fields the client has no source for yet keep the sheet's defaults
 // (see docs/mechanics.md "Inputs").
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -40,6 +41,8 @@ struct LiveState {
     bool fast_regen_resting = false;   // PcZoneClient_IsRestingForFastRegen (OP_RestState and the buffs)
     bool attacking = false;            // auto attack on
     bool running = false;              // moving at run speed
+    bool berserk = false;
+    std::optional<std::array<std::int32_t, 3>> regen_divisors;
     std::optional<std::int32_t> drunkenness; // current PcBase value; unset uses the received profile
     std::int32_t owner_status = 0;     // CharacterBase status (3: unconscious), used by bleeding HP regen
     std::uint32_t player_id = 0;       // own spawn id (caster checks)

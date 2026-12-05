@@ -38,6 +38,7 @@
 #include "game/mechanics/tables.h"
 #include "game/mechanics/vehicle.h"
 #include "net/chat_server.h"
+#include "net/ability_packets.h"
 #include "plugin/hooks.h"
 #include "net/opcodes.h"
 #include "net/packet_io.h"
@@ -157,7 +158,13 @@ void GameConnection::reload_game_files() {
     auto table = std::make_shared<game::SpellTable>();
     if (!table->load(game_)) log::warn("spells_us.txt not found; spell names and rules are unavailable");
     invalidate_character();
-    spell_table_ = std::move(table);
+    if (spell_table_ != file_spell_table_) {
+        file_spell_table_ = std::make_shared<game::SpellTable>(*table);
+        table->copy_definitions_from(*spell_table_);
+        spell_table_ = std::move(table);
+    } else {
+        spell_table_ = file_spell_table_ = std::move(table);
+    }
     if (spell_id_limit_ > game::kRof2StockMaxSpellId && !spell_data_ready())
         log::warn("Reloaded spells_us.txt does not support the current zone's spell ID limit {}", spell_id_limit_);
     // SetHeights' data: racedata.txt's default heights and moddat.ini's ROffsets (game/spawn_heights.h).
@@ -198,6 +205,7 @@ void GameConnection::select_zone_spell_limit() {
 }
 
 void GameConnection::fail(std::string message) {
+    reset_server_movement();
     close_server_management();
     close_evolving_transfer();
     reset_fellowship();
@@ -348,6 +356,12 @@ std::vector<GameConnection::ZoneClientMessage> GameConnection::take_zone_client_
 }
 
 void GameConnection::start(const WorldTicket& ticket) {
+    spell_table_ = file_spell_table_;
+    regen_divisors_.reset();
+    pstatus_.berserk = false;
+    cancel_local_fling();
+    reset_vehicle_session();
+    vehicle_transfer_name_.clear();
     service_endpoint_text_ = {};
     reset_identity_for_character();
     server_feature_rules_ = false;
@@ -627,6 +641,7 @@ void GameConnection::update() {
     }
     if (zone_change_pending_ && Clock::now() - zone_change_sent_ > kZoneChangeAnswerWait) {
         zone_change_pending_ = false;
+        vehicle_transfer_pending_ = false;
         chat(ChatEvent::Kind::System, "The zone change request timed out.");
     }
 
@@ -1160,6 +1175,7 @@ void GameConnection::handle_world(const AppPacket& p) {
         target_of_target_ = 0;
         weather_messages_.clear(); // unconsumed weather from the departing zone session
         own_spawn_seen_ = weather_seen_ = client_spawn_requested_ = zone_ready_ = false;
+        reset_server_movement();
         instrument_published_ = false;
         // The new local EQPlayer (its constructor @0x596ac0): Send_OP_FloatListThing(1) for it, then the samples
         // are forgotten. MoveToZone sent the last zone's already; here they are only forgotten.
@@ -1189,6 +1205,8 @@ void GameConnection::handle_world(const AppPacket& p) {
         stun_state_ = false;
         // The helm goes with the zone: the new zone may reuse the boat's id for another vehicle, which must smooth.
         controlled_boat_ = standing_on_ = world_.driven_id = 0;
+        reset_vehicle_session();
+        cancel_local_fling();
         spell_book_open_ = false; // MoveToZone closes the book
         respawn_.reset();
         clear_hover_rez();
@@ -1212,6 +1230,7 @@ void GameConnection::handle_world(const AppPacket& p) {
         effect_packets_.clear();
         // Cues not yet taken name the old zone's spawn ids, which the new zone reuses for others.
         effect_cues_.clear();
+        local_animation_offers_.clear();
         level_effect_cues_.clear();
         // The same for the sound cues tied to a spawn or a place in the old zone (a hit, a cast, a door). A 2D
         // wave, the level-up sound and the new-mail sound name neither and would have played already in the
@@ -1466,6 +1485,176 @@ void GameConnection::set_spawn_motion(game::Spawn& s, const Motion& m) {
     s.update_time = steady_seconds();
 }
 
+void GameConnection::apply_spawn_position_update(const SpawnPositionUpdate& update) {
+    rider_update(update.spawn_id, update.motion);
+    core::ui_revision::bump(core::ui_revision::Source::SpawnMotion);
+    if (update.spawn_id != 0 && (update.spawn_id == world_.player_id || update.spawn_id == world_.target_id))
+        core::ui_revision::bump(core::ui_revision::Source::Motion);
+}
+
+namespace {
+
+bool valid_server_position(const glm::vec3& position) {
+    return std::abs(position.x) <= 1.0e7f && std::abs(position.y) <= 1.0e7f && std::abs(position.z) <= 1.0e7f;
+}
+
+void snap_spawn_pose(game::Spawn& spawn, const glm::vec3& position, float heading) {
+    spawn.position = spawn.display_position = position;
+    spawn.heading = spawn.display_heading = heading;
+    spawn.velocity = spawn.display_error = glm::vec3(0.0f);
+    spawn.fling.reset();
+    spawn.display_correction_velocity = glm::vec2(0.0f);
+    spawn.speed_run = spawn.speed_heading = spawn.display_heading_error = 0.0f;
+    spawn.animate_position_correction = false;
+    spawn.display_valid = true;
+    spawn.update_position = position;
+    spawn.update_time = steady_seconds();
+    spawn.on_vehicle = 0;
+    spawn.vehicle_checked = -1.0;
+}
+
+} // namespace
+
+void GameConnection::reset_server_movement() {
+    if (server_frozen_ && pstatus_.stand_state == kStandFreeze) {
+        pstatus_.stand_state = kStandStanding;
+        if (auto me = world_.spawns.find(world_.player_id); me != world_.spawns.end())
+            me->second.stand_state = kStandStanding;
+    }
+    server_frozen_ = false;
+    underworld_state_ = UnderworldState::Above;
+    server_motion_correction_.reset();
+}
+
+void GameConnection::apply_server_heading(float heading) {
+    if (!in_zone_before_exit() || zone_change_pending_ || pstatus_.dead || !std::isfinite(heading)) return;
+    auto me = world_.spawns.find(world_.player_id);
+    if (me == world_.spawns.end()) return;
+    heading_ = me->second.heading = me->second.display_heading = game::wrap_heading(heading);
+    if (!server_motion_correction_) server_motion_correction_.emplace();
+    server_motion_correction_->heading = heading_;
+    motion_dirty_ = true;
+    core::ui_revision::bump(core::ui_revision::Source::Motion);
+}
+
+void GameConnection::apply_server_position(const glm::vec3& position, std::optional<float> heading,
+                                           bool settle_on_ground) {
+    if (!valid_server_position(position) || pstatus_.dead) return;
+    auto me = world_.spawns.find(world_.player_id);
+    if (me == world_.spawns.end()) return;
+    cancel_local_fling();
+    if (heading) heading_ = game::wrap_heading(*heading);
+    snap_spawn_pose(me->second, position, heading_);
+    if (const auto mount = world_.spawns.find(me->second.mount_id); mount != world_.spawns.end())
+        snap_spawn_pose(mount->second, position, heading_);
+    position_ = position;
+    velocity_ = glm::vec3(0.0f);
+    speed_run_ = 0.0f;
+    moving_ = false;
+    motion_known_ = motion_dirty_ = true;
+    waiting_for_port_ = false;
+    standing_on_ = 0;
+    underworld_state_ = UnderworldState::Above;
+    ++speed_stops_;
+    ++turn_stops_;
+    if (!server_motion_correction_) server_motion_correction_.emplace();
+    server_motion_correction_->position = position;
+    if (heading) server_motion_correction_->heading = heading_;
+    server_motion_correction_->settle_on_ground = settle_on_ground;
+    core::ui_revision::bump(core::ui_revision::Source::Motion);
+    core::ui_revision::bump(core::ui_revision::Source::SpawnMotion);
+}
+
+void GameConnection::set_server_control_frozen(bool frozen) {
+    auto me = world_.spawns.find(world_.player_id);
+    if (me == world_.spawns.end() || pstatus_.dead) return;
+    if (frozen && !server_frozen_) {
+        cancel_local_fling();
+        send_position_history(true);
+        me->second.speed_run = me->second.speed_heading = 0.0f;
+        me->second.velocity.x = me->second.velocity.y = 0.0f;
+        velocity_.x = velocity_.y = 0.0f;
+        speed_run_ = 0.0f;
+        moving_ = false;
+        ++speed_stops_;
+        ++turn_stops_;
+    }
+    server_frozen_ = frozen;
+    pstatus_.stand_state = me->second.stand_state = frozen ? kStandFreeze : kStandStanding;
+    core::ui_revision::bump_game();
+}
+
+bool GameConnection::handle_movement_packet(const AppPacket& p) {
+    if (p.opcode == kOpSpawnPositionBatch) {
+        if (auto updates = decode_spawn_position_batch(p)) {
+            for (const auto& update : *updates) apply_spawn_position_update(update);
+        }
+        return true;
+    }
+    const bool active = in_zone_before_exit() && !zone_change_pending_;
+    switch (p.opcode) {
+    case kOpSpawnPositionReset: {
+        const auto reset = decode_spawn_position_reset(p);
+        if (!reset || !active || reset->spawn_id == 0) return true;
+        if (reset->spawn_id == world_.player_id || reset->spawn_id == mount_id()) {
+            apply_server_position(reset->position, std::nullopt, false);
+        } else if (auto spawn = world_.spawns.find(reset->spawn_id); spawn != world_.spawns.end()) {
+            snap_spawn_pose(spawn->second, reset->position, spawn->second.heading);
+            core::ui_revision::bump(core::ui_revision::Source::SpawnMotion);
+            if (reset->spawn_id == world_.target_id) core::ui_revision::bump(core::ui_revision::Source::Motion);
+        }
+        return true;
+    }
+    case kOpRubberbandPlayer: {
+        const auto correction = decode_rubberband_player(p);
+        if (!correction || !active) return true;
+        glm::vec3 position = correction->position;
+        float heading = game::wrap_heading(correction->heading);
+        if (correction->vehicle_id) {
+            const auto vehicle = world_.spawns.find(correction->vehicle_id);
+            if (vehicle == world_.spawns.end()) return true;
+            const auto pose = game::drawn_pose(vehicle->second);
+            game::mechanics::VehicleBody body{position.x, position.y, position.z, 0.0f, 0.0f, 0.0f, heading};
+            game::mechanics::vehicle_to_world({pose.position.x, pose.position.y, pose.position.z, pose.heading, 0.0f},
+                                              body);
+            position = {body.x, body.y, body.z};
+            heading = body.heading;
+        }
+        if (valid_server_position(position) && world_.player() && !pstatus_.dead) {
+            apply_server_position(position, std::trunc(heading), false);
+            standing_on_ = correction->vehicle_id;
+        }
+        return true;
+    }
+    case kOpRestoreLocalPosition:
+        if (active && new_zone_ && !pstatus_.dead) {
+            const glm::vec3 safe{new_zone_->safe_y, new_zone_->safe_x, new_zone_->safe_z};
+            apply_server_position(safe, std::nullopt, true);
+        }
+        return true;
+    case kOpFreezePlayer:
+    case kOpHoldPlayerFrozen:
+    case kOpUnfreezePlayer:
+    case kOpUnfreezePlayerAlternate:
+        if (active) {
+            const auto name = decode_player_control_name(p);
+            const auto* me = world_.player();
+            if (name && me && *name == me->name)
+                set_server_control_frozen(p.opcode == kOpFreezePlayer || p.opcode == kOpHoldPlayerFrozen);
+        }
+        return true;
+    case kOpPlayerControlRestored:
+        if (active && world_.player() && !pstatus_.dead) {
+            set_server_control_frozen(false);
+            if (strings_.has(1394)) system(1394, {}, 4);
+            else chat(ChatEvent::Kind::System, "You have control of yourself again.", 0, 4);
+        }
+        return true;
+    default:
+        return false;
+    }
+}
+
 void GameConnection::smooth(float dt, const game::WorldState::FloorFn& floor,
                             const game::WorldState::ActorModelFn& actor_model,
                             const game::WorldState::RegionFn& region,
@@ -1475,7 +1664,7 @@ void GameConnection::smooth(float dt, const game::WorldState::FloorFn& floor,
                             bool ground_floor_includes_zone) {
     mount_up(world_.make_actors(actor_model));
     world_.smooth(dt, steady_seconds(), floor, region, vehicle_under, ground_floor, collision,
-                  ground_floor_includes_zone);
+                  ground_floor_includes_zone, [this](std::uint32_t id) { return physics_effect_offset(id); });
 }
 
 void GameConnection::smooth_vehicles(float dt) { world_.smooth_vehicles(dt, steady_seconds()); }
@@ -1515,6 +1704,13 @@ void GameConnection::apply_spawn(const Spawn& s) {
     out.heights.height = s.size;
     out.actor_made = false;
     out.physics_step_ms.reset();
+    out.fling.reset();
+    if (out.id == world_.player_id) cancel_local_fling();
+    out.physics_effects.clear();
+    out.physics_effect_offset = glm::vec3(0.0f);
+    for (const auto& effect : s.physics_effects) {
+        out.physics_effects.push_back({effect[0], effect[1], effect[2], static_cast<std::int32_t>(effect[3])});
+    }
     out.form_mount_id = 0;
     world_.set_heights(out);
     out.melee_radius = s.melee_radius;
@@ -1530,6 +1726,11 @@ void GameConnection::apply_spawn(const Spawn& s) {
     out.cyclable = s.targetable_with_hotkey;
     out.show_name = s.show_name;
     out.click_through = (s.bitfield >> 31) != 0;
+    out.removal_pending = false;
+    out.suppress_fidgets = (s.bitfield & (1u << 30)) != 0;
+    out.particle_radius = std::isfinite(s.emitter_scaling_radius) ? s.emitter_scaling_radius : -1.0f;
+    out.weapon_animation_columns = s.weapon_animation_columns;
+    out.animation_sound_until_ms = 0;
     out.mercenary = s.is_mercenary != 0;
     out.body_type = s.body_type;
     out.properties = s.properties;
@@ -1861,9 +2062,154 @@ std::optional<TimeOfDay> GameConnection::current_time_of_day() const {
     return advance_time_of_day(*time_, static_cast<std::uint32_t>(seconds));
 }
 
+void GameConnection::remove_zone_spawn(std::uint32_t id, bool decayed) {
+    if (findable_npcs_.erase(id)) ++findable_npcs_revision_;
+    duel_spawn_removed(id, decayed);
+    if (trade_ && trade_->partner_id == id) trade_cancel();
+    spawn_leaving(id);
+    forget_leadership_spawn(id);
+    group_.mana_percent.erase(id);
+    group_.endurance_percent.erase(id);
+    forget_group_vital(id);
+    spells_.others.erase(id);
+    cast_stage_shown_.erase(id);
+    if (spells_.target_buffs_entity == id) {
+        spells_.target_buffs_entity = 0;
+        spells_.target_buffs.clear();
+    }
+    if (aggro_.target_id == id) aggro_.received = {};
+    if (world_.spawns.erase(id)) ++world_.spawn_set_serial;
+    forget_pet_spawn(id);
+    if (world_.target_id == id) {
+        if (attack_until_xtarget_clear_ && auto_attack_ && xtarget_holds_spawn(id)) attack_held_for_xtarget_ = true;
+        else set_auto_attack(false);
+        world_.target_id = 0;
+        auto_target_xtarget_due_ = true;
+    }
+    forget_auto_target_attacker(id);
+}
+
+bool GameConnection::handle_spawn_presentation(const AppPacket& p) {
+    const auto find = [&](std::uint32_t id) -> game::Spawn* {
+        auto it = world_.spawns.find(id);
+        return it == world_.spawns.end() ? nullptr : &it->second;
+    };
+    switch (p.opcode) {
+    case kOpSpawnSpellVisual:
+    case kOpSpawnSpellVisualBatch:
+        if (auto visuals = decode_spawn_spell_visuals(p)) {
+            for (const auto& visual : *visuals) {
+                if (effect_cues_.size() >= 1024) break;
+                const auto* at = find(visual.spawn_id);
+                if (!at || !spell_table_->get(visual.spell_id)) continue;
+                // Installed effect records end at the impact stage. Use that stage for direct spell visuals.
+                SpellEffectCue cue{2, at->id, at->id, visual.spell_id, 0, at->id};
+                cue.spawn_visual_incarnation = at->incarnation;
+                effect_cues_.push_back(cue);
+            }
+        }
+        return true;
+    case kOpSpawnClickThrough:
+    case kOpSpawnTargetCycle:
+    case kOpSpawnNameVisible:
+    case kOpSpawnLookingForGroup:
+    case kOpSpawnFidgetControl:
+        if (auto v = decode_spawn_flag_update(p)) {
+            if (auto* at = find(v->spawn_id)) {
+                if (p.opcode == kOpSpawnClickThrough && at->click_through != v->enabled) {
+                    at->click_through = v->enabled;
+                    ++world_.spawn_set_serial;
+                }
+                if (p.opcode == kOpSpawnTargetCycle) at->cyclable = v->enabled;
+                if (p.opcode == kOpSpawnNameVisible) at->show_name = v->enabled;
+                if (p.opcode == kOpSpawnLookingForGroup) {
+                    at->lfg = v->enabled;
+                    if (at->id == world_.player_id) social_.lfg = v->enabled;
+                }
+                if (p.opcode == kOpSpawnFidgetControl) at->suppress_fidgets = v->enabled;
+                if (p.opcode != kOpSpawnFidgetControl) core::ui_revision::bump(core::ui_revision::Source::Game);
+            }
+        }
+        return true;
+    case kOpSpawnRemovalPending:
+        if (auto id = decode_pending_spawn_removal(p); id && *id != world_.player_id) {
+            if (auto* at = find(*id); at && !at->removal_pending) {
+                at->removal_pending = true;
+                ++world_.spawn_set_serial;
+            }
+            if (findable_npcs_.erase(*id)) ++findable_npcs_revision_;
+        }
+        return true;
+    case kOpSpawnRemoveByName:
+        if (auto name = decode_remove_spawn_name(p)) {
+            std::optional<std::uint32_t> match;
+            for (const auto& [id, at] : world_.spawns) {
+                if (!iequals(at.name, *name)) continue;
+                if (match || id == world_.player_id) return true;
+                match = id;
+            }
+            if (match) remove_zone_spawn(*match, false);
+        }
+        return true;
+    case kOpSpawnParticleRadius:
+        if (auto v = decode_spawn_radius_update(p))
+            if (auto* at = find(v->spawn_id)) at->particle_radius = v->radius;
+        return true;
+    case kOpSpawnAnimationTimer:
+        if (auto v = decode_spawn_value_update(p))
+            if (auto* at = find(v->spawn_id))
+                at->animation_sound_until_ms = v->value ? now_ms() + v->value : 0;
+        return true;
+    case kOpSpawnWeaponModel:
+    case kOpSpawnBodyHead:
+    case kOpSpawnWeaponAnimationColumn:
+        if (auto v = decode_spawn_appearance_values(p)) {
+            // The reserved body/head marker belongs to the zone heartbeat exchange.
+            if (p.opcode == kOpSpawnBodyHead && v->spawn_id == 0xffffdc19u) return true;
+            if (auto* at = find(v->spawn_id)) {
+                auto& a = at->appearance;
+                if (p.opcode == kOpSpawnWeaponModel) {
+                    const auto slot = (v->first & 0xffu) != 0 ? game::kSlotPrimary : game::kSlotSecondary;
+                    a.material[slot] = static_cast<std::int32_t>(v->second) > 0 ? v->second : 0;
+                } else if (p.opcode == kOpSpawnWeaponAnimationColumn) {
+                    if (v->first < at->weapon_animation_columns.size() && (v->second < 6 || v->second == 0xffffffffu))
+                        at->weapon_animation_columns[v->first] = static_cast<std::int32_t>(v->second);
+                } else if (game::is_pc_model_race(at->race)) {
+                    a.texture = game::kNoTexture;
+                    game::apply_wear_change(a, game::kSlotHead, v->second, 0, 0);
+                    for (std::uint8_t slot = game::kSlotChest; slot <= game::kSlotFeet; ++slot)
+                        game::apply_wear_change(a, slot, v->first, 0, 0);
+                } else if (v->first <= 30 && v->second <= 30) {
+                    a.texture = static_cast<std::uint8_t>(v->first);
+                    a.helm = static_cast<std::uint8_t>(v->second);
+                }
+                if (at->id == world_.player_id) core::ui_revision::bump(core::ui_revision::Source::Game);
+            }
+        }
+        return true;
+    case kOpLocalAnimation:
+        if (in_zone_before_exit() && !zone_change_pending_) {
+            if (auto cmd = decode_local_animation_command(p)) {
+                if (auto* local = find(world_.player_id); local && local_animation_offers_.size() < 64)
+                    local_animation_offers_.push_back({*cmd, local->incarnation});
+            }
+        }
+        return true;
+    default: return false;
+    }
+}
+
+void GameConnection::answer_local_animation(const LocalAnimationOffer& offer, std::uint32_t duration_ms) {
+    if (!in_zone_before_exit() || zone_change_pending_) return;
+    const auto* local = world_.player();
+    if (local && local->incarnation == offer.incarnation) send_zone(encode_local_animation_duration(duration_ms));
+}
+
 void GameConnection::handle_zone(const AppPacket& p) {
     if (options_.zone_packet_tap) options_.zone_packet_tap(p);
     if (handle_zone_session_control(p)) return;
+    if (handle_movement_packet(p)) return;
+    if (handle_alternate_combat(p) || handle_spell_updates(p)) return;
     if (handle_identity_packet(p, false) || handle_race_change_packet(p)) return;
     if (p.opcode == kOpHsGroupVitals) {
         handle_group_vitals(p);
@@ -1885,11 +2231,14 @@ void GameConnection::handle_zone(const AppPacket& p) {
     if (handle_merc(p)) return;
     if (handle_name_change(p)) return; // net/game_connection_names.cpp
     if (handle_spawn_rename(p)) return; // net/game_connection_rename.cpp
+    if (handle_spawn_presentation(p)) return;
     if (handle_group_search(p)) return; // the group finder's replies (net/game_connection_group_search.cpp)
     if (handle_marketplace(p)) return;  // the marketplace's packets (net/game_connection_marketplace.cpp)
     if (handle_rewards(p)) return; // the two stock Select Reward managers
     if (handle_achievements(p)) return;
     if (handle_real_estate(p)) return; // net/game_connection_real_estate.cpp
+    if (handle_vehicle_transfer(p)) return;
+    if (handle_directed_motion(p)) return;
     if (p.opcode == kOpHailstoneGuildReply) {
         if (auto g = decode_hailstone_guild(p)) handle_hailstone_guild(*g);
         else log::warn("a bad OP_HailstoneGuildReply ({} bytes) ignored", p.data.size());
@@ -2207,49 +2556,11 @@ void GameConnection::handle_zone(const AppPacket& p) {
     case Op::NPCMoveUpdate: {
         auto u = op == Op::NPCMoveUpdate ? decode_npc_move_update(p) : decode_spawn_position_update(p);
         if (!u) break;
-        rider_update(u->spawn_id, u->motion);
-        // What the HUD shows (core/ui_revision.h): any spawn's place (the minimap, a list's distances); the player's
-        // and its target's also the distances and ranges the windows show (the target's, a hot button's).
-        core::ui_revision::bump(core::ui_revision::Source::SpawnMotion);
-        if (u->spawn_id != 0 && (u->spawn_id == world_.player_id || u->spawn_id == world_.target_id))
-            core::ui_revision::bump(core::ui_revision::Source::Motion);
+        apply_spawn_position_update(*u);
         break;
     }
     case Op::DeleteSpawn:
-        if (auto id = decode_delete_spawn(p)) {
-            if (findable_npcs_.erase(*id)) ++findable_npcs_revision_;
-            duel_spawn_removed(*id, decode_delete_spawn_decayed(p).value_or(false));
-            // msgEQRmPlayer: the trade partner (pinstTradeTarget) leaving cancels and closes the trade
-            // (CTradeWnd_CancelAndClose, which sends OP_CancelTrade). EQEmu tells only the player who left.
-            if (trade_ && trade_->partner_id == *id) trade_cancel();
-            spawn_leaving(*id);
-            forget_leadership_spawn(*id);
-            // Observations belong to this actor's lifetime, not the numerical id a later actor may reuse.
-            group_.mana_percent.erase(*id);
-            group_.endurance_percent.erase(*id);
-            forget_group_vital(*id);
-            spells_.others.erase(*id);
-            cast_stage_shown_.erase(*id);
-            if (spells_.target_buffs_entity == *id) {
-                spells_.target_buffs_entity = 0;
-                spells_.target_buffs.clear();
-            }
-            if (aggro_.target_id == *id) aggro_.received = {};
-            if (world_.spawns.erase(*id)) ++world_.spawn_set_serial;
-            group_.mana_percent.erase(*id);
-            group_.endurance_percent.erase(*id);
-            forget_pet_spawn(*id);
-            // msgEQRmPlayer @0x4b8380: the target leaving stops auto attack and clears the target (no OP_TargetMouse).
-            // Hailstone, as after a death: attack_until_xtarget_clear keeps attacking while the extended target list
-            // has more, and auto_target_xtarget may pick another attacker.
-            if (world_.target_id == *id) {
-                if (attack_until_xtarget_clear_ && auto_attack_ && xtarget_holds_spawn(*id)) attack_held_for_xtarget_ = true;
-                else set_auto_attack(false);
-                world_.target_id = 0;
-                auto_target_xtarget_due_ = true;
-            }
-            forget_auto_target_attacker(*id);
-        }
+        if (auto id = decode_delete_spawn(p)) remove_zone_spawn(*id, decode_delete_spawn_decayed(p).value_or(false));
         break;
     case Op::SetBodyType:
         if (auto update = decode_set_body_type(p)) {
@@ -2922,6 +3233,7 @@ void GameConnection::handle_zone(const AppPacket& p) {
                 break;
             }
             zone_change_pending_ = false;
+            vehicle_transfer_pending_ = false;
             zone_change_retry_at_ = {};
             if (z->success == 1 && state_ == ConnectionState::Zoning) {
                 // A second answer (seen live after a zone-line request) must
@@ -3145,6 +3457,7 @@ void GameConnection::set_player_motion(const glm::vec3& position, float heading,
 void GameConnection::send_position(bool force, glm::vec3 position, bool reliable) {
     // A dead player's spawn is a corpse now; nothing to report until the re-zone.
     if (!zone_session_ || world_.player_id == 0 || pstatus_.dead) return;
+    if (server_motion_correction_ && server_motion_correction_->position) return;
     reconcile_eye_control();
     send_eye_position(force);
     const auto now = options_.session.clock ? options_.session.clock() : Clock::now();
@@ -3260,6 +3573,7 @@ void GameConnection::send_eye_position(bool force) {
 }
 
 void GameConnection::leave_zone_dropped() {
+    reset_server_movement();
     close_race_change();
     race_change_.pending = false;
     discard_questions([](const Confirmation& c) {
@@ -3288,6 +3602,7 @@ void GameConnection::leave_zone_dropped() {
 }
 
 void GameConnection::start_zone_change(const ZoneChange& request) {
+    vehicle_transfer_pending_ = false;
     if (respawn_ || respawn_spawn_pending_) {
         clear_hover_rez();
         discard_questions([](const Confirmation& c) { return c.id == kConfirmRezz; });
@@ -3326,6 +3641,13 @@ void GameConnection::simulate_link_loss() {
 }
 
 void GameConnection::disconnect() {
+    cancel_local_fling();
+    spell_table_ = file_spell_table_;
+    regen_divisors_.reset();
+    pstatus_.berserk = false;
+    reset_server_movement();
+    reset_vehicle_session();
+    vehicle_transfer_name_.clear();
     clear_chat_copy();
     reset_identity_for_character();
     close_server_management();
@@ -3582,6 +3904,7 @@ void GameConnection::report_hit(const game::HitLine& line, std::uint32_t source,
 }
 
 bool GameConnection::set_stand_state(std::uint32_t state, bool room_to_stand) {
+    if (server_frozen_) return false;
     // PlayerZoneClient::ChangePosition while camping: the camp is abandoned (12290).
     if (state_ == ConnectionState::Camping && static_cast<std::uint8_t>(state) != pstatus_.stand_state) cancel_camp(12290);
     if (state_ != ConnectionState::InZone || pstatus_.dead || world_.player_id == 0) return false;
@@ -3651,6 +3974,146 @@ void GameConnection::sit_toggle() {
 
 void GameConnection::set_sitting(bool sit) { set_stand_state(sit ? kStandSitting : kStandStanding); }
 
+bool GameConnection::handle_alternate_combat(const AppPacket& p) {
+    switch (p.opcode) {
+    case kOpSpawnCurrentHp:
+    case kOpHpTotals:
+    case kOpHpPercent:
+    case kOpManaTotals:
+    case kOpManaPercent:
+    case kOpPlayerManaValue:
+    case kOpEnduranceTotals:
+    case kOpEndurancePercent:
+    case kOpPlayerEnduranceValue: {
+        const auto v = decode_combat_vitals(p);
+        if (!v) return true;
+        const auto me = world_.player_id;
+        const auto id = v->form == VitalsForm::PlayerCurrent ? me : v->spawn_id;
+        if (id == 0) return true;
+        if (id == me) {
+            // The party percentages use a scale of 100 independently of the player's absolute pools.
+            if (v->form == VitalsForm::Percent) return true;
+            const bool totals = v->form == VitalsForm::Totals;
+            if (v->pool == ResourcePool::Hp) {
+                pstatus_.hp = v->current;
+                if (profile_) profile_->cur_hp = static_cast<std::uint32_t>(std::max<std::int64_t>(0, v->current));
+                if (totals) pstatus_.max_hp = v->maximum;
+                set_own_spawn_hp();
+            } else if (v->pool == ResourcePool::Mana) {
+                pstatus_.mana = static_cast<std::uint32_t>(std::max<std::int64_t>(0, v->current));
+                if (profile_) profile_->mana = pstatus_.mana;
+                if (totals) {
+                    pstatus_.max_mana = static_cast<std::uint32_t>(std::max<std::int64_t>(0, v->maximum));
+                    reported_max_mana_ = static_cast<std::int32_t>(pstatus_.max_mana);
+                }
+            } else {
+                pstatus_.endurance = static_cast<std::uint32_t>(std::max<std::int64_t>(0, v->current));
+                if (profile_) profile_->endurance = pstatus_.endurance;
+                if (totals) pstatus_.max_endurance = static_cast<std::uint32_t>(std::max<std::int64_t>(0, v->maximum));
+            }
+            invalidate_character();
+        } else if (auto it = world_.spawns.find(id); it != world_.spawns.end()) {
+            auto& actor = it->second;
+            if (v->pool == ResourcePool::Hp && v->form == VitalsForm::Totals)
+                actor.hp_maximum = v->maximum;
+            const auto maximum = v->form == VitalsForm::Totals ? v->maximum
+                : v->form == VitalsForm::SpawnCurrent && actor.hp_maximum > 0 ? actor.hp_maximum : 100;
+            const auto percent = maximum > 0 ? spawn_hp_percent(v->current, maximum) : std::uint8_t{0};
+            if (v->pool == ResourcePool::Hp) {
+                actor.hp_percent = percent;
+                actor.hp_known = maximum > 0;
+            } else if (v->pool == ResourcePool::Mana) {
+                if (maximum > 0) group_.mana_percent[id] = percent;
+                else group_.mana_percent.erase(id);
+            } else {
+                if (maximum > 0) group_.endurance_percent[id] = percent;
+                else group_.endurance_percent.erase(id);
+            }
+        }
+        return true;
+    }
+    case kOpRegenDivisors:
+        if (const auto divisors = decode_regen_divisors(p)) {
+            regen_divisors_ = *divisors;
+            invalidate_character();
+        }
+        return true;
+    case kOpSetBerserk:
+    case kOpClearBerserk:
+        if (world_.player()) {
+            pstatus_.berserk = p.opcode == kOpSetBerserk;
+            invalidate_character();
+        }
+        return true;
+    case kOpAbilityReuseTimer:
+        if (in_zone_before_exit() && decode_skill_reuse_update(p)) {
+            if (ability_packets_.size() >= 64) ability_packets_.pop_front();
+            ability_packets_.push_back(p);
+        }
+        return true;
+    case kOpSenseTrapDirection:
+        if (const auto v = decode_trap_direction(p); v && in_zone_before_exit()) {
+            if (const auto* player = world_.player()) {
+                apply_server_heading(static_cast<float>(
+                    game::mechanics::bearing(player->position.x, player->position.y, v->y, v->x)));
+                system(1369, {}, 0x10e);
+            }
+        }
+        return true;
+    case kOpTrapSkillSuccess:
+        if (const auto skill = decode_trap_skill_success(p); skill && in_zone_before_exit()) {
+            if (*skill == 35) system(1457, {}, 0x10e);
+            if (*skill == 17) system(1458, {}, 0x10e);
+        }
+        return true;
+    case kOpFeignResult: {
+        const auto result = decode_feign_result(p);
+        if (!result || !in_zone_before_exit()) return true;
+        const auto actor = world_.spawns.find(result->player);
+        if (actor == world_.spawns.end()) return true;
+        if (result->player == world_.player_id) {
+            set_auto_attack(false);
+            set_auto_fire(false);
+        }
+        const auto opponent = world_.spawns.find(result->opponent);
+        if (result->slain) {
+            if (opponent != world_.spawns.end())
+                system(12114, {actor->second.name, opponent->second.name}, 0x10e);
+        } else {
+            system(1456, {actor->second.name}, 0x10e);
+        }
+        return true;
+    }
+    case kOpSacrificeOffer: {
+        const auto offer = decode_sacrifice_offer(p);
+        if (!offer || !in_zone_before_exit() || zone_change_pending_ || pstatus_.dead ||
+            offer->target != world_.player_id)
+            return true;
+        const auto existing = [&](const Confirmation& c) {
+            return c.id == kConfirmSacrifice && c.data == offer->target && c.data2 == offer->caster;
+        };
+        if ((confirmation_ && existing(*confirmation_)) ||
+            std::any_of(confirm_queue_.begin(), confirm_queue_.end(), existing)) return true;
+        discard_questions([](const Confirmation& c) { return c.id == kConfirmSacrifice; });
+        const auto caster = world_.spawns.find(offer->caster);
+        const std::string name = caster == world_.spawns.end() ? "Someone" : caster->second.name;
+        Confirmation prompt;
+        prompt.id = kConfirmSacrifice;
+        prompt.text = strings_.has(9054) ? strings_.format(9054, std::array{name})
+            : std::format("{} offers to sacrifice you. Accepting will kill you and permanently cost experience. Accept?",
+                          name);
+        prompt.timeout_ms = 3600000;
+        prompt.plain_text = true;
+        prompt.data = offer->target;
+        prompt.data2 = offer->caster;
+        ask(std::move(prompt));
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
 void GameConnection::handle_combat(Op op, const AppPacket& p) {
     const std::uint32_t me = world_.player_id;
     auto spawn = [&](std::uint32_t id) -> game::Spawn* {
@@ -3669,9 +4132,12 @@ void GameConnection::handle_combat(Op op, const AppPacket& p) {
                 pstatus_.hp = static_cast<std::int32_t>(h->cur_hp);
                 pstatus_.max_hp = h->max_hp;
                 set_own_spawn_hp(); // the player's own: Cur_HP / Max_HP, the items' HP included (own_hp)
-            } else if (auto* s = spawn(id); s && h->max_hp > 0) {
-                s->hp_percent = spawn_hp_percent(std::int64_t{static_cast<std::int32_t>(h->cur_hp)}, h->max_hp);
-                s->hp_known = true;
+            } else if (auto* s = spawn(id)) {
+                s->hp_maximum = h->max_hp;
+                if (h->max_hp > 0) {
+                    s->hp_percent = spawn_hp_percent(std::int64_t{static_cast<std::int32_t>(h->cur_hp)}, h->max_hp);
+                    s->hp_known = true;
+                }
             }
         }
         break;
@@ -3788,7 +4254,8 @@ void GameConnection::handle_combat(Op op, const AppPacket& p) {
                 game::Spawn* s = spawn(id);
                 // PlayerZoneClient::ChangePosition: sitting while mounted does nothing; lying down (0x73) gets off
                 // the mount (and ends the local player's SPA 113).
-                if (!(s && want == kStandSitting && s->mount_id && s->stand_state != want)) {
+                if ((id != me || !server_frozen_) &&
+                    !(s && want == kStandSitting && s->mount_id && s->stand_state != want)) {
                     if (s && want == 0x73 && s->mount_id && s->stand_state != want) {
                         if (id == me) remove_mount_affect();
                         game::MountEvents ev;

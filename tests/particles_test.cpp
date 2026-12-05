@@ -151,6 +151,29 @@ TEST_CASE("CreateSpellEmitter: duration, density and capacity rules") {
     CHECK(ps.emitters().empty()); // duration and particles over
 }
 
+TEST_CASE("An actor emitter radius scales the shape and survives changes to density") {
+    std::vector<assets::EmitterDefinition> defs(2);
+    auto& d = defs[1];
+    d.duration = 1.0f;
+    d.lifetime = 1.0f;
+    d.initial_count = 32;
+    d.shape = 9;
+    d.shape_size.x = 2.0f;
+    game::ParticleSystem ps(defs);
+    game::SpellEmitterRequest request;
+    request.emitter = 1;
+    request.persistent = true;
+    request.shape_scale = 3.0f;
+    ps.create(request);
+    REQUIRE(ps.emitters().size() == 1);
+    CHECK(ps.emitters().front().counts.initial == 96);
+    ps.set_persistent_density(0.5f);
+    CHECK(ps.emitters().front().counts.initial == 48);
+    ps.update(0.01f, {});
+    REQUIRE_FALSE(ps.emitters().front().particles.empty());
+    CHECK(ps.emitters().front().particles.front().radius == doctest::Approx(6.0f));
+}
+
 TEST_CASE("CreateEmitter's counts for Burst of Flame's cast flame (spellsnew.edd 1468)") {
     assets::EmitterDefinition d; // flame: initial 10, 10 per tick at 25/s, lifetime 1.25 s
     d.initial_count = 10;

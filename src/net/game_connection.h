@@ -205,6 +205,7 @@ inline constexpr std::uint32_t kConfirmDecayCorpse = 0x10008;
 // /offlinemode's question with Options/OfflineModeConfirm on (CEverQuest's dialog 0x8f, eqstr 13345, 60 s); a yes
 // sends opcode 0x53d3 (ConfirmationDialog_HandleResponse @0x52ea0b).
 inline constexpr std::uint32_t kConfirmOfflineMode = 0x8f;
+inline constexpr std::uint32_t kConfirmSacrifice = 0x65;
 // The name changes (ConfirmationDialog_HandleResponse 0x7c, 0x8c, 0x8d; value the new name), a name change window's
 // Disable Reminder question (the window's own dialog 100; data the window, GameConnection::NameKind) and the
 // server's answer shown as dialog 0xb (OK only).
@@ -325,6 +326,12 @@ struct SpellEffectCue {
     // Hailstone: a cast stage the client adds for a spell that landed without an OP_BeginCast (an item, weapon or
     // augment proc; GameConnection::handle_spell). Not a cast the player is making: no held projectile for it.
     bool proc = false;
+    std::uint64_t spawn_visual_incarnation = 0; // direct visual cue for the observed actor
+};
+
+struct LocalAnimationOffer {
+    LocalAnimationCommand command;
+    std::uint64_t incarnation = 0;
 };
 
 // An effect the server plays by number (a spellsnew.eff index, not a spell): OP_SpellEffect's add and remove
@@ -352,6 +359,7 @@ struct PlayerStatus {
     std::uint8_t stand_state = 100; // 100 standing, 110 sitting (SpawnAppearance animation)
     std::int8_t owner_status = 0; // CharacterBase status: active 0, unconscious 3, dead 4
     bool dead = false;              // own OP_Death seen; cleared by the next zone-in
+    bool berserk = false;
 };
 
 struct ConnectionOptions {
@@ -399,7 +407,7 @@ public:
     game::WorldState& world_for_test() { invalidate_character(); return world_; }
     void set_spell_table_for_test(std::shared_ptr<const game::SpellTable> t) {
         invalidate_character();
-        spell_table_ = std::move(t);
+        spell_table_ = file_spell_table_ = std::move(t);
     }
     // The MQ TLOs' shared character (with_cached_character) is built again on its next read: the state it was built
     // from changed outside update() without a packet sent.
@@ -486,6 +494,12 @@ public:
 
     // ---- in zone ----
     const game::WorldState& world() const { return world_; }
+    std::optional<game::FlingMotion> take_local_fling() {
+        if (!in_zone_before_exit() || zone_change_pending_) local_fling_motion_.reset();
+        return std::exchange(local_fling_motion_, {});
+    }
+    void cancel_local_fling() { local_fling_motion_.reset(); }
+    glm::vec3 physics_effect_offset(std::uint32_t spawn_id) const;
     // Eases spawns' display positions toward their latest positions (call every frame).
     // `actor_model`: CreatePlayerActor's height fix-up for the spawns whose actor can be made (WorldState::make_actors).
     void smooth(float dt, const game::WorldState::FloorFn& floor = {},
@@ -599,6 +613,8 @@ public:
     // The spell effect stages queued since the last call, in order (cast stages from OP_BeginCast and procs, impact
     // stages from OP_Action 231); a zone change drops those not yet taken.
     std::vector<SpellEffectCue> take_spell_effect_cues() { return std::exchange(effect_cues_, {}); }
+    std::vector<LocalAnimationOffer> take_local_animation_offers() { return std::exchange(local_animation_offers_, {}); }
+    void answer_local_animation(const LocalAnimationOffer& offer, std::uint32_t duration_ms);
     // The effect packets since the last call, in order (app/spell_particles.h plays them).
     std::vector<EffectPacketCue> take_effect_packets() { return std::exchange(effect_packets_, {}); }
     std::vector<std::uint32_t> take_blood_spurts() { return std::exchange(blood_spurts_, {}); }
@@ -1635,6 +1651,19 @@ public:
     void report_env_damage(std::uint32_t damage, std::uint8_t type);
     // OP_SafeFallSuccess (ApplyFallDamage, when Safe Fall reduced a fall).
     void report_safe_fall();
+    // An armed local fling reached the floor.
+    void report_fling_landing();
+    // Report the integrated pose below the zone boundary and return its configured recovery destination.
+    std::optional<game::TeleportBArgs> report_underworld_crossing();
+    struct ServerMotionCorrection {
+        std::optional<glm::vec3> position;
+        std::optional<float> heading;
+        bool settle_on_ground = false;
+    };
+    std::optional<ServerMotionCorrection> take_server_motion_correction() {
+        return std::exchange(server_motion_correction_, std::nullopt);
+    }
+    bool server_frozen() const { return server_frozen_; }
     // __RunWalkState: OP_SetRunMode when it changes (DoPassageOfTime).
     void set_running(bool running);
     bool running() const { return running_; }
@@ -3253,6 +3282,8 @@ private:
     // ReportSuccessfulHit's melee line for an attack by `source`, through the chat filters (`report`: its argument).
     void report_hit(const game::HitLine& line, std::uint32_t source, bool report = true);
     void handle_combat(Op op, const AppPacket& p);
+    bool handle_alternate_combat(const AppPacket& p);
+    bool handle_spell_updates(const AppPacket& p);
     void handle_spell(Op op, const AppPacket& p);
     // An OP_Action of type 231; from_server false: a local presentation (spell 859's missile, spell_missile_hit).
     void handle_spell_action(const Action& action, std::int64_t now, bool from_server);
@@ -3328,6 +3359,12 @@ private:
     // Handle_OP_ClientUpdate's rider rule @0x4b3e0a: false when the update is for a mount that has a rider (dropped);
     // a rider's update also moves its mount.
     bool rider_update(std::uint32_t spawn_id, const Motion& m);
+    void apply_spawn_position_update(const SpawnPositionUpdate& update);
+    bool handle_movement_packet(const AppPacket& p);
+    void reset_server_movement();
+    void apply_server_heading(float heading);
+    void apply_server_position(const glm::vec3& position, std::optional<float> heading, bool settle_on_ground);
+    void set_server_control_frozen(bool frozen);
     void spawn_leaving(std::uint32_t id);
     // PlayerClient_ApplyNewArmorFilter's inputs for one spawn (Appearance::new_armor_bits): its kind, and whether it
     // is the local player, a group or a raid member.
@@ -3794,6 +3831,10 @@ private:
     bool moving_ = false;
     bool motion_dirty_ = false;
     bool motion_known_ = false;
+    bool server_frozen_ = false;
+    enum class UnderworldState { Above, Reported, RecoveryChecked };
+    UnderworldState underworld_state_ = UnderworldState::Above;
+    std::optional<ServerMotionCorrection> server_motion_correction_;
     game::PositionTracker position_tracker_; // its sample count is OP_ClientUpdate's sequence
     std::uint32_t position_history_sent_ = 0; // PlayerClient +0x1e8c
     std::uint32_t position_history_packets_ = 0; // OP_FloatListThing packets sent (log)
@@ -3843,6 +3884,13 @@ private:
     bool helm_moving_ = false;
     std::uint32_t standing_on_ = 0;     // the local player's +0x150
     void handle_control_boat(const AppPacket& p);
+    bool handle_vehicle_transfer(const AppPacket& p);
+    bool handle_directed_motion(const AppPacket& p);
+    std::optional<game::FlingMotion> local_fling_motion_;
+    void reset_vehicle_session();
+    std::uint32_t announced_boat_ = 0;
+    std::string vehicle_transfer_name_;
+    bool vehicle_transfer_pending_ = false;
     std::int32_t group_member_targeted_ = -1; // PlayerClient +0x1214 GroupMemberTargeted
     bool book_was_sitting_ = false; // CSpellBookWnd +0x248
     game::SpellLoadouts spell_loadouts_;
@@ -3885,6 +3933,8 @@ private:
 
     // Spells.
     std::shared_ptr<const game::SpellTable> spell_table_;
+    std::shared_ptr<const game::SpellTable> file_spell_table_;
+    std::optional<std::array<std::int32_t, 3>> regen_divisors_;
     std::uint32_t spell_id_limit_ = game::kRof2StockMaxSpellId;
     void select_zone_spell_limit();
     game::HitModes hit_modes_{};
@@ -4012,6 +4062,7 @@ private:
     std::uint32_t door_moves_seen_ = 0;
     std::vector<SoundCue> sound_cues_;
     std::vector<SpellEffectCue> effect_cues_;
+    std::vector<LocalAnimationOffer> local_animation_offers_;
     std::vector<EffectPacketCue> effect_packets_;
     std::vector<std::uint32_t> blood_spurts_; // local player landed sharp-weapon hit target IDs
     // Per caster, the spell whose cast stage has played (its OP_BeginCast, or the one added for a proc) and until when
@@ -4430,6 +4481,8 @@ private:
     bool handle_name_change(const AppPacket& p);
     // OP_GMLastName, OP_LevelAppearance (net/game_connection_rename.cpp).
     bool handle_spawn_rename(const AppPacket& p);
+    bool handle_spawn_presentation(const AppPacket& p);
+    void remove_zone_spawn(std::uint32_t id, bool decayed);
     void apply_gm_last_name(const GMLastName& r);
     void apply_level_appearance(const LevelAppearance& r);
     std::uint32_t find_spawn_by_name(std::string_view name) const; // 0 = none (GetSpawnByName @0x599b40)

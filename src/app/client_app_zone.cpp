@@ -1190,6 +1190,34 @@ void ClientApp::lighting_command(std::string_view args) {
                               : "Lighting: classic (the original's look).");
 }
 
+void ClientApp::update_local_animation() {
+    for (const auto& offer : conn_->take_local_animation_offers()) {
+        const auto* spawn = conn_->world().player();
+        if (!spawn || offer.incarnation != spawn->incarnation) continue;
+        const auto& cmd = offer.command;
+        const auto* race = game::find_race_model(spawn->race, spawn->gender);
+        const bool new_style = race && (race->flags & game::kNewStyleModel);
+        const auto* spell = conn_->spell_table().get(cmd.spell_id);
+        const std::uint8_t anim = spell ? spell->casting_anim
+                                      : game::missile_launch_animation(cmd.skill, cmd.item_type, cmd.range,
+                                                                       spawn->race, spawn->class_id,
+                                                                       motion_body_wet_, new_style);
+        std::uint32_t clip_ms = 0;
+        if (anim != 0xfe && anim != 0x4f) {
+            conn_->play_animation(spawn->id, anim);
+            if (cmd.range && actor_renderer_) {
+                if (const auto model = actor_renderer_->model_for(*spawn)) {
+                    const auto code = game::action_clip(
+                        anim, [&](std::string_view c) { return model->clip(c) != nullptr; }, new_style && model->eqg,
+                        {spawn->player_state, 0, spawn->weapon_animation_columns[0], spawn->mount_id != 0});
+                    if (const auto* clip = model->clip(code)) clip_ms = assets::clip_length_ms(*clip);
+                }
+            }
+        }
+        conn_->answer_local_animation(offer, game::missile_launch_delay(clip_ms, cmd.range));
+    }
+}
+
 void ClientApp::update_missiles() {
     missile_particle_cues_.clear();
     if (!conn_) return;

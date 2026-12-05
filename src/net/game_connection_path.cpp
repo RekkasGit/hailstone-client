@@ -154,17 +154,20 @@ bool GameConnection::npc_find_enabled() const {
 bool GameConnection::npc_find_visible(std::uint32_t id, bool server_only) const {
     if (server_only && (id > 0xffff || !findable_npcs_.contains(id))) return false;
     const auto found = world_.spawns.find(id);
-    if (found == world_.spawns.end() || !found->second.is_npc || found->second.is_corpse) return false;
+    if (found == world_.spawns.end() || !found->second.is_npc || found->second.is_corpse || found->second.removal_pending)
+        return false;
     const auto incarnation = found->second.incarnation;
     if (!server_ext().map_visible(*this, found->second, 1)) return false;
     const auto checked = world_.spawns.find(id); // (a provider's callback may replace the actor)
     return checked != world_.spawns.end() && checked->second.incarnation == incarnation &&
-           checked->second.is_npc && !checked->second.is_corpse && (!server_only || findable_npcs_.contains(id));
+           checked->second.is_npc && !checked->second.is_corpse && !checked->second.removal_pending &&
+           (!server_only || findable_npcs_.contains(id));
 }
 
 bool GameConnection::npc_find_allowed(std::uint32_t id) const {
     const auto found = world_.spawns.find(id);
-    if (found == world_.spawns.end() || !found->second.is_npc || found->second.is_corpse) return false;
+    if (found == world_.spawns.end() || !found->second.is_npc || found->second.is_corpse || found->second.removal_pending)
+        return false;
     const auto incarnation = found->second.incarnation;
     const auto before = server_ext().map_policy(*this);
     if (!before.npc_find_enabled()) return false;
@@ -175,7 +178,7 @@ bool GameConnection::npc_find_allowed(std::uint32_t id) const {
     if (!after.npc_find_enabled()) return false;
     const auto checked = world_.spawns.find(id);
     return checked != world_.spawns.end() && checked->second.incarnation == incarnation &&
-           checked->second.is_npc && !checked->second.is_corpse &&
+           checked->second.is_npc && !checked->second.is_corpse && !checked->second.removal_pending &&
            (!after.npc_find_server_only() || (id <= 0xffff && findable_npcs_.contains(id)));
 }
 

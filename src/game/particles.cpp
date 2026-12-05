@@ -218,7 +218,7 @@ float ParticleSystem::random(float a, float b) {
 
 std::int32_t ParticleSystem::create(const SpellEmitterRequest& r) {
     if (r.emitter < 1 || static_cast<std::size_t>(r.emitter) >= definitions_.size()) return 0; // out of range
-    if (r.density <= 0.0f) return 0;
+    if (r.density <= 0.0f || !std::isfinite(r.shape_scale) || r.shape_scale <= 0.0f) return 0;
     const auto& d = definitions_[static_cast<std::size_t>(r.emitter)];
     Emitter e;
     e.definition = static_cast<std::size_t>(r.emitter);
@@ -229,10 +229,11 @@ std::int32_t ParticleSystem::create(const SpellEmitterRequest& r) {
     e.server_effect = r.server_effect;
     e.origin = r.position;
     e.scale = r.scale;
+    e.shape_scale = r.shape_scale;
     e.density = r.density;
     e.opacity = r.opacity;
     e.duration = emitter_duration_seconds(d.duration, r.duration_ms);
-    e.counts = emitter_counts(d, r.density, e.duration);
+    e.counts = emitter_counts(d, r.density * e.shape_scale, e.duration);
     e.persistent = r.persistent;
     emitters_.push_back(std::move(e));
     return emitters_.back().counts.length_ms;
@@ -262,7 +263,7 @@ void ParticleSystem::set_persistent_density(float density) {
         if (e.persistent && !e.still && e.density != density) {
             // The DLL's density acts when an emitter is made; one made again keeps its particles.
             e.density = density;
-            e.counts = emitter_counts(definitions_[e.definition], density, e.duration);
+            e.counts = emitter_counts(definitions_[e.definition], density * e.shape_scale, e.duration);
             if (e.particles.size() > static_cast<std::size_t>(e.counts.capacity))
                 e.particles.resize(static_cast<std::size_t>(e.counts.capacity));
         }
@@ -369,8 +370,9 @@ float azimuth512(float y, float x) {
 void ParticleSystem::spawn(Emitter& e, std::int32_t count, float offset_scale) {
     const auto& d = definitions_[e.definition];
     // The ring's size (+0xc): no recycling; what does not fit is dropped, the running index still counting.
-    const float d0 = d.shape_size.x, d1 = d.shape_size.y != 0.0f ? d.shape_size.y : d.shape_size.x;
-    const float d2 = d.shape_size.z;
+    const float d0 = d.shape_size.x * e.shape_scale;
+    const float d1 = d.shape_size.y != 0.0f ? d.shape_size.y * e.shape_scale : d0;
+    const float d2 = d.shape_size.z * e.shape_scale;
     const auto rings = ring_layout(count);
     // The emitter's place and offsets (0x10072f14: +0xb8 along the axis, +0xbc transverse 1, +0xc0 transverse 2),
     // before the turns, then the basis each particle keeps.

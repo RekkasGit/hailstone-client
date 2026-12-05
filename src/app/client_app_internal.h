@@ -1166,6 +1166,7 @@ private:
     // The missiles in flight (game/missiles.h): the server's new ones launched (their source's attack animation,
     // its length the delay), stepped, and handed to the world objects to draw. Once a frame in game.
     void update_missiles();
+    void update_local_animation();
     void apply_missile_particle_cues();
     // The spell bolts' clock (app/spell_bolts.h), in seconds.
     static double bolt_clock() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }

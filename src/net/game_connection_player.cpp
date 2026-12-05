@@ -19,6 +19,7 @@
 #include "game/sound_rules.h"
 #include "game/world_state.h"
 #include "net/game_connection.h"
+#include "net/ability_packets.h"
 #include "net/opcodes.h"
 #include "net/notice_packets.h"
 #include "net/packet_io.h"
@@ -95,6 +96,9 @@ bool GameConnection::is_ignored(const std::string& name) const {
 }
 
 void GameConnection::reset_player_for_zone() {
+    regen_divisors_.reset();
+    pstatus_.berserk = false;
+    ability_packets_.clear();
     clear_chat_copy();
     inspect_.reset();
     book_.reset();
@@ -406,6 +410,11 @@ void GameConnection::answer_confirmation(bool yes) {
     if (!confirm_queue_.empty()) { // the next waiting offer
         confirmation_ = std::move(confirm_queue_.front());
         confirm_queue_.pop_front();
+    }
+    if (c.id == kConfirmSacrifice) {
+        if (in_zone_before_exit() && !zone_change_pending_ && !pstatus_.dead && c.data == world_.player_id)
+            send_zone(answer_sacrifice(c.data, yes));
+        return;
     }
     if (c.id == kConfirmChatCopy) {
         if (yes && in_zone_before_exit() && c.value == chat_copy_requested_) {

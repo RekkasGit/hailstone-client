@@ -271,6 +271,7 @@ int ClientApp::run() {
             (conn_->state() == net::ConnectionState::InZone || conn_->state() == net::ConnectionState::Camping))
             show_zone_client_messages(true);
         update_lap.mark("automation");
+        if (conn_ && screen_ == Screen::InGame && player_ready_) update_local_animation();
         if (conn_ && world_objects_ && screen_ == Screen::InGame && player_ready_) {
             world_objects_->update(*conn_);
             // A door that came or moved (a portal stone's base is one) is floor for ground_npcs.
@@ -1617,7 +1618,7 @@ void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, co
             if (!mesh) continue;
             if (!mesh->emitters.empty())
                 actor_emitter_list_.push_back({id, mesh, actors->drawn_standing(id), actors->drawn_alpha(id),
-                                               in_view(id)});
+                                               in_view(id), spawn.particle_radius});
             if (!mesh->glows.empty())
                 actor_glow_list_.push_back({id, mesh, actors->drawn_standing(id), actors->drawn_alpha(id),
                                             in_view(id)});
@@ -1697,8 +1698,11 @@ void ClientApp::update_level_effects(net::GameConnection& conn) {
             return collision_ ? collision_->floor_below(p, 0.0f) : std::nullopt;
         });
     }
-    for (const auto& cue : cues)
-        actor_emitters_->start_effect({cue.spawn_id, cue.effect_id, cue.slot, cue.flag});
+    for (const auto& cue : cues) {
+        const auto spawn = conn.world().spawns.find(cue.spawn_id);
+        if (spawn != conn.world().spawns.end())
+            actor_emitters_->start_effect({cue.spawn_id, cue.effect_id, cue.slot, cue.flag, spawn->second.particle_radius});
+    }
     actor_emitters_->prune_effects([&conn](std::uint32_t id) { return conn.world().spawns.contains(id); });
 }
 
