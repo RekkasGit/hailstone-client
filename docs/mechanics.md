@@ -1657,7 +1657,16 @@ Tests: `tests/hover_respawn_test.cpp`, `tests/player_placement_test.cpp`; protoc
   including those from an expedition or shared task, and leaving a raid also work. These actions send through the
   current zone until logout and leave the countdown running. On servers that offer exact group and pet vitals,
   their snapshots stay available and refresh through the countdown.
-- At the end the position history goes (when not riding), then OP_Logout.
+- During the countdown the spell book can open, swap, scribe, memorize and forget spells, and load spell sets.
+  Buff controls and personal and guild tribute remain usable, including benefit changes and donations at an already
+  open tribute master. The normal zone frames also keep running. Inventory, open service windows, pet commands,
+  visible Find routes, and the journal and social windows still apply their usual posture, range, and permission checks.
+- The original camp timer is checked by `IsOkToTransact` (@0x51c970), `LootCorpse` (@0x536720), and the
+  poison routines (@0x5202d0, @0x45e185). A new trade, the NPC service right-click path, the Trader window's
+  opening check, an incoming shroudkeeper selection window, and a non-item spell cast still use the transaction
+  rule. An already-open trade can be completed or cancelled.
+- At the end the position history goes (when not riding), then OP_Logout. The client stops new zone actions when
+  logout starts. An unfinished spell memorize does not delay logout.
 - A zone change ends a camp silently. Checked: EnterZone -> ResetClientStateForZone(1) @0x5319f0 clears 0xddf8a0 and
   0xdd2664.
 - The window's close button in game is a /camp desktop (HandleWindowCloseRequest).

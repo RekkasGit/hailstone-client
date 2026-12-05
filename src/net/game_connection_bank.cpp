@@ -180,7 +180,7 @@ bool GameConnection::move_coin(int from, int to, int from_type, int to_type, std
     // CEverQuest::MoveMoney @0x51ad70 (game::move_money; types here are the wire's, 0 copper
     // .. 3 platinum, the original's coins 3 - type). The packet carries the amount asked, not the converted one
     // (the server converts again, as EQEmu's OPMoveCoin does).
-    if (state_ != ConnectionState::InZone || from_type < 0 || from_type > 3 || to_type < 0 || to_type > 3 ||
+    if (!in_zone_before_exit() || from_type < 0 || from_type > 3 || to_type < 0 || to_type > 3 ||
         amount > static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max())) return false;
     if (to == kCoinTrade && (from != kCoinCursor || from_type != to_type || !trade_ || !trade_->open)) return false;
     if (from == kCoinTrade) return false;
@@ -207,7 +207,7 @@ bool GameConnection::move_coin(int from, int to, int from_type, int to_type, std
     const auto destination = static_cast<std::uint32_t>(st.coins[static_cast<std::size_t>(to)][static_cast<std::size_t>(3 - to_type)]);
     const auto partner = to == kCoinTrade ? trade_->partner_id : 0;
     const auto still_current = [this, partner] {
-        return state_ == ConnectionState::InZone && (!partner || (trade_ && trade_->open && trade_->partner_id == partner));
+        return in_zone_before_exit() && (!partner || (trade_ && trade_->open && trade_->partner_id == partner));
     };
     for (auto remaining = amount; remaining > 0;) {
         const auto count = from_type == to_type ? exact_coin_packet_amount(remaining) : remaining;
@@ -308,7 +308,7 @@ int GameConnection::merge_stacks(const ItemSlot& from, const ItemSlot& to) {
 }
 
 void GameConnection::auto_bank() {
-    if (!bank_ || state_ != ConnectionState::InZone) return;
+    if (!bank_ || !in_zone_before_exit()) return;
     auto_bank_cursor(true);
 }
 

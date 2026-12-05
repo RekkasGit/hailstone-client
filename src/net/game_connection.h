@@ -415,7 +415,7 @@ public:
     bool zone_reentry() const { return state_ == ConnectionState::EnteringWorld && zone_reentry_; }
     // In a zone, the camp's 30 s included (the player is still there): what the plugins see as in_zone.
     bool in_zone() const { return state_ == ConnectionState::InZone || state_ == ConnectionState::Camping; }
-    // Actions that remain available during the countdown stop when the zone exit starts.
+    // The camp countdown is still in the zone. Actions that can run while seated stop when logout starts.
     bool in_zone_before_exit() const { return in_zone() && zone_exit_ == ZoneExit::None; }
     const std::string& error() const { return error_; }
     // Where a finished camp goes (the camp kind at 0xdd2664: 0 character select, 1 the desktop, 2 the server list), once the
@@ -965,6 +965,8 @@ public:
         bool operator==(const ActorRef&) const = default;
     };
     std::uint64_t interaction_context() const;
+    // Tracks the current actors through the camp countdown and cancellation for active windows and visible Find.
+    std::uint64_t zone_action_context() const;
     std::optional<ActorRef> captureActorRef(std::uint32_t id) const;
     bool matches(const ActorRef& actor) const;
     void find_target(const std::string& name = {});
@@ -2954,7 +2956,6 @@ public:
         game::TrackList list;
     };
     const Tracking& tracking() const { return tracking_; }
-    std::uint64_t tracking_context() const;
     bool tracking_admitted() const;
     // CTrackingWnd::AboutToShow: Activate (the list cleared, the controls), then OP_Track.
     void open_tracking(bool skill_admitted = false);
@@ -3908,7 +3909,7 @@ private:
         ConnectionState state = ConnectionState::Idle;
         bool dead = false;
     };
-    mutable InteractionContext interaction_, tracking_interaction_;
+    mutable InteractionContext interaction_, zone_action_interaction_;
     std::uint64_t context_for(InteractionContext& context, ConnectionState state) const;
     void invalidate_interaction_context();
     std::optional<ActorRef> capture_actor_ref(std::uint32_t id, std::uint64_t context) const;
