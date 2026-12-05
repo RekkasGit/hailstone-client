@@ -1,5 +1,7 @@
 #include "app/world_objects.h"
 
+#include "app/debug_hide.h"
+
 #include "game/collision_callbacks.h"
 
 #include <algorithm>
@@ -377,12 +379,13 @@ void WorldObjects::place(Placed& p, const glm::mat4& transform, float scale) {
     p.bound = p.model ? p.model->shape.radius * scale : 0.0f;
 }
 
-void WorldObjects::update(const net::GameConnection& conn) {
+void WorldObjects::update(const net::GameConnection& conn, const HiddenObjectTypes* hidden) {
     // What a list no longer holds goes: each entry found this update is marked with its serial (no seen-sets to
     // build every frame).
     const std::uint32_t serial = ++update_serial_;
     // Doors.
     for (const auto& d : conn.doors()) {
+        if (hidden && hidden->hidden(d)) continue; // (/debug_hide: goes as a door the server removed)
         auto [it, fresh] = doors_.try_emplace(d.id);
         PlacedDoor& p = it->second;
         p.seen = serial;
@@ -429,6 +432,7 @@ void WorldObjects::update(const net::GameConnection& conn) {
 
     // Ground objects.
     for (const auto& o : conn.ground_objects()) {
+        if (hidden && hidden->hidden(o)) continue;
         auto [it, fresh] = objects_.try_emplace(o.drop_id);
         PlacedObject& p = it->second;
         p.seen = serial;

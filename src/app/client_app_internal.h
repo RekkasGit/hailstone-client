@@ -9,6 +9,7 @@
 #include "app/updater.h"
 #include "app/frame_pace.h"
 #include "app/config_save_debounce.h"
+#include "app/debug_hide.h"
 #include "app/device_loss.h"
 #include "app/hud_refresh.h"
 #include "platform/process.h"
@@ -745,6 +746,22 @@ public:
             log::info("/debug_gpulost: the GPU device is taken as lost at the next frame");
             if (conn_) conn_->ui_message("[debug_gpulost] The GPU device is taken as lost; the renderer is made again.");
             vk_.simulate_device_lost();
+        });
+        // /debug_hide: doors or ground objects of a type taken out of the world and put back (app/debug_hide.h), to
+        // find which one causes a problem in a zone. The player's alone.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_hide", [this](std::string_view args) {
+            if (!conn_) return;
+            if (!plugin::caller_name().empty()) {
+                conn_->ui_message(std::format("[MQ] {}: /debug_hide is the player's", plugin::caller_name()));
+                return;
+            }
+            ObjectTypeCounts present;
+            for (const auto& d : conn_->doors()) ++present.doors[d.type];
+            for (const auto& o : conn_->ground_objects()) ++present.ground[o.type];
+            for (const auto& line : run_debug_hide(hidden_objects_, args, present)) {
+                log::info("/debug_hide: {}", line);
+                conn_->ui_message(line);
+            }
         });
         // /debug_hudstats: the HUD's last seconds (docs/dev-ui.md "Kept windows"), in chat and the log: how often it was
         // drawn and why, the routine refreshes skipped, the windows drawn and kept per paint, the Lua windows drawn
@@ -1912,6 +1929,7 @@ private:
     bool browser_tried_ = false;
     bool web_text_input_ = false;                    // a page has the keyboard this frame
     std::unique_ptr<WorldObjects> world_objects_;           // doors and ground objects (app/world_objects.h)
+    HiddenObjectTypes hidden_objects_; // /debug_hide: door and ground object types left out (app/debug_hide.h)
     std::uint32_t grounded_doors_ = 0;                      // world_objects_' floor_generation the spawns were grounded on
     // The land round an outdoor zone in the modern lighting (render/horizon.h); display.horizon_hills.
     bool horizon_hills_ = true;

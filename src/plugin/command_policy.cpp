@@ -28,6 +28,7 @@ constexpr ExtendedCommand kExtended[] = {
     {"/ctrlkey", "Run a command with Ctrl held for its clicks.", kHelpers},
     {"/debug_animinfo", "Inspect model and animation state."},
     {"/debug_gpulost", "Take the GPU device as lost, to test recovery."},
+    {"/debug_hide", "Hide or show doors and ground objects by type."},
     {"/debug_hudstats", "Show how often the HUD redraws and which windows it keeps."},
     {"/destroy", "Destroy the item on your cursor."},
     {"/destroycursor", "Destroy a cursor item after checking its ID."},
