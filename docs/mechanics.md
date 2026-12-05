@@ -1666,7 +1666,8 @@ Tests: `tests/hover_respawn_test.cpp`, `tests/player_placement_test.cpp`; protoc
 - The original camp timer is checked by `IsOkToTransact` (@0x51c970), `LootCorpse` (@0x536720), and the
   poison routines (@0x5202d0, @0x45e185). A new trade, the NPC service right-click path, the Trader window's
   opening check, an incoming shroudkeeper selection window, and a non-item spell cast still use the transaction
-  rule. An already-open trade can be completed or cancelled.
+  rule. A refused shroudkeeper selection window is also cancelled with the server (OP_ShroudSelectCancel, as
+  the 0x2ec3 handler does). An already-open trade can be completed or cancelled.
 - At the end the position history goes (when not riding), then OP_Logout. The client stops new zone actions when
   logout starts. An unfinished spell memorize does not delay logout.
 - A zone change ends a camp silently. Checked: EnterZone -> ResetClientStateForZone(1) @0x5319f0 clears 0xddf8a0 and

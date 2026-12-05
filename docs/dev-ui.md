@@ -551,7 +551,7 @@ Helper: `lib/dialogs_kit.lua`.
 - **NoteWindow** and **BookWindow**: paper-toned pages, side by side or stacked.
 - **AlarmWnd**, **BreathWindow** (a frame; the air bar pulses in its last quarter), **RespawnWnd**.
 - **ColorPickerWnd**: preview, hex, red / green / blue, presets.
-- **BodyTintWnd** opens with **Dye** in Inventory in both shipped UI packs. Choose a brush color and apply it to an equipped slot's **Dye** swatch. The preview renders the local character's equipped armor with the draft colors. Drag the model to turn it, or use the right stick in Gamepad. **Reset** and closing the window discard unsaved edits. **Save Dye** sends the selected changes to the server and requires one vial per changed slot.
+- **BodyTintWnd** opens with **Dye** in Inventory in both shipped UI packs. Choose a brush color and apply it to an equipped slot's **Dye** swatch. The preview renders the local character's equipped armor with the draft colors. Drag the model to turn it, or use the right stick in Gamepad. **Reset** and closing the window discard unsaved edits. **Save Dye** sends the selected changes to the server and requires one vial per changed slot. A slot counts as saved when its wear change comes back, or when the server's empty OP_Dye reply arrives (EQEmu sends it only after every slot was dyed, and can drop a wear change it thinks unchanged).
 - **BugReportWindow**, **ClaimWnd**.
 
 #### Progress windows
