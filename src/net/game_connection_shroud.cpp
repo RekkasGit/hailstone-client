@@ -363,9 +363,11 @@ void GameConnection::handle_shroud(Op op, const AppPacket& p) {
                 offer->context_id = 0;
             }
             const auto context_id = offer->context_id;
-            // The native NPC offer handler checks IsOkToTransact (@0x4d2573) before opening its window.
+            // The native NPC offer handler checks IsOkToTransact (@0x4d2573) before opening its window; refused, it
+            // answers the server with OP_ShroudSelectCancel (Send_Opcode_0x79da) so the offer does not stay open there.
             if (!context_id && state_ == ConnectionState::Camping) {
                 system(6197, {}, 0xf);
+                send_zone(encode_shroud_cancel());
                 break;
             }
             shroud_selection_ = std::move(*offer);

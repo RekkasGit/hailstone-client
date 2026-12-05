@@ -26,6 +26,8 @@ local function drawPreview(x, y, w, h, s)
   local height = math.max(y + h - top, 16)
   ui.DrawRectFilled(x, top, x + w, top + height, 0, 0, 0, 0.25, 6 * s)
   local tex = API.preview.Image(w, height, PREVIEW)
+  -- The caption's new line went back to the window's left edge: the items below belong over the preview.
+  ui.SetCursorScreenPos(x, top)
   if not tex then
     K.Caption("Model unavailable")
     return

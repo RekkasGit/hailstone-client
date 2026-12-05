@@ -144,6 +144,50 @@ TEST_CASE("UI packs: the armor dye wheel edits the existing color picker") {
     }
 }
 
+TEST_CASE("UI packs: the armor dye preview's drag area lies over the preview image") {
+    for (const std::string pack : {"modern", "gamepad"}) {
+        CAPTURE(pack);
+        test::ScratchDir scratch("ui_dye_preview");
+        const auto dir = scratch.path();
+        fs::create_directories(dir / "game");
+        const auto source = fs::path(__FILE__).parent_path().parent_path() / "ui" / pack;
+        fs::copy(source, dir / pack, fs::copy_options::recursive);
+        std::unique_ptr<ImGuiContext, void(*)(ImGuiContext*)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+        auto& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        test::Rig rig;
+        REQUIRE(rig.to_zone());
+        Session s(dir, pack);
+        s.host.conn = &rig.conn;
+        // A stand-in texture: ui.DrawImage is replaced below, so it is never drawn.
+        static int texture = 0;
+        s.host.item_preview_image = [](int, int, int view) -> void* {
+            return view == app::UiHost::kArmorDyePreviewView ? &texture : nullptr;
+        };
+        if (pack == "modern") s.lua.set_entry_scripts({"bodytint.lua", "colorpicker.lua"});
+        else s.lua.set_entry_scripts({"colors.lua"});
+        auto* L = s.lua.state();
+        REQUIRE(luaL_dostring(L, R"lua(
+            ui.DrawImage = function(tex, x0, y0, x1, y1) imageRect = {x0, y0, x1, y1} end
+            local invisible = ui.InvisibleButton
+            ui.InvisibleButton = function(id, ...)
+                local clicked = invisible(id, ...)
+                if id == '##armorPreview' then buttonRect = {ui.GetItemRect()} end
+                return clicked
+            end
+        )lua") == LUA_OK);
+        s.api.show("BodyTintWnd", true);
+        s.frames(3);
+        REQUIRE(luaL_dostring(L, "local i, b = assert(imageRect), assert(buttonRect) "
+                                 "return i[1], i[2], b[1], b[2]") == LUA_OK);
+        CHECK(lua_tonumber(L, -2) == doctest::Approx(lua_tonumber(L, -4)));
+        CHECK(lua_tonumber(L, -1) == doctest::Approx(lua_tonumber(L, -3)));
+        lua_settop(L, 0);
+        CHECK(s.lua.load_status().error_count == 0);
+    }
+}
+
 TEST_CASE("UI packs (gamepad): real window chrome fits resized viewports and explicit positions") {
     struct ScaleGuard {
         float previous = ui::ui_scale();

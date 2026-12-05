@@ -3799,6 +3799,18 @@ TEST_CASE("Armor dye previews local edits and saves them with the character's ot
     wear(game::kSlotLegs, expected[game::kSlotLegs]);
     CHECK_FALSE(conn.armor_dye_pending());
     CHECK(conn.profile()->equipment_tint == expected);
+
+    // EQEmu drops a wear change whose colour folds to the last one's ((rgb * 17) & 0xff: the same blue byte), so a
+    // dye can get no wear change at all. Its empty OP_Dye reply, sent only after every slot was dyed, confirms it.
+    brush("CPW_TC14Button");
+    REQUIRE(t.api->click_child(window, "TINT_ChestBtn"));
+    REQUIRE(t.api->click_child(window, "TINT_SaveTint"));
+    expected[game::kSlotChest] = 0xff000000u;
+    expect_packet(3, expected);
+    REQUIRE(conn.armor_dye_pending());
+    conn.receive_zone_packet_for_test(net::AppPacket{net::to_wire(net::Op::Dye), {}});
+    CHECK_FALSE(conn.armor_dye_pending());
+    CHECK(conn.profile()->equipment_tint == expected);
 }
 
 TEST_CASE("Options window: the Colors page saves a user colour to the character's chat.ini, not eqclient.ini") {

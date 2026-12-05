@@ -1977,7 +1977,6 @@ void GameConnection::handle_zone(const AppPacket& p) {
                 game::apply_wear_change(it->second.appearance, w->slot, w->armor.material, w->armor.hero_forge_model,
                                         w->tint, w->armor.unknown1, w->armor.elite_material, w->armor.material2);
             // A matching self wear change confirms this slot even if the server later refuses another slot.
-            // The empty dye acknowledgment has no slot or color to confirm.
             if (w->spawn_id == world_.player_id && pending_armor_dye_ && profile_ &&
                 w->slot < pending_armor_dye_->colors.size() && w->slot < profile_->equipment_tint.size() &&
                 pending_armor_dye_->colors[w->slot] == w->tint) {
@@ -1986,6 +1985,17 @@ void GameConnection::handle_zone(const AppPacket& p) {
                 if (std::ranges::none_of(pending_armor_dye_->colors, [](const auto& color) { return color.has_value(); }))
                     pending_armor_dye_.reset();
             }
+        }
+        break;
+    case Op::Dye:
+        // The empty OP_Dye reply. EQEmu's Client::DyeArmor sends it only after every changed slot was dyed (it returns
+        // without it when the vials run out), and its wear changes can be dropped as unchanged
+        // (Mob::SendWearChange's dedup key folds the colour to (rgb * 17) & 0xff), so this confirms what is left.
+        if (pending_armor_dye_ && profile_) {
+            for (std::size_t slot = 0; slot < pending_armor_dye_->colors.size(); ++slot)
+                if (const auto color = pending_armor_dye_->colors[slot]; color && slot < profile_->equipment_tint.size())
+                    profile_->equipment_tint[slot] = *color;
+            pending_armor_dye_.reset();
         }
         break;
     case Op::Illusion:
