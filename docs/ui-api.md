@@ -855,9 +855,11 @@ and an active character layout. It returns false for unknown keys, out-of-range 
 - Boolean keys include `enabled`, `channelSay`, `channelGroup`, `channelGuild`, `channelRaid`, `channelShout`,
   `channelTell`, `channelEmote`, `channelOOC`, `own`, `players`, `npcs`, `pets`, `showName`, `showBadge`, `tail`,
   `los` and `combat`.
+  The default sources are `channelSay`, `own`, and `players`. Set `npcs` to opt into attributed nearby NPC dialogue
+  on the Say channel. Pet speech uses `pets`.
 - Numeric keys include `size` and `width` (pixels), `opacity` (percent), `lines`, `offset` (pixels), `duration` and
   `fade` (seconds), `distance` (world units), and `limit`. The three colors (`background`, `textColor`, `border`)
-  are RGB integers.
+  are RGB integers. `lines` ranges from 2 to 6 and `limit` ranges from 1 to 10. Both default to 4.
 - Choice keys include `preset` (`classic`, `color`, `contrast`, `custom`), `colorMode` (`neutral`, `channel`,
   `class`), `longMode` (`expand`, `wrap`, `clip`), `stack` (`replace`, `stack`), and `overlap` (`shift`, `hide`).
   Applying a preset changes its appearance fields together. Editing one of those fields selects Custom.

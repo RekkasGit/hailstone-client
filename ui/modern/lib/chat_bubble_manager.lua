@@ -33,7 +33,8 @@ local function frame(x, y, w, h, s)
 end
 
 local sections = { "Appearance", "Sources", "Behavior", "Visibility" }
-local sceneLabels = { "Town conversation", "Long message", "Busy scene", "In combat", "Obstructed view" }
+local sceneLabels = { "Town conversation", "Long message", "Busy scene", "In combat", "Obstructed view", "NPC Say dialogue" }
+local npcScene = #sceneLabels
 local presetValues, presetLabels = { "classic", "color", "contrast", "custom" },
   { "Classic dark", "Channel outlines", "High contrast", "Custom" }
 local colorValues, colorLabels = { "neutral", "channel", "class" }, { "Custom color", "By channel", "By class" }
@@ -51,20 +52,21 @@ local actor = {
   { name = "Brannoc", badge = "50 WAR", key = "own", distance = 0, x = .66, y = .417, color = 0xeac694 },
   { name = "Guard Bob", badge = "10 WAR", key = "npcs", distance = 42, x = .303, y = .467, color = 0xeac694 },
   { name = "Mira's warder", badge = "45 BST", key = "pets", distance = 51, x = .40, y = .40, color = 0xe6cba4 },
-  { name = "Mira", badge = "65 CLR", key = "players", distance = 57, x = .76, y = .38, color = 0xe6e2fc },
+  { name = "Mira", badge = "65 CLR", key = "players", distance = 42, x = .303, y = .467, color = 0xe6e2fc },
 }
 -- Newest first among messages from the same speaker. The speaker order breaks crowd ties by distance.
 local scenes = {
   { { 1, 1, "We're heading west after we grab supplies. Meet us by the north gate in five." },
-    { 2, 1, "Welcome, traveler." } },
+    { 4, 1, "I'll meet you there." } },
   { { 1, 1, "I'll let the others know." },
-    { 2, 1, "Take the road past the aqueduct. At the crossroads, look for the stone marker on your left." } },
+    { 4, 1, "Take the road past the aqueduct. At the crossroads, look for the stone marker on your left." } },
   { { 1, 7, "Brannoc waves." }, { 1, 8, "A group is forming at the docks." }, { 1, 5, "Anyone heading west?" },
     { 1, 4, "Meet by the gate." }, { 1, 3, "Good to see everyone." }, { 1, 2, "Ready when you are." },
-    { 1, 1, "I'm at the north gate." }, { 2, 1, "The docks are still open." }, { 2, 1, "Make way at the gate." },
-    { 3, 1, "At your side, master." }, { 4, 6, "I saved you a spot." }, { 4, 1, "Has anyone seen Tolan?" } },
-  { { 1, 1, "I've got it. Stay behind me." }, { 2, 1, "Get back from the gate!" } },
-  { { 1, 1, "Can you hear me from there?" }, { 2, 1, "The entrance is on the other side.", true } },
+    { 1, 1, "I'm at the north gate." }, { 4, 6, "I saved you a spot." }, { 4, 1, "Has anyone seen Tolan?" },
+    { 4, 1, "The docks are still open." }, { 3, 1, "At your side, master." } },
+  { { 1, 1, "I've got it. Stay behind me." }, { 4, 1, "Get back from the gate!" } },
+  { { 1, 1, "Can you hear me from there?" }, { 4, 1, "The entrance is on the other side.", true } },
+  { { 1, 1, "Hail, Guard Bob." }, { 2, 1, "Welcome, traveler. The road through the east gate leads to the aqueduct." } },
 }
 local settingLabels = {
   size = "Text size", width = "Max width", opacity = "Background opacity", lines = "Max wrapped lines",
@@ -121,6 +123,7 @@ end
 local function apply(key, value)
   if API.chat.SetBubbleSetting(key, value) then
     if value == true and extraChannels[key] then scene = 3 end
+    if value == true and key == "npcs" then scene = npcScene end
     revision = nil
     resetPreview()
   end
@@ -202,7 +205,7 @@ local function sources(x, y, w, s)
   text(x, y, "Speakers")
   check("My character", "own", x, y + 20 * s)
   check("Nearby players", "players", x + w / 2, y + 20 * s)
-  check("NPC dialogue", "npcs", x, y + 44 * s)
+  check("NPC Say dialogue", "npcs", x, y + 44 * s)
   check("Pets", "pets", x + w / 2, y + 44 * s)
   text(x, y + 77 * s, "Chat text filters also apply to overhead bubbles.", muted)
 end
@@ -217,6 +220,7 @@ local function behavior(x, y, w, s)
   slider("fade", right, y + 94 * s, column, s, 0, 15)
   dropdown("New message from the same speaker", "##bubble message replacement", "stack", stackValues, stackLabels,
     x, y + 141 * s, w, s)
+  text(x, y + 190 * s, "Compact shows one line. Expansion uses Max wrapped lines.", muted)
 end
 
 local function visibility(x, y, w, s)
@@ -226,7 +230,7 @@ local function visibility(x, y, w, s)
   dropdown("When bubbles overlap", "##bubble overlap", "overlap", overlapValues, overlapLabels, x, y + 47 * s, w, s)
   check("Require line of sight", "los", x, y + 98 * s)
   check("Hide during combat", "combat", x, y + 125 * s)
-  text(x, y + 162 * s, "Nearby speakers get priority when space is limited.", muted)
+  text(x, y + 162 * s, "Screen limit is 1–10. Nearby speakers get priority.", muted)
 end
 
 local panels = { appearance, sources, behavior, visibility }
@@ -320,7 +324,8 @@ local function layout(w, h, s)
   for _, entry in ipairs(scenes[scene]) do
     if cellCount == view.limit then break end
     local who, channel = actor[entry[1]], channels[entry[2]]
-    if view[who.key] and view[channel[2]] and who.distance <= view.distance and not (view.los and entry[4]) then
+    local sourceAllowed = view[who.key] and (who.key ~= "npcs" or channel[2] == "channelSay")
+    if sourceAllowed and view[channel[2]] and who.distance <= view.distance and not (view.los and entry[4]) then
       local previous = selectedMessages[entry[1]]
       if previous < (view.stack == "stack" and 2 or 1) then
         local item = cells[cellCount + 1]

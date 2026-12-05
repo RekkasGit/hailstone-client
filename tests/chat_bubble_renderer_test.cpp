@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <limits>
 #include <memory>
+#include <string>
 
 #include "app/chat_bubble_renderer.h"
 #include "app/chat_bubbles_settings.h"
@@ -132,4 +133,36 @@ TEST_CASE("Chat bubble renderer: nearest limit, overlap handling and per-speaker
     const auto replace = scene.draw(messages);
     scene.options.stack = ChatBubbleOptions::Stack::Stack;
     CHECK(scene.draw(messages).top < replace.top - 20.0f);
+}
+
+TEST_CASE("Chat bubble renderer: caps the screen count and visible lines under heavy speech") {
+    BubbleScene scene;
+    scene.options.enabled = true;
+    scene.options.show_name = false;
+    std::array<ChatBubbleDrawCandidate, 11> messages;
+    for (std::size_t i = 0; i < messages.size(); ++i) {
+        messages[i] = message(i + 1, 55.0f + static_cast<float>(i) * 66.0f, static_cast<float>(i));
+        messages[i].text = "Hi";
+    }
+    const int single_vertices = scene.draw(std::span{messages}.first(1)).vertices;
+    REQUIRE(single_vertices > 0);
+    CHECK(scene.draw(messages).vertices == single_vertices * 4);
+    scene.options.limit = 99;
+    CHECK(scene.draw(messages).vertices == single_vertices * 10);
+
+    std::string long_message;
+    for (int i = 0; i < 64; ++i) long_message += "A long sample ";
+    auto long_bubble = message(20, 240.0f, 10.0f);
+    long_bubble.text = long_message;
+    const auto long_sample = std::span{&long_bubble, 1};
+    const auto compact = scene.draw(long_sample);
+    scene.options.long_mode = ChatBubbleOptions::LongMode::Wrap;
+    const auto default_wrap = scene.draw(long_sample);
+    CHECK(default_wrap.top < compact.top);
+    scene.options.lines = 6;
+    const auto max_wrap = scene.draw(long_sample);
+    CHECK(max_wrap.top < default_wrap.top);
+    scene.options.lines = 99;
+    CHECK(scene.draw(long_sample).top == max_wrap.top);
+    CHECK(scene.draw(long_sample).vertices == max_wrap.vertices);
 }

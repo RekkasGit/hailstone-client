@@ -109,6 +109,7 @@ TEST_CASE("Chat bubbles manager: the Modern preview is interactive while off and
     REQUIRE(bubble_page->Active);
     CHECK(manager->Size.x >= 1000);
     CHECK_FALSE(read_enabled());
+    CHECK_FALSE(host.chat_bubble_settings.options().npcs);
 
     // The default Town conversation includes a compact speech bubble for Brannoc, even while disabled.
     io.AddMousePosEvent(manager->Pos.x + 396, manager->Pos.y + 213);
@@ -134,6 +135,13 @@ TEST_CASE("Chat bubbles manager: the Modern preview is interactive while off and
     CHECK(read_enabled());
     click(manager->Pos.x + 978, manager->Pos.y + 91);
     CHECK_FALSE(read_enabled());
+
+    click(manager->Pos.x + 758, manager->Pos.y + 139);
+    click(manager->Pos.x + 622, manager->Pos.y + 344);
+    CHECK(host.chat_bubble_settings.options().npcs);
+    CHECK_FALSE(read_enabled());
+    click(manager->Pos.x + 622, manager->Pos.y + 344);
+    CHECK_FALSE(host.chat_bubble_settings.options().npcs);
     for (const auto& error : lua.load_status().errors) { MESSAGE(error); }
     CHECK(lua.load_status().errors.empty());
 }
