@@ -118,6 +118,7 @@ It sends no `OP_SaveOnZoneReq` / `OP_DeleteSpawn`. Outside the game (character s
 |---|---|---|---|
 | SendLoginInfo | C→W | 0x7a09 | 464 B. +0 `char[64]` "account\0key\0"; +64 `char[124]` custom-files key (NUL-terminated, so at most 123 characters; empty normally); +188 u8 zoning; +192 u8 0xcc; rest 0 |
 | LogServer | W→C | 0x7ceb | 560 B. +4 u8 pvp, +8 u8 enable_FV, +36 `char[32]` world short name (`__ServerName`, the chat log's and mail's server name; OP_SetChatServer2's name is only the chat login's) |
+| Account service endpoint text | W→C | 0x03d9 | 16 strings. Each is a u32 byte length followed by that many bytes. Empty slots have length zero |
 | ApproveWorld | W→C | 0x7499 | 544-byte constant; not decoded |
 | EnterWorld | W→C | 0x578f | cstr name |
 | PostEnterWorld | W→C | 0x6259 | empty |
@@ -134,6 +135,25 @@ It sends no `OP_SaveOnZoneReq` / `OP_DeleteSpawn`. Outside the game (character s
 | SetChatServer(2) | W→C | 0x1bc5 / 0x7eec | cstr "host,port,short.Character,<type letter><8 hex key>" |
 | ZoneServerInfo | W→C | 0x4c44 | 130 B: `char[128]` ip, u16 port |
 | ZoneUnavail | W→C | 0x4cb4 | `char[16]` zone name, 4×i16 |
+
+#### Alternate admission and session control
+
+| Message | Direction | Wire | Body and client action |
+| --- | --- | --- | --- |
+| CharacterStillInZone | W→C | 0x4dd5 | Empty notice. Close the attempted world login and report the existing character session. |
+| WorldInvalidLogin | W→C | 0x7fd2 | Empty notice. Close the attempted world login and show an authentication error. |
+| ZoneLocked / ZoneCapacity | W/Z→C | 0x0682 / 0x099e | Empty notices for an entry in progress. Keep character selection available when the initial World link is still open. |
+| ZonePlayerRejected / ZoneAddPlayerRejected | Z→C | 0x30b4 / 0x6a0d | Admission diagnostics. The following session close owns the transition. |
+| SelectedZoneUnavailable | W/Z→C | 0x69d4 | u32 status. Zero cancels entry, and a nonzero value reports an interim wait. |
+| ZoneDisconnect | Z→C | 0x16ce | Empty. Complete the current zone exit, or return an active character to selection. |
+| PetitionQueueUpdate | W/Z→C | 0x1901 | 184 B staff record. u32 number, u32 priority, i32 status, u32 time, `char[32]` account, `char[64]` assignee, u32 queue total, `char[64]` character, 4 trailing bytes. Both receive paths recognize the packet. Display and the staff workflow require a petition queue and verified staff access. |
+| PendingZoneAssignment | W→C | 0x74fb | u16 zone and u16 instance. During a pending character entry, request the assignment using `OP_ZoneChange` on World. A matching reply completes the assignment, with a bounded retry for “not ready.” Replay the original `OP_EnterWorld` on completion or timeout. |
+| ZoneTransfer | Z→C | 0x5052 | 28 B. u16 zone, u16 instance, 4 reserved bytes, f32 y, x, z and heading, u32 reason. Start the usual `OP_ZoneChange` exchange with the transferred coordinates and reason, including for the current zone. After acceptance, the re-entry spawn supplies the player's authoritative heading. |
+| Zone heartbeat | C→Z | 0x2405 | The four-byte sender runs every 300 ms only after a separate marker-based exchange. Keep the regular session keepalive until the trigger and marker contract can be verified independently. |
+| QuitCharacterSelect | C→W | 0x2414 | Empty. Send when the player leaves character selection or closes the character creation window. |
+| AccountSessionKick | Z↔C | 0x40e5 | The incoming request opens a 30 s consent prompt. Reply on the same live Zone session with 72 B. u32 zero means allow, u32 one means decline, and the remaining bytes are zero. The client stays connected until the server closes the session. |
+| LogoutPlayer | Z↔C | 0x03a4 | Empty. The server's notice completes the zone exit. The client sends it during camp cleanup if the zone stayed connected after the standard logout and delete-spawn sequence. |
+| PlayerIdleStatus | C→Z | 0x5968 | 8 B. The first byte is ASCII `I` after 15 minutes of inactivity or `A` once input resumes. The client zero-fills the remaining bytes. |
 | WorldComplete | C→W | 0x4493 | empty |
 
 1. GuildsList: entries with id ≥ MAX_GUILD_ID are skipped without fixing the count, so the decoder stops at the end of the payload.
@@ -184,6 +204,22 @@ Example from `utils/sql/svn/2024_required_update.sql` (always use the table worl
 | 201/204/206/207/208/211/212/396 (expansion bit 2048) | 394 (crescent) |
 
 Allocation 58: base STR 85, DEX 75, AGI 80, STA 85, INT 75, WIS 75, CHA 75, default 25 points into STA.
+
+### Character identity and race change
+
+| Packet | Dir | Opcode | Layout |
+|---|---|---|---|
+| Zone-access diversion notice | Z→C | 0x40b1 | No fields. Shows string 5119 for up to six seconds. The server controls the destination |
+| Character name approval / name change approval | both | 0x69e6 / 0x4013 | 236 B: current name at +0, handle at +64, proposed name at +96, u32 race/class at +160/+164. An approval or denial echoes the packet with byte +232 set to 1 or 0 |
+| Character time query | both | 0x0522 | 136 B: target and requester names in 64-byte fields, u32 birthday and minutes played. A matching local request with zero time fields is answered with the name fields swapped and the local profile's time values |
+| Character title update | Z→C | 0x207d | 200 B: local character name at +0, title text at +128, nonzero apply flag at +196. Updates the matching local profile |
+| Character gender update | Z→C | 0x2807 | 69 B: u32 spawn ID, 64-byte name, u8 gender. Refreshes the matching spawn, local profile and roster where present |
+| Skill rank descriptions | Z→C | 0x100e | u32 count, then count × {u32 skill, u32 threshold, cstr label}. Supplies rank text in the Skills window |
+| Race change query | C→Z | 0x754e | Empty. Requests the choice table |
+| Race change options | Z→C | 0x4f2b | Same allocation and combination records as the character creation table. The window lists choices for the current class and owned expansions |
+| Open race change / remind | Z→C | 0x2105 / 0x19e9 | No fields. Immediate open re-enables reminders. A reminder honors the character's saved setting |
+| Confirm race change | C→Z | 0x6995 | 16 B: u32 race, deity, starting city, zero |
+| Race change result | Z→C | 0x6995 | u32 race (-1 means refusal), deity, 4 B, starting city. A successful reply updates the local race and deity |
 
 ## 4. Zone packets
 
@@ -598,6 +634,13 @@ The client decides locally whether a skill may be used and sends one request; th
 | CancelSneakHide | Z→C | 0x0927 | empty: clear Hide and Sneak, then send Hide (cancel), own SpawnAppearance type 3 with parameter 0 unless regular invisibility remains (a known spell, or a level the server set for the player), and type 15 with parameter 0 (note 2) |
 | SpawnAppearance (sneak / hide) | both | 0x0971 | type 15 (sneak) parameter 0/1 from the server sets the player's sneak flag; the client sends {me, 15, 0} to stop sneaking and {me, 3, 0} to unhide before a disarm |
 | SkillUpdate | Z→C | 0x004c | 12 B: u32 skill, u32 value, 4 unknown bytes; the value goes into the profile's skills |
+| Profile level | Z→C | 0x0ed4 | u32 spawn, u8 level. Updates the local profile and spawn while preserving a following standard level event |
+| Level gain | Z→C | 0x70f2 | u32 spawn, u8 level. Updates the local level, announces it and rebuilds practice points and eligible skills |
+| Player level notice | Z→C | 0x61f8 | u32 spawn, f32 factor. For the local spawn and a factor in [1, 51), displays the current level with string 4001 |
+| Profile language | Z→C | 0x2009 | 12 B: u32 spawn, u32 language (0–31), u8 rank (0–100) and 3 pad B |
+| Profile skill | Z→C | 0x173e | 12 B: u32 spawn, u32 skill (0–77), i32 nonnegative rank |
+| Recalculate skills | Z→C | 0x4958 | No fields read. Rebuilds practice points and uses the installed skill caps for current class and level |
+| IncreaseStats | Z→C | 0x70a3 | 12 B: u32 spawn, u32 attribute (STR, DEX, AGI, STA, INT, WIS, CHA), i32 value. Positive local values replace the base attribute. Other IDs only report an outcome |
 | Track | both | 0x17e5 | C→Z empty (the tracking window asks for the list); Z→C the list (note 1) |
 
 1. Track Z→C: the list is decoded, sorted and filtered for the tracking window (`net/game_connection_tracking.cpp`). A first u32 of 0xff8b344f (`decode_track_reply_header`) is the tracking timer, not a list.
@@ -607,6 +650,15 @@ The client decides locally whether a skill may be used and sends one request; th
    gap): EQEmu's `Client::CancelSneakHide` sends the packet only while it holds the player hidden, its Hide roll
    is independent of the client's, and it clears its hidden flag and relays the reveal to nearby clients only on
    the client's type 3 with 0. The lines are printed only for a flag that was set.
+
+### Zone expansion settings
+
+| Opcode | Direction | Layout and use |
+|---|---|---|
+| 0x0767 | Z→C | 8 B prefix, u32 expansion mask for the local character |
+| 0x0e48 | Z→C | 4 B prefix, 64 B name field, u32 mask, u8 staff-only flag. Stores the local mask and prints the owned expansions when visible |
+| 0x2b10 | Z→C | Same layout. Prints the named character's expansions under the same visibility rule |
+| 0x7c23 | Z→C | u8 enable, 3 B padding, i32 feature mask. An enabled mask below 0x800 blocks fast regeneration |
 
 ### Doors and ground objects (`net/door_packets.h`, `GameConnection` in `net/game_connection_doors.cpp`, rules in `game/doors.{h,cpp}`, drawing and collision in `app/world_objects.{h,cpp}`)
 
@@ -733,6 +785,8 @@ OP_TradeSkillCombine (above) goes out; the server's empty OP_TradeSkillCombine e
 | TaskHistoryReply | Z→C | 0x3d05 | u32 index (50 or more is ignored), i32 count (the first 20 are read, as in the original); per completed element: u32 type, target, counted items, u32 goal, counted "-1", counted "-1", zones, u32 0, description, u8 '1', zones |
 | TaskActivityComplete | Z→C | 0x5e19 | 24 B: index, type, task id, element, completed (0 failed), stage completed. The client shows 6005 "Task Stage Completed", or 6003 / 6004 with the title, as large on-screen text |
 | TaskRequestTimer | Z→C | 0x7a48 | 4 B: milliseconds before another shared task request |
+| Shared task template lock | Z→C | 0x28bc | Two reserved u32s, u32 task ID, u8 flag. A nonzero flag disables choosing a different Monster Mission template after the character has one assigned for that task. |
+| Task points delta | Z→C | 0x11b4 | i32 change in available task points. Positive changes also increase career task points. The journal displays session changes because the profile does not supply an absolute starting balance. |
 | TaskTimers | C→Z | 0x2b0f | empty (/tasktimers) |
 
 The element text is the server's description, else the type's template. Templates (with / without a target):
@@ -1141,6 +1195,10 @@ Tried live against EQEmu with two clients (playprobe `--duel`, `--duel-wait`, `-
 | AdventureInfoRequest / AdventureInfo / AdventureDetails | C→Z / Z→C / Z→C | 0x3cb0 / 0x4c54 / 0x5648 | u32 the recruiter (class 60) / its text or the server's refusal / the adventure offered (NUL-terminated strings) |
 | AdventureRequest / LDoNButton | C→Z | 0x2c6c / 0x5327 | 12 B {risk 1 normal / 2 high, recruiter, objective 0 any .. 4 rescue} / 1 B accept the offer |
 | AdventureData / AdventureUpdate / AdventureFinish | Z→C | 0x7171 / 0x1b01 / 0x400f | 2084 B {u32 reserved, `char[2048]` text, seconds to enter, seconds left, risk (EQEmu: 0 normal / 1 high), f32 x, y, z, show compass, u32 reserved} / 8 B {current, total} / 8 B {won, points} |
+| Adventure state clear | Z→C | 0x0dcb | The receiver reads no body. Clears the assignment, timer, objective count, compass and pending recruiter actions. |
+| Adventure timer | Z→C | 0x35e8 | u32 reserved, u32 mode (1 entry, 2 completion), u32 seconds. Updates the timer for that phase and keeps the assignment details. |
+| Adventure notice | Z→C | 0x39e5 | u32 local string ID. Opens the Adventure window in its notice state. |
+| Adventure eligibility diversion | Z→C | 0x6b0b | The receiver reads no body. Prints local string 4559 in system color 13. |
 | AdventurePointsUpdate | Z→C | 0x65c3 | 140 B {available; each theme's points at +56, +76, +96, +116, +136} |
 | AdventureStatsRequest / Reply | C→Z / Z→C | 0x5a62 / 0x2370 | 1 B zero (native sender reserves one byte; EQEmu ignores it) / 96 B: successes, failures, rank, percentage rank × {total, five themes} |
 | AdventureLeaderboardRequest / Reply | C→Z / Z→C | 0x7093 / 0x7f79 | 12 B {order 0 wins / 1 percentage, theme 0..5, risk 0 all / 1 normal / 2 high (EQEmu ignores risk)} / 7220 B {order, reserved, our successes, failures, rank, 100 × {`char[64]`, successes, failures}}; EQEmu zeroes both leading words |
@@ -1150,6 +1208,8 @@ Tried live against EQEmu with two clients (playprobe `--duel`, `--duel-wait`, `-
 | DzExpeditionInvite / InviteResponse | Z→C / C→Z | 0x7f4b / 0x1950 | 272 B {`char[64]` inviter, `char[128]` expedition, u8 swapping, `char[64]` swap name, 3, u16 zone, u16 instance} / 80 B {u32, u32, u16 zone, u16 instance, u8 accepted, u8 swapping, `char[64]` swap name, 2} |
 | DzChooseZone / DzChooseZoneReply | Z→C / C→Z | 0x0b7d / 0x4de1 | {count, × {u16 zone, u16 instance, u32 id, u32 type, u32 id, description, leader}} / 52 B {ff.., 0x69, ff.., id, zone, instance, type, id, 24 B} |
 | DzAddPlayer / DzRemovePlayer / DzMakeLeader / DzSwapPlayer / DzQuit / DzListTimers / DzPlayerList | C→Z | 0x4701 / 0x1abc / 0x543d / 0x405b / 0xb2e3 / 0x7b68 / 0x14c6 | 72 B {u32, u32, `char[64]` name}; swap 136 B {.., added, removed}; the last three no body (EQEmu reads none) |
+| KickPlayers | C→Z | 0x6770 | 72 B {`char[64]` requester, zero u32, u8 expedition, u8 shared task, two zero bytes}. The client sends one scope per request after the current leader confirms. Expedition info and task cancellation packets refresh the rosters. |
+| Expedition Find Entrance | C→Z | 0x4fd0 | u32 switch ID from the type-1 expedition compass record. The client sends only when the character is assigned to an expedition and the compass identifies a single switch. A supporting server's FindPersonReply shows the path while that assignment and switch remain current. |
 | SetTitle | C→Z | 0x6527 | 8 B {u32 suffix (0 prefix), u32 title id (0 clears)} |
 | SetTitleReply | Z→C | 0x4c21 | 40 B {u32 suffix, `char[32]` text, u32 spawn id}: to everyone near, ourselves too |
 | NewTitlesAvailable | Z→C | 0x0d32 | empty: a line when the window's notice box is on |

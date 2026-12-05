@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
+#include <limits>
 
 #include "net/packet_io.h"
 
@@ -13,6 +15,17 @@ namespace hailstone::net {
 
 using detail::decode_with;
 using detail::write_cstring;
+
+std::optional<ServiceEndpointText> decode_service_endpoint_text(const AppPacket& p) {
+    return decode_with(p, [](ByteReader& r) {
+        ServiceEndpointText text;
+        for (auto& entry : text) {
+            const auto bytes = r.bytes(r.le<std::uint32_t>());
+            if (!bytes.empty()) entry.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        }
+        return text;
+    });
+}
 
 namespace {
 
@@ -250,6 +263,12 @@ std::optional<CharCreateData> decode_char_create_data(const AppPacket& p) {
         if (!r.empty()) throw std::out_of_range("trailing bytes");
         return v;
     });
+}
+
+std::optional<std::vector<CharCreateCombo>> decode_race_change_options(const AppPacket& p) {
+    if (p.data.empty() || p.data.front() != std::byte{0}) return std::nullopt;
+    if (auto data = decode_char_create_data(p)) return std::move(data->combos);
+    return std::nullopt;
 }
 
 std::optional<CharCreateAllocation> validate_char_create(const CharCreateData& data, const CharCreate& cc) {
@@ -573,5 +592,65 @@ std::optional<std::string> decode_zone_unavail(const AppPacket& p) {
     return decode_with(p, [](ByteReader& r) { return r.fixed_string(std::min<std::size_t>(16, r.size())); });
 }
 
+std::optional<std::uint32_t> decode_selected_zone_unavailable(const AppPacket& p) {
+    if (p.data.size() != 4) return std::nullopt;
+    return decode_with(p, [](ByteReader& r) { return r.le<std::uint32_t>(); });
+}
+
+std::optional<std::uint32_t> decode_pending_zone_assignment(const AppPacket& p) {
+    if (p.data.size() != 4) return std::nullopt;
+    return decode_with(p, [](ByteReader& r) { return r.le<std::uint32_t>(); });
+}
+
+std::optional<ZoneTransfer> decode_zone_transfer(const AppPacket& p) {
+    if (p.data.size() != 28) return std::nullopt;
+    return decode_with(p, [](ByteReader& r) {
+        ZoneTransfer v;
+        v.zone = r.le<std::uint16_t>();
+        v.instance = r.le<std::uint16_t>();
+        r.skip(4);
+        v.y = r.f32();
+        v.x = r.f32();
+        v.z = r.f32();
+        const double heading = r.f32();
+        v.reason = r.le<std::uint32_t>();
+        if (!std::isfinite(v.y) || !std::isfinite(v.x) || !std::isfinite(v.z) ||
+            !std::isfinite(heading) || heading < std::numeric_limits<std::int32_t>::min() ||
+            heading > std::numeric_limits<std::int32_t>::max())
+            throw std::out_of_range("invalid zone transfer coordinates");
+        v.heading = static_cast<std::int32_t>(heading);
+        return v;
+    });
+}
+
+std::optional<PetitionQueueUpdate> decode_petition_queue_update(const AppPacket& p) {
+    if (p.data.size() != 184) return std::nullopt;
+    return decode_with(p, [](ByteReader& r) {
+        PetitionQueueUpdate v;
+        v.number = r.le<std::uint32_t>();
+        v.priority = r.le<std::uint32_t>();
+        v.status = r.le<std::int32_t>();
+        v.sent_at = r.le<std::uint32_t>();
+        v.account = r.fixed_string(32);
+        v.assigned_to = r.fixed_string(64);
+        v.queue_total = r.le<std::uint32_t>();
+        v.character = r.fixed_string(64);
+        return v;
+    });
+}
+
+AppPacket encode_account_session_kick_reply(bool allow) {
+    ByteWriter w;
+    w.le<std::uint32_t>(allow ? 0 : 1);
+    w.zeros(kAccountSessionKickReplySize - 4);
+    return AppPacket(kOpAccountSessionKick, w.take());
+}
+
+AppPacket encode_player_idle_status(bool idle) {
+    ByteWriter w;
+    w.le<std::uint8_t>(idle ? 'I' : 'A');
+    w.zeros(7);
+    return AppPacket(kOpPlayerIdleStatus, w.take());
+}
 
 } // namespace hailstone::net

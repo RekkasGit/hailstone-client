@@ -602,6 +602,7 @@ void ClientApp::make_effect_renderers() {
 }
 
 void ClientApp::back_to_login(std::string message, bool is_error) {
+    if (!is_error && screen_ == Screen::Characters && conn_) conn_->quit_character_select();
     const bool was_token = token_login_active_;
     token_login_active_ = false;
     core::wipe(opts_.login_launch.ticket);
@@ -1002,6 +1003,7 @@ void ClientApp::window_close_request() {
         close_camp_.camped(); // a zone change that ends this camp camps again (app/close_camp.h)
         return;
     }
+    if ((screen_ == Screen::Characters || screen_ == Screen::Create) && conn_) conn_->quit_character_select();
     log::info("window close request: quitting");
     quit_ = true;
 }

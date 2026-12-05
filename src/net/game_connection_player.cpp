@@ -98,6 +98,7 @@ void GameConnection::reset_player_for_zone() {
     inspect_.reset();
     book_.reset();
     discard_questions(); // the shown one and those waiting: they were about the zone left
+    account_session_kick_.reset();
     offline_mode_at_ = 0; // CEverQuest_ResetClientStateForZone @0x531b36
     // A deliberate change from the original, which keeps its duel globals (0xddf7e4..0xddf7ec) across a zone: the
     // duel ends with the zone. EQEmu ends it on the server too when the client leaves (Client::~Client), so the old
@@ -405,6 +406,13 @@ void GameConnection::answer_confirmation(bool yes) {
         confirm_queue_.pop_front();
     }
     if (c.id == kConfirmDzInvite) return answer_dz_invite(yes); // a no answers too
+    if (c.id == kConfirmKickExpedition || c.id == kConfirmKickSharedTask) {
+        if (yes) confirm_kick_players(c);
+        return;
+    }
+    if (c.id == kConfirmCharacterNameApproval || c.id == kConfirmNameChangeApproval ||
+        c.id == kConfirmRaceChange || c.id == kConfirmRaceReminderOff)
+        return answer_identity_question(c, yes);
     if (c.id == kConfirmMarketplaceResult || c.id == kConfirmMarketplaceNotice) {
         // The window's popup callback (0x6d8570): a purchase's answer goes back to the main page (a Results OK
         // click); every popup then runs UpdateButtonStates and clears wnd +0x315.
@@ -446,6 +454,7 @@ void GameConnection::answer_confirmation(bool yes) {
         if (yes && in_zone_before_exit()) send_zone(AppPacket(kOpOfflineMode));
         return;
     }
+    if (c.id == kConfirmAccountSessionKick) return answer_account_session_kick(yes);
     if (c.id == kConfirmVeteranReward) {
         // 0x7e (/veteranReward): yes: 3600 and opcode 0x7d89 (not in EQEmu's table); no: 3601. Colour 0xf.
         system(yes ? 3600 : 3601, {}, 0xf);
@@ -1201,6 +1210,7 @@ bool GameConnection::player_command(std::string_view h, const std::string& args)
     }
     if (h == "Cmd_surname") { surname_command(args); return true; }
     if (h == "Cmd_changename") { name_change_command(kNameCharacter, args); return true; }
+    if (h == "Cmd_racechange") { open_race_change(false); return true; }
     if (h == "Cmd_changepetname") { name_change_command(kNamePet, args); return true; }
     if (h == "Cmd_changemercname") { name_change_command(kNameMerc, args); return true; }
     if (h == "Cmd_corpse") { corpse_command(Op::GMSummon); return true; }

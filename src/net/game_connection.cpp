@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <iterator>
 #include <random>
+#include <thread>
 #include <utility>
 
 #include "core/ascii_case.h"
@@ -66,6 +67,9 @@ constexpr auto kStationaryPositionInterval = std::chrono::milliseconds(1300);
 constexpr auto kZoneChangeAnswerWait = std::chrono::seconds(180);
 constexpr auto kZoneChangeRetryLimit = std::chrono::milliseconds(7000);
 constexpr auto kZoneChangeRetryDelay = std::chrono::milliseconds(500);
+constexpr std::int64_t kPendingZoneAssignmentMs = 10000;
+constexpr std::int64_t kAccountSessionKickMs = 30000;
+constexpr std::int64_t kPlayerIdleMs = 900000;
 // The hand-offs (docs/protocol/session.md): after OP_WorldComplete world has 30 s to
 // drop the link (NetMgr_WaitForDisconnect @0x4caca3); after a zone change's OP_DeleteSpawn the zone has 120 s
 // (WaitForWorldDisconnect @0x51a4d0); after a camp's OP_Logout 3 s (@0x45ecf3), then OP_DeleteSpawn and the 120 s.
@@ -204,7 +208,10 @@ void GameConnection::fail(std::string message) {
     clear_hover_rez();
     respawn_spawn_pending_ = false;
     respawn_placement_.reset();
-    discard_questions([](const Confirmation& c) { return c.id == kConfirmRezz; });
+    discard_questions([](const Confirmation& c) { return c.id == kConfirmRezz || c.id == kConfirmAccountSessionKick; });
+    account_session_kick_.reset();
+    pending_zone_assignment_.reset();
+    world_entry_request_.reset();
     reset_tribute_donations();
     reset_tribute_bonuses();
     reset_guild_permissions(kTributeNone);
@@ -336,6 +343,10 @@ std::vector<GameConnection::ZoneClientMessage> GameConnection::take_zone_client_
 }
 
 void GameConnection::start(const WorldTicket& ticket) {
+    service_endpoint_text_ = {};
+    reset_identity_for_character();
+    server_feature_rules_ = false;
+    server_feature_mask_ = 0;
     close_evolving_transfer();
     reset_fellowship();
     reset_achievements();
@@ -356,6 +367,8 @@ void GameConnection::start(const WorldTicket& ticket) {
 void GameConnection::connect_world(bool zoning) {
     zoning_ = zoning;
     world_login_sent_ = false;
+    pending_zone_assignment_.reset();
+    world_entry_request_.reset();
     world_session_ = Session::create(options_.session);
     world_session_->connect(ticket_.world_host, ticket_.world_port);
     state_ = zoning ? ConnectionState::Zoning : ConnectionState::WorldConnecting;
@@ -484,9 +497,16 @@ void GameConnection::update() {
                 zone_exit_deadline_ = Clock::now() + kZoneDropWait;
             } else {
                 log::info("the zone did not drop the link; closing it");
-                zone_session_->disconnect();
-                zone_session_.reset();
-                leave_zone_dropped();
+                if (zone_exit_ == ZoneExit::CampDeleteSpawn) {
+                    zone_session_->set_no_hold(true);
+                    send_zone(AppPacket(kOpLogoutPlayer));
+                    if (zone_session_) zone_session_->update();
+                }
+                if (zone_session_) {
+                    zone_session_->disconnect();
+                    zone_session_.reset();
+                    leave_zone_dropped();
+                }
             }
         }
         if (zone_session_ && zone_session_->state() == SessionState::Disconnected) {
@@ -508,6 +528,7 @@ void GameConnection::update() {
         }
     }
 
+    session_control_tick();
     rewards_.update(reward_now_ms());
     update_evolving_transfer();
     update_achievements();
@@ -743,8 +764,188 @@ void GameConnection::send_checksums() {
     }
 }
 
+void GameConnection::request_pending_zone_assignment() {
+    ZoneChange request;
+    request.zone_id = pending_zone_assignment_->zone;
+    request.instance_id = pending_zone_assignment_->instance;
+    request.unknown068 = 0xffffffffu;
+    request.unknown072 = 0xffffffffu;
+    request.zone_reason = 0xffffffffu;
+    send_world(encode(request));
+}
+
+void GameConnection::finish_pending_zone_assignment() {
+    pending_zone_assignment_->deadline_ms = 0;
+    pending_zone_assignment_->retry_ms = 0;
+    status_ = "Entering the world";
+    send_world(encode(*world_entry_request_));
+}
+
+void GameConnection::reject_zone_admission(std::string message) {
+    if (state_ == ConnectionState::EnteringWorld && world_session_ && !zone_reentry_) {
+        pending_zone_assignment_.reset();
+        world_entry_request_.reset();
+        error_ = std::move(message);
+        state_ = ConnectionState::CharacterSelect;
+        return;
+    }
+    if (state_ == ConnectionState::ZoneEntering || state_ == ConnectionState::ZoneConnecting ||
+        state_ == ConnectionState::EnteringWorld || state_ == ConnectionState::Zoning) {
+        fail(std::move(message));
+    }
+}
+
+bool GameConnection::handle_world_admission(const AppPacket& p) {
+    switch (p.opcode) {
+    case kOpCharacterStillInZone:
+    case kOpWorldInvalidLogin:
+        if (p.data.empty() && (state_ == ConnectionState::WorldAuth || state_ == ConnectionState::EnteringWorld ||
+                               state_ == ConnectionState::Zoning)) {
+            fail(p.opcode == kOpCharacterStillInZone ? "Your character is still in the world. Please try again shortly."
+                                                   : "The world server rejected your login.");
+        }
+        return true;
+    case kOpZoneLocked:
+    case kOpZoneCapacity:
+        if (p.data.empty()) reject_zone_admission(p.opcode == kOpZoneLocked ? "That zone is locked." : "That zone is full.");
+        return true;
+    case kOpSelectedZoneUnavailable:
+        if (auto remaining = decode_selected_zone_unavailable(p)) {
+            if (*remaining == 0) reject_zone_admission("The selected zone is unavailable.");
+            else if (state_ == ConnectionState::EnteringWorld) status_ = "Waiting for the selected zone";
+        }
+        return true;
+    case kOpPendingZoneAssignment:
+        if (state_ == ConnectionState::EnteringWorld && world_entry_request_ && !pending_zone_assignment_) {
+            if (auto id = decode_pending_zone_assignment(p); id && (*id & 0xffffu) != 0) {
+                pending_zone_assignment_ = PendingZoneAssignment{static_cast<std::uint16_t>(*id),
+                    static_cast<std::uint16_t>(*id >> 16), session_now_ms() + kPendingZoneAssignmentMs};
+                status_ = "Waiting for the assigned zone";
+                request_pending_zone_assignment();
+            }
+        }
+        return true;
+    case kOpPetitionQueueUpdate:
+        // The staff queue is separate from character selection and player state.
+        return true;
+    default:
+        if (state_ == ConnectionState::EnteringWorld && world_entry_request_ && pending_zone_assignment_ &&
+            pending_zone_assignment_->deadline_ms != 0 && is_op(p, Op::ZoneChange)) {
+            if (auto z = decode_zone_change(p); z && z->zone_id == pending_zone_assignment_->zone &&
+                z->instance_id == pending_zone_assignment_->instance &&
+                (z->char_name.empty() || z->char_name == world_entry_request_->name)) {
+                if (z->success == -1) {
+                    if (!pending_zone_assignment_->retry_ms)
+                        pending_zone_assignment_->retry_ms = session_now_ms() + kZoneChangeRetryDelay.count();
+                } else {
+                    finish_pending_zone_assignment();
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+}
+
+bool GameConnection::handle_zone_session_control(const AppPacket& p) {
+    switch (p.opcode) {
+    case kOpZoneLocked:
+    case kOpZoneCapacity:
+    case kOpSelectedZoneUnavailable:
+        return handle_world_admission(p);
+    case kOpZonePlayerRejected:
+    case kOpZoneAddPlayerRejected:
+        log::warn("{}", p.opcode == kOpZonePlayerRejected ? "Zone rejected this player" : "Zone rejected adding this player");
+        return true;
+    case kOpZoneDisconnect:
+    case kOpLogoutPlayer:
+        if (!p.data.empty() || !zone_session_) return true;
+        if (zone_exit_ != ZoneExit::None || in_zone()) {
+            if (zone_exit_ == ZoneExit::None) zone_exit_ = ZoneExit::CampLogout;
+            zone_session_.reset();
+            leave_zone_dropped();
+        } else if (state_ == ConnectionState::ZoneEntering) {
+            fail("The zone server ended the connection during entry.");
+        }
+        return true;
+    case kOpZoneTransfer:
+        if (in_zone_before_exit() && !zone_change_pending_) {
+            if (auto transfer = decode_zone_transfer(p)) {
+                game::MoveToZoneCall move;
+                move.zone = static_cast<std::int32_t>(transfer->zone |
+                    (static_cast<std::uint32_t>(transfer->instance) << 16));
+                move.x = transfer->y;
+                move.y = transfer->x;
+                move.z = transfer->z;
+                move.heading = transfer->heading;
+                move.reason = static_cast<std::int32_t>(transfer->reason);
+                // An accepted move goes through World even in the same instance. The own spawn supplies the heading.
+                move_to_zone(move);
+            }
+        }
+        return true;
+    case kOpAccountSessionKick:
+        if (in_zone_before_exit() && !zone_change_pending_ && !account_session_kick_ && zone_session_ &&
+            zone_session_->state() == SessionState::Connected &&
+            (p.data.empty() || p.data.size() == kAccountSessionKickReplySize)) {
+            const auto epoch = zone_session_->stats().network.epoch;
+            if (epoch == 0) return true;
+            account_session_kick_ = AccountSessionKick{epoch, session_now_ms() + kAccountSessionKickMs};
+            Confirmation question;
+            question.id = kConfirmAccountSessionKick;
+            question.text = "Another login on this account has requested that you log off. Allow the other login?";
+            question.timeout_ms = static_cast<int>(kAccountSessionKickMs);
+            question.plain_text = true;
+            ask(std::move(question));
+        }
+        return true;
+    case kOpPetitionQueueUpdate:
+        return true;
+    default:
+        return false;
+    }
+}
+
+void GameConnection::answer_account_session_kick(bool yes) {
+    auto offer = std::exchange(account_session_kick_, std::nullopt);
+    if (!offer) return;
+    const auto same_session = [&] {
+        return in_zone_before_exit() && !zone_change_pending_ && zone_session_ &&
+               zone_session_->stats().network.epoch == offer->epoch;
+    };
+    send_zone(encode_account_session_kick_reply(yes && session_now_ms() < offer->deadline_ms), true, same_session);
+}
+
+void GameConnection::note_user_activity() {
+    afk_keepalive_.last_input_ms = now_ms();
+    last_session_input_ms_ = session_now_ms();
+}
+
+void GameConnection::session_control_tick() {
+    const auto now = session_now_ms();
+    if (state_ == ConnectionState::EnteringWorld && world_entry_request_ && pending_zone_assignment_ &&
+        pending_zone_assignment_->deadline_ms != 0) {
+        if (now >= pending_zone_assignment_->deadline_ms) {
+            finish_pending_zone_assignment();
+        } else if (pending_zone_assignment_->retry_ms && now >= pending_zone_assignment_->retry_ms) {
+            pending_zone_assignment_->retry_ms = 0;
+            request_pending_zone_assignment();
+        }
+    }
+    if (account_session_kick_ && (now >= account_session_kick_->deadline_ms || !in_zone_before_exit() || zone_change_pending_)) {
+        discard_questions([](const Confirmation& c) { return c.id == kConfirmAccountSessionKick; });
+        answer_account_session_kick(false);
+    }
+    if (!in_zone_before_exit() || zone_change_pending_) return;
+    if (!last_session_input_ms_) last_session_input_ms_ = now;
+    const bool idle = now - *last_session_input_ms_ > kPlayerIdleMs;
+    if (idle != idle_status_sent_ && send_zone(encode_player_idle_status(idle))) idle_status_sent_ = idle;
+}
+
 void GameConnection::handle_world(const AppPacket& p) {
+    if (handle_world_admission(p)) return;
     Op op = from_wire(p.opcode);
+    if (handle_identity_packet(p, true)) return;
     if (handle_merc(p)) return; // HandleWorldMessage_Mercenary (net/game_connection_merc.cpp)
     switch (op) {
     case Op::ExpansionInfo:
@@ -831,6 +1032,7 @@ void GameConnection::handle_world(const AppPacket& p) {
             auto name = decode_enter_world_name(p);
             EnterWorld e;
             e.name = name && !name->empty() ? *name : character_;
+            world_entry_request_ = e;
             send_world(encode(e));
             state_ = ConnectionState::EnteringWorld;
             zone_reentry_ = true;
@@ -848,6 +1050,8 @@ void GameConnection::handle_world(const AppPacket& p) {
         }
         auto info = decode_zone_server_info(p);
         if (!info) { fail("could not read the zone server address"); return; }
+        pending_zone_assignment_.reset();
+        world_entry_request_.reset();
         if (state_ == ConnectionState::Zoning) zone_reentry_ = true;
         zone_host_ = info->host.empty() ? ticket_.world_host : info->host;
         zone_port_ = info->port;
@@ -855,6 +1059,7 @@ void GameConnection::handle_world(const AppPacket& p) {
         // OP_WorldComplete, then the zone is connected once world has dropped the link (case @0x4cac19; EQEmu
         // closes it on OP_WorldComplete). The fresh zone connection replaces any old one.
         zone_session_.reset();
+        idle_status_sent_ = false;
         invalidate_interaction_context();
         server_management_offered_ = false;
         command_account_status_.reset();
@@ -973,6 +1178,7 @@ void GameConnection::handle_world(const AppPacket& p) {
         // Finds asked in the old zone and never answered there: the new zone's first /find reply is not theirs.
         find_requests_.clear();
         npc_find_identity_.reset();
+        expedition_find_identity_.reset();
         quiet_path_.reset();
         shown_find_lease_ = {};
         shown_find_silent_ = false;
@@ -981,6 +1187,7 @@ void GameConnection::handle_world(const AppPacket& p) {
         tracking_request_.reset(); tracking_data_.reset(); tracking_actors_.clear();
         tracking_request_retired_ = false;
         expedition_.compass.clear();
+        ++expedition_assignment_revision_;
         // NPC windows close with the zone (a guild bank deposit outside the guild hall would lose the item).
         reset_real_estate_for_zone();
         guild_bank_.banker = 0;
@@ -994,6 +1201,8 @@ void GameConnection::handle_world(const AppPacket& p) {
     }
     case Op::ZoneUnavail: {
         auto zone = decode_zone_unavail(p);
+        pending_zone_assignment_.reset();
+        world_entry_request_.reset();
         error_ = "That zone is not available" + (zone ? " (" + *zone + ")" : std::string()) + ".";
         state_ = ConnectionState::CharacterSelect;
         zone_reentry_ = false;
@@ -1082,6 +1291,8 @@ std::optional<ServerProfile> GameConnection::saved_server() const {
 
 void GameConnection::enter_world(const std::string& name, bool return_home) {
     if (state_ != ConnectionState::CharacterSelect) return;
+    reset_identity_for_character();
+    tasks_.point_changes.reset();
     adventure_ = {};
     ++adventure_assignment_revision_;
     adventure_requested_recruiter_ = 0;
@@ -1106,6 +1317,7 @@ void GameConnection::enter_world(const std::string& name, bool return_home) {
     }
     load_chat_filters(); // the character's chat.ini over eqclient.ini's
     load_client_options(); // and options.ini
+    load_race_change_reminder();
     load_kept_items();     // Hailstone: the Keep marks (kept_items.txt)
     blocked_buffs_ = {};   // the character's own come from its ini at the zone-in (restore_blocked_buffs)
     load_bank_snapshot();  // Hailstone: the bank as last seen (bank.dat)
@@ -1114,11 +1326,30 @@ void GameConnection::enter_world(const std::string& name, bool return_home) {
     // DoCharacterSelection @0x53aac0: byte 0x44 is the Return Home flag and byte 0x45 is set with it (or with the
     // tutorial's), so the u32 EQEmu reads as return_home is 0x101.
     if (return_home) e.return_home = 0x101;
+    world_entry_request_ = e;
     send_world(encode(e));
     error_.clear();
     state_ = ConnectionState::EnteringWorld;
     zone_reentry_ = false;
     status_ = (return_home ? "Returning home as " : "Entering the world as ") + name;
+}
+
+void GameConnection::quit_character_select() {
+    if ((state_ != ConnectionState::CharacterSelect && state_ != ConnectionState::Creating) ||
+        !world_session_ || world_session_->state() != SessionState::Connected) return;
+    world_session_->set_no_hold(true);
+    send_world(AppPacket(kOpQuitCharacterSelect));
+    if (world_session_) {
+        // Give the reliable send time to leave before the login screen releases the connection.
+        world_session_->disconnect();
+        const auto deadline = Clock::now() + std::chrono::milliseconds(250);
+        while (world_session_->state() == SessionState::Disconnecting && Clock::now() < deadline) {
+            world_session_->update();
+            if (world_session_->state() == SessionState::Disconnecting)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    disconnect();
 }
 
 // ---------------------------------------------------------------- zone
@@ -1486,6 +1717,7 @@ void GameConnection::finish_zone_in() {
     }
     status_.clear();
     report_state_ = 1; // Cmd_report's 0xddf640, set at each zone-in (the 0x345d step)
+    if (character_fallback_pending_) show_character_fallback_notice();
     // ProcessGame's zone-in after a death (CEverQuest +0x39580, set by 0x531730): the death tip, once.
     if (death_tip_pending_) {
         death_tip_pending_ = false;
@@ -1508,6 +1740,7 @@ void GameConnection::finish_zone_in() {
     if (entered) send_zone(encode_hailstone_guild({}));
     // And the server's settings for the client; a server without Hailstone's script does not answer.
     if (entered) request_hailstone_settings();
+    if (entered) request_race_change_options();
     // The camera effect's reset @0x4939b0 runs on the zone-in: a new zone starts unshaken.
     camera_shake_.reset();
     // DoMainLoop after ReadyEnterWorld: the task window rebuilt and the task compass mark looked for (0x76ff50).
@@ -1552,6 +1785,8 @@ std::optional<TimeOfDay> GameConnection::current_time_of_day() const {
 
 void GameConnection::handle_zone(const AppPacket& p) {
     if (options_.zone_packet_tap) options_.zone_packet_tap(p);
+    if (handle_zone_session_control(p)) return;
+    if (handle_identity_packet(p, false) || handle_race_change_packet(p)) return;
     if (p.opcode == kOpHsGroupVitals) {
         handle_group_vitals(p);
         return;
@@ -1683,11 +1918,14 @@ void GameConnection::handle_zone(const AppPacket& p) {
         return;
     }
     Op op = from_wire(p.opcode);
+    if (handle_profile_progression(op, p) || handle_adventure_status(p) || handle_task_status(p)) return;
     handle_ability(op, p);
     if (handle_fellowship(p)) return;
     if (handle_guild_banner(op, p)) return;
     switch (op) {
     case Op::PlayerProfile:
+        level_before_snapshot_.reset();
+        last_level_gain_notice_.reset();
         pending_armor_dye_.reset();
         profile_ = decode_player_profile(p);
         if (profile_) drunkenness_ = static_cast<std::int32_t>(std::min(profile_->intoxication, 200u));
@@ -2914,6 +3152,11 @@ void GameConnection::send_eye_position(bool force) {
 }
 
 void GameConnection::leave_zone_dropped() {
+    close_race_change();
+    race_change_.pending = false;
+    discard_questions([](const Confirmation& c) {
+        return c.id == kConfirmCharacterNameApproval || c.id == kConfirmNameChangeApproval;
+    });
     reset_achievements();
     reset_rewards();
     spell_id_limit_ = game::kRof2StockMaxSpellId;
@@ -2975,6 +3218,7 @@ void GameConnection::simulate_link_loss() {
 }
 
 void GameConnection::disconnect() {
+    reset_identity_for_character();
     close_server_management();
     pending_armor_dye_.reset();
     group_vitals_offered_ = false;
@@ -2994,6 +3238,11 @@ void GameConnection::disconnect() {
     release_eye_control();
     blood_spurts_.clear();
     world_drop_pending_ = false;
+    pending_zone_assignment_.reset();
+    world_entry_request_.reset();
+    account_session_kick_.reset();
+    last_session_input_ms_.reset();
+    idle_status_sent_ = false;
     zone_exit_ = ZoneExit::None;
     if (chat_server_) chat_server_->disconnect();
     if (zone_session_) zone_session_->disconnect();
@@ -3348,12 +3597,14 @@ void GameConnection::handle_combat(Op op, const AppPacket& p) {
         if (auto l = decode_level_update(p)) {
             // Handle_OP_LevelUpdate: the lost-level lines and practice points, the level-up sound when
             // the new level is higher, and the experience (dword 2).
-            handle_level_update(l->level);
+            const auto previous = l->level == pstatus_.level ? level_before_snapshot_.value_or(pstatus_.level) :
+                                                              pstatus_.level;
+            level_before_snapshot_.reset();
+            handle_level_update(previous, l->level, last_level_gain_notice_ != l->level);
             if (l->level == 10) context_tip(0x18); // Handle_OP_LevelUpdate: the level ten tip
-            if (l->level > pstatus_.level && pstatus_.level != 0) sound_cues_.push_back({SoundCue::Kind::LevelUp});
-            if (l->level != pstatus_.level) pstatus_.exp = l->exp;
-            pstatus_.level = static_cast<std::uint8_t>(l->level);
-            if (auto* s = spawn(me)) s->level = pstatus_.level;
+            if (l->level > previous && previous != 0) sound_cues_.push_back({SoundCue::Kind::LevelUp});
+            if (l->level != previous) pstatus_.exp = l->exp;
+            apply_profile_level(static_cast<std::uint8_t>(l->level));
         }
         break;
     case Op::Consider:

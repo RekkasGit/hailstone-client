@@ -204,6 +204,9 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - The original checks `bCanGoHome` and `bUseable` (`CCharacterListWnd::EnableButtons` @0x42f4b0); that `bUseable`
     comes from the list's `enabled` byte is assumed. Stock EQEmu always sends `enabled = 1`.
   - Settle: tracing where OP_SendCharInfo's handler fills `CharSelectInfo` +0x15c.
+- **World service endpoint slots.** `trace`
+  - The world reply supplies 16 ordered strings, retained for the current world connection. Observed readers include commerce and activation-code services.
+  - Settle: map the remaining slots against an active account-service integration.
 - **Caps on server-keyed lists.** `trace` Lists the server fills by ids or names of its own choosing stop taking new
   entries at generous caps, against a flood of made-up keys.
   - Now: tributes and their descriptions, personal and guild, 4096 ids each (`net::kTributesKept`); bazaar traders and

@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Server-directed level, skill, language and base attribute updates refresh the current character. Expansion settings and fast regeneration follow the latest zone rules.
+- World login and zone entry show specific refusal messages and follow server-directed transfers through the normal zone handoff.
+- Characters can review available race changes and confirm a choice when the server offers them. The profile and preview follow the server's result.
+- Adventure timers and notices follow the server's current state. Expedition and shared task leaders can confirm removing everyone, with roster changes shown when the server replies.
 - Normal maps on zones, placed objects and characters (EQG zone materials, Hero's Forge armour and held items, and texture packs) light smoothly across each surface in the modern lighting: Hailstone now works out the meshes' tangents as zones load and characters are dressed, instead of guessing them per pixel. Triangle edges no longer show through the bumps, and they shimmer less at grazing angles. Turn off `display.mesh_tangents` to compare with the old look.
 - Normal maps everywhere (zones, objects, characters' armor and texture packs) were lit inside out in the modern lighting: bumps shaded as dents and grooves as ridges. They now light the right way round, matching a texture pack's relief.
 - Nearest-NPC and NPC-cycle keys work through roofs and walls cut away by the isometric camera. Solid scenery outside the cut still blocks targeting.

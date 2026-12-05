@@ -86,7 +86,8 @@ std::optional<SkillRow> skill_row(const UiHost& host, std::uint32_t id) {
             }
         }
     }
-    r.rank = rank_name(c, r.base, id >= 100);
+    if (r.base > 0) r.rank = c.skill_rank_text(id, static_cast<std::uint32_t>(r.base));
+    if (r.rank.empty()) r.rank = rank_name(c, r.base, id >= 100);
     return r;
 }
 
@@ -1046,7 +1047,10 @@ public:
         if (!host.conn) return;
         const auto& c = *host.conn;
         const auto& ts = c.tasks();
-        if (id == "TASK_Description") {
+        if (id == "TASK_PointChanges") {
+            if (const auto& points = ts.point_changes)
+                out.text = std::format("Task points this session: {:+} ({} earned)", points->balance, points->earned);
+        } else if (id == "TASK_Description") {
             // CTaskWnd_BuildTaskDetailsSTML @0x770200.
             const game::Task* t = selected_task(c);
             out.text = t ? game::task_details_stml(*t, c.strings(),
@@ -1060,6 +1064,8 @@ public:
         } else if (id == "TASK_PreviewRewardButton") {
             const game::Task* t = selected_task(c);
             out.enabled = preview_enabled_ && t && t->reward_set;
+        } else if (id == "STASK_RemoveEveryoneButton") {
+            out.shown = out.enabled = c.kick_players_available(net::KickPlayersScope::SharedTask);
         } else if (id.starts_with("STASK_") && id.ends_with("Button")) {
             // CTaskWnd_FillMemberList: the five buttons are enabled for the task's leader.
             out.enabled = host.conn->shared_task_is_leader();
@@ -1080,7 +1086,6 @@ public:
                 out.text = s;
             }
         }
-        (void)ts;
     }
 
     bool click(UiHost& host, std::string_view id, std::string_view button, bool) override {
@@ -1107,6 +1112,7 @@ public:
             member = ts.shared_members[static_cast<std::size_t>(member_selected_)];
         if (id == "STASK_AddPlayerButton") c.shared_task_add_target();
         else if (id == "STASK_RemovePlayerButton") c.shared_task_remove_selected(member);
+        else if (id == "STASK_RemoveEveryoneButton") c.request_kick_players(net::KickPlayersScope::SharedTask);
         else if (id == "STASK_MakeLeaderButton") c.shared_task_leader_selected(member);
         else if (id == "STASK_InviteRaidButton") c.shared_task_invite_raid();
         else if (id == "STASK_InviteExpedButton") c.shared_task_invite_expedition();
