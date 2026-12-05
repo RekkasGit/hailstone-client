@@ -2261,6 +2261,10 @@ void GameConnection::answer_local_animation(const LocalAnimationOffer& offer, st
 
 void GameConnection::handle_zone(const AppPacket& p) {
     if (options_.zone_packet_tap) options_.zone_packet_tap(p);
+    // The poll catalog, update and eligibility opcodes feed both the neighborhood poll window and the plain poll list
+    // (kOpPollList, handle_optional_ui_packet), which keep state of their own.
+    if (p.opcode == kOpPollCatalog || p.opcode == kOpPollUpdate || p.opcode == kOpPollEligibility)
+        handle_optional_ui_packet(p);
     if (handle_neighborhood_poll(p)) return;
     if (handle_zone_session_control(p)) return;
     if (handle_find_location_data(p)) return;
