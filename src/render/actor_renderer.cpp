@@ -538,7 +538,8 @@ ActorRenderer::MeshPlan ActorRenderer::plan_mesh(const assets::CharacterMesh& mo
         if (!m.tint_layer.empty()) pp.texture2 = TextureRef{m.tint_layer, false, TextureUse::Color, std::nullopt};
         pp.normal = {m.frames.front(), false, TextureUse::Data, assets::TextureMap::Normal};
         pp.rough = {m.frames.front(), false, TextureUse::Data, assets::TextureMap::Roughness};
-        const bool lava = actor_lava_surface(m.eqg_shader); // Lava2 too, as material_state keeps its layers' alpha
+        const bool lava = actor_lava_surface(m.eqg_shader);
+        const bool lava2 = m.eqg_shader == assets::EqgShader::Lava2;
         const bool banner = m.banner_base_tint != 0;
         part.native_surface = has_actor_surface(m.effect) || m.eqg_shader == assets::EqgShader::WaterFall || lava ||
                               banner || m.animation || m.additive_by_alpha;
@@ -549,12 +550,12 @@ ActorRenderer::MeshPlan ActorRenderer::plan_mesh(const assets::CharacterMesh& mo
                 part.animation = m.animation;
             }
             if (m.additive_by_alpha) part.surface.slots.z |= kActorSurfaceAlphaAdd;
-            pp.packed_normal = m.effect.packed_normal;
-            pp.glow = m.effect.glow;
+            pp.packed_normal = m.effect.packed_normal || lava2;
+            pp.glow = m.effect.glow || lava2;
             if (!m.effect.normal_map.empty())
                 pp.native_normal = TextureRef{m.effect.normal_map, false, TextureUse::Data, std::nullopt};
-            if (m.effect.reflective && !m.effect.textures.empty() && !m.effect.textures[0].empty())
-                pp.environment = TextureRef{m.effect.textures[0], false, TextureUse::Color, std::nullopt, true};
+            if (!lava2 && m.effect.reflective && !m.effect.textures.empty() && !m.effect.textures[0].empty())
+                pp.auxiliary_surface = TextureRef{m.effect.textures[0], false, TextureUse::Color, std::nullopt, true};
             if (banner) {
                 part.surface.slots.z |= kActorSurfaceBanner;
                 part.surface.slots.w = m.banner_base_tint;
@@ -563,11 +564,13 @@ ActorRenderer::MeshPlan ActorRenderer::plan_mesh(const assets::CharacterMesh& mo
             }
             if (m.eqg_shader == assets::EqgShader::WaterFall) part.surface.slots.z |= kActorSurfaceWaterFall;
             if (lava) {
-                part.surface.slots.z |= kActorSurfaceLava;
+                part.surface.slots.z |= lava2 ? kActorSurfaceLava2 : kActorSurfaceLava;
                 if (!m.effect.textures.empty() && !m.effect.textures[0].empty())
                     pp.secondary = TextureRef{m.effect.textures[0], false, TextureUse::OpaqueColor, std::nullopt};
                 if (m.effect.textures.size() > 1 && !m.effect.textures[1].empty())
                     pp.native_normal = TextureRef{m.effect.textures[1], false, TextureUse::Data, std::nullopt};
+                if (lava2 && m.effect.textures.size() > 2 && !m.effect.textures[2].empty())
+                    pp.auxiliary_surface = TextureRef{m.effect.textures[2], false, TextureUse::Data, std::nullopt};
             }
         }
         part.pass = static_cast<Pass>(st.pass);
@@ -622,7 +625,7 @@ const ActorRenderer::GpuModel* ActorRenderer::install(const assets::CharacterMes
         part.normal_map = resolve(pp.normal);
         part.rough_map = resolve(pp.rough);
         if (pp.native_normal) part.surface.slots.x = resolve(*pp.native_normal);
-        if (pp.environment) part.surface.slots.y = resolve(*pp.environment);
+        if (pp.auxiliary_surface) part.surface.slots.y = resolve(*pp.auxiliary_surface);
         if (pp.coverage) {
             part.surface.slots.w = resolve(*pp.coverage);
             if (part.surface.slots.w != 0) part.surface.slots.z |= kActorSurfaceCoverage;
@@ -633,7 +636,8 @@ const ActorRenderer::GpuModel* ActorRenderer::install(const assets::CharacterMes
             if (pp.glow) part.surface.slots.z |= kActorSurfaceGlow;
         }
         // A missing optional map keeps the pack normal / unreflected surface; slot zero is the white placeholder.
-        if (part.surface.slots.y != 0 && part.surface.params.z > 0.0f)
+        if (pp.auxiliary_surface && pp.auxiliary_surface->environment && part.surface.slots.y != 0 &&
+            part.surface.params.z > 0.0f)
             part.surface.slots.z |= kActorSurfaceReflective;
         g.parts.push_back(part);
     }
@@ -657,7 +661,7 @@ bool ActorRenderer::waits_for_claimed(const MeshPlan& plan) const {
     for (const auto& pp : plan.parts) {
         if (std::any_of(pp.frames.begin(), pp.frames.end(), waits) ||
             (pp.texture2 && waits(*pp.texture2)) || waits(pp.normal) || waits(pp.rough) ||
-            (pp.native_normal && waits(*pp.native_normal)) || (pp.environment && waits(*pp.environment)) ||
+            (pp.native_normal && waits(*pp.native_normal)) || (pp.auxiliary_surface && waits(*pp.auxiliary_surface)) ||
             (pp.coverage && waits(*pp.coverage)) || (pp.secondary && waits(*pp.secondary)))
             return true;
     }
@@ -685,7 +689,7 @@ ActorRenderer::Dressing ActorRenderer::dress_off_thread(const assets::CharacterL
         read(pp.normal);
         read(pp.rough);
         if (pp.native_normal) read(*pp.native_normal);
-        if (pp.environment) read(*pp.environment);
+        if (pp.auxiliary_surface) read(*pp.auxiliary_surface);
         if (pp.coverage) read(*pp.coverage);
         if (pp.secondary) read(*pp.secondary);
     }
