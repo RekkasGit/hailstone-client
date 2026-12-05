@@ -11,6 +11,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "assets/mesh_tangents.h"
 #include "assets/texture.h"
 #include "core/frame_sections.h"
 #include "core/log.h"
@@ -50,6 +51,7 @@ struct GpuVertex {
     std::array<std::uint16_t, 4> bones;
     glm::vec4 weights;
     glm::vec2 uv2;
+    std::uint32_t tangent; // assets/mesh_tangents.h, packed (R8G8B8A8_SNORM), in the vertex's skin space; 0: none
 };
 
 // Matches the push_constant block in actor.vert / actor.frag.
@@ -503,7 +505,11 @@ std::uint32_t ActorRenderer::slot_for(const TextureRef& ref, MeshPlan& plan, Upl
 
 const assets::CharacterMesh& ActorRenderer::default_mesh(const assets::CharacterModel& model) {
     auto& m = default_meshes_[&model];
-    if (!m) m = std::make_shared<const assets::CharacterMesh>(model.default_mesh());
+    if (!m) {
+        assets::CharacterMesh mesh = model.default_mesh();
+        assets::add_character_tangents(model, mesh);
+        m = std::make_shared<const assets::CharacterMesh>(std::move(mesh));
+    }
     return *m;
 }
 
@@ -511,7 +517,8 @@ ActorRenderer::MeshPlan ActorRenderer::plan_mesh(const assets::CharacterMesh& mo
     MeshPlan plan;
     std::vector<GpuVertex> vertices;
     vertices.reserve(model.vertices.size());
-    for (const auto& v : model.vertices) vertices.push_back({v.position, v.normal, v.uv, v.bones, v.weights, v.uv2});
+    for (const auto& v : model.vertices)
+        vertices.push_back({v.position, v.normal, v.uv, v.bones, v.weights, v.uv2, assets::pack_tangent(v.tangent)});
     auto bytes = std::as_bytes(std::span(vertices));
     plan.vertices.assign(bytes.begin(), bytes.end());
     for (const auto& p : model.parts) {
@@ -2021,6 +2028,7 @@ void ActorRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
         {3, 0, VK_FORMAT_R16G16B16A16_UINT, offsetof(GpuVertex, bones)},
         {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GpuVertex, weights)},
         {5, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(GpuVertex, uv2)},
+        {6, 0, VK_FORMAT_R8G8B8A8_SNORM, offsetof(GpuVertex, tangent)},
     };
     VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     vi.vertexBindingDescriptionCount = 1;

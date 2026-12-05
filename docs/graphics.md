@@ -2258,8 +2258,15 @@ is not followed.
 
 - **When:** as the mesh is built, in the work that already loads it: the zone's geometry in `ZoneRenderer::prepare`
   (the zone's own triangles in the world, welded across its meshes; the instanced models in their own space), a placed
-  object's (doors, ground items) in `ObjectRenderer::add_model`. No mesh is drawn without them, so nothing changes as
-  they arrive.
+  object's (doors, ground items) in `ObjectRenderer::add_model`, a character's as it is dressed
+  (`CharacterLibrary::dress`, off the render thread; a model's undressed mesh in `ActorRenderer::default_mesh`). No
+  mesh is drawn without them, so nothing changes as they arrive. M2 and glTF models come in as zone models or held
+  items and take them there; a glTF file's own `TANGENT` attribute is not read.
+- **Characters:** a WLD character's vertices are stored in their bones' spaces, so a triangle across two bones cannot be
+  measured as stored. `assets::add_character_tangents` skins the mesh into the model's rest pose (as `dressed_bounds`
+  does), works the tangents out there, and turns each back into its vertex's skin space with its handedness;
+  `actor.vert` skins it as it skins the normal and turns the handedness by the skin's determinant. An animated pose
+  bends the tangent with the bones, as it does the normal.
 - **How:** each triangle's tangent and bitangent from its positions and texture coordinates (Lengyel), counted at each
   corner by the corner's angle. Corners at the same place with the same texture coordinates are welded, within a mesh
   and across the zone's meshes, so a surface drawn as several meshes shades as one. Each vertex's tangent is made
@@ -2272,8 +2279,9 @@ is not followed.
   placement's own rows (not the normal's matrix) and an animated object's by its motion, and turns the handedness where
   a placement mirrors; `object.vert` the same by the object's matrix.
 - **Used by:** the EQG zone materials' normal maps (`zone.frag` `mapped_normal`) and a texture pack's normal maps on
-  zones and placed objects (`PACK_NORMAL_T`). Not yet: characters (`actor.frag`), M2 and glTF models drawn as
-  characters, the relief's parallax (it needs the texture coordinates' gradients, which the screen derivatives give),
+  zones, placed objects and characters (`PACK_NORMAL_T`), and characters' native armour and held-item maps
+  (`actor.frag` `armor_normal_vector`). Plain EQG creature bodies draw no normal map at all (their materials keep the
+  plain path), so they gain nothing. Not changed: the relief's parallax (it needs the texture coordinates' gradients, which the screen derivatives give),
   and the water's ripples (on a flat surface, already smooth).
 - `display.mesh_tangents` (on by default) and the viewer's `--no-mesh-tangents`: off, every vertex has none and the
   maps take the per-pixel frame everywhere. Taken by meshes built after the change (the next zone).
@@ -2382,8 +2390,8 @@ At run time:
   hash, so it keeps its own look.
 - A masked material takes `.m`.
 - The maps (`decode_texture_map`) shade zones, placed objects and characters in the modern lighting: the normal map
-  on the mesh's tangents ("Mesh tangents"; characters, and triangles without them, on a cotangent frame from screen
-  derivatives; shadows keep the surface's own normal),
+  on the mesh's tangents ("Mesh tangents"; triangles without them on a cotangent frame from screen derivatives;
+  shadows keep the surface's own normal),
   and the sun's and moon's GGX highlight from the roughness map, its 0..1 mapped onto a roughness of 0.5..1 (the
   game's surfaces are never polished).
 - A height map draws the zone's opaque classic surfaces in relief ("Relief").

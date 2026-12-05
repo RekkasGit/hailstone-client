@@ -137,3 +137,75 @@ TEST_CASE("pack_tangent: signed bytes, x lowest") {
     CHECK(pack_tangent({0, 0, 0, 0}) == 0u);
     CHECK(pack_tangent({0, 2.0f, -0.5f, 1}) == 0x7fc07f00u);
 }
+
+#include <glm/gtc/quaternion.hpp>
+
+#include "assets/character.h"
+
+TEST_CASE("add_character_tangents: measured in the rest pose, stored in each vertex's own bone space") {
+    // Two bones, the second 4 units along x and turned a quarter about z. A flat square lies across both in the rest
+    // pose; its right edge's vertices are stored in the second bone's space, as WLD vertices are.
+    CharacterModel model;
+    model.code = "TST";
+    model.bone_names = {"ROOT", "ARM"};
+    model.parents = {-1, 0};
+    model.order = {0, 1};
+    BonePose arm;
+    arm.translation = {4, 0, 0};
+    arm.rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0, 0, 1));
+    AnimationClip rest;
+    rest.tracks = {AnimationTrack{BonePose{}}, AnimationTrack{arm}};
+    model.clips.emplace("", std::move(rest));
+
+    std::vector<glm::mat4> frames;
+    model.sample(model.clips.at(""), 0.0f, false, frames);
+    REQUIRE(frames.size() == 2);
+    const glm::mat4 to_arm = glm::inverse(frames[1]);
+
+    CharacterMesh mesh;
+    auto add = [&](glm::vec3 p, std::uint16_t bone) {
+        SkinnedVertex v;
+        v.bones = {bone, 0, 0, 0};
+        v.weights = {1, 0, 0, 0};
+        v.uv = glm::vec2(p) / 4.0f;
+        v.position = bone == 1 ? glm::vec3(to_arm * glm::vec4(p, 1.0f)) : p;
+        v.normal = bone == 1 ? glm::mat3(to_arm) * glm::vec3(0, 0, 1) : glm::vec3(0, 0, 1);
+        mesh.vertices.push_back(v);
+    };
+    add({0, 0, 0}, 0);
+    add({4, 0, 0}, 1);
+    add({4, 4, 0}, 1);
+    add({0, 4, 0}, 0);
+    mesh.indices = {0, 1, 2, 0, 2, 3};
+    add_character_tangents(model, mesh);
+
+    // The root's vertices: u along +x, right-handed.
+    CHECK(near(mesh.vertices[0].tangent, {1, 0, 0, 1}));
+    CHECK(near(mesh.vertices[3].tangent, {1, 0, 0, 1}));
+    // The arm's: +x in the arm's own space is -y; skinned back by the arm's frame it is +x again.
+    for (std::size_t i : {std::size_t{1}, std::size_t{2}}) {
+        const glm::vec4 t = mesh.vertices[i].tangent;
+        CHECK(near(t, {0, -1, 0, 1}));
+        CHECK(near(glm::vec4(glm::mat3(frames[1]) * glm::vec3(t), t.w), {1, 0, 0, 1}));
+    }
+}
+
+TEST_CASE("add_character_tangents: nothing with display.mesh_tangents off") {
+    CharacterModel model;
+    model.parents = {-1};
+    model.order = {0};
+    CharacterMesh mesh;
+    for (glm::vec3 p : {glm::vec3(0, 0, 0), glm::vec3(4, 0, 0), glm::vec3(4, 4, 0)}) {
+        SkinnedVertex v;
+        v.position = p;
+        v.uv = glm::vec2(p) / 4.0f;
+        mesh.vertices.push_back(v);
+    }
+    mesh.indices = {0, 1, 2};
+    set_mesh_tangents_enabled(false);
+    add_character_tangents(model, mesh);
+    set_mesh_tangents_enabled(true);
+    for (const auto& v : mesh.vertices) CHECK(v.tangent == glm::vec4(0.0f));
+    add_character_tangents(model, mesh);
+    for (const auto& v : mesh.vertices) CHECK(near(v.tangent, {1, 0, 0, 1}));
+}
