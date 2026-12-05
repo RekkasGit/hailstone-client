@@ -1000,8 +1000,8 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
     refused by permission.
   - After a deposit the selection follows EQEmu's failed flag, which sits where RoF2 reads the slot (deposit slot 0,
     or 1 after a refusal).
-- **`/guildwar` and `/guildpeace`.** `server` EQEmu's handlers only log them. What a server answers (a war list, the
-  lines both guilds see) is not known.
+- **`/guildwar` and `/guildpeace`.** `server` Offers, confirmation replies and refusal or failure messages have packet
+  tests. A server that implements diplomacy is needed to verify accepted offers and any subsequent war list or status updates.
 - **Guild banners.** `server`
   - Packet routes, profile fields and actor appearance were recovered from RoF2; reserved fields are documented in the
     protocol notes.

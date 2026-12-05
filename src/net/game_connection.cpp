@@ -337,6 +337,14 @@ std::vector<GameConnection::ZoneClientMessage> GameConnection::take_zone_client_
 
 void GameConnection::start(const WorldTicket& ticket) {
     close_evolving_transfer();
+    if (chat_server_) {
+        ChatServerEvent event;
+        event.kind = ChatServerEvent::Kind::Disconnected;
+        handle_chat_server_event(event);
+    }
+    chat_server_.reset();
+    chat_server_info_.reset();
+    chat_server_refresh_requested_ = false;
     reset_fellowship();
     reset_achievements();
     reset_rewards();
@@ -354,6 +362,7 @@ void GameConnection::start(const WorldTicket& ticket) {
 }
 
 void GameConnection::connect_world(bool zoning) {
+    clear_chat_copy();
     zoning_ = zoning;
     world_login_sent_ = false;
     world_session_ = Session::create(options_.session);
@@ -424,6 +433,7 @@ void GameConnection::update() {
             // "ZONING": Net_ConnectToServer with the address from OP_ZoneServerInfo.
             world_drop_pending_ = false;
             zone_session_ = Session::create(options_.session);
+            chat_server_refresh_requested_ = false;
             zone_session_->connect(zone_host_, zone_port_);
         } else if (Clock::now() >= world_drop_deadline_) {
             world_drop_pending_ = false;
@@ -1682,10 +1692,16 @@ void GameConnection::handle_zone(const AppPacket& p) {
         if (name == character_) chat_blocked_ = p.opcode == kOpChatBlockOn;
         return;
     }
+    if (p.opcode == kOpChatCopyRequest || p.opcode == kOpChatCopyCancel) {
+        handle_chat_copy_control(p);
+        return;
+    }
+    if (handle_zone_chat_notice(p)) return;
     Op op = from_wire(p.opcode);
     handle_ability(op, p);
     if (handle_fellowship(p)) return;
     if (handle_guild_banner(op, p)) return;
+    if (handle_additional_group_packet(p)) return;
     switch (op) {
     case Op::PlayerProfile:
         pending_armor_dye_.reset();
@@ -2140,6 +2156,7 @@ void GameConnection::handle_zone(const AppPacket& p) {
     case Op::CancelInvite:
     case Op::GroupUpdate:
     case Op::GroupRoles:
+    case Op::AssistGroup:
     case Op::GroupUpdateB:
     case Op::GroupAcknowledge:
     case Op::GroupDisbandYou:
@@ -2180,6 +2197,7 @@ void GameConnection::handle_zone(const AppPacket& p) {
     case Op::WhoAllResponse:
     case Op::RandomReply:
     case Op::Assist:
+    case Op::SetChatServer2:
     case Op::GuildsList:
     case Op::GuildMOTD:
     case Op::GetGuildMOTDReply:
@@ -2187,11 +2205,23 @@ void GameConnection::handle_zone(const AppPacket& p) {
     case Op::GuildMemberUpdate:
     case Op::GuildMemberAdd:
     case Op::GuildMemberDelete:
+    case Op::GuildMemberRename:
     case Op::GuildMemberLevel:
     case Op::GuildMemberPublicNote:
     case Op::SetGuildRank:
     case Op::GuildMemberRankAltBanker:
-    case Op::GuildMemberDetails:
+    case Op::GuildDeleteGuild:
+    case Op::GuildRenameGuild:
+    case Op::GuildDirectoryNameUpdate:
+    case Op::GuildIdReassignment:
+    case Op::GuildCreationResult:
+    case Op::GuildNeighborhoodCreated:
+    case Op::GuildBannerPlanted:
+    case Op::GuildBannerPulledUp:
+    case Op::GuildWar:
+    case Op::GuildPeace:
+    case Op::GuildWarResult:
+    case Op::GuildPeaceResult:
     case Op::GuildInvite:
     case Op::ConsentResponse:
     case Op::DenyResponse:
@@ -2975,6 +3005,7 @@ void GameConnection::simulate_link_loss() {
 }
 
 void GameConnection::disconnect() {
+    clear_chat_copy();
     close_server_management();
     pending_armor_dye_.reset();
     group_vitals_offered_ = false;
@@ -3013,7 +3044,13 @@ void GameConnection::disconnect() {
 // ---------------------------------------------------------------- combat
 
 void GameConnection::set_target(std::uint32_t spawn_id) {
-    if (spawn_id == world_.target_id) return;
+    if (!update_target(spawn_id)) return;
+    // Group disband on EQEmu reads the server's target, including during a camp countdown.
+    if (in_zone_before_exit()) send_zone(encode_target(false, spawn_id));
+}
+
+bool GameConnection::update_target(std::uint32_t spawn_id) {
+    if (spawn_id == world_.target_id) return false;
     world_.target_id = spawn_id;
     // CTargetWnd::OnProcessFrame on a new target: the selected group member is its slot (-1 when it is no member
     // or there is no group).
@@ -3026,8 +3063,7 @@ void GameConnection::set_target(std::uint32_t spawn_id) {
                 group_member_targeted_ = group_.slot_of(n);
             }
     }
-    // Group disband on EQEmu reads the server's target, including during a camp countdown.
-    if (in_zone_before_exit()) send_zone(encode_target(false, spawn_id));
+    return true;
 }
 
 bool GameConnection::request_target_of_target() {

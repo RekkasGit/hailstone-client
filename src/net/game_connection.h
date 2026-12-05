@@ -196,6 +196,8 @@ inline constexpr std::uint32_t kConfirmDestroy = 0x10101, kConfirmNotice = 0x101
 // ConfirmationDialog); the answer is CRaid::SendInviteResponse's.
 inline constexpr std::uint32_t kConfirmRaidInvite = 0x10007;
 inline constexpr std::uint32_t kConfirmFellowshipInvite = 0x1000a;
+inline constexpr std::uint32_t kConfirmChatCopy = 0x1000b;
+inline constexpr std::uint32_t kConfirmGuildWar = 0x68, kConfirmGuildPeace = 0x69;
 // /decaycorpse's question (dialog 0x64 on its own handler object, vtable 0x9c69bc; data the corpse, data2 the player).
 inline constexpr std::uint32_t kConfirmDecayCorpse = 0x10008;
 // /offlinemode's question with Options/OfflineModeConfirm on (CEverQuest's dialog 0x8f, eqstr 13345, 60 s); a yes
@@ -3210,6 +3212,7 @@ private:
     void land_spell_on_me(const Action& a, std::int64_t now);
     void handle_item(Op op, const AppPacket& p);
     void handle_ability(Op op, const AppPacket& p);
+    bool handle_zone_chat_notice(const AppPacket& p);
     void handle_door(Op op, const AppPacket& p);
     void handle_progress(Op op, const AppPacket& p);
     void handle_shroud(Op op, const AppPacket& p);
@@ -3292,6 +3295,9 @@ private:
     void close_trade(bool completed);
     void reset_commerce_for_zone();
     void handle_group(Op op, const AppPacket& p);
+    bool handle_additional_group_packet(const AppPacket& p);
+    void handle_leadership_inspect_npc(const LeadershipInspectNpc& report);
+    bool update_target(std::uint32_t spawn_id);
     bool handle_fellowship(const AppPacket& p);
     void reset_fellowship(bool zoning = false);
     bool handle_guild_banner(Op op, const AppPacket& p);
@@ -3428,7 +3434,11 @@ private:
     void away_reply(const ChannelMessage& m);
     void handle_social(Op op, const AppPacket& p);
     void handle_world_social(Op op, const AppPacket& p);
+    void handle_guild_directory(Op op, const AppPacket& p);
     void handle_channel_message(const ChannelMessage& m);
+    void handle_chat_copy_control(const AppPacket& p);
+    void send_chat_copy(const ChannelMessage& m, std::string_view text);
+    void clear_chat_copy();
     void handle_special_message(const SpecialMessage& m);
     // `keep_target`: the target CastSpell would change (a pet or owner spell) stays (Handle_OP_ItemVerifyReply's
     // dispatch restores pinstTarget). `send`: CastSpell's sixth argument, whether OP_CastSpell goes out.
@@ -4056,7 +4066,9 @@ private:
     std::uint32_t who_count_ = 0;
     std::unique_ptr<ChatServer> chat_server_;
     std::optional<ChatServerInfo> chat_server_info_; // OP_SetChatServer2, until the zone is up
-    std::string chat_server_target_;
+    bool chat_server_refresh_requested_ = false;
+    std::string chat_copy_requested_;
+    std::string chat_copy_recipient_;
     std::string afk_message_;
     bool afk_manual_ = false;            // the AFK flag came from /afk (the zone's own AFK: false)
     game::AfkKeepalive afk_keepalive_;

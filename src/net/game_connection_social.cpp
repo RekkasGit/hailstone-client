@@ -173,6 +173,12 @@ bool GameConnection::allow_server_command(std::string_view name) {
 }
 
 void GameConnection::send_command(const std::string& typed) {
+    if (iequals(typed, "/chatcopy off")) {
+        chat_copy_recipient_.clear();
+        discard_questions([](const Confirmation& c) { return c.id == kConfirmChatCopy; });
+        chat(ChatEvent::Kind::System, "Zone chat copying is off.");
+        return;
+    }
     std::string line = typed;
     // Plugin commands and line filters first (plugin/hooks.h): they can take any line, the client's commands too.
     if (options_.hooks && options_.hooks->command(line, [this](std::string_view name) { return allow_server_command(name); }))
@@ -504,7 +510,48 @@ void GameConnection::send_channel(std::uint32_t channel, const std::string& targ
     m.language_skill = static_cast<std::uint32_t>(std::max(0, skill));
     m.channel = channel;
     m.message = game::encode_chat_percents(text, channel == 22 ? kEmoteRelayMaxText : kChannelMessageMaxText);
-    send_zone(encode(m));
+    if (send_zone(encode(m)) && !chat_copy_recipient_.empty())
+        send_chat_copy(m, game::decode_chat_percents(m.message));
+}
+
+void GameConnection::clear_chat_copy() {
+    chat_copy_requested_.clear();
+    chat_copy_recipient_.clear();
+    discard_questions([](const Confirmation& c) { return c.id == kConfirmChatCopy; });
+}
+
+void GameConnection::handle_chat_copy_control(const AppPacket& p) {
+    if (!in_zone_before_exit()) return;
+    auto request = decode_chat_copy_control(p);
+    if (!request || !iequals(request->character, character_)) return;
+    if (p.opcode == kOpChatCopyCancel) {
+        if (!chat_copy_recipient_.empty()) chat(ChatEvent::Kind::System, "Zone chat copying has stopped.");
+        clear_chat_copy();
+        return;
+    }
+    if (iequals(request->recipient, character_) || iequals(request->recipient, chat_copy_requested_)) return;
+    clear_chat_copy();
+    chat_copy_requested_ = std::move(request->recipient);
+    Confirmation confirmation;
+    confirmation.id = kConfirmChatCopy;
+    confirmation.text = std::format("The server requests copies of your zone chat, including private tells, for {}. "
+                                    "Allow until you leave the zone or use /chatcopy off?", chat_copy_requested_);
+    confirmation.value = chat_copy_requested_;
+    confirmation.plain_text = true;
+    ask(std::move(confirmation));
+}
+
+void GameConnection::send_chat_copy(const ChannelMessage& m, std::string_view text) {
+    if (chat_copy_recipient_.empty() || !in_zone_before_exit() || text.empty() ||
+        iequals(m.sender, chat_copy_recipient_) || iequals(m.target, chat_copy_recipient_)) return;
+    switch (m.channel) {
+    case 0: case 2: case 3: case 4: case 5: case 7: case 8:
+    case 14: case 15: case 17: case 21: case 22:
+        send_zone(encode_chat_copy_line(chat_copy_recipient_, m.target, m.sender, m.channel, text));
+        break;
+    default:
+        break;
+    }
 }
 
 void GameConnection::say_to_channel(std::uint32_t channel, const std::string& text) {
@@ -711,6 +758,71 @@ void GameConnection::handle_special_message(const SpecialMessage& m) {
     }
 }
 
+bool GameConnection::handle_zone_chat_notice(const AppPacket& p) {
+    switch (p.opcode) {
+    case kOpPlayerNotFound:
+        if (auto name = decode_chat_notice_text(p); name && !name->empty()) system(6324, {*name}, 13);
+        break;
+    case kOpPartyExperienceNotice:
+        if (auto amount = decode_party_experience_notice(p); amount && *amount > 0 && world_.player())
+            system(1395, {}, 15);
+        break;
+    case kOpZoneMotd:
+        if (auto motd = decode_chat_notice_text(p); motd && !motd->empty() && motd->front() != '~')
+            system(12359, {*motd}, 15);
+        break;
+    case kOpChatText325:
+    case kOpTextNotification:
+        if (auto text = decode_chat_notice_text(p); text && !text->empty())
+            chat(ChatEvent::Kind::System, std::move(*text), 0, 0x145);
+        break;
+    case kOpMultilineChat:
+        if (auto message = decode_multiline_chat(p)) {
+            auto text = strings_.format(message->string_id, message->args);
+            std::replace(text.begin(), text.end(), '@', '\'');
+            std::string_view rest = text;
+            while (!rest.empty()) {
+                const auto end = rest.find_first_of("\r\n");
+                if (end != 0)
+                    chat(ChatEvent::Kind::System, std::string(rest.substr(0, end)), 0, 0x107, {}, std::nullopt,
+                         true, false, message->string_id);
+                if (end == std::string_view::npos) break;
+                rest.remove_prefix(end + 1);
+            }
+        }
+        break;
+    case kOpPartyChatText:
+    case kOpActorSpellText: {
+        auto message = decode_actor_chat_text(p);
+        if (!message || message->text.empty()) break;
+        const auto found = world_.spawns.find(message->actor_id);
+        if (found == world_.spawns.end()) break;
+        const auto& actor = found->second;
+        if (p.opcode == kOpPartyChatText) {
+            if (chat_filters_.mode(game::kFilterGroup) == 0) {
+                auto name = game::display_name(actor.name);
+                auto line = fmt_eq(strings_, 1451, {name, message->text});
+                chat(ChatEvent::Kind::Group, std::move(line), 0, 0x102, std::move(name));
+            }
+            break;
+        }
+        const bool own = actor.id == world_.player_id;
+        const bool grouped = group_.active && group_.has_member(base_name(actor.name));
+        const bool bard = actor.class_id == 8;
+        const int mode = chat_filters_.mode(bard ? game::kFilterBardSongs : game::kFilterPcSpells);
+        bool visible = mode == 2 || (grouped && mode == 4);
+        if (own) visible = !bard || mode != 1;
+        else if (!bard && !grouped && (actor.is_npc || actor.is_corpse))
+            visible = chat_filters_.mode(game::kFilterNpcSpells) == 0;
+        if (visible) chat(ChatEvent::Kind::Spell, std::move(message->text), 0, 0x108);
+        break;
+    }
+    default:
+        return false;
+    }
+    return true;
+}
+
 void GameConnection::handle_channel_message(const ChannelMessage& m) {
     // msg_new_text @0x4c0080: the spam flag under filter 31 first.
     if (m.spam && chat_filters_.mode(game::kFilterSpam) == 1) return;
@@ -778,6 +890,7 @@ void GameConnection::handle_channel_message(const ChannelMessage& m) {
         game::add_last_tell(social_, m.sender); // LastTell_Add
         if (social_.afk) away_reply(m);
     }
+    send_chat_copy(m, text);
     auto fmt = game::channel_format(m.channel);
     std::string line = fmt.has_language_slot ? fmt_eq(strings_, fmt.eqstr, {sender_name, language, text})
                                              : fmt_eq(strings_, fmt.eqstr, {sender_name, text});
@@ -2171,29 +2284,34 @@ void GameConnection::ignore_command(const std::string& args) {
 
 void GameConnection::update_chat_server() {
     if (chat_server_info_ && in_zone_before_exit()) {
-        // CEverQuest::ChatServerConnect @0x5135b0 keeps a connection to the same server and name.
-        ChatServerInfo info = *chat_server_info_;
+        ChatServerInfo info = std::move(*chat_server_info_);
+        chat_server_info_.reset();
         // The dev stack may name a host this machine cannot reach (a
         // container name); the world server's host is the fallback.
         if (info.host == "localhost" || info.host.find('.') == std::string::npos) info.host = ticket_.world_host;
-        if (!chat_server_ || chat_server_->failed() || !(chat_server_target_ == info.host + ":" + std::to_string(info.port) + "/" + info.character)) {
+        if (iequals(info.character, character_) &&
+            (!chat_server_ || chat_server_->needs_connection_info() || !chat_server_->matches(info))) {
             if (!chat_server_) {
                 IniFile ini;
                 if (auto path = game_.find("eqclient.ini")) ini.load(*path);
                 ChatServer::Options chat_options;
                 chat_options.session = ucs_session_options(ini.get_int("Defaults", "ChatKeepAlive", 0) != 0);
+                chat_options.session.clock = options_.session.clock;
                 chat_server_ = std::make_unique<ChatServer>(std::move(chat_options));
             }
             chat_server_->connect(info);
             autojoined_ = false;
-            chat_server_target_ = info.host + ":" + std::to_string(info.port) + "/" + info.character;
         }
-        chat_server_info_.reset();
         social_.session_start_ms = social_.session_start_ms ? social_.session_start_ms : steady_ms();
     }
     if (!chat_server_) return;
     chat_server_->update();
     while (auto e = chat_server_->poll()) handle_chat_server_event(*e);
+    if (chat_server_->connected()) chat_server_refresh_requested_ = false;
+    if (chat_server_->needs_connection_info() && in_zone_before_exit() && !chat_server_refresh_requested_) {
+        // Let ordinary transport retries finish first. A successful login or a new zone allows another query.
+        chat_server_refresh_requested_ = send_zone(make_empty(Op::QueryUCSServerStatus));
+    }
     autojoin_channels();
 }
 
@@ -2308,13 +2426,80 @@ void GameConnection::handle_world_social(Op op, const AppPacket& p) {
         break;
     case Op::SetChatServer2: {
         // Handle_OP_SetChatServer2 @0x4b82b0.
-        chat_server_info_ = decode_chat_server(p);
-        if (!chat_server_info_) log::warn("could not read OP_SetChatServer2 ({} bytes)", p.data.size());
+        if (auto info = decode_chat_server(p)) {
+            if (character_.empty() || iequals(info->character, character_)) chat_server_info_ = std::move(*info);
+        } else {
+            log::warn("could not read OP_SetChatServer2 ({} bytes)", p.data.size());
+        }
         break;
     }
     default:
         break;
     }
+}
+
+void GameConnection::handle_guild_directory(Op op, const AppPacket& p) {
+    const auto change = decode_guild_directory_change(p);
+    const auto valid_id = [](std::uint32_t id) { return id != 0 && id != 0xffffffff; };
+    if (!change || !valid_id(change->guild_id)) return;
+    const auto id = change->guild_id;
+    if (op == Op::GuildRenameGuild) {
+        if (!change->name.empty()) guild_.names.insert_or_assign(id, change->name);
+        return;
+    }
+    if (op == Op::GuildDirectoryNameUpdate) {
+        auto name = guild_.names.find(id);
+        if (name != guild_.names.end() && !change->name.empty()) name->second = change->name;
+        return;
+    }
+    if (op == Op::GuildDeleteGuild) {
+        guild_.names.erase(id);
+        if (guild_.invite_guild == id) guild_.inviter.clear();
+        if (pending_guild_permissions_ && pending_guild_permissions_->guild_id == id)
+            pending_guild_permissions_.reset();
+        if (guild_.guild_id == id) {
+            guild_.guild_id = 0xffffffff;
+            guild_.rank = guild_.status = 0;
+            guild_.members.clear();
+            guild_.motd.clear();
+            guild_.motd_set_by.clear();
+            guild_.url.clear();
+            guild_.channel.clear();
+            reset_guild_permissions(guild_.guild_id);
+            reset_guild_tribute_bonuses(guild_.guild_id);
+            guild_bank_ = {};
+            discard_questions([](const Confirmation& q) {
+                return q.id == kConfirmGuildWar || q.id == kConfirmGuildPeace || q.id == kConfirmGuildDelete;
+            });
+        }
+        if (profile_ && profile_->guild_id == id) {
+            profile_->guild_id = 0xffffffff;
+            profile_->guild_rank = 0;
+        }
+        for (auto& [spawn_id, spawn] : world_.spawns) {
+            if (spawn.guild_id != id) continue;
+            spawn.guild_id = 0xffffffff;
+            spawn.guild_rank = 0;
+        }
+        return;
+    }
+    const auto new_id = change->new_id;
+    if (!valid_id(new_id) || new_id == id) return;
+    if (auto name = guild_.names.extract(id); !name.empty()) {
+        name.key() = new_id;
+        guild_.names.insert(std::move(name));
+    }
+    if (guild_.guild_id == id) {
+        guild_.guild_id = new_id;
+        ++guild_banner_revision_;
+    }
+    if (guild_.invite_guild == id) guild_.invite_guild = new_id;
+    if (pending_guild_permissions_ && pending_guild_permissions_->guild_id == id)
+        pending_guild_permissions_->guild_id = new_id;
+    if (guild_tribute_.active.guild_id == id) guild_tribute_.active.guild_id = new_id;
+    if (profile_ && profile_->guild_id == id) profile_->guild_id = new_id;
+    for (auto& [spawn_id, spawn] : world_.spawns)
+        if (spawn.guild_id == id) spawn.guild_id = new_id;
 }
 
 void GameConnection::handle_social(Op op, const AppPacket& p) {
@@ -2363,7 +2548,62 @@ void GameConnection::handle_social(Op op, const AppPacket& p) {
         }
         break;
     case Op::GuildsList:
+    case Op::SetChatServer2:
         handle_world_social(op, p);
+        break;
+    case Op::GuildDeleteGuild:
+    case Op::GuildRenameGuild:
+    case Op::GuildDirectoryNameUpdate:
+    case Op::GuildIdReassignment:
+        handle_guild_directory(op, p);
+        break;
+    case Op::GuildCreationResult:
+        if (auto result = decode_guild_creation_result(p)) {
+            if (!result->created) system(1397, {}, 0xf);
+            else if (result->leader != character_) system(1396, {}, 0xf);
+        }
+        break;
+    case Op::GuildNeighborhoodCreated:
+        if (auto created = decode_guild_neighborhood_created(p))
+            system(5320, {created->creator, created->neighborhood, guild_.name_of(created->guild_id)}, 0x159);
+        break;
+    case Op::GuildBannerPlanted:
+    case Op::GuildBannerPulledUp:
+        if (auto notice = decode_guild_banner_notice(p)) {
+            auto guild_name = guild_.name_of(notice->guild_id);
+            if (op == Op::GuildBannerPlanted) {
+                auto zone_name = game::zone_long_name(notice->zone_id > 1000 ? notice->zone_id & 0x7fff : notice->zone_id);
+                system(637, {std::move(guild_name), zone_name.empty() ? "Unknown Zone" : std::move(zone_name)}, 0x159);
+            } else {
+                system(638, {std::move(guild_name)}, 0x159);
+            }
+        }
+        break;
+    case Op::GuildWar:
+    case Op::GuildPeace:
+        if (auto offer = decode_guild_war_peace(p);
+            offer && offer->result > 0 && guild_.in_guild() && guild_.rank == 1 && in_zone_before_exit()) {
+            const bool war = op == Op::GuildWar;
+            if (war && (offer->days < 1 || offer->days > 14)) break;
+            std::vector<std::string> args{offer->name, guild_.name_of(offer->guild_id)};
+            if (war) args.push_back(std::to_string(offer->days));
+            Confirmation c;
+            c.id = war ? kConfirmGuildWar : kConfirmGuildPeace;
+            c.text = strings_.format(war ? 9048 : 9049, args);
+            c.offer = p;
+            c.timeout_ms = 10000;
+            c.plain_text = true;
+            c.data = guild_.guild_id;
+            ask(std::move(c));
+        }
+        break;
+    case Op::GuildWarResult:
+    case Op::GuildPeaceResult:
+        if (auto result = decode_guild_war_peace(p)) {
+            const bool war = op == Op::GuildWarResult;
+            if (result->result == -2) system(war ? 6702 : 6704, {result->name}, 0x111);
+            else if (result->result == -5) system(war ? 6703 : 6705, {}, 0x111);
+        }
         break;
     case Op::GuildMOTD:
     case Op::GetGuildMOTDReply:
@@ -2388,6 +2628,7 @@ void GameConnection::handle_social(Op op, const AppPacket& p) {
                 g.rank = m.rank;
                 g.last_on = m.last_on;
                 g.zone_id = m.zone_id;
+                g.offline_mode = m.offline_mode;
                 g.banker = (m.banker & 1) != 0; // EQEmu: banker + alt * 2
                 g.alt = (m.banker & 2) != 0;
                 g.public_note = m.public_note;
@@ -2409,7 +2650,7 @@ void GameConnection::handle_social(Op op, const AppPacket& p) {
     case Op::GuildMemberPublicNote:
     case Op::SetGuildRank:
     case Op::GuildMemberRankAltBanker:
-    case Op::GuildMemberDetails: {
+    case Op::GuildMemberRename: {
         // EQEmu's live roster changes (net/notice_packets.h).
         auto c = decode_guild_roster_change(p);
         if (!c || !guild_.in_guild() || c->guild_id != guild_.guild_id) break;
@@ -2443,20 +2684,28 @@ void GameConnection::handle_social(Op op, const AppPacket& p) {
             m.banker = c->banker;
             if (iequals(c->name, character_)) guild_.rank = m.rank;
             break;
-        case K::Details:
-            m.zone_id = c->offline ? 0 : static_cast<std::uint16_t>(c->zone_id);
-            m.last_on = c->last_on;
+        case K::Rename:
+            if (!c->new_name.empty()) {
+                auto replacement = std::find_if(guild_.members.begin(), guild_.members.end(),
+                                                [&](const game::GuildMemberInfo& entry) {
+                                                    return iequals(entry.name, c->new_name);
+                                                });
+                if (replacement == guild_.members.end() || replacement == it) m.name = c->new_name;
+                else guild_.members.erase(it);
+            }
             break;
         default: break;
         }
         break;
     }
     case Op::GuildMemberUpdate:
-        if (auto u = decode_guild_member_update(p)) {
+        if (auto u = decode_guild_member_update(p); u && guild_.in_guild() &&
+            (!u->guild_id || u->guild_id == guild_.guild_id)) {
             for (auto& m : guild_.members)
                 if (iequals(m.name, u->member)) {
                     m.zone_id = u->zone_id;
                     m.last_on = u->last_seen;
+                    if (u->offline_mode) m.offline_mode = *u->offline_mode;
                 }
         }
         break;

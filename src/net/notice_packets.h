@@ -120,13 +120,13 @@ AppPacket encode_group_role(const GroupRole& v, std::uint32_t group_id = 0);
 // OP_GuildMemberAdd (104 B: 3 × u32, level, class, rank, show, zone, last on, char[64] name), OP_GuildMemberDelete
 // (char[64]), OP_GuildMemberLevel (char[64], level), OP_GuildMemberPublicNote (char[64], char[256]), the rank
 // (OP_SetGuildRank and OP_GuildMemberRankAltBanker share 0x0b9c: rank, char[64], u32 alt << 1 | banker, offline),
-// OP_GuildMemberDetails (char[64], zone, last on, offline).
+// OP_GuildMemberRename (char[64] old name, char[64] new name).
 struct GuildRosterChange {
-    enum Kind { Add, Delete, Level, Note, Rank, Details } kind = Add;
+    enum Kind { Add, Delete, Level, Note, Rank, Rename } kind = Add;
     std::uint32_t guild_id = 0;
-    std::string name, note;
+    std::string name, note, new_name;
     std::uint32_t level = 0, class_ = 0, rank = 0, zone_id = 0, last_on = 0;
-    bool alt = false, banker = false, offline = false;
+    bool alt = false, banker = false;
 };
 std::optional<GuildRosterChange> decode_guild_roster_change(const AppPacket& p);
 

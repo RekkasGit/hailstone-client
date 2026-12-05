@@ -238,12 +238,10 @@ std::optional<GuildRosterChange> decode_guild_roster_change(const AppPacket& p) 
             v.name = field(r, 64);
             v.note = r.fixed_string(std::min<std::size_t>(256, r.remaining()));
             break;
-        case Op::GuildMemberDetails:
-            v.kind = GuildRosterChange::Details;
+        case Op::GuildMemberRename:
+            v.kind = GuildRosterChange::Rename;
             v.name = field(r, 64);
-            v.zone_id = r.le<std::uint32_t>();
-            v.last_on = r.le<std::uint32_t>();
-            v.offline = r.le<std::uint32_t>() != 0;
+            v.new_name = field(r, 64);
             break;
         default: { // SetGuildRank / GuildMemberRankAltBanker (one wire value)
             v.kind = GuildRosterChange::Rank;

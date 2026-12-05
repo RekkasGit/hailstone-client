@@ -537,6 +537,12 @@ Server side: zone `Handle_OP_Group*` (client_packet.cpp), `Group::*` (groups.cpp
 | GroupLeaderChange | Z→C | 0x21b4 | 148 B: 64 B, `char[64]` leader, 20 B |
 | GroupAcknowledge | Z→C | 0x7323 | 4 B: "You have joined the group." (12004). Sent to both sides when a group forms |
 | GroupLeadershipAAUpdate | Z→C | 0x02cf | leadership AAs; sent after every group update; the group leader's ability ranks and NPC marker are kept (`GameConnection::handle_leadership_ability`) |
+| Group member index | Z→C | 0x063a | 68 B: `char[64]` member, i32 index. Updates member metadata in the current roster |
+| AssistGroup | Z→C | 0x27f8 | 4 B: u32 spawn ID. Selects the spawn locally if present |
+| Raid assist target | Z→C | 0x4c9d | 8 B: u32 spawn ID (0 clears), u32 raid assist slot (0–2) |
+| Leadership delegation denied | Z→C | 0x0eb4 | 8 B: 4 B, u32 reason (0–6). Displays a local notice |
+| Raid / group leadership rank tables | Z→C | 0x4015 / 0x6261 | 320 B: 64 B, 64 × u32 ranks. The raid table updates ranks 16–31 and the group table updates ranks 0–15 for the current roster |
+| Leadership NPC report | Z→C | 0x4786 | 412 B: i32 level, i32 class, i32 body property set, 97 × i32 spell IDs, i32 resistance grade, u32 resistance mask, u32 special resistance mask |
 | GroupMakeLeader | C→Z | 0x4229 | 456 B: u32 8, `char[64]` current leader (me), `char[64]` new leader, 324 B 0. The client then sends GroupMentor {0, ""} |
 | GroupMentor | C→Z | 0x3342 | 68 B: i32 percent, `char[64]` name ("" clears) |
 | GroupRoles | both | 0x70e2 | 148 B: `char[64]` member, `char[64]` leader, 3 × u32, i32 role at +0x8c (1 Main Tank, 2 Main Assist, 3 Puller), u8 on at +0x90 (0 clear, 1 assign), 3 B padding (note 6) |
@@ -961,6 +967,21 @@ Checked: Who_BuildAndSendRequest `0x524a8a` (send `0x524c1a`, lines `0x524c61`�
 
 Stock EQEmu returns online friends from the whole world in the normal who response (whichever scope), hiding anonymous/roleplaying friends' details; Hailstone shows the response as is. Tested with packet and mock-server tests; not compared live against RoF2.
 
+#### Chat: zone notices and actor messages
+
+| Opcode | Payload | Delivery |
+|---|---|---|
+| `0x042e` | Character name, NUL-terminated | Localized player-not-found message 6324, color 13 |
+| `0x2998` | Unused u32, then signed i32 experience | Localized party experience message 1395, color 15, when experience is positive |
+| `0x38c8` | Message of the day, NUL-terminated | Localized message 12359, color 15 |
+| `0x3d29` | Unused u32, string ID u32, up to nine NUL-terminated arguments | Formats the localized string and displays its lines in color `0x107` |
+| `0x4008`, `0x579e` | Text, NUL-terminated | System chat color `0x145` |
+| `0x5bfd` | Sender spawn ID u32, party text, NUL-terminated | Localized party line 1451 with the sender's name, group filter, color `0x102` |
+| `0x79c5` | Caster spawn ID u32, spell text, NUL-terminated | Spell chat color `0x108` with PC spell, NPC spell, or bard song filters |
+
+The two actor messages require a known spawn. The spell filters use the local player and group roster
+to distinguish own and group messages. These packets do not update experience, spell, or actor state.
+
 #### Chat: live test
 
 Tried live against EQEmu with two clients: `/who`, `/who all <class>`, `/random`, `/loc`, `/time`, `/played`, `/emote`, `/tell` with `/reply` and `/rtarget`, `/afk`, `/anon`, `/lfg`, socials (`/smile`, `/smile <name>`, `/cheer`), `/follow`.
@@ -979,11 +1000,18 @@ Tried live against EQEmu with two clients: `/who`, `/who all <class>`, `/random`
 | GuildPromote | C→Z | 0x6a98 | 136 B: `char[64]` target, `char[64]` me, u32 guild id, u32 new rank (the member's rank − 1, 8 for a name off the member list; EQEmu reads only the new rank, and refuses rank 1). Permission 8 (5410), 516 when the new rank is above yours |
 | GuildPublicNote | C→Z | 0x5053 | 388 B: u32, `char[64]` me, `char[64]` member, `char[256]` note (EQEmu passes it through; permission checked there) |
 | GuildManageBanker | C→Z | 0x3f35 | 136 B: u32, `char[64]` me, `char[64]` member, u32 flags (1 banker: leader only; 2 alt) |
-| GuildWar / GuildPeace | C→Z | 0x1ffb / 0x67e3 | 140 B: `char[64]` the other guild's member, `char[64]` me, u32 guild id, u32 days (1..14; 0 for peace), u32 1. EQEmu's handlers only log them |
+| GuildWar / GuildPeace | both | 0x1ffb / 0x67e3 | 140 B with two `char[64]` names, u32 source guild id, i32 days and i32 request flag. An incoming offer identifies the requester in the second name and opens a 10-second confirmation for the guild leader. |
+| GuildWarResult / GuildPeaceResult | both | 0x6718 / 0x2f3e | 140 B with the request layout. The response replaces the second name with the responder and sets the last field to 0 for acceptance or -2 for refusal. Incoming -2 and -5 report refusal and failure, respectively. |
 | SetGuildMOTD / GuildMOTD | C→Z / Z→C | 0x0b0b / 0x3e13 | GuildMOTD_Struct: u32, `char[64]` name, `char[64]` set by, u32, text (the client sends 648 B). Shown as 468 "GUILD MOTD: %1 - %2" |
 | GetGuildMOTD | C→Z | 0x36e0 | 0x288 B: u32 guild id, `char[64]` name |
 | GuildMemberList | Z→C | 0x12a6 | name, then **big-endian** u32 guild id, u32 count, count × {name, u32 level, banker, class, rank, last on, tribute on, trophy tribute on (EQEmu: 0), total tribute, last tribute, flag (EQEmu: 1; the guild window's tribute states show white when set, yellow when 0), public note, u16 instance, u16 zone, u32 1, u32 0} |
-| GuildMemberUpdate | Z→C | 0x69b9 | 80 B: u32 guild, `char[64]` member, u16 zone, u16 instance, u32 last seen, u32 |
+| GuildMemberUpdate / GuildMemberDetails | Z→C | 0x69b9 | 80 B with u32 guild, `char[64]` member, u16 zone, u16 instance, u32 last seen and u32 offline-mode flag. The details layout uses a single u32 zone in place of the zone and instance pair. Its zone fits in the same low word. The client retains the last offline-mode flag on 76-byte updates. |
+| GuildMemberRename | Z→C | 0x3b26 | u32 guild, `char[64]` old name and `char[64]` new name. |
+| GuildRenameGuild / GuildDirectoryNameUpdate | Z→C | 0x61db / 0x2dcb | u32 guild and a NUL-terminated name bounded by 64 bytes. Rename can add an entry. The directory update changes an existing entry. |
+| GuildDeleteGuild / GuildIdReassignment | Z→C | 0x6dab / 0x5e04 | u32 guild to remove or a pair of u32 old and new IDs. Removing the current guild clears the local guild state. |
+| GuildCreationResult | Z→C | 0x6f22 | `char[64]` leader name at byte 68 and i32 success at byte 196. A success is shown when the named leader is another character. |
+| GuildNeighborhoodCreated | Z→C | 0x1d3c | u32 guild, `char[64]` creator and a NUL-terminated neighborhood name bounded by 64 bytes. |
+| GuildBannerPlanted / GuildBannerPulledUp | Z→C | 0x72d3 / 0x3651 | The planted notice carries u32 reserved, u32 zone and u32 guild. The removal notice carries u32 reserved and u32 guild. Both display a message without changing the stored banner status. |
 | GuildStatus | C→Z | 0x7326 | 140 B (GuildStatus_Struct; EQEmu's DECODE wants exactly that): `char[64]` who (the target's name when none is given; 12260 without either), 76 bytes the original leaves unset (zeros here); the server answers in text |
 | GuildDemote | C→Z | 0x2d4e | 132 B, cleared first: `char[64]` your member name, `char[64]` the target's, u32 new rank (rank + 1). Permission 9 for another member (5410; 516 unless your rank is at least theirs), 0x1e for yourself (the leader cannot) |
 | GuildCreate | C→Z | 0x76d9 | 64 B: `char[64]` name (4..27 characters: 6369 / 6370; 6371 without a profile) |
@@ -1053,6 +1081,11 @@ World sends `OP_SetChatServer2` "host,port,short.Name,<type><key>" (`world_packe
 
 DNS runs off the frame thread; commands typed meanwhile wait for the login. Every payload the client sends starts with one byte EQEmu skips.
 
+After chat transport retries end or a login is rejected, the client sends one empty
+`OP_QueryUCSServerStatus` (0x398f) to the zone. The zone can answer with
+`OP_SetChatServer2` for the current character. A new key can reconnect at the same
+address. A repeated reply leaves a connection with matching credentials alone.
+
 | Packet | Dir | Opcode | Layout |
 |---|---|---|---|
 | MailLogin | C→UCS | 0x01 | 0, "<mail prefix>.<short>.<name>", "<type><8 hex key>" |
@@ -1064,6 +1097,19 @@ DNS runs off the frame thread; commands typed meanwhile wait for the login. Ever
 | Ignore | UCS→C | 0x15 | u8 0 added / 1 removed, "<mail prefix>.short.Name" |
 
 Tried live: `/join`, `/1 <text>` to the other client, `/friends <name>` and the list.
+
+### Zone chat copying
+
+| Opcode | Dir | Layout |
+|---|---|---|
+| 0x1ba8 | Z→C | NUL-terminated character name in 64 bytes, then NUL-terminated recipient in up to 64 bytes |
+| 0x5a94 | Z→C | NUL-terminated character name in up to 64 bytes |
+| 0x225b | C→Z | Recipient, original target, and original sender in 64-byte fields, u32 channel, NUL-terminated text, four zero bytes |
+
+The request must name the current character. The client asks before sharing with
+the named recipient. A zone change, a cancellation from the zone, or
+`/chatcopy off` ends sharing. Copies cover normal zone chat sent by or shown to
+the player, including tells. UCS chat and mail stay on their own connection.
 
 ### Duels, inspect and player commands (`net/player_packets.h`, `GameConnection` in `net/game_connection_player.cpp`, rules in `game/interact.{h,cpp}`)
 
