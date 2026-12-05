@@ -1140,7 +1140,8 @@ private:
     void player_customization_key();
     AbilityView ability_view() const;
     std::optional<bool> can_see_spawn(std::uint32_t id) const;
-    bool world_line_of_sight(const glm::vec3& from, const glm::vec3& to) const;
+    bool world_line_of_sight(const glm::vec3& from, const glm::vec3& to,
+                             const game::IsoReveal* reveal = nullptr) const;
     void prepare_target_cycle();
     std::optional<float> melee_range_to(std::uint32_t id) const;
     void abilities_test(MovementKeys& mk);
@@ -2217,6 +2218,7 @@ private:
     bool pick_camera_valid_ = false;
     std::uint32_t pick_camera_epoch_ = 0;
     std::optional<glm::mat4> target_view_projection_; // the same camera with the rendered scene's projection
+    game::IsoReveal target_iso_reveal_; // the cut from the same frame as target_view_projection_
 };
 
 } // namespace client_internal

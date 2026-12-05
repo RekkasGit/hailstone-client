@@ -2436,7 +2436,8 @@ Eligible targets are still ordered by distance within the 500-unit range.
   stand, to a point at the spawn's middle, its eyes or its lower body; one clear point is enough. Without the zone's
   collision every NPC counts as seen. Change from the original: the original tests from the player's eye point
   (0x5c5860 through CDisplay 0x490f60); Hailstone tests from the camera that drew the scene (the eyes when no scene
-  has been drawn), so it offers what is visible on screen. In a third-person view it can pick an NPC the camera sees
+  has been drawn), so it offers what is visible on screen. The isometric view skips each sight hit that its cutaway
+  hides, using the same half-cut threshold as mouse picking. In a third-person view it can pick an NPC the camera sees
   but the character does not, and the server may then refuse spells for line of sight. Hailstone option **Tab Target Through Walls
   and Doors** (`tab_target_through_walls`, Options > Display; Gamepad Options > Interface "Target through walls and
   doors") turns the test off. It is stored as hailstone.ini `target.line_of_sight` (true, the test on, by default),
