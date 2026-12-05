@@ -903,6 +903,8 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 
 ## 4. Check live (implemented, not confirmed)
 
+- [ ] Check staff actions, petition checkout and follow-up, and Soulmark changes with Guide and GM roles on a server that supports them.
+
 - [ ] **Weather fog band and lightning frame (classic lighting)**: rain started with the GM `#weather` command outdoors on the test server; the fog closes over about a second and returns once the rain fades; a mode-2 particle switch comes on once it is in (docs/graphics.md "Weather").
 - [x] Shift-click / Ctrl-click quantity flags (checked live).
 - [x] Modern quantity dialog: opened again for another request while its box has the keyboard, the box shows the new amount.

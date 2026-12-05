@@ -1207,6 +1207,8 @@ namespace hailstone::game {
 		bool targetable = true;         // spawn bitfield bit 27
 		bool cyclable = true;           // bit 28 (targetable_with_hotkey; PlayerZoneClient +0x161 bTargetCyclable)
 		bool show_name = true;          // bit 29 (PlayerClient +0x1228 bDisplayNameSprite)
+		bool npc_name = false;          // SpawnAppearance 31 uses the NPC name colour for a player
+		std::optional<std::uint8_t> npc_combat_level_cap; // Local staff combat mode from a server reply
 		bool click_through = false;     // bit 31: bClickThrough (+0x162), mask bit 8 (game/clicks.h)
         bool removal_pending = false;
         bool suppress_fidgets = false;

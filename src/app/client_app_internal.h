@@ -156,6 +156,8 @@
 #include "app/world_objects.h"
 #include "app/zone_move_world.h"
 #include "app/group_ui.h"
+#include "app/soulmark_ui.h"
+#include "app/staff_petition_window.h"
 #include "app/social_ui.h"
 #include "app/sound_events.h"
 #include "app/actor_emitters.h"
@@ -1862,6 +1864,9 @@ private:
     int melee_test_phase_ = 0;                   // --melee-test
     Clock::time_point melee_test_at_{}, melee_test_fight_{};
     GroupUi group_ui_;                  // group window, invitation, pet window (app/group_ui.h)
+    StaffPetitionWindow staff_petition_window_;
+    SoulmarkUi soulmark_ui_;
+    bool staff_petition_open_ = false;
     SocialUi social_ui_;                // guild, raid and friends windows (app/social_ui.h)
     Clock::time_point items_since_{};   // --show-items timer
     glm::vec2 right_down_pos_{0.0f};    // where the right button went down (the right click's place)

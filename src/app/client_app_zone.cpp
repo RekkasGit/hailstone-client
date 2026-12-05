@@ -347,6 +347,11 @@ void ClientApp::update_zone_settle() {
 }
 
 void ClientApp::unload_zone(bool gpu_reload) {
+    if (!gpu_reload) {
+        staff_petition_open_ = false;
+        staff_petition_window_ = {};
+        soulmark_ui_ = {};
+    }
     close_character_import();
     retire_world_geometry();
     zone_settle_.cancel();

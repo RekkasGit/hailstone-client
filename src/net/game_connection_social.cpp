@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -35,6 +36,7 @@
 #include "net/opcodes.h"
 #include "net/packet_io.h"
 #include "net/social_packets.h"
+#include "net/staff_action_packets.h"
 
 namespace hailstone::net {
 
@@ -172,6 +174,160 @@ bool GameConnection::allow_server_command(std::string_view name) {
     return false;
 }
 
+namespace {
+
+constexpr std::int64_t kStaffReplyMs = 10000;
+
+std::optional<std::uint32_t> positive_number(std::string_view text, std::uint32_t max) {
+    if (text.empty()) return std::nullopt;
+    std::uint32_t value = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (error != std::errc{} || end != text.data() + text.size() || value == 0 || value > max)
+        return std::nullopt;
+    return value;
+}
+
+std::uint32_t staff_zone_id(std::string_view name) {
+    if (auto number = positive_number(name, 65535)) return *number;
+    return game::zone_id_by_short_name(name);
+}
+
+std::optional<bool> read_staff_toggle(std::string_view arg) {
+    if (iequals(arg, "on")) return true;
+    if (iequals(arg, "off")) return false;
+    return std::nullopt;
+}
+
+} // namespace
+
+bool GameConnection::staff_action_command(std::string_view command, std::string_view args) {
+    const bool test_buff = command == "/testbuffme";
+    const bool zone_query = command == "/zone";
+    const bool zone_safe = command == "/zonesafe";
+    const bool goto_player = command == "/goto";
+    const bool summon = command == "/summon";
+    if (!test_buff && !zone_query && !zone_safe && !goto_player && !summon && command != "/kick" &&
+        command != "/delcorpse" && command != "/becomenpc" && command != "/hideme" && command != "/approval")
+        return false;
+
+    if (!test_buff && !player_is_gm()) {
+        chat(ChatEvent::Kind::System, "This command requires staff privileges.");
+        return true;
+    }
+    if (!in_zone_before_exit() || zone_change_pending_ || player_down() || interface_locked())
+        return true;
+
+    const std::string arg = game::next_cmd_arg(args);
+    const bool extra = !game::next_cmd_arg(args).empty();
+    auto usage = [&](std::string_view parameters) {
+        std::string message = "Usage: ";
+        message += command;
+        if (!parameters.empty()) {
+            message += ' ';
+            message += parameters;
+        }
+        chat(ChatEvent::Kind::System, std::move(message));
+        return true;
+    };
+
+    if (test_buff) {
+        if (!arg.empty() || extra) return usage({});
+        send_zone(make_empty(Op::TestBuff));
+        return true;
+    }
+    if (zone_query || zone_safe) {
+        const auto zone = staff_zone_id(arg);
+        if (!zone || extra) return usage("<zone short name or ID>");
+        if (staff_zone_pending_ && session_now_ms() < staff_zone_pending_->expires_ms) {
+            chat(ChatEvent::Kind::System, "A staff travel request is already pending.");
+        } else if (zone_safe) {
+            send_zone(encode_staff_zone_safe(zone));
+        } else if (send_zone(encode_staff_zone_query(character_, zone))) {
+            staff_zone_pending_ = PendingStaffZone{zone, session_now_ms() + kStaffReplyMs};
+        }
+        return true;
+    }
+    const auto selected = world_.spawns.find(world_.target_id);
+    const auto* target = selected != world_.spawns.end() ? &selected->second : nullptr;
+    if (goto_player || summon || command == "/kick") {
+        const std::string_view name = arg.empty() && target && (!target->is_corpse || summon) ? target->name : arg;
+        if (!staff_action_name(name) || extra) return usage("<character>");
+        if (command == "/kick") {
+            send_zone(encode_staff_kick(name, character_));
+        } else {
+            CorpseCommand request;
+            request.corpse_name = name;
+            request.player_name = character_;
+            request.zone_id = current_zone_dword();
+            if (summon) {
+                const auto* player = world_.player();
+                if (!player) return true;
+                const auto position = game::world_to_server(motion_known_ ? position_ : player->position);
+                request.x = position.x;
+                request.y = position.y;
+                request.z = position.z;
+            }
+            if (send_zone(encode_corpse_command(summon ? Op::GMSummon : Op::GMGoto, request)) && goto_player)
+                staff_goto_pending_ = PendingStaffLookup{std::string(name), session_now_ms() + kStaffReplyMs};
+        }
+        return true;
+    }
+
+    if (command == "/delcorpse") {
+        if (!arg.empty() || extra) return usage({});
+        if (target && target->is_corpse && staff_action_name(target->name))
+            send_zone(encode_staff_delete_corpse(target->name, character_));
+        else
+            chat(ChatEvent::Kind::System, "Select the corpse you intend to delete.");
+        return true;
+    }
+    if (command == "/becomenpc") {
+        const auto level = positive_number(arg, 255);
+        if (!level || extra) return usage("<maximum level>");
+        if (target && !target->is_npc && !target->is_corpse)
+            send_zone(encode_staff_become_npc({target->id, static_cast<std::int32_t>(*level)}));
+        else
+            chat(ChatEvent::Kind::System, "Select the character you intend to put in NPC mode.");
+        return true;
+    }
+
+    const auto enabled = read_staff_toggle(arg);
+    if (!enabled || extra) return usage("<on|off>");
+    if (command == "/hideme") {
+        auto packet = encode(SpawnAppearance{static_cast<std::uint16_t>(world_.player_id), 0, *enabled ? 0u : 1u});
+        packet.opcode = to_wire(Op::GMHideMe);
+        send_zone(packet);
+    } else if (staff_approval_ != enabled && send_zone(encode_staff_approval(character_, *enabled))) {
+        staff_approval_ = enabled;
+    }
+    return true;
+}
+
+bool GameConnection::soulmark_command(std::string_view handler, std::string_view args) {
+    SoulmarkCategory compose = SoulmarkCategory::None;
+    std::string_view command;
+    if (handler == "Cmd_inquire") command = "/inquire";
+    else if (handler == "Cmd_praise") {
+        command = "/praise";
+        compose = SoulmarkCategory::Praise;
+    } else if (handler == "Cmd_warn") {
+        command = "/warn";
+        compose = SoulmarkCategory::Warning;
+    } else {
+        return false;
+    }
+    auto name = game::next_cmd_arg(args);
+    auto account = game::next_cmd_arg(args);
+    if (!valid_soulmark_target(name, account) || args.find_first_not_of(" \t") != std::string_view::npos) {
+        chat(ChatEvent::Kind::System, "Usage: " + std::string(command) + " <character> <account>");
+    } else if (!can_use_petitions()) {
+        chat(ChatEvent::Kind::System, "Soulmarks require staff access.");
+    } else if (!open_soulmarks(name, account, compose)) {
+        chat(ChatEvent::Kind::System, "The soulmark inquiry could not start. Wait for the current request or try again.");
+    }
+    return true;
+}
+
 void GameConnection::send_command(const std::string& typed) {
     if (iequals(typed, "/chatcopy off")) {
         chat_copy_recipient_.clear();
@@ -205,6 +361,27 @@ void GameConnection::send_command(const std::string& typed) {
         game::next_cmd_arg(rest);
         while (!rest.empty() && rest.front() == ' ') rest.remove_prefix(1);
         if (group_command(word, std::string(rest)) || item_command(word, std::string(rest))) return;
+        if ((word == "/gmfind" || word == "/emoteworldpacket") && staff_lookup_command(word, rest)) return;
+        if (word == "/zonesafe") {
+            if (allow_server_command("/zone")) staff_action_command(word, rest);
+            return;
+        }
+        if (word == "/petitionqueue") {
+            if (!allow_server_command(word)) return;
+            if (in_zone_before_exit() && !zone_change_pending_ && client_commands_)
+                client_commands_("Hailstone_petitionqueue", std::string(rest));
+            return;
+        }
+        if (can_use_petitions()) {
+            if (const auto staff = game::find_slash_command(cl.word, true, &strings_)) {
+                const auto& command = game::slash_commands()[*staff];
+                if (command.handler == std::string_view("Cmd_inquire") || command.handler == std::string_view("Cmd_praise") ||
+                    command.handler == std::string_view("Cmd_warn")) {
+                    if (allow_server_command(command.name) && !pstatus_.dead) soulmark_command(command.handler, rest);
+                    return;
+                }
+            }
+        }
         // Hailstone's own windows (the client's handlers, by a name not in the original's table).
         if (word == "/abilitybook" && client_commands_ && client_commands_("Hailstone_abilitybook", std::string(rest)))
             return;
@@ -247,6 +424,8 @@ bool GameConnection::run_slash_command(std::size_t index, const std::string& arg
     const std::string_view h = cmd.handler;
     const std::string name = cmd.name;
     std::string_view rest = args;
+
+    if (staff_action_command(name, args) || staff_lookup_command(name, args) || soulmark_command(h, args)) return true;
 
     // ---- chat
     if (h == "Cmd_say") { say_command(args); return true; }

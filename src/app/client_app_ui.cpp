@@ -400,6 +400,8 @@ void ClientApp::draw_ui(float fps, const AbilityView& ability) {
         if (stats_ui_) stats_ui_->draw(*conn_);
         progress_ui_.draw(*conn_);
         market_ui_.draw(*conn_, game_view_.dev_windows);
+        staff_petition_window_.draw(*conn_, staff_petition_open_);
+        soulmark_ui_.draw(*conn_);
         if (actions_ui_ && player_ready_) {
             const game::mechanics::Character* ch = stats_ui_ ? stats_ui_->character() : nullptr;
             actions_ui_->draw(*conn_, ch, ability);

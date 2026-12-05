@@ -243,6 +243,10 @@ add_library(hailstone_engine STATIC
   src/net/game_connection_social.cpp
   src/net/game_connection_options.cpp
   src/net/game_connection_client.cpp
+  src/net/game_connection_petitions.cpp
+  src/net/game_connection_soulmarks.cpp
+  src/net/game_connection_staff_actions.cpp
+  src/net/game_connection_staff_lookup.cpp
   src/net/game_connection_progress.cpp
   src/net/game_connection_shroud.cpp
   src/net/game_connection_player.cpp
@@ -254,6 +258,10 @@ add_library(hailstone_engine STATIC
   src/net/game_connection_mail.cpp
   src/net/game_connection_merc.cpp
   src/net/player_packets.cpp
+  src/net/petition_packets.cpp
+  src/net/soulmark_packets.cpp
+  src/net/staff_action_packets.cpp
+  src/net/staff_lookup_packets.cpp
   src/net/market_packets.cpp
   src/net/marketplace_packets.cpp
   src/game/interact.cpp
@@ -409,6 +417,8 @@ add_library(hailstone_engine STATIC
   src/app/commerce_ui.cpp
   src/app/progress_ui.cpp
   src/app/market_ui.cpp
+  src/app/soulmark_ui.cpp
+  src/app/staff_petition_window.cpp
   src/ui/group_windows.cpp
   src/app/ui_demo.cpp
   src/assets/pfs.cpp
@@ -1709,6 +1719,10 @@ if(HAILSTONE_BUILD_TESTS)
     tests/mock_session_test.cpp
     tests/mock_login_test.cpp
     tests/mock_game_test.cpp
+    tests/soulmark_test.cpp
+    tests/staff_action_test.cpp
+    tests/staff_lookup_test.cpp
+    tests/staff_petition_test.cpp
     tests/hover_respawn_test.cpp
     tests/tracking_death_test.cpp
     tests/mock_eqemu_compat_test.cpp
