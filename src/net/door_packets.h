@@ -188,6 +188,7 @@ AppPacket encode(const RecipeReply& v); // server direction, for tests
 // client reads ten entries (an unused one anywhere) and nothing after them; EQEmu since #5100 (2026-06) appends a
 // big-endian u32 trivial, which is skipped.
 AppPacket encode_recipe_details_request(std::uint32_t recipe_id);
+AppPacket encode_recipe_inspect_request(std::uint32_t recipe_id);
 struct RecipeComponent {
     std::uint32_t item_id = 0, icon = 0;
     std::string name;

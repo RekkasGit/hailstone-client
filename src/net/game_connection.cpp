@@ -337,6 +337,8 @@ std::vector<GameConnection::ZoneClientMessage> GameConnection::take_zone_client_
 
 void GameConnection::start(const WorldTicket& ticket) {
     close_evolving_transfer();
+    parcel_status_ = ParcelStatus::None;
+    character_limit_.reset();
     reset_fellowship();
     reset_achievements();
     reset_rewards();
@@ -747,6 +749,9 @@ void GameConnection::handle_world(const AppPacket& p) {
     Op op = from_wire(p.opcode);
     if (handle_merc(p)) return; // HandleWorldMessage_Mercenary (net/game_connection_merc.cpp)
     switch (op) {
+    case Op::SendMaxCharacters:
+        if (auto limit = decode_max_characters(p)) character_limit_ = *limit;
+        break;
     case Op::ExpansionInfo:
         // The account's expansions (0xde09d4): the character creation's combinations need them.
         if (auto e = decode_expansion_info(p)) world_expansions_ = *e;
@@ -1032,6 +1037,10 @@ std::string GameConnection::guild_member_class(std::uint32_t class_value) const 
 
 void GameConnection::create_character(const std::string& name, const CharCreate& request) {
     if (state_ != ConnectionState::CharacterSelect) return;
+    if (!has_character_slot()) {
+        error_ = "This account has reached its character limit.";
+        return;
+    }
     NameApproval a;
     a.name = name;
     a.race = request.race;
@@ -2113,6 +2122,7 @@ void GameConnection::handle_zone(const AppPacket& p) {
     case Op::ShopEnd:
     case Op::ShopEndConfirm:
     case Op::ShopDelItem:
+    case Op::ShopParcelIcon:
     case Op::ShopDeleteParcel:
     case Op::ShopSendParcel:
     case Op::ShopRetrieveParcel:
@@ -2155,6 +2165,7 @@ void GameConnection::handle_zone(const AppPacket& p) {
     case Op::ClearNPCMarks:
     case Op::RaidClearNPCMarks:
     case Op::InspectBuffs:
+    case Op::ClearLeadershipAbilities:
     case Op::UpdateLeadershipAA:
     case Op::LeadershipExpUpdate:
     case Op::MobManaUpdate:

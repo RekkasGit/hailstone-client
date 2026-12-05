@@ -839,6 +839,14 @@ void GameConnection::tradeskill_select(std::uint32_t recipe_id) {
     if (recipe_id && in_zone_before_exit()) send_zone(encode_recipe_details_request(recipe_id));
 }
 
+bool GameConnection::tradeskill_inspect(std::uint32_t recipe_id) {
+    if (!tradeskill_.open || !recipe_id || !in_zone_before_exit()) return false;
+    if (!std::any_of(tradeskill_.recipes.begin(), tradeskill_.recipes.end(),
+                     [recipe_id](const RecipeReply& r) { return r.recipe_id == recipe_id; }))
+        return false;
+    return send_zone(encode_recipe_inspect_request(recipe_id));
+}
+
 void GameConnection::tradeskill_favorite(std::uint32_t recipe_id, bool add) {
     // sub_0077bf60 / sub_0077c010: the selected recipe into the first empty place, or out of every place; saved to the
     // UI ini (CTradeSkillWnd_SaveFavoritesToIni) and said with the recipe's name (3458 / 3459, colour 15).

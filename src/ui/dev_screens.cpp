@@ -1746,7 +1746,8 @@ CharacterSelectAction character_select_screen(CharacterSelectView& view) {
     if (view.characters.empty()) {
         ImGui::BeginChild("empty", ImVec2(0.0f, -footer), ImGuiChildFlags_Borders);
         ImGui::Spacing();
-        ImGui::TextColored(kDimColor, "No characters on this account yet. Use Create Character.");
+        ImGui::TextColored(kDimColor, view.can_create ? "No characters on this account yet. Use Create Character."
+                                                      : "No characters on this account yet.");
         ImGui::EndChild();
     } else {
         constexpr ImGuiTableFlags kTable = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersOuter |
@@ -1792,11 +1793,12 @@ CharacterSelectAction character_select_screen(CharacterSelectView& view) {
     }
     ImGui::EndDisabled();
 
-    status_line(view.status, view.busy);
+    if (!view.can_create && view.status.text.empty()) status_line({"Character slots full.", false}, view.busy);
+    else status_line(view.status, view.busy);
     bool can_enter = !view.busy && view.selected >= 0 && view.selected < static_cast<int>(view.characters.size());
     if (ImGui::Button("Logout")) action = CharacterSelectAction::Logout;
     ImGui::SameLine();
-    ImGui::BeginDisabled(view.busy);
+    ImGui::BeginDisabled(view.busy || !view.can_create);
     if (ImGui::Button("Create Character")) action = CharacterSelectAction::Create;
     ImGui::SameLine();
     ImGui::EndDisabled();

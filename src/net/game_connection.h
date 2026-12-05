@@ -440,6 +440,7 @@ public:
 
     // ---- character select ----
     const std::vector<CharacterSelectEntry>& characters() const { return characters_; }
+    bool has_character_slot() const { return !character_limit_ || characters_.size() < *character_limit_; }
     // Changes with each character list and each change of a character's classes (classes_mask), unique in the
     // process; 0 before the first list.
     std::uint32_t characters_serial() const { return characters_serial_; }
@@ -2123,6 +2124,7 @@ public:
     void merchant_sell(const ItemSlot& slot, std::uint32_t quantity);
     // Picks an inventory item for selling (an inventory click while the merchant is open).
     void merchant_select(const ItemSlot& slot);
+    ParcelStatus parcel_status() const { return parcel_status_; }
     // EQEmu's parcels at the open parcel merchant (MerchantSession::parcels): take one (OP_ShopRetrieveParcel), or
     // all of them one after another, each asked for when the server has answered the last (Hailstone's Claim all).
     void retrieve_parcel(std::uint32_t slot);
@@ -2520,6 +2522,7 @@ public:
     void tradeskill_show_favorites();
     void tradeskill_search(std::uint32_t min_trivial, std::uint32_t max_trivial, const std::string& text);
     void tradeskill_select(std::uint32_t recipe_id);
+    bool tradeskill_inspect(std::uint32_t recipe_id);
     void tradeskill_favorite(std::uint32_t recipe_id, bool add);
     bool tradeskill_combine();
     // Hailstone: the selected recipe's components against what the character carries (game::recipe_needs; empty
@@ -3661,6 +3664,7 @@ private:
     bool tributes_requested_ = false; // Tribute_SendPendingRequests' flags (+0x1c, +0x60): once per session
 
     std::vector<CharacterSelectEntry> characters_;
+    std::optional<std::uint32_t> character_limit_;
     std::uint32_t characters_serial_ = 0;
     // server_ext(): ConnectionOptions::plugins.
     game::ExtensionChain ext_chain_;
@@ -4007,6 +4011,7 @@ private:
     void update_bulk_job(std::int64_t now); // Destroy and Tribute's steps
     void next_parcel_claim(); // Claim all: the next parcel, when none is being taken
     std::string parcel_send_blocked(const std::string& to) const;
+    ParcelStatus parcel_status_ = ParcelStatus::None;
     std::uint32_t parcel_money_picks_ = 0; // MerchantSession::ParcelMoneyPick::serial
     struct LastHit {
         std::uint32_t target = 0, source = 0;

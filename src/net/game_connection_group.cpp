@@ -488,6 +488,9 @@ void GameConnection::handle_group(Op op, const AppPacket& p) {
     };
     const std::string me = character_;
     switch (op) {
+    case Op::ClearLeadershipAbilities:
+        leadership_.ranks.fill(0);
+        break;
     case Op::UpdateLeadershipAA:
         if (auto u = decode_leadership_rank(p); u && u->ability < leadership_.ranks.size()) {
             leadership_.ranks[u->ability] = u->rank;

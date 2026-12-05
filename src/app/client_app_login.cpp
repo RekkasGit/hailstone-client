@@ -1130,6 +1130,7 @@ void ClientApp::update_connection() {
     if (state != conn_->state()) player_ready_ = false;
     switch (state) {
     case S::CharacterSelect: {
+        char_view_.can_create = conn_->has_character_slot();
         // The rows are built again when the list or a character's classes change, not each frame.
         if (conn_->characters_serial() != characters_listed_serial_) {
             characters_listed_serial_ = conn_->characters_serial();
