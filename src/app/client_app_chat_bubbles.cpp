@@ -117,9 +117,8 @@ void ClientApp::draw_chat_bubbles(const glm::mat4& view_proj, Clock::time_point 
         candidates[count++] = {message.sequence, message.speaker, message.received_ms, message.text, message.name,
                                message.badge, chat_bubble_channel_color(message.channel), message.class_color, anchor, distance, true};
     }
-    const auto& input = window_.input();
     chat_bubble_renderer_.draw(*ui_.world_draw_list(), options, std::span(candidates).first(count),
-                              {view_area_.x, view_area_.y, view_area_.w, view_area_.h}, {input.mouse_x, input.mouse_y},
+                              {view_area_.x, view_area_.y, view_area_.w, view_area_.h}, ImGui::GetIO().MousePos,
                               time, scale, !ui_.wants_mouse() && !mouse_look_.active);
 }
 

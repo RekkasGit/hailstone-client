@@ -79,7 +79,7 @@ void ClientApp::update_mouse_look() {
         // release lets a drag, a modal UI or a right-button camera look cancel without targeting anything.
         const glm::vec2 plate_at(in.mouse_x, in.mouse_y);
         if (left_pressed && !chat_bubbles_.empty() && ui_host_.chat_bubble_settings.options().enabled && !plate_input_blocked() &&
-            chat_bubble_renderer_.toggle_at({in.mouse_x, in.mouse_y})) {
+            chat_bubble_renderer_.toggle_at(ImGui::GetIO().MousePos)) {
             chat_bubble_press_ = true;
             left_click_pending_.reset();
         }
