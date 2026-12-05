@@ -1,7 +1,8 @@
 #!/bin/bash
 # Configures and builds with MSVC under Wine, inside hailstone-msvc-build (docs/ci.md "MSVC under Wine").
 #   msvc_build.sh <source dir> <build dir> [cmake configure args ...]
-# MSVC_DIR is msvc-wine's install (bin/x64/cl ...); JOBS the parallel jobs (default 20).
+# MSVC_DIR is msvc-wine's install (bin/x64/cl ...); JOBS the parallel jobs (default 20); BUILD_TIMEOUT how long the
+# build may run before it is stopped (default 2h, a timeout(1) duration).
 # Every run configures with the release's settings (release_options.sh) before the arguments given, so an option an
 # earlier run of the same build folder set (a test key, HAILSTONE_ALLOW_IN_EQ_FOLDER) never stays in a release.
 set -euo pipefail
@@ -23,4 +24,10 @@ else
     # An existing build folder takes the options given now; generator and system name stay as configured.
     cmake -B "$build" "${release[@]}" "$@"
 fi
-cmake --build "$build" -j "${JOBS:-20}"
+# A compile under Wine can hang for good (the 2026-12-02 nightly waited 40 hours on three cl.exe). A clean build takes
+# 10 to 25 minutes, so one still going after BUILD_TIMEOUT (default 2h) stops; ending this script ends the container
+# and everything still running in it.
+rc=0
+timeout "${BUILD_TIMEOUT:-2h}" cmake --build "$build" -j "${JOBS:-20}" || rc=$?
+if [ "$rc" = 124 ]; then echo "msvc_build: the build ran past ${BUILD_TIMEOUT:-2h} and was stopped" >&2; fi
+exit "$rc"
