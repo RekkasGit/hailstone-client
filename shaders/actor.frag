@@ -73,7 +73,7 @@ vec3 armor_normal_vector(vec3 n, vec3 m) {
     // No tangent frame (collapsed UVs, a helper pixel): the surface's own normal. Not n * m.z, which a map's
     // negative z (lava's dark blue, an RGB map's low blue) would turn to face away.
     if (!(scale > 1e-20)) return n;
-    float inv = inversesqrt(scale);
+    float inv = inversesqrt(scale) * frame_side(dp1, dp2, n); // lighting.glsl: +u, +v under Vulkan's window y
     vec3 mapped = t * inv * m.x + b * inv * m.y + n * m.z;
     return mapped;
 }

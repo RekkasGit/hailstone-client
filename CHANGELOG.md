@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Normal maps on zones and placed objects (EQG zone materials and texture packs) light smoothly across each surface in the modern lighting: Hailstone now works out the meshes' tangents as the zone loads, instead of guessing them per pixel. Triangle edges no longer show through the bumps, and they shimmer less at grazing angles. Turn off `display.mesh_tangents` to compare with the old look (characters still use it).
+- Normal maps everywhere (zones, objects, characters' armor and texture packs) were lit inside out in the modern lighting: bumps shaded as dents and grooves as ridges. They now light the right way round, matching a texture pack's relief.
 - Nearest-NPC and NPC-cycle keys work through roofs and walls cut away by the isometric camera. Solid scenery outside the cut still blocks targeting.
 - Sending money by parcel updates your purse immediately. If the merchant refuses the parcel, the purse shows the returned coin.
 - Modern and Gamepad Inventory have a **Dye** button for equipped armor. Choose the brush color on a color wheel and see each draft color on your character before saving.
