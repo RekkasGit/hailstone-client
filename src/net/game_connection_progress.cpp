@@ -594,6 +594,7 @@ std::vector<game::AAReadiness> GameConnection::aa_readiness_bulk(std::span<const
     if (reductions) {
         game::mechanics::LiveState live;
         live.leadership = leadership_bonuses();
+        live.trophy_effects = game::mechanics::active_trophy_effect_slots(trophy_tribute_, guild_.guild_id);
         live.drunkenness = drunkenness_;
         live.owner_status = pstatus_.owner_status;
         live.pvp_rules = pvp_rules_;
@@ -728,6 +729,7 @@ game::TraineeView GameConnection::trainee() const {
         if (s >= 100) return false;
         game::mechanics::LiveState live;
         live.leadership = leadership_bonuses();
+        live.trophy_effects = game::mechanics::active_trophy_effect_slots(trophy_tribute_, guild_.guild_id);
         live.drunkenness = drunkenness_;
         live.owner_status = pstatus_.owner_status;
         live.pvp_rules = pvp_rules_;

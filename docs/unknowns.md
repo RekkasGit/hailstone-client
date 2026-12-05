@@ -781,6 +781,38 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 - **Instance picker and PvP leaderboard server data.** `server`
   - End-to-end acceptance needs a server that supplies selectable instances and processes their selection, and returns populated leaderboard details.
 
+### Future commerce packet investigation
+
+- **Merchant recovery row removal (`0x1409`).** `server`
+  - The packet removes a Recover-tab row by its 64-bit key. A recover-list sender would establish how the client receives the key.
+- **Point-merchant data (`0x3926`).** `trace`
+  - A complete record is needed to establish the item list representation.
+- **Lost-item recovery (`0x6292`).** `server`
+  - Capture a successful request and response with the matching Recover-tab row to verify selection, cost and confirmation.
+- **Trainer and corpse interaction state (`0x01D7`).** `server`
+  - The packet carries an interaction-state record. The server's use of the record is unverified.
+- **Coordinate record (`0x4714`).** `trace`
+  - The packet carries two strings and position data. A gameplay trigger remains unverified.
+- **Parcel coin notification (`0x2DE2`).** `server`
+  - Confirming the parcel coin quantity with Send Money hidden sends an empty notification. The server action is unverified.
+- **Pending request completion (`0x51EB`).** `trace`
+  - Identify the action that adds a request and item operation to the queues this packet advances.
+- **Pending item update (`0x7331`).** `trace`
+  - Capture the starting item record and a matching reply to establish the identity fields and returned values.
+- **Pending wait dialog (`0x7786`).** `trace`
+  - Identify the workflow that opens the dialog and when client and server send the notification.
+- **Pending action report (`0x57C6`).** `trace`
+  - Establish the pending action IDs, reason codes and conditions that trigger the report.
+- **Item definition refresh (`0x2C4E`).** `trace`
+  - A complete record layout and sample would establish how to apply the counted stream of definitions while preserving instance state.
+
+### Related implementation limits
+
+- **Server-directed item removal (`0x084E`).** `server`
+  - Local inventory reconciliation is supported. The server's expectations for an inventory-mutation reply remain unverified.
+- **Ground coin pickup (`0x3DB3`).** `player`
+  - The pickup reconciles the coin cursor and consumes the known pile ID. Rendering and pickup controls require the corresponding scene support.
+
 - **A tradeskill window whose bag left its slot.** `player`
   - Now: a tradeskill window showing a bag closes once the slot no longer holds that bag (picked up or swapped), as
     the bag's own window does.

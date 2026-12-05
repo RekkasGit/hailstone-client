@@ -212,6 +212,10 @@ void GameConnection::fail(std::string message) {
     close_zone_instance_picker();
     close_pvp_leaderboard_detail();
     spell_requirements_.reset();
+    reset_item_transactions();
+    reset_inventory_reconcile();
+    reset_commerce_compat();
+    crystals_.reset();
     close_server_management();
     close_evolving_transfer();
     reset_fellowship();
@@ -387,6 +391,10 @@ void GameConnection::start(const WorldTicket& ticket) {
     close_zone_instance_picker();
     close_pvp_leaderboard_detail();
     spell_requirements_.reset();
+    reset_item_transactions();
+    reset_inventory_reconcile();
+    reset_commerce_compat();
+    crystals_.reset();
     service_endpoint_text_ = {};
     reset_identity_for_character();
     server_feature_rules_ = false;
@@ -1194,6 +1202,8 @@ void GameConnection::handle_world(const AppPacket& p) {
         // closes it on OP_WorldComplete). The fresh zone connection replaces any old one.
         zone_session_.reset();
         reset_staff_tools();
+        reset_item_transactions();
+        reset_inventory_reconcile();
         idle_status_sent_ = false;
         invalidate_interaction_context();
         server_management_offered_ = false;
@@ -2267,6 +2277,8 @@ void GameConnection::handle_zone(const AppPacket& p) {
         handle_optional_ui_packet(p);
     if (handle_neighborhood_poll(p)) return;
     if (handle_zone_session_control(p)) return;
+    if (handle_item_transactions(p)) return;
+    if (handle_inventory_reconcile(p) || handle_commerce_compat(p)) return;
     if (handle_find_location_data(p)) return;
     switch (p.opcode) {
     case kZoneEnvironmentOverrides:
@@ -2295,6 +2307,15 @@ void GameConnection::handle_zone(const AppPacket& p) {
         return;
     case kWelcomeScreenUrl:
         if (auto value = decode_welcome_screen_url(p)) welcome_screen_url_ = std::move(*value);
+        return;
+    case kOpTrophyTributeReset:
+    case kOpTrophyTributeUpdate:
+    case kOpTrophyTributeSlot:
+    case kOpTrophyTributeTimer:
+    case kOpGuildTrophyCatalog:
+    case kOpGuildTrophyActive:
+    case kOpGuildTrophyEdit:
+        handle_tribute(Op{}, p);
         return;
     default:
         break;
@@ -2479,6 +2500,8 @@ void GameConnection::handle_zone(const AppPacket& p) {
             bank_coins_ = {profile_->platinum_bank, profile_->gold_bank, profile_->silver_bank, profile_->copper_bank,
                            profile_->platinum_shared};
             cursor_coins_ = {profile_->copper_cursor, profile_->silver_cursor, profile_->gold_cursor, profile_->platinum_cursor};
+            crystals_ = CrystalCounts{profile_->radiant_crystals, profile_->radiant_crystal_career,
+                                      profile_->ebon_crystals, profile_->ebon_crystal_career};
             leadership_.group_exp = profile_->group_leadership_exp;
             leadership_.raid_exp = profile_->raid_leadership_exp;
             leadership_.group_points = profile_->group_leadership_points;
@@ -3213,7 +3236,10 @@ void GameConnection::handle_zone(const AppPacket& p) {
         handle_zone_instance_list(p);
         break;
     case Op::CrystalCountUpdate:
-        if (auto v = decode_crystal_counts(p)) crystals_ = *v;
+        if (auto v = decode_crystal_counts(p)) {
+            crystals_ = *v;
+            crystal_reply_deadline_ms_ = 0;
+        }
         break;
     case Op::VetRewardsAvaliable:
         if (auto v = decode_vet_rewards(p)) claims_.rewards = std::move(*v);
@@ -3686,6 +3712,9 @@ void GameConnection::leave_zone_dropped() {
     close_zone_instance_picker();
     close_pvp_leaderboard_detail();
     spell_requirements_.reset();
+    reset_item_transactions();
+    reset_inventory_reconcile();
+    reset_commerce_compat();
     close_race_change();
     race_change_.pending = false;
     discard_questions([](const Confirmation& c) {
@@ -3766,6 +3795,10 @@ void GameConnection::disconnect() {
     close_zone_instance_picker();
     close_pvp_leaderboard_detail();
     spell_requirements_.reset();
+    reset_item_transactions();
+    reset_inventory_reconcile();
+    reset_commerce_compat();
+    crystals_.reset();
     clear_chat_copy();
     reset_identity_for_character();
     clear_zone_environment();

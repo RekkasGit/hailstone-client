@@ -220,6 +220,13 @@ add_library(hailstone_engine STATIC
   src/net/game_connection_item_use.cpp
   src/net/game_connection_commerce.cpp
   src/net/game_connection_bank.cpp
+  src/net/game_connection_item_transactions.cpp
+  src/net/item_transaction_packets.cpp
+  src/net/commerce_compat_packets.cpp
+  src/net/game_connection_commerce_compat.cpp
+  src/net/inventory_reconcile_packets.cpp
+  src/net/game_connection_inventory_reconcile.cpp
+  src/net/mercenary_support_packets.cpp
   src/net/game_connection_item_sort.cpp
   src/net/merchant_packets.cpp
   src/net/trade_packets.cpp
@@ -1543,6 +1550,10 @@ if(HAILSTONE_BUILD_TESTS)
     tests/passage_of_time_test.cpp
     tests/eye_control_test.cpp
     tests/item_packets_test.cpp
+    tests/commerce_compat_test.cpp
+    tests/inventory_reconcile_test.cpp
+    tests/item_transaction_test.cpp
+    tests/mercenary_trophy_test.cpp
     tests/augments_test.cpp
     tests/evolving_transfer_test.cpp
     tests/item_preview_test.cpp

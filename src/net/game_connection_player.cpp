@@ -619,6 +619,7 @@ void GameConnection::answer_confirmation(bool yes) {
             send_zone(answer_sacrifice(c.data, yes));
         return;
     }
+    if (answer_merc_offer(c, yes)) return;
     if (c.id == kConfirmChatCopy) {
         if (yes && in_zone_before_exit() && c.value == chat_copy_requested_) {
             chat_copy_recipient_ = std::move(c.value);
