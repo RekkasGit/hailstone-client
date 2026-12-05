@@ -459,9 +459,9 @@ std::string line_stml(const ui::ChatLine& l, std::string_view text, bool names, 
     std::string name = names ? link_name(l) : std::string();
     auto speaker = speaker_style(l.presentation, style);
     const std::string_view mention = style.mentions ? std::string_view(l.presentation.mention) : std::string_view();
-    const auto tag = channel_tag(l.presentation, style.tags);
-    if (!tag.empty()) out += "[" + escape(tag) + "] ";
-    if (!tag.empty() && !l.presentation.body.empty() && !l.presentation.speaker.empty()) {
+    const auto channel = channel_tag(l.presentation, style.tags);
+    if (!channel.empty()) out += "[" + escape(channel) + "] ";
+    if (!channel.empty() && !l.presentation.body.empty() && !l.presentation.speaker.empty()) {
         const bool link = name == l.presentation.speaker;
         out += speaker.label + styled_name(l.presentation.speaker, link, speaker.rgb) + ": ";
         speaker.name = {};

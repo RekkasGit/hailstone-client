@@ -237,9 +237,9 @@ void ClientApp::draw_nameplates(const render::FrameInfo& frame, const glm::mat4&
         if (auto rgb = game::mercenary_name_colour(s))
             plate.color = IM_COL32((*rgb >> 16) & 0xff, (*rgb >> 8) & 0xff, *rgb & 0xff, 255);
         if (plate.target) {
-            const int level = conn_->player_status().level;
-            const auto con = s.npc_name && !s.is_corpse ? game::standard_con(s.level, level)
-                                                       : game::con_level(s, level, conn_->pvp_rules());
+            const int player_level = conn_->player_status().level;
+            const auto con = s.npc_name && !s.is_corpse ? game::standard_con(s.level, player_level)
+                                                              : game::con_level(s, player_level, conn_->pvp_rules());
             const std::uint32_t rgb = game::con_rgb(con);
             plate.color = IM_COL32((rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff, 255);
         }
