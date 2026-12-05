@@ -97,12 +97,124 @@ bool GameConnection::is_ignored(const std::string& name) const {
 void GameConnection::reset_player_for_zone() {
     inspect_.reset();
     book_.reset();
+    server_window_requests_.clear();
     discard_questions(); // the shown one and those waiting: they were about the zone left
     offline_mode_at_ = 0; // CEverQuest_ResetClientStateForZone @0x531b36
     // A deliberate change from the original, which keeps its duel globals (0xddf7e4..0xddf7ec) across a zone: the
     // duel ends with the zone. EQEmu ends it on the server too when the client leaves (Client::~Client), so the old
     // opponent's id would otherwise name whoever holds it in the new zone (an attackable stranger).
     duel_ = {};
+}
+
+bool GameConnection::handle_optional_ui_packet(const AppPacket& p) {
+    const bool active = in_zone_before_exit() && !zone_change_pending_;
+    switch (p.opcode) {
+    case kOpFirstUseCatalog: {
+        auto alerts = decode_first_use_catalog(p);
+        if (!alerts) return true;
+        std::unordered_map<std::uint32_t, FirstUseAlert> replacement;
+        replacement.reserve(alerts->size());
+        for (auto& alert : *alerts) replacement.insert_or_assign(alert.id, std::move(alert));
+        first_use_alerts_.swap(replacement);
+        return true;
+    }
+    case kOpFirstUseDisplay: {
+        const auto id = decode_first_use_alert_id(p);
+        if (!active || !id) return true;
+        const auto alert = first_use_alerts_.find(*id);
+        if (alert == first_use_alerts_.end()) return true;
+        std::string text = alert->second.string_id >= 0
+            ? strings_.db_string(static_cast<std::uint32_t>(alert->second.string_id), 33)
+            : std::string{};
+        if (text.empty()) text = alert->second.text;
+        if (text.empty()) return true;
+        auto same_alert = [id](const Confirmation& c) { return c.id == kConfirmFirstUseAlert && c.data == *id; };
+        if (confirmation_ && same_alert(*confirmation_)) {
+            confirmation_->text = std::move(text);
+            return true;
+        }
+        for (auto& c : confirm_queue_) {
+            if (!same_alert(c)) continue;
+            c.text = std::move(text);
+            return true;
+        }
+        if (confirm_queue_.size() >= 16) return true;
+        Confirmation c;
+        c.id = kConfirmFirstUseAlert;
+        c.data = *id;
+        c.text = std::move(text);
+        c.plain_text = c.ok_only = true;
+        ask(std::move(c));
+        return true;
+    }
+    case kOpServerWindow:
+    case kOpWindowVisibility:
+        if (active && server_window_requests_.size() < 64) {
+            if (const auto request = decode_server_window_request(p)) server_window_requests_.push_back(*request);
+        }
+        return true;
+    case kOpPollCatalog:
+        if (auto polls = decode_poll_catalog(p)) polls_ = std::move(*polls);
+        return true;
+    case kOpPollUpdate: {
+        auto polls = decode_poll_catalog(p);
+        if (!polls || polls->empty()) return true;
+        auto& update = polls->front();
+        const auto old = std::ranges::find(polls_, update.id, &PollSummary::id);
+        if (old != polls_.end()) old->open = update.open;
+        else if (polls_.size() < 1024) polls_.push_back(std::move(update));
+        return true;
+    }
+    case kOpPollEligibility:
+        if (auto ids = decode_poll_eligibility(p)) {
+            std::ranges::sort(*ids);
+            eligible_poll_ids_ = std::move(*ids);
+        }
+        return true;
+    case kOpPollList: {
+        const auto request = decode_poll_list(p);
+        if (!active || !request) return true;
+        discard_questions([](const Confirmation& c) { return c.id == kConfirmPollList; });
+        std::string text;
+        for (const auto& poll : polls_) {
+            if (!poll.open || !std::ranges::binary_search(eligible_poll_ids_, poll.id) ||
+                (request->selected_id ? request->selected_id != poll.id : !poll.listed)) continue;
+            if (!text.empty()) text += '\n';
+            const auto& title = request->heading.empty() ? poll.title : request->heading;
+            text += title.empty() ? std::format("Poll {}", poll.id) : std::format("({}) {}", poll.id, title);
+        }
+        if (text.empty()) {
+            if (strings_.has(7650)) system(7650, {}, 0xf);
+            else ui_message("There are no active polls to vote on.", 0, 0xf);
+            return true;
+        }
+        Confirmation c;
+        c.id = kConfirmPollList;
+        c.text = std::move(text);
+        c.plain_text = c.ok_only = true;
+        ask(std::move(c));
+        return true;
+    }
+    case kOpPvpPrompt: {
+        if (!active) return true;
+        discard_questions([](const Confirmation& c) { return c.id == kConfirmPvp; });
+        Confirmation c{kConfirmPvp, strings_.has(533) ? strings_.format(533, std::vector<std::string>{})
+                                                     : "Enable player-versus-player combat for this character?",
+                       {}, ItemSlot::invalid(), AppPacket(kOpPvpPrompt)};
+        c.timeout_ms = 20000;
+        c.plain_text = true;
+        ask(std::move(c));
+        return true;
+    }
+    case kOpTestCopySimulation:
+        if (active) {
+            if (strings_.has(7585)) system(7585, {}, 0xd);
+            else ui_message("Test copy simulation succeeded.", 0, 0xd);
+        }
+        return true;
+    default:
+        return false;
+    }
 }
 
 // ---------------------------------------------------------------- duels
@@ -351,6 +463,9 @@ void GameConnection::surname_command(const std::string& args) {
 }
 
 void GameConnection::ask(Confirmation c) {
+    if (c.id == kConfirmPvp || c.id == kConfirmReAnchor) {
+        c.expires_at = std::chrono::steady_clock::now() + std::chrono::milliseconds(c.timeout_ms);
+    }
     if (confirmation_) confirm_queue_.push_back(std::move(c));
     else confirmation_ = std::move(c);
 }
@@ -405,6 +520,14 @@ void GameConnection::answer_confirmation(bool yes) {
         confirm_queue_.pop_front();
     }
     if (c.id == kConfirmDzInvite) return answer_dz_invite(yes); // a no answers too
+    if (c.id == kConfirmReAnchor || c.id == kConfirmPvp) {
+        if (yes && in_zone_before_exit() && !zone_change_pending_ &&
+            std::chrono::steady_clock::now() < c.expires_at) {
+            send_zone(std::move(c.offer));
+        }
+        return;
+    }
+    if (c.id == kConfirmFirstUseAlert || c.id == kConfirmPollList) return;
     if (c.id == kConfirmMarketplaceResult || c.id == kConfirmMarketplaceNotice) {
         // The window's popup callback (0x6d8570): a purchase's answer goes back to the main page (a Results OK
         // click); every popup then runs UpdateButtonStates and clears wnd +0x315.

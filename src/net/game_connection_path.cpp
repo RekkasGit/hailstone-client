@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <limits>
 
 #include "core/game_dir.h"
 #include "core/ini_file.h"
@@ -18,6 +19,56 @@ namespace hailstone::net {
 
 namespace {
 constexpr std::int64_t kFindReplyWaitMs = 10000;
+}
+
+void GameConnection::reset_find_locations() {
+    find_locations_.clear();
+    find_zone_connections_.clear();
+    find_locations_requested_ = false;
+    ++find_locations_revision_;
+    find_location_identity_.reset();
+}
+
+void GameConnection::request_find_locations() {
+    if (!in_zone_before_exit() || find_locations_requested_) return;
+    find_locations_requested_ = true;
+    const auto context = zone_action_context();
+    const auto current = [this, context] {
+        return in_zone_before_exit() && zone_action_context() == context;
+    };
+    send_zone(AppPacket(kOpFindLocationInit), true, current);
+    if (current()) send_zone(AppPacket(kOpFindConnectionsInit), true, current);
+}
+
+bool GameConnection::handle_find_location_data(const AppPacket& p) {
+    switch (p.opcode) {
+    case kOpFindLocationCatalog:
+        if (in_zone_before_exit()) {
+            if (auto data = decode_find_location_catalog(p)) {
+                find_locations_ = std::move(*data);
+                ++find_locations_revision_;
+            }
+        }
+        return true;
+    case kOpFindZoneConnections:
+        if (in_zone_before_exit()) {
+            if (auto data = decode_find_zone_connections(p)) {
+                find_zone_connections_ = std::move(*data);
+                ++find_locations_revision_;
+            }
+        }
+        return true;
+    case kOpZoneGuideData:
+        if (state_ == ConnectionState::ZoneEntering || in_zone_before_exit()) {
+            if (auto data = decode_zone_guide_data(p)) {
+                zone_guide_ = std::move(*data);
+                ++zone_guide_revision_;
+            }
+        }
+        return true;
+    default:
+        return false;
+    }
 }
 
 std::uint64_t GameConnection::interaction_context() const {
@@ -186,6 +237,7 @@ const std::vector<glm::vec3>& GameConnection::find_path() const {
 
 bool GameConnection::has_find_path() const {
     if (!in_zone_before_exit()) return false;
+    if (find_location_identity_ && !find_path_allowed()) return false;
     if (path_.active() && find_path_allowed()) return true;
     return std::any_of(find_requests_.begin(), find_requests_.end(), [&](const PendingFindRequest& request) {
         return !request.quiet && !request.discard && request.lease == shown_find_lease_;
@@ -194,6 +246,7 @@ bool GameConnection::has_find_path() const {
 
 bool GameConnection::find_path_allowed() const {
     if (shown_find_lease_ && (!in_zone_before_exit() || shown_find_lease_.context != zone_action_context())) return false;
+    if (find_location_identity_) return find_location_identity_->revision == find_locations_revision_;
     if (path_.kind() != game::FindKind::Spawn || !npc_find_identity_) return true;
     const auto identity = *npc_find_identity_;
     if (identity.context != zone_action_context() ||
@@ -213,6 +266,7 @@ void GameConnection::retire_npc_find() {
     shown_find_silent_ = false;
     ++shown_find_generation_;
     npc_find_identity_.reset();
+    find_location_identity_.reset();
 }
 
 void GameConnection::play_wave(std::uint32_t id) {
@@ -273,7 +327,7 @@ void GameConnection::send_find(const game::FindRequest& r, bool found, bool sile
         const auto it = std::find_if(find_requests_.begin(), find_requests_.end(), [&](const auto& p) { return p.lease == lease; });
         if (it == find_requests_.end()) return false;
         const auto request = *it;
-        return path_request_current(request);
+        return path_request_current(request) && (!find_location_identity_ || find_path_allowed());
     };
     try {
         if (!send_zone(encode(fr), true, current)) rollback_find_request(lease);
@@ -344,6 +398,7 @@ void GameConnection::send_find_path(const game::Spawn& to, FindPathOptions optio
     const auto actor = world_.spawns.find(id);
     if (actor == world_.spawns.end() || actor->second.incarnation != incarnation || !world_.player()) return;
     npc_find_identity_.reset();
+    find_location_identity_.reset();
     cancel_server_path(shown_find_lease_);
     ++shown_find_generation_;
     if (npc) npc_find_identity_ = NpcFindIdentity{id, incarnation, world_.player()->incarnation, zone_action_context(), policy};
@@ -360,6 +415,7 @@ void GameConnection::find_map_location(const glm::vec3& at) {
         if (!std::isfinite(at[i]) || std::fabs(at[i]) > kMaxCoord) return;
     cancel_server_path(shown_find_lease_); ++shown_find_generation_;
     npc_find_identity_.reset();
+    find_location_identity_.reset();
     send_find(path_.find_map_location(at, true, eq_time()));
 }
 
@@ -369,7 +425,42 @@ void GameConnection::find_real_estate_plot(std::uint32_t plot) {
     if (!in_zone_before_exit() || !world_.player()) return;
     cancel_server_path(shown_find_lease_); ++shown_find_generation_;
     npc_find_identity_.reset();
+    find_location_identity_.reset();
     send_find(path_.find_plot(static_cast<std::int32_t>(plot), true, eq_time()));
+}
+
+bool GameConnection::find_server_location(bool connection, std::size_t index, std::uint64_t revision) {
+    if (!in_zone_before_exit() || !world_.player() || revision != find_locations_revision_) return false;
+    const FindLocationIdentity identity{connection, index, revision};
+    if (find_location_identity_ == identity && has_find_path()) return true;
+    game::FindKind kind = game::FindKind::ZoneConnection;
+    std::uint32_t id = 0;
+    glm::vec3 point{0};
+    if (connection) {
+        if (index >= find_zone_connections_.size()) return false;
+        const auto& row = find_zone_connections_[index];
+        kind = static_cast<game::FindKind>(row.kind);
+        if (kind == game::FindKind::Switch) {
+            id = row.switch_id;
+        } else if (kind == game::FindKind::Point) {
+            point = row.point;
+            if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) return false;
+        } else {
+            return false;
+        }
+    } else {
+        if (index >= find_locations_.size()) return false;
+        id = find_locations_[index].id;
+    }
+    if (kind != game::FindKind::Point && (id == 0 || id > std::numeric_limits<std::uint16_t>::max())) return false;
+    cancel_server_path(shown_find_lease_);
+    ++shown_find_generation_;
+    npc_find_identity_.reset();
+    find_location_identity_ = identity;
+    const auto request = kind == game::FindKind::Point ? path_.find_point(point, true, eq_time()) :
+        path_.find_target(kind, static_cast<std::int32_t>(id), true, eq_time());
+    send_find(request);
+    return true;
 }
 
 void GameConnection::stop_find_path(bool audible) {
@@ -438,6 +529,7 @@ void GameConnection::path_reply(const AppPacket& p) {
     const auto floor = path_floor_;
     auto r = candidate.handle_reply(*points, eq_time(), me && me->gm, floor);
     if (!path_request_current(request) || generation != shown_find_generation_) return;
+    if (find_location_identity_ && !find_path_allowed()) return;
     path_ = std::move(candidate);
     ++find_replies_; // FindLocationWnd closes only for the admitted current reply
     me = world_.player();

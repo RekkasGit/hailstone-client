@@ -6,10 +6,13 @@
 
 #include "game/mechanics/remote_spawns.h"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <unordered_set>
 
+#include "core/ascii_case.h"
+#include "core/windows_names.h"
 #include "net/packet_io.h"
 
 namespace hailstone::net {
@@ -1082,6 +1085,86 @@ std::optional<Weather> decode_weather(const AppPacket& p) {
         if (mode) v.mode = r.le<std::uint32_t>();
         return v;
     });
+}
+
+std::optional<ZoneEnvironmentOverrides> decode_zone_environment_overrides(const AppPacket& p) {
+    if (p.data.size() != 144) return std::nullopt;
+    return decode_with(p, [](ByteReader& r) {
+        ZoneEnvironmentOverrides v;
+        v.sky = r.le<std::uint8_t>();
+        r.skip(3);
+        v.environment = r.fixed_string(32);
+        v.secondary_environment = r.fixed_string(32);
+        v.environment_override = r.fixed_string(32);
+        v.secondary_environment_override = r.fixed_string(32);
+        v.default_hour = r.le<std::uint32_t>();
+        v.override_hour = r.le<std::uint32_t>();
+        v.secondary_parameter = r.le<std::int32_t>();
+        return v;
+    });
+}
+
+std::optional<NamedEnvironmentEmitter> decode_named_environment_emitter(const AppPacket& p) {
+    if (p.data.size() != 80) return std::nullopt;
+    auto update = decode_with(p, [](ByteReader& r) {
+        NamedEnvironmentEmitter v;
+        v.name = r.fixed_string(64);
+        v.position.x = r.f32();
+        v.position.y = r.f32();
+        v.position.z = r.f32();
+        v.lifetime_ms = r.le<std::int32_t>();
+        return v;
+    });
+    if (!update || update->name.empty() ||
+        (update->lifetime_ms >= 0 && (!std::isfinite(update->position.x) ||
+                                     !std::isfinite(update->position.y) ||
+                                     !std::isfinite(update->position.z)))) return std::nullopt;
+    return update;
+}
+
+std::optional<ZonePostEffect> decode_zone_post_effect(const AppPacket& p) {
+    if (p.data.size() != 20) return std::nullopt;
+    auto update = decode_with(p, [](ByteReader& r) {
+        ZonePostEffect v;
+        v.state = r.le<std::uint32_t>();
+        v.effect = r.le<std::uint32_t>();
+        v.intensity = r.f32() / 100.0f;
+        v.fade_ms = r.le<std::uint32_t>();
+        v.rgb = r.le<std::uint32_t>() & 0x00ffffffu;
+        return v;
+    });
+    if (!update || update->state > 3 || update->effect >= kZonePostEffectCount ||
+        !std::isfinite(update->intensity)) return std::nullopt;
+    return update;
+}
+
+float ZonePostEffect::amount(double elapsed_ms) const {
+    const auto level = std::clamp(intensity, 0.0f, 1.0f);
+    if (state == 0) return 0.0f;
+    if (state == 2) return level;
+    const auto fraction = fade_ms == 0 ? 1.0f : static_cast<float>(std::clamp(elapsed_ms / fade_ms, 0.0, 1.0));
+    return level * (state == 1 ? fraction : 1.0f - fraction);
+}
+
+std::optional<PositionalWave> decode_positional_wave(const AppPacket& p) {
+    if (p.data.size() != 8) return std::nullopt;
+    return decode_with(p, [](ByteReader& r) { return PositionalWave{r.le<std::uint32_t>(), r.le<std::int32_t>()}; });
+}
+
+std::optional<std::string> decode_zone_mp3(const AppPacket& p) {
+    if (p.data.empty() || p.data.size() > 256) return std::nullopt;
+    auto file = decode_with(p, [](ByteReader& r) { return r.cstring(); });
+    if (!file || file->empty()) return file;
+    if (file->size() <= 4 || !iends_with(*file, ".mp3") ||
+        is_windows_device_name(*file) ||
+        file->find_first_of("/\\:<>|\"?*") != std::string::npos ||
+        std::any_of(file->begin(), file->end(), [](unsigned char c) { return c < 32 || c == 127; })) return std::nullopt;
+    return file;
+}
+
+std::optional<std::string> decode_welcome_screen_url(const AppPacket& p) {
+    if (p.data.empty() || p.data.size() > 4096) return std::nullopt;
+    return decode_with(p, [](ByteReader& r) { return r.cstring(); });
 }
 
 AppPacket encode_delete_spawn(std::uint32_t spawn_id) {

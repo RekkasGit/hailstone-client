@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- Zone servers can update doors, display loose coin piles and named scenery, and move remote actors along spline paths.
+- Zone ambience can use server-selected local music, positional sounds, named emitters, sky and lighting presets, and post effects.
+- Find can show server-provided locations and zone connections. The Zone Guide shows directed routes when the server provides route data. Both are available in Modern and Gamepad.
+- Housing placement keeps the current preview when the server corrects the pending item's inventory slot or housing IDs. Personal and guild housing anchor offers and PvP activation wait for your answer.
+- Servers can show first-use alerts, available poll summaries, and supported game windows. Successful Test Copy simulations appear in chat.
 - Normal maps on zones, placed objects and characters (EQG zone materials, Hero's Forge armour and held items, and texture packs) light smoothly across each surface in the modern lighting: Hailstone now works out the meshes' tangents as zones load and characters are dressed, instead of guessing them per pixel. Triangle edges no longer show through the bumps, and they shimmer less at grazing angles. Turn off `display.mesh_tangents` to compare with the old look.
 - Normal maps everywhere (zones, objects, characters' armor and texture packs) were lit inside out in the modern lighting: bumps shaded as dents and grooves as ridges. They now light the right way round, matching a texture pack's relief.
 - Nearest-NPC and NPC-cycle keys work through roofs and walls cut away by the isometric camera. Solid scenery outside the cut still blocks targeting.

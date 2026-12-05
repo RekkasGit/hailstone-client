@@ -23,6 +23,8 @@
 #include <utility>
 #include <vector>
 
+#include <glm/vec3.hpp>
+
 #include "core/banner_appearance.h"
 #include "net/opcodes.h"
 #include "net/packet.h"
@@ -382,6 +384,52 @@ struct Weather {
 };
 AppPacket encode(const Weather& v);
 std::optional<Weather> decode_weather(const AppPacket& p);
+
+inline constexpr std::uint16_t kZoneEnvironmentOverrides = 0x2549;
+inline constexpr std::uint16_t kNamedEnvironmentEmitter = 0x3719;
+inline constexpr std::uint16_t kZonePostEffect = 0x3e24;
+inline constexpr std::uint16_t kPositionalWave = 0x11d4;
+inline constexpr std::uint16_t kWelcomeScreenUrl = 0x17fc;
+inline constexpr std::size_t kZonePostEffectCount = 6;
+
+struct ZoneEnvironmentOverrides {
+    std::uint8_t sky = 0;
+    std::string environment, secondary_environment;
+    std::string environment_override, secondary_environment_override;
+    std::uint32_t default_hour = 0, override_hour = 0;
+    std::int32_t secondary_parameter = 0;
+    bool operator==(const ZoneEnvironmentOverrides&) const = default;
+    std::optional<std::uint32_t> lighting_hour() const {
+        const auto hour = override_hour <= 24 ? override_hour : default_hour;
+        if (hour < 1 || hour > 24) return std::nullopt;
+        return hour;
+    }
+};
+std::optional<ZoneEnvironmentOverrides> decode_zone_environment_overrides(const AppPacket& p);
+
+struct NamedEnvironmentEmitter {
+    std::string name;
+    glm::vec3 position{0.0f};
+    std::int32_t lifetime_ms = 0;
+};
+std::optional<NamedEnvironmentEmitter> decode_named_environment_emitter(const AppPacket& p);
+
+struct ZonePostEffect {
+    std::uint32_t state = 0, effect = 0;
+    float intensity = 0.0f;
+    std::uint32_t fade_ms = 0;
+    std::uint32_t rgb = 0;
+    float amount(double elapsed_ms) const;
+};
+std::optional<ZonePostEffect> decode_zone_post_effect(const AppPacket& p);
+
+struct PositionalWave {
+    std::uint32_t spawn_id = 0;
+    std::int32_t wave = 0;
+};
+std::optional<PositionalWave> decode_positional_wave(const AppPacket& p);
+std::optional<std::string> decode_zone_mp3(const AppPacket& p);
+std::optional<std::string> decode_welcome_screen_url(const AppPacket& p);
 
 // OP_DeleteSpawn: the server's (5 bytes: u32 id, u8 1) and the client's own (4 bytes: its spawn id; MoveToZone
 // @0x541f0a and DoMainLoop's camp exit send PlayerClient +0x148), which EQEmu answers by dropping the link.

@@ -1248,6 +1248,7 @@ namespace hailstone::game {
 		glm::vec3 display_position{ 0.0f };
 		float display_heading = 0.0f;
 		bool display_valid = false;
+		bool spline_motion = false;
 		bool animate_position_correction = false; // the packet's correction was close enough to animate as a step
 		glm::vec2 display_correction_velocity{ 0.0f }; // this frame's eased horizontal movement, per physics tick
 		struct AnimationMotion {

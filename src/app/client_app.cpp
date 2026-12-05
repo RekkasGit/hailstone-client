@@ -255,7 +255,7 @@ int ClientApp::run() {
             show_zone_client_messages(true);
         update_lap.mark("automation");
         if (conn_ && world_objects_ && screen_ == Screen::InGame && player_ready_) {
-            world_objects_->update(*conn_);
+            world_objects_->update(*conn_, collision_ ? &*collision_ : nullptr);
             // A door that came or moved (a portal stone's base is one) is floor for ground_npcs.
             if (world_objects_->floor_generation() != grounded_doors_) {
                 grounded_doors_ = world_objects_->floor_generation();
@@ -499,8 +499,14 @@ int ClientApp::run() {
         // Character select and creation: clz with the model player at noon (app/client_app_pregame.cpp).
         update_pre_game(dt);
         const bool pre_game = pre_game_scene();
-        float sky_hour = pre_game ? 12.0f : sky_clock_.hour(t);
-        sky_hour_ = sky_clock_.valid() ? sky_hour : -1.0f;
+        const float world_hour = pre_game ? 12.0f : sky_clock_.hour(t);
+        float sky_hour = world_hour;
+        if (in_world) {
+            update_zone_environment();
+            if (environment_overrides_applied_)
+                if (const auto hour = environment_overrides_applied_->lighting_hour()) sky_hour = static_cast<float>(*hour);
+        }
+        sky_hour_ = sky_clock_.valid() ? world_hour : -1.0f;
         moon_phase_ = opts_.moon_phase >= 0.0f ? opts_.moon_phase : sky_clock_.moon_phase(t);
         {
             float blood = opts_.blood_moon >= 0.0f ? opts_.blood_moon : sky_clock_.blood_moon(t);
@@ -514,7 +520,10 @@ int ClientApp::run() {
         const bool outdoor = time_type_ == 1 || time_type_ == 2 || time_type_ == 5;
         weather_flash_ = false;
         if (in_world && conn_) {
+            update_zone_post_effects(t);
             for (const auto& w : conn_->take_weather()) weather_.handle_message(w.kind, w.intensity);
+            update_zone_environment_emitters();
+            if (auto file = conn_->take_zone_mp3(); file && audio_) audio_->play_zone_mp3(std::move(*file));
             auto random = [this] { return std::uniform_int_distribution<std::int32_t>(0, 0x7fff)(weather_random_); };
             const std::uint16_t zone_id = conn_->zone_id();
             auto weather_step = [&](double at) {
@@ -533,7 +542,7 @@ int ClientApp::run() {
             auto now_ms = static_cast<std::uint32_t>(t * 1000.0) + 1;
             if (in_world && conn_) {
                 update_listener();
-                audio_->set_hour(static_cast<int>(sky_hour));
+                audio_->set_hour(static_cast<int>(world_hour));
                 sound_events_->update(*conn_, motion_, now_ms);
                 if (spell_particles_) sound_events_->set_placed_loops(spell_particles_->flying_sounds());
                 motion_.jumped = motion_.land_sound = false;
@@ -1170,9 +1179,11 @@ int ClientApp::run() {
                 });
             // A plugin's world geometry: its hooks here, on the client's thread; its batches in a lane of their own,
             // their outcome reported after rec.flush (record_world_geometry, report_world_geometry).
-            if (world_triangles)
+            const bool spline_lines = in_game && world_geometry_renderer_ && conn_ && !conn_->spline_lines().empty();
+            if (world_triangles || spline_lines)
                 rec.add(*f, world_geometry_renderer_.get(), [&](const render::FrameInfo& fr) {
-                    record_world_geometry_batches(fr, vp);
+                    if (world_triangles) record_world_geometry_batches(fr, vp);
+                    if (spline_lines) record_spline_lines(fr, vp);
                 });
             // Rain or snow: the precipitation manager's particles. The original draws them in every zone type,
             // with or without a sky (CRender's scene, 0x10097420).
@@ -1467,6 +1478,17 @@ void ClientApp::record_world_geometry_batches(const render::FrameInfo& frame, co
             result.status == render::WorldGeometryRecordStatus::Recorded)
             world_recorded_.emplace_back(index, result.recorded_vertices);
     }
+}
+
+void ClientApp::record_spline_lines(const render::FrameInfo& frame, const glm::mat4& view_projection) {
+    std::vector<game::WorldGeometryVertex> vertices;
+    vertices.reserve(conn_->spline_lines().size() * 2);
+    for (const auto& line : conn_->spline_lines()) {
+        const auto channel = [&](unsigned shift) { return static_cast<float>((line.argb >> shift) & 0xffu) / 255.0f; };
+        const std::array color{channel(16), channel(8), channel(0), channel(24)};
+        for (const auto& point : {line.from, line.to}) vertices.push_back({{point.x, point.y, point.z}, color});
+    }
+    world_geometry_renderer_->record(frame, view_projection, {{0, 0, 0}, game::WorldGeometryPrimitive::Lines, vertices});
 }
 
 void ClientApp::report_world_geometry() {

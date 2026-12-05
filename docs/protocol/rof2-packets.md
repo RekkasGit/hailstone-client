@@ -616,7 +616,16 @@ The client decides locally whether a skill may be used and sends one request; th
 | ClickDoor | C→Z | 0x3a8f | 16 B: u8 door id, 3 B (unset on the wire; 0 here), i32 lock-pick skill (≤ 254), u32 key item id (the cursor item; -1 without one), u32 player spawn id |
 | MoveDoor | Z→C | 0x08e8 | 2 B: u8 door id, u8 action = the new door state (2 opening, 3 closing; EQEmu sends 3/2 for inverted doors) |
 | RemoveAllDoors | Z→C | 0x700c | empty |
+| Add door | Z→C | 0x7b22 | One 100 B door record. Creates a switch with the regular door state and interaction rules. |
+| Update door definition | Z→C | 0x51df | One 100 B door record, applied after WorldObjectsSent. Byte +83 zero removes the switch by ID. A visible record updates or adds it. Existing motion rates carry through a definition update. |
+| Door spell parameter | Z→C | 0x6d20 | 8 B, u32 door ID and i32 parameter. Updates only a known switch. |
+| Door explanation | Z→C | 0x6d9d | A bounded NUL-terminated argument to system string 1459, color 15. |
 | GroundSpawn | Z→C | 0x6fca | u32 drop id, cstr actor name (≤ 63 chars; note 1), u16 zone, u16 instance, u32 drop id again, u32 0, f32 heading, f32 tilt x, f32 tilt y, f32 size (scale), f32 y, x, z, i32 object type (1 = a temporary dropped item; tradeskill containers have their type) |
+| Loose coin pile | Z→C | 0x0c2f | 112 B, four u32 denomination counts from +8, u32 pile ID +24, f32 y/x/z/heading at +56/+60/+64/+68, `char[32]` actor +80. A repeat replaces the actor at that pile ID. |
+| Loose coin removed | Z→C | 0x3db3 | 8 B, u32 pile ID and u32 recipient spawn ID. Removes that pile's actor. |
+| Named scene object | Z→C | 0x35ea | 88 B of fields, optional 4 B trailer. `char[20]` name +16, `char[28]` actor tag +36, f32 scale/y/x/z/heading/pitch at +64/+68/+72/+76/+80/+84. Nonpositive scale defaults to one. The actor tag resolves as `<tag>_ACTORDEF`. Named props and ladder objects last for the current zone. |
+| Spline control | Z→C | 0x1c46 | u32 action +0, target +4 and path ID +8. Actions 0/1 attach or detach a spawn. Actions 2/3 toggle sampled path and control-point lines with byte +12 and optional origin and rotation triples at +32 and +44. Action 2 sets the display sample count at +20. Action 4 sets pause from byte +28 and can set distance. Action 5 corrects current distance when off by more than 25. Actions 0/4/5 read distance as f32 +24. |
+| Spline paths | Z→C | 0x62f7 | u32 path count. Each path contains a NUL-terminated name, u32 ID, f32 origin triple, f32 closing-segment length, u8 loop, u32 point count and nine f32 values per point. The actor sampler reads position, speed, heading and distance from each point. A u32 attachment count follows, with 39 B records holding the spawn ID, options, initial distance, and origin and rotation triples. A valid snapshot replaces the current zone's path registry. |
 | GroundSpawn | C→Z | 0x6fca | empty: drop the cursor item on the ground |
 | ClickObject | both | 0x4aa1 | 8 B: u32 drop id, u32 player spawn id. C→Z: pick up / open (LMouseUp, under 20 units). Z→C: the object is gone (picked up by someone, decayed); the item itself comes as an item packet of type 0x67 to the cursor |
 | ClickObjectAction | Z→C | 0x0c1e | 92 B: u32 drop id (0xffffffff: someone else is using it), i32 -1, i32 -1, u32 container type, u32 0x0a, u32 icon, u32, `char[64]` name: a tradeskill container opened; its contents follow as item packets of type 0x6b (slot type 4, World) |
@@ -1105,6 +1114,15 @@ Tried live against EQEmu with two clients (playprobe `--duel`, `--duel-wait`, `-
 | AggroMeterTargetInfo / AggroMeterUpdate / AggroMeterLockTarget | Z→C / Z→C / C→Z | 0x16bc / 0x1781 / 0x1643 | 8 B {lock id, target id} / {u8 secondary changed, [u32 secondary id], u8 count, × {u8 type: 0 us, 1 secondary, 2..6 group, 7..26 extended targets; u16 percent}} / u32 spawn (0 unlocks) |
 | SendFindableNPCs | Z→C | 0x4613 | 112 B {u32 0 add / 1 remove, spawn id, `char[64]` name, `char[32]` surname, race, u8 class, 3 bytes unread} (note 7) |
 | FindPersonRequest / FindPersonReply | C→Z / Z→C | 0x5cea / 0x7e58 | 40 B {u32, spawn id, u32, u32, our f32 y, x, z, 3 × u32} / 12-byte points {y, x, z}: the destination, then the path (its last point repeated); empty for none |
+| Find initialization | C→Z | 0x2a92 / 0x6d6e | Both are empty. The client sends them in this order the first time Find's location list is used in a zone. |
+| Find location catalog | Z→C | 0x2956 | u32 count, then {u32 location ID, NUL name, NUL description}. A selected entry requests a FindPersonRequest of kind 2 with that ID. |
+| Find zone connections | Z→C | 0x6a68 | u32 count, then {u32 kind, u32 switch ID, u32, u32 destination zone ID, u32 display suffix, f32 y, x, z}. Kind 6 finds by switch ID and kind 7 by point. |
+| Zone Guide data | Z→C | 0x4ad2 | u32 inflated size followed by a zlib stream. The body starts with two counted {u32, u32, counted text} label tables, a counted {u32, counted text} transfer table, and a counted zone list. |
+
+Zone Guide zones have a u32 ID, counted name, three u32 metadata fields, u32 bit width, a count and u16 bit words,
+then a count and {destination zone ID, i32 transfer category, u32 expansion mask} records. Counted text starts with a
+u32 byte length. Inflation is limited to 4 MiB and must consume the exact input and output. Valid updates atomically
+replace each list. Find data clears with its zone session. The Zone Guide catalog lives for the world session.
 | PVPStats | Z→C | 0x4b15 | 4612 B: kills, deaths, points, career points, best / worst / current streak, infamy, vitality, then 88-byte entries {`char[64]`, level, race, class, zone, time, points}: last death, last kill, 50 recent kills (EQEmu fills only the counts) |
 | PVPLeaderBoardRequest / Reply | C→Z / Z→C | 0x04aa / 0x071f | 4 B sort (0 kills, 1 points, 2 infamy) / 8024 B {u32, our kills, points, rank, deaths, infamy, 100 × {`char[64]`, kills, deaths, points, infamy}}, zeroed by EQEmu |
 | CrystalCountUpdate | Z→C | 0x467f | 16 B, RoF2 order: radiant now, radiant career, ebon now, ebon career |
@@ -1573,6 +1591,20 @@ A 0x1228 {0} or 0x6213 ends it, and so does a zone change. Escape cancelling it 
 
 Not built: the ghost's fit to walls and surfaces (ItemPlacement_UpdatePosition), free mode's mouse moves, the binding of a placement session to the 0x21ea NPC item whose guid it is, the polls, `/outputfile realestate`'s rows.
 
+### Zone environment
+
+| Direction and opcode | Payload | Handling |
+| --- | --- | --- |
+| Z→C `0x2549` | 144 B. Sky model byte, three padding bytes, four 32-byte strings, default lighting hour, override lighting hour and signed transition seconds. | The string pairs select a sky preset and a weather pattern from local definitions. A nonempty override wins for each. Hours 1–24 fix the displayed lighting time, zero uses the running clock, and an override above 24 uses the default. The game clock continues to run. |
+| Z→C `0x3719` | 80 B. A 64-byte emitter name, three position floats and signed lifetime in milliseconds. | Looks up a named emitter in the current zone's definitions, ignoring ASCII case. A negative lifetime stops it. A zero lifetime or coordinate uses the corresponding value in the zone asset. |
+| Z→C `0x3e24` | 20 B. State, effect slot, float strength in percent, fade milliseconds and packed RGB. | The six slots are bloom, monochrome, tinted monochrome, color pass, inverse and blur. States 0–3 are off, fade in, steady and fade out. The client's scene pass applies the effects before compositing the UI. |
+| C→Z `0x7eb9` | 20 B. Rain flag, snow flag, intensity, hours and weather kind. | GM precipitation commands request a change. Ordinary received weather continues through `OP_Weather`. |
+| Z→C `0x11d4` | 8 B. Spawn ID and signed wave-table ID. | Plays the wave at an existing spawn with a 100-unit hearing distance. |
+| Z→C `0x17fc` | A NUL-terminated welcome-page URL. | Stores the reference URL that the welcome browser callbacks compare. Receiving it does not navigate. |
+| Z→C `OP_PlayMP3` (`0x5770`) | A NUL-terminated local MP3 basename, or an empty string. | Replaces or stops the zone's one-shot music voice. The sound library looks up the basename in its local search roots and archives. |
+
+The environment overrides, queued cues, and zone music are cleared at the zone boundary.
+
 ### Screen text and the camera effect (`net/notice_packets.h`, `game/text_overlay.h`, `game/camera_shake.h`)
 
 OP_Marquee (0x502e, zone → client; EQEmu's `ClientMarqueeMessage_Struct`): six u32 and the text, NUL-terminated, at
@@ -1746,6 +1778,18 @@ Vitality `0x2cc6` is 28 bytes: normal u64, normal cap u64, AA u32, unused u32, A
 - No XP or vitality arithmetic is done locally.
 
 Fellowship chat uses channel 21 and colour 342.
+
+### Housing placement and anchor offers
+
+- `0x2523` is 40 bytes. The first 16 bytes are the item serial. A 12-byte item index starts at 20 and the estate and item IDs are at 32 and 36. The update applies only to an active placement with the matching serial. Its preview transform and the placed object remain intact.
+- `0x7bb1` offers anchor transport with a NUL-terminated caster name, five u32 fields and a NUL-terminated destination label. The last u32 is the guild ID or `0xffffffff` for a personal anchor. A yes within 30 seconds sends the same opcode with a zero-padded 64-byte caster name and the five u32 fields. Decline, timeout and leaving the zone send no reply.
+
+### Optional server UI
+
+- `0x42c4` replaces the first-use alert catalog. Each of its u32-counted entries has an ID, a NUL-terminated key, five u32 fields, two bytes, NUL-terminated text, a u32, a byte and three u32 fields. The last field can select string category 33 for localized text. An optional relationship index follows the rows. `0x05a8` displays the selected u32 ID. Repeated requests update the same notice.
+- `0x18d3` opens a supported window by u32 type or by a name in the 128-byte field at offset 4 when the type is `0xffffffff`. `0x5bd2` uses the u32 type at offset 4 and action at offset 8 (show 0, hide 1, toggle 2), followed by a NUL-terminated name for type 0. Both routes resolve to a fixed set of stock windows.
+- `0x7a4d` shows eligible polls for the selected u32 ID or all listed polls when it is zero. Its trailing NUL-terminated text can override the title. `0x15e2` supplies the u16-counted poll catalog, `0x39bb` updates a poll's state, and `0x7497` supplies u32-counted eligibility entries of {u32 ID, u8 eligible}. These views list polls and titles.
+- `0x3588` offers PvP activation for 20 seconds. Accepting sends an empty `0x3588` and leaves the status update to the server. `0x1ff4` shows the successful Test Copy simulation notice.
 
 ## 5. Notes
 

@@ -40,6 +40,7 @@ local function rig(pack)
   MapLocation=function(...)return act("MapLocation",...)end}
  hs={UI={map=map,find=find,session={InGame=function()return true end,GameTime=function()return nil end},
   windows={Shown=function()return s.shown end,Show=function(_,value)s.shown=value;return act("ShowWindow",value)end,
+   ListInfo=function()return 0 end,ChildState=function()return false end,
    ComboInfo=function()return{"Default"},0 end}}}
  hs.UI.Supports=function(module,member)return hs.UI[module]and type(hs.UI[module][member])=="function"or false end
  ui={Mouse={Left=0,Right=1},InputTextFlags={EnterReturnsTrue=1,AutoSelectAll=2}}
@@ -109,6 +110,7 @@ local function rig(pack)
   end}
  dofile=function(path)
   if path=="lib/hud.lua"then return hud end
+  if path=="lib/widgets.lua"then return{}end
   if path=="lib/atlas.lua"then return atlas end
   if path=="lib/theme.lua"then return theme end
   if path=="lib/window.lua"then return window end

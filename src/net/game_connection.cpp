@@ -190,6 +190,7 @@ void GameConnection::select_zone_spell_limit() {
 }
 
 void GameConnection::fail(std::string message) {
+    clear_zone_environment();
     close_server_management();
     close_evolving_transfer();
     reset_fellowship();
@@ -336,6 +337,14 @@ std::vector<GameConnection::ZoneClientMessage> GameConnection::take_zone_client_
 }
 
 void GameConnection::start(const WorldTicket& ticket) {
+    clear_zone_environment();
+    first_use_alerts_.clear();
+    polls_.clear();
+    eligible_poll_ids_.clear();
+    reset_find_locations();
+    zone_guide_.reset();
+    ++zone_guide_revision_;
+    server_window_requests_.clear();
     close_evolving_transfer();
     reset_fellowship();
     reset_achievements();
@@ -377,6 +386,11 @@ void GameConnection::update() {
             c.invalidate_character();
         }
     } update_scope(*this);
+    if (confirmation_ && confirmation_->expires_at != Clock::time_point{} &&
+        Clock::now() >= confirmation_->expires_at)
+        discard_questions([](const Confirmation& c) {
+            return c.expires_at != Clock::time_point{} && Clock::now() >= c.expires_at;
+        });
     if (world_session_) {
         world_session_->update();
         if (world_session_->state() == SessionState::Connected && !world_login_sent_ &&
@@ -467,6 +481,7 @@ void GameConnection::update() {
             if (!options_.hooks || options_.hooks->packet(plugin::Stream::Zone, plugin::Direction::In, *p) == plugin::Flow::Continue)
                 handle_zone(*p);
         }
+        update_spline_actors();
         // CTaskWnd::OnProcessFrame: the task compass mark looked for again once marked (0x76ff70).
         if (task_compass_dirty_ && in_zone_before_exit()) update_task_compass();
         if (zone_session_ && zone_exit_ != ZoneExit::None && zone_session_->state() != SessionState::Disconnected &&
@@ -867,6 +882,7 @@ void GameConnection::handle_world(const AppPacket& p) {
         world_.spawns.clear();
         ++world_.spawn_set_serial;
         findable_npcs_.clear(); // the old zone's ids
+        reset_find_locations();
         ++findable_npcs_revision_;
         quest_npcs_.clear();    // and quest NPCs: the next zone's are asked for when wanted
         quest_npcs_asked_ = false;
@@ -879,7 +895,7 @@ void GameConnection::handle_world(const AppPacket& p) {
         // No target into the new zone: its spawn ids are the new zone's, so the old one would name another NPC.
         world_.target_id = 0;
         target_of_target_ = 0;
-        weather_messages_.clear(); // unconsumed weather from the departing zone session
+        clear_zone_environment();
         own_spawn_seen_ = weather_seen_ = client_spawn_requested_ = zone_ready_ = false;
         instrument_published_ = false;
         // The new local EQPlayer (its constructor @0x596ac0): Send_OP_FloatListThing(1) for it, then the samples
@@ -949,6 +965,9 @@ void GameConnection::handle_world(const AppPacket& p) {
         doors_.clear();
         door_target_.reset();
         ground_objects_.clear();
+        loose_coins_.clear();
+        named_scene_objects_.clear();
+        replace_spline_paths({});
         world_container_.reset();
         world_container_requested_.reset();
         close_tradeskill();
@@ -1552,6 +1571,39 @@ std::optional<TimeOfDay> GameConnection::current_time_of_day() const {
 
 void GameConnection::handle_zone(const AppPacket& p) {
     if (options_.zone_packet_tap) options_.zone_packet_tap(p);
+    if (handle_find_location_data(p)) return;
+    switch (p.opcode) {
+    case kZoneEnvironmentOverrides:
+        if (auto update = decode_zone_environment_overrides(p)) environment_overrides_ = std::move(*update);
+        return;
+    case kNamedEnvironmentEmitter:
+        if (auto update = decode_named_environment_emitter(p)) {
+            auto prior = std::find_if(environment_emitters_.begin(), environment_emitters_.end(),
+                                      [&](const auto& emitter) { return iequals(emitter.name, update->name); });
+            if (prior != environment_emitters_.end()) *prior = std::move(*update);
+            else if (environment_emitters_.size() < 256) environment_emitters_.push_back(std::move(*update));
+        }
+        return;
+    case kZonePostEffect:
+        if (auto update = decode_zone_post_effect(p)) zone_post_effects_[update->effect] = *update;
+        return;
+    case kPositionalWave:
+        if (auto sound = decode_positional_wave(p); sound && sound->spawn_id != 0 && sound->wave != 0 &&
+            world_.spawns.contains(sound->spawn_id)) {
+            SoundCue cue;
+            cue.kind = SoundCue::Kind::PositionalWave;
+            cue.target = sound->spawn_id;
+            cue.spell = static_cast<std::uint32_t>(sound->wave);
+            sound_cues_.push_back(cue);
+        }
+        return;
+    case kWelcomeScreenUrl:
+        if (auto value = decode_welcome_screen_url(p)) welcome_screen_url_ = std::move(*value);
+        return;
+    default:
+        break;
+    }
+    if (handle_scene_object(p)) return;
     if (p.opcode == kOpHsGroupVitals) {
         handle_group_vitals(p);
         return;
@@ -1577,6 +1629,7 @@ void GameConnection::handle_zone(const AppPacket& p) {
     if (handle_rewards(p)) return; // the two stock Select Reward managers
     if (handle_achievements(p)) return;
     if (handle_real_estate(p)) return; // net/game_connection_real_estate.cpp
+    if (handle_optional_ui_packet(p)) return;
     if (p.opcode == kOpHailstoneGuildReply) {
         if (auto g = decode_hailstone_guild(p)) handle_hailstone_guild(*g);
         else log::warn("a bad OP_HailstoneGuildReply ({} bytes) ignored", p.data.size());
@@ -1841,9 +1894,13 @@ void GameConnection::handle_zone(const AppPacket& p) {
         if (auto w = decode_weather(p)) {
             log::info("weather: OP_Weather kind {:#x} intensity {}", w->kind, w->intensity);
             weather_messages_.push_back(*w);
+            zone_weather_ = *w;
         }
         weather_seen_ = true;
         maybe_request_client_spawn();
+        break;
+    case Op::PlayMP3:
+        if (auto file = decode_zone_mp3(p)) zone_mp3_ = std::move(*file);
         break;
     case Op::NewZone:
         new_zone_ = decode_new_zone(p);
@@ -1890,6 +1947,7 @@ void GameConnection::handle_zone(const AppPacket& p) {
     }
     case Op::DeleteSpawn:
         if (auto id = decode_delete_spawn(p)) {
+            remove_spline_attachment(*id);
             if (findable_npcs_.erase(*id)) ++findable_npcs_revision_;
             duel_spawn_removed(*id, decode_delete_spawn_decayed(p).value_or(false));
             // msgEQRmPlayer: the trade partner (pinstTradeTarget) leaving cancels and closes the trade
@@ -2914,6 +2972,7 @@ void GameConnection::send_eye_position(bool force) {
 }
 
 void GameConnection::leave_zone_dropped() {
+    clear_zone_environment();
     reset_achievements();
     reset_rewards();
     spell_id_limit_ = game::kRof2StockMaxSpellId;
@@ -2975,6 +3034,11 @@ void GameConnection::simulate_link_loss() {
 }
 
 void GameConnection::disconnect() {
+    clear_zone_environment();
+    first_use_alerts_.clear();
+    polls_.clear();
+    eligible_poll_ids_.clear();
+    server_window_requests_.clear();
     close_server_management();
     pending_armor_dye_.reset();
     group_vitals_offered_ = false;
@@ -3008,6 +3072,17 @@ void GameConnection::disconnect() {
     discard_questions(); // nothing is left to answer them to
     spell_id_limit_ = game::kRof2StockMaxSpellId;
     if (state_ != ConnectionState::Disconnected) state_ = ConnectionState::Disconnected;
+}
+
+void GameConnection::clear_zone_environment() {
+    weather_messages_.clear();
+    zone_weather_.reset();
+    environment_overrides_.reset();
+    environment_emitters_.clear();
+    zone_mp3_.reset();
+    zone_post_effects_ = {};
+    welcome_screen_url_.clear();
+    std::erase_if(sound_cues_, [](const SoundCue& cue) { return cue.kind == SoundCue::Kind::PositionalWave; });
 }
 
 // ---------------------------------------------------------------- combat

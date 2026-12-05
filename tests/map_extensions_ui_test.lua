@@ -54,6 +54,8 @@ local function rig(pack)
  end
  local windows={Shown=function(screen)check(screen=="MapViewWnd","Only map visibility is queried");return s.shown end,
   Show=function(screen,value)if screen=="MapViewWnd"then s.shown=value end;return mapAction("ShowWindow",screen,value)end,
+  ListInfo=function(screen,id)equal(screen,"FindLocationWnd");equal(id,"FLW_FindLocationList");return 0 end,
+  ChildState=function(screen,id)equal(screen,"ZoneGuideWnd");equal(id,"ZGW_DataAvailable");return false end,
   ComboInfo=function(screen,id)checkPackCombo(screen,id);return s.mapPacks,s.mapPack end,
   ComboSelect=function(screen,id,index)
    checkPackCombo(screen,id);check(s.mapPacks[index+1],"Map pack index is zero-based")
@@ -218,7 +220,7 @@ local function rig(pack)
   if path=="lib/extensions.lua"then E=E or originalDofile(CLIENT_ROOT.."/ui/"..pack.."/"..path);return E end
   if path=="lib/map_controls.lua"then MC=MC or originalDofile(CLIENT_ROOT.."/ui/"..pack.."/"..path);return MC end
   local helpers={["lib/theme.lua"]=theme,["lib/hud.lua"]=hud,["lib/window.lua"]=window,["lib/pad.lua"]=pad,
-    ["lib/atlas.lua"]=atlas,["lib/find.lua"]=FL}
+    ["lib/atlas.lua"]=atlas,["lib/find.lua"]=FL,["lib/widgets.lua"]={}}
   return assert(helpers[path],"Unexpected helper "..path)
  end
  s.api=api;s.extensions=dofile("lib/extensions.lua");s.controls=dofile("lib/map_controls.lua")

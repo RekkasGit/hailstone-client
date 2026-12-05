@@ -90,6 +90,7 @@
 #include "game/position_tracker.h"
 #include "net/chat_log.h"
 #include "net/login.h"
+#include "net/notice_packets.h"
 #include "net/opcodes.h"
 #include "net/adventure_packets.h"
 #include "net/aggro_packets.h"
@@ -106,6 +107,7 @@
 #include "net/settings_packets.h"
 #include "net/server_management_packets.h"
 #include "net/zone_link_packets.h"
+#include "net/zone_guide_packets.h"
 #include "plugin/policy.h"
 #include "net/server_files.h"
 #include "net/merchant_packets.h"
@@ -166,11 +168,14 @@ struct Confirmation {
     bool plain_text = false; // escape extension/user text before rendering the confirmation as STML
     bool ok_only = false; // flags 1: an OK button alone (a refusal to read), else Yes / No (0xc)
     std::uint32_t data = 0, data2 = 0; // what the yes acts on (a corpse slot, an ability, an item id, ...)
+    std::chrono::steady_clock::time_point expires_at{}; // receive-time deadline for certain server offers
 };
 inline constexpr std::uint32_t kConfirmSurname = 0x6f, kConfirmClearSurname = 0x75, kConfirmGuildDelete = 0x6d,
                                kConfirmAttune = 0x7a, kConfirmVeteranReward = 0x7e;
 // A transformation mold's combine (CContainerWnd::HandleCombine's dialog 0x86, offer the OP_TradeSkillCombine packet).
 inline constexpr std::uint32_t kConfirmMoldCombine = 0x86;
+inline constexpr std::uint32_t kConfirmPvp = 0x6b, kConfirmReAnchor = 0x8a;
+inline constexpr std::uint32_t kConfirmFirstUseAlert = 0x10400, kConfirmPollList = 0x10401;
 // The mercenary manager's own ConfirmationDialog (dialog 2, the dismissal; the manager's callback, not
 // CEverQuest's, so its id is kept apart from the ids above).
 inline constexpr std::uint32_t kConfirmMercDismiss = 0x10002;
@@ -284,6 +289,7 @@ struct SoundCue {
         NewMail,     // MailMgr_OnNewMail @0x469a30: the "YouveGotMail" sound (MailMgr +0xdc), WavePlay(id, 0)
         CastInterrupted, // Hailstone: OP_InterruptCast for spawn `source`; it plays nothing of the game's, and ends
                          // an extension's sound for the cast (app::SoundEvents)
+        PositionalWave, // server wave-table cue with a fixed hearing radius
     };
     Kind kind = Kind::Hit;
     std::uint32_t source = 0, target = 0;
@@ -544,6 +550,11 @@ public:
     std::optional<TimeOfDay> current_time_of_day() const;
     // The OP_Weather messages since the last call (game::Weather::handle_message takes them).
     std::vector<Weather> take_weather() { return std::exchange(weather_messages_, {}); }
+    const std::optional<ZoneEnvironmentOverrides>& environment_overrides() const { return environment_overrides_; }
+    std::vector<NamedEnvironmentEmitter> take_environment_emitters() { return std::exchange(environment_emitters_, {}); }
+    std::optional<std::string> take_zone_mp3() { return std::exchange(zone_mp3_, {}); }
+    auto take_zone_post_effects() { return std::exchange(zone_post_effects_, {}); }
+    const std::string& welcome_screen_url() const { return welcome_screen_url_; }
     // The zone the server put us in, once per zone-in: load its geometry. Not while the server's files come.
     std::optional<std::string> take_zone_to_load();
     // A zone the server put us in that take_zone_to_load has not handed over yet.
@@ -989,6 +1000,13 @@ public:
     bool npc_find_allowed(std::uint32_t spawn_id) const;
     // Per-row visibility after the caller has read the map policy for the whole Find list.
     bool npc_find_visible(std::uint32_t spawn_id, bool server_only) const;
+    void request_find_locations();
+    const std::vector<FindLocation>& find_locations() const { return find_locations_; }
+    const std::vector<FindZoneConnection>& find_zone_connections() const { return find_zone_connections_; }
+    std::uint64_t find_locations_revision() const { return find_locations_revision_; }
+    bool find_server_location(bool connection, std::size_t index, std::uint64_t revision);
+    const std::optional<ZoneGuideData>& zone_guide() const { return zone_guide_; }
+    std::uint64_t zone_guide_revision() const { return zone_guide_revision_; }
     // PlayerPath_FindMapLocation (MapViewMap::HandleRButtonDown): the path to a point of the map, world coordinates
     // at the player's height.
     void find_map_location(const glm::vec3& at);
@@ -1120,6 +1138,10 @@ public:
     // The context tips the connection's events ask for (CTipWnd::Activate(pinstCTipWnd_2, id, 0) in the original's
     // handlers: sitting 0x16, level 10 0x18, consider 0x1d, the faction messages 0x1e); the app activates them.
     std::vector<int> take_context_tips() { return std::exchange(context_tips_, {}); }
+    std::vector<ServerWindowRequest> take_server_window_requests() {
+        if (!in_zone_before_exit() || zone_change_pending_) server_window_requests_.clear();
+        return std::exchange(server_window_requests_, {});
+    }
     // The addresses the server sent to open (OP_Weblink, oldest first), taken once a frame.
     std::vector<std::string> take_web_links() { return std::exchange(web_links_, {}); }
     // A window's OK-only ConfirmationDialog (the journal category window's 3182): nothing follows the OK.
@@ -2279,6 +2301,13 @@ public:
     void set_door_target(std::optional<std::uint8_t> id) { door_target_ = id; }
     const game::Door* door(std::uint8_t id) const;
     const std::vector<game::GroundObject>& ground_objects() const { return ground_objects_; }
+    const std::unordered_map<std::uint32_t, game::GroundObject>& loose_coins() const { return loose_coins_; }
+    const std::vector<game::NamedSceneObject>& named_scene_objects() const { return named_scene_objects_; }
+    struct SplineLine {
+        glm::vec3 from, to;
+        std::uint32_t argb = 0;
+    };
+    const std::vector<SplineLine>& spline_lines() const { return spline_lines_; }
     // CEverQuest::ClickedSwitch -> EQSwitch::UseSwitch: refuses unusable or
     // moving switches, says "You can't reach that, get closer." out of reach
     // (at the hit point, or using the scaled actor radius when there is no hit), else sends
@@ -3211,6 +3240,14 @@ private:
     void handle_item(Op op, const AppPacket& p);
     void handle_ability(Op op, const AppPacket& p);
     void handle_door(Op op, const AppPacket& p);
+    bool handle_scene_object(const AppPacket& p);
+    void clear_zone_environment();
+    void upsert_door(const DoorRecord& record, bool update_definition = false);
+    void replace_spline_paths(std::vector<SplinePath> paths);
+    void apply_spline_control(const SplineControl& control);
+    void remove_spline_attachment(std::uint32_t spawn_id);
+    void update_spline_actors();
+    void rebuild_spline_lines();
     void handle_progress(Op op, const AppPacket& p);
     void handle_shroud(Op op, const AppPacket& p);
     void handle_shroud_bank(Op op, const AppPacket& p);
@@ -3684,6 +3721,12 @@ private:
     bool own_spawn_seen_ = false;
     bool weather_seen_ = false;
     std::vector<Weather> weather_messages_;
+    std::optional<Weather> zone_weather_;
+    std::optional<ZoneEnvironmentOverrides> environment_overrides_;
+    std::vector<NamedEnvironmentEmitter> environment_emitters_;
+    std::optional<std::string> zone_mp3_;
+    std::array<std::optional<ZonePostEffect>, kZonePostEffectCount> zone_post_effects_;
+    std::string welcome_screen_url_;
     bool client_spawn_requested_ = false;
     bool zone_ready_ = false;
     // The instrument bit as last published to the zone (OP_PlayerStateAdd / Remove). The local bit may be set before
@@ -3928,6 +3971,24 @@ private:
     bool matches_actor_ref(const ActorRef& actor, std::uint64_t context) const;
     game::SwitchClock switch_clock_;
     std::vector<game::GroundObject> ground_objects_;
+    std::unordered_map<std::uint32_t, game::GroundObject> loose_coins_;
+    std::vector<game::NamedSceneObject> named_scene_objects_;
+    struct SplineActor {
+        std::uint32_t path_id = 0;
+        std::uint64_t incarnation = 0;
+        std::int64_t last_update_ms = 0;
+        SplineAttachment attach;
+        glm::vec3 origin{0.0f}, rotation{0.0f};
+        bool paused = false;
+    };
+    std::unordered_map<std::uint32_t, SplinePath> spline_paths_;
+    std::unordered_map<std::uint32_t, SplineActor> spline_actors_;
+    struct SplineDisplay {
+        std::uint32_t path_id = 0, samples = 100;
+        bool show_samples = false, show_controls = false;
+        glm::vec3 origin{0.0f}, rotation{0.0f};
+    } spline_display_;
+    std::vector<SplineLine> spline_lines_;
     std::optional<game::WorldContainer> world_container_;
     std::optional<std::uint32_t> world_container_requested_;
     std::uint32_t door_moves_seen_ = 0;
@@ -4262,6 +4323,21 @@ private:
     // An NPC-origin Find never becomes a PC/unknown path when its id disappears or is reused.
     struct NpcFindIdentity { std::uint32_t id; std::uint64_t actor, player, context, policy; };
     std::optional<NpcFindIdentity> npc_find_identity_;
+    struct FindLocationIdentity {
+        bool connection = false;
+        std::size_t index = 0;
+        std::uint64_t revision = 0;
+        bool operator==(const FindLocationIdentity&) const = default;
+    };
+    std::optional<FindLocationIdentity> find_location_identity_;
+    std::vector<FindLocation> find_locations_;
+    std::vector<FindZoneConnection> find_zone_connections_;
+    std::uint64_t find_locations_revision_ = 0;
+    bool find_locations_requested_ = false;
+    std::optional<ZoneGuideData> zone_guide_;
+    std::uint64_t zone_guide_revision_ = 0;
+    bool handle_find_location_data(const AppPacket& p);
+    void reset_find_locations();
     game::PlayerPath::FloorFn path_floor_;
     std::optional<FailedFind> failed_find_;
     std::uint32_t find_replies_ = 0;
@@ -4372,6 +4448,11 @@ private:
     void guild_bank_tick();
     // The real estate packets (both dispatchers' cases); false: not one of them.
     bool handle_real_estate(const AppPacket& p);
+    bool handle_optional_ui_packet(const AppPacket& p);
+    std::unordered_map<std::uint32_t, FirstUseAlert> first_use_alerts_;
+    std::vector<ServerWindowRequest> server_window_requests_;
+    std::vector<PollSummary> polls_;
+    std::vector<std::uint32_t> eligible_poll_ids_;
     void real_estate_tick();
     void reset_real_estate_for_zone();
     void server_coin(Op op, const AppPacket& p); // begging and pick-pocket coin (net/game_connection_abilities.cpp)
