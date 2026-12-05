@@ -250,6 +250,10 @@ MeshFile parse_mesh(std::span<const std::byte> data, std::string_view label) {
             p.triangle_materials.push_back(mat);
         }
     };
+    // A few shipped models carry a broken weight here and there (MTH, I00, SHI, some armour pieces: bone -1 or a NaN
+    // weight). Such a weight is skipped rather than the whole model refused; the vertex's other weights still count,
+    // and a vertex left with none follows bone 0 like an unweighted one.
+    std::uint32_t skipped_weights = 0;
     auto read_weights = [&](Piece& p) {
         for (auto& v : p.vertices) {
             std::uint32_t n = r.le<std::uint32_t>();
@@ -259,8 +263,10 @@ MeshFile parse_mesh(std::span<const std::byte> data, std::string_view label) {
                 auto bone = r.le<std::int32_t>();
                 float w = r.f32();
                 if (k >= n) continue;
-                if (bone < 0 || static_cast<std::uint32_t>(bone) >= nb || !std::isfinite(w) || w < 0.0f)
-                    throw std::runtime_error("bad bone weight");
+                if (bone < 0 || static_cast<std::uint32_t>(bone) >= nb || !std::isfinite(w) || w < 0.0f) {
+                    ++skipped_weights;
+                    continue;
+                }
                 v.bones[k] = static_cast<std::uint16_t>(bone);
                 v.weights[static_cast<glm::length_t>(k)] = w;
             }
@@ -296,6 +302,7 @@ MeshFile parse_mesh(std::span<const std::byte> data, std::string_view label) {
         if (nb > 0) read_weights(p);
         f.pieces.push_back(std::move(p));
     }
+    if (skipped_weights > 0) log::warn("EQG model {}: skipped {} bad bone weights", label, skipped_weights);
     return f;
 }
 
