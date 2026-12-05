@@ -204,6 +204,12 @@ bool ClientApp::client_command(std::string_view h, const std::string& args) {
         else if (!args.empty()) c.show_chat("Usage: /layoutprofiles", 15);
         return true;
     }
+    if (h == "Hailstone_chatmanager") {
+        if (!args.empty()) c.show_chat("Usage: /chatmanager", 15);
+        else if (ui_api_ && ui_api_->replaces("ChatWindowManagerWindow")) ui_api_->show("ChatWindowManagerWindow", true);
+        else c.show_chat("The current interface does not draw the Chat Window Manager.", 15);
+        return true;
+    }
     if (h == "Hailstone_abilitybook") {
         // The Ability Book (game/ability_book.h): no argument shows or hides it; "auto" toggles autoskill, "auto on"
         // / "auto off" set it.

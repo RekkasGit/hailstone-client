@@ -44,6 +44,7 @@
 #include "game/barter.h"
 #include "game/bazaar.h"
 #include "game/chat_text.h"
+#include "core/chat_presentation.h"
 #include "game/client_options.h"
 #include "game/character_property_sets.h"
 #include "game/combat.h"
@@ -278,6 +279,7 @@ struct ChatEvent {
     std::uint32_t string_id = 0;
     // Hailstone: never hidden by /filter name's texts (its own replies, as MacroQuest's never go through its filter).
     bool unfiltered = false;
+    ChatPresentation presentation;
 };
 
 // Something the client plays a sound for (audio/; the wave each gets is
@@ -2948,6 +2950,7 @@ public:
     std::optional<std::string> take_window_toggle();
     // The chat server's joined channels, in /1../10 order.
     std::vector<std::string> chat_channels() const;
+    std::span<const std::string> chat_channel_names() const;
     // Send_OP_Camp @0x5317a0: nothing while out of control (stand state 0x66); a second /camp cancels the camp
     // (12290); refused under SPA 31 (12368); sits (12291 when it cannot; Hailstone camps a mounted player without
     // sitting, where the original refuses with 12291 or 12292), saves (Save(0, 1, 0x21): OP_Save), sends
@@ -3314,8 +3317,11 @@ private:
     // `client_codes`: the client's own line keeps the MQ colour codes it wrote (client_message).
     void chat(ChatEvent::Kind kind, std::string text, std::uint32_t rgb = 0, std::uint32_t color = 0,
               std::string peer = {}, std::optional<std::string> display_text = std::nullopt, bool filter = true,
-              bool client_codes = false, std::uint32_t string_id = 0);
-    void echo_channel_chat(ChatEvent::Kind kind, std::string text, std::uint32_t color);
+              bool client_codes = false, std::uint32_t string_id = 0, ChatPresentation presentation = {});
+    void echo_channel_chat(ChatEvent::Kind kind, std::string text, std::uint32_t color, int channel = -1,
+                           std::string_view speaker = {});
+    ChatPresentation chat_presentation(int channel, std::string_view identity, std::string_view shown,
+                                       std::string_view body, const game::Spawn* spawn, bool local_identity = true) const;
     bool prepare_chat(ChatEvent& event, std::optional<std::string> display_text, bool filter,
                       bool group_member = false, bool client_codes = false);
     void enqueue_chat(ChatEvent event);

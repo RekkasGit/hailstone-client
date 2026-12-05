@@ -623,6 +623,58 @@ TEST_CASE("Kept windows: the hs reads, the facade's aliases and hs.CanReuseItemR
 
 #include "mock_server/harness.h"
 
+TEST_CASE("Kept windows: the Chat Window Manager keeps its stable view and allocates only when it changes") {
+    test::Rig rig;
+    REQUIRE(rig.to_zone());
+    test::ScratchDir scratch("chat_window_manager_replay");
+    const auto scripts = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    std::unique_ptr<ImGuiContext, void (*)(ImGuiContext*)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    ui::ChatView chat;
+    app::UiHost host;
+    host.game = &rig.game;
+    host.conn = &rig.conn;
+    host.chat = &chat;
+    host.in_game = host.ui_ready = true;
+    app::UiApi api(host);
+    ui::lua::LuaUi lua(scripts, scratch.path() / "ui.txt");
+    lua.set_entry_scripts({"chat_window_manager.lua"});
+    lua.add_ui_api([&](lua_State* L) { api.register_functions(L); });
+    lua.set_paint_listener([&](std::string_view window, bool kept) { api.window_painted(window, kept); });
+    api.load_layout(scratch.path() / "defaults.ini", scratch.path() / "UI_Test_Server.ini", {});
+    const auto frame = [&](bool replay) {
+        ImGui::GetIO().DisplaySize = ImVec2(1600, 900);
+        ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+        api.begin_frame();
+        ImGui::NewFrame();
+        lua.set_paint_cache(true, replay);
+        lua.frame();
+        ImGui::Render();
+        lua.after_render();
+    };
+    for (int i = 0; i < 5; ++i) frame(false);
+    auto before = lua.allocated_bytes();
+    for (int i = 0; i < 32; ++i) frame(false);
+    const auto closed_bytes = lua.allocated_bytes() - before;
+    CHECK(closed_bytes < 32 * 128);
+    api.show("ChatWindowManagerWindow", true);
+    for (int i = 0; i < 5; ++i) frame(false);
+    const auto* manager = ImGui::FindWindowByName("Chat Window Manager###chat-window-manager");
+    REQUIRE(manager);
+    REQUIRE(manager->Active);
+    REQUIRE(lua.load_status().errors.empty());
+    before = lua.allocated_bytes();
+    for (int i = 0; i < 32; ++i) frame(false);
+    const auto open_bytes = lua.allocated_bytes() - before;
+    MESSAGE("Chat Window Manager, Lua bytes/draw (closed " << closed_bytes / 32 << ", open " << open_bytes / 32 << ")");
+    CHECK(open_bytes < 32 * 512);
+    frame(true);
+    CHECK(lua.volatile_windows().empty());
+    CHECK(lua.paint_stats().kept == 1);
+    CHECK(manager->SkipRefresh);
+}
+
 TEST_CASE("Kept windows: the shipped packs' kept windows match a live draw of the same state") {
     for (const char* pack : {"modern", "gamepad"}) {
         INFO(pack);
