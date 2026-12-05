@@ -887,6 +887,7 @@ void GameConnection::handle_world(const AppPacket& p) {
         new_zone_.reset();
         spells_.zone_suspends_buffs = false;
         profile_.reset();
+        pending_armor_dye_.reset();
         drunkenness_ = 0;
         invis_state_ = 0;
         zone_points_.clear();
@@ -1408,14 +1409,50 @@ void GameConnection::claim_reward(std::uint32_t claim_id) {
     if (state_ == ConnectionState::InZone) send_zone(encode_vet_claim(claim_id));
 }
 
-void GameConnection::dye_armor(const std::array<std::uint32_t, 9>& tints) {
-    if (state_ == ConnectionState::InZone) send_zone(encode_dye(tints));
+std::optional<GameConnection::ArmorDyeSlot> GameConnection::armor_dye_slot(std::size_t slot) const {
+    // The material slot for both bracers is saved through the first wrist slot.
+    constexpr std::array<std::int16_t, game::kSlotFeet + 1> inventory_slots{
+        kSlotHead, kSlotChest, kSlotArms, kSlotWrist1, kSlotHands, kSlotLegs, kSlotFeet};
+    if (slot >= inventory_slots.size() || !profile_ || slot >= profile_->equipment_tint.size())
+        return std::nullopt;
+    const auto* item = inventory_.at(ItemSlot::possessions(inventory_slots[slot]));
+    if (!item) return std::nullopt;
+    return ArmorDyeSlot{item, profile_->equipment_tint[slot] & 0xffffffu};
+}
+
+bool GameConnection::armor_dye_pending() const {
+    return pending_armor_dye_ && session_now_ms() < pending_armor_dye_->expires_ms;
+}
+
+bool GameConnection::dye_armor(const ArmorDye& colors) {
+    if (state_ != ConnectionState::InZone || !profile_ || profile_->equipment_tint.size() < colors.size() ||
+        armor_dye_pending()) return false;
+
+    // The request includes every saved tint. Visible tints can include the colors of the worn items themselves.
+    std::array<std::uint32_t, 9> tints{};
+    std::copy_n(profile_->equipment_tint.begin(), std::min(tints.size(), profile_->equipment_tint.size()), tints.begin());
+    ArmorDye changes;
+    std::uint32_t needed = 0;
+    for (std::size_t slot = 0; slot < colors.size(); ++slot) {
+        if (!colors[slot]) continue;
+        const auto worn = armor_dye_slot(slot);
+        if (!worn || *colors[slot] == worn->saved_rgb) continue;
+        tints[slot] = 0xff000000u | *colors[slot];
+        changes[slot] = tints[slot];
+        ++needed;
+    }
+    if (needed == 0 || needed > prismatic_dye_count() || !send_zone(encode_dye(tints))) return false;
+
+    // A refusal can end the request without a reply. Already accepted slots still get their wear changes.
+    constexpr std::int64_t kDyeReplyWaitMs = 5000;
+    pending_armor_dye_ = PendingArmorDye{changes, session_now_ms() + kDyeReplyWaitMs};
+    return true;
 }
 
 std::uint32_t GameConnection::prismatic_dye_count() const {
     std::uint32_t n = 0;
     for (const auto& [key, item] : inventory_.items()) {
-        if (key.first != kInvPossessions) continue;
+        if (key.first != kInvPossessions || key.second < kSlotGeneral1 || key.second > kSlotGeneral10) continue;
         if (item.id == kPrismaticDye) n += item.stackable() ? item.stack_count : 1;
         for (const auto& b : item.contents)
             if (b.item.id == kPrismaticDye) n += b.item.stackable() ? b.item.stack_count : 1;
@@ -1648,6 +1685,7 @@ void GameConnection::handle_zone(const AppPacket& p) {
     if (handle_guild_banner(op, p)) return;
     switch (op) {
     case Op::PlayerProfile:
+        pending_armor_dye_.reset();
         profile_ = decode_player_profile(p);
         if (profile_) drunkenness_ = static_cast<std::int32_t>(std::min(profile_->intoxication, 200u));
         if (profile_) {
@@ -1935,6 +1973,16 @@ void GameConnection::handle_zone(const AppPacket& p) {
             if (it != world_.spawns.end())
                 game::apply_wear_change(it->second.appearance, w->slot, w->armor.material, w->armor.hero_forge_model,
                                         w->tint, w->armor.unknown1, w->armor.elite_material, w->armor.material2);
+            // A matching self wear change confirms this slot even if the server later refuses another slot.
+            // The empty dye acknowledgment has no slot or color to confirm.
+            if (w->spawn_id == world_.player_id && pending_armor_dye_ && profile_ &&
+                w->slot < pending_armor_dye_->colors.size() && w->slot < profile_->equipment_tint.size() &&
+                pending_armor_dye_->colors[w->slot] == w->tint) {
+                profile_->equipment_tint[w->slot] = w->tint;
+                pending_armor_dye_->colors[w->slot].reset();
+                if (std::ranges::none_of(pending_armor_dye_->colors, [](const auto& color) { return color.has_value(); }))
+                    pending_armor_dye_.reset();
+            }
         }
         break;
     case Op::Illusion:
@@ -2915,6 +2963,7 @@ void GameConnection::simulate_link_loss() {
 
 void GameConnection::disconnect() {
     close_server_management();
+    pending_armor_dye_.reset();
     group_vitals_offered_ = false;
     clear_group_vitals();
     close_evolving_transfer();

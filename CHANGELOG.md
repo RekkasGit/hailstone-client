@@ -3,6 +3,7 @@
 ## Unreleased
 - Nearest-NPC and NPC-cycle keys work through roofs and walls cut away by the isometric camera. Solid scenery outside the cut still blocks targeting.
 - Sending money by parcel updates your purse immediately. If the merchant refuses the parcel, the purse shows the returned coin.
+- Modern and Gamepad Inventory have a **Dye** button for equipped armor. Choose the brush color on a color wheel and see each draft color on your character before saving.
 - Begin Trader recognizes the live Bazaar stall rug under your feet when an overlapping decorative mat stops the floor sweep first. Local start refusals appear in game chat, including when an add-on starts Trader with the stock window hidden.
 - MacroQuest scripts' links open when you click them: `os.execute('start "" "<url>"')` (lazbis's links) opens the page in the in-game browser, or your web browser without it. It runs no other command, and opens a link only on your click in that script's window, for a script with the server's `web` permission.
 - MacroQuest scripts read whole numbers from actor messages as MacroQuest's LuaJIT does: 13 arrives as 13, not 13.0, and a TLO given a float (`mq.TLO.InvSlot(26 / 2)`) reads it as 13. lazbis listed every gear slot as "charm" because of it.

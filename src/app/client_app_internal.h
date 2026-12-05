@@ -1683,9 +1683,12 @@ private:
         std::unique_ptr<ItemPreviewView> view;
         std::uint32_t serial = 0xffffffffu; // the reply the view shows
         game::Appearance look;              // the player's look it was built from
+        float scale = 0.0f;                  // the scale last used to frame the armor dye preview
     };
     void sync_item_preview();
     void sync_item_preview(PreviewSlot& slot, const net::GameConnection::ItemPreview* ip);
+    bool ensure_preview_view(PreviewSlot& slot);
+    bool sync_armor_dye_preview(PreviewSlot& slot);
     ProgressUi progress_ui_;            // AA, training and task debug windows (app/progress_ui.h)
     MarketUi market_ui_;                // duel, inspect, bazaar and mail debug windows (app/market_ui.h)
     std::unique_ptr<ActionsUi> actions_ui_; // key map, hot bar, Actions window, skills (app/actions_ui.h)
@@ -1775,7 +1778,7 @@ private:
     std::shared_ptr<const assets::CharacterLibrary> actor_library_; // the zone's, for the item preview
     // The library actor_emitters_'s texture reader holds (it is set again when actor_library_ changes).
     std::shared_ptr<const assets::CharacterLibrary> emitter_reader_library_;
-    std::array<PreviewSlot, 2> previews_; // 0 the object preview window, 1 the marketplace's (UiHost's view index)
+    std::array<PreviewSlot, 3> previews_; // indexed by UiHost's preview view
     bool browser_tried_ = false;
     bool web_text_input_ = false;                    // a page has the keyboard this frame
     std::unique_ptr<WorldObjects> world_objects_;           // doors and ground objects (app/world_objects.h)
