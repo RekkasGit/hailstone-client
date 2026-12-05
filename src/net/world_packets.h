@@ -282,10 +282,10 @@ std::optional<std::string> decode_zone_unavail(const AppPacket& p);
 
 inline constexpr std::uint16_t kOpCharacterStillInZone = 0x4dd5;
 inline constexpr std::uint16_t kOpWorldInvalidLogin = 0x7fd2;
-inline constexpr std::uint16_t kOpZoneLocked = 0x0682;
-inline constexpr std::uint16_t kOpZoneCapacity = 0x099e;
+inline constexpr std::uint16_t kOpEntryLevelTooHigh = 0x0682;   // DoCharacterSelection: eqstr 5122 (a trial account's level cap)
+inline constexpr std::uint16_t kOpEntryCharacterInaccessible = 0x099e; // eqstr 5981 ("Illegal character" in ProcessGame's log)
 inline constexpr std::uint16_t kOpZonePlayerRejected = 0x30b4;
-inline constexpr std::uint16_t kOpSelectedZoneUnavailable = 0x69d4;
+inline constexpr std::uint16_t kOpEntryRaceUnavailable = 0x69d4; // u32; 0: eqstr 5118 (the race needs an expansion)
 inline constexpr std::uint16_t kOpZoneAddPlayerRejected = 0x6a0d;
 inline constexpr std::uint16_t kOpZoneDisconnect = 0x16ce;
 inline constexpr std::uint16_t kOpPetitionQueueUpdate = 0x1901;

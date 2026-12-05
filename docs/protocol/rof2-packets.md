@@ -142,9 +142,9 @@ It sends no `OP_SaveOnZoneReq` / `OP_DeleteSpawn`. Outside the game (character s
 | --- | --- | --- | --- |
 | CharacterStillInZone | W→C | 0x4dd5 | Empty notice. Close the attempted world login and report the existing character session. |
 | WorldInvalidLogin | W→C | 0x7fd2 | Empty notice. Close the attempted world login and show an authentication error. |
-| ZoneLocked / ZoneCapacity | W/Z→C | 0x0682 / 0x099e | Empty notices for an entry in progress. Keep character selection available when the initial World link is still open. |
+| EntryLevelTooHigh / EntryCharacterInaccessible | W→C | 0x0682 / 0x099e | Empty refusals of an entry in progress: the original's DoCharacterSelection shows eqstr 5122 (level too high, a trial account's cap) or 5981 (character inaccessible). Character selection stays available when the initial World link is still open. |
 | ZonePlayerRejected / ZoneAddPlayerRejected | Z→C | 0x30b4 / 0x6a0d | Admission diagnostics. The following session close owns the transition. |
-| SelectedZoneUnavailable | W/Z→C | 0x69d4 | u32 status. Zero cancels entry, and a nonzero value reports an interim wait. |
+| EntryRaceUnavailable | W→C | 0x69d4 | u32 status. Zero cancels entry with eqstr 5118 (the race needs an expansion). Hailstone treats a nonzero value as an interim wait (docs/unknowns.md). |
 | ZoneDisconnect | Z→C | 0x16ce | Empty. Complete the current zone exit, or return an active character to selection. |
 | PetitionQueueUpdate | W/Z→C | 0x1901 | 184 B staff record. u32 number, u32 priority, i32 status, u32 time, `char[32]` account, `char[64]` assignee, u32 queue total, `char[64]` character, 4 trailing bytes. Both receive paths recognize the packet. Display and the staff workflow require a petition queue and verified staff access. |
 | PendingZoneAssignment | W→C | 0x74fb | u16 zone and u16 instance. During a pending character entry, request the assignment using `OP_ZoneChange` on World. A matching reply completes the assignment, with a bounded retry for “not ready.” Replay the original `OP_EnterWorld` on completion or timeout. |

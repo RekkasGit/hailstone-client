@@ -114,6 +114,7 @@ struct GameConnectionTestAccess {
     static std::vector<game::Door>& doors(GameConnection& c) { return c.doors_; }
     static std::vector<game::GroundObject>& ground_objects(GameConnection& c) { return c.ground_objects_; }
     static void handle_zone(GameConnection& c, const AppPacket& p) { c.handle_zone(p); }
+    static void update_spells_at(GameConnection& c, std::int64_t now) { c.update_spells_at(now); }
     static void finish_zone_in(GameConnection& c) { c.finish_zone_in(); }
     static game::AltAdvState& alt_adv(GameConnection& c) { return touch(c, c.alt_adv_); }
     static void update_usable_gems(GameConnection& c) { c.update_usable_gems(); }

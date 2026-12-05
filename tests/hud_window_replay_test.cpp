@@ -18,6 +18,7 @@
 #include <lua.hpp>
 
 #include "app/lua_ui.h"
+#include "app/lua_ui_values.h"
 #include "core/ui_revision.h"
 #include "game/hotbuttons.h"
 #include "ui/dev_screens.h"
@@ -1052,6 +1053,28 @@ TEST_CASE("Kept windows: another spawn's step, gear or appearance wakes only the
     sit.spawn_id = kTarget;
     Access::handle_zone(rig.conn, net::encode(sit));
     CHECK(revisions()[0] > before[0]); // the target's: every area
+    before = revisions();
+    // A charm: the appearance that makes another spawn the player's pet wakes the windows that show the pet, though
+    // the spawn was nobody's the HUD shows when the packet came.
+    net::SpawnAppearance charm{kOther, net::kAppearancePet, me};
+    Access::handle_zone(rig.conn, net::encode(charm));
+    CHECK(revisions()[0] > before[0]);
+}
+
+// The client's own ticks (GameConnection::passage_of_time) change what the HUD shows with no packet: a stun timing
+// out wakes the windows, not only the safety redraw.
+TEST_CASE("Kept windows: a stun ending on the client's tick wakes the HUD") {
+    using Access = net::GameConnectionTestAccess;
+    test::Rig rig;
+    REQUIRE(rig.to_zone());
+    ByteWriter w;
+    w.le<std::uint32_t>(1);
+    Access::handle_zone(rig.conn, net::AppPacket(net::to_wire(net::Op::Stun), w.take()));
+    REQUIRE(rig.conn.stunned());
+    const auto before = core::ui_revision::get(Source::Game);
+    Access::update_spells_at(rig.conn, net::GameConnection::now_ms() + 5000);
+    CHECK_FALSE(rig.conn.stunned());
+    CHECK(core::ui_revision::get(Source::Game) > before);
 }
 
 // ui.Seconds keeps the window and draws it again at the next whole second: a count in seconds is not left to the
@@ -1073,4 +1096,28 @@ end)
     const auto now = std::chrono::steady_clock::now();
     CHECK_FALSE(rig.lua->paint_needed(now)); // kept until then
     CHECK(rig.lua->paint_needed(now + std::chrono::milliseconds(1001)));
+}
+
+// A label that counts down with the clock (the task request timer, the combat timer, the tribute times) changes with
+// no revision: it asks to be drawn again on the clock's next second, not after the safety redraw.
+TEST_CASE("Kept windows: a countdown label asks for its next second") {
+    using Access = net::GameConnectionTestAccess;
+    test::Rig rig;
+    REQUIRE(rig.to_zone());
+    app::UiHost host;
+    host.conn = &rig.conn;
+    host.in_game = true;
+    Access::tasks(rig.conn).request_timer_until_ms = net::GameConnection::now_ms() + 90'500;
+    const auto before = std::chrono::steady_clock::now();
+    {
+        paint::Recording rec;
+        CHECK(app::ui_label(host, 132).text == "01:31");
+        CHECK(rec.redraw_at() <= before + std::chrono::milliseconds(1001));
+    }
+    Access::tasks(rig.conn).request_timer_until_ms = 0;
+    {
+        paint::Recording rec;
+        CHECK(app::ui_label(host, 132).text == "00:00");
+        CHECK(rec.redraw_at() == std::chrono::steady_clock::time_point::max()); // nothing left to count
+    }
 }

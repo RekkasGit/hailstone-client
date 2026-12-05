@@ -177,7 +177,7 @@ inline constexpr std::uint32_t kConfirmAccountSessionKick = 0x88;
 inline constexpr std::uint32_t kConfirmMercDismiss = 0x10002;
 // The expedition invitation (OP_DzExpeditionInvite): this client's own question; a no sends the declining answer.
 inline constexpr std::uint32_t kConfirmDzInvite = 0x10003;
-inline constexpr std::uint32_t kConfirmKickExpedition = 0x1000b, kConfirmKickSharedTask = 0x1000c;
+inline constexpr std::uint32_t kConfirmKickExpedition = 0x1000d, kConfirmKickSharedTask = 0x1000e;
 // A translocation offered (OP_Translocate: a Translocate spell, NMS's waypoints) and a resurrection offered
 // (OP_RezzRequest): this client's questions; the answer echoes the server's packet with the yes or no.
 inline constexpr std::uint32_t kConfirmTranslocate = 0x10004, kConfirmRezz = 0x10005;

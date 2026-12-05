@@ -579,22 +579,22 @@ TEST_CASE("mock server: alternate zone admission notices leave character selecti
     REQUIRE(rig.until([&] { return MockEqServer::count(rig.server.world_log, Op::EnterWorld) == 1; }));
     AppPacket notice;
     std::string error;
-    SUBCASE("locked") {
-        notice = AppPacket(kOpZoneLocked);
-        error = "locked";
+    SUBCASE("level too high") {
+        notice = AppPacket(kOpEntryLevelTooHigh);
+        error = "level";
     }
-    SUBCASE("capacity") {
-        notice = AppPacket(kOpZoneCapacity);
-        error = "full";
+    SUBCASE("character inaccessible") {
+        notice = AppPacket(kOpEntryCharacterInaccessible);
+        error = "inaccessible";
     }
-    SUBCASE("unavailable after an interim notice") {
+    SUBCASE("race unavailable after an interim notice") {
         ByteWriter status;
         status.le<std::uint32_t>(1);
-        rig.server.world.send_reliable(AppPacket(kOpSelectedZoneUnavailable, status.take()));
+        rig.server.world.send_reliable(AppPacket(kOpEntryRaceUnavailable, status.take()));
         REQUIRE(rig.until([&] { return rig.conn.status() == "Waiting for the selected zone"; }));
         CHECK(rig.conn.state() == ConnectionState::EnteringWorld);
-        notice = AppPacket(kOpSelectedZoneUnavailable, std::vector<std::byte>(4));
-        error = "unavailable";
+        notice = AppPacket(kOpEntryRaceUnavailable, std::vector<std::byte>(4));
+        error = "expansion";
     }
     rig.server.world.send_reliable(notice);
     REQUIRE(rig.until_state(ConnectionState::CharacterSelect));

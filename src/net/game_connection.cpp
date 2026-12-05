@@ -870,13 +870,23 @@ bool GameConnection::handle_world_admission(const AppPacket& p) {
                                                    : "The world server rejected your login.");
         }
         return true;
-    case kOpZoneLocked:
-    case kOpZoneCapacity:
-        if (p.data.empty()) reject_zone_admission(p.opcode == kOpZoneLocked ? "That zone is locked." : "That zone is full.");
+    // HandleWorldMessage only sets a flag for these; DoCharacterSelection then shows the game folder's string
+    // (CEverQuest.c around 20370-20420; rof2decomp notes/connection-and-network.md). The fallbacks are Hailstone's.
+    case kOpEntryLevelTooHigh:
+    case kOpEntryCharacterInaccessible:
+        if (p.data.empty()) {
+            const bool level = p.opcode == kOpEntryLevelTooHigh;
+            const std::uint32_t id = level ? 5122 : 5981;
+            reject_zone_admission(strings_.has(id) ? strings_.format(id, std::vector<std::string>{})
+                                  : level        ? std::string("Your character's level is too high to enter the world.")
+                                                 : std::string("That character is inaccessible."));
+        }
         return true;
-    case kOpSelectedZoneUnavailable:
+    case kOpEntryRaceUnavailable:
         if (auto remaining = decode_selected_zone_unavailable(p)) {
-            if (*remaining == 0) reject_zone_admission("The selected zone is unavailable.");
+            if (*remaining == 0)
+                reject_zone_admission(strings_.has(5118) ? strings_.format(5118, std::vector<std::string>{})
+                                                         : std::string("That character's race needs an expansion."));
             else if (state_ == ConnectionState::EnteringWorld) status_ = "Waiting for the selected zone";
         }
         return true;
@@ -914,10 +924,6 @@ bool GameConnection::handle_world_admission(const AppPacket& p) {
 
 bool GameConnection::handle_zone_session_control(const AppPacket& p) {
     switch (p.opcode) {
-    case kOpZoneLocked:
-    case kOpZoneCapacity:
-    case kOpSelectedZoneUnavailable:
-        return handle_world_admission(p);
     case kOpZonePlayerRejected:
     case kOpZoneAddPlayerRejected:
         log::warn("{}", p.opcode == kOpZonePlayerRejected ? "Zone rejected this player" : "Zone rejected adding this player");
@@ -3771,7 +3777,8 @@ void GameConnection::handle_combat(Op op, const AppPacket& p) {
             // What the HUD shows (core/ui_revision.h): the player's, its target's, its pet's or a group member's state
             // (a stand state, invisibility, linkdead, a level), anything; another spawn's only the maps' marks and the
             // stock lists (the Tracking and guild lists): Source::SpawnMotion. A guild line it writes bumps the chat.
-            if (hud_shows_spawn(id)) core::ui_revision::bump_game();
+            // A pet appearance may make the spawn the player's pet (a charm) before the check could see it.
+            if (a->type == kAppearancePet || hud_shows_spawn(id)) core::ui_revision::bump_game();
             else core::ui_revision::bump(core::ui_revision::Source::SpawnMotion);
             if (a->type == kAppearancePet) {
                 if (auto* s = spawn(id)) s->pet_owner_id = a->parameter; // MasterID (Handle_OP_SpawnAppearance case 0x19)

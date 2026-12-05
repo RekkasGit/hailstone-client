@@ -207,6 +207,14 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 - **World service endpoint slots.** `trace`
   - The world reply supplies 16 ordered strings, retained for the current world connection. Observed readers include commerce and activation-code services.
   - Settle: map the remaining slots against an active account-service integration.
+- **Expedition Find Entrance (0x4fd0).** `server`
+  - Now: the button shows when the compass names an entrance switch (stock EQEmu fills `dz_switch_id`), and a click
+    replaces any shown path with the request. Stock EQEmu has no handler for 0x4fd0, so no path comes back there.
+  - Settle: a server that answers the request, or the original's reply handling traced.
+- **World entry refusal 0x69d4 with a nonzero value.** `trace`
+  - Now: zero cancels the entry with eqstr 5118 (the race needs an expansion), as `DoCharacterSelection` does; a
+    nonzero value keeps the entry waiting with a status line. The original's handling of a nonzero value was not read.
+  - Settle: `HandleWorldMessage`'s case 0x69d4 and what `DoCharacterSelection` does with its flag for a nonzero payload.
 - **Caps on server-keyed lists.** `trace` Lists the server fills by ids or names of its own choosing stop taking new
   entries at generous caps, against a flood of made-up keys.
   - Now: tributes and their descriptions, personal and guild, 4096 ids each (`net::kTributesKept`); bazaar traders and
