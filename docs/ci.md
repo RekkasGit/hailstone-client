@@ -518,14 +518,17 @@ needs git, rsync and rootless podman, nothing else.
   fail only under Wine:
   - the browser tests (Chromium does not run under Wine);
   - "cancelled ends a transfer stalled waiting for the answer" (above);
-  - "allow_url refuses an empty..." (Wine's WinHTTP reports another address to the check);
-  - "File time" and "Story window: a page's href links..." (MSVC's `clock_cast` from a file time needs Windows'
-    `icu.dll`, which every Windows the client supports has).
+  - "allow_url refuses an empty..." (Wine's WinHTTP reports another address to the check).
 
-  Run them on Windows by hand when a change touches the browser, `web/` or file times, and for a release.
+  Run them on Windows by hand when a change touches the browser or `web/`, and for a release.
+- A file's time is turned into calendar time without MSVC's `clock_cast` (`core/file_time.h`): it goes through
+  `utc_clock`, whose leap second table loads `icu.dll`, and under the image's Wine 9, which has none, `lfs.attributes`,
+  `lfs.touch`, bug reports and the story window's links threw "Module not found". The fixed offset from FILETIME's
+  1601 epoch is what Windows' own conversions use.
 - Under Wine, `create_symlink` reports success but makes something `is_symlink` does not take for a link, so the
-  tests of links that escape a folder (shared files, UI packs, UI data) skip their link checks there, as they do on
-  a Windows that cannot make links (no Developer Mode). Only a run on Windows with links allowed checks them.
+  tests of links that escape a folder (shared files, UI packs, UI data, character import) skip their link checks
+  there, as they do on a Windows that cannot make links (no Developer Mode). Only a run on Windows with links allowed
+  checks them.
 - The script does not register QEMU for linux-arm64, since that changes the host's kernel settings. It prints the
   pinned `tonistiigi/binfmt` command to run once per boot.
 - macOS is not built here: Apple's compiler and SDK run only on a Mac ("macOS arm64" below).
