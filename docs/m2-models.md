@@ -843,18 +843,22 @@ by number):
 | Folder | Models | Static meshes | Every batch left out | Refused |
 |---|---|---|---|---|
 | A reference data folder | 22,112 (all version 264) | 13,911 | 8,201 | none |
-| 10 patch archives | 3,945 (1 of version 272) | 3,427 | 503 | 1: its skin does not fit it |
-| 59 patch archives | 29,969 (11 of version 272, 21 of 274) | 14,042 | 14,962 | 10: 6 of version 256, 1 of 263, 3 skins that do not fit |
+| 10 patch archives | 3,945 (1 of version 272) | 3,427 | 504 | none |
+| 59 patch archives | 29,969 (11 of version 272, 21 of 274) | 14,042 | 14,965 | 7: 6 of version 256, 1 of 263 |
 | 6 archives of files named by number | 644 (7 of version 272, 637 of 274) | 598 | 16 | none (30 with no skin in the folder) |
 
 Their animation, read and posed by the animation test (each sequence at four times):
 
 | Folder | Sequences | In `.anim` files | Tracks out of order (trimmed) | `.anim` refused | Poses outside their box |
 |---|---|---|---|---|---|
-| A reference data folder | 88,409 | 6,329, all found | none | none | 8,296 of 353,636 (2.3%) |
-| 10 patch archives | 48,144 | 3,233 (133 with no file) | 7,098 | 2: keys past the file's end | 7,685 of 192,036 (4.0%) |
-| 59 patch archives | 210,838 | 15,939 (1,309 with no file) | 34,126 | 108: keys past the file's end | 55,287 of 837,684 (6.6%) |
+| A reference data folder | 88,409 | 6,329, all found | 1 | none | 8,296 of 353,636 (2.3%) |
+| 10 patch archives | 48,144 | 3,233 (133 with no file) | 7,051 | 4: 2 keys past the file's end, 2 another model's | 7,680 of 192,028 (4.0%) |
+| 59 patch archives | 210,838 | 15,939 (1,309 with no file) | 8,441 | 815: 108 keys past the file's end, 707 another model's | 52,462 of 834,856 (6.3%) |
 | 6 archives of files named by number | 7,015 | 1,005, by number (3 with no file) | none | none | 940 of 28,048 (3.4%) |
+
+The 4 models whose skin does not fit them (a part's vertices past the model's) now read, that part left out; as
+characters, every batch of theirs is left out here (their textures come from the tables). The tracks out of order
+are fewer than before since the `.anim` files made for another model are refused, not read.
 
 The test fails past 5% out, which only the 59 patch archives go past. What puts them out is in their files, not in
 the posing:
