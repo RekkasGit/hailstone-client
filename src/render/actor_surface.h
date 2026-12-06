@@ -13,10 +13,10 @@
 namespace hailstone::render {
 
 // Appended to the actor's existing SceneLighting buffer, leaving its push constants and texture descriptors intact.
-// Slot zero is the old material path. EQG armor and held models opt into these surface properties in the asset loader.
+// Slot zero is the plain material path. EQG armor, held models and Lava2 bodies carry these surface properties.
 struct ActorSurface {
     glm::vec4 params{40.0f, 0.2f, 0.0f, 0.0f}; // shininess, gloss, environment strength, coverage UV scale
-    glm::uvec4 slots{}; // native normal, octahedral environment, flags, coverage/second diffuse/banner cloth tint
+    glm::uvec4 slots{}; // native normal, environment/Lava2 normal, flags, coverage/second diffuse/banner cloth tint
     glm::vec4 slide{0.0f}; // authored colour and alpha UV velocities
     // kActorSurfaceAnimated: this frame's colour and alpha the texels are multiplied by, and the texture coordinates'
     // transform, its rows (u' = dot(uv_u.xyz, (u, v, 1)), v' likewise): an M2 batch's (assets::MaterialAnimation).
@@ -39,6 +39,7 @@ constexpr std::uint32_t kActorSurfaceLava = 64;
 constexpr std::uint32_t kActorSurfaceBanner = 128;
 constexpr std::uint32_t kActorSurfaceAnimated = 256; // tint and uv_u / uv_v apply
 constexpr std::uint32_t kActorSurfaceAlphaAdd = 512; // added scaled by its alpha (the additive pass adds whole)
+constexpr std::uint32_t kActorSurfaceLava2 = 1024;
 
 // An animated part's record for this frame: `animation` sampled at `time_ms` into `surface`.
 // An animated part's colour and alpha, and its texture coordinates' transform.
@@ -56,8 +57,7 @@ inline void animate_actor_surface(ActorSurface& surface, const assets::MaterialA
     set_actor_surface_look(surface, color, uv);
 }
 
-// A part drawn with the lava surface: Lava, and Lava2 as the zone draws it (zone_renderer.cpp: RegionLava2's own
-// formula is not settled). Both read e_TextureDiffuse1 and e_TextureNormal0 as their second layer and normal.
+// Both lava classes use the secondary diffuse slot and retain the alpha in their primary texture.
 inline bool actor_lava_surface(assets::EqgShader shader) {
     return shader == assets::EqgShader::Lava || shader == assets::EqgShader::Lava2;
 }

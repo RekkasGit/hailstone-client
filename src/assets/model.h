@@ -38,7 +38,7 @@ enum class EqgShader : std::uint8_t {
     WaterFall, // SPL/RegionWaterFall: SRCALPHA blend, alpha test, no z-write; scrolling
     Terrain,   // SPL/RegionTerrain: opaque; two details weighted by the second UV set
     Lava,      // SPL/RegionLava: opaque; two scrolling layers
-    Lava2,     // SPL/RegionLava2: opaque (formula not settled; drawn as Lava)
+    Lava2,     // SPL Lava2: opaque; separate normal maps for crust and flow
     LavaH,     // SPL/RegionLavaH: harbingers.eqg water (formula not settled; drawn as Water)
     // A heightmap terrain tile (SPL/Terrain_NoDetail, _1Detail .. _3Detail and
     // their Bump variants; CRender::CreateTerrainTileNode @0x1008ff80): frames
@@ -59,8 +59,8 @@ enum class EqgShader : std::uint8_t {
 struct EffectParams {
     glm::vec4 slide{0.0f}; // e_fSlide1X, e_fSlide1Y, e_fSlide2X, e_fSlide2Y: texture units per second
     // Extra textures by class: Water/LavaH {Normal0, Environment0};
-    // Lava/Lava2 {Diffuse1, Normal0}; Terrain {Detail2, Coverage} (frames
-    // hold Detail1).
+    // Lava and zone Lava2 {Diffuse1, Normal0}; actor Lava2 {Diffuse1, Normal0, Normal1};
+    // Terrain {Detail2, Coverage} (frames hold Detail1).
     std::vector<std::string> textures;
     glm::vec4 water_color1{1.0f}, water_color2{1.0f}, reflection_color{1.0f};
     float fresnel_bias = 0.0f, fresnel_power = 1.0f, reflection_amount = 0.0f;

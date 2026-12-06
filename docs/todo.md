@@ -625,6 +625,8 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] **Install and uninstall from a GitHub link on the login screen**, scripts and plugins: content rules, the Lua and library checks, `addons/installed.txt`, a journaled install undone when cut off. The server's own listed and not removable. The Modern pack's card, the Gamepad pack's page and the client's own window.
 - [x] **The add-on store:** every add-on of the signed add-on index with its manifest (held to the index's name and key), Install through its card; the Modern pack's add-ons card beside the characters card.
   - Open: listing the real index live, and index lines for add-ons beyond Project Triune's.
+- [x] **Find servers** (docs/server-index.md): the signed server index from projecthailstone/hailstone-server-index, on the Modern pack's Servers card, a Gamepad page, the client's own window and the first-start setup. Add saves a listing as a server and offers its required add-ons' cards one after another; a saved one is offered the list's new address.
+  - Open: the list fetched live by a released client; a live login through a listed server; the listing policy.
 - [x] **Lua Scripts window** (`ScriptsWnd`, both packs, the EQ menu's Lua Scripts row, Gamepad More > Lua Scripts).
   - Every script in the folders with its state; Run / Stop / Pause; the reason a script may not run.
   - A per-character Autorun list (`scripts.ini`), started at the login's zone-in, not again at a zone change.

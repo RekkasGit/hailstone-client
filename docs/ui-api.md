@@ -509,6 +509,25 @@ it (`set_class_name`, docs/plugins.md), else the stock one. Text the client hand
 character select) already carries these. An interface mapping text back to a class, or with its own class list, asks
 `ClassName` by id and keys caches on `ClassNamesRevision()`.
 
+## Class colors
+
+The `settings` module exposes the same per-character palette used in Options and Raid Options. Playable class IDs
+are `1` through `16`. Class colors apply to class labels and to chat names and bubbles with class coloring enabled.
+
+- `ClassColor(classId)` returns `r, g, b` in the range `0` to `1`, or `nil` for an invalid class ID. The original
+  chat colors supply the defaults.
+- `ClassColorPick(classId)` opens the color picker for the class and returns whether it opened. Accepting the
+  picker saves the color. Canceling keeps the current color.
+- `ClassColorReset([classId])` restores the default for the supplied class, or for every class when the argument
+  is omitted. It returns whether the reset succeeded.
+
+Pick and reset return `false` for an invalid class ID or if the character layout is unavailable. Callers without
+`commands` permission get `nil` from the capability gate.
+
+When a stock `/who` result shows a playable class, `character.WhoResults()` includes `displayClass`,
+`displayClassId`, and `displayClassOffset` (a one-based byte offset into `line`). These fields are absent when
+the class is hidden or a server extension supplies the result text.
+
 ## Zone entries
 
 API 1.10 adds an optional argument to `map.ZoneName` (flat `hs.ZoneName`): `ZoneName(true)` returns a third value, a

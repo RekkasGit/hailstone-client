@@ -14,6 +14,7 @@
 #include "game/combat.h"
 #include "game/group_role_sets.h"
 #include "game/leadership.h"
+#include "game/target_indicator.h"
 #include "mock_server/harness.h"
 #include "mq/parse.h"
 #include "mq/tlo.h"
@@ -1242,6 +1243,52 @@ TEST_CASE("mock server: scope-specific leadership ranks and raid assist targets 
     CHECK(conn.leadership().assist_targets == std::array<std::uint32_t, 4>{102, 0, 0, 0});
     CHECK(conn.leadership().active_ranks[7] == 3);
     CHECK(conn.leadership().active_ranks[22] == 0);
+}
+
+TEST_CASE("mock server: raid assist ring targets follow changes and clears without a personal target") {
+    auto config = MockConfig::standard();
+    config.zones.at(2).spawns.push_back(make_spawn("Another_NPC", 103, 1, 1, -255, -155, 3.5f));
+    config.zones.at(2).spawns.push_back(make_spawn("Group_Target", 104, 1, 1, -295, -145, 3.5f));
+    Rig rig(std::move(config));
+    auto& conn = rig.conn;
+    auto& zone = rig.server.zone;
+    auto ring_targets = [&] { return game::raid_assist_ring_targets(conn.world(), conn.leadership().assist_targets); };
+    REQUIRE(rig.to_zone());
+    REQUIRE(conn.has_gates_of_discord());
+    REQUIRE(conn.world().target_id == 0);
+
+    RaidUpdate add;
+    add.general.action = kRaidAddMember;
+    add.general.leader_name = "Gennro";
+    for (const auto* name : {"Gennro", "AssistOne", "AssistTwo", "AssistThree"}) {
+        add.general.player_name = name;
+        zone.send_reliable(encode_raid_update(add));
+    }
+    zone.send_reliable(raid_delegate(3, 1, false, 77, "AssistOne"));
+    zone.send_reliable(raid_delegate(3, 2, false, 78, "AssistTwo"));
+    zone.send_reliable(raid_delegate(3, 3, false, 79, "AssistThree"));
+    zone.send_reliable(leadership_target(0x2814, 104, 0));
+    zone.send_reliable(leadership_target(0x2814, 101, 1));
+    zone.send_reliable(leadership_target(0x2814, 102, 2));
+    zone.send_reliable(leadership_target(0x4c9d, 103, 2));
+    wait_for_social_packets(rig);
+    REQUIRE(conn.raid().active);
+    CHECK(conn.world().target_id == 0);
+    CHECK(ring_targets() == std::array<std::uint32_t, 3>{101, 102, 103});
+
+    conn.set_target(102);
+    CHECK(ring_targets() == std::array<std::uint32_t, 3>{101, 102, 103});
+    zone.send_reliable(leadership_target(0x2814, 103, 1));
+    wait_for_social_packets(rig);
+    CHECK(conn.world().target_id == 102);
+    CHECK(ring_targets() == std::array<std::uint32_t, 3>{103, 102, 0});
+
+    zone.send_reliable(leadership_target(0x2814, 0, 1));
+    wait_for_social_packets(rig);
+    CHECK(ring_targets() == std::array<std::uint32_t, 3>{0, 102, 103});
+    conn.reset_raid_leadership_for_zone();
+    CHECK(conn.leadership().assist_targets[0] == 104);
+    CHECK(ring_targets() == std::array<std::uint32_t, 3>{});
 }
 
 TEST_CASE("mock server: leadership denials and NPC reports honor visibility and packet lengths") {

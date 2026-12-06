@@ -24,6 +24,7 @@
 #include "assets/wld.h"
 #include "assets/wld_detail.h"
 #include "core/addon_index.h"
+#include "core/server_index.h"
 #include "core/addon_manifest.h"
 #include "core/addon_source.h"
 #include "core/binary_header.h"
@@ -289,6 +290,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         (void)hailstone::parse_addon_link(text);
         (void)hailstone::read_binary_header(in);
         (void)hailstone::parse_addon_index(text, hailstone::Ed25519PublicKey{});
+        (void)hailstone::parse_server_index(text, hailstone::Ed25519PublicKey{});
 #else
 #error "define one of HAILSTONE_FUZZ_PFS, HAILSTONE_FUZZ_WLD, HAILSTONE_FUZZ_TEXTURE, HAILSTONE_FUZZ_SOE, HAILSTONE_FUZZ_PACKETS, HAILSTONE_FUZZ_DECODERS, HAILSTONE_FUZZ_ZIP, HAILSTONE_FUZZ_GPUCACHE, HAILSTONE_FUZZ_MODELS, HAILSTONE_FUZZ_SERVER_CFG, HAILSTONE_FUZZ_M2"
 #endif
