@@ -311,6 +311,16 @@ std::optional<SequenceChoice> m2_choose_sequence(const M2Model& model, std::uint
 
 std::span<const CreatureAnimation> creature_animations() { return kCreatureAnimations; }
 
+bool m2_locomotion_animation(std::uint32_t id) {
+    switch (id) {
+    case 4: case 5: case 11: case 12: case 13: case 37: case 38: case 39: case 42: case 43: case 44: case 45:
+    case 119: case 135: case 143: case 187: case 223:
+        return true;
+    default:
+        return false;
+    }
+}
+
 std::string creature_code(std::int32_t display, float scale) {
     std::string code = "M2C" + std::to_string(display);
     if (scale != 1.0f) {
@@ -571,6 +581,8 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
         a.frame_times_ms = times;
         a.source_sequence = static_cast<std::int32_t>(w.choice.index);
         a.source_backwards = mode == 1;
+        if (m2_locomotion_animation(seq.id) && std::isfinite(seq.move_speed) && seq.move_speed != 0.0f)
+            a.move_speed = std::fabs(seq.move_speed) * how.scale;
         // The parts whose alpha differs from the stand's in it: each by its material's animation, an alpha a frame.
         // The stand itself plays on every spawn's shared records (the material animation's own).
         if (key != std::make_pair(material_sequence, 0)) {

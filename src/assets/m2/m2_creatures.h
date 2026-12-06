@@ -98,6 +98,11 @@ struct SequenceChoice {
 std::optional<SequenceChoice> m2_choose_sequence(const M2Model& model, std::uint32_t id, std::uint16_t variation,
                                                  const AnimationTable& animations);
 
+// Whether AnimationData id `id` is a walk, run, swim or other locomotion (IsLocomotionAnimId @0x00714E80): its
+// sequence's move speed sets its rate in the reference client (CGUnit_C::PlayBaseAnimation), and a converted clip
+// of it keeps the speed (AnimationClip::move_speed).
+bool m2_locomotion_animation(std::uint32_t id);
+
 // The default animation of each EQ animation tag (game/mechanics/anim_select.h's sequence table): an AnimationData
 // name. A tag not listed takes EQ's own fallback (STND at last).
 struct CreatureAnimation {
@@ -144,8 +149,8 @@ std::string creature_code(std::int32_t display, float scale);
 // its emitters and ribbons as a glow of the model when `how.file` names it, and still bones at the attachments EQ
 // looks for: ARMR_WEAP (1), ARML_WEAP (2), ARML_SHLD (0), HEAD_NAME (18, the nameplate), and the spell points (20
 // head, 34 chest, 19 base, 21 and 22 the hands, 17 the mouth). Global sequences follow the clip's time; billboard
-// bones are not turned. Throws std::runtime_error with the reason when nothing of it can be drawn. `notes` gets what
-// was left out.
+// bones are not turned. A walk's or run's clip keeps its move speed (AnimationClip::move_speed). Throws
+// std::runtime_error with the reason when nothing of it can be drawn. `notes` gets what was left out.
 CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const AnimationTable& animations,
                                  const CreatureConversion& how, std::vector<std::string>* notes = nullptr);
 

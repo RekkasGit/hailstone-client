@@ -321,9 +321,16 @@ creaturedisplay = 1234
   tracks (rate, visibility, colour) on the M2 sequence the spawn's clip was made of, at the clip's time, so an emitter
   that only burns in a cast or at a death does so then. Particles live in the world: a moving creature leaves its
   flames and smoke behind it, as in the reference client. Sizes follow the conversion's scale and the spawn's.
-- **Not yet:** global sequences on their own clocks (they follow the clip's time) and billboard bones (not turned),
-  blends between M2 sequences (EQ's cross-fades play; an emitter's tracks follow the new clip at once), and walk and
-  run at the model's own `move_speed` (EQ's rate: feet may slide).
+- **Walk and run speed.** A sequence the reference client counts as moving (walks, runs, swims, flying and the like:
+  `IsLocomotionAnimId` @0x00714E80) carries the model its `move_speed` a second at its own pace. Its clip keeps that
+  speed at the conversion's scale (`AnimationClip::move_speed`), and while it loops, the spawn's speed over it, at the
+  spawn's size, is its rate (`game::own_stride_rate`), as the reference client sets it (`CGUnit_C::PlayBaseAnimation`):
+  the feet keep to the ground at any speed. EQ's own rate (`PlayerAnimation_SelectMovementAnim`'s stride, 0x4afc90's
+  per race) is made for the step of EQ's models, so it plays only the clips without a move speed: a stand, a jump,
+  a walk that fell back to another animation. The reference client also starts a run at the walk's phase (and back);
+  here EQ's cross-fade blends the two.
+- **Not yet:** global sequences on their own clocks (they follow the clip's time) and billboard bones (not turned), and
+  blends between M2 sequences (EQ's cross-fades play; an emitter's tracks follow the new clip at once).
 
 | EQ tags | Animation |
 |---|---|

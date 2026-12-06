@@ -62,8 +62,8 @@ creature. What the reference client reads for one (DB/Rec/*Rec.h's layouts):
 - **Size.** M2 units are about a third of EQ's (an M2 human some 2 tall, an EQ one 6). Proposed: EQ's own height rule
   (`game/spawn_heights.h`) times 3, times the two rows' scales, times the pack's `scale`; checked on a few races
   against their EQ models before it is settled.
-- **Speed.** EQ sets the clip's rate from its own rules; at first an M2 clip plays at that rate, not by its
-  `move_speed` (feet may slide: a docs/unknowns.md row).
+- **Speed.** A walk or run plays at the spawn's speed over its sequence's `move_speed`, as the reference client
+  plays it (docs/m2-models.md "Walk and run speed"); other clips at EQ's rate.
 - **Each texture is a model.** An EQ texture number that picks another `CreatureDisplayInfo` row makes a model of its
   own, sharing the M2 file and its clips (their keys are shared on copy).
 - **Not at first:** a creature's own particle emitters and ribbons (an elemental's flames, a wisp's glow). They follow
@@ -165,7 +165,7 @@ is not built.
 Timing:
 
 - A one-shot plays at its sequence's length; a loop loops.
-- Walk and run play at EQ's rate at first (see "Creature models"); by `move_speed` later.
+- Walk and run play at the spawn's speed over the sequence's `move_speed` (see "Creature models").
 - Cross-fades are EQ's (100 and 175 ms) at first; the sequence's `blend_time` later.
 - A missing animation follows `AnimationData`'s fallbacks as `CM2Model::ResolveSequenceFallback` @0x00825F40 does
   (bounded: a row may name itself), the last resort Stand; `SequenceFallbackById` @0x00826350 plays a fallback reached
@@ -308,7 +308,6 @@ Each becomes a docs/unknowns.md row when its phase is built:
 - EQ clips with no M2 counterpart (climb, the swimming attack, some socials): `AnimationData`'s fallback meanwhile.
 - Races with no counterpart (Drakkin, Froglok, Vah Shir, Iksar): a creature model the pack picks, or EQ's own model.
 - The size rule for creatures (times 3), until checked against EQ's models.
-- Feet sliding while walk and run play at EQ's rate.
 - A creature's own emitters, global sequences and billboard bones, not drawn at first.
 - What a stock RoF2 client names a race `dbstr_us.txt` has no row for (Hailstone: "Race <n>").
 - Whether every EQEmu path takes a new race: pets, `#race`, illusion spells (only the spawn's `model` and `#feature

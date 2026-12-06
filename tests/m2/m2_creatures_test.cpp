@@ -259,6 +259,16 @@ TEST_CASE("M2 creatures: each clip names its M2 sequence; a model's emitters and
     REQUIRE(m.clip("L01"));
     CHECK(m.clip("L01")->source_sequence == 1);
     CHECK_FALSE(m.clip("L01")->source_backwards);
+    // A walk keeps its move speed at the conversion's scale; a stand has none.
+    CHECK(m.clip("L01")->move_speed == 0.0f);
+    c.model.sequences[1].move_speed = 2.5f;
+    m = m2_creature_model(c.model, c.skin, test_animations(), how);
+    CHECK(m.clip("L01")->move_speed == doctest::Approx(5.0f));
+    CHECK(m.clip("P01")->move_speed == 0.0f);
+    CHECK(m2_locomotion_animation(4));
+    CHECK(m2_locomotion_animation(5));
+    CHECK_FALSE(m2_locomotion_animation(0));
+    CHECK_FALSE(m2_locomotion_animation(1));
     c.model.particle_emitters.emplace_back();
     CHECK(m2_creature_model(c.model, c.skin, test_animations(), how).glows.empty());
 

@@ -240,6 +240,10 @@ struct AnimationClip {
     // it: MeshGlow::spawn_bones). -1 for every other model.
     std::int32_t source_sequence = -1;
     bool source_backwards = false;
+    // An M2 creature's walk, run or swim (m2_locomotion_animation): how far it carries the model in a second at rate
+    // 1, in EQ units at an actor scale of 1 (the M2 sequence's move speed x the conversion's scale). 0 for every
+    // other clip: EQ's own rate rule plays it (game::own_stride_rate).
+    float move_speed = 0.0f;
 
     float duration_seconds() const { return static_cast<float>(length_ms()) / kMsPerSecond; }
     // The clip's length in ms: its own period when the file gives one, else frame_count x frame_ms.

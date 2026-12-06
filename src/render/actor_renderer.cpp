@@ -1915,6 +1915,9 @@ void ActorRenderer::prepare_spawns(const FrameInfo& frame, const glm::vec3& came
             req.base = motion;
             req.base_anim = choice.anim;
             req.rate = choice.rate;
+            // An M2 creature's walk or run keeps to the ground at the spawn's speed (game::own_stride_rate).
+            if (choice.loop)
+                if (const auto own = game::own_stride_rate(motion->move_speed, in.velocity, scale)) req.rate = *own;
             req.loop = choice.loop;
             req.reverse = choice.reverse;
             // 0x4b15b0's stand path plays the follow-up +0x10c4 when the movement choice asked for a stand.

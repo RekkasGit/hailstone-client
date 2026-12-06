@@ -1882,10 +1882,6 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - Now: 3 times its size (an M2 human some 2 tall, an EQ one 6), times its rows' and the block's scales, then EQ's
     height rules for the spawn.
   - Settle: a few races side by side with their EQ models in the model viewer; then perhaps a scale a race.
-- **An M2 creature's walk and run.** `player` (`assets/m2/m2_creatures.cpp`)
-  - Unknown: how the reference client sets a walk or run's rate from the sequence's `move_speed`.
-  - Now: EQ's rate for the clip, so feet may slide.
-  - Settle: the reference client's rule, then the clip's rate set from the spawn's speed and `move_speed`.
 - **An M2 fallback held.** `player` (`assets/m2/m2_creatures.cpp` m2_choose_sequence)
   - Unknown: what `SequenceFallbackById` @0x00826350's modes 2 and 3 (a fallback reached through a row of flag 0x20)
     play: thought to hold the end or the start of the sequence.
