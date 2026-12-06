@@ -150,6 +150,14 @@ public:
     // A model drawn for one spawn in place of what choose_model would give (/debug_m2_creature_change), until the zone
     // changes; null puts the spawn's own back.
     void set_spawn_model(std::uint32_t spawn_id, std::shared_ptr<const assets::CharacterModel> model);
+    // Every spawn holding item model IT<from> (primary or secondary) drawn holding IT<to> instead
+    // (/debug_m2_item_change: a look tried in game, assets::try_extra_item_look), until the zone changes; `to` 0 puts
+    // IT<from> back, and clear_item_swaps puts every one back.
+    void set_item_swap(std::uint32_t from, std::uint32_t to);
+    void clear_item_swaps() { item_swaps_.clear(); }
+    const std::unordered_map<std::uint32_t, std::uint32_t>& item_swaps() const { return item_swaps_; }
+    // `look` with its held items swapped (set_item_swap).
+    static void swap_held_items(game::Appearance& look, const std::unordered_map<std::uint32_t, std::uint32_t>& swaps);
     std::shared_ptr<const assets::CharacterModel> model_for(const game::Spawn& spawn) { return choose_model(spawn).model; }
     // The model origin's height above the spawn's z at the actor scale `scale` (SetHeights' +0x31c, a spawn's
     // heights.model_scale): 0 for WLD models, the ROOT_BONE drop for EQG ones (game/spawn_heights.h).
@@ -628,6 +636,7 @@ private:
     std::unordered_map<std::uint32_t, ModelChoice> by_look_;
     // set_spawn_model's models, by spawn id.
     std::unordered_map<std::uint32_t, ModelChoice> by_spawn_;
+    std::unordered_map<std::uint32_t, std::uint32_t> item_swaps_; // set_item_swap's: IT<from> -> IT<to>
     // prepare_spawns' spawns whose actor draws nothing: empty, or past the actor clip (no box either).
     std::vector<std::uint32_t> empty_ids_;
     float actor_clip_ = 0.0f; // set_actor_clip

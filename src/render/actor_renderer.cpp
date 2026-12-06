@@ -322,6 +322,7 @@ std::unique_ptr<ActorRenderer::Kept> ActorRenderer::release_kept() {
     by_code_.clear();
     by_look_.clear();
     by_spawn_.clear();
+    item_swaps_.clear();
     prepared_.clear();
     prepared_ids_.clear();
     last_draws_.clear();
@@ -814,6 +815,18 @@ void ActorRenderer::set_spawn_model(std::uint32_t spawn_id, std::shared_ptr<cons
     c.model = std::move(model);
     c.actor = true;
     by_spawn_.insert_or_assign(spawn_id, std::move(c));
+}
+
+void ActorRenderer::set_item_swap(std::uint32_t from, std::uint32_t to) {
+    if (to == 0) item_swaps_.erase(from);
+    else item_swaps_.insert_or_assign(from, to);
+}
+
+void ActorRenderer::swap_held_items(game::Appearance& look,
+                                    const std::unordered_map<std::uint32_t, std::uint32_t>& swaps) {
+    if (swaps.empty()) return;
+    for (const std::size_t slot : {std::size_t{7}, std::size_t{8}}) // the primary and secondary item models
+        if (const auto it = swaps.find(look.material[slot]); it != swaps.end()) look.material[slot] = it->second;
 }
 
 ActorRenderer::ModelChoice ActorRenderer::choose_model(const game::Spawn& spawn) {
@@ -1781,6 +1794,7 @@ void ActorRenderer::prepare_spawns(const FrameInfo& frame, const glm::vec3& came
         // taken at once.
         // Races without per-slot armour show no armour colours (game::drawn_appearance).
         game::Appearance look = game::drawn_appearance(s.appearance, s.race);
+        swap_held_items(look, item_swaps_);
         // Only what the active ActorNewArmorFilter makes of the spawn's kind and group/raid membership counts, so
         // a group join does not rebuild a look the filter draws the same.
         const game::AppearanceData* data = library_->appearance_data();

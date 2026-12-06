@@ -1882,6 +1882,11 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - Now: 3 times its size (an M2 human some 2 tall, an EQ one 6), times its rows' and the block's scales, then EQ's
     height rules for the spawn.
   - Settle: a few races side by side with their EQ models in the model viewer; then perhaps a scale a race.
+- **M2 item sizes.** `player` (`assets/m2/m2_models.h` kM2ItemToEqScale)
+  - Unknown: what scale makes an archive folder's weapon or shield the size of EQ's items in EQ's hands.
+  - Now: 2 times its size (every item tried by eye needed it), times the block's `scale`; a pack's `item_scale`
+    (m2/assets.txt) in place of the 2.
+  - Settle: a few of EQ's own weapons beside M2 ones of the same kind in the model viewer.
 - **An M2 fallback held.** `player` (`assets/m2/m2_creatures.cpp` m2_choose_sequence)
   - Unknown: what `SequenceFallbackById` @0x00826350's modes 2 and 3 (a fallback reached through a row of flag 0x20)
     play: thought to hold the end or the start of the sequence.

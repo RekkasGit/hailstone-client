@@ -43,7 +43,15 @@ mpq = D:\Games\WoW335\Data     # one holding a Data folder of archives, or the a
                                 # absolute, or relative to the pack's folder
 mpq_locale = enUS               # optional: the locale folder to search; not given: enUS when there is one,
                                 # else the first
+item_scale = 2                  # optional: every item model drawn as an M2 this many times its size, times its
+                                # own block's scale (not the game's own models a block only puts glows on);
+                                # not given: 2
 ```
+
+The archive folder's weapons and shields are about half the size EQ's hands need (seen by eye on every item tried), so
+an item drawn as an M2 is made twice its size (`kM2ItemToEqScale`) before its block's own `scale`, which fine-tunes
+one; `item_scale` changes that for a pack whose M2s are of another size (1: as stored). The factor is not measured
+against EQ's own items yet (docs/unknowns.md "M2 item sizes").
 
 A pack without the file, or without `mpq`, reads no archives: its models come from loose files in `m2/` and
 `models/<zone>/` alone. The file is read each time the pack is set, with the pack's other files. Naming it opens
@@ -118,6 +126,17 @@ Held items, and the dressed characters holding them, are built again when the te
 character's own settings (after character select built the items without it) shows from that zone on. A change
 in the options shows on the next zone, as the pack's textures do.
 
+**Trying a look in game:** `/debug_m2_item_change <n> <itemdbc row | M2 name> [key=value ...]` draws every spawn
+holding `IT<n>` as holding that look at once; `primary` or `secondary` in place of the number takes what your target
+(yourself without one) holds in that hand. The rest are a `[model n]` block's keys (`scale=1.2 turn=90 offset=0 0 1
+kind=shield`), read by the file's own parser, and the command prints the block to paste into
+`eq_item_model_overrides.txt`. `/debug_m2_item_change <n> off` puts one back, `/debug_m2_item_change off` all. How it
+works: the look gets a number of its own from 2,000,000,000 up (`assets::kFirstTriedItemModel`,
+`ItemModelSource::try_look`), and the character renderer draws that number in place of `IT<n>` in a spawn's hands
+(`ActorRenderer::set_item_swap`), so the spawn is dressed again and nothing cached for `IT<n>` is touched. Only the
+hands: the item preview and items on the ground keep the number's own model. It lasts until the zone changes; nothing
+is saved or sent to the server.
+
 ### The m2/ folder and its override files
 
 Everything the extension reads from the texture pack, but for a zone's objects (`models/<zone>/`), is in the pack's
@@ -156,7 +175,7 @@ commented out, so it is never read as a model:
 # m2texture   = Item\ObjectComponents\Weapon\Sword_1H_Example.blp
 #                             # the texture on the M2; left out: the M2's own
 # kind        = blade         # how it's held: blade, shield, whip or other; left out: the game's rules
-# scale       = 1.0           # size                                           (default 1)
+# scale       = 1.0           # size, over the M2 items' 2 (item_scale)        (default 1)
 # turn        = 0             # degrees about the up axis                      (default 0)
 # roll        = 0             # degrees about the forward axis                 (default 0)
 # tilt        = 0             # degrees about the left axis                    (default 0)

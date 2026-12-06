@@ -11,6 +11,7 @@
 #include "app/config_save_debounce.h"
 #include "app/debug_hide.h"
 #include "app/debug_m2_creature.h"
+#include "app/debug_m2_item.h"
 #include "app/device_loss.h"
 #include "app/hud_refresh.h"
 #include "platform/process.h"
@@ -71,6 +72,7 @@
 
 #include "assets/actor_model_hooks.h"
 #include "assets/character.h"
+#include "assets/item_model_hooks.h"
 #include "assets/sky.h"
 #include "assets/texture_overrides.h"
 #include "assets/zone.h"
@@ -831,6 +833,51 @@ public:
             for (const std::string& line : grip_lines(grips)) {
                 log::info("/debug_m2_creature_grip: {}: {}", s.name, line);
                 conn_->ui_message(std::format("{}{}: {}", kPrefix, s.name, line));
+            }
+        });
+        // /debug_m2_item_change: an item model number drawn as an M2 look on every spawn holding it, to try one before
+        // writing it in m2/eq_item_model_overrides.txt (app/debug_m2_item.h).
+        automation_->hooks().add_command(
+            plugin::Hooks::kClient, "/debug_m2_item_change", [this](std::string_view args) {
+            if (!conn_) return;
+            constexpr std::string_view kPrefix = "[debug_m2_item_change] ";
+            std::string error;
+            const auto change = parse_item_change(args, &error);
+            if (!change) return conn_->ui_message(std::string(kPrefix) + error);
+            if (!actor_renderer_) return;
+            if (change->which == ItemChange::Which::All) {
+                actor_renderer_->clear_item_swaps();
+                return conn_->ui_message(std::string(kPrefix) + "every item drawn as its own again");
+            }
+            std::uint32_t number = change->number;
+            if (change->which != ItemChange::Which::Number) {
+                // What the target (else you) holds in that hand.
+                const auto& w = conn_->world();
+                const std::uint32_t id = w.target_id ? w.target_id : w.player_id;
+                const auto it = w.spawns.find(id);
+                if (it == w.spawns.end()) return conn_->ui_message(std::string(kPrefix) + "no target");
+                const bool primary = change->which == ItemChange::Which::Primary;
+                number = it->second.appearance.material[primary ? 7 : 8];
+                if (number == 0)
+                    return conn_->ui_message(std::format("{}{} holds nothing in its {} hand", kPrefix,
+                                                         it->second.name, primary ? "primary" : "secondary"));
+            }
+            if (change->off) {
+                actor_renderer_->set_item_swap(number, 0);
+                return conn_->ui_message(std::format("{}IT{} drawn as its own again", kPrefix, number));
+            }
+            const std::uint32_t look = assets::try_extra_item_look(change->keys, &error);
+            if (!look) return conn_->ui_message(std::format("{}IT{}: {}", kPrefix, number, error));
+            actor_renderer_->set_item_swap(number, look);
+            log::info("/debug_m2_item_change: IT{} drawn as tried look {}: {}", number, look, change->keys);
+            conn_->ui_message(std::format("{}IT{} drawn as the look below on every spawn holding it; "
+                                          "/debug_m2_item_change {} off puts it back. Its block:",
+                                          kPrefix, number, number));
+            conn_->ui_message(std::format("{}[model {}]", kPrefix, number));
+            for (std::size_t at = 0; at < change->keys.size();) {
+                const std::size_t end = std::min(change->keys.find('\n', at), change->keys.size());
+                if (end > at) conn_->ui_message(std::string(kPrefix) + change->keys.substr(at, end - at));
+                at = end + 1;
             }
         });
         // /debug_hudstats: the HUD's last seconds (docs/dev-ui.md "Kept windows"), in chat and the log: how often it was
