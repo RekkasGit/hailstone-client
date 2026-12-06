@@ -159,7 +159,7 @@ TEST_CASE("Death sound: the race's Death id, for NPCs and corpses; a dead player
     in.race = 1;
     in.spawn_type = 1;
     in.action = 0x10;
-    CHECK(animation_sounds(h, in, st, 1000, [](std::int32_t low, std::int32_t) { return low; }).play ==
+    CHECK(animation_sounds(h, in, st, 1000, [](std::int32_t lo, std::int32_t) { return lo; }).play ==
           std::vector<std::int32_t>{39});
 }
 
