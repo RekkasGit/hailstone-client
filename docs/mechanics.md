@@ -253,8 +253,12 @@ loading screen) holds them too. SDL buttons 2, 4, 5, 6, 7 and 8 map to these (`p
 (1), chase (2), user 1 and 2 (3, 4) and tether (5). This client adds the wheel-follow camera behind the player (6) and
 the isometric camera (7, docs/isometric.md).
 
-The player's model is drawn in every camera but first person. Each camera, the one behind the player included, stands
-where a 0.25 sphere swept from the player's eye toward its point stops (unk_EQCamera_SetPosition,
+On foot, first person drops to the spawn's Z (feet plus AvatarHeight) while ducking and restores normal eye height
+on the next camera update when the actor stands (EQCamera_FirstPerson_UpdateFromActor @0x79795a).
+Mouse picking uses that camera height.
+
+The player's model is drawn in every camera but first person. The third-person cameras, including wheel-follow,
+sweep a 0.25 sphere from the player's eye toward the camera's intended position (unk_EQCamera_SetPosition,
 `wheel_follow_position`).
 
 | Camera | Where it stands (each frame, on the player as drawn) | Mouse look: sideways / up-down | Keys that act |

@@ -516,7 +516,7 @@ void ClientApp::update_game_camera(const glm::vec3& feet) {
     camera_.pitch = std::clamp(pitch * glm::pi<float>() / 256.0f, -1.55f, 1.55f);
 }
 
-glm::vec3 ClientApp::eye_position() const {
+glm::vec3 ClientApp::eye_position(bool first_person_view) const {
     const game::Spawn* me = conn_ ? conn_->world().player() : nullptr;
     if (conn_ && conn_->world().view_id)
         if (auto it = conn_->world().spawns.find(conn_->world().view_id); it != conn_->world().spawns.end()) me = &it->second;
@@ -549,7 +549,12 @@ glm::vec3 ClientApp::eye_position() const {
         glm::vec2 dir(std::cos(yaw_), std::sin(yaw_)); // heading 0 faces +x (game/coords.h)
         return glm::vec3(glm::vec2(at.x, at.y) + dir * forward, seat + eye);
     }
-    return feet_ + glm::vec3(0, 0, floor_offset_ + eye);
+    bool ducking_in_first_person = false;
+    if (first_person_view && me) {
+        const auto stand = me->id == conn_->world().player_id ? conn_->player_status().stand_state : me->stand_state;
+        ducking_in_first_person = stand == net::kStandCrouching;
+    }
+    return feet_ + glm::vec3(0, 0, game::on_foot_view_height(floor_offset_, eye, ducking_in_first_person));
 }
 
 // What the abilities code needs from the client this frame (app/actions_ui.h).

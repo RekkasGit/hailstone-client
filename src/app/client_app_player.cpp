@@ -1269,7 +1269,8 @@ void ClientApp::update_player(float dt) {
                             game::yaw_to_heading(yaw_ - behind * step_turn_));
     camera_.yaw = yaw_ - behind * step_turn_ + (camera_type_ == game::kCameraWheelFollow ? chase_heading_ : 0.0f);
     camera_.pitch = std::clamp(pitch_ - behind * step_pitch_, -1.5f, 1.5f);
-    glm::vec3 eye = eye_position() - (seated ? glm::vec3(0.0f) : behind * step_move_);
+    const glm::vec3 eye = eye_position(camera_type_ == game::kCameraFirstPerson) -
+                          (seated ? glm::vec3(0.0f) : behind * step_move_);
     camera_.position = eye;
     if (iso()) {
         update_iso_camera(feet_ - behind * step_move_, dt);
