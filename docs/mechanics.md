@@ -2963,8 +2963,9 @@ Which group plays what:
   backward. It is a plain play: a walk or jump replaces it (`game::choose_spawn_animation`).
 - Corpses (is_corpse, or stand state 115) play the death clip D05 (D04, else P01) on both groups once and drop any
   action.
-  - A spawn that dies while drawn plays it from the start, even if its model changes that frame.
-  - One already dead when first drawn shows the last frame at once.
+  - A spawn that dies while drawn plays it from the start, even if its model changes that frame, and plays its race's
+    Death sound (docs/formats/audio.md "Death").
+  - One already dead when first drawn shows the last frame at once, silently (`Death_SoundID` cleared).
   - OP_Illusion rebuilds the actor; a lying corpse keeps its end pose (also on a held-variant change or redraw,
     `docs/unknowns.md`).
   - The cross-fade out of the death clip starts from the lying pose.
