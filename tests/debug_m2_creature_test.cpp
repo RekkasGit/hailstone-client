@@ -25,10 +25,14 @@ TEST_CASE("/debug_m2_creature_change: a row and a scale, off, and what is refuse
     REQUIRE(c);
     CHECK(c->off);
 
+    // Nothing: print the race's block.
+    c = parse_creature_change("  ");
+    REQUIRE(c);
+    CHECK(c->show);
+
     std::string error;
-    CHECK_FALSE(parse_creature_change("", &error));
-    CHECK(error.find("usage") != std::string::npos);
     CHECK_FALSE(parse_creature_change("1 2 3", &error));
+    CHECK(error.find("usage") != std::string::npos);
     CHECK_FALSE(parse_creature_change("wolf", &error));
     CHECK(error.find("creaturedisplay") != std::string::npos);
     CHECK_FALSE(parse_creature_change("0", &error));
@@ -77,4 +81,19 @@ TEST_CASE("/debug_m2_creature_grip: show, none, a point's grip, and what is refu
     grips[hailstone::assets::kGripShield] = {0.0f, 0.0f, 0.0f, glm::vec3(0.0f, 0.25f, 0.0f)};
     CHECK(grip_lines(grips) ==
           std::vector<std::string>{"grip_right = 0 90 0", "grip_left = 0 0 0", "grip_shield = 0 0 0 0 0.25 0"});
+}
+
+TEST_CASE("/debug_m2_creature_change with nothing: the race's block for the look drawn") {
+    hailstone::assets::CharacterModel model;
+    // No extension's look: nothing to print.
+    CHECK(race_block_lines(42, 0xff, model).empty());
+    model.look = 165;
+    CHECK(race_block_lines(42, 0xff, model) == std::vector<std::string>{"[race 42]", "creaturedisplay = 165"});
+    // An NPC's body texture named for a block of that texture alone; the scale and grips when not the defaults.
+    model.look_scale = 1.5f;
+    model.grips[hailstone::assets::kGripRight].tilt = 90.0f;
+    CHECK(race_block_lines(75, 2, model) ==
+          std::vector<std::string>{"[race 75]", "creaturedisplay = 165",
+                                   "# or texture2 = 165, for EQ body texture 2 alone", "scale = 1.5",
+                                   "grip_right = 0 90 0", "grip_left = 0 0 0", "grip_shield = 0 0 0"});
 }

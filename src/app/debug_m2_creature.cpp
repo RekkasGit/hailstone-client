@@ -12,8 +12,8 @@ namespace hailstone::app {
 
 namespace {
 
-constexpr std::string_view kUsage =
-    "usage: /debug_m2_creature_change <creaturedisplay> [scale], or /debug_m2_creature_change off";
+constexpr std::string_view kUsage = "usage: /debug_m2_creature_change <creaturedisplay> [scale], "
+                                    "/debug_m2_creature_change off, or nothing for the race's block";
 
 std::vector<std::string_view> words_of(std::string_view s) {
     std::vector<std::string_view> out;
@@ -79,14 +79,32 @@ std::vector<std::string> grip_lines(const assets::HandGrips& grips) {
     return out;
 }
 
+std::vector<std::string> race_block_lines(std::uint32_t race, std::uint8_t texture,
+                                          const assets::CharacterModel& model) {
+    if (model.look == 0) return {};
+    std::vector<std::string> out;
+    out.push_back(std::format("[race {}]", race));
+    out.push_back(std::format("creaturedisplay = {}", model.look));
+    if (texture != 0xff)
+        out.push_back(std::format("# or texture{} = {}, for EQ body texture {} alone", texture, model.look, texture));
+    if (model.look_scale != 1.0f) out.push_back(std::format("scale = {:g}", model.look_scale));
+    if (model.grips != assets::HandGrips{})
+        for (std::string& line : grip_lines(model.grips)) out.push_back(std::move(line));
+    return out;
+}
+
 std::optional<CreatureChange> parse_creature_change(std::string_view args, std::string* error) {
     auto fail = [&](std::string why) -> std::optional<CreatureChange> {
         if (error) *error = std::move(why);
         return std::nullopt;
     };
     const auto words = words_of(args);
-    if (words.empty() || words.size() > 2) return fail(std::string(kUsage));
     CreatureChange c;
+    if (words.empty()) {
+        c.show = true;
+        return c;
+    }
+    if (words.size() > 2) return fail(std::string(kUsage));
     if (words.size() == 1 && (words[0] == "off" || words[0] == "OFF" || words[0] == "Off")) {
         c.off = true;
         return c;

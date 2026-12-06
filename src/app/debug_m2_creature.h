@@ -5,6 +5,7 @@
 // (docs/m2-models.md "Creature models"). A debugging aid of Hailstone's; nothing is saved, the server is told nothing,
 // and the spawn is drawn as its own again when the zone changes.
 //
+//   /debug_m2_creature_change                             the [race n] block that draws it as it is now drawn
 //   /debug_m2_creature_change <creaturedisplay> [scale]   draw it as that row, at that scale (1 when not given)
 //   /debug_m2_creature_change off                         draw it as its own model again
 //
@@ -29,13 +30,19 @@
 namespace hailstone::app {
 
 struct CreatureChange {
+    bool show = false;         // nothing given: print the race's block for its look
     bool off = false;          // put the spawn's own model back
     std::int32_t display = 0;  // a CreatureDisplayInfo row, 1 or more
     float scale = 1.0f;        // above 0
 };
 
-// The command's arguments, or nullopt with the reason in `error` (usage when nothing is given).
+// The command's arguments, or nullopt with the reason in `error`.
 std::optional<CreatureChange> parse_creature_change(std::string_view args, std::string* error = nullptr);
+// The lines of a [race n] block in m2/eq_race_model_overrides.txt that draw race `race` as `model` is drawn: its look
+// (CharacterModel::look) and scale, and its grips. `texture`: the spawn's EQ body texture (0xff: per-slot armour),
+// named in a comment for a block that keeps the look to that texture. Empty for a model that is no extension's look.
+std::vector<std::string> race_block_lines(std::uint32_t race, std::uint8_t texture,
+                                          const assets::CharacterModel& model);
 
 struct CreatureGripChange {
     bool show = false;              // nothing given: show the grips

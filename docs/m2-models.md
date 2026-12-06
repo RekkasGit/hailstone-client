@@ -411,7 +411,10 @@ creaturedisplay = 1234
 - **Trying a grip in game:** `/debug_m2_creature_grip` ("Grips" above).
 - **Trying a look in game:** target a spawn and `/debug_m2_creature_change <creaturedisplay> [scale]` (scale 1 when
   not given) draws it as that row at once, with its race block's animation choices; `off` puts its own model back. It
-  lasts until the zone changes and is never saved: write what you like into the race's block.
+  lasts until the zone changes and is never saved. `/debug_m2_creature_change` alone prints the `[race n]` block's
+  lines that draw it as it is drawn now: its `creaturedisplay` (and the `texture<n>` key for its EQ body texture
+  alone, as a comment), its `scale` and any grips tried (`CharacterModel::look`, `look_scale`, `grips`), to paste
+  into the file; the block's other keys (animations, `like`, `name`) are as they were.
 
 ### New races
 

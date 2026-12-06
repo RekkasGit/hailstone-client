@@ -1014,6 +1014,8 @@ std::shared_ptr<const CharacterModel> race_model_of(const RaceIndex& index, cons
                 std::vector<std::string> notes;
                 auto m = m2_creature_model(std::move(*model), *skin, tables->animations(), how, &notes);
                 m.root_offset_code = std::string(eq_code);
+                m.look = display;
+                m.look_scale = o.scale;
                 for (const std::string& n : notes) log::info("race {}: {}: {}", o.race, look->model, n);
                 log::info("race {}: {} (creaturedisplay {}): {} clips", o.race, look->model, display, m.clips.size());
                 made = std::make_shared<const CharacterModel>(std::move(m));

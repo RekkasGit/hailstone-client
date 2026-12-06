@@ -786,6 +786,26 @@ public:
             const auto it = w.spawns.find(id);
             if (it == w.spawns.end() || !actor_renderer_) return conn_->ui_message(std::string(kPrefix) + "no target");
             const game::Spawn& s = it->second;
+            if (change->show) {
+                // The block that draws it as it is drawn now: its look, scale and grips (a change or grip tried, or
+                // the race's own block).
+                const auto model = actor_renderer_->model_for(s);
+                const auto lines = model ? race_block_lines(s.race, s.appearance.texture, *model)
+                                         : std::vector<std::string>{};
+                if (lines.empty())
+                    return conn_->ui_message(std::format("{}{} (race {}) is not drawn as an M2 creature; "
+                                                         "/debug_m2_creature_change <creaturedisplay> [scale] "
+                                                         "tries one",
+                                                         kPrefix, s.name, s.race));
+                conn_->ui_message(std::format("{}{}: for m2/eq_race_model_overrides.txt (the race's block's "
+                                              "other keys, such as its animations, as they are):",
+                                              kPrefix, s.name));
+                for (const std::string& line : lines) {
+                    log::info("/debug_m2_creature_change: {}: {}", s.name, line);
+                    conn_->ui_message(std::string(kPrefix) + line);
+                }
+                return;
+            }
             if (change->off) {
                 actor_renderer_->set_spawn_model(id, nullptr);
                 return conn_->ui_message(std::format("{}{}: drawn as its own model again", kPrefix, s.name));
