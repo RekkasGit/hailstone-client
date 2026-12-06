@@ -164,6 +164,7 @@ std::optional<ServerProfile> load_profile(std::string_view id, const std::filesy
     p.username = ini.get_string("Server", "username");
     p.remember = ini.get_int("Server", "remember", 1) != 0;
     p.ui = ini.get_string("Server", "ui");
+    p.index_id = ini.get_string("Server", "index");
     for (const std::string& section : ini.sections()) {
         if (!section.starts_with(kAccountPrefix) || section.size() == kAccountPrefix.size()) continue;
         SavedAccount a;
@@ -205,6 +206,8 @@ static bool write_profile(const ServerProfile& profile, const std::filesystem::p
     ini.set_int("Server", "remember", profile.remember ? 1 : 0);
     if (!profile.ui.empty()) ini.set("Server", "ui", profile.ui);
     else ini.erase("Server", "ui");
+    if (!profile.index_id.empty()) ini.set("Server", "index", profile.index_id);
+    else ini.erase("Server", "index");
     for (const std::string& section : ini.sections())
         if (section.starts_with(kAccountPrefix)) ini.erase_section(section);
     for (const SavedAccount& a : profile.accounts) {

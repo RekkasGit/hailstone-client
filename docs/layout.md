@@ -62,7 +62,8 @@ hailstone/
                              upscalers/example/
   maps/                      the player's in-game maps for every server, maps/<dir>/ a maps directory (below)
   servers/<profile>/         one folder per saved server (core/server_profile.h); servers/.deleted/ the deleted ones
-    server.ini               [Server] name, host, port, username, remember
+    server.ini               [Server] name, host, port, username, remember; index, the server index's id for a server
+                             added from Find servers (docs/server-index.md)
     assets/                  the server's own client files, over the asset folder (downloaded, or added by hand)
     hailstone.cfg            the server's rules for plugins, scripts and assets (downloaded; docs/plugins.md)
     cfg/                     the player's .cfg command files for this server, over <data>/cfg/ (docs/autoexec.md;
@@ -123,6 +124,8 @@ hailstone/
                              installed.bak.txt, its downloads, an
                              install's journal and the add-on index (index.txt); the add-ons themselves go in
                              scripts/lua/<name>/ and plugins/<name>/
+  server-index.txt           the server index Find servers lists (docs/server-index.md), as last fetched;
+                             server-index-checked.txt, when it was last checked
   update/                    the updater's downloads, the installed components' file lists, the files the last
                              update replaced (until the new version has started) and its journal (docs/updater.md);
                              feed-seen.txt, the newest release each update feed showed (docs/updater.md "A feed
@@ -584,7 +587,7 @@ So a hostile server's `../` or absolute name cannot reach files outside these fo
 
 The login screen lists the saved servers (`core/server_profile.h`, `src/ui/dev_screens.h`), with the last one used
 (`login.profile`) picked; New, Save and Delete edit the list (the Modern pack's Servers card, the Gamepad pack's
-Server settings).
+Server settings). Find servers adds one from Hailstone's list of servers (docs/server-index.md).
 
 - A server has a name, an address and port, and its accounts when "Remember me" is ticked. A password is never in a
   file: with "Save my password" it goes to the system keyring.
