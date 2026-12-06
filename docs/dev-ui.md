@@ -1281,6 +1281,10 @@ MapViewWnd, MapToolbarWnd and EditLabelWnd (`map.lua`, `maptoolbar.lua`, `editla
 
 **The toolbar** needs the Planes of Power bit: hover, marks, Ctrl-drag lasso, start / end line, add point, remove line, join at intersect, automap, add / edit / move / remove label, save. Colour buttons use `UiHost::pick_color`; Clear Map / Clear Layer confirm.
 
+**Selecting labels in Modern.** With the editing toolbar open, click a visible label's text or dot on your zone map.
+The selected label is circled in yellow and becomes the target of **Edit Label**, **Move To Me**, and **Remove Label**.
+Clicking empty map space clears the selection. Dragging still pans the map.
+
 **Saving.** Saved layers go to `servers/<profile>/maps/[<dir>/]<zone>_<n>.txt`, read before the server's, global and game maps (docs/layout.md "Maps"). Window settings are the UI ini's `[MapViewWnd]` keys (CMapViewWnd::LoadIniInfo / StoreIniInfo).
 
 **Auto Z** is a client extension beside the original's height filter (which hides).
