@@ -279,27 +279,29 @@ local function socketButton(win, id, size, s)
   local tex, u0, v0, u1, v1 = API.windows.ChildArt(win, id, "decal")
   if tex == false or type(tex) == "string" then tex = nil end
   T.Icon(x, y, size, s, tex, u0, v0, u1, v1, hov and C.accent or nil, RADIUS5)
-  local function send(phase, outside) API.windows.ClickChild(win, id, phase, outside) end
-  if ui.IsItemClicked(ui.Mouse.Left) then
-    send("left")
-  elseif ui.IsItemClicked(ui.Mouse.Right) and not ui.GetIO().alt then
-    T.RightPressStart(key, send)
-  end
-  T.RightPressFrame(key, send, hov)
-  if hov then
-    local tip = API.windows.ChildTooltip(win, id)
-    if tip and tip ~= "" then ui.SetTooltip(tip) end
-  end
+  if ui.IsItemClicked(ui.Mouse.Left) then API.windows.ClickChild(win, id, "left") end
+  return key, hov
 end
 
 local function socketRow(win, item, desc, s, width)
   local size = 22 * s
   local x, y = ui.GetCursorScreenPos()
-  socketButton(win, item, size, s)
+  local key, iconHovered = socketButton(win, item, size, s)
   ui.SetCursorScreenPos(x + size + 8 * s, y + 3 * s)
   ui.BeginGroup()
   socketText(win, desc, width - size - 8 * s)
   ui.EndGroup()
+  local hovered = iconHovered or ui.IsItemHovered()
+  local function send(phase, outside) API.windows.ClickChild(win, item, phase, outside) end
+  if hovered and ui.IsMouseClicked(ui.Mouse.Right) and not ui.GetIO().alt then
+    T.TakeRightClick() -- The item window would open its own menu before the socket receives mouse-up.
+    T.RightPressStart(key, send)
+  end
+  T.RightPressFrame(key, send, hovered)
+  if hovered then
+    local tip = API.windows.ChildTooltip(win, item)
+    if tip and tip ~= "" then ui.SetTooltip(tip) end
+  end
   local _, ny = ui.GetCursorScreenPos()
   ui.SetCursorScreenPos(x, math.max(ny, y + size) + 3 * s)
 end

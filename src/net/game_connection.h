@@ -4731,6 +4731,7 @@ private:
     // would, but nothing is sent. The next waiting question that stays takes the screen.
     void discard_questions(const std::function<bool(const Confirmation&)>& which = {});
     void unwind_question(const Confirmation& c);
+    void answer_augment_confirmation(const Confirmation& c);
     void auto_consume();
     PvP pvp_;
     ZoneInstancePicker zone_instance_picker_;

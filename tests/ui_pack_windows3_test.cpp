@@ -4502,3 +4502,126 @@ TEST_CASE("UI packs: the item display compares the item with what you wear") {
     }
 }
 
+TEST_CASE("UI packs: socketed augment options open from the item display") {
+    for (const std::string pack : {"modern", "gamepad"}) {
+        CAPTURE(pack);
+        const bool gamepad = pack == "gamepad";
+        test::ScratchDir scratch("ui_pack_augment_socket");
+        const auto dir = scratch.path();
+        fs::create_directories(dir / "game");
+        std::ofstream(dir / "game" / "eqstr_us.txt") << "EQST0002\n3355 Slot %1 (%2): %3\n"
+                                                   << "5470 Remove\n5471 Destroy\n6699 empty\n";
+        fs::copy(fs::path(__FILE__).parent_path().parent_path() / "ui" / pack, dir / pack,
+                 fs::copy_options::recursive);
+        std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+        auto& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+        io.BackendFlags |= ImGuiBackendFlags_HasGamepad | ImGuiBackendFlags_RendererHasTextures;
+        Session s(dir, pack);
+        s.lua.set_entry_scripts({"itemdisplay.lua", "menus.lua"});
+        using Access = net::GameConnectionTestAccess;
+        Access::state(s.conn) = net::ConnectionState::InZone;
+        Access::profile(s.conn).emplace();
+
+        net::Item armor;
+        armor.id = 1001;
+        armor.name = "Test Breastplate";
+        armor.slot = net::ItemSlot::possessions(net::kSlotChest);
+        armor.instance_id = 2001;
+        armor.aug_sockets[0] = {1, 1, 0};
+        armor.aug_sockets[1] = {2, 1, 0};
+        net::Item augment;
+        augment.id = 1002;
+        augment.name = "TestAugment";
+        augment.aug_distiller = 1003;
+        armor.contents.push_back({0, augment});
+        REQUIRE(Access::inventory(s.conn).put(armor.slot, armor));
+        std::vector<net::Item> displays{armor};
+        std::vector<std::uint64_t> ids{1};
+        s.host.item_displays = &displays;
+        s.host.item_display_ids = &ids;
+
+        lua_State* L = s.lua.state();
+        REQUIRE(luaL_dostring(L, R"lua(
+            socketTargets = {}
+            local function capture(key)
+              local x0, y0, x1, y1 = ui.GetItemRect()
+              socketTargets[key] = {ui.GetItemID(), (x0 + x1) / 2, (y0 + y1) / 2}
+            end
+            local invisible, colored = ui.InvisibleButton, ui.TextColored
+            ui.InvisibleButton = function(id, ...)
+              local clicked = invisible(id, ...)
+              if id == "##sockIDW_Socket_Slot_1_Item" then capture("icon") end
+              if id == "##augment-IDW_Socket_Slot_1_Item" then capture("row") end
+              if id == "##augment-IDW_Socket_Slot_2_Item" then emptySocketButton = true end
+              return clicked
+            end
+            ui.TextColored = function(r, g, b, a, text)
+              colored(r, g, b, a, text)
+              if text == "TestAugment" then capture("name") end
+            end
+        )lua") == LUA_OK);
+        s.frames(30);
+        REQUIRE(luaL_dostring(L, "assert(not emptySocketButton)") == LUA_OK);
+        const auto target = [&](const std::string& name) {
+            INFO(name);
+            REQUIRE(luaL_dostring(L, ("return table.unpack(assert(socketTargets." + name + "))").c_str()) == LUA_OK);
+            const auto id = static_cast<ImGuiID>(lua_tointeger(L, -3));
+            const auto x = static_cast<float>(lua_tonumber(L, -2));
+            const auto y = static_cast<float>(lua_tonumber(L, -1));
+            lua_settop(L, 0);
+            return std::tuple{id, x, y};
+        };
+        const auto check_menu = [&] {
+            REQUIRE(s.host.menus.size() == 1);
+            const auto& rows = s.host.menus.front().rows;
+            CHECK(std::ranges::any_of(rows, [](const auto& r) { return r.enabled && r.text == "Remove"; }));
+            CHECK(std::ranges::any_of(rows, [](const auto& r) { return r.enabled && r.text == "Destroy"; }));
+            s.host.menus.clear();
+            s.frames(2);
+        };
+        const auto right_click = [&](float x, float y) {
+            CHECK(s.host.menus.empty());
+            io.AddMousePosEvent(x, y);
+            s.frames(1);
+            io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+            s.frames(1);
+            if (!gamepad) {
+                // The row owns mouse-down. The generic item-window popup must stay closed through mouse-up.
+                CHECK(s.host.menus.empty());
+                CHECK(context->OpenPopupStack.Size == 0);
+            }
+            io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+            s.frames(2);
+            CHECK(context->OpenPopupStack.Size == 0);
+            check_menu();
+        };
+        if (gamepad) {
+            const auto [row, x, y] = target("row");
+            REQUIRE(row != 0);
+            right_click(x, y);
+            auto* details = ImGui::FindWindowByName("Item Details");
+            REQUIRE(details);
+            REQUIRE(details->DC.ChildWindows.Size == 1);
+            auto* content = details->DC.ChildWindows.front();
+            io.AddMousePosEvent(-100.0f, -100.0f);
+            ImGui::FocusWindow(content);
+            ImGui::SetFocusID(row, content);
+            ImGui::SetNavCursorVisible(true);
+            s.frames(20);
+            io.AddKeyEvent(ImGuiKey_GamepadFaceDown, true);
+            s.frames(1);
+            io.AddKeyEvent(ImGuiKey_GamepadFaceDown, false);
+            s.frames(2);
+            check_menu();
+        } else {
+            const auto [icon, icon_x, icon_y] = target("icon");
+            REQUIRE(icon != 0);
+            right_click(icon_x, icon_y);
+            const auto [name, name_x, name_y] = target("name");
+            right_click(name_x, name_y);
+        }
+        CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+    }
+}

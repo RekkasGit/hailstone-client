@@ -703,10 +703,8 @@ void GameConnection::answer_confirmation(bool yes) {
         return;
     }
     if (c.id >= game::kConfirmAugInsert && c.id <= game::kConfirmAugDestroy) {
-        // ConfirmationDialog_HandleResponse @0x52d540, types 0x76..0x79 (@0x52db52): a yes sends the kept
-        // OP_AugmentItem block unchanged (nothing is checked again); either answer then pops the pending reason and
-        // takes IsItemPending back (0x4232f0, clamped at 0).
-        if (yes && in_zone_before_exit()) send_zone(c.offer);
+        // Either answer takes IsItemPending back (ConfirmationDialog_HandleResponse @0x52db52).
+        if (yes && in_zone_before_exit()) answer_augment_confirmation(c);
         spells_.pending = std::max(0, spells_.pending - 1);
         return;
     }

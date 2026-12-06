@@ -510,8 +510,8 @@ void answer_client_confirm(UiHost& host, bool yes);
 // Draws UiHost::client_confirm (ImGui), above every other window: the client, each frame after the interface's
 // windows (ClientApp::run_frame).
 void draw_client_confirm(UiHost& host);
-// Whether ConfirmationDialogBox now asks a question whose Yes destroys something for good (an item's destroy, a
-// guild's disband): code other than the pack's own may not press its Yes (hs.ClickChild, WindowButton, ClickChildAt).
+// Whether ConfirmationDialogBox asks to destroy an item or augment or disband a guild.
+// Only the pack's own code can press Yes (hs.ClickChild, WindowButton, ClickChildAt).
 bool destructive_confirmation_up(const UiHost& host);
 // Whether a Yes on ConfirmationDialogBox from code (`by_code`: a script, a plugin, code other than the pack's own)
 // is refused because destructive_confirmation_up: logged when it is. Every way code can press that Yes asks it

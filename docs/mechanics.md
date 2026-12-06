@@ -756,6 +756,18 @@ activity id, not packet order) has a type other than 0/-1 and a nonempty zone li
 " or ". It ignores the preview flag and is not a reward line. Checked: `CTaskSelectWnd_ShowTaskDescription`
 (@0x76b310), `TaskElement_FormatTargetNames` (@0x480780). Static tracing only; not tested live.
 
+## Socketed augments
+
+Inspect a worn or carried item, then right-click the socketed augment’s icon or name. In Gamepad, focus its row
+and press A. With an empty cursor, **Remove** returns the augment to the cursor. If the augment requires a
+distiller, have the matching Augmentation Distiller or a Perfected Augmentation Distiller in your possessions
+and confirm its use. An augment that requires no distiller can be removed directly. **Destroy** permanently clears
+the socket after confirmation and consumes no distiller. The item stays in your inventory. With an item on the
+cursor the menu offers **Swap** in place of **Remove**.
+
+The client checks the installed augment again before sending a confirmed removal or destruction. The server
+applies the action to the inventory slot and socket, then refreshes the item.
+
 ## Item moves and coin
 
 `game/item_moves.*`; vectors in `tests/item_moves_vectors_test.cpp`.
