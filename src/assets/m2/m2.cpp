@@ -1219,6 +1219,13 @@ public:
         color = m2_batch_color(*model_, batch_, sequence_, in_sequence, t);
         uv = m2_batch_uv_transform(*model_, batch_, sequence_, in_sequence, t);
     }
+    bool sample_in(std::size_t sequence, std::uint32_t sequence_ms, std::uint64_t time_ms, glm::vec4& color,
+                   glm::mat3& uv) const override {
+        const auto t = static_cast<std::uint32_t>(time_ms & 0xffffffffu);
+        color = m2_batch_color(*model_, batch_, sequence, sequence_ms, t);
+        uv = m2_batch_uv_transform(*model_, batch_, sequence, sequence_ms, t);
+        return true;
+    }
 
 private:
     std::shared_ptr<const M2Model> model_;

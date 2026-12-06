@@ -41,15 +41,19 @@ constexpr std::uint32_t kActorSurfaceAnimated = 256; // tint and uv_u / uv_v app
 constexpr std::uint32_t kActorSurfaceAlphaAdd = 512; // added scaled by its alpha (the additive pass adds whole)
 
 // An animated part's record for this frame: `animation` sampled at `time_ms` into `surface`.
+// An animated part's colour and alpha, and its texture coordinates' transform.
+inline void set_actor_surface_look(ActorSurface& surface, const glm::vec4& color, const glm::mat3& uv) {
+    surface.tint = color;
+    // glm::vec2(uv * glm::vec3(u, v, 1)): its rows.
+    surface.uv_u = glm::vec4(uv[0][0], uv[1][0], uv[2][0], 0.0f);
+    surface.uv_v = glm::vec4(uv[0][1], uv[1][1], uv[2][1], 0.0f);
+}
 inline void animate_actor_surface(ActorSurface& surface, const assets::MaterialAnimation& animation,
                                   std::uint64_t time_ms) {
     glm::vec4 color(1.0f);
     glm::mat3 uv(1.0f);
     animation.sample(time_ms, color, uv);
-    surface.tint = color;
-    // glm::vec2(uv * glm::vec3(u, v, 1)): its rows.
-    surface.uv_u = glm::vec4(uv[0][0], uv[1][0], uv[2][0], 0.0f);
-    surface.uv_v = glm::vec4(uv[0][1], uv[1][1], uv[2][1], 0.0f);
+    set_actor_surface_look(surface, color, uv);
 }
 
 // A part drawn with the lava surface: Lava, and Lava2 as the zone draws it (zone_renderer.cpp: RegionLava2's own

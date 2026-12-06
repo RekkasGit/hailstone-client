@@ -195,7 +195,7 @@ std::vector<std::string> model_notes(const MpqArchiveSet& archives, const std::s
                       std::to_string(m->ribbons.size()) + " ribbons of its own");
 
     // Parts unseen all through the stand, by the animations they are seen in: a death's bats, a spell's glow. A spawn
-    // shows them while it plays one of those (AnimationClip::part_alpha); one EQ never plays leaves them hidden.
+    // shows them while it plays one of those (AnimationClip::part_looks); one EQ never plays leaves them hidden.
     const auto stand_id = names.id_of("Stand");
     const auto stand = stand_id ? m2_choose_sequence(*m, *stand_id, 0, names) : std::nullopt;
     std::optional<std::vector<std::byte>> skin_bytes;

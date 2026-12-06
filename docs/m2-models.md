@@ -284,13 +284,16 @@ creaturedisplay = 1234
   model's own folder, in replaceable texture 11, 12 or 13. `ApplyMonsterGeosets` @0x004E7790: four bits a geoset
   group, 100s to 800s; a group's bits not 0 show that variant of it alone. The rest of the model draws as a held
   item's does (its batches' colour, transparency and texture motion, their layers).
-- **Parts seen only in another animation.** The reference client animates a batch's colour alpha and
-  transparency weight on the sequence the model plays (`CM2Model::AnimateMT` @0x0082F0F0) and skips, each frame, a
-  batch whose alpha is under 0.0001 (`CM2Scene::Animate` @0x00821A20). A converted model does the same per spawn:
-  - Each clip carries the alpha of the parts it changes from the stand, a value per frame
-    (`AnimationClip::part_alpha`). A spawn playing such a clip gets surface records of its own for the frame, its
-    parts' alpha taken from the clip at its time (held at the end of a one-shot, so a corpse keeps its death's last
-    frame). Every other spawn of the model shares one set, playing the stand's keys.
+- **Parts seen only in another animation.** The reference client animates a batch's colour, alpha (its colour alpha
+  times its transparency weight) and texture motion on the sequence the model plays (`CM2Model::AnimateMT`
+  @0x0082F0F0) and skips, each frame, a batch whose alpha is under 0.0001 (`CM2Scene::Animate` @0x00821A20). A
+  converted model does the same per spawn:
+  - Each clip names the parts whose colour, alpha or texture motion it changes from the stand
+    (`AnimationClip::part_looks`; a track on a global sequence changes nothing, as it runs on the scene's clock in
+    any clip). A spawn playing such a clip gets surface records of its own for the frame, those parts sampled on the
+    clip's M2 sequence at its time (`MaterialAnimation::sample_in`; held at the end of a one-shot, so a corpse keeps
+    its death's last frame), their global sequences on the scene's clock. Every other spawn of the model shares one
+    set, playing the stand's keys.
   - A part under 0.0001 is not drawn in any pass, shadows included. The DreadLord's bats and the fire elemental's
     falling bracers show at their deaths; its arm bracers vanish as they fall.
   - A part seen in none of the clips the conversion keeps is left out of the mesh.
@@ -299,8 +302,8 @@ creaturedisplay = 1234
     opaque material there (`s_blendModes`): a fire elemental's body fades out as it dies. An alpha-keyed part's cut is
     times its alpha (`CM2SceneRender::SetupMaterial` @0x0081FE90), so it keeps its shape while it fades. Shadows take
     such a part whole until it is under 0.0001.
-  - What is not done is in docs/unknowns.md ("An M2 creature's parts seen in one animation"): the colour and the
-    texture motion still play the stand's keys, and the clip blend and the upper body's own clip are not followed.
+  - What is not done is in docs/unknowns.md ("An M2 creature's parts seen in one animation"): the clip blend and the
+    upper body's own clip are not followed.
   - Spell effects (EQ's, M2 spell looks, particles at the spell points) are not affected.
 - **The model** is converted, when first drawn, into the character model EQG models are (`assets/m2/m2_creatures.h`):
   its vertices in bind space with their four weights, each bone posed about its pivot, its clips sampled every 33 ms.

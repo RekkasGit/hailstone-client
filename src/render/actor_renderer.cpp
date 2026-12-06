@@ -1359,8 +1359,8 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
     std::unordered_map<const GpuModel*, std::uint32_t>& surface_offsets = surface_offsets_; // kept, cleared each frame
     surface_offsets.clear();
     std::size_t surfaces_used = 1;
-    // A table of `gpu`'s parts at the end of the frame's, its animated parts sampled (a spawn playing `clip` takes the
-    // clip's part alphas: AnimationClip::part_alpha). nullopt when it does not fit.
+    // A table of `gpu`'s parts at the end of the frame's, its animated parts sampled (a spawn playing `clip` draws the
+    // parts the clip changes on the clip's M2 sequence: AnimationClip::part_looks). nullopt when it does not fit.
     auto add_table = [&](const GpuModel& gpu, const ActorDraw* clip_of) -> std::optional<std::uint32_t> {
         const auto offset = actor_surface_range(surfaces_used, gpu.parts.size());
         if (!offset) {
@@ -1380,10 +1380,17 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
             ActorSurface now = part.surface;
             if (part.animation) {
                 animate_actor_surface(now, *part.animation, texture_time_ms_);
-                if (clip_of)
-                    for (const assets::ClipPartAlpha& c : clip_of->clip->part_alpha)
-                        if (c.animation == part.animation.get())
-                            now.tint.a = assets::clip_part_alpha(*clip_of->clip, c, clip_of->time, clip_of->loop);
+                if (clip_of && clip_of->clip->source_sequence >= 0)
+                    for (const assets::ClipPartLook& c : clip_of->clip->part_looks)
+                        if (c.animation == part.animation.get()) {
+                            glm::vec4 color(1.0f);
+                            glm::mat3 uv(1.0f);
+                            const auto sequence = static_cast<std::size_t>(clip_of->clip->source_sequence);
+                            const std::uint32_t sequence_ms =
+                                assets::clip_source_time_ms(*clip_of->clip, clip_of->time, clip_of->loop);
+                            if (part.animation->sample_in(sequence, sequence_ms, texture_time_ms_, color, uv))
+                                set_actor_surface_look(now, color, uv);
+                        }
                 surface_hidden_[*offset + k] = now.tint.a < kActorSurfaceUnseenAlpha ? 1 : 0;
                 surface_faded_[*offset + k] = part.pass == Pass::Opaque && now.tint.a < kActorSurfaceFadedAlpha ? 1 : 0;
             }
@@ -1398,10 +1405,10 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
         const bool any_surface = std::any_of(prepared.gpu->parts.begin(), prepared.gpu->parts.end(),
                                              [](const Part& part) { return part.native_surface; });
         if (!any_surface) continue;
-        // A spawn whose clip changes its parts' alpha (an M2 creature dying, say) has a table of its own; the rest of
+        // A spawn whose clip changes its parts' look (an M2 creature dying, say) has a table of its own; the rest of
         // a mesh's spawns share one.
         const ActorDraw& a = actors[i];
-        if (a.clip && !a.clip->part_alpha.empty())
+        if (a.clip && !a.clip->part_looks.empty())
             if (const auto offset = add_table(*prepared.gpu, &a)) {
                 prepared.surface_offset = *offset;
                 ++stats_.own_surface_tables;

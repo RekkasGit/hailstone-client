@@ -172,6 +172,25 @@ T loop_value(const LiveBone::Loop<T>& loop, std::uint32_t ms) {
     return mix_value(loop.values[i], loop.values[(i + 1) % loop.values.size()], std::clamp(f, 0.0f, 1.0f));
 }
 
+// A batch's colour, alpha and texture transform in `sequence` at `ms`, its global sequences at 0.
+struct PartLook {
+    glm::vec4 color{1.0f};
+    glm::mat3 uv{1.0f};
+};
+PartLook part_look(const M2Model& model, const M2Skin::Batch& batch, std::size_t sequence, std::uint32_t ms) {
+    return PartLook{m2_batch_color(model, batch, sequence, ms, 0),
+                    m2_batch_uv_transform(model, batch, sequence, ms, 0)};
+}
+// Whether two looks draw the same: each value within the alpha cut (kM2UnseenAlpha) of the other's.
+bool same_look(const PartLook& a, const PartLook& b) {
+    for (int i = 0; i < 4; ++i)
+        if (std::abs(a.color[i] - b.color[i]) > kM2UnseenAlpha) return false;
+    for (int c = 0; c < 3; ++c)
+        for (int r = 0; r < 3; ++r)
+            if (std::abs(a.uv[c][r] - b.uv[c][r]) > kM2UnseenAlpha) return false;
+    return true;
+}
+
 glm::mat4 pose_matrix(const BonePose& p) {
     glm::mat4 m = glm::mat4_cast(p.rotation);
     m[0] *= p.scale.x;
@@ -433,9 +452,10 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
     // the model plays (CM2Model::AnimateMT @0x0082F0F0, M2AnimateTrack @0x0082B340) and, each frame, skips a batch
     // whose alpha (the model's times both) is under 0.0001 (CM2Scene::Animate @0x00821A20; GetNumGeometryBatches
     // @0x00827A90 counts the same). Here a part's material animation plays the stand's keys for every spawn of the
-    // model, and each clip that changes a part's alpha carries it (AnimationClip::part_alpha, below), which a spawn
-    // playing the clip draws with (render/actor_renderer.cpp prepare): the DreadLord's bats and the fire elemental's
-    // falling bracers show at their deaths. A batch seen in none of the clips kept is left out.
+    // model, and each clip that changes a part's colour, alpha or texture motion names it (AnimationClip::part_looks,
+    // below), which a spawn playing the clip draws on the clip's sequence (render/actor_renderer.cpp prepare): the
+    // DreadLord's bats and the fire elemental's falling bracers show at their deaths. A batch seen in none of the clips
+    // kept is left out.
     std::vector<bool> unseen(skin.batches.size(), false);
     std::size_t material_sequence = 0;
     const auto stand = std::find_if(wanted.begin(), wanted.end(), [](const Wanted& w) { return w.tag == "STND"; });
@@ -559,9 +579,10 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
         rest.tracks[n + e] = AnimationTrack{p};
     }
 
-    // Each animated part's alpha through the stand: its one value when it holds still, else nullopt (every other clip
-    // then carries the part's own, as the stand's keys and a clip's need not line up).
-    std::map<std::pair<const MaterialAnimation*, const M2Skin::Batch*>, std::optional<float>> stand_alphas;
+    // Each animated part's look (colour, alpha, texture transform) through the stand, its global sequences held: its
+    // one look when it holds still, else nullopt (every other clip then plays the part's own, as the stand's keys and
+    // a clip's need not line up). Global sequences run on the scene's clock whatever the clip, so they change nothing.
+    std::map<std::pair<const MaterialAnimation*, const M2Skin::Batch*>, std::optional<PartLook>> stand_looks;
     for (const Material& mat : m.materials) {
         const M2Skin::Batch* batch = mat.animation ? m2_animation_batch(*mat.animation) : nullptr;
         if (!batch) continue;
@@ -569,15 +590,14 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
             material_sequence < model.sequences.size()
                 ? model.sequences[m2_keyed_sequence(model, material_sequence)].duration
                 : 0;
-        float lo = 1.0f, hi = 0.0f;
-        for (std::uint32_t t = 0;; t = std::min(t + 33, length)) {
-            const float alpha = m2_batch_color(model, *batch, material_sequence, t, t).a;
-            lo = std::min(lo, alpha);
-            hi = std::max(hi, alpha);
+        const PartLook first = part_look(model, *batch, material_sequence, 0);
+        bool still = true;
+        for (std::uint32_t t = 0; still; t = std::min(t + 33, length)) {
+            still = same_look(part_look(model, *batch, material_sequence, t), first);
             if (t >= length) break;
         }
-        stand_alphas.emplace(std::make_pair(mat.animation.get(), batch),
-                             hi - lo <= kM2UnseenAlpha ? std::optional<float>(lo) : std::nullopt);
+        stand_looks.emplace(std::make_pair(mat.animation.get(), batch),
+                            still ? std::optional<PartLook>(first) : std::nullopt);
     }
 
     // Clips: each wanted sequence sampled every 33 ms and at its end, once however many tags play it.
@@ -624,21 +644,14 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
         a.source_backwards = mode == 1;
         if (m2_locomotion_animation(seq.id) && std::isfinite(seq.move_speed) && seq.move_speed != 0.0f)
             a.move_speed = std::fabs(seq.move_speed) * how.scale;
-        // The parts whose alpha differs from the stand's in it: each by its material's animation, an alpha a frame.
-        // The stand itself plays on every spawn's shared records (the material animation's own).
+        // The parts whose look differs from the stand's in it, played on its sequence by the spawns playing it. The
+        // stand itself plays on every spawn's shared records (the material animation's own).
         if (key != std::make_pair(material_sequence, 0)) {
-            for (const auto& [anim, stand_alpha] : stand_alphas) {
-                ClipPartAlpha part{anim.first, {}};
-                part.alpha.reserve(times.size());
-                bool differs = !stand_alpha;
-                for (std::uint32_t ms : times) {
-                    const float alpha =
-                        m2_batch_color(model, *anim.second, w.choice.index, mode == 1 ? duration - ms : ms,
-                                       mode == 1 ? duration - ms : ms).a;
-                    part.alpha.push_back(alpha);
-                    if (stand_alpha && std::abs(alpha - *stand_alpha) > kM2UnseenAlpha) differs = true;
-                }
-                if (differs) a.part_alpha.push_back(std::move(part));
+            for (const auto& [anim, stand_look] : stand_looks) {
+                bool differs = !stand_look;
+                for (std::size_t f = 0; f < times.size() && !differs; ++f)
+                    differs = !same_look(part_look(model, *anim.second, w.choice.index, times[f]), *stand_look);
+                if (differs) a.part_looks.push_back(ClipPartLook{anim.first});
             }
         }
         a.tracks = rest.tracks;

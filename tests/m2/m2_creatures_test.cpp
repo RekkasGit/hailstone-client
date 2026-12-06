@@ -441,7 +441,8 @@ TEST_CASE("M2 creatures: a part's alpha follows the clip played; a part no clip 
     CHECK(notes.end() == std::find_if(notes.begin(), notes.end(), [](const std::string& n) {
               return n.find("seen in none") != n.npos;
           }));
-    // Its material animation plays the stand (every spawn's shared alpha: 0); the walk carries its own alpha.
+    // Its material animation plays the stand (every spawn's shared alpha: 0); the walk names it, played on its own
+    // sequence at the clip's time.
     const auto& animation = m.materials[m.parts[1].material].animation;
     REQUIRE(animation);
     glm::vec4 color(0.0f);
@@ -449,20 +450,25 @@ TEST_CASE("M2 creatures: a part's alpha follows the clip played; a part no clip 
     animation->sample(500, color, uv);
     CHECK(color.a < 0.0001f);
     REQUIRE(m.clip("P01"));
-    CHECK(m.clip("P01")->part_alpha.empty()); // the stand's own: the shared alpha
+    CHECK(m.clip("P01")->part_looks.empty()); // the stand's own: the shared records
     const AnimationClip* walk = m.clip("L01");
     REQUIRE(walk);
-    REQUIRE(walk->part_alpha.size() == 1); // the body's alpha is the stand's: not carried
-    const ClipPartAlpha& part = walk->part_alpha[0];
-    CHECK(part.animation == animation.get());
-    CHECK(part.alpha.size() == walk->frame_times_ms.size());
-    CHECK(clip_part_alpha(*walk, part, 0.0f, true) == doctest::Approx(0.0f));
-    CHECK(clip_part_alpha(*walk, part, 0.33f, true) == doctest::Approx(0.5f).epsilon(0.01));
-    CHECK(clip_part_alpha(*walk, part, 0.66f + 0.33f, true) == doctest::Approx(0.5f).epsilon(0.01)); // looped
-    CHECK(clip_part_alpha(*walk, part, 5.0f, false) == doctest::Approx(1.0f)); // a one-shot held at its end
+    REQUIRE(walk->part_looks.size() == 1); // the body's look is the stand's: not named
+    CHECK(walk->part_looks[0].animation == animation.get());
+    REQUIRE(walk->source_sequence == 1);
+    auto walk_alpha = [&](float seconds, bool loop) {
+        glm::vec4 sampled(0.0f);
+        glm::mat3 u(1.0f);
+        REQUIRE(animation->sample_in(1, clip_source_time_ms(*walk, seconds, loop), 0, sampled, u));
+        return sampled.a;
+    };
+    CHECK(walk_alpha(0.0f, true) == doctest::Approx(0.0f));
+    CHECK(walk_alpha(0.33f, true) == doctest::Approx(0.5f).epsilon(0.01));
+    CHECK(walk_alpha(0.66f + 0.33f, true) == doctest::Approx(0.5f).epsilon(0.01)); // looped
+    CHECK(walk_alpha(5.0f, false) == doctest::Approx(1.0f));                         // a one-shot held at its end
     // A clip that plays the walk for another tag shares it.
     REQUIRE(m.clip("L02"));
-    CHECK(m.clip("L02")->part_alpha.size() == 1);
+    CHECK(m.clip("L02")->part_looks.size() == 1);
 
     // Unseen in every clip kept: left out.
     keyed(c.model.texture_weights[0], 2, 1, {0, 660}, {0.0f, 0.0f});
@@ -478,6 +484,52 @@ TEST_CASE("M2 creatures: a part's alpha follows the clip played; a part no clip 
     keyed(c.model.colors[0].alpha, 2, 1, {0}, {0.0f});
     c.skin.batches[0].color = 0;
     CHECK_THROWS(m2_creature_model(c.model, c.skin, test_animations(), how));
+}
+
+TEST_CASE("M2 creatures: a part's colour and texture motion follow the clip played too") {
+    TestCreature c = test_creature();
+    CreatureConversion how;
+    how.code = "M2C12";
+    // The body: white and still through the stand; red, and its texture sliding along u, through the walk.
+    c.model.colors.resize(1);
+    keyed(c.model.colors[0].color, 2, 0, {0}, {glm::vec3(1.0f)});
+    keyed(c.model.colors[0].color, 2, 1, {0}, {glm::vec3(1.0f, 0.0f, 0.0f)});
+    c.skin.batches[0].color = 0;
+    c.model.texture_transforms.resize(1);
+    keyed(c.model.texture_transforms[0].translation, 2, 1, {0, 660}, {glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f)});
+    c.model.transform_lookup = {0};
+    c.skin.batches[0].transform_combo = 0;
+    const CharacterModel m = m2_creature_model(c.model, c.skin, test_animations(), how);
+    const auto& animation = m.materials[m.parts[0].material].animation;
+    REQUIRE(animation);
+    CHECK(m.clip("P01")->part_looks.empty());
+    const AnimationClip* walk = m.clip("L01");
+    REQUIRE(walk);
+    REQUIRE(walk->part_looks.size() == 1);
+    CHECK(walk->part_looks[0].animation == animation.get());
+    glm::vec4 color(0.0f);
+    glm::mat3 uv(1.0f);
+    REQUIRE(animation->sample_in(1, clip_source_time_ms(*walk, 0.33f, true), 0, color, uv));
+    CHECK(color.r == doctest::Approx(1.0f));
+    CHECK(color.g == doctest::Approx(0.0f));
+    CHECK(glm::vec2(uv * glm::vec3(0.0f, 0.0f, 1.0f)).x == doctest::Approx(0.5f).epsilon(0.01));
+    // The stand's own, on the shared records: white, not moved.
+    animation->sample(330, color, uv);
+    CHECK(color.g == doctest::Approx(1.0f));
+    CHECK(glm::vec2(uv * glm::vec3(0.0f, 0.0f, 1.0f)).x == doctest::Approx(0.0f));
+
+    // A track on a global sequence runs on the scene's clock whatever the clip: no clip names the part for it.
+    TestCreature g = test_creature();
+    g.model.global_loops = {1000};
+    g.model.texture_transforms.resize(1);
+    keyed(g.model.texture_transforms[0].translation, 1, 0, {0, 1000},
+          {glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f)});
+    g.model.texture_transforms[0].translation.global_sequence = 0;
+    g.model.transform_lookup = {0};
+    g.skin.batches[0].transform_combo = 0;
+    const CharacterModel gm = m2_creature_model(g.model, g.skin, test_animations(), how);
+    REQUIRE(gm.clip("L01"));
+    CHECK(gm.clip("L01")->part_looks.empty());
 }
 
 TEST_CASE("M2 creatures: the default animations name real tags; the creature tables give a row's look") {

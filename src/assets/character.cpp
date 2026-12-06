@@ -51,23 +51,6 @@ std::uint32_t clip_source_time_ms(const AnimationClip& clip, float seconds, bool
     return static_cast<std::uint32_t>(std::max(0.0f, at));
 }
 
-float clip_part_alpha(const AnimationClip& clip, const ClipPartAlpha& part, float seconds, bool loop) {
-    const std::vector<float>& a = part.alpha;
-    if (a.empty()) return 1.0f;
-    const float ms = clip_time_ms(clip, seconds, loop);
-    // The frame at or before `ms`, and how far toward the next.
-    auto frame_time = [&](std::size_t i) {
-        return i < clip.frame_times_ms.size() ? static_cast<float>(clip.frame_times_ms[i])
-                                              : static_cast<float>(i) * static_cast<float>(clip.frame_ms);
-    };
-    std::size_t i = 0;
-    while (i + 1 < a.size() && frame_time(i + 1) <= ms) ++i;
-    if (i + 1 >= a.size()) return a.back();
-    const float span = frame_time(i + 1) - frame_time(i);
-    const float f = span > 0.0f ? (ms - frame_time(i)) / span : 0.0f;
-    return a[i] + (a[i + 1] - a[i]) * f;
-}
-
 std::uint64_t MeshSerial::next() noexcept {
     static std::atomic<std::uint64_t> counter{0};
     return counter.fetch_add(1, std::memory_order_relaxed) + 1;

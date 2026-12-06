@@ -210,14 +210,14 @@ private:
     bool share_if_equal(const AnimationTrack& other);
 };
 
-// A part of an M2 creature (assets/m2/m2_creatures.h) whose alpha a clip changes: the part by its material's animation
-// (Material::animation, the same object in every mesh dressed from the model), and its alpha (colour alpha times
-// transparency weight) at each of the clip's frames. A spawn playing the clip draws the part with it in place of the
-// animation's own alpha, and not at all under the cut (render/actor_renderer.cpp prepare): CM2Model::AnimateMT
-// @0x0082F0F0 animates a batch's alpha on the sequence the model plays.
-struct ClipPartAlpha {
+// A part of an M2 creature (assets/m2/m2_creatures.h) whose colour, alpha or texture motion a clip changes from the
+// stand's, by its material's animation (Material::animation, the same object in every mesh dressed from the model).
+// A spawn playing the clip draws the part as the animation gives it on the clip's M2 sequence at the clip's time
+// (MaterialAnimation::sample_in, clip_source_time_ms), and not at all under the cut (render/actor_renderer.cpp
+// prepare): CM2Model::AnimateMT @0x0082F0F0 animates a batch's colour, alpha and texture transform on the sequence
+// the model plays.
+struct ClipPartLook {
     const MaterialAnimation* animation = nullptr;
-    std::vector<float> alpha; // one a frame (AnimationClip::frame_times_ms, else frame_ms apart)
 };
 
 struct AnimationClip {
@@ -234,8 +234,8 @@ struct AnimationClip {
     // animate hold their rest pose.
     std::vector<AnimationTrack> tracks;
     bool borrowed = false; // taken from the animation donor model
-    // An M2 creature's parts whose alpha this clip changes from the stand's; empty for every other model.
-    std::vector<ClipPartAlpha> part_alpha;
+    // An M2 creature's parts whose look this clip changes from the stand's; empty for every other model.
+    std::vector<ClipPartLook> part_looks;
     // An M2 creature's: the M2 sequence the clip was sampled from, and whether backwards (its emitters' tracks play
     // it: MeshGlow::spawn_bones). -1 for every other model.
     std::int32_t source_sequence = -1;
@@ -253,8 +253,6 @@ struct AnimationClip {
 // The ms into `clip` that `seconds` is: wrapped by its length when `loop`, else held at its end (a corpse's last
 // frame).
 float clip_time_ms(const AnimationClip& clip, float seconds, bool loop);
-// `part`'s alpha `seconds` into `clip` (clip_time_ms); between two frames, mixed. 1 without frames.
-float clip_part_alpha(const AnimationClip& clip, const ClipPartAlpha& part, float seconds, bool loop);
 // The ms into its M2 sequence (AnimationClip::source_sequence) that `seconds` into `clip` is: counted back from the
 // end for a clip played backwards.
 std::uint32_t clip_source_time_ms(const AnimationClip& clip, float seconds, bool loop);
