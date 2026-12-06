@@ -11,6 +11,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "assets/actor_model_hooks.h"
 #include "assets/mesh_tangents.h"
 #include "assets/texture.h"
 #include "core/frame_sections.h"
@@ -318,6 +319,8 @@ std::unique_ptr<ActorRenderer::Kept> ActorRenderer::release_kept() {
     looks_.clear();
     claims_.reset();
     by_code_.clear();
+    by_look_.clear();
+    by_spawn_.clear();
     prepared_.clear();
     prepared_ids_.clear();
     last_draws_.clear();
@@ -801,7 +804,34 @@ const std::shared_ptr<const assets::CharacterMesh>* ActorRenderer::applied_look(
     return nullptr;
 }
 
+void ActorRenderer::set_spawn_model(std::uint32_t spawn_id, std::shared_ptr<const assets::CharacterModel> model) {
+    if (!model) {
+        by_spawn_.erase(spawn_id);
+        return;
+    }
+    ModelChoice c;
+    c.model = std::move(model);
+    c.actor = true;
+    by_spawn_.insert_or_assign(spawn_id, std::move(c));
+}
+
 ActorRenderer::ModelChoice ActorRenderer::choose_model(const game::Spawn& spawn) {
+    if (!by_spawn_.empty())
+        if (const auto it = by_spawn_.find(spawn.id); it != by_spawn_.end()) return it->second;
+    // An extension's model for the race, gender and texture (assets/actor_model_hooks.h: an M2 creature, or a new
+    // race's look) comes before the game's. Asked once a look; a look it has none for keeps the game's model.
+    const std::uint32_t look = (std::uint32_t{spawn.race} << 16) | (std::uint32_t{spawn.gender} << 8) |
+                               spawn.appearance.texture;
+    auto [extra, fresh] = by_look_.try_emplace(look);
+    if (fresh && assets::has_extra_actor_model(spawn.race)) {
+        extra->second.model = assets::find_extra_actor_model(spawn.race, spawn.gender, spawn.appearance.texture,
+                                                             game::height_model_code(spawn.race, spawn.gender));
+        extra->second.actor = extra->second.model != nullptr;
+        log::debug("race {} gender {} texture {}: {}", spawn.race, spawn.gender, spawn.appearance.texture,
+                   extra->second.model ? "an extension's model " + extra->second.model->code
+                                       : std::string("the extension has no model; the game's"));
+    }
+    if (extra->second.model) return extra->second;
     const std::string_view human = spawn.gender == 1 ? "HUF" : "HUM";
     const auto* rm = game::find_race_model(spawn.race, spawn.gender);
     std::string code(rm ? rm->code : human);
@@ -1098,7 +1128,8 @@ bool ActorRenderer::seat_rider(const ActorDraw& mount, ActorDraw& rider, const g
     // An EQG rider's ROOT_BONE keys are lowered by its moddat.ini ROffset in its model units (the animation loader,
     // 0x1003cd55), so the drop is in the bone's frame too: model_z_offset gives it in the world for a standing actor.
     if (rider.model->eqg)
-        rider.parent = at * glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -game::eqg_root_drop(tables, rider.model->code, 1.0f)));
+        rider.parent =
+            at * glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, model_z_offset(*rider.model, 1.0f, tables)));
     rider.attached = true;
     rider.position = glm::vec3(rider.parent[3]); // bounds and culling
     return true;
@@ -2002,7 +2033,8 @@ float ActorRenderer::model_z_offset(const assets::CharacterModel& model, float s
     // The actor's origin is the spawn's z. WLD models are authored with their origin there (ROffset x scale above
     // the feet). EQG models have it at the feet, and the animation loader lowers their ROOT_BONE by moddat.ini's
     // ROffset of the model code (model units): ROffset x scale in the world (game/spawn_heights.h eqg_root_drop).
-    return model.eqg ? -game::eqg_root_drop(tables, model.code, scale) : 0.0f;
+    if (!model.eqg) return 0.0f;
+    return -game::eqg_root_drop(tables, model.root_offset_code.empty() ? model.code : model.root_offset_code, scale);
 }
 
 void ActorRenderer::create_pipelines(const std::filesystem::path& shader_dir) {

@@ -360,6 +360,9 @@ struct CharacterModel {
     // space). Empty for WLD models, whose vertices are in bone space.
     std::vector<glm::mat4> inverse_bind;
     bool eqg = false;
+    // EQG models: the moddat.ini code whose ROffset lowers the root (game/spawn_heights.h eqg_root_drop), when it is
+    // not `code`: an extension's model drawn for a race (assets/actor_model_hooks.h) takes the race's EQ model's.
+    std::string root_offset_code;
     bool luclin = false; // from a Luclin player-model archive (global<code>_chr)
     // The model has a TUNIC_POINT dag: InitAnimationTracks @0x407800's +0x34, which 0x4afc90 reads as its
     // new_model flag (D05 and a styled model's gender-1 animations 2 / 4 play at twice the rate).

@@ -30,7 +30,8 @@ It is built in unless CMake is given `-DHAILSTONE_M2=OFF`. It needs bzip2, which
 | Particles drawn as models: a cone of cold's shards, a whirlwind's funnel, floating skulls | done |
 | WMO models: an extension of their own | later |
 | Animated M2 drawn: a held item's batches' colour, transparency and texture motion, and its layers | done |
-| Posed M2 drawn (bones moving the mesh) in the character renderer, characters ([research/m2-characters.md](research/m2-characters.md): a proposal) | later |
+| Creature models: a race drawn as an M2 creature, posed and animated by EQ's rules, and new races that borrow an EQ race's rules; `m2races` ("Creature models") | done |
+| Character models (player races, dressed in EQ's armour) ([research/m2-characters.md](research/m2-characters.md): a proposal) | later |
 
 ## The archive folder
 
@@ -254,6 +255,123 @@ The files are read again each time the texture pack is set (at start, when a cha
 is changed), and each model, look and glow they give is worked out once for that pack, when it is first shown. A
 character already drawn keeps the model it was drawn with until it is dressed again (its look changes, or the zone
 loads again). The pack's `items/` folder of before (`IT<n>.m2ref` files) is not read; a line in the log says so.
+
+## Creature models
+
+The texture pack's `m2/eq_race_model_overrides.txt` draws an EQ race as a creature of the archive folder: a
+`CreatureDisplayInfo` row's model, skins, geosets and scale. Each spawn of the race is drawn as it, everywhere a spawn's
+model is (the world, corpses, illusions, the model viewer's spawns), posed and animated by EQ's own rules. Collision,
+picking, sounds, the nameplate's rules and every game rule stay EQ's. The design, and what is still to come (player
+races dressed in armour), is [research/m2-characters.md](research/m2-characters.md).
+
+```ini
+# m2/eq_race_model_overrides.txt
+[race 42]                     # wolves
+creaturedisplay = 165         # CreatureDisplayInfo row: model, skins, geosets, scale (race_visuals.txt lists them)
+texture1 = 161                # EQ body texture 1's look (texture0 to texture254), in place of creaturedisplay's
+scale = 1.0                   # over EQ's own size for the spawn (default 1)
+STDA = ReadyUnarmed           # which animation plays for an EQ animation: its tag or classic code (C05, P01 ...),
+C05 = Attack1H 1              #   an AnimationData name, and which of its variations (default 0)
+
+[race 12000]                  # a new race (below)
+like = 42
+name = Dire Panther
+name_plural = Dire Panthers
+creaturedisplay = 1234
+```
+
+- **The look.** `CCharacterComponent::ReplaceMonsterSkin` @0x004F20C0: each of the row's three skins is a file of the
+  model's own folder, in replaceable texture 11, 12 or 13. `ApplyMonsterGeosets` @0x004E7790: four bits a geoset
+  group, 100s to 800s; a group's bits not 0 show that variant of it alone. The rest of the model draws as a held
+  item's does (its batches' colour, transparency and texture motion, their layers).
+- **The model** is converted, when first drawn, into the character model EQG models are (`assets/m2/m2_creatures.h`):
+  its vertices in bind space with their four weights, each bone posed about its pivot, its clips sampled every 33 ms.
+  Everything EQ does with a spawn's model then works unchanged.
+- **Size.** M2 units are about a third of EQ's: a model is drawn 3 times its size, times its row's scale and its
+  model's (`CreatureModelData`), times the block's `scale`, and then sized by EQ's own height rules for the spawn as
+  any model is (docs/unknowns.md). Its feet stand where the EQ model's would: its root is lowered by moddat.ini's
+  `ROffset` of the race's EQ model, as an EQG model's.
+- **Animations.** EQ's rules choose what plays (`game/spawn_animation.h`): a tag such as `STND` or `NRUN` on a
+  new-style race, a classic code such as `P01` or `L02` on another. Each tag plays an `AnimationData` animation of the
+  model (the table below; a block's `<tag or code> = <name> [variation]` changes one for that race), and the classic
+  codes are aliases of the tags as an EQG model's are. A model without the animation plays what its `AnimationData`
+  fallbacks reach first (`CM2Model::SequenceFallbackById` @0x00826350: Run falls to Walk, Attack1H to AttackUnarmed,
+  then Stand), backwards where a fallback row says so. A tag none of whose fallbacks the model has is left to EQ's own
+  fallbacks (the stand at last). A one-shot plays on the whole body: an attack while running stops the legs
+  (docs/unknowns.md).
+- **Points.** EQ's held items go in the creature's hands (attachments 1 and 2; a shield at 0), its nameplate stands at
+  attachment 18, and spell effects at its head (20), chest (34), feet (19), hands (21, 22) and mouth (17). A model
+  without one of them uses EQ's rule for a model without the point.
+- **Not yet:** the creature's own particles and ribbons (an elemental's flames), global sequences on their own clocks
+  (they follow the clip's time) and billboard bones (not turned), blends between M2 sequences (EQ's cross-fades
+  play), and walk and run at the model's own `move_speed` (EQ's rate: feet may slide).
+
+| EQ tags | Animation |
+|---|---|
+| STND, STDA, WALK, BWLK, NRUN | Stand, ReadyUnarmed, Walk, Walkbackwards, Run |
+| TURN, LTRN, CRCH, CWLK | ShuffleRight, ShuffleLeft, StealthStand, StealthWalk |
+| NSIT, SIDL, STNG, STDG, KNEL | SitGround, SitGround, SitGroundDown, SitGroundUp, KneelLoop |
+| JMPA, JMPU, FALL, TWTR, SWIM, STUN | JumpStart, Jump, Fall, SwimIdle, Swim, Stun |
+| SLPR, BLPR, CATK; STPR, BSTB | Attack1H; Attack1HPierce |
+| SLSC, BLSC, STSC, SATK; SL2H; BL2H, ST2H | AttackOff; Attack2H; Attack2HL |
+| TOSS, BASH, PATK, WATK, MHA1, MHA2, BATK | AttackThrown, ShieldBash, AttackUnarmed (MHA2 AttackUnarmedOff), AttackBow |
+| KICK, RKCK, MKCK | Kick |
+| FLCH, SPAS, MSHT, CRMP | CombatWound, CombatWound, CombatCritical, Death |
+| DODG, PRRY, RPST | Dodge, Parry1H, ShieldBlock |
+| GCST, GAPO; DCST; MCST | SpellCastOmni; SpellCastDirected; SpellCastArea |
+| Socials | EmoteBow, EmoteSalute, EmoteWave, EmoteYes, EmoteApplaud, EmotePoint, EmoteLaugh, EmoteCheer, EmoteNo, EmoteKneel, EmoteShy, EmoteCry, EmoteDance, EmoteBeg; the rest EmoteTalk |
+
+- **Trying a look in game:** target a spawn and `/debug_m2_creature_change <creaturedisplay> [scale]` (scale 1 when
+  not given) draws it as that row at once, with its race block's animation choices; `off` puts its own model back. It
+  lasts until the zone changes and is never saved: write what you like into the race's block.
+
+### New races
+
+A server may give an NPC a race RoF2's race table has no row for, and a pack may draw it. EQEmu sends an NPC's `model`
+column, when set, in place of its race (`Mob::FillSpawnStruct`), and `#feature race` takes any 16-bit number, so a
+server owner keeps the race its own rules want and sends the new number. The docs suggest 10,000 and up, clear of
+races EQEmu may add.
+
+- **`like`** names the EQ race whose rules the new race takes: its race table row, heights, sounds, classic or
+  new-style animation choice, player-model armour rule, mount and vehicle rules (`game::rules_race`). Without a look
+  of its own, the new race is drawn as that race's EQ model. The spawn keeps its own number everywhere else.
+- **`name`, `name_plural`**: its name where the game's strings have none.
+- `like` is not taken for a race RoF2 has: a block for one changes its look alone.
+- A race with no row and no block stays as RoF2 draws it, a human, as a stock client, or Hailstone without the pack,
+  draws it.
+
+### `m2races`
+
+```
+m2races ARCHIVES OUT_FOLDER       writes OUT_FOLDER/race_visuals.txt (below); a starting eq_race_model_overrides.txt
+                                  when there is none
+m2races ARCHIVES find TEXT        the rows of the creature models whose name holds TEXT
+```
+
+`race_visuals.txt` is a list to choose from, not read by the client, and written anew each time. Nothing is written
+into ARCHIVES. Each creature model is listed by name, with notes:
+
+```
+# Creature\Gnoll\gnoll.m2
+#   Run, Walk, Stand, Ready1H, ReadyUnarmed, Attack1H, Death, ...
+#   height 2.04, length 1.59: about 6.1 tall in EQ at scale 1 (an EQ human is 6), before EQ's own size for the spawn
+#   lacks kick (Kick) plays AttackUnarmed; cast (SpellCastOmni) plays SpellCast; sit (SitGround) plays Stand; ...
+#   holds EQ items at: right hand, left hand, shield; nameplate at its point; spell effects at: head, chest, ...
+creaturedisplay 174  scale 1.10  skins RiverPawGnollWhelpSkin
+creaturedisplay 161, 4613, 25265  scale 1.00  skins WolfSkinCoyote, WolfSkinCoyoteAlpha
+```
+
+- The animations it has, by `AnimationData` name, each once.
+- Its height and length at rest, and about how tall that is in EQ at scale 1 (3 times: "Size" above).
+- Which of EQ's main animations (stand, walk, run, attack, kick, hit, death, cast, sit, swim, jump) it lacks, and what
+  plays instead: its `AnimationData` fallback, or EQ's own.
+- Where EQ's held items, the nameplate and spell effects go on it ("Points" above).
+- Its own particle emitters and ribbons, when it has any (not drawn on creatures yet).
+
+Then its rows: those that look the same (scale, geosets and skins) are on one line, as they differ only in what the
+client does not draw here (sounds, blood, a portrait); any one of them gives that look. The player races' models
+(`Character\...`) are left out: their rows are NPCs (guards, merchants) whose face, hair and gear other tables give,
+for the character models still to come.
 
 ## Spell effects
 

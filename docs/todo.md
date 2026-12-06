@@ -890,9 +890,9 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] M2 spell looks: the kits' sounds at the cast and impact stages (`<kit>_sound`, picked by weight), in place of the game's stage sound.
 - [x] M2 spell looks: the missile's sound, looping on it as it flies.
 - [x] M2 spell looks: the state kit, on the player, its pet and its target while a buff or debuff lasts.
-- [ ] M2 spell looks: weapon points on the held item (its M2's attachments), the special points, a kit's attached models' pitch and roll (docs/unknowns.md).
+- [ ] M2 spell looks: weapon points on the held item (its M2's attachments), the special points, a kit's attached models' roll (docs/unknowns.md).
 - [x] M2 spell effects draw the model's animated mesh too: bones, batch colours, transparencies and texture transforms.
-- [ ] M2 spell effects: the missile stage, the modulating blends, the spell particle density and opacity settings.
+- [ ] M2 spell effects: the modulating blends, the spell particle density and opacity settings.
 - [x] M2 ribbons run and drawn (`M2RibbonRun`), in spell effects and on held items.
 - [x] M2 particles drawn as models (an emitter's model): turned, tumbling, sized and tinted as the reference client's.
 - [ ] M2 particles: child emitters, ground placement.
@@ -901,7 +901,9 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] A held M2 item drawn animated in the character renderer: each batch's colour, transparency and texture motion (the actor surface's tint and texture transform), its layers, its own texture's layers, blend 4 scaled by alpha.
 - [ ] M2: environment-mapped batches; a batch's second texture and second texture coordinates; animated parts on dropped items.
 - [ ] Posed M2s in the character renderer (bones moving an item's mesh), characters.
-- [ ] M2 characters and creatures in place of EQ's models (docs/research/m2-characters.md): 1 creature models, `m2races` and the animation mapping; 2 character models unarmoured; 3 armour by `ItemDisplayInfo`; 4 the rest.
+- [x] M2 creatures in place of EQ's models (docs/m2-models.md "Creature models"): `m2/eq_race_model_overrides.txt`, a race drawn as a `CreatureDisplayInfo` row (skins, geosets, scale), converted into a character model; the animation mapping with `AnimationData`'s fallbacks; new races (`like`, `name`); `m2races`; an extension hook, `assets/actor_model_hooks.h`.
+- [ ] M2 creatures: their own particles and ribbons, global sequences and billboards, walk and run by `move_speed`, an attack over a run split at the spine, grip keys for EQ's items (docs/unknowns.md).
+- [ ] M2 characters in place of EQ's models (docs/research/m2-characters.md): 2 character models unarmoured; 3 armour by `ItemDisplayInfo`; 4 the rest.
 
 
 ## 4. Check live (implemented, not confirmed)

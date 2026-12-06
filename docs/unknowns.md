@@ -1877,3 +1877,36 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - Unknown: the alpha below which an M2's alpha-key texel (blend 1) is cut.
   - Now: Masked's, 0.5.
   - Settle: the original's alpha reference for that blend.
+- **An M2 creature's size.** `player` (`assets/m2/m2_creatures.h` kM2ToEqScale)
+  - Unknown: what scale makes a reference data folder's creature the size of EQ's model of the race.
+  - Now: 3 times its size (an M2 human some 2 tall, an EQ one 6), times its rows' and the block's scales, then EQ's
+    height rules for the spawn.
+  - Settle: a few races side by side with their EQ models in the model viewer; then perhaps a scale a race.
+- **An M2 creature's walk and run.** `player` (`assets/m2/m2_creatures.cpp`)
+  - Unknown: how the reference client sets a walk or run's rate from the sequence's `move_speed`.
+  - Now: EQ's rate for the clip, so feet may slide.
+  - Settle: the reference client's rule, then the clip's rate set from the spawn's speed and `move_speed`.
+- **An M2 fallback held.** `player` (`assets/m2/m2_creatures.cpp` m2_choose_sequence)
+  - Unknown: what `SequenceFallbackById` @0x00826350's modes 2 and 3 (a fallback reached through a row of flag 0x20)
+    play: thought to hold the end or the start of the sequence.
+  - Now: played forward; mode 1 (flag 0x10) plays it backwards.
+  - Settle: what the reference client's callers do with the mode.
+- **An M2 creature attacking while it moves.** `player` (`assets/m2/m2_creatures.cpp`)
+  - Unknown: how the reference client splits an M2 body to attack over a run.
+  - Now: every bone is in EQ's upper group, so a one-shot plays on the whole body and the legs stop under an attack.
+  - Settle: the reference client's bone split; then the bones below the spine's key bone in the lower group.
+- **An M2 creature's global sequences and billboard bones.** `player` (`assets/m2/m2_creatures.cpp`)
+  - Unknown: nothing; not drawn yet. A track on a global sequence follows the clip's time, and billboard bones are not
+    turned to the camera: the converted model has no per-frame M2 pose.
+  - Settle: a posed path in the renderer for such bones, if a creature needs it.
+- **EQ's items in an M2 creature's hands.** `player` (`assets/m2/m2_creatures.cpp`)
+  - Unknown: how an EQ item, made for EQ's grip bones, should turn in an M2 hand (attachments 1, 2 and 0 have a place
+    and no turn).
+  - Now: held in the model's own axes at the attachment.
+  - Settle: grip keys a race (`grip_turn`, `grip_tilt`, `grip_offset`), chosen by eye.
+- **A new race on a server.** `player` (`game/race_models.h` rules_race, docs/m2-models.md "New races")
+  - Unknown: whether every EQEmu path takes a race RoF2 has no row for (pets, `#race`, illusion spells; the spawn's
+    `model` column and `#feature race` are checked), and what a stock RoF2 client names one (Hailstone: the pack's
+    `name`, else "Race <n>").
+  - Now: a new race is any number the race table has no row for; `like` gives it an EQ race's rules.
+  - Settle: such an NPC on a test server, seen by a stock client and by Hailstone.

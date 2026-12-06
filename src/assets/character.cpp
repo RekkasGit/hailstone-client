@@ -25,6 +25,7 @@
 #include <unordered_set>
 
 #include "assets/eqg_character.h"
+#include "assets/actor_model_hooks.h"
 #include "assets/item_model_hooks.h"
 #include "assets/mesh_tangents.h"
 #include "assets/wld_particles.h"
@@ -1195,8 +1196,10 @@ std::optional<std::vector<std::byte>> CharacterLibrary::read_file(std::string_vi
                 if (item_texture) log::debug("character file {}: from Hailstone's own models", name);
                 return data;
             }
-        // The textures of an extension's item models (assets/item_model_hooks.h).
-        return read_extra_item_file(name);
+        // The textures of an extension's item models (assets/item_model_hooks.h), then of its spawn models
+        // (assets/actor_model_hooks.h).
+        if (auto data = read_extra_item_file(name)) return data;
+        return read_extra_actor_file(name);
     }
 
     if (item_texture) log::debug("character file {}: from the game's archives", name);

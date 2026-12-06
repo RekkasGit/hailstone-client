@@ -10,6 +10,7 @@
 #include "app/frame_pace.h"
 #include "app/config_save_debounce.h"
 #include "app/debug_hide.h"
+#include "app/debug_m2_creature.h"
 #include "app/device_loss.h"
 #include "app/hud_refresh.h"
 #include "platform/process.h"
@@ -68,6 +69,7 @@
 #include "core/character_import_source.h"
 #include "game/character_import.h"
 
+#include "assets/actor_model_hooks.h"
 #include "assets/character.h"
 #include "assets/sky.h"
 #include "assets/texture_overrides.h"
@@ -172,6 +174,7 @@
 #include "audio/audio_system.h"
 #include "audio/listener.h"
 #include "game/server_ext.h"
+#include "game/spawn_heights.h"
 #include "game/tracking.h"
 #include "ui/dev_screens.h"
 #include "ui/lua/lua_host.h"
@@ -766,6 +769,38 @@ public:
                 log::info("/debug_hide: {}", line);
                 conn_->ui_message(line);
             }
+        });
+        // /debug_m2_creature_change: the target (else yourself) drawn as an M2 creature, a CreatureDisplayInfo row at a
+        // scale, to try one before writing it in m2/eq_race_model_overrides.txt (app/debug_m2_creature.h).
+        automation_->hooks().add_command(
+            plugin::Hooks::kClient, "/debug_m2_creature_change", [this](std::string_view args) {
+            if (!conn_) return;
+            constexpr std::string_view kPrefix = "[debug_m2_creature_change] ";
+            std::string error;
+            const auto change = parse_creature_change(args, &error);
+            if (!change) return conn_->ui_message(std::string(kPrefix) + error);
+            const auto& w = conn_->world();
+            const std::uint32_t id = w.target_id ? w.target_id : w.player_id;
+            const auto it = w.spawns.find(id);
+            if (it == w.spawns.end() || !actor_renderer_) return conn_->ui_message(std::string(kPrefix) + "no target");
+            const game::Spawn& s = it->second;
+            if (change->off) {
+                actor_renderer_->set_spawn_model(id, nullptr);
+                return conn_->ui_message(std::format("{}{}: drawn as its own model again", kPrefix, s.name));
+            }
+            // The EQ model's code, whose ROffset lowers the M2's feet to the ground (an EQG model's rule).
+            const std::string_view eq_code = game::height_model_code(s.race, s.gender);
+            auto model = assets::find_extra_actor_look(change->display, change->scale, s.race, eq_code, &error);
+            if (!model)
+                return conn_->ui_message(std::format("{}{}: no model for creaturedisplay {}: {}", kPrefix, s.name,
+                                                     change->display, error));
+            const std::size_t clips = model->clips.size() - (model->clips.contains("") ? 1 : 0);
+            log::info("/debug_m2_creature_change: {} (race {}) as creaturedisplay {} at scale {} ({}, {} clips)",
+                      s.name, s.race, change->display, change->scale, model->source, clips);
+            actor_renderer_->set_spawn_model(id, std::move(model));
+            conn_->ui_message(std::format("{}{} (race {}): creaturedisplay {} at scale {}, {} clips; "
+                                          "/debug_m2_creature_change off puts its own back",
+                                          kPrefix, s.name, s.race, change->display, change->scale, clips));
         });
         // /debug_hudstats: the HUD's last seconds (docs/dev-ui.md "Kept windows"), in chat and the log: how often it was
         // drawn and why, the routine refreshes skipped, the windows drawn and kept per paint, the Lua windows drawn

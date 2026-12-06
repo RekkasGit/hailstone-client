@@ -1,0 +1,532 @@
+// M2 creatures (assets/m2/m2_creatures.h): the conversion into a character model, the creature tables, the animation
+// fallbacks, eq_race_model_overrides.txt, and new races through the actor model hook (assets/actor_model_hooks.h).
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+#include <glm/gtc/constants.hpp>
+
+#include "assets/actor_model_hooks.h"
+#include "assets/character.h"
+#include "assets/dbc/dbc.h"
+#include "assets/m2/m2.h"
+#include "assets/m2/m2_creatures.h"
+#include "assets/mpq/mpq_archive_set.h"
+#include "core/byte_io.h"
+#include "game/appearance.h"
+#include "game/eq_names.h"
+#include "game/race_models.h"
+
+using namespace hailstone;
+using namespace hailstone::assets;
+
+namespace {
+
+glm::quat about_z(float degrees) { return glm::angleAxis(glm::radians(degrees), glm::vec3(0, 0, 1)); }
+
+// Keys for sequence `seq` of `count` sequences.
+template <class T>
+void keyed(M2Track<T>& track, std::size_t count, std::size_t seq, std::vector<std::uint32_t> times,
+           std::vector<T> values) {
+    track.interpolation = M2Track<T>::kLinear;
+    track.sequences.resize(count);
+    for (auto& k : track.sequences) k.loaded = true;
+    auto& k = track.sequences[seq];
+    k.time_count = static_cast<std::uint32_t>(times.size());
+    k.value_count = static_cast<std::uint32_t>(values.size());
+    k.times = std::move(times);
+    k.values = std::move(values);
+}
+
+M2Sequence sequence(std::uint16_t id, std::uint32_t duration, std::uint16_t variation = 0) {
+    M2Sequence s;
+    s.id = id;
+    s.variation = variation;
+    s.duration = duration;
+    s.flags = 0x20; // its keys in the model
+    return s;
+}
+
+M2Vertex vertex(glm::vec3 p, std::uint8_t bone, std::uint8_t weight = 255) {
+    M2Vertex v;
+    v.position = p;
+    v.bone_indices = {bone, 0, 0, 0};
+    v.bone_weights = {weight, 0, 0, 0};
+    return v;
+}
+
+// A DBC table: `fields` 4-byte fields a row, the string fields as offsets str() gives.
+struct Dbc {
+    std::uint32_t fields = 0;
+    std::vector<std::vector<std::uint32_t>> rows;
+    std::string strings = std::string(1, '\0');
+    std::uint32_t str(std::string_view s) {
+        const auto at = static_cast<std::uint32_t>(strings.size());
+        strings += s;
+        strings += '\0';
+        return at;
+    }
+    DbcTable table() const {
+        ByteWriter w;
+        w.bytes(std::span(reinterpret_cast<const std::byte*>("WDBC"), 4));
+        w.le(static_cast<std::uint32_t>(rows.size()));
+        w.le(fields);
+        w.le(fields * 4);
+        w.le(static_cast<std::uint32_t>(strings.size()));
+        for (const auto& r : rows)
+            for (std::uint32_t i = 0; i < fields; ++i) w.le(i < r.size() ? r[i] : 0u);
+        w.bytes(std::span(reinterpret_cast<const std::byte*>(strings.data()), strings.size()));
+        const auto bytes = w.take();
+        auto t = read_dbc(bytes);
+        REQUIRE(t);
+        return *t;
+    }
+};
+
+std::uint32_t float_bits(float f) {
+    std::uint32_t u = 0;
+    std::memcpy(&u, &f, sizeof u);
+    return u;
+}
+
+AnimationTable test_animations() {
+    AnimationTable t;
+    t.add({0, "Stand", 0, 147});
+    t.add({4, "Walk", 0, 0});
+    t.add({5, "Run", 0, 4});
+    t.add({16, "AttackUnarmed", 0, 0});
+    t.add({17, "Attack1H", 0, 16});
+    t.add({95, "Kick", 0, 16});
+    t.add({96, "SitGroundDown", 0x42, 0});
+    t.add({97, "SitGround", 0x62, 96});
+    t.add({98, "SitGroundUp", 0x52, 96});
+    t.add({147, "Closed", 0x20, 146});
+    t.add({146, "Close", 0x10, 148});
+    t.add({148, "Open", 0x13, 146});
+    t.add({200, "Loop", 0, 200});
+    return t;
+}
+
+// A two-bone creature: a root turning about z through its pivot, and a child moving up, with a stand and a walk.
+// Batches: the body (geoset 0, file texture), a skin batch (geoset 101, replaceable texture 11) and another variant
+// (geoset 102). Attachments: the right hand (1) on the child, the nameplate (18) on the root.
+struct TestCreature {
+    M2Model model;
+    M2Skin skin;
+};
+
+TestCreature test_creature() {
+    TestCreature c;
+    M2Model& m = c.model;
+    m.sequences = {sequence(0, 1000), sequence(4, 660)};
+    M2Bone root, child;
+    root.pivot = {0, 0, 1};
+    keyed(root.rotation, 2, 1, {0, 660}, {about_z(0), about_z(90)});
+    child.parent = 0;
+    child.pivot = {1, 0, 1};
+    keyed(child.translation, 2, 1, {0, 660}, {glm::vec3(0), glm::vec3(0, 0, 0.5f)});
+    keyed(child.scale, 2, 0, {0, 1000}, {glm::vec3(1), glm::vec3(2)});
+    m.bones = {root, child};
+    m.vertices = {vertex({0, 0, 0}, 0), vertex({1, 0, 1}, 1), vertex({2, 0, 1}, 1, 128),
+                  vertex({0, 1, 0}, 0, 0)}; // the last: no weight
+    m.vertices[2].bone_indices[1] = 0;
+    m.vertices[2].bone_weights[1] = 127;
+    m.textures = {M2Texture{0, 0, "Creature\\Test\\Body.blp"}, M2Texture{11, 0, ""}};
+    m.materials = {M2Material{0, 0}};
+    m.texture_lookup = {0, 1};
+    m.attachments = {M2Attachment{1, 1, {1, 0, 1}}, M2Attachment{18, 0, {0, 0, 2}}};
+    m.attachment_lookup.assign(19, 0xffff);
+    m.attachment_lookup[1] = 0;
+    m.attachment_lookup[18] = 1;
+
+    M2Skin& s = c.skin;
+    s.vertices = {0, 1, 2, 3};
+    s.indices = {0, 1, 2, 0, 2, 3, 1, 2, 3};
+    s.sections = {M2Skin::Section{0, 0, 4, 0, 3}, M2Skin::Section{101, 0, 4, 3, 3}, M2Skin::Section{102, 0, 4, 6, 3}};
+    M2Skin::Batch body, skin101, skin102;
+    body.section = 0;
+    body.texture_combo = 0;
+    skin101.section = 1;
+    skin101.texture_combo = 1;
+    skin102.section = 2;
+    skin102.texture_combo = 1;
+    s.batches = {body, skin101, skin102};
+    return c;
+}
+
+// A converted model's vertex at `seconds` into `clip`, posed as the renderer poses it.
+glm::vec3 posed(const CharacterModel& m, const AnimationClip& clip, float seconds, std::size_t v) {
+    std::vector<glm::mat4> bones;
+    m.sample(clip, seconds, false, bones);
+    m.skin(bones);
+    const SkinnedVertex& sv = m.vertices[v];
+    glm::vec3 p(0.0f);
+    for (int i = 0; i < 4; ++i)
+        if (sv.weights[i] > 0.0f) p += sv.weights[i] * glm::vec3(bones[sv.bones[static_cast<std::size_t>(i)]] *
+                                                                 glm::vec4(sv.position, 1.0f));
+    return p;
+}
+
+bool near(glm::vec3 a, glm::vec3 b) { return glm::length(a - b) < 1e-3f; }
+
+} // namespace
+
+TEST_CASE("M2 creatures: a model converted poses as the M2 does, with its skin, geosets, points and clips") {
+    TestCreature c = test_creature();
+    CreatureConversion how;
+    how.code = "M2C7";
+    how.scale = 2.0f;
+    how.geosets = 0x2; // group 100: variant 102 alone
+    how.skins = {"Creature\\Test\\TestSkin.blp", "", ""};
+    std::vector<std::string> notes;
+    const CharacterModel m = m2_creature_model(c.model, c.skin, test_animations(), how, &notes);
+
+    CHECK(m.code == "M2C7");
+    CHECK(m.eqg);
+    // The body and variant 102; the skin in replaceable texture 11.
+    REQUIRE(m.parts.size() == 2);
+    std::set<std::string> textures;
+    for (const MeshPart& p : m.parts) textures.insert(m.materials[p.material].frames.at(0));
+    CHECK(textures == std::set<std::string>{"Creature\\Test\\Body.blp", "Creature\\Test\\TestSkin.blp"});
+    CHECK(m.parts[1].first_index == 3); // 101's triangle left out, 102's kept
+    for (const auto& r : m.inverse_bind) CHECK(r == glm::mat4(1.0f));
+
+    // Clips by EQ's tags, the classic codes as aliases; Run falls back to Walk, Attack1H to Stand through the table.
+    CHECK(m.clips.contains("STND_BA_1"));
+    CHECK(m.clips.contains("WALK_BA_1"));
+    CHECK(m.clips.contains("NRUN_BA_1"));
+    CHECK(m.clips.contains("SLPR_BA_1"));
+    CHECK(m.clip_aliases.at("P01") == "STND_BA_1");
+    CHECK(m.clip_aliases.at("L01") == "WALK_BA_1");
+    CHECK(m.clip_aliases.at("L02") == "NRUN_BA_1");
+    CHECK(m.clip("C05") != nullptr);
+    // A tag whose animation the table does not name is left to EQ's fallbacks (no Walkbackwards row here).
+    CHECK_FALSE(m.clips.contains("BWLK_BA_1"));
+    const AnimationClip* walk = m.clip("L01");
+    REQUIRE(walk);
+    CHECK(walk->duration_ms == 660u);
+
+    // Every frame poses each vertex where the M2 poses it, twice the size.
+    for (std::uint32_t ms : {0u, 33u, 330u, 627u, 660u}) {
+        const auto bones = m2_pose(c.model, 1, ms);
+        for (std::size_t v = 0; v < 3; ++v) {
+            const glm::vec3 want = 2.0f * m2_skin_position(c.model.vertices[v], bones);
+            CHECK(near(posed(m, *walk, static_cast<float>(ms) / 1000.0f, v), want));
+        }
+    }
+    const AnimationClip* stand = m.clip("P01");
+    REQUIRE(stand);
+    const auto stand_bones = m2_pose(c.model, 0, 990);
+    CHECK(near(posed(m, *stand, 0.99f, 2), 2.0f * m2_skin_position(c.model.vertices[2], stand_bones)));
+    // A vertex no bone moves stays put.
+    CHECK(near(posed(m, *walk, 0.5f, 3), glm::vec3(0, 2, 0)));
+
+    // The right hand at its attachment, moving with its bone; the nameplate bone; the base spell point at the feet.
+    // Found by name, as EQG dressing finds the hands (character_dress.cpp).
+    const auto at = std::find(m.bone_names.begin(), m.bone_names.end(), "ARMR_WEAP");
+    REQUIRE(at != m.bone_names.end());
+    const auto hand = at - m.bone_names.begin();
+    std::vector<glm::mat4> world;
+    m.sample(*walk, 0.66f, false, world);
+    const glm::vec3 want_hand = 2.0f * glm::vec3(m2_pose(c.model, 1, 660)[1] * glm::vec4(1, 0, 1, 1));
+    CHECK(near(glm::vec3(world[static_cast<std::size_t>(hand)][3]), want_hand));
+    REQUIRE(m.name_bone >= 0);
+    CHECK(m.bone_names[static_cast<std::size_t>(m.name_bone)] == "HEAD_NAME");
+    REQUIRE_FALSE(m.points.empty());
+    CHECK(m.points.front().name == "SPELLPOINT_DEFAULT");
+    CHECK(m.bounds_max.x == doctest::Approx(4.0f));
+}
+
+TEST_CASE("M2 creatures: a model's code differs by its scale, as its dressed meshes are cached by it") {
+    CHECK(creature_code(16880, 1.0f) == "M2C16880");
+    CHECK(creature_code(16880, 0.5f) == "M2C16880S0.5");
+    CHECK(creature_code(16880, 2.0f) == "M2C16880S2");
+    CHECK(creature_code(16880, 2.0f) != creature_code(16881, 2.0f));
+}
+
+TEST_CASE("M2 creatures: a pack's animation choice, and a model with nothing drawn refused") {
+    TestCreature c = test_creature();
+    CreatureConversion how;
+    how.code = "M2C8";
+    how.animations["STND"] = AnimationChoice{"Walk", 0};
+    how.animations["SLPR"] = AnimationChoice{"NoSuchAnimation", 0};
+    std::vector<std::string> notes;
+    const CharacterModel m = m2_creature_model(c.model, c.skin, test_animations(), how, &notes);
+    REQUIRE(m.clip("P01"));
+    CHECK(m.clip("P01")->duration_ms == 660u);
+    CHECK(std::any_of(notes.begin(), notes.end(),
+                      [](const std::string& n) { return n.find("NoSuchAnimation") != n.npos; }));
+    CHECK_FALSE(m.clips.contains("SLPR_BA_1"));
+
+    // Every batch hidden by its geosets: nothing to draw.
+    c.skin.batches.resize(2);
+    c.skin.batches[0].section = 1;
+    how.geosets = 0x2;
+    CHECK_THROWS(m2_creature_model(c.model, c.skin, test_animations(), how));
+}
+
+TEST_CASE("M2 creatures: a missing animation follows AnimationData's fallbacks, backwards, and the last resort") {
+    const AnimationTable t = test_animations();
+    M2Model m;
+    m.sequences = {sequence(4, 100), sequence(0, 100), sequence(0, 100, 1), sequence(96, 100)};
+    // Its own, by variation.
+    auto c = m2_choose_sequence(m, 0, 1, t);
+    REQUIRE(c);
+    CHECK(c->index == 2);
+    CHECK_FALSE(c->fell_back);
+    // Run -> Walk.
+    c = m2_choose_sequence(m, 5, 0, t);
+    REQUIRE(c);
+    CHECK(c->id == 4);
+    CHECK(c->mode == 0);
+    CHECK(c->fell_back);
+    CHECK_FALSE(c->last_resort);
+    // SitGroundUp (0x10) -> SitGroundDown, backwards; SitGround (0x20, going forward) -> SitGroundDown, mode 3.
+    c = m2_choose_sequence(m, 98, 0, t);
+    REQUIRE(c);
+    CHECK(c->id == 96);
+    CHECK(c->mode == 1);
+    c = m2_choose_sequence(m, 97, 0, t);
+    REQUIRE(c);
+    CHECK(c->id == 96);
+    CHECK(c->mode == 3);
+    // A row naming itself, or none: the last resort, Stand.
+    c = m2_choose_sequence(m, 200, 0, t);
+    REQUIRE(c);
+    CHECK(c->id == 0);
+    CHECK(c->index == 1);
+    CHECK(c->last_resort);
+    CHECK(m2_choose_sequence(m, 9999, 0, t)->last_resort);
+    // Without a stand, Closed; without that, the first.
+    m.sequences = {sequence(4, 100), sequence(147, 100)};
+    CHECK(m2_choose_sequence(m, 9999, 0, t)->id == 147);
+    m.sequences = {sequence(4, 100)};
+    CHECK(m2_choose_sequence(m, 9999, 0, t)->id == 4);
+    CHECK_FALSE(m2_choose_sequence(M2Model{}, 0, 0, t));
+    // The loop Close <-> Open ends: Close's fallback is Open, Open's Close.
+    CHECK(m2_choose_sequence(m, 146, 0, t)->last_resort);
+}
+
+TEST_CASE("M2 creatures: the default animations name real tags; the creature tables give a row's look") {
+    for (const CreatureAnimation& a : creature_animations()) {
+        CHECK(a.tag.size() == 4);
+        CHECK_FALSE(a.name.empty());
+    }
+
+    Dbc displays{16, {}}, models{28, {}}, anims{8, {}};
+    std::vector<std::uint32_t> d(16, 0), dm(16, 0), mrow(28, 0);
+    d[0] = 11416;
+    d[1] = 300;
+    d[4] = float_bits(1.5f);
+    d[6] = displays.str("WolfSkinGrey");
+    d[8] = displays.str("WolfEyes");
+    d[14] = 0x21;
+    dm[0] = 11417;
+    dm[1] = 999; // no such model
+    displays.rows = {d, dm};
+    mrow[0] = 300;
+    mrow[2] = models.str("Creature\\Wolf\\Wolf.mdx");
+    mrow[4] = float_bits(2.0f);
+    models.rows = {mrow};
+    anims.rows = {{4, anims.str("Walk"), 0, 1, 0x6, 0, 4, 0}};
+    const auto tables = CreatureDbcTables::from(displays.table(), models.table(), anims.table());
+    const auto look = tables.look(11416);
+    REQUIRE(look);
+    CHECK(look->model == "Creature\\Wolf\\Wolf.m2");
+    CHECK(look->skins[0] == "Creature\\Wolf\\WolfSkinGrey.blp");
+    CHECK(look->skins[1].empty());
+    CHECK(look->skins[2] == "Creature\\Wolf\\WolfEyes.blp");
+    CHECK(look->geosets == 0x21u);
+    CHECK(look->scale == doctest::Approx(3.0f));
+    CHECK_FALSE(tables.look(11417));
+    CHECK_FALSE(tables.look(1));
+    CHECK(tables.looks().size() == 1);
+    CHECK(tables.animations().id_of("walk") == 4u);
+    REQUIRE(tables.animations().row(4));
+    CHECK(tables.animations().row(4)->flags == 0x6u);
+}
+
+TEST_CASE("M2 creatures: eq_race_model_overrides.txt: [race n] blocks, their keys, and what is refused") {
+    std::vector<std::string> problems;
+    const auto blocks = parse_eq_race_model_overrides(R"(
+[race 42]
+creaturedisplay = 11416
+texture1 = 11417
+texture0 = 11418
+scale = 1.5
+STDA = ReadyUnarmed
+C05 = Attack1H 2
+P01 = Stand
+[race 12000]
+like = 42
+name = Dire Panther
+name_plural = Dire Panthers
+creaturedisplay = 1234
+[race 54]
+scale = 2
+[race 55]
+texture255 = 1
+creaturedisplay = 0
+colour = red
+XXZZ = Walk
+[race 70000]
+creaturedisplay = 1
+[model 5]
+creaturedisplay = 1
+[race 56]
+like = 100000
+C05 = Attack1H x
+)",
+                                                      &problems);
+    REQUIRE(blocks.size() == 2);
+    const EqRaceModelOverride& wolf = blocks[0];
+    CHECK(wolf.race == 42u);
+    CHECK(wolf.creaturedisplay == 11416);
+    CHECK(wolf.textures == std::map<std::uint8_t, std::int32_t>{{0, 11418}, {1, 11417}});
+    CHECK(wolf.scale == doctest::Approx(1.5f));
+    CHECK(wolf.animations.at("STDA").name == "ReadyUnarmed");
+    CHECK(wolf.animations.at("SLPR").name == "Attack1H");
+    CHECK(wolf.animations.at("SLPR").variation == 2);
+    CHECK(wolf.animations.at("STND").name == "Stand");
+    const EqRaceModelOverride& panther = blocks[1];
+    CHECK(panther.like == 42u);
+    CHECK(panther.name == "Dire Panther");
+    CHECK(panther.name_plural == "Dire Panthers");
+    auto said = [&](std::string_view what) {
+        return std::any_of(problems.begin(), problems.end(),
+                           [&](const std::string& p) { return p.find(what) != std::string::npos; });
+    };
+    CHECK(said("[race 54] gives no creaturedisplay"));
+    CHECK(said("texture0 to texture254"));
+    CHECK(said("colour is not a key"));
+    CHECK(said("xxzz is not a key"));
+    CHECK(said("a race is 1 to 65535"));
+    CHECK(said("[model 5] is not a block of this file"));
+    CHECK(said("like: an EQ race"));
+    CHECK(said("its variation"));
+    // The template's own blocks are commented out: it reads as no blocks, without a problem.
+    problems.clear();
+    CHECK(parse_eq_race_model_overrides(eq_race_model_overrides_template(), &problems).empty());
+    CHECK(problems.empty());
+}
+
+namespace {
+
+std::map<std::uint32_t, std::uint32_t> g_like;
+
+ActorModelSource test_race_source() {
+    ActorModelSource s;
+    s.has = [](std::uint32_t race) { return race == 12000; };
+    s.find = [](std::uint32_t, std::uint8_t, std::uint8_t, std::string_view) -> std::shared_ptr<const CharacterModel> {
+        return nullptr;
+    };
+    s.like = [](std::uint32_t race) -> std::uint32_t {
+        const auto it = g_like.find(race);
+        return it == g_like.end() ? 0 : it->second;
+    };
+    s.race_name = [](std::uint32_t race, bool plural) -> std::string {
+        if (race != 12000) return {};
+        return plural ? "Dire Panthers" : "Dire Panther";
+    };
+    return s;
+}
+
+} // namespace
+
+TEST_CASE("New races: a race with no row takes the rules of the race it is like; a race RoF2 has keeps its own") {
+    const std::size_t before = actor_model_source_count();
+    REQUIRE(register_actor_model_source(test_race_source()));
+    g_like = {{12000, 42}, {12001, 216}, {12002, 1}, {42, 1}, {12003, 60000}};
+
+    CHECK(game::rules_race(12000) == 42u);
+    const auto* row = game::find_race_model(12000, 0);
+    REQUIRE(row);
+    CHECK(row->race == 42);
+    CHECK(game::rules_race(42) == 42u); // RoF2's wolf keeps its own, whatever the pack says
+    CHECK(game::find_race_model(42, 0)->race == 42);
+    CHECK(game::is_mount_race(12001)); // like a horse
+    CHECK(game::is_pc_model_race(12002)); // like a human
+    CHECK(game::rules_race(12003) == 12003u); // like a race with no row: its own
+    CHECK_FALSE(game::find_race_model(12003, 0));
+    CHECK(game::rules_race(12999) == 12999u); // no like
+    CHECK(game::race_name(12000) == "Dire Panther");
+    CHECK(extra_race_name(12000, true) == "Dire Panthers");
+    CHECK(game::race_name(12999) == "Race 12999");
+    CHECK(has_extra_actor_model(12000));
+    CHECK_FALSE(has_extra_actor_model(42));
+
+    g_like.clear();
+    truncate_actor_model_sources_for_tests(before);
+    CHECK(game::rules_race(12000) == 12000u);
+}
+
+TEST_CASE("M2 creatures: every CreatureDisplayInfo row of a real archive folder converts or says why") {
+    const char* env = std::getenv("HAILSTONE_MPQ_DIR");
+    if (!env || !*env) {
+        MESSAGE("HAILSTONE_MPQ_DIR is not set: skipped");
+        return;
+    }
+    const auto set = MpqArchiveSet::open(env);
+    REQUIRE(set);
+    std::vector<std::string> problems;
+    const auto tables = CreatureDbcTables::read(*set, &problems);
+    CHECK(problems.empty());
+    CHECK(tables.animations().id_of("Stand") == 0u);
+    CHECK(tables.animations().id_of("Walk") == 4u);
+    for (const CreatureAnimation& a : creature_animations()) {
+        INFO(a.tag, " ", a.name);
+        CHECK(tables.animations().id_of(a.name));
+    }
+    // Each model once (the first row naming it), sampled as HAILSTONE_M2_SAMPLE says.
+    std::map<std::string, CreatureLook> models;
+    for (CreatureLook& l : tables.looks()) models.try_emplace(l.model, std::move(l));
+    std::size_t sample = models.size();
+    if (const char* s = std::getenv("HAILSTONE_M2_SAMPLE"); s && *s)
+        sample = std::max<std::size_t>(1, std::strtoul(s, nullptr, 10));
+    const std::size_t step = std::max<std::size_t>(1, models.size() / sample);
+    std::size_t made = 0, missing = 0, refused = 0, walking = 0, i = 0;
+    std::map<std::string, std::size_t> why;
+    for (const auto& [name, look] : models) {
+        if (i++ % step) continue;
+        const auto m2 = set->read(name);
+        const auto skin = set->read(m2_skin_name(name));
+        if (!m2 || !skin) {
+            ++missing;
+            continue;
+        }
+        auto model = read_m2(*m2);
+        auto s = read_m2_skin(*skin);
+        if (!model || !s) {
+            ++refused;
+            continue;
+        }
+        CreatureConversion how;
+        how.code = "M2C" + std::to_string(look.display);
+        how.scale = kM2ToEqScale * look.scale;
+        how.geosets = look.geosets;
+        how.skins = look.skins;
+        how.read_anim = [&](const M2Sequence& q) { return set->read(m2_anim_name(name, q)); };
+        try {
+            const CharacterModel c = m2_creature_model(std::move(*model), *s, tables.animations(), how);
+            ++made;
+            if (c.clip("L01")) ++walking;
+            CHECK(c.clip("P01") != nullptr);
+            for (const auto& [code, clip] : c.clips)
+                for (const auto& track : clip.tracks) CHECK_FALSE(track.empty());
+        } catch (const std::exception& e) {
+            ++why[e.what()];
+        }
+    }
+    MESSAGE(made << " models made (" << walking << " walk), " << missing << " missing, " << refused
+                 << " not read, " << why.size() << " reasons refused");
+    for (const auto& [w, n] : why) MESSAGE(n << " x " << w);
+    CHECK(made > 0);
+}

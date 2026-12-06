@@ -31,6 +31,7 @@ constexpr ExtendedCommand kExtended[] = {
     {"/debug_gpulost", "Take the GPU device as lost, to test recovery."},
     {"/debug_hide", "Hide or show doors and ground objects by type."},
     {"/debug_hudstats", "Show how often the HUD redraws and which windows it keeps."},
+    {"/debug_m2_creature_change", "Draw your target as an M2 creature of a CreatureDisplayInfo row."},
     {"/destroy", "Destroy the item on your cursor."},
     {"/destroycursor", "Destroy a cursor item after checking its ID."},
     {"/docommand", "Run another command.", kHelpers},
