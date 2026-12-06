@@ -1083,7 +1083,18 @@ alpha (`display.target_ring_opacity`, at most opaque).
 
 **Max Size** (`display.target_ring_max_size`, 4 .. 40 units, 0 off, the default) is a deliberate difference. It caps
 the radius so a giant's or dragon's ring (AvatarHeight times the model's scale) does not fill the screen; band, dashes
-and chevron follow the capped radius (`game::cap_ring_radius`). Off, every ring is the original's size.
+and chevron follow the capped radius (`game::cap_ring_radius`). Off, the personal ring keeps the original radius.
+
+#### Raid main assist rings
+
+While **Show 3D Target Ring** is on, a steady cyan ring follows each distinct raid main assist target in view, even
+when you have no target selected. If you select the same target, its con ring surrounds the cyan ring. The raid rings
+share the ground projection, Max Size, Glow, and Through Models settings with the personal ring.
+
+RoF2's marker uses the nearest cached group or raid assist target. Hailstone shows the distinct targets from the
+three raid assist slots so the group assist or another raid assist cannot hide the target you are following. A slot
+changes with the server's assist-target update and clears when the target leaves the zone, the assignment ends, or
+you leave the raid or zone. The ring moves with that spawn while it remains the slot's target.
 
 ## Loading screen
 
