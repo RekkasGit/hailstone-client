@@ -767,7 +767,7 @@ files are in `servers/<profile>/characters/<world>/<name>/` (`core/character_fil
 
 | File | What |
 |---|---|
-| `UI.ini` | window places and the chat windows |
+| `UI.ini` | window places, chat windows, and the class color palette shared by the interface packs |
 | `hailstone-windows.ini` | Hailstone: Dear ImGui's own window places, sizes and tables while the character is in the world: the plugins' and scripts' windows (E3's under HSMono). A character's first entry starts from the shared file's places; the shared file is used again at character select. Each box window's character keeps its own |
 | `hotbuttons.ini` | the original's character ini (`<name>_<server>.ini`): hot buttons and socials, and the blocked buff lists (see below) |
 | `BZR.ini` | trader prices |

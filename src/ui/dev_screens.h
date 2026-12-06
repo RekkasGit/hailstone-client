@@ -503,7 +503,8 @@ struct CharacterSelectView {
 
 enum class CharacterSelectAction { None, EnterWorld, Back, Logout, Create, Delete, ReturnHome };
 
-CharacterSelectAction character_select_screen(CharacterSelectView& view);
+using ClassColorLookup = std::function<std::optional<std::uint32_t>(std::uint32_t)>;
+CharacterSelectAction character_select_screen(CharacterSelectView& view, const ClassColorLookup& class_color = {});
 
 // ---- Character creation -------------------------------------------------
 
@@ -537,7 +538,7 @@ struct CharacterCreateView {
 enum class CharacterCreateAction { None, Create, Cancel, Appearance };
 
 // Create is returned with a name, a valid view.option and every point spent.
-CharacterCreateAction character_create_screen(CharacterCreateView& view);
+CharacterCreateAction character_create_screen(CharacterCreateView& view, const ClassColorLookup& class_color = {});
 
 // The rules of the screen, shared with the UI packs' creation windows (app/lua_ui_pregame.cpp). create_normalize keeps
 // race and class among the options and view.option on a row of them (the first of race and class when the current
@@ -717,11 +718,11 @@ struct InGameActions {
 };
 
 // Info panel (top left), chat window and spawn list.
-InGameActions in_game_overlay(InGameView& view);
+InGameActions in_game_overlay(InGameView& view, const ClassColorLookup& class_color = {});
 
 // The parts of the overlay, for screens that need only some of them.
 void hud_panel(const HudView& view, bool& show_chat, bool& show_spawns, InGameActions& actions);
-std::optional<std::string> chat_window(ChatView& view, bool* open = nullptr);
+std::optional<std::string> chat_window(ChatView& view, bool* open = nullptr, const ClassColorLookup& class_color = {});
 std::optional<std::uint32_t> spawn_list_window(SpawnListView& view, bool* open = nullptr);
 void player_window(const PlayerView& view, InGameActions& actions);
 void target_window(const TargetView& view, bool attacking, InGameActions& actions);

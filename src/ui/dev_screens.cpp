@@ -1,5 +1,6 @@
 #include "ui/dev_screens.h"
 #include "ui/lua/lua_host.h"
+#include "ui/text_color.h"
 
 #include <algorithm>
 #include <array>
@@ -122,11 +123,6 @@ ImVec4 channel_color(ChatChannel c) {
     case ChatChannel::Count: break;
     }
     return {1.0f, 1.0f, 1.0f, 1.0f};
-}
-
-ImVec4 rgb_color(std::uint32_t rgb) {
-    return {static_cast<float>((rgb >> 16) & 0xff) / 255.0f, static_cast<float>((rgb >> 8) & 0xff) / 255.0f,
-            static_cast<float>(rgb & 0xff) / 255.0f, 1.0f};
 }
 
 bool contains_ci(std::string_view hay, std::string_view needle) {
@@ -1729,7 +1725,7 @@ ServerSelectAction server_select_screen(ServerSelectView& view) {
 
 // ---- Character select -----------------------------------------------------
 
-CharacterSelectAction character_select_screen(CharacterSelectView& view) {
+CharacterSelectAction character_select_screen(CharacterSelectView& view, const ClassColorLookup& class_color) {
     CharacterSelectAction action = CharacterSelectAction::None;
     if (view.scene) left_next_window(34.0f, 28.0f);
     else center_next_window(46.0f, 28.0f);
@@ -1782,8 +1778,21 @@ CharacterSelectAction character_select_screen(CharacterSelectView& view) {
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(game::race_name(c.race).c_str());
                 ImGui::TableNextColumn();
-                std::string classes = game::class_list_name(c.classes, c.classes.size() > 1);
-                ImGui::TextUnformatted(classes.c_str());
+                ImGui::BeginGroup();
+                bool shown_class = false;
+                for (auto id : c.classes) {
+                    if (id == 0) continue;
+                    if (shown_class) {
+                        ImGui::SameLine(0, 0);
+                        ImGui::TextUnformatted("/");
+                        ImGui::SameLine(0, 0);
+                    }
+                    auto name = c.classes.size() > 1 ? game::class_short_name(id) : game::class_name(id);
+                    text_with_rgb(name.c_str(), class_color ? class_color(id) : std::nullopt);
+                    shown_class = true;
+                }
+                if (!shown_class) ImGui::TextUnformatted("None");
+                ImGui::EndGroup();
                 if (c.classes.size() > 1 && ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", game::class_list_name(c.classes).c_str());
                 ImGui::TableNextColumn();
@@ -1863,7 +1872,7 @@ CharacterSelectAction character_select_screen(CharacterSelectView& view) {
 
 // ---- Character creation -------------------------------------------------
 
-CharacterCreateAction character_create_screen(CharacterCreateView& view) {
+CharacterCreateAction character_create_screen(CharacterCreateView& view, const ClassColorLookup& class_color) {
     CharacterCreateAction action = CharacterCreateAction::None;
     if (view.scene) left_next_window(30.0f);
     else center_next_window(30.0f);
@@ -1884,9 +1893,17 @@ CharacterCreateAction character_create_screen(CharacterCreateView& view) {
         ImGui::EndCombo();
     }
     ImGui::SetNextItemWidth(field);
-    if (ImGui::BeginCombo("Class", game::class_name(view.class_id).c_str())) {
-        for (auto c : classes)
+    auto current_color = class_color ? class_color(view.class_id) : std::nullopt;
+    if (current_color) ImGui::PushStyleColor(ImGuiCol_Text, rgb_color(*current_color));
+    const bool showing_classes = ImGui::BeginCombo("Class", game::class_name(view.class_id).c_str());
+    if (current_color) ImGui::PopStyleColor();
+    if (showing_classes) {
+        for (auto c : classes) {
+            auto color = class_color ? class_color(c) : std::nullopt;
+            if (color) ImGui::PushStyleColor(ImGuiCol_Text, rgb_color(*color));
             if (ImGui::Selectable(game::class_name(c).c_str(), c == view.class_id)) view.class_id = c;
+            if (color) ImGui::PopStyleColor();
+        }
         ImGui::EndCombo();
     }
     int gender = static_cast<int>(view.gender);
@@ -2332,7 +2349,7 @@ void chat_line_with_links(const std::string& text, ChatView& view) {
 
 } // namespace
 
-std::optional<std::string> chat_window(ChatView& view, bool* open) {
+std::optional<std::string> chat_window(ChatView& view, bool* open, const ClassColorLookup& class_color) {
     std::optional<std::string> submitted;
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     float em = ImGui::GetFontSize();
@@ -2380,7 +2397,26 @@ std::optional<std::string> chat_window(ChatView& view, bool* open) {
             continue;
         }
         ImGui::PushStyleColor(ImGuiCol_Text, l.rgb ? rgb_color(l.rgb) : channel_color(l.channel));
-        draw_line(l.text);
+        const auto& klass = l.presentation.who_class;
+        const auto tint = klass && class_color ? class_color(klass->class_id) : std::nullopt;
+        if (tint && klass->offset <= l.text.size() && klass->length <= l.text.size() - klass->offset) {
+            const char* start = l.text.data();
+            const char* label = start + klass->offset;
+            const char* after = label + klass->length;
+            if (label != start) {
+                ImGui::TextUnformatted(start, label);
+                ImGui::SameLine(0.0f, 0.0f);
+            }
+            ImGui::PushStyleColor(ImGuiCol_Text, rgb_color(*tint));
+            ImGui::TextUnformatted(label, after);
+            ImGui::PopStyleColor();
+            if (after != start + l.text.size()) {
+                ImGui::SameLine(0.0f, 0.0f);
+                ImGui::TextUnformatted(after, start + l.text.size());
+            }
+        } else {
+            draw_line(l.text);
+        }
         ImGui::PopStyleColor();
     }
     ImGui::PopTextWrapPos();
@@ -2550,14 +2586,14 @@ void respawn_window(const RespawnView& view, InGameActions& actions) {
     ImGui::End();
 }
 
-InGameActions in_game_overlay(InGameView& view) {
+InGameActions in_game_overlay(InGameView& view, const ClassColorLookup& class_color) {
     InGameActions actions;
     if (view.dev_windows) hud_panel(view.hud, view.show_chat, view.show_spawns, actions);
     // Each off while its Lua window (ui/<pack>) stands in for it.
     if (!lua::replaces("PlayerWindow")) player_window(view.player, actions);
     if (!lua::replaces("TargetWindow")) target_window(view.target, view.player.attacking, actions);
     if (!lua::replaces("RespawnWnd")) respawn_window(view.respawn, actions);
-    if (view.show_chat && !chat_replaced()) actions.chat_submit = chat_window(view.chat, &view.show_chat);
+    if (view.show_chat && !chat_replaced()) actions.chat_submit = chat_window(view.chat, &view.show_chat, class_color);
     if (view.dev_windows && view.show_spawns) actions.target_spawn = spawn_list_window(view.spawns, &view.show_spawns);
     return actions;
 }

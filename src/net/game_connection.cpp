@@ -251,7 +251,8 @@ bool GameConnection::prepare_chat(ChatEvent& event, std::optional<std::string> d
     // theirs.
     event.from_code = !plugin::caller_name().empty();
     if (!event.from_code && !client_codes) {
-        std::erase(event.text, game::kMqColorCode);
+        // Removing a code byte can shift a /who class span's offsets.
+        if (std::erase(event.text, game::kMqColorCode) != 0) event.presentation.who_class.reset();
         if (display_text) std::erase(*display_text, game::kMqColorCode);
         std::erase(event.presentation.body, game::kMqColorCode);
     }

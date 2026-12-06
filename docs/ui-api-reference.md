@@ -10,7 +10,7 @@ does not bypass a function's own caller, screen or server-state checks.
 `API.version`, `API.Supports(module[, member])` and `API.Describe([module[, member]])`
 provide contract version and structural discovery. They confer no permissions.
 
-Coverage: **403/403 method implementation links**, **271/403 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
+Coverage: **406/406 method implementation links**, **274/406 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
 
 Unresolved method implementations: none.
 Unresolved constant implementations: none.
@@ -83,7 +83,7 @@ Unresolved constant implementations: none.
 | `API.character.Name` | `hs.Name() -> character name or nil` | `hs.Name` · [source](../src/app/lua_ui.cpp) | none (outer gate) | plain-capabilities |
 | `API.character.PulsingSong` | `spellId, name = hs.PulsingSong()`<br>`The local bard's repeating song after the initial cast. Returns nil outside that phase.` | `hs.PulsingSong` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.character.Stats` | **See binding** | `hs.CharacterStats` · [source](../src/app/lua_ui_stats.cpp) | none (outer gate) | closed |
-| `API.character.WhoResults` | `count, players = hs.WhoResults()   -- the last /who reply (GameConnection::last_who): how many replies have come`<br>`(0: none yet), and its players as { name, level, class, race (ids), raceName, guild, zone (short name, "" when the`<br>`reply leaves it out), anonymous (format 5024), roleplay (5023), afk, linkdead, trader, buyer, offline (the flag`<br>`bits), line (the player's line as the chat window printed it) }. The gamepad pack's Who window lists the reply.` | `hs.WhoResults` · [source](../src/app/lua_ui_social.cpp) | none (outer gate) | closed |
+| `API.character.WhoResults` | `count, players = hs.WhoResults()   -- the last /who reply (GameConnection::last_who): how many replies have come`<br>`(0: none yet), and its players as { name, level, class, race (ids), raceName, guild, zone (short name, "" when the`<br>`reply leaves it out), anonymous (format 5024), roleplay (5023), afk, linkdead, trader, buyer, offline (the flag`<br>`bits), line (the player's line as the chat window printed it) }. The gamepad pack's Who window lists the reply.`<br>`A visible stock class supplies displayClass, displayClassId and displayClassOffset (one-based byte offset in line).` | `hs.WhoResults` · [source](../src/app/lua_ui_social.cpp) | none (outer gate) | closed |
 
 ## chat
 
@@ -512,6 +512,9 @@ called it, by priority and registration order.
 
 | Member | Documented signature / binding comment | Existing binding | Required capabilities | Hook policy |
 | --- | --- | --- | --- | --- |
+| `API.settings.ClassColor` | `hs.ClassColor(classId) -> r, g, b (0..1), or nil for an unknown class.` | `hs.ClassColor` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
+| `API.settings.ClassColorPick` | `hs.ClassColorPick(classId) -> true if the character's color picker opened.` | `hs.ClassColorPick` · [source](../src/app/lua_ui.cpp) | commands | closed |
+| `API.settings.ClassColorReset` | `hs.ClassColorReset([classId]) -> true if the character's palette was reset for the class or, if omitted, every class.` | `hs.ClassColorReset` · [source](../src/app/lua_ui.cpp) | commands | closed |
 | `API.settings.Option` | `value = hs.Option(name)   -- a client option (ui/<pack>/options.lua; ClientApp::option_value); nil for one the`<br>`client does not have` | `hs.Option` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.settings.OptionChoices` | `choices = hs.OptionChoices(name)   -- the choices the client lists for an option ("resolution"), else empty` | `hs.OptionChoices` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.settings.PlaySoundTest` | `played = hs.PlaySoundTest(name)   -- plays one of the Individual Sounds options ("own_footsteps", "thunder", ...) once`<br>`at its volume; false for a name that is not one` | `hs.PlaySoundTest` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |

@@ -2859,9 +2859,20 @@ void GameConnection::handle_social(Op op, const AppPacket& p) {
         if (auto r = decode_who_response(p)) {
             // A server's client may replace the whole reply with its own lines (the NMS patch: 0x10198eb0).
             auto ext_lines = server_ext().who_lines(*this, *r);
-            auto lines = ext_lines ? std::move(*ext_lines) : game::format_who_response(*r, strings_, false);
-            for (auto& line : lines)
-                chat(ChatEvent::Kind::System, std::move(line), 0, 281); // the Who filter
+            if (ext_lines) {
+                for (auto& line : *ext_lines)
+                    chat(ChatEvent::Kind::System, std::move(line), 0, 281); // the Who filter
+            } else {
+                std::vector<std::optional<WhoClassSpan>> class_spans;
+                auto lines = game::format_who_response(*r, strings_, false, &class_spans);
+                for (std::size_t i = 0; i < lines.size(); ++i) {
+                    ChatPresentation presentation;
+                    presentation.who_class = class_spans[i];
+                    chat(ChatEvent::Kind::System, std::move(lines[i]), 0, 281, {}, std::nullopt, true, false, 0,
+                         std::move(presentation));
+                }
+            }
+            last_who_used_extension_ = ext_lines.has_value();
             last_who_ = std::move(*r);
             ++who_count_;
         } else {
