@@ -1899,6 +1899,27 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - Unknown: nothing; not drawn yet. A track on a global sequence follows the clip's time, and billboard bones are not
     turned to the camera: the converted model has no per-frame M2 pose.
   - Settle: a posed path in the renderer for such bones, if a creature needs it.
+- **An M2 creature's parts seen in one animation.** `player` (`assets/m2/m2_creatures.cpp`)
+  - Unknown: nothing; not drawn yet. The reference client animates a batch's alpha on the clip the model plays and
+    skips a batch under 0.0001 each frame (`CM2Scene::Animate` @0x00821A20), drawing one under 1 blended. Here a
+    converted model's batches play the stand's keys on the scene's clock for every spawn of it, and an opaque
+    batch's alpha is not drawn.
+  - Now: a batch unseen all through the stand is left out, so a part shown only in another animation (bats at a
+    death) is never drawn, and one that fades in another animation does not.
+  - Settle: a spawn's part alpha following its own clip, with the cut and the blend. The way there:
+    - Why it is not done: the actor renderer keeps one table of part materials per model each frame
+      (`actor_renderer.cpp`, keyed by the shared GPU model), and `MaterialAnimation::sample` takes the scene's clock
+      alone. A copy of the model per spawn would make it work but defeat the dressed-mesh cache.
+    - Bake at conversion each clip's part alpha (colour alpha times transparency weight), every 33 ms as the bones
+      are, into the character model; keep the parts unseen at the stand instead of leaving them out.
+    - Give per-spawn material records only to models whose part alpha differs between clips, so the table
+      (`kMaxActorSurfaces`) does not fill in a busy zone; look each up by the spawn's clip and time (the root
+      bone's clip, as `M2AnimateTrack` reads, and the blend between two clips).
+    - Show and hide first: a discard in the shader under 0.0001. The fade after: the reference draws a part under 1
+      blended even when its material is opaque (`CM2Scene::Animate` @0x00821A20), so a fading opaque part needs the
+      blended pass while it fades, both passes, or a dithered fade.
+    - Measure the frame time and allocations of the per-spawn path (AGENTS.md), and rebuild any new GPU data in
+      `ClientApp::recover_device` (`/debug_gpulost`).
 - **EQ's items in an M2 creature's hands.** `player` (`assets/m2/m2_creatures.cpp`)
   - Unknown: how an EQ item, made for EQ's grip bones, should turn in an M2 hand (attachments 1, 2 and 0 have a place
     and no turn).

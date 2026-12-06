@@ -378,6 +378,34 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
         const std::uint32_t pick = (how.geosets >> ((group - 1) * 4)) & 0xF;
         return pick == 0 || id == group * 100 + pick;
     };
+    // Batch alpha. The reference client animates each batch's colour alpha and transparency weight on the sequence
+    // the model plays (CM2Model::AnimateMT @0x0082F0F0, M2AnimateTrack @0x0082B340) and, each frame, skips a batch
+    // whose alpha (the model's times both) is under 0.0001 (CM2Scene::Animate @0x00821A20; GetNumGeometryBatches
+    // @0x00827A90 counts the same). A converted model's materials play one sequence for every spawn of it, not the clip
+    // each plays (docs/unknowns.md): the stand's, as a spawn stands most. A batch unseen all through the stand is left
+    // out: a part shown only in another animation, as the DreadLord's bats and the fire elemental's spare bracers are
+    // at their deaths. Drawn, it would show all the time, an opaque material's alpha not being drawn here.
+    std::vector<bool> unseen(skin.batches.size(), false);
+    std::size_t material_sequence = 0;
+    const auto stand = std::find_if(wanted.begin(), wanted.end(), [](const Wanted& w) { return w.tag == "STND"; });
+    if (stand != wanted.end()) {
+        constexpr float kUnseenAlpha = 0.0001f;
+        const std::size_t seq = stand->choice.index;
+        material_sequence = seq;
+        const std::uint32_t length = model.sequences[m2_keyed_sequence(model, seq)].duration;
+        std::size_t hidden = 0;
+        for (std::size_t bi = 0; bi < skin.batches.size(); ++bi) {
+            bool seen = false;
+            for (std::uint32_t t = 0; !seen; t = std::min(t + 33, length)) {
+                seen = m2_batch_color(model, skin.batches[bi], seq, t, t).a >= kUnseenAlpha;
+                if (t >= length) break;
+            }
+            unseen[bi] = !seen;
+            if (!seen) ++hidden;
+        }
+        if (hidden) note(std::to_string(hidden) + " batches not seen at the stand left out");
+    }
+
     std::vector<std::string> skipped;
     std::string why;
     const auto shared = std::make_shared<const M2Model>(model);
@@ -385,9 +413,9 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
         model, skin, &skipped, &why,
         [&](std::size_t bi) {
             const M2Skin::Batch& b = skin.batches[bi];
-            return b.section < skin.sections.size() && !shown(skin.sections[b.section].id);
+            return unseen[bi] || (b.section < skin.sections.size() && !shown(skin.sections[b.section].id));
         },
-        shared);
+        shared, material_sequence);
     if (!mesh) throw std::runtime_error(why);
     for (std::string& s : skipped) note("left out " + s);
     if (mesh->indices.empty()) throw std::runtime_error("nothing of it is drawn");

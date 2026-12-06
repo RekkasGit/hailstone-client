@@ -1050,7 +1050,7 @@ std::size_t m2_batch_uv_set(const M2Model& model, const M2Skin::Batch& batch) {
 
 std::optional<Mesh> m2_static_mesh(const M2Model& model, const M2Skin& skin, std::vector<std::string>* skipped,
                                    std::string* error, const std::function<bool(std::size_t)>& leave_out,
-                                   std::shared_ptr<const M2Model> animate) {
+                                   std::shared_ptr<const M2Model> animate, std::size_t animate_sequence) {
 
     auto fail = [&](const std::string& why) -> std::optional<Mesh> {
         if (error) *error = why;
@@ -1128,7 +1128,7 @@ std::optional<Mesh> m2_static_mesh(const M2Model& model, const M2Skin& skin, std
         out.frames = {tex.file};
         out.raw_render_method = (std::uint32_t{mat.flags} << 16) | mat.blend;
         if (animate) {
-            out.animation = m2_batch_animation(animate, b);
+            out.animation = m2_batch_animation(animate, b, animate_sequence);
             out.additive_by_alpha = mat.blend == 4;
         }
         // A batch with an animation is a material of its own; the rest share one by texture, blend and flags.
@@ -1203,20 +1203,22 @@ bool bone_moves(const M2Model& model, std::size_t i, std::vector<std::uint8_t>& 
 
 class M2BatchAnimation final : public MaterialAnimation {
 public:
-    M2BatchAnimation(std::shared_ptr<const M2Model> model, const M2Skin::Batch& batch)
-        : model_(std::move(model)), batch_(batch) {}
+    M2BatchAnimation(std::shared_ptr<const M2Model> model, const M2Skin::Batch& batch, std::size_t sequence)
+        : model_(std::move(model)), batch_(batch), sequence_(sequence) {}
     void sample(std::uint64_t time_ms, glm::vec4& color, glm::mat3& uv) const override {
-        // The clock in ms wraps past 32 bits, as the client's does; the first sequence loops on it.
+        // The clock in ms wraps past 32 bits, as the client's does; the sequence loops on it.
         const auto t = static_cast<std::uint32_t>(time_ms & 0xffffffffu);
-        const std::uint32_t length = model_->sequences.empty() ? 0 : model_->sequences[0].duration;
+        const std::size_t keyed = m2_keyed_sequence(*model_, sequence_);
+        const std::uint32_t length = keyed < model_->sequences.size() ? model_->sequences[keyed].duration : 0;
         const std::uint32_t in_sequence = length ? t % length : 0;
-        color = m2_batch_color(*model_, batch_, 0, in_sequence, t);
-        uv = m2_batch_uv_transform(*model_, batch_, 0, in_sequence, t);
+        color = m2_batch_color(*model_, batch_, sequence_, in_sequence, t);
+        uv = m2_batch_uv_transform(*model_, batch_, sequence_, in_sequence, t);
     }
 
 private:
     std::shared_ptr<const M2Model> model_;
     M2Skin::Batch batch_;
+    std::size_t sequence_ = 0;
 };
 
 } // namespace
@@ -1255,7 +1257,7 @@ bool m2_has_item_effects(const M2Model& model, const M2Skin& skin) {
 }
 
 std::shared_ptr<const MaterialAnimation> m2_batch_animation(std::shared_ptr<const M2Model> model,
-                                                            const M2Skin::Batch& batch) {
+                                                            const M2Skin::Batch& batch, std::size_t sequence) {
     if (!model) return nullptr;
     const bool color = batch.color < model->colors.size();
     const bool weight = batch.texture_count && batch.transparency_combo < model->transparency_lookup.size() &&
@@ -1263,7 +1265,7 @@ std::shared_ptr<const MaterialAnimation> m2_batch_animation(std::shared_ptr<cons
     const bool transform = batch.transform_combo < model->transform_lookup.size() &&
                            model->transform_lookup[batch.transform_combo] < model->texture_transforms.size();
     if (!color && !weight && !transform) return nullptr;
-    return std::make_shared<M2BatchAnimation>(std::move(model), batch);
+    return std::make_shared<M2BatchAnimation>(std::move(model), batch, sequence);
 }
 
 const M2Attachment* m2_attachment(const M2Model& model, std::uint32_t id) {

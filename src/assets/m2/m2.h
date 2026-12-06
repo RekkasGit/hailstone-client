@@ -353,10 +353,10 @@ bool m2_posed_batch(const M2Model& model, const M2Skin& skin, const M2Skin::Batc
 // a file (one on the replaceable texture, the item's own, stays in the still mesh).
 bool m2_has_item_effects(const M2Model& model, const M2Skin& skin);
 // The colour, transparency and texture motion of `batch` of `model` as a material animation (assets::Material), its
-// first sequence looping on the scene's clock and its global sequences on theirs; null when the batch has no colour,
-// transparency or texture transform track.
+// sequence `sequence` (the first unless given) looping on the scene's clock and its global sequences on theirs; null
+// when the batch has no colour, transparency or texture transform track.
 std::shared_ptr<const MaterialAnimation> m2_batch_animation(std::shared_ptr<const M2Model> model,
-                                                            const M2Skin::Batch& batch);
+                                                            const M2Skin::Batch& batch, std::size_t sequence = 0);
 
 
 // The static mesh of `model` with `skin`, in the model's own frame (x forward, y left, z up: the zone's handedness, so
@@ -366,11 +366,12 @@ std::shared_ptr<const MaterialAnimation> m2_batch_animation(std::shared_ptr<cons
 // equivalent here (modulate): docs/formats/m2.md "What is drawn". A batch `leave_out` names (by its index) is left out
 // without a reason: one drawn elsewhere. nullopt with *error set when the skin does not fit the model.
 // `animate` (the same model, shared): drawn as a held item is, every batch with its material animation
-// (m2_batch_animation; each such batch a material of its own), the layers over another too, an added one with alpha
-// (blend 4) scaled by it; a batch on the environment map is left out (not drawn yet).
+// (m2_batch_animation of sequence `animate_sequence`; each such batch a material of its own), the layers over another
+// too, an added one with alpha (blend 4) scaled by it; a batch on the environment map is left out (not drawn yet).
 std::optional<Mesh> m2_static_mesh(const M2Model& model, const M2Skin& skin,
                                    std::vector<std::string>* skipped = nullptr, std::string* error = nullptr,
                                    const std::function<bool(std::size_t)>& leave_out = {},
-                                   std::shared_ptr<const M2Model> animate = nullptr);
+                                   std::shared_ptr<const M2Model> animate = nullptr,
+                                   std::size_t animate_sequence = 0);
 
 } // namespace hailstone::assets

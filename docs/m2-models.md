@@ -284,6 +284,16 @@ creaturedisplay = 1234
   model's own folder, in replaceable texture 11, 12 or 13. `ApplyMonsterGeosets` @0x004E7790: four bits a geoset
   group, 100s to 800s; a group's bits not 0 show that variant of it alone. The rest of the model draws as a held
   item's does (its batches' colour, transparency and texture motion, their layers).
+- **Parts seen only in another animation.** The reference client animates a batch's colour alpha and
+  transparency weight on the sequence the model plays (`CM2Model::AnimateMT` @0x0082F0F0) and skips, each frame, a
+  batch whose alpha is under 0.0001 (`CM2Scene::Animate` @0x00821A20). A converted model's batches play the stand's
+  keys for every spawn of it, and a batch unseen all through the stand is left out: the DreadLord's bats and the
+  fire elemental's spare bracers, which fade in at their deaths, are not drawn. Every spawn of a model shows the
+  same part alpha at the same moment, the stand's: a part of the model's own mesh seen only in another animation
+  (a glow built into the hands for a cast, if a model has one) is not drawn, and one seen at the stand but faded
+  out in another stays. Spell effects (EQ's, M2 spell looks, particles at the spell points) are not affected. How
+  this can be made to follow each spawn's own animation is in docs/unknowns.md ("An M2 creature's parts seen in one
+  animation"), and docs/todo.md tracks it.
 - **The model** is converted, when first drawn, into the character model EQG models are (`assets/m2/m2_creatures.h`):
   its vertices in bind space with their four weights, each bone posed about its pivot, its clips sampled every 33 ms.
   Everything EQ does with a spawn's model then works unchanged.
