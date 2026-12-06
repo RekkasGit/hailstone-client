@@ -4114,14 +4114,26 @@ TEST_CASE("Modern inventory can reuse a paint record while public slot snapshots
     net::Item item;
     item.id = 1001;
     item.name = "An unusually long inventory item name for a stable paint";
+    item.slot = slot;
+    item.icon = 592;
+    item.ornament_icon = 772;
+    item.serial = "0000000000000042";
+    item.aug_sockets[5] = {20, 1, 0};
+    net::Item ornament;
+    ornament.id = 1002;
+    ornament.name = "Sword Ornament";
+    item.contents.push_back({5, std::move(ornament)});
     item.effects[net::kEffectClick].effect = 123;
     item.effects[net::kEffectClick].extra[2] = 900;
     item.effects[net::kEffectClick].extra[3] = 14;
-    REQUIRE(inventory.put(slot, item));
+    s.conn.receive_zone_packet_for_test(net::encode_char_inventory({item}));
+    REQUIRE(inventory.at(slot));
+    CHECK(inventory.at(slot)->icon == 592);
     run(R"lua(
         local get = hs.UI.inventory.Item
         storage = { mine = 15, cooldown = 0.2, cooldownLeftMs = 50 }
         local fresh = get(23)
+        assert(fresh.icon == 772)
         assert(get(23, nil, storage) == storage and storage.mine == 15)
         for k,v in pairs(fresh) do assert(storage[k] == v, k) end
         for k,v in pairs(storage) do assert(k == "mine" or fresh[k] == v, k) end
@@ -4142,7 +4154,7 @@ TEST_CASE("Modern inventory can reuse a paint record while public slot snapshots
         drawRecord = painted
         assert(drawRecord ~= first and drawRecord.id == first.id)
         draw()
-        assert(painted == drawRecord)
+        assert(painted == drawRecord and painted.icon == 772)
         local decorated = {id=777, name="hook result"}
         hs.UI.inventory.Item = function() return decorated end
         draw()
@@ -4194,6 +4206,13 @@ TEST_CASE("Modern inventory can reuse a paint record while public slot snapshots
     s.conn.reset_all_item_recast_timers();
     CHECK(inventory.revision() == revision);
     run("draw(); assert(painted.cooldown == nil and painted.cooldownLeftMs == nil and heldDuringCooldown.cooldown ~= nil)");
+    item.ornament_icon = 0;
+    item.contents.clear();
+    net::ItemPacket replacement;
+    replacement.type = net::kItemPacketTrade;
+    replacement.item = item;
+    s.conn.receive_zone_packet_for_test(net::encode_item_packet(false, replacement));
+    run("draw(); assert(painted == drawRecord and painted.icon == 592 and first.icon == 772)");
     REQUIRE(inventory.take(slot).has_value());
     run(R"lua(
         draw()

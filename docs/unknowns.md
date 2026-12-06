@@ -1157,8 +1157,6 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - Settle: a packet capture at the native handler boundary.
 - **The own model's ornaments after a gear change** `player` (`game::worn_look`). Follow PcClient_RefreshWornSlotVisual @0x4919b0.
   - Not traced: whether the original redraws its own model at zone-in from the spawn record or from its inventory.
-  - Not traced: whether ItemDefinition+0x11a (which makes ItemBase_HasDisabledOrnamentAug @0x7b2ea0 return at once) is
-    in the item packet. Hailstone treats it as unset.
   - The original's material override from ItemBase+0xf0 is not used: stock EQEmu always sends -1 there.
 - **Armour colours under an illusion of a race without per-slot armour.** `player`
   - The RoF2 client draws a player under a skeleton illusion in dyed armour with undyed bones (seen by the user), so

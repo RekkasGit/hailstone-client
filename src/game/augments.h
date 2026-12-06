@@ -111,6 +111,8 @@ std::uint32_t aug_restriction_string_id(std::uint32_t restriction);
 // Whether the item's first ornament socket (types 20, 21) holds an augment whose stats are disabled
 // (ItemBase_HasDisabledOrnamentAug @0x7b2ea0).
 bool has_disabled_ornament(const net::Item& item);
+// The icon a window draws for an item instance (ItemBase::GetImageNum @0x7b2fb0).
+std::uint32_t item_icon(const net::Item& item);
 struct WornLook {
     std::uint32_t material = 0, hero_forge = 0, tint = 0;
 };

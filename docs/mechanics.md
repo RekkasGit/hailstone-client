@@ -2313,6 +2313,9 @@ behaviour worth keeping.
 
 #### Other rules
 
+- Item windows draw the instance's ornament icon when it is set and the ornament is enabled
+  (`game::item_icon`, RoF2's ItemBase::GetImageNum @0x7b2fb0). Otherwise they draw the base item icon.
+  An ornament icon can be present independently of the model or an augment in the appearance socket.
 - Stats-disabled flags (`game::update_stats_disabled`): from the UseItem (0x13) and Ornament (0x15) game features and
   OP_SendMembership, on worn items before the stat sums and on a shown item. A disabled child adds nothing unless its
   owner is disabled too. EQEmu sends UseItem -1 and Ornament 1, so nothing is disabled there.

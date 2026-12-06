@@ -692,6 +692,41 @@ TEST_CASE("worn_look: the ornament a worn item shows on its wearer") {
     CHECK(game::worn_look(sword, 7).material == 5);
 }
 
+TEST_CASE("item_icon: use the ornament icon while its augment is enabled") {
+    net::Item item;
+    item.icon = 592;
+    CHECK(game::item_icon(item) == 592);
+
+    // A transformed item can carry only the icon override, without a model or a socket.
+    item.ornament_icon = 772;
+    CHECK(game::item_icon(item) == 772);
+
+    item.aug_sockets[5] = {21, 1, 0};
+    net::Item ornament;
+    ornament.icon = 801;
+    ornament.prestige = 1;
+    item.contents.push_back({5, ornament});
+    game::update_stats_disabled(item, -1, 1, true);
+    CHECK(game::item_icon(item) == 772);
+    game::update_stats_disabled(item, -1, 0, true);
+    CHECK(game::item_icon(item) == 592);
+    game::update_stats_disabled(item, 0, 1, true);
+    CHECK(game::item_icon(item) == 592);
+    game::update_stats_disabled(item, -1, 1, true);
+    CHECK(game::item_icon(item) == 772);
+    CHECK(item.icon == 592);
+
+    net::Item bag;
+    bag.item_class = 1;
+    bag.icon = 550;
+    bag.contents.push_back({0, item});
+    CHECK(game::item_icon(bag) == 550);
+    bag.ornament_icon = 799;
+    CHECK(game::item_icon(bag) == 799);
+    REQUIRE(bag.content(0));
+    CHECK(game::item_icon(*bag.content(0)) == 772);
+}
+
 TEST_CASE("Augment socket rows: the augment's name is escaped inside its link") {
     game::EqStrings s;
     s.set(3355, "Slot %1, type %2: %3");

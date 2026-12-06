@@ -200,13 +200,18 @@ const net::Item* augment_in(const net::Item& item, int socket) {
 }
 
 bool has_disabled_ornament(const net::Item& item) {
-    // ItemBase_HasDisabledOrnamentAug @0x7b2ea0: the first ornament socket (types 20, 21) decides.
+    // ItemBase_HasDisabledOrnamentAug @0x7b2ea0: only common items have augments. The first ornament socket decides.
+    if (item.item_class != 0) return false;
     for (int socket = 0; socket < kAugSockets; ++socket) {
         if (!is_ornament_socket_type(aug_socket_type(item, socket))) continue;
         const net::Item* aug = augment_in(item, socket);
         return aug && stats_disabled(*aug);
     }
     return false;
+}
+
+std::uint32_t item_icon(const net::Item& item) {
+    return item.ornament_icon != 0 && !has_disabled_ornament(item) ? item.ornament_icon : item.icon;
 }
 
 WornLook worn_look(const net::Item& item, int material_slot) {
@@ -395,7 +400,7 @@ AugmentSockets build_augment_sockets(const net::Item& item, const net::Item* cur
         AugmentSocketRow row;
         row.text = augment_socket_row_text(item, i, s, fits);
         row.filled = aug != nullptr;
-        row.icon = aug ? aug->icon : 0; // IconCache::GetIcon(ItemBase::GetImageNum(aug))
+        row.icon = aug ? item_icon(*aug) : 0; // IconCache::GetIcon(ItemBase::GetImageNum(aug))
         if (!is_ornament_socket_type(type)) {
             row.shown = true;
             row.tooltip = str(s.strings, aug ? 4671 : 4670);

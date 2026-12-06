@@ -70,7 +70,7 @@ void transfer_item(lua_State* L, const net::Item& item) {
     lua_setfield(L, -2, "maxLevel");
     lua_pushnumber(L, std::isfinite(item.evolving.progress) ? item.evolving.progress : 0.0);
     lua_setfield(L, -2, "progress");
-    lua_pushinteger(L, item.icon);
+    lua_pushinteger(L, game::item_icon(item));
     lua_setfield(L, -2, "icon");
 }
 
@@ -390,7 +390,7 @@ public:
         if (id == "IconButton") {
             const net::Item* it = item(host);
             if (it && host.textures)
-                if (auto cell = host.textures->item_icon(it->icon)) {
+                if (auto cell = host.textures->item_icon(game::item_icon(*it))) {
                     out.decal.kind = ChildArt::Image;
                     out.decal.cell = *cell;
                 }
