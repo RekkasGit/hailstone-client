@@ -428,7 +428,9 @@ TEST_CASE("ImGui Vulkan draws resolve only live texture descriptors") {
     atlas.SetTexID(atlas_descriptor);
     atlas.SetStatus(ImTextureStatus_WantDestroy);
     CHECK(resolve(atlas_ref) == ImTextureID_Invalid);
-    atlas_ref._TexData = reinterpret_cast<ImTextureData*>(static_cast<std::uintptr_t>(invalid_descriptor));
+    // Through a volatile, so GCC doesn't flag the dereference on the path the ownership check rules out.
+    volatile std::uintptr_t unowned = static_cast<std::uintptr_t>(invalid_descriptor);
+    atlas_ref._TexData = reinterpret_cast<ImTextureData*>(static_cast<std::uintptr_t>(unowned));
     CHECK(resolve(atlas_ref) == ImTextureID_Invalid); // unowned pointers are never dereferenced
 }
 
