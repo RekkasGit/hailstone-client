@@ -381,21 +381,24 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
     // Batch alpha. The reference client animates each batch's colour alpha and transparency weight on the sequence
     // the model plays (CM2Model::AnimateMT @0x0082F0F0, M2AnimateTrack @0x0082B340) and, each frame, skips a batch
     // whose alpha (the model's times both) is under 0.0001 (CM2Scene::Animate @0x00821A20; GetNumGeometryBatches
-    // @0x00827A90 counts the same). A converted model's materials play one sequence for every spawn of it, not the clip
-    // each plays (docs/unknowns.md): the stand's, as a spawn stands most. A batch unseen all through the stand is left
-    // out: a part shown only in another animation, as the DreadLord's bats and the fire elemental's spare bracers are
-    // at their deaths. Drawn, it would show all the time, an opaque material's alpha not being drawn here.
+    // @0x00827A90 counts the same). Here a part's material animation plays the stand's keys for every spawn of the
+    // model, and each clip that changes a part's alpha carries it (AnimationClip::part_alpha, below), which a spawn
+    // playing the clip draws with (render/actor_renderer.cpp prepare): the DreadLord's bats and the fire elemental's
+    // falling bracers show at their deaths. A batch seen in none of the clips kept is left out.
     std::vector<bool> unseen(skin.batches.size(), false);
     std::size_t material_sequence = 0;
     const auto stand = std::find_if(wanted.begin(), wanted.end(), [](const Wanted& w) { return w.tag == "STND"; });
-    if (stand != wanted.end()) {
-        material_sequence = stand->choice.index;
+    if (stand != wanted.end()) material_sequence = stand->choice.index;
+    if (!wanted.empty()) {
+        std::set<std::size_t> kept;
+        for (const Wanted& w : wanted) kept.insert(w.choice.index);
         std::size_t hidden = 0;
         for (std::size_t bi = 0; bi < skin.batches.size(); ++bi) {
-            unseen[bi] = !m2_batch_seen(model, skin.batches[bi], material_sequence);
+            unseen[bi] = std::none_of(kept.begin(), kept.end(),
+                                      [&](std::size_t q) { return m2_batch_seen(model, skin.batches[bi], q); });
             if (unseen[bi]) ++hidden;
         }
-        if (hidden) note(std::to_string(hidden) + " batches not seen at the stand left out");
+        if (hidden) note(std::to_string(hidden) + " batches seen in none of its animations left out");
     }
 
     std::vector<std::string> skipped;
@@ -505,6 +508,27 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
         rest.tracks[n + e] = AnimationTrack{p};
     }
 
+    // Each animated part's alpha through the stand: its one value when it holds still, else nullopt (every other clip
+    // then carries the part's own, as the stand's keys and a clip's need not line up).
+    std::map<std::pair<const MaterialAnimation*, const M2Skin::Batch*>, std::optional<float>> stand_alphas;
+    for (const Material& mat : m.materials) {
+        const M2Skin::Batch* batch = mat.animation ? m2_animation_batch(*mat.animation) : nullptr;
+        if (!batch) continue;
+        const std::uint32_t length =
+            material_sequence < model.sequences.size()
+                ? model.sequences[m2_keyed_sequence(model, material_sequence)].duration
+                : 0;
+        float lo = 1.0f, hi = 0.0f;
+        for (std::uint32_t t = 0;; t = std::min(t + 33, length)) {
+            const float alpha = m2_batch_color(model, *batch, material_sequence, t, t).a;
+            lo = std::min(lo, alpha);
+            hi = std::max(hi, alpha);
+            if (t >= length) break;
+        }
+        stand_alphas.emplace(std::make_pair(mat.animation.get(), batch),
+                             hi - lo <= kM2UnseenAlpha ? std::optional<float>(lo) : std::nullopt);
+    }
+
     // Clips: each wanted sequence sampled every 33 ms and at its end, once however many tags play it.
     constexpr std::uint32_t kStepMs = 33;
     std::map<std::pair<std::size_t, int>, std::string> made; // (sequence, mode) -> the first clip made of it
@@ -545,6 +569,23 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
         a.frame_count = static_cast<std::uint32_t>(times.size());
         a.duration_ms = duration;
         a.frame_times_ms = times;
+        // The parts whose alpha differs from the stand's in it: each by its material's animation, an alpha a frame.
+        // The stand itself plays on every spawn's shared records (the material animation's own).
+        if (key != std::make_pair(material_sequence, 0)) {
+            for (const auto& [anim, stand_alpha] : stand_alphas) {
+                ClipPartAlpha part{anim.first, {}};
+                part.alpha.reserve(times.size());
+                bool differs = !stand_alpha;
+                for (std::uint32_t ms : times) {
+                    const float alpha =
+                        m2_batch_color(model, *anim.second, w.choice.index, mode == 1 ? duration - ms : ms,
+                                       mode == 1 ? duration - ms : ms).a;
+                    part.alpha.push_back(alpha);
+                    if (stand_alpha && std::abs(alpha - *stand_alpha) > kM2UnseenAlpha) differs = true;
+                }
+                if (differs) a.part_alpha.push_back(std::move(part));
+            }
+        }
         a.tracks = rest.tracks;
         for (std::size_t i = 0; i < n; ++i) {
             std::vector<BonePose> keys;

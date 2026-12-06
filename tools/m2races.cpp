@@ -2,7 +2,7 @@
 // m2races [--locale LOCALE] ARCHIVES find TEXT
 // Writes OUT_FOLDER/race_visuals.txt (docs/m2-models.md "Creature models"): each creature model of the archive folder
 // with notes for choosing it (the animations it has, its size, the EQ animations it lacks and what plays instead, its
-// points, its own particles, its parts left out as unseen at the stand), then its CreatureDisplayInfo rows, those
+// points, its own particles, its parts hidden at the stand), then its CreatureDisplayInfo rows, those
 // that look the same (scale, geosets and skins) on one line. The player races' models (Character\...) are left
 // out: their rows are NPCs dressed by other tables, not creatures. ARCHIVES is an archive folder, searched as a
 // pack's m2/assets.txt mpq is (assets/mpq/mpq_archive_set.h). The file is written anew each time; it is a list to
@@ -114,8 +114,8 @@ ByModel creatures(const CreatureDbcTables& tables) {
 
 // The comment lines under a model's name: the animations it has (by AnimationData name, each once), then what helps
 // choose it: its size, which of EQ's main animations it lacks and what plays instead, where EQ's items, the nameplate
-// and spell effects go on it, its own particles, and its parts left out as unseen at the stand. One line saying why
-// when it cannot be read.
+// and spell effects go on it, its own particles, and its parts hidden at the stand (shown only in other animations).
+// One line saying why when it cannot be read.
 std::vector<std::string> model_notes(const MpqArchiveSet& archives, const std::string& model,
                                      const AnimationTable& names) {
     std::optional<std::vector<std::byte>> bytes;
@@ -194,8 +194,8 @@ std::vector<std::string> model_notes(const MpqArchiveSet& archives, const std::s
         out.push_back(std::to_string(m->particle_emitters.size()) + " particle emitters, " +
                       std::to_string(m->ribbons.size()) + " ribbons of its own (not drawn on creatures yet)");
 
-    // Parts unseen all through the stand, which the conversion leaves out (m2_creature_model), by the animations they
-    // are seen in: a death's bats, a fading spell glow.
+    // Parts unseen all through the stand, by the animations they are seen in: a death's bats, a spell's glow. A spawn
+    // shows them while it plays one of those (AnimationClip::part_alpha); one EQ never plays leaves them hidden.
     const auto stand_id = names.id_of("Stand");
     const auto stand = stand_id ? m2_choose_sequence(*m, *stand_id, 0, names) : std::nullopt;
     std::optional<std::vector<std::byte>> skin_bytes;
@@ -236,7 +236,7 @@ std::vector<std::string> model_notes(const MpqArchiveSet& archives, const std::s
         for (const auto& [where, parts] : by_where)
             hidden += (hidden.empty() ? "" : "; ") + std::to_string(parts.size()) +
                       (parts.size() == 1 ? " part" : " parts") + " seen in " + where;
-        if (!hidden.empty()) out.push_back("left out, unseen at the stand: " + hidden);
+        if (!hidden.empty()) out.push_back("hidden at the stand: " + hidden);
     }
     return out;
 }

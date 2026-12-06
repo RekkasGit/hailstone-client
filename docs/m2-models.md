@@ -286,14 +286,18 @@ creaturedisplay = 1234
   item's does (its batches' colour, transparency and texture motion, their layers).
 - **Parts seen only in another animation.** The reference client animates a batch's colour alpha and
   transparency weight on the sequence the model plays (`CM2Model::AnimateMT` @0x0082F0F0) and skips, each frame, a
-  batch whose alpha is under 0.0001 (`CM2Scene::Animate` @0x00821A20). A converted model's batches play the stand's
-  keys for every spawn of it, and a batch unseen all through the stand is left out: the DreadLord's bats and the
-  fire elemental's spare bracers, which fade in at their deaths, are not drawn. Every spawn of a model shows the
-  same part alpha at the same moment, the stand's: a part of the model's own mesh seen only in another animation
-  (a glow built into the hands for a cast, if a model has one) is not drawn, and one seen at the stand but faded
-  out in another stays. Spell effects (EQ's, M2 spell looks, particles at the spell points) are not affected. How
-  this can be made to follow each spawn's own animation is in docs/unknowns.md ("An M2 creature's parts seen in one
-  animation"), and docs/todo.md tracks it.
+  batch whose alpha is under 0.0001 (`CM2Scene::Animate` @0x00821A20). A converted model does the same per spawn:
+  - Each clip carries the alpha of the parts it changes from the stand, a value per frame
+    (`AnimationClip::part_alpha`). A spawn playing such a clip gets surface records of its own for the frame, its
+    parts' alpha taken from the clip at its time (held at the end of a one-shot, so a corpse keeps its death's last
+    frame). Every other spawn of the model shares one set, playing the stand's keys.
+  - A part under 0.0001 is not drawn in any pass, shadows included. The DreadLord's bats and the fire elemental's
+    falling bracers show at their deaths; its arm bracers vanish as they fall.
+  - A part seen in none of the clips the conversion keeps is left out of the mesh.
+  - What is not done is in docs/unknowns.md ("An M2 creature's parts seen in one animation"): the colour and the
+    texture motion still play the stand's keys, the clip blend and the upper body's own clip are not followed, and
+    an opaque part fading in or out shows whole until it is under the cut.
+  - Spell effects (EQ's, M2 spell looks, particles at the spell points) are not affected.
 - **The model** is converted, when first drawn, into the character model EQG models are (`assets/m2/m2_creatures.h`):
   its vertices in bind space with their four weights, each bone posed about its pivot, its clips sampled every 33 ms.
   Everything EQ does with a spawn's model then works unchanged.
@@ -377,10 +381,10 @@ creaturedisplay 161, 4613, 25265  scale 1.00  skins WolfSkinCoyote, WolfSkinCoyo
   plays instead: its `AnimationData` fallback, or EQ's own.
 - Where EQ's held items, the nameplate and spell effects go on it ("Points" above).
 - Its own particle emitters and ribbons, when it has any (not drawn on creatures yet).
-- Its parts left out as unseen all through the stand ("Parts seen only in another animation" above), by the
-  animations they are seen in: `left out, unseen at the stand: 22 parts seen in Death` (the DreadLord's bats). A
-  part seen in no animation is listed too; every part of the model counts, whatever a row's geosets show. A
-  variation is numbered after its name (`Stand 2`, a fidget): the stand is variation 0.
+- Its parts hidden all through the stand ("Parts seen only in another animation" above), by the animations they are
+  seen in: `hidden at the stand: 22 parts seen in Death` (the DreadLord's bats), shown while a spawn plays one of
+  those. A part seen in no animation is listed too; every part of the model counts, whatever a row's geosets show. A
+  variation is numbered after its name (`Stand 2`, a fidget): the stand is variation 0. Lists are cut after six names.
 
 Then its rows: those that look the same (scale, geosets and skins) are on one line, as they differ only in what the
 client does not draw here (sounds, blood, a portrait); any one of them gives that look. The player races' models

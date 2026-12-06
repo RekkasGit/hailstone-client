@@ -1215,6 +1215,7 @@ class M2BatchAnimation final : public MaterialAnimation {
 public:
     M2BatchAnimation(std::shared_ptr<const M2Model> model, const M2Skin::Batch& batch, std::size_t sequence)
         : model_(std::move(model)), batch_(batch), sequence_(sequence) {}
+    const M2Skin::Batch& batch() const { return batch_; }
     void sample(std::uint64_t time_ms, glm::vec4& color, glm::mat3& uv) const override {
         // The clock in ms wraps past 32 bits, as the client's does; the sequence loops on it.
         const auto t = static_cast<std::uint32_t>(time_ms & 0xffffffffu);
@@ -1276,6 +1277,11 @@ std::shared_ptr<const MaterialAnimation> m2_batch_animation(std::shared_ptr<cons
                            model->transform_lookup[batch.transform_combo] < model->texture_transforms.size();
     if (!color && !weight && !transform) return nullptr;
     return std::make_shared<M2BatchAnimation>(std::move(model), batch, sequence);
+}
+
+const M2Skin::Batch* m2_animation_batch(const MaterialAnimation& animation) {
+    const auto* m2 = dynamic_cast<const M2BatchAnimation*>(&animation);
+    return m2 ? &m2->batch() : nullptr;
 }
 
 const M2Attachment* m2_attachment(const M2Model& model, std::uint32_t id) {

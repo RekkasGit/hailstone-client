@@ -210,6 +210,16 @@ private:
     bool share_if_equal(const AnimationTrack& other);
 };
 
+// A part of an M2 creature (assets/m2/m2_creatures.h) whose alpha a clip changes: the part by its material's animation
+// (Material::animation, the same object in every mesh dressed from the model), and its alpha (colour alpha times
+// transparency weight) at each of the clip's frames. A spawn playing the clip draws the part with it in place of the
+// animation's own alpha, and not at all under the cut (render/actor_renderer.cpp prepare): CM2Model::AnimateMT
+// @0x0082F0F0 animates a batch's alpha on the sequence the model plays.
+struct ClipPartAlpha {
+    const MaterialAnimation* animation = nullptr;
+    std::vector<float> alpha; // one a frame (AnimationClip::frame_times_ms, else frame_ms apart)
+};
+
 struct AnimationClip {
     static constexpr float kMsPerSecond = 1000.0f;
     std::uint32_t frame_ms = 100;  // 0x13 frame time; 100 ms when the tracks give none
@@ -224,11 +234,17 @@ struct AnimationClip {
     // animate hold their rest pose.
     std::vector<AnimationTrack> tracks;
     bool borrowed = false; // taken from the animation donor model
+    // An M2 creature's parts whose alpha this clip changes from the stand's; empty for every other model.
+    std::vector<ClipPartAlpha> part_alpha;
 
     float duration_seconds() const { return static_cast<float>(length_ms()) / kMsPerSecond; }
     // The clip's length in ms: its own period when the file gives one, else frame_count x frame_ms.
     std::uint32_t length_ms() const { return duration_ms.value_or(frame_count * frame_ms); }
 };
+
+// `part`'s alpha `seconds` into `clip`: wrapped when `loop`, else held at its end (a corpse's last frame); between two
+// frames, mixed. 1 without frames.
+float clip_part_alpha(const AnimationClip& clip, const ClipPartAlpha& part, float seconds, bool loop);
 
 // The clip's length in ms as the original's virtual getter returns it (0x406740's crouch window, CalcAnimLength):
 // the .ani's last key time, not the resampled grid's end.

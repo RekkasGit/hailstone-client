@@ -87,6 +87,8 @@ struct ActorRenderStats {
     std::size_t instances = 0;
     std::size_t unposed = 0;  // instances in neither the view nor a shadow's reach: not posed (actor_needs_pose)
     std::size_t draws = 0;
+    // Spawns given a surface table of their own this frame (a clip changing their parts' alpha: an M2 creature's)
+    std::size_t own_surface_tables = 0;
     std::size_t models = 0;   // meshes (models and appearances) uploaded so far
     std::size_t dressed = 0;  // appearances applied this frame
     std::size_t undressed = 0; // spawns drawn this frame still waiting for theirs (being built, or past the budget)
@@ -572,6 +574,12 @@ private:
     SceneLighting lighting_ = classic_full_bright();
     std::unique_ptr<FrameBuffers> lighting_buffers_; // SceneLighting and armor surfaces per frame (binding 1)
     std::vector<std::byte> lighting_data_; // only the used surface-table prefix is copied each frame
+    // Per record of this frame's surface table: its part is not drawn (an animated alpha under
+    // kActorSurfaceUnseenAlpha). Record 0 (the old path) is never hidden.
+    std::vector<std::uint8_t> surface_hidden_;
+    bool part_hidden(const Prepared& p, std::size_t part_index) const {
+        return p.surface_offset != 0 && surface_hidden_[p.surface_offset + part_index] != 0;
+    }
     bool surface_capacity_reported_ = false;
     std::unordered_map<const GpuModel*, std::uint32_t> surface_offsets_; // prepare()'s per-mesh tables, reused
     std::shared_ptr<const assets::CharacterLibrary> library_;

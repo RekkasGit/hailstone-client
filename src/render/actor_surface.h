@@ -62,6 +62,10 @@ inline bool actor_lava_surface(assets::EqgShader shader) {
 inline bool actor_takes_coverage(const assets::Material& m) {
     return !m.effect.coverage_map.empty() && !actor_lava_surface(m.eqg_shader);
 }
+// An animated part (an M2 batch) whose alpha is under this is not drawn this frame, in any pass: CM2Scene::Animate
+// @0x00821A20 skips such a batch.
+constexpr float kActorSurfaceUnseenAlpha = 0.0001f;
+
 // Table entries per frame in flight (48 bytes each, host-visible: 192 KiB). A drawn look with any surface takes one
 // entry per part, so this holds dozens of distinct armored looks a frame; past it a look keeps plain lighting.
 constexpr std::uint32_t kMaxActorSurfaces = 4096;

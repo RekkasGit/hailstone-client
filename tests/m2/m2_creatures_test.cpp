@@ -315,17 +315,17 @@ TEST_CASE("M2 creatures: a missing animation follows AnimationData's fallbacks, 
     CHECK(m2_choose_sequence(m, 146, 0, t)->last_resort);
 }
 
-TEST_CASE("M2 creatures: a batch whose alpha stays under the cut through the stand is left out") {
-    // As the DreadLord's bats and the fire elemental's spare bracers: drawn only at its death.
+TEST_CASE("M2 creatures: a part's alpha follows the clip played; a part no clip shows is left out") {
+    // As the DreadLord's bats and the fire elemental's spare bracers: hidden at the stand, shown at its death.
     TestCreature c = test_creature();
     CreatureConversion how;
     how.code = "M2C9";
     how.geosets = 0x2; // the body and variant 102
     how.skins = {"Creature\\Test\\TestSkin.blp", "", ""}; // 102's texture
-    // 102: its transparency weight 0 all through the stand, seen in the walk.
+    // 102: its transparency weight 0 all through the stand, fading in over the walk.
     c.model.texture_weights.resize(2);
     keyed(c.model.texture_weights[0], 2, 0, {0, 1000}, {0.0f, 0.00005f});
-    keyed(c.model.texture_weights[0], 2, 1, {0, 660}, {1.0f, 1.0f});
+    keyed(c.model.texture_weights[0], 2, 1, {0, 660}, {0.0f, 1.0f});
     c.model.transparency_lookup = {0, 1};
     c.skin.batches[2].texture_count = 1;
     c.skin.batches[2].transparency_combo = 0;
@@ -335,32 +335,47 @@ TEST_CASE("M2 creatures: a batch whose alpha stays under the cut through the sta
     CHECK(m2_batch_seen(c.model, c.skin.batches[0], 0));
     std::vector<std::string> notes;
     CharacterModel m = m2_creature_model(c.model, c.skin, test_animations(), how, &notes);
-    CHECK(m.parts.size() == 1);
-    CHECK(std::any_of(notes.begin(), notes.end(),
-                      [](const std::string& n) { return n.find("not seen at the stand") != n.npos; }));
-
-    // Seen for a moment of the stand: kept.
-    keyed(c.model.texture_weights[0], 2, 0, {0, 500, 1000}, {0.0f, 1.0f, 0.0f});
-    m = m2_creature_model(c.model, c.skin, test_animations(), how);
     REQUIRE(m.parts.size() == 2);
-    // Its material animation plays the stand: the pack's stand here is the walk, where the weight is 1 throughout.
-    auto stand_walk = how;
-    stand_walk.animations["STND"] = AnimationChoice{"Walk", 0};
-    const CharacterModel walking = m2_creature_model(c.model, c.skin, test_animations(), stand_walk);
-    REQUIRE(walking.parts.size() == 2);
-    const auto& animation = walking.materials[walking.parts[1].material].animation;
+    CHECK(notes.end() == std::find_if(notes.begin(), notes.end(), [](const std::string& n) {
+              return n.find("seen in none") != n.npos;
+          }));
+    // Its material animation plays the stand (every spawn's shared alpha: 0); the walk carries its own alpha.
+    const auto& animation = m.materials[m.parts[1].material].animation;
     REQUIRE(animation);
     glm::vec4 color(0.0f);
     glm::mat3 uv(1.0f);
-    animation->sample(250, color, uv); // the first sequence: 0.5
-    CHECK(color.a == doctest::Approx(1.0f));
+    animation->sample(500, color, uv);
+    CHECK(color.a < 0.0001f);
+    REQUIRE(m.clip("P01"));
+    CHECK(m.clip("P01")->part_alpha.empty()); // the stand's own: the shared alpha
+    const AnimationClip* walk = m.clip("L01");
+    REQUIRE(walk);
+    REQUIRE(walk->part_alpha.size() == 1); // the body's alpha is the stand's: not carried
+    const ClipPartAlpha& part = walk->part_alpha[0];
+    CHECK(part.animation == animation.get());
+    CHECK(part.alpha.size() == walk->frame_times_ms.size());
+    CHECK(clip_part_alpha(*walk, part, 0.0f, true) == doctest::Approx(0.0f));
+    CHECK(clip_part_alpha(*walk, part, 0.33f, true) == doctest::Approx(0.5f).epsilon(0.01));
+    CHECK(clip_part_alpha(*walk, part, 0.66f + 0.33f, true) == doctest::Approx(0.5f).epsilon(0.01)); // looped
+    CHECK(clip_part_alpha(*walk, part, 5.0f, false) == doctest::Approx(1.0f)); // a one-shot held at its end
+    // A clip that plays the walk for another tag shares it.
+    REQUIRE(m.clip("L02"));
+    CHECK(m.clip("L02")->part_alpha.size() == 1);
 
-    // A colour's alpha hides the body the same way.
+    // Unseen in every clip kept: left out.
+    keyed(c.model.texture_weights[0], 2, 1, {0, 660}, {0.0f, 0.0f});
+    notes.clear();
+    m = m2_creature_model(c.model, c.skin, test_animations(), how, &notes);
+    CHECK(m.parts.size() == 1);
+    CHECK(std::any_of(notes.begin(), notes.end(),
+                      [](const std::string& n) { return n.find("seen in none of its animations") != n.npos; }));
+
+    // A colour's alpha counts the same: the body unseen in both, left out too, which leaves nothing to draw.
     c.model.colors.resize(1);
     keyed(c.model.colors[0].alpha, 2, 0, {0}, {0.0f});
+    keyed(c.model.colors[0].alpha, 2, 1, {0}, {0.0f});
     c.skin.batches[0].color = 0;
-    m = m2_creature_model(c.model, c.skin, test_animations(), how);
-    CHECK(m.parts.size() == 1);
+    CHECK_THROWS(m2_creature_model(c.model, c.skin, test_animations(), how));
 }
 
 TEST_CASE("M2 creatures: the default animations name real tags; the creature tables give a row's look") {

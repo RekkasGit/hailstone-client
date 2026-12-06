@@ -1248,6 +1248,7 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
     stats_.instances = 0;
     stats_.draws = 0;
     stats_.unposed = 0;
+    stats_.own_surface_tables = 0;
     prepared_.assign(actors.size(), Prepared{});
     seen_view_.reset();
     // Upload new models first: that may add textures, and the descriptor
@@ -1338,35 +1339,59 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
     lighting_data_.resize(sizeof(SceneLighting) + sizeof(ActorSurface));
     const ActorSurface plain;
     std::memcpy(lighting_data_.data() + sizeof(SceneLighting), &plain, sizeof(plain));
+    surface_hidden_.assign(1, 0);
     std::unordered_map<const GpuModel*, std::uint32_t>& surface_offsets = surface_offsets_; // kept, cleared each frame
     surface_offsets.clear();
     std::size_t surfaces_used = 1;
-    for (auto& prepared : prepared_) {
-        if (!prepared.gpu) continue;
-        auto [entry, fresh] = surface_offsets.try_emplace(prepared.gpu, 0u);
-        if (fresh && std::any_of(prepared.gpu->parts.begin(), prepared.gpu->parts.end(),
-                                 [](const Part& part) { return part.native_surface; })) {
-            if (auto offset = actor_surface_range(surfaces_used, prepared.gpu->parts.size())) {
-                entry->second = *offset;
-                surfaces_used += prepared.gpu->parts.size();
-                const std::size_t start = lighting_data_.size();
-                lighting_data_.resize(sizeof(SceneLighting) + surfaces_used * sizeof(ActorSurface));
-                std::size_t at = start;
-                for (const auto& part : prepared.gpu->parts) {
-                    if (part.animation) {
-                        ActorSurface now = part.surface;
-                        animate_actor_surface(now, *part.animation, texture_time_ms_);
-                        std::memcpy(lighting_data_.data() + at, &now, sizeof(ActorSurface));
-                    } else {
-                        std::memcpy(lighting_data_.data() + at, &part.surface, sizeof(ActorSurface));
-                    }
-                    at += sizeof(ActorSurface);
-                }
-            } else if (!surface_capacity_reported_) {
+    // A table of `gpu`'s parts at the end of the frame's, its animated parts sampled (a spawn playing `clip` takes the
+    // clip's part alphas: AnimationClip::part_alpha). nullopt when it does not fit.
+    auto add_table = [&](const GpuModel& gpu, const ActorDraw* clip_of) -> std::optional<std::uint32_t> {
+        const auto offset = actor_surface_range(surfaces_used, gpu.parts.size());
+        if (!offset) {
+            if (!surface_capacity_reported_) {
                 log::warn("actor armor surface table full; further meshes use their base material lighting");
                 surface_capacity_reported_ = true;
             }
+            return std::nullopt;
         }
+        surfaces_used += gpu.parts.size();
+        std::size_t at = lighting_data_.size();
+        lighting_data_.resize(sizeof(SceneLighting) + surfaces_used * sizeof(ActorSurface));
+        surface_hidden_.resize(surfaces_used, 0);
+        for (std::size_t k = 0; k < gpu.parts.size(); ++k) {
+            const Part& part = gpu.parts[k];
+            ActorSurface now = part.surface;
+            if (part.animation) {
+                animate_actor_surface(now, *part.animation, texture_time_ms_);
+                if (clip_of)
+                    for (const assets::ClipPartAlpha& c : clip_of->clip->part_alpha)
+                        if (c.animation == part.animation.get())
+                            now.tint.a = assets::clip_part_alpha(*clip_of->clip, c, clip_of->time, clip_of->loop);
+                surface_hidden_[*offset + k] = now.tint.a < kActorSurfaceUnseenAlpha ? 1 : 0;
+            }
+            std::memcpy(lighting_data_.data() + at, &now, sizeof(ActorSurface));
+            at += sizeof(ActorSurface);
+        }
+        return offset;
+    };
+    for (std::size_t i = 0; i < prepared_.size(); ++i) {
+        Prepared& prepared = prepared_[i];
+        if (!prepared.gpu) continue;
+        const bool any_surface = std::any_of(prepared.gpu->parts.begin(), prepared.gpu->parts.end(),
+                                             [](const Part& part) { return part.native_surface; });
+        if (!any_surface) continue;
+        // A spawn whose clip changes its parts' alpha (an M2 creature dying, say) has a table of its own; the rest of
+        // a mesh's spawns share one.
+        const ActorDraw& a = actors[i];
+        if (a.clip && !a.clip->part_alpha.empty())
+            if (const auto offset = add_table(*prepared.gpu, &a)) {
+                prepared.surface_offset = *offset;
+                ++stats_.own_surface_tables;
+                continue;
+            }
+        auto [entry, fresh] = surface_offsets.try_emplace(prepared.gpu, 0u);
+        if (fresh)
+            if (const auto offset = add_table(*prepared.gpu, nullptr)) entry->second = *offset;
         prepared.surface_offset = entry->second;
     }
     if (!defer_lighting) upload_lighting(frame);
@@ -1400,8 +1425,9 @@ void ActorRenderer::draw_shadow(const FrameInfo& frame, std::uint32_t cascade) {
         if (!p.gpu || (shadow_reach_ > 0.0f && glm::length(p.center - shadow_from_) - p.radius > shadow_reach_)) continue;
         if (!box_in_frustum(frustum, sphere_box(p.center, p.radius))) continue;
         bool bound = false;
-        for (const auto& part : p.gpu->parts) {
-            if (part.pass != Pass::Opaque) continue;
+        for (std::size_t part_index = 0; part_index < p.gpu->parts.size(); ++part_index) {
+            const Part& part = p.gpu->parts[part_index];
+            if (part.pass != Pass::Opaque || part_hidden(p, part_index)) continue;
             if (!bound) {
                 VkDeviceSize offset = 0;
                 vkCmdBindVertexBuffers(cmd, 0, 1, &p.gpu->vertices.buffer, &offset);
@@ -1445,8 +1471,9 @@ void ActorRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& l
         glm::vec3 r(p.radius);
         if (!box_reaches_face(light, face, p.center - r, p.center + r)) continue;
         bool bound = false;
-        for (const auto& part : p.gpu->parts) {
-            if (part.pass != Pass::Opaque) continue;
+        for (std::size_t part_index = 0; part_index < p.gpu->parts.size(); ++part_index) {
+            const Part& part = p.gpu->parts[part_index];
+            if (part.pass != Pass::Opaque || part_hidden(p, part_index)) continue;
             if (!bound) {
                 VkDeviceSize offset = 0;
                 vkCmdBindVertexBuffers(cmd, 0, 1, &p.gpu->vertices.buffer, &offset);
@@ -1494,6 +1521,7 @@ void ActorRenderer::record(const FrameInfo& frame, const glm::mat4& view_proj, c
             bool any = false;
             for (std::size_t part_index = first_part; part_index < end_part; ++part_index) {
                 const auto& part = p.gpu->parts[part_index];
+                if (part_hidden(p, part_index)) continue;
                 if (!bound_set) {
                     VkDescriptorSet sets[2] = {frame_set(frame), vk_.shadow_set()};
                     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
@@ -1569,8 +1597,9 @@ void ActorRenderer::draw_silhouette(const FrameInfo& frame, const glm::mat4& vie
         pc.bone_offset = p.bone_offset;
         vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
         // The body's opaque parts only: blended and additive ones (hair cards, glows) would outline their quads.
-        for (const auto& part : p.gpu->parts) {
-            if (part.pass != Pass::Opaque) continue;
+        for (std::size_t part_index = 0; part_index < p.gpu->parts.size(); ++part_index) {
+            const Part& part = p.gpu->parts[part_index];
+            if (part.pass != Pass::Opaque || part_hidden(p, part_index)) continue;
             vkCmdDrawIndexed(cmd, part.index_count, 1, part.first_index, 0, 0);
             ++stats_.draws;
         }

@@ -364,6 +364,8 @@ bool m2_has_item_effects(const M2Model& model, const M2Skin& skin);
 // when the batch has no colour, transparency or texture transform track.
 std::shared_ptr<const MaterialAnimation> m2_batch_animation(std::shared_ptr<const M2Model> model,
                                                             const M2Skin::Batch& batch, std::size_t sequence = 0);
+// The batch an animation m2_batch_animation made is of, or null for any other animation.
+const M2Skin::Batch* m2_animation_batch(const MaterialAnimation& animation);
 
 
 // The static mesh of `model` with `skin`, in the model's own frame (x forward, y left, z up: the zone's handedness, so
