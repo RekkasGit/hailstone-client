@@ -65,6 +65,9 @@ inline bool actor_takes_coverage(const assets::Material& m) {
 // An animated part (an M2 batch) whose alpha is under this is not drawn this frame, in any pass: CM2Scene::Animate
 // @0x00821A20 skips such a batch.
 constexpr float kActorSurfaceUnseenAlpha = 0.0001f;
+// An animated opaque part whose alpha is under this is drawn blended, in the blended pass: CM2Scene::Animate puts a
+// batch below it with the transparent ones, and their passes blend an opaque material by its alpha (s_blendModes).
+constexpr float kActorSurfaceFadedAlpha = 0.99999f;
 
 // Table entries per frame in flight (48 bytes each, host-visible: 192 KiB). A drawn look with any surface takes one
 // entry per part, so this holds dozens of distinct armored looks a frame; past it a look keeps plain lighting.

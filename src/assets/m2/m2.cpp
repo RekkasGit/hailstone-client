@@ -841,14 +841,10 @@ glm::vec3 unit_or_zero(const glm::vec3& v) {
     return len > 0.0f ? v / len : v; // NormalizeSafe
 }
 
-// Bone `bone` (model space) of a billboard `kind` turned to the camera (CM2Model::AnimateMT's bone pass, flags
-// 0x78), in the camera's frame as the client poses it: `view` takes model space there (x right, y up, z ahead).
-// Its axes there are set, then scaled by its own size, and it is moved so its pivot stays where it was. Spherical
-// (8): its own turn `local` with its x towards the eye, y to the right, z up. About an axis (16 x, 32 y, 64 z): that
-// axis kept, the next one level across the view and the third square to both. Another mix of the flags is left as
-// it is (Hailstone's; the client turns none of them and scales it a second time).
-glm::mat4 billboarded(const glm::mat4& bone, const glm::mat3& local, std::uint32_t kind, const glm::vec3& pivot,
-                      const glm::mat3& view) {
+} // namespace
+
+glm::mat4 m2_billboarded(const glm::mat4& bone, const glm::mat3& local, std::uint32_t kind, const glm::vec3& pivot,
+                         const glm::mat3& view) {
     const glm::vec3 scale(glm::length(glm::vec3(bone[0])), glm::length(glm::vec3(bone[1])),
                           glm::length(glm::vec3(bone[2])));
     const glm::vec3 at = glm::vec3(bone * glm::vec4(pivot, 1.0f));
@@ -886,8 +882,6 @@ glm::mat4 billboarded(const glm::mat4& bone, const glm::mat3& local, std::uint32
     out[3] = glm::vec4(at - glm::mat3(out) * pivot, 1.0f);
     return out;
 }
-
-} // namespace
 
 glm::mat3 m2_camera_frame(const glm::mat4& camera_view, const glm::mat4& placed) {
     // The camera's right, up and ahead in the world: the view matrix's rows (ahead is its -z).
@@ -939,7 +933,7 @@ void m2_pose(const M2Model& model, std::size_t sequence, std::uint32_t time, std
             if (b.parent >= 0 && static_cast<std::size_t>(b.parent) < n)
                 local = out[static_cast<std::size_t>(b.parent)] * local;
             if (const std::uint32_t kind = b.flags & 0x78; kind && view)
-                local = billboarded(local, glm::mat3_cast(r), kind, b.pivot, *view);
+                local = m2_billboarded(local, glm::mat3_cast(r), kind, b.pivot, *view);
             out[i] = local;
         }
         return;
@@ -969,7 +963,7 @@ void m2_pose(const M2Model& model, std::size_t sequence, std::uint32_t time, std
                 if (state[p] == 2) local = out[p] * local; // a parent loop: the bone is taken as a root
             }
             if (const std::uint32_t kind = b.flags & 0x78; kind && view)
-                local = billboarded(local, glm::mat3_cast(r), kind, b.pivot, *view);
+                local = m2_billboarded(local, glm::mat3_cast(r), kind, b.pivot, *view);
             out[i] = local;
             state[i] = 2;
         }

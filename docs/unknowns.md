@@ -1891,10 +1891,6 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - Unknown: how the reference client splits an M2 body to attack over a run.
   - Now: every bone is in EQ's upper group, so a one-shot plays on the whole body and the legs stop under an attack.
   - Settle: the reference client's bone split; then the bones below the spine's key bone in the lower group.
-- **An M2 creature's global sequences and billboard bones.** `player` (`assets/m2/m2_creatures.cpp`)
-  - Unknown: nothing; not drawn yet. A track on a global sequence follows the clip's time, and billboard bones are not
-    turned to the camera: the converted model has no per-frame M2 pose.
-  - Settle: a posed path in the renderer for such bones, if a creature needs it.
 - **An M2 creature's particles and ribbons.** `player` (`game/m2_effects.cpp` make_m2_spawn_effect,
   `app/actor_glows.cpp`)
   - Unknown: nothing; not done yet. The reference client animates an emitter's tracks on the sequence the model plays,
@@ -1914,11 +1910,9 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
     - the colour and the texture motion, which play the stand's keys on the scene's clock for every spawn;
     - the blend into a new clip (the new clip's alpha holds from its first frame) and an upper-body clip over the
       legs (the whole body's clip gives the alpha, as `M2AnimateTrack` reads the root bone's);
-    - the fade of an opaque part: it shows whole until its alpha is under the cut;
     - a frame whose surface table (`kMaxActorSurfaces`) is full: a spawn past it shares its mesh's records, the
       stand's alpha.
-  - Settle: the fade first (the blended pass while an opaque part fades, both passes, or a dithered fade), then the
-    colour and texture motion per clip as the alpha is. Measure the frame time of a crowd of dying creatures
+  - Settle: the colour and texture motion per clip as the alpha is. Measure the frame time of a crowd of dying creatures
     (`ActorRenderStats::own_surface_tables` counts the spawns with records of their own).
 - **EQ's items in an M2 creature's hands.** `player` (`assets/m2/m2_creatures.cpp`)
   - Unknown: how an EQ item, made for EQ's grip bones, should turn in an M2 hand (attachments 1, 2 and 0 have a place

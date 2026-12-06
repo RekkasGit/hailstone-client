@@ -6,6 +6,7 @@
 
 #include <glm/gtc/quaternion.hpp>
 
+#include "assets/m2/m2_creatures.h"
 #include "game/anim_layers.h"
 #include "game/mechanics/anim_select.h"
 
@@ -321,7 +322,10 @@ void pose_actor(const assets::CharacterModel& model, const PoseInput& in, std::v
         for (std::size_t b = 0; b < local.size() && b < upper.size() && b < groups.size(); ++b)
             if (groups[b] == game::kUpperBones) local[b] = upper[b];
     }
-    model.compose(local, world);
+    if (!model.live_bones.empty())
+        assets::m2_creature_compose(model, local, in.global_ms, in.view ? &*in.view : nullptr, world);
+    else
+        model.compose(local, world);
 }
 
 std::vector<std::string> describe_pose(const assets::CharacterModel& model, const PoseInput& in) {

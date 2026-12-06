@@ -68,8 +68,8 @@ creature. What the reference client reads for one (DB/Rec/*Rec.h's layouts):
   own, sharing the M2 file and its clips (their keys are shared on copy).
 - **Not at first:** a creature's own particle emitters and ribbons (an elemental's flames, a wisp's glow). They follow
   the creature's animated bones, which the glow path (it poses its own copy) does not; next, a glow posed by the
-  creature's clip and time. Global sequences (a track on its own clock) follow the playing clip's, and billboard bones
-  are not turned (docs/unknowns.md rows).
+  creature's clip and time. Global sequences and billboard bones are posed after the clip (docs/m2-models.md "Global
+  sequences and billboards").
 - **Kept EQ's:** sounds, collision, and mount riders (a rider needs the mount's point; M2 mounts have one for later).
 
 ## New races
@@ -277,8 +277,8 @@ posing on the workers, culling, shadows, picking, spell points, the nameplate bo
 - **The hook,** `assets/actor_model_hooks.h` as `item_model_hooks.h`: for a race, gender and texture, a
   `CharacterModel` or none. The M2 extension answers it; the client names no M2.
 
-Lost by converting: global sequences and billboard bones (see "Creature models"). A separate path in the renderer,
-posed by the hook each frame, would keep them, at the cost of everything above done again; not for creatures.
+Kept after converting: global sequences and billboard bones, as the model's live bones, posed after its clip (see
+"Creature models").
 
 Cost:
 
@@ -308,7 +308,6 @@ Each becomes a docs/unknowns.md row when its phase is built:
 - EQ clips with no M2 counterpart (climb, the swimming attack, some socials): `AnimationData`'s fallback meanwhile.
 - Races with no counterpart (Drakkin, Froglok, Vah Shir, Iksar): a creature model the pack picks, or EQ's own model.
 - The size rule for creatures (times 3), until checked against EQ's models.
-- A creature's own emitters, global sequences and billboard bones, not drawn at first.
 - What a stock RoF2 client names a race `dbstr_us.txt` has no row for (Hailstone: "Race <n>").
 - Whether every EQEmu path takes a new race: pets, `#race`, illusion spells (only the spawn's `model` and `#feature
   race` are checked).

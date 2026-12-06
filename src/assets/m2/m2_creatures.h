@@ -148,11 +148,18 @@ std::string creature_code(std::int32_t display, float scale);
 // classic codes as aliases (eqg_character::classic_aliases) and each its M2 sequence (AnimationClip::source_sequence),
 // its emitters and ribbons as a glow of the model when `how.file` names it, and still bones at the attachments EQ
 // looks for: ARMR_WEAP (1), ARML_WEAP (2), ARML_SHLD (0), HEAD_NAME (18, the nameplate), and the spell points (20
-// head, 34 chest, 19 base, 21 and 22 the hands, 17 the mouth). Global sequences follow the clip's time; billboard
-// bones are not turned. A walk's or run's clip keeps its move speed (AnimationClip::move_speed). Throws
+// head, 34 chest, 19 base, 21 and 22 the hands, 17 the mouth). Bones on global sequences and billboards are its
+// live bones (m2_creature_compose). A walk's or run's clip keeps its move speed (AnimationClip::move_speed). Throws
 // std::runtime_error with the reason when nothing of it can be drawn. `notes` gets what was left out.
 CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const AnimationTable& animations,
                                  const CreatureConversion& how, std::vector<std::string>* notes = nullptr);
+
+// A converted model's pose (CharacterModel::live_bones): `local`, a clip's poses, with each bone on a global
+// sequence taking that loop's values at `global_ms` (the scene's clock, as CM2Model keeps global sequences), composed
+// into model-space `world` with each billboard turned to `view` (m2_camera_frame of the camera and the actor's
+// placement; null: not turned), its children with it. A model without live bones poses as CharacterModel::compose.
+void m2_creature_compose(const CharacterModel& model, std::span<BonePose> local, std::uint32_t global_ms,
+                         const glm::mat3* view, std::vector<glm::mat4>& world);
 
 // A [race <n>] block of eq_race_model_overrides.txt.
 struct EqRaceModelOverride {

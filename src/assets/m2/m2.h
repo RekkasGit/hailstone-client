@@ -323,6 +323,14 @@ std::vector<glm::mat4> m2_pose(const M2Model& model, std::size_t sequence, std::
 // room. When each bone's parent comes before it, as the files keep them, the bones are made in their order.
 void m2_pose(const M2Model& model, std::size_t sequence, std::uint32_t time, std::uint32_t global_time,
              const glm::mat3* view, std::vector<glm::mat4>& out);
+// Bone `bone` (model space) of a billboard `kind` turned to the camera (CM2Model::AnimateMT's bone pass, flags
+// 0x78), in the camera's frame as the client poses it: `view` takes model space there (x right, y up, z ahead).
+// Its axes there are set, then scaled by its own size, and it is moved so its pivot stays where it was. Spherical
+// (8): its own turn `local` with its x towards the eye, y to the right, z up. About an axis (16 x, 32 y, 64 z): that
+// axis kept, the next one level across the view and the third square to both. Another mix of the flags is left as
+// it is (Hailstone's; the client turns none of them and scales it a second time).
+glm::mat4 m2_billboarded(const glm::mat4& bone, const glm::mat3& local, std::uint32_t kind, const glm::vec3& pivot,
+                         const glm::mat3& view);
 // Whether no bone of `model` moves: none is a billboard, and no track has more than one key in a sequence
 // (m2_posed_batch's test). Its pose is then the same at any time and from any view.
 bool m2_still(const M2Model& model);

@@ -294,9 +294,13 @@ creaturedisplay = 1234
   - A part under 0.0001 is not drawn in any pass, shadows included. The DreadLord's bats and the fire elemental's
     falling bracers show at their deaths; its arm bracers vanish as they fall.
   - A part seen in none of the clips the conversion keeps is left out of the mesh.
+  - An opaque part whose alpha is under 1 (0.99999) is drawn in the blended pass, blended by its alpha, ahead of the
+    blended parts, as the reference client sorts it with its transparent batches (`CM2Scene::Animate`) and blends an
+    opaque material there (`s_blendModes`): a fire elemental's body fades out as it dies. An alpha-keyed part's cut is
+    times its alpha (`CM2SceneRender::SetupMaterial` @0x0081FE90), so it keeps its shape while it fades. Shadows take
+    such a part whole until it is under 0.0001.
   - What is not done is in docs/unknowns.md ("An M2 creature's parts seen in one animation"): the colour and the
-    texture motion still play the stand's keys, the clip blend and the upper body's own clip are not followed, and
-    an opaque part fading in or out shows whole until it is under the cut.
+    texture motion still play the stand's keys, and the clip blend and the upper body's own clip are not followed.
   - Spell effects (EQ's, M2 spell looks, particles at the spell points) are not affected.
 - **The model** is converted, when first drawn, into the character model EQG models are (`assets/m2/m2_creatures.h`):
   its vertices in bind space with their four weights, each bone posed about its pivot, its clips sampled every 33 ms.
@@ -329,8 +333,14 @@ creaturedisplay = 1234
   per race) is made for the step of EQ's models, so it plays only the clips without a move speed: a stand, a jump,
   a walk that fell back to another animation. The reference client also starts a run at the walk's phase (and back);
   here EQ's cross-fade blends the two.
-- **Not yet:** global sequences on their own clocks (they follow the clip's time) and billboard bones (not turned), and
-  blends between M2 sequences (EQ's cross-fades play; an emitter's tracks follow the new clip at once).
+- **Global sequences and billboards.** A bone whose translation, rotation or scale runs on a global sequence, and a
+  billboard bone (flags 0x78), are the model's live bones (`CharacterModel::live_bones`). After the clip is sampled
+  and blended, each global channel takes its loop's value on the scene's clock (the clock the parts' own global
+  sequences keep), sampled every 33 ms over the loop; then the bones are composed parents first, each billboard
+  turned to face the camera as `m2_pose` turns it (`CM2Model::AnimateMT`'s bone pass), its children with it
+  (`assets::m2_creature_compose`). Wings that beat, tails and flames that sway on their own, and the flat sprites of
+  wraiths and elementals stay right whatever the clip. The model and item viewers draw them unturned, on clock 0.
+- **Not yet:** blends between M2 sequences (EQ's cross-fades play; an emitter's tracks follow the new clip at once).
 
 | EQ tags | Animation |
 |---|---|

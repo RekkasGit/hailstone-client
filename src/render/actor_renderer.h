@@ -78,6 +78,10 @@ struct ActorDraw {
     bool attached = false;
     glm::mat4 parent{1.0f};
     float alpha = 1.0f; // actor visibility supplied by its owner, independent of material opacity
+    // An M2 creature's live bones (assets::LiveBone): the scene's clock its global sequences keep, and the camera's
+    // view (the world to the eye) its billboards face; unset, they are not turned.
+    std::uint32_t global_ms = 0;
+    std::optional<glm::mat4> camera_view;
     // Who this is from frame to frame (a spawn's id + 1), for its motion under the temporal upscaler: its bones a frame
     // ago are drawn beside this frame's (ActorRenderer::prepare). 0: none kept, it moves with the camera only.
     std::uint64_t motion_key = 0;
@@ -204,6 +208,8 @@ public:
     }
     // The view the frame's scene is drawn with, and whether shadows can take spawns this frame: prepare poses only
     // the instances that can show (actor_needs_pose). Until it is set, every instance is posed (the viewers).
+    // The camera's view matrix (the world to the eye) an M2 creature's billboard bones face (ActorDraw::camera_view).
+    void set_camera_view(const glm::mat4& view) { camera_view_ = view; }
     void set_pose_view(const glm::mat4& view_proj, bool shadows) {
         pose_view_ = frustum_from(view_proj);
         pose_shadows_ = shadows;
@@ -303,14 +309,22 @@ public:
         return offsets;
     }
     // The parts drawn in `pass` (0 opaque, 1 blended, 2 additive): a faded actor draws its opaque parts in the
-    // blended pass, ahead of its blended ones and in the same order, and none in the opaque pass.
+    // blended pass, ahead of its blended ones and in the same order, and none in the opaque pass. `fading_parts`, an
+    // actor some of whose opaque parts may fade (a surface table of animated parts): the blended pass runs over its
+    // opaque parts too, for part_in_pass to pick them.
     static std::pair<std::size_t, std::size_t> pass_part_range(const std::array<std::size_t, 4>& offsets, int pass,
-                                                               bool faded) {
+                                                               bool faded, bool fading_parts = false) {
         const auto p = static_cast<std::size_t>(pass);
         std::size_t first = offsets[p], end = offsets[p + 1];
         if (faded && pass == 0) end = first;
-        if (faded && pass == 1) first = 0;
+        if ((faded || fading_parts) && pass == 1) first = 0;
         return {first, end};
+    }
+    // Whether a part in pass_part_range's range for `pass` is drawn there: an opaque part fading on its own
+    // (`part_faded`: an M2 batch's alpha under kActorSurfaceFadedAlpha) in the blended pass alone, ahead of the
+    // blended parts as a faded actor's opaque parts are; any other in its range.
+    static bool part_in_pass(int pass, bool opaque_part, bool actor_faded, bool part_faded) {
+        return actor_faded || !opaque_part || part_faded == (pass != 0);
     }
     // The pose prepare_spawns keeps for a spawn it does not draw (render_attempt_transform's `undrawn`): its own
     // render pose, seated on its mount when the mount was drawn this attempt (`drawn`). False, leaving `world` alone,
@@ -583,6 +597,11 @@ private:
     bool part_hidden(const Prepared& p, std::size_t part_index) const {
         return p.surface_offset != 0 && surface_hidden_[p.surface_offset + part_index] != 0;
     }
+    // Per record: an opaque part whose animated alpha is under kActorSurfaceFadedAlpha, drawn in the blended pass.
+    std::vector<std::uint8_t> surface_faded_;
+    bool part_faded(const Prepared& p, std::size_t part_index) const {
+        return p.surface_offset != 0 && surface_faded_[p.surface_offset + part_index] != 0;
+    }
     bool surface_capacity_reported_ = false;
     std::unordered_map<const GpuModel*, std::uint32_t> surface_offsets_; // prepare()'s per-mesh tables, reused
     std::shared_ptr<const assets::CharacterLibrary> library_;
@@ -621,6 +640,7 @@ private:
     PlayerMotion player_motion_;
     std::uint32_t now_ms_ = 0; // the display clock
     std::uint64_t texture_time_ms_ = 0;
+    std::optional<glm::mat4> camera_view_; // set_camera_view's
     double clock_ = 0.0;
     std::minstd_rand rng_{0x5eed};
 

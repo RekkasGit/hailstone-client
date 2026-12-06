@@ -9,6 +9,7 @@
 // both, an OP_Animation action on both or on the upper body alone.
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -93,6 +94,10 @@ struct PoseInput {
     bool upper_previous_loop = true;
     float upper_blend = 1.0f;
     const std::vector<std::uint8_t>* bone_groups = nullptr; // per bone (game/anim_layers.h)
+    // An M2 creature's live bones (assets::m2_creature_compose): the scene's clock, and the camera's frame in model
+    // space its billboards face (none: not turned).
+    std::uint32_t global_ms = 0;
+    std::optional<glm::mat3> view;
 };
 // The actor's bone matrices: the lower group's clip, the upper group's own when `upper_clip` is set, each
 // cross-faded from its previous clip by the linear weight. A played-out one-shot holds its last frame; only a

@@ -12,6 +12,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "assets/actor_model_hooks.h"
+#include "assets/m2/m2.h"
 #include "assets/mesh_tangents.h"
 #include "assets/texture.h"
 #include "core/frame_sections.h"
@@ -891,6 +892,9 @@ PoseInput ActorRenderer::pose_input(const ActorDraw& a) {
     in.upper_previous_loop = a.upper_previous_loop;
     in.upper_blend = a.upper_blend;
     in.bone_groups = a.bone_groups;
+    in.global_ms = a.global_ms;
+    if (a.camera_view && a.model && !a.model->live_bones.empty())
+        in.view = assets::m2_camera_frame(*a.camera_view, instance_matrix(a));
     return in;
 }
 
@@ -1351,6 +1355,7 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
     const ActorSurface plain;
     std::memcpy(lighting_data_.data() + sizeof(SceneLighting), &plain, sizeof(plain));
     surface_hidden_.assign(1, 0);
+    surface_faded_.assign(1, 0);
     std::unordered_map<const GpuModel*, std::uint32_t>& surface_offsets = surface_offsets_; // kept, cleared each frame
     surface_offsets.clear();
     std::size_t surfaces_used = 1;
@@ -1369,6 +1374,7 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
         std::size_t at = lighting_data_.size();
         lighting_data_.resize(sizeof(SceneLighting) + surfaces_used * sizeof(ActorSurface));
         surface_hidden_.resize(surfaces_used, 0);
+        surface_faded_.resize(surfaces_used, 0);
         for (std::size_t k = 0; k < gpu.parts.size(); ++k) {
             const Part& part = gpu.parts[k];
             ActorSurface now = part.surface;
@@ -1379,6 +1385,7 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
                         if (c.animation == part.animation.get())
                             now.tint.a = assets::clip_part_alpha(*clip_of->clip, c, clip_of->time, clip_of->loop);
                 surface_hidden_[*offset + k] = now.tint.a < kActorSurfaceUnseenAlpha ? 1 : 0;
+                surface_faded_[*offset + k] = part.pass == Pass::Opaque && now.tint.a < kActorSurfaceFadedAlpha ? 1 : 0;
             }
             std::memcpy(lighting_data_.data() + at, &now, sizeof(ActorSurface));
             at += sizeof(ActorSurface);
@@ -1528,11 +1535,14 @@ void ActorRenderer::record(const FrameInfo& frame, const glm::mat4& view_proj, c
             if (!seen_[i]) continue;
             const Prepared& p = prepared_[i];
             static_assert(static_cast<int>(Pass::Opaque) == 0 && static_cast<int>(Pass::Blended) == 1);
-            const auto [first_part, end_part] = pass_part_range(p.gpu->pass_offsets, pass, p.alpha < 1.0f);
+            const bool faded = p.alpha < 1.0f;
+            const auto [first_part, end_part] =
+                pass_part_range(p.gpu->pass_offsets, pass, faded, p.surface_offset != 0);
             bool any = false;
             for (std::size_t part_index = first_part; part_index < end_part; ++part_index) {
                 const auto& part = p.gpu->parts[part_index];
                 if (part_hidden(p, part_index)) continue;
+                if (!part_in_pass(pass, part.pass == Pass::Opaque, faded, part_faded(p, part_index))) continue;
                 if (!bound_set) {
                     VkDescriptorSet sets[2] = {frame_set(frame), vk_.shadow_set()};
                     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
@@ -2021,6 +2031,8 @@ void ActorRenderer::prepare_spawns(const FrameInfo& frame, const glm::vec3& came
             auto md = last_draws_.find(s.mount_id);
             if (md != last_draws_.end()) seat_rider(md->second, a, world.height_tables.get());
         }
+        a.global_ms = static_cast<std::uint32_t>(texture_time_ms_);
+        a.camera_view = camera_view_;
         a.motion_key = std::uint64_t{id} + 1;
         spawn_draws_.push_back(a);
         prepared_ids_.push_back(id);

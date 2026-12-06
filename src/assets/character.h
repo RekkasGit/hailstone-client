@@ -300,6 +300,23 @@ struct MeshEmitter {
     std::uint32_t cloud_animation_node = 0;
 };
 
+// An M2 creature's bone that moves apart from its clip (assets/m2/m2_creatures.h): its translation, rotation or
+// scale on a global sequence, a loop of its own clock (the scene's, not the clip's), sampled every step_ms over the
+// loop; and whether it is a billboard, turned to face the camera. m2_creature_compose poses it.
+struct LiveBone {
+    template <class T>
+    struct Loop {
+        std::uint32_t loop_ms = 0, step_ms = 0;
+        std::vector<T> values; // empty: the clip's
+    };
+    std::uint32_t bone = 0;
+    std::uint32_t billboard = 0; // the M2 bone's flags 0x78: 8 spherical, 16, 32, 64 about x, y, z; 0 none
+    glm::vec3 pivot{0.0f};       // in the model's units
+    Loop<glm::vec3> translation; // the M2 track's value, in the model's units
+    Loop<glm::quat> rotation;
+    Loop<glm::vec3> scale;
+};
+
 // A held item's glow (assets/item_model_hooks.h ItemGlow, an extension's): a model played over and over, hanging from
 // `bone` (the bone the item is held by; its frame is the item's own space) through `local`.
 struct MeshGlow {
@@ -421,6 +438,9 @@ struct CharacterModel {
     // An extension's glows on the model itself (an M2 creature's own emitters: MeshGlow::spawn_bones), put in every
     // mesh made of it, before its held items' own.
     std::vector<MeshGlow> glows;
+    // An M2 creature's bones on global sequences or billboards, by bone (m2_creature_compose); empty for every other
+    // model.
+    std::vector<LiveBone> live_bones;
     MeshSerial serial; // tells this model from one later made at its address (SpellPoints keys by it)
 
     const AnimationClip* clip(std::string_view code) const;

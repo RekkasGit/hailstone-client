@@ -140,6 +140,47 @@ BonePose bone_pose(const M2Model& model, const M2Bone& b, std::size_t sequence, 
     return p;
 }
 
+// A live bone's loop (LiveBone::Loop): `track` sampled over its global sequence's loop, each value through
+// `convert`. False, leaving `out` empty, for a track not on a global sequence or one that does not move in it.
+constexpr std::uint32_t kLiveStepMs = 33, kMaxLiveSamples = 2048;
+template <class T, class Convert>
+bool global_loop(const M2Model& model, const M2Track<T>& track, T rest, LiveBone::Loop<T>& out, Convert convert) {
+    if (track.global_sequence < 0 || static_cast<std::size_t>(track.global_sequence) >= model.global_loops.size())
+        return false;
+    const bool moves = std::any_of(track.sequences.begin(), track.sequences.end(), [](const auto& k) {
+        return k.loaded && k.times.size() > 1;
+    });
+    const std::uint32_t loop = model.global_loops[static_cast<std::size_t>(track.global_sequence)];
+    if (!moves || loop == 0) return false;
+    out.loop_ms = loop;
+    out.step_ms = std::max(kLiveStepMs, (loop + kMaxLiveSamples - 1) / kMaxLiveSamples);
+    for (std::uint32_t ms = 0; ms < loop; ms += out.step_ms)
+        out.values.push_back(convert(m2_sample(track, model, 0, 0, ms, rest)));
+    return true;
+}
+
+// A live bone's loop at `ms` of the scene's clock: between its two samples around it, the last running to the first.
+glm::vec3 mix_value(const glm::vec3& a, const glm::vec3& b, float f) { return glm::mix(a, b, f); }
+glm::quat mix_value(const glm::quat& a, const glm::quat& b, float f) { return glm::normalize(glm::slerp(a, b, f)); }
+template <class T>
+T loop_value(const LiveBone::Loop<T>& loop, std::uint32_t ms) {
+    const std::uint32_t at = ms % loop.loop_ms;
+    const std::size_t i = std::min<std::size_t>(at / loop.step_ms, loop.values.size() - 1);
+    const std::uint32_t from = static_cast<std::uint32_t>(i) * loop.step_ms;
+    const std::uint32_t span = std::min(loop.step_ms, loop.loop_ms - from);
+    const float f = span ? static_cast<float>(at - from) / static_cast<float>(span) : 0.0f;
+    return mix_value(loop.values[i], loop.values[(i + 1) % loop.values.size()], std::clamp(f, 0.0f, 1.0f));
+}
+
+glm::mat4 pose_matrix(const BonePose& p) {
+    glm::mat4 m = glm::mat4_cast(p.rotation);
+    m[0] *= p.scale.x;
+    m[1] *= p.scale.y;
+    m[2] *= p.scale.z;
+    m[3] = glm::vec4(p.translation, 1.0f);
+    return m;
+}
+
 // The bones' parents, with a parent past the list, the bone itself, or one closing a loop made a root; and the order
 // parents first.
 void bone_tree(const M2Model& model, std::vector<std::int32_t>& parents, std::vector<std::uint32_t>& order) {
@@ -612,6 +653,23 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
         m.clips.emplace(name, std::move(a));
     }
     m.clips.emplace("", std::move(rest));
+    // Bones that move apart from the clip: on a global sequence's clock, or turned to the camera.
+    for (std::size_t i = 0; i < n; ++i) {
+        const M2Bone& b = model.bones[i];
+        LiveBone live;
+        live.bone = static_cast<std::uint32_t>(i);
+        live.billboard = b.flags & 0x78;
+        live.pivot = b.pivot * k;
+        bool any = live.billboard != 0;
+        any |= global_loop(model, b.translation, glm::vec3(0.0f), live.translation,
+                           [k](const glm::vec3& t) { return t * k; });
+        any |= global_loop(model, b.rotation, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), live.rotation, [](glm::quat r) {
+            const float len = glm::length(r);
+            return std::isfinite(len) && len > 0.0f ? r / len : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        });
+        any |= global_loop(model, b.scale, glm::vec3(1.0f), live.scale, [](const glm::vec3& s) { return s; });
+        if (any) m.live_bones.push_back(std::move(live));
+    }
     // Its own particle emitters and ribbons, run on the spawn's bones (app::ActorGlows, game/m2_effects.h).
     if (!how.file.empty() && (!model.particle_emitters.empty() || !model.ribbons.empty())) {
         MeshGlow glow;
@@ -631,6 +689,37 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
     m.bounds_max = hi;
     m.compact_animations();
     return m;
+}
+
+void m2_creature_compose(const CharacterModel& model, std::span<BonePose> local, std::uint32_t global_ms,
+                         const glm::mat3* view, std::vector<glm::mat4>& world) {
+    // A global sequence's channels over the clip's: the clip's own translation is taken back out of its pose
+    // (T = pivot + t - R(S pivot)), and the pose made again with the loop's values.
+    for (const LiveBone& live : model.live_bones) {
+        if (live.bone >= local.size()) continue;
+        if (live.translation.values.empty() && live.rotation.values.empty() && live.scale.values.empty()) continue;
+        BonePose& p = local[live.bone];
+        glm::vec3 t = p.translation - live.pivot + p.rotation * (p.scale * live.pivot);
+        if (!live.translation.values.empty()) t = loop_value(live.translation, global_ms);
+        if (!live.rotation.values.empty()) p.rotation = loop_value(live.rotation, global_ms);
+        if (!live.scale.values.empty()) p.scale = loop_value(live.scale, global_ms);
+        p.translation = live.pivot + t - p.rotation * (p.scale * live.pivot);
+    }
+    // Composed parents first, a billboard turned once its parent is placed, so its children follow it (m2_pose).
+    world.assign(model.parents.size(), glm::mat4(1.0f));
+    for (const std::uint32_t b : model.order) {
+        if (b >= world.size()) continue;
+        const glm::mat4 m = b < local.size() ? pose_matrix(local[b]) : glm::mat4(1.0f);
+        const std::int32_t parent = model.parents[b];
+        glm::mat4 w = parent < 0 ? m : world[static_cast<std::size_t>(parent)] * m;
+        if (view && b < local.size()) {
+            const auto it = std::lower_bound(model.live_bones.begin(), model.live_bones.end(), b,
+                                             [](const LiveBone& l, std::uint32_t bone) { return l.bone < bone; });
+            if (it != model.live_bones.end() && it->bone == b && it->billboard)
+                w = m2_billboarded(w, glm::mat3_cast(local[b].rotation), it->billboard, it->pivot, *view);
+        }
+        world[b] = w;
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

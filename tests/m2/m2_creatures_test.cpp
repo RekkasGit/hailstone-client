@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <glm/gtc/constants.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include "assets/actor_model_hooks.h"
 #include "assets/character.h"
@@ -288,6 +289,62 @@ TEST_CASE("M2 creatures: each clip names its M2 sequence; a model's emitters and
     CHECK(clip_source_time_ms(clip, 1.25f, false) == 1000u);
     clip.source_backwards = true;
     CHECK(clip_source_time_ms(clip, 0.25f, true) == 750u);
+}
+
+TEST_CASE("M2 creatures: bones on a global sequence keep the scene's clock; billboards face the camera") {
+    TestCreature c = test_creature();
+    M2Model& mm = c.model;
+    // The root turns on a global sequence of 400 ms, whatever the clip; the child is a billboard about z.
+    mm.global_loops = {400};
+    mm.bones[0].rotation = {};
+    keyed(mm.bones[0].rotation, 1, 0, {0, 200, 400}, {about_z(0), about_z(90), about_z(180)});
+    mm.bones[0].rotation.global_sequence = 0;
+    mm.bones[1].flags = 0x40;
+    CreatureConversion how;
+    how.code = "M2C11";
+    how.scale = 2.0f;
+    const CharacterModel m = m2_creature_model(mm, c.skin, test_animations(), how);
+    REQUIRE(m.live_bones.size() == 2);
+    CHECK(m.live_bones[0].bone == 0);
+    CHECK(m.live_bones[0].billboard == 0);
+    CHECK(m.live_bones[0].rotation.loop_ms == 400);
+    CHECK_FALSE(m.live_bones[0].rotation.values.empty());
+    CHECK(m.live_bones[0].translation.values.empty());
+    CHECK(m.live_bones[1].bone == 1);
+    CHECK(m.live_bones[1].billboard == 0x40);
+    CHECK(m.live_bones[1].rotation.values.empty());
+
+    // Posed as the M2 is (m2_pose), at the conversion's scale: any clip time, from a camera or none, at clock times
+    // on the loop's 33 ms samples (between them the loop is mixed from its samples, not its keys) and past the loop.
+    const glm::mat3 view =
+        m2_camera_frame(glm::lookAt(glm::vec3(5, -3, 2), glm::vec3(0), glm::vec3(0, 0, 1)), glm::mat4(1.0f));
+    const AnimationClip& stand = *m.clip("P01");
+    for (const glm::mat3* facing : {&view, static_cast<const glm::mat3*>(nullptr)})
+        for (const std::uint32_t global : {0u, 99u, 264u, 1299u})
+            for (const float t : {0.0f, 0.5f}) {
+                CAPTURE(global);
+                CAPTURE(t);
+                std::vector<BonePose> local;
+                m.sample_local(stand, t, true, local);
+                std::vector<glm::mat4> world;
+                m2_creature_compose(m, local, global, facing, world);
+                const auto expect = m2_pose(mm, 0, static_cast<std::uint32_t>(t * 1000.0f), global, facing);
+                for (std::size_t i = 0; i < 2; ++i)
+                    for (const glm::vec3 p : {mm.bones[i].pivot, glm::vec3(1, 2, 3)})
+                        CHECK(glm::length(glm::vec3(world[i] * glm::vec4(p * 2.0f, 1.0f)) -
+                                          2.0f * glm::vec3(expect[i] * glm::vec4(p, 1.0f))) < 0.01f);
+            }
+
+    // A model without live bones composes as CharacterModel::compose.
+    const CharacterModel plain = m2_creature_model(test_creature().model, c.skin, test_animations(), how);
+    CHECK(plain.live_bones.empty());
+    std::vector<BonePose> local;
+    plain.sample_local(*plain.clip("L01"), 0.3f, true, local);
+    std::vector<glm::mat4> a, b;
+    m2_creature_compose(plain, local, 123, &view, a);
+    plain.compose(local, b);
+    REQUIRE(a.size() == b.size());
+    for (std::size_t i = 0; i < a.size(); ++i) CHECK(a[i] == b[i]);
 }
 
 TEST_CASE("M2 creatures: a model's code differs by its scale, as its dressed meshes are cached by it") {
