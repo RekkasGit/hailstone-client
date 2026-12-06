@@ -2401,6 +2401,13 @@ void register_e3_members2() {
         return V::nil();
     };
     add(g.pet, "Buff", [pet_buff](const Context& c, const Value&, std::string_view index) { return pet_buff(c, index); });
+    // Target: the spawn the pet is attacking (OP_PetHoTT), NULL when none; known only for the focused pet.
+    add(g.pet, "Target", [](const Context& c, const Value& v, std::string_view) -> V {
+        if (!c.conn) return V::nil();
+        const auto& p = c.conn->pets();
+        if (!p.pet_target || p.focused != v.i) return V::nil();
+        return spawn_value(spawn_of(c, p.pet_target));
+    });
     // BuffDuration[n|name]: the time left on that pet buff; NULL for none or a permanent one.
     add(g.pet, "BuffDuration", [pet_buff](const Context& c, const Value&, std::string_view index) -> V {
         V b = pet_buff(c, index);
