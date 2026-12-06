@@ -27,6 +27,7 @@
 - Chat and mail can recover with fresh login details from the zone server after a rejected login or exhausted retries.
 - Guild rosters show new membership changes and offline status. Guild creation, neighborhood, banner and diplomacy notices are displayed.
 - Groups and raids handle server-directed assists and leadership updates, including NPC inspection reports and leadership denial messages.
+- `/assist group` and `/assist raid` now select the assigned main assist's target through the server.
 - More zone chat notices respect the existing language, speaker and filter settings. Sharing copies of zone chat with a named recipient requires confirmation and stops when you leave the zone or enter `/chatcopy off`.
 - The player window shows when parcels are waiting or over the parcel limit.
 - Character select uses the server's character-slot limit to determine when you can create a character.

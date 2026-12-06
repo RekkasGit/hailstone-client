@@ -2096,6 +2096,13 @@ row in the gamepad pack).
   picker still move members.
 - With Context Menus off, both packs show the direct member buttons.
 
+#### Assist shortcuts
+
+`/assist group` requests the group main assist's target. `/assist raid` requests the nearest available raid main
+assist target by horizontal Manhattan distance, with raid slot order breaking ties. Both use the target IDs already
+sent by the server and select after the server confirms the request. They use the usual `/assist on` or `/assist off`
+attack setting. A cached target whose spawn is absent is skipped, so it cannot hide another assist's available target.
+
 #### Raid marks
 
 `/rmarknpc 1`, `/rmarknpc 2`, `/rmarknpc 3` or leadership hotkeys; marking the same target again sends the same
