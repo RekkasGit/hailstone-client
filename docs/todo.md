@@ -804,6 +804,8 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] /follow helped by the mesh (round corners and walls, unstuck, a 400 leash), switchable with `nav.follow`.
 - [ ] /follow's help live (following a player round corners and through a doorway).
 - [ ] Lifts, jumps and safe drops as off-mesh links (drops checked against the fall-damage rules).
+- [x] **Ladders and banks out of the water** (docs/navigation.md "Links: drops, swims and ladders", "Water"). Ladder links both ways from the zone's ladder placements, climbed by looking up or down them; a swimmer heads up at a shore along the path, not only at a corner; the climb out of the water limited to the measured 4. Walked offline over the zone's collision (Qeynos's well, Oggok, Blackburrow); not tried live.
+- [ ] **Ladders, open** (docs/unknowns.md "Ladders on a walk"). Ladders found but not walked in Cabilis East's towers and some canal ladders, Ak'Anon, Lake Rathe, Permafrost and a few in the Guks; climbing a ladder out of the water is slow for a human-sized body; live tries.
 - [ ] Walks across zones (`/travel <zone>`) over the zone lines and zone points.
 - [x] **The map's World view and zone finder** (docs/navigation.md "Zone atlas"; modern pack). Atlas pages zoomed and panned; zones searched by name; another zone's map; routes over the server script's zone links or the zone points learned per server; the exits on the map and "Walk there" through the next zone line. Not tried live.
 - [ ] **Zone atlas, open.**

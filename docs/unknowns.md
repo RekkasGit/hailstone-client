@@ -558,10 +558,25 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - The safe drop (20) is ApplyFallDamage's for a character carrying nothing, falling from rest at the default gravity
     in continuous time. Weight shortens it, the zone's gravity can differ, and the physics' own steps were not simulated.
   - The climb of 4 is read from the sweep's lift, not measured per race (a gnome's lift is smaller).
-  - Ours: the swim jump's ledge height (5); link spacing (5 along a ledge, 15 between swims); the steep swim pitch (80
-    degrees); a swimmer's aim ahead along the path (4); the strafe's ledge test (4 to the side, a drop over 5).
+  - The climb out of the water (4 over the surface) is measured with the movement rules over a test pool: every body
+    (avatar heights 3 to 7, 8 ms frames) climbed out onto 4, none onto 5. Not checked against the original or live.
+  - Ours: link spacing (5 along a ledge, 15 between swims); the steep swim pitch (80 degrees); a swimmer's aim ahead
+    along the path (4); the strafe's ledge test (4 to the side, a drop over 5).
   - Jumps up onto ledges and lifts are not linked.
   - Walked offline in Old Sebilis (no monsters, no breath); not yet tried live.
+- **Ladders on a walk** `player` (docs/navigation.md "Links: drops, swims and ladders"). A Hailstone addition: the
+  original has no navigation.
+  - Ours: where a ladder is stood at (1 past the agent's radius), how far past it its top floor is looked for (up to
+    6) and how far under its top that floor may lie (6), the link's reach onto the mesh (4), the look pitch while
+    climbing (1.2 radians), and when a walk counts as off the ladder (within 2 of the far end's floor).
+  - Every side of a ladder is tried, since walking into any side of one climbs it and zones place them both ways
+    against their ledges; a link is made where a foot and a top floor are found.
+  - Walked offline over the zones' collision with the movement rules, up and down each link, a human-sized and a big
+    body: 261 of 372 walks in 15 classic zones arrived. Not walked: Cabilis East's towers (ladders through holes in
+    stacked floors) and some of its canal ladders, Ak'Anon (ladders up into a covering floor, onto ramps), Lake Rathe,
+    Permafrost and a few in the Guks. A human-sized body climbs ladders out of the water slowly and sometimes not at
+    all (Oggok); a bigger one climbs them. A ladder a walk gets stuck on is left out until the mesh is built again.
+  - Settle: live walks up and down those ladders; why the small body's climb out of the water stalls.
 - **Stacked floors** `player` (docs/navigation.md "Floors over floors"). A corner or the end counts as reached within 8
   in height; a goal's floor is chosen with height weighing four times distance across (our numbers). Floors closer than
   8 apart could still be confused. Not yet tried live.
