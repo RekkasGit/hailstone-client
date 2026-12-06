@@ -4,9 +4,11 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <memory>
 
 #include "app/lua_ui.h"
@@ -1242,6 +1244,111 @@ TEST_CASE("mock server: scope-specific leadership ranks and raid assist targets 
     CHECK(conn.leadership().assist_targets == std::array<std::uint32_t, 4>{102, 0, 0, 0});
     CHECK(conn.leadership().active_ranks[7] == 3);
     CHECK(conn.leadership().active_ranks[22] == 0);
+}
+
+TEST_CASE("mock server: group and raid assist requests use leadership target ids") {
+    auto config = MockConfig::standard();
+    auto& spawns = config.zones.at(2).spawns;
+    spawns.push_back(make_spawn("Group_Target", 103, 1, 1, -284, -148, 3.5f));
+    spawns.push_back(make_spawn("Raid_Target", 104, 1, 1, -308, -148, 3.5f));
+    spawns.push_back(make_spawn("FieldCaller", 209, 0, 1, -285, -148, 3.5f));
+    spawns.push_back(make_spawn("LeadCaller", 210, 0, 1, -285, -148, 3.5f));
+    spawns.push_back(make_spawn("SpareCaller", 211, 0, 1, -285, -148, 3.5f));
+
+    Rig rig(std::move(config));
+    auto& conn = rig.conn;
+    auto& zone = rig.server.zone;
+    REQUIRE(rig.to_zone());
+    REQUIRE(conn.has_gates_of_discord());
+    REQUIRE(conn.world().player());
+    const auto horizontal_distance = [&](std::uint32_t id) {
+        const auto delta = conn.world().spawns.at(id).position - conn.world().player()->position;
+        return std::abs(delta.x) + std::abs(delta.y);
+    };
+    REQUIRE(horizontal_distance(101) == horizontal_distance(104));
+    REQUIRE(horizontal_distance(101) < horizontal_distance(102));
+    REQUIRE(horizontal_distance(103) < horizontal_distance(101));
+    group_up(rig.server, "Gennro", {"FieldCaller"});
+    auto group_delegate = raid_delegate(2, 0, false, 209, "FieldCaller");
+    group_delegate.opcode = to_wire(Op::DelegateAbility);
+    zone.send_reliable(group_delegate);
+    RaidUpdate add;
+    add.general.action = kRaidAddMember;
+    add.general.leader_name = "Gennro";
+    for (const auto* name : {"Gennro", "FieldCaller", "LeadCaller", "SpareCaller"}) {
+        add.general.player_name = name;
+        zone.send_reliable(encode_raid_update(add));
+    }
+    zone.send_reliable(raid_delegate(3, 1, false, 209, "FieldCaller"));
+    zone.send_reliable(raid_delegate(3, 2, false, 210, "LeadCaller"));
+    zone.send_reliable(raid_delegate(3, 3, false, 211, "SpareCaller"));
+    wait_for_social_packets(rig);
+    REQUIRE(conn.group().active);
+    REQUIRE(conn.raid().active);
+
+    const auto expect_request = [&](const char* command, Op opcode, std::uint16_t wire, std::uint32_t target) {
+        CAPTURE(command);
+        const auto count = sent(rig.server, opcode).size();
+        conn.send_command(command);
+        REQUIRE(rig.until([&] { return sent(rig.server, opcode).size() > count; }));
+        const auto packets = sent(rig.server, opcode);
+        REQUIRE(packets.size() == count + 1);
+        CHECK(packets.back().opcode == wire);
+        REQUIRE(packets.back().data.size() == 4);
+        CHECK(ByteReader(packets.back().data).le<std::uint32_t>() == target);
+    };
+    const auto expect_no_request = [&](std::initializer_list<const char*> commands, std::uint32_t next_target) {
+        const auto scoped = sent(rig.server, Op::AssistGroup).size();
+        const auto regular = sent(rig.server, Op::Assist).size();
+        const auto selections = sent(rig.server, Op::TargetMouse).size();
+        for (const auto* command : commands) conn.send_command(command);
+        conn.set_target(next_target); // later reliable packet fences these commands at the server
+        REQUIRE(rig.until([&] { return sent(rig.server, Op::TargetMouse).size() > selections; }));
+        CHECK(sent(rig.server, Op::AssistGroup).size() == scoped);
+        CHECK(sent(rig.server, Op::Assist).size() == regular);
+    };
+    expect_no_request({"/assist group", "/assist raid"}, 101);
+
+    zone.send_reliable(leadership_target(0x2814, 103, 0));
+    zone.send_reliable(leadership_target(0x2814, 102, 1));
+    zone.send_reliable(leadership_target(0x4c9d, 101, 1));
+    zone.send_reliable(leadership_target(0x4c9d, 104, 2));
+    wait_for_social_packets(rig);
+    conn.set_target(0);
+    expect_request("/AsSiSt GrOuP", Op::AssistGroup, 0x27f8, 103);
+    CHECK(conn.world().target_id == 0);
+    zone.send_reliable(encode_assist(103));
+    wait_for_social_packets(rig);
+    CHECK(conn.world().target_id == 103);
+
+    expect_request("/assist RaId", Op::AssistGroup, 0x27f8, 101); // nearest, earlier slot wins the tie with 104
+    zone.send_reliable(encode_assist(101));
+    wait_for_social_packets(rig);
+    CHECK(conn.world().target_id == 101);
+
+    zone.send_reliable(leadership_target(0x2814, 999999, 0));
+    zone.send_reliable(leadership_target(0x2814, 999998, 1));
+    zone.send_reliable(leadership_target(0x4c9d, 0, 1));
+    wait_for_social_packets(rig);
+    expect_no_request({"/assist group"}, 102);
+    expect_request("/assist raid", Op::AssistGroup, 0x27f8, 104);
+    zone.send_reliable(encode_assist(104));
+    zone.send_reliable(leadership_target(0x2814, 0, 0));
+    zone.send_reliable(leadership_target(0x4c9d, 0, 2));
+    wait_for_social_packets(rig);
+    CHECK(conn.world().target_id == 104);
+    expect_no_request({"/assist group", "/assist raid"}, 210);
+
+    expect_request("/assist", Op::Assist, to_wire(Op::Assist), 210);
+    expect_request("/assist FieldCaller", Op::Assist, to_wire(Op::Assist), 209);
+    zone.send_reliable(encode_assist(103));
+    wait_for_social_packets(rig);
+    CHECK(conn.world().target_id == 103);
+
+    // Without a usable raid assist target, the same argument can still be a normal name prefix.
+    zone.send_reliable(encode(make_spawn("RaidFallback", 212, 0, 1, -285, -148, 3.5f)));
+    wait_for_social_packets(rig);
+    expect_request("/assist raid", Op::Assist, to_wire(Op::Assist), 212);
 }
 
 TEST_CASE("mock server: leadership denials and NPC reports honor visibility and packet lengths") {
