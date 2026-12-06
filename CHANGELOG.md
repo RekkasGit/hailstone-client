@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Housing item menus show item-specific actions, including winding music boxes when offered by the server. Modern and Gamepad can filter and locate estate items, place stored items, and store cursor items with a stack quantity. Alternate-currency escrow and house swaps use the server's housing actions.
+- Housing placement fits previews to floors, walls, and ceilings, supports free movement, rotation, and resizing, and shows whether the spot is valid. Housing and guild hall item exports include the available item rows and their owners, status, and quantities.
 - Cyan ground rings follow the raid main assists' current targets, including when you have no target selected.
 - **Options → Colors → Class Colors** lets you customize all 16 playable classes in Modern and Gamepad. The palette starts with the existing chat class colors and is shared by class displays such as the Guild and Raid rosters. Class-colored chat and bubbles use it when enabled.
 - **Find servers** is more compact: each server is a short card with its name and description, opened with a click to show its address, add-ons and buttons. A search box finds servers by name, description or address. Installing a server's add-ons keeps you on Find servers, with each install card shown there, and **Install all** offers every add-on it names that you do not have. Hovering an add-on shows what it does.

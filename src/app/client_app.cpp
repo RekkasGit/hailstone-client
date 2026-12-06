@@ -810,9 +810,16 @@ int ClientApp::run() {
                     actor_renderer_->set_hidden_spawns(&market_hidden_);
                     actor_renderer_->set_shadow_reach(camera_.position, game::shadow_clip_distance(shadow_clip_plane_));
                     actor_renderer_->set_pose_view(plain_vp, shadows || light_shadows);
+                    std::optional<render::ActorRenderer::SpawnPreview> housing_preview;
+                    if (!pre_game && conn_ && conn_->placement().active()) {
+                        const auto& placement = conn_->placement();
+                        if (const auto id = placement.npc_spawn_id())
+                            housing_preview = render::ActorRenderer::SpawnPreview{
+                                *id, game::placed_world_position(placement.ghost()), placement.ghost().heading};
+                    }
                     actor_renderer_->prepare_spawns(*f, camera_.position, pre_game ? *pre_game_world_ : conn_->world(),
                                                     pre_game ? pre_game_hidden_id() : hidden_spawn(), dt,
-                                                    /*defer_lighting=*/true);
+                                                    /*defer_lighting=*/true, housing_preview ? &*housing_preview : nullptr);
                     lap.mark("actors prepare_spawns");
                 }
                 emitter_view_proj_ = plain_vp;

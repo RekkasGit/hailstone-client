@@ -1594,19 +1594,14 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   (0x66bf), which 0x7dbd10 builds.
 - **Transfer.** `server` 0x5b50b0's look-up in the PC's table at +0x64 (0x57bfb0) is read as "the plot is the player's";
   what that table holds is not traced.
-- **Item-move checks.** `server` The checks the original runs before Inventory / Closet / Shed / Crate / Place
-  (0x5b5ff0, 0x5b69b0, 0x5b6eb0, 0x5b72c0, 0x5af1e0, 0x5aee70) are not built; the buttons send and the server answers
-  with a result code.
-- **Deposits.** `server` Coin only. The original can also deposit an alternate-currency item from the cursor (0x7f7f50's
-  walk of the PC's currency list); not built.
-- **Dropped packets.** `server` 0x1097 (a summary's update, 0x5ab4b0) is read and dropped. Of 0x21ea only the spawn's
-  {estate, item} is kept (for its right-click menu).
-- **Placement mode.** `server`
-  - Follows the original's modes, keys and area check, but the ghost only sits on the zone's surface under the mouse.
-  - ItemPlacement_UpdatePosition is not built: no wall fit (CollideWithWorld), no box resting on a surface, no
-    mouse-delta moves in free mode. The surface-flatness 0x1d test (normal ±0.2) is not built either.
-  - Not traced: the start mode (Hailstone starts in cursor mode or the next one allowed); the wall mode's wheel reset
-    (0x5043e0); 0x558820 (wrapping the angles to 0..512 is a guess).
+- **Item-move checks.** `server` The item window checks row identity, location, item state and whether a request is
+  pending. The server applies the remaining role, item property, and container checks before a transfer.
+- **Placement fidelity.** `server` Collision movement uses a sphere sweep and a ground or ceiling probe. Confirm
+  edge contacts, wall rotation and reset defaults, and placement bounds for NPC items in live multi-level housing.
+  The preview starts in cursor mode or the next available mode.
+- **Saved layouts.** `server` Saving named layouts, reconciling items for a scoped restore, and undoing a restore
+  are open. Restore sends one bulk operation after creating an undo snapshot. A matching server handler or a
+  request and reply fixture is needed to verify success, rejection, and partial application.
 - **Placement's area check and reply.** `server`
   - Uses the areas in the server's axis order, as occupancy does. The original asks with the actor's position and box;
     the axis order there is not confirmed.
@@ -1614,22 +1609,17 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - The placement shares the manager's 5 s pending timeout; whether it has its own is not traced.
 - **Placed objects.** `server`
   - Whether an existing actor moves when an update for it arrives is not traced; Hailstone moves it to the new data.
-  - The right click on a real estate NPC item always asks for the menu. The original first checks the spawn's own
-    right-click action within 20 (0x59eee0 / 0x59ef30, not traced).
-  - The 0x21ea binding of an NPC item to a placement session (ItemPlacement +0x24 / +0x28) is not built.
-- **`/outputfile`.** `server` `/outputfile realestate` writes only the header: the rows (0x5b3600) are not in the
-  analysis. `/outputfile guildhall`'s file is not traced either (5439 always).
-- **Neighborhood polling.** `server` Poll listings use the catalog, status and eligibility updates. The voting and results flows still need the remaining poll messages (0x3311, 0x52b5, 0x6860, 0x593a).
+  - The nearby NPC service click and housing-menu override need live checks for pets, merchants, and other services.
+- **Housing exports.** `server` Files use the records and summaries that have reached the client. Verify the loaded
+  roster and guild access groups on a live housing server, including guild rank rules for edit permissions.
 - **Housing item text.** `server` The text-entry callback sends 352 bytes on 0x3c8b with action 2, the estate and item IDs at 8 and 12, a u32 value of 2 at 28 and text at 32. A server implementation is needed to confirm the action before connecting it to the Items window.
 - **The windows.** `server`
   - Access edits are sent at once as the whole table on 0x3146; the original queues them (SendQueuedUpdates @0x747ed0, not traced).
   - "May manage" (0x4ff6c0 with 0xc) is read as "your own plot, or a GM". The opt-out and upkeep checks (0x5b09d0,
     0x5aee30) are left to the server.
 - **Item menu (0x21ec).** `server`
-  - Entry types 2 (placement), 0xc / 0xd (target the item's spawn), 0xe (window 0x4b) and 0x11 (dialog 0x67, eqstr
-    0x14d9) do nothing.
-  - What the item operations 0x050c, 0x51e3, 0x64a3 and 0x7ad1 do is not known; the menu sends them as the original lays them out.
-  - The request's +0x2f8 is sent as the item's id. The original reads item definition +0xec, not confirmed to be the id.
+  - The menu forwards action codes and parameters. Server-side behavior for individual items needs live confirmation.
+  - The request includes the item definition ID at +0x2f8. Confirm what servers use from this field.
 - **Wording.** `server`
   - The text of the Store All / Pack / Unpack questions is not traced, so the windows use their own wording.
   - The access groups' and permissions' names are this client's labels.
@@ -1637,8 +1627,8 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - An alternate currency's name is dbstr type 0x12 of its id, as the inventory's and the point merchant's lists read
     it; whether real estate passes the same id is not traced.
   - The plot window's title (the address, plus " (id)" for a GM) is a guess.
-- **The items window.** `server` Its button greying (005aee70 / 005af1e0 / 005b0c60) and its show filters are not built.
-  The buttons are enabled when a row is selected and no request is pending.
+- **The items window.** `server` Verify capacity counters and permission-based button states in a full yard,
+  house, and crate, including when the estate contains items owned by different players.
 - **Guild halls.** `server` An instanced guild hall is the one whose zone word has bit 15 set, as the original tests it.
   Whether EQEmu-based servers ever set that bit is not known; without it every guild hall zone allows the bank, as on
   stock EQEmu.
