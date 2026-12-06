@@ -329,6 +329,10 @@ TEST_CASE("M2 creatures: a batch whose alpha stays under the cut through the sta
     c.model.transparency_lookup = {0, 1};
     c.skin.batches[2].texture_count = 1;
     c.skin.batches[2].transparency_combo = 0;
+    // Unseen in the stand (0.00005 at its end is under the cut), seen in the walk; the body, with no track, in both.
+    CHECK_FALSE(m2_batch_seen(c.model, c.skin.batches[2], 0));
+    CHECK(m2_batch_seen(c.model, c.skin.batches[2], 1));
+    CHECK(m2_batch_seen(c.model, c.skin.batches[0], 0));
     std::vector<std::string> notes;
     CharacterModel m = m2_creature_model(c.model, c.skin, test_animations(), how, &notes);
     CHECK(m.parts.size() == 1);

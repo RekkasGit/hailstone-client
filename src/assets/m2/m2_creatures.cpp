@@ -389,19 +389,11 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
     std::size_t material_sequence = 0;
     const auto stand = std::find_if(wanted.begin(), wanted.end(), [](const Wanted& w) { return w.tag == "STND"; });
     if (stand != wanted.end()) {
-        constexpr float kUnseenAlpha = 0.0001f;
-        const std::size_t seq = stand->choice.index;
-        material_sequence = seq;
-        const std::uint32_t length = model.sequences[m2_keyed_sequence(model, seq)].duration;
+        material_sequence = stand->choice.index;
         std::size_t hidden = 0;
         for (std::size_t bi = 0; bi < skin.batches.size(); ++bi) {
-            bool seen = false;
-            for (std::uint32_t t = 0; !seen; t = std::min(t + 33, length)) {
-                seen = m2_batch_color(model, skin.batches[bi], seq, t, t).a >= kUnseenAlpha;
-                if (t >= length) break;
-            }
-            unseen[bi] = !seen;
-            if (!seen) ++hidden;
+            unseen[bi] = !m2_batch_seen(model, skin.batches[bi], material_sequence);
+            if (unseen[bi]) ++hidden;
         }
         if (hidden) note(std::to_string(hidden) + " batches not seen at the stand left out");
     }

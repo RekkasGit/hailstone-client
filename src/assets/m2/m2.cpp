@@ -1022,6 +1022,16 @@ glm::vec4 m2_batch_color(const M2Model& model, const M2Skin::Batch& batch, std::
     return out;
 }
 
+bool m2_batch_seen(const M2Model& model, const M2Skin::Batch& batch, std::size_t sequence) {
+    const std::size_t keyed = m2_keyed_sequence(model, sequence);
+    const std::uint32_t length = keyed < model.sequences.size() ? model.sequences[keyed].duration : 0;
+    constexpr std::uint32_t kStepMs = 33; // as a creature's clips are sampled (m2_creatures.cpp)
+    for (std::uint32_t t = 0;; t = std::min(t + kStepMs, length)) {
+        if (m2_batch_color(model, batch, sequence, t, t).a >= kM2UnseenAlpha) return true;
+        if (t >= length) return false;
+    }
+}
+
 glm::mat3 m2_batch_uv_transform(const M2Model& model, const M2Skin::Batch& batch, std::size_t sequence,
                                 std::uint32_t time, std::uint32_t global_time) {
     if (batch.transform_combo >= model.transform_lookup.size()) return glm::mat3(1.0f);

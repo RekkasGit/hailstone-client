@@ -338,6 +338,13 @@ glm::vec3 m2_skin_position(const M2Vertex& v, const std::vector<glm::mat4>& bone
 // transparency weight's (CM2Model's batch alpha, CM2SceneRender's diffuse).
 glm::vec4 m2_batch_color(const M2Model& model, const M2Skin::Batch& batch, std::size_t sequence, std::uint32_t time,
                          std::uint32_t global_time);
+// The alpha under which the reference client draws no batch: CM2Scene::Animate @0x00821A20 skips it each frame, its
+// alpha being the model's times its colour's alpha times its transparency weight, on the sequence the model plays
+// (CM2Model::AnimateMT @0x0082F0F0).
+inline constexpr float kM2UnseenAlpha = 0.0001f;
+// Whether `batch` is seen at some time of sequence `sequence` (after its aliases): m2_batch_color's alpha at least
+// kM2UnseenAlpha, sampled every 33 ms and at its end. Keys in an .anim file not read count as none (at rest).
+bool m2_batch_seen(const M2Model& model, const M2Skin::Batch& batch, std::size_t sequence);
 // Its texture coordinates' transform (CM2Model::AnimateTextureTransformsMT): the translation first, then the scale
 // and the rotation about (0.5, 0.5). The identity without one. Applied as glm::vec2(m * glm::vec3(uv, 1)).
 glm::mat3 m2_batch_uv_transform(const M2Model& model, const M2Skin::Batch& batch, std::size_t sequence,

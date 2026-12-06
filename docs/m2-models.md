@@ -377,6 +377,10 @@ creaturedisplay 161, 4613, 25265  scale 1.00  skins WolfSkinCoyote, WolfSkinCoyo
   plays instead: its `AnimationData` fallback, or EQ's own.
 - Where EQ's held items, the nameplate and spell effects go on it ("Points" above).
 - Its own particle emitters and ribbons, when it has any (not drawn on creatures yet).
+- Its parts left out as unseen all through the stand ("Parts seen only in another animation" above), by the
+  animations they are seen in: `left out, unseen at the stand: 22 parts seen in Death` (the DreadLord's bats). A
+  part seen in no animation is listed too; every part of the model counts, whatever a row's geosets show. A
+  variation is numbered after its name (`Stand 2`, a fidget): the stand is variation 0.
 
 Then its rows: those that look the same (scale, geosets and skins) are on one line, as they differ only in what the
 client does not draw here (sounds, blood, a portrait); any one of them gives that look. The player races' models
@@ -673,13 +677,30 @@ mpqdump PATH check                reads every listed file of every archive; coun
 mpqdump PATH find NAME            which archive NAME is read from
 mpqdump PATH extract NAME [OUT]   writes the file to OUT, or to its own name here
 mpqdump PATH texture NAME [OUT.png]  decodes a texture (BLP, DDS ...): its format, and its first level as a PNG
-mpqdump PATH model NAME [OUT.glb]    reads an M2 and its skin: its animation (bones, sequences), its particle
-                                     emitters and their textures, its bounds, the static mesh, what is left out, how
-                                     its faces wind; with OUT.glb the mesh as a binary glTF
+mpqdump PATH model NAME [OUT.glb]    reads an M2, its skin and its .anim files: its animation (bones, sequences),
+                                     its particle emitters and their textures, its bounds, the static mesh, what is
+                                     left out, how its faces wind, its parts and batches (below); with OUT.glb the
+                                     mesh as a binary glTF
 mpqdump --locale deDE PATH ...    a folder's other locale
 ```
 
 It writes only the file it is asked to extract, where it is told to.
+
+`model`'s parts and batches are for finding out why something of a model shows where it should not:
+
+```
+parts:
+  part 7: geoset 0, 48 vertices, z 3.00 .. 3.78, bones 0 (a root)
+batches (seen: alpha at least 0.0001, under which the reference client draws none):
+  batch 0: part 7, texture 0 (type 11), material 15 (blend 0, flags 0x4), layer 0; seen only in Death
+```
+
+- A part (skin section): its geoset (0 always shown; 101 ... a creature's row picks one of a group), its vertices,
+  its height at rest, and the bones that move it, most vertices first (a root: no parent).
+- A batch: its part, its texture (an index into the model's; a type other than 0 is a replaceable texture, 11 to 13
+  a creature's skins), its material's blend and flags, its layer (0 the base, more drawn over it), and the
+  animations it is seen in (`m2_batch_seen`): every one, none, `seen only in ...` or `hidden in ...`, whichever list
+  is shorter. Animations are named from the archives' `AnimationData` (by id without it), a variation after the name.
 
 ## Checked against
 

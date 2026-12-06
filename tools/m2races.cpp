@@ -2,12 +2,12 @@
 // m2races [--locale LOCALE] ARCHIVES find TEXT
 // Writes OUT_FOLDER/race_visuals.txt (docs/m2-models.md "Creature models"): each creature model of the archive folder
 // with notes for choosing it (the animations it has, its size, the EQ animations it lacks and what plays instead, its
-// points, its own particles), then its CreatureDisplayInfo rows, those that look the same (scale, geosets and skins) on
-// one line. The player races' models (Character\...) are left out: their rows are NPCs dressed by other tables, not
-// creatures. ARCHIVES is an archive folder, searched as a pack's m2/assets.txt mpq is
-// (assets/mpq/mpq_archive_set.h). The file is written anew each time; it is a list to read, not read by the client.
-// When OUT_FOLDER has no eq_race_model_overrides.txt, a starting one is written (its keys and an example, commented
-// out). Files already there are kept. Nothing is written into ARCHIVES.
+// points, its own particles, its parts left out as unseen at the stand), then its CreatureDisplayInfo rows, those
+// that look the same (scale, geosets and skins) on one line. The player races' models (Character\...) are left
+// out: their rows are NPCs dressed by other tables, not creatures. ARCHIVES is an archive folder, searched as a
+// pack's m2/assets.txt mpq is (assets/mpq/mpq_archive_set.h). The file is written anew each time; it is a list to
+// read, not read by the client. When OUT_FOLDER has no eq_race_model_overrides.txt, a starting one is written (its
+// keys and an example, commented out). Files already there are kept. Nothing is written into ARCHIVES.
 // find: lists the rows of the creature models whose name holds TEXT (any case), folded as above.
 
 #include <algorithm>
@@ -114,7 +114,8 @@ ByModel creatures(const CreatureDbcTables& tables) {
 
 // The comment lines under a model's name: the animations it has (by AnimationData name, each once), then what helps
 // choose it: its size, which of EQ's main animations it lacks and what plays instead, where EQ's items, the nameplate
-// and spell effects go on it, and its own particles. One line saying why when it cannot be read.
+// and spell effects go on it, its own particles, and its parts left out as unseen at the stand. One line saying why
+// when it cannot be read.
 std::vector<std::string> model_notes(const MpqArchiveSet& archives, const std::string& model,
                                      const AnimationTable& names) {
     std::optional<std::vector<std::byte>> bytes;
@@ -124,7 +125,7 @@ std::vector<std::string> model_notes(const MpqArchiveSet& archives, const std::s
         return {"(cannot be read)"};
     }
     if (!bytes) return {"(not in the archive folder)"};
-    const auto m = read_m2(*bytes);
+    auto m = read_m2(*bytes);
     if (!m) return {"(not read)"};
     std::vector<std::string> out;
 
@@ -192,6 +193,51 @@ std::vector<std::string> model_notes(const MpqArchiveSet& archives, const std::s
     if (!m->particle_emitters.empty() || !m->ribbons.empty())
         out.push_back(std::to_string(m->particle_emitters.size()) + " particle emitters, " +
                       std::to_string(m->ribbons.size()) + " ribbons of its own (not drawn on creatures yet)");
+
+    // Parts unseen all through the stand, which the conversion leaves out (m2_creature_model), by the animations they
+    // are seen in: a death's bats, a fading spell glow.
+    const auto stand_id = names.id_of("Stand");
+    const auto stand = stand_id ? m2_choose_sequence(*m, *stand_id, 0, names) : std::nullopt;
+    std::optional<std::vector<std::byte>> skin_bytes;
+    try {
+        skin_bytes = archives.read(m2_skin_name(model));
+    } catch (const std::exception&) {
+    }
+    const auto skin = skin_bytes ? read_m2_skin(*skin_bytes) : std::nullopt;
+    if (stand && skin) {
+        for (std::size_t q = 0; m->animation_error.empty() && q < m->sequences.size(); ++q) {
+            const M2Sequence& s = m->sequences[q];
+            if (s.alias() || s.in_model()) continue;
+            try {
+                if (const auto anim = archives.read(m2_anim_name(model, s))) read_m2_anim(*m, q, *anim);
+            } catch (const std::exception&) {
+            }
+        }
+        std::map<std::string, std::set<std::uint16_t>> by_where; // where it is seen -> its parts
+        for (const M2Skin::Batch& b : skin->batches) {
+            if (m2_batch_seen(*m, b, stand->index)) continue;
+            std::set<std::string> where;
+            std::string seen;
+            std::size_t more = 0;
+            for (std::size_t q = 0; q < m->sequences.size(); ++q) {
+                if (!m2_batch_seen(*m, b, q)) continue;
+                const M2Sequence& s = m->sequences[q];
+                const AnimationRow* row = names.row(s.id);
+                std::string name = row ? row->name : std::to_string(s.id);
+                if (s.variation) name += " " + std::to_string(s.variation); // "Stand 2": a fidget, not the stand
+                if (!where.insert(name).second) continue;
+                if (where.size() <= 6) seen += (seen.empty() ? "" : ", ") + name;
+                else ++more;
+            }
+            if (more) seen += " and " + std::to_string(more) + " more";
+            by_where[seen.empty() ? "no animation" : seen].insert(b.section);
+        }
+        std::string hidden;
+        for (const auto& [where, parts] : by_where)
+            hidden += (hidden.empty() ? "" : "; ") + std::to_string(parts.size()) +
+                      (parts.size() == 1 ? " part" : " parts") + " seen in " + where;
+        if (!hidden.empty()) out.push_back("left out, unseen at the stand: " + hidden);
+    }
     return out;
 }
 
