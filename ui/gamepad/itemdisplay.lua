@@ -8,6 +8,7 @@ local W = dofile("lib/window.lua")
 local I = dofile("lib/items.lua")
 local CL = dofile("lib/compare_lines.lua")
 local G = dofile("lib/stock.lua")
+local stml = dofile("lib/stml.lua")
 local C = T.C
 
 local IDW = "ItemDisplayWindow"
@@ -56,10 +57,19 @@ local function wrap(key, text, x, y, width, c)
   return y
 end
 
+local function wrapRich(text, x, y, width)
+  local _, lh = ui.CalcTextSize("Ag")
+  for _, row in ipairs(stml.blockRows(text, math.max(1, width))) do
+    stml.drawRow(row, x, y)
+    y = y + lh
+  end
+  return y
+end
+
 -- The children's ids, made once.
-local INFO_IDS, HEROIC_IDS, STAT_IDS, VALUE_IDS, KEY_IDS = {}, {}, {}, {}, {}
+local INFO_IDS, RICH_INFO_IDS, HEROIC_IDS, STAT_IDS, VALUE_IDS, KEY_IDS = {}, {}, {}, {}, {}, {}
 for n = 1, 12 do
-  INFO_IDS[n] = "IDW_ItemInfo" .. n
+  INFO_IDS[n], RICH_INFO_IDS[n] = "IDW_ItemInfo" .. n, "IDW_ItemInfoRich" .. n
   HEROIC_IDS[n] = "IDW_Heroic" .. n
 end
 for r = 1, 26 do
@@ -123,8 +133,14 @@ ui.window("Item Details", function()
     for n = 1, 12 do
       local id = INFO_IDS[n]
       if API.windows.ChildShown(IDW, id) == true then
-        local t = textOf(id)
-        if t ~= "" then iy = wrap(id, t, x0 + s + T.px(18), iy, w - s - T.px(18), colourOf(id)) end
+        local rich = n > 2 and textOf(RICH_INFO_IDS[n]) or ""
+        local tx, tw = x0 + s + T.px(18), w - s - T.px(18)
+        if rich ~= "" then
+          iy = wrapRich(rich, tx, iy, tw)
+        else
+          local t = textOf(id)
+          if t ~= "" then iy = wrap(id, t, tx, iy, tw, colourOf(id)) end
+        end
       end
     end
     y = math.max(y + s, iy) + T.px(16)
@@ -191,10 +207,21 @@ ui.window("Item Details", function()
       y = I.comparison(compare, x0, y + T.px(6), x1, math.huge, shownKeys) + T.px(6)
     end
     -- the description
-    local desc = G.plain(textOf("ItemDescription"))
+    local rawDesc = textOf("ItemDescription")
+    local desc = G.plain(rawDesc)
     if desc:find("%S") then
       ui.DrawLine(x0, y, x1, y, C.ink[1], C.ink[2], C.ink[3], 0.08, 1)
-      y = wrap("ItemDescription", desc, x0, y + T.px(12), w, C.text)
+      y = y + T.px(12)
+      local classes = textOf("IDW_ScrollClassLevels")
+      local first, last
+      if classes ~= "" then first, last = rawDesc:find(classes, 1, true) end
+      if first then
+        y = wrap("ItemDescriptionBefore", G.plain(rawDesc:sub(1, first - 1)), x0, y, w, C.text)
+        y = wrapRich(classes, x0, y, w)
+        y = wrap("ItemDescriptionAfter", G.plain(rawDesc:sub(last + 1)), x0, y, w, C.text)
+      else
+        y = wrap("ItemDescription", desc, x0, y, w, C.text)
+      end
     end
     T.unfont()
     ui.SetCursorScreenPos(x0, y)

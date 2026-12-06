@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Options → Colors → Class Colors** lets you customize all 16 playable classes in Modern and Gamepad. The palette starts with the existing chat class colors and is shared by class displays such as the Guild and Raid rosters. Class-colored chat and bubbles use it when enabled.
 - Fixed a crash during HUD refresh caused by an invalid Vulkan texture handle. Windows drawn across a font atlas repack are redrawn before their draw lists can be reused.
 - Tirranun, Volkara and other Lava2 creatures now show their animated surface textures.
 - A few NPC and armour models whose files carry a broken bone weight (such as MTH, I00, SHI and some cloth and plate pieces) now load instead of being refused. The broken weight is skipped and the log names the model once.

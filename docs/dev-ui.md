@@ -84,6 +84,8 @@ use the current local character, live player spawns, and available roster data. 
 ordinary name and color. Reformatting uses the message's structured fields where available. Incoming routing and
 shared text filters use the original message.
 
+Class-colored names use the palette from [Options → Colors → Class Colors](#class-colors).
+
 The editor's Lua window requests the native settings snapshot by revision only while shown. It reuses the native
 records and refreshes its filter and preview lists only when their inputs change. The HUD can keep the editor
 between updates. The actual chat rendering uses the standard path until a tab enables an optional format.
@@ -929,6 +931,16 @@ Its search field filters the open tab:
 - Words may be loose (`lib/fuzzy.lua`): initials of consecutive words ("fov" for Field of View), a word's letters in order from its first (four letters or more), or one letter off (five or more).
 - Key bindings, chat filters and colours match by name; the key list reads only rows in view without a search.
 - Empty sections are left out whole, and section buttons hide while searching. Tests: `tests/lua_scripts_test.cpp`, `tests/ui_pack_windows4_test.cpp`.
+
+#### Class Colors
+
+In Modern and Gamepad, open **Options → Colors → Class Colors** and choose a class to open the color picker. Use
+**Reset Class Colors** to restore the original chat palette for all 16 classes. The selections are saved per
+character. Guild and Raid rosters and other class displays use the shared palette. Chat tabs and overhead chat
+bubbles use it when class coloring is enabled in their own settings.
+
+Raid Options edits the same palette. Existing Raid Options overrides carry over. Older profiles used white for
+unset classes, so those entries use the chat defaults.
 
 #### QoL tab
 
