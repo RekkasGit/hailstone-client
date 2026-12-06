@@ -856,7 +856,21 @@ Their animation, read and posed by the animation test (each sequence at four tim
 | 59 patch archives | 210,838 | 15,939 (1,309 with no file) | 34,126 | 108: keys past the file's end | 55,287 of 837,684 (6.6%) |
 | 6 archives of files named by number | 7,015 | 1,005, by number (3 with no file) | none | none | 940 of 28,048 (3.4%) |
 
-The test fails past 5% out, which only the 59 patch archives pass. The 39 models of the last folder whose bones are
+The test fails past 5% out, which only the 59 patch archives go past. What puts them out is in their files, not in
+the posing:
+
+- Most of the poses out are of models whose boxes are smaller than the model at rest (converted models whose boxes
+  were kept from another): counted against the box or the model at rest, whichever is larger, 0.9% are out in the first
+  two folders and 2.0% in the 59 patch archives.
+- 2,356 of the 59 patch archives' poses (5 of the 10's) are not finite: 17 player models of one archive whose
+  `.anim` files are an earlier archive's, most likely made for the model it replaced. Their keys fit the file, so read, and posed
+  the bones to nonsense; a bone key not finite or past 1e16 now refuses such a file (docs/unknowns.md). Two of the refused `.anim` files are the same mismatch (a model replaced in one archive, its
+  `.anim` files left as an earlier one's).
+- The other 106 refused `.anim` files are one custom race's, male and female: each holds its sequence's keys packed
+  track after track, but the model's tracks still give the keys' places as if they were in the model (all but the
+  first). Hailstone refuses such a file, leaving the sequence at rest.
+
+The 39 models of the last folder whose bones are
 in a shared skeleton have none yet, so are not posed. A rotation taken the other way round puts three
 times as many out in the first folder. An `.anim` refused, or missing, leaves its sequence at rest.
 

@@ -1838,6 +1838,13 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - Now: only the keys from the last one out of order on are kept. In the patch archives checked, such tracks start
     with a few junk keys and then run in order; the base reference data folder has none.
   - Settle: such a model watched in the client, if the difference shows.
+- **An M2 .anim file made for another model.** `player` (`assets/m2/m2.cpp` read_m2_anim, `m2.h` kM2MaxAnimKey)
+  - Unknown: what the client does with an `.anim` file whose bone keys fit it but read as nonsense (1e38, NaN): one
+    archive's model with an earlier archive's `.anim` files. 708 such files in one folder of 59 patch archives.
+  - Now: a bone key that is not finite or past 1e16 refuses the file, leaving its sequence at rest. A reference data
+    folder's `.anim` keys reach about 16 and its models' own 2.7e12; the mismatched files' smallest largest key is
+    3.3e20. Keys in the model itself are not checked.
+  - Settle: such a model watched in the client; a real `.anim` with keys past 1e16 would mean raising the limit.
 - **An M2 sequence's bounds.** `player` (`assets/m2/m2.cpp` m2_pose)
   - Unknown: why about 2% of a reference data folder's poses (8,296 of 353,636) put a vertex outside the box the file
     gives their sequence. The worst stay out through the whole sequence, so they are likely props and geosets the

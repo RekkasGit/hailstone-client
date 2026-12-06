@@ -568,6 +568,13 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
     // Vertices, from the skin's in the mesh's order.
     m.vertices.reserve(skin.vertices.size());
     for (std::uint16_t index : skin.vertices) {
+        if (index >= model.vertices.size()) { // past the model's: m2_static_mesh left its triangles out
+            SkinnedVertex s;
+            s.bones = {static_cast<std::uint16_t>(still_bone()), 0, 0, 0};
+            s.weights = {1.0f, 0.0f, 0.0f, 0.0f};
+            m.vertices.push_back(s);
+            continue;
+        }
         const M2Vertex& v = model.vertices[index];
         SkinnedVertex s;
         s.position = v.position * k;

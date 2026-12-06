@@ -423,10 +423,24 @@ TEST_CASE("M2: a skin that does not fit the model, and what is not read, are ref
     const auto m = read_m2(make_m2(crate()));
     REQUIRE(m);
     std::string why;
-    auto bad_vertex = read_m2_skin(make_skin({0, 9}, {0, 1, 1}, {{0, 0, 0, 2, 0, 3}}, {batch(0, 0, 0)}));
+    auto bad_vertex = read_m2_skin(make_skin({9, 10}, {0, 1, 1}, {{0, 0, 0, 2, 0, 3}}, {batch(0, 0, 0)}));
     REQUIRE(bad_vertex);
     CHECK_FALSE(m2_static_mesh(*m, *bad_vertex, nullptr, &why));
     CHECK(why.find("vertex past") != std::string::npos);
+    // One part's vertex past the model's (a converted ogre's skin, one geoset past its vertices): that part is left
+    // out, the rest drawn, the vertex a placeholder.
+    auto one_part = read_m2_skin(make_skin({0, 1, 2, 3, 4, 5, 9}, {0, 1, 2, 0, 2, 3, 4, 5, 6},
+                                           {{0, 0, 0, 4, 0, 6}, {1, 0, 4, 3, 6, 3}}, {batch(0, 0, 0), batch(1, 0, 0)}));
+    REQUIRE(one_part);
+    std::vector<std::string> skipped;
+    const auto partial = m2_static_mesh(*m, *one_part, &skipped, &why);
+    REQUIRE_MESSAGE(partial, why);
+    REQUIRE(partial->parts.size() == 1);
+    CHECK(partial->parts[0].index_count == 6);
+    CHECK(partial->vertices.size() == 7);
+    CHECK(partial->vertices[6].position == glm::vec3(0.0f));
+    REQUIRE(skipped.size() == 1);
+    CHECK(skipped[0].find("vertex past the model's") != std::string::npos);
     auto bad_index = read_m2_skin(make_skin({0, 1}, {0, 1, 5}, {{0, 0, 0, 2, 0, 3}}, {batch(0, 0, 0)}));
     REQUIRE(bad_index);
     CHECK_FALSE(m2_static_mesh(*m, *bad_index, nullptr, &why));
@@ -1527,6 +1541,23 @@ TEST_CASE("M2: animation: sequences, bones, tracks in the model and in an .anim 
           doctest::Approx(glm::radians(180.0f)).epsilon(1e-3));
     CHECK(read_m2_anim(*m, 0, {}, &why)); // in the model: nothing to read
     CHECK_FALSE(read_m2_anim(*m, 7, anim, &why));
+
+    // An .anim made for another model: its keys fit the file but read as nonsense (1e30, NaN), refused, the sequence
+    // at rest; a part moved far off (1e12, as a reference model's own keys do) reads.
+    for (const auto& [bad, reads] : {std::pair{1e30f, false}, std::pair{std::numeric_limits<float>::quiet_NaN(), false},
+                                     std::pair{1e12f, true}}) {
+        TestBone far;
+        far.translation.interpolation = 1;
+        far.translation.sequences = {{}, {{0}, vec3_bytes({{0, 0, bad}}), 1, true}, {}};
+        auto far_bytes = make_m2(crate());
+        std::vector<std::byte> far_anim;
+        add_animation(far_bytes, far_anim, {500}, seqs, {far});
+        auto fm = read_m2(far_bytes, &why);
+        REQUIRE_MESSAGE(fm, why);
+        CHECK(read_m2_anim(*fm, 1, far_anim, &why) == reads);
+        if (!reads) CHECK(why.find("out of range") != std::string::npos);
+        CHECK(m2_sample(fm->bones[0].translation, *fm, 1, 0, 0, glm::vec3(0)).z == (reads ? bad : 0.0f));
+    }
 
     // The pose: the child turns with its parent about the parent's pivot (the origin) and scales about its own.
     // Sequence 0 at its end, global time 0: the root a quarter turn about z; the child scaled 3 about (1, 0, 0).

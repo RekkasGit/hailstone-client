@@ -175,6 +175,11 @@ std::optional<Mesh> mesh_of(const std::vector<std::byte>& m2, const std::optiona
         own->bones.reserve(s->vertices.size());
         own->weights.reserve(s->vertices.size());
         for (const std::uint16_t k : s->vertices) {
+            if (k >= model->vertices.size()) { // past the model's: m2_static_mesh left its triangles out
+                own->bones.push_back({0, 0, 0, 0});
+                own->weights.emplace_back(0.0f);
+                continue;
+            }
             const M2Vertex& v = model->vertices[k];
             own->bones.push_back(v.bone_indices);
             own->weights.emplace_back(v.bone_weights[0] / 255.0f, v.bone_weights[1] / 255.0f,

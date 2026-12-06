@@ -825,6 +825,19 @@ bool read_m2_anim(M2Model& model, std::size_t sequence, std::span<const std::byt
             read_anim_keys(bone_keys, b.rotation, sequence, d);
             read_anim_keys(bone_keys, b.scale, sequence, d);
         }
+        // Keys that are not finite, or past any real model's: an .anim made for another model (kM2MaxAnimKey).
+        auto sane = [](const auto& track, std::size_t s) {
+            if (s >= track.sequences.size()) return true;
+            const auto& k = track.sequences[s];
+            for (const auto* list : {&k.values, &k.in_tangents, &k.out_tangents})
+                for (const auto& v : *list)
+                    for (glm::length_t c = 0; c < v.length(); ++c)
+                        if (!(std::fabs(v[c]) <= kM2MaxAnimKey)) return false; // NaN fails too
+            return true;
+        };
+        for (const M2Bone& b : bones)
+            if (!sane(b.translation, sequence) || !sane(b.rotation, sequence) || !sane(b.scale, sequence))
+                throw M2Error("bone keys not finite or out of range (an .anim made for another model)");
         // The other tracks of the sequence are in the file too (the client relocates every track's entry into it,
         // CM2Shared::FinishLoadingLowPrioritySequence @0x0083C6E0, checking no bounds): one whose keys lie past its
         // end stays at rest, counted, rather than taking the bones' animation with it.
@@ -1254,17 +1267,30 @@ std::optional<Mesh> m2_static_mesh(const M2Model& model, const M2Skin& skin, std
         if (error) *error = why;
         return std::nullopt;
     };
-    for (std::uint16_t v : skin.vertices)
-        if (v >= model.vertices.size()) return fail("skin vertex past the model's vertices");
     if (skin.indices.size() % 3 != 0) return fail("skin indices not whole triangles");
     for (std::uint16_t i : skin.indices)
         if (i >= skin.vertices.size()) return fail("skin index past the skin's vertices");
+    // A skin vertex past the model's: a skin made for another copy of the model (a converted ogre's, one geoset's 83
+    // vertices past its 8,227). It becomes a placeholder, and the batches whose triangles use it are left out; the
+    // rest of the model draws. Every vertex past: refused.
+    std::size_t past = 0;
+    for (std::uint16_t v : skin.vertices) past += v >= model.vertices.size();
+    if (past && past == skin.vertices.size()) return fail("skin vertex past the model's vertices");
+    auto uses_past = [&](const M2Skin::Section& section) {
+        for (std::uint32_t i = 0; i < section.index_count; ++i)
+            if (skin.vertices[skin.indices[section.first_index + i]] >= model.vertices.size()) return true;
+        return false;
+    };
 
     Mesh mesh;
     mesh.name = model.name;
     mesh.front_ccw = kFrontCcw;
     mesh.vertices.reserve(skin.vertices.size());
     for (std::uint16_t k : skin.vertices) {
+        if (k >= model.vertices.size()) {
+            mesh.vertices.emplace_back(); // past the model's: no triangle drawn uses it
+            continue;
+        }
         const M2Vertex& m = model.vertices[k];
         Vertex v;
         v.position = m.position;
@@ -1287,6 +1313,10 @@ std::optional<Mesh> m2_static_mesh(const M2Model& model, const M2Skin& skin, std
         const M2Skin::Section& section = skin.sections[b.section];
         if (std::uint64_t{section.first_index} + section.index_count > skin.indices.size() || section.index_count % 3) {
             skip("a batch's section lies outside the skin's triangles");
+            continue;
+        }
+        if (past && uses_past(section)) {
+            skip("a batch's triangles use a vertex past the model's (the skin does not fit it)");
             continue;
         }
         if (b.layer != 0 && !animate) {

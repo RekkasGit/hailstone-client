@@ -315,10 +315,16 @@ std::string m2_anim_name(std::string_view m2_name, const M2Sequence& s);
 // its number (AFID, named as assets/file_ids.h says) when it gives one.
 std::string m2_anim_name(std::string_view m2_name, std::span<const M2AnimFile> files, const M2Sequence& s);
 // Reads the keys of sequence `sequence` from its .anim file's bytes into every track. False with *error set when its
-// bone tracks do not fit the file (nothing of it is kept); another track that does not fit is left at rest and
-// counted (M2Model::unfit_anim_tracks). A sequence in the model, or already read: true at once. A chunked .anim file
+// bone tracks do not fit the file, or a bone key is not finite or past kM2MaxAnimKey (nothing of it is kept);
+// another track that does not fit is left at rest and counted (M2Model::unfit_anim_tracks). A sequence in the model, or already read: true at once. A chunked .anim file
 // (AFM2) gives the keys of its AFM2 chunk, the bones' from its AFSB chunk when it has one.
 bool read_m2_anim(M2Model& model, std::size_t sequence, std::span<const std::byte> anim, std::string* error = nullptr);
+// The largest bone key (a translation, rotation or scale part) an .anim file may hold. An .anim made for another
+// model (one archive's model with an earlier archive's .anim files) can fit its file and read as numbers up to 1e38
+// or NaN, flinging the model's vertices to infinity. A reference data folder's .anim keys reach about 16, but its
+// models' own keys reach 2.7e12 (a part moved far off to hide it, Mimiron's torso); the smallest of 708 such
+// mismatched files' largest key is 3.3e20. The limit sits four orders from each (docs/unknowns.md).
+inline constexpr float kM2MaxAnimKey = 1e16f;
 // The sequence whose keys `sequence` plays: itself, or the one its alias chain ends at.
 std::size_t m2_keyed_sequence(const M2Model& model, std::size_t sequence);
 
@@ -422,7 +428,9 @@ const M2Skin::Batch* m2_animation_batch(const MaterialAnimation& animation);
 // material of its texture (by file name, frames[0]) and blend. A batch is left out, and its reason added to
 // `skipped`, when it is a layer over another, its texture is not a file (a replaceable texture), or its blend has no
 // equivalent here (modulate): docs/formats/m2.md "What is drawn". A batch `leave_out` names (by its index) is left out
-// without a reason: one drawn elsewhere. nullopt with *error set when the skin does not fit the model.
+// without a reason: one drawn elsewhere. A batch whose triangles use a skin vertex past the model's is left out too
+// (each such vertex a placeholder). nullopt with *error set when the skin does not fit the model (none of its
+// vertices is the model's, or its triangles name vertices it does not have).
 // `animate` (the same model, shared): drawn as a held item is, every batch with its material animation
 // (m2_batch_animation of sequence `animate_sequence`; each such batch a material of its own), the layers over another
 // too, an added one with alpha (blend 4) scaled by it; a batch on the environment map is left out (not drawn yet).
