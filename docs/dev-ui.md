@@ -259,6 +259,10 @@ full output resolution. Input and immediate interactions can refresh sooner. The
 and other live overlays continue at their usual cadence. Login, loading, and modal dialogs can redraw every frame.
 The setting is independent of the game frame cap, VSync, and render scale.
 
+If a window drew with an old font atlas page during an atlas repack, its draw list cannot be kept for the next
+refresh. The Vulkan backend also skips individual draws whose texture has been retired or has an invalid handle,
+while continuing to draw the rest of the HUD.
+
 #### Kept windows
 
 With the HUD cached, a routine refresh (the refresh rate's deadline, not an input, a resize, a drag or a game

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Fixed a crash during HUD refresh caused by an invalid Vulkan texture handle. Windows drawn across a font atlas repack are redrawn before their draw lists can be reused.
 - Tirranun, Volkara and other Lava2 creatures now show their animated surface textures.
 - A few NPC and armour models whose files carry a broken bone weight (such as MTH, I00, SHI and some cloth and plate pieces) now load instead of being refused. The broken weight is skipped and the log names the model once.
 - Combat and movement support includes additional vital updates and spell definitions, visual spell cues, spawn appearance and targeting changes, batched positions and server-directed movement.
