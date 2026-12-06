@@ -3,6 +3,7 @@
 
 #include "ui_pack_session.h"
 #include "core/frame_sections.h"
+#include "core/ini_file.h"
 #include "game/counter_spas.h"
 #include "game/spells.h"
 #include "mq_test_world.h"
@@ -3315,6 +3316,69 @@ TEST_CASE("UI packs (modern): a dialog rolls up from the button beside its close
         CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
     }
     ImGui::DestroyContext(ctx);
+}
+
+TEST_CASE("UI packs (modern): Guild visibility and roll-up survive camping") {
+    test::ScratchDir scratch("ui_pack_guild_visibility");
+    const auto dir = scratch.path();
+    const auto src = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    fs::create_directories(dir / "game");
+    fs::create_directories(dir / "first");
+    fs::create_directories(dir / "second");
+    fs::copy(src, dir / "modern", fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+
+    Session s(dir, "modern");
+    s.lua.set_entry_scripts({"guild.lua"});
+    constexpr auto guild = "GuildManagementWnd";
+    const auto enter_character = [&](const fs::path& character) {
+        s.lua.set_character_settings(character / "ui-modern.txt");
+        s.api.load_layout({}, character / "UI.ini", {});
+        s.host.in_game = true;
+    };
+    const auto camp = [&] {
+        REQUIRE(s.api.save_layout());
+        s.host.in_game = false;
+        s.lua.set_character_settings({});
+    };
+
+    enter_character(dir / "first");
+    CHECK_FALSE(s.api.shown(guild));
+    s.api.toggle(guild);
+    REQUIRE(s.lua.set_setting("hud.rolled.GuildManagementWnd", "1"));
+    s.frames(2);
+    const auto* window = ImGui::FindWindowByName("Guild###modern.GuildManagementWnd");
+    REQUIRE(window);
+    REQUIRE(window->Active);
+    CHECK(window->Collapsed);
+    camp();
+
+    enter_character(dir / "second");
+    CHECK_FALSE(s.api.shown(guild));
+    s.frames(2);
+    CHECK_FALSE(window->Active);
+    s.api.show(guild, true);
+    s.frames(2);
+    CHECK(window->Active);
+    CHECK_FALSE(window->Collapsed);
+    s.api.show(guild, false);
+    camp();
+
+    enter_character(dir / "first");
+    REQUIRE(s.api.shown(guild));
+    s.frames(2);
+    CHECK(window->Active);
+    CHECK(window->Collapsed);
+
+    s.api.show(guild, false);
+    camp(); // The player can camp before another frame.
+    IniFile saved;
+    REQUIRE(saved.load(dir / "first" / "UI.ini"));
+    CHECK(saved.get(guild, "Show") == std::optional<std::string>("0"));
+    enter_character(dir / "first");
+    CHECK_FALSE(s.api.shown(guild));
 }
 
 // The gamepad pack's shared pieces that every window calls each frame, against the way they worked before they were
