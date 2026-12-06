@@ -315,6 +315,8 @@ struct SoundCue {
         CastInterrupted, // Hailstone: OP_InterruptCast for spawn `source`; it plays nothing of the game's, and ends
                          // an extension's sound for the cast (app::SoundEvents)
         PositionalWave, // server wave-table cue with a fixed hearing radius
+        Death,       // OP_Death: the dead spawn's death animation sound, at `target` (PlayerAnimation_PlayAnimationSound
+                     // case 0x10; a corpse actor built already dead is silent, Death_SoundID +0x1110 cleared)
     };
     Kind kind = Kind::Hit;
     std::uint32_t source = 0, target = 0;

@@ -938,6 +938,8 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
   - Open: zoning in, the leader printed "<name> joined the raid." for each of the 17 members (docs/unknowns.md).
 - [x] **Gamepad pack: the window under a closed one takes the pad back.** Two windows asking for the pad in one frame kept only the last request; every request is kept now. Checked live 2026-10-31.
 - [x] Melee sounds (the cues fire with the right waves; not listened to).
+- [x] **A spawn's death sound** on OP_Death, for an NPC and the local player (beside the death music). The cue and the
+  race's Death id are unit-tested; not listened to live.
 - [ ] **The six RoF2 sound triggers added together:** an item moved by a click (0x92), bags and containers
   (0x85/0x86/0x91), an adventure's loss and win (0x8c/0x8d), a quest reward (0x8d), struck down by the gods (0x8f),
   water in and out (0x64/0x63). Each cue and its condition is unit-tested, the water path end to end through
