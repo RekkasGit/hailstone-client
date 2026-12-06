@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- A server's files that the asset folder already has, byte for byte (same size and SHA-256), are no longer downloaded or copied into the server's folder: they are read from the asset folder as the server's. A RoF2 asset folder skips most of a RoF2 server's `client_files/`, and copies downloaded before are deleted to free their space. Files are checked on a background thread, the loading screen says **Checking server files** with the MB checked, and a file's hash is remembered for every server, so it is checked once. A downloaded file edited by hand is noticed by its changed time and downloaded again.
 - Fixed a crash during HUD refresh caused by an invalid Vulkan texture handle. Windows drawn across a font atlas repack are redrawn before their draw lists can be reused.
 - Tirranun, Volkara and other Lava2 creatures now show their animated surface textures.
 - A few NPC and armour models whose files carry a broken bone weight (such as MTH, I00, SHI and some cloth and plate pieces) now load instead of being refused. The broken weight is skipped and the log names the model once.
