@@ -1188,7 +1188,7 @@ Plants with swaying solid parts in its box force a redraw every frame.
 
 #### Culling: kept sun cascades
 
-With `display.shadow_keep` (on by default; the viewer's `--no-shadow-keep` turns it off), the two far sun cascades are
+With `display.shadow_keep` (on by default; the Options window's Keep Far Shadows in either UI pack switches it from the next frame, and the viewer's `--no-shadow-keep` turns it off), the two far sun cascades are
 not drawn every frame (`render::ShadowCascadeCache`, render/shadows.h):
 
 - Cascades 0 and 1 are drawn every frame, cascade 2 every second frame and cascade 3 every fourth, never both in one
@@ -2812,7 +2812,7 @@ labels.
 | `display.dynamic_lights` | 0, 1 | 1 | spawns' own lights (`/dynamiclights`); zone load |
 | `display.ao` | 0, 1 | 1 | screen-space ambient occlusion; modern only; viewer `--no-ao` |
 | `display.depth_prepass` | 0, 1 | 0 | zone's opaque geometry depth-only first, then coloured with depth test equal (Depth Pre-pass); from the next frame; modern only; viewer `--depth-prepass` |
-| `display.shadow_keep` | 0, 1 | 1 | the far sun cascades kept between frames, drawn every second and fourth frame ("Culling: kept sun cascades"); viewer `--no-shadow-keep` |
+| `display.shadow_keep` | 0, 1 | 1 | the far sun cascades kept between frames, drawn every second and fourth frame ("Culling: kept sun cascades"; Keep Far Shadows); from the next frame; viewer `--no-shadow-keep` |
 | `display.distance_blur` | 0, 1 | 1 | far distance's slight blur; modern only |
 | `display.horizon_hills` | 0, 1 | 1 | land round an outdoor zone past its edges (Horizon hills); modern only; viewer `--no-horizon` |
 | `display.relief` | 0, 1 | 1 | a texture pack's height maps drawn in relief (Ground Relief, "Relief"); modern only; switched at once; viewer `--no-relief` |

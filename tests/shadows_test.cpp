@@ -1,6 +1,10 @@
 // render/shadows.h: the cascades' splits, coverage and texel snapping.
 #include <doctest/doctest.h>
 
+#include <fstream>
+#include <iterator>
+#include <string>
+
 #include "render/cover_map.h"
 #include "render/scene_lighting.h"
 #include "render/shadows.h"
@@ -240,4 +244,16 @@ TEST_CASE("shadow cascade cache: drawn early when the kept map no longer covers 
     CHECK(cache.padding()[3] == 0.0f);
     CHECK(plan(cam, to_light, 2) == 0xFu);
     CHECK(plan(cam, to_light, 2) == 0xFu);
+}
+
+// display.shadow_keep is switched in the game (the Options window): ClientApp reads it from the scene options each
+// frame (ShadowCascadeCache::set_enabled), so it applies at once.
+TEST_CASE("shadow cascades: both UI packs' Options windows offer keeping the far cascades") {
+    for (const char* pack : {"modern", "gamepad"}) {
+        std::ifstream in(std::string(HAILSTONE_SOURCE_DIR "/ui/") + pack + "/options.lua", std::ios::binary);
+        REQUIRE(in);
+        const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        INFO(pack);
+        CHECK(text.find("\"shadow_keep\"") != std::string::npos);
+    }
 }
