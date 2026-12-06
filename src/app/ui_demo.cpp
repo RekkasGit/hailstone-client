@@ -448,6 +448,7 @@ void UiDemo::draw(const DemoFrameInput& in) {
         case ui::LoginAction::ServerIndexAdd:
         case ui::LoginAction::ServerIndexMove:
         case ui::LoginAction::ServerIndexAddon:
+        case ui::LoginAction::ServerIndexAddonAll:
         case ui::LoginAction::ServerIndexOpen:
         case ui::LoginAction::ServerIndexRefresh:
             login_.status = {"Demo: servers are not added from the list here.", false};

@@ -48,6 +48,10 @@ local removeName = nil  -- the add-on the Remove question is about
 local removeAsk = false -- a row's Remove was pressed: the question opens at the window's level
 local addonTab = nil    -- the add-ons card's tab to select next frame ("store" or "mine"), nil: as it is
 local serverTab = nil   -- the servers card's tab to select next frame ("mine" or "find"), nil: as it is
+local findQuery = ""    -- Find servers' search text
+local findOpen = {}     -- Find servers: the ids of the listings opened to their full card
+local findCache = {}    -- the last search: { servers, query, list }
+local findTested = nil  -- test.findsearch as it was last applied
 local testedTab = nil   -- test.addontab as last applied
 local held = nil        -- the view drawn last frame: hs.LoginScreen gives true while it still holds (its revision)
 
@@ -70,6 +74,8 @@ local DELETE_NOTE = "Its folder (the server's files, maps and the characters' fi
 local ADDRESS_HINT = "login.example.com:5999"
 local INDEX_ADDON_TIP = "Opens its install card: what it is and what it asks to do. Nothing is installed until you "
   .. "say yes there."
+local INDEX_ALL_TIP = "Offers each add-on it names that you do not have, required ones first, each on its own "
+  .. "install card."
 local INDEX_ADD_TIP = "Saves it in your servers. Its required add-ons are offered next, each on its own install card."
 local INDEX_FOOTER = "Listed alphabetically. Server owners can ask to be listed at "
   .. "github.com/projecthailstone/hailstone-server-index."
@@ -601,14 +607,20 @@ local function serverDetails(view, s)
   end
 end
 
--- Find servers (view.serverIndex, docs/server-index.md): a listing's add-ons, each with what the player has of it.
+local offerCard -- (an add-on's install card: with the add-ons card below; Find servers shows it too)
+
+-- Find servers (view.serverIndex, docs/server-index.md): a listing's add-ons, each with what the player has of it
+-- and, on hover, what it is (from its manifest, once the store's list is fetched).
 local function indexAddons(sv, s)
+  local missing = 0
   for _, a in ipairs(sv.addons) do
     local state = a.state == "installed" and "installed" or a.state == "missing" and "not installed"
       or "not in the add-on store"
     local col = a.state == "installed" and C.good or a.required and C.gold or C.muted
     ui.TextColored(col[1], col[2], col[3], 1,
       string.format("%s %s (%s)", a.required and "Requires" or "Recommends", a.name, state))
+    if a.description ~= "" then P.Tip(a.description) end
+    if a.state == "missing" then missing = missing + 1 end
     if a.state == "missing" then
       ui.SameLine()
       ui.PushID(a.name)
@@ -617,26 +629,44 @@ local function indexAddons(sv, s)
       ui.PopID()
     end
   end
+  if missing > 1 then
+    if ui.Button("Install all") then API.pregame.LoginDo("serverIndexAddonAll", sv.id) end
+    P.Tip(INDEX_ALL_TIP)
+  end
 end
 
-local function indexItem(view, sv, s)
-  ui.PushID("index:" .. sv.id)
+-- The listings whose name, description or address hold every word of the search, in any case; the whole list for
+-- an empty search. Kept while the list and the search are the same.
+local function findFiltered(servers, query)
+  if query == "" then return servers end
+  local c = findCache
+  if c.servers == servers and c.query == query then return c.list end
+  local words = {}
+  for w in query:lower():gmatch("%S+") do words[#words + 1] = w end
+  local list = {}
+  for _, sv in ipairs(servers) do
+    local hay = (sv.name .. "\n" .. sv.description .. "\n" .. sv.host):lower()
+    local all = true
+    for _, w in ipairs(words) do
+      if not hay:find(w, 1, true) then
+        all = false
+        break
+      end
+    end
+    if all then list[#list + 1] = sv end
+  end
+  c.servers, c.query, c.list = servers, query, list
+  return list
+end
+
+-- The rest of a listing's card, under its description once opened: the address, the add-ons and what to do.
+local function indexDetails(view, sv, s)
   local x0, y0 = ui.GetCursorScreenPos()
   local w = ui.GetContentRegionAvail()
-  ui.Indent(10 * s)
+  ui.Indent(14 * s)
   ui.Dummy(0, 2 * s)
-  ui.PushFont(T.font.large)
-  ui.TextColored(C.text[1], C.text[2], C.text[3], 1, sv.name)
-  ui.PopFont()
-  if sv.added then
-    ui.SameLine()
-    local px, py = ui.GetCursorScreenPos()
-    P.Pill(px, py + 3 * s, "in your servers", C.good, s)
-    ui.NewLine()
-  end
   ui.PushTextWrapPos(x0 + w - 10 * s - ui.GetWindowPos())
   P.Faint(sv.host .. ":" .. sv.port)
-  ui.TextWrapped(sv.description)
   indexAddons(sv, s)
   if sv.moved then
     ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, string.format(
@@ -645,8 +675,9 @@ local function indexItem(view, sv, s)
   ui.PopTextWrapPos()
   if not sv.added then
     local label = sv.missingRequired > 0 and "Add and install add-ons" or "Add"
-    if P.Primary(label, 0, 0, not view.busy) and API.pregame.LoginDo("serverIndexAdd", sv.id) then
-      serverTab = "mine"
+    if P.Primary(label, 0, 0, not view.busy) and API.pregame.LoginDo("serverIndexAdd", sv.id)
+      and sv.missingRequired == 0 then
+      serverTab = "mine" -- (else its add-ons' cards come up here first)
     end
     P.Tip(INDEX_ADD_TIP)
   else
@@ -669,18 +700,75 @@ local function indexItem(view, sv, s)
       P.Tip(link[2])
     end
   end
-  ui.Unindent(10 * s)
+  ui.Unindent(14 * s)
   ui.Dummy(0, 2 * s)
   local _, y1 = ui.GetCursorScreenPos()
-  ui.DrawRect(x0, y0, x0 + w, y1 - 4 * s, C.frameBorder[1], C.frameBorder[2], C.frameBorder[3], 1, 6 * s, 1)
+  ui.DrawRect(x0, y0, x0 + w, y1 - 2 * s, C.frameBorder[1], C.frameBorder[2], C.frameBorder[3], 1, 6 * s, 1)
+  ui.Dummy(0, 2 * s)
+end
+
+-- A listing as a compact card: a row with its name and what the player has of it, its description under it; a
+-- click on the row opens the rest of the card (address, add-ons, buttons), and another closes it.
+local function indexItem(view, sv, s, lh)
+  ui.PushID("index:" .. sv.id)
+  local open = findOpen[sv.id] == true
+  local rowH = lh + 8 * s
+  local clicked, _, x0, y0, x1 = P.Row("##indexrow", open, rowH, s)
+  if clicked then findOpen[sv.id] = not open or nil end
+  local tag, col
+  if sv.moved then tag, col = "moved", C.gold
+  elseif sv.added then tag, col = "in your servers", C.good
+  elseif sv.missingRequired > 0 then tag, col = "needs an add-on", C.gold end
+  if tag then
+    ui.PushFont(T.font.tiny)
+    local pw = ui.CalcTextSize(tag) + 12 * s
+    ui.PopFont()
+    P.Pill(x1 - 10 * s - pw, y0 + 5 * s, tag, col, s)
+  end
+  T.Text(x0 + 14 * s, y0 + 4 * s, (open and "- " or "+ ") .. sv.name, C.text)
+  ui.Indent(14 * s)
+  ui.PushTextWrapPos(x1 - 10 * s - ui.GetWindowPos())
+  ui.PushFont(T.font.small)
+  ui.PushStyleColor(ui.Col.Text, C.muted[1], C.muted[2], C.muted[3], 1)
+  ui.TextWrapped(sv.description)
+  ui.PopStyleColor()
+  ui.PopFont()
+  ui.PopTextWrapPos()
+  ui.Unindent(14 * s)
+  if open then indexDetails(view, sv, s) end
   ui.Dummy(0, 2 * s)
   ui.PopID()
 end
 
-local function findServersTab(view, s)
+local function findServersTab(view, s, bh)
   local si = view.serverIndex
+  local a = view.addons
   local _, lh = ui.CalcTextSize("Ag")
-  ui.BeginChild("##serverindex", 0, 19 * lh, false)
+  -- (the store's list: each add-on's manifest, which says what it is)
+  if a.available and not a.browsed and not a.browsing then API.pregame.LoginDo("addonBrowse") end
+  if a.offer or a.inspecting then
+    -- A listing's add-on's install card (Install, Install all, Add), here in the list's place: the list is back once
+    -- it is answered, or the next one comes up.
+    ui.BeginChild("##serverindex", 0, 17 * lh, false)
+    P.Status(a.status, a.inspecting or a.moving, s)
+    if a.offer then offerCard(a.offer, s, bh) end
+    ui.EndChild()
+    return
+  end
+  if a.moving or (a.status.text ~= "" and a.status.error) then P.Status(a.status, a.moving, s) end
+  -- testing: test.findsearch (a search) and test.findopen (a listing's id: its card opened) in ui/settings/modern.txt,
+  -- for screenshots and the tests
+  local test = T.Setting("test.findsearch")
+  if test and test ~= findTested then
+    findTested, findQuery = test, test
+  end
+  test = T.Setting("test.findopen")
+  if test and test ~= "" then findOpen[test] = true end
+  if si.available and #si.servers > 0 then
+    ui.SetNextItemWidth(-1)
+    findQuery = ui.InputTextWithHint("##findsearch", "Search servers", findQuery, 65)
+  end
+  ui.BeginChild("##serverindex", 0, 17 * lh, false)
   if not si.available then
     ui.PushTextWrapPos(0)
     P.Faint(si.whyOff)
@@ -701,7 +789,11 @@ local function findServersTab(view, s)
       P.Faint(si.error)
       ui.PopTextWrapPos()
     end
-    for _, sv in ipairs(si.servers) do indexItem(view, sv, s) end
+    local list = findFiltered(si.servers, findQuery)
+    if #list == 0 then P.Faint("No server matches the search.") end
+    ui.PushStyleVar(ui.StyleVar.ItemSpacing, 8 * s, 3 * s)
+    for _, sv in ipairs(list) do indexItem(view, sv, s, lh) end
+    ui.PopStyleVar()
   end
   ui.EndChild()
   ui.PushTextWrapPos(0)
@@ -741,7 +833,7 @@ local function serversCard(view, s, bh)
       ui.EndTabItem()
     end
     if ui.BeginTabItem("Find servers", serverTab == "find" and Sel or 0) then
-      findServersTab(view, s)
+      findServersTab(view, s, bh)
       ui.EndTabItem()
     end
     ui.EndTabBar()
@@ -1507,7 +1599,7 @@ local function bullets(list, s)
   for _, line in ipairs(list) do ui.BulletText(line) end
 end
 
-local function offerCard(o, s, bh)
+function offerCard(o, s, bh)
   ui.Dummy(0, 4 * s)
   P.Heading(string.format("%s %s", o.name, o.version))
   P.Muted(string.format("A %s%s, from %s", o.autoload and "managed add-on" or o.kind, o.author ~= "" and (" by " .. o.author) or "", o.source))

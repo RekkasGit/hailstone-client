@@ -167,10 +167,13 @@ public:
     void inspect(std::string link, std::optional<AddonExpect> expect = std::nullopt);
     // Opens an install card for each of `cards` (a link and the add-on index's name and key), one after another as
     // a dependency chain is offered (AddonOffer::needed_by is `needed_by`, a server's name, and for_server is set):
-    // each is installed only on its own yes, and one put away goes on to the next. Find servers' Add, for a server's required add-ons (docs/server-index.md).
+    // each is installed only on its own yes, and one put away goes on to the next. Find servers' Add, Install and
+    // Install all, for a server's add-ons (docs/server-index.md). A card not `required` (a recommended add-on) says
+    // the server names it rather than requires it.
     struct Card {
         std::string link;
         AddonExpect expect;
+        bool required = true;
     };
     void inspect_for(std::string needed_by, std::vector<Card> cards);
     // Reads cached dependency declarations. An explicit request queues a manifest-only check.

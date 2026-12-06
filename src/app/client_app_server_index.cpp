@@ -4,6 +4,7 @@
 
 #include "app/client_app_internal.h"
 #include "app/server_finder.h"
+#include "core/ascii_case.h"
 #include "core/log.h"
 #include "platform/open_folder.h"
 
@@ -52,7 +53,13 @@ void ClientApp::update_server_index_view(const AddonsStatus& st) {
         item.website = e.server.website;
         item.profile = e.profile;
         item.moved = e.moved;
-        for (const ServerFinderAddon& a : e.addons) item.addons.push_back({a.name, a.required, addon_state(a.state)});
+        for (const ServerFinderAddon& a : e.addons) {
+            ui::ServerIndexAddonView av{a.name, a.required, addon_state(a.state), {}};
+            // What it is, from its manifest as the store fetched it (Find servers fetches the store's list too).
+            for (const AddonCatalogEntry& c : st.catalog)
+                if (c.manifest && iequals(c.addon.name, a.name)) av.description = c.manifest->description;
+            item.addons.push_back(std::move(av));
+        }
         item.missing_required = static_cast<int>(server_finder_missing_required(e).size());
         v.servers.push_back(std::move(item));
     }
@@ -98,8 +105,7 @@ void ClientApp::server_index_login_action(ui::LoginAction action) {
         if (!missing.empty() && addons_) {
             std::vector<AddonManager::Card> cards;
             for (const ServerFinderAddon* a : missing) cards.push_back({a->source, expect_of(*a)});
-            login_view_.addons.open = true;
-            addons_->inspect_for(server.name, std::move(cards));
+            addons_->inspect_for(server.name, std::move(cards)); // (each UI shows the cards where Find servers is)
         }
         addons_listed_ = {}; // the view again: it is saved now
         break;
@@ -117,14 +123,19 @@ void ClientApp::server_index_login_action(ui::LoginAction action) {
         addons_listed_ = {};
         break;
     }
-    case A::ServerIndexAddon: {
+    case A::ServerIndexAddon:
+    case A::ServerIndexAddonAll: {
+        // Its install card (Install), or a card for each of its add-ons the player does not have, required ones
+        // first (Install all): each is installed only on its own yes. The cards show where Find servers is, so the
+        // player stays on the list.
         if (!addons_) break;
-        for (const ServerFinderAddon& a : entry->addons)
-            if (a.name == v.choice_arg && a.state == ServerFinderAddon::State::Missing) {
-                login_view_.addons.open = true;
-                login_view_.addons.link = a.source;
-                addons_->inspect(a.source, expect_of(a));
-            }
+        std::vector<AddonManager::Card> cards;
+        for (bool required : {true, false})
+            for (const ServerFinderAddon& a : entry->addons)
+                if (a.state == ServerFinderAddon::State::Missing && a.required == required &&
+                    (action == A::ServerIndexAddonAll || a.name == v.choice_arg))
+                    cards.push_back({a.source, expect_of(a), a.required});
+        if (!cards.empty()) addons_->inspect_for(server.name, std::move(cards));
         break;
     }
     case A::ServerIndexOpen: {
