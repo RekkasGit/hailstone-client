@@ -570,6 +570,10 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   pitch and roll channels still need in-game coverage.
 - **Loose coin pickup.** `trace` Piles appear and disappear on zone messages. The pickup request and cursor-coin
   transfer await a complete send/receive capture. The removal message's recipient field is parsed for that follow-up.
+- **A point straight over or under a walk.** `player` (docs/navigation.md "Getting unstuck"). The heading is held
+  within a corner's reach across (2), forward for 1 past the point, and a levitating walk holds the move-down key
+  from 12 over its path: our numbers. The swim jump out of the water under a ledge still turns about. Not yet tried
+  live; which of these a player's reported spinning was is not known (a trace of one, `/afollow debug on`, would say).
 - **Doors on a walk.** `player` A walk clicks a closed door it stalls in front of. RoF2's door record has no teleport
   destination (the server decides on the click), so a door that zones the player would be clicked too;
   `/nav option doors off` stops it. Not tried live.
