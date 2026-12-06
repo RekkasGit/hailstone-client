@@ -67,14 +67,11 @@ The steps are in `docs/plan.md` "Road to 1.0". This section maps items to steps;
 
 ### 0.11, real estate
 
-- [ ] Placement: the ghost's wall and surface fit, free mode's mouse moves, the flatness test.
-- [ ] **The rest of the housing windows.**
-  - Item-move pre-checks and button greying.
-  - Alternate-currency deposits.
-  - NPC-item binding.
-  - The item menu's unbuilt entries.
-  - Neighborhood polls and vote window.
-- [ ] Played live on a server with housing; the real estate rows of `docs/unknowns.md` settled.
+- [x] Placement modes, surface fit, item preview status, and placed NPC preview binding.
+- [x] Item filters, Locate, storage from the cursor, placement from storage, item-specific context actions, and alternate-currency escrow.
+- [x] Neighborhood voting and trophy windows when the server supplies their state.
+- [ ] Saved layouts, bulk restore, and undo.
+- [ ] Verify housing interactions live and complete the remaining permission and item-move checks in `docs/unknowns.md`.
 
 ### 0.12, memory and soak
 
@@ -448,9 +445,10 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 - [x] The guild bank in every guild hall zone; an instanced hall only for the guild whose plot holds it.
 - [x] The plot, manage, items, neighborhood and plot search windows and the item context menu, in both packs.
 - [x] Placed objects drawn in the world (collision, right-click menu), placement mode with its keys, the area check and the 0x711a confirm.
-- [ ] Placement: the ghost's wall and surface fit, free mode's mouse moves, the flatness test (unknowns.md).
-- [ ] Play it live against a server with housing (Project Triune) and settle the rows of the real estate section in unknowns.md.
-- [ ] The item-move pre-checks and button greying, alternate-currency deposits, the NPC-item binding, the item menu's unbuilt entries, the neighborhood polls and vote window (unknowns.md).
+- [x] Placement controls, surface fit and preview feedback in all four modes, including placed NPC previews.
+- [x] Housing item list filters, placement, location, storage, item-specific menu actions, and housing item exports.
+- [x] Alternate-currency escrow, neighborhood voting, and trophy windows.
+- [ ] Saved layouts, remaining client-side permission checks, and live housing validation. See the real estate section in unknowns.md.
 
 ## 2. Looks and sound
 

@@ -1688,6 +1688,7 @@ private:
     bool world_placement_input_allowed() const;
     std::optional<plugin::WorldPlacementPoint> world_placement_point_at(float x, float y) const;
     // Item placement mode (game/placement.h) each frame: the ghost under the mouse, re-validated.
+    std::pair<glm::vec3, glm::vec3> housing_placement_bounds() const;
     void update_placement();
     // `why` names the pick in the log; null picks quietly.
     PickTarget pick_at(float x, float y, std::uint32_t required, std::uint32_t skip, const char* why);

@@ -632,8 +632,8 @@ void ClientApp::update_player(float dt) {
         for (std::size_t i = 0; i < key_events_.size(); ++i)
             if (i >= player_keys || key_events_[i].command == static_cast<int>(game::KeyCommand::FULLSCREEN))
                 key_command(key_events_[i]);
+        update_placement();
     }
-    update_placement();
     update_item_input();
     update_iso_clicks(player_moved);
     update_iso_hover();
@@ -1250,10 +1250,11 @@ void ClientApp::update_player(float dt) {
     // The wheel (CEverQuest::MouseWheelHandler) is __ProcessMouseEvents', which stops at a locked interface. It
     // zooms between first person and the camera behind the player; in the cameras 1..5 it does nothing.
     iso_turn_keys(dt);
-    if (!ui_.wants_mouse() && mouse_wheel_zoom_ && !conn_->interface_locked() && iso()) {
+    const bool wheel_zooms = !conn_->placement().active() && !ui_.wants_mouse() && mouse_wheel_zoom_ &&
+                             !conn_->interface_locked();
+    if (wheel_zooms && iso()) {
         game::iso_zoom(iso_camera_, in.wheel, iso_settings_);
-    } else if (!ui_.wants_mouse() && mouse_wheel_zoom_ && !conn_->interface_locked() &&
-        (camera_type_ == game::kCameraFirstPerson || camera_type_ == game::kCameraWheelFollow)) {
+    } else if (wheel_zooms && (camera_type_ == game::kCameraFirstPerson || camera_type_ == game::kCameraWheelFollow)) {
         camera_distance_ = std::clamp(camera_distance_ - in.wheel * 4.0f, 0.0f, max_camera_distance_);
         camera_type_ = camera_distance_ > 0.0f ? game::kCameraWheelFollow : game::kCameraFirstPerson;
     }
