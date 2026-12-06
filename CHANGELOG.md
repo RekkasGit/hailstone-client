@@ -4,6 +4,7 @@
 - A spawn that dies now plays its race's death sound, as RoF2 does: an NPC's as it falls, and the local player's beside the death music. A corpse that was already dead when first seen stays silent.
 - Ducking on foot lowers the first-person view, so you can get a better angle on ground items and low zone entrances.
 - Background mailbox refreshes update Mail quietly. Opening Mail and switching mailboxes still show the message count in chat.
+- Modern lighting draws the two far sun shadow cascades every second and fourth frame instead of every frame. The sun's shadows cost about 40 % less on the GPU, and a view that turns or moves too far still redraws them at once. Moving shadows far from the camera now update in small steps. Options > Graphics > Keep Far Shadows (gamepad: Display), `display.shadow_keep`, turns this off to redraw them every frame. The zone-edge fog is worked out at half the screen's size and blended over the scene with the edges of near things kept sharp: it costs about a quarter of what it did (1.5 ms down to 0.45 ms at 1440p in North Qeynos). The performance window's GPU passes table shows every scene pass again with worker recording on (`display.parallel_record`), including the volumetric clouds.
 
 ## 0.7.5-beta (2026-12-06)
 - The Windows build run under an older Wine (such as Wine 9): a script's `lfs.attributes` and `lfs.touch`, bug reports and the story window's links no longer fail with "Module not found".
