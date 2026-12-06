@@ -232,6 +232,7 @@ struct M2Model {
     std::vector<std::uint32_t> skin_files; // SFID: the skin profiles' (00 first), then lower detail ones
     std::vector<M2AnimFile> anim_files;    // AFID: the .anim files of the sequences kept outside the model
     std::uint32_t skeleton_file = 0;       // SKID: a shared skeleton (.skel) holding its bones and sequences, or 0
+    std::vector<std::uint32_t> skeleton_files; // the .skel files read for it: SKID's, then each parent's (SKPD)
     std::vector<M2Vertex> vertices;
     std::vector<M2Texture> textures;
     std::vector<M2Material> materials;
@@ -297,6 +298,13 @@ struct M2Skin {
 
 // nullopt with *error set when `data` is not an M2 read here, or is damaged.
 std::optional<M2Model> read_m2(std::span<const std::byte> data, std::string* error = nullptr);
+// A file named by number (assets/file_ids.h), its bytes, or nullopt when it is not there.
+using M2FileReader = std::function<std::optional<std::vector<std::byte>>(std::uint32_t id)>;
+// The same, a chunked model that names a shared skeleton (SKID) taking its sequences, bones, attachments and .anim
+// files from it, read with `skeletons` (the .skel of a number), its parents (SKPD) merged in (docs/formats/m2.md
+// "Shared skeletons"). A skeleton that is not there or does not read: the model's animation_error says why, and it
+// keeps its mesh. Without this, such a model has no bones or sequences and stands at rest.
+std::optional<M2Model> read_m2(std::span<const std::byte> data, std::string* error, const M2FileReader& skeletons);
 std::optional<M2Skin> read_m2_skin(std::span<const std::byte> data, std::string* error = nullptr);
 
 // The skin file that goes with model file `m2_name` ("x\\Tree.m2" -> "x\\Tree00.skin"), profile 0.
@@ -316,8 +324,9 @@ std::string m2_anim_name(std::string_view m2_name, const M2Sequence& s);
 std::string m2_anim_name(std::string_view m2_name, std::span<const M2AnimFile> files, const M2Sequence& s);
 // Reads the keys of sequence `sequence` from its .anim file's bytes into every track. False with *error set when its
 // bone tracks do not fit the file, or a bone key is not finite or past kM2MaxAnimKey (nothing of it is kept);
-// another track that does not fit is left at rest and counted (M2Model::unfit_anim_tracks). A sequence in the model, or already read: true at once. A chunked .anim file
-// (AFM2) gives the keys of its AFM2 chunk, the bones' from its AFSB chunk when it has one.
+// another track that does not fit is left at rest and counted (M2Model::unfit_anim_tracks). A sequence in the model,
+// or already read: true at once. A chunked .anim file (AFM2) gives the keys of its AFM2 chunk, the bones' from its AFSB
+// chunk when it has one; one of an AFSB chunk alone, the bones' keys only.
 bool read_m2_anim(M2Model& model, std::size_t sequence, std::span<const std::byte> anim, std::string* error = nullptr);
 // The largest bone key (a translation, rotation or scale part) an .anim file may hold. An .anim made for another
 // model (one archive's model with an earlier archive's .anim files) can fit its file and read as numbers up to 1e38

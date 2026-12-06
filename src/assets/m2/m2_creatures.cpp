@@ -15,6 +15,7 @@
 
 #include "assets/actor_model_hooks.h"
 #include "assets/eqg_character.h"
+#include "assets/file_ids.h"
 #include "assets/m2/m2_models.h"
 #include "assets/m2/override_text.h"
 #include "assets/mpq/mpq_archive_set.h"
@@ -1012,7 +1013,8 @@ std::shared_ptr<const CharacterModel> race_model_of(const RaceIndex& index, cons
         } else if (const auto skin_bytes = first_read(*archives, m2_skin_names(look->model, *m2)); !skin_bytes) {
             why = m2_skin_names(look->model, *m2).front() + " is not in the archive folder";
         } else {
-            auto model = read_m2(*m2, &why);
+            // A model on a shared skeleton (a player race's) takes it from the archive folder too.
+            auto model = read_m2(*m2, &why, [&](std::uint32_t id) { return archives->read(file_id_name(id, "skel")); });
             auto skin = model ? read_m2_skin(*skin_bytes, &why) : std::nullopt;
             if (model && skin) {
                 CreatureConversion how;

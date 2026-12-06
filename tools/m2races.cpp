@@ -25,6 +25,7 @@
 
 #include <glm/glm.hpp>
 
+#include "assets/file_ids.h"
 #include "assets/m2/m2.h"
 #include "assets/m2/m2_creatures.h"
 #include "assets/mpq/mpq_archive_set.h"
@@ -125,7 +126,7 @@ std::vector<std::string> model_notes(const MpqArchiveSet& archives, const std::s
         return {"(cannot be read)"};
     }
     if (!bytes) return {"(not in the archive folder)"};
-    auto m = read_m2(*bytes);
+    auto m = read_m2(*bytes, nullptr, [&](std::uint32_t id) { return archives.read(file_id_name(id, "skel")); });
     if (!m) return {"(not read)"};
     std::vector<std::string> out;
 

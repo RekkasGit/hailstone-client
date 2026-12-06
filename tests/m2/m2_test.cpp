@@ -1921,7 +1921,7 @@ TEST_CASE("M2: a real archive folder's animation reads and poses in each sequenc
     for (std::size_t i = 0; i < names.size(); i += step) {
         const auto bytes = set->read(names[i]);
         if (!bytes) continue;
-        auto model = read_m2(*bytes);
+        auto model = read_m2(*bytes, nullptr, [&](std::uint32_t id) { return set->read(file_id_name(id, "skel")); });
         if (!model) continue; // the static test counts these
         ++models;
         if (!model->animation_error.empty()) {
@@ -2019,7 +2019,7 @@ TEST_CASE("M2: a real archive folder's particle emitters and ribbons read and ru
     for (std::size_t i = 0; i < names.size(); i += step) {
         const auto bytes = set->read(names[i]);
         if (!bytes) continue;
-        auto model = read_m2(*bytes);
+        auto model = read_m2(*bytes, nullptr, [&](std::uint32_t id) { return set->read(file_id_name(id, "skel")); });
         if (!model) continue;
         ++models;
         if (!model->particle_error.empty()) {
@@ -3689,6 +3689,15 @@ TEST_CASE("M2 effects: a model's ribbon is drawn as triangles of its texture, a 
     }
 }
 
+namespace {
+
+// A .skel file (made at the end of this file).
+std::vector<std::byte> make_skel(const std::vector<std::uint32_t>& loops, const std::vector<M2Sequence>& seqs,
+                                 const std::vector<TestBone>& bones, std::vector<std::byte>& anim,
+                                 const std::vector<std::pair<std::string, std::vector<std::byte>>>& others = {});
+
+} // namespace
+
 namespace hailstone::test {
 
 M2FuzzSeeds m2_fuzz_seeds() {
@@ -3744,6 +3753,17 @@ M2FuzzSeeds m2_fuzz_seeds() {
     chunk(s.chunked_model, "AFID", anims);
     chunk(s.chunked_anim, "AFM2", s.anim);
     chunk(s.chunked_anim, "AFSB", s.anim);
+    // A shared skeleton of the same bones and sequences (fileid 40), its parent (50) of the same, and the chunked model
+    // naming the first by SKID.
+    std::vector<std::byte> skeleton_anim;
+    ByteWriter parent_id;
+    for (std::uint32_t v : {0u, 0u, 50u, 0u}) parent_id.le(v);
+    s.skeleton = make_skel({500}, seqs, {root, child}, skeleton_anim, {{"AFID", anims}, {"SKPD", parent_id.take()}});
+    s.skeleton_parent = make_skel({500}, seqs, {root, child}, skeleton_anim, {{"AFID", anims}});
+    s.skeleton_model = s.chunked_model;
+    ByteWriter skid;
+    skid.le(std::uint32_t{40});
+    chunk(s.skeleton_model, "SKID", skid.take());
     TestDbc t;
     t.fields = 3;
     t.rows = {{7, t.str("Spells\\Glow.mdx"), 0x3fc00000u}, {9, t.str("Other"), 0}};
@@ -3992,6 +4012,12 @@ TEST_CASE("M2: a chunked .anim file: its keys in its AFM2 chunk, the bones' in i
     M2Model b = *model;
     REQUIRE_MESSAGE(read_m2_anim(b, 1, apart, &why), why);
     CHECK(turned(b) == doctest::Approx(90.0f).epsilon(1e-3));
+    // An AFSB chunk alone: the bones' keys, read from its payload (not from the file's start).
+    std::vector<std::byte> alone;
+    put_chunk(alone, "AFSB", anim);
+    M2Model e = *model;
+    REQUIRE_MESSAGE(read_m2_anim(e, 1, alone, &why), why);
+    CHECK(turned(e) == doctest::Approx(90.0f).epsilon(1e-3));
     // Refused: two AFM2 chunks, and one past the end.
     M2Model c = *model;
     std::vector<std::byte> twice = afm2;
@@ -4002,4 +4028,140 @@ TEST_CASE("M2: a chunked .anim file: its keys in its AFM2 chunk, the bones' in i
     cut.resize(10);
     CHECK_FALSE(read_m2_anim(c, 1, cut, &why));
     CHECK(why.find("past the end") != std::string::npos);
+}
+
+namespace {
+
+std::uint32_t get32(const std::vector<std::byte>& b, std::size_t at) {
+    ByteReader r(b);
+    r.seek(at);
+    return r.le<std::uint32_t>();
+}
+
+// A .skel file: `loops`, `seqs` and `bones` laid out as a test model's header arrays are, each chunk the model's bytes
+// with its arrays' places written at the chunk's start; `others` (AFID, SKPD, SKA1 ...) after. The .anim file's bytes
+// go to `anim`.
+std::vector<std::byte> make_skel(const std::vector<std::uint32_t>& loops, const std::vector<M2Sequence>& seqs,
+                                 const std::vector<TestBone>& bones, std::vector<std::byte>& anim,
+                                 const std::vector<std::pair<std::string, std::vector<std::byte>>>& others) {
+    auto body = make_m2(crate());
+    add_animation(body, anim, loops, seqs, bones);
+    const std::uint32_t loop_n = get32(body, 20), loop_at = get32(body, 24), seq_n = get32(body, 28),
+                        seq_at = get32(body, 32), bone_n = get32(body, 44), bone_at = get32(body, 48);
+    auto sks = body;
+    for (auto [at, v] : {std::pair{0, loop_n}, {4, loop_at}, {8, seq_n}, {12, seq_at}, {16, 0u}, {20, 0u}})
+        put32(sks, static_cast<std::size_t>(at), v);
+    auto skb = body;
+    for (auto [at, v] : {std::pair{0, bone_n}, {4, bone_at}, {8, 0u}, {12, 0u}})
+        put32(skb, static_cast<std::size_t>(at), v);
+    std::vector<std::byte> out;
+    put_chunk(out, "SKL1", std::vector<std::byte>(16));
+    put_chunk(out, "SKS1", sks);
+    put_chunk(out, "SKB1", skb);
+    for (const auto& [tag, chunk] : others) put_chunk(out, tag, chunk);
+    return out;
+}
+
+std::vector<std::byte> anim_file_entry(std::uint16_t id, std::uint16_t variation, std::uint32_t file) {
+    ByteWriter w;
+    w.le(id);
+    w.le(variation);
+    w.le(file);
+    return w.take();
+}
+
+} // namespace
+
+TEST_CASE("M2: a shared skeleton (.skel): its sequences, bones and attachments, and a parent's merged in") {
+    // The parent (fileid 50): stand (turning a quarter), walk in fileid\900.anim (half a turn), run (an eighth); its
+    // second bone rises 7 over its 700 ms global sequence.
+    const std::vector<M2Sequence> parent_seqs = {test_sequence(0, 1000, 0x20), test_sequence(4, 1000, 0),
+                                                 test_sequence(5, 1000, 0x20)};
+    TestBone proot;
+    proot.rotation.interpolation = 1;
+    proot.rotation.sequences = {{{0, 1000}, quat_bytes({about_z(0), about_z(90)}), 2},
+                                {{0}, quat_bytes({about_z(180)}), 1, true},
+                                {{0}, quat_bytes({about_z(45)}), 1}};
+    TestBone pchild;
+    pchild.parent = 0;
+    pchild.translation.interpolation = 1;
+    pchild.translation.global_sequence = 0;
+    pchild.translation.sequences = {{{0, 700}, vec3_bytes({{0, 0, 0}, {0, 0, 7}}), 2}};
+    std::vector<std::byte> parent_anim;
+    const auto parent = make_skel({700}, parent_seqs, {proot, pchild}, parent_anim,
+                                  {{"AFID", anim_file_entry(4, 0, 900)}});
+    // The child (fileid 40, its parent 50): its own stand (30 degrees) and sequence 13 (60), a 500 ms global sequence,
+    // and an attachment; its second bone has no keys.
+    const std::vector<M2Sequence> child_seqs = {test_sequence(0, 1000, 0x20), test_sequence(13, 1000, 0x20)};
+    TestBone croot;
+    croot.rotation.interpolation = 1;
+    croot.rotation.sequences = {{{0}, quat_bytes({about_z(30)}), 1}, {{0}, quat_bytes({about_z(60)}), 1}};
+    TestBone cchild;
+    cchild.parent = 0;
+    ByteWriter ska;
+    for (std::uint32_t v : {1u, 16u, 0u, 0u}) ska.le(v);
+    ska.le(std::uint32_t{11}); // the attachment's id, its bone, a pad, its place, an on / off track of nothing
+    ska.le(std::uint16_t{1});
+    ska.zeros(2);
+    for (float f : {1.0f, 2.0f, 3.0f}) ska.f32(f);
+    ska.zeros(20);
+    std::vector<std::byte> child_anim;
+    const auto child = make_skel({500}, child_seqs, {croot, cchild}, child_anim,
+                                 {{"SKPD", u32_bytes({0, 0, 50, 0})}, {"SKA1", ska.take()}});
+    std::map<std::uint32_t, std::vector<std::byte>> files = {{40, child}, {50, parent}};
+    const M2FileReader read = [&](std::uint32_t id) -> std::optional<std::vector<std::byte>> {
+        if (const auto f = files.find(id); f != files.end()) return f->second;
+        return std::nullopt;
+    };
+    const auto bytes = chunked(make_m2(numbered_crate(274)), {{"SKID", u32_bytes({40})}});
+
+    std::string why;
+    auto m = read_m2(bytes, &why, read);
+    REQUIRE_MESSAGE(m, why);
+    REQUIRE_MESSAGE(m->animation_error.empty(), m->animation_error);
+    CHECK(m->skeleton_files == std::vector<std::uint32_t>{40, 50});
+    // The child's sequences, then the parent's it has not; the parent's global sequence after the child's.
+    REQUIRE(m->sequences.size() == 4);
+    CHECK(m->sequences[0].id == 0);
+    CHECK(m->sequences[1].id == 13);
+    CHECK(m->sequences[2].id == 4);
+    CHECK(m->sequences[3].id == 5);
+    CHECK(m->global_loops == std::vector<std::uint32_t>{500, 700});
+    REQUIRE(m->bones.size() == 2);
+    auto turned = [&](std::size_t seq, std::uint32_t t) {
+        return glm::degrees(glm::angle(m2_sample(m->bones[0].rotation, *m, seq, t, 0, glm::quat(1, 0, 0, 0))));
+    };
+    CHECK(turned(0, 500) == doctest::Approx(30.0f).epsilon(1e-3)); // the child's stand, not the parent's
+    CHECK(turned(1, 0) == doctest::Approx(60.0f).epsilon(1e-3));
+    CHECK(turned(3, 0) == doctest::Approx(45.0f).epsilon(1e-3)); // the parent's run
+    // The parent's walk, in the parent's .anim file.
+    CHECK(turned(2, 0) == doctest::Approx(0.0f));
+    CHECK(m2_anim_name("x.m2", m->anim_files, m->sequences[2]) == "fileid\\900.anim");
+    REQUIRE_MESSAGE(read_m2_anim(*m, 2, parent_anim, &why), why);
+    CHECK(turned(2, 0) == doctest::Approx(180.0f).epsilon(1e-3));
+    // The second bone has no keys of its own: it takes the parent's on its global sequence, now the second.
+    CHECK(m2_sample(m->bones[1].translation, *m, 0, 0, 350, glm::vec3(0)).z == doctest::Approx(3.5f));
+    REQUIRE(m->attachments.size() == 1);
+    CHECK(m->attachments[0].id == 11);
+    CHECK(m->attachments[0].bone == 1);
+    CHECK(m->attachments[0].position == glm::vec3(1, 2, 3));
+
+    // Without a reader, or with the skeleton not there: no bones, the mesh kept, and why.
+    const auto alone = read_m2(bytes, &why);
+    REQUIRE(alone);
+    CHECK(alone->bones.empty());
+    files.erase(40);
+    auto missing = read_m2(bytes, &why, read);
+    REQUIRE(missing);
+    CHECK(missing->bones.empty());
+    CHECK_FALSE(missing->vertices.empty());
+    CHECK(missing->animation_error.find("fileid\\40.skel is not there") != std::string::npos);
+    // Refused: a parent of other bones, and a skeleton its own parent.
+    std::vector<std::byte> unused;
+    files[40] = make_skel({}, child_seqs, {croot}, unused, {{"SKPD", u32_bytes({0, 0, 50, 0})}});
+    CHECK(read_m2(bytes, &why, read)->animation_error.find("1 bones, its parent 2") != std::string::npos);
+    files[40] = make_skel({}, child_seqs, {croot}, unused, {{"SKPD", u32_bytes({0, 0, 40, 0})}});
+    CHECK(read_m2(bytes, &why, read)->animation_error.find("its own parent") != std::string::npos);
+    files[40] = std::vector<std::byte>(6);
+    CHECK(read_m2(bytes, &why, read)->animation_error.find("skeleton:") != std::string::npos);
 }

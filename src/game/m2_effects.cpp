@@ -13,6 +13,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "assets/file_ids.h"
 #include "assets/m2/m2_models.h"
 #include "assets/m2/m2_particles.h"
 #include "assets/m2/m2_spells.h"
@@ -635,7 +636,15 @@ Index::Loaded model_of(Index& index, const std::string& name, std::size_t sequen
     if (!bytes && index.folder && (loose = file_in(*index.folder, base_name(name)))) bytes = read_file(*loose);
     std::string why = "not in the archive folder or m2/";
     if (bytes) {
-        if (auto m = assets::read_m2(*bytes, &why)) {
+        const auto skeleton = [&](std::uint32_t id) -> std::optional<std::vector<std::byte>> {
+            const std::string skel = assets::file_id_name(id, "skel");
+            if (archives && !loose)
+                if (auto b = archives->read(skel)) return b;
+            if (index.folder)
+                if (auto p = file_in(*index.folder, base_name(skel))) return read_file(*p);
+            return std::nullopt;
+        };
+        if (auto m = assets::read_m2(*bytes, &why, skeleton)) {
             auto read_anim = [&](std::size_t q) {
                 const std::string anim = assets::m2_anim_name(name, m->anim_files, m->sequences[q]);
                 std::optional<std::vector<std::byte>> anim_bytes;

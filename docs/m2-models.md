@@ -18,7 +18,7 @@ It is built in unless CMake is given `-DHAILSTONE_M2=OFF`. It needs bzip2, which
 | MPQ archives: reading, and a folder's search order | done |
 | BLP textures ([formats/blp.md](formats/blp.md)), decoded wherever a texture is | done |
 | Static M2 models ([formats/m2.md](formats/m2.md)), versions 264 and 272: in place of zone objects, and added | done |
-| The chunked kind (MD21, versions 272 and 274) and the files it names by number ("Chunked models") | started: models, skins, textures, `.anim` files; not shared skeletons |
+| The chunked kind (MD21, versions 272 and 274) and the files it names by number ("Chunked models") | started: models, skins, textures, `.anim` files, shared skeletons; not bone files or a listfile |
 | Item models: weapons and shields in hand, on the ground and in the item preview, by Item.dbc id or by model, and their glows and own moving parts in hand ("Item models") | done |
 | M2 animation: sequences, bones and their tracks read and sampled, a model posed ([formats/m2.md](formats/m2.md) "Animation"); not yet drawn | done |
 | M2 particle emitters and ribbons read and run over time ([formats/m2.md](formats/m2.md) "Particles") | done |
@@ -77,8 +77,10 @@ their skins, textures and `.anim` files by number, not by the model's name. Hail
 - In `m2/` or a zone's folder, it is a file named `<number>.<extension>` (`775194.blp`). A loose chunked model's skin
   is also found as `<name>00.skin`, as folders of such models name them.
 
-Not yet: a model with a shared skeleton (`.skel`) stands at rest with no animation; a texture a loose folder names by
-its path, not its number, is not found (no listfile is read).
+A model on a shared skeleton (`.skel`, a player race's) takes its bones, sequences and attachments from it, and from
+its parent skeleton (docs/formats/m2.md "Shared skeletons"), when it is a creature (`creaturedisplay`) or a spell
+effect's model; `mpqdump model` names the skeletons read. Not yet: a texture a loose folder names by its path, not
+its number, is not found (no listfile is read).
 
 ## Models in zones
 
@@ -854,7 +856,7 @@ Their animation, read and posed by the animation test (each sequence at four tim
 | A reference data folder | 88,409 | 6,329, all found | 1 | none | 8,296 of 353,636 (2.3%) |
 | 10 patch archives | 48,144 | 3,233 (133 with no file) | 7,051 | 4: 2 keys past the file's end, 2 another model's | 7,680 of 192,028 (4.0%) |
 | 59 patch archives | 210,838 | 15,939 (1,309 with no file) | 8,441 | 815: 108 keys past the file's end, 707 another model's | 52,462 of 834,856 (6.3%) |
-| 6 archives of files named by number | 7,015 | 1,005, by number (3 with no file) | none | none | 940 of 28,048 (3.4%) |
+| 6 archives of files named by number | 19,650 (39 models' in shared skeletons) | 3,094, by number (3 with no file) | none | none | 1,586 of 78,588 (2.0%) |
 
 The 4 models whose skin does not fit them (a part's vertices past the model's) now read, that part left out; as
 characters, every batch of theirs is left out here (their textures come from the tables). The tracks out of order
@@ -874,8 +876,8 @@ the posing:
   track after track, but the model's tracks still give the keys' places as if they were in the model (all but the
   first). Hailstone refuses such a file, leaving the sequence at rest.
 
-The 39 models of the last folder whose bones are
-in a shared skeleton have none yet, so are not posed. A rotation taken the other way round puts three
+The 39 models of the last folder whose bones are in a shared skeleton (13 of them
+built on a parent's) are posed with it. A rotation taken the other way round puts three
 times as many out in the first folder. An `.anim` refused, or missing, leaves its sequence at rest.
 
 Their particle emitters, read and each run for three seconds by the particle test:

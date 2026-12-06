@@ -1793,13 +1793,18 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - Now: the 16 bytes are not read; the gravity is its pull down alone (the direction's z times its strength); the
     first texture is drawn. A modified client's loader of these models does the same with gravity and textures.
   - Settle: emitters of the newer kind compared, side by side, with a viewer that draws them as their own client does.
-- **A chunked M2's shared skeleton, bone files and names by listfile.** `player` (`assets/m2/m2.cpp`,
-  docs/formats/m2.md "Chunked")
-  - Unknown: nothing about the format; not done yet. A model with an `SKID` chunk keeps its bones and sequences in a
-    `.skel` file (`SKL1`: `SKS1` sequences, `SKB1` bones, `SKA1` attachments, perhaps a parent skeleton by `SKPD`).
-  - Now: such a model is read with no bones or sequences and stands at rest; `BFID` bone files are not read; a
-    loose folder's files named by their path are found only for skins (`<name>00.skin`), not textures.
-  - Settle: read `.skel` files (39 in the folder checked against), then a listfile for loose files named by path.
+- **A chunked M2's bone files and names by listfile.** `player` (`assets/m2/m2.cpp`, docs/formats/m2.md "Chunked")
+  - Unknown: nothing about the format; not done yet. `BFID` names `.bone` files (none of them in the folder checked).
+  - Now: `BFID` bone files are not read; a loose folder's files named by their path are found only for skins
+    (`<name>00.skin`), not textures.
+  - Settle: a folder with `.bone` files, then a listfile for loose files named by path.
+- **How a shared skeleton merges its parent's.** `player` (`assets/m2/m2.cpp` merge_parent, docs/formats/m2.md
+  "Shared skeletons")
+  - Unknown: how the client merges a `.skel` file with its parent (`SKPD`): which sequence an inherited alias of a
+    sequence the child has plays, and what a track whose child and parent keys differ in interpolation does.
+  - Now: the child's sequences first, then the parent's it has not; an inherited alias of a sequence the child has
+    plays the child's; keys of another interpolation than the child's are not taken (that track at rest there).
+  - Settle: a child skeleton's inherited animations watched in the client, beside the same model here.
 - **A version 274 sequence's blend-out time.** `player` (`assets/m2/m2.cpp` read_animation)
   - Unknown: how the out time (the high 16 bits of the old blend time) is used; 7 of 7,773 sequences checked have
     one.

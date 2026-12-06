@@ -29,6 +29,7 @@
 
 #include "assets/blp/blp.h"
 #include "assets/dbc/dbc.h"
+#include "assets/file_ids.h"
 #include "assets/gltf_mesh.h"
 #include "assets/m2/m2.h"
 #include "assets/m2/m2_creatures.h"
@@ -219,7 +220,7 @@ int show_model(const std::string& name, const ReadFile& read, const std::string&
     for (const std::string& skin : m2_skin_names(name, *m2))
         if ((skin_bytes = read(skin))) break;
     std::string why;
-    auto model = read_m2(*m2, &why);
+    auto model = read_m2(*m2, &why, [&](std::uint32_t id) { return read(file_id_name(id, "skel")); });
     if (!model) {
         std::fprintf(stderr, "mpqdump: %s\n", why.c_str());
         return 1;
@@ -230,7 +231,10 @@ int show_model(const std::string& name, const ReadFile& read, const std::string&
     if (model->chunked) {
         std::printf("  chunked (MD21): %zu skins and %zu .anim files by number", model->skin_files.size(),
                     model->anim_files.size());
-        if (model->skeleton_file) std::printf(", its skeleton fileid %u (not read yet)", model->skeleton_file);
+        for (std::size_t i = 0; i < model->skeleton_files.size(); ++i)
+            std::printf(i ? ", its parent fileid %u" : ", its skeleton fileid %u", model->skeleton_files[i]);
+        if (model->skeleton_file && model->skeleton_files.empty())
+            std::printf(", its skeleton fileid %u", model->skeleton_file);
         std::printf("%s\n", skin_bytes ? "" : "; its first skin is not found");
     }
     for (const M2Texture& t : model->textures)

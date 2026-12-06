@@ -57,6 +57,8 @@ struct Decoding {
         if (bytes > left) throw M2BudgetError("decodes to more than its size allows (docs/formats/m2.md \"Refused\")");
         left -= bytes;
     }
+    // Another file decoded with it (a shared skeleton): its own share, as its own read would give it.
+    void allow(std::size_t file_size) { left += std::min(kBudgetMax, kBudgetPerByte * std::uint64_t{file_size}); }
 };
 
 // The front faces of an M2's triangles in the model's frame (docs/formats/m2.md "Frame and winding"). Checked against
@@ -259,16 +261,16 @@ void read_life_track(std::span<const std::byte> data, ByteReader& r, M2LifeTrack
     for (T& x : t.values) x = decode(vr);
 }
 
-void read_animation(std::span<const std::byte> data, M2Model& m, Decoding& d) {
-    const Array loops = array_at(data, 20, 4, "global sequences");
-    const Array sequences = array_at(data, 28, 64, "sequences");
-    const Array bones = array_at(data, 44, 88, "bones");
-    m.global_loops.resize(loops.count);
+// The global sequences' lengths (4 bytes each) and the sequences (64 bytes each) of a model's header, or of a shared
+// skeleton's SKS1 chunk (`data` the chunk), in a model of `version`.
+void read_sequences(std::span<const std::byte> data, Array loops, Array sequences, std::uint32_t version,
+                    std::vector<std::uint32_t>& out_loops, std::vector<M2Sequence>& out) {
+    out_loops.resize(loops.count);
     ByteReader lr = reader_at(data, loops.offset);
-    for (auto& x : m.global_loops) x = lr.le<std::uint32_t>();
-    m.sequences.resize(sequences.count);
+    for (auto& x : out_loops) x = lr.le<std::uint32_t>();
+    out.resize(sequences.count);
     ByteReader sr = reader_at(data, sequences.offset);
-    for (M2Sequence& s : m.sequences) {
+    for (M2Sequence& s : out) {
         s.id = sr.le<std::uint16_t>();
         s.variation = sr.le<std::uint16_t>();
         s.duration = sr.le<std::uint32_t>();
@@ -280,27 +282,243 @@ void read_animation(std::span<const std::byte> data, M2Model& m, Decoding& d) {
         s.replay_max = sr.le<std::uint32_t>();
         // Version 274 keeps two 16-bit times here, blending in and blending out (7 of the 7,773 sequences of 644
         // chunked models have an out time, never above 0xffff in); the in time is the one blended with.
-        s.blend_time = m.version >= 274 ? sr.le<std::uint16_t>() : sr.le<std::uint32_t>();
-        if (m.version >= 274) sr.skip(2);
+        s.blend_time = version >= 274 ? sr.le<std::uint16_t>() : sr.le<std::uint32_t>();
+        if (version >= 274) sr.skip(2);
         s.bounds_min = vec3(sr);
         s.bounds_max = vec3(sr);
         s.bounds_radius = sr.f32();
         s.next_variation = sr.le<std::int16_t>();
         s.alias_next = sr.le<std::uint16_t>();
     }
-    m.bones.resize(bones.count);
-    for (std::size_t i = 0; i < m.bones.size(); ++i) {
-        M2Bone& b = m.bones[i];
+}
+
+// The bones (88 bytes each) of a model's header, or of a shared skeleton's SKB1 chunk (`data` the chunk), their
+// tracks' keys in `data` for the sequences of `sequences` kept there.
+void read_bones(std::span<const std::byte> data, Array bones, const std::vector<M2Sequence>& sequences,
+                std::vector<M2Bone>& out, Decoding& d) {
+    out.resize(bones.count);
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        M2Bone& b = out[i];
         ByteReader br = reader_at(data, static_cast<std::uint32_t>(bones.offset + i * 88));
         b.key_bone = br.le<std::int32_t>();
         b.flags = br.le<std::uint32_t>();
         b.parent = br.le<std::int16_t>();
         b.submesh = br.le<std::uint16_t>();
         br.skip(4); // a CRC of the bone's name, or distances along its chain
-        read_track(data, br, b.translation, m.sequences, d);
-        read_track(data, br, b.rotation, m.sequences, d);
-        read_track(data, br, b.scale, m.sequences, d);
+        read_track(data, br, b.translation, sequences, d);
+        read_track(data, br, b.rotation, sequences, d);
+        read_track(data, br, b.scale, sequences, d);
         b.pivot = vec3(br);
+    }
+}
+
+// Attachments (40 bytes: id, bone, a pad, the place, and an animated on / off track not read) and their id lookup, of
+// a model's header (240, 248: M2Data m_attachments, m_attachmentIndicesById) or a shared skeleton's SKA1 chunk.
+void read_attachments(std::span<const std::byte> data, Array attachments, Array lookup,
+                      std::vector<M2Attachment>& out, std::vector<std::uint16_t>& out_lookup) {
+    for (std::uint32_t i = 0; i < attachments.count; ++i) {
+        ByteReader ar = reader_at(data, static_cast<std::uint32_t>(attachments.offset + i * 40));
+        M2Attachment a;
+        a.id = ar.le<std::uint32_t>();
+        a.bone = ar.le<std::uint16_t>();
+        ar.skip(2);
+        const float x = ar.f32(), y = ar.f32(), z = ar.f32();
+        a.position = {x, y, z};
+        out.push_back(a);
+    }
+    ByteReader kr = reader_at(data, lookup.offset);
+    for (std::uint32_t i = 0; i < lookup.count; ++i) out_lookup.push_back(kr.le<std::uint16_t>());
+}
+
+// ---- shared skeletons (.skel) ----
+
+// A shared skeleton (docs/formats/m2.md "Shared skeletons"), its parents merged in: what a model naming it by SKID
+// takes in place of its own sequences, bones and attachments.
+struct Skeleton {
+    std::vector<std::uint32_t> loops;
+    std::vector<M2Sequence> sequences;
+    std::vector<M2Bone> bones;
+    std::vector<M2Attachment> attachments;
+    std::vector<std::uint16_t> attachment_lookup;
+    std::vector<M2AnimFile> anim_files;
+    std::uint32_t parent = 0; // SKPD: the skeleton it builds on, or 0
+};
+
+// AFID: 8 bytes an .anim file (the sequence's id and variation, the file), in a model or a skeleton.
+void read_anim_files(std::span<const std::byte> chunk, std::vector<M2AnimFile>& out) {
+    if (chunk.size() > kMaxEntries * 8) throw M2Error("AFID: count out of range");
+    ByteReader a(chunk);
+    while (a.remaining() >= 8) {
+        M2AnimFile f;
+        f.id = a.le<std::uint16_t>();
+        f.variation = a.le<std::uint16_t>();
+        f.file_id = a.le<std::uint32_t>();
+        out.push_back(f);
+    }
+}
+
+// A .skel file: chunks as a chunked model's, each array's offsets from its own chunk's start. SKS1: the global
+// sequences at 0 and the sequences at 8 (a sequence lookup at 16, not read); SKB1: the bones at 0 (a key bone lookup
+// at 8, not read); SKA1: the attachments at 0 and their lookup at 8; AFID: the .anim files, as a model's; SKPD: its
+// parent, the number at 8 of its 16 bytes (the 8 before it 0 in every file seen). SKL1 (16 bytes) and BFID (bone
+// files) are not read. The sequences are laid out as the model's `version`'s.
+Skeleton read_skeleton(std::span<const std::byte> file, std::uint32_t version, Decoding& d) {
+    std::span<const std::byte> chunks[5];
+    bool seen[5] = {};
+    static constexpr const char* kTags[] = {"SKS1", "SKB1", "SKA1", "AFID", "SKPD"};
+    ByteReader r(file);
+    while (r.remaining() > 0) {
+        if (r.remaining() < 8) throw M2Error("skeleton: a chunk's header cut short");
+        const std::span<const std::byte> tag = file.subspan(r.position(), 4);
+        r.skip(4);
+        const std::uint32_t size = r.le<std::uint32_t>();
+        if (size > r.remaining()) throw M2Error("skeleton: a chunk past the end of the file");
+        const std::span<const std::byte> body = file.subspan(r.position(), size);
+        r.skip(size);
+        for (std::size_t i = 0; i < 5; ++i) {
+            if (!starts_with(tag, kTags[i])) continue;
+            if (seen[i]) throw M2Error(std::string("skeleton: two ") + kTags[i] + " chunks");
+            seen[i] = true;
+            chunks[i] = body;
+        }
+    }
+    if (!seen[0] || !seen[1]) throw M2Error("skeleton: no sequences or no bones (SKS1, SKB1)");
+    const auto [sks, skb, ska, afid, skpd] = chunks;
+    Skeleton s;
+    read_sequences(sks, array_at(sks, 0, 4, "skeleton global sequences"), array_at(sks, 8, 64, "skeleton sequences"),
+                   version, s.loops, s.sequences);
+    read_bones(skb, array_at(skb, 0, 88, "skeleton bones"), s.sequences, s.bones, d);
+    if (seen[2])
+        read_attachments(ska, array_at(ska, 0, 40, "skeleton attachments"),
+                         array_at(ska, 8, 2, "skeleton attachment lookup"), s.attachments, s.attachment_lookup);
+    read_anim_files(afid, s.anim_files);
+    if (seen[4]) {
+        if (skpd.size() < 12) throw M2Error("skeleton: SKPD cut short");
+        ByteReader k(skpd);
+        k.skip(8);
+        s.parent = k.le<std::uint32_t>();
+    }
+    return s;
+}
+
+// A track's keys of sequence `i`: a sequence past the track's list plays its first (keys_at), kept so as it grows.
+template <class T>
+typename M2Track<T>::Keys keys_of(const M2Track<T>& t, std::size_t i) {
+    if (!t.sequences.empty()) return t.sequences[i < t.sequences.size() ? i : 0];
+    typename M2Track<T>::Keys none;
+    none.loaded = true;
+    return none;
+}
+
+// Track `child` of a skeleton with its parent's track `parent` merged in, the merged sequences each the child's own
+// (-1 in `from_parent`) or the parent's at that index. A child track on a global sequence keeps its own; one with no
+// keys takes a parent's track on a global sequence whole, its global sequence `loop_shift` on (the parent's global
+// sequences after the child's). Otherwise the parent's sequences take the parent's keys, unless the child's keys are
+// of another interpolation: those sequences leave the track at rest.
+template <class T>
+void inherit_track(M2Track<T>& child, const M2Track<T>& parent, const std::vector<std::int64_t>& from_parent,
+                   std::int16_t loop_shift) {
+    if (child.global_sequence >= 0) return;
+    if (parent.global_sequence >= 0) {
+        if (!child.animated() && parent.animated()) {
+            child = parent;
+            child.global_sequence = static_cast<std::int16_t>(parent.global_sequence + loop_shift);
+        }
+        return;
+    }
+    const bool take = !child.animated() || child.interpolation == parent.interpolation;
+    if (!child.animated()) child.interpolation = parent.interpolation;
+    const M2Track<T> own = child;
+    child.sequences.resize(from_parent.size());
+    for (std::size_t j = 0; j < from_parent.size(); ++j) {
+        if (from_parent[j] < 0) child.sequences[j] = keys_of(own, j);
+        else if (take) child.sequences[j] = keys_of(parent, static_cast<std::size_t>(from_parent[j]));
+        else child.sequences[j] = keys_of(M2Track<T>{}, 0);
+    }
+}
+
+// A skeleton with its parent merged in (SKPD). The child's sequences come first; the parent's whose id and variation
+// the child has not follow, their aliases and next variations pointing into the merged list (an alias of a sequence
+// the child has plays the child's). The bones must be the same in number and order; each track merged by
+// inherit_track. The child's attachments, or the parent's when it has none; the parent's .anim files of the
+// sequences taken from it.
+void merge_parent(Skeleton& child, const Skeleton& parent) {
+    if (child.bones.size() != parent.bones.size())
+        throw M2Error("skeleton: " + std::to_string(child.bones.size()) + " bones, its parent " +
+                      std::to_string(parent.bones.size()));
+    for (std::size_t i = 0; i < child.bones.size(); ++i)
+        if (child.bones[i].parent != parent.bones[i].parent)
+            throw M2Error("skeleton: its bones are not its parent's (bone " + std::to_string(i) + ")");
+    if (child.loops.size() + parent.loops.size() > 0x7fff) throw M2Error("skeleton: too many global sequences");
+    const auto identity = [](const M2Sequence& s) { return std::pair{s.id, s.variation}; };
+    std::map<std::pair<std::uint16_t, std::uint16_t>, std::size_t> index;
+    for (std::size_t i = 0; i < child.sequences.size(); ++i) index.emplace(identity(child.sequences[i]), i);
+    const std::size_t own = child.sequences.size();
+    std::vector<std::int64_t> from_parent(own, -1);
+    std::vector<std::size_t> place(parent.sequences.size());
+    for (std::size_t p = 0; p < parent.sequences.size(); ++p) {
+        const auto [at, fresh] = index.emplace(identity(parent.sequences[p]), child.sequences.size());
+        if (fresh) {
+            child.sequences.push_back(parent.sequences[p]);
+            from_parent.push_back(static_cast<std::int64_t>(p));
+        }
+        place[p] = at->second;
+    }
+    if (child.sequences.size() > 0xffff) throw M2Error("skeleton: too many sequences");
+    for (std::size_t j = own; j < child.sequences.size(); ++j) {
+        M2Sequence& s = child.sequences[j];
+        if (s.alias() && s.alias_next < place.size()) s.alias_next = static_cast<std::uint16_t>(place[s.alias_next]);
+        if (s.next_variation >= 0)
+            s.next_variation = static_cast<std::size_t>(s.next_variation) < place.size()
+                                   ? static_cast<std::int16_t>(place[static_cast<std::size_t>(s.next_variation)])
+                                   : std::int16_t{-1};
+    }
+    const auto shift = static_cast<std::int16_t>(child.loops.size());
+    child.loops.insert(child.loops.end(), parent.loops.begin(), parent.loops.end());
+    for (std::size_t i = 0; i < child.bones.size(); ++i) {
+        inherit_track(child.bones[i].translation, parent.bones[i].translation, from_parent, shift);
+        inherit_track(child.bones[i].rotation, parent.bones[i].rotation, from_parent, shift);
+        inherit_track(child.bones[i].scale, parent.bones[i].scale, from_parent, shift);
+    }
+    if (child.attachments.empty()) {
+        child.attachments = parent.attachments;
+        child.attachment_lookup = parent.attachment_lookup;
+    }
+    for (const M2AnimFile& f : parent.anim_files)
+        if (std::none_of(child.anim_files.begin(), child.anim_files.end(),
+                         [&](const M2AnimFile& c) { return c.id == f.id && c.variation == f.variation; }))
+            child.anim_files.push_back(f);
+}
+
+// More than any real chain (one parent at most in two folders' 39 skeletons), so a loop or a crafted chain ends.
+constexpr std::size_t kMaxSkeletonParents = 8;
+
+// Skeleton `id` with its parents merged in, read with `read`; `chain` gets each file read, the model's first.
+Skeleton load_skeleton(std::uint32_t id, const M2FileReader& read, std::uint32_t version, Decoding& d,
+                       std::vector<std::uint32_t>& chain) {
+    if (std::find(chain.begin(), chain.end(), id) != chain.end())
+        throw M2Error("skeleton: " + file_id_name(id, "skel") + " is its own parent");
+    if (chain.size() > kMaxSkeletonParents) throw M2Error("skeleton: more than 8 parents");
+    chain.push_back(id);
+    const auto bytes = read(id);
+    if (!bytes) throw M2Error("skeleton: " + file_id_name(id, "skel") + " is not there");
+    d.allow(bytes->size());
+    Skeleton s = read_skeleton(*bytes, version, d);
+    if (s.parent) merge_parent(s, load_skeleton(s.parent, read, version, d, chain));
+    return s;
+}
+
+// The model's animation: its sequences and bones from its header, or from its shared skeleton when it has one read
+// (`skeleton`), and the tracks of its batches.
+void read_animation(std::span<const std::byte> data, M2Model& m, Decoding& d, const Skeleton* skeleton) {
+    if (skeleton) {
+        m.global_loops = skeleton->loops;
+        m.sequences = skeleton->sequences;
+        m.bones = skeleton->bones;
+    } else {
+        read_sequences(data, array_at(data, 20, 4, "global sequences"), array_at(data, 28, 64, "sequences"),
+                       m.version, m.global_loops, m.sequences);
+        read_bones(data, array_at(data, 44, 88, "bones"), m.sequences, m.bones, d);
     }
     // The batches' colours (40 bytes), texture weights (20), texture transforms (60) and the lookups.
     const Array colors = array_at(data, 72, 40, "colours");
@@ -495,6 +713,7 @@ Chunked read_chunks(std::span<const std::byte> file) {
 // A chunked .anim file's chunks: AFM2, the keys; AFSB, the bones' keys when they are apart. Others are not read.
 struct AnimChunks {
     std::span<const std::byte> keys, bone_keys;
+    bool has_keys = false; // an AFM2 chunk; without one, the AFSB chunk alone
 };
 
 AnimChunks read_anim_chunks(std::span<const std::byte> file) {
@@ -517,7 +736,8 @@ AnimChunks read_anim_chunks(std::span<const std::byte> file) {
         if (starts_with(tag, "AFM2")) take(c.keys, keys, "AFM2");
         else if (starts_with(tag, "AFSB")) take(c.bone_keys, bone_keys, "AFSB");
     }
-    if (!keys) throw M2Error("a chunked .anim file without its keys (no AFM2 chunk)");
+    if (!keys && !bone_keys) throw M2Error("a chunked .anim file without its keys (no AFM2 or AFSB chunk)");
+    c.has_keys = keys;
     return c;
 }
 
@@ -534,15 +754,7 @@ void read_file_ids(const Chunked& c, M2Model& m) {
     if (c.skins.size() > kMaxEntries * 4) throw M2Error("SFID: count out of range");
     ByteReader s(c.skins);
     while (s.remaining() >= 4) m.skin_files.push_back(s.le<std::uint32_t>());
-    if (c.anims.size() > kMaxEntries * 8) throw M2Error("AFID: count out of range");
-    ByteReader a(c.anims);
-    while (a.remaining() >= 8) {
-        M2AnimFile f;
-        f.id = a.le<std::uint16_t>();
-        f.variation = a.le<std::uint16_t>();
-        f.file_id = a.le<std::uint32_t>();
-        m.anim_files.push_back(f);
-    }
+    read_anim_files(c.anims, m.anim_files);
     if (!c.skeleton.empty()) {
         if (c.skeleton.size() != 4) throw M2Error("SKID: not one number");
         ByteReader k(c.skeleton);
@@ -566,7 +778,9 @@ Span span_of(const std::vector<std::uint32_t>& times, std::uint32_t at) {
 
 } // namespace
 
-std::optional<M2Model> read_m2(std::span<const std::byte> file, std::string* error) {
+namespace {
+
+std::optional<M2Model> read_model(std::span<const std::byte> file, std::string* error, const M2FileReader* skeletons) {
     try {
         M2Model m;
         // The chunked kind: the model is the MD21 chunk's payload, its offsets from the payload's start.
@@ -629,9 +843,28 @@ std::optional<M2Model> read_m2(std::span<const std::byte> file, std::string* err
         ByteReader lr = reader_at(data, texture_lookup.offset);
         for (auto& x : m.texture_lookup) x = lr.le<std::uint16_t>();
         if (m.chunked) read_file_ids(chunks, m);
+        // Its shared skeleton, when it names one and `skeletons` reads it: its sequences, bones, attachments and
+        // .anim files in place of the model's (which has none of its own).
+        std::optional<Skeleton> skeleton;
+        std::string skeleton_error;
+        if (m.skeleton_file && skeletons && *skeletons) {
+            try {
+                skeleton = load_skeleton(m.skeleton_file, *skeletons, m.version, d, m.skeleton_files);
+                for (const M2AnimFile& f : skeleton->anim_files)
+                    if (std::none_of(m.anim_files.begin(), m.anim_files.end(), [&](const M2AnimFile& o) {
+                            return o.id == f.id && o.variation == f.variation;
+                        }))
+                        m.anim_files.push_back(f);
+            } catch (const M2BudgetError&) {
+                throw;
+            } catch (const std::exception& e) {
+                skeleton_error = e.what();
+            }
+        }
         // The animation apart: a model whose animation does not read still gives its mesh.
         try {
-            read_animation(data, m, d);
+            if (!skeleton_error.empty()) throw M2Error(skeleton_error);
+            read_animation(data, m, d, skeleton ? &*skeleton : nullptr);
         } catch (const M2BudgetError&) {
             throw;
         } catch (const std::exception& e) {
@@ -656,23 +889,14 @@ std::optional<M2Model> read_m2(std::span<const std::byte> file, std::string* err
             m.ribbons.clear();
             m.particle_error = e.what();
         }
-        // Attachments (40 bytes: id, bone, a pad, the place, and an animated on / off track not read) at the
-        // header's 240, their id lookup at 248 (M2Data m_attachments, m_attachmentIndicesById).
+        // Attachments: the model's, or its skeleton's when it has none.
         try {
-            const Array attachments = array_at(data, 240, 40, "attachments");
-            const Array lookup = array_at(data, 248, 2, "attachment lookup");
-            for (std::uint32_t i = 0; i < attachments.count; ++i) {
-                ByteReader ar = reader_at(data, static_cast<std::uint32_t>(attachments.offset + i * 40));
-                M2Attachment a;
-                a.id = ar.le<std::uint32_t>();
-                a.bone = ar.le<std::uint16_t>();
-                ar.skip(2);
-                const float x = ar.f32(), y = ar.f32(), z = ar.f32();
-                a.position = {x, y, z};
-                m.attachments.push_back(a);
+            read_attachments(data, array_at(data, 240, 40, "attachments"), array_at(data, 248, 2, "attachment lookup"),
+                             m.attachments, m.attachment_lookup);
+            if (skeleton && m.attachments.empty() && !m.bones.empty()) {
+                m.attachments = skeleton->attachments;
+                m.attachment_lookup = skeleton->attachment_lookup;
             }
-            ByteReader kr = reader_at(data, lookup.offset);
-            for (std::uint32_t i = 0; i < lookup.count; ++i) m.attachment_lookup.push_back(kr.le<std::uint16_t>());
         } catch (const std::exception& e) {
             m.attachments.clear();
             m.attachment_lookup.clear();
@@ -685,6 +909,16 @@ std::optional<M2Model> read_m2(std::span<const std::byte> file, std::string* err
         if (error) *error = e.what();
     }
     return std::nullopt;
+}
+
+} // namespace
+
+std::optional<M2Model> read_m2(std::span<const std::byte> file, std::string* error) {
+    return read_model(file, error, nullptr);
+}
+
+std::optional<M2Model> read_m2(std::span<const std::byte> file, std::string* error, const M2FileReader& skeletons) {
+    return read_model(file, error, &skeletons);
 }
 
 std::optional<M2Skin> read_m2_skin(std::span<const std::byte> data, std::string* error) {
@@ -798,11 +1032,14 @@ bool read_m2_anim(M2Model& model, std::size_t sequence, std::span<const std::byt
     }
     if (model.sequences[sequence].in_model()) return true;
     // A chunked .anim file (a chunked model's): the keys in its AFM2 chunk, the bones' in its AFSB chunk when it has
-    // one; each chunk's offsets from its payload's start.
+    // one; each chunk's offsets from its payload's start. One with an AFSB chunk alone (some of a shared skeleton's
+    // models' files) holds the bones' keys only: the sequence's other tracks are not read, so stay at rest.
     std::span<const std::byte> anim = file, bone_keys = file;
-    if (starts_with(file, "AFM2")) {
+    bool others = true;
+    if (starts_with(file, "AFM2") || starts_with(file, "AFSB")) {
         try {
             const AnimChunks c = read_anim_chunks(file);
+            others = c.has_keys;
             anim = c.keys;
             bone_keys = c.bone_keys.empty() ? c.keys : c.bone_keys;
         } catch (const std::exception& e) {
@@ -842,6 +1079,7 @@ bool read_m2_anim(M2Model& model, std::size_t sequence, std::span<const std::byt
         // CM2Shared::FinishLoadingLowPrioritySequence @0x0083C6E0, checking no bounds): one whose keys lie past its
         // end stays at rest, counted, rather than taking the bones' animation with it.
         auto lenient = [&](auto& track) {
+            if (!others) return;
             try {
                 read_anim_keys(anim, track, sequence, d);
             } catch (const M2BudgetError&) {
