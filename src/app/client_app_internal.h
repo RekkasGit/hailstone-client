@@ -19,6 +19,7 @@
 #include "app/addon_manager.h"
 #include "app/addon_requirements.h"
 #include "app/addon_suggest.h"
+#include "app/server_finder.h"
 #include "app/ability_bulk.h"
 #include "app/window_icon.h"
 #include "app/box_launcher.h"
@@ -1052,6 +1053,11 @@ private:
     void start_addons();
     void update_addons();
     void addons_login_action(ui::LoginAction action);
+    // Find servers (app/client_app_server_index.cpp, docs/server-index.md): the view, from the add-on manager's
+    // status as update_addons() has it, and its buttons.
+    void update_server_index_view(const AddonsStatus& st);
+    void server_index_login_action(ui::LoginAction action);
+    std::vector<ServerFinderEntry> server_finder_; // what the view shows, with the add-on index's sources and keys
     std::vector<RequiredAddonCandidate> addon_requirement_candidates(const plugin::Rules& rules,
                                                                      bool verify_files = true) const;
     // The opted-in add-on policy (docs/plugins.md "Opt-in add-on policies"), each frame of a connection

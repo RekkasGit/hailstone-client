@@ -10,6 +10,10 @@
 --   Account         username and password on the on-screen keys, the saved accounts in a list, Remember me (then
 --                   Save my password), Log in
 --   Server settings the server's name, address, port, its own files folder, Save and Delete
+--   Find servers    Hailstone's list of servers (view.serverIndex, docs/server-index.md), from the server list and
+--                   the setup's server step: A on one adds it (then offers its required add-ons' install cards),
+--                   picks it when it is saved already, gives a saved one the list's new address, installs one of
+--                   its add-ons or opens its Discord or website
 --   More (Y)        the box set, the game files, the texture pack, the add-ons, About Hailstone (What's new, its
 --                   GitHub page), the music and Quit
 --   Box sets        the server's box sets (core/box_sets.h): the set played, each character in it on or left out
@@ -39,7 +43,9 @@ local WIDTH = 1180
 local ROW_H, GAP = 64, 10
 local st = {
   page = "main",      -- "setup", "main", "account", "server", "more", "boxset", "boxlaunch", "boxaccount", "addons",
-                      -- "notes"
+                      -- "notes", "find"
+  findFrom = nil,     -- Find servers was opened from: "setup" (an Add goes on to the account step) or nil (Main)
+  find = { offset = 0 },   -- Find servers' list
   -- the box set's New account (not kept); copyFrom: the account whose character's settings the new one gets
   acct = { username = "", password = "", world = "", character = "", copyFrom = nil, copyParts = 64 },
   acctSent = false,   -- New account was asked: back to the set once the status says it was added
@@ -232,6 +238,13 @@ local function serverList(v)
       st.page = "server"
       F:want("##name")
     end }
+  if v.serverIndex.available then
+    items[#items + 1] = { label = "Find a server", sub = "Pick one from Hailstone's list of servers",
+      fn = function()
+        st.page, st.findFrom = "find", nil
+        F:want(nil)
+      end }
+  end
   return items
 end
 
@@ -632,6 +645,16 @@ local function setupPage(v, x0, y, x1, w)
     y = y + px(72)
   elseif step == 2 then
     y = heading("Your server", x0, y, w)
+    if v.serverIndex.available and #v.serverIndex.servers > 0 then
+      P.at(x0, y)
+      if P.button(F, "##setupfind", "Pick it from Hailstone's list of servers", w, rh,
+            { disabled = busy, align = 0.5, primary = v.host == "" }) then
+        st.page, st.findFrom = "find", "setup"
+        F:want(nil)
+      end
+      y = y + rh + gap
+      y = lines("Or type its address:", x0, y, x1) + gap
+    end
     y = lines(v.host ~= "" and "This server is filled in already. Keep it, or type the login address your server "
       .. "gives on its website, such as login.example.com:5999."
       or "Type the login address your server gives on its website, such as login.example.com:5999.", x0, y, x1) + gap
@@ -724,6 +747,114 @@ local function serverPage(v, x0, y, x1, w)
     F:want("##settings")
   end
   return y + px(72)
+end
+
+-- ---------------------------------------------------------------- find servers
+local function noop() end
+
+-- Hailstone's list of servers (view.serverIndex, docs/server-index.md).
+local function findBack()
+  if st.findFrom == "setup" then
+    st.page = "setup"
+    F:want("##setupfind")
+  else
+    st.page = "main"
+    F:want("##server")
+  end
+  st.findFrom = nil
+end
+
+local function findActions(v, sv)
+  local items = {}
+  local afterAdd = function()
+    if st.findFrom == "setup" then
+      st.page, st.setupStep, st.findFrom = "setup", 3, nil
+      F:want("##user")
+    else
+      st.page, st.findFrom = "main", nil
+      F:want(nil)
+    end
+  end
+  if not sv.added then
+    items[#items + 1] = { label = sv.missingRequired > 0 and "Add and install add-ons" or "Add",
+      sub = sv.missingRequired > 0 and "Saved in your servers; its add-ons are offered next, each on its own card"
+        or "Saved in your servers", disabled = v.busy,
+      fn = function() if API.pregame.LoginDo("serverIndexAdd", sv.id) then afterAdd() end end }
+  else
+    items[#items + 1] = { label = "Pick it", sub = "It is in your servers already", disabled = v.busy,
+      fn = function() if API.pregame.LoginDo("serverIndexAdd", sv.id) then afterAdd() end end }
+  end
+  if sv.moved then
+    items[#items + 1] = { label = "Use the new address", sub = sv.host .. ":" .. sv.port .. ": your saved server "
+      .. "still uses its old one", disabled = v.busy,
+      fn = function() API.pregame.LoginDo("serverIndexMove", sv.id) end }
+  end
+  for _, a in ipairs(sv.addons) do
+    if a.state == "missing" then
+      items[#items + 1] = { label = "Install " .. a.name, sub = (a.required and "Required" or "Recommended")
+        .. ": its install card says what it asks to do", disabled = not v.addons.available or v.addons.inspecting,
+        fn = function() API.pregame.LoginDo("serverIndexAddon", sv.id, a.name) end }
+    end
+  end
+  if sv.discord ~= "" then
+    items[#items + 1] = { label = "Open its Discord", sub = sv.discord,
+      fn = function() API.pregame.LoginDo("serverIndexOpen", sv.id, "discord") end }
+  end
+  if sv.website ~= "" then
+    items[#items + 1] = { label = "Open its website", sub = sv.website,
+      fn = function() API.pregame.LoginDo("serverIndexOpen", sv.id, "web") end }
+  end
+  items[#items + 1] = { label = sv.description, sub = sv.host .. ":" .. sv.port, disabled = true, fn = noop }
+  for _, a in ipairs(sv.addons) do
+    local state = a.state == "installed" and "installed" or a.state == "missing" and "not installed"
+      or "not in the add-on store"
+    items[#items + 1] = { label = (a.required and "Requires " or "Recommends ") .. a.name, sub = state,
+      disabled = true, fn = noop }
+  end
+  openPick(sv.name, items, "##find")
+end
+
+local function findPage(v, x0, y, x1, w)
+  local si = v.serverIndex
+  local gap = px(GAP)
+  local list = si.servers
+  if not si.available then
+    y = lines(si.whyOff, x0, y, x1) + gap
+  elseif #list == 0 then
+    if si.fetching then y = y + P.status({ text = "Fetching the list of servers..." }, true, x0, y, x1) + gap
+    else y = lines(si.error ~= "" and si.error or "No servers are listed yet.", x0, y, x1) + gap end
+  else
+    if si.error ~= "" then y = lines(si.error, x0, y, x1, true) + gap end
+    P.at(x0, y)
+    W.list("find", st.find, #list, math.min(#list, 6), 72, x1 - x0, function(i, rx0, ry0, rx1, ry1, focused)
+      local sv = list[i]
+      local mid = (ry0 + ry1) / 2
+      T.font(22)
+      local _, th = ui.CalcTextSize("Ag")
+      local tag, col = nil, C.accent
+      if sv.moved then tag, col = "Moved", C.bad
+      elseif sv.added then tag, col = "Added", C.good
+      elseif sv.missingRequired > 0 then tag, col = "Needs an add-on", C.endurance end
+      local right = rx1 - px(16)
+      if tag then right = right - px(16) - P.pill(rx1 - px(16), mid, tag, col, 1) end
+      T.textIn(rx0 + px(18), mid - th, right, mid, T.fit(sv.name, right - rx0 - px(18)), C.text, 0)
+      T.unfont()
+      T.font(17)
+      T.textIn(rx0 + px(18), mid, right, mid + th, T.fit(sv.description, right - rx0 - px(18)), C.dim, 0)
+      T.unfont()
+    end, function(i) findActions(v, list[i]) end)
+    y = P.y() + gap
+  end
+  y = lines("Listed alphabetically. Server owners can ask to be listed at "
+    .. "github.com/projecthailstone/hailstone-server-index.", x0, y, x1) + gap
+  P.at(x0, y)
+  local bw = (w - gap) / 2
+  if P.button(F, "##findrefresh", "Refresh the list", bw, px(64), { disabled = not si.available or si.fetching }) then
+    API.pregame.LoginDo("serverIndexRefresh")
+  end
+  ui.SameLine(0, gap)
+  if P.button(F, "##back", "Back", bw, px(64), { glyph = "b", align = 0.5 }) then findBack() end
+  return y + px(64)
 end
 
 -- What a box set's entry plays: its character (and that one's world), else character select on a world.
@@ -1078,7 +1209,6 @@ local function boxLaunchPage(v, x0, y, x1, w)
   return y + px(72)
 end
 
-local function noop() end
 
 local function morePage(v, x0, y, x1, w)
   local rh, gap = px(ROW_H), px(GAP)
@@ -1249,7 +1379,9 @@ local function addonsPage(v, x0, y, x1, w)
       .. (o.installedVersion ~= "" and ("  ·  installed now: " .. o.installedVersion) or ""), x0, y, x1)
     y = lines(o.description, x0, y, x1)
     if o.autoload then y = lines("Starts automatically when enabled. Manage it from My add-ons.", x0, y, x1) end
-    if (o.neededBy or "") ~= "" then
+    if (o.neededBy or "") ~= "" and o.neededByServer then
+      y = lines(o.neededBy .. " requires it to play there.", x0, y, x1)
+    elseif (o.neededBy or "") ~= "" then
       y = lines(o.neededBy .. " names it: install it only if you want it too.", x0, y, x1)
     end
     if o.kind ~= "tool" and o.kind ~= "upscaler" and o.kind ~= "ui" then
@@ -1589,6 +1721,8 @@ local function shortcuts(v)
       API.pregame.LoginSet("addonsOpen", false)
       F:want("##addons")
     end
+  elseif st.page == "find" then
+    if P.press("b") or (keys and ui.IsKeyPressed(ui.Key.Escape)) then findBack() end
   elseif st.page == "notes" then
     if P.press("b") or (keys and ui.IsKeyPressed(ui.Key.Escape)) then
       if st.note then
@@ -1625,7 +1759,7 @@ ui.window(NAME, function()
       st.page, st.setupStep = "setup", 1
       F:want("##setupnext")
     end
-    -- testing: test.login = server, more, notes, account, boxset, setup (setup2, setup3), addons, keys or servers in
+    -- testing: test.login = server, more, notes, account, boxset, setup (setup2, setup3), addons, find, keys or servers in
     -- ui/settings/gamepad.txt opens that page (or the keys, or the server list) as the screen first appears, and
     -- again when the screen appears after the setting changed, for screenshots and the tests
     local test = ui.GetSetting("test.login") or ""
@@ -1634,10 +1768,11 @@ ui.window(NAME, function()
     elseif (test == "boxset" or test == "boxlaunch") and canBox(v) then st.page = test
     elseif test:match("^setup") then st.page, st.setupStep = "setup", tonumber(test:sub(6)) or 1
     elseif test == "addons" then API.pregame.LoginSet("addonsOpen", true)
+    elseif test == "find" and not v.transient then st.page = "find"
     elseif test == "keys" then openEdit({ field = "username", title = "Username", text = v.username, back = "##user", byPad = true })
     elseif test == "servers" and not v.transient then openPick("Server", serverList(v), "##server") end
   end
-  if v.transient and (st.page == "server" or st.page == "setup") then st.page = "main" end
+  if v.transient and (st.page == "server" or st.page == "setup" or st.page == "find") then st.page = "main" end
   if (st.page == "boxset" or st.page == "boxlaunch" or st.page == "boxaccount") and not canBox(v) then
     st.page = "more"
   end
@@ -1663,7 +1798,8 @@ ui.window(NAME, function()
     T.unfont()
     local sub = st.page == "server" and ("Server settings  ·  " .. serverName(v))
       or st.page == "more" and "More options" or st.page == "addons" and "Add-ons"
-      or st.page == "notes" and "What's new" or st.page == "boxset" and "Box sets"
+      or st.page == "notes" and "What's new" or st.page == "find" and "Find servers"
+      or st.page == "boxset" and "Box sets"
       or st.page == "boxlaunch" and "Box set playing" or st.page == "boxaccount" and "Box sets  ·  New account"
       or st.page == "setup" and ("Welcome  ·  step " .. st.setupStep .. " of 3")
       or st.page == "account" and ("Log in  ·  " .. serverName(v)) or serverName(v)
@@ -1690,6 +1826,8 @@ ui.window(NAME, function()
       bottom = morePage(v, x0, y, x1, w)
     elseif st.page == "addons" then
       bottom = addonsPage(v, x0, y, x1, w)
+    elseif st.page == "find" then
+      bottom = findPage(v, x0, y, x1, w)
     elseif st.page == "notes" then
       bottom = notesPage(v, x0, y, x1, w)
     elseif st.page == "account" then

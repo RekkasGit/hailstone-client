@@ -58,6 +58,9 @@ struct ServerProfile {
     std::vector<SavedAccount> accounts; // in the order they were first used
     // The user interface used on this server (a folder of ui/, ui/ui_packs.h); empty means hailstone.ini ui.name.
     std::string ui;
+    // The server index's id for this server (core/server_index.h; "" added by hand): Find servers says it is added,
+    // and offers its new address when the index's changes.
+    std::string index_id;
 };
 
 // A name made safe as one folder name on every file system: characters other than letters, digits, space, '-',
