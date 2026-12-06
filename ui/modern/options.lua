@@ -585,7 +585,7 @@ local function displayTab()
       "Hailstone: your target's name stays visible behind walls and other things in the way. Off, it is hidden like any other name, as in the original client.")
     check("plate_overlap_fade", "Fade Overlapping Names",
       "Hailstone: when names pile up on top of each other, the ones behind fade out so the nearest stay readable. Your target's name never fades. Turn it off to draw every name at full strength.")
-    check("show_target_ring", "Show 3D Target Ring", "A colored ring appears around your current target's feet.")
+    check("show_target_ring", "Show 3D Target Ring", "Show ground rings under your target and your raid's main assist targets.")
     check("tab_skip_pets", "Tab Skips Pets",
       "Hailstone: the NPC target keys (Tab, F8) skip players' pets and mercenaries.")
     check("tab_target_through_walls", "Tab Target Through Walls and Doors",
