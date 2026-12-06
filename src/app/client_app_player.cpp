@@ -917,7 +917,7 @@ void ClientApp::update_player(float dt) {
                             const glm::vec3 aim = help.detour ? help.aim : target_feet;
                             const auto along = help.detour ? std::optional<glm::vec3>(help.along) : std::nullopt;
                             if (step.move) {
-                                if (auto p = nav_->swim_pitch(swim_frame, aim, along)) {
+                                if (auto p = nav_->swim_pitch(swim_frame, aim, along, help.detour && help.shore)) {
                                     pitch_ = *p;
                                     mk.follow_swim = game::mechanics::SwimSteering{*p * 256.0f / glm::pi<float>(), false};
                                 }
