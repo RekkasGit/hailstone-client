@@ -388,4 +388,16 @@ TEST_CASE("addon_manager: a server's required add-ons are offered one card after
     m.wait_idle();
     CHECK_FALSE(m.status().offer);
     CHECK(m.install_ready().size() == 1); // only the one said yes to
+
+    // Install all: a recommended add-on's card says the server names it, not that it requires it.
+    publish("owner/third", "third", kAddonKey);
+    m.inspect_for("Alpha Custom", {{"owner/third", {"third", kAddonKey.pub}, false}});
+    m.wait_idle();
+    s = m.status();
+    REQUIRE(s.offer);
+    CHECK(s.offer->manifest.name == "third");
+    CHECK_FALSE(s.offer->for_server);
+    CHECK(s.message.find("which Alpha Custom names") != std::string::npos);
+    m.cancel_offer();
+    m.wait_idle();
 }

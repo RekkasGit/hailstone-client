@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Find servers** is more compact: each server is a short card with its name and description, opened with a click to show its address, add-ons and buttons. A search box finds servers by name, description or address. Installing a server's add-ons keeps you on Find servers, with each install card shown there, and **Install all** offers every add-on it names that you do not have. Hovering an add-on shows what it does.
 - **Find servers** on the login screen lists public EQEmu servers from Hailstone's server list (github.com/projecthailstone/hailstone-server-index). **Add** saves one with its address and port. Add-ons a server requires can be installed from there, each through its usual install card. A server added from the list offers its new address when the list changes it. In the Modern pack the Servers card has a **Find servers** tab, and the top bar's server list has **Find a server...**. The Gamepad pack has **Find a server** at the end of its server list. The first-start setup offers the list at its server step. Server owners can ask to be listed with a pull request to that repository.
 - Fixed a crash during HUD refresh caused by an invalid Vulkan texture handle. Windows drawn across a font atlas repack are redrawn before their draw lists can be reused.
 - Tirranun, Volkara and other Lava2 creatures now show their animated surface textures.

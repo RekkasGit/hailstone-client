@@ -759,15 +759,25 @@ LoginAction server_index_window(ServerIndexView& si, bool busy, bool* open) {
     } else if (!si.error.empty()) {
         ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.25f, 1.0f), "%s", si.error.c_str());
     }
+    if (!si.servers.empty()) {
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::InputTextWithHint("##findsearch", "Search servers", &si.search);
+    }
     for (const auto& it : si.servers) {
+        if (!server_index_matches(it, si.search)) continue;
         ImGui::PushID(it.id.c_str());
-        ImGui::SeparatorText(it.name.c_str());
+        const std::string header = (it.profile.empty() ? it.name : it.name + "  (in your servers)") + "###row";
+        if (!ImGui::CollapsingHeader(header.c_str())) {
+            ImGui::PopID();
+            continue;
+        }
         ImGui::TextDisabled("%s:%d", it.host.c_str(), it.port);
         ImGui::TextWrapped("%s", it.description.c_str());
         for (const auto& a : it.addons) {
             const char* state = a.state == "installed" ? "installed" : a.state == "missing" ? "not installed"
                                                                                            : "not in the add-on index";
             ImGui::BulletText("%s %s (%s)", a.required ? "Requires" : "Recommends", a.name.c_str(), state);
+            if (!a.description.empty()) ImGui::SetItemTooltip("%s", a.description.c_str());
             if (a.state == "missing") {
                 ImGui::SameLine();
                 ImGui::PushID(a.name.c_str());
@@ -775,6 +785,9 @@ LoginAction server_index_window(ServerIndexView& si, bool busy, bool* open) {
                 ImGui::PopID();
             }
         }
+        int missing = 0;
+        for (const auto& a : it.addons) missing += a.state == "missing" ? 1 : 0;
+        if (missing > 1 && ImGui::SmallButton("Install all")) choose(it.id, {}, LoginAction::ServerIndexAddonAll);
         ImGui::BeginDisabled(busy);
         if (it.profile.empty()) {
             const char* label = it.missing_required > 0 ? "Add and install add-ons" : "Add";
@@ -1222,6 +1235,11 @@ LoginAction login_screen(LoginView& view) {
     keyboard_popup();
     ImGui::End();
 
+    // Find servers' Install and Add leave the list up; their install cards are in the add-ons window, beside it.
+    static bool card_up = false; // (opened as a card comes up, so the player can still close it)
+    const bool card = view.addons.offer.has_value() || view.addons.inspecting;
+    if (view.server_index.open && card && !card_up) view.addons.open = true;
+    card_up = card;
     if (view.addons.open)
         if (LoginAction a = addons_window(view.addons, view.busy, &view.addons.open); a != LoginAction::None) action = a;
     if (view.server_index.open)
@@ -1232,6 +1250,28 @@ LoginAction login_screen(LoginView& view) {
 
     if (submit && ready && !view.busy) action = LoginAction::Submit;
     return action;
+}
+
+bool server_index_matches(const ServerIndexItemView& item, std::string_view query) {
+    auto holds = [](std::string_view text, std::string_view word) {
+        if (word.size() > text.size()) return false;
+        for (std::size_t i = 0; i + word.size() <= text.size(); ++i)
+            if (iequals(text.substr(i, word.size()), word)) return true;
+        return false;
+    };
+    std::size_t at = 0;
+    while (at < query.size()) {
+        if (query[at] == ' ' || query[at] == '\t') {
+            ++at;
+            continue;
+        }
+        std::size_t end = query.find_first_of(" \t", at);
+        if (end == std::string_view::npos) end = query.size();
+        const std::string_view word = query.substr(at, end - at);
+        if (!holds(item.name, word) && !holds(item.description, word) && !holds(item.host, word)) return false;
+        at = end;
+    }
+    return true;
 }
 
 std::string game_folder_label(const GameFolder& folder) {

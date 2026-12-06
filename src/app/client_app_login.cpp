@@ -304,6 +304,7 @@ void ClientApp::login_action(ui::LoginAction action) {
     case ui::LoginAction::ServerIndexAdd:
     case ui::LoginAction::ServerIndexMove:
     case ui::LoginAction::ServerIndexAddon:
+    case ui::LoginAction::ServerIndexAddonAll:
     case ui::LoginAction::ServerIndexOpen:
     case ui::LoginAction::ServerIndexRefresh:
         server_index_login_action(action);

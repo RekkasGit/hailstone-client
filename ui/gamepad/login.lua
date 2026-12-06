@@ -13,7 +13,8 @@
 --   Find servers    Hailstone's list of servers (view.serverIndex, docs/server-index.md), from the server list and
 --                   the setup's server step: A on one adds it (then offers its required add-ons' install cards),
 --                   picks it when it is saved already, gives a saved one the list's new address, installs one of
---                   its add-ons or opens its Discord or website
+--                   its add-ons (or all of them; the install cards show on this page) or opens its Discord or
+--                   website. Search servers (Y) narrows the list on the on-screen keys
 --   More (Y)        the box set, the game files, the texture pack, the add-ons, About Hailstone (What's new, its
 --                   GitHub page), the music and Quit
 --   Box sets        the server's box sets (core/box_sets.h): the set played, each character in it on or left out
@@ -46,6 +47,8 @@ local st = {
                       -- "notes", "find"
   findFrom = nil,     -- Find servers was opened from: "setup" (an Add goes on to the account step) or nil (Main)
   find = { offset = 0 },   -- Find servers' list
+  findQuery = "",          -- Find servers' search
+  findCache = {},          -- the last search: { servers, query, list }
   -- the box set's New account (not kept); copyFrom: the account whose character's settings the new one gets
   acct = { username = "", password = "", world = "", character = "", copyFrom = nil, copyParts = 64 },
   acctSent = false,   -- New account was asked: back to the set once the status says it was added
@@ -751,6 +754,7 @@ end
 
 -- ---------------------------------------------------------------- find servers
 local function noop() end
+local offerSection -- (an add-on's install card: with the add-ons page below; Find servers shows it too)
 
 -- Hailstone's list of servers (view.serverIndex, docs/server-index.md).
 local function findBack()
@@ -779,7 +783,10 @@ local function findActions(v, sv)
     items[#items + 1] = { label = sv.missingRequired > 0 and "Add and install add-ons" or "Add",
       sub = sv.missingRequired > 0 and "Saved in your servers; its add-ons are offered next, each on its own card"
         or "Saved in your servers", disabled = v.busy,
-      fn = function() if API.pregame.LoginDo("serverIndexAdd", sv.id) then afterAdd() end end }
+      fn = function()
+        -- (with add-ons to offer, their cards come up on this page first)
+        if API.pregame.LoginDo("serverIndexAdd", sv.id) and sv.missingRequired == 0 then afterAdd() end
+      end }
   else
     items[#items + 1] = { label = "Pick it", sub = "It is in your servers already", disabled = v.busy,
       fn = function() if API.pregame.LoginDo("serverIndexAdd", sv.id) then afterAdd() end end }
@@ -789,10 +796,20 @@ local function findActions(v, sv)
       .. "still uses its old one", disabled = v.busy,
       fn = function() API.pregame.LoginDo("serverIndexMove", sv.id) end }
   end
+  local missing = 0
+  for _, a in ipairs(sv.addons) do
+    if a.state == "missing" then missing = missing + 1 end
+  end
+  if missing > 1 then
+    items[#items + 1] = { label = "Install all its add-ons", sub = "Each one you do not have, required ones first, "
+      .. "each on its own install card", disabled = not v.addons.available or v.addons.inspecting,
+      fn = function() API.pregame.LoginDo("serverIndexAddonAll", sv.id) end }
+  end
   for _, a in ipairs(sv.addons) do
     if a.state == "missing" then
       items[#items + 1] = { label = "Install " .. a.name, sub = (a.required and "Required" or "Recommended")
-        .. ": its install card says what it asks to do", disabled = not v.addons.available or v.addons.inspecting,
+        .. (a.description ~= "" and (": " .. a.description) or ": its install card says what it asks to do"),
+        disabled = not v.addons.available or v.addons.inspecting,
         fn = function() API.pregame.LoginDo("serverIndexAddon", sv.id, a.name) end }
     end
   end
@@ -808,23 +825,75 @@ local function findActions(v, sv)
   for _, a in ipairs(sv.addons) do
     local state = a.state == "installed" and "installed" or a.state == "missing" and "not installed"
       or "not in the add-on store"
-    items[#items + 1] = { label = (a.required and "Requires " or "Recommends ") .. a.name, sub = state,
-      disabled = true, fn = noop }
+    items[#items + 1] = { label = (a.required and "Requires " or "Recommends ") .. a.name,
+      sub = state .. (a.description ~= "" and ("  ·  " .. a.description) or ""), disabled = true, fn = noop }
   end
   openPick(sv.name, items, "##find")
 end
 
+-- The listings whose name, description or address hold every word of the search, in any case; the whole list for
+-- an empty search. Kept while the list and the search are the same.
+local function findFiltered(servers, query)
+  if query == "" then return servers end
+  local c = st.findCache
+  if c.servers == servers and c.query == query then return c.list end
+  local words = {}
+  for word in query:lower():gmatch("%S+") do words[#words + 1] = word end
+  local list = {}
+  for _, sv in ipairs(servers) do
+    local hay = (sv.name .. "\n" .. sv.description .. "\n" .. sv.host):lower()
+    local all = true
+    for _, word in ipairs(words) do
+      if not hay:find(word, 1, true) then
+        all = false
+        break
+      end
+    end
+    if all then list[#list + 1] = sv end
+  end
+  c.servers, c.query, c.list = servers, query, list
+  return list
+end
+
+local function findSearch()
+  openEdit({ title = "Search servers", text = st.findQuery, back = "##findsearch", max = 64,
+    done = function(text)
+      st.findQuery = text
+      st.find = { offset = 0 }
+    end })
+end
+
 local function findPage(v, x0, y, x1, w)
   local si = v.serverIndex
+  local a = v.addons
   local gap = px(GAP)
-  local list = si.servers
+  -- (the store's list: each add-on's manifest, which says what it is)
+  if a.available and not a.browsed and not a.browsing then API.pregame.LoginDo("addonBrowse") end
+  if a.offer or a.inspecting then
+    -- A listing's add-on's install card (Install, Install all, Add), on this page: the list is back once it is
+    -- answered, or the next one comes up.
+    y = y + P.status(a.status, a.inspecting or a.moving, x0, y, x1) + gap
+    return offerSection(a, x0, y, x1, w, "##find")
+  end
+  if a.moving or (a.status.text ~= "" and a.status.error) then
+    y = y + P.status(a.status, a.moving, x0, y, x1) + gap
+  end
+  local list = findFiltered(si.servers, st.findQuery)
   if not si.available then
     y = lines(si.whyOff, x0, y, x1) + gap
-  elseif #list == 0 then
+  elseif #si.servers == 0 then
     if si.fetching then y = y + P.status({ text = "Fetching the list of servers..." }, true, x0, y, x1) + gap
     else y = lines(si.error ~= "" and si.error or "No servers are listed yet.", x0, y, x1) + gap end
   else
     if si.error ~= "" then y = lines(si.error, x0, y, x1, true) + gap end
+    P.at(x0, y)
+    local q = st.findQuery
+    if P.button(F, "##findsearch", q == "" and "Search servers" or ("Search: " .. q), x1 - x0, px(64),
+      { glyph = "y" }) then
+      findSearch()
+    end
+    y = P.y() + gap
+    if #list == 0 then y = lines("No server matches the search.", x0, y, x1) + gap end
     P.at(x0, y)
     W.list("find", st.find, #list, math.min(#list, 6), 72, x1 - x0, function(i, rx0, ry0, rx1, ry1, focused)
       local sv = list[i]
@@ -1355,23 +1424,10 @@ local function addonActions(r, back)
   openPick(r.name .. (r.version ~= "" and (" " .. r.version) or ""), items, back)
 end
 
-local function addonsPage(v, x0, y, x1, w)
-  local a = v.addons
-  local rh, gap = px(ROW_H), px(GAP)
-  if a.available then
-    P.at(x0, y)
-    if P.field(F, "##addonlink", "GitHub link", a.link, w, rh,
-          { placeholder = "https://github.com/owner/repo", disabled = a.inspecting }) then
-      openEdit({ field = "addonLink", title = "GitHub link to an add-on", text = a.link, noBlank = true, max = 400,
-        back = "##addonlink", byPad = P.padDrives(),
-        done = function(text) if text ~= "" then API.pregame.LoginDo("addonInspect") end end })
-    end
-    y = y + rh + gap
-  else
-    y = lines(a.whyOff, x0, y, x1) + gap
-  end
-  if a.inspecting or a.moving or a.status.text ~= "" then y = y + P.status(a.status, a.inspecting or a.moving, x0, y, x1) + gap end
-
+-- An add-on's install card (view.addons.offer): the add-ons page's, and Find servers' for a listing's add-ons.
+-- back: the item the focus goes to once it is answered. Returns the y under it.
+function offerSection(a, x0, y, x1, w, back)
+  local gap = px(GAP)
   local o = a.offer
   if o then
     y = heading(o.name .. " " .. o.version, x0, y, w)
@@ -1416,7 +1472,7 @@ local function addonsPage(v, x0, y, x1, w)
     if P.button(F, "##addoninstall", label, bw, px(64),
           { primary = o.blocked == "", disabled = o.blocked ~= "" }) then
       API.pregame.LoginDo("addonInstall", o.older and "older" or nil)
-      F:want("##addonlink")
+      F:want(back)
     end
     ui.SameLine(0, gap)
     if P.button(F, "##addoncancel", "Cancel", bw, px(64)) then API.pregame.LoginDo("addonCancel") end
@@ -1424,6 +1480,27 @@ local function addonsPage(v, x0, y, x1, w)
     if P.button(F, "##addonpage", "Repository", bw, px(64)) then API.pregame.LoginDo("addonPage") end
     y = y + px(64) + gap
   end
+  return y
+end
+
+local function addonsPage(v, x0, y, x1, w)
+  local a = v.addons
+  local rh, gap = px(ROW_H), px(GAP)
+  if a.available then
+    P.at(x0, y)
+    if P.field(F, "##addonlink", "GitHub link", a.link, w, rh,
+          { placeholder = "https://github.com/owner/repo", disabled = a.inspecting }) then
+      openEdit({ field = "addonLink", title = "GitHub link to an add-on", text = a.link, noBlank = true, max = 400,
+        back = "##addonlink", byPad = P.padDrives(),
+        done = function(text) if text ~= "" then API.pregame.LoginDo("addonInspect") end end })
+    end
+    y = y + rh + gap
+  else
+    y = lines(a.whyOff, x0, y, x1) + gap
+  end
+  if a.inspecting or a.moving or a.status.text ~= "" then y = y + P.status(a.status, a.inspecting or a.moving, x0, y, x1) + gap end
+
+  y = offerSection(a, x0, y, x1, w, "##addonlink")
 
   -- the store (view.addons.store, docs/addons.md "Finding add-ons")
   y = heading("Find add-ons", x0, y, w)
@@ -1616,6 +1693,7 @@ local HINTS_MAIN_SERVERS = { { "a", "Select" }, { "start", "Log in" }, { "y", "M
 local HINTS_SERVER = { { "a", "Select" }, { "start", "Log in" }, { "b", "Back" } }
 local HINTS_BOX = { { "a", "Select" }, { "start", "Play" }, { "b", "Back" } }
 local HINTS_OTHER = { { "a", "Select" }, { "b", "Back" } }
+local HINTS_FIND = { { "a", "Select" }, { "y", "Search" }, { "b", "Back" } }
 
 local function hints(v)
   if st.confirm then return HINTS_CONFIRM end
@@ -1634,6 +1712,7 @@ local function hints(v)
   if st.page == "server" or st.page == "account" or st.page == "setup" then return HINTS_SERVER end
   if st.page == "boxset" then return HINTS_BOX end
   if st.page == "boxlaunch" or st.page == "boxaccount" then return HINTS_OTHER end
+  if st.page == "find" and #v.serverIndex.servers > 0 and not v.addons.offer then return HINTS_FIND end
   return HINTS_OTHER
 end
 
@@ -1722,7 +1801,10 @@ local function shortcuts(v)
       F:want("##addons")
     end
   elseif st.page == "find" then
-    if P.press("b") or (keys and ui.IsKeyPressed(ui.Key.Escape)) then findBack() end
+    if v.addons.offer then -- (an add-on's install card is up: Back puts it away)
+      if P.press("b") or (keys and ui.IsKeyPressed(ui.Key.Escape)) then API.pregame.LoginDo("addonCancel") end
+    elseif P.press("b") or (keys and ui.IsKeyPressed(ui.Key.Escape)) then findBack()
+    elseif P.press("y") and #v.serverIndex.servers > 0 then findSearch() end
   elseif st.page == "notes" then
     if P.press("b") or (keys and ui.IsKeyPressed(ui.Key.Escape)) then
       if st.note then

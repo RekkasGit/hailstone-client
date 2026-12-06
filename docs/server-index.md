@@ -20,25 +20,39 @@ A listed server is reached exactly as one typed by hand, over RoF2, and a stock 
   click. The Gamepad pack shows a button that opens the page. Picking a server adds it and goes on to the account
   step.
 
-**Each listing** shows:
+**Each listing** is a compact card: its name, a tag (in your servers, needs an add-on, moved) and its description.
+In the Modern pack a click on the card's row opens the rest of it, and another click closes it. In the Gamepad pack a
+press opens its actions. The rest shows:
 
-- its name, address and port;
-- its description;
+- its address and port;
 - its links: Discord and website, when it has them;
 - its add-ons. Each one says whether it is **required** or **recommended**, and whether the player has it: installed,
-  not installed (with **Install**), or not in the add-on store.
+  not installed (with **Install**), or not in the add-on store. Hovering one shows what it is, the description from
+  its manifest (the Gamepad pack shows it under the add-on). Find servers fetches the add-on store's list for this,
+  once a run, as the store does when it opens.
+- **Install all**, when two or more of its add-ons are not installed: their install cards one after another,
+  required ones first.
 
 The list is in alphabetical order, with no featured places.
+
+**Search.** A search box above the list (in the Gamepad pack, **Search servers**, or Y, with the on-screen keys)
+keeps the listings whose name, description or address hold every word typed, in any case.
+
+**Install cards stay on Find servers.** **Install**, **Install all** and **Add and install add-ons** show each install
+card on the Find servers screen, in the list's place, and the list comes back once the card is answered. The player
+does not leave the list to install a server's add-ons. In the client's own ImGui screen the card opens in the
+Add-ons window beside it.
 
 **Add** saves the listing as a server, the same as one typed in, and picks it as the server to play on. The saved
 server keeps the listing's id (`index` in its `server.ini`).
 
-- When the listing requires add-ons the player does not have, the button says **Add and install add-ons**. The
-  Add-ons panel opens with the first one's install card, and the next card follows that one, as dependencies are
-  offered (docs/addons.md "Dependencies").
+- When the listing requires add-ons the player does not have, the button says **Add and install add-ons**. The first
+  one's install card comes up, and the next card follows that one, as dependencies are offered (docs/addons.md
+  "Dependencies"). The Modern pack goes to **My servers** once the cards are answered.
 - Each card is held to the add-on index's name and key for it, as a suggestion's card is.
 - Nothing is installed without the player pressing Install on its card, with the usual permission approvals.
-- Recommended add-ons are not offered by Add. Their own **Install** opens their card.
+- Recommended add-ons are not offered by Add. Their own **Install**, or **Install all**, opens their card. A
+  recommended add-on's card says the server names it, not that it requires it.
 
 **A listing already saved** (added from here, or typed in by hand with the same address and port) says it is in the
 player's servers. Its button picks it.
