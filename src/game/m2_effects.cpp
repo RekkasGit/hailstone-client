@@ -67,23 +67,21 @@ struct MeshPlan {
 };
 
 // `m`'s plan with its skin `s` (null: no mesh). A batch is drawn when its texture is a file and it does not modulate
-// (blends 5 and 6, not drawn yet); for `item_parts`, a held item's own model, only the batches its unposed still mesh
-// leaves out (assets::m2_posed_batch), with the effect's own textures.
+// (blends 5 and 6, not drawn yet); for `item_parts`, a held item's own model, none: its mesh, moving parts and all,
+// is the character's (assets::ExtraItemModel::bones), the effect its particles and ribbons.
 MeshPlan mesh_plan(const M2Model& m, const assets::M2Skin* s, bool item_parts) {
     MeshPlan plan;
     plan.names.reserve(m.textures.size());
     for (const assets::M2Texture& t : m.textures) plan.names.push_back(lower(t.file));
-    if (!s) return plan;
+    if (!s || item_parts) return plan;
     plan.batches.assign(s->batches.size(), 0);
     std::vector<std::uint8_t> used(m.vertices.size(), 0);
     for (std::size_t i = 0; i < s->batches.size(); ++i) {
         const assets::M2Skin::Batch& b = s->batches[i];
         if (b.texture_count == 0 || b.texture_combo >= m.texture_lookup.size() || b.section >= s->sections.size())
             continue;
-        if (item_parts && !assets::m2_posed_batch(m, *s, b)) continue;
         const std::uint16_t texture = m.texture_lookup[b.texture_combo];
         if (texture >= m.textures.size() || m.textures[texture].file.empty()) continue;
-        if (item_parts && m.textures[texture].type != 0) continue; // the item's texture: the still mesh's
         const std::uint16_t blend = b.material < m.materials.size() ? m.materials[b.material].blend : 0;
         if (blend >= 5) continue;
         plan.batches[i] = 1;

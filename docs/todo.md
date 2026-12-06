@@ -901,10 +901,11 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] M2 particles drawn as models (an emitter's model): turned, tumbling, sized and tinted as the reference client's.
 - [ ] M2 particles: child emitters, ground placement.
 - [ ] M2 ribbons: modulating blends (5 and 6), the colour blended along a triangle, replaceable textures.
-- [x] A held M2 item's own particles and posed batches (on billboard or moving bones) play on the hand, as an effect.
+- [x] A held M2 item's own particles and ribbons play on the hand, as an effect.
 - [x] A held M2 item drawn animated in the character renderer: each batch's colour, transparency and texture motion (the actor surface's tint and texture transform), its layers, its own texture's layers, blend 4 scaled by alpha.
 - [ ] M2: environment-mapped batches; a batch's second texture and second texture coordinates; animated parts on dropped items.
-- [ ] Posed M2s in the character renderer (bones moving an item's mesh), characters.
+- [x] Posed M2 items in the character renderer: a held item's moving bones join the character's palette (`CharacterMesh::PosedBones`), posed on the scene clock; items every part of which moves draw.
+- [ ] M2 character models in the character renderer.
 - [x] M2 creatures in place of EQ's models (docs/m2-models.md "Creature models"): `m2/eq_race_model_overrides.txt`, a race drawn as a `CreatureDisplayInfo` row (skins, geosets, scale), converted into a character model; the animation mapping with `AnimationData`'s fallbacks; new races (`like`, `name`); `m2races`; an extension hook, `assets/actor_model_hooks.h`.
 - [x] M2 creatures: their own particles and ribbons, on the spawn's bones and its clip's M2 sequence (docs/m2-models.md "Particles and ribbons").
 - [x] M2 creatures: walk and run at the spawn's speed over the sequence's `move_speed` (docs/m2-models.md "Walk and run speed").

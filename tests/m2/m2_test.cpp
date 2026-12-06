@@ -3424,6 +3424,76 @@ TEST_CASE("M2 items: an item's emitters play as its own effect, placed and turne
     set_mpq_folder({});
 }
 
+TEST_CASE("M2 items: an item whose parts move is held with its own bones to pose; one whose every part moves draws") {
+    REQUIRE(register_m2_models());
+    test::ScratchDir dir("m2_item_bones");
+    // Every vertex on bone 1, which turns half about z over its first sequence's second; bone 0 holds still. Before,
+    // its still mesh left out every batch, and it was not drawn at all.
+    TestM2 spinning = crate();
+    for (M2Vertex& v : spinning.vertices) {
+        v.bone_indices = {1, 0, 0, 0};
+        v.bone_weights = {255, 0, 0, 0};
+    }
+    auto b = make_m2(spinning);
+    std::vector<std::byte> anim;
+    TestBone spinner;
+    spinner.parent = 0;
+    spinner.rotation.interpolation = 1;
+    spinner.rotation.sequences = {{{0, 1000}, quat_bytes({about_z(0), about_z(180)}), 2}};
+    add_animation(b, anim, {}, {test_sequence(0, 1000, 0x20)}, {TestBone{}, spinner});
+    const auto archives = dir.path() / "archives";
+    write_bytes(archives / "items.MPQ",
+                test::make_mpq({test::MpqTestFile{"Item\\ObjectComponents\\Weapon\\Spin_Test.m2", b},
+                                test::MpqTestFile{"Item\\ObjectComponents\\Weapon\\Spin_Test00.skin",
+                                                  crate_skin({batch(0, 0, 0), batch(1, 0, 0)})}}));
+    write_text(dir.path() / "m2" / "assets.txt", "mpq = archives\n");
+    write_text(dir.path() / "m2" / "eq_item_model_overrides.txt",
+               "[model 1000000016]\n"
+               "m2model = Item\\ObjectComponents\\Weapon\\Spin_Test.m2\n"
+               "turn = 90\n"
+               "[model 1000000017]\n"
+               "m2model = Item\\ObjectComponents\\Weapon\\Spin_Test.m2\n"
+               "own_effects = no\n");
+    texture_overrides().set_folder(dir.path());
+
+    const auto item = find_extra_item_model(1000000016u);
+    REQUIRE(item);
+    CHECK(item->mesh.parts.size() == 2);
+    REQUIRE(item->bones);
+    REQUIRE(item->bones->poser);
+    CHECK(item->bones->poser->bone_count() == 2);
+    REQUIRE(item->bones->bones.size() == item->mesh.vertices.size());
+    REQUIRE(item->bones->weights.size() == item->mesh.vertices.size());
+    CHECK(item->bones->bones[0][0] == 1);
+    CHECK(item->bones->weights[0].x == doctest::Approx(1.0f));
+    // Its placement takes the model's space to the mesh's: (1, 0, 0) made twice its size (the items' 2) and turned a
+    // quarter is the mesh's vertex 1.
+    const glm::vec3 placed = glm::vec3(item->bones->place * glm::vec4(1, 0, 0, 1));
+    CHECK(placed.x == doctest::Approx(item->mesh.vertices[1].position.x).epsilon(1e-5));
+    CHECK(placed.y == doctest::Approx(item->mesh.vertices[1].position.y));
+    CHECK(placed.y == doctest::Approx(2.0f));
+    // Posed on the scene clock: halfway through the sequence bone 1 has turned a quarter, and the sequence loops.
+    std::vector<glm::mat4> pose;
+    for (const std::uint64_t t : {500u, 1500u}) {
+        item->bones->poser->pose(t, nullptr, glm::mat4(1.0f), pose);
+        REQUIRE(pose.size() == 2);
+        CHECK(pose[0] == glm::mat4(1.0f));
+        const glm::vec3 turned = glm::vec3(pose[1] * glm::vec4(1, 0, 0, 1));
+        CHECK(turned.x == doctest::Approx(0.0f).epsilon(1e-3));
+        CHECK(turned.y == doctest::Approx(1.0f).epsilon(1e-3));
+    }
+    // No emitters or ribbons: nothing for its own effect to play.
+    CHECK(extra_item_glows(1000000016u).empty());
+    // own_effects = no: held still, as a zone's object is.
+    const auto still = find_extra_item_model(1000000017u);
+    REQUIRE(still);
+    CHECK_FALSE(still->bones);
+    CHECK(still->mesh.parts.size() == 2);
+
+    texture_overrides().set_folder({});
+    set_mpq_folder({});
+}
+
 TEST_CASE("M2: the texture pack's m2/assets.txt names the archive folder") {
     const std::filesystem::path pack = std::filesystem::path("packs") / "mine";
     std::vector<std::string> problems;

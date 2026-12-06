@@ -248,10 +248,16 @@ effect0_m2model = Spells\Example_Glow.m2
   the item is; the layers over another too, the item's own (replaceable) texture's included; an add with alpha
   (blend 4) scaled by it; a texture that wraps repeats. A batch on the environment map is not drawn yet. Without
   it (`own_effects = no`, and on the ground) it is drawn still, without its layers.
-- **Its posed parts** play on the hand as an effect, placed and turned exactly as the item: the M2's particle
-  emitters and ribbons (such as the streaks off a sword's lightning), and the batches that hang from a bone that moves (a billboard, which turns to the camera, or one with
-  more than one key), which the still mesh, drawn unposed, leaves out. A batch on the item's own texture stays in
-  the still mesh. Bones that move the item's mesh itself wait for posed M2s in the character renderer.
+- **Its moving parts** (spinning rings, bobbing gems, a glow card that turns to the camera) are posed in the
+  character renderer with the character holding it, lit and shadowed as the rest of it is: the item's own bones join
+  the character's as extra bones hanging from the hand (`assets::ItemBones`, `CharacterMesh::PosedBones`), posed each
+  frame on the scene clock with its first sequence looping and its global sequences on theirs, billboards facing the
+  camera. An item every part of which moves draws whole, as any other (before, it was not drawn at all: 116 of the
+  reference data folder's 1,486 weapons and shields). On the ground and in the item preview it is drawn at rest.
+  Past 256 bones, or the palette's 65,536 entries, it is held still. A first sequence kept in an `.anim` file is not
+  read: those parts stand at rest.
+- **Its particles and ribbons** (such as the streaks off a sword's lightning) play on the hand as an effect, placed
+  and turned exactly as the item.
 - **Textures** are read as a zone's are: the archive folder, else a file of that name in `m2/`.
 
 ### `m2/item_visuals.txt` and m2items
