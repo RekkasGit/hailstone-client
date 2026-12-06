@@ -1,7 +1,6 @@
 # Changelog
 
 ## Unreleased
-- `/assist group` and `/assist raid` now select the assigned main assist's target through the server.
 - **Find servers** on the login screen lists public EQEmu servers from Hailstone's server list (github.com/projecthailstone/hailstone-server-index). **Add** saves one with its address and port. Add-ons a server requires can be installed from there, each through its usual install card. A server added from the list offers its new address when the list changes it. In the Modern pack the Servers card has a **Find servers** tab, and the top bar's server list has **Find a server...**. The Gamepad pack has **Find a server** at the end of its server list. The first-start setup offers the list at its server step. Server owners can ask to be listed with a pull request to that repository.
 - Fixed a crash during HUD refresh caused by an invalid Vulkan texture handle. Windows drawn across a font atlas repack are redrawn before their draw lists can be reused.
 - Tirranun, Volkara and other Lava2 creatures now show their animated surface textures.
@@ -26,6 +25,7 @@
 - Chat and mail can recover with fresh login details from the zone server after a rejected login or exhausted retries.
 - Guild rosters show new membership changes and offline status. Guild creation, neighborhood, banner and diplomacy notices are displayed.
 - Groups and raids handle server-directed assists and leadership updates, including NPC inspection reports and leadership denial messages.
+- `/assist group` and `/assist raid` now select the assigned main assist's target through the server.
 - More zone chat notices respect the existing language, speaker and filter settings. Sharing copies of zone chat with a named recipient requires confirmation and stops when you leave the zone or enter `/chatcopy off`.
 - The player window shows when parcels are waiting or over the parcel limit.
 - Character select uses the server's character-slot limit to determine when you can create a character.
