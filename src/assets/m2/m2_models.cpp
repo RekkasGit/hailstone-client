@@ -85,6 +85,22 @@ std::string base_name(std::string_view name) {
     return std::string(name);
 }
 
+// The skin of model `m2` (named `name`): the first of m2_skin_names the archives have, or nullopt.
+std::optional<std::vector<std::byte>> archive_skin(const MpqArchiveSet& archives, std::string_view name,
+                                                   const std::vector<std::byte>& m2) {
+    for (const std::string& skin : m2_skin_names(name, m2))
+        if (auto bytes = archives.read(skin)) return bytes;
+    return std::nullopt;
+}
+
+// The same from the files of `dir` (each by its name without folders, in any case).
+std::optional<std::vector<std::byte>> loose_skin(const std::filesystem::path& dir, std::string_view name,
+                                                 const std::vector<std::byte>& m2) {
+    for (const std::string& skin : m2_skin_names(name, m2))
+        if (auto path = file_in(dir, base_name(skin))) return read_file(*path);
+    return std::nullopt;
+}
+
 // An M2 and its skin, as bytes, to the static mesh; `where` names it in errors. `replaceable`, when set, is the file
 // drawn in every replaceable texture slot.
 // `effects_apart`: a held item drawn animated (m2_static_mesh's `animate`), whose own moving parts play as an effect
@@ -100,7 +116,7 @@ std::optional<Mesh> mesh_of(const std::vector<std::byte>& m2, const std::optiona
         return std::nullopt;
     }
     if (!skin) {
-        if (error) *error = "no skin file (" + m2_skin_name(base_name(where)) + ")";
+        if (error) *error = "no skin file (" + m2_skin_names(base_name(where), m2).front() + ")";
         return std::nullopt;
     }
     const auto s = read_m2_skin(*skin, &why);
@@ -149,9 +165,7 @@ std::optional<Mesh> load_m2_mesh(const std::filesystem::path& path, std::string*
         if (error) *error = "cannot be read";
         return std::nullopt;
     }
-    std::optional<std::vector<std::byte>> skin;
-    if (auto skin_path = file_in(path.parent_path(), m2_skin_name(path_utf8(path.filename()))))
-        skin = read_file(*skin_path);
+    const auto skin = loose_skin(path.parent_path(), path_utf8(path.filename()), *bytes);
     return mesh_of(*bytes, skin, path_utf8(path.filename()), error, replaceable);
 }
 
@@ -179,7 +193,7 @@ std::optional<Mesh> load_m2ref_mesh(const std::filesystem::path& path, std::stri
         std::optional<std::vector<std::byte>> m2, skin;
         try {
             m2 = archives->read(ref->model);
-            if (m2) skin = archives->read(m2_skin_name(ref->model));
+            if (m2) skin = archive_skin(*archives, ref->model, *m2);
         } catch (const std::exception& e) {
             if (error) *error = e.what();
             return std::nullopt;
@@ -366,7 +380,10 @@ std::optional<ItemM2> item_m2(const std::string& name, const std::optional<std::
         } catch (const std::exception& e) {
             log::warn("m2/eq_item_model_overrides.txt: {}: {}", name, e.what());
         }
-        if (m2) return ItemM2{std::move(*m2), archives->read(m2_skin_name(name)), name};
+        if (m2) {
+            auto skin = archive_skin(*archives, name, *m2);
+            return ItemM2{std::move(*m2), std::move(skin), name};
+        }
     }
     std::optional<std::filesystem::path> path;
     if (folder) {
@@ -389,9 +406,7 @@ std::optional<ItemM2> item_m2(const std::string& name, const std::optional<std::
         if (error) *error = path_utf8(path->filename()) + " cannot be read";
         return std::nullopt;
     }
-    std::optional<std::vector<std::byte>> skin;
-    if (auto skin_path = file_in(path->parent_path(), m2_skin_name(path_utf8(path->filename()))))
-        skin = read_file(*skin_path);
+    auto skin = loose_skin(path->parent_path(), path_utf8(path->filename()), *bytes);
     return ItemM2{std::move(*bytes), std::move(skin), path_utf8(path->filename())};
 }
 

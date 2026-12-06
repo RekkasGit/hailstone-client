@@ -1786,6 +1786,27 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
 
 ## M2 models (the M2 models extension, docs/m2-models.md)
 
+- **A chunked M2's newer emitter fields.** `player` (`assets/m2/m2.cpp` read_particles, docs/formats/m2.md "Particles")
+  - Unknown: what the 16 bytes after an emitter's first 476 do (from version 272); where a compressed gravity's
+    sideways part should pull (flag 0x800000); and what the second and third textures of a packed texture field
+    (flag 0x10000000) add. No reference client reads these.
+  - Now: the 16 bytes are not read; the gravity is its pull down alone (the direction's z times its strength); the
+    first texture is drawn. A modified client's loader of these models does the same with gravity and textures.
+  - Settle: emitters of the newer kind compared, side by side, with a viewer that draws them as their own client does.
+- **A chunked M2's shared skeleton, bone files and names by listfile.** `player` (`assets/m2/m2.cpp`,
+  docs/formats/m2.md "Chunked")
+  - Unknown: nothing about the format; not done yet. A model with an `SKID` chunk keeps its bones and sequences in a
+    `.skel` file (`SKL1`: `SKS1` sequences, `SKB1` bones, `SKA1` attachments, perhaps a parent skeleton by `SKPD`).
+  - Now: such a model is read with no bones or sequences and stands at rest; `BFID` bone files are not read; a
+    loose folder's files named by their path are found only for skins (`<name>00.skin`), not textures.
+  - Settle: read `.skel` files (39 in the folder checked against), then a listfile for loose files named by path.
+- **A version 274 sequence's blend-out time.** `player` (`assets/m2/m2.cpp` read_animation)
+  - Unknown: how the out time (the high 16 bits of the old blend time) is used; 7 of 7,773 sequences checked have
+    one.
+  - Now: the in time is the blend time, used as version 264's is (the new sequence's, as it starts); the out time is
+    not read.
+  - Settle: a blend between two such sequences watched in a viewer that draws them as their own client does.
+
 - **An M2's size in a zone.** `player` (`assets/m2/m2_models.h`)
   - Unknown: what scale makes a reference data folder's model the size of the zone's own objects. Its models are in
     yards; its trees at scale 3 stand well over qeynos2's.

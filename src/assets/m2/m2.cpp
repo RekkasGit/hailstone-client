@@ -1,6 +1,7 @@
 #include "assets/m2/m2.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <functional>
 #include <map>
@@ -11,6 +12,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "assets/file_ids.h"
 #include "core/byte_io.h"
 
 // Format: the community's M2 and skin documentation (docs/formats/m2.md, THIRD_PARTY.md), checked against the models
@@ -28,10 +30,11 @@ struct M2BudgetError : M2Error {
     using M2Error::M2Error;
 };
 
-// Version 264, and 272, whose header and skin hold the fields read here at the same places: checked against the ten
-// version 272 models of archives made for the reference client (their vertices, normals and textures read sensibly, and
-// each skin's arrays tile the file exactly with 48-byte sections and 24-byte batches).
-constexpr std::uint32_t kVersions[] = {264, 272};
+// Version 264, and 272 and 274, whose header and skin hold the fields read here at the same places: checked against
+// the ten version 272 models of archives made for the reference client (their vertices, normals and textures read
+// sensibly, and each skin's arrays tile the file exactly with 48-byte sections and 24-byte batches), and against the
+// chunked models (MD21) of two folders, 3,350 of version 274 and 18 of 272 (docs/formats/m2.md "Chunked").
+constexpr std::uint32_t kVersions[] = {264, 272, 274};
 constexpr std::size_t kHeaderSize = 304;    // version 264's, before the optional texture combiner combos
 constexpr std::size_t kMaxEntries = 1u << 24; // more than any real model's, so a damaged count cannot allocate much
 
@@ -134,6 +137,17 @@ glm::quat decode_value(ByteReader& r, glm::quat*, M2Stored stored) {
 }
 float decode_value(ByteReader& r, float*, M2Stored stored) {
     switch (stored) {
+    case M2Stored::CompressedGravity: {
+        const float x = static_cast<float>(r.le<std::int8_t>()) / 128.0f;
+        const float y = static_cast<float>(r.le<std::int8_t>()) / 128.0f;
+        float z = std::sqrt(std::max(0.0f, 1.0f - x * x - y * y));
+        float strength = static_cast<float>(r.le<std::int16_t>()) * 0.04238648f;
+        if (strength < 0.0f) {
+            z = -z;
+            strength = -strength;
+        }
+        return -z * strength;
+    }
     case M2Stored::Fixed16: return static_cast<float>(r.le<std::int16_t>()) / 32767.0f;
     case M2Stored::UInt16: return static_cast<float>(r.le<std::uint16_t>());
     case M2Stored::UInt8: return static_cast<float>(r.le<std::uint8_t>());
@@ -143,7 +157,8 @@ float decode_value(ByteReader& r, float*, M2Stored stored) {
 constexpr std::size_t stored_size(glm::vec3*, M2Stored) { return 12; }
 constexpr std::size_t stored_size(glm::quat*, M2Stored stored) { return stored == M2Stored::QuatFloats ? 16 : 8; }
 constexpr std::size_t stored_size(float*, M2Stored stored) {
-    return stored == M2Stored::Float ? 4 : stored == M2Stored::UInt8 ? 1 : 2;
+    if (stored == M2Stored::Float || stored == M2Stored::CompressedGravity) return 4;
+    return stored == M2Stored::UInt8 ? 1 : 2;
 }
 
 // Reads the keys `k` points at in `data` (the model, or an .anim file). Times and values of different numbers: as
@@ -263,7 +278,10 @@ void read_animation(std::span<const std::byte> data, M2Model& m, Decoding& d) {
         sr.skip(2);
         s.replay_min = sr.le<std::uint32_t>();
         s.replay_max = sr.le<std::uint32_t>();
-        s.blend_time = sr.le<std::uint32_t>();
+        // Version 274 keeps two 16-bit times here, blending in and blending out (7 of the 7,773 sequences of 644
+        // chunked models have an out time, never above 0xffff in); the in time is the one blended with.
+        s.blend_time = m.version >= 274 ? sr.le<std::uint16_t>() : sr.le<std::uint32_t>();
+        if (m.version >= 274) sr.skip(2);
         s.bounds_min = vec3(sr);
         s.bounds_max = vec3(sr);
         s.bounds_radius = sr.f32();
@@ -318,22 +336,27 @@ void read_animation(std::span<const std::byte> data, M2Model& m, Decoding& d) {
 }
 
 // Particle emitters (476 bytes) and ribbons (176 bytes), at the header's 296 and 288 (docs/formats/m2.md "Particles").
-// The layout as the reference client reads them (its M2Particle and M2Ribbon).
+// The layout as the reference client reads them (its M2Particle and M2Ribbon). From version 272 an emitter is 492
+// bytes, the same 476 followed by 16 not read: checked against every model of that version with two or more emitters
+// in four folders (the second emitter's id, -1, is at 492 and not 476).
 void read_particles(std::span<const std::byte> data, M2Model& m, Decoding& d) {
+    const std::size_t emitter_size = m.version >= 272 ? 492 : 476;
     const Array ribbons = array_at(data, 288, 176, "ribbons");
-    const Array emitters = array_at(data, 296, 476, "particle emitters");
+    const Array emitters = array_at(data, 296, emitter_size, "particle emitters");
     const auto& seqs = m.sequences;
     auto fixed16 = [](ByteReader& r) { return static_cast<float>(r.le<std::int16_t>()) / 32767.0f; };
     auto u16 = [](ByteReader& r) { return static_cast<float>(r.le<std::uint16_t>()); };
     m.particle_emitters.resize(emitters.count);
     for (std::size_t i = 0; i < m.particle_emitters.size(); ++i) {
         M2ParticleEmitter& e = m.particle_emitters[i];
-        ByteReader r = reader_at(data, static_cast<std::uint32_t>(emitters.offset + i * 476));
+        ByteReader r = reader_at(data, static_cast<std::uint32_t>(emitters.offset + i * emitter_size));
         e.id = r.le<std::uint32_t>();
         e.flags = r.le<std::uint32_t>();
         e.position = vec3(r);
         e.bone = r.le<std::uint16_t>();
         e.texture = r.le<std::uint16_t>();
+        // Three textures' indices, 5 bits each, the first lowest: the first is drawn (docs/unknowns.md).
+        if (e.flags & M2ParticleFlags::kPackedTextures) e.texture &= 0x1f;
         e.geometry_model = string_at(data, read_array(r, 1, data.size(), "particle model"), d);
         e.recursion_model = string_at(data, read_array(r, 1, data.size(), "particle child model"), d);
         e.blend = r.le<std::uint8_t>();
@@ -342,8 +365,10 @@ void read_particles(std::span<const std::byte> data, M2Model& m, Decoding& d) {
         e.priority_plane = r.le<std::int16_t>();
         e.rows = r.le<std::uint16_t>();
         e.cols = r.le<std::uint16_t>();
-        for (M2Track<float>* t : {&e.speed, &e.variation, &e.latitude, &e.longitude, &e.gravity, &e.life})
-            read_track(data, r, *t, seqs, d);
+        for (M2Track<float>* t : {&e.speed, &e.variation, &e.latitude, &e.longitude}) read_track(data, r, *t, seqs, d);
+        read_track(data, r, e.gravity, seqs, d,
+                   e.flags & M2ParticleFlags::kCompressedGravity ? M2Stored::CompressedGravity : M2Stored::Float);
+        read_track(data, r, e.life, seqs, d);
         e.life_variation = r.f32();
         read_track(data, r, e.emission_rate, seqs, d);
         e.emission_rate_variation = finite(r.f32());
@@ -433,6 +458,98 @@ const typename M2Track<T>::Keys* keys_at(const M2Track<T>& t, const M2Model& m, 
     return &k;
 }
 
+// ---- the chunked kind (MD21) ----
+
+// A chunked model's chunks (each a 4-byte tag, a 32-bit size and that many bytes): the model, and the chunks naming
+// the files it uses by number. Others (TXAC, LDV1, EXP2 ...) are not read.
+struct Chunked {
+    std::span<const std::byte> model, skins, textures, anims, skeleton;
+};
+
+Chunked read_chunks(std::span<const std::byte> file) {
+    Chunked c;
+    bool seen[5] = {};
+    ByteReader r(file);
+    while (r.remaining() > 0) {
+        if (r.remaining() < 8) throw M2Error("a chunk's header cut short");
+        const std::size_t at = r.position();
+        const std::span<const std::byte> tag = file.subspan(at, 4);
+        r.skip(4);
+        const std::uint32_t size = r.le<std::uint32_t>();
+        if (size > r.remaining()) throw M2Error("a chunk past the end of the file");
+        const std::span<const std::byte> body = file.subspan(r.position(), size);
+        r.skip(size);
+        static constexpr const char* kTags[] = {"MD21", "SFID", "TXID", "AFID", "SKID"};
+        std::span<const std::byte>* const into[] = {&c.model, &c.skins, &c.textures, &c.anims, &c.skeleton};
+        for (std::size_t i = 0; i < 5; ++i) {
+            if (!starts_with(tag, kTags[i])) continue;
+            if (seen[i]) throw M2Error(std::string("two ") + kTags[i] + " chunks");
+            seen[i] = true;
+            *into[i] = body;
+        }
+    }
+    if (!seen[0]) throw M2Error("a chunked M2 without its model (no MD21 chunk)");
+    return c;
+}
+
+// A chunked .anim file's chunks: AFM2, the keys; AFSB, the bones' keys when they are apart. Others are not read.
+struct AnimChunks {
+    std::span<const std::byte> keys, bone_keys;
+};
+
+AnimChunks read_anim_chunks(std::span<const std::byte> file) {
+    AnimChunks c;
+    bool keys = false, bone_keys = false;
+    ByteReader r(file);
+    while (r.remaining() > 0) {
+        if (r.remaining() < 8) throw M2Error("an .anim chunk's header cut short");
+        const std::span<const std::byte> tag = file.subspan(r.position(), 4);
+        r.skip(4);
+        const std::uint32_t size = r.le<std::uint32_t>();
+        if (size > r.remaining()) throw M2Error("an .anim chunk past the end of the file");
+        const std::span<const std::byte> body = file.subspan(r.position(), size);
+        r.skip(size);
+        auto take = [&](std::span<const std::byte>& into, bool& seen, const char* what) {
+            if (seen) throw M2Error(std::string("two ") + what + " chunks");
+            seen = true;
+            into = body;
+        };
+        if (starts_with(tag, "AFM2")) take(c.keys, keys, "AFM2");
+        else if (starts_with(tag, "AFSB")) take(c.bone_keys, bone_keys, "AFSB");
+    }
+    if (!keys) throw M2Error("a chunked .anim file without its keys (no AFM2 chunk)");
+    return c;
+}
+
+// The numbers a chunked model names its files by. TXID: one a texture, in order (0 for a replaceable one), named
+// file_id_name's way; SFID: one a skin, the profiles' first; AFID: 8 bytes an .anim file (the sequence's id and
+// variation, the file); SKID: one.
+void read_file_ids(const Chunked& c, M2Model& m) {
+    ByteReader t(c.textures);
+    for (std::size_t i = 0; i < m.textures.size() && t.remaining() >= 4; ++i) {
+        M2Texture& x = m.textures[i];
+        x.file_id = t.le<std::uint32_t>();
+        if (x.type == 0 && x.file.empty() && x.file_id) x.file = file_id_name(x.file_id, "blp");
+    }
+    if (c.skins.size() > kMaxEntries * 4) throw M2Error("SFID: count out of range");
+    ByteReader s(c.skins);
+    while (s.remaining() >= 4) m.skin_files.push_back(s.le<std::uint32_t>());
+    if (c.anims.size() > kMaxEntries * 8) throw M2Error("AFID: count out of range");
+    ByteReader a(c.anims);
+    while (a.remaining() >= 8) {
+        M2AnimFile f;
+        f.id = a.le<std::uint16_t>();
+        f.variation = a.le<std::uint16_t>();
+        f.file_id = a.le<std::uint32_t>();
+        m.anim_files.push_back(f);
+    }
+    if (!c.skeleton.empty()) {
+        if (c.skeleton.size() != 4) throw M2Error("SKID: not one number");
+        ByteReader k(c.skeleton);
+        m.skeleton_file = k.le<std::uint32_t>();
+    }
+}
+
 // The two keys around `at` and how far between them, or a single key (b == a).
 struct Span {
     std::size_t a = 0, b = 0;
@@ -449,19 +566,25 @@ Span span_of(const std::vector<std::uint32_t>& times, std::uint32_t at) {
 
 } // namespace
 
-std::optional<M2Model> read_m2(std::span<const std::byte> data, std::string* error) {
+std::optional<M2Model> read_m2(std::span<const std::byte> file, std::string* error) {
     try {
-        if (starts_with(data, "MD21"))
-            throw M2Error("a chunked M2 (MD21), which is not supported yet (versions 264 and 272 only)");
+        M2Model m;
+        // The chunked kind: the model is the MD21 chunk's payload, its offsets from the payload's start.
+        std::span<const std::byte> data = file;
+        Chunked chunks;
+        if (starts_with(file, "MD21")) {
+            chunks = read_chunks(file);
+            data = chunks.model;
+            m.chunked = true;
+        }
         if (!starts_with(data, "MD20")) throw M2Error("not an M2 file");
         if (data.size() < kHeaderSize) throw M2Error("M2 header cut short");
         ByteReader r(data);
         r.skip(4);
-        M2Model m;
-        Decoding d(data.size());
+        Decoding d(file.size());
         m.version = r.le<std::uint32_t>();
         if (std::find(std::begin(kVersions), std::end(kVersions), m.version) == std::end(kVersions))
-            throw M2Error("M2 version " + std::to_string(m.version) + " is not supported (264 and 272 only)");
+            throw M2Error("M2 version " + std::to_string(m.version) + " is not supported (264, 272 and 274 only)");
         m.name = string_at(data, read_array(r, 1, data.size(), "name"), d);
         m.global_flags = r.le<std::uint32_t>();
 
@@ -493,8 +616,8 @@ std::optional<M2Model> read_m2(std::span<const std::byte> data, std::string* err
         for (M2Texture& x : m.textures) {
             x.type = t.le<std::uint32_t>();
             x.flags = t.le<std::uint32_t>();
-            const Array file = read_array(t, 1, data.size(), "texture file name");
-            x.file = string_at(data, file, d);
+            const Array name = read_array(t, 1, data.size(), "texture file name");
+            x.file = string_at(data, name, d);
         }
         m.materials.resize(materials.count);
         ByteReader mr = reader_at(data, materials.offset);
@@ -505,6 +628,7 @@ std::optional<M2Model> read_m2(std::span<const std::byte> data, std::string* err
         m.texture_lookup.resize(texture_lookup.count);
         ByteReader lr = reader_at(data, texture_lookup.offset);
         for (auto& x : m.texture_lookup) x = lr.le<std::uint16_t>();
+        if (m.chunked) read_file_ids(chunks, m);
         // The animation apart: a model whose animation does not read still gives its mesh.
         try {
             read_animation(data, m, d);
@@ -634,6 +758,29 @@ std::string m2_file_name(std::string_view name) {
     return out;
 }
 
+std::vector<std::string> m2_skin_names(std::string_view m2_name, std::span<const std::byte> m2) {
+    std::vector<std::string> out;
+    if (starts_with(m2, "MD21")) {
+        try {
+            const Chunked c = read_chunks(m2);
+            if (c.skins.size() >= 4) {
+                ByteReader r(c.skins);
+                out.push_back(file_id_name(r.le<std::uint32_t>(), "skin"));
+            }
+        } catch (const std::exception&) {
+            // read_m2 says why
+        }
+    }
+    out.push_back(m2_skin_name(m2_name));
+    return out;
+}
+
+std::string m2_anim_name(std::string_view m2_name, std::span<const M2AnimFile> files, const M2Sequence& s) {
+    for (const M2AnimFile& f : files)
+        if (f.id == s.id && f.variation == s.variation && f.file_id) return file_id_name(f.file_id, "anim");
+    return m2_anim_name(m2_name, s);
+}
+
 std::string m2_anim_name(std::string_view m2_name, const M2Sequence& s) {
     std::string base(m2_name);
     const auto dot = base.find_last_of('.');
@@ -644,12 +791,25 @@ std::string m2_anim_name(std::string_view m2_name, const M2Sequence& s) {
     return base + tail;
 }
 
-bool read_m2_anim(M2Model& model, std::size_t sequence, std::span<const std::byte> anim, std::string* error) {
+bool read_m2_anim(M2Model& model, std::size_t sequence, std::span<const std::byte> file, std::string* error) {
     if (sequence >= model.sequences.size()) {
         if (error) *error = "no sequence " + std::to_string(sequence);
         return false;
     }
     if (model.sequences[sequence].in_model()) return true;
+    // A chunked .anim file (a chunked model's): the keys in its AFM2 chunk, the bones' in its AFSB chunk when it has
+    // one; each chunk's offsets from its payload's start.
+    std::span<const std::byte> anim = file, bone_keys = file;
+    if (starts_with(file, "AFM2")) {
+        try {
+            const AnimChunks c = read_anim_chunks(file);
+            anim = c.keys;
+            bone_keys = c.bone_keys.empty() ? c.keys : c.bone_keys;
+        } catch (const std::exception& e) {
+            if (error) *error = e.what();
+            return false;
+        }
+    }
     // Read into a copy, kept only when every track's keys fit the file.
     std::vector<M2Bone> bones = model.bones;
     std::vector<M2ParticleEmitter> emitters = model.particle_emitters;
@@ -661,9 +821,9 @@ bool read_m2_anim(M2Model& model, std::size_t sequence, std::span<const std::byt
     std::uint32_t unfit = 0;
     try {
         for (M2Bone& b : bones) {
-            read_anim_keys(anim, b.translation, sequence, d);
-            read_anim_keys(anim, b.rotation, sequence, d);
-            read_anim_keys(anim, b.scale, sequence, d);
+            read_anim_keys(bone_keys, b.translation, sequence, d);
+            read_anim_keys(bone_keys, b.rotation, sequence, d);
+            read_anim_keys(bone_keys, b.scale, sequence, d);
         }
         // The other tracks of the sequence are in the file too (the client relocates every track's entry into it,
         // CM2Shared::FinishLoadingLowPrioritySequence @0x0083C6E0, checking no bounds): one whose keys lie past its

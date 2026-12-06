@@ -12,6 +12,7 @@ struct M2FuzzSeeds {
     std::vector<std::byte> model;  // bones and tracks (one sequence's keys in `anim`), an emitter, a ribbon
     std::vector<std::byte> skin;   // the model's skin
     std::vector<std::byte> anim;   // sequence 1's .anim file
+    std::vector<std::byte> chunked_model, chunked_anim; // the two in the chunked kind (MD21, AFM2)
     std::vector<std::byte> dbc;    // a table with strings
 };
 

@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -809,7 +810,10 @@ TEST_CASE("M2 creatures: every CreatureDisplayInfo row of a real archive folder 
     for (const auto& [name, look] : models) {
         if (i++ % step) continue;
         const auto m2 = set->read(name);
-        const auto skin = set->read(m2_skin_name(name));
+        std::optional<std::vector<std::byte>> skin;
+        if (m2)
+            for (const std::string& skin_name : m2_skin_names(name, *m2))
+                if ((skin = set->read(skin_name))) break;
         if (!m2 || !skin) {
             ++missing;
             continue;
@@ -825,7 +829,8 @@ TEST_CASE("M2 creatures: every CreatureDisplayInfo row of a real archive folder 
         how.scale = kM2ToEqScale * look.scale;
         how.geosets = look.geosets;
         how.skins = look.skins;
-        how.read_anim = [&](const M2Sequence& q) { return set->read(m2_anim_name(name, q)); };
+        const std::vector<M2AnimFile> anim_files = model->anim_files;
+        how.read_anim = [&](const M2Sequence& q) { return set->read(m2_anim_name(name, anim_files, q)); };
         try {
             const CharacterModel c = m2_creature_model(std::move(*model), *s, tables.animations(), how);
             ++made;

@@ -639,7 +639,7 @@ Index::Loaded model_of(Index& index, const std::string& name, std::size_t sequen
     if (bytes) {
         if (auto m = assets::read_m2(*bytes, &why)) {
             auto read_anim = [&](std::size_t q) {
-                const std::string anim = assets::m2_anim_name(name, m->sequences[q]);
+                const std::string anim = assets::m2_anim_name(name, m->anim_files, m->sequences[q]);
                 std::optional<std::vector<std::byte>> anim_bytes;
                 if (archives && !loose) anim_bytes = archives->read(anim);
                 if (!anim_bytes && index.folder)
@@ -658,11 +658,13 @@ Index::Loaded model_of(Index& index, const std::string& name, std::size_t sequen
             }
             if (!every && !m->sequences.empty() && !m->sequences[sequence].in_model()) read_anim(sequence);
             if (!m->particle_error.empty()) log::warn("M2 effect {}: its emitters: {}", name, m->particle_error);
-            const std::string skin_name = assets::m2_skin_name(name);
             std::optional<std::vector<std::byte>> skin_bytes;
-            if (archives && !loose) skin_bytes = archives->read(skin_name);
-            if (!skin_bytes && index.folder)
-                if (auto p = file_in(*index.folder, base_name(skin_name))) skin_bytes = read_file(*p);
+            for (const std::string& skin_name : assets::m2_skin_names(name, *bytes)) {
+                if (archives && !loose) skin_bytes = archives->read(skin_name);
+                if (!skin_bytes && index.folder)
+                    if (auto p = file_in(*index.folder, base_name(skin_name))) skin_bytes = read_file(*p);
+                if (skin_bytes) break;
+            }
             std::string skin_why = "no skin file";
             if (skin_bytes)
                 if (auto s = assets::read_m2_skin(*skin_bytes, &skin_why)) {

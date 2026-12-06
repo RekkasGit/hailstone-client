@@ -200,7 +200,9 @@ std::vector<std::string> model_notes(const MpqArchiveSet& archives, const std::s
     const auto stand = stand_id ? m2_choose_sequence(*m, *stand_id, 0, names) : std::nullopt;
     std::optional<std::vector<std::byte>> skin_bytes;
     try {
-        skin_bytes = archives.read(m2_skin_name(model));
+        if (const auto m2 = archives.read(model))
+            for (const std::string& skin : m2_skin_names(model, *m2))
+                if ((skin_bytes = archives.read(skin))) break;
     } catch (const std::exception&) {
     }
     const auto skin = skin_bytes ? read_m2_skin(*skin_bytes) : std::nullopt;
@@ -209,7 +211,7 @@ std::vector<std::string> model_notes(const MpqArchiveSet& archives, const std::s
             const M2Sequence& s = m->sequences[q];
             if (s.alias() || s.in_model()) continue;
             try {
-                if (const auto anim = archives.read(m2_anim_name(model, s))) read_m2_anim(*m, q, *anim);
+                if (const auto anim = archives.read(m2_anim_name(model, m->anim_files, s))) read_m2_anim(*m, q, *anim);
             } catch (const std::exception&) {
             }
         }

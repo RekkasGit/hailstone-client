@@ -18,6 +18,7 @@ It is built in unless CMake is given `-DHAILSTONE_M2=OFF`. It needs bzip2, which
 | MPQ archives: reading, and a folder's search order | done |
 | BLP textures ([formats/blp.md](formats/blp.md)), decoded wherever a texture is | done |
 | Static M2 models ([formats/m2.md](formats/m2.md)), versions 264 and 272: in place of zone objects, and added | done |
+| The chunked kind (MD21, versions 272 and 274) and the files it names by number ("Chunked models") | started: models, skins, textures, `.anim` files; not shared skeletons |
 | Item models: weapons and shields in hand, on the ground and in the item preview, by Item.dbc id or by model, and their glows and own moving parts in hand ("Item models") | done |
 | M2 animation: sequences, bones and their tracks read and sampled, a model posed ([formats/m2.md](formats/m2.md) "Animation"); not yet drawn | done |
 | M2 particle emitters and ribbons read and run over time ([formats/m2.md](formats/m2.md) "Particles") | done |
@@ -61,6 +62,23 @@ keep the archives at the same place relative to the pack.
 
 `assets.mpq` and `assets.mpq_locale` in `hailstone.ini`, where the folder was named before, are no longer read; the
 log says so once when they are still set.
+
+### Chunked models
+
+Newer models are of the chunked kind (versions 272 and 274, [formats/m2.md](formats/m2.md) "Chunked"). They name
+their skins, textures and `.anim` files by number, not by the model's name. Hailstone gives such a file the name
+`fileid\<number>.<extension>`:
+
+- In the archive folder, that is the file its archives list as that number, with any extension, in any folder (an
+  archive of files saved by number, `<folder>\775194.bin`). A model there can be named the same way:
+  `m2model = fileid\916541.m2`, or `model = fileid\916541.m2` in an `.m2ref`. Any other name the archives lack
+  whose file name is a number is found the same way, so an archive folder whose own tables name its creatures
+  `retail\ethereal\5926159.m2` gives those creatures to `creaturedisplay` and `/debug_m2_creature_change`.
+- In `m2/` or a zone's folder, it is a file named `<number>.<extension>` (`775194.blp`). A loose chunked model's skin
+  is also found as `<name>00.skin`, as folders of such models name them.
+
+Not yet: a model with a shared skeleton (`.skel`) stands at rest with no animation; a texture a loose folder names by
+its path, not its number, is not found (no listfile is read).
 
 ## Models in zones
 
@@ -813,23 +831,27 @@ check nothing:
   particles; one that does not read fails it. In a reference data folder 54 emitters of 13 models name one, all
   reading: 843 particles drawn as models after three seconds.
 
-The M2s of the three folders, all read in 6, 11 and 30 seconds:
+The M2s of the four folders, counted again with the chunked kind (the last folder's are all chunked, its files named
+by number):
 
 | Folder | Models | Static meshes | Every batch left out | Refused |
 |---|---|---|---|---|
 | A reference data folder | 22,112 (all version 264) | 13,911 | 8,201 | none |
 | 10 patch archives | 3,945 (1 of version 272) | 3,427 | 503 | 1: its skin does not fit it |
-| 59 patch archives | 29,948 (9 of version 272) | 14,027 | 14,955 | 12: 6 of version 256, 1 of 263, 2 chunked, 3 skins that do not fit |
+| 59 patch archives | 29,969 (11 of version 272, 21 of 274) | 14,042 | 14,962 | 10: 6 of version 256, 1 of 263, 3 skins that do not fit |
+| 6 archives of files named by number | 644 (7 of version 272, 637 of 274) | 598 | 16 | none (30 with no skin in the folder) |
 
 Their animation, read and posed by the animation test (each sequence at four times):
 
 | Folder | Sequences | In `.anim` files | Tracks out of order (trimmed) | `.anim` refused | Poses outside their box |
 |---|---|---|---|---|---|
 | A reference data folder | 88,409 | 6,329, all found | none | none | 8,296 of 353,636 (2.3%) |
-| 10 patch archives | 48,144 | 3,233 (133 with no file) | 7,766 | 2: keys past the file's end | 7,718 of 192,036 (4.0%) |
-| 59 patch archives | 209,875 | 15,929 (1,309 with no file) | 35,179 | 108: keys past the file's end | 55,332 of 833,832 (6.6%) |
+| 10 patch archives | 48,144 | 3,233 (133 with no file) | 7,098 | 2: keys past the file's end | 7,685 of 192,036 (4.0%) |
+| 59 patch archives | 210,838 | 15,939 (1,309 with no file) | 34,126 | 108: keys past the file's end | 55,287 of 837,684 (6.6%) |
+| 6 archives of files named by number | 7,015 | 1,005, by number (3 with no file) | none | none | 940 of 28,048 (3.4%) |
 
-The test fails past 5% out, which only the 59 patch archives pass. A rotation taken the other way round puts three
+The test fails past 5% out, which only the 59 patch archives pass. The 39 models of the last folder whose bones are
+in a shared skeleton have none yet, so are not posed. A rotation taken the other way round puts three
 times as many out in the first folder. An `.anim` refused, or missing, leaves its sequence at rest.
 
 Their particle emitters, read and each run for three seconds by the particle test:
@@ -837,8 +859,12 @@ Their particle emitters, read and each run for three seconds by the particle tes
 | Folder | Emitters (plane, sphere, spline) | Ribbons | Refused | Particles live at the end |
 |---|---|---|---|---|
 | A reference data folder | 25,440 (18,528, 6,779, 133) | 1,502 (1,249 with 65,287 edges at the end, all finite) | none | 596,283, all finite |
-| 10 patch archives | 3,312 (2,184, 1,118, 10) | 120 | 1 model: its particle model name's count out of range | 46,031, all finite |
-| 59 patch archives | 23,239 (17,161, 6,068, 10) | 800 | the same model | 493,886, all finite |
+| 10 patch archives | 3,315 (2,187, 1,118, 10) | 120 | none | 46,034, all finite |
+| 59 patch archives | 23,322 (17,225, 6,087, 10) | 800 | none; one model names a particle model the folder lacks | 495,052, all finite |
+| 6 archives of files named by number | 484 (259, 195, 30) | 4 | none | 5,251, all finite |
+
+The one model each patch folder refused here before (its particle model name's count out of range) was of version
+272, whose emitters were read 476 bytes apart instead of 492; it reads now.
 
 The patch archives' converted models include one whose gravity track holds NaN; it is taken as no gravity.
 

@@ -215,7 +215,9 @@ int show_model(const std::string& name, const ReadFile& read, const std::string&
         std::fprintf(stderr, "mpqdump: no file %s\n", name.c_str());
         return 1;
     }
-    const auto skin_bytes = read(m2_skin_name(name));
+    std::optional<std::vector<std::byte>> skin_bytes;
+    for (const std::string& skin : m2_skin_names(name, *m2))
+        if ((skin_bytes = read(skin))) break;
     std::string why;
     auto model = read_m2(*m2, &why);
     if (!model) {
@@ -225,6 +227,12 @@ int show_model(const std::string& name, const ReadFile& read, const std::string&
     std::printf("M2 version %u \"%s\": %zu vertices, %zu textures, %zu materials, %u skins, flags 0x%x\n",
                 model->version, model->name.c_str(), model->vertices.size(), model->textures.size(),
                 model->materials.size(), model->skin_profiles, model->global_flags);
+    if (model->chunked) {
+        std::printf("  chunked (MD21): %zu skins and %zu .anim files by number", model->skin_files.size(),
+                    model->anim_files.size());
+        if (model->skeleton_file) std::printf(", its skeleton fileid %u (not read yet)", model->skeleton_file);
+        std::printf("%s\n", skin_bytes ? "" : "; its first skin is not found");
+    }
     for (const M2Texture& t : model->textures)
         std::printf("  texture type %u: %s\n", t.type,
                     t.file.empty() ? "(given by the game's tables)" : t.file.c_str());
@@ -273,7 +281,7 @@ int show_model(const std::string& name, const ReadFile& read, const std::string&
     for (std::size_t q = 0; model->animation_error.empty() && q < model->sequences.size(); ++q) {
         const M2Sequence& s = model->sequences[q];
         if (s.alias() || s.in_model()) continue;
-        const auto bytes = read(m2_anim_name(name, s));
+        const auto bytes = read(m2_anim_name(name, model->anim_files, s));
         if (bytes && read_m2_anim(*model, q, *bytes)) ++anims_read;
         else ++anims_missing;
     }

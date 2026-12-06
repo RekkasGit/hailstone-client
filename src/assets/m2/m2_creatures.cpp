@@ -27,6 +27,13 @@ namespace hailstone::assets {
 
 namespace {
 
+// The first of `names` the archives have, or nullopt.
+std::optional<std::vector<std::byte>> first_read(const MpqArchiveSet& archives, const std::vector<std::string>& names) {
+    for (const std::string& name : names)
+        if (auto bytes = archives.read(name)) return bytes;
+    return std::nullopt;
+}
+
 std::string lower(std::string_view s) {
     std::string out(s);
     for (char& c : out)
@@ -995,8 +1002,8 @@ std::shared_ptr<const CharacterModel> race_model_of(const RaceIndex& index, cons
             why = "no archive folder";
         } else if (const auto m2 = archives->read(look->model); !m2) {
             why = look->model + " is not in the archive folder";
-        } else if (const auto skin_bytes = archives->read(m2_skin_name(look->model)); !skin_bytes) {
-            why = m2_skin_name(look->model) + " is not in the archive folder";
+        } else if (const auto skin_bytes = first_read(*archives, m2_skin_names(look->model, *m2)); !skin_bytes) {
+            why = m2_skin_names(look->model, *m2).front() + " is not in the archive folder";
         } else {
             auto model = read_m2(*m2, &why);
             auto skin = model ? read_m2_skin(*skin_bytes, &why) : std::nullopt;
@@ -1010,7 +1017,9 @@ std::shared_ptr<const CharacterModel> race_model_of(const RaceIndex& index, cons
                 how.grips = o.grips;
                 const std::string name = look->model;
                 how.file = name;
-                how.read_anim = [&](const M2Sequence& s) { return archives->read(m2_anim_name(name, s)); };
+                // A chunked model's .anim files by number: kept apart, the model being moved below.
+                const std::vector<M2AnimFile> anim_files = model->anim_files;
+                how.read_anim = [&](const M2Sequence& s) { return archives->read(m2_anim_name(name, anim_files, s)); };
                 std::vector<std::string> notes;
                 auto m = m2_creature_model(std::move(*model), *skin, tables->animations(), how, &notes);
                 m.root_offset_code = std::string(eq_code);

@@ -13,14 +13,18 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <optional>
 #include <random>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <glm/gtc/constants.hpp>
 
 #include "assets/character.h"
 #include "assets/dbc/dbc.h"
+#include "assets/file_ids.h"
 #include "assets/item_model_hooks.h"
 #include "assets/m2/m2.h"
 #include "assets/m2/m2_models.h"
@@ -428,9 +432,10 @@ TEST_CASE("M2: a skin that does not fit the model, and what is not read, are ref
     CHECK_FALSE(m2_static_mesh(*m, *bad_index, nullptr, &why));
     CHECK(why.find("index past") != std::string::npos);
 
-    TestM2 chunked = crate();
-    chunked.magic = "MD21";
-    CHECK(error_of_m2(make_m2(chunked)).find("chunked M2 (MD21)") != std::string::npos);
+    // An MD20 file with MD21 for its magic: its first chunk's size runs past the file.
+    TestM2 mislabelled = crate();
+    mislabelled.magic = "MD21";
+    CHECK(error_of_m2(make_m2(mislabelled)).find("chunk") != std::string::npos);
     TestM2 old = crate();
     old.version = 263;
     CHECK(error_of_m2(make_m2(old)).find("version 263") != std::string::npos);
@@ -1762,6 +1767,33 @@ TEST_CASE("M2: a model whose animation does not read keeps its mesh") {
 // HAILSTONE_MPQ_DIR: a real archive folder. Every model it lists (HAILSTONE_M2_SAMPLE=<n>: n of them, spread over the
 // list) reads with its skin and gives a static mesh, or none when every batch is left out. What is refused, by why and
 // version, and why batches are left out are counted; a refused model fails the test, naming the first of each kind.
+namespace {
+
+// The models a real folder lists: the names ending in .m2, and the files named by number that are models (a chunked
+// model's files, docs/formats/m2.md "Chunked").
+std::vector<std::string> real_model_names(const MpqArchiveSet& set) {
+    std::vector<std::string> names;
+    for (const std::string& n : set.listed_names()) {
+        std::string ext = n.size() >= 3 ? n.substr(n.size() - 3) : n;
+        for (char& c : ext) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+        if (ext == ".m2") {
+            names.push_back(n);
+        } else if (file_name_number(n)) {
+            try {
+                const auto bytes = set.read(n);
+                const auto magic = [&](const char* m) {
+                    return bytes && bytes->size() >= 4 && !std::memcmp(bytes->data(), m, 4);
+                };
+                if (magic("MD21") || magic("MD20")) names.push_back(n);
+            } catch (const std::exception&) {
+            }
+        }
+    }
+    return names;
+}
+
+} // namespace
+
 TEST_CASE("M2: a real archive folder's models give static meshes") {
     const char* env = std::getenv("HAILSTONE_MPQ_DIR");
     if (!env || !*env) {
@@ -1770,12 +1802,7 @@ TEST_CASE("M2: a real archive folder's models give static meshes") {
     }
     const auto set = MpqArchiveSet::open(env);
     REQUIRE(set);
-    std::vector<std::string> names;
-    for (const std::string& n : set->listed_names()) {
-        std::string ext = n.size() >= 3 ? n.substr(n.size() - 3) : n;
-        for (char& c : ext) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
-        if (ext == ".m2") names.push_back(n);
-    }
+    const std::vector<std::string> names = real_model_names(*set);
     std::size_t sample = names.size();
     if (const char* s = std::getenv("HAILSTONE_M2_SAMPLE"); s && *s)
         sample = std::max<std::size_t>(1, std::strtoul(s, nullptr, 10));
@@ -1786,8 +1813,11 @@ TEST_CASE("M2: a real archive folder's models give static meshes") {
     for (std::size_t i = 0; i < names.size(); i += step) {
         const auto m2 = set->read(names[i]);
         if (!m2) continue;
-        if (m2->size() >= 8)
-            ++versions[std::to_integer<std::uint32_t>((*m2)[4]) | (std::to_integer<std::uint32_t>((*m2)[5]) << 8)];
+        // A chunked model's version is inside its MD21 chunk.
+        const std::size_t at = m2->size() >= 16 && !std::memcmp(m2->data(), "MD21", 4) ? 12 : 4;
+        if (m2->size() >= at + 4)
+            ++versions[std::to_integer<std::uint32_t>((*m2)[at]) |
+                       (std::to_integer<std::uint32_t>((*m2)[at + 1]) << 8)];
         auto refuse = [&](const std::string& why) {
             auto& [n, first] = refused[why];
             if (n++ == 0) first = names[i];
@@ -1798,7 +1828,9 @@ TEST_CASE("M2: a real archive folder's models give static meshes") {
             refuse(why);
             continue;
         }
-        const auto skin_bytes = set->read(m2_skin_name(names[i]));
+        std::optional<std::vector<std::byte>> skin_bytes;
+        for (const std::string& skin_name : m2_skin_names(names[i], *m2))
+            if ((skin_bytes = set->read(skin_name))) break;
         if (!skin_bytes) {
             ++no_skin;
             continue;
@@ -1842,12 +1874,7 @@ TEST_CASE("M2: a real archive folder's animation reads and poses in each sequenc
     }
     const auto set = MpqArchiveSet::open(env);
     REQUIRE(set);
-    std::vector<std::string> names;
-    for (const std::string& n : set->listed_names()) {
-        std::string ext = n.size() >= 3 ? n.substr(n.size() - 3) : n;
-        for (char& c : ext) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
-        if (ext == ".m2") names.push_back(n);
-    }
+    const std::vector<std::string> names = real_model_names(*set);
     std::size_t sample = names.size();
     if (const char* s = std::getenv("HAILSTONE_M2_SAMPLE"); s && *s)
         sample = std::max<std::size_t>(1, std::strtoul(s, nullptr, 10));
@@ -1886,14 +1913,14 @@ TEST_CASE("M2: a real archive folder's animation reads and poses in each sequenc
             ++sequences;
             if (!q.in_model()) {
                 ++external;
-                const auto anim = set->read(m2_anim_name(names[i], q));
+                const auto anim = set->read(m2_anim_name(names[i], model->anim_files, q));
                 if (!anim) {
                     ++no_anim; // a sequence the folder has no file for: posed at rest
                     continue;
                 }
                 std::string why;
                 if (!read_m2_anim(*model, s, *anim, &why)) {
-                    refuse("anim: " + why, m2_anim_name(names[i], q));
+                    refuse("anim: " + why, m2_anim_name(names[i], model->anim_files, q));
                     continue;
                 }
             }
@@ -1946,12 +1973,7 @@ TEST_CASE("M2: a real archive folder's particle emitters and ribbons read and ru
     }
     const auto set = MpqArchiveSet::open(env);
     REQUIRE(set);
-    std::vector<std::string> names;
-    for (const std::string& n : set->listed_names()) {
-        std::string ext = n.size() >= 3 ? n.substr(n.size() - 3) : n;
-        for (char& c : ext) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
-        if (ext == ".m2") names.push_back(n);
-    }
+    const std::vector<std::string> names = real_model_names(*set);
     std::size_t sample = names.size();
     if (const char* s = std::getenv("HAILSTONE_M2_SAMPLE"); s && *s)
         sample = std::max<std::size_t>(1, std::strtoul(s, nullptr, 10));
@@ -1980,7 +2002,7 @@ TEST_CASE("M2: a real archive folder's particle emitters and ribbons read and ru
         ribbons += model->ribbons.size();
         if (model->sequences.empty()) continue;
         if (!model->sequences[0].in_model())
-            if (const auto anim = set->read(m2_anim_name(names[i], model->sequences[0])))
+            if (const auto anim = set->read(m2_anim_name(names[i], model->anim_files, model->sequences[0])))
                 read_m2_anim(*model, 0, *anim);
         const std::uint32_t duration = std::max<std::uint32_t>(1, model->sequences[0].duration);
         for (std::size_t e = 0; e < model->particle_emitters.size(); ++e) {
@@ -2108,6 +2130,8 @@ void put_life(std::vector<std::byte>& b, std::vector<std::byte>& rec, std::size_
 
 struct TestEmitter {
     std::uint32_t flags = 0;
+    std::uint16_t texture = 0;
+    std::optional<std::vector<std::byte>> gravity_bytes; // in place of `gravity` as a float
     std::uint8_t type = 1, blend = 4;
     float rate = 10.0f, speed = 2.0f, life = 1.0f, width = 0.0f, length = 0.0f, latitude = 0.0f;
     float twinkle_on_off = 1.0f;
@@ -2123,14 +2147,14 @@ std::vector<std::byte> emitter_record(std::vector<std::byte>& b, std::vector<std
     head.le(t.flags);
     for (float f : {0.5f, 0.0f, 0.25f}) head.f32(f);
     head.le(std::uint16_t{0}); // bone
-    head.le(std::uint16_t{0}); // texture
+    head.le(t.texture);
     put_bytes(rec, 0, head.take());
     rec[0x28] = std::byte{t.blend};
     rec[0x29] = std::byte{t.type};
     put32(rec, 0x30, 2 | (2u << 16)); // rows 2, cols 2
     put_track(b, anim, rec, 0x34, constant_track(float_bytes({t.speed})));
     put_track(b, anim, rec, 0x5c, constant_track(float_bytes({t.latitude})));
-    put_track(b, anim, rec, 0x84, constant_track(float_bytes({t.gravity})));
+    put_track(b, anim, rec, 0x84, constant_track(t.gravity_bytes ? *t.gravity_bytes : float_bytes({t.gravity})));
     put_track(b, anim, rec, 0x98, constant_track(float_bytes({t.life})));
     put_track(b, anim, rec, 0xb0, constant_track(float_bytes({t.rate})));
     put_bytes(rec, 0xc4, float_bytes({t.rate_variation}));
@@ -3594,6 +3618,31 @@ M2FuzzSeeds m2_fuzz_seeds() {
     put_array(s.model, 288, 1, r);
     add_attachments(s.model, {{0, 0, {1, 0, 0}}}, {0});
     s.skin = crate_skin({batch(0, 0, 0), batch(1, 1, 0)});
+    // The same in the chunked kind: the model in an MD21 chunk with the chunks naming its files by number, and the
+    // .anim file in AFM2 and AFSB chunks.
+    auto chunk = [](std::vector<std::byte>& out, const char* tag, const std::vector<std::byte>& body) {
+        ByteWriter w;
+        w.bytes(std::as_bytes(std::span(tag, 4)));
+        w.le(static_cast<std::uint32_t>(body.size()));
+        w.bytes(body);
+        const auto bytes = w.take();
+        out.insert(out.end(), bytes.begin(), bytes.end());
+    };
+    ByteWriter ids;
+    for (std::uint32_t id : {916542u, 100u}) ids.le(id);
+    const auto skins = ids.take();
+    for (std::uint32_t id : {775194u, 0u}) ids.le(id);
+    const auto textures = ids.take();
+    ids.le(std::uint16_t{4});
+    ids.le(std::uint16_t{0});
+    ids.le(std::uint32_t{555});
+    const auto anims = ids.take();
+    chunk(s.chunked_model, "MD21", s.model);
+    chunk(s.chunked_model, "SFID", skins);
+    chunk(s.chunked_model, "TXID", textures);
+    chunk(s.chunked_model, "AFID", anims);
+    chunk(s.chunked_anim, "AFM2", s.anim);
+    chunk(s.chunked_anim, "AFSB", s.anim);
     TestDbc t;
     t.fields = 3;
     t.rows = {{7, t.str("Spells\\Glow.mdx"), 0x3fc00000u}, {9, t.str("Other"), 0}};
@@ -3650,4 +3699,206 @@ TEST_CASE("M2 creatures' own emitters: on the spawn's bones as drawn, sized by t
     run->layers(layers);
     REQUIRE(layers.size() == 1);
     CHECK(layers[0].quads.size() == 3);
+}
+
+namespace {
+
+// A chunk: its 4-byte tag, its size, its bytes.
+void put_chunk(std::vector<std::byte>& out, std::string_view tag, const std::vector<std::byte>& body) {
+    for (char c : tag) out.push_back(static_cast<std::byte>(c));
+    ByteWriter w;
+    w.le(static_cast<std::uint32_t>(body.size()));
+    const auto size = w.take();
+    out.insert(out.end(), size.begin(), size.end());
+    out.insert(out.end(), body.begin(), body.end());
+}
+
+std::vector<std::byte> u32_bytes(std::initializer_list<std::uint32_t> values) {
+    ByteWriter w;
+    for (auto v : values) w.le(v);
+    return w.take();
+}
+
+// The chunked kind: `model` (made as an MD20, its offsets from its own start) in an MD21 chunk, then `others`.
+std::vector<std::byte> chunked(const std::vector<std::byte>& model,
+                               const std::vector<std::pair<std::string, std::vector<std::byte>>>& others = {}) {
+    std::vector<std::byte> out;
+    put_chunk(out, "MD21", model);
+    for (const auto& [tag, body] : others) put_chunk(out, tag, body);
+    return out;
+}
+
+// The crate, its first texture named by number in a chunked model of `version`.
+TestM2 numbered_crate(std::uint32_t version) {
+    TestM2 t = crate();
+    t.version = version;
+    t.textures[0].file.clear();
+    return t;
+}
+
+} // namespace
+
+TEST_CASE("M2: the chunked kind (MD21): the model in its chunk, and the files it names by number") {
+    ByteWriter afid;
+    for (std::uint16_t v : {std::uint16_t{4}, std::uint16_t{0}}) afid.le(v);
+    afid.le(std::uint32_t{555});
+    const auto bytes = chunked(make_m2(numbered_crate(274)), {{"TXAC", std::vector<std::byte>(4)},
+                                                              {"SFID", u32_bytes({916542, 100, 101})},
+                                                              {"TXID", u32_bytes({775194, 0})},
+                                                              {"AFID", afid.take()},
+                                                              {"SKID", u32_bytes({777})}});
+    std::string why;
+    const auto m = read_m2(bytes, &why);
+    REQUIRE_MESSAGE(m, why);
+    CHECK(m->chunked);
+    CHECK(m->version == 274);
+    CHECK(m->name == "Crate");
+    REQUIRE(m->vertices.size() == 7);
+    CHECK(m->vertices[2].position == glm::vec3(1, 1, 0));
+    // A texture of the model's own is named by its number; a replaceable one keeps no name.
+    REQUIRE(m->textures.size() == 2);
+    CHECK(m->textures[0].file_id == 775194);
+    CHECK(m->textures[0].file == "fileid\\775194.blp");
+    CHECK(m->textures[1].type == 11);
+    CHECK(m->textures[1].file.empty());
+    CHECK(m->skin_files == std::vector<std::uint32_t>{916542, 100, 101});
+    REQUIRE(m->anim_files.size() == 1);
+    CHECK(m->anim_files[0].id == 4);
+    CHECK(m->anim_files[0].file_id == 555);
+    CHECK(m->skeleton_file == 777);
+
+    // The skin by number first, then by the model's name; an unchunked model's by its name alone.
+    CHECK(m2_skin_names("World\\Crate.m2", bytes) ==
+          std::vector<std::string>{"fileid\\916542.skin", "World\\Crate00.skin"});
+    CHECK(m2_skin_names("World\\Crate.m2", make_m2(crate())) == std::vector<std::string>{"World\\Crate00.skin"});
+    // A sequence's .anim file by number when the model gives one.
+    CHECK(m2_anim_name("World\\Crate.m2", m->anim_files, test_sequence(4, 1000, 0)) == "fileid\\555.anim");
+    CHECK(m2_anim_name("World\\Crate.m2", m->anim_files, test_sequence(5, 1000, 0)) == "World\\Crate0005-00.anim");
+
+    // Version 272 too; an unchunked model is not chunked.
+    const auto v272 = read_m2(chunked(make_m2(numbered_crate(272)), {{"TXID", u32_bytes({9})}}), &why);
+    REQUIRE_MESSAGE(v272, why);
+    CHECK(v272->textures[0].file == "fileid\\9.blp");
+    CHECK(v272->skin_files.empty());
+    CHECK_FALSE(read_m2(make_m2(crate()))->chunked);
+
+    // Refused, each by name.
+    const auto model = make_m2(numbered_crate(274));
+    CHECK(error_of_m2(chunked({}, {})).find("not an M2") != std::string::npos);
+    CHECK(error_of_m2(chunked(model, {{"MD21", model}})).find("two MD21") != std::string::npos);
+    CHECK(error_of_m2(chunked(model, {{"SFID", {}}, {"SFID", {}}})).find("two SFID") != std::string::npos);
+    CHECK(error_of_m2(chunked(model, {{"SKID", u32_bytes({1, 2})}})).find("SKID") != std::string::npos);
+    auto cut = chunked(model, {{"SFID", u32_bytes({1})}});
+    cut.resize(cut.size() - 1);
+    CHECK(error_of_m2(cut).find("past the end") != std::string::npos);
+    cut.resize(model.size() + 8 + 3);
+    CHECK(error_of_m2(cut).find("cut short") != std::string::npos);
+    CHECK(error_of_m2(chunked(make_m2(numbered_crate(273)))).find("version 273") != std::string::npos);
+}
+
+TEST_CASE("M2: version 274's blend time, and version 272's larger emitters with their newer flags") {
+    // Version 274 keeps two 16-bit blend times, in then out; the in time is read. Version 264's is 32 bits.
+    for (const std::uint32_t version : {264u, 274u}) {
+        CAPTURE(version);
+        auto b = make_m2(numbered_crate(version));
+        std::vector<std::byte> anim;
+        M2Sequence s = test_sequence(0, 1000, 0x20);
+        s.blend_time = 250u | (900u << 16);
+        add_animation(b, anim, {}, {s}, {TestBone{}});
+        std::string why;
+        const auto m = read_m2(chunked(b), &why);
+        REQUIRE_MESSAGE(m, why);
+        REQUIRE(m->sequences.size() == 1);
+        CHECK(m->sequences[0].blend_time == (version == 274 ? 250u : (250u | (900u << 16))));
+    }
+
+    // From version 272 an emitter is 492 bytes: the second is read at 492, not 476.
+    TestEmitter plain;
+    TestEmitter newer;
+    // Its gravity compressed: straight down at strength 236 * 0.04238648 (z turned over by the negative strength),
+    // and its texture three 5-bit indices, the first drawn.
+    newer.flags = M2ParticleFlags::kCompressedGravity | M2ParticleFlags::kPackedTextures;
+    ByteWriter g;
+    g.le(std::int8_t{0});
+    g.le(std::int8_t{0});
+    g.le(std::int16_t{-236});
+    newer.gravity_bytes = g.take();
+    newer.texture = static_cast<std::uint16_t>(1 | (5 << 5) | (7 << 10));
+    for (const std::uint32_t version : {264u, 272u}) {
+        CAPTURE(version);
+        const std::size_t size = version == 272 ? 492 : 476;
+        auto b = make_m2(numbered_crate(version));
+        std::vector<std::byte> anim;
+        add_animation(b, anim, {}, {test_sequence(0, 1000, 0x20)}, {TestBone{}});
+        std::vector<std::byte> records;
+        for (const TestEmitter* t : {&plain, &newer}) {
+            auto rec = emitter_record(b, anim, *t);
+            rec.resize(size);
+            records.insert(records.end(), rec.begin(), rec.end());
+        }
+        put32(records, size, 8); // the second's id
+        put_array(b, 296, 2, records);
+        std::string why;
+        const auto m = read_m2(b, &why);
+        REQUIRE_MESSAGE(m, why);
+        REQUIRE_MESSAGE(m->particle_error.empty(), m->particle_error);
+        REQUIRE(m->particle_emitters.size() == 2);
+        const M2ParticleEmitter& e = m->particle_emitters[1];
+        CHECK(e.id == 8);
+        CHECK(e.texture == 1);
+        CHECK(e.gravity.stored == M2Stored::CompressedGravity);
+        CHECK(m2_first_value(e.gravity, 0.0f) == doctest::Approx(236 * 0.04238648f));
+        CHECK(m2_first_value(m->particle_emitters[0].gravity, 1.0f) == 0.0f);
+    }
+
+    // A compressed direction tilted from up: its z (sqrt(1 - 0.5^2)) times the strength, pulling up.
+    TestEmitter tilted;
+    tilted.flags = M2ParticleFlags::kCompressedGravity;
+    ByteWriter t;
+    t.le(std::int8_t{64});
+    t.le(std::int8_t{0});
+    t.le(std::int16_t{100});
+    tilted.gravity_bytes = t.take();
+    const auto m = model_with_emitter(tilted);
+    CHECK(m2_first_value(m->particle_emitters[0].gravity, 0.0f) ==
+          doctest::Approx(-std::sqrt(0.75f) * 100 * 0.04238648f));
+}
+
+TEST_CASE("M2: a chunked .anim file: its keys in its AFM2 chunk, the bones' in its AFSB chunk when it has one") {
+    const std::vector<M2Sequence> seqs = {test_sequence(0, 1000, 0x20), test_sequence(4, 1000, 0)};
+    TestBone root;
+    root.rotation.sequences = {{{0}, quat_bytes({about_z(0)}), 1}, {{0}, quat_bytes({about_z(90)}), 1, true}};
+    auto bytes = make_m2(numbered_crate(274));
+    std::vector<std::byte> anim;
+    add_animation(bytes, anim, {}, seqs, {root});
+    const auto model = read_m2(chunked(bytes));
+    REQUIRE(model);
+    auto turned = [](const M2Model& m) {
+        return glm::degrees(glm::angle(m2_sample(m.bones[0].rotation, m, 1, 0, 0, glm::quat(1, 0, 0, 0))));
+    };
+    std::string why;
+    // The keys in AFM2, their offsets from its start; other chunks are passed over.
+    std::vector<std::byte> afm2;
+    put_chunk(afm2, "AFM2", anim);
+    put_chunk(afm2, "XXXX", std::vector<std::byte>(5));
+    M2Model a = *model;
+    REQUIRE_MESSAGE(read_m2_anim(a, 1, afm2, &why), why);
+    CHECK(turned(a) == doctest::Approx(90.0f).epsilon(1e-3));
+    // The bones' keys in AFSB, the AFM2 chunk holding none of them.
+    std::vector<std::byte> apart;
+    put_chunk(apart, "AFM2", std::vector<std::byte>(16));
+    put_chunk(apart, "AFSB", anim);
+    M2Model b = *model;
+    REQUIRE_MESSAGE(read_m2_anim(b, 1, apart, &why), why);
+    CHECK(turned(b) == doctest::Approx(90.0f).epsilon(1e-3));
+    // Refused: two AFM2 chunks, and one past the end.
+    M2Model c = *model;
+    std::vector<std::byte> twice = afm2;
+    put_chunk(twice, "AFM2", anim);
+    CHECK_FALSE(read_m2_anim(c, 1, twice, &why));
+    CHECK(why.find("two AFM2") != std::string::npos);
+    std::vector<std::byte> cut = afm2;
+    cut.resize(10);
+    CHECK_FALSE(read_m2_anim(c, 1, cut, &why));
+    CHECK(why.find("past the end") != std::string::npos);
 }
