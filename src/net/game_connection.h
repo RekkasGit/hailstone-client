@@ -410,6 +410,11 @@ struct ConnectionOptions {
     std::filesystem::path server_access_dir;
     // How much those files may come to (hailstone.ini's assets.server_files_max_*_mb).
     ServerFileSync::Limits server_files_limits;
+    // The asset folder's file of a name (GameDir::find_below_overlay): a server file it has is not downloaded
+    // (ServerFileSync::set_asset_folder). Empty: every file is compared with the profile's folder alone.
+    ServerFileSync::AssetFolderFile server_files_asset_folder;
+    // The asset folder's file hashes, shared by every server profile (ServerFileSync::set_hash_cache).
+    std::filesystem::path server_files_hash_cache;
     // Hailstone: the bank as last seen is read from and saved to the character's bank.dat (game/bank_snapshot.h).
     // Off: kept for the session only (tests, which share character names).
     bool bank_snapshot_file = false;

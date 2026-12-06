@@ -182,6 +182,7 @@ struct ServerIndexAddonView {
     std::string name;
     bool required = false;
     std::string state; // "installed", "missing" (ServerIndexAddon installs it), "unlisted" (nothing to install from)
+    std::string description; // from its manifest, as the add-on store shows it ("" not fetched yet)
 };
 struct ServerIndexItemView {
     std::string id, name, host, description, discord, website; // discord, website: "" none
@@ -201,7 +202,12 @@ struct ServerIndexView {
     std::vector<ServerIndexItemView> servers; // by name
     std::string choice;     // the listing an action is for (its id)
     std::string choice_arg; // ServerIndexAddon: the add-on's name; ServerIndexOpen: "discord" or "web"
+    std::string search;     // the client's own screen's search text
 };
+
+// Find servers' search: whether the listing's name, description or address holds every word of `query` (spaces
+// between words, any case). An empty query matches everything.
+bool server_index_matches(const ServerIndexItemView& item, std::string_view query);
 
 // The box set screen's (core/box_sets.h): the picked server's sets as the player edits them (each change returns
 // BoxSetsChanged, which saves them), and what its buttons hand the client.
@@ -377,7 +383,7 @@ enum class LoginAction {
     AddonInspect, AddonInstall, AddonCancel, AddonUpdate, AddonRemove, AddonAuto, AddonFolder, AddonPage, AddonCheck,
     AddonRevoke, AddonAskAgain, AddonSuggestLook, AddonSuggestLater, AddonSuggestNever, AddonBrowse, AddonStoreLook,
     AddonStart, ResumeToken, AddonEnabled,
-    ServerIndexAdd, ServerIndexMove, ServerIndexAddon, ServerIndexOpen, ServerIndexRefresh,
+    ServerIndexAdd, ServerIndexMove, ServerIndexAddon, ServerIndexAddonAll, ServerIndexOpen, ServerIndexRefresh,
     BoxSetsChanged, BoxPlay, BoxCopy, BoxCopyUndo, BoxPasswords, BoxAccountNew
 };
 

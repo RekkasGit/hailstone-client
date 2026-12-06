@@ -136,7 +136,8 @@ hailstone/
                              navigation meshes (docs/navigation.md), cache/terrain/<server>/<zone>.bin the land's
                              worn terrain round a zone (docs/graphics.md "Horizon hills"; the viewer's under
                              cache/terrain/viewer/), cache/box/<server>/ a running box set's status and command files
-                             ("Box sets" below). Up to 0.7 the neighbour zones, the world atlas and the distant
+                             ("Box sets" below), cache/asset_folder_hashes.txt the asset folder's file hashes for every
+                             server ("Server files" below). Up to 0.7 the neighbour zones, the world atlas and the distant
                              copies kept cache/horizon/, cache/atlas/ and cache/proxies/ here; nothing reads them
                              now, and they are not removed (delete them by hand, or the whole cache/)
     assets/v1/pfs/           the shared asset cache, when on ("Shared archive memory" below)
@@ -615,6 +616,25 @@ At a login's first zone-in the client asks the zone for the list (path, size, SH
 (`OP_ReqClientSpawn`), downloads what `servers/<profile>/` lacks (`net/server_files.h`). The loading screen shows
 **Downloading server files** with progress and speed.
 
+A file of `assets/` that the asset folder already has, the same size and SHA-256, is not downloaded:
+
+- The asset folder's file of the name is hashed when its size matches, on the file thread. The file it would replace
+  is compared: the asset folder's, or the classic folder's where that one comes first.
+- Its hash is kept in `cache/asset_folder_hashes.txt` (path, size, modification time), shared by every server, so a
+  file is hashed once whichever server lists it, and one that differs from a server's is not hashed again at each
+  login.
+- A match is recorded in `servers/<profile>/asset_folder_files.txt` (hash, size, the file's modification time, its
+  place, and the asset folder's file) and is read from the asset folder as the server's file
+  (`GameDir::set_overlay_links`). It counts as the server's everywhere the client asks (`GameDir::from_overlay`:
+  revamped zones, the EQ menu, the files a live folder must match, maps, `[assets] player = off`).
+- A copy of it in `servers/<profile>/assets/` is deleted, since GameDir would read it first: one added by hand, and
+  one an earlier download left, whose space comes back.
+- At the next login a file whose size and modification time are unchanged is not hashed again. One that changed (the
+  asset folder was patched, or another folder picked) is no longer read as the server's, and is hashed again or
+  downloaded.
+- Not for the loading screen's pictures (`loadingbackgrounds/`), which are read from `servers/<profile>/assets/`
+  itself.
+
 1. The files come into `.download/` in pieces (32 KB, 32 asked ahead), each checked against its hash.
 2. Only when all have come are they moved into place, and files the server no longer lists are deleted.
 3. When something in `assets/` changed, the client rereads its files before the zone loads (`GameDir::rescan`).
@@ -652,7 +672,10 @@ How much it may write is bounded too, since a size in the list is the server's w
 These are Hailstone's bounds (`ServerFileSync::Limits`), far above the largest server measured (below).
 
 Files the player added by hand stay unless the server lists the same name; one that matches the server's hash is kept.
-Hashing such files runs 16 MB a frame, so the loading screen keeps drawing (**Checking the server's files**).
+`server_files.txt` records each file with its modification time: one whose time changed (edited by hand) is hashed
+again, and downloaded again when it no longer matches. A record from an older client, without times, is taken as it is
+once. Files are hashed on the file thread (`core/file_writer.h`), never on the frame. The loading screen shows
+**Checking server files** with the MB hashed.
 
 #### On a live asset folder
 
