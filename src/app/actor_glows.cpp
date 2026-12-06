@@ -57,7 +57,8 @@ void ActorGlows::update(float dt, std::span<const ActorEmitters::Actor> actors,
                 const assets::AnimationClip* clip = nullptr;
                 float time = 0.0f, scale = 1.0f;
                 bool loop = true;
-                if (!a.in_view || !drawn_clip || !drawn_clip(a.id, clip, time, loop, scale) || !clip ||
+                std::optional<assets::SequenceBlend> from;
+                if (!a.in_view || !drawn_clip || !drawn_clip(a.id, clip, time, loop, scale, from) || !clip ||
                     clip->source_sequence < 0) {
                     game::EffectStills::stop(particles_, g.key, 0, g.layers);
                     g.layers = 0;
@@ -67,7 +68,7 @@ void ActorGlows::update(float dt, std::span<const ActorEmitters::Actor> actors,
                     return bone_world(a.id, b, world);
                 };
                 g.run->set_spawn_pose(on_spawn, static_cast<std::size_t>(clip->source_sequence),
-                                      assets::clip_source_time_ms(*clip, time, loop), scale);
+                                      assets::clip_source_time_ms(*clip, time, loop), from ? &*from : nullptr, scale);
             } else if (!a.in_view || (mg.bone >= 0 && !bone_world(a.id, mg.bone, bone))) {
                 // Out of view, or its bone not drawn: nothing shows, and it waits.
                 game::EffectStills::stop(particles_, g.key, 0, g.layers);

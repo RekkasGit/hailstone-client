@@ -22,6 +22,8 @@
 
 #include <glm/glm.hpp>
 
+#include "assets/model.h"
+
 namespace hailstone::game {
 
 class ParticleSystem;
@@ -74,11 +76,13 @@ public:
     virtual void set_points(const EffectPoints& points) { (void)points; }
     // An effect of the spawn's own model (EffectSource::spawn_model_effect, an M2 creature's emitters), before update:
     // `bone(i, world)` gives the model's bone i as the spawn is drawn (false when it cannot), its tracks play `time` ms
-    // into its sequence `sequence`, and the spawn is drawn `scale` times its model's size. update's `world` is then
-    // unused. Not given this frame: it shows nothing and waits.
+    // into its sequence `sequence`, blended from `from` while the spawn blends out of another (null: none), and the
+    // spawn is drawn `scale` times its model's size. update's `world` is then unused. Not given this frame: it shows
+    // nothing and waits.
     using SpawnBone = std::function<bool(int bone, glm::mat4& world)>;
-    virtual void set_spawn_pose(const SpawnBone& bone, std::size_t sequence, std::uint32_t time, float scale) {
-        (void)bone, (void)sequence, (void)time, (void)scale;
+    virtual void set_spawn_pose(const SpawnBone& bone, std::size_t sequence, std::uint32_t time,
+                                const assets::SequenceBlend* from, float scale) {
+        (void)bone, (void)sequence, (void)time, (void)from, (void)scale;
     }
     // Stops it emitting (its projectile has landed): what it has made finishes, and update then ends it.
     virtual void finish() {}

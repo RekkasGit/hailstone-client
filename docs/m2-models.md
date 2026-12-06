@@ -302,8 +302,8 @@ creaturedisplay = 1234
     opaque material there (`s_blendModes`): a fire elemental's body fades out as it dies. An alpha-keyed part's cut is
     times its alpha (`CM2SceneRender::SetupMaterial` @0x0081FE90), so it keeps its shape while it fades. Shadows take
     such a part whole until it is under 0.0001.
-  - What is not done is in docs/unknowns.md ("An M2 creature's parts seen in one animation"): the clip blend and the
-    upper body's own clip are not followed.
+  - What is not done is in docs/unknowns.md ("An M2 creature's parts seen in one animation"): the upper body's own
+    clip is not followed.
   - Spell effects (EQ's, M2 spell looks, particles at the spell points) are not affected.
 - **The model** is converted, when first drawn, into the character model EQG models are (`assets/m2/m2_creatures.h`):
   its vertices in bind space with their four weights, each bone posed about its pivot, its clips sampled every 33 ms.
@@ -334,8 +334,8 @@ creaturedisplay = 1234
   spawn's size, is its rate (`game::own_stride_rate`), as the reference client sets it (`CGUnit_C::PlayBaseAnimation`):
   the feet keep to the ground at any speed. EQ's own rate (`PlayerAnimation_SelectMovementAnim`'s stride, 0x4afc90's
   per race) is made for the step of EQ's models, so it plays only the clips without a move speed: a stand, a jump,
-  a walk that fell back to another animation. The reference client also starts a run at the walk's phase (and back);
-  here EQ's cross-fade blends the two.
+  a walk that fell back to another animation. A run started from a walk (and back) starts at the same place in its
+  step ("Blends between clips").
 - **Global sequences and billboards.** A bone whose translation, rotation or scale runs on a global sequence, and a
   billboard bone (flags 0x78), are the model's live bones (`CharacterModel::live_bones`). After the clip is sampled
   and blended, each global channel takes its loop's value on the scene's clock (the clock the parts' own global
@@ -343,7 +343,22 @@ creaturedisplay = 1234
   turned to face the camera as `m2_pose` turns it (`CM2Model::AnimateMT`'s bone pass), its children with it
   (`assets::m2_creature_compose`). Wings that beat, tails and flames that sway on their own, and the flat sprites of
   wraiths and elementals stay right whatever the clip. The model and item viewers draw them unturned, on clock 0.
-- **Not yet:** blends between M2 sequences (EQ's cross-fades play; an emitter's tracks follow the new clip at once).
+- **Blends between clips.** From one of a creature's clips to another, the cross-fade is the reference client's
+  (`CM2Model::SetPrimaryBoneSequence` @0x00826C40, `render::GroupTrack::start`), not EQ's 100 or 175 ms:
+  - it lasts the new sequence's own blend time (`AnimationClip::blend_ms`; 0, none), the clip faded out weighing
+    `t * t * (3 - 2t)` of the way left (`assets::m2_blend_weight`), not a straight fade;
+  - while the clip fading out still weighs more than half, a new clip does not start the fade again: it takes the
+    place of the one fading in, and the fade goes on, so a quick change of clips does not jerk;
+  - a walk or run into another starts at the same place in its step (its time times the new length over the old,
+    as `CGUnit_C::PlayBaseAnimation` starts it);
+  - the parts' colour, alpha and texture motion (`MaterialAnimation::sample_in`), and the creature's own emitters'
+    and ribbons' tracks (`EffectRun::set_spawn_pose`), are mixed track by track with the clip faded out by its
+    weight, as `M2AnimateTrack` @0x0082B340 mixes a track with the bone's secondary sequence. A visibility track
+    (an emitter's, a ribbon's) and a ribbon's texture slot are not mixed: they take the new clip's at once. A track
+    on a global sequence is not mixed either.
+
+  The bones' poses are mixed as EQ mixes them (the clips' poses, not each track), with M2's weight. A clip of EQ's
+  own (a borrowed one, the rest pose) fades in and out with EQ's times.
 
 | EQ tags | Animation |
 |---|---|

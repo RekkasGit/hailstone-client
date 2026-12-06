@@ -387,7 +387,15 @@ public:
     static bool playing(const ActorDraw& a, std::string_view code, float& time);
     // The clip the actor drawn last played with its whole body, its time and loop, and its drawn scale; false when it
     // was not drawn or had no clip.
-    bool drawn_clip(std::uint32_t id, const assets::AnimationClip*& clip, float& time, bool& loop, float& scale) const;
+    // Whether an instance's parts take their look from its clips (an M2 creature's: AnimationClip::part_looks): its
+    // clip names some, or the clip it is blending out of does. Such an instance has surface records of its own.
+    static bool takes_clip_looks(const ActorDraw& a);
+    // Whether the part of material animation `animation` is one: its clip names it, or the clip it blends out of. It is
+    // then drawn on the clip's M2 sequence, blended from the one it leaves.
+    static bool clip_names_part(const ActorDraw& a, const assets::MaterialAnimation* animation);
+    // `from`: the M2 sequence it blends out of (assets::clip_blend_from), or nullopt.
+    bool drawn_clip(std::uint32_t id, const assets::AnimationClip*& clip, float& time, bool& loop, float& scale,
+                    std::optional<assets::SequenceBlend>& from) const;
 
     // Before the renderer goes with its zone (ClientApp::unload_zone): what the next zone's may keep (see Kept).
     // Waits for the GPU to go idle; the renderer draws no characters afterwards.

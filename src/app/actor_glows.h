@@ -39,10 +39,10 @@ public:
     // Without a renderer (the tests).
     ActorGlows() = default;
 
-    // The clip an actor is drawn playing with its whole body, its time and loop, and its drawn scale
-    // (render::ActorRenderer::drawn_clip); false when not drawn.
-    using DrawnClip =
-        std::function<bool(std::uint32_t id, const assets::AnimationClip*& clip, float& time, bool& loop, float& scale)>;
+    // The clip an actor is drawn playing with its whole body, its time and loop, its drawn scale, and the M2 sequence
+    // it blends out of (render::ActorRenderer::drawn_clip); false when not drawn.
+    using DrawnClip = std::function<bool(std::uint32_t id, const assets::AnimationClip*& clip, float& time, bool& loop,
+                                         float& scale, std::optional<assets::SequenceBlend>& from)>;
 
     // Starts the glows of actors drawn with a mesh that has some, stops those of actors gone or dressed again, and
     // advances and places the rest. `actors`: this frame's drawn actors (any; those without glows are skipped). A glow

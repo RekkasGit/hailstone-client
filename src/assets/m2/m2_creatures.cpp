@@ -591,13 +591,13 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
                 ? model.sequences[m2_keyed_sequence(model, material_sequence)].duration
                 : 0;
         const PartLook first = part_look(model, *batch, material_sequence, 0);
-        bool still = true;
-        for (std::uint32_t t = 0; still; t = std::min(t + 33, length)) {
-            still = same_look(part_look(model, *batch, material_sequence, t), first);
+        bool holds = true;
+        for (std::uint32_t t = 0; holds; t = std::min(t + 33, length)) {
+            holds = same_look(part_look(model, *batch, material_sequence, t), first);
             if (t >= length) break;
         }
         stand_looks.emplace(std::make_pair(mat.animation.get(), batch),
-                            still ? std::optional<PartLook>(first) : std::nullopt);
+                            holds ? std::optional<PartLook>(first) : std::nullopt);
     }
 
     // Clips: each wanted sequence sampled every 33 ms and at its end, once however many tags play it.
@@ -644,6 +644,7 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
         a.source_backwards = mode == 1;
         if (m2_locomotion_animation(seq.id) && std::isfinite(seq.move_speed) && seq.move_speed != 0.0f)
             a.move_speed = std::fabs(seq.move_speed) * how.scale;
+        a.blend_ms = static_cast<std::int32_t>(std::min<std::uint32_t>(seq.blend_time, 60000));
         // The parts whose look differs from the stand's in it, played on its sequence by the spawns playing it. The
         // stand itself plays on every spawn's shared records (the material animation's own).
         if (key != std::make_pair(material_sequence, 0)) {

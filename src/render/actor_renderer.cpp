@@ -989,14 +989,29 @@ bool ActorRenderer::drawn_playing(std::uint32_t id, std::string_view code, float
     return it != last_draws_.end() && playing(it->second, code, time);
 }
 
+bool ActorRenderer::takes_clip_looks(const ActorDraw& a) {
+    if (a.clip && !a.clip->part_looks.empty()) return true;
+    return a.previous_clip && a.blend < 1.0f && !a.previous_clip->part_looks.empty();
+}
+
+bool ActorRenderer::clip_names_part(const ActorDraw& a, const assets::MaterialAnimation* animation) {
+    auto names = [&](const assets::AnimationClip* clip) {
+        return clip && std::any_of(clip->part_looks.begin(), clip->part_looks.end(),
+                                   [&](const assets::ClipPartLook& p) { return p.animation == animation; });
+    };
+    return names(a.clip) || (a.blend < 1.0f && names(a.previous_clip));
+}
+
 bool ActorRenderer::drawn_clip(std::uint32_t id, const assets::AnimationClip*& clip, float& time, bool& loop,
-                               float& scale) const {
+                               float& scale, std::optional<assets::SequenceBlend>& from) const {
     auto it = last_draws_.find(id);
     if (it == last_draws_.end() || !it->second.clip) return false;
-    clip = it->second.clip;
-    time = it->second.time;
-    loop = it->second.loop;
-    scale = it->second.scale;
+    const ActorDraw& a = it->second;
+    clip = a.clip;
+    time = a.time;
+    loop = a.loop;
+    scale = a.scale;
+    from = assets::clip_blend_from(a.previous_clip, a.previous_time, a.previous_loop, a.blend);
     return true;
 }
 
@@ -1380,17 +1395,20 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
             ActorSurface now = part.surface;
             if (part.animation) {
                 animate_actor_surface(now, *part.animation, texture_time_ms_);
-                if (clip_of && clip_of->clip->source_sequence >= 0)
-                    for (const assets::ClipPartLook& c : clip_of->clip->part_looks)
-                        if (c.animation == part.animation.get()) {
-                            glm::vec4 color(1.0f);
-                            glm::mat3 uv(1.0f);
-                            const auto sequence = static_cast<std::size_t>(clip_of->clip->source_sequence);
-                            const std::uint32_t sequence_ms =
-                                assets::clip_source_time_ms(*clip_of->clip, clip_of->time, clip_of->loop);
-                            if (part.animation->sample_in(sequence, sequence_ms, texture_time_ms_, color, uv))
-                                set_actor_surface_look(now, color, uv);
-                        }
+                if (clip_of && clip_of->clip && clip_of->clip->source_sequence >= 0 &&
+                    clip_names_part(*clip_of, part.animation.get())) {
+                    glm::vec4 color(1.0f);
+                    glm::mat3 uv(1.0f);
+                    const auto sequence = static_cast<std::size_t>(clip_of->clip->source_sequence);
+                    const std::uint32_t sequence_ms =
+                        assets::clip_source_time_ms(*clip_of->clip, clip_of->time, clip_of->loop);
+                    // Mixed with the clip it blends out of, track by track (CM2Model::AnimateMT's root bone blend).
+                    const auto from = assets::clip_blend_from(clip_of->previous_clip, clip_of->previous_time,
+                                                              clip_of->previous_loop, clip_of->blend);
+                    if (part.animation->sample_in(sequence, sequence_ms, texture_time_ms_, from ? &*from : nullptr,
+                                                  color, uv))
+                        set_actor_surface_look(now, color, uv);
+                }
                 surface_hidden_[*offset + k] = now.tint.a < kActorSurfaceUnseenAlpha ? 1 : 0;
                 surface_faded_[*offset + k] = part.pass == Pass::Opaque && now.tint.a < kActorSurfaceFadedAlpha ? 1 : 0;
             }
@@ -1405,10 +1423,10 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
         const bool any_surface = std::any_of(prepared.gpu->parts.begin(), prepared.gpu->parts.end(),
                                              [](const Part& part) { return part.native_surface; });
         if (!any_surface) continue;
-        // A spawn whose clip changes its parts' look (an M2 creature dying, say) has a table of its own; the rest of
-        // a mesh's spawns share one.
+        // A spawn whose clip changes its parts' look (an M2 creature dying, say), or the clip it blends out of did,
+        // has a table of its own; the rest of a mesh's spawns share one.
         const ActorDraw& a = actors[i];
-        if (a.clip && !a.clip->part_looks.empty())
+        if (takes_clip_looks(a))
             if (const auto offset = add_table(*prepared.gpu, &a)) {
                 prepared.surface_offset = *offset;
                 ++stats_.own_surface_tables;
@@ -2020,7 +2038,7 @@ void ActorRenderer::prepare_spawns(const FrameInfo& frame, const glm::vec3& came
         a.previous_clip = lower.blend < 1.0f ? lower.previous : nullptr;
         a.previous_time = lower.shown_previous_time();
         a.previous_loop = lower.previous_loop;
-        a.blend = lower.blend;
+        a.blend = lower.weight();
         if (layers.split()) {
             const GroupTrack& upper = layers.group[game::kUpperBones];
             a.upper_clip = upper.clip;
@@ -2029,7 +2047,7 @@ void ActorRenderer::prepare_spawns(const FrameInfo& frame, const glm::vec3& came
             a.upper_previous_clip = upper.blend < 1.0f ? upper.previous : nullptr;
             a.upper_previous_time = upper.shown_previous_time();
             a.upper_previous_loop = upper.previous_loop;
-            a.upper_blend = upper.blend;
+            a.upper_blend = upper.weight();
             a.bone_groups = &bone_groups(*model);
         }
         if (mount) {

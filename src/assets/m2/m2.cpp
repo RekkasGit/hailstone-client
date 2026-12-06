@@ -805,6 +805,40 @@ float m2_sample(const M2Track<float>& track, const M2Model& model, std::size_t s
     return sample_value(track, model, sequence, time, global_time, rest);
 }
 
+namespace {
+template <class T>
+bool blends(const M2Track<T>& track, const SequenceBlend* from) {
+    return from && from->weight > 0.0f && track.global_sequence < 0;
+}
+} // namespace
+
+glm::vec3 m2_sample(const M2Track<glm::vec3>& track, const M2Model& model, std::size_t sequence, std::uint32_t time,
+                    std::uint32_t global_time, glm::vec3 rest, const SequenceBlend* from) {
+    const glm::vec3 v = m2_sample(track, model, sequence, time, global_time, rest);
+    if (!blends(track, from)) return v;
+    return v + (m2_sample(track, model, from->sequence, from->ms, global_time, rest) - v) * from->weight;
+}
+
+glm::quat m2_sample(const M2Track<glm::quat>& track, const M2Model& model, std::size_t sequence, std::uint32_t time,
+                    std::uint32_t global_time, glm::quat rest, const SequenceBlend* from) {
+    const glm::quat v = m2_sample(track, model, sequence, time, global_time, rest);
+    if (!blends(track, from)) return v;
+    return glm::slerp(v, m2_sample(track, model, from->sequence, from->ms, global_time, rest), from->weight);
+}
+
+float m2_sample(const M2Track<float>& track, const M2Model& model, std::size_t sequence, std::uint32_t time,
+                std::uint32_t global_time, float rest, const SequenceBlend* from) {
+    const float v = m2_sample(track, model, sequence, time, global_time, rest);
+    if (!blends(track, from)) return v;
+    return v + (m2_sample(track, model, from->sequence, from->ms, global_time, rest) - v) * from->weight;
+}
+
+float m2_blend_weight(float remaining) {
+    if (!(remaining > 0.0f)) return 0.0f;
+    if (remaining >= 1.0f) return 1.0f;
+    return remaining * ((3.0f - (remaining + remaining)) * remaining);
+}
+
 float m2_first_value(const M2Track<float>& track, float rest) {
     if (track.sequences.empty() || track.sequences[0].values.empty()) return rest;
     return track.sequences[0].values[0];
@@ -1001,17 +1035,17 @@ M2Vertex m2_skin_vertex(const M2Vertex& v, const std::vector<glm::mat4>& bones) 
 }
 
 glm::vec4 m2_batch_color(const M2Model& model, const M2Skin::Batch& batch, std::size_t sequence, std::uint32_t time,
-                         std::uint32_t global_time) {
+                         std::uint32_t global_time, const SequenceBlend* from) {
     glm::vec4 out(1.0f);
     if (batch.color < model.colors.size()) {
         const M2Color& c = model.colors[batch.color];
-        out = glm::vec4(m2_sample(c.color, model, sequence, time, global_time, glm::vec3(1.0f)),
-                        m2_sample(c.alpha, model, sequence, time, global_time, 1.0f));
+        out = glm::vec4(m2_sample(c.color, model, sequence, time, global_time, glm::vec3(1.0f), from),
+                        m2_sample(c.alpha, model, sequence, time, global_time, 1.0f, from));
     }
     if (batch.texture_count && batch.transparency_combo < model.transparency_lookup.size()) {
         const std::uint16_t w = model.transparency_lookup[batch.transparency_combo];
         if (w < model.texture_weights.size())
-            out.a *= m2_sample(model.texture_weights[w], model, sequence, time, global_time, 1.0f);
+            out.a *= m2_sample(model.texture_weights[w], model, sequence, time, global_time, 1.0f, from);
     }
     return out;
 }
@@ -1027,14 +1061,14 @@ bool m2_batch_seen(const M2Model& model, const M2Skin::Batch& batch, std::size_t
 }
 
 glm::mat3 m2_batch_uv_transform(const M2Model& model, const M2Skin::Batch& batch, std::size_t sequence,
-                                std::uint32_t time, std::uint32_t global_time) {
+                                std::uint32_t time, std::uint32_t global_time, const SequenceBlend* from) {
     if (batch.transform_combo >= model.transform_lookup.size()) return glm::mat3(1.0f);
     const std::uint16_t i = model.transform_lookup[batch.transform_combo];
     if (i >= model.texture_transforms.size()) return glm::mat3(1.0f);
     const M2TextureTransform& x = model.texture_transforms[i];
-    const glm::vec3 t = m2_sample(x.translation, model, sequence, time, global_time, glm::vec3(0.0f));
-    const glm::vec3 s = m2_sample(x.scaling, model, sequence, time, global_time, glm::vec3(1.0f));
-    const glm::quat q = m2_sample(x.rotation, model, sequence, time, global_time, glm::quat(1, 0, 0, 0));
+    const glm::vec3 t = m2_sample(x.translation, model, sequence, time, global_time, glm::vec3(0.0f), from);
+    const glm::vec3 s = m2_sample(x.scaling, model, sequence, time, global_time, glm::vec3(1.0f), from);
+    const glm::quat q = m2_sample(x.rotation, model, sequence, time, global_time, glm::quat(1, 0, 0, 0), from);
     const glm::mat3 r3 = glm::mat3_cast(q);
     // 2D homogeneous, columns: about the centre (0.5, 0.5).
     auto about_centre = [](const glm::mat3& m) {
@@ -1219,11 +1253,11 @@ public:
         color = m2_batch_color(*model_, batch_, sequence_, in_sequence, t);
         uv = m2_batch_uv_transform(*model_, batch_, sequence_, in_sequence, t);
     }
-    bool sample_in(std::size_t sequence, std::uint32_t sequence_ms, std::uint64_t time_ms, glm::vec4& color,
-                   glm::mat3& uv) const override {
+    bool sample_in(std::size_t sequence, std::uint32_t sequence_ms, std::uint64_t time_ms, const SequenceBlend* from,
+                   glm::vec4& color, glm::mat3& uv) const override {
         const auto t = static_cast<std::uint32_t>(time_ms & 0xffffffffu);
-        color = m2_batch_color(*model_, batch_, sequence, sequence_ms, t);
-        uv = m2_batch_uv_transform(*model_, batch_, sequence, sequence_ms, t);
+        color = m2_batch_color(*model_, batch_, sequence, sequence_ms, t, from);
+        uv = m2_batch_uv_transform(*model_, batch_, sequence, sequence_ms, t, from);
         return true;
     }
 

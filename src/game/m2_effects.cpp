@@ -229,10 +229,13 @@ public:
 
     void set_view(const glm::mat4& view) override { view_ = view; }
     void finish() override { seconds_ = std::min(seconds_, age_); }
-    void set_spawn_pose(const SpawnBone& bone, std::size_t sequence, std::uint32_t time, float scale) override {
+    void set_spawn_pose(const SpawnBone& bone, std::size_t sequence, std::uint32_t time,
+                        const assets::SequenceBlend* from, float scale) override {
         spawn_bone_ = &bone;
         spawn_sequence_ = sequence < model_->sequences.size() ? sequence : 0;
         spawn_time_ = time;
+        spawn_from_.reset();
+        if (from && from->weight > 0.0f && from->sequence < model_->sequences.size()) spawn_from_ = *from;
         spawn_scale_ = scale > 0.0f && std::isfinite(scale) ? scale : 1.0f;
     }
 
@@ -341,11 +344,13 @@ private:
         // Not placed: nothing more is emitted (from last frame's places), and what was lives on.
         for (auto& run : runs_) {
             run.set_emitting(placed);
-            run.update(dt, sequence_, in_sequence_, t, assets::m2_emitter_matrix(run.emitter(), pose_));
+            run.update(dt, sequence_, in_sequence_, t, assets::m2_emitter_matrix(run.emitter(), pose_),
+                       spawn_from_ ? &*spawn_from_ : nullptr);
         }
         for (auto& ribbon : ribbons_) {
             ribbon.set_emitting(placed);
-            ribbon.update(dt, sequence_, in_sequence_, t, assets::m2_ribbon_matrix(ribbon.ribbon(), pose_));
+            ribbon.update(dt, sequence_, in_sequence_, t, assets::m2_ribbon_matrix(ribbon.ribbon(), pose_),
+                          spawn_from_ ? &*spawn_from_ : nullptr);
         }
         return true;
     }
@@ -473,6 +478,7 @@ private:
     const SpawnBone* spawn_bone_ = nullptr;
     std::size_t spawn_sequence_ = 0;
     std::uint32_t spawn_time_ = 0;
+    std::optional<assets::SequenceBlend> spawn_from_; // the sequence the spawn blends out of, this frame
     float spawn_scale_ = 1.0f;
 };
 

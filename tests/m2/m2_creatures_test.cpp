@@ -459,7 +459,7 @@ TEST_CASE("M2 creatures: a part's alpha follows the clip played; a part no clip 
     auto walk_alpha = [&](float seconds, bool loop) {
         glm::vec4 sampled(0.0f);
         glm::mat3 u(1.0f);
-        REQUIRE(animation->sample_in(1, clip_source_time_ms(*walk, seconds, loop), 0, sampled, u));
+        REQUIRE(animation->sample_in(1, clip_source_time_ms(*walk, seconds, loop), 0, nullptr, sampled, u));
         return sampled.a;
     };
     CHECK(walk_alpha(0.0f, true) == doctest::Approx(0.0f));
@@ -509,7 +509,7 @@ TEST_CASE("M2 creatures: a part's colour and texture motion follow the clip play
     CHECK(walk->part_looks[0].animation == animation.get());
     glm::vec4 color(0.0f);
     glm::mat3 uv(1.0f);
-    REQUIRE(animation->sample_in(1, clip_source_time_ms(*walk, 0.33f, true), 0, color, uv));
+    REQUIRE(animation->sample_in(1, clip_source_time_ms(*walk, 0.33f, true), 0, nullptr, color, uv));
     CHECK(color.r == doctest::Approx(1.0f));
     CHECK(color.g == doctest::Approx(0.0f));
     CHECK(glm::vec2(uv * glm::vec3(0.0f, 0.0f, 1.0f)).x == doctest::Approx(0.5f).epsilon(0.01));
@@ -517,6 +517,16 @@ TEST_CASE("M2 creatures: a part's colour and texture motion follow the clip play
     animation->sample(330, color, uv);
     CHECK(color.g == doctest::Approx(1.0f));
     CHECK(glm::vec2(uv * glm::vec3(0.0f, 0.0f, 1.0f)).x == doctest::Approx(0.0f));
+    // Blending into the walk from the stand, which still weighs a quarter: each track mixed (M2AnimateTrack).
+    const SequenceBlend from{0, 0, 0.25f};
+    REQUIRE(animation->sample_in(1, 330, 0, &from, color, uv));
+    CHECK(color.r == doctest::Approx(1.0f));
+    CHECK(color.g == doctest::Approx(0.25f));
+    CHECK(glm::vec2(uv * glm::vec3(0.0f, 0.0f, 1.0f)).x == doctest::Approx(0.375f).epsilon(0.01));
+    CHECK(m2_blend_weight(0.0f) == 0.0f);
+    CHECK(m2_blend_weight(0.5f) == doctest::Approx(0.5f));
+    CHECK(m2_blend_weight(0.25f) == doctest::Approx(0.15625f));
+    CHECK(m2_blend_weight(2.0f) == 1.0f);
 
     // A track on a global sequence runs on the scene's clock whatever the clip: no clip names the part for it.
     TestCreature g = test_creature();
@@ -530,6 +540,14 @@ TEST_CASE("M2 creatures: a part's colour and texture motion follow the clip play
     const CharacterModel gm = m2_creature_model(g.model, g.skin, test_animations(), how);
     REQUIRE(gm.clip("L01"));
     CHECK(gm.clip("L01")->part_looks.empty());
+    // Nor does it blend: the clock's value whatever the sequences.
+    const SequenceBlend half{1, 0, 0.5f};
+    CHECK(m2_sample(g.model.texture_transforms[0].translation, g.model, 0, 0, 500, glm::vec3(0.0f), &half).x ==
+          doctest::Approx(0.5f));
+    // The clips' blend times: the M2 sequences' own.
+    CHECK(gm.clip("L01")->blend_ms == 0);
+    g.model.sequences[1].blend_time = 250;
+    CHECK(m2_creature_model(g.model, g.skin, test_animations(), how).clip("L01")->blend_ms == 250);
 }
 
 TEST_CASE("M2 creatures: the default animations name real tags; the creature tables give a row's look") {

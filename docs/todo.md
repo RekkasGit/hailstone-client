@@ -909,7 +909,7 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] M2 creatures: a part's alpha following each spawn's own animation (docs/m2-models.md "Parts seen only in another animation"): surface records of its own for a spawn whose clip changes it; parts under the cut not drawn.
 - [x] M2 creatures: an opaque part fading drawn blended, an alpha key's cut times its alpha (docs/m2-models.md "Parts seen only in another animation").
 - [x] M2 creatures: a part's colour and texture motion follow each spawn's own clip, as its alpha does (docs/m2-models.md "Parts seen only in another animation").
-- [ ] M2 creatures: the clip blend (docs/unknowns.md).
+- [x] M2 creatures: the reference client's blend between clips: the sequence's blend time and curve, a quick change not restarting it, a walk's step carried into a run, the parts' looks and the emitters' tracks mixed track by track (docs/m2-models.md "Blends between clips").
 - [ ] M2 characters in place of EQ's models (docs/research/m2-characters.md): 2 character models unarmoured; 3 armour by `ItemDisplayInfo`; 4 the rest.
 
 

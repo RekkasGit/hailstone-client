@@ -1676,8 +1676,8 @@ void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, co
             actor_glows_->set_view(camera_.view());
             actor_glows_->update(dt, actor_glow_list_, bones,
                                  [actors](std::uint32_t id, const assets::AnimationClip*& clip, float& time,
-                                          bool& loop, float& scale) {
-                                     return actors->drawn_clip(id, clip, time, loop, scale);
+                                          bool& loop, float& scale, std::optional<assets::SequenceBlend>& from) {
+                                     return actors->drawn_clip(id, clip, time, loop, scale, from);
                                  });
             actor_glows_->request_textures();
         }

@@ -1894,25 +1894,24 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
 - **An M2 creature's particles and ribbons.** `player` (`game/m2_effects.cpp` make_m2_spawn_effect,
   `app/actor_glows.cpp`)
   - Unknown: nothing; not done yet. The reference client animates an emitter's tracks on the sequence the model plays,
-    blended into the next.
-  - Now: they play the M2 sequence of the clip the spawn's whole body plays, at its time; the blend into a new clip and
-    an upper-body clip over the legs are not followed. A creature out of view (as a held item's glow) emits nothing
-    and its particles wait. Global sequences run on the effect's own clock.
-  - Settle: the clip blend for the tracks, if a creature shows the cut.
+    the bone's own (an upper body's over the legs).
+  - Now: they play the M2 sequence of the clip the spawn's whole body plays, at its time, blended from the clip it
+    leaves; an upper-body clip over the legs is not followed. A creature out of view (as a held item's glow) emits
+    nothing and its particles wait. Global sequences run on the effect's own clock.
+  - Settle: with the bone split for attacks while moving (the row above), each emitter on its bone's group's clip.
 - **An M2 creature's parts seen in one animation.** `player` (`assets/m2/m2_creatures.cpp`, `render/actor_renderer.cpp`
   prepare)
   - Unknown: nothing; not drawn yet. The reference client animates a batch's colour, alpha and texture motion on the
-    sequence the model plays, blended into the next.
-  - Now: each clip names the parts whose look it changes from the stand, and a spawn playing it gets surface records
-    of its own, those parts sampled on the clip's sequence (the rest share one set, on the stand's keys). Not followed
-    yet:
-    - the blend into a new clip (the new clip's look holds from its first frame) and an upper-body clip over the
-      legs (the whole body's clip gives the look, as `M2AnimateTrack` reads the root bone's);
+    root bone's sequence, blended into the next.
+  - Now: each clip names the parts whose look it changes from the stand, and a spawn playing it, or blending out of
+    it, gets surface records of its own, those parts sampled on the clip's sequence and mixed with the one it leaves
+    (the rest share one set, on the stand's keys). Not followed yet:
+    - an upper-body clip over the legs (the whole body's clip gives the look; `M2AnimateTrack` reads the root
+      bone's);
     - a frame whose surface table (`kMaxActorSurfaces`) is full: a spawn past it shares its mesh's records, the
       stand's look.
-  - Settle: the clip blend, if a creature shows the cut. Measure the frame time of a crowd of walking creatures
-    whose walk changes a part's look (`ActorRenderStats::own_surface_tables` counts the spawns with records of their
-    own).
+  - Settle: measure the frame time of a crowd of walking creatures whose walk changes a part's look
+    (`ActorRenderStats::own_surface_tables` counts the spawns with records of their own).
 - **EQ's items in an M2 creature's hands.** `player` (`assets/m2/m2_creatures.cpp`)
   - Unknown: how an EQ item, made for EQ's grip bones, should turn in an M2 hand (attachments 1, 2 and 0 have a place
     and no turn).

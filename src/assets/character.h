@@ -244,6 +244,9 @@ struct AnimationClip {
     // 1, in EQ units at an actor scale of 1 (the M2 sequence's move speed x the conversion's scale). 0 for every
     // other clip: EQ's own rate rule plays it (game::own_stride_rate).
     float move_speed = 0.0f;
+    // An M2 creature's: the cross-fade into it from another of the creature's clips, in ms (its M2 sequence's blend
+    // time; 0: none), as render::GroupTrack::start fades. -1 for every other clip: EQ's cross-fade times.
+    std::int32_t blend_ms = -1;
 
     float duration_seconds() const { return static_cast<float>(length_ms()) / kMsPerSecond; }
     // The clip's length in ms: its own period when the file gives one, else frame_count x frame_ms.
@@ -256,6 +259,9 @@ float clip_time_ms(const AnimationClip& clip, float seconds, bool loop);
 // The ms into its M2 sequence (AnimationClip::source_sequence) that `seconds` into `clip` is: counted back from the
 // end for a clip played backwards.
 std::uint32_t clip_source_time_ms(const AnimationClip& clip, float seconds, bool loop);
+// The M2 sequence a spawn blends out of: `previous` (an M2 creature's clip, faded out) at `seconds`, weighing 1 -
+// `weight`, `weight` the weight of the clip that plays now. nullopt for a clip of no M2 sequence, or none left.
+std::optional<SequenceBlend> clip_blend_from(const AnimationClip* previous, float seconds, bool loop, float weight);
 
 // The clip's length in ms as the original's virtual getter returns it (0x406740's crouch window, CalcAnimLength):
 // the .ani's last key time, not the resampled grid's end.

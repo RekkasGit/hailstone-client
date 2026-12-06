@@ -50,14 +50,16 @@ struct SpawnPoseSeen {
     float scale = 0.0f;
     glm::vec3 bone_at{0.0f};
     int poses = 0;
+    float blend = 0.0f; // the weight of the sequence it blends out of
 } g_spawn;
 
 class SpawnRun final : public game::EffectRun {
 public:
-    void set_spawn_pose(const SpawnBone& bone, std::size_t sequence, std::uint32_t time, float scale) override {
+    void set_spawn_pose(const SpawnBone& bone, std::size_t sequence, std::uint32_t time,
+                        const assets::SequenceBlend* from, float scale) override {
         glm::mat4 w(1.0f);
         posed_ = bone(3, w);
-        g_spawn = {sequence, time, scale, glm::vec3(w[3]), g_spawn.poses + 1};
+        g_spawn = {sequence, time, scale, glm::vec3(w[3]), g_spawn.poses + 1, from ? from->weight : 0.0f};
     }
     bool update(float, const glm::mat4&) override { return true; }
     void layers(std::vector<game::EffectLayer>& out) const override {
@@ -192,13 +194,15 @@ TEST_CASE("an M2 creature's own glow: on the spawn's bones, on the M2 sequence a
     death.source_sequence = 10;
     death.source_backwards = true;
     bool drawn = true;
+    std::optional<assets::SequenceBlend> blending;
     app::ActorGlows::DrawnClip clip_of = [&](std::uint32_t id, const assets::AnimationClip*& clip, float& time,
-                                             bool& loop, float& scale) {
+                                             bool& loop, float& scale, std::optional<assets::SequenceBlend>& from) {
         if (id != 7 || !drawn) return false;
         clip = &death;
         time = 1.0f;
         loop = false;
         scale = 1.5f;
+        from = blending;
         return true;
     };
 
@@ -210,23 +214,31 @@ TEST_CASE("an M2 creature's own glow: on the spawn's bones, on the M2 sequence a
     CHECK(g_spawn.time == 2000); // backwards: 3000 - 1000
     CHECK(g_spawn.scale == 1.5f);
     CHECK(g_spawn.bone_at == glm::vec3(3, 0, 0)); // the spawn's bone 3, as drawn
+    CHECK(g_spawn.blend == 0.0f);                  // not blending
     REQUIRE(glows.simulation().emitters().size() == 1);
+    // Blending out of another sequence: its tracks are given it.
+    blending = assets::SequenceBlend{4, 500, 0.25f};
+    glows.update(0.1f, actors, bones, clip_of);
+    CHECK(g_spawn.blend == 0.25f);
+    blending.reset();
+    glows.update(0.1f, actors, bones, clip_of);
+    CHECK(g_spawn.blend == 0.0f);
 
     // A clip of no M2 sequence, or none drawn: it shows nothing and is not posed.
     drawn = false;
     glows.update(0.1f, actors, bones, clip_of);
-    CHECK(g_spawn.poses == 1);
+    CHECK(g_spawn.poses == 3);
     CHECK(glows.simulation().emitters().empty());
     drawn = true;
     death.source_sequence = -1;
     glows.update(0.1f, actors, bones, clip_of);
-    CHECK(g_spawn.poses == 1);
+    CHECK(g_spawn.poses == 3);
     // Without a clip to ask: the same.
     death.source_sequence = 10;
     glows.update(0.1f, actors, bones);
-    CHECK(g_spawn.poses == 1);
+    CHECK(g_spawn.poses == 3);
     glows.update(0.1f, actors, bones, clip_of);
-    CHECK(g_spawn.poses == 2);
+    CHECK(g_spawn.poses == 4);
 
     glows.clear();
     game::truncate_effect_sources_for_tests(before);

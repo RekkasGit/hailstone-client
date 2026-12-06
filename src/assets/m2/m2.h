@@ -303,6 +303,18 @@ glm::quat m2_sample(const M2Track<glm::quat>& track, const M2Model& model, std::
                     std::uint32_t global_time, glm::quat rest);
 float m2_sample(const M2Track<float>& track, const M2Model& model, std::size_t sequence, std::uint32_t time,
                 std::uint32_t global_time, float rest);
+// The same, mixed with the track's value in `from`'s sequence at its time by its weight, as M2AnimateTrack @0x0082B340
+// mixes a track with its bone's secondary sequence while the model blends into a new one: lerp, slerp for a rotation.
+// A track on a global sequence, or `from` null or weighing 0: the value above.
+glm::vec3 m2_sample(const M2Track<glm::vec3>& track, const M2Model& model, std::size_t sequence, std::uint32_t time,
+                    std::uint32_t global_time, glm::vec3 rest, const SequenceBlend* from);
+glm::quat m2_sample(const M2Track<glm::quat>& track, const M2Model& model, std::size_t sequence, std::uint32_t time,
+                    std::uint32_t global_time, glm::quat rest, const SequenceBlend* from);
+float m2_sample(const M2Track<float>& track, const M2Model& model, std::size_t sequence, std::uint32_t time,
+                std::uint32_t global_time, float rest, const SequenceBlend* from);
+// The secondary sequence's weight `remaining` (1 at the blend's start, 0 at its end) of the way through a blend
+// (CM2Model::AnimateMT's bone pass): t * t * (3 - 2t), clamped to 0..1.
+float m2_blend_weight(float remaining);
 // A track's first value in its first sequence, as a model's emitters start from (CM2Model's setup), or `rest`.
 float m2_first_value(const M2Track<float>& track, float rest);
 
@@ -344,8 +356,9 @@ glm::vec3 m2_skin_position(const M2Vertex& v, const std::vector<glm::mat4>& bone
 
 // The colour and alpha `batch` draws with: its colour track's (white without one) with that track's alpha times its
 // transparency weight's (CM2Model's batch alpha, CM2SceneRender's diffuse).
+// Blended from `from` when given (each track on its own, by the root bone's blend: CM2Model::AnimateMT).
 glm::vec4 m2_batch_color(const M2Model& model, const M2Skin::Batch& batch, std::size_t sequence, std::uint32_t time,
-                         std::uint32_t global_time);
+                         std::uint32_t global_time, const SequenceBlend* from = nullptr);
 // The alpha under which the reference client draws no batch: CM2Scene::Animate @0x00821A20 skips it each frame, its
 // alpha being the model's times its colour's alpha times its transparency weight, on the sequence the model plays
 // (CM2Model::AnimateMT @0x0082F0F0).
@@ -356,7 +369,7 @@ bool m2_batch_seen(const M2Model& model, const M2Skin::Batch& batch, std::size_t
 // Its texture coordinates' transform (CM2Model::AnimateTextureTransformsMT): the translation first, then the scale
 // and the rotation about (0.5, 0.5). The identity without one. Applied as glm::vec2(m * glm::vec3(uv, 1)).
 glm::mat3 m2_batch_uv_transform(const M2Model& model, const M2Skin::Batch& batch, std::size_t sequence,
-                                std::uint32_t time, std::uint32_t global_time);
+                                std::uint32_t time, std::uint32_t global_time, const SequenceBlend* from = nullptr);
 // Which of a vertex's texture coordinates `batch` uses (0 or 1; 0 for the environment map, not done).
 std::size_t m2_batch_uv_set(const M2Model& model, const M2Skin::Batch& batch);
 

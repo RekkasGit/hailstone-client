@@ -51,6 +51,12 @@ std::uint32_t clip_source_time_ms(const AnimationClip& clip, float seconds, bool
     return static_cast<std::uint32_t>(std::max(0.0f, at));
 }
 
+std::optional<SequenceBlend> clip_blend_from(const AnimationClip* previous, float seconds, bool loop, float weight) {
+    if (!previous || previous->source_sequence < 0 || !(weight < 1.0f)) return std::nullopt;
+    return SequenceBlend{static_cast<std::size_t>(previous->source_sequence),
+                         clip_source_time_ms(*previous, seconds, loop), 1.0f - std::max(0.0f, weight)};
+}
+
 std::uint64_t MeshSerial::next() noexcept {
     static std::atomic<std::uint64_t> counter{0};
     return counter.fetch_add(1, std::memory_order_relaxed) + 1;

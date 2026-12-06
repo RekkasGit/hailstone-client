@@ -3581,7 +3581,7 @@ TEST_CASE("M2 creatures' own emitters: on the spawn's bones as drawn, sized by t
         return true;
     };
     for (int f = 0; f < 3; ++f) {
-        run->set_spawn_pose(bone, 0, static_cast<std::uint32_t>(f * 100), 2.0f);
+        run->set_spawn_pose(bone, 0, static_cast<std::uint32_t>(f * 100), nullptr, 2.0f);
         CHECK(run->update(0.1f, glm::mat4(1.0f)));
     }
     CHECK(asked == 3); // only the bone its emitter hangs from, once a frame
