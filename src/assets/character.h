@@ -236,15 +236,24 @@ struct AnimationClip {
     bool borrowed = false; // taken from the animation donor model
     // An M2 creature's parts whose alpha this clip changes from the stand's; empty for every other model.
     std::vector<ClipPartAlpha> part_alpha;
+    // An M2 creature's: the M2 sequence the clip was sampled from, and whether backwards (its emitters' tracks play
+    // it: MeshGlow::spawn_bones). -1 for every other model.
+    std::int32_t source_sequence = -1;
+    bool source_backwards = false;
 
     float duration_seconds() const { return static_cast<float>(length_ms()) / kMsPerSecond; }
     // The clip's length in ms: its own period when the file gives one, else frame_count x frame_ms.
     std::uint32_t length_ms() const { return duration_ms.value_or(frame_count * frame_ms); }
 };
 
-// `part`'s alpha `seconds` into `clip`: wrapped when `loop`, else held at its end (a corpse's last frame); between two
-// frames, mixed. 1 without frames.
+// The ms into `clip` that `seconds` is: wrapped by its length when `loop`, else held at its end (a corpse's last
+// frame).
+float clip_time_ms(const AnimationClip& clip, float seconds, bool loop);
+// `part`'s alpha `seconds` into `clip` (clip_time_ms); between two frames, mixed. 1 without frames.
 float clip_part_alpha(const AnimationClip& clip, const ClipPartAlpha& part, float seconds, bool loop);
+// The ms into its M2 sequence (AnimationClip::source_sequence) that `seconds` into `clip` is: counted back from the
+// end for a clip played backwards.
+std::uint32_t clip_source_time_ms(const AnimationClip& clip, float seconds, bool loop);
 
 // The clip's length in ms as the original's virtual getter returns it (0x406740's crouch window, CalcAnimLength):
 // the .ani's last key time, not the resampled grid's end.
@@ -295,6 +304,11 @@ struct MeshGlow {
     std::string model;
     float scale = 1.0f;
     bool own = false; // the item's own model's moving parts (ItemGlow::own)
+    // The model's own M2 (an M2 creature's, assets/m2/m2_creatures.h): its emitters and ribbons on the spawn's drawn
+    // bones (the model's first bones are the M2's, in order), its tracks on the M2 sequence the spawn's clip was made
+    // of (AnimationClip::source_sequence); `scale` is the conversion's, M2 units to the model's. `bone` and `local`
+    // are unused (game::EffectRun::set_spawn_pose).
+    bool spawn_bones = false;
 };
 
 // A number no other mesh or model made in this run has, so a mesh freed and another made at its address are told
@@ -400,6 +414,9 @@ struct CharacterModel {
     std::vector<ModelEmitter> emitters;
     // Classic skeleton clouds remain on their authored bones, so animations move their origins and axes too.
     std::vector<MeshEmitter> clouds;
+    // An extension's glows on the model itself (an M2 creature's own emitters: MeshGlow::spawn_bones), put in every
+    // mesh made of it, before its held items' own.
+    std::vector<MeshGlow> glows;
     MeshSerial serial; // tells this model from one later made at its address (SpellPoints keys by it)
 
     const AnimationClip* clip(std::string_view code) const;

@@ -902,7 +902,8 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [ ] M2: environment-mapped batches; a batch's second texture and second texture coordinates; animated parts on dropped items.
 - [ ] Posed M2s in the character renderer (bones moving an item's mesh), characters.
 - [x] M2 creatures in place of EQ's models (docs/m2-models.md "Creature models"): `m2/eq_race_model_overrides.txt`, a race drawn as a `CreatureDisplayInfo` row (skins, geosets, scale), converted into a character model; the animation mapping with `AnimationData`'s fallbacks; new races (`like`, `name`); `m2races`; an extension hook, `assets/actor_model_hooks.h`.
-- [ ] M2 creatures: their own particles and ribbons, global sequences and billboards, walk and run by `move_speed`, an attack over a run split at the spine, grip keys for EQ's items (docs/unknowns.md).
+- [x] M2 creatures: their own particles and ribbons, on the spawn's bones and its clip's M2 sequence (docs/m2-models.md "Particles and ribbons").
+- [ ] M2 creatures: global sequences and billboards, walk and run by `move_speed`, an attack over a run split at the spine, grip keys for EQ's items (docs/unknowns.md).
 - [x] M2 creatures: a part's alpha following each spawn's own animation (docs/m2-models.md "Parts seen only in another animation"): surface records of its own for a spawn whose clip changes it; parts under the cut not drawn.
 - [ ] M2 creatures: an opaque part's fade, a part's colour and texture motion per clip, the clip blend (docs/unknowns.md).
 - [ ] M2 characters in place of EQ's models (docs/research/m2-characters.md): 2 character models unarmoured; 3 armour by `ItemDisplayInfo`; 4 the rest.

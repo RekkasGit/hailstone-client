@@ -1899,6 +1899,14 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - Unknown: nothing; not drawn yet. A track on a global sequence follows the clip's time, and billboard bones are not
     turned to the camera: the converted model has no per-frame M2 pose.
   - Settle: a posed path in the renderer for such bones, if a creature needs it.
+- **An M2 creature's particles and ribbons.** `player` (`game/m2_effects.cpp` make_m2_spawn_effect,
+  `app/actor_glows.cpp`)
+  - Unknown: nothing; not done yet. The reference client animates an emitter's tracks on the sequence the model plays,
+    blended into the next.
+  - Now: they play the M2 sequence of the clip the spawn's whole body plays, at its time; the blend into a new clip and
+    an upper-body clip over the legs are not followed. A creature out of view (as a held item's glow) emits nothing
+    and its particles wait. Global sequences run on the effect's own clock.
+  - Settle: the clip blend for the tracks, if a creature shows the cut.
 - **An M2 creature's parts seen in one animation.** `player` (`assets/m2/m2_creatures.cpp`, `render/actor_renderer.cpp`
   prepare)
   - Unknown: nothing; not drawn yet. The reference client animates a batch's colour, alpha and texture motion on the

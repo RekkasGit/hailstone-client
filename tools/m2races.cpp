@@ -192,7 +192,7 @@ std::vector<std::string> model_notes(const MpqArchiveSet& archives, const std::s
 
     if (!m->particle_emitters.empty() || !m->ribbons.empty())
         out.push_back(std::to_string(m->particle_emitters.size()) + " particle emitters, " +
-                      std::to_string(m->ribbons.size()) + " ribbons of its own (not drawn on creatures yet)");
+                      std::to_string(m->ribbons.size()) + " ribbons of its own");
 
     // Parts unseen all through the stand, by the animations they are seen in: a death's bats, a spell's glow. A spawn
     // shows them while it plays one of those (AnimationClip::part_alpha); one EQ never plays leaves them hidden.

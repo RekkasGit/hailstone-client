@@ -1673,7 +1673,11 @@ void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, co
         actor_emitters_->simulate_async(dt, bones);
         if (actor_glows_) {
             actor_glows_->set_view(camera_.view());
-            actor_glows_->update(dt, actor_glow_list_, bones);
+            actor_glows_->update(dt, actor_glow_list_, bones,
+                                 [actors](std::uint32_t id, const assets::AnimationClip*& clip, float& time,
+                                          bool& loop, float& scale) {
+                                     return actors->drawn_clip(id, clip, time, loop, scale);
+                                 });
             actor_glows_->request_textures();
         }
     }

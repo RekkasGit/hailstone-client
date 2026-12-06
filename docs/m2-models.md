@@ -316,9 +316,14 @@ creaturedisplay = 1234
 - **Points.** EQ's held items go in the creature's hands (attachments 1 and 2; a shield at 0), its nameplate stands at
   attachment 18, and spell effects at its head (20), chest (34), feet (19), hands (21, 22) and mouth (17). A model
   without one of them uses EQ's rule for a model without the point.
-- **Not yet:** the creature's own particles and ribbons (an elemental's flames), global sequences on their own clocks
-  (they follow the clip's time) and billboard bones (not turned), blends between M2 sequences (EQ's cross-fades
-  play), and walk and run at the model's own `move_speed` (EQ's rate: feet may slide).
+- **Particles and ribbons.** The creature's own emitters and ribbons (an elemental's flames, a wraith's smoke) run as a
+  glow of its model (`app::ActorGlows`, `game::make_m2_spawn_effect`): each on its bone as the spawn is drawn, its
+  tracks (rate, visibility, colour) on the M2 sequence the spawn's clip was made of, at the clip's time, so an emitter
+  that only burns in a cast or at a death does so then. Particles live in the world: a moving creature leaves its
+  flames and smoke behind it, as in the reference client. Sizes follow the conversion's scale and the spawn's.
+- **Not yet:** global sequences on their own clocks (they follow the clip's time) and billboard bones (not turned),
+  blends between M2 sequences (EQ's cross-fades play; an emitter's tracks follow the new clip at once), and walk and
+  run at the model's own `move_speed` (EQ's rate: feet may slide).
 
 | EQ tags | Animation |
 |---|---|
@@ -380,7 +385,7 @@ creaturedisplay 161, 4613, 25265  scale 1.00  skins WolfSkinCoyote, WolfSkinCoyo
 - Which of EQ's main animations (stand, walk, run, attack, kick, hit, death, cast, sit, swim, jump) it lacks, and what
   plays instead: its `AnimationData` fallback, or EQ's own.
 - Where EQ's held items, the nameplate and spell effects go on it ("Points" above).
-- Its own particle emitters and ribbons, when it has any (not drawn on creatures yet).
+- Its own particle emitters and ribbons, when it has any ("Particles and ribbons" above).
 - Its parts hidden all through the stand ("Parts seen only in another animation" above), by the animations they are
   seen in: `hidden at the stand: 22 parts seen in Death` (the DreadLord's bats), shown while a spawn plays one of
   those. A part seen in no animation is listed too; every part of the model counts, whatever a row's geosets show. A

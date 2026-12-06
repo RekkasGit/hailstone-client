@@ -38,13 +38,23 @@
 
 namespace hailstone::assets {
 
-float clip_part_alpha(const AnimationClip& clip, const ClipPartAlpha& part, float seconds, bool loop) {
-    const std::vector<float>& a = part.alpha;
-    if (a.empty()) return 1.0f;
+float clip_time_ms(const AnimationClip& clip, float seconds, bool loop) {
     const float length = static_cast<float>(clip.length_ms());
     float ms = std::isfinite(seconds) ? seconds * AnimationClip::kMsPerSecond : 0.0f;
     if (loop && length > 0.0f) ms = std::fmod(ms, length);
-    ms = std::clamp(ms, 0.0f, length);
+    return std::clamp(ms, 0.0f, length);
+}
+
+std::uint32_t clip_source_time_ms(const AnimationClip& clip, float seconds, bool loop) {
+    const float ms = clip_time_ms(clip, seconds, loop);
+    const float at = clip.source_backwards ? static_cast<float>(clip.length_ms()) - ms : ms;
+    return static_cast<std::uint32_t>(std::max(0.0f, at));
+}
+
+float clip_part_alpha(const AnimationClip& clip, const ClipPartAlpha& part, float seconds, bool loop) {
+    const std::vector<float>& a = part.alpha;
+    if (a.empty()) return 1.0f;
+    const float ms = clip_time_ms(clip, seconds, loop);
     // The frame at or before `ms`, and how far toward the next.
     auto frame_time = [&](std::size_t i) {
         return i < clip.frame_times_ms.size() ? static_cast<float>(clip.frame_times_ms[i])
@@ -344,6 +354,7 @@ CharacterMesh CharacterModel::default_mesh() const {
     m.parts = parts;
     m.materials = materials;
     m.tints.assign(materials.size(), 0);
+    m.glows = glows;
     return m;
 }
 

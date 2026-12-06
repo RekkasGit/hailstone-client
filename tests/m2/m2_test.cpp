@@ -3550,3 +3550,52 @@ M2FuzzSeeds m2_fuzz_seeds() {
 }
 
 } // namespace hailstone::test
+
+TEST_CASE("M2 creatures' own emitters: on the spawn's bones as drawn, sized by the conversion and the spawn") {
+    TestEmitter head;
+    head.flags = M2ParticleFlags::kHead;
+    auto b = make_m2(crate());
+    std::vector<std::byte> anim;
+    add_animation(b, anim, {}, {test_sequence(0, 1000, 0x20)}, {TestBone{}});
+    put_array(b, 296, 1, emitter_record(b, anim, head));
+    std::string why;
+    auto model = read_m2(b, &why);
+    REQUIRE_MESSAGE(model, why);
+    auto shared = std::make_shared<const M2Model>(std::move(*model));
+    CHECK_FALSE(game::make_m2_spawn_effect(std::make_shared<const M2Model>(read_m2(make_m2(crate())).value()), 3.0f));
+
+    auto run = game::make_m2_spawn_effect(shared, 3.0f); // M2 units to the converted model's: 3
+    REQUIRE(run);
+    std::vector<game::EffectLayer> layers;
+    // Not posed: nothing is emitted.
+    for (int f = 0; f < 3; ++f) CHECK(run->update(0.1f, glm::mat4(1.0f)));
+    run->layers(layers);
+    CHECK(layers.empty());
+
+    // The spawn's bone 0 drawn at x 100, the spawn at twice its model's size.
+    int asked = 0;
+    const game::EffectRun::SpawnBone bone = [&](int i, glm::mat4& w) {
+        ++asked;
+        if (i != 0) return false;
+        w = glm::translate(glm::mat4(1.0f), glm::vec3(100, 0, 0));
+        return true;
+    };
+    for (int f = 0; f < 3; ++f) {
+        run->set_spawn_pose(bone, 0, static_cast<std::uint32_t>(f * 100), 2.0f);
+        CHECK(run->update(0.1f, glm::mat4(1.0f)));
+    }
+    CHECK(asked == 3); // only the bone its emitter hangs from, once a frame
+    run->layers(layers);
+    REQUIRE(layers.size() == 1);
+    REQUIRE(layers[0].quads.size() == 3);
+    CHECK(layers[0].quads[0].size == glm::vec2(12, 24)); // half sizes 1 x 2, doubled, at 3 x 2
+    // Its offset in M2 units times the conversion's 3, from the drawn bone.
+    CHECK(layers[0].quads[0].position.x == doctest::Approx(100.0f + 0.5f * 3.0f).epsilon(1e-4));
+
+    // A frame without the spawn's pose: it emits nothing more; what it made lives on.
+    run->update(0.1f, glm::mat4(1.0f));
+    layers.clear();
+    run->layers(layers);
+    REQUIRE(layers.size() == 1);
+    CHECK(layers[0].quads.size() == 3);
+}

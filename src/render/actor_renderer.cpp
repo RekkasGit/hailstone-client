@@ -985,6 +985,17 @@ bool ActorRenderer::drawn_playing(std::uint32_t id, std::string_view code, float
     return it != last_draws_.end() && playing(it->second, code, time);
 }
 
+bool ActorRenderer::drawn_clip(std::uint32_t id, const assets::AnimationClip*& clip, float& time, bool& loop,
+                               float& scale) const {
+    auto it = last_draws_.find(id);
+    if (it == last_draws_.end() || !it->second.clip) return false;
+    clip = it->second.clip;
+    time = it->second.time;
+    loop = it->second.loop;
+    scale = it->second.scale;
+    return true;
+}
+
 bool ActorRenderer::playing(const ActorDraw& a, std::string_view code, float& time) {
     if (!a.model) return false;
     const assets::AnimationClip* clip = a.model->clip(code, a.holding);

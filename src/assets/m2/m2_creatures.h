@@ -126,6 +126,9 @@ struct CreatureConversion {
     std::array<std::string, 3> skins; // replaceable textures 11, 12, 13
     // The pack's choices over creature_animations(), by tag (upper case).
     std::map<std::string, AnimationChoice, std::less<>> animations;
+    // The .m2 file (look's model): its particle emitters and ribbons run on the spawn's bones as a glow of the model
+    // (MeshGlow::spawn_bones). Empty: they are not run.
+    std::string file;
     // A sequence kept in an .anim file: its bytes, or nullopt (the sequence is left out). May be empty: none read.
     std::function<std::optional<std::vector<std::byte>>(const M2Sequence&)> read_anim;
 };
@@ -137,10 +140,12 @@ std::string creature_code(std::int32_t display, float scale);
 // `model` with `skin` as a character model (docs/research/m2-characters.md "Where it lives in the code"): vertices in
 // bind space with up to four weights, each bone posed about its pivot (an M2 bone's T(pivot + t) R S T(-pivot) is the
 // pose translation pivot + t - R(S pivot), so the inverse binds are the identity), clips named "<tag>_BA_1" with EQ's
-// classic codes as aliases (eqg_character::classic_aliases), and still bones at the attachments EQ looks for:
-// ARMR_WEAP (1), ARML_WEAP (2), ARML_SHLD (0), HEAD_NAME (18, the nameplate), and the spell points (20 head, 34 chest,
-// 19 base, 21 and 22 the hands, 17 the mouth). Global sequences follow the clip's time; billboard bones are not
-// turned. Throws std::runtime_error with the reason when nothing of it can be drawn. `notes` gets what was left out.
+// classic codes as aliases (eqg_character::classic_aliases) and each its M2 sequence (AnimationClip::source_sequence),
+// its emitters and ribbons as a glow of the model when `how.file` names it, and still bones at the attachments EQ
+// looks for: ARMR_WEAP (1), ARML_WEAP (2), ARML_SHLD (0), HEAD_NAME (18, the nameplate), and the spell points (20
+// head, 34 chest, 19 base, 21 and 22 the hands, 17 the mouth). Global sequences follow the clip's time; billboard
+// bones are not turned. Throws std::runtime_error with the reason when nothing of it can be drawn. `notes` gets what
+// was left out.
 CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const AnimationTable& animations,
                                  const CreatureConversion& how, std::vector<std::string>* notes = nullptr);
 

@@ -371,6 +371,9 @@ public:
     // Whether the actor drawn last was playing the clip `code` (its whole body or its upper body), and how far in.
     bool drawn_playing(std::uint32_t id, std::string_view code, float& time) const;
     static bool playing(const ActorDraw& a, std::string_view code, float& time);
+    // The clip the actor drawn last played with its whole body, its time and loop, and its drawn scale; false when it
+    // was not drawn or had no clip.
+    bool drawn_clip(std::uint32_t id, const assets::AnimationClip*& clip, float& time, bool& loop, float& scale) const;
 
     // Before the renderer goes with its zone (ClientApp::unload_zone): what the next zone's may keep (see Kept).
     // Waits for the GPU to go idle; the renderer draws no characters afterwards.

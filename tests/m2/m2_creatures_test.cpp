@@ -245,6 +245,41 @@ TEST_CASE("M2 creatures: a model converted poses as the M2 does, with its skin, 
     CHECK(m.bounds_max.x == doctest::Approx(4.0f));
 }
 
+TEST_CASE("M2 creatures: each clip names its M2 sequence; a model's emitters and ribbons are a glow of it") {
+    TestCreature c = test_creature();
+    CreatureConversion how;
+    how.code = "M2C10";
+    how.scale = 2.0f;
+    how.animations["NRUN"] = AnimationChoice{"Walk", 0};
+    // Without emitters or ribbons, or without the file: no glow.
+    CharacterModel m = m2_creature_model(c.model, c.skin, test_animations(), how);
+    CHECK(m.glows.empty());
+    REQUIRE(m.clip("P01"));
+    CHECK(m.clip("P01")->source_sequence == 0);
+    REQUIRE(m.clip("L01"));
+    CHECK(m.clip("L01")->source_sequence == 1);
+    CHECK_FALSE(m.clip("L01")->source_backwards);
+    c.model.particle_emitters.emplace_back();
+    CHECK(m2_creature_model(c.model, c.skin, test_animations(), how).glows.empty());
+
+    how.file = "Creature\\Test\\Test.m2";
+    m = m2_creature_model(c.model, c.skin, test_animations(), how);
+    REQUIRE(m.glows.size() == 1);
+    CHECK(m.glows[0].spawn_bones);
+    CHECK(m.glows[0].model == "Creature\\Test\\Test.m2");
+    CHECK(m.glows[0].scale == 2.0f);
+    // Every mesh made of it carries it.
+    CHECK(m.default_mesh().glows.size() == 1);
+
+    // A clip's M2 time: wrapped when it loops, held at its end when not, counted back when played backwards.
+    AnimationClip clip;
+    clip.duration_ms = 1000;
+    CHECK(clip_source_time_ms(clip, 1.25f, true) == 250u);
+    CHECK(clip_source_time_ms(clip, 1.25f, false) == 1000u);
+    clip.source_backwards = true;
+    CHECK(clip_source_time_ms(clip, 0.25f, true) == 750u);
+}
+
 TEST_CASE("M2 creatures: a model's code differs by its scale, as its dressed meshes are cached by it") {
     CHECK(creature_code(16880, 1.0f) == "M2C16880");
     CHECK(creature_code(16880, 0.5f) == "M2C16880S0.5");

@@ -569,6 +569,8 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
         a.frame_count = static_cast<std::uint32_t>(times.size());
         a.duration_ms = duration;
         a.frame_times_ms = times;
+        a.source_sequence = static_cast<std::int32_t>(w.choice.index);
+        a.source_backwards = mode == 1;
         // The parts whose alpha differs from the stand's in it: each by its material's animation, an alpha a frame.
         // The stand itself plays on every spawn's shared records (the material animation's own).
         if (key != std::make_pair(material_sequence, 0)) {
@@ -598,6 +600,14 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
         m.clips.emplace(name, std::move(a));
     }
     m.clips.emplace("", std::move(rest));
+    // Its own particle emitters and ribbons, run on the spawn's bones (app::ActorGlows, game/m2_effects.h).
+    if (!how.file.empty() && (!model.particle_emitters.empty() || !model.ribbons.empty())) {
+        MeshGlow glow;
+        glow.model = how.file;
+        glow.scale = k;
+        glow.spawn_bones = true;
+        m.glows.push_back(std::move(glow));
+    }
     m.clip_aliases = eqg_character::classic_aliases([&](std::string_view t) { return m.clips.contains(t); });
 
     glm::vec3 lo(std::numeric_limits<float>::max()), hi(std::numeric_limits<float>::lowest());
@@ -836,6 +846,7 @@ std::shared_ptr<const CharacterModel> race_model_of(const RaceIndex& index, cons
                 how.skins = look->skins;
                 how.animations = o.animations;
                 const std::string name = look->model;
+                how.file = name;
                 how.read_anim = [&](const M2Sequence& s) { return archives->read(m2_anim_name(name, s)); };
                 std::vector<std::string> notes;
                 auto m = m2_creature_model(std::move(*model), *skin, tables->animations(), how, &notes);
