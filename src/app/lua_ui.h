@@ -26,6 +26,7 @@
 
 #include "app/bug_report.h"
 #include "app/chat_bubbles_settings.h"
+#include "app/class_colors.h"
 #include "app/server_management_view.h"
 #include "game/ability_book.h"
 #include "game/appearance.h"
@@ -167,6 +168,8 @@ struct UiHost {
     const GameDir* game = nullptr;          // eqclient.ini (the chat colours)
     ui::ChatView* chat = nullptr;           // the client's chat lines (one main chat window)
     ChatBubbleSettings chat_bubble_settings;
+    ClassColors class_colors;
+    bool pick_class_color(std::uint32_t class_id);
     std::function<void(const std::string& line)> submit_chat;    // a typed line (CEverQuest::InterpretCmd)
     std::function<void(const game::ItemLink& link)> click_link;  // an item link clicked in chat
     float heading = 0.0f;                   // the player's heading, 0..512 (the compass and the map)

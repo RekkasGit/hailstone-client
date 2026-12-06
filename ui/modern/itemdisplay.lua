@@ -19,8 +19,10 @@ local ROWS, INFO_LINES = 26, 12
 local RADIUS5, RADIUS7 = { radius = 5 }, { radius = 7 }
 
 -- The children's ids, made once (not concatenated again for every cell every frame).
-local INFO_IDS, HEROIC_IDS, CELL_IDS = {}, {}, {}
-for n = 1, INFO_LINES do INFO_IDS[n] = "IDW_ItemInfo" .. n end
+local INFO_IDS, RICH_INFO_IDS, HEROIC_IDS, CELL_IDS = {}, {}, {}, {}
+for n = 1, INFO_LINES do
+  INFO_IDS[n], RICH_INFO_IDS[n] = "IDW_ItemInfo" .. n, "IDW_ItemInfoRich" .. n
+end
 for n = 1, 13 do HEROIC_IDS[n] = "IDW_Heroic" .. n end
 for c = 1, 3 do
   CELL_IDS[c] = {}
@@ -43,13 +45,14 @@ local function childColor(win, id, default)
   return r and { r, g, b, 1 } or default
 end
 
--- The info lines the game filled: { text, color } (line 1 the name, line 2 the flags, then the rest).
+-- The info lines the game filled: { text, color, optional rich class list } (name, flags, then the rest).
 local function infoLines(win)
   local out = {}
   for n = 1, INFO_LINES do
     local id = INFO_IDS[n]
     if API.windows.ChildShown(win, id) == false then break end
-    out[#out + 1] = { W.Text(win, id), childColor(win, id, C.text) }
+    local rich = n > 2 and W.Text(win, RICH_INFO_IDS[n]) or ""
+    out[#out + 1] = { W.Text(win, id), childColor(win, id, C.text), rich ~= "" and rich or nil }
   end
   return out
 end
@@ -63,13 +66,16 @@ for w in ("Charm Ear Head Face Neck Shoulder Shoulders Arms Back Wrist Range Han
 local function captioned(lines)
   local rows = {}
   for i = 3, #lines do
-    local text, color = trim(lines[i][1]), lines[i][2]
+    local text, color, rich = trim(lines[i][1]), lines[i][2], lines[i][3]
     if text ~= "" then
       local cap, rest = text:match("^([%a ]+):%s*(.*)$")
       local last = rows[#rows]
       local abbrevs = text:match("^[%u%s]+$") ~= nil
       if cap then
-        rows[#rows + 1] = { cap, rest, color, list = true }
+        rows[#rows + 1] = { cap, rest, color, list = true, classText = rich and rich:gsub("^Class:%s*", "") }
+      elseif last and last.classText and rich then
+        last.classText = last.classText .. " " .. rich
+        last[2] = last[2] .. " " .. text
       elseif last and last.list and abbrevs then
         last[2] = last[2] .. " " .. text
       else
@@ -78,6 +84,9 @@ local function captioned(lines)
         rows[#rows + 1] = { slots and "Slots" or "Deity", text, color }
       end
     end
+  end
+  for _, row in ipairs(rows) do
+    if row.classText then row.classLine = stml.Parse(row.classText, row[3]) end
   end
   return rows
 end
@@ -503,9 +512,13 @@ local function body(win, w, h, s)
       T.Text(rx, ry + 1 * s, r[1], C.muted, T.font.small)
       ui.SetCursorScreenPos(rx + capW, ry)
       ui.PushFont(T.font.small)
-      ui.PushTextWrapPos(0)
-      ui.TextColored(r[3][1], r[3][2], r[3][3], 1, r[2])
-      ui.PopTextWrapPos()
+      if r.classLine then
+        stml.DrawLine(r.classLine, math.max(1, cw - capW))
+      else
+        ui.PushTextWrapPos(0)
+        ui.TextColored(r[3][1], r[3][2], r[3][3], 1, r[2])
+        ui.PopTextWrapPos()
+      end
       ui.PopFont()
       local _, ny = ui.GetCursorScreenPos()
       ui.SetCursorScreenPos(rx, ny + 1 * s)

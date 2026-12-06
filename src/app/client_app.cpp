@@ -1244,7 +1244,7 @@ int ClientApp::run() {
             // The depth copy is taken before the grass: the target ring lies on the ground under it, not on the
             // blades (a ring traced over them twists into a coil). The water, drawn after the grass, still meets it
             // in the depth buffer.
-            if (modern || (in_game && (target_ring_shown() || iso_marker_shown() || (iso() && iso_hover_.shown)))) {
+            if (modern || (in_game && (target_rings_shown() || iso_marker_shown() || (iso() && iso_hover_.shown)))) {
                 rec.flush(*f); // the opaque world, before its copies are taken
                 lap.mark("scene record (opaque)");
                 vk_.begin_translucent(*f, modern && zone_renderer_ && zone_renderer_->water_in_view(vp));

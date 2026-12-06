@@ -2879,6 +2879,7 @@ public:
     // The last OP_WhoAllResponse as it came (its lines went to the chat window) and how many have come: the
     // gamepad pack's Who window lists it (a client extension: RoF2 has only the chat lines).
     const WhoResponse* last_who() const { return last_who_ ? &*last_who_ : nullptr; }
+    bool last_who_used_extension() const { return last_who_used_extension_; }
     std::uint32_t who_count() const { return who_count_; }
     // A member's public note (Send_OP_GuildPublicNote; the window checks permission 12, the server too).
     void guild_set_public_note(const std::string& member, const std::string& note);
@@ -4379,6 +4380,7 @@ private:
     std::uint64_t fellowship_revision_ = 0;
     std::int64_t fellowship_invite_expires_ = 0;
     std::optional<WhoResponse> last_who_;
+    bool last_who_used_extension_ = false;
     std::uint32_t who_count_ = 0;
     std::unique_ptr<ChatServer> chat_server_;
     std::optional<ChatServerInfo> chat_server_info_; // OP_SetChatServer2, until the zone is up

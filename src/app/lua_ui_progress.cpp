@@ -674,6 +674,7 @@ public:
                            ListRow{{"Intelligence", std::to_string(stats->int_)}},
                            ListRow{{"Agility", std::to_string(stats->agi)}},
                            ListRow{{"Wisdom", std::to_string(stats->wis)}}};
+            stats_.rows.front().cell_colors = {std::nullopt, class_rgb(host, stats->class_)};
             return &stats_;
         }
         if (id == "Abilities") {
