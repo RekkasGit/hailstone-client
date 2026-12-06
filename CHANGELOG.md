@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- `/nav` finds more of the long paths in very large zones (The Wakening Land): a search may now look twice as far before it gives up. A walk there could stop part of the way with "the mesh has no way up there" though the ground went on.
 - Combat and movement support includes additional vital updates and spell definitions, visual spell cues, spawn appearance and targeting changes, batched positions and server-directed movement.
 - Server-directed position corrections and freeze releases restore local movement through the normal controller. Controllable boats report deck arrival and departure and can hand off across zones.
 - Staff can look up players and corpses, send announcements, and use server-authorized travel and moderation commands. The petition queue and Soulmark windows support review and updates on compatible servers.

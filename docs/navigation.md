@@ -637,6 +637,10 @@ dims the others ("Not on this server"). The finder's footer says which rule appl
 ## Not done
 
 - Swimming is not yet seen live end to end (unit tests only). Levitation and boats are not handled.
+- A path search takes at most 65535 nodes (Detour's node index is 16 bits; it was 32768). In the largest zones (The
+  Wakening Land, about 115000 polygons) a long way round can still run out: the path then ends part of the way, as
+  for a goal the mesh cannot reach ("Stopped ... below", "... short of"), and the log says `the path search ran out
+  of nodes`. A search of our own without that limit is not written yet.
 - Lifts, and jumps up onto ledges, as links between parts of the mesh; walks across zones (`/travel`); tactical
   queries (a spot in range with line of sight, behind a mob); a mesh editor and waypoints; several characters in one
   process.
