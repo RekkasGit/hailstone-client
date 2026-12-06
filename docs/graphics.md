@@ -1186,6 +1186,22 @@ Their layers keep their depths between frames, so each map is redrawn only when 
 
 Plants with swaying solid parts in its box force a redraw every frame.
 
+#### Culling: kept sun cascades
+
+With `display.shadow_keep` (on by default; the viewer's `--no-shadow-keep` turns it off), the two far sun cascades are
+not drawn every frame (`render::ShadowCascadeCache`, render/shadows.h):
+
+- Cascades 0 and 1 are drawn every frame, cascade 2 every second frame and cascade 3 every fourth, never both in one
+  frame. In between, a far cascade keeps its map and the view it was drawn with, and the shaders read it with that
+  view.
+- A kept cascade is drawn early when a corner of the slice the camera now sees falls outside its map (less a margin of
+  4 texels for the filter), the light has turned more than about a quarter of a degree, or the zone, the shadow map or
+  its size changed. A frame without shadows draws them all next time.
+- The far cascades' views are 8 % wider than their slices (`kShadowCascadePadding`), so walking or turning slowly does
+  not draw them early. Their texels are that much larger.
+- Moving casters (characters, swinging doors) in the far cascades move in steps: at 144 frames a second, the farthest
+  cascade's shadows change 36 times a second.
+
 #### Culling: merged shadow chunks
 
 The shadow passes need a texture only for alpha-tested materials (leaves, fences). So opaque draws that are neither
@@ -2213,10 +2229,12 @@ bloom and upscalers, so they all see the fogged picture.
 - Each pixel's line of sight is marched from the camera to the depth (the sky's to 16000 units, at most the far
   plane) in 40 steps, closer together near the camera (step i at reach x s^2, s = i / 40), with a 4 x 4 ordered dither.
   It stops where under 0.1 % shows through.
+- Nothing within `kZoneFogClear` (300 units) of the camera is fogged, so a pixel whose line of sight ends inside it is
+  skipped, and a longer one starts at the first step that can reach past it. Neither changes the picture.
 - The colour is the haze's 1.35 times as bright (`kZoneFogLift`), with its sun glow (as `apply_haze`).
 - The field is uploaded with each new zone's land.
 
-The pass costs about 0.2 ms of the GPU at 720p, less than the AO.
+The pass costs about 0.25 to 0.4 ms of the GPU at 720p and 1 to 1.5 ms at 2560 x 1366 (RX 9060 XT, zone viewer, 2026-12): more than the AO, and one of the costliest passes at that size.
 
 `display.zone_fog` (Options, Zone Edge Fog) turns it off; the viewer takes `--no-zone-fog`, and logs the field and the
 distance past the zone's terrain at the camera.
@@ -2794,6 +2812,7 @@ labels.
 | `display.dynamic_lights` | 0, 1 | 1 | spawns' own lights (`/dynamiclights`); zone load |
 | `display.ao` | 0, 1 | 1 | screen-space ambient occlusion; modern only; viewer `--no-ao` |
 | `display.depth_prepass` | 0, 1 | 0 | zone's opaque geometry depth-only first, then coloured with depth test equal (Depth Pre-pass); from the next frame; modern only; viewer `--depth-prepass` |
+| `display.shadow_keep` | 0, 1 | 1 | the far sun cascades kept between frames, drawn every second and fourth frame ("Culling: kept sun cascades"); viewer `--no-shadow-keep` |
 | `display.distance_blur` | 0, 1 | 1 | far distance's slight blur; modern only |
 | `display.horizon_hills` | 0, 1 | 1 | land round an outdoor zone past its edges (Horizon hills); modern only; viewer `--no-horizon` |
 | `display.relief` | 0, 1 | 1 | a texture pack's height maps drawn in relief (Ground Relief, "Relief"); modern only; switched at once; viewer `--no-relief` |

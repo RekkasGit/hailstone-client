@@ -86,6 +86,8 @@ struct SceneOptions {
     // Draw the opaque geometry depth-only first, then colour it with the depth test equal and no depth write
     // (render/zone_renderer.cpp draw_depth): a pixel covered by several surfaces is shaded once.
     bool depth_prepass = false;
+    // Keep the far sun cascades between frames (render/shadows.h ShadowCascadeCache), drawing them every few frames.
+    bool shadow_keep = true;
     // Bright light spreading into its surroundings (0 off .. 1 strong), with the AO's frames: a chain of
     // half-size levels of the scene (shaders/bloom_down.frag, bloom_up.frag) mixed in before the tonemap.
     float bloom = 0.5f;
@@ -315,6 +317,11 @@ public:
     void set_gpu_timing(bool on) { gpu_timing_ = on && timestamp_capable(); }
     bool timestamp_capable() const { return timestamp_period_ns_ > 0.0f && !gpu_queries_failed_; }
     void gpu_mark(const FrameInfo& frame, const char* name);
+    // A mark inside worker-recorded secondary buffers (render/scene_recorder.h): reserve_gpu_mark takes the frame's
+    // next timestamp for `name` on the frame's thread, in the order the commands will run, and returns its query (-1
+    // when gpu_mark would write nothing); write_gpu_mark writes it into a secondary buffer, from any thread.
+    int reserve_gpu_mark(const FrameInfo& frame, const char* name);
+    void write_gpu_mark(VkCommandBuffer cmd, int query) const;
     std::span<const GpuSection> gpu_sections() const { return gpu_sections_; }
     std::uint64_t gpu_sections_serial() const { return gpu_sections_serial_; }
     // Scene pipelines are made for the scene's colour attachments: the colour alone, or under a temporal upscaler
@@ -552,8 +559,11 @@ private:
     void create_point_shadow_map(std::uint32_t size, std::uint32_t slots);
     void destroy_point_shadow_map();
     void write_water_descriptors();
-    void begin_scene_rendering(VkCommandBuffer cmd, bool load, const glm::vec4& clear_color);
-    bool copy_opaque_scene(const FrameInfo& frame, bool copy_color, const char* timing_section);
+    // `last`: the scene's last rendering (begin_translucent's): its multisampled colour and depth are resolved and not
+    // stored, nothing reading them after it.
+    void begin_scene_rendering(VkCommandBuffer cmd, bool load, const glm::vec4& clear_color, bool last = false);
+    bool copy_opaque_scene(const FrameInfo& frame, bool copy_color, const char* timing_section, bool last);
+    bool scene_last_ = false; // the open scene rendering is the last (begin_scene_rendering's `last`)
     bool scene_secondary_ = false; // set_scene_secondary
 
     platform::Window& window_;

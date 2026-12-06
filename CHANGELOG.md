@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Modern lighting draws the two far sun shadow cascades every second and fourth frame instead of every frame. The sun's shadows cost about 40 % less on the GPU, and a view that turns or moves too far still redraws them at once. Moving shadows far from the camera now update in small steps. `display.shadow_keep 0` (or `--no-shadow-keep`) redraws them every frame. The zone-edge fog skips the part of each line of sight near the camera, where it never shows, and the performance window's GPU passes table shows every scene pass again with worker recording on (`display.parallel_record`), including the volumetric clouds.
 - `/nav` and other walks now climb the zone's ladders, up and down, including ladders out of the water (Guk, Oggok, Runnyeye, Blackburrow, the Cabilis canals). A swimming walk now climbs out onto a low bank (up to 4 above the water) even when the path does not bend at the shore; before, it swam into the bank and got stuck. A bank 5 or more above the water is no longer taken as a way out, since the swim jump cannot reach it. `/nav ui` draws ladder links in green. A ladder a walk fails to climb is left out and the walk takes another way.
 - Ornamented items show the ornament's icon in inventory, on the cursor and in item details, hotbars and other item windows.
 - Right-click a socketed augment’s icon or name to remove it safely or destroy it in place without spending a distiller. In the Gamepad pack, press A on the augment row to open the same menu.

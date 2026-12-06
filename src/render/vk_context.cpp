@@ -2080,7 +2080,8 @@ void VkContext::write_temporal_block(VkCommandBuffer cmd) {
     vkCmdPipelineBarrier2(cmd, &dep);
 }
 
-void VkContext::begin_scene_rendering(VkCommandBuffer cmd, bool load, const glm::vec4& clear_color) {
+void VkContext::begin_scene_rendering(VkCommandBuffer cmd, bool load, const glm::vec4& clear_color, bool last) {
+    scene_last_ = last;
     auto linear = [](float c) {
         return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
     };
@@ -2088,9 +2089,11 @@ void VkContext::begin_scene_rendering(VkCommandBuffer cmd, bool load, const glm:
     color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     color.loadOp = load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
     color.clearValue.color = {{linear(clear_color.r), linear(clear_color.g), linear(clear_color.b), clear_color.a}};
-    // Stored, multisampled too: begin_translucent goes on drawing into the same targets.
+    // Stored, multisampled too: begin_translucent goes on drawing into the same targets. After the last rendering only
+    // the resolved images are read: the multisampled ones need not be written back.
     color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     if (scene_msaa_.image) {
+        if (last) color.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         color.imageView = scene_msaa_.view;
         color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
         color.resolveImageView = scene_resolved_.view;
@@ -2105,6 +2108,7 @@ void VkContext::begin_scene_rendering(VkCommandBuffer cmd, bool load, const glm:
     depth.clearValue.depthStencil = {0.0f, 0}; // reverse Z
     depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     if (depth_resolved_.image) {
+        if (last) depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         depth.resolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
         depth.resolveImageView = depth_resolved_.view;
         depth.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
@@ -2116,6 +2120,7 @@ void VkContext::begin_scene_rendering(VkCommandBuffer cmd, bool load, const glm:
     if (object_motion_.image) {
         for (std::uint32_t i = 1; i < 3; ++i) {
             colors[i].imageView = i == 1 ? object_motion_.view : reactive_.view;
+            colors[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE; // the temporal upscaler reads them
             colors[i].resolveMode = VK_RESOLVE_MODE_NONE;
             colors[i].resolveImageView = VK_NULL_HANDLE;
         }
@@ -2158,19 +2163,26 @@ VkCommandBufferInheritanceRenderingInfo VkContext::scene_inheritance() const {
 }
 
 void VkContext::begin_translucent(const FrameInfo& frame, bool copy_color) {
-    copy_opaque_scene(frame, copy_color, "scene opaque (worker-recorded)");
+    copy_opaque_scene(frame, copy_color, "opaque resolve, copies", true);
 }
 
 bool VkContext::begin_depth_projectors(const FrameInfo& frame) {
-    return copy_opaque_scene(frame, false, "world before projectors");
+    return copy_opaque_scene(frame, false, "world before projectors", false);
 }
 
-bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const char* timing_section) {
+bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const char* timing_section, bool last) {
     if (!scene_open_ || !frame.cmd) return false;
+    // The last rendering's multisampled targets are not stored: nothing may split the scene after it.
+    if (scene_last_) {
+        static bool warned = false;
+        if (!std::exchange(warned, true))
+            log::warn("VkContext: the scene split after its last rendering ({}); not split", timing_section);
+        return false;
+    }
     VkCommandBuffer cmd = frame.cmd;
     vkCmdEndRendering(cmd);
-    // With worker recording, the split is a place the primary command buffer can time.
-    if (scene_secondary_) gpu_mark(frame, timing_section);
+    // The split's resolve and copies, timed on their own.
+    gpu_mark(frame, timing_section);
     // Resolved depth uses sample zero. Decals need just the depth snapshot;
     // water uses both copies after the opaque actors have been drawn.
     const Image& depth = depth_resolved_.image ? depth_resolved_ : depth_;
@@ -2226,7 +2238,7 @@ bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const
         image_barrier(cmd, depth_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                       VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, depth_sync.attachment.stages,
                       depth_sync.attachment.access, depth_sync.attachment.stages, depth_sync.attachment.access);
-    begin_scene_rendering(cmd, true, glm::vec4(0.0f));
+    begin_scene_rendering(cmd, true, glm::vec4(0.0f), last);
     opaque_depth_snapshot_ready_ = true;
     return true;
 }
@@ -2240,7 +2252,6 @@ void VkContext::set_zone_post_effects(const std::array<float, 6>& levels, std::u
 void VkContext::begin_overlay(const FrameInfo& frame) {
     if (!scene_open_) return;
     scene_open_ = false;
-    const bool secondary = scene_secondary_;
     scene_secondary_ = false; // the next frame's scene says again (set_scene_secondary)
     // This frame's AO view (set_ao_view), used up here.
     const std::optional<AoView> taken = ao_view_;
@@ -2258,8 +2269,8 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
     if (!taa) history_valid_ = false;
     VkCommandBuffer cmd = frame.cmd;
     vkCmdEndRendering(cmd);
-    // As begin_translucent's: the rest of a worker-recorded scene timed as one, its resolve included.
-    gpu_mark(frame, secondary ? "scene (worker-recorded)" : "scene end (resolve)");
+    // The scene's last resolve (a worker-recorded scene's passes are marked inside its buffers: reserve_gpu_mark).
+    gpu_mark(frame, "scene end (resolve)");
 
     const bool ao = taken && scene_options_.ambient_occlusion && ao_pipeline_;
     // The depth for the AO and the post pass (a depth resolve runs in the colour output stage).
@@ -2775,6 +2786,19 @@ void VkContext::gpu_mark(const FrameInfo& frame, const char* name) {
     marks.push_back(name);
     vkCmdWriteTimestamp2(frame.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu_queries_,
                          (kMaxGpuMarks + 1) * frame.frame_slot + static_cast<std::uint32_t>(marks.size()));
+}
+
+int VkContext::reserve_gpu_mark(const FrameInfo& frame, const char* name) {
+    if (!recording_ || !gpu_timing_ || !gpu_started_[frame.frame_slot]) return -1;
+    auto& marks = gpu_marks_[frame.frame_slot];
+    if (marks.size() >= kMaxGpuMarks) return -1;
+    marks.push_back(name);
+    return static_cast<int>((kMaxGpuMarks + 1) * frame.frame_slot + static_cast<std::uint32_t>(marks.size()));
+}
+
+void VkContext::write_gpu_mark(VkCommandBuffer cmd, int query) const {
+    if (query < 0) return;
+    vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu_queries_, static_cast<std::uint32_t>(query));
 }
 
 void VkContext::read_gpu_marks(std::uint32_t frame_slot) {
