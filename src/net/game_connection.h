@@ -3892,6 +3892,7 @@ private:
     void update_merc();
     // Mail (net/game_connection_mail.cpp).
     bool mail_send_command(const std::string& text);
+    void expect_mail_count_notice();
     void handle_mail_event(const ChatServerEvent& e);
 
     const GameDir& game_;
@@ -4785,6 +4786,11 @@ private:
 
     // Mail.
     game::MailState mail_;
+    struct PendingMailCountNotice {
+        int mailbox;
+        std::int64_t expires_ms;
+    };
+    std::optional<PendingMailCountNotice> pending_mail_count_notice_;
     game::MercManager merc_;
     bool answer_merc_offer(const Confirmation& choice, bool yes);
     std::uint64_t merc_offer_deadline_ = 0;

@@ -1575,6 +1575,9 @@ Mail commands go on the chat session as OP_Mail with the mail command text, the 
 | MailNew | UCS→C | 0x10 | strings: mailbox, id, time, status, from, subject → 4547 (another mailbox: 4533) |
 | MailDeliveryStatus | UCS→C | 0x12 | strings: sequence, recipient (failure), subject, "1" sent / "0" failed → 4530 / 4531 |
 
+- Background header counts update mailbox state silently. The first valid count for the current mailbox within
+  30 seconds of a client header request reports the result in chat. UCS replies carry the mailbox number and
+  no request identifier, so a background count for that mailbox can provide the result while a check is pending.
 - A mail packet with more than 64 strings is dropped (Hailstone's limit; the longest stock layout, MailHeader, has 8), so a packet of NULs cannot become one string per byte.
 - Delete in the inbox sends TRASH, in the trash DELETED. Purge sends DELETED for the trash.
 - The composition window's From is the current mailbox's address as MailLogin listed it.

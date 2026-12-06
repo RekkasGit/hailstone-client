@@ -2,6 +2,7 @@
 
 ## Unreleased
 - Ducking on foot lowers the first-person view, so you can get a better angle on ground items and low zone entrances.
+- Background mailbox refreshes update Mail quietly. Opening Mail and switching mailboxes still show the message count in chat.
 
 ## 0.7.5-beta (2026-12-06)
 - The Windows build run under an older Wine (such as Wine 9): a script's `lfs.attributes` and `lfs.touch`, bug reports and the story window's links no longer fail with "Module not found".
