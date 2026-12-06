@@ -825,6 +825,7 @@ Helper: `lib/social.lua`.
   - A member dropped on a card, or "Move here", is selected in the game's list and that group's button pressed. The game enables those buttons only in a locked raid, so an unlocked raid's leader gets it locked first. A full group refuses the drop.
 - **RaidOptionsWindow**, **LFGuildWnd**.
 - **GuildManagementWnd**: roster, notes, message of the day, ranks. Promote, Demote, Make Leader and Remove ask first, naming the selected member; selecting another member puts the question away (Hailstone, as the gamepad pack).
+  - Guild starts closed on a fresh layout. Each character's UI.ini saves whether the window was open when they camped. Modern also restores whether it was rolled up.
 - **InspectWnd**: worn grid and gear by name.
 - **MailWindow**, **MailAddressBookWindow** and **MailCompositionWindow**.
 - **GroupSearchWnd**: your post (as player or group) beside sortable, searchable results; a group's members and wanted classes under it.
@@ -1279,6 +1280,10 @@ MapViewWnd, MapToolbarWnd and EditLabelWnd (`map.lua`, `maptoolbar.lua`, `editla
 **Drawing**, as MapViewMap::Draw: the 472 × 360 fit; zoom (wheel ×1.5, buttons ×1.1, kept across zones, 1000 at first); pan; layer, label and height filters; label placement (24 places) and search; the maps directory combo (`Main` `MapSkin`); lines, labels, the line being walked, group members, the player's arrow (Sense Heading over 190, else a plus) along the compass heading, and "Range = n". Other players, NPCs and the target are not drawn; the modern map's Find marks are a Hailstone addition.
 
 **The toolbar** needs the Planes of Power bit: hover, marks, Ctrl-drag lasso, start / end line, add point, remove line, join at intersect, automap, add / edit / move / remove label, save. Colour buttons use `UiHost::pick_color`; Clear Map / Clear Layer confirm.
+
+**Selecting labels in Modern.** With the editing toolbar open, click a visible label's text or dot on your zone map.
+The selected label is circled in yellow and becomes the target of **Edit Label**, **Move To Me**, and **Remove Label**.
+Clicking empty map space clears the selection. Dragging still pans the map.
 
 **Saving.** Saved layers go to `servers/<profile>/maps/[<dir>/]<zone>_<n>.txt`, read before the server's, global and game maps (docs/layout.md "Maps"). Window settings are the UI ini's `[MapViewWnd]` keys (CMapViewWnd::LoadIniInfo / StoreIniInfo).
 

@@ -91,7 +91,17 @@ nav::Area classify(const assets::ZoneRegions* regions, const glm::vec3& p) {
 
 } // namespace
 
-Navigator::Navigator(Env env) : env_(std::move(env)) {
+namespace {
+// /follow's detour keeps the heading aimed at its next point: its forward is the original's own bands
+// (app/client_app_player.cpp), which SteerOutput::over_point's hold would run on past the point.
+nav::FollowerTuning follow_tuning() {
+    nav::FollowerTuning t;
+    t.hold_over_point = false;
+    return t;
+}
+} // namespace
+
+Navigator::Navigator(Env env) : env_(std::move(env)), follow_path_(follow_tuning()) {
     options_.assist_follow = env_.assist_follow;
     // Not done partway up or down a ladder: stopped there, the climber would hang on it (or fall off it).
     follower_.set_hold_arrival([this](const glm::vec3& feet) {
@@ -814,10 +824,11 @@ void Navigator::trace_frame(const Frame& f, const nav::SteerOutput& out) {
                             c.z - f.feet.z, wet_point(c), along.z - f.feet.z, follower_.arrive_distance(),
                             kStates[static_cast<std::size_t>(follower_.state())], follower_.stuck() ? " stuck" : "");
     }
-    line += std::format(" | steer active={:d} yaw={:.0f} pitch={} fwd={:d} vonly={:d} down={:d} jump={:d} strafe={}",
+    line += std::format(" | steer active={:d} yaw={:.0f} pitch={} fwd={:d} vonly={:d} down={:d} jump={:d} strafe={} "
+                        "over={:d}",
                         out.active, glm::degrees(out.yaw),
                         out.pitch ? std::format("{:.0f}", glm::degrees(*out.pitch)) : "-",
-                        out.forward, out.vertical_only, out.move_down, out.jump, out.strafe);
+                        out.forward, out.vertical_only, out.move_down, out.jump, out.strafe, out.over_point);
     log::info("{}", line);
 }
 
@@ -1555,9 +1566,7 @@ nav::SteerOutput Navigator::walk_frame(const Frame& f) {
         }
         out = follower_.step(f.feet, f.now);
         out.strafe = safe_strafe(f, out);
-        if (out.active && follower_.next() < follower_.points().size())
-            out.pitch = swim_pitch(f, follower_.points()[follower_.next()], follower_.ahead(f.feet, kSwimAhead),
-                                   f.swimming && shore_ahead(follower_, f.feet));
+        steer_body(f, out);
         steer_ladder(f, out);
         return out;
     }
@@ -1568,9 +1577,7 @@ nav::SteerOutput Navigator::walk_frame(const Frame& f) {
         return {};
     default: break;
     }
-    if (out.active && follower_.next() < follower_.points().size())
-        out.pitch = swim_pitch(f, follower_.points()[follower_.next()], follower_.ahead(f.feet, kSwimAhead),
-                               f.swimming && shore_ahead(follower_, f.feet));
+    steer_body(f, out);
     steer_ladder(f, out);
     // A /moveto id out of the water looks at the spawn (its place as last taken), from the player's own height:
     // the pitch is only the view there, the walk keeps to the ground.
@@ -1634,12 +1641,39 @@ void Navigator::steer_ladder(const Frame& f, nav::SteerOutput& out) {
     if (!out.active) return;
     if (const int leg = ladder_leg(f.feet)) {
         out.pitch = static_cast<float>(leg) * kLadderPitch;
+        // Into the rungs, whatever steer_body made of a top or foot straight over or under the feet: the movement
+        // rules climb only while the walk presses forward into the ladder.
+        out.forward = true;
+        out.vertical_only = false;
         ladder_pitched_ = true;
         return;
     }
     // Off the ladder: the look levelled once (the swim pitch takes over in the water).
     if (ladder_pitched_ && !out.pitch) out.pitch = 0.0f;
     ladder_pitched_ = false;
+}
+
+void Navigator::steer_body(const Frame& f, nav::SteerOutput& out) const {
+    if (!out.active || follower_.next() >= follower_.points().size()) return;
+    const glm::vec3& target = follower_.points()[follower_.next()];
+    out.pitch = swim_pitch(f, target, follower_.ahead(f.feet, kSwimAhead), f.swimming && shore_ahead(follower_, f.feet));
+    // Levitating, the body floats on over a path that drops away: the move-down key takes it down to it. Only a
+    // path at the mesh's heights (not the server's, a flat /moveto's or /afollow's trail, which has its own rule).
+    if (f.levitating && !f.swimming && !goal_.trail && !goal_.flat && follower_.checks_height())
+        out.move_down = follower_.ahead(f.feet, kNavSinkAhead).z < f.feet.z - kNavSink;
+    if (!out.over_point || !f.swimming || !out.pitch) return;
+    // Swimming straight over or under the next point (a column of water, a dive to a floor).
+    if (*out.pitch > 0.0f && !f.head_under) {
+        // At the surface under a point out of the water: the swim jump climbs out, and needs forward with the
+        // heading aimed, as before the hold.
+        out.yaw = std::atan2(target.y - f.feet.y, target.x - f.feet.x);
+        out.forward = true;
+        return;
+    }
+    // Up to the point's column by the pitch, then up or down on the spot: no forward to drift off it by (under a
+    // ledge beside the column). Level at the surface there is nowhere to go: it holds.
+    out.forward = !out.beside_point;
+    if (out.beside_point && *out.pitch != 0.0f) out.vertical_only = true;
 }
 
 bool Navigator::water_at(const glm::vec3& p) const { return regions_ && regions_->lookup(p).is_water(); }

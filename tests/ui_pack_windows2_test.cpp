@@ -1335,7 +1335,9 @@ TEST_CASE("UI packs: Find servers lists the server index and adds a server, in e
             alpha.description = "Custom content, boxing allowed";
             alpha.discord = "https://discord.gg/abc";
             alpha.website = "https://alpha.example";
-            alpha.addons = {{"alphaui", true, "missing"}, {"meter", false, "unlisted"}};
+            alpha.addons = {{"alphaui", true, "missing", "The server's own windows"},
+                            {"meter", false, "missing", "Damage per second"},
+                            {"other", false, "unlisted", ""}};
             alpha.missing_required = 1;
             ui::ServerIndexItemView beta;
             beta.id = "beta";
@@ -1382,21 +1384,80 @@ end
                 CHECK_MESSAGE(no_errors(), test);
             };
 
+            login.addons.available = true;
+            login.addons.browsed = true; // (else the page asks for the store's list, which is not fetched here)
             appear("find");
             if (modern) {
+                // Each listing is a compact card: its buttons show once it is opened (test.findopen: as a click on
+                // its row does).
+                auto setting = [&](const char* key, const char* value) {
+                    REQUIRE(luaL_dostring(L, (std::string("ui.SetSetting('") + key + "', '" + value + "')").c_str()) ==
+                            LUA_OK);
+                    s.frames(2);
+                    REQUIRE(luaL_dostring(L, "SEEN = {}") == LUA_OK);
+                    s.frames(2);
+                    CHECK(no_errors());
+                };
+                CHECK_FALSE(seen("Add and install add-ons"));
+                CHECK_FALSE(seen("Pick"));
+                setting("test.findopen", "alpha");
                 CHECK(seen("Add and install add-ons")); // alpha needs an add-on it can install
-                CHECK(seen("Pick"));                    // beta is saved
-                CHECK(seen("Use the new address"));     // and moved
+                CHECK(seen("Install all"));             // and has two it can install
+                CHECK_FALSE(seen("Pick"));              // beta is still closed
+                s.host.login_action.reset();
+                click("Install all");
+                CHECK(s.host.login_action == static_cast<int>(ui::LoginAction::ServerIndexAddonAll));
+                CHECK(si.choice == "alpha");
                 s.host.login_action.reset();
                 click("Add and install add-ons");
                 CHECK(s.host.login_action == static_cast<int>(ui::LoginAction::ServerIndexAdd));
                 CHECK(si.choice == "alpha");
+                // The search, in any case: only beta's description says classic.
+                setting("test.findopen", "beta");
+                setting("test.findsearch", "CLASSIC");
+                CHECK(seen("Pick"));                          // beta is saved
+                CHECK(seen("Use the new address"));           // and moved
+                CHECK_FALSE(seen("Add and install add-ons")); // alpha, open, is not listed
                 s.host.login_action.reset();
-                appear("none");
-                appear("find");
                 click("Use the new address");
                 CHECK(s.host.login_action == static_cast<int>(ui::LoginAction::ServerIndexMove));
                 CHECK(si.choice == "beta");
+                setting("test.findsearch", "nothing like it");
+                CHECK_FALSE(seen("Pick"));
+                CHECK_FALSE(seen("Add and install add-ons"));
+                setting("test.findsearch", "");
+                setting("test.findopen", "");
+                CHECK(seen("Add and install add-ons")); // (alpha and beta stay open)
+            } else {
+                CHECK(seen("##findsearch")); // the search button (the on-screen keys)
+                click("##findsearch");
+                CHECK(no_errors());
+                appear("none");
+                appear("find");
+            }
+            // An add-on's install card shows on the Find servers page itself, in the list's place.
+            {
+                ui::AddonOfferView offer;
+                offer.name = "alphaui";
+                offer.kind = "script";
+                offer.version = "1.0.0";
+                offer.source = "owner/alphaui";
+                offer.caps = {"read the game state"};
+                offer.needed_by = "Alpha Custom";
+                offer.needed_by_server = true;
+                login.addons.offer = offer;
+                appear("none");
+                appear("find");
+                CHECK(seen(modern ? "Cancel" : "##addoncancel"));
+                CHECK_FALSE(seen(modern ? "Pick" : "##findsearch"));
+                s.host.login_action.reset();
+                click(modern ? "Cancel" : "##addoncancel");
+                CHECK(s.host.login_action == static_cast<int>(ui::LoginAction::AddonCancel));
+                CHECK(login.addons.open == false); // the page stays Find servers
+                login.addons.offer.reset();
+                appear("none");
+                appear("find");
+                CHECK(seen(modern ? "Pick" : "##findsearch"));
             }
             if (!modern) { // (Modern's Refresh is a link)
                 s.host.login_action.reset();

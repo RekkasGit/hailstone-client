@@ -5,6 +5,7 @@
 // renderer converts to its own frame.
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -91,12 +92,33 @@ struct DetailLayer {
 };
 
 // A material whose colour and texture coordinates change over time (an M2 batch's tracks), sampled as it is drawn.
+// The sequence an M2 model blends out of (CM2Model::SetPrimaryBoneSequence @0x00826C40): `sequence` at `ms` into it,
+// weighing `weight` (1 all of it, 0 none) against the sequence playing. A track on a global sequence does not blend.
+struct SequenceBlend {
+    std::size_t sequence = 0;
+    std::uint32_t ms = 0;
+    float weight = 0.0f;
+};
+
 class MaterialAnimation {
 public:
     virtual ~MaterialAnimation() = default;
     // At `time_ms` on the scene's clock: the colour and alpha its texels are multiplied by, and the transform of its
     // texture coordinates (applied as glm::vec2(uv * glm::vec3(u, v, 1))).
     virtual void sample(std::uint64_t time_ms, glm::vec4& color, glm::mat3& uv) const = 0;
+    // The same on M2 sequence `sequence` at `sequence_ms` into it, its global sequences at `time_ms` on the scene's
+    // clock, blended from `from` when given: an M2 creature's part as a spawn's clip plays it (AnimationClip::
+    // part_looks). False, leaving the outputs alone, for an animation that is not an M2 batch's.
+    virtual bool sample_in(std::size_t sequence, std::uint32_t sequence_ms, std::uint64_t time_ms,
+                           const SequenceBlend* from, glm::vec4& color, glm::mat3& uv) const {
+        (void)sequence;
+        (void)sequence_ms;
+        (void)time_ms;
+        (void)from;
+        (void)color;
+        (void)uv;
+        return false;
+    }
 };
 
 struct Material {

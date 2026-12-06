@@ -364,7 +364,8 @@ void AddonManager::inspect_for(std::string needed_by, std::vector<Card> cards) {
         for (auto& c : cards) {
             if (dependency_cards_.size() >= kMaxDependencyCards) break;
             if (!dependency_offered_.insert(lower(c.expect.name)).second) continue;
-            dependency_cards_.push_back({needed_by, c.expect.name, std::move(c.link), std::move(c.expect), true});
+            dependency_cards_.push_back(
+                {needed_by, c.expect.name, std::move(c.link), std::move(c.expect), c.required});
         }
     }
     next_dependency_card();

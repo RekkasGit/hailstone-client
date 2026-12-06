@@ -41,7 +41,7 @@
 3 src/nav/zone_nav.cpp
 1 src/net/game_connection_bank.cpp
 3 src/net/game_connection_social.cpp
-6 src/net/server_files.cpp
+5 src/net/server_files.cpp
 2 src/platform/crash_log.cpp
 9 src/platform/mapped_file.cpp
 2 src/platform/open_folder.cpp

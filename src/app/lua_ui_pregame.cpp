@@ -387,6 +387,7 @@ void emit_server_index(Out& o, const ui::ServerIndexView& si) {
             o.str("name", a.name);
             o.boolean("required", a.required);
             o.str("state", a.state);
+            o.str("description", a.description);
             o.close(j);
         }
         o.close("addons");
@@ -981,6 +982,8 @@ bool box_do(lua_State* L, ui::LoginView& v, std::string_view what, std::optional
 //                             offer its required add-ons' install cards one after another
 //   "serverIndexMove", id     give the saved server added from listing id the list's new address (its moved)
 //   "serverIndexAddon", id, name  open the install card of listing id's add-on name (its state "missing")
+//   "serverIndexAddonAll", id     open the install cards of each of listing id's add-ons with state "missing", required
+//                                 ones first, one after another (the cards are view.addons.offer, as the store's are)
 //   "serverIndexOpen", id, which  open listing id's "discord" or "web" link in the system browser
 //   "serverIndexRefresh"      fetch the list of servers again
 // false when the action cannot go now (busy, not ready, no such row).
@@ -1110,8 +1113,8 @@ int LoginDo(lua_State* L) {
         if (ok) a.choice = name;
     } else if (what.starts_with("serverIndex")) {
         static constexpr std::string_view kServerIndexActions[] = {"serverIndexAdd", "serverIndexMove",
-                                                                   "serverIndexAddon", "serverIndexOpen",
-                                                                   "serverIndexRefresh"};
+                                                                   "serverIndexAddon", "serverIndexAddonAll",
+                                                                   "serverIndexOpen", "serverIndexRefresh"};
         if (std::find(std::begin(kServerIndexActions), std::end(kServerIndexActions), what) ==
             std::end(kServerIndexActions))
             return luaL_error(L, "hs.LoginDo: no action %s", lua_tostring(L, 1));
@@ -1139,6 +1142,11 @@ int LoginDo(lua_State* L) {
                          return a.name == arg && a.state == "missing";
                      });
                 if (ok) action = A::ServerIndexAddon;
+            } else if (what == "serverIndexAddonAll") {
+                ok = it && v.addons.available && !v.addons.inspecting &&
+                     std::any_of(it->addons.begin(), it->addons.end(),
+                                 [](const ui::ServerIndexAddonView& a) { return a.state == "missing"; });
+                if (ok) action = A::ServerIndexAddonAll;
             } else { // serverIndexOpen
                 ok = it && ((arg == "discord" && !it->discord.empty()) || (arg == "web" && !it->website.empty()));
                 if (ok) action = A::ServerIndexOpen;

@@ -82,6 +82,46 @@ for r = 1, 26 do
 end
 local HINTS = { { "rs", "Scroll" }, { "x", "Link in chat" }, { "b", "Close" } }
 
+local SOCKETS = {}
+local function addSocket(prefix)
+  SOCKETS[#SOCKETS + 1] = { screen = prefix .. "_Screen", item = prefix .. "_Item", desc = prefix .. "_Description" }
+end
+addSocket("IDW_Appearance_Socket")
+for n = 1, 6 do addSocket("IDW_Socket_Slot_" .. n) end
+local SOCKET_BUTTON = { align = 0 }
+local socketLabels = {}
+
+local function drawSockets(x, y, width)
+  local heading = false
+  for _, socket in ipairs(SOCKETS) do
+    if API.windows.ChildShown(IDW, socket.screen) == true then
+      if not heading then
+        ui.SetCursorScreenPos(x, y)
+        T.heading("Augments", width)
+        y = select(2, ui.GetCursorScreenPos())
+        heading = true
+      end
+      local raw = textOf(socket.desc)
+      local label = socketLabels[socket.desc]
+      if not label or label.raw ~= raw then
+        label = { raw = raw, text = G.plain(raw) }
+        socketLabels[socket.desc] = label
+      end
+      ui.SetCursorScreenPos(x, y)
+      if API.windows.ChildState(IDW, socket.item) == true then
+        local clicked = T.button("##augment-" .. socket.item, label.text, width, T.px(44), SOCKET_BUTTON, pad)
+        if clicked or ui.IsItemClicked(ui.Mouse.Right) then
+          API.windows.ClickChild(IDW, socket.item, "rightup")
+        end
+        y = select(2, ui.GetCursorScreenPos())
+      else
+        y = wrap(socket.desc, label.text, x + T.px(16), y, width - T.px(16), C.dim) + T.px(6)
+      end
+    end
+  end
+  return heading and y + T.px(8) or y
+end
+
 ui.window("Item Details", function()
   if not W.shown(IDW) then return end
   T.frame()
@@ -206,6 +246,7 @@ ui.window("Item Details", function()
       ui.DrawLine(x0, y, x1, y, C.ink[1], C.ink[2], C.ink[3], 0.08, 1)
       y = I.comparison(compare, x0, y + T.px(6), x1, math.huge, shownKeys) + T.px(6)
     end
+    y = drawSockets(x0, y, w)
     -- the description
     local rawDesc = textOf("ItemDescription")
     local desc = G.plain(rawDesc)
