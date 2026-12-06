@@ -640,6 +640,8 @@ private:
     Image depth_;          // scene_samples_ samples
     Image depth_resolved_; // its sample 0, for the AO and the post pass (msaa > 1 only)
     Image ao_;             // the ambient occlusion, R8
+    Image fog_half_;       // the zone's fog at half the scene's size (shaders/zone_fog.frag), RGBA16F
+    VkExtent2D fog_half_extent_{};
     std::optional<AoView> ao_view_;
     std::optional<SunShafts> shafts_;
     std::optional<ZoneFogView> zone_fog_view_;
@@ -765,6 +767,11 @@ private:
     VkDescriptorSet zone_fog_set_ = VK_NULL_HANDLE;
     VkPipelineLayout zone_fog_layout_ = VK_NULL_HANDLE;
     VkPipeline zone_fog_pipeline_ = VK_NULL_HANDLE;
+    // Its half-size result over the scene (shaders/zone_fog_up.frag): a set of the same layout from the same pool
+    // (0 the depth, 1 fog_half_), kept with the pipeline.
+    VkDescriptorSet zone_fog_up_set_ = VK_NULL_HANDLE;
+    VkPipelineLayout zone_fog_up_layout_ = VK_NULL_HANDLE;
+    VkPipeline zone_fog_up_pipeline_ = VK_NULL_HANDLE;
     Texture zone_fog_texture_;
     glm::vec4 zone_fog_grid_{0.0f};  // the field's corner, 1 / its size
     glm::vec2 zone_fog_floor_{0.0f}; // its lowest floor, the floors' range

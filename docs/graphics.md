@@ -2226,15 +2226,23 @@ when the mist shifts once.
 `VkContext::set_zone_fog_field` and `set_zone_fog` drive a full-screen pass right after the scene, before the AO,
 bloom and upscalers, so they all see the fogged picture.
 
-- Each pixel's line of sight is marched from the camera to the depth (the sky's to 16000 units, at most the far
+- The march runs at half the scene's size (`fog_half_`, RGBA16F: the fog's light, and what shows through), one texel
+  per 2 x 2 block of scene pixels, along the line of sight of the block's top-left pixel (`zone_fog_half_size`).
+- Each line of sight is marched from the camera to the depth (the sky's to 16000 units, at most the far
   plane) in 40 steps, closer together near the camera (step i at reach x s^2, s = i / 40), with a 4 x 4 ordered dither.
   It stops where under 0.1 % shows through.
+- `shaders/zone_fog_up.frag` then blends it over the scene at full size. Each pixel takes its four nearest texels by
+  their bilinear weights over (0.02 + the depth difference as a share of its own depth)^2 (`zone_fog_up_weights`,
+  `kZoneFogUpTolerance`). A near trunk's edge therefore keeps its own fog, not the far land's behind it. A pixel of a
+  thin near shape that none of the four texels landed on, such as a leaf tip against the sky, takes the fog of the
+  nearest of them. Against a full-size march (same build, 1600 x 900), a few hundred pixels per frame like that
+  differed by more than 24 / 255; 99 % differed by at most 1.
 - Nothing within `kZoneFogClear` (300 units) of the camera is fogged, so a pixel whose line of sight ends inside it is
   skipped, and a longer one starts at the first step that can reach past it. Neither changes the picture.
 - The colour is the haze's 1.35 times as bright (`kZoneFogLift`), with its sun glow (as `apply_haze`).
 - The field is uploaded with each new zone's land.
 
-The pass costs about 0.25 to 0.4 ms of the GPU at 720p and 1 to 1.5 ms at 2560 x 1366 (RX 9060 XT, zone viewer, 2026-12): more than the AO, and one of the costliest passes at that size.
+At 2560 x 1440 (RX 9060 XT, zone viewer, 2026-12) the march costs 0.25 ms in qeytoqrg and 0.39 ms in qeynos2, and the blend over the scene 0.05 to 0.07 ms. The full-size march it replaced cost 0.97 and 1.54 ms. The performance window shows them as "zone fog (half size)" and "zone fog (over the scene)".
 
 `display.zone_fog` (Options, Zone Edge Fog) turns it off; the viewer takes `--no-zone-fog`, and logs the field and the
 distance past the zone's terrain at the camera.

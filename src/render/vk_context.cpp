@@ -1078,6 +1078,10 @@ void VkContext::create_scene_targets() {
     write_water_descriptors();
     ao_ = create_target(kAoFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_SAMPLE_COUNT_1_BIT,
                         VK_IMAGE_ASPECT_COLOR_BIT);
+    const glm::uvec2 fog_half = zone_fog_half_size({scene_extent_.width, scene_extent_.height});
+    fog_half_extent_ = {fog_half.x, fog_half.y};
+    fog_half_ = create_target(kSceneFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                              VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT, fog_half_extent_);
     for (std::uint32_t i = 0; i < kBloomLevels; ++i) {
         bloom_extent_[i] = {std::max(1u, scene_extent_.width >> (i + 1)), std::max(1u, scene_extent_.height >> (i + 1))};
         bloom_[i] = create_target(kSceneFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
@@ -1141,6 +1145,7 @@ void VkContext::destroy_scene_targets() {
     destroy_target(depth_);
     destroy_target(depth_resolved_);
     destroy_target(ao_);
+    destroy_target(fog_half_);
     for (Image& level : bloom_) destroy_target(level);
     destroy_target(water_color_);
     destroy_target(water_depth_);
@@ -1367,8 +1372,8 @@ void VkContext::create_post_pipeline(const std::filesystem::path& shader_dir) {
     fli.pBindings = fb;
     vk_check(vkCreateDescriptorSetLayout(device_, &fli, nullptr, &zone_fog_set_layout_),
              "vkCreateDescriptorSetLayout (zone fog)");
-    // A field's set is retired with it while the next one is in use: a few at once.
-    constexpr std::uint32_t kFogSets = 4;
+    // A field's set is retired with it while the next one is in use: a few at once; and the upsample's set.
+    constexpr std::uint32_t kFogSets = 5;
     VkDescriptorPoolSize fsize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * kFogSets};
     VkDescriptorPoolCreateInfo fpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     fpi.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
@@ -1383,6 +1388,16 @@ void VkContext::create_post_pipeline(const std::filesystem::path& shader_dir) {
     fpli.pushConstantRangeCount = 1;
     fpli.pPushConstantRanges = &fpc;
     vk_check(vkCreatePipelineLayout(device_, &fpli, nullptr, &zone_fog_layout_), "vkCreatePipelineLayout (zone fog)");
+    VkPushConstantRange fog_up_pc{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(glm::vec4)};
+    fpli.pPushConstantRanges = &fog_up_pc;
+    vk_check(vkCreatePipelineLayout(device_, &fpli, nullptr, &zone_fog_up_layout_),
+             "vkCreatePipelineLayout (zone fog upsample)");
+    VkDescriptorSetAllocateInfo uai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    uai.descriptorPool = zone_fog_pool_;
+    uai.descriptorSetCount = 1;
+    uai.pSetLayouts = &zone_fog_set_layout_;
+    vk_check(vkAllocateDescriptorSets(device_, &uai, &zone_fog_up_set_), "vkAllocateDescriptorSets (zone fog upsample)");
+    write_post_descriptors(); // the call above ran before this set was made
     // Over the scene: rgb the fog's light + the scene x what shows through (the shader's alpha); the alpha kept.
     VkPipelineColorBlendAttachmentState over{};
     over.blendEnable = VK_TRUE;
@@ -1395,10 +1410,15 @@ void VkContext::create_post_pipeline(const std::filesystem::path& shader_dir) {
     over.colorWriteMask = 0xf;
     VkShaderModule fvs = load_module(device_, shader_dir / "post.vert.spv");
     VkShaderModule fog = load_module(device_, shader_dir / "zone_fog.frag.spv");
+    VkShaderModule fog_up = load_module(device_, shader_dir / "zone_fog_up.frag.spv");
+    // The march writes fog_half_ as it is; the upsample blends over the scene.
     zone_fog_pipeline_ = fullscreen_pipeline(device_, pipeline_cache_, zone_fog_layout_, fvs, fog,
-                                             std::span<const VkFormat>(&kSceneFormat, 1), false, &over);
+                                             std::span<const VkFormat>(&kSceneFormat, 1));
+    zone_fog_up_pipeline_ = fullscreen_pipeline(device_, pipeline_cache_, zone_fog_up_layout_, fvs, fog_up,
+                                                std::span<const VkFormat>(&kSceneFormat, 1), false, &over);
     vkDestroyShaderModule(device_, fvs, nullptr);
     vkDestroyShaderModule(device_, fog, nullptr);
+    vkDestroyShaderModule(device_, fog_up, nullptr);
 }
 
 void VkContext::write_post_descriptors() {
@@ -1417,6 +1437,10 @@ void VkContext::write_post_descriptors() {
     for (std::uint32_t i = 0; i < kBloomLevels; ++i)
         writes.push_back({bloom_sets_[i + 1], 0, {post_linear_sampler_, bloom_[i].view, kRead}});
     if (zone_fog_set_) writes.push_back({zone_fog_set_, 0, {post_sampler_, depth.view, kRead}});
+    if (zone_fog_up_set_ && fog_half_.view) {
+        writes.push_back({zone_fog_up_set_, 0, {post_sampler_, depth.view, kRead}});
+        writes.push_back({zone_fog_up_set_, 1, {post_sampler_, fog_half_.view, kRead}});
+    }
     // Every set of the post set's layout: the object motion and the reactive mask (the AO image without them).
     const VkImageView object_motion = object_motion_.view ? object_motion_.view : ao_.view;
     const VkImageView reactive = reactive_.view ? reactive_.view : ao_.view;
@@ -1512,26 +1536,28 @@ void VkContext::set_zone_fog_field(const ZoneFogField& field) {
 void VkContext::draw_zone_fog(const FrameInfo& frame, const AoView& view, float depth_x, float depth_y) {
     const ZoneFogView& fog = *zone_fog_view_;
     VkCommandBuffer cmd = frame.cmd;
-    // The resolve (or the scene's own drawing) wrote the colour; the fog blends over it.
-    image_barrier(cmd, scene_resolved_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                  VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-    VkRenderingAttachmentInfo target{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-    target.imageView = scene_resolved_.view;
-    target.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    target.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-    target.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
-    ri.renderArea = {{0, 0}, frame.extent};
-    ri.layerCount = 1;
-    ri.colorAttachmentCount = 1;
-    ri.pColorAttachments = &target;
-    vkCmdBeginRendering(cmd, &ri);
-    VkViewport vp{0.0f, 0.0f, static_cast<float>(frame.extent.width), static_cast<float>(frame.extent.height), 0.0f, 1.0f};
-    VkRect2D scissor{{0, 0}, frame.extent};
-    vkCmdSetViewport(cmd, 0, 1, &vp);
-    vkCmdSetScissor(cmd, 0, 1, &scissor);
+    // The march, at half the scene's size: every texel written (the last frame's upsample read it).
+    image_barrier(cmd, fog_half_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                  VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    auto begin = [&](VkImageView target_view, VkAttachmentLoadOp load, VkExtent2D extent) {
+        VkRenderingAttachmentInfo target{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        target.imageView = target_view;
+        target.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        target.loadOp = load;
+        target.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+        ri.renderArea = {{0, 0}, extent};
+        ri.layerCount = 1;
+        ri.colorAttachmentCount = 1;
+        ri.pColorAttachments = &target;
+        vkCmdBeginRendering(cmd, &ri);
+        VkViewport vp{0.0f, 0.0f, static_cast<float>(extent.width), static_cast<float>(extent.height), 0.0f, 1.0f};
+        VkRect2D scissor{{0, 0}, extent};
+        vkCmdSetViewport(cmd, 0, 1, &vp);
+        vkCmdSetScissor(cmd, 0, 1, &scissor);
+    };
+    begin(fog_half_.view, VK_ATTACHMENT_LOAD_OP_DONT_CARE, fog_half_extent_);
     ZoneFogPush push;
     push.right = glm::vec4(fog.right * view.tan_half_x, depth_x);
     push.up = glm::vec4(fog.up * view.tan_half_y, depth_y);
@@ -1547,11 +1573,35 @@ void VkContext::draw_zone_fog(const FrameInfo& frame, const AoView& view, float 
     vkCmdPushConstants(cmd, zone_fog_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
     vkCmdDraw(cmd, 3, 1, 0, 0);
     vkCmdEndRendering(cmd);
+    gpu_mark(frame, "zone fog (half size)");
+
+    // Over the scene: the resolve (or the scene's own drawing) wrote its colour; the upsample blends over it.
+    image_barrier(cmd, fog_half_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                  VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    image_barrier(cmd, scene_resolved_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    begin(scene_resolved_.view, VK_ATTACHMENT_LOAD_OP_LOAD, frame.extent);
+    const glm::vec4 depth_terms(depth_x, depth_y, 0.0f, 0.0f);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, zone_fog_up_pipeline_);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, zone_fog_up_layout_, 0, 1, &zone_fog_up_set_, 0,
+                            nullptr);
+    vkCmdPushConstants(cmd, zone_fog_up_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(depth_terms), &depth_terms);
+    vkCmdDraw(cmd, 3, 1, 0, 0);
+    vkCmdEndRendering(cmd);
 }
 
 void VkContext::destroy_post_pipeline() {
     if (zone_fog_pipeline_) vkDestroyPipeline(device_, zone_fog_pipeline_, nullptr);
     if (zone_fog_layout_) vkDestroyPipelineLayout(device_, zone_fog_layout_, nullptr);
+    if (zone_fog_up_pipeline_) vkDestroyPipeline(device_, zone_fog_up_pipeline_, nullptr);
+    if (zone_fog_up_layout_) vkDestroyPipelineLayout(device_, zone_fog_up_layout_, nullptr);
+    zone_fog_up_pipeline_ = VK_NULL_HANDLE;
+    zone_fog_up_layout_ = VK_NULL_HANDLE;
+    zone_fog_up_set_ = VK_NULL_HANDLE; // freed with the pool
     if (zone_fog_pool_) vkDestroyDescriptorPool(device_, zone_fog_pool_, nullptr); // its sets with it
     if (zone_fog_set_layout_) vkDestroyDescriptorSetLayout(device_, zone_fog_set_layout_, nullptr);
     zone_fog_texture_.destroy(device_, allocator_);
@@ -2258,7 +2308,8 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
     ao_view_.reset();
     const std::optional<SunShafts> shafts = shafts_;
     shafts_.reset();
-    const bool zone_fog = taken && zone_fog_view_ && zone_fog_set_ && zone_fog_pipeline_;
+    const bool zone_fog =
+        taken && zone_fog_view_ && zone_fog_set_ && zone_fog_pipeline_ && zone_fog_up_pipeline_ && fog_half_.image;
     const std::optional<glm::vec4> mood = mood_;
     mood_.reset();
     const auto zone_effects = std::exchange(zone_post_effects_, glm::uvec4(0));
@@ -2306,7 +2357,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
     // The fog past the zone's edge, over the scene before anything reads it (render/zone_fog.h).
     if (zone_fog) {
         draw_zone_fog(frame, *taken, depth_x, depth_y);
-        gpu_mark(frame, "zone fog");
+        gpu_mark(frame, "zone fog (over the scene)");
     }
     zone_fog_view_.reset();
     image_barrier(cmd, ao_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,

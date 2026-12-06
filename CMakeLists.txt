@@ -929,6 +929,7 @@ hailstone_add_shaders(hailstone_shaders
   shaders/zone.vert
   shaders/zone.frag
   shaders/zone_fog.frag
+  shaders/zone_fog_up.frag
   shaders/zone_depth.frag
   shaders/spawn.vert
   shaders/spawn.frag
