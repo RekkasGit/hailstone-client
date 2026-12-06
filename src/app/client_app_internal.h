@@ -10,6 +10,8 @@
 #include "app/frame_pace.h"
 #include "app/config_save_debounce.h"
 #include "app/debug_hide.h"
+#include "app/debug_m2_creature.h"
+#include "app/debug_m2_item.h"
 #include "app/device_loss.h"
 #include "app/hud_refresh.h"
 #include "platform/process.h"
@@ -69,7 +71,9 @@
 #include "core/character_import_source.h"
 #include "game/character_import.h"
 
+#include "assets/actor_model_hooks.h"
 #include "assets/character.h"
+#include "assets/item_model_hooks.h"
 #include "assets/sky.h"
 #include "assets/texture_overrides.h"
 #include "assets/zone.h"
@@ -173,6 +177,7 @@
 #include "audio/audio_system.h"
 #include "audio/listener.h"
 #include "game/server_ext.h"
+#include "game/spawn_heights.h"
 #include "game/tracking.h"
 #include "ui/dev_screens.h"
 #include "ui/lua/lua_host.h"
@@ -766,6 +771,134 @@ public:
             for (const auto& line : run_debug_hide(hidden_objects_, args, present)) {
                 log::info("/debug_hide: {}", line);
                 conn_->ui_message(line);
+            }
+        });
+        // /debug_m2_creature_change: the target (else yourself) drawn as an M2 creature, a CreatureDisplayInfo row at a
+        // scale, to try one before writing it in m2/eq_race_model_overrides.txt (app/debug_m2_creature.h).
+        automation_->hooks().add_command(
+            plugin::Hooks::kClient, "/debug_m2_creature_change", [this](std::string_view args) {
+            if (!conn_) return;
+            constexpr std::string_view kPrefix = "[debug_m2_creature_change] ";
+            std::string error;
+            const auto change = parse_creature_change(args, &error);
+            if (!change) return conn_->ui_message(std::string(kPrefix) + error);
+            const auto& w = conn_->world();
+            const std::uint32_t id = w.target_id ? w.target_id : w.player_id;
+            const auto it = w.spawns.find(id);
+            if (it == w.spawns.end() || !actor_renderer_) return conn_->ui_message(std::string(kPrefix) + "no target");
+            const game::Spawn& s = it->second;
+            if (change->show) {
+                // The block that draws it as it is drawn now: its look, scale and grips (a change or grip tried, or
+                // the race's own block).
+                const auto model = actor_renderer_->model_for(s);
+                const auto lines = model ? race_block_lines(s.race, s.appearance.texture, *model)
+                                         : std::vector<std::string>{};
+                if (lines.empty())
+                    return conn_->ui_message(std::format("{}{} (race {}) is not drawn as an M2 creature; "
+                                                         "/debug_m2_creature_change <creaturedisplay> [scale] "
+                                                         "tries one",
+                                                         kPrefix, s.name, s.race));
+                conn_->ui_message(std::format("{}{}: for m2/eq_race_model_overrides.txt (the race's block's "
+                                              "other keys, such as its animations, as they are):",
+                                              kPrefix, s.name));
+                for (const std::string& line : lines) {
+                    log::info("/debug_m2_creature_change: {}: {}", s.name, line);
+                    conn_->ui_message(std::string(kPrefix) + line);
+                }
+                return;
+            }
+            if (change->off) {
+                actor_renderer_->set_spawn_model(id, nullptr);
+                return conn_->ui_message(std::format("{}{}: drawn as its own model again", kPrefix, s.name));
+            }
+            // The EQ model's code, whose ROffset lowers the M2's feet to the ground (an EQG model's rule).
+            const std::string_view eq_code = game::height_model_code(s.race, s.gender);
+            auto model = assets::find_extra_actor_look(change->display, change->scale, s.race, eq_code, &error);
+            if (!model)
+                return conn_->ui_message(std::format("{}{}: no model for creaturedisplay {}: {}", kPrefix, s.name,
+                                                     change->display, error));
+            const std::size_t clips = model->clips.size() - (model->clips.contains("") ? 1 : 0);
+            log::info("/debug_m2_creature_change: {} (race {}) as creaturedisplay {} at scale {} ({}, {} clips)",
+                      s.name, s.race, change->display, change->scale, model->source, clips);
+            actor_renderer_->set_spawn_model(id, std::move(model));
+            conn_->ui_message(std::format("{}{} (race {}): creaturedisplay {} at scale {}, {} clips; "
+                                          "/debug_m2_creature_change off puts its own back",
+                                          kPrefix, s.name, s.race, change->display, change->scale, clips));
+        });
+        // /debug_m2_creature_grip: how EQ's items sit in the target's (else your own) hands, when it is drawn as an M2
+        // creature, to try a grip before writing it in its race's block (app/debug_m2_creature.h).
+        automation_->hooks().add_command(
+            plugin::Hooks::kClient, "/debug_m2_creature_grip", [this](std::string_view args) {
+            if (!conn_) return;
+            constexpr std::string_view kPrefix = "[debug_m2_creature_grip] ";
+            std::string error;
+            const auto change = parse_creature_grip(args, &error);
+            if (!change) return conn_->ui_message(std::string(kPrefix) + error);
+            const auto& w = conn_->world();
+            const std::uint32_t id = w.target_id ? w.target_id : w.player_id;
+            const auto it = w.spawns.find(id);
+            if (it == w.spawns.end() || !actor_renderer_) return conn_->ui_message(std::string(kPrefix) + "no target");
+            const game::Spawn& s = it->second;
+            const auto model = actor_renderer_->model_for(s);
+            if (!model || std::all_of(model->grip_bones.begin(), model->grip_bones.end(),
+                                      [](std::int32_t b) { return b < 0; }))
+                return conn_->ui_message(
+                    std::format("{}{}: not drawn as an M2 creature with hand points", kPrefix, s.name));
+            assets::HandGrips grips = model->grips;
+            if (change->none) grips = {};
+            for (std::size_t i = 0; i < grips.size(); ++i)
+                if (change->points[i]) grips[i] = change->grip;
+            if (!change->show)
+                actor_renderer_->set_spawn_model(
+                    id, std::make_shared<const assets::CharacterModel>(assets::with_grips(*model, grips)));
+            for (const std::string& line : grip_lines(grips)) {
+                log::info("/debug_m2_creature_grip: {}: {}", s.name, line);
+                conn_->ui_message(std::format("{}{}: {}", kPrefix, s.name, line));
+            }
+        });
+        // /debug_m2_item_change: an item model number drawn as an M2 look on every spawn holding it, to try one before
+        // writing it in m2/eq_item_model_overrides.txt (app/debug_m2_item.h).
+        automation_->hooks().add_command(
+            plugin::Hooks::kClient, "/debug_m2_item_change", [this](std::string_view args) {
+            if (!conn_) return;
+            constexpr std::string_view kPrefix = "[debug_m2_item_change] ";
+            std::string error;
+            const auto change = parse_item_change(args, &error);
+            if (!change) return conn_->ui_message(std::string(kPrefix) + error);
+            if (!actor_renderer_) return;
+            if (change->which == ItemChange::Which::All) {
+                actor_renderer_->clear_item_swaps();
+                return conn_->ui_message(std::string(kPrefix) + "every item drawn as its own again");
+            }
+            std::uint32_t number = change->number;
+            if (change->which != ItemChange::Which::Number) {
+                // What the target (else you) holds in that hand.
+                const auto& w = conn_->world();
+                const std::uint32_t id = w.target_id ? w.target_id : w.player_id;
+                const auto it = w.spawns.find(id);
+                if (it == w.spawns.end()) return conn_->ui_message(std::string(kPrefix) + "no target");
+                const bool primary = change->which == ItemChange::Which::Primary;
+                number = it->second.appearance.material[primary ? 7 : 8];
+                if (number == 0)
+                    return conn_->ui_message(std::format("{}{} holds nothing in its {} hand", kPrefix,
+                                                         it->second.name, primary ? "primary" : "secondary"));
+            }
+            if (change->off) {
+                actor_renderer_->set_item_swap(number, 0);
+                return conn_->ui_message(std::format("{}IT{} drawn as its own again", kPrefix, number));
+            }
+            const std::uint32_t look = assets::try_extra_item_look(change->keys, &error);
+            if (!look) return conn_->ui_message(std::format("{}IT{}: {}", kPrefix, number, error));
+            actor_renderer_->set_item_swap(number, look);
+            log::info("/debug_m2_item_change: IT{} drawn as tried look {}: {}", number, look, change->keys);
+            conn_->ui_message(std::format("{}IT{} drawn as the look below on every spawn holding it; "
+                                          "/debug_m2_item_change {} off puts it back. Its block:",
+                                          kPrefix, number, number));
+            conn_->ui_message(std::format("{}[model {}]", kPrefix, number));
+            for (std::size_t at = 0; at < change->keys.size();) {
+                const std::size_t end = std::min(change->keys.find('\n', at), change->keys.size());
+                if (end > at) conn_->ui_message(std::string(kPrefix) + change->keys.substr(at, end - at));
+                at = end + 1;
             }
         });
         // /debug_hudstats: the HUD's last seconds (docs/dev-ui.md "Kept windows"), in chat and the log: how often it was

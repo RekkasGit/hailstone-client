@@ -42,15 +42,19 @@ constexpr std::uint32_t kActorSurfaceAlphaAdd = 512; // added scaled by its alph
 constexpr std::uint32_t kActorSurfaceLava2 = 1024;
 
 // An animated part's record for this frame: `animation` sampled at `time_ms` into `surface`.
+// An animated part's colour and alpha, and its texture coordinates' transform.
+inline void set_actor_surface_look(ActorSurface& surface, const glm::vec4& color, const glm::mat3& uv) {
+    surface.tint = color;
+    // glm::vec2(uv * glm::vec3(u, v, 1)): its rows.
+    surface.uv_u = glm::vec4(uv[0][0], uv[1][0], uv[2][0], 0.0f);
+    surface.uv_v = glm::vec4(uv[0][1], uv[1][1], uv[2][1], 0.0f);
+}
 inline void animate_actor_surface(ActorSurface& surface, const assets::MaterialAnimation& animation,
                                   std::uint64_t time_ms) {
     glm::vec4 color(1.0f);
     glm::mat3 uv(1.0f);
     animation.sample(time_ms, color, uv);
-    surface.tint = color;
-    // glm::vec2(uv * glm::vec3(u, v, 1)): its rows.
-    surface.uv_u = glm::vec4(uv[0][0], uv[1][0], uv[2][0], 0.0f);
-    surface.uv_v = glm::vec4(uv[0][1], uv[1][1], uv[2][1], 0.0f);
+    set_actor_surface_look(surface, color, uv);
 }
 
 // Both lava classes use the secondary diffuse slot and retain the alpha in their primary texture.
@@ -62,6 +66,13 @@ inline bool actor_lava_surface(assets::EqgShader shader) {
 inline bool actor_takes_coverage(const assets::Material& m) {
     return !m.effect.coverage_map.empty() && !actor_lava_surface(m.eqg_shader);
 }
+// An animated part (an M2 batch) whose alpha is under this is not drawn this frame, in any pass: CM2Scene::Animate
+// @0x00821A20 skips such a batch.
+constexpr float kActorSurfaceUnseenAlpha = 0.0001f;
+// An animated opaque part whose alpha is under this is drawn blended, in the blended pass: CM2Scene::Animate puts a
+// batch below it with the transparent ones, and their passes blend an opaque material by its alpha (s_blendModes).
+constexpr float kActorSurfaceFadedAlpha = 0.99999f;
+
 // Table entries per frame in flight (48 bytes each, host-visible: 192 KiB). A drawn look with any surface takes one
 // entry per part, so this holds dozens of distinct armored looks a frame; past it a look keeps plain lighting.
 constexpr std::uint32_t kMaxActorSurfaces = 4096;

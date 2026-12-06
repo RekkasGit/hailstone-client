@@ -178,7 +178,10 @@ void main() {
     float test_alpha = pc.fog.z > 0.0
         ? tex.a * (1.0 + max(textureQueryLod(textures[colour_slot], v_uv).x, 0.0) * 0.25)
         : tex.a;
-    if (!alpha_test(test_alpha, pc.fog.z, pc.fog.w, out_alpha)) discard;
+    // An M2 batch's alpha key is times its alpha (CM2SceneRender::SetupMaterial @0x0081FE90), so a cut-out keeps its
+    // shape as it fades.
+    float alpha_ref = animated ? pc.fog.z * surface.tint.a : pc.fog.z;
+    if (!alpha_test(test_alpha, alpha_ref, pc.fog.w, out_alpha)) discard;
 #ifdef HAILSTONE_PREVIEW
     // Alpha-to-coverage accepts some samples; their stored alpha must be 1 so resolving does not square coverage.
     // This separate shader variant never combines SampleMask with fixed-function alpha-to-coverage.
