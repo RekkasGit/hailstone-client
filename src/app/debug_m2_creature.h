@@ -7,11 +7,24 @@
 //
 //   /debug_m2_creature_change <creaturedisplay> [scale]   draw it as that row, at that scale (1 when not given)
 //   /debug_m2_creature_change off                         draw it as its own model again
+//
+// /debug_m2_creature_grip: how EQ's items sit in the target's (else your own) hands, when it is drawn as an M2
+// creature (assets::HandGrip), to try a grip before putting it in the race's block (docs/m2-models.md "Grips"); the
+// same as /debug_m2_creature_change in what it saves (nothing) and how long it lasts.
+//
+//   /debug_m2_creature_grip                                   its grips, as the race's block's lines
+//   /debug_m2_creature_grip <right|left|shield|all> <turn> <tilt> <roll> [<x> <y> <z>]
+//                                                             that point's grip (all: the three)
+//   /debug_m2_creature_grip none                              no grips
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
+
+#include "assets/character.h"
 
 namespace hailstone::app {
 
@@ -23,5 +36,17 @@ struct CreatureChange {
 
 // The command's arguments, or nullopt with the reason in `error` (usage when nothing is given).
 std::optional<CreatureChange> parse_creature_change(std::string_view args, std::string* error = nullptr);
+
+struct CreatureGripChange {
+    bool show = false;              // nothing given: show the grips
+    bool none = false;              // no grips
+    std::array<bool, 3> points{};   // the points set (assets::kGripRight, kGripLeft, kGripShield)
+    assets::HandGrip grip;
+};
+// /debug_m2_creature_grip's arguments, or nullopt with the reason in `error`.
+std::optional<CreatureGripChange> parse_creature_grip(std::string_view args, std::string* error = nullptr);
+// The race block's lines for `grips` ("grip_right = 0 90 0", the offset only when not 0), one a point; "no grips"
+// alone for none.
+std::vector<std::string> grip_lines(const assets::HandGrips& grips);
 
 } // namespace hailstone::app

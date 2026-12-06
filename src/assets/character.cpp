@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <set>
 #include <sstream>
@@ -55,6 +56,48 @@ std::optional<SequenceBlend> clip_blend_from(const AnimationClip* previous, floa
     if (!previous || previous->source_sequence < 0 || !(weight < 1.0f)) return std::nullopt;
     return SequenceBlend{static_cast<std::size_t>(previous->source_sequence),
                          clip_source_time_ms(*previous, seconds, loop), 1.0f - std::max(0.0f, weight)};
+}
+
+BonePose hand_grip_pose(const glm::vec3& at, const HandGrip& grip) {
+    BonePose p;
+    p.translation = at + grip.offset;
+    p.rotation = glm::angleAxis(glm::radians(grip.turn), glm::vec3(0, 0, 1)) *
+                 glm::angleAxis(glm::radians(grip.tilt), glm::vec3(0, 1, 0)) *
+                 glm::angleAxis(glm::radians(grip.roll), glm::vec3(1, 0, 0));
+    return p;
+}
+
+std::string hand_grips_code(const HandGrips& grips) {
+    if (grips == HandGrips{}) return {};
+    // The grips' numbers as text, hashed (FNV-1a): the same grips give the same code on every run.
+    std::string text;
+    for (const HandGrip& g : grips)
+        for (const float v : {g.turn, g.tilt, g.roll, g.offset.x, g.offset.y, g.offset.z}) {
+            char s[32];
+            std::snprintf(s, sizeof s, "%g;", static_cast<double>(v));
+            text += s;
+        }
+    std::uint32_t hash = 2166136261u;
+    for (const char ch : text) hash = (hash ^ static_cast<unsigned char>(ch)) * 16777619u;
+    return "G" + std::to_string(hash);
+}
+
+CharacterModel with_grips(const CharacterModel& model, const HandGrips& grips) {
+    CharacterModel m = model;
+    if (std::all_of(m.grip_bones.begin(), m.grip_bones.end(), [](std::int32_t b) { return b < 0; })) return m;
+    // Its code: the grip part swapped, so a mesh dressed for the old grips is not taken for it.
+    const std::string old = hand_grips_code(m.grips);
+    if (!old.empty() && m.code.ends_with(old)) m.code.resize(m.code.size() - old.size());
+    m.code += hand_grips_code(grips);
+    m.grips = grips;
+    for (std::size_t i = 0; i < grips.size(); ++i) {
+        if (m.grip_bones[i] < 0) continue;
+        const auto b = static_cast<std::size_t>(m.grip_bones[i]);
+        const BonePose pose = hand_grip_pose(m.grip_places[i], grips[i]);
+        for (auto& [code, clip] : m.clips)
+            if (b < clip.tracks.size()) clip.tracks[b] = AnimationTrack{pose};
+    }
+    return m;
 }
 
 std::uint64_t MeshSerial::next() noexcept {

@@ -1915,8 +1915,10 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
 - **EQ's items in an M2 creature's hands.** `player` (`assets/m2/m2_creatures.cpp`)
   - Unknown: how an EQ item, made for EQ's grip bones, should turn in an M2 hand (attachments 1, 2 and 0 have a place
     and no turn).
-  - Now: held in the model's own axes at the attachment.
-  - Settle: grip keys a race (`grip_turn`, `grip_tilt`, `grip_offset`), chosen by eye.
+  - Now: held in the model's own axes at the attachment, turned and moved by the race's grip keys
+    (docs/m2-models.md "Grips"), which a pack chooses by eye; none given, not turned.
+  - Settle: grips for common races in the docs' examples, once seen in game; a rule (a model's hand bone's axes, say)
+    if one turns up that fits most models.
 - **A new race on a server.** `player` (`game/race_models.h` rules_race, docs/m2-models.md "New races")
   - Unknown: whether every EQEmu path takes a race RoF2 has no row for (pets, `#race`, illusion spells; the spawn's
     `model` column and `#feature race` are checked), and what a stock RoF2 client names one (Hailstone: the pack's

@@ -272,6 +272,8 @@ texture1 = 161                # EQ body texture 1's look (texture0 to texture254
 scale = 1.0                   # over EQ's own size for the spawn (default 1)
 STDA = ReadyUnarmed           # which animation plays for an EQ animation: its tag or classic code (C05, P01 ...),
 C05 = Attack1H 1              #   an AnimationData name, and which of its variations (default 0)
+grip = 0 90 0                 # how EQ's items sit in its hands: turn, tilt, roll (degrees) [x y z] (below)
+grip_shield = 0 0 0 0 0.2 0   #   grip_right, grip_left, grip_shield: one point; grip: all three
 
 [race 12000]                  # a new race (below)
 like = 42
@@ -323,6 +325,18 @@ creaturedisplay = 1234
 - **Points.** EQ's held items go in the creature's hands (attachments 1 and 2; a shield at 0), its nameplate stands at
   attachment 18, and spell effects at its head (20), chest (34), feet (19), hands (21, 22) and mouth (17). A model
   without one of them uses EQ's rule for a model without the point.
+- **Grips.** An M2 attachment has a place and its bone's own axes; EQ's items are made for EQ's grip bones, so an EQ
+  sword in an M2 hand may point anywhere. The race's block turns each hand point (`assets::CreatureGrip`):
+  `grip_right`, `grip_left` and `grip_shield` (`grip` all three, a point's own key winning) take a turn, a tilt and a
+  roll in degrees, about the point's up (z), left (y) and forward (x) axes in that order (an item override's turn,
+  tilt and roll), and perhaps an offset `x y z` (forward, left, up in the point's frame, before the turns; EQ units
+  at the creature's size before EQ's own size for the spawn). None given: the attachment's own axes. There is no
+  rule to find the right turn (no reference client holds EQ's items): target a creature holding a weapon and try
+  turns of 90 with `/debug_m2_creature_grip right 0 90 0` (or `left`, `shield`, `all`; an offset after the roll;
+  `none` for no grips), which draws it in that grip at once (`assets::with_grips`); `/debug_m2_creature_grip` alone
+  prints its grips as the lines to paste into the race's block. The file itself is read when the pack is set (at
+  start, or when the pack is changed in the options). A creature with grips has a code of its own (`creature_code`'s
+  "G"), so its dressed meshes are not shared with the same look gripped otherwise.
 - **Particles and ribbons.** The creature's own emitters and ribbons (an elemental's flames, a wraith's smoke) run as a
   glow of its model (`app::ActorGlows`, `game::make_m2_spawn_effect`): each on its bone as the spawn is drawn, its
   tracks (rate, visibility, colour) on the M2 sequence the spawn's clip was made of, at the clip's time, so an emitter
@@ -375,6 +389,7 @@ creaturedisplay = 1234
 | GCST, GAPO; DCST; MCST | SpellCastOmni; SpellCastDirected; SpellCastArea |
 | Socials | EmoteBow, EmoteSalute, EmoteWave, EmoteYes, EmoteApplaud, EmotePoint, EmoteLaugh, EmoteCheer, EmoteNo, EmoteKneel, EmoteShy, EmoteCry, EmoteDance, EmoteBeg; the rest EmoteTalk |
 
+- **Trying a grip in game:** `/debug_m2_creature_grip` ("Grips" above).
 - **Trying a look in game:** target a spawn and `/debug_m2_creature_change <creaturedisplay> [scale]` (scale 1 when
   not given) draws it as that row at once, with its race block's animation choices; `off` puts its own model back. It
   lasts until the zone changes and is never saved: write what you like into the race's block.

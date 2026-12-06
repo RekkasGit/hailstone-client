@@ -347,11 +347,79 @@ TEST_CASE("M2 creatures: bones on a global sequence keep the scene's clock; bill
     for (std::size_t i = 0; i < a.size(); ++i) CHECK(a[i] == b[i]);
 }
 
+TEST_CASE("M2 creatures: EQ's items sit at the hand points in the race's grips") {
+    TestCreature c = test_creature();
+    CreatureConversion how;
+    how.code = "M2C13";
+    how.scale = 2.0f;
+    auto hand = [](const CharacterModel& m, std::string_view name) -> BonePose {
+        const auto it = std::find(m.bone_names.begin(), m.bone_names.end(), name);
+        REQUIRE(it != m.bone_names.end());
+        std::vector<BonePose> local;
+        m.sample_local(*m.clip(""), 0.0f, false, local);
+        return local[static_cast<std::size_t>(it - m.bone_names.begin())];
+    };
+    // Without a grip: the attachment's place (scaled), in its bone's own axes.
+    const CharacterModel plain = m2_creature_model(c.model, c.skin, test_animations(), how);
+    BonePose p = hand(plain, "ARMR_WEAP");
+    CHECK(glm::length(p.translation - glm::vec3(2, 0, 2)) < 1e-4f);
+    CHECK(std::abs(std::abs(glm::dot(p.rotation, glm::quat(1, 0, 0, 0))) - 1.0f) < 1e-4f);
+    // A quarter turn about the point's left axis (tilt), moved forward first.
+    how.grips[kGripRight] = CreatureGrip{0.0f, 90.0f, 0.0f, glm::vec3(0.5f, 0.0f, 0.0f)};
+    const CharacterModel gripped = m2_creature_model(c.model, c.skin, test_animations(), how);
+    p = hand(gripped, "ARMR_WEAP");
+    CHECK(glm::length(p.translation - glm::vec3(2.5f, 0, 2)) < 1e-4f);
+    // Its forward axis (x) now points down (-z), as glm::rotate's 90 degrees about y turns it.
+    CHECK(glm::length(p.rotation * glm::vec3(1, 0, 0) - glm::vec3(0, 0, -1)) < 1e-4f);
+    // Turned, then tilted, then rolled, as an item override's placement turns it (glm::rotate's, z then x here).
+    how.grips[kGripRight] = CreatureGrip{90.0f, 0.0f, 90.0f, glm::vec3(0.0f)};
+    p = hand(m2_creature_model(c.model, c.skin, test_animations(), how), "ARMR_WEAP");
+    const glm::mat3 expect = glm::mat3(glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(0, 0, 1)) *
+                                       glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(1, 0, 0)));
+    const glm::mat3 got = glm::mat3_cast(p.rotation);
+    for (int col = 0; col < 3; ++col) CHECK(glm::length(got[col] - expect[col]) < 1e-4f);
+
+    // Its hand points, as a model made without grips keeps them; another grip tried on it (/debug_m2_creature_grip):
+    // every clip's pose of the point, its grips and its code's grip part, the rest as it was.
+    CHECK(plain.grip_bones[kGripRight] >= 0);
+    CHECK(plain.grip_bones[kGripLeft] < 0); // the test creature has no attachment 2
+    CHECK(glm::length(plain.grip_places[kGripRight] - glm::vec3(2, 0, 2)) < 1e-4f);
+    HandGrips grips{};
+    grips[kGripRight] = HandGrip{0.0f, 90.0f, 0.0f, glm::vec3(0.5f, 0.0f, 0.0f)};
+    const CharacterModel regripped = with_grips(plain, grips);
+    CHECK(regripped.grips == grips);
+    CHECK(regripped.code == "M2C13" + hand_grips_code(grips));
+    for (const char* clip : {"", "P01", "L01"}) {
+        CAPTURE(clip);
+        std::vector<BonePose> local;
+        regripped.sample_local(*regripped.clip(clip), 0.2f, true, local);
+        const BonePose q = local[static_cast<std::size_t>(regripped.grip_bones[kGripRight])];
+        CHECK(glm::length(q.translation - glm::vec3(2.5f, 0, 2)) < 1e-4f);
+        CHECK(glm::length(q.rotation * glm::vec3(1, 0, 0) - glm::vec3(0, 0, -1)) < 1e-4f);
+    }
+    CHECK(regripped.vertices.size() == plain.vertices.size());
+    // Back to none: the code without its grip part, as made.
+    CHECK(with_grips(regripped, HandGrips{}).code == "M2C13");
+    // A model without hand points comes back as it was.
+    CharacterModel other;
+    other.code = "X";
+    CHECK(with_grips(other, grips).code == "X");
+}
+
 TEST_CASE("M2 creatures: a model's code differs by its scale, as its dressed meshes are cached by it") {
     CHECK(creature_code(16880, 1.0f) == "M2C16880");
     CHECK(creature_code(16880, 0.5f) == "M2C16880S0.5");
     CHECK(creature_code(16880, 2.0f) == "M2C16880S2");
     CHECK(creature_code(16880, 2.0f) != creature_code(16881, 2.0f));
+    // Grips other than none: a code of their own, the same for the same grips.
+    std::array<CreatureGrip, 3> grips{};
+    CHECK(creature_code(16880, 1.0f, grips) == "M2C16880");
+    grips[kGripRight].tilt = 90.0f;
+    const std::string gripped = creature_code(16880, 1.0f, grips);
+    CHECK(gripped.starts_with("M2C16880G"));
+    CHECK(creature_code(16880, 1.0f, grips) == gripped);
+    grips[kGripRight].tilt = -90.0f;
+    CHECK(creature_code(16880, 1.0f, grips) != gripped);
 }
 
 TEST_CASE("M2 creatures: a pack's animation choice, and a model with nothing drawn refused") {
@@ -600,6 +668,8 @@ scale = 1.5
 STDA = ReadyUnarmed
 C05 = Attack1H 2
 P01 = Stand
+grip_left = 0 0 180
+grip = 0 90 0 0.5 0 -1
 [race 12000]
 like = 42
 name = Dire Panther
@@ -619,6 +689,7 @@ creaturedisplay = 1
 [race 56]
 like = 100000
 C05 = Attack1H x
+grip = 90 0
 )",
                                                       &problems);
     REQUIRE(blocks.size() == 2);
@@ -631,7 +702,12 @@ C05 = Attack1H x
     CHECK(wolf.animations.at("SLPR").name == "Attack1H");
     CHECK(wolf.animations.at("SLPR").variation == 2);
     CHECK(wolf.animations.at("STND").name == "Stand");
+    // grip for the hands, the left one's own key over it, though given first.
+    CHECK(wolf.grips[kGripRight] == CreatureGrip{0.0f, 90.0f, 0.0f, glm::vec3(0.5f, 0.0f, -1.0f)});
+    CHECK(wolf.grips[kGripShield] == wolf.grips[kGripRight]);
+    CHECK(wolf.grips[kGripLeft] == CreatureGrip{0.0f, 0.0f, 180.0f, glm::vec3(0.0f)});
     const EqRaceModelOverride& panther = blocks[1];
+    CHECK(panther.grips == std::array<CreatureGrip, 3>{}); // none given
     CHECK(panther.like == 42u);
     CHECK(panther.name == "Dire Panther");
     CHECK(panther.name_plural == "Dire Panthers");
@@ -647,6 +723,7 @@ C05 = Attack1H x
     CHECK(said("[model 5] is not a block of this file"));
     CHECK(said("like: an EQ race"));
     CHECK(said("its variation"));
+    CHECK(said("grip: a turn, a tilt and a roll"));
     // The template's own blocks are commented out: it reads as no blocks, without a problem.
     problems.clear();
     CHECK(parse_eq_race_model_overrides(eq_race_model_overrides_template(), &problems).empty());

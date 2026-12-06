@@ -802,6 +802,37 @@ public:
                                           "/debug_m2_creature_change off puts its own back",
                                           kPrefix, s.name, s.race, change->display, change->scale, clips));
         });
+        // /debug_m2_creature_grip: how EQ's items sit in the target's (else your own) hands, when it is drawn as an M2
+        // creature, to try a grip before writing it in its race's block (app/debug_m2_creature.h).
+        automation_->hooks().add_command(
+            plugin::Hooks::kClient, "/debug_m2_creature_grip", [this](std::string_view args) {
+            if (!conn_) return;
+            constexpr std::string_view kPrefix = "[debug_m2_creature_grip] ";
+            std::string error;
+            const auto change = parse_creature_grip(args, &error);
+            if (!change) return conn_->ui_message(std::string(kPrefix) + error);
+            const auto& w = conn_->world();
+            const std::uint32_t id = w.target_id ? w.target_id : w.player_id;
+            const auto it = w.spawns.find(id);
+            if (it == w.spawns.end() || !actor_renderer_) return conn_->ui_message(std::string(kPrefix) + "no target");
+            const game::Spawn& s = it->second;
+            const auto model = actor_renderer_->model_for(s);
+            if (!model || std::all_of(model->grip_bones.begin(), model->grip_bones.end(),
+                                      [](std::int32_t b) { return b < 0; }))
+                return conn_->ui_message(
+                    std::format("{}{}: not drawn as an M2 creature with hand points", kPrefix, s.name));
+            assets::HandGrips grips = model->grips;
+            if (change->none) grips = {};
+            for (std::size_t i = 0; i < grips.size(); ++i)
+                if (change->points[i]) grips[i] = change->grip;
+            if (!change->show)
+                actor_renderer_->set_spawn_model(
+                    id, std::make_shared<const assets::CharacterModel>(assets::with_grips(*model, grips)));
+            for (const std::string& line : grip_lines(grips)) {
+                log::info("/debug_m2_creature_grip: {}: {}", s.name, line);
+                conn_->ui_message(std::format("{}{}: {}", kPrefix, s.name, line));
+            }
+        });
         // /debug_hudstats: the HUD's last seconds (docs/dev-ui.md "Kept windows"), in chat and the log: how often it was
         // drawn and why, the routine refreshes skipped, the windows drawn and kept per paint, the Lua windows drawn
         // every refresh with the call that makes them, and the other windows (the client's, plugins', scripts') drawn

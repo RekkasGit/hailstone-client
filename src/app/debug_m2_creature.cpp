@@ -2,6 +2,7 @@
 
 #include <charconv>
 #include <cmath>
+#include <format>
 #include <system_error>
 #include <vector>
 
@@ -26,7 +27,57 @@ std::vector<std::string_view> words_of(std::string_view s) {
     return out;
 }
 
+constexpr std::string_view kGripUsage = "usage: /debug_m2_creature_grip <right|left|shield|all> <turn> <tilt> <roll> "
+                                        "[<x> <y> <z>], /debug_m2_creature_grip none, or nothing to show its grips";
+
+bool number_of(std::string_view s, float& out) {
+    const auto [end, ec] = float_from_chars(s.data(), s.data() + s.size(), out);
+    return ec == std::errc{} && end == s.data() + s.size() && std::isfinite(out);
+}
+
 } // namespace
+
+std::optional<CreatureGripChange> parse_creature_grip(std::string_view args, std::string* error) {
+    auto fail = [&](std::string why) -> std::optional<CreatureGripChange> {
+        if (error) *error = std::move(why);
+        return std::nullopt;
+    };
+    const auto words = words_of(args);
+    CreatureGripChange c;
+    if (words.empty()) {
+        c.show = true;
+        return c;
+    }
+    if (words.size() == 1 && words[0] == "none") {
+        c.none = true;
+        return c;
+    }
+    if (words.size() != 4 && words.size() != 7) return fail(std::string(kGripUsage));
+    const std::string_view point = words[0];
+    if (point == "right") c.points[assets::kGripRight] = true;
+    else if (point == "left") c.points[assets::kGripLeft] = true;
+    else if (point == "shield") c.points[assets::kGripShield] = true;
+    else if (point == "all") c.points = {true, true, true};
+    else return fail("the point is right, left, shield or all");
+    float v[6] = {0, 0, 0, 0, 0, 0};
+    for (std::size_t i = 1; i < words.size(); ++i)
+        if (!number_of(words[i], v[i - 1])) return fail("a turn, a tilt and a roll in degrees, then perhaps x y z");
+    c.grip = assets::HandGrip{v[0], v[1], v[2], glm::vec3(v[3], v[4], v[5])};
+    return c;
+}
+
+std::vector<std::string> grip_lines(const assets::HandGrips& grips) {
+    if (grips == assets::HandGrips{}) return {"no grips"};
+    static constexpr const char* kKeys[] = {"grip_right", "grip_left", "grip_shield"};
+    std::vector<std::string> out;
+    for (std::size_t i = 0; i < grips.size(); ++i) {
+        const assets::HandGrip& g = grips[i];
+        std::string line = std::format("{} = {:g} {:g} {:g}", kKeys[i], g.turn, g.tilt, g.roll);
+        if (g.offset != glm::vec3(0.0f)) line += std::format(" {:g} {:g} {:g}", g.offset.x, g.offset.y, g.offset.z);
+        out.push_back(std::move(line));
+    }
+    return out;
+}
 
 std::optional<CreatureChange> parse_creature_change(std::string_view args, std::string* error) {
     auto fail = [&](std::string why) -> std::optional<CreatureChange> {

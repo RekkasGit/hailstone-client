@@ -905,7 +905,8 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] M2 creatures: their own particles and ribbons, on the spawn's bones and its clip's M2 sequence (docs/m2-models.md "Particles and ribbons").
 - [x] M2 creatures: walk and run at the spawn's speed over the sequence's `move_speed` (docs/m2-models.md "Walk and run speed").
 - [x] M2 creatures: global sequences on the scene's clock and billboard bones turned to the camera, after the clip (docs/m2-models.md "Global sequences and billboards").
-- [ ] M2 creatures: an attack over a run split at the spine, grip keys for EQ's items (docs/unknowns.md).
+- [x] M2 creatures: grip keys for EQ's items in a creature's hands, a race's block's `grip`, `grip_right`, `grip_left`, `grip_shield` (docs/m2-models.md "Grips").
+- [ ] M2 creatures: an attack over a run split at the spine (docs/unknowns.md).
 - [x] M2 creatures: a part's alpha following each spawn's own animation (docs/m2-models.md "Parts seen only in another animation"): surface records of its own for a spawn whose clip changes it; parts under the cut not drawn.
 - [x] M2 creatures: an opaque part fading drawn blended, an alpha key's cut times its alpha (docs/m2-models.md "Parts seen only in another animation").
 - [x] M2 creatures: a part's colour and texture motion follow each spawn's own clip, as its alpha does (docs/m2-models.md "Parts seen only in another animation").

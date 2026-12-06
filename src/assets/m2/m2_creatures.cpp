@@ -381,15 +381,36 @@ bool m2_locomotion_animation(std::uint32_t id) {
     }
 }
 
-std::string creature_code(std::int32_t display, float scale) {
+std::string creature_code(std::int32_t display, float scale, const std::array<CreatureGrip, 3>& grips) {
     std::string code = "M2C" + std::to_string(display);
     if (scale != 1.0f) {
         char s[32];
         std::snprintf(s, sizeof s, "S%g", static_cast<double>(scale));
         code += s;
     }
-    return code;
+    return code + hand_grips_code(grips);
 }
+
+namespace {
+
+// A grip key's value: a turn, a tilt and a roll in degrees, then perhaps an offset of three numbers.
+std::optional<CreatureGrip> parse_grip(std::string_view text) {
+    std::vector<float> numbers;
+    std::string_view rest = trim(text);
+    while (!rest.empty()) {
+        const auto end = std::min(rest.find_first_of(" \t"), rest.size());
+        const auto v = override_float(rest.substr(0, end));
+        if (!v) return std::nullopt;
+        numbers.push_back(*v);
+        rest = trim(rest.substr(end));
+    }
+    if (numbers.size() != 3 && numbers.size() != 6) return std::nullopt;
+    CreatureGrip g{numbers[0], numbers[1], numbers[2], glm::vec3(0.0f)};
+    if (numbers.size() == 6) g.offset = glm::vec3(numbers[3], numbers[4], numbers[5]);
+    return g;
+}
+
+} // namespace
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The conversion
@@ -518,9 +539,13 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
         if (!a || a->bone >= n) return -1;
         return add_bone(std::move(name), static_cast<std::int32_t>(a->bone), a->position);
     };
-    point_bone("ARMR_WEAP", 1);
-    point_bone("ARML_WEAP", 2);
-    point_bone("ARML_SHLD", 0);
+    // The hands, in their grips (hand_grip_pose, in the rest pose below).
+    const std::pair<const char*, std::uint32_t> hands[] = {{"ARMR_WEAP", 1}, {"ARML_WEAP", 2}, {"ARML_SHLD", 0}};
+    for (std::size_t i = 0; i < 3; ++i) {
+        m.grip_bones[i] = point_bone(hands[i].first, hands[i].second);
+        if (m.grip_bones[i] >= 0) m.grip_places[i] = extras.back().at * k;
+    }
+    m.grips = how.grips;
     m.name_bone = point_bone("HEAD_NAME", 18);
     const std::pair<const char*, std::uint32_t> spell_points[] = {
         {"SPELLPOINT_DEFAULT", 19}, {"SPELLPOINT_CHEST", 34}, {"SPELLPOINT_HEAD", 20},
@@ -578,6 +603,10 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
         p.translation = extras[e].at * k;
         rest.tracks[n + e] = AnimationTrack{p};
     }
+    for (std::size_t i = 0; i < 3; ++i)
+        if (m.grip_bones[i] >= 0)
+            rest.tracks[static_cast<std::size_t>(m.grip_bones[i])] =
+                AnimationTrack{hand_grip_pose(m.grip_places[i], m.grips[i])};
 
     // Each animated part's look (colour, alpha, texture transform) through the stand, its global sequences held: its
     // one look when it holds still, else nullopt (every other clip then plays the part's own, as the stand's keys and
@@ -756,6 +785,9 @@ std::vector<EqRaceModelOverride> parse_eq_race_model_overrides(std::string_view 
         }
         EqRaceModelOverride o;
         o.race = static_cast<std::uint32_t>(b.number);
+        // grip for every hand point, each point's own key over it whatever their order.
+        std::optional<CreatureGrip> all_grips;
+        std::array<std::optional<CreatureGrip>, 3> grips;
         for (const OverrideKey& k : b.keys) {
             auto bad = [&](const std::string& what) { problem(k.line, k.key + ": " + what); };
             if (k.key == "creaturedisplay") {
@@ -774,6 +806,11 @@ std::vector<EqRaceModelOverride> parse_eq_race_model_overrides(std::string_view 
                 const auto v = override_float(k.value);
                 if (v && *v > 0.0f) o.scale = *v;
                 else bad("a number above 0");
+            } else if (k.key == "grip" || k.key == "grip_right" || k.key == "grip_left" || k.key == "grip_shield") {
+                const auto g = parse_grip(k.value);
+                if (!g) bad("a turn, a tilt and a roll in degrees, and perhaps an offset (x y z)");
+                else if (k.key == "grip") all_grips = *g;
+                else grips[k.key == "grip_right" ? kGripRight : k.key == "grip_left" ? kGripLeft : kGripShield] = *g;
             } else if (k.key == "like") {
                 const auto v = override_number(k.value);
                 if (v && *v <= 65535) o.like = static_cast<std::uint32_t>(*v);
@@ -803,6 +840,8 @@ std::vector<EqRaceModelOverride> parse_eq_race_model_overrides(std::string_view 
                 problem(k.line, k.key + " is not a key of a [race n] block");
             }
         }
+        for (std::size_t i = 0; i < grips.size(); ++i)
+            o.grips[i] = grips[i] ? *grips[i] : all_grips.value_or(CreatureGrip{});
         if (!o.creaturedisplay && o.textures.empty() && !o.like) {
             problem(b.line, "[race " + std::to_string(o.race) + "] gives no creaturedisplay, texture<n> or like");
             continue;
@@ -824,6 +863,13 @@ std::string eq_race_model_overrides_template() {
 #   <EQ animation> = <name> [v] which animation of the model (an AnimationData name, and which of its variations)
 #                               plays for an EQ animation, by its tag (STND, WALK, NRUN, SLPR ...) or its classic
 #                               code (P01, L01, L02, C05 ...); the defaults are docs/m2-models.md's table
+#   grip_right = <turn> <tilt> <roll> [<x> <y> <z>]
+#                               how an EQ weapon sits in the right hand: degrees about the hand point's up, left and
+#                               forward axes (in that order, as an item's turn, tilt and roll), and moved x y z
+#                               first; grip_left and grip_shield the same for the left hand and a shield, and grip
+#                               all three (a point's own key wins). EQ's items are made for EQ's hands: try turns
+#                               of 90 on a creature holding a weapon with /debug_m2_creature_grip, which prints
+#                               the lines to put here
 #
 # A new race: a number RoF2's race table has no row for (10000 and up keeps clear of EQ's). The server sends it as
 # an NPC's `model` (or #feature race); it borrows an EQ race's rules:
@@ -836,6 +882,7 @@ std::string eq_race_model_overrides_template() {
 # creaturedisplay = 165       # a timber wolf
 # texture1 = 161              # a coyote for EQ texture 1
 # STDA = ReadyUnarmed
+# grip = 0 90 0               # weapons turned a quarter about the hands' left axis
 #
 # [race 12000]                  # a new race
 # like = 42
@@ -955,11 +1002,12 @@ std::shared_ptr<const CharacterModel> race_model_of(const RaceIndex& index, cons
             auto skin = model ? read_m2_skin(*skin_bytes, &why) : std::nullopt;
             if (model && skin) {
                 CreatureConversion how;
-                how.code = creature_code(display, o.scale);
+                how.code = creature_code(display, o.scale, o.grips);
                 how.scale = kM2ToEqScale * look->scale * o.scale;
                 how.geosets = look->geosets;
                 how.skins = look->skins;
                 how.animations = o.animations;
+                how.grips = o.grips;
                 const std::string name = look->model;
                 how.file = name;
                 how.read_anim = [&](const M2Sequence& s) { return archives->read(m2_anim_name(name, s)); };
