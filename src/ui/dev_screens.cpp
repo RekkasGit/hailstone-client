@@ -18,6 +18,7 @@
 #include "core/ascii_case.h"
 #include "core/character_copy.h"
 #include "core/config.h"
+#include "core/path_utf8.h"
 #include "core/ui_revision.h"
 #include "core/wipe.h"
 #include "game/chat_windows.h"
@@ -469,7 +470,9 @@ LoginAction addons_window(AddonsView& a, bool busy, bool* open) {
         if (!o.description.empty()) ImGui::TextWrapped("%s", o.description.c_str());
         if (o.autoload) ImGui::TextWrapped("Starts automatically when enabled. Manage it from My add-ons.");
         if (!o.installed_version.empty()) ImGui::Text("Installed now: %s", o.installed_version.c_str());
-        if (!o.needed_by.empty())
+        if (!o.needed_by.empty() && o.needed_by_server)
+            ImGui::TextDisabled("%s requires it to play there.", o.needed_by.c_str());
+        else if (!o.needed_by.empty())
             ImGui::TextDisabled("%s names it: install it only if you want it too.", o.needed_by.c_str());
         if (o.kind != "tool" && o.kind != "upscaler" && o.kind != "ui") {
             ImGui::TextUnformatted("It asks to:");
@@ -731,6 +734,84 @@ LoginAction about_corner(const LoginView& view) {
 
 } // namespace
 
+namespace {
+
+// Find servers (docs/server-index.md): the server index's servers, each with Add (or that it is added), its links
+// and its add-ons.
+LoginAction server_index_window(ServerIndexView& si, bool busy, bool* open) {
+    LoginAction action = LoginAction::None;
+    const float em = ImGui::GetFontSize();
+    ImGui::SetNextWindowSize(ImVec2(em * 32.0f, em * 28.0f), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("Find servers##hailstone", open)) {
+        ImGui::End();
+        return action;
+    }
+    auto choose = [&](const std::string& id, const std::string& arg, LoginAction act) {
+        si.choice = id;
+        si.choice_arg = arg;
+        action = act;
+    };
+    if (si.servers.empty()) {
+        ImGui::TextWrapped("%s", !si.available     ? si.why_off.c_str()
+                                 : si.fetching      ? "Fetching the list of servers..."
+                                 : !si.error.empty() ? si.error.c_str()
+                                                     : "No servers are listed yet.");
+    } else if (!si.error.empty()) {
+        ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.25f, 1.0f), "%s", si.error.c_str());
+    }
+    for (const auto& it : si.servers) {
+        ImGui::PushID(it.id.c_str());
+        ImGui::SeparatorText(it.name.c_str());
+        ImGui::TextDisabled("%s:%d", it.host.c_str(), it.port);
+        ImGui::TextWrapped("%s", it.description.c_str());
+        for (const auto& a : it.addons) {
+            const char* state = a.state == "installed" ? "installed" : a.state == "missing" ? "not installed"
+                                                                                           : "not in the add-on index";
+            ImGui::BulletText("%s %s (%s)", a.required ? "Requires" : "Recommends", a.name.c_str(), state);
+            if (a.state == "missing") {
+                ImGui::SameLine();
+                ImGui::PushID(a.name.c_str());
+                if (ImGui::SmallButton("Install")) choose(it.id, a.name, LoginAction::ServerIndexAddon);
+                ImGui::PopID();
+            }
+        }
+        ImGui::BeginDisabled(busy);
+        if (it.profile.empty()) {
+            const char* label = it.missing_required > 0 ? "Add and install add-ons" : "Add";
+            if (ImGui::Button(label)) choose(it.id, {}, LoginAction::ServerIndexAdd);
+        } else {
+            if (ImGui::Button("Pick")) choose(it.id, {}, LoginAction::ServerIndexAdd);
+            ImGui::SameLine();
+            ImGui::TextDisabled("In your servers");
+        }
+        ImGui::EndDisabled();
+        if (!it.discord.empty()) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Discord")) choose(it.id, "discord", LoginAction::ServerIndexOpen);
+        }
+        if (!it.website.empty()) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Website")) choose(it.id, "web", LoginAction::ServerIndexOpen);
+        }
+        if (it.moved) {
+            ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.25f, 1.0f), "This server moved to %s:%d.", it.host.c_str(), it.port);
+            ImGui::SameLine();
+            ImGui::BeginDisabled(busy);
+            if (ImGui::SmallButton("Use the new address")) choose(it.id, {}, LoginAction::ServerIndexMove);
+            ImGui::EndDisabled();
+        }
+        ImGui::PopID();
+    }
+    if (si.available && !si.fetching) {
+        ImGui::Spacing();
+        if (ImGui::SmallButton("Refresh the list")) action = LoginAction::ServerIndexRefresh;
+    }
+    ImGui::End();
+    return action;
+}
+
+} // namespace
+
 LoginAction login_screen(LoginView& view) {
     LoginAction action = LoginAction::None;
     center_next_window(33.0f);
@@ -794,7 +875,7 @@ LoginAction login_screen(LoginView& view) {
         // The saved servers: pick one, start a new one, or delete the picked one.
         label("Server");
         const ImGuiStyle& style = ImGui::GetStyle();
-        float buttons = buttons_width({"New", "Delete"}) + style.ItemSpacing.x;
+        float buttons = buttons_width({"New", "Delete", "Find..."}) + style.ItemSpacing.x * 2.0f;
         ImGui::SetNextItemWidth(field_w - buttons);
         std::string preview = picked ? view.profiles[static_cast<std::size_t>(view.selected)].name : "(new server)";
         if (ImGui::BeginCombo("##profile", preview.c_str())) {
@@ -813,6 +894,9 @@ LoginAction login_screen(LoginView& view) {
         ImGui::BeginDisabled(!picked);
         if (ImGui::Button("Delete")) ImGui::OpenPopup("Delete server?##hailstone");
         ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("Find...")) view.server_index.open = true;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pick a server from Hailstone's list of servers");
         if (ImGui::BeginPopupModal("Delete server?##hailstone", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
             ImGui::Text("Delete \"%s\"?", preview.c_str());
             ImGui::TextColored(kDimColor, "Its folder (the server's asset files, maps and characters' files) is moved to");
@@ -1140,6 +1224,10 @@ LoginAction login_screen(LoginView& view) {
 
     if (view.addons.open)
         if (LoginAction a = addons_window(view.addons, view.busy, &view.addons.open); a != LoginAction::None) action = a;
+    if (view.server_index.open)
+        if (LoginAction a = server_index_window(view.server_index, view.busy, &view.server_index.open);
+            a != LoginAction::None)
+            action = a;
     if (LoginAction a = about_corner(view); a != LoginAction::None) action = a;
 
     if (submit && ready && !view.busy) action = LoginAction::Submit;
@@ -1589,6 +1677,39 @@ std::optional<ServerProfile> store_login_settings(LoginView& view, Config& confi
     view.password = std::move(password);
     core::wipe(password);
     return p;
+}
+
+std::string add_login_profile(LoginView& view, Config& config, const ServerProfile& profile) {
+    if (view.transient) return "A test login cannot add servers.";
+    if (profile.id.empty() || profile.host.empty()) return "That server has no address.";
+    if (!save_profile(profile, view.servers_dir))
+        return "Could not save " + path_utf8(profile_ini(profile.id, view.servers_dir));
+    view.profiles = list_profiles(view.servers_dir);
+    const ServerProfile* saved = find_profile(view.profiles, profile.id);
+    if (!saved) return "Could not read " + path_utf8(profile_ini(profile.id, view.servers_dir)) + " back";
+    select_profile(view, static_cast<int>(saved - view.profiles.data()));
+    config.set("login.profile", profile.id);
+    return {};
+}
+
+std::string move_login_profile(LoginView& view, std::string_view id, std::string_view host, int port) {
+    if (view.transient) return "A test login has no saved servers.";
+    auto p = load_profile(id, view.servers_dir);
+    if (!p) return "That server is not saved any more.";
+    p->host = std::string(host);
+    p->port = std::clamp(port, 1, 65535);
+    if (!save_profile(*p, view.servers_dir)) return "Could not save " + path_utf8(profile_ini(id, view.servers_dir));
+    // The picked server's other fields stay as the player has them (edits not saved yet included).
+    const std::string picked = selected_profile_id(view);
+    view.profiles = list_profiles(view.servers_dir);
+    view.selected = -1;
+    if (const ServerProfile* again = find_profile(view.profiles, picked))
+        view.selected = static_cast<int>(again - view.profiles.data());
+    if (picked == id) {
+        view.host = p->host;
+        view.port = p->port;
+    }
+    return {};
 }
 
 bool delete_login_profile(LoginView& view, Config& config) {
