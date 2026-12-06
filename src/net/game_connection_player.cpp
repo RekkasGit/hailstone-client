@@ -928,7 +928,7 @@ bool GameConnection::bandolier_create(int index, const std::string& name) {
     set.name = name.substr(0, 31);
     for (std::size_t j = 0; j < 4; ++j) {
         if (const Item* it = inventory_.at(ItemSlot::possessions(game::kBandolierSlots[j])))
-            set.items[j] = {it->id, it->icon, it->name};
+            set.items[j] = {it->id, game::item_icon(*it), it->name};
         else
             set.items[j] = {0, 0xffffffffu, {}};
     }
@@ -1233,7 +1233,7 @@ bool GameConnection::potion_belt_set(int slot) {
     // EQEmu takes any item (Handle_OP_PotionBelt); the original's PotionBeltWnd check is not decoded. The item stays
     // on the cursor: the belt only names it.
     if (static_cast<std::size_t>(slot) >= profile_->potion_belt.size()) profile_->potion_belt.resize(kPotionBeltSlots);
-    profile_->potion_belt[static_cast<std::size_t>(slot)] = {held->name, held->id, held->icon};
+    profile_->potion_belt[static_cast<std::size_t>(slot)] = {held->name, held->id, game::item_icon(*held)};
     send_zone(encode_potion_belt(false, static_cast<std::uint32_t>(slot), held->id));
     return true;
 }

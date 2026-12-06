@@ -51,6 +51,7 @@
 #include "core/ini_file.h"
 #include "core/log.h"
 #include "core/saturate.h"
+#include "game/augments.h"
 #include "game/eq_names.h"
 #include "game/hot_button_state.h"
 #include "game/item_sort.h"
@@ -690,7 +691,7 @@ static int push_item_record(lua_State* L, const net::Item* item, int into) {
         lua_setfield(L, -2, k);
     };
     set_int("id", item->id);
-    set_int("icon", item->icon);
+    set_int("icon", game::item_icon(*item));
     set_int("count", item->stackable() ? item->stack_count : 1);
     set_int("charges", static_cast<std::int32_t>(item->charges));
     set_int("stackSize", item->max_stack);
@@ -2924,7 +2925,7 @@ int CursorAttachment(lua_State* L) {
     auto& m = Impl::of(L);
     m.note_replaced("CursorAttachment");
     const net::Item* held = m.host.conn && m.host.in_game ? m.host.conn->inventory().cursor() : nullptr;
-    auto icon = held && m.host.textures ? m.host.textures->item_icon(held->icon) : std::nullopt;
+    auto icon = held && m.host.textures ? m.host.textures->item_icon(game::item_icon(*held)) : std::nullopt;
     const game::HotButton* button = !held && m.host.in_game && m.host.cursor_button ? &*m.host.cursor_button : nullptr;
     // A spell from the book (type 1): AttachToCursor puts the book slot's icon in CA_Anim2, with no background.
     const game::SpellData* spell = nullptr;
