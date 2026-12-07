@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- **EQ → UI Managers → Nameplate Manager** in Modern configures built-in world nameplates. Preview 26 presets in one searchable gallery, customize each unit type, and compare a draft with the saved layout before applying. Spellwatch highlights observed casts, Aftermath labels corpses, and Crowd Control shows known marks and target effects. Warder Badge has a full-height mint pet badge, Iron Vanguard adds shield-framed NPC health, Beacon highlights group vitals, and Blackglass shows NPC casts and known aggro in a faceted frame.
+- New characters start with **Classic** nameplates. The manager reads previous Crest character settings automatically when the native profile is absent. Custom plates reuse their drawing and layout buffers to reduce per-frame work in crowded scenes.
 - A spawn that dies now plays its race's death sound, as RoF2 does: an NPC's as it falls, and the local player's beside the death music. A corpse that was already dead when first seen stays silent.
 - Ducking on foot lowers the first-person view, so you can get a better angle on ground items and low zone entrances.
 - Background mailbox refreshes update Mail quietly. Opening Mail and switching mailboxes still show the message count in chat.
