@@ -119,6 +119,11 @@ std::optional<std::vector<std::byte>> CascStorage::read(std::uint32_t id) const 
     return read_open(CASC_FILE_DATA_ID(id), CASC_OPEN_BY_FILEID, "file " + std::to_string(id));
 }
 
+std::optional<std::vector<std::byte>> CascStorage::read_zero_filling(std::uint32_t id) const {
+    return read_open(CASC_FILE_DATA_ID(id), CASC_OPEN_BY_FILEID | CASC_OVERCOME_ENCRYPTED,
+                     "file " + std::to_string(id));
+}
+
 bool CascStorage::has(std::uint32_t id) const {
     std::lock_guard lock(mutex_);
     FileHandle f;

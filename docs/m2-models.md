@@ -90,6 +90,32 @@ The tools take it too: `mpqdump`, `m2races`, `m2items` and `m2spells` take `--ca
 <name>`), and `mpqdump --casc <install> - model fileid\4036647.m2` reads from the install alone. `m2races --listfile`
 lists a folder's skin files the install holds as well as those of the archives.
 
+#### The install's own tables
+
+When the archive folder has no DBC table of a kind, the install's DB2 tables are read instead
+([formats/dbc.md](formats/dbc.md) "DB2 tables (WDC5)"), their columns named by WoWDBDefs' definitions, shipped in
+`m2/db2/dbdef/` beside the binary (CC BY-SA 4.0, read at run time; THIRD_PARTY.md). A newer build whose layouts the
+shipped files lack is named in the log ("a newer build than the definitions"); the tools take `--dbdef <folder>` for a
+newer WoWDBDefs `definitions` folder. An archive folder's DBC tables always win: the two are not mixed, as their row
+numbers are not the same.
+
+- **Creatures** (no `CreatureDisplayInfo.dbc` or `CreatureModelData.dbc`): a row's model and its skins by number
+  (`TextureVariationFileDataID`: `fileid\4036659.blp`), so retail rows name the skins a player race's own rows leave
+  out; its scale (the row's times the model's). Not its geosets (docs/unknowns.md). AnimationData is the archive
+  folder's alone: a DB2 one has no names, and EQ's animations are found by name, so with the install alone every EQ
+  animation plays EQ's own fallback.
+- **Items** (no `Item.dbc` or `ItemDisplayInfo.dbc`): an item's default appearance (ItemModifiedAppearance's
+  modifier 0, else the first by order), its display's first model and texture by number (ModelFileData,
+  TextureFileData), and its glows (ItemVisuals' models).
+- **Spells** (no `SpellVisual.dbc`): a spell's name and look (SpellName, SpellXSpellVisual's row of difficulty 0),
+  a look's precast, cast, impact, state and channel kits (SpellVisualEvent's start events 1, 3, 6, 7 and 11, found
+  by matching the 3.3.5 tables' slots, docs/unknowns.md), each kit's models (SpellVisualKitModelAttach,
+  SpellVisualEffectName) and its missile's model (SpellVisualMissile). Not yet its other events, nor any sound:
+  retail's are Ogg files, which the client does not play yet.
+
+`m2races`, `m2items` and `m2spells` with `--casc <install> -` list the install's own rows: a retail install's 121,990
+creature rows (9,508 models), 31,647 held items and 65,937 spell looks.
+
 ### Chunked models
 
 Newer models are of the chunked kind (versions 272 and 274, [formats/m2.md](formats/m2.md) "Chunked"). They name

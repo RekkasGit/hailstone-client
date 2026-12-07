@@ -267,7 +267,9 @@ std::optional<std::uint32_t> AnimationTable::id_of(std::string_view name) const 
     return it->second;
 }
 
-CreatureDbcTables CreatureDbcTables::read(const MpqArchiveSet& archives, std::vector<std::string>* problems) {
+CreatureDbcTables CreatureDbcTables::read(const MpqArchiveSet& archives, std::vector<std::string>* problems,
+                                          const std::filesystem::path& definitions) {
+    std::vector<std::string> dbc_problems; // the two looks' tables', kept when their DB2 pair is not there either
     auto table = [&](std::string_view name, std::uint32_t fields) -> std::optional<DbcTable> {
         const std::string file = "DBFilesClient\\" + std::string(name) + ".dbc";
         std::optional<std::vector<std::byte>> bytes;
@@ -295,7 +297,30 @@ CreatureDbcTables CreatureDbcTables::read(const MpqArchiveSet& archives, std::ve
         }
         return t;
     };
-    return from(table("CreatureDisplayInfo", 16), table("CreatureModelData", 28), table("AnimationData", 8));
+    auto animations = table("AnimationData", 8);
+    std::vector<std::string>* const all = problems;
+    problems = &dbc_problems;
+    auto displays = table("CreatureDisplayInfo", 16);
+    auto models = table("CreatureModelData", 28);
+    problems = all;
+    if (displays && models) return from(std::move(displays), std::move(models), std::move(animations));
+
+    // A CASC install's DB2 pair, its columns by name.
+    std::string why_displays, why_models;
+    auto displays2 = Db2NamedTable::read(archives, "CreatureDisplayInfo", definitions, &why_displays);
+    auto models2 = Db2NamedTable::read(archives, "CreatureModelData", definitions, &why_models);
+    CreatureDbcTables out = from(std::nullopt, std::nullopt, std::move(animations));
+    if (displays2 && models2) {
+        out.displays2_ = std::move(displays2);
+        out.models2_ = std::move(models2);
+        return out;
+    }
+    if (problems) {
+        problems->insert(problems->end(), dbc_problems.begin(), dbc_problems.end());
+        if (!displays2) problems->push_back(why_displays);
+        if (!models2) problems->push_back(why_models);
+    }
+    return out;
 }
 
 CreatureDbcTables CreatureDbcTables::from(std::optional<DbcTable> displays, std::optional<DbcTable> models,
@@ -307,7 +332,27 @@ CreatureDbcTables CreatureDbcTables::from(std::optional<DbcTable> displays, std:
     return out;
 }
 
+std::optional<CreatureLook> CreatureDbcTables::look_db2(std::int32_t display) const {
+    const auto row = displays2_->row_of(static_cast<std::uint32_t>(display));
+    if (!row) return std::nullopt;
+    const auto model_row = models2_->row_of(displays2_->u32(*row, displays2_->column("ModelID")));
+    if (!model_row) return std::nullopt;
+    const std::uint32_t file = models2_->u32(*model_row, models2_->column("FileDataID"));
+    if (file == 0) return std::nullopt;
+    CreatureLook look;
+    look.display = display;
+    look.model = file_id_name(file, "m2");
+    // A row names its skins by number, not by a name in the model's folder.
+    const Db2Column* skins = displays2_->column("TextureVariationFileDataID");
+    for (std::uint32_t i = 0; i < 3; ++i)
+        if (const std::uint32_t skin = displays2_->u32(*row, skins, i)) look.skins[i] = file_id_name(skin, "blp");
+    look.scale = table_scale(displays2_->f32(*row, displays2_->column("CreatureModelScale"))) *
+                 table_scale(models2_->f32(*model_row, models2_->column("ModelScale")));
+    return look;
+}
+
 std::optional<CreatureLook> CreatureDbcTables::look(std::int32_t display) const {
+    if (displays2_ && models2_) return look_db2(display);
     if (!displays_ || !models_) return std::nullopt;
     const auto row = displays_->row_of(display);
     if (!row) return std::nullopt;
@@ -331,9 +376,13 @@ std::optional<CreatureLook> CreatureDbcTables::look(std::int32_t display) const 
 
 std::vector<CreatureLook> CreatureDbcTables::looks() const {
     std::vector<CreatureLook> out;
-    if (!displays_) return out;
-    for (std::uint32_t r = 0; r < displays_->rows(); ++r)
-        if (auto l = look(displays_->i32(r, 0))) out.push_back(std::move(*l));
+    if (displays2_ && models2_) {
+        for (std::uint32_t r = 0; r < displays2_->rows(); ++r)
+            if (auto l = look_db2(static_cast<std::int32_t>(displays2_->id(r)))) out.push_back(std::move(*l));
+    } else if (displays_) {
+        for (std::uint32_t r = 0; r < displays_->rows(); ++r)
+            if (auto l = look(displays_->i32(r, 0))) out.push_back(std::move(*l));
+    }
     std::sort(out.begin(), out.end(),
               [](const CreatureLook& a, const CreatureLook& b) { return a.display < b.display; });
     return out;

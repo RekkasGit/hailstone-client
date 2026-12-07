@@ -38,6 +38,7 @@
 #include "core/byte_io.h"
 #include "core/log.h"
 #include "core/path_utf8.h"
+#include "dbc/db2_writer.h"
 #include "game/appearance.h"
 #include "game/m2_effects.h"
 #include "game/particles.h"
@@ -3777,6 +3778,29 @@ M2FuzzSeeds m2_fuzz_seeds() {
     t.fields = 3;
     t.rows = {{7, t.str("Spells\\Glow.mdx"), 0x3fc00000u}, {9, t.str("Other"), 0}};
     s.dbc = t.bytes();
+    {
+        std::vector<Db2TestField> f(5);
+        f[0] = {0, 32, 0};
+        f[1] = {32, 6, 5, 32, 6};
+        f[2] = {38, 2, 3, 38, 2, 0, {5, 6, 7}};
+        f[3] = {40, 1, 4, 40, 1, 2, {1, 2, 3, 4}};
+        f[4] = {41, 0, 2, 9, 0, 0, {}, {{2, 8}}};
+        Db2TestSection a, b;
+        for (std::uint32_t id : {1u, 2u}) {
+            std::vector<std::byte> rec(8);
+            put_bits(rec, 0, 32, id);
+            put_bits(rec, 32, 6, 61);
+            put_bits(rec, 38, 2, id);
+            put_bits(rec, 40, 1, 1);
+            a.records.insert(a.records.end(), rec.begin(), rec.end());
+        }
+        a.strings = {'a', '\0'};
+        b.records.resize(8);
+        put_bits(b.records, 0, 32, 3);
+        b.copies = {{4, 1}};
+        b.parents = {{90, 0}};
+        s.db2 = make_db2(8, 0, f, {a, b});
+    }
     return s;
 }
 

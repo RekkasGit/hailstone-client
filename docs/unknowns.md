@@ -1800,11 +1800,37 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - Now: the 16 bytes are not read; the gravity is its pull down alone (the direction's z times its strength); the
     first texture is drawn. A modified client's loader of these models does the same with gravity and textures.
   - Settle: emitters of the newer kind compared, side by side, with a viewer that draws them as their own client does.
+- **A CASC install's creature, item and spell looks from its DB2 tables.** `player` (`assets/m2/m2_creatures.cpp`
+  look_db2, `assets/m2/m2_models.cpp` entry_db2, `assets/m2/m2_spells.cpp` visual_db2; docs/m2-models.md "The
+  install's own tables")
+  - Found by matching (not documented for the current client): a spell look's SpellVisualEvent start events 1, 3,
+    6, 7 and 11 are its precast, cast, impact, state and channel kits. Of every stock 3.3.5 spell with a look, its
+    retail look's kits that share a model with a 3.3.5 slot's put 1 in the precast slot 5,639 times, 3 in the cast
+    slot 8,347, 6 in the impact slot 17,252, 7 in the state slot 4,930 and 11 in the channel slot 1,036, each far above
+    any other slot (a modified client's 3.3.5 tables give nearly the same).
+  - Unknown: the other start events (4 and 5, 8, 9 and 10, and rarer ones) and the TargetType values past 1 (the
+    caster): an impact's kit goes on the impact slot whatever its target; how the client chooses among a spell's
+    SpellXSpellVisual rows beyond the difficulty (priority, conditions) and among a missile set's rows; which of an
+    item's appearances and of a model or material resource's files the client draws; how a creature row's geosets
+    are given (CreatureGeosetDataID, CreatureDisplayInfoGeosetData); what a kit model's own scale does with its
+    effect's.
+  - Now: a spell look gives its precast, cast, impact, state and channel kits' models and its missile's model, no
+    sounds (retail's are Ogg files, not played); a spell's row of difficulty 0, else its first; a missile set's
+    first row; an item's appearance of modifier 0, else the first by order, and each resource's first file; a
+    creature row with no geosets; a kit model's own scale left out (noted in spell_visuals.txt).
+  - Settle: the other events and target types from a source that documents them, or more spells' kits compared
+    with them; the geosets from rows whose models' parts are known.
 - **A chunked M2's bone files and names by listfile.** `player` (`assets/m2/m2.cpp`, docs/formats/m2.md "Chunked")
-  - Unknown: nothing about the format; not done yet. `BFID` names `.bone` files (none of them in the folder checked).
+  - Seen in a retail install: a player race's skeleton names them (`BFID` in the `.skel`, after `AFID`: the human
+    male's 2138400.skel names 22). A `.bone` file is a version (1), then `BIDA` (16-bit bone indices, 31 in
+    `humanmale_hd_03.bone`) and `BOMT` (that many 4x4 matrices). By the listfile's names they are per face (most of
+    its 3,470 are `character\<race>\<sex>\..._<n>.bone`). The centaurs' models and skeletons name none. A modified
+    client's loader does not read them.
+  - Unknown: which face option chooses which file, and how a matrix applies (replacing the bone's pose, or over it).
   - Now: `BFID` bone files are not read; a loose folder's files named by their path are found only for skins
     (`<name>00.skin`), not textures.
-  - Settle: a folder with `.bone` files, then a listfile for loose files named by path.
+  - Settle: with the character models: a face chosen in the reference data compared with its `.bone` file; then a
+    listfile for loose files named by path.
 - **How a shared skeleton merges its parent's.** `player` (`assets/m2/m2.cpp` merge_parent, docs/formats/m2.md
   "Shared skeletons")
   - Unknown: how the client merges a `.skel` file with its parent (`SKPD`): which sequence an inherited alias of a

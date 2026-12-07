@@ -47,6 +47,7 @@
 #include "wld_fixtures.h"
 #if defined(HAILSTONE_HAS_M2)
 #include "assets/blp/blp.h"
+#include "assets/dbc/db2.h"
 #include "assets/dbc/dbc.h"
 #include "assets/m2/m2.h"
 #include "assets/m2/m2_models.h"
@@ -928,6 +929,23 @@ TEST_CASE("fuzz: BLP textures and DBC tables (M2 models extension)") {
                 (void)t->f32(r, f);
                 (void)t->string(r, f);
             }
+        (void)t->row_of(7);
+    });
+    sweep("read_db2", {test::m2_fuzz_seeds().db2}, 20, 600, [](std::span<const std::byte> d) {
+        std::string err;
+        const auto t = read_db2(d, &err);
+        if (!t) return;
+        for (std::uint32_t r = 0; r < std::min<std::uint32_t>(t->rows(), 64) + 1; ++r) {
+            (void)t->id(r);
+            (void)t->parent(r);
+            for (std::uint32_t f = 0; f < std::min<std::uint32_t>(t->fields(), 64) + 1; ++f)
+                for (std::uint32_t e = 0; e < std::min<std::uint32_t>(t->elements(f), 8) + 1; ++e) {
+                    (void)t->u32(r, f, e);
+                    (void)t->u32(r, f, e, 8);
+                    (void)t->f32(r, f, e);
+                    (void)t->string(r, f, e);
+                }
+        }
         (void)t->row_of(7);
     });
 }

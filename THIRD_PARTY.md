@@ -1,9 +1,10 @@
 # Third-party code and references
 
 Hailstone itself is GPL-2.0-only (it includes MacroQuest code, below); its plugin SDK (`sdk/`) is MIT (NOTICE.md). Everything listed here keeps its own
-licence. All of it is compatible with GPL version 2 except MoltenVK and Material Icons (both Apache-2.0). Neither is
-compiled in: MoltenVK is a separate library shipped beside the macOS binary, and Material Icons a font file the client
-reads from `fonts/` at run time, each unchanged and with its licence.
+licence. All of it is compatible with GPL version 2 except MoltenVK and Material Icons (both Apache-2.0) and
+WoWDBDefs' table definitions (CC BY-SA 4.0). None of them is compiled in: MoltenVK is a separate library shipped
+beside the macOS binary, Material Icons a font file the client reads from `fonts/` at run time, and the table
+definitions data files it reads from `m2/db2/dbdef/` at run time, each unchanged and with its licence.
 
 ## Libraries
 
@@ -31,6 +32,7 @@ reads from `fonts/` at run time, each unchanged and with its licence.
 | Recast Navigation (github.com/recastnavigation/recastnavigation, tag v1.6.0) | zlib | navigation meshes and path queries (`src/nav`) |
 | cgltf (github.com/jkuhlmann/cgltf, v1.15) | MIT | binary glTF reading for replacement models (`src/assets/gltf_mesh.cpp`) |
 | bzip2 (sourceware.org/bzip2, 1.0.8) | bzip2 licence (BSD-style) | bzip2-compressed MPQ sectors (`src/assets/mpq/mpq.cpp`), with the M2 models extension only (`cmake/extensions/m2.cmake`) |
+| WoWDBDefs table definitions (github.com/wowdev/WoWDBDefs, commit 7f300e6: `definitions/<table>.dbd` for the tables read, and `manifest.json`), by the WoWDBDefs contributors | CC BY-SA 4.0 (`m2/db2/dbdef/LICENSE.md`) | `m2/db2/dbdef/`, unchanged and separately licensed data, not compiled in: read at run time for the columns of a CASC install's DB2 tables (`src/assets/dbc/db2_defs.cpp`), with the M2 models extension only |
 | CascLib (github.com/ladislav-zezula/CascLib, commit 6b889ec), copyright 2014 Ladislav Zezula | MIT | reading a local CASC install of the newer clients (`src/platform/casc_storage.cpp`), with the M2 models extension only (`cmake/extensions/m2.cmake`); local installs only |
 | bcdec (github.com/iOrange/bcdec, commit 80859ed) | MIT or Unlicense | BC7 block decoding for texture packs on devices without BC formats (`src/assets/texture.cpp`) |
 | AMD FidelityFX FSR 1 (`third_party/fsr1`: `ffx_a.h`, `ffx_fsr1.h` from github.com/GPUOpen-Effects/FidelityFX-FSR, commit a21ffb8) | MIT | the render scale's upscale and sharpening (`shaders/fsr_easu.frag`, `fsr_rcas.frag`) |

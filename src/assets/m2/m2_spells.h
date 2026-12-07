@@ -16,6 +16,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <optional>
 #include <string>
@@ -24,6 +25,7 @@
 
 #include <glm/glm.hpp>
 
+#include "assets/dbc/db2_defs.h"
 #include "assets/dbc/dbc.h"
 
 namespace hailstone::assets {
@@ -156,12 +158,18 @@ struct SpellDbcRow {
     std::array<std::int32_t, 2> visuals{}; // m_spellVisualID
 };
 
-// The archive folder's spell tables, read.
+// The archive folder's spell tables, read. When the folder has no SpellVisual.dbc, a CASC install's DB2 tables, their
+// columns from `definitions` (assets/dbc/db2_defs.h; docs/m2-models.md "A CASC install"): a spell's name (SpellName)
+// and look (SpellXSpellVisual), a look's kits by the event they start at (SpellVisualEvent: precast, cast, impact,
+// state and channel, matched against the 3.3.5 tables' slots) and its state kit and missile model (SpellVisual,
+// SpellVisualMissile), a kit's models (SpellVisualKitModelAttach, SpellVisualEffectName) by number. Not its sounds
+// (docs/unknowns.md "A CASC install's creature, item and spell looks").
 class SpellDbcTables {
 public:
     // Reads them from `archives` (Spell.dbc, a large table, only with `spells`); a table missing or damaged is named
     // in `problems`, and what needs it is not there.
-    static SpellDbcTables read(const MpqArchiveSet& archives, bool spells, std::vector<std::string>* problems = nullptr);
+    static SpellDbcTables read(const MpqArchiveSet& archives, bool spells, std::vector<std::string>* problems = nullptr,
+                               const std::filesystem::path& definitions = shipped_db2_definitions());
     // SpellVisual row `id`'s look, or nullopt when there is no such row.
     std::optional<SpellVisualLook> visual(std::int32_t id) const;
     // Spell.dbc row `spelldbc`'s m_spellVisualID[0], or 0.
@@ -173,7 +181,12 @@ private:
     SpellKitLook kit(std::int32_t id) const;
     std::string model_name(std::int32_t effect_name, float* scale) const;
     std::vector<SpellSoundFile> sound(std::int32_t id) const;
+    SpellKitLook kit_db2(std::int32_t id) const;
+    std::string model_name_db2(std::uint32_t effect_name, float* scale) const;
+    std::optional<SpellVisualLook> visual_db2(std::int32_t id) const;
     std::optional<DbcTable> spells_, visuals_, kits_, effect_names_, attaches_, sounds_;
+    // The DB2 tables, when SpellVisual.dbc is not there.
+    std::optional<Db2NamedTable> names2_, spell_visuals2_, visuals2_, events2_, effect_names2_, attaches2_, missiles2_;
     std::multimap<std::int32_t, std::uint32_t> attaches_by_kit_;
 };
 

@@ -1,4 +1,4 @@
-// m2items [--locale LOCALE] [--casc INSTALL [--casc-product NAME]] ARCHIVES OUT_FOLDER
+// m2items [--locale LOCALE] [--casc INSTALL [--casc-product NAME]] [--dbdef FOLDER] ARCHIVES OUT_FOLDER
 // Writes OUT_FOLDER/item_visuals.txt (docs/m2-models.md "Item models"): a [itemdbc <n>] block for each held item (a
 // weapon, a shield, an off-hand holdable) of the archive folder's Item.dbc, with the model, texture, kind and glows
 // the client would draw it with, and the attachment points its model has for them. ARCHIVES is an archive folder,
@@ -21,6 +21,7 @@
 #include "assets/item_model_hooks.h"
 #include "assets/m2/m2_models.h"
 #include "assets/m2/override_text.h"
+#include "assets/dbc/db2_defs.h"
 #include "assets/mpq/mpq_archive_set.h"
 #include "core/path_utf8.h"
 
@@ -31,6 +32,7 @@ namespace {
 
 int usage() {
     std::fprintf(stderr, "usage: m2items [--locale LOCALE] [--casc INSTALL [--casc-product NAME]]\n"
+                         "               [--dbdef FOLDER]\n"
                          "               ARCHIVES OUT_FOLDER\n");
     return 2;
 }
@@ -46,15 +48,21 @@ int main(int argc, char** argv) {
     std::vector<std::string_view> args(argv + 1, argv + argc);
     std::string locale;
     CascFolder casc;
-    while (args.size() >= 2 && (args[0] == "--locale" || args[0] == "--casc" || args[0] == "--casc-product")) {
+    std::filesystem::path dbdef = shipped_db2_definitions();
+    while (args.size() >= 2 && (args[0] == "--locale" || args[0] == "--casc" || args[0] == "--casc-product" ||
+                                args[0] == "--dbdef")) {
         if (args[0] == "--locale") locale = args[1];
+        else if (args[0] == "--dbdef")
+            dbdef = std::filesystem::path{std::u8string(args[1].begin(), args[1].end())};
         else if (args[0] == "--casc")
             casc.folder = std::filesystem::path{std::u8string(args[1].begin(), args[1].end())};
         else casc.product = args[1];
         args.erase(args.begin(), args.begin() + 2);
     }
     if (args.size() != 2) return usage();
-    const std::filesystem::path archives_path{std::u8string(args[0].begin(), args[0].end())};
+    // "-": no archive folder (with --casc, the install alone).
+    const std::filesystem::path archives_path{args[0] == "-" ? std::u8string()
+                                                             : std::u8string(args[0].begin(), args[0].end())};
     const std::filesystem::path out_folder{std::u8string(args[1].begin(), args[1].end())};
     try {
         const auto archives = MpqArchiveSet::open(archives_path, locale, casc);
@@ -65,7 +73,7 @@ int main(int argc, char** argv) {
             return 1;
         }
         std::vector<std::string> problems;
-        const ItemDbcTables tables = ItemDbcTables::read(*archives, &problems);
+        const ItemDbcTables tables = ItemDbcTables::read(*archives, &problems, dbdef);
         for (const std::string& p : problems) std::fprintf(stderr, "m2items: %s\n", p.c_str());
         std::vector<ItemDbcEntry> entries = tables.held_entries();
         read_attachment_points(*archives, entries);
@@ -96,8 +104,8 @@ int main(int argc, char** argv) {
                  "archive folder\"),\n"
                  "# written by m2items. mpq is a folder holding a Data folder of archives, or the archives themselves:\n"
                  "# absolute, or relative to the pack's folder.\n"
-                 "mpq = "
-              << path_utf8(std::filesystem::absolute(archives_path, ec)) << "\n"
+              << (archives_path.empty() ? std::string("# mpq = <folder>\n")
+                                        : "mpq = " + path_utf8(std::filesystem::absolute(archives_path, ec)) + "\n")
               << "# mpq_locale = enUS     # the locale folder to search; not given: enUS when there is one, else "
                  "the first\n"
               << (casc.folder.empty() ? std::string("# casc = <folder>       # a local CASC install searched after the "

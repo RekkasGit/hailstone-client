@@ -1,6 +1,8 @@
-// m2races [--locale LOCALE] [--casc INSTALL [--casc-product NAME]] [--listfile LISTFILE] ARCHIVES OUT_FOLDER
+// m2races [--locale LOCALE] [--casc INSTALL [--casc-product NAME]] [--dbdef FOLDER] [--listfile LISTFILE]
+//         ARCHIVES OUT_FOLDER
 // m2races [--locale LOCALE] [--casc INSTALL [--casc-product NAME]] ARCHIVES find TEXT
-// --casc: a local CASC install searched after the archives, as a pack's casc is (nothing is written into it).
+// --casc: a local CASC install searched after the archives, as a pack's casc is (nothing is written into it); ARCHIVES
+// may then be - (the install alone: its DB2 tables, with --dbdef's definitions, else the shipped m2/db2/dbdef/).
 // Writes OUT_FOLDER/race_visuals.txt (docs/m2-models.md "Creature models"): each creature model of the archive folder
 // with notes for choosing it (the animations it has, its size, the EQ animations it lacks and what plays instead, its
 // points, its own particles, its parts hidden at the stand), then its CreatureDisplayInfo rows, those
@@ -46,7 +48,7 @@ namespace {
 
 int usage() {
     std::fprintf(stderr, "usage: m2races [--locale LOCALE] [--casc INSTALL [--casc-product NAME]]\n"
-                         "               [--listfile LISTFILE] ARCHIVES OUT_FOLDER\n"
+                         "               [--dbdef FOLDER] [--listfile LISTFILE] ARCHIVES OUT_FOLDER\n"
                          "       m2races [--locale LOCALE] [--casc INSTALL [--casc-product NAME]]\n"
                          "               ARCHIVES find TEXT\n");
     return 2;
@@ -420,9 +422,12 @@ int main(int argc, char** argv) {
     std::string locale;
     std::optional<std::filesystem::path> listfile;
     CascFolder casc;
+    std::filesystem::path dbdef = shipped_db2_definitions();
     while (args.size() >= 2 && (args[0] == "--locale" || args[0] == "--listfile" || args[0] == "--casc" ||
-                                args[0] == "--casc-product")) {
+                                args[0] == "--casc-product" || args[0] == "--dbdef")) {
         if (args[0] == "--locale") locale = args[1];
+        else if (args[0] == "--dbdef")
+            dbdef = std::filesystem::path{std::u8string(args[1].begin(), args[1].end())};
         else if (args[0] == "--casc")
             casc.folder = std::filesystem::path{std::u8string(args[1].begin(), args[1].end())};
         else if (args[0] == "--casc-product") casc.product = args[1];
@@ -431,11 +436,13 @@ int main(int argc, char** argv) {
     }
     const bool finding = args.size() == 3 && args[1] == "find";
     if (args.size() != 2 && !finding) return usage();
-    const std::filesystem::path archives_path{std::u8string(args[0].begin(), args[0].end())};
+    // "-": no archive folder (with --casc, the install alone).
+    const std::filesystem::path archives_path{args[0] == "-" ? std::u8string()
+                                                             : std::u8string(args[0].begin(), args[0].end())};
     try {
         const auto archives = MpqArchiveSet::open(archives_path, locale, casc);
         std::vector<std::string> problems;
-        const CreatureDbcTables tables = CreatureDbcTables::read(*archives, &problems);
+        const CreatureDbcTables tables = CreatureDbcTables::read(*archives, &problems, dbdef);
         for (const std::string& p : problems) std::fprintf(stderr, "m2races: %s\n", p.c_str());
         if (finding) return find(tables, args[2]);
 

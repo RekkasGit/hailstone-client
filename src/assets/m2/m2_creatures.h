@@ -24,6 +24,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <optional>
@@ -34,6 +35,7 @@
 
 #include "assets/actor_model_hooks.h"
 #include "assets/character.h"
+#include "assets/dbc/db2_defs.h"
 #include "assets/dbc/dbc.h"
 #include "assets/m2/m2.h"
 
@@ -73,11 +75,16 @@ private:
     std::map<std::string, std::uint32_t, std::less<>> by_name_; // lower case
 };
 
-// The archive folder's creature tables (DBFilesClient\CreatureDisplayInfo, CreatureModelData, AnimationData).
+// The archive folder's creature tables (DBFilesClient\CreatureDisplayInfo, CreatureModelData, AnimationData). When
+// the folder has no CreatureDisplayInfo.dbc or CreatureModelData.dbc, the two are a CASC install's DB2 tables, their
+// columns from `definitions` (assets/dbc/db2_defs.h; docs/m2-models.md "A CASC install"): a row's model and skins
+// by number (fileid\<n>.m2, fileid\<n>.blp), its scale; not its geosets (docs/unknowns.md). AnimationData is the
+// archive folder's alone: a DB2 one has no names, and EQ's animations are found by name.
 class CreatureDbcTables {
 public:
     // Reads them from `archives`; a table missing or damaged is named in `problems`, and what needs it is not there.
-    static CreatureDbcTables read(const MpqArchiveSet& archives, std::vector<std::string>* problems = nullptr);
+    static CreatureDbcTables read(const MpqArchiveSet& archives, std::vector<std::string>* problems = nullptr,
+                                  const std::filesystem::path& definitions = shipped_db2_definitions());
     static CreatureDbcTables from(std::optional<DbcTable> displays, std::optional<DbcTable> models,
                                   std::optional<DbcTable> animations);
     // Row `display`'s look, or nullopt when there is no such row or its model is missing.
@@ -87,7 +94,9 @@ public:
     const AnimationTable& animations() const { return animations_; }
 
 private:
+    std::optional<CreatureLook> look_db2(std::int32_t display) const;
     std::optional<DbcTable> displays_, models_;
+    std::optional<Db2NamedTable> displays2_, models2_; // the DB2 pair, when the DBC pair is not there
     AnimationTable animations_;
 };
 

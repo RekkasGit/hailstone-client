@@ -64,6 +64,8 @@ if(HAILSTONE_M2)
       src/assets/m2/m2_creatures.cpp
       src/assets/m2/override_text.cpp
       src/assets/dbc/dbc.cpp
+      src/assets/dbc/db2.cpp
+      src/assets/dbc/db2_defs.cpp
       src/assets/m2/m2_particles.cpp
       src/assets/m2/m2_spells.cpp
       src/game/m2_effects.cpp
@@ -71,6 +73,8 @@ if(HAILSTONE_M2)
     TESTS
       tests/mpq/mpq_test.cpp
       tests/mpq/mpq_archive_set_test.cpp
+      tests/dbc/db2_test.cpp
+      tests/dbc/db2_defs_test.cpp
       tests/blp/blp_test.cpp
       tests/m2/m2_test.cpp
       tests/m2/m2_creatures_test.cpp
@@ -79,6 +83,13 @@ if(HAILSTONE_M2)
   if(TARGET hailstone_tests)
     target_compile_definitions(hailstone_tests PRIVATE HAILSTONE_HAS_M2=1)
   endif()
+
+  # WoWDBDefs' table definitions (CC BY-SA 4.0; m2/db2/dbdef/, THIRD_PARTY.md): separately licensed data read at run
+  # time, shipped unchanged with their licence beside the binary, as fonts/ is.
+  add_custom_command(TARGET hailstone POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/m2/db2/dbdef
+            $<TARGET_FILE_DIR:hailstone>/m2/db2/dbdef)
+  install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/m2/db2/dbdef/ DESTINATION m2/db2/dbdef)
 
   # mpqdump: lists, finds and extracts the files of an archive folder (docs/m2-models.md "Looking inside").
   add_executable(mpqdump tools/mpqdump.cpp ${HAILSTONE_WIN_MANIFEST})

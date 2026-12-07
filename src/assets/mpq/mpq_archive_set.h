@@ -71,6 +71,9 @@ public:
     // numbered_name gives. Such a name of another kind of file would take that file all the same: the numbered files
     // carry no kind of their own (775194.bin).
     std::optional<std::vector<std::byte>> read(std::string_view name) const;
+    // As read(), but from the CASC install a block encrypted with a key not known reads as zeros (a DB2 table's
+    // encrypted sections, which its reader leaves out) instead of refusing the file.
+    std::optional<std::vector<std::byte>> read_table(std::string_view name) const;
     // The archive read() takes `name` from, or null (none, or the CASC install: in_casc).
     const Archive* source(std::string_view name) const;
     // Whether read() takes `name` from the CASC install.

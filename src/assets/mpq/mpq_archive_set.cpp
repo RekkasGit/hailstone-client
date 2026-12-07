@@ -259,6 +259,19 @@ std::optional<std::vector<std::byte>> MpqArchiveSet::read(std::string_view name)
     return id ? casc_->read(*id) : casc_->read_named(name);
 }
 
+std::optional<std::vector<std::byte>> MpqArchiveSet::read_table(std::string_view name) const {
+    bool deleted = false;
+    if (const Archive* a = holder(archives_, name, deleted)) return a->mpq.read(name);
+    if (deleted) return std::nullopt;
+    std::string real;
+    if (const Archive* a = numbered_holder(name, real)) return a->mpq.read(real);
+    if (!casc_) return std::nullopt;
+    auto id = file_id_of(name);
+    if (!id) id = file_name_number(name);
+    if (!id) return casc_->read_named(name);
+    return casc_->read_zero_filling(*id);
+}
+
 bool MpqArchiveSet::in_casc(std::string_view name) const {
     if (!casc_) return false;
     bool deleted = false;

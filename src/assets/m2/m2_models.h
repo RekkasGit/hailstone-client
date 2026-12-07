@@ -25,6 +25,7 @@
 
 #include <glm/glm.hpp>
 
+#include "assets/dbc/db2_defs.h"
 #include "assets/dbc/dbc.h"
 #include "assets/item_model_hooks.h"
 #include "assets/model_overrides.h"
@@ -182,18 +183,27 @@ struct ItemDbcEntry {
     std::optional<std::vector<std::uint32_t>> attachment_points;
     bool model_missing = false;
 };
-// The archive folder's tables, read (DBFilesClient\Item, ItemDisplayInfo, ItemVisuals, ItemVisualEffects).
+// The archive folder's tables, read (DBFilesClient\Item, ItemDisplayInfo, ItemVisuals, ItemVisualEffects). When the
+// folder has no Item.dbc or ItemDisplayInfo.dbc, a CASC install's DB2 tables, their columns from `definitions`
+// (assets/dbc/db2_defs.h; docs/m2-models.md "A CASC install"): an item's look through its default appearance
+// (ItemModifiedAppearance, ItemAppearance, ItemDisplayInfo), its model and texture by number through ModelFileData and
+// TextureFileData, its glows through ItemVisuals.
 class ItemDbcTables {
 public:
     // Reads them from `archives`; a table missing or damaged is named in `problems`, and what needs it is not there.
-    static ItemDbcTables read(const MpqArchiveSet& archives, std::vector<std::string>* problems = nullptr);
+    static ItemDbcTables read(const MpqArchiveSet& archives, std::vector<std::string>* problems = nullptr,
+                              const std::filesystem::path& definitions = shipped_db2_definitions());
     // Row `itemdbc`'s look, or nullopt when it is not there, is not held, or its display is missing.
     std::optional<ItemDbcEntry> entry(std::int32_t itemdbc) const;
     // Every row that is held, by id.
     std::vector<ItemDbcEntry> held_entries() const;
 
 private:
+    std::optional<ItemDbcEntry> entry_db2(std::int32_t itemdbc) const;
     std::optional<DbcTable> items_, displays_, visuals_, effects_;
+    // The DB2 tables, when the DBC pair is not there.
+    std::optional<Db2NamedTable> items2_, appearances2_, modified2_, displays2_, visuals2_, model_files2_,
+        texture_files2_;
 };
 
 // Reads each entry's item model from `archives` and fills its attachment_points (m2items' comment). A model is read

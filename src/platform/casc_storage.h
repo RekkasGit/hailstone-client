@@ -39,6 +39,9 @@ public:
     // has one that cannot be read: damaged, past kMaxFileSize, or encrypted with a key CascLib does not know. Safe from
     // several threads at once (one read at a time).
     std::optional<std::vector<std::byte>> read(std::uint32_t id) const;
+    // As read(id), but a block encrypted with a key not known reads as zeros instead of refusing the file: for a data
+    // table (DB2), whose encrypted sections its reader leaves out.
+    std::optional<std::vector<std::byte>> read_zero_filling(std::uint32_t id) const;
     // The file named `name` ('\\' or '/' between folders, any case), found by the hash of its name the install keeps
     // for older files; nullopt when it keeps none for that name. Throws as read().
     std::optional<std::vector<std::byte>> read_named(std::string_view name) const;
