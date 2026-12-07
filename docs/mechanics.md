@@ -984,8 +984,8 @@ hides the book unless it was open before, mode 2 goes on, else the cast window r
 - Hailstone: the same switch, in the item window: the effect slots of each item and augment spell, under its
   authored description or in its place (off, the authored text alone, as the original), a proc's rate modifier ("Proc Rate: +50%", the proc block's last
   dword, signed) and required level ("Proc Required Level: 60", the effect's level2, EQEmu's ProcLevel2 and
-  MacroQuest's RequiredLevel; red while the player is below it), and a weapon's delay over its damage
-  ("Delay/Damage Ratio: 1.50"). A server's `[qol] spell_slot_details = off` turns all of it off.
+  MacroQuest's RequiredLevel; red while the player is below it), and a weapon's base damage divided by its delay
+  ("Damage/Delay Ratio: 3.28" for 82 damage and 25 delay). A server's `[qol] spell_slot_details = off` turns all of it off.
 - Hailstone (QoL: Buff Slot Details, `qol_buff_slot_details`, on by default; `[qol] buff_slot_details`): a buff or
   song's tooltip in the modern pack lists the spell's effect slots, coloured as above, with the values at the
   player's level (the caster's level is not known for another's buff, as in Spell Info).
