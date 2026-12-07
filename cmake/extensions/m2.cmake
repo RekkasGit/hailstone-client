@@ -57,11 +57,13 @@ if(HAILSTONE_M2)
       src/assets/mpq/mpq_crypt.cpp
       src/assets/mpq/mpq.cpp
       src/assets/mpq/mpq_archive_set.cpp
+      src/assets/mpq/mpq_writer.cpp
       src/platform/casc_storage.cpp
       src/assets/blp/blp.cpp
       src/assets/m2/m2.cpp
       src/assets/m2/m2_models.cpp
       src/assets/m2/m2_creatures.cpp
+      src/assets/m2/m2_cache.cpp
       src/assets/m2/override_text.cpp
       src/assets/dbc/dbc.cpp
       src/assets/dbc/db2.cpp
@@ -75,6 +77,7 @@ if(HAILSTONE_M2)
       tests/mpq/mpq_archive_set_test.cpp
       tests/dbc/db2_test.cpp
       tests/dbc/db2_defs_test.cpp
+      tests/m2/m2_cache_test.cpp
       tests/blp/blp_test.cpp
       tests/m2/m2_test.cpp
       tests/m2/m2_creatures_test.cpp
@@ -106,6 +109,12 @@ if(HAILSTONE_M2)
   add_executable(m2spells tools/m2spells.cpp ${HAILSTONE_WIN_MANIFEST})
   target_compile_options(m2spells PRIVATE ${HAILSTONE_WARNINGS})
   target_link_libraries(m2spells PRIVATE hailstone_engine)
+
+  # m2cache: writes a texture pack's cache, one MPQ of only what its override files use, with the tables their rows
+  # come from (docs/m2-models.md "A pack's cache").
+  add_executable(m2cache tools/m2cache.cpp ${HAILSTONE_WIN_MANIFEST})
+  target_compile_options(m2cache PRIVATE ${HAILSTONE_WARNINGS})
+  target_link_libraries(m2cache PRIVATE hailstone_engine)
 
   # m2races: writes race_visuals.txt from an archive folder's creature tables, and finds creatures by model name
   # (docs/m2-models.md "Creature models").

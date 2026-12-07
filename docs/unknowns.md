@@ -1806,7 +1806,7 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - Found by matching (not documented for the current client): a spell look's SpellVisualEvent start events 1, 3,
     6, 7 and 11 are its precast, cast, impact, state and channel kits. Of every stock 3.3.5 spell with a look, its
     retail look's kits that share a model with a 3.3.5 slot's put 1 in the precast slot 5,639 times, 3 in the cast
-    slot 8,347, 6 in the impact slot 17,252, 7 in the state slot 4,930 and 11 in the channel slot 1,036, each far above
+    slot 8,348, 6 in the impact slot 17,276, 7 in the state slot 4,937 and 11 in the channel slot 1,038, each far above
     any other slot (a modified client's 3.3.5 tables give nearly the same).
   - Unknown: the other start events (4 and 5, 8, 9 and 10, and rarer ones) and the TargetType values past 1 (the
     caster): an impact's kit goes on the impact slot whatever its target; how the client chooses among a spell's
@@ -1819,7 +1819,8 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
     first row; an item's appearance of modifier 0, else the first by order, and each resource's first file; a
     creature row with no geosets; a kit model's own scale left out (noted in spell_visuals.txt).
   - Settle: the other events and target types from a source that documents them, or more spells' kits compared
-    with them; the geosets from rows whose models' parts are known.
+    with them (tools/match_spell_events.py makes the counts above); the geosets from rows whose models' parts are
+    known.
 - **A chunked M2's bone files and names by listfile.** `player` (`assets/m2/m2.cpp`, docs/formats/m2.md "Chunked")
   - Seen in a retail install: a player race's skeleton names them (`BFID` in the `.skel`, after `AFID`: the human
     male's 2138400.skel names 22). A `.bone` file is a version (1), then `BIDA` (16-bit bone indices, 31 in

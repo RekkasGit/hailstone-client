@@ -563,10 +563,10 @@ std::optional<SpellVisualLook> SpellDbcTables::visual_db2(std::int32_t id) const
     look.kit(SpellKit::State) = kit_db2(visuals2_->i32(*row, visuals2_->column("StateKit")));
     // Its kits by the event they start at. The numbers were matched against the stock 3.3.5 tables' slots: of every
     // 3.3.5 spell with a look, the kits sharing a model with its retail look's kits put start event 1 (to 2) in the
-    // precast slot 5,639 times, 3 (to 13) in the cast slot 8,347 times, 6 (to 13) in the impact slot 17,252 times,
-    // 7 (to 8) in the state slot 4,930 times and 11 (to 12) in the channel slot 1,036 times, each far above any
-    // other slot (docs/unknowns.md). Other events (4 and 5, 8, 9 and 10 ...) are not placed. A slot given twice
-    // takes the models of both.
+    // precast slot 5,639 times, 3 (to 13) in the cast slot 8,348 times, 6 (to 13) in the impact slot 17,276 times,
+    // 7 (to 8) in the state slot 4,937 times and 11 (to 12) in the channel slot 1,038 times, each far above any
+    // other slot (docs/unknowns.md; tools/match_spell_events.py makes the counts). Other events (4 and 5, 8, 9 and
+    // 10 ...) are not placed. A slot given twice takes the models of both.
     if (events2_) {
         const Db2NamedTable& e = *events2_;
         for (const std::uint32_t r : e.rows_with(e.column("SpellVisualID"), static_cast<std::uint32_t>(id))) {

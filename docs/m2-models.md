@@ -116,6 +116,40 @@ numbers are not the same.
 `m2races`, `m2items` and `m2spells` with `--casc <install> -` list the install's own rows: a retail install's 121,990
 creature rows (9,508 models), 31,647 held items and 65,937 spell looks.
 
+### A pack's cache
+
+`m2cache` writes one MPQ holding only what a texture pack uses, so its author can play from it without the archive
+folder or the CASC install (128 GB for retail). For the author's own use: the files are the game's, and a cache is
+never shipped or committed.
+
+```
+m2cache [--dbdef FOLDER] PACK OUT.MPQ
+```
+
+It reads the pack's `m2/assets.txt` (its `mpq`, `mpq_locale`, `casc` and `casc_product`) and the tables as the client
+does (DBC, else the install's DB2), then:
+
+- **What the pack uses:** `eq_race_model_overrides.txt` (each `creaturedisplay` and `texture<n>` row, the row's model
+  and skins, the block's `skin1` to `skin3`), `eq_item_model_overrides.txt` (each `itemdbc` row's look and
+  `item_visuals.txt`'s for it, the block's own models, textures and glows), `eqspell_overrides.txt` (each look and
+  Spell row a block or stage names, `spell_visuals.txt`'s look for it, the block's look keys, a stage's own model),
+  and every `.m2ref` under `m2/` and `models/`.
+- **Each model with what it reads:** the skin the client takes (the first that reads), its named textures, its
+  `.anim` files, its shared skeletons and their parents, its particles' models.
+- **Each file under the name the client asks for:** a path as a path (`Creature\Wolf\Wolf.m2`), a number as its
+  `fileid\<number>.<extension>` name. A creature row's skins are kept in its model's folder by their names, and an
+  item's model and texture in its kind's folder (`Item\ObjectComponents\Weapon\` or `Shield\`), with a model's
+  skins and `.anim` files under names made from that, as the made tables name them.
+- **The tables, made anew:** CreatureDisplayInfo, CreatureModelData, Item, ItemDisplayInfo, ItemVisuals,
+  ItemVisualEffects, Spell, SpellVisual, SpellVisualKit, SpellVisualEffectName, SpellVisualKitModelAttach and
+  SoundEntries in the reference client's DBC layout, with only the rows used and only the fields Hailstone reads, so
+  they give the same looks whether the rows were DBC or DB2 ones; AnimationData whole, as the archive folder has it.
+- **Files the pack has itself** (a block's model or texture in `m2/`) are not copied.
+
+It prints what it kept and each file not found, with the block that wanted it. Then keep `OUT.MPQ` as the only
+archive of a folder, point `m2/assets.txt`'s `mpq` at that folder and drop `casc`. Nothing is written into the
+archive folder, the install or the pack; a run with `OUT.MPQ` inside either of the first two is refused.
+
 ### Chunked models
 
 Newer models are of the chunked kind (versions 272 and 274, [formats/m2.md](formats/m2.md) "Chunked"). They name
