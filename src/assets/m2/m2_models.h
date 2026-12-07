@@ -28,6 +28,7 @@
 #include "assets/dbc/dbc.h"
 #include "assets/item_model_hooks.h"
 #include "assets/model_overrides.h"
+#include "assets/mpq/mpq_archive_set.h"
 
 
 namespace hailstone::assets {
@@ -75,6 +76,10 @@ std::vector<AddedObject> parse_placements(std::string_view text, std::vector<std
 //   mpq = <folder>          the archive folder: one holding a Data folder of archives, or the archives themselves;
 //                           absolute, or relative to the pack's folder (`pack`)
 //   mpq_locale = <locale>   the locale folder to search (enUS ...); not given: enUS when there is one, else the first
+//   casc = <folder>         a local CASC install searched after the archives (the folder holding .build.info);
+//                           absolute, or relative to the pack's folder. Its files in mpq_locale's language (enUS when
+//                           none). mpq may then be left out.
+//   casc_product = <name>   which of the install's products (wow, wow_classic ...); not given: the first it lists
 // Each problem (a line that is not key = value, a key not known, an empty folder) adds a message ("line 3: ...").
 // An item model drawn as an M2 is made this many times its size before its block's scale: the archive folder's weapons
 // and shields are about half the size EQ's hands need (every one tried by eye; docs/unknowns.md "M2 item sizes"), as
@@ -84,6 +89,7 @@ inline constexpr float kM2ItemToEqScale = 2.0f;
 struct PackAssets {
     std::filesystem::path mpq; // empty: none
     std::string mpq_locale;
+    CascFolder casc; // folder empty: none
     // In place of kM2ItemToEqScale for the pack's items (docs/m2-models.md "The archive folder"): for M2s of another
     // size. kM2ItemToEqScale when not given.
     float item_scale = kM2ItemToEqScale;

@@ -1,11 +1,12 @@
-// m2items [--locale LOCALE] ARCHIVES OUT_FOLDER
+// m2items [--locale LOCALE] [--casc INSTALL [--casc-product NAME]] ARCHIVES OUT_FOLDER
 // Writes OUT_FOLDER/item_visuals.txt (docs/m2-models.md "Item models"): a [itemdbc <n>] block for each held item (a
 // weapon, a shield, an off-hand holdable) of the archive folder's Item.dbc, with the model, texture, kind and glows
 // the client would draw it with, and the attachment points its model has for them. ARCHIVES is an archive folder,
 // searched as a pack's m2/assets.txt mpq is (assets/mpq/mpq_archive_set.h). An item_visuals.txt already in OUT_FOLDER
 // keeps its blocks numbered from 1,000,000,000 up (a pack's own); the rest is written anew. When OUT_FOLDER has no
 // assets.txt, one is written naming ARCHIVES (mpq = its full path), so the pack reads that folder; one already there
-// is kept. Nothing is written into ARCHIVES.
+// is kept. Nothing is written into ARCHIVES. --casc: a local CASC install searched after the archives, as a pack's casc
+// is; nothing is written into it either, and a new assets.txt names it.
 
 #include <cstdio>
 #include <exception>
@@ -29,7 +30,8 @@ using namespace hailstone::assets;
 namespace {
 
 int usage() {
-    std::fprintf(stderr, "usage: m2items [--locale LOCALE] ARCHIVES OUT_FOLDER\n");
+    std::fprintf(stderr, "usage: m2items [--locale LOCALE] [--casc INSTALL [--casc-product NAME]]\n"
+                         "               ARCHIVES OUT_FOLDER\n");
     return 2;
 }
 
@@ -43,17 +45,22 @@ bool same_folder(const std::filesystem::path& a, const std::filesystem::path& b)
 int main(int argc, char** argv) {
     std::vector<std::string_view> args(argv + 1, argv + argc);
     std::string locale;
-    if (args.size() >= 2 && args[0] == "--locale") {
-        locale = args[1];
+    CascFolder casc;
+    while (args.size() >= 2 && (args[0] == "--locale" || args[0] == "--casc" || args[0] == "--casc-product")) {
+        if (args[0] == "--locale") locale = args[1];
+        else if (args[0] == "--casc")
+            casc.folder = std::filesystem::path{std::u8string(args[1].begin(), args[1].end())};
+        else casc.product = args[1];
         args.erase(args.begin(), args.begin() + 2);
     }
     if (args.size() != 2) return usage();
     const std::filesystem::path archives_path{std::u8string(args[0].begin(), args[0].end())};
     const std::filesystem::path out_folder{std::u8string(args[1].begin(), args[1].end())};
     try {
-        const auto archives = MpqArchiveSet::open(archives_path, locale);
-        // The player's archive folder is read-only to Hailstone: never write the list there.
-        if (same_folder(out_folder, archives_path) || same_folder(out_folder, archives->data_folder())) {
+        const auto archives = MpqArchiveSet::open(archives_path, locale, casc);
+        // The player's archive folder and install are read-only to Hailstone: never write the list there.
+        if (same_folder(out_folder, archives_path) || same_folder(out_folder, archives->data_folder()) ||
+            (!casc.folder.empty() && same_folder(out_folder, casc.folder))) {
             std::fprintf(stderr, "m2items: OUT_FOLDER is the archive folder; name another\n");
             return 1;
         }
@@ -93,6 +100,11 @@ int main(int argc, char** argv) {
               << path_utf8(std::filesystem::absolute(archives_path, ec)) << "\n"
               << "# mpq_locale = enUS     # the locale folder to search; not given: enUS when there is one, else "
                  "the first\n"
+              << (casc.folder.empty() ? std::string("# casc = <folder>       # a local CASC install searched after the "
+                                                  "archives\n")
+                                      : "casc = " + path_utf8(std::filesystem::absolute(casc.folder, ec)) + "\n" +
+                                            (casc.product.empty() ? "" : "casc_product = " + casc.product + "\n"))
+              << ""
                  "# item_scale = 2         # every M2 item model this many times its size, times its own block's "
                  "scale; not given: 2\n";
             if (!a) {

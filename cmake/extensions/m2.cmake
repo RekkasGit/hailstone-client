@@ -1,5 +1,5 @@
 # The M2 models extension (docs/m2-models.md, cmake/Extensions.cmake): models in the M2 format, read from a folder of
-# MPQ archives the texture pack names (its m2/assets.txt). The look only, like the glTF model overrides; no model is
+# MPQ archives the texture pack names (its m2/assets.txt), and from a local CASC install it names. The look only, like the glTF model overrides; no model is
 # shipped. WMO models will be an extension of their own. -DHAILSTONE_M2=OFF builds without it.
 option(HAILSTONE_M2 "Build the M2 models extension (docs/m2-models.md)" ON)
 if(HAILSTONE_M2)
@@ -23,11 +23,41 @@ if(HAILSTONE_M2)
   set_target_properties(hailstone_bzip2 PROPERTIES LINKER_LANGUAGE C POSITION_INDEPENDENT_CODE ON)
   target_compile_options(hailstone_bzip2 PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/w,-w>)
 
+  # CascLib (MIT; THIRD_PARTY.md): a local CASC install, the storage of the newer clients, searched after the archives
+  # (src/platform/casc_storage.cpp, the only file that includes CascLib.h, which includes <windows.h> on Windows).
+  # Populated only: built here as a static library on the client's zlib (its own build makes a shared library and may
+  # bundle a second zlib). Local installs only: Hailstone never opens a storage online.
+  FetchContent_Declare(casclib
+    GIT_REPOSITORY https://github.com/ladislav-zezula/CascLib.git
+    GIT_TAG 6b889ec8f421cbc9baccec296c582362ab917887 # 3.0 and later fixes (master, 2026-10-25)
+    SOURCE_SUBDIR hailstone-sources-only
+    SYSTEM)
+  FetchContent_MakeAvailable(casclib)
+  set(hailstone_casclib_sources
+    common/Common.cpp common/Directory.cpp common/Csv.cpp common/FileStream.cpp common/FileTree.cpp
+    common/ListFile.cpp common/Mime.cpp common/RootHandler.cpp common/Sockets.cpp hashes/md5.cpp hashes/sha1.cpp
+    jenkins/lookup3.c overwatch/apm.cpp overwatch/cmf.cpp overwatch/aes.cpp CascDecompress.cpp CascDecrypt.cpp
+    CascDumpData.cpp CascFiles.cpp CascFindFile.cpp CascIndexFiles.cpp CascOpenFile.cpp CascOpenStorage.cpp
+    CascReadFile.cpp CascRootFile_Diablo3.cpp CascRootFile_Install.cpp CascRootFile_MNDX.cpp CascRootFile_Text.cpp
+    CascRootFile_TVFS.cpp CascRootFile_OW.cpp CascRootFile_WoW.cpp)
+  list(TRANSFORM hailstone_casclib_sources PREPEND ${casclib_SOURCE_DIR}/src/)
+  add_library(hailstone_casclib STATIC ${hailstone_casclib_sources})
+  target_include_directories(hailstone_casclib SYSTEM PUBLIC ${casclib_SOURCE_DIR}/src)
+  # CASCLIB_NO_AUTO_LINK_LIBRARY: no #pragma comment(lib) naming CascLib's own Visual Studio builds.
+  target_compile_definitions(hailstone_casclib PUBLIC CASCLIB_NO_AUTO_LINK_LIBRARY CASCLIB_NODEBUG
+                             PRIVATE CASC_USE_SYSTEM_ZLIB)
+  set_target_properties(hailstone_casclib PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  target_compile_options(hailstone_casclib PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>)
+  find_package(Threads REQUIRED)
+  target_link_libraries(hailstone_casclib PUBLIC ZLIB::ZLIB Threads::Threads
+                        $<$<PLATFORM_ID:Windows>:ws2_32> $<$<PLATFORM_ID:Windows>:wininet>)
+
   hailstone_add_extension(m2
     SOURCES
       src/assets/mpq/mpq_crypt.cpp
       src/assets/mpq/mpq.cpp
       src/assets/mpq/mpq_archive_set.cpp
+      src/platform/casc_storage.cpp
       src/assets/blp/blp.cpp
       src/assets/m2/m2.cpp
       src/assets/m2/m2_models.cpp
@@ -44,7 +74,7 @@ if(HAILSTONE_M2)
       tests/blp/blp_test.cpp
       tests/m2/m2_test.cpp
       tests/m2/m2_creatures_test.cpp
-    LIBRARIES hailstone_bzip2)
+    LIBRARIES hailstone_bzip2 hailstone_casclib)
   # The fuzz tests of its readers (tests/fuzz_assets_test.cpp) and their seeds (tests/m2/m2_test.cpp).
   if(TARGET hailstone_tests)
     target_compile_definitions(hailstone_tests PRIVATE HAILSTONE_HAS_M2=1)

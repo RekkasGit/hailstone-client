@@ -3551,6 +3551,15 @@ TEST_CASE("M2: the texture pack's m2/assets.txt names the archive folder") {
     problems.clear();
     CHECK(parse_pack_assets("item_scale = 0\nitem_scale = big", pack, &problems).item_scale == kM2ItemToEqScale);
     CHECK(problems.size() == 2);
+    // casc: a local CASC install searched after the archives, relative to the pack; casc_product: which product.
+    problems.clear();
+    const PackAssets c = parse_pack_assets("casc = wow\nCASC_Product = wow_classic\ncasc =\n", pack, &problems);
+    CHECK(c.casc.folder == pack / "wow");
+    CHECK(c.casc.product == "wow_classic");
+    CHECK(c.mpq.empty());
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].starts_with("line 3: "));
+    CHECK(parse_pack_assets("mpq = x", pack).casc.folder.empty());
 
     // The pack in use gives the archives; another pack, or none, gives its own or none.
     test::ScratchDir dir("m2_pack_assets");

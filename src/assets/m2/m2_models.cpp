@@ -340,7 +340,9 @@ std::shared_ptr<const ItemIndex> item_index() {
     }
     if (assets.mpq.empty()) log::info("archive folder: none (the texture pack's m2/assets.txt names no mpq)");
     else log::info("archive folder: {} (the texture pack's m2/assets.txt)", path_utf8(assets.mpq));
-    set_mpq_folder(assets.mpq, assets.mpq_locale);
+    if (!assets.casc.folder.empty())
+        log::info("CASC install: {} (the texture pack's m2/assets.txt)", path_utf8(assets.casc.folder));
+    set_mpq_folder(assets.mpq, assets.mpq_locale, assets.casc);
     index->item_scale = assets.item_scale;
     if (assets.item_scale != kM2ItemToEqScale)
         log::info("m2/: item models drawn {} times their size (item_scale)", assets.item_scale);
@@ -949,12 +951,21 @@ PackAssets parse_pack_assets(std::string_view text, const std::filesystem::path&
             out.mpq = folder.is_absolute() ? folder : pack / folder;
         } else if (key == "mpq_locale") {
             out.mpq_locale = std::string(value);
+        } else if (key == "casc") {
+            if (value.empty()) {
+                problem("casc names no folder");
+                continue;
+            }
+            const std::filesystem::path folder{std::u8string(value.begin(), value.end())};
+            out.casc.folder = folder.is_absolute() ? folder : pack / folder;
+        } else if (key == "casc_product") {
+            out.casc.product = std::string(value);
         } else if (key == "item_scale") {
             const auto v = finite_float_from_text<float>(value);
             if (v && *v > 0.0f) out.item_scale = *v;
             else problem("item_scale is a number above 0");
         } else {
-            problem("'" + key + "' is not a key here (mpq, mpq_locale, item_scale)");
+            problem("'" + key + "' is not a key here (mpq, mpq_locale, casc, casc_product, item_scale)");
         }
     }
     return out;
@@ -1073,7 +1084,8 @@ std::optional<std::vector<std::byte>> m2_item_file(std::string_view name) {
                 return bytes;
             }
             why = "not in the archive folder (" + std::to_string(archives->archives().size()) + " archives in " +
-                  path_utf8(archives->data_folder()) + ")";
+                  path_utf8(archives->data_folder()) +
+                  (archives->casc() ? ", nor the CASC install " + path_utf8(archives->casc()->folder()) : "") + ")";
         } catch (const std::exception& e) {
             why = std::string("the archive folder's copy cannot be read: ") + e.what();
         }

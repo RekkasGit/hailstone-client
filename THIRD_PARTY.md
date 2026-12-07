@@ -31,6 +31,7 @@ reads from `fonts/` at run time, each unchanged and with its licence.
 | Recast Navigation (github.com/recastnavigation/recastnavigation, tag v1.6.0) | zlib | navigation meshes and path queries (`src/nav`) |
 | cgltf (github.com/jkuhlmann/cgltf, v1.15) | MIT | binary glTF reading for replacement models (`src/assets/gltf_mesh.cpp`) |
 | bzip2 (sourceware.org/bzip2, 1.0.8) | bzip2 licence (BSD-style) | bzip2-compressed MPQ sectors (`src/assets/mpq/mpq.cpp`), with the M2 models extension only (`cmake/extensions/m2.cmake`) |
+| CascLib (github.com/ladislav-zezula/CascLib, commit 6b889ec), copyright 2014 Ladislav Zezula | MIT | reading a local CASC install of the newer clients (`src/platform/casc_storage.cpp`), with the M2 models extension only (`cmake/extensions/m2.cmake`); local installs only |
 | bcdec (github.com/iOrange/bcdec, commit 80859ed) | MIT or Unlicense | BC7 block decoding for texture packs on devices without BC formats (`src/assets/texture.cpp`) |
 | AMD FidelityFX FSR 1 (`third_party/fsr1`: `ffx_a.h`, `ffx_fsr1.h` from github.com/GPUOpen-Effects/FidelityFX-FSR, commit a21ffb8) | MIT | the render scale's upscale and sharpening (`shaders/fsr_easu.frag`, `fsr_rcas.frag`) |
 | AMD FidelityFX SDK v1.1.4, the FSR 3.1 upscaler's GLSL (`third_party/fidelityfx`, github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK, commit c6efa6b; see note) | MIT | the FSR 3.1 upscaler (`display.upscaler = fsr3`) |

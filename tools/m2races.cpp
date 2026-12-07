@@ -1,5 +1,6 @@
-// m2races [--locale LOCALE] [--listfile LISTFILE] ARCHIVES OUT_FOLDER
-// m2races [--locale LOCALE] ARCHIVES find TEXT
+// m2races [--locale LOCALE] [--casc INSTALL [--casc-product NAME]] [--listfile LISTFILE] ARCHIVES OUT_FOLDER
+// m2races [--locale LOCALE] [--casc INSTALL [--casc-product NAME]] ARCHIVES find TEXT
+// --casc: a local CASC install searched after the archives, as a pack's casc is (nothing is written into it).
 // Writes OUT_FOLDER/race_visuals.txt (docs/m2-models.md "Creature models"): each creature model of the archive folder
 // with notes for choosing it (the animations it has, its size, the EQ animations it lacks and what plays instead, its
 // points, its own particles, its parts hidden at the stand), then its CreatureDisplayInfo rows, those
@@ -44,8 +45,10 @@ using namespace hailstone::assets;
 namespace {
 
 int usage() {
-    std::fprintf(stderr, "usage: m2races [--locale LOCALE] [--listfile LISTFILE] ARCHIVES OUT_FOLDER\n"
-                         "       m2races [--locale LOCALE] ARCHIVES find TEXT\n");
+    std::fprintf(stderr, "usage: m2races [--locale LOCALE] [--casc INSTALL [--casc-product NAME]]\n"
+                         "               [--listfile LISTFILE] ARCHIVES OUT_FOLDER\n"
+                         "       m2races [--locale LOCALE] [--casc INSTALL [--casc-product NAME]]\n"
+                         "               ARCHIVES find TEXT\n");
     return 2;
 }
 
@@ -187,7 +190,7 @@ FolderSkins folder_skins(const MpqArchiveSet& archives, const ByModel& by_model,
     std::set<std::string> numbered;
     for (const auto& [model, folder] : out.numbered_folder) numbered.insert(folder);
     read_listfile(*listfile, [&](std::uint32_t id, std::string_view name) {
-        if (!is_blp(name) || !numbered.count(name_folder(name)) || !archives.numbered_name(id)) return;
+        if (!is_blp(name) || !numbered.count(name_folder(name)) || !archives.has_numbered(id)) return;
         out.by_folder[name_folder(name)].push_back({file_id_name(id, "blp"), stem(name)});
     });
     for (auto& [folder, files] : out.by_folder)
@@ -416,8 +419,13 @@ int main(int argc, char** argv) {
     std::vector<std::string_view> args(argv + 1, argv + argc);
     std::string locale;
     std::optional<std::filesystem::path> listfile;
-    while (args.size() >= 2 && (args[0] == "--locale" || args[0] == "--listfile")) {
+    CascFolder casc;
+    while (args.size() >= 2 && (args[0] == "--locale" || args[0] == "--listfile" || args[0] == "--casc" ||
+                                args[0] == "--casc-product")) {
         if (args[0] == "--locale") locale = args[1];
+        else if (args[0] == "--casc")
+            casc.folder = std::filesystem::path{std::u8string(args[1].begin(), args[1].end())};
+        else if (args[0] == "--casc-product") casc.product = args[1];
         else listfile = std::filesystem::path{std::u8string(args[1].begin(), args[1].end())};
         args.erase(args.begin(), args.begin() + 2);
     }
@@ -425,7 +433,7 @@ int main(int argc, char** argv) {
     if (args.size() != 2 && !finding) return usage();
     const std::filesystem::path archives_path{std::u8string(args[0].begin(), args[0].end())};
     try {
-        const auto archives = MpqArchiveSet::open(archives_path, locale);
+        const auto archives = MpqArchiveSet::open(archives_path, locale, casc);
         std::vector<std::string> problems;
         const CreatureDbcTables tables = CreatureDbcTables::read(*archives, &problems);
         for (const std::string& p : problems) std::fprintf(stderr, "m2races: %s\n", p.c_str());
@@ -433,7 +441,8 @@ int main(int argc, char** argv) {
 
         const std::filesystem::path out_folder{std::u8string(args[1].begin(), args[1].end())};
         // The player's archive folder is read-only to Hailstone: never write the files there.
-        if (same_folder(out_folder, archives_path) || same_folder(out_folder, archives->data_folder())) {
+        if (same_folder(out_folder, archives_path) || same_folder(out_folder, archives->data_folder()) ||
+            (!casc.folder.empty() && same_folder(out_folder, casc.folder))) {
             std::fprintf(stderr, "m2races: OUT_FOLDER is the archive folder; name another\n");
             return 1;
         }

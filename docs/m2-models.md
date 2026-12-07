@@ -47,6 +47,10 @@ mpq_locale = enUS               # optional: the locale folder to search; not giv
 item_scale = 2                  # optional: every item model drawn as an M2 this many times its size, times its
                                 # own block's scale (not the game's own models a block only puts glows on);
                                 # not given: 2
+casc = D:\Games\World of Warcraft   # optional: a local CASC install searched after the archives ("A CASC
+                                # install" below); absolute, or relative to the pack's folder
+casc_product = wow              # optional: which of the install's products (wow, wow_classic ...); not given:
+                                # the first its .build.info lists
 ```
 
 The archive folder's weapons and shields are about half the size EQ's hands need (seen by eye on every item tried), so
@@ -62,6 +66,29 @@ keep the archives at the same place relative to the pack.
 
 `assets.mpq` and `assets.mpq_locale` in `hailstone.ini`, where the folder was named before, are no longer read; the
 log says so once when they are still set.
+
+### A CASC install
+
+The newer clients keep their files in a CASC storage, not MPQ archives. `casc` names a local install of one (the
+folder holding `.build.info`), read through CascLib (THIRD_PARTY.md), as one more source after the archive folder:
+
+- The archives come first, in their usual order, so a pack's own or patched files still win, and a delete marker
+  still hides a file. Only a name no archive has goes to the install.
+- A name of a file by number (`fileid\4036647.m2`, or any name whose file name is a number, "Chunked models"
+  below) is read from the install by that number (its FileDataID). The skins, textures, `.anim` and `.skel` files a
+  chunked model names are found the same way, so a modified client's tables naming its creatures
+  `retail\centaur\4036647.m2` draw them from the install. Another name is found by the hash of its name, which the
+  install keeps for its older files only.
+- The files are of `mpq_locale`'s language (enUS when not given). `mpq` may be left out: the install alone is then
+  searched, though the creature, item and spell rows still come from an archive folder's tables (the install's
+  own tables are of another format, not read yet).
+- Read-only and local only: nothing is written into the install, and nothing is downloaded. A file the install does
+  not hold locally is missing; one encrypted with a key CascLib does not know is refused, and the log says so.
+- An install that does not open is logged and left out; the archives read as before.
+
+The tools take it too: `mpqdump`, `m2races`, `m2items` and `m2spells` take `--casc <install>` (and `--casc-product
+<name>`), and `mpqdump --casc <install> - model fileid\4036647.m2` reads from the install alone. `m2races --listfile`
+lists a folder's skin files the install holds as well as those of the archives.
 
 ### Chunked models
 

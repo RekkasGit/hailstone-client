@@ -879,6 +879,8 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] M2: the chunked kind (MD21, versions 272 and 274): the model, its skins, textures and `.anim` files by number (`fileid\<n>.<ext>`, archives' numbered files, loose `<n>.<ext>`), chunked `.anim` files (AFM2, AFSB); version 272's 492-byte emitters, compressed gravity and packed textures; `mpqdump model` reports it.
 - [x] M2: a chunked model's shared skeleton (`.skel`: SKS1, SKB1, SKA1, AFID, its parent by SKPD merged in), for creatures, spell effects and `mpqdump`.
 - [ ] M2: `BFID` bone files, and a listfile for loose files named by path.
+- [x] A local CASC install (`casc` in `m2/assets.txt`, CascLib) searched after the archives: files by number, or by the name hashes it keeps; `--casc` for the tools.
+- [ ] CASC: the install's own data tables (DB2) for creature, item and spell rows; encryption keys; an install's files not held locally (online, from the CDN: not planned without a decision on it).
 - [ ] WMO models: an extension of their own, beside `m2` (the MPQ and BLP readers shared).
 - [x] Item models: weapons and shields from `m2/eq_item_model_overrides.txt` (`[model <n>]` blocks; an extension hook, `assets/item_model_hooks.h`), held, on the ground and in the item preview; `kind` for the shield point and the hit sounds; `roll`, `tilt`, `offset`; each model read once a pack (`has_item` no longer reads it).
 - [x] Item looks by Item.dbc id (`itemdbc`; DBC tables, `docs/formats/dbc.md`), `m2/item_visuals.txt` and the `m2items` tool; glows (`effect<0-4>_m2model`, an item's ItemVisuals) on the M2's attachments, played on the hand that holds the item (`app::ActorGlows`).

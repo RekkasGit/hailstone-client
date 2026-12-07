@@ -1,7 +1,9 @@
-// mpqdump [--locale LOCALE] PATH [list | check | find NAME | extract NAME [OUT] | texture NAME [OUT.png] |
-//                                  model NAME [OUT.glb]]
+// mpqdump [--locale LOCALE] [--casc INSTALL [--casc-product NAME]] PATH
+//         [list | check | find NAME | extract NAME [OUT] | texture NAME [OUT.png] | model NAME [OUT.glb]]
 // Looks inside MPQ archives (assets/mpq/mpq.h, docs/m2-models.md "Looking inside"). PATH is one archive or an archive
-// folder (searched as a pack's m2/assets.txt mpq is, assets/mpq/mpq_archive_set.h).
+// folder (searched as a pack's m2/assets.txt mpq is, assets/mpq/mpq_archive_set.h); with --casc, the local CASC install
+// INSTALL is searched after the folder's archives (as a pack's casc is), and PATH may be - for the install alone.
+// list and check cover the archives only (an install keeps no names to list).
 //   (nothing)      an archive: its format and table sizes; a folder: its archives in search order
 //   list           the names the archives' own listfiles give
 //   check          reads every listed file of every archive, and counts what is read and what is refused, by why
@@ -44,7 +46,7 @@ using namespace hailstone::assets;
 namespace {
 
 int usage() {
-    std::fprintf(stderr, "usage: mpqdump [--locale LOCALE] PATH\n"
+    std::fprintf(stderr, "usage: mpqdump [--locale LOCALE] [--casc INSTALL [--casc-product NAME]] PATH\n"
                          "       [list | check | find NAME | extract NAME [OUT] | texture NAME [OUT.png] |\n"
                          "        model NAME [OUT.glb]]\n");
     return 2;
@@ -351,12 +353,17 @@ int write_file(const std::vector<std::byte>& data, const std::string& name, cons
 int main(int argc, char** argv) {
     std::vector<std::string_view> args(argv + 1, argv + argc);
     std::string locale;
-    if (args.size() >= 2 && args[0] == "--locale") {
-        locale = args[1];
+    CascFolder casc;
+    while (args.size() >= 2 && (args[0] == "--locale" || args[0] == "--casc" || args[0] == "--casc-product")) {
+        if (args[0] == "--locale") locale = args[1];
+        else if (args[0] == "--casc")
+            casc.folder = std::filesystem::path{std::u8string(args[1].begin(), args[1].end())};
+        else casc.product = args[1];
         args.erase(args.begin(), args.begin() + 2);
     }
     if (args.empty()) return usage();
-    const std::filesystem::path path{std::string(args[0])};
+    if (args[0] == "-" && casc.folder.empty()) return usage();
+    const std::filesystem::path path{args[0] == "-" ? std::string() : std::string(args[0])};
     const std::string_view command = args.size() > 1 ? args[1] : std::string_view{};
     const std::string name = args.size() > 2 ? std::string(args[2]) : std::string();
     const std::string out = args.size() > 3 ? std::string(args[3]) : std::string();
@@ -369,7 +376,7 @@ int main(int argc, char** argv) {
 
     try {
         std::error_code ec;
-        if (std::filesystem::is_regular_file(path, ec)) {
+        if (casc.folder.empty() && std::filesystem::is_regular_file(path, ec)) {
             const MpqArchive a = MpqArchive::open(path);
             if (command.empty()) {
                 describe(a, path_utf8(path.filename()));
@@ -397,11 +404,12 @@ int main(int argc, char** argv) {
             return command == "texture" ? show_texture(*data, out) : write_file(*data, name, out);
         }
 
-        const auto set = MpqArchiveSet::open(path, locale);
+        const auto set = MpqArchiveSet::open(path, locale, casc);
         if (command.empty()) {
             std::printf("%s, locale %s, searched first to last:\n", path_utf8(set->data_folder()).c_str(),
                         set->locale().empty() ? "(none)" : set->locale().c_str());
             for (const auto& a : set->archives()) describe(a.mpq, a.name);
+            if (set->casc()) std::printf("then the CASC install %s\n", path_utf8(set->casc()->folder()).c_str());
             return 0;
         }
         if (command == "list") {
@@ -416,6 +424,10 @@ int main(int argc, char** argv) {
         if (command == "model") return show_model(name, [&](const std::string& n) { return set->read(n); }, out);
         const auto* source = set->source(name);
         if (command == "find") {
+            if (!source && set->in_casc(name)) {
+                std::printf("the CASC install\n");
+                return 0;
+            }
             if (!source) {
                 std::printf("not found (or hidden by a delete marker)\n");
                 return 1;

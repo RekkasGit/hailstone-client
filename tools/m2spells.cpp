@@ -1,12 +1,13 @@
-// m2spells [--locale LOCALE] ARCHIVES OUT_FOLDER
-// m2spells [--locale LOCALE] ARCHIVES find TEXT
+// m2spells [--locale LOCALE] [--casc INSTALL [--casc-product NAME]] ARCHIVES OUT_FOLDER
+// m2spells [--locale LOCALE] [--casc INSTALL [--casc-product NAME]] ARCHIVES find TEXT
 // Writes OUT_FOLDER/spell_visuals.txt (docs/m2-models.md "Spell effects"): a [spell_visual <n>] block for each look a
 // Spell.dbc row of the archive folder uses, with the models its kits put at the spawn's points, their sounds, and the
 // spells that use it as a comment. ARCHIVES is an archive folder, searched as a pack's m2/assets.txt mpq is
 // (assets/mpq/mpq_archive_set.h). A spell_visuals.txt already in OUT_FOLDER keeps its blocks numbered from
 // 1,000,000,000 up (a pack's own); the rest is written anew. When OUT_FOLDER has no eqspell_overrides.txt, a starting
 // one is written (its full example, commented out); when it has no assets.txt, one naming ARCHIVES. Files already
-// there are kept. Nothing is written into ARCHIVES.
+// there are kept. Nothing is written into ARCHIVES. --casc: a local CASC install searched after the archives, as a
+// pack's casc is; nothing is written into it either, and a new assets.txt names it.
 // find: lists the spells whose name holds TEXT (any case), with the Spell.dbc row and the look each uses.
 
 #include <cstdio>
@@ -30,8 +31,10 @@ using namespace hailstone::assets;
 namespace {
 
 int usage() {
-    std::fprintf(stderr, "usage: m2spells [--locale LOCALE] ARCHIVES OUT_FOLDER\n"
-                         "       m2spells [--locale LOCALE] ARCHIVES find TEXT\n");
+    std::fprintf(stderr, "usage: m2spells [--locale LOCALE] [--casc INSTALL [--casc-product NAME]]\n"
+                         "                ARCHIVES OUT_FOLDER\n"
+                         "       m2spells [--locale LOCALE] [--casc INSTALL [--casc-product NAME]]\n"
+                         "                ARCHIVES find TEXT\n");
     return 2;
 }
 
@@ -80,15 +83,19 @@ int find(const SpellDbcTables& tables, std::string_view text) {
 int main(int argc, char** argv) {
     std::vector<std::string_view> args(argv + 1, argv + argc);
     std::string locale;
-    if (args.size() >= 2 && args[0] == "--locale") {
-        locale = args[1];
+    CascFolder casc;
+    while (args.size() >= 2 && (args[0] == "--locale" || args[0] == "--casc" || args[0] == "--casc-product")) {
+        if (args[0] == "--locale") locale = args[1];
+        else if (args[0] == "--casc")
+            casc.folder = std::filesystem::path{std::u8string(args[1].begin(), args[1].end())};
+        else casc.product = args[1];
         args.erase(args.begin(), args.begin() + 2);
     }
     const bool finding = args.size() == 3 && args[1] == "find";
     if (args.size() != 2 && !finding) return usage();
     const std::filesystem::path archives_path{std::u8string(args[0].begin(), args[0].end())};
     try {
-        const auto archives = MpqArchiveSet::open(archives_path, locale);
+        const auto archives = MpqArchiveSet::open(archives_path, locale, casc);
         std::vector<std::string> problems;
         const SpellDbcTables tables = SpellDbcTables::read(*archives, true, &problems);
         for (const std::string& p : problems) std::fprintf(stderr, "m2spells: %s\n", p.c_str());
@@ -131,7 +138,11 @@ int main(int argc, char** argv) {
             "mpq = " +
             path_utf8(std::filesystem::absolute(archives_path, ec)) +
             "\n# mpq_locale = enUS     # the locale folder to search; not given: enUS when there is one, else the "
-            "first\n"
+            "first\n" +
+            (casc.folder.empty() ? std::string("# casc = <folder>       # a local CASC install searched after the "
+                                             "archives\n")
+                                 : "casc = " + path_utf8(std::filesystem::absolute(casc.folder, ec)) + "\n" +
+                                       (casc.product.empty() ? "" : "casc_product = " + casc.product + "\n")) +
             "# item_scale = 2         # every M2 item model this many times its size, times its own block's scale; "
             "not given: 2\n";
         if (!write_new(out_folder / "assets.txt", assets, ("names " + path_utf8(archives_path)).c_str())) return 1;
