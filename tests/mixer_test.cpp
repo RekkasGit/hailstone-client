@@ -23,6 +23,7 @@
 #include "core/step_clock.h"
 #include "game/weather.h"
 #include "game_files.h"
+#include "ogg_test_tones.h"
 #include "pfs_fixtures.h"
 #include "scratch_dir.h"
 
@@ -128,6 +129,41 @@ TEST_CASE("WAV decoding: 16-bit mono at 22000 Hz") {
     REQUIRE(pcm->frames() == 4);
     CHECK(pcm->samples[1] == doctest::Approx(0.5).epsilon(0.001));
     CHECK_FALSE(decode_wav(std::vector<std::byte>(10)));
+}
+
+TEST_CASE("Ogg Vorbis decoding: mono and stereo, by the data, and files that are not one") {
+    const auto mono = decode_sound(test::ogg_bytes(test::kOggMono22050));
+    REQUIRE(mono);
+    CHECK(mono->rate == 22050);
+    CHECK(mono->channels == 1);
+    // 0.2 seconds (the encoder may pad the last block).
+    CHECK(mono->frames() >= 4000);
+    CHECK(mono->frames() <= 4600);
+    float peak = 0.0f;
+    for (const float x : mono->samples) {
+        REQUIRE(std::isfinite(x));
+        peak = std::max(peak, std::abs(x));
+    }
+    CHECK(peak > 0.1f); // the tone, not silence
+    CHECK(peak <= 1.5f);
+
+    const auto stereo = decode_ogg(test::ogg_bytes(test::kOggStereo44100));
+    REQUIRE(stereo);
+    CHECK(stereo->rate == 44100);
+    CHECK(stereo->channels == 2);
+    CHECK(stereo->samples.size() == stereo->frames() * 2);
+    CHECK(stereo->frames() >= 8000);
+
+    // Not an Ogg file, a truncated one, one whose pages are damaged: refused, or what reads of it.
+    CHECK_FALSE(decode_ogg(std::vector<std::byte>(64)));
+    auto cut = test::ogg_bytes(test::kOggMono22050);
+    cut.resize(200);
+    CHECK_FALSE(decode_ogg(cut));
+    auto damaged = test::ogg_bytes(test::kOggMono22050);
+    for (std::size_t i = 300; i < damaged.size(); i += 7) damaged[i] = std::byte{0x5a};
+    const auto partial = decode_ogg(damaged);
+    if (partial)
+        for (const float x : partial->samples) CHECK(std::isfinite(x));
 }
 
 TEST_CASE("WAV encoding: little-endian header and samples, read back as written") {

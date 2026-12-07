@@ -881,7 +881,9 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [ ] M2: `BFID` bone files, and a listfile for loose files named by path.
 - [x] A local CASC install (`casc` in `m2/assets.txt`, CascLib) searched after the archives: files by number, or by the name hashes it keeps; `--casc` for the tools.
 - [x] CASC: the install's own data tables (DB2, WDC5; columns from WoWDBDefs' definitions in `m2/db2/dbdef/`) for creature, item and spell rows when the archive folder has none; `mpqdump db2`.
-- [ ] Ogg Vorbis sounds (a newer client's sound files, SoundKitEntry's by number): a decoder beside dr_wav and dr_mp3, then a DB2 spell look's sounds.
+- [x] Ogg Vorbis sounds (a newer client's sound files, SoundKitEntry's by number): libvorbis (with libogg) beside dr_wav and dr_mp3, whole files up to 10 minutes (`audio::decode_ogg`).
+- [x] Creature sounds: a race block's `sounds = creature` (its row's CreatureSoundData, DBC or DB2) and `sound_<kind>` keys in place of EQ's sound kinds; `m2races` lists each row's; `m2cache` keeps them.
+- [ ] Creature sounds: a creature's loop sound looped; the M2 file's timed sound events (footsteps); a DB2 spell look's sounds (SoundKit); streaming long Ogg files (music).
 - [ ] CASC: a DB2 spell look's other events and its sounds (Ogg, above); a creature row's geosets; sparse DB2 tables; encryption keys; an install's files not held locally (online, from the CDN: not planned without a decision on it).
 - [ ] A race block's `model = <file>` (`fileid\4036647.m2`, or a path): a creature drawn from a model no CreatureDisplayInfo row names (a CASC install's, whose rows are DB2, not read), with `scale`, `skin1` to `skin3` and the rest of the block as now.
 - [x] A pack's cache MPQ (`m2cache`, docs/m2-models.md "A pack's cache"): one MPQ of only what a texture pack's override files use (its race, item and spell blocks, the rows they name, `.m2ref` files) with each model's skins, textures, `.anim` files, shared skeletons and particle models, and the tables of those rows made anew in the DBC layout (from DBC or DB2 rows), so the pack plays from it without the install or the archive folder.

@@ -403,6 +403,50 @@ std::vector<std::string> model_notes(const MpqArchiveSet& archives, const std::s
     return out;
 }
 
+// The creature sounds of a model's rows (CreatureSoundData), one line each set: the EQ kinds a race block's
+// `sounds = creature` gives them (eq_kind_sounds), each with its files' names (without folders), the rows after.
+std::vector<std::string> sound_notes(const CreatureDbcTables& tables, const std::vector<CreatureLook>& looks) {
+    std::map<std::int32_t, std::vector<std::int32_t>> by_sound; // CreatureSoundData row -> its CreatureDisplayInfo rows
+    for (const CreatureLook& l : looks)
+        if (l.sound_data > 0) by_sound[l.sound_data].push_back(l.display);
+    std::map<std::int32_t, std::string> rows; // the rows, cut after eight
+    for (const auto& [id, displays] : by_sound) {
+        std::string& r = rows[id];
+        for (std::size_t i = 0; i < displays.size() && i < 8; ++i) r += (i ? ", " : "") + std::to_string(displays[i]);
+        if (displays.size() > 8) r += " and " + std::to_string(displays.size() - 8) + " more";
+    }
+    std::vector<std::string> out;
+    for (const auto& [id, displays] : rows) {
+        const auto sounds = tables.sounds(id);
+        if (!sounds) continue;
+        const auto kinds = eq_kind_sounds(*sounds);
+        // The kinds of the same files on one: "hit1-4 X", not four times.
+        std::vector<std::pair<std::string, std::string>> parts; // files, kinds
+        for (std::size_t k = 0; k < kinds.size(); ++k) {
+            if (kinds[k].empty()) continue;
+            std::string files;
+            std::size_t more = 0;
+            for (const SpellSoundFile& f : kinds[k]) {
+                if (files.size() > 60) {
+                    ++more;
+                    continue;
+                }
+                files += (files.empty() ? "" : ", ") + file_part(f.file);
+            }
+            if (more) files += " and " + std::to_string(more) + " more";
+            const auto it = std::find_if(parts.begin(), parts.end(), [&](const auto& p) { return p.first == files; });
+            if (it == parts.end()) parts.emplace_back(files, std::string(race_sound_kind_name(k)));
+            else it->second += "/" + std::string(race_sound_kind_name(k));
+        }
+        if (parts.empty()) continue;
+        std::string line = "sounds " + std::to_string(id) + " (creaturedisplay " + displays + "; sounds = creature):";
+        for (const auto& [files, names] : parts) line += " " + names + " " + files + ";";
+        line.pop_back();
+        out.push_back(line);
+    }
+    return out;
+}
+
 int find(const CreatureDbcTables& tables, std::string_view text) {
     const std::string want = lower(text);
     std::size_t found = 0;
@@ -468,6 +512,7 @@ int main(int argc, char** argv) {
             text += "\n# " + model + "\n";
             for (const std::string& note : model_notes(*archives, model, looks, tables.animations(), skins))
                 text += "#   " + note + "\n";
+            for (const std::string& note : sound_notes(tables, looks)) text += "#   " + note + "\n";
             for (const std::string& line : folded_lines(looks)) {
                 text += line + "\n";
                 ++lines;

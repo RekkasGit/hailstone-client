@@ -30,6 +30,7 @@
 #include "assets/wld.h"
 #include "assets/wld_detail.h"
 #include "assets/xmi.h"
+#include "audio/pcm.h"
 #include "core/byte_io.h"
 #include "core/game_dir.h"
 #include "core/ini_file.h"
@@ -42,6 +43,7 @@
 #include "render/gpu_cache_protocol.h"
 #include "render/horizon.h"
 #include "fuzz_support.h"
+#include "ogg_test_tones.h"
 #include "scratch_dir.h"
 #include "pfs_fixtures.h"
 #include "wld_fixtures.h"
@@ -547,6 +549,17 @@ TEST_CASE("fuzz: EQG models, ZON, heightmap, ECO, TOG, water and character files
     }
     sweep("parse_mesh", mesh_seeds, 4, 600, [](std::span<const std::byte> d) { (void)eqg_character::parse_mesh(d, "x"); });
     sweep("parse_animation", anim_seeds, 4, 600, [](std::span<const std::byte> d) { (void)eqg_character::parse_animation(d); });
+}
+
+TEST_CASE("fuzz: sounds: WAV, MP3 and Ogg Vorbis files") {
+    const std::vector<float> tone = {0.0f, 0.5f, -0.5f, 0.25f, -0.25f, 1.0f};
+    sweep("decode_sound",
+          {test::ogg_bytes(test::kOggMono22050), test::ogg_bytes(test::kOggStereo44100),
+           audio::encode_wav16(tone, 22050, 1), audio::encode_wav16(tone, 44100, 2)},
+          16, 400, [](std::span<const std::byte> d) {
+              if (const auto pcm = audio::decode_sound(d))
+                  for (const float x : pcm->samples) REQUIRE(std::isfinite(x));
+          });
 }
 
 TEST_CASE("fuzz: model side files (EQGL layers, PTS, PRT), texture animations and radial flora") {

@@ -614,21 +614,39 @@ std::string SpellDbcTables::model_name(std::int32_t effect_name, float* scale) c
     return m2_file_name(effect_names_->string(*row, 2));
 }
 
-std::vector<SpellSoundFile> SpellDbcTables::sound(std::int32_t id) const {
+std::vector<SpellSoundFile> sound_entry_files(const DbcTable& sound_entries, std::int32_t id) {
     std::vector<SpellSoundFile> out;
-    if (!sounds_ || id <= 0) return out;
-    const auto row = sounds_->row_of(id);
+    if (id <= 0) return out;
+    const auto row = sound_entries.row_of(id);
     if (!row) return out;
     // SoundEntriesRec: id, soundType, name, file[10], freq[10], directoryBase, ...
-    std::string folder(sounds_->string(*row, 23));
+    std::string folder(sound_entries.string(*row, 23));
     if (!folder.empty() && folder.back() != '\\') folder += '\\';
     for (std::uint32_t i = 0; i < 10; ++i) {
-        const std::string_view file = sounds_->string(*row, 3 + i);
+        const std::string_view file = sound_entries.string(*row, 3 + i);
         if (file.empty()) continue;
-        const std::int32_t weight = sounds_->i32(*row, 13 + i);
+        const std::int32_t weight = sound_entries.i32(*row, 13 + i);
         out.push_back({folder + std::string(file), weight > 0 ? weight : 1});
     }
     return out;
+}
+
+std::vector<SpellSoundFile> sound_kit_files(const Db2NamedTable& kit_entries, std::uint32_t kit) {
+    std::vector<SpellSoundFile> out;
+    if (kit == 0) return out;
+    const Db2Column* file = kit_entries.column("FileDataID");
+    const Db2Column* frequency = kit_entries.column("Frequency");
+    for (const std::uint32_t r : kit_entries.rows_with(kit_entries.column("SoundKitID"), kit)) {
+        const std::uint32_t id = kit_entries.u32(r, file);
+        if (id == 0) continue;
+        const auto weight = static_cast<std::int32_t>(kit_entries.u32(r, frequency));
+        out.push_back({file_id_name(id, "ogg"), weight > 0 ? weight : 1});
+    }
+    return out;
+}
+
+std::vector<SpellSoundFile> SpellDbcTables::sound(std::int32_t id) const {
+    return sounds_ ? sound_entry_files(*sounds_, id) : std::vector<SpellSoundFile>{};
 }
 
 SpellKitLook SpellDbcTables::kit(std::int32_t id) const {

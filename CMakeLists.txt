@@ -866,7 +866,7 @@ if(HAILSTONE_CLANG_TIDY)
   set_target_properties(hailstone_engine PROPERTIES CXX_CLANG_TIDY "${HAILSTONE_TIDY_COMMAND}")
 endif()
 target_compile_definitions(hailstone_engine PUBLIC VK_NO_PROTOTYPES GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
-target_link_libraries(hailstone_engine PUBLIC imgui hailstone_audio_headers hailstone_bcdec hailstone_stb hailstone_cgltf hailstone_recast hailstone_monocypher)
+target_link_libraries(hailstone_engine PUBLIC imgui hailstone_audio_headers hailstone_bcdec hailstone_stb hailstone_vorbis hailstone_cgltf hailstone_recast hailstone_monocypher)
 # The updater (app/updater.h, docs/updater.md): the address of the release feed's manifest, and the release key's
 # public half (64 hex digits) its signature is checked with: update-key.pub at the top of the tree, or this option.
 # Without a key the build has no updates.
@@ -1908,7 +1908,7 @@ if(HAILSTONE_LIBFUZZER)
   if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     message(FATAL_ERROR "HAILSTONE_LIBFUZZER needs Clang")
   endif()
-  set(HAILSTONE_FUZZ_TARGETS pfs wld texture soe packets decoders zip gpucache models server_cfg)
+  set(HAILSTONE_FUZZ_TARGETS pfs wld texture sound soe packets decoders zip gpucache models server_cfg)
   if(HAILSTONE_M2)
     list(APPEND HAILSTONE_FUZZ_TARGETS m2) # the M2 models extension's readers (cmake/extensions/m2.cmake)
   endif()

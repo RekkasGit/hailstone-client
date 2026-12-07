@@ -217,8 +217,16 @@ TEST_CASE("DB2 definitions: creatures from DB2 tables when the archive folder ha
     Folder f("db2_creatures");
     // CreatureDisplayInfo 5: model 3, scale 2, skins 101 and 102; 6: a model that is not there.
     f.table("CreatureDisplayInfo",
-            inline_db2({1, 1, 1, 4}, {{{5, 3, bits_of(2.0f), 101, 102, 0, 0}}, {{6, 99, 0, 0, 0, 0, 0}}}, 0x11u),
-            "LAYOUT 00000011\n$id$ID<32>\nModelID<u16>\nCreatureModelScale\nTextureVariationFileDataID<32>[4]\n");
+            inline_db2({1, 1, 1, 4, 1}, {{{5, 3, bits_of(2.0f), 101, 102, 0, 0, 77}}, {{6, 99, 0, 0, 0, 0, 0, 0}}},
+                       0x11u),
+            "LAYOUT 00000011\n$id$ID<32>\nModelID<u16>\nCreatureModelScale\nTextureVariationFileDataID<32>[4]\n"
+            "SoundID<u32>\n");
+    // Its sounds: CreatureSoundData 77's injury and death kits, and their files (SoundKitEntry).
+    f.table("CreatureSoundData", inline_db2({1, 1}, {{{900, 901}}}, 0x12u, {77}),
+            "LAYOUT 00000012\n$noninline,id$ID<32>\nSoundInjuryID<u32>\nSoundDeathID<u32>\n");
+    f.table("SoundKitEntry", inline_db2({1, 1, 1}, {{{900, 5001, 2}}, {{900, 5002, 0}}, {{901, 5003, 1}}}, 0x13u,
+                                        {1, 2, 3}),
+            "LAYOUT 00000013\n$noninline,id$ID<32>\n$relation$SoundKitID<u32>\nFileDataID<32>\nFrequency<u8>\n");
     f.table("CreatureModelData", inline_db2({1, 1}, {{{4036647, bits_of(1.5f)}}}, 0x22u, {3}),
             "LAYOUT 00000022\n$noninline,id$ID<32>\nFileDataID<u32>\nModelScale\n");
     const auto set = f.open();
@@ -232,6 +240,17 @@ TEST_CASE("DB2 definitions: creatures from DB2 tables when the archive folder ha
     CHECK(look->skins[2].empty());
     CHECK(look->scale == doctest::Approx(3.0f));
     CHECK(look->geosets == 0);
+    CHECK(look->sound_data == 77);
+    const auto sounds = tables.sounds(77);
+    REQUIRE(sounds);
+    REQUIRE(sounds->injury.size() == 2);
+    CHECK(sounds->injury[0].file == "fileid\\5001.ogg");
+    CHECK(sounds->injury[0].weight == 2);
+    CHECK(sounds->injury[1].weight == 1);
+    REQUIRE(sounds->death.size() == 1);
+    CHECK(sounds->death[0].file == "fileid\\5003.ogg");
+    CHECK(sounds->loop.empty()); // a column the layout does not have
+    CHECK_FALSE(tables.sounds(78));
     CHECK_FALSE(tables.look(6));
     CHECK(tables.looks().size() == 1);
     // AnimationData is the archive folder's alone: named as missing; the DBC pair's problems are not kept.

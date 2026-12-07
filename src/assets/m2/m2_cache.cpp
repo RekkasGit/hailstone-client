@@ -165,9 +165,19 @@ void M2Cache::add_races(const std::vector<EqRaceModelOverride>& blocks) {
             model(look->model, why);
             for (const std::string& skin : look->skins)
                 if (!skin.empty()) file(skin, why, skin_in_folder(look->model, skin));
+            if (!b.creature_sounds || look->sound_data <= 0 || creature_sounds_.count(look->sound_data)) continue;
+            if (const auto sounds = creatures_.sounds(look->sound_data)) {
+                creature_sounds_[look->sound_data] = *sounds;
+                for (const auto* list : {&sounds->exertion, &sounds->exertion_critical, &sounds->injury,
+                                         &sounds->injury_critical, &sounds->death, &sounds->stand, &sounds->fidget,
+                                         &sounds->loop, &sounds->jump_start})
+                    for (const SpellSoundFile& f : *list) file(f.file, why);
+            }
         }
         for (const std::string& skin : b.skins)
             if (!skin.empty()) file(skin, why);
+        for (const auto& [kind, files] : b.sounds)
+            for (const SpellSoundFile& f : files) file(f.file, why);
     }
 }
 
@@ -265,10 +275,38 @@ std::vector<MpqFileToWrite> M2Cache::files() const {
         out.push_back({std::string("DBFilesClient\\") + name + ".dbc", t.bytes()});
     };
 
+    // SoundEntries, the creatures' and the spells': id, ..., files (3-12), weights (13-22), folder (23).
+    DbcWriter sounds(30);
+    auto sound = [&](const std::vector<SpellSoundFile>& files) -> std::uint32_t {
+        if (files.empty()) return 0;
+        const std::uint32_t r = sounds.add_row();
+        sounds.set_u32(r, 0, r + 1);
+        for (std::uint32_t i = 0; i < files.size() && i < 10; ++i) {
+            sounds.set_string(r, 3 + i, files[i].file);
+            sounds.set_i32(r, 13 + i, files[i].weight);
+        }
+        return r + 1;
+    };
+
     if (!displays_.empty()) {
-        // CreatureDisplayInfo: id, model, ..., scale (4), skins (6-8), ..., geosets (14); CreatureModelData: id, ...,
-        // model name (2), ..., scale (4). The scale is the row's and its model's together, the model's 1.
-        DbcWriter displays(16), models(28);
+        // CreatureDisplayInfo: id, model, sound data (2), ..., scale (4), skins (6-8), ..., geosets (14);
+        // CreatureModelData: id, ..., model name (2), ..., scale (4). The scale is the row's and its model's together,
+        // the model's 1. CreatureSoundData: id, exertion (1), its critical (2), injury (3), its critical (4), death
+        // (6), stand (8), fidgets (14, as one), loop (24), jump start (26).
+        DbcWriter displays(16), models(28), sound_data(38);
+        for (const auto& [id, s] : creature_sounds_) {
+            const std::uint32_t r = sound_data.add_row();
+            sound_data.set_i32(r, 0, id);
+            sound_data.set_u32(r, 1, sound(s.exertion));
+            sound_data.set_u32(r, 2, sound(s.exertion_critical));
+            sound_data.set_u32(r, 3, sound(s.injury));
+            sound_data.set_u32(r, 4, sound(s.injury_critical));
+            sound_data.set_u32(r, 6, sound(s.death));
+            sound_data.set_u32(r, 8, sound(s.stand));
+            sound_data.set_u32(r, 14, sound(s.fidget));
+            sound_data.set_u32(r, 24, sound(s.loop));
+            sound_data.set_u32(r, 26, sound(s.jump_start));
+        }
         std::map<std::string, std::uint32_t> model_ids;
         for (const auto& [id, look] : displays_) {
             auto it = model_ids.find(look.model);
@@ -286,9 +324,11 @@ std::vector<MpqFileToWrite> M2Cache::files() const {
             for (std::uint32_t i = 0; i < 3; ++i)
                 if (!look.skins[i].empty()) displays.set_string(row, 6 + i, stem_of(look.skins[i]));
             displays.set_u32(row, 14, look.geosets);
+            if (creature_sounds_.count(look.sound_data)) displays.set_i32(row, 2, look.sound_data);
         }
         table("CreatureDisplayInfo", displays);
         table("CreatureModelData", models);
+        if (sound_data.rows()) table("CreatureSoundData", sound_data);
     }
 
     if (!item_rows_.empty()) {
@@ -333,7 +373,7 @@ std::vector<MpqFileToWrite> M2Cache::files() const {
         // (8), missile sound (11); SpellVisualKit: id, its effects at the points (3-14), sound (15);
         // SpellVisualEffectName: id, ..., file (2), ..., scale (4); SpellVisualKitModelAttach: id, kit, effect,
         // attachment, offset (4-6), yaw, pitch, roll; SoundEntries: id, ..., files (3-12), weights (13-22), folder.
-        DbcWriter spells(234), visuals(32), kits(38), names(7), attaches(10), sounds(30);
+        DbcWriter spells(234), visuals(32), kits(38), names(7), attaches(10);
         std::map<std::pair<std::string, float>, std::uint32_t> name_ids;
         auto effect = [&](const SpellModel& m) {
             const auto key = std::pair{m.m2model, m.scale};
@@ -346,16 +386,6 @@ std::vector<MpqFileToWrite> M2Cache::files() const {
                 it = name_ids.emplace(key, r + 1).first;
             }
             return it->second;
-        };
-        auto sound = [&](const std::vector<SpellSoundFile>& files) -> std::uint32_t {
-            if (files.empty()) return 0;
-            const std::uint32_t r = sounds.add_row();
-            sounds.set_u32(r, 0, r + 1);
-            for (std::uint32_t i = 0; i < files.size() && i < 10; ++i) {
-                sounds.set_string(r, 3 + i, files[i].file);
-                sounds.set_i32(r, 13 + i, files[i].weight);
-            }
-            return r + 1;
         };
         for (const auto& [id, look] : visuals_) {
             const std::uint32_t v = visuals.add_row();
@@ -397,8 +427,9 @@ std::vector<MpqFileToWrite> M2Cache::files() const {
         table("SpellVisualKit", kits);
         table("SpellVisualEffectName", names);
         table("SpellVisualKitModelAttach", attaches);
-        table("SoundEntries", sounds);
     }
+    // With the spell tables even when empty: their reader names a missing one as a problem.
+    if (sounds.rows() || !visuals_.empty() || !spell_rows_.empty()) table("SoundEntries", sounds);
     return out;
 }
 

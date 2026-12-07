@@ -98,6 +98,12 @@ struct SpellVisualLook {
 // or turn with no m2model is warned about and skipped. Each problem adds a message ("line 3: ...") to `problems`.
 std::map<std::int32_t, SpellVisualLook> parse_spell_visuals(std::string_view text,
                                                             std::vector<std::string>* problems = nullptr);
+// SoundEntries row `id`'s files (SoundEntriesRec: id, ..., file[10] (3-12), freq[10] (13-22), directoryBase (23)),
+// each its folder and name, weighted by its freq (1 when not above 0); none for a row not there.
+std::vector<SpellSoundFile> sound_entry_files(const DbcTable& sound_entries, std::int32_t id);
+// A newer client's SoundKit `kit`'s files (SoundKitEntry rows, indexed by their SoundKitID: Db2NamedTable::index_by),
+// each by number (fileid\<n>.ogg: they are Ogg Vorbis files), weighted by its Frequency (1 when 0).
+std::vector<SpellSoundFile> sound_kit_files(const Db2NamedTable& kit_entries, std::uint32_t kit);
 // A sound value ("a.wav", "a.wav 50, b.wav 50"), or nullopt when a weight does not read.
 std::optional<std::vector<SpellSoundFile>> parse_spell_sound(std::string_view value);
 // The file of `files` that `roll` picks, each as likely as its weight (SoundEntries' m_freq): roll % the weights'

@@ -8,8 +8,9 @@
 // placements and .m2ref files) with the files it reads (its skins, textures, .anim files, shared skeletons, particle
 // models), each under the name the client asks for it by; the textures and sounds the looks name; and the tables
 // those rows come from, made anew in the reference client's DBC layout with only the rows used and only the fields
-// the client reads (CreatureDisplayInfo, CreatureModelData, Item, ItemDisplayInfo, ItemVisuals, ItemVisualEffects,
-// Spell, SpellVisual, SpellVisualKit, SpellVisualEffectName, SpellVisualKitModelAttach, SoundEntries), whether the
+// the client reads (CreatureDisplayInfo, CreatureModelData, CreatureSoundData, Item, ItemDisplayInfo, ItemVisuals,
+// ItemVisualEffects, Spell, SpellVisual, SpellVisualKit, SpellVisualEffectName, SpellVisualKitModelAttach,
+// SoundEntries), whether the
 // rows were DBC or DB2 ones (assets/dbc/db2_defs.h); AnimationData whole, as the archive folder has it. The cache's
 // tables read back as the same looks. The pack's own override files stay in the pack and are not changed.
 
@@ -39,7 +40,8 @@ public:
         : archives_(archives), creatures_(creatures), items_(items), spells_(spells) {}
 
     // eq_race_model_overrides.txt's blocks: each row they name (creaturedisplay, texture<n>), its model and skins,
-    // and the blocks' own skins.
+    // with a block's `sounds = creature` its creature sounds (CreatureSoundData), and the blocks' own skins and
+    // sound files.
     void add_races(const std::vector<EqRaceModelOverride>& blocks);
     // eq_item_model_overrides.txt's blocks: each Item row they name (itemdbc) with its look, item_visuals.txt's look
     // for it when the pack gives one, and the blocks' own models, textures and glows.
@@ -83,6 +85,7 @@ private:
     std::vector<std::string> problems_;
     std::size_t models_ = 0;
     std::map<std::int32_t, CreatureLook> displays_;  // the creature rows used
+    std::map<std::int32_t, CreatureSounds> creature_sounds_; // the CreatureSoundData rows used
     std::map<std::int32_t, ItemDbcEntry> item_rows_; // the Item rows used
     std::map<std::int32_t, SpellVisualLook> visuals_; // the SpellVisual rows used
     std::map<std::int32_t, std::int32_t> spell_rows_; // the Spell rows used -> their look

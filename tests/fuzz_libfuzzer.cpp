@@ -23,6 +23,7 @@
 #include "assets/texture.h"
 #include "assets/wld.h"
 #include "assets/wld_detail.h"
+#include "audio/pcm.h"
 #include "core/addon_index.h"
 #include "core/server_index.h"
 #include "core/addon_manifest.h"
@@ -84,6 +85,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
                 const auto track = hailstone::assets::AnimationTrack::from_wld(def->frames);
                 for (std::size_t i = 0; i < track.size(); ++i) (void)track[i];
             }
+#elif defined(HAILSTONE_FUZZ_SOUND)
+        // WAV, MP3 and Ogg Vorbis, by the data (audio/pcm.h).
+        (void)hailstone::audio::decode_sound(in);
 #elif defined(HAILSTONE_FUZZ_TEXTURE)
         (void)hailstone::assets::decode_texture(in);
         (void)hailstone::assets::decode_cube_as_octahedral(in, 16);

@@ -113,6 +113,7 @@ TEST_CASE("m2cache: a pack's cache keeps its blocks' rows and files, and its tab
     source.push_back({"Creature\\Wolf\\WolfSkin.blp", bytes_of("a skin")});
     source.push_back({"Item\\ObjectComponents\\Weapon\\SwordSkin.blp", bytes_of("a sword's skin")});
     source.push_back({"Sound\\Spells\\Fire.wav", bytes_of("a sound")});
+    source.push_back({"Sound\\Creature\\Wolf\\Hit.wav", bytes_of("a wolf's hit")});
 
     auto table = [&](const char* name, const DbcWriter& w) {
         source.push_back({std::string("DBFilesClient\\") + name + ".dbc", w.bytes()});
@@ -121,6 +122,7 @@ TEST_CASE("m2cache: a pack's cache keeps its blocks' rows and files, and its tab
     auto r = displays.add_row();
     displays.set_i32(r, 0, 11416);
     displays.set_i32(r, 1, 300);
+    displays.set_i32(r, 2, 7); // its creature sounds
     displays.set_f32(r, 4, 1.5f);
     displays.set_string(r, 6, "WolfSkin");
     displays.set_u32(r, 14, 0x21);
@@ -190,6 +192,16 @@ TEST_CASE("m2cache: a pack's cache keeps its blocks' rows and files, and its tab
     sounds.set_string(r, 3, "Fire.wav");
     sounds.set_i32(r, 13, 1);
     sounds.set_string(r, 23, "Sound\\Spells");
+    r = sounds.add_row();
+    sounds.set_i32(r, 0, 10);
+    sounds.set_string(r, 3, "Hit.wav");
+    sounds.set_i32(r, 13, 2);
+    sounds.set_string(r, 23, "Sound\\Creature\\Wolf");
+    DbcWriter sound_data(38);
+    r = sound_data.add_row();
+    sound_data.set_i32(r, 0, 7);
+    sound_data.set_i32(r, 3, 10); // injury
+    table("CreatureSoundData", sound_data);
     table("Spell", spells);
     table("SpellVisual", visuals);
     table("SpellVisualKit", kits);
@@ -210,8 +222,8 @@ TEST_CASE("m2cache: a pack's cache keeps its blocks' rows and files, and its tab
 
     // The pack: a race of the wolf's row, and of a row that is not there; an item of the sword; a spell of Fireball.
     M2Cache cache(*set, creatures, item_tables, spell_tables);
-    cache.add_races(parse_eq_race_model_overrides("[race 42]\ncreaturedisplay = 11416\n[race 43]\n"
-                                                  "creaturedisplay = 12345\n"));
+    cache.add_races(parse_eq_race_model_overrides("[race 42]\ncreaturedisplay = 11416\nsounds = creature\n"
+                                                  "[race 43]\ncreaturedisplay = 12345\n"));
     cache.add_items(parse_eq_item_model_overrides("[model 1000]\nitemdbc = 19019\n"), {});
     cache.add_spells(parse_eqspell_overrides("[spell 1]\nspelldbc = 133\n"), {});
     CHECK(cache.creature_rows() == 1);
@@ -231,6 +243,7 @@ TEST_CASE("m2cache: a pack's cache keeps its blocks' rows and files, and its tab
     CHECK(cached->read("Creature\\Wolf\\WolfSkin.blp") == bytes_of("a skin"));
     CHECK(cached->read("Item\\ObjectComponents\\Weapon\\SwordSkin.blp") == bytes_of("a sword's skin"));
     CHECK(cached->read("Sound\\Spells\\Fire.wav") == bytes_of("a sound"));
+    CHECK(cached->read("Sound\\Creature\\Wolf\\Hit.wav") == bytes_of("a wolf's hit"));
     for (const M2Sequence& s : model->sequences)
         if (!s.alias() && !s.in_model())
             CHECK(cached->read(m2_anim_name("Spells\\Fire.m2", model->anim_files, s)) == seeds.anim);
@@ -250,6 +263,13 @@ TEST_CASE("m2cache: a pack's cache keeps its blocks' rows and files, and its tab
     CHECK(wolf->scale == doctest::Approx(was->scale));
     CHECK(wolf->geosets == was->geosets);
     CHECK_FALSE(c2.look(99));
+    // Its creature sounds, for the block's `sounds = creature`.
+    REQUIRE(wolf->sound_data == 7);
+    const auto wolf_sounds = c2.sounds(7);
+    REQUIRE(wolf_sounds);
+    REQUIRE(wolf_sounds->injury.size() == 1);
+    CHECK(wolf_sounds->injury[0].file == "Sound\\Creature\\Wolf\\Hit.wav");
+    CHECK(wolf_sounds->injury[0].weight == 2);
     CHECK(c2.animations().id_of("Walk") == 4u);
 
     const auto sword = i2.entry(19019);

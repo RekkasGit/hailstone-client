@@ -811,6 +811,70 @@ public:
                 actor_renderer_->set_spawn_model(id, nullptr);
                 return conn_->ui_message(std::format("{}{}: drawn as its own model again", kPrefix, s.name));
             }
+            if (change->sounds || change->sound) {
+                // The row it is drawn as (a change tried, or its race's block): its creature sounds by EQ kind.
+                const auto model = actor_renderer_->model_for(s);
+                const std::int32_t look = model ? model->look : 0;
+                if (change->sounds) {
+                    if (!look)
+                        return conn_->ui_message(std::format("{}{} (race {}) is not drawn as an M2 creature", kPrefix,
+                                                             s.name, s.race));
+                    const auto files = assets::extra_look_sound_files(look);
+                    std::vector<std::string> lines;
+                    for (std::size_t k = 0; k < files.size(); ++k) {
+                        if (files[k].empty()) continue;
+                        std::string line = std::string(assets::race_sound_kind_name(k)) + ":";
+                        for (std::size_t i = 0; i < files[k].size() && i < 4; ++i) line += " " + files[k][i];
+                        if (files[k].size() > 4) line += std::format(" and {} more", files[k].size() - 4);
+                        lines.push_back(std::move(line));
+                    }
+                    if (lines.empty())
+                        return conn_->ui_message(std::format("{}{}: creaturedisplay {} has no creature sounds in the "
+                                                             "archive folder; EQ's play",
+                                                             kPrefix, s.name, look));
+                    conn_->ui_message(std::format("{}{}: creaturedisplay {}'s creature sounds (a race block's "
+                                                  "sounds = creature; its other kinds are silent, sound_<kind> = eq "
+                                                  "plays EQ's):",
+                                                  kPrefix, s.name, look));
+                    for (const std::string& line : lines) {
+                        log::info("/debug_m2_creature_change: {}: {}", s.name, line);
+                        conn_->ui_message(std::string(kPrefix) + line);
+                    }
+                    return;
+                }
+                // sound <kind>: as the game would play it: its race's block's (sounds = creature, sound_<kind>) if
+                // the block gives that kind; else, for a row with creature sounds, the row's (silent for a kind it has
+                // none of, as sounds = creature makes it); else EQ's. eq: EQ's own.
+                const std::size_t kind = *change->sound;
+                const std::string_view name = assets::race_sound_kind_name(kind);
+                const bool race_gives = !change->sound_eq && ((assets::extra_race_sound_kinds(s.race) >> kind) & 1u);
+                const auto row_files = look && !change->sound_eq && !race_gives
+                                           ? assets::extra_look_sound_files(look)
+                                           : std::array<std::vector<std::string>, assets::kRaceSoundKinds>{};
+                const bool row_sounds =
+                    std::any_of(row_files.begin(), row_files.end(), [](const auto& f) { return !f.empty(); });
+                if (row_sounds && row_files[kind].empty())
+                    return conn_->ui_message(std::format("{}{}: {}: silent with sounds = creature (its row has no {} "
+                                                         "sound; sound_{} = eq in the block plays EQ's: try sound {} "
+                                                         "eq)",
+                                                         kPrefix, s.name, name, name, name, name));
+                static std::uint32_t roll = 0x5eedu;
+                roll = roll * 1664525u + 1013904223u;
+                std::optional<assets::ActorSound> sound;
+                if (row_sounds) sound = assets::find_extra_look_sound(look, static_cast<std::uint8_t>(kind), roll >> 8);
+                const std::string played =
+                    sound_events_ ? sound_events_->play_kind(s, kind, sound, change->sound_eq, id == w.player_id)
+                                  : std::string();
+                if (played.empty())
+                    return conn_->ui_message(std::format("{}{}: {}: silent{}", kPrefix, s.name, name,
+                                                         race_gives ? " (its race's block gives it none)" : ""));
+                const char* from = change->sound_eq ? "EQ's own"
+                                   : race_gives     ? "its race's block"
+                                   : sound          ? "its row's creature sound (sounds = creature)"
+                                                    : "EQ's";
+                log::info("/debug_m2_creature_change: {}: {} played {} ({})", s.name, name, played, from);
+                return conn_->ui_message(std::format("{}{}: {}: {} ({})", kPrefix, s.name, name, played, from));
+            }
             // The EQ model's code, whose ROffset lowers the M2's feet to the ground (an EQG model's rule).
             const std::string_view eq_code = game::height_model_code(s.race, s.gender);
             auto model = assets::find_extra_actor_look(change->display, {change->scale, change->skins}, s.race,

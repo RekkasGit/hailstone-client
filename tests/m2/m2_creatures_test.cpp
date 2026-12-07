@@ -24,6 +24,7 @@
 #include "assets/mpq/mpq_archive_set.h"
 #include "core/byte_io.h"
 #include "game/appearance.h"
+#include "game/sound_rules.h"
 #include "game/eq_names.h"
 #include "game/race_models.h"
 
@@ -861,4 +862,171 @@ TEST_CASE("M2 creatures: every CreatureDisplayInfo row of a real archive folder 
                  << " not read, " << why.size() << " reasons refused");
     for (const auto& [w, n] : why) MESSAGE(n << " x " << w);
     CHECK(made > 0);
+}
+
+TEST_CASE("M2 creatures: sound kinds by name, in EQ's order") {
+    std::set<std::string_view> names;
+    for (std::size_t k = 0; k < kRaceSoundKinds; ++k) {
+        CHECK(race_sound_kind(race_sound_kind_name(k)) == k);
+        names.insert(race_sound_kind_name(k));
+    }
+    CHECK(names.size() == kRaceSoundKinds);
+    CHECK(kRaceSoundKinds == game::kSoundKinds);
+    CHECK(race_sound_kind("loop") == static_cast<std::size_t>(game::SoundKind::Loop3d));
+    CHECK(race_sound_kind("Death") == static_cast<std::size_t>(game::SoundKind::Death));
+    CHECK(race_sound_kind("gasp2") == static_cast<std::size_t>(game::SoundKind::Gasp2));
+    CHECK(race_sound_kind("attack3") == static_cast<std::size_t>(game::SoundKind::Attack3));
+    CHECK(race_sound_kind("swimattack") == static_cast<std::size_t>(game::SoundKind::SwimAttack));
+    CHECK(race_sound_kind("crouchwalk") == static_cast<std::size_t>(game::SoundKind::CrouchWalk));
+    CHECK_FALSE(race_sound_kind("roar"));
+    CHECK(race_sound_kind_name(kRaceSoundKinds).empty());
+}
+
+TEST_CASE("M2 creatures: a race block's sounds keys") {
+    std::vector<std::string> problems;
+    const auto blocks = parse_eq_race_model_overrides("[race 42]\n"
+                                                      "creaturedisplay = 11416\n"
+                                                      "sounds = Creature\n"
+                                                      "sound_death = Sound\\Wolf\\Death.wav\n"
+                                                      "sound_hit1 = a.wav 50, b.wav 25\n"
+                                                      "sound_idle1 = none\n"
+                                                      "sound_roar = x.wav\n"
+                                                      "sounds = loud\n"
+                                                      "sound_hit2 =\n",
+                                                      &problems);
+    REQUIRE(blocks.size() == 1);
+    const EqRaceModelOverride& o = blocks[0];
+    CHECK(o.creature_sounds);
+    const std::size_t death = *race_sound_kind("death"), hit1 = *race_sound_kind("hit1"),
+                      idle1 = *race_sound_kind("idle1");
+    REQUIRE(o.sounds.count(death));
+    REQUIRE(o.sounds.at(death).size() == 1);
+    CHECK(o.sounds.at(death)[0].file == "Sound\\Wolf\\Death.wav");
+    REQUIRE(o.sounds.at(hit1).size() == 2);
+    CHECK(o.sounds.at(hit1)[1].file == "b.wav");
+    CHECK(o.sounds.at(hit1)[1].weight == 25);
+    REQUIRE(o.sounds.count(idle1));
+    CHECK(o.sounds.at(idle1).empty()); // none: silent
+    CHECK(o.sounds.size() == 3);
+    REQUIRE(problems.size() == 3); // sound_roar, sounds = loud, an empty sound_hit2
+    CHECK(problems[0].find("sound_roar") != std::string::npos);
+    CHECK(problems[1].find("sounds") != std::string::npos);
+    CHECK(problems[2].find("sound_hit2") != std::string::npos);
+    CHECK_FALSE(parse_eq_race_model_overrides("[race 1]\ncreaturedisplay = 5\nsounds = eq\n")[0].creature_sounds);
+}
+
+TEST_CASE("M2 creatures: a creature's sounds from CreatureSoundData and SoundEntries, and EQ's kinds of them") {
+    Dbc displays{16, {}}, models{28, {}}, sound_data{38, {}}, entries{30, {}};
+    std::vector<std::uint32_t> d(16, 0), m(28, 0), sd(38, 0);
+    d[0] = 11416;
+    d[1] = 300;
+    d[2] = 7; // its CreatureSoundData row
+    displays.rows = {d};
+    m[0] = 300;
+    m[2] = models.str("Creature\\Wolf\\Wolf.mdx");
+    models.rows = {m};
+    sd[0] = 7;
+    sd[1] = 1;  // exertion
+    sd[3] = 2;  // injury
+    sd[6] = 3;  // death
+    sd[15] = 4; // the second fidget
+    sd[24] = 5; // loop
+    sound_data.rows = {sd};
+    const std::uint32_t folder = entries.str("Sound\\Creature\\Wolf");
+    auto entry = [&](std::uint32_t id, std::vector<std::pair<const char*, std::uint32_t>> files) {
+        std::vector<std::uint32_t> r(30, 0);
+        r[0] = id;
+        for (std::uint32_t i = 0; i < files.size(); ++i) {
+            r[3 + i] = entries.str(files[i].first);
+            r[13 + i] = files[i].second;
+        }
+        r[23] = folder;
+        entries.rows.push_back(r);
+    };
+    entry(1, {{"Attack.wav", 1}});
+    entry(2, {{"Hit1.wav", 3}, {"Hit2.wav", 0}});
+    entry(3, {{"Death.wav", 1}});
+    entry(4, {{"Howl.wav", 1}});
+    entry(5, {{"Loop.wav", 1}});
+    CreatureDbcTables tables = CreatureDbcTables::from(displays.table(), models.table(), std::nullopt);
+    tables.set_sound_tables(sound_data.table(), entries.table());
+
+    const auto look = tables.look(11416);
+    REQUIRE(look);
+    CHECK(look->sound_data == 7);
+    const auto sounds = tables.sounds(7);
+    REQUIRE(sounds);
+    REQUIRE(sounds->injury.size() == 2);
+    CHECK(sounds->injury[0].file == "Sound\\Creature\\Wolf\\Hit1.wav");
+    CHECK(sounds->injury[0].weight == 3);
+    CHECK(sounds->injury[1].weight == 1); // 0: as 1
+    REQUIRE(sounds->fidget.size() == 1);
+    CHECK(sounds->stand.empty());
+    CHECK_FALSE(tables.sounds(8));
+    CHECK_FALSE(tables.sounds(0));
+
+    const auto kinds = eq_kind_sounds(*sounds);
+    auto file_of = [&](const char* kind) {
+        const auto& f = kinds[*race_sound_kind(kind)];
+        return f.empty() ? std::string() : f.front().file;
+    };
+    CHECK(file_of("hit1") == "Sound\\Creature\\Wolf\\Hit1.wav");
+    CHECK(file_of("hit4") == "Sound\\Creature\\Wolf\\Hit1.wav");
+    CHECK(file_of("gasp1") == "Sound\\Creature\\Wolf\\Hit1.wav"); // no critical injury: the injury
+    CHECK(file_of("death") == "Sound\\Creature\\Wolf\\Death.wav");
+    CHECK(file_of("attack3") == "Sound\\Creature\\Wolf\\Attack.wav");
+    CHECK(file_of("idle1") == "Sound\\Creature\\Wolf\\Howl.wav"); // no stand: a fidget
+    CHECK(file_of("idle2") == "Sound\\Creature\\Wolf\\Howl.wav");
+    CHECK(file_of("loop") == "Sound\\Creature\\Wolf\\Loop.wav");
+    CHECK(file_of("walk").empty()); // steps stay EQ's
+    CHECK(file_of("kick").empty());
+}
+
+TEST_CASE("M2 creatures: a race's sound table: the creature's kinds, silence for the rest, eq and none over them") {
+    CreatureSounds creature;
+    creature.id = 7;
+    creature.death = {{"Death.wav", 1}};
+    creature.injury = {{"Hit.wav", 1}};
+    const auto blocks = parse_eq_race_model_overrides("[race 42]\n"
+                                                      "creaturedisplay = 161\n"
+                                                      "sounds = creature\n"
+                                                      "sound_walk = eq\n"
+                                                      "sound_hit2 = none\n"
+                                                      "sound_kick = Kick.wav\n"
+                                                      "sound_run = none\n"
+                                                      "sound_run = eq\n"
+                                                      "[race 43]\n"
+                                                      "creaturedisplay = 161\n"
+                                                      "sound_death = Mine.wav\n");
+    REQUIRE(blocks.size() == 2);
+    const auto at = [](std::string_view kind) { return *race_sound_kind(kind); };
+    CHECK(blocks[0].eq_sounds == std::set<std::size_t>{at("walk"), at("run")});
+
+    const auto table = race_sound_table(blocks[0], creature);
+    REQUIRE(table[at("death")]);
+    CHECK(table[at("death")]->front().file == "Death.wav");
+    REQUIRE(table[at("hit1")]);
+    CHECK(table[at("hit1")]->front().file == "Hit.wav");
+    REQUIRE(table[at("hit2")]);
+    CHECK(table[at("hit2")]->empty());          // none: silent
+    REQUIRE(table[at("attack1")]);
+    CHECK(table[at("attack1")]->empty());       // the creature has none: silent
+    REQUIRE(table[at("swim")]);
+    CHECK(table[at("swim")]->empty());
+    CHECK_FALSE(table[at("walk")]);             // eq: EQ's own
+    CHECK_FALSE(table[at("run")]);              // the last key wins
+    REQUIRE(table[at("kick")]);
+    CHECK(table[at("kick")]->front().file == "Kick.wav");
+
+    // sounds = creature with no creature sounds (its row has none): EQ's, but for the block's own keys.
+    const auto none = race_sound_table(blocks[0], std::nullopt);
+    CHECK_FALSE(none[at("death")]);
+    CHECK_FALSE(none[at("attack1")]);
+    REQUIRE(none[at("kick")]);
+    // Without sounds = creature: EQ's, but for the block's own keys, whatever the creature's.
+    const auto own = race_sound_table(blocks[1], creature);
+    REQUIRE(own[at("death")]);
+    CHECK(own[at("death")]->front().file == "Mine.wav");
+    CHECK_FALSE(own[at("hit1")]);
+    CHECK_FALSE(own[at("walk")]);
 }

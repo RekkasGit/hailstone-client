@@ -130,7 +130,7 @@ It reads the pack's `m2/assets.txt` (its `mpq`, `mpq_locale`, `casc` and `casc_p
 does (DBC, else the install's DB2), then:
 
 - **What the pack uses:** `eq_race_model_overrides.txt` (each `creaturedisplay` and `texture<n>` row, the row's model
-  and skins, the block's `skin1` to `skin3`), `eq_item_model_overrides.txt` (each `itemdbc` row's look and
+  and skins, with `sounds = creature` its creature sounds, the block's `skin1` to `skin3` and sound files), `eq_item_model_overrides.txt` (each `itemdbc` row's look and
   `item_visuals.txt`'s for it, the block's own models, textures and glows), `eqspell_overrides.txt` (each look and
   Spell row a block or stage names, `spell_visuals.txt`'s look for it, the block's look keys, a stage's own model),
   and every `.m2ref` under `m2/` and `models/`.
@@ -140,9 +140,9 @@ does (DBC, else the install's DB2), then:
   `fileid\<number>.<extension>` name. A creature row's skins are kept in its model's folder by their names, and an
   item's model and texture in its kind's folder (`Item\ObjectComponents\Weapon\` or `Shield\`), with a model's
   skins and `.anim` files under names made from that, as the made tables name them.
-- **The tables, made anew:** CreatureDisplayInfo, CreatureModelData, Item, ItemDisplayInfo, ItemVisuals,
-  ItemVisualEffects, Spell, SpellVisual, SpellVisualKit, SpellVisualEffectName, SpellVisualKitModelAttach and
-  SoundEntries in the reference client's DBC layout, with only the rows used and only the fields Hailstone reads, so
+- **The tables, made anew:** CreatureDisplayInfo, CreatureModelData, CreatureSoundData, Item, ItemDisplayInfo,
+  ItemVisuals, ItemVisualEffects, Spell, SpellVisual, SpellVisualKit, SpellVisualEffectName,
+  SpellVisualKitModelAttach and SoundEntries in the reference client's DBC layout, with only the rows used and only the fields Hailstone reads, so
   they give the same looks whether the rows were DBC or DB2 ones; AnimationData whole, as the archive folder has it.
 - **Files the pack has itself** (a block's model or texture in `m2/`) are not copied.
 
@@ -536,6 +536,52 @@ creaturedisplay = 1234
   is drawn now: its `creaturedisplay` (and the `texture<n>` key for its EQ body texture alone, as a comment), its
   `scale`, skins and any grips tried (`CharacterModel::look`, `look_scale`, `look_skins`, `grips`), to paste into the
   file; the block's other keys (animations, `like`, `name`) are as they were.
+
+### Creature sounds
+
+A race drawn as a creature sounds as its EQ race (or its `like` race) does: EQ's 44 sound kinds of `racedata.txt`, by
+EQ's rules for when each plays. A block can give it the creature's own sounds instead (Hailstone's, not the reference
+client's: it is opt-in, and a race without the keys sounds as RoF2 has it):
+
+```ini
+[race 402]
+creaturedisplay = 60074
+sounds = creature                      # the row's creature sounds; its other kinds silent (eq: all EQ's own)
+sound_death = Sound\Creature\Centaur\CentaurDeath.wav
+sound_hit1 = a.wav 50, b.wav 50        # a kind's files, picked by weight, over the creature's or EQ's
+sound_idle1 = none                     # a kind that is silent
+sound_walk = eq                        # a kind that plays EQ's own (here: the race's footsteps)
+```
+
+- **The creature's sounds** are its row's CreatureSoundData (the row's own SoundID, else its model's, which most rows
+  take: 24,183 of a stock folder's 24,262), each a SoundEntries
+  row of files, or with a CASC install's tables a SoundKit's files by number (Ogg Vorbis files, decoded with
+  libvorbis). They take EQ's kinds as Hailstone matches them (`eq_kind_sounds`; docs/unknowns.md): `loop` the loop;
+  `idle1` the stand sound (else a fidget), `idle2` the fidgets (else the stand); `jump` the jump start; `hit1` to
+  `hit4` the injury; `gasp1` and `gasp2` the critical injury (else the injury); `death` the death; `attack1` and
+  `attack2` the exertion, `attack3` the critical exertion (else the exertion).
+- **Every other kind is silent** with `sounds = creature`: steps, swimming, weapon swings, kicks and the rest, and any
+  of the kinds above the creature has no sound of. A creature was not made to sound as an EQ race does, and an EQ
+  race's sound on it would be odd. `sound_<kind> = eq` gives a kind back its EQ race's sound (`sound_walk = eq`: the
+  race's footsteps; the creature's own are by ground, not files of their own).
+- **`sound_<kind>`** names one kind's files: `sound_<kind> = <file> [weight], ...`, `none` for silence, or `eq` for
+  its EQ race's own. A name is
+  the archive folder's (or the install's), else a file of that name in `m2/`. The kinds, in EQ's order: loop, idle1,
+  idle2, jump, hit1 to hit4, gasp1, gasp2, death, drown, walk, run, crouch, attack1 to attack3, swim, treadwater,
+  climb, sit, kick, bash, firebow, monkattack1, monkattack2, monkspecial, primaryblunt, primaryslash, primarystab,
+  punch, roundhouse, secondaryblunt, secondaryslash, secondarystab, swimattack, twohandedblunt, twohandedslash,
+  twohandedstab, secondarypunch, jumpacross, walkbackwards, crouchwalk.
+- EQ's rules still say when a kind plays (a hit, a death, an animation's sound); only the file changes. A sound plays
+  at the spawn's place as its EQ sound would, at the same volume options.
+- Not yet: a loop sound of the creature's is not looped (the race has no loop sound then), and the M2 file's own
+  timed events (footsteps on the frames they land) are not read.
+- `m2races` lists each row's creature sounds under its model (`sounds <n> (creaturedisplay ...): death ...; hit1/
+  hit2/hit3/hit4 ...`), the EQ kinds `sounds = creature` would give it.
+- **Trying them in game:** with a spawn drawn as a creature (its race's block, or `/debug_m2_creature_change <row>`),
+  `/debug_m2_creature_change sounds` lists its row's creature sounds by kind, and `/debug_m2_creature_change sound
+  <kind> [eq]` plays one kind on it now, as the game would: its race block's own if the block gives that kind, else
+  its row's creature sound (as `sounds = creature` would: silent for a kind the row has none of, which it says), else
+  EQ's; `eq` plays EQ's own, to compare. It says which it played.
 
 ### New races
 
