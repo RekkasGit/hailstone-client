@@ -425,6 +425,13 @@ void UiDemo::draw(const DemoFrameInput& in) {
         case ui::LoginAction::OpenProject:
             login_.status = {"Demo: there are no updates here.", false};
             break;
+        case ui::LoginAction::AddonReviewPending:
+            login_.addons.open = true;
+            login_.addons.pending_notice.clear();
+            break;
+        case ui::LoginAction::AddonDismissPending:
+            login_.addons.pending_notice.clear();
+            break;
         case ui::LoginAction::AddonInspect:
         case ui::LoginAction::AddonInstall:
         case ui::LoginAction::AddonCancel:
@@ -443,6 +450,7 @@ void UiDemo::draw(const DemoFrameInput& in) {
         case ui::LoginAction::AddonSuggestNever:
         case ui::LoginAction::AddonStart:
         case ui::LoginAction::AddonEnabled:
+        case ui::LoginAction::AddonKeep:
             login_.status = {"Demo: add-ons are not installed here.", false};
             break;
         case ui::LoginAction::ServerIndexAdd:
