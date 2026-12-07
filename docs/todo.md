@@ -875,7 +875,10 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [ ] Check archives of each tool's other settings (other compressions, versions 3 and 4).
 - [x] BLP textures, as a texture decoder (BLP2: palettized, DXT1/3/5, BGRA; `mpqdump texture`).
 - [x] Static M2 models (versions 264 and 272) as zone object replacements (`.m2`, `.m2ref`), and added objects with no collision (`placements.txt`); their textures from the archives or beside them; `mpqdump model`.
-- [ ] M2: layers over the base layer, the modulate blends, texture and colour animation; the chunked kind (MD21) when there are files to check it against.
+- [ ] M2: layers over the base layer, the modulate blends, texture and colour animation.
+- [x] M2: the chunked kind (MD21, versions 272 and 274): the model, its skins, textures and `.anim` files by number (`fileid\<n>.<ext>`, archives' numbered files, loose `<n>.<ext>`), chunked `.anim` files (AFM2, AFSB); version 272's 492-byte emitters, compressed gravity and packed textures; `mpqdump model` reports it.
+- [x] M2: a chunked model's shared skeleton (`.skel`: SKS1, SKB1, SKA1, AFID, its parent by SKPD merged in), for creatures, spell effects and `mpqdump`.
+- [ ] M2: `BFID` bone files, and a listfile for loose files named by path.
 - [ ] WMO models: an extension of their own, beside `m2` (the MPQ and BLP readers shared).
 - [x] Item models: weapons and shields from `m2/eq_item_model_overrides.txt` (`[model <n>]` blocks; an extension hook, `assets/item_model_hooks.h`), held, on the ground and in the item preview; `kind` for the shield point and the hit sounds; `roll`, `tilt`, `offset`; each model read once a pack (`has_item` no longer reads it).
 - [x] Item looks by Item.dbc id (`itemdbc`; DBC tables, `docs/formats/dbc.md`), `m2/item_visuals.txt` and the `m2items` tool; glows (`effect<0-4>_m2model`, an item's ItemVisuals) on the M2's attachments, played on the hand that holds the item (`app::ActorGlows`).
@@ -899,10 +902,11 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] M2 particles drawn as models (an emitter's model): turned, tumbling, sized and tinted as the reference client's.
 - [ ] M2 particles: child emitters, ground placement.
 - [ ] M2 ribbons: modulating blends (5 and 6), the colour blended along a triangle, replaceable textures.
-- [x] A held M2 item's own particles and posed batches (on billboard or moving bones) play on the hand, as an effect.
+- [x] A held M2 item's own particles and ribbons play on the hand, as an effect.
 - [x] A held M2 item drawn animated in the character renderer: each batch's colour, transparency and texture motion (the actor surface's tint and texture transform), its layers, its own texture's layers, blend 4 scaled by alpha.
 - [ ] M2: environment-mapped batches; a batch's second texture and second texture coordinates; animated parts on dropped items.
-- [ ] Posed M2s in the character renderer (bones moving an item's mesh), characters.
+- [x] Posed M2 items in the character renderer: a held item's moving bones join the character's palette (`CharacterMesh::PosedBones`), posed on the scene clock; items every part of which moves draw.
+- [ ] M2 character models in the character renderer.
 - [x] M2 creatures in place of EQ's models (docs/m2-models.md "Creature models"): `m2/eq_race_model_overrides.txt`, a race drawn as a `CreatureDisplayInfo` row (skins, geosets, scale), converted into a character model; the animation mapping with `AnimationData`'s fallbacks; new races (`like`, `name`); `m2races`; an extension hook, `assets/actor_model_hooks.h`.
 - [x] M2 creatures: their own particles and ribbons, on the spawn's bones and its clip's M2 sequence (docs/m2-models.md "Particles and ribbons").
 - [x] M2 creatures: walk and run at the spawn's speed over the sequence's `move_speed` (docs/m2-models.md "Walk and run speed").

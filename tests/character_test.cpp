@@ -772,6 +772,20 @@ TEST_CASE("a held item with a 0x2d mesh keeps it when its skeleton has no mesh o
     CHECK(item->mesh.emitters.empty());
 }
 
+namespace {
+
+// Two bones: the first still, the second turning about z a quarter every 250 ms (a held item's moving part).
+class TwoBonePoser final : public BonePoser {
+public:
+    std::size_t bone_count() const override { return 2; }
+    void pose(std::uint64_t time_ms, const glm::mat4*, const glm::mat4&, std::vector<glm::mat4>& out) const override {
+        const float degrees = 90.0f * static_cast<float>(time_ms) / 250.0f;
+        out = {glm::mat4(1.0f), glm::rotate(glm::mat4(1.0f), glm::radians(degrees), glm::vec3(0, 0, 1))};
+    }
+};
+
+} // namespace
+
 TEST_CASE("a skeleton without a mesh loads and dresses its held item, but shows nothing bare") {
     using namespace test::wld_fixtures;
     // Fixture facts: item IT9 has the static 0x2d fixture mesh. The skeleton has a root with the R_POINT and L_POINT
@@ -945,6 +959,56 @@ TEST_CASE("a skeleton without a mesh loads and dresses its held item, but shows 
         CHECK(static_cast<std::size_t>(std::count_if(both->vertices.begin(), both->vertices.end(), [hand](const auto& v) {
                   return v.bones[0] == hand;
               })) == item_vertices);
+
+    // An extension's item whose parts move (ExtraItemModel::bones): a binding for each of its two bones from the hand,
+    // its vertices left in the item's space and hung from them, posed by its poser on the clock it is given.
+    REQUIRE(register_item_model_source(ItemModelSource{
+        [](std::uint32_t n) -> std::optional<ExtraItemModel> {
+            if (n != kFirstExtraItemModel) return std::nullopt;
+            ExtraItemModel m;
+            m.mesh.vertices.resize(3);
+            m.mesh.vertices[0].position = {1, 0, 0};
+            m.mesh.vertices[1].position = {0, 1, 0};
+            m.mesh.vertices[2].position = {2, 0, 0};
+            m.mesh.indices = {0, 1, 2};
+            m.mesh.materials.resize(1);
+            m.mesh.parts.push_back({0, 3, 0});
+            auto bones = std::make_shared<ItemBones>();
+            bones->poser = std::make_shared<TwoBonePoser>();
+            bones->bones = {{0, 0, 0, 0}, {0, 0, 0, 0}, {1, 0, 0, 0}};
+            bones->weights.assign(3, glm::vec4(1, 0, 0, 0));
+            bones->place = glm::scale(glm::mat4(1.0f), glm::vec3(2.0f)); // the item placed at twice its size
+            m.bones = bones;
+            return m;
+        },
+        nullptr, nullptr, nullptr, nullptr}));
+    game::Appearance moving;
+    moving.material[kHeldSlots.front()] = kFirstExtraItemModel;
+    auto posed = library.dress(*model, moving);
+    truncate_item_model_sources_for_tests(sources_before);
+    REQUIRE(posed);
+    const std::size_t body = model->bone_names.size();
+    REQUIRE(posed->skin_bindings.size() == 2);
+    for (const auto& binding : posed->skin_bindings) CHECK(binding.host_bone == kRightHandBone);
+    REQUIRE(posed->posed.size() == 1);
+    CHECK(posed->posed[0].first == 0);
+    REQUIRE(posed->vertices.size() == 3);
+    CHECK(posed->vertices[0].bones[0] == body);
+    CHECK(posed->vertices[2].bones[0] == body + 1);
+    CHECK(posed->vertices[2].position == glm::vec3(2, 0, 0));
+    // At rest (no clock) each binding is the hand's; posed, bone 1 turns a quarter about z at 250 ms about the item's
+    // model space, so the placed vertex at x 2 (x 1 in the model) ends at y 2.
+    std::vector<glm::mat4> palette(body, glm::mat4(1.0f));
+    REQUIRE(posed->append_skin_bones(palette));
+    CHECK(glm::vec3(palette[body + 1] * glm::vec4(2, 0, 0, 1)) == glm::vec3(2, 0, 0));
+    palette.assign(body, glm::mat4(1.0f));
+    CharacterMesh::PoseClock clock;
+    clock.time_ms = 250;
+    REQUIRE(posed->append_skin_bones(palette, &clock));
+    const glm::vec3 turned = glm::vec3(palette[body + 1] * glm::vec4(2, 0, 0, 1));
+    CHECK(turned.x == doctest::Approx(0.0f).epsilon(1e-5));
+    CHECK(turned.y == doctest::Approx(2.0f));
+    CHECK(glm::vec3(palette[body] * glm::vec4(1, 0, 0, 1)) == glm::vec3(1, 0, 0)); // bone 0 stays
 }
 
 TEST_CASE("a 0x2C body draws, unless every texel of its masked materials is transparent: then it stays body-less") {
