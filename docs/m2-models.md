@@ -315,6 +315,7 @@ races dressed in armour), is [research/m2-characters.md](research/m2-characters.
 creaturedisplay = 165         # CreatureDisplayInfo row: model, skins, geosets, scale (race_visuals.txt lists them)
 texture1 = 161                # EQ body texture 1's look (texture0 to texture254), in place of creaturedisplay's
 scale = 1.0                   # over EQ's own size for the spawn (default 1)
+skin1 = Creature\Wolf\WolfSkinGrey.blp  # a file for its skin 1, 2 or 3 in place of the row's (skin1 to skin3)
 STDA = ReadyUnarmed           # which animation plays for an EQ animation: its tag or classic code (C05, P01 ...),
 C05 = Attack1H 1              #   an AnimationData name, and which of its variations (default 0)
 grip = 0 90 0                 # how EQ's items sit in its hands: turn, tilt, roll (degrees) [x y z] (below)
@@ -331,6 +332,11 @@ creaturedisplay = 1234
   model's own folder, in replaceable texture 11, 12 or 13. `ApplyMonsterGeosets` @0x004E7790: four bits a geoset
   group, 100s to 800s; a group's bits not 0 show that variant of it alone. The rest of the model draws as a held
   item's does (its batches' colour, transparency and texture motion, their layers).
+- **Skins of the block's own.** `skin1` to `skin3` name the files for replaceable textures 11 to 13, in place of the
+  row's, as written (a path, or `fileid\<n>.blp`). A row whose skins its own client composes at run time, such as a
+  newer player race's (a modified client's centaur and ethereal rows), names none: every part needing one is left
+  out, and a model all of whose parts need one is not drawn ("nothing of it is drawn"). Hailstone's own, not the
+  reference client's.
 - **Parts seen only in another animation.** The reference client animates a batch's colour, alpha (its colour alpha
   times its transparency weight) and texture motion on the sequence the model plays (`CM2Model::AnimateMT`
   @0x0082F0F0) and skips, each frame, a batch whose alpha is under 0.0001 (`CM2Scene::Animate` @0x00821A20). A
@@ -435,12 +441,14 @@ creaturedisplay = 1234
 | Socials | EmoteBow, EmoteSalute, EmoteWave, EmoteYes, EmoteApplaud, EmotePoint, EmoteLaugh, EmoteCheer, EmoteNo, EmoteKneel, EmoteShy, EmoteCry, EmoteDance, EmoteBeg; the rest EmoteTalk |
 
 - **Trying a grip in game:** `/debug_m2_creature_grip` ("Grips" above).
-- **Trying a look in game:** target a spawn and `/debug_m2_creature_change <creaturedisplay> [scale]` (scale 1 when
-  not given) draws it as that row at once, with its race block's animation choices; `off` puts its own model back. It
-  lasts until the zone changes and is never saved. `/debug_m2_creature_change` alone prints the `[race n]` block's
-  lines that draw it as it is drawn now: its `creaturedisplay` (and the `texture<n>` key for its EQ body texture
-  alone, as a comment), its `scale` and any grips tried (`CharacterModel::look`, `look_scale`, `grips`), to paste
-  into the file; the block's other keys (animations, `like`, `name`) are as they were.
+- **Trying a look in game:** target a spawn and `/debug_m2_creature_change <creaturedisplay> [scale] [skin1=<file>]
+  [skin2=<file>] [skin3=<file>]` (scale 1 when not given) draws it as that row at once, with its race block's
+  animation choices and those skin files in place of the row's (`/debug_m2_creature_change 60074
+  skin1=fileid\4036659.blp skin2=fileid\4036660.blp`); `off` puts its own model back. It lasts until the zone
+  changes and is never saved. `/debug_m2_creature_change` alone prints the `[race n]` block's lines that draw it as it
+  is drawn now: its `creaturedisplay` (and the `texture<n>` key for its EQ body texture alone, as a comment), its
+  `scale`, skins and any grips tried (`CharacterModel::look`, `look_scale`, `look_skins`, `grips`), to paste into the
+  file; the block's other keys (animations, `like`, `name`) are as they were.
 
 ### New races
 
@@ -460,7 +468,8 @@ races EQEmu may add.
 ### `m2races`
 
 ```
-m2races ARCHIVES OUT_FOLDER       writes OUT_FOLDER/race_visuals.txt (below); a starting eq_race_model_overrides.txt
+m2races [--listfile LISTFILE] ARCHIVES OUT_FOLDER
+                                  writes OUT_FOLDER/race_visuals.txt (below); a starting eq_race_model_overrides.txt
                                   when there is none
 m2races ARCHIVES find TEXT        the rows of the creature models whose name holds TEXT
 ```
@@ -483,6 +492,23 @@ creaturedisplay 161, 4613, 25265  scale 1.00  skins WolfSkinCoyote, WolfSkinCoyo
 - Which of EQ's main animations (stand, walk, run, attack, kick, hit, death, cast, sit, swim, jump) it lacks, and what
   plays instead: its `AnimationData` fallback, or EQ's own.
 - Where EQ's held items, the nameplate and spell effects go on it ("Points" above).
+- The skins (replaceable textures 11 to 13) it draws that some of its rows leave unnamed, with the `.blp` files of its
+  folder, one a line, to give with `skin1` to `skin3` in a block or `/debug_m2_creature_change`. Which file fills
+  which slot is not given; a small "reflect" file is a reflection map, not a skin. The parts each slot draws (the part
+  numbers `mpqdump ... model` prints, runs as ranges) help tell them apart: the centaur's `skin1` draws its body
+  (`13 parts (0-7, 26, 27, 32, 34, 36)`), its `skin2` the armour over it, and each file is painted for its own parts,
+  so one in the wrong slot shows smeared. A model named by number
+  (`retail\centaur\4036647.m2`) has its folder's files by number too, and no archive names them. `--listfile` takes
+  a listfile of numbers and names kept apart from the archives, read where it lies
+  (`4036659;creature/centaur2_male/centaur2_male_body_1.blp`). It gives the model's folder and its files, each
+  listed as `fileid\<number>.blp` with its listfile name. Only files the archives hold are listed.
+
+  ```
+  #   skin1, skin2 (replaceable textures) not named by every row (skin1 draws 13 parts (0-7, 26, 27, 32, 34, 36);
+  #   skin2 draws 34 parts (...)); its folder's files, for skin<n> = <file> ...
+  #     fileid\4036659.blp  centaur2_male_body_1
+  #     fileid\4036660.blp  centaur2_male_armor_black
+  ```
 - Its own particle emitters and ribbons, when it has any ("Particles and ribbons" above).
 - Its parts hidden all through the stand ("Parts seen only in another animation" above), by the animations they are
   seen in: `hidden at the stand: 22 parts seen in Death` (the DreadLord's bats), shown while a spawn plays one of

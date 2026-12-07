@@ -116,6 +116,19 @@ TEST_CASE("MPQ archive set: a file named by number (fileid\\<n>.<ext>) is the on
     CHECK(file_name_number("Cache\\build-1\\2\\916542.bin") == 916542u);
     CHECK_FALSE(file_name_number("Cache\\Tree01.blp"));
 
+    // A listfile kept apart from the archives (tools/m2races --listfile): a number, ';', a name.
+    const auto e = listfile_entry("4036659;creature/centaur2_male/centaur2_male_body_1.blp\r");
+    REQUIRE(e);
+    CHECK(e->first == 4036659u);
+    CHECK(e->second == "creature/centaur2_male/centaur2_male_body_1.blp");
+    CHECK_FALSE(listfile_entry(""));
+    CHECK_FALSE(listfile_entry("id;name"));
+    CHECK_FALSE(listfile_entry("12;"));
+    CHECK_FALSE(listfile_entry("a/12;x.blp"));
+    CHECK(name_folder("creature/Centaur2_Male/x.blp") == "creature\\centaur2_male");
+    CHECK(name_folder("Creature\\centaur2_male\\x.m2") == "creature\\centaur2_male");
+    CHECK(name_folder("x.blp").empty());
+
     test::ScratchDir dir("mpq_numbered");
     const auto data = dir.path() / "Data";
     write_file(data / "patch-A.MPQ", make_mpq({{"Cache\\build-1\\2\\916542.bin", mpq_bytes("a skin")},

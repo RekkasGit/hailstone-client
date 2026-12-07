@@ -421,6 +421,13 @@ TEST_CASE("M2 creatures: a model's code differs by its scale, as its dressed mes
     CHECK(creature_code(16880, 1.0f, grips) == gripped);
     grips[kGripRight].tilt = -90.0f;
     CHECK(creature_code(16880, 1.0f, grips) != gripped);
+    // Skins given: a code of their own, the same for the same files, another for the same file in another slot.
+    const std::array<std::string, 3> skins{"fileid\\4036661.blp", "", ""};
+    const std::string skinned = creature_code(16880, 1.0f, {}, skins);
+    CHECK(skinned.starts_with("M2C16880K"));
+    CHECK(creature_code(16880, 1.0f, {}, skins) == skinned);
+    CHECK(creature_code(16880, 1.0f, {}, {"", "fileid\\4036661.blp", ""}) != skinned);
+    CHECK(creature_code(16880, 1.0f, {}, {}) == "M2C16880");
 }
 
 TEST_CASE("M2 creatures: a pack's animation choice, and a model with nothing drawn refused") {
@@ -666,6 +673,8 @@ creaturedisplay = 11416
 texture1 = 11417
 texture0 = 11418
 scale = 1.5
+skin2 = Creature\Wolf\WolfSkinGrey.blp
+skin1 =   fileid\4036661.blp
 STDA = ReadyUnarmed
 C05 = Attack1H 2
 P01 = Stand
@@ -691,6 +700,8 @@ creaturedisplay = 1
 like = 100000
 C05 = Attack1H x
 grip = 90 0
+skin3 =
+skin4 = x.blp
 )",
                                                       &problems);
     REQUIRE(blocks.size() == 2);
@@ -699,6 +710,8 @@ grip = 90 0
     CHECK(wolf.creaturedisplay == 11416);
     CHECK(wolf.textures == std::map<std::uint8_t, std::int32_t>{{0, 11418}, {1, 11417}});
     CHECK(wolf.scale == doctest::Approx(1.5f));
+    CHECK(wolf.skins ==
+          std::array<std::string, 3>{"fileid\\4036661.blp", "Creature\\Wolf\\WolfSkinGrey.blp", ""});
     CHECK(wolf.animations.at("STDA").name == "ReadyUnarmed");
     CHECK(wolf.animations.at("SLPR").name == "Attack1H");
     CHECK(wolf.animations.at("SLPR").variation == 2);
@@ -725,6 +738,8 @@ grip = 90 0
     CHECK(said("like: an EQ race"));
     CHECK(said("its variation"));
     CHECK(said("grip: a turn, a tilt and a roll"));
+    CHECK(said("skin3: a texture file"));
+    CHECK(said("skin4 is not a key"));
     // The template's own blocks are commented out: it reads as no blocks, without a problem.
     problems.clear();
     CHECK(parse_eq_race_model_overrides(eq_race_model_overrides_template(), &problems).empty());

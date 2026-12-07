@@ -483,10 +483,12 @@ struct CharacterModel {
     // An M2 creature's bones on global sequences or billboards, by bone (m2_creature_compose); empty for every other
     // model.
     std::vector<LiveBone> live_bones;
-    // The extension's look this model is (an M2 creature's CreatureDisplayInfo row) and the scale its race's block
-    // gives it: what /debug_m2_creature_change prints for the block. 0: none.
+    // The extension's look this model is (an M2 creature's CreatureDisplayInfo row), and the scale and skins (the
+    // files in place of the look's own; empty: its own) its race's block gives it: what /debug_m2_creature_change
+    // prints for the block. 0: none.
     std::int32_t look = 0;
     float look_scale = 1.0f;
+    std::array<std::string, 3> look_skins;
     // An M2 creature's hand points (kGripRight, kGripLeft, kGripShield): each bone, -1 for none; its place in its
     // bone's frame before its grip; and the grips every clip poses them in (with_grips).
     std::array<std::int32_t, 3> grip_bones{-1, -1, -1};

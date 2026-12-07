@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace hailstone::assets {
 
@@ -44,6 +45,33 @@ inline std::optional<std::uint32_t> file_id_of(std::string_view name) {
     const std::string_view rest = name.substr(kFolder.size() + 1);
     if (rest.find_first_of("\\/") != std::string_view::npos) return std::nullopt;
     return file_name_number(rest);
+}
+
+// A line of a listfile of numbers and names, as one kept apart from the archives gives them
+// ("4036659;creature/centaur2_male/centaur2_male_body_1.blp"): its number and its name, or nullopt for a line of
+// another kind (a blank one, a header). A '\r' at the end is not part of the name.
+inline std::optional<std::pair<std::uint32_t, std::string_view>> listfile_entry(std::string_view line) {
+    if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+    const auto semi = line.find(';');
+    if (semi == std::string_view::npos || semi + 1 >= line.size()) return std::nullopt;
+    const std::string_view number = line.substr(0, semi);
+    if (number.find_first_of("\\/.") != std::string_view::npos) return std::nullopt;
+    const auto id = file_name_number(number);
+    if (!id) return std::nullopt;
+    return std::pair{*id, line.substr(semi + 1)};
+}
+
+// The folder of a name, lower case with '\\' between folders ("Creature/Foo/Foo.m2" -> "creature\\foo"), so that
+// names written either way compare; empty when the name has no folder.
+inline std::string name_folder(std::string_view name) {
+    const auto slash = name.find_last_of("\\/");
+    if (slash == std::string_view::npos) return {};
+    std::string out(name.substr(0, slash));
+    for (char& c : out) {
+        if (c == '/') c = '\\';
+        else if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return out;
 }
 
 } // namespace hailstone::assets

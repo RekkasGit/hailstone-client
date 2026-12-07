@@ -796,7 +796,7 @@ public:
                 if (lines.empty())
                     return conn_->ui_message(std::format("{}{} (race {}) is not drawn as an M2 creature; "
                                                          "/debug_m2_creature_change <creaturedisplay> [scale] "
-                                                         "tries one",
+                                                         "[skin1=<file>] tries one",
                                                          kPrefix, s.name, s.race));
                 conn_->ui_message(std::format("{}{}: for m2/eq_race_model_overrides.txt (the race's block's "
                                               "other keys, such as its animations, as they are):",
@@ -813,7 +813,8 @@ public:
             }
             // The EQ model's code, whose ROffset lowers the M2's feet to the ground (an EQG model's rule).
             const std::string_view eq_code = game::height_model_code(s.race, s.gender);
-            auto model = assets::find_extra_actor_look(change->display, change->scale, s.race, eq_code, &error);
+            auto model = assets::find_extra_actor_look(change->display, {change->scale, change->skins}, s.race,
+                                                       eq_code, &error);
             if (!model)
                 return conn_->ui_message(std::format("{}{}: no model for creaturedisplay {}: {}", kPrefix, s.name,
                                                      change->display, error));
