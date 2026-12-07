@@ -14,11 +14,15 @@
 #include <vector>
 
 #include "assets/dbc/db2_defs.h"
+#include "assets/m2/m2.h"
+#include "assets/m2/m2_cache.h"
 #include "assets/m2/m2_creatures.h"
 #include "assets/m2/m2_models.h"
 #include "assets/m2/m2_spells.h"
 #include "assets/mpq/mpq_archive_set.h"
+#include "assets/mpq/mpq_writer.h"
 #include "dbc/db2_writer.h"
+#include "m2/m2_fuzz_seeds.h"
 #include "mpq/mpq_writer.h"
 #include "scratch_dir.h"
 
@@ -256,6 +260,56 @@ TEST_CASE("DB2 definitions: creatures from DB2 tables when the archive folder ha
     // AnimationData is the archive folder's alone: named as missing; the DBC pair's problems are not kept.
     REQUIRE(problems.size() == 1);
     CHECK(problems[0].find("AnimationData") != std::string::npos);
+}
+
+TEST_CASE("DB2 definitions: a DB2 row's skins by number go into a pack's cache as its DBC row's, and read back") {
+    // From an install's tables alone, a row names its skins by number; a race block gives none. The cache's
+    // CreatureDisplayInfo.dbc names them as a 3.3.5 row does (in the model's folder, fileid\), and keeps the files
+    // under the names that gives, so the cache alone draws the creature skinned.
+    Folder f("db2_cache_skins");
+    f.table("CreatureDisplayInfo", inline_db2({1, 1, 1, 4}, {{{5, 3, bits_of(1.0f), 101, 102, 0, 0}}}, 0x11u),
+            "LAYOUT 00000011\n$id$ID<32>\nModelID<u16>\nCreatureModelScale\nTextureVariationFileDataID<32>[4]\n");
+    f.table("CreatureModelData", inline_db2({1, 1}, {{{4036647, bits_of(1.0f)}}}, 0x22u, {3}),
+            "LAYOUT 00000022\n$noninline,id$ID<32>\nFileDataID<u32>\nModelScale\n");
+    // The model (the fuzz seed's, with its skin and .anim files) and the two skin textures, by number.
+    const auto seeds = test::m2_fuzz_seeds();
+    const auto model = read_m2(seeds.model);
+    REQUIRE(model);
+    const std::string name = "fileid\\4036647.m2";
+    f.files.push_back({name, seeds.model});
+    f.files.push_back({m2_skin_names(name, seeds.model).front(), seeds.skin});
+    for (const M2Sequence& q : model->sequences)
+        if (!q.alias() && !q.in_model()) f.files.push_back({m2_anim_name(name, model->anim_files, q), seeds.anim});
+    const std::vector<std::byte> body{std::byte{'b'}, std::byte{'o'}, std::byte{'d'}, std::byte{'y'}};
+    const std::vector<std::byte> armour{std::byte{'a'}, std::byte{'r'}, std::byte{'m'}};
+    f.files.push_back({"fileid\\101.blp", body});
+    f.files.push_back({"fileid\\102.blp", armour});
+    const auto set = f.open();
+    std::vector<std::string> problems;
+    const auto creatures = CreatureDbcTables::read(*set, &problems, f.definitions());
+    const auto items = ItemDbcTables::read(*set, &problems, f.definitions());
+    const auto spells = SpellDbcTables::read(*set, true, &problems, f.definitions());
+    const auto was = creatures.look(5);
+    REQUIRE(was);
+    REQUIRE(was->skins[0] == "fileid\\101.blp");
+
+    M2Cache cache(*set, creatures, items, spells);
+    cache.add_races(parse_eq_race_model_overrides("[race 402]\ncreaturedisplay = 5\n"));
+    CHECK(cache.creature_rows() == 1);
+    test::ScratchDir out("db2_cache_skins_out");
+    write_bytes(out.path() / "Data" / "cache.MPQ", write_mpq(cache.files()));
+    const auto cached = MpqArchiveSet::open(out.path());
+    // Its row names the skins as the DB2 row did, and the files are there under those names.
+    std::vector<std::string> cached_problems;
+    const auto c2 = CreatureDbcTables::read(*cached, &cached_problems, {});
+    const auto look = c2.look(5);
+    REQUIRE(look);
+    CHECK(look->model == "fileid\\4036647.m2");
+    CHECK(look->skins == was->skins);
+    CHECK(cached->read(look->skins[0]) == body);
+    CHECK(cached->read(look->skins[1]) == armour);
+    CHECK(look->skins[2].empty());
+    CHECK(cached->read(name) == seeds.model);
 }
 
 TEST_CASE("DB2 definitions: items from DB2 tables, through the default appearance") {

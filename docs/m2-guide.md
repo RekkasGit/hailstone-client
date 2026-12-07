@@ -89,8 +89,9 @@ archive folder:
 - **Animations need `eq_race_model_mappings.txt`.** The install's AnimationData has no names, so without the file a
   creature stands in its rest pose (a T-pose). Write the file once with m2races from any 3.3.5 folder ("The tools"
   below), or copy one from another pack: it holds animation ids, which are the same in both clients.
-- **Some rows name no skins.** A newer player race's rows (centaurs, ethereals) leave skins to be composed at run time;
-  give them with `skin1` to `skin3` ("Creatures" below). m2races lists the candidate files.
+- **Skins come with the rows.** The install's CreatureDisplayInfo names each row's skins by file number
+  (`TextureVariationFileDataID`), so a retail row draws skinned as it is: `/debug_m2_creature_change 100205` is a
+  skinned centaur with no `skin1` to `skin3`.
 
 Sounds are the install's Ogg files. Nothing is downloaded: a file the install does not hold locally is missing, and
 an encrypted one is refused (the log says which).
@@ -106,6 +107,11 @@ The archives come first, then the install for a name the archives lack. Tables a
 folder has a DBC table of a kind, it is read and the install's DB2 table of that kind is not. This suits a modified
 3.3.5 client whose own tables name retail models by number (`retail\centaur\4036647.m2`): the rows come from its
 DBCs, the models from the install.
+
+Such a client's rows for a newer player race (centaurs, ethereals) name no skins: its own client composes them at
+run time, and a DBC row names skins by file name, not number. Those rows draw without their skinned parts until a
+race block gives `skin1` to `skin3`; the community listfile finds the files ("Finding a creature's skins" below).
+The same row number read from the install alone (setup 2) has its skins.
 
 ### 4. A pack's cache
 
@@ -148,7 +154,8 @@ Options the first three share:
 | `--dbdef FOLDER` | a newer WoWDBDefs `definitions` folder, tried before the shipped one |
 | `-` in place of `ARCHIVES` | no archive folder: the install alone (with `--casc`) |
 
-m2races alone also takes `--listfile LISTFILE` (a `number;path` listfile, to name a model's skin files) and
+m2races alone also takes `--listfile LISTFILE` (a `number;path` listfile, to name a model's skin files: "Finding a
+creature's skins" below) and
 `--mappings` (write `eq_race_model_mappings.txt` again over the one there).
 
 ### Examples, by setup
@@ -191,8 +198,8 @@ Searching:
 ```sh
 m2races  D:\Games\WoW335\Data find gnoll           # creature models whose name holds "gnoll", and their rows
 m2spells D:\Games\WoW335\Data find "frost nova"    # Frost Nova    spelldbc 122    spell_visual 17
-m2races  --listfile community-listfile.csv --casc "D:\Games\World of Warcraft" - out\retail
-                                                   # skins listed by their listfile names
+m2races  --listfile community-listfile.csv --casc "D:\Games\World of Warcraft" D:\Games\Modded\Data out\modded
+                                                   # a modified client's numbered skins, by their listfile names
 ```
 
 Looking inside:
@@ -206,6 +213,57 @@ mpqdump D:\Games\WoW335\Data texture Creature\Wolf\WolfSkinGrey.blp grey.png
 mpqdump --casc "D:\Games\World of Warcraft" - model fileid\4036647.m2
 mpqdump --casc "D:\Games\World of Warcraft" - db2 CreatureDisplayInfo 5   # a DB2 table's first 5 rows
 ```
+
+### Finding a creature's skins: the community listfile
+
+Needed with a modified client's tables (setup 3), not with an install alone, whose rows name their skins. A model
+named by number (a modified client's `retail\centaur\4036647.m2`) keeps its skins by number too, and when the
+client's CreatureDisplayInfo rows leave them unnamed (a newer player race's centaurs and ethereals), nothing in the
+archives or the install says which numbered `.blp` files are its. The community listfile does: a list
+of `number;path` lines that names the game's files by number, kept by the wowdev community (the
+[wow-listfile](https://github.com/wowdev/wow-listfile) repository; `community-listfile.csv` in its releases).
+
+- **Who reads it:** m2races alone, from where you keep it, with `--listfile`. The client never reads it, Hailstone
+  ships none, and it does not belong in the pack. It is only a way to find file numbers.
+- **What it gives:** for each model named by number, its folder in the listfile
+  (`creature/centaur2_male/`), and that folder's `.blp` files that the archives or the install hold, each as the
+  `fileid\<number>.blp` to give `skin1` to `skin3`, with its listfile name beside it.
+- **When you need it:** `race_visuals.txt` says so under the model: "its folder's files are named by number:
+  --listfile lists them". Models named by path (all of a 3.3.5 folder's) list their folders' files without it.
+
+The steps, for a modified client's centaur row, its tables in an archive folder and its models in an install:
+
+1. Download `community-listfile.csv` from the wow-listfile repository's latest release, anywhere outside the pack.
+2. Run m2races with it, the install, and an output folder of its own:
+
+   ```sh
+   m2races --listfile D:\Downloads\community-listfile.csv --casc "D:\Games\World of Warcraft" ^
+           D:\Games\Modded\Data out\modded
+   ```
+
+3. In `out\modded\race_visuals.txt`, find the model (search for its number, `4036647`). Under it:
+
+   ```
+   #   skin1, skin2 (replaceable textures) not named by every row (skin1 draws 13 parts (0-7, 26, 27, 32, 34, 36);
+   #   skin2 draws 34 parts (...)); its folder's files, for skin<n> = <file> ...
+   #     fileid\4036659.blp  centaur2_male_body_1
+   #     fileid\4036660.blp  centaur2_male_armor_black
+   ```
+
+   The names say what each file is (a body, an armour), and the parts each slot draws tell the slots apart: the
+   centaur's `skin1` draws its body, its `skin2` the armour over it. A small "reflect" file is a reflection map,
+   not a skin.
+4. Try them in game on a target, swapping the two if the model looks smeared:
+
+   ```
+   /debug_m2_creature_change 100205 skin1=fileid\4036659.blp skin2=fileid\4036660.blp
+   /debug_m2_creature_change
+   ```
+
+   The second prints the `[race n]` lines, skins included, to paste into `eq_race_model_overrides.txt`.
+
+A newer game build may hold files the listfile does not name yet; m2races then says "the listfile names neither it
+nor its folder's files". Download a newer listfile.
 
 ## Trying a change in game
 
@@ -357,8 +415,8 @@ grip = 0 90 0
 sounds = creature
 sound_walk = eq                 # EQ's footsteps
 
-[race 402]                      # a retail centaur from a CASC install
-creaturedisplay = 100205
+[race 402]                      # a modified client's centaur row, its skins given
+creaturedisplay = 100205        #   (from a CASC install alone, the row has them: skin1 and skin2 not needed)
 skin1 = fileid\4036659.blp
 skin2 = fileid\4036660.blp
 
@@ -502,7 +560,7 @@ takes `model` (a name in the archives) or `file` (an `.m2` beside it), `scale`, 
 |---|---|
 | A creature in its rest pose (a T-pose) | No AnimationData names: a CASC install alone. Put `eq_race_model_mappings.txt` in `m2/` |
 | An animation plays the wrong move | Its tag's id: change the line in the mappings file, or give the tag in the race's block |
-| A creature drawn without its body, or not at all | Its row names no skins: give `skin1` to `skin3` (race_visuals.txt lists the files) |
+| A creature drawn without its body, or not at all | Its row names no skins: give `skin1` to `skin3` (race_visuals.txt lists the files; for a model named by number, run m2races with the community listfile) |
 | A creature smeared | A skin file in the wrong slot: swap `skin1` and `skin2` |
 | A weapon pointing the wrong way in a creature's hand | `/debug_m2_creature_grip` |
 | A creature silent in a kind | `sounds = creature` silences kinds it has no sound of; `sound_<kind> = eq` |
