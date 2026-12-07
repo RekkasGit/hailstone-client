@@ -1963,6 +1963,12 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - Now: 3 times its size (an M2 human some 2 tall, an EQ one 6), times its rows' and the block's scales, then EQ's
     height rules for the spawn.
   - Settle: a few races side by side with their EQ models in the model viewer; then perhaps a scale a race.
+- **M2 spell sizes.** `player` (`assets/m2/m2_models.h` kM2SpellToEqScale)
+  - Unknown: what scale makes an archive folder's spell models the size EQ's own spell effects are on EQ's spawns.
+  - Now: 10 times their size (the looks tried by eye needed it), and a kit's model offsets ten times as far, times
+    the stage's `<stage>_scale`; a pack's `spell_scale` (m2/assets.txt) in place of the 10.
+  - Settle: a few looks beside EQ's own effects of the same kind (a heal, a bolt, a nuke's landing) on the same
+    spawn in the model viewer.
 - **M2 item sizes.** `player` (`assets/m2/m2_models.h` kM2ItemToEqScale)
   - Unknown: what scale makes an archive folder's weapon or shield the size of EQ's items in EQ's hands.
   - Now: 2 times its size (every item tried by eye needed it), times the block's `scale`; a pack's `item_scale`

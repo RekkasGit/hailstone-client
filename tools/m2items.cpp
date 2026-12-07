@@ -114,7 +114,9 @@ int main(int argc, char** argv) {
                                             (casc.product.empty() ? "" : "casc_product = " + casc.product + "\n"))
               << ""
                  "# item_scale = 2         # every M2 item model this many times its size, times its own block's "
-                 "scale; not given: 2\n";
+                 "scale; not given: 2\n"
+                 "# spell_scale = 10       # every M2 spell look's models this many times their size, times the "
+                 "stage's scale; not given: 10\n";
             if (!a) {
                 std::fprintf(stderr, "m2items: %s cannot be written\n", path_utf8(assets_file).c_str());
                 return 1;

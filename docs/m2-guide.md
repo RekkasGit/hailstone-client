@@ -60,6 +60,7 @@ to the pack's folder.
 | `casc` | a local CASC install: the folder holding `.build.info` | no install is read |
 | `casc_product` | which of the install's products: `wow`, `wow_classic` ... | the first its `.build.info` lists |
 | `item_scale` | every M2 item drawn this many times its size, before its block's `scale` | 2 |
+| `spell_scale` | every M2 spell look's models drawn this many times their size, before the stage's `<stage>_scale` | 10 |
 
 Four setups cover what a pack can do:
 
@@ -276,11 +277,43 @@ Try turns of 90 first. It works only on a spawn already drawn as an M2 creature.
 Each prints the `[model n]` block to paste into `eq_item_model_overrides.txt`. It changes the hands only: the item
 preview and items on the ground keep their own look.
 
-### Spells
+### Spells: /debug_m2_spell_change and /debug_m2_spell_play
 
-There is no debug command for spells yet. Edit `eqspell_overrides.txt`, set the pack again (or change zone), and
-cast. The model viewer plays a stage on a model without a server: `--spell-effect N --spell-stage S`, or
-`--spell-id N` for a `[spell N]` block ([Where the models stand](m2-models.md#where-the-models-stand)).
+| Command | Does |
+|---|---|
+| `/debug_m2_spell_change` | lists the spells last cast near you: id, name, effect number, caster |
+| `/debug_m2_spell_change <spell>` | says what each stage of the spell plays now, and why |
+| `/debug_m2_spell_change <spell> key=value ...` | gives the spell a tried `[spell n]` block in place of the file's; prints it to paste |
+| `/debug_m2_spell_change effect <n> ...` | the same for an `[effect n]` block |
+| `/debug_m2_spell_change <spell> off` / `off` | the file's block again, for one spell or every one |
+| `/debug_m2_spell_play <spell> [casting \| landing]` | plays the cast on you, then the landing on your target when its cast time is up |
+
+```
+/debug_m2_spell_change                         spell 5345 Tempest Wind, effect 284, by a storm giant ...
+/debug_m2_spell_change 5345                    what Tempest Wind plays at each stage:
+                                               casting: spell_visual 1007, from m2/eqspell_overrides.txt [spell 5345]
+                                                 precast on the caster: lefthand Spells\...m2; sound ...
+                                               landing: ...  flight: no block gives it: EQ's own plays ...
+/debug_m2_spell_change 5345 spell_visual=1007 cast_attach0_pitch=90 impact_chest_m2model=none
+/debug_m2_spell_change 2345 landing_m2model=Spells\Holy_ImpactDD_High_Base.m2 landing_scale=2 landing_keepeq=yes
+/debug_m2_spell_change effect 13 casting_spelldbc=133 casting_offset=0 0 1
+/debug_m2_spell_play 5345                      the cast on you, then the landing on your target
+/debug_m2_spell_play 5345 landing              the landing alone, now
+/debug_m2_spell_change 5345 off                the file's block again
+/debug_m2_spell_change 93 spelldbc=133 casting_scale=2 landing_scale=2 flight_scale=2 lasting_scale=2
+                                               Fireball's look at twice spell_scale's size, every stage
+```
+
+A tried block takes the place of the file's whole block, so give every stage you want in it. There is no one
+scale for a whole block: each stage has its own (`casting_scale`, `landing_scale`, `flight_scale`,
+`lasting_scale`), so a look twice its size needs all four. They multiply `assets.txt`'s `spell_scale` (10 when not
+given), which sizes every look of the pack at once. It plays for every caster of the spell, not just
+your own play, until the zone changes. The explanation names what does not read (a
+model, a sound file, a look the tables lack), which is the usual reason a stage shows EQ's own effect.
+`/debug_m2_spell_play` sends nothing: no cast, buff or hit happens, only the particles and sounds. It does not play
+the flight or lasting stages yet; cast the spell for those, or use the model viewer, which plays a stage on a model
+without a server: `--spell-effect N --spell-stage S`, or `--spell-id N` for a `[spell N]` block
+([Where the models stand](m2-models.md#where-the-models-stand)).
 
 ## The files
 
@@ -404,7 +437,7 @@ keeps when it writes the file again.
 | `spell_visual` | every stage from a look (spell_visuals.txt's, else the tables) |
 | `<stage>_m2model` | one model for the stage, or `none` for nothing |
 | `<stage>_spell_visual`, `<stage>_spelldbc` | a look for that stage alone |
-| `<stage>_scale` | size, times each model's own (default 1) |
+| `<stage>_scale` | size, times `spell_scale` and each model's own (default 1) |
 | `<stage>_seconds` | how long it emits; 0: its animation's length, at least 1 s |
 | `<stage>_keepeq` | `yes`: EQ's own effect plays too (default no) |
 | `<stage>_sequence` | which animation of each model plays, by index (default 0) |
@@ -418,7 +451,7 @@ keeps when it writes the file again.
 [spell 2345]
 spelldbc = 133                  # every stage from Spell row 133's look
 
-[spell 5345]                    # Cone of Cold
+[spell 5345]                    # Tempest Wind, given 3.3.5's Cone of Cold look (1007)
 spell_visual         = 1007
 cast_attach0_pitch   = 90       # the cone, tipped forward
 impact_chest_m2model = none     # its chest burst on the target left out

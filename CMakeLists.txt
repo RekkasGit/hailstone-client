@@ -754,6 +754,7 @@ add_library(hailstone_engine STATIC
   src/app/debug_hide.cpp
   src/app/debug_m2_creature.cpp
   src/app/debug_m2_item.cpp
+  src/app/debug_m2_spell.cpp
   src/app/world_objects.cpp
   src/app/world_objects_ladder.cpp
   src/render/vma_impl.cpp
@@ -1573,6 +1574,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/debug_hide_test.cpp
     tests/debug_m2_creature_test.cpp
     tests/debug_m2_item_test.cpp
+    tests/debug_m2_spell_test.cpp
     tests/doors_test.cpp
     tests/touching_switch_test.cpp
     tests/position_tracker_test.cpp

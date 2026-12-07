@@ -913,7 +913,7 @@ std::string eqspell_overrides_template() {
            "#                                # in m2/; none: nothing plays for this stage\n"
            "# casting_spell_visual = 67      # a look: spell_visuals.txt's, else the archive folder's\n"
            "# casting_spelldbc     = 133     # Spell.dbc row 133's look\n"
-           "# casting_scale        = 1.0     # size, times each model's own                 (default 1)\n"
+           "# casting_scale        = 1.0     # size, times spell_scale and each model's own (default 1)\n"
            "# casting_seconds      = 0       # how long it emits; 0: its animation's length, at least 1 s\n"
            "#                                # (a missile plays until it lands)\n"
            "# casting_keepeq       = no      # yes: EQ's own emitters play too              (default no)\n"

@@ -251,6 +251,7 @@ struct ItemIndex {
     std::map<std::uint32_t, EqItemModelOverride> entries;
     std::map<std::int32_t, ItemLook> item_visuals; // item_visuals.txt's [itemdbc <n>] blocks
     float item_scale = kM2ItemToEqScale;            // assets.txt's (PackAssets::item_scale)
+    float spell_scale = kM2SpellToEqScale;          // assets.txt's (PackAssets::spell_scale)
 
     mutable std::mutex mutex;
     // Each number's look (its itemdbc's, its own keys over it), as asked for.
@@ -347,6 +348,9 @@ std::shared_ptr<const ItemIndex> item_index() {
     index->item_scale = assets.item_scale;
     if (assets.item_scale != kM2ItemToEqScale)
         log::info("m2/: item models drawn {} times their size (item_scale)", assets.item_scale);
+    index->spell_scale = assets.spell_scale;
+    if (assets.spell_scale != kM2SpellToEqScale)
+        log::info("m2/: spell looks' models drawn {} times their size (spell_scale)", assets.spell_scale);
     item_index_now = index;
     return index;
 }
@@ -1060,8 +1064,12 @@ PackAssets parse_pack_assets(std::string_view text, const std::filesystem::path&
             const auto v = finite_float_from_text<float>(value);
             if (v && *v > 0.0f) out.item_scale = *v;
             else problem("item_scale is a number above 0");
+        } else if (key == "spell_scale") {
+            const auto v = finite_float_from_text<float>(value);
+            if (v && *v > 0.0f) out.spell_scale = *v;
+            else problem("spell_scale is a number above 0");
         } else {
-            problem("'" + key + "' is not a key here (mpq, mpq_locale, casc, casc_product, item_scale)");
+            problem("'" + key + "' is not a key here (mpq, mpq_locale, casc, casc_product, item_scale, spell_scale)");
         }
     }
     return out;
@@ -1071,6 +1079,8 @@ std::shared_ptr<const MpqArchiveSet> pack_archives() {
     item_index(); // sets the pack's folder when the pack has changed
     return mpq_archives();
 }
+
+float pack_spell_scale() { return item_index()->spell_scale; }
 
 std::vector<AddedObject> parse_placements(std::string_view text, std::vector<std::string>* problems) {
     std::vector<AddedObject> out;

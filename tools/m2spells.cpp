@@ -154,7 +154,9 @@ int main(int argc, char** argv) {
                                  : "casc = " + path_utf8(std::filesystem::absolute(casc.folder, ec)) + "\n" +
                                        (casc.product.empty() ? "" : "casc_product = " + casc.product + "\n")) +
             "# item_scale = 2         # every M2 item model this many times its size, times its own block's scale; "
-            "not given: 2\n";
+            "not given: 2\n"
+            "# spell_scale = 10       # every M2 spell look's models this many times their size, times the stage's "
+            "scale; not given: 10\n";
         if (!write_new(out_folder / "assets.txt", assets, ("names " + path_utf8(archives_path)).c_str())) return 1;
         return problems.empty() ? 0 : 1;
     } catch (const std::exception& e) {

@@ -50,6 +50,8 @@ mpq_locale = enUS               # optional: the locale folder to search; not giv
 item_scale = 2                  # optional: every item model drawn as an M2 this many times its size, times its
                                 # own block's scale (not the game's own models a block only puts glows on);
                                 # not given: 2
+spell_scale = 10                # optional: every spell look's models drawn this many times their size, times
+                                # the stage's and each model's own scale; not given: 10
 casc = D:\Games\World of Warcraft   # optional: a local CASC install searched after the archives ("A CASC
                                 # install" below); absolute, or relative to the pack's folder
 casc_product = wow              # optional: which of the install's products (wow, wow_classic ...); not given:
@@ -60,6 +62,12 @@ The archive folder's weapons and shields are about half the size EQ's hands need
 an item drawn as an M2 is made twice its size (`kM2ItemToEqScale`) before its block's own `scale`, which fine-tunes
 one; `item_scale` changes that for a pack whose M2s are of another size (1: as stored). The factor is not measured
 against EQ's own items yet (docs/unknowns.md "M2 item sizes").
+
+A spell look's models are the same: the archive folder's are about a tenth of the size EQ's spawns need (seen by eye
+on the looks tried), so every model of a look, at every stage, is drawn ten times its size (`kM2SpellToEqScale`), and
+its place from its point (a kit's extra model's offset) ten times as far, before the stage's `<stage>_scale` and the
+model's own scale. `spell_scale` changes the 10 for the pack (1: as stored). A stage's own `<stage>_offset` is in
+EQ's units already and is not scaled. Not measured either (docs/unknowns.md "M2 spell sizes").
 
 A pack without the file, or without `mpq`, reads no archives: its models come from loose files in `m2/` and
 `models/<zone>/` alone. The file is read each time the pack is set, with the pack's other files. Naming it opens
@@ -700,6 +708,18 @@ feet), and fly as its missile. Two files in the texture pack's `m2/` folder give
 Both are read again each time the texture pack is set. `spells.txt`, the one-line-a-stage file of before, is no
 longer read; the log says so when a pack still has one.
 
+**Trying a look in game:** `/debug_m2_spell_change <spell> [key=value ...]` gives a spell a `[spell n]` block of
+its own (`effect <n> ...` an `[effect n]` block), read by the file's own parser, in place of the file's block of that
+kind and number (the whole block: the file's other stages are not kept) until the zone changes, and prints it to
+paste (`game::m2_try_spell_block`). It plays wherever the spell does: your casts and anyone else's. The spell's id
+alone says what each stage plays now and why (`m2_describe_spell`): the block that gives it, its look, the models
+and sounds of the kits the look plays there, any that does not read, and why a look is not found. `off` after the
+number puts the file's block back, `off` alone every one; the command alone lists the spells last cast near you
+with their ids and effect numbers. `/debug_m2_spell_play <spell> [casting|landing]` then plays the cast stage on you
+and the landing on your target (yourself without one) when the cast time is up, through the cues the server's
+OP_BeginCast and OP_Action would queue (`GameConnection::play_spell_stage_locally`): their particles and sounds, and
+nothing else (no packet, cast, buff or hit). The flight and lasting stages are not played by it yet.
+
 ### `m2/eqspell_overrides.txt`
 
 `[spell <n>]` is an EQ spell id; `[effect <n>]` an effect number (the spell file's `spell_anim`, or an
@@ -723,7 +743,7 @@ block for a number past the game's own effects (from 1,000,000,000 up, a number 
 #                                # in m2/; none: nothing plays for this stage
 # casting_spell_visual = 67      # a look: spell_visuals.txt's, else the archive folder's
 # casting_spelldbc     = 133     # Spell.dbc row 133's look
-# casting_scale        = 1.0     # size, times each model's own                 (default 1)
+# casting_scale        = 1.0     # size, times spell_scale and each model's own (default 1)
 # casting_seconds      = 0       # how long it emits; 0: its animation's length, at least 1 s
 #                                # (a missile plays until it lands)
 # casting_keepeq       = no      # yes: EQ's own emitters play too              (default no)

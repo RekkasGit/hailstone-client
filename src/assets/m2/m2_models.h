@@ -81,11 +81,17 @@ std::vector<AddedObject> parse_placements(std::string_view text, std::vector<std
 //                           absolute, or relative to the pack's folder. Its files in mpq_locale's language (enUS when
 //                           none). mpq may then be left out.
 //   casc_product = <name>   which of the install's products (wow, wow_classic ...); not given: the first it lists
+//   item_scale = <n>        every M2 item model this many times its size (kM2ItemToEqScale when not given)
+//   spell_scale = <n>       every M2 spell look's models this many times their size (kM2SpellToEqScale when not
+//                           given)
 // Each problem (a line that is not key = value, a key not known, an empty folder) adds a message ("line 3: ...").
 // An item model drawn as an M2 is made this many times its size before its block's scale: the archive folder's weapons
 // and shields are about half the size EQ's hands need (every one tried by eye; docs/unknowns.md "M2 item sizes"), as
 // kM2ToEqScale is for creatures.
 inline constexpr float kM2ItemToEqScale = 2.0f;
+// A spell look's models (every stage's, before the stage's and each model's own scale): the archive folder's spell
+// models are about a tenth of the size EQ's spawns need (seen by eye; docs/unknowns.md "M2 spell sizes").
+inline constexpr float kM2SpellToEqScale = 10.0f;
 
 struct PackAssets {
     std::filesystem::path mpq; // empty: none
@@ -94,6 +100,8 @@ struct PackAssets {
     // In place of kM2ItemToEqScale for the pack's items (docs/m2-models.md "The archive folder"): for M2s of another
     // size. kM2ItemToEqScale when not given.
     float item_scale = kM2ItemToEqScale;
+    // In place of kM2SpellToEqScale for the pack's spell looks; kM2SpellToEqScale when not given.
+    float spell_scale = kM2SpellToEqScale;
 };
 PackAssets parse_pack_assets(std::string_view text, const std::filesystem::path& pack,
                              std::vector<std::string>* problems = nullptr);
@@ -102,6 +110,8 @@ PackAssets parse_pack_assets(std::string_view text, const std::filesystem::path&
 // until the pack changes; null when the pack names none or they do not open. What reads the archive folder asks
 // here.
 std::shared_ptr<const MpqArchiveSet> pack_archives();
+// The texture pack's spell_scale (its m2/assets.txt), kM2SpellToEqScale when it gives none.
+float pack_spell_scale();
 
 // The model loaders (assets/model_overrides.h ModelLoader) for .m2 and .m2ref files.
 std::optional<LoadedModel> load_m2_file(const std::filesystem::path& path, std::string* error);

@@ -1243,6 +1243,21 @@ void GameConnection::handle_spell_action(const Action& a, std::int64_t now, bool
         land_spell_on_me(a, now);
 }
 
+bool GameConnection::play_spell_stage_locally(bool landing, std::uint32_t caster, std::uint32_t target,
+                                              std::uint32_t spell, std::int32_t cast_ms) {
+    if (!spell_table_ || !spell_table_->get(spell)) return false;
+    SoundCue c;
+    c.kind = landing ? SoundCue::Kind::SpellLanded : SoundCue::Kind::BeginCast;
+    c.source = caster;
+    c.target = landing ? target : 0;
+    c.spell = spell;
+    c.cast_ms = landing ? 0 : cast_ms;
+    sound_cues_.push_back(c);
+    if (landing) effect_cues_.push_back({kImpactStage, target, target, spell, 0, caster});
+    else effect_cues_.push_back({kCastStage, caster, 0, spell, cast_ms});
+    return true;
+}
+
 void GameConnection::spell_missile_hit(const game::Missile& missile) {
     // EQMissile's destruction case for spell 859 calls IWasHit with flag zero only inside 40 horizontal units.
     // It is a local presentation: no OP_Action is sent, no success flag is manufactured, and no buff is applied.

@@ -12,6 +12,8 @@
 #include "app/debug_hide.h"
 #include "app/debug_m2_creature.h"
 #include "app/debug_m2_item.h"
+#include "app/debug_m2_spell.h"
+#include "game/effect_hooks.h"
 #include "app/device_loss.h"
 #include "app/hud_refresh.h"
 #include "platform/process.h"
@@ -965,6 +967,109 @@ public:
                 if (end > at) conn_->ui_message(std::string(kPrefix) + change->keys.substr(at, end - at));
                 at = end + 1;
             }
+        });
+        // /debug_m2_spell_change: a spell's (or effect's) block of m2/eqspell_overrides.txt tried in place of the
+        // file's, what each of its stages plays and why, and the spells last cast (app/debug_m2_spell.h).
+        automation_->hooks().add_command(
+            plugin::Hooks::kClient, "/debug_m2_spell_change", [this](std::string_view args) {
+            if (!conn_) return;
+            auto say = [this](const std::string& line) {
+                log::info("/debug_m2_spell_change: {}", line);
+                conn_->ui_message("[debug_m2_spell_change] " + line);
+            };
+            std::string error;
+            const auto change = parse_spell_change(args, &error);
+            if (!change) return say(error);
+            const auto number = static_cast<std::int32_t>(change->number);
+            const std::string block = std::format("[{} {}]", change->effect ? "effect" : "spell", number);
+            switch (change->action) {
+            case SpellChange::Action::Recent:
+                if (recent_spells_.empty()) return say("no spell has been cast near you in this zone");
+                say("the spells last cast near you, the latest first:");
+                for (const RecentSpell& r : recent_spells_) {
+                    const game::SpellData* sp = conn_->spell_table().get(r.spell);
+                    say(std::format("spell {} {}{}{}", r.spell, sp ? sp->name : std::string("(unknown)"),
+                                    sp && sp->spell_anim >= 1 ? std::format(", effect {}", sp->spell_anim)
+                                                              : std::string(),
+                                    r.caster.empty() ? std::string() : ", by " + r.caster));
+                }
+                return;
+            case SpellChange::Action::AllOff:
+                return say(game::untry_extra_spell_blocks(false, 0) ? "every tried block dropped: the file's play again"
+                                                                    : "no block was tried");
+            case SpellChange::Action::Off:
+                return say(game::untry_extra_spell_blocks(change->effect, number)
+                               ? block + " dropped: the file's block plays again"
+                               : block + " was not tried");
+            case SpellChange::Action::Try:
+                if (!game::try_extra_spell_block(change->effect, number, change->keys, &error))
+                    return say(block + ": " + error);
+                say(std::format("{} tried in place of the file's until the zone changes; /debug_m2_spell_change "
+                                "{}{} off puts it back. Its block:",
+                                block, change->effect ? "effect " : "", number));
+                say(block);
+                for (std::size_t at = 0; at < change->keys.size();) {
+                    const std::size_t end = std::min(change->keys.find('\n', at), change->keys.size());
+                    if (end > at) say(change->keys.substr(at, end - at));
+                    at = end + 1;
+                }
+                break;
+            case SpellChange::Action::Describe: break;
+            }
+            // What each stage plays now.
+            game::SpellStageRequest request;
+            std::string title;
+            if (change->effect) {
+                request.effect = change->number;
+                title = std::format("effect {}", number);
+            } else {
+                request.spell = change->number;
+                const game::SpellData* sp = conn_->spell_table().get(change->number);
+                if (sp && sp->spell_anim >= 1) request.effect = static_cast<std::uint32_t>(sp->spell_anim);
+                title = std::format("spell {} ({}){}", number, sp ? sp->name : std::string("not in the spell table"),
+                                    request.effect ? std::format(", effect {}", request.effect) : std::string());
+            }
+            const auto lines = game::describe_extra_spell(request);
+            if (lines.empty()) return say(title + ": no extension gives spells looks");
+            say(title + ":");
+            for (const std::string& line : lines) say(line);
+        });
+        // /debug_m2_spell_play: a spell's cast and landing stages played now, on you and your target, for their
+        // particles and sounds alone (app/debug_m2_spell.h); nothing is sent.
+        automation_->hooks().add_command(
+            plugin::Hooks::kClient, "/debug_m2_spell_play", [this](std::string_view args) {
+            if (!conn_) return;
+            auto say = [this](const std::string& line) {
+                log::info("/debug_m2_spell_play: {}", line);
+                conn_->ui_message("[debug_m2_spell_play] " + line);
+            };
+            std::string error;
+            const auto play = parse_spell_play(args, &error);
+            if (!play) return say(error);
+            const game::SpellData* sp = conn_->spell_table().get(play->spell);
+            if (!sp) return say(std::format("spell {} is not in the spell table", play->spell));
+            const auto& w = conn_->world();
+            const std::uint32_t me = w.player_id;
+            const std::uint32_t target = w.target_id ? w.target_id : me;
+            const auto cast_ms = static_cast<std::int32_t>(std::min<std::uint32_t>(sp->cast_time, 60'000));
+            if (play->casting) conn_->play_spell_stage_locally(false, me, 0, play->spell, cast_ms);
+            if (play->landing) {
+                if (play->casting)
+                    debug_spell_landings_.push_back(
+                        {std::chrono::steady_clock::now() + std::chrono::milliseconds(cast_ms), play->spell, me,
+                         target});
+                else
+                    conn_->play_spell_stage_locally(true, me, target, play->spell);
+            }
+            const auto t = w.spawns.find(target);
+            say(std::format("spell {} ({}): {}{}", play->spell, sp->name,
+                            play->casting && play->landing
+                                ? std::format("cast for {} ms, then landing on ", cast_ms)
+                            : play->casting ? std::string("casting, on you")
+                                            : std::string("landing on "),
+                            play->landing ? (t != w.spawns.end() ? t->second.name : std::string("you"))
+                                          : std::string()));
+            if (!spell_effects_) say("spell effects are off (/showspelleffects): only the sounds play");
         });
         // /debug_hudstats: the HUD's last seconds (docs/dev-ui.md "Kept windows"), in chat and the log: how often it was
         // drawn and why, the routine refreshes skipped, the windows drawn and kept per paint, the Lua windows drawn
@@ -2310,6 +2415,22 @@ private:
     void apply_accessibility();
     int show_names_ = 4;              // __ShowNames (/shownames 1..6, display.show_names): the player name sprite's parts
     bool spell_effects_ = true;       // ShowSpellEffects (/showspelleffects, display.spell_effects): spell particles
+    // /debug_m2_spell_change's list: the spells last cast in the zone, the latest first, each once (their cues, as
+    // the frame takes them), at most kRecentSpells.
+    struct RecentSpell {
+        std::uint32_t spell = 0;
+        std::string caster;
+    };
+    static constexpr std::size_t kRecentSpells = 8;
+    std::vector<RecentSpell> recent_spells_;
+    void note_recent_spells(std::span<const net::SpellEffectCue> cues);
+    // /debug_m2_spell_play's landings, each queued (GameConnection::play_spell_stage_locally) when its cast time is
+    // up; a zone change drops them.
+    struct DebugSpellLanding {
+        std::chrono::steady_clock::time_point at;
+        std::uint32_t spell = 0, caster = 0, target = 0;
+    };
+    std::vector<DebugSpellLanding> debug_spell_landings_;
     // EnvironmentParticleDensity (/particledensity and the Options window's combo; display.environment_particle_density,
     // else eqclient.ini's): what the zone's particle clouds emit, 0 none .. 1 all.
     float environment_particle_density_ = 1.0f;
