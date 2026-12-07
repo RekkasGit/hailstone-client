@@ -679,6 +679,7 @@ void ClientApp::enter_zone() {
     // (update_player), and a frame before the first step here would offset them by it.
     step_move_ = glm::vec3(0.0f);
     step_turn_ = step_pitch_ = 0.0f;
+    sit_camera_animation_ = {};
     if (audio_ && music_dead_) {
         // The death music stops on the zone-in after it (MSG_READY / the repop).
         audio_->music_selection(audio::kMusicDeath, false);
