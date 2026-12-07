@@ -503,6 +503,7 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 - [x] **Solid ladders** (Hailstone's own, switched by `hailstone.cfg` `[movement] solid_ladders`). The movement meets a ladder as one slab, so every race climbs the rung ladders small races fell through. Seen live 2026-11-18.
 - [x] Complete five-word armor records across spawn/wear/save/preview paths, Hero's Forge category and membership filters, Drakkin illusion feature updates.
 - [x] **Modern Hero's Forge aliases resolved in an armor-only cache**, carrying their native surface maps and layer parameters into modern actor lighting.
+- [x] **Hero's Forge body visibility** keeps Luclin neck skin when a Forge chest hides the torso and keeps base body meshes when the replacement armor fails to load.
 - [ ] **Compare modern Hero's Forge fits against the original client** across races/genders, animations, previews and illusion/equipment transitions.
 - [x] Luclin eye colours and `SwapFace` (e7a5849). Open: one-texture Luclin materials' tint (female dwarf faces 2 and 3).
 - [x] **Elementals: UseLuclinElementals** (default on). On, race 75 is drawn as the typed Luclin elementals 209–212 by texture; off draws those as race 75 (CreatePlayerActor's swap). Not seen live.

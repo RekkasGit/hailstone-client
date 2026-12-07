@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Hero's Forge armor keeps Luclin necks visible and reduces duplicate shoulder plates when female Dark Elves mix generic Forge plate chests with ordinary plate arms. Item previews show enabled Forge ornaments, and armor material details update as soon as you equip a piece.
 - A spawn that dies now plays its race's death sound, as RoF2 does: an NPC's as it falls, and the local player's beside the death music. A corpse that was already dead when first seen stays silent.
 - Ducking on foot lowers the first-person view, so you can get a better angle on ground items and low zone entrances.
 - Background mailbox refreshes update Mail quietly. Opening Mail and switching mailboxes still show the message count in chat.
