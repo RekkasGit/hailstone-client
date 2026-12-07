@@ -6,6 +6,9 @@ archives of freely licensed models made with any MPQ tool. Hailstone ships no mo
 writes there. Like the glTF model overrides ([graphics.md](graphics.md) "Model overrides"), this changes the look
 only: collision, picking and every game rule keep the zone's own meshes.
 
+A walkthrough for pack authors, by setup and with examples of each tool, file and `/debug_m2_*` command, is
+[m2-guide.md](m2-guide.md); this page is the reference behind it.
+
 Here the **reference client** is the game client the M2, MPQ, BLP and DBC formats were made for, whose reconstruction
 the rules are checked against (reference only, no code copied), and a **reference data folder** is its data folder.
 
