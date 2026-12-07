@@ -1067,3 +1067,18 @@ TEST_CASE("Login: the client's own screen draws the corner, What's new's button 
     CHECK(frame(v) == ui::LoginAction::None);
     ImGui::DestroyContext(ctx);
 }
+
+TEST_CASE("dev_ui: Find servers' search matches every word in a listing's name, description or address") {
+    hailstone::ui::ServerIndexItemView it;
+    it.name = "Project Triune";
+    it.description = "Multi class server, boxing allowed.";
+    it.host = "eq-emulator.com";
+    CHECK(hailstone::ui::server_index_matches(it, ""));
+    CHECK(hailstone::ui::server_index_matches(it, "   "));
+    CHECK(hailstone::ui::server_index_matches(it, "triune"));
+    CHECK(hailstone::ui::server_index_matches(it, "BOXING multi"));        // any case, any order
+    CHECK(hailstone::ui::server_index_matches(it, "emulator"));            // the address
+    CHECK(hailstone::ui::server_index_matches(it, "  project\tclass  "));  // spaces and tabs between words
+    CHECK_FALSE(hailstone::ui::server_index_matches(it, "triune seasonal")); // every word
+    CHECK_FALSE(hailstone::ui::server_index_matches(it, "Project Triune, the longest name of all"));
+}

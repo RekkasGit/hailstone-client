@@ -825,6 +825,7 @@ Helper: `lib/social.lua`.
   - A member dropped on a card, or "Move here", is selected in the game's list and that group's button pressed. The game enables those buttons only in a locked raid, so an unlocked raid's leader gets it locked first. A full group refuses the drop.
 - **RaidOptionsWindow**, **LFGuildWnd**.
 - **GuildManagementWnd**: roster, notes, message of the day, ranks. Promote, Demote, Make Leader and Remove ask first, naming the selected member; selecting another member puts the question away (Hailstone, as the gamepad pack).
+  - Guild starts closed on a fresh layout. Each character's UI.ini saves whether the window was open when they camped. Modern also restores whether it was rolled up.
 - **InspectWnd**: worn grid and gear by name.
 - **MailWindow**, **MailAddressBookWindow** and **MailCompositionWindow**.
 - **GroupSearchWnd**: your post (as player or group) beside sortable, searchable results; a group's members and wanted classes under it.
@@ -1280,6 +1281,10 @@ MapViewWnd, MapToolbarWnd and EditLabelWnd (`map.lua`, `maptoolbar.lua`, `editla
 
 **The toolbar** needs the Planes of Power bit: hover, marks, Ctrl-drag lasso, start / end line, add point, remove line, join at intersect, automap, add / edit / move / remove label, save. Colour buttons use `UiHost::pick_color`; Clear Map / Clear Layer confirm.
 
+**Selecting labels in Modern.** With the editing toolbar open, click a visible label's text or dot on your zone map.
+The selected label is circled in yellow and becomes the target of **Edit Label**, **Move To Me**, and **Remove Label**.
+Clicking empty map space clears the selection. Dragging still pans the map.
+
 **Saving.** Saved layers go to `servers/<profile>/maps/[<dir>/]<zone>_<n>.txt`, read before the server's, global and game maps (docs/layout.md "Maps"). Window settings are the UI ini's `[MapViewWnd]` keys (CMapViewWnd::LoadIniInfo / StoreIniInfo).
 
 **Auto Z** is a client extension beside the original's height filter (which hides).
@@ -1512,7 +1517,7 @@ requests show as timed requests, about two a second. **Update every refresh** dr
 **GPU passes.** The "GPU passes" table shows each pass's time, averaged the same way, with the total: sun cascades, cover and water maps, light cubes, sky, zone, objects, characters, translucent, AO, bloom, post, UI and frame generation.
 
 - Each is timed between `VkContext::gpu_mark` timestamps (`render/gpu_timer.h`), written only while the window is open and read back a frame or two late, so nothing waits on the GPU.
-- With `display.parallel_record` the scene shows as "scene opaque (worker-recorded)" and "scene (worker-recorded)"; `display.parallel_record 0` restores per-pass rows.
+- With `display.parallel_record` each mark in the scene is a timestamp in a secondary buffer of its own, executed between the draws before and after it, so the scene keeps its per-pass rows. "opaque resolve, copies" is the translucent split's resolve and copies; "scene end (resolve)" the scene's last resolve.
 - The zone viewer's `--gpu-timing` (with `--frames`) logs each pass's mean as `gpu pass: ...`.
 - `--bench N` (the viewer and the client) waits until the zone has settled and stayed so for `--bench-settle S`
   seconds (viewer 2, client 10), times N frames, logs one `bench:` line (mean, p50, p95, p99 and slowest frame time,

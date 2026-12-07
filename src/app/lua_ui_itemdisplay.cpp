@@ -70,7 +70,7 @@ void transfer_item(lua_State* L, const net::Item& item) {
     lua_setfield(L, -2, "maxLevel");
     lua_pushnumber(L, std::isfinite(item.evolving.progress) ? item.evolving.progress : 0.0);
     lua_setfield(L, -2, "progress");
-    lua_pushinteger(L, item.icon);
+    lua_pushinteger(L, game::item_icon(item));
     lua_setfield(L, -2, "icon");
 }
 
@@ -371,7 +371,7 @@ public:
         }
         if (int n = socket_of(id); n >= 0) {
             const game::AugmentSocketRow& socket_row = sockets_.rows[static_cast<std::size_t>(n)];
-            socket_child(host, id, socket_row, socket_row.shown, out);
+            socket_child(host, id, n, socket_row, socket_row.shown, out);
             return;
         }
         if (id.starts_with("IDW_Appearance_Socket")) {
@@ -380,7 +380,7 @@ public:
                 out.tooltip = sockets_.buy_tooltip;
                 return;
             }
-            socket_child(host, id, sockets_.appearance, sockets_.appearance_shown, out);
+            socket_child(host, id, sockets_.appearance_socket, sockets_.appearance, sockets_.appearance_shown, out);
             return;
         }
         if (id == "IDW_ModButtonLabel") {
@@ -390,7 +390,7 @@ public:
         if (id == "IconButton") {
             const net::Item* it = item(host);
             if (it && host.textures)
-                if (auto cell = host.textures->item_icon(it->icon)) {
+                if (auto cell = host.textures->item_icon(game::item_icon(*it))) {
                     out.decal.kind = ChildArt::Image;
                     out.decal.cell = *cell;
                 }
@@ -540,10 +540,14 @@ private:
     }
 
     // A socket screen's children: the screen shown, the button's decal (the augment's icon) and tooltip, the STML.
-    void socket_child(UiHost& host, std::string_view id, const game::AugmentSocketRow& row, bool shown, Child& out) {
+    void socket_child(UiHost& host, std::string_view id, int socket, const game::AugmentSocketRow& row, bool shown,
+                      Child& out) {
         if (id.ends_with("_Screen")) {
             out.shown = shown;
         } else if (id.ends_with("_Item")) {
+            const net::Item* it = item(host);
+            out.enabled = shown && row.filled && it && host.conn && host.context_menus() &&
+                          game::augment_socket_menu_item(*it, socket, host.conn->augment_context());
             out.tooltip = row.tooltip;
             out.decal.kind = ChildArt::None;
             if (row.filled && host.textures)

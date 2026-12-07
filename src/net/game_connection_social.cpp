@@ -75,6 +75,28 @@ std::string base_name(std::string n) {
     return n;
 }
 
+std::uint32_t nearest_raid_assist_target(const game::WorldState& world,
+                                         const std::array<std::uint32_t, 4>& assist_targets) {
+    const auto* player = world.player();
+    if (!player) return 0;
+    std::uint32_t nearest = 0;
+    float best_distance = 1'000'000.0f;
+    // RoF2 @0x55e8b0 checks raid slots in order and uses horizontal Manhattan distance, keeping the first tie.
+    for (std::size_t slot = 1; slot < assist_targets.size(); ++slot) {
+        const auto id = assist_targets[slot];
+        if (!id) continue;
+        const auto target = world.spawns.find(id);
+        if (target == world.spawns.end()) continue;
+        const auto delta = target->second.position - player->position;
+        const float distance = std::abs(delta.x) + std::abs(delta.y);
+        if (distance < best_distance) {
+            best_distance = distance;
+            nearest = id;
+        }
+    }
+    return nearest;
+}
+
 // "short.Name" (UCS senders and ignore entries) -> "Name".
 std::string after_last_dot(const std::string& s) {
     auto dot = s.rfind('.');
@@ -1394,6 +1416,21 @@ void GameConnection::assist_command(const std::string& args) {
         social_.attack_on_assist = args == on;
         return system(social_.attack_on_assist ? 13263 : 13264);
     }
+    if (!args.empty() && has_gates_of_discord()) {
+        std::uint32_t target = 0;
+        if (iequals(args, strings_.has(8786) ? fmt_eq(strings_, 8786) : "group")) {
+            const auto id = leadership_.assist_targets[0];
+            if (world_.spawns.contains(id)) target = id;
+        } else if (iequals(args, strings_.has(8787) ? fmt_eq(strings_, 8787) : "raid")) {
+            target = nearest_raid_assist_target(world_, leadership_.assist_targets);
+        }
+        // Both modes send the assist's target to the zone for validation, then the normal OP_Assist reply selects it.
+        // Keep the player-name fallback when the slot is empty or the cached spawn has not loaded.
+        if (target) {
+            send_zone(encode_assist(target, /*group=*/true));
+            return;
+        }
+    }
     std::uint32_t who = 0;
     if (args.empty()) {
         if (world_.target_id == 0 || !world_.spawns.count(world_.target_id)) {
@@ -2497,7 +2534,9 @@ void GameConnection::send_chat_server_message(const std::string& text, bool via_
             m.message.resize(body);
             m.message += game::encode_chat_percents(std::string_view(text).substr(body), kChannelMessageMaxText - body);
         }
-        send_zone(encode(m));
+        if (send_zone(encode(m)) && chat_server_connected() &&
+            iequals(std::string_view(text).substr(0, separator), "[getheaders"))
+            expect_mail_count_notice();
         return;
     }
     if (!chat_server_ || chat_server_->failed()) return system(4529); // Please wait until we reconnect you ...

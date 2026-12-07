@@ -817,7 +817,8 @@ TEST_CASE("Kept windows: the shipped packs' kept windows match a live draw of th
             REQUIRE(w != nullptr);
             CHECK(w->DrawList->VtxBuffer.Size == k.vertices.Size);
             CHECK(w->DrawList->IdxBuffer.Size == k.indices.Size);
-            if (w->DrawList->VtxBuffer.Size == k.vertices.Size)
+            // Not with no vertices: both buffers are then null, and memcmp on null is undefined even for 0 bytes.
+            if (w->DrawList->VtxBuffer.Size == k.vertices.Size && k.vertices.Size > 0)
                 CHECK(std::memcmp(w->DrawList->VtxBuffer.Data, k.vertices.Data,
                                   sizeof(ImDrawVert) * static_cast<std::size_t>(k.vertices.Size)) == 0);
         }

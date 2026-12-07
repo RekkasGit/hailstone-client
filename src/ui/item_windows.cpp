@@ -12,6 +12,7 @@
 #include "assets/texture.h"
 #include "core/game_dir.h"
 #include "core/log.h"
+#include "game/augments.h"
 #include "game/eq_names.h"
 #include "render/gpu.h"
 #include "render/vk_context.h"
@@ -364,7 +365,7 @@ bool slot_button(const char* id, const Item* item, const char* empty_label, Item
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(p, ImVec2(p.x + size, p.y + size), IM_COL32(25, 25, 30, 220), 3.0f);
     if (item) {
-        bool drawn = icons && icons->draw_at(dl, item->icon, p.x + 2, p.y + 2, size - 4);
+        bool drawn = icons && icons->draw_at(dl, game::item_icon(*item), p.x + 2, p.y + 2, size - 4);
         if (!drawn) dl->AddText(ImVec2(p.x + 3, p.y + 3), IM_COL32(230, 230, 230, 255), item->name.substr(0, 5).c_str());
         if (item->stackable() && item->stack_count >= 1) {
             std::string n = std::to_string(item->stack_count);
@@ -532,7 +533,7 @@ ItemWindowsActions item_windows(ItemWindowsState& state, const ItemWindowsInput&
         ImGui::SetNextWindowPos(at, ImGuiCond_Appearing);
         if (ImGui::Begin(std::format("{}###hailstone_info{}", it.name, state.info_ids[i]).c_str(), &open,
                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) {
-            if (icons) icons->draw(it.icon, em * kSlotEm, it.name.c_str());
+            if (icons) icons->draw(game::item_icon(it), em * kSlotEm, it.name.c_str());
             ImGui::SameLine();
             ImGui::BeginGroup();
             ImGui::TextColored(kGold, "%s", it.name.c_str());
@@ -574,7 +575,7 @@ ItemWindowsActions item_windows(ItemWindowsState& state, const ItemWindowsInput&
         if (const Item* held = inv->cursor(); held && ImGui::IsMousePosValid() && !lua::replaces("CursorAttachment")) {
             ImVec2 m = ImGui::GetMousePos();
             ImDrawList* fg = ImGui::GetForegroundDrawList();
-            if (!icons || !icons->draw_at(fg, held->icon, m.x + 4, m.y + 4, slot * 0.8f))
+            if (!icons || !icons->draw_at(fg, game::item_icon(*held), m.x + 4, m.y + 4, slot * 0.8f))
                 fg->AddText(ImVec2(m.x + 8, m.y + 8), IM_COL32(255, 230, 150, 255), held->name.c_str());
         }
     }

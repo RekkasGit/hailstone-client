@@ -545,6 +545,10 @@ void GameConnection::update() {
                 server_files_ = std::make_unique<ServerFileSync>(
                     files_dir, [this](AppPacket p) { send_zone(std::move(p)); }, options_.server_files_limits,
                     access_only ? ServerFileSync::Scope::ConfigOnly : ServerFileSync::Scope::All);
+                if (!access_only) {
+                    server_files_->set_asset_folder(options_.server_files_asset_folder);
+                    server_files_->set_hash_cache(options_.server_files_hash_cache);
+                }
                 zone_session_->set_no_hold(true); // the pieces asked and acknowledged without the 150 ms hold
                 server_files_->start(ServerFileSync::Clock::now());
             }
@@ -2128,6 +2132,8 @@ std::optional<TimeOfDay> GameConnection::current_time_of_day() const {
 
 void GameConnection::remove_zone_spawn(std::uint32_t id, bool decayed) {
     remove_spline_attachment(id);
+    re_npc_items_.erase(id);
+    placement_.forget_npc(id);
     if (findable_npcs_.erase(id)) ++findable_npcs_revision_;
     duel_spawn_removed(id, decayed);
     if (trade_ && trade_->partner_id == id) trade_cancel();

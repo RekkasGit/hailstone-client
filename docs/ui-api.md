@@ -296,6 +296,13 @@ Callbacks run as their registered source, under the intersection of captured and
 - Dispatch nesting is limited to eight.
 - A saved function or proxy identity is not a lifecycle token: keep handles and use `IsRegistered`.
 
+## Map label selection
+
+UI API 1.20 adds an optional tenth argument, `selectLabel`, to `hs.UI.map.DrawZone` (`hs.DrawZoneMap`).
+Pass true on a left-button release over the canvas after a click. With the toolbar open on the player's zone,
+the visible saved label under the pointer is selected for the toolbar, or an empty click clears the selection.
+This uses the label's drawn text and dot, respects the canvas clip and map filters, and leaves the return values unchanged.
+
 ## Map overlays
 
 API 1.13 gives `hs.UI.map.DrawZone` (flat `hs.DrawZoneMap`) a ninth argument, `hovered`: true while the pointer
