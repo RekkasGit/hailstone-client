@@ -14,7 +14,8 @@ DB2 file by number.
 
 To read a newer game build whose tables' layouts are not here, replace these files with the same ones from a newer
 WoWDBDefs commit (the tools take `--dbdef <folder>` to try a full `definitions` folder first). The tables read:
-CreatureDisplayInfo, CreatureModelData, CreatureSoundData, Item, ItemModifiedAppearance, ItemAppearance, ItemDisplayInfo, ItemVisuals,
-ModelFileData, TextureFileData, SpellName, SpellXSpellVisual, SpellVisual, SpellVisualEvent, SpellVisualKit,
-SpellVisualKitEffect, SpellVisualKitModelAttach, SpellVisualEffectName, SpellVisualMissile, SoundKit, SoundKitEntry
-(SpellVisualKit, SpellVisualKitEffect and SoundKit not read yet; kept for the spell looks still to come).
+AnimationData, CreatureDisplayInfo, CreatureModelData, CreatureSoundData, Item, ItemModifiedAppearance,
+ItemAppearance, ItemDisplayInfo, ItemVisuals, ModelFileData, TextureFileData, SpellName, SpellXSpellVisual,
+SpellVisual, SpellVisualEvent, SpellVisualKit, SpellVisualKitEffect, SpellVisualKitModelAttach,
+SpellVisualEffectName, SpellVisualMissile, SoundKit, SoundKitEntry (SpellVisualKit, SpellVisualKitEffect and SoundKit
+not read yet; kept for the spell looks still to come).

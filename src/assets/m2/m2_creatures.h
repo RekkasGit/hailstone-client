@@ -162,11 +162,31 @@ struct CreatureAnimation {
 };
 std::span<const CreatureAnimation> creature_animations();
 
-// A pack's choice of animation for an EQ tag: an AnimationData name and its variation.
+// A pack's choice of animation for an EQ tag: an AnimationData name, or its id (`id`, then `name` is the id as text:
+// for a newer client's table, which has no names), and its variation; then perhaps more to try in order (`then`):
+// the first the model has a sequence of plays, else the first's AnimationData fallbacks.
 struct AnimationChoice {
     std::string name;
     std::uint16_t variation = 0;
+    std::optional<std::uint32_t> id;
+    std::vector<AnimationChoice> then;
 };
+// An animation key's value: "<name or id> [variation]" ("Stand", "Stand 2", "0", "0 2"), or a comma-separated list of
+// them tried left to right ("0, 12345, Stand 2"); nullopt (with `why`) when an entry does not read.
+std::optional<AnimationChoice> parse_animation_choice(std::string_view value, std::string* why = nullptr);
+
+// m2/eq_race_model_mappings.txt (docs/m2-models.md "Animation mappings"): which animation each EQ tag plays for every
+// creature of the pack, under a race block's own keys and over the names of creature_animations():
+//   [m2 animation mapping]
+//   # Stand
+//   STND = 0          an EQ tag (or a classic code) = an AnimationData id, or a name, and perhaps a variation
+// A pack whose archive folder has no AnimationData names (a CASC install's table has none) plays its creatures by
+// it. Each problem adds a message ("line 3: ...") to `problems`; a line that does not read is skipped.
+std::map<std::string, AnimationChoice, std::less<>> parse_eq_animation_mappings(
+    std::string_view text, std::vector<std::string>* problems = nullptr);
+// The file m2races writes: the header, then each tag of creature_animations() with its name as a comment and its id in
+// `animations` (a name the table lacks: the line commented out).
+std::string write_eq_animation_mappings(const AnimationTable& animations);
 
 // M2 units are about a third of EQ's (an M2 human some 2 tall, an EQ one 6): a converted model is made this many
 // times its size before its rows' and the pack's scales (docs/unknowns.md until checked against EQ's models).

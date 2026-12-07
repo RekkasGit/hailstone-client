@@ -251,7 +251,7 @@ AnimationTable AnimationTable::from(const DbcTable& table) {
 }
 
 void AnimationTable::add(AnimationRow row) {
-    by_name_.insert_or_assign(lower(row.name), row.id);
+    if (!row.name.empty()) by_name_.insert_or_assign(lower(row.name), row.id); // a newer client's rows have none
     const std::uint32_t id = row.id;
     rows_.insert_or_assign(id, std::move(row));
 }
@@ -297,14 +297,30 @@ CreatureDbcTables CreatureDbcTables::read(const MpqArchiveSet& archives, std::ve
         }
         return t;
     };
-    auto animations = table("AnimationData", 8);
     std::vector<std::string>* const all = problems;
+    // AnimationData: the archive folder's, with its names; else a CASC install's, with ids and fallbacks alone (a
+    // newer client's has no names: eq_race_model_mappings.txt gives EQ's animations their ids).
+    std::vector<std::string> animation_problems;
+    problems = &animation_problems;
+    auto animations = table("AnimationData", 8);
+    problems = all;
+    std::optional<AnimationTable> animations2;
+    if (!animations) {
+        if (const auto t = Db2NamedTable::read(archives, "AnimationData", definitions)) {
+            animations2.emplace();
+            for (std::uint32_t r = 0; r < t->rows(); ++r)
+                animations2->add(AnimationRow{t->id(r), {}, 0, t->u32(r, t->column("Fallback"))});
+        } else if (problems) {
+            problems->insert(problems->end(), animation_problems.begin(), animation_problems.end());
+        }
+    }
     problems = &dbc_problems;
     auto displays = table("CreatureDisplayInfo", 16);
     auto models = table("CreatureModelData", 28);
     problems = all;
     if (displays && models) {
         CreatureDbcTables out = from(std::move(displays), std::move(models), std::move(animations));
+        if (animations2) out.animations_ = std::move(*animations2);
         // The creatures' sounds: without them a race block's `sounds = creature` gives none (not a problem here).
         std::vector<std::string> quiet;
         problems = &quiet;
@@ -318,6 +334,7 @@ CreatureDbcTables CreatureDbcTables::read(const MpqArchiveSet& archives, std::ve
     auto displays2 = Db2NamedTable::read(archives, "CreatureDisplayInfo", definitions, &why_displays);
     auto models2 = Db2NamedTable::read(archives, "CreatureModelData", definitions, &why_models);
     CreatureDbcTables out = from(std::nullopt, std::nullopt, std::move(animations));
+    if (animations2) out.animations_ = std::move(*animations2);
     if (displays2 && models2) {
         out.displays2_ = std::move(displays2);
         out.models2_ = std::move(models2);
@@ -603,12 +620,30 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
             all.emplace(std::string(a.tag), AnimationChoice{std::string(a.name), 0});
         for (const auto& [tag, c] : how.animations) all.insert_or_assign(tag, c);
         for (const auto& [tag, c] : all) {
-            const auto id = animations.id_of(c.name);
-            if (!id) {
-                note(tag + ": no animation named " + c.name);
-                continue;
+            // A list's entries in order: the first the model has a sequence of; else the first's fallbacks.
+            std::vector<const AnimationChoice*> entries{&c};
+            for (const AnimationChoice& t : c.then) entries.push_back(&t);
+            std::optional<std::uint32_t> id;
+            std::uint16_t variation = 0;
+            std::optional<SequenceChoice> chosen;
+            for (const AnimationChoice* e : entries) {
+                const auto this_id = e->id ? e->id : animations.id_of(e->name);
+                if (!this_id) {
+                    note(tag + ": no animation named " + e->name);
+                    continue;
+                }
+                if (!id) {
+                    id = this_id;
+                    variation = e->variation;
+                }
+                const auto exact = m2_choose_sequence(model, *this_id, e->variation, animations);
+                if (exact && !exact->fell_back) {
+                    chosen = exact;
+                    break;
+                }
             }
-            const auto chosen = m2_choose_sequence(model, *id, c.variation, animations);
+            if (!id) continue;
+            if (!chosen) chosen = m2_choose_sequence(model, *id, variation, animations);
             // A walk that ends at the last resort is left to EQ's own fallbacks, which end at the stand too.
             if (!chosen || (chosen->last_resort && tag != "STND")) continue;
             wanted.push_back(Wanted{tag, *chosen});
@@ -937,6 +972,111 @@ void m2_creature_compose(const CharacterModel& model, std::span<BonePose> local,
 // ---------------------------------------------------------------------------------------------------------------------
 // eq_race_model_overrides.txt
 
+namespace {
+
+std::optional<AnimationChoice> parse_one_animation_choice(std::string_view value, std::string* why) {
+    auto fail = [&](const char* what) -> std::optional<AnimationChoice> {
+        if (why) *why = what;
+        return std::nullopt;
+    };
+    const std::string_view v = trim(value);
+    AnimationChoice c;
+    const auto space = v.find_first_of(" \t");
+    c.name = std::string(v.substr(0, space));
+    if (c.name.empty()) return fail("an animation's name or id");
+    if (std::all_of(c.name.begin(), c.name.end(), [](char ch) { return ch >= '0' && ch <= '9'; })) {
+        std::uint32_t id = 0;
+        const auto [end, ec] = std::from_chars(c.name.data(), c.name.data() + c.name.size(), id);
+        if (ec != std::errc{} || end != c.name.data() + c.name.size()) return fail("an animation id past 32 bits");
+        c.id = id;
+    }
+    if (space != std::string_view::npos) {
+        const std::string_view rest = trim(v.substr(space));
+        const auto variation = override_number(rest);
+        if (rest == "0") c.variation = 0;
+        else if (variation && *variation <= 65535) c.variation = static_cast<std::uint16_t>(*variation);
+        else return fail("an animation's name or id and its variation (0 to 65535)");
+    }
+    return c;
+}
+
+} // namespace
+
+std::optional<AnimationChoice> parse_animation_choice(std::string_view value, std::string* why) {
+    // "<name or id> [variation]", or a list of them: "0, 12345, Stand 2".
+    std::optional<AnimationChoice> first;
+    while (true) {
+        const auto comma = value.find(',');
+        auto c = parse_one_animation_choice(value.substr(0, comma), why);
+        if (!c) return std::nullopt;
+        if (!first) first = std::move(*c);
+        else first->then.push_back(std::move(*c));
+        if (comma == std::string_view::npos) break;
+        value.remove_prefix(comma + 1);
+    }
+    return first;
+}
+
+std::map<std::string, AnimationChoice, std::less<>> parse_eq_animation_mappings(std::string_view text,
+                                                                                 std::vector<std::string>* problems) {
+    std::map<std::string, AnimationChoice, std::less<>> out;
+    auto problem = [&](std::size_t line, const std::string& why) {
+        if (problems) problems->push_back("line " + std::to_string(line) + ": " + why);
+    };
+    bool in_block = false;
+    std::size_t number = 0;
+    while (!text.empty()) {
+        const auto nl = text.find('\n');
+        std::string_view line = text.substr(0, nl);
+        text.remove_prefix(nl == std::string_view::npos ? text.size() : nl + 1);
+        ++number;
+        if (const auto hash = line.find('#'); hash != std::string_view::npos) line = line.substr(0, hash);
+        line = trim(line);
+        if (line.empty()) continue;
+        if (line.front() == '[') {
+            in_block = lower(line) == "[m2 animation mapping]";
+            if (!in_block) problem(number, std::string(line) + " is not a block of this file ([m2 animation mapping])");
+            continue;
+        }
+        if (!in_block) {
+            problem(number, "a line before the [m2 animation mapping] header");
+            continue;
+        }
+        const auto eq = line.find('=');
+        if (eq == std::string_view::npos) {
+            problem(number, "not tag = animation");
+            continue;
+        }
+        const std::string key(trim(line.substr(0, eq)));
+        const std::string tag = animation_tag(key);
+        if (tag.empty()) {
+            problem(number, key + " is not an EQ animation tag (STND, CRMP, NRUN ...) or classic code");
+            continue;
+        }
+        std::string why;
+        if (auto c = parse_animation_choice(line.substr(eq + 1), &why)) out.insert_or_assign(tag, std::move(*c));
+        else problem(number, key + ": " + why);
+    }
+    return out;
+}
+
+std::string write_eq_animation_mappings(const AnimationTable& animations) {
+    std::string out =
+        "# eq_race_model_mappings.txt: which M2 animation (an AnimationData id) each of EQ's animations plays, for\n"
+        "# every creature of the pack; written by m2races from the archive folder's AnimationData. Edit freely: a\n"
+        "# tag's id (or name), and perhaps a variation after it (STND = 0 2), or a list tried left to right, the first\n"
+        "# the model has playing (STND = 0, 12345). A race block's own animation keys win over these; a tag not here\n"
+        "# plays its AnimationData name (docs/m2-models.md \"Animation mappings\").\n"
+        "\n[m2 animation mapping]\n";
+    for (const CreatureAnimation& a : kCreatureAnimations) {
+        out += "# " + std::string(a.name) + "\n";
+        if (const auto id = animations.id_of(a.name)) out += std::string(a.tag) + " = " + std::to_string(*id) + "\n";
+        else out += "# " + std::string(a.tag) + " =        (the archive folder's AnimationData has no " +
+                    std::string(a.name) + ")\n";
+    }
+    return out;
+}
+
 std::vector<EqRaceModelOverride> parse_eq_race_model_overrides(std::string_view text,
                                                                std::vector<std::string>* problems) {
     auto problem = [&](std::size_t line, const std::string& why) {
@@ -1018,22 +1158,9 @@ std::vector<EqRaceModelOverride> parse_eq_race_model_overrides(std::string_view 
             } else if (k.key == "name_plural") {
                 o.name_plural = k.value;
             } else if (const std::string tag = animation_tag(k.key); !tag.empty()) {
-                std::string_view v = trim(k.value);
-                AnimationChoice c;
-                const auto space = v.find_first_of(" \t");
-                c.name = std::string(v.substr(0, space));
-                if (space != std::string_view::npos) {
-                    const std::string_view rest = trim(v.substr(space));
-                    const auto variation = override_number(rest);
-                    if (rest == "0") c.variation = 0;
-                    else if (variation && *variation <= 65535) c.variation = static_cast<std::uint16_t>(*variation);
-                    else {
-                        bad("an animation's name and its variation (0 to 65535)");
-                        continue;
-                    }
-                }
-                if (c.name.empty()) bad("an animation's name");
-                else o.animations.insert_or_assign(tag, std::move(c));
+                std::string why;
+                if (auto c = parse_animation_choice(k.value, &why)) o.animations.insert_or_assign(tag, std::move(*c));
+                else bad(why);
             } else {
                 problem(k.line, k.key + " is not a key of a [race n] block");
             }
@@ -1066,7 +1193,7 @@ std::string eq_race_model_overrides_template() {
 #   sound_<kind> = <file> [weight], ...
 #                               one EQ sound kind's files (death, hit1, attack1, idle1, loop ...: the list in
 #                               docs/m2-models.md "Creature sounds"), over the creature's or EQ's; none: silent
-#   <EQ animation> = <name> [v] which animation of the model (an AnimationData name, and which of its variations)
+#   <EQ animation> = <name> [v] which animation of the model (an AnimationData name or id, and which variation)
 #                               plays for an EQ animation, by its tag (STND, WALK, NRUN, SLPR ...) or its classic
 #                               code (P01, L01, L02, C05 ...); the defaults are docs/m2-models.md's table
 #   grip_right = <turn> <tilt> <roll> [<x> <y> <z>]
@@ -1109,6 +1236,8 @@ struct RaceIndex {
     std::uint64_t generation = 0;
     std::map<std::uint32_t, EqRaceModelOverride> entries;
     std::filesystem::path folder; // the pack's m2/, for sound files of its own
+    // m2/eq_race_model_mappings.txt: every creature's animation by EQ tag, under its race block's own keys.
+    std::map<std::string, AnimationChoice, std::less<>> mappings;
     // A race's sounds by EQ kind (nullopt: EQ's own), made once; each sound file's bytes, read once (null: not read).
     using RaceSounds = std::array<std::optional<std::vector<SpellSoundFile>>, kRaceSoundKinds>;
     mutable std::map<std::uint32_t, std::shared_ptr<const RaceSounds>> sounds;
@@ -1141,6 +1270,19 @@ std::shared_ptr<const RaceIndex> race_index() {
     if (!pack.empty()) {
         for (std::filesystem::directory_iterator it(pack, ec), end; !ec && it != end; it.increment(ec)) {
             if (!it->is_directory(ec) || lower(path_utf8(it->path().filename())) != "m2") continue;
+            for (std::filesystem::directory_iterator f(it->path(), ec); !ec && f != end; f.increment(ec)) {
+                if (lower(path_utf8(f->path().filename())) != "eq_race_model_mappings.txt") continue;
+                if (const auto bytes = read_file(f->path())) {
+                    std::vector<std::string> problems;
+                    const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+                    index->mappings = parse_eq_animation_mappings(text, &problems);
+                    for (const std::string& p : problems) log::warn("m2/eq_race_model_mappings.txt: {}", p);
+                    log::info("m2/: {} animations in eq_race_model_mappings.txt", index->mappings.size());
+                } else {
+                    log::warn("m2/eq_race_model_mappings.txt cannot be read");
+                }
+                break;
+            }
             for (std::filesystem::directory_iterator f(it->path(), ec); !ec && f != end; f.increment(ec)) {
                 if (lower(path_utf8(f->path().filename())) != "eq_race_model_overrides.txt") continue;
                 const auto bytes = read_file(f->path());
@@ -1223,7 +1365,9 @@ std::shared_ptr<const CharacterModel> race_model_of(const RaceIndex& index, cons
                 // The block's skins over the row's.
                 for (std::size_t i = 0; i < how.skins.size(); ++i)
                     how.skins[i] = o.skins[i].empty() ? look->skins[i] : o.skins[i];
-                how.animations = o.animations;
+                // The pack's mappings, then the block's own choices over them.
+                how.animations = index.mappings;
+                for (const auto& [tag, c] : o.animations) how.animations.insert_or_assign(tag, c);
                 how.grips = o.grips;
                 const std::string name = look->model;
                 how.file = name;

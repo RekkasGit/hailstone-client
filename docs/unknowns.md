@@ -1808,6 +1808,8 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
     death and attack1 to attack3 (exertion) take the creature's; every other kind, and any of these the creature has
     none of, is silent (a block's `sound_<kind> = eq` gives one back its EQ race's). A creature's loop sound is not
     looped (the race has none then); the M2 file's own timed sound events are not read.
+  - Also: a CASC install's AnimationData rows give their fallbacks but not their flags (whether a fallback plays
+    backwards or held): the bits of a newer client's two flag words are not checked against 3.3.5's 0x10 and 0x20.
   - Also taken without the original's code: a row's sounds are its CreatureDisplayInfo SoundID, else its
     CreatureModelData SoundID (the field names WoWDBDefs gives; 1,205 of a stock folder's 24,262 rows give one of
     their own).

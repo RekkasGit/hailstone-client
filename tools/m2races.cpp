@@ -1,8 +1,11 @@
 // m2races [--locale LOCALE] [--casc INSTALL [--casc-product NAME]] [--dbdef FOLDER] [--listfile LISTFILE]
-//         ARCHIVES OUT_FOLDER
+//         [--mappings] ARCHIVES OUT_FOLDER
 // m2races [--locale LOCALE] [--casc INSTALL [--casc-product NAME]] ARCHIVES find TEXT
 // --casc: a local CASC install searched after the archives, as a pack's casc is (nothing is written into it); ARCHIVES
 // may then be - (the install alone: its DB2 tables, with --dbdef's definitions, else the shipped m2/db2/dbdef/).
+// When OUT_FOLDER has no eq_race_model_mappings.txt (or with --mappings, anew), it is written from the archive folder's
+// AnimationData: EQ's animation tags and their AnimationData ids (docs/m2-models.md "Animation mappings"), for a pack
+// whose creatures come from an install, whose table has no names. Without AnimationData names it is not written.
 // Writes OUT_FOLDER/race_visuals.txt (docs/m2-models.md "Creature models"): each creature model of the archive folder
 // with notes for choosing it (the animations it has, its size, the EQ animations it lacks and what plays instead, its
 // points, its own particles, its parts hidden at the stand), then its CreatureDisplayInfo rows, those
@@ -48,7 +51,7 @@ namespace {
 
 int usage() {
     std::fprintf(stderr, "usage: m2races [--locale LOCALE] [--casc INSTALL [--casc-product NAME]]\n"
-                         "               [--dbdef FOLDER] [--listfile LISTFILE] ARCHIVES OUT_FOLDER\n"
+                         "               [--dbdef FOLDER] [--listfile LISTFILE] [--mappings] ARCHIVES OUT_FOLDER\n"
                          "       m2races [--locale LOCALE] [--casc INSTALL [--casc-product NAME]]\n"
                          "               ARCHIVES find TEXT\n");
     return 2;
@@ -467,8 +470,16 @@ int main(int argc, char** argv) {
     std::optional<std::filesystem::path> listfile;
     CascFolder casc;
     std::filesystem::path dbdef = shipped_db2_definitions();
-    while (args.size() >= 2 && (args[0] == "--locale" || args[0] == "--listfile" || args[0] == "--casc" ||
-                                args[0] == "--casc-product" || args[0] == "--dbdef")) {
+    bool rewrite_mappings = false;
+    for (;;) {
+        if (!args.empty() && args[0] == "--mappings") {
+            rewrite_mappings = true;
+            args.erase(args.begin());
+            continue;
+        }
+        if (!(args.size() >= 2 && (args[0] == "--locale" || args[0] == "--listfile" || args[0] == "--casc" ||
+                                   args[0] == "--casc-product" || args[0] == "--dbdef")))
+            break;
         if (args[0] == "--locale") locale = args[1];
         else if (args[0] == "--dbdef")
             dbdef = std::filesystem::path{std::u8string(args[1].begin(), args[1].end())};
@@ -539,6 +550,24 @@ int main(int argc, char** argv) {
                 return 1;
             }
             std::printf("%s: a starting one\n", path_utf8(overrides).c_str());
+        }
+        // EQ's animations by AnimationData id, for creatures from an install (whose table has no names).
+        const std::filesystem::path mappings = out_folder / "eq_race_model_mappings.txt";
+        if (rewrite_mappings || !std::filesystem::exists(mappings, ec)) {
+            if (!tables.animations().id_of("Stand")) {
+                std::fprintf(stderr, "m2races: %s not written: the archive folder's AnimationData has no names (a "
+                                     "3.3.5 folder's has)\n",
+                             path_utf8(mappings).c_str());
+            } else {
+                std::ofstream m(mappings, std::ios::binary | std::ios::trunc);
+                m << write_eq_animation_mappings(tables.animations());
+                if (!m) {
+                    std::fprintf(stderr, "m2races: %s cannot be written\n", path_utf8(mappings).c_str());
+                    return 1;
+                }
+                std::printf("%s: %s\n", path_utf8(mappings).c_str(),
+                            rewrite_mappings ? "written anew" : "a starting one");
+            }
         }
         return problems.empty() ? 0 : 1;
     } catch (const std::exception& e) {

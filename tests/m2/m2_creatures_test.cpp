@@ -1030,3 +1030,100 @@ TEST_CASE("M2 creatures: a race's sound table: the creature's kinds, silence for
     CHECK_FALSE(own[at("hit1")]);
     CHECK_FALSE(own[at("walk")]);
 }
+
+TEST_CASE("M2 creatures: an animation choice by name or id") {
+    std::string why;
+    auto c = parse_animation_choice("Stand");
+    REQUIRE(c);
+    CHECK(c->name == "Stand");
+    CHECK_FALSE(c->id);
+    c = parse_animation_choice(" 0 2 ");
+    REQUIRE(c);
+    CHECK(c->id == 0u);
+    CHECK(c->variation == 2);
+    c = parse_animation_choice("1128");
+    REQUIRE(c);
+    CHECK(c->id == 1128u);
+    CHECK_FALSE(parse_animation_choice("", &why));
+    CHECK_FALSE(parse_animation_choice("Stand x", &why));
+    CHECK(why.find("variation") != std::string::npos);
+    CHECK_FALSE(parse_animation_choice("99999999999", &why)); // past 32 bits
+    // A list, tried left to right.
+    c = parse_animation_choice("0 2, 12345,Stand 1");
+    REQUIRE(c);
+    CHECK(c->id == 0u);
+    CHECK(c->variation == 2);
+    REQUIRE(c->then.size() == 2);
+    CHECK(c->then[0].id == 12345u);
+    CHECK(c->then[1].name == "Stand");
+    CHECK(c->then[1].variation == 1);
+    CHECK_FALSE(parse_animation_choice("0, , 4", &why));
+
+    // A race block's key takes an id too.
+    const auto blocks = parse_eq_race_model_overrides("[race 42]\ncreaturedisplay = 5\nSTND = 0\nCRMP = Death 1\n");
+    REQUIRE(blocks.size() == 1);
+    CHECK(blocks[0].animations.at("STND").id == 0u);
+    CHECK(blocks[0].animations.at("CRMP").name == "Death");
+    CHECK(blocks[0].animations.at("CRMP").variation == 1);
+}
+
+TEST_CASE("M2 creatures: eq_race_model_mappings.txt, written from AnimationData and read back") {
+    std::vector<std::string> problems;
+    const auto m = parse_eq_animation_mappings("# a comment\n"
+                                               "STND = 0\n"
+                                               "[m2 animation mapping]\n"
+                                               "# Stand\n"
+                                               "STND = 0      # its stand\n"
+                                               "crmp = 1 2\n"
+                                               "L01 = Walk\n"
+                                               "XXXX = 4\n"
+                                               "NRUN = run fast\n"
+                                               "nothing here\n"
+                                               "[other]\n"
+                                               "WALK = 4\n",
+                                               &problems);
+    REQUIRE(m.size() == 3);
+    CHECK(m.at("STND").id == 0u);
+    CHECK(m.at("CRMP").id == 1u);
+    CHECK(m.at("CRMP").variation == 2);
+    CHECK(m.at("WALK").name == "Walk"); // L01: the walk's classic code
+    REQUIRE(problems.size() == 6);       // before the header, XXXX, NRUN's value, no '=', [other], WALK after it
+    CHECK(problems[0].starts_with("line 2: "));
+    CHECK(problems[1].find("XXXX") != std::string::npos);
+
+    // m2races' file: every default tag with its name above it, the ids of the names the table has.
+    const std::string text = write_eq_animation_mappings(test_animations());
+    CHECK(text.find("[m2 animation mapping]") != std::string::npos);
+    CHECK(text.find("# Stand\nSTND = 0\n") != std::string::npos);
+    CHECK(text.find("# Run\nNRUN = 5\n") != std::string::npos);
+    CHECK(text.find("# Death\n# CRMP =") != std::string::npos); // the test table has no Death
+    problems.clear();
+    const auto back = parse_eq_animation_mappings(text, &problems);
+    CHECK(problems.empty());
+    CHECK(back.at("STND").id == 0u);
+    CHECK(back.at("WALK").id == 4u);
+    CHECK_FALSE(back.contains("CRMP"));
+}
+
+TEST_CASE("M2 creatures: a choice by id plays without AnimationData names (a CASC install's table has none)") {
+    TestCreature c = test_creature();
+    CreatureConversion how;
+    how.code = "M2C9";
+    // A table of ids and fallbacks alone, as a newer client's AnimationData gives it.
+    AnimationTable ids;
+    for (const std::uint32_t id : {0u, 4u, 5u, 16u, 17u, 147u}) ids.add(AnimationRow{id, {}, 0, 0});
+    CHECK_FALSE(ids.id_of(""));
+    std::vector<std::string> notes;
+    const CharacterModel none = m2_creature_model(c.model, c.skin, ids, how, &notes);
+    CHECK_FALSE(none.clip("P01")); // by name: nothing found
+    how.animations["STND"] = *parse_animation_choice("4");
+    const CharacterModel m = m2_creature_model(c.model, c.skin, ids, how);
+    REQUIRE(m.clip("P01"));
+    CHECK(m.clip("P01")->duration_ms == 660u); // the walk's sequence, by its id
+    // A list: the first id the model has a sequence of, though the table has no row for the one before it.
+    how.code = "M2C10";
+    how.animations["STND"] = *parse_animation_choice("12345, 4, 0");
+    const CharacterModel listed = m2_creature_model(c.model, c.skin, ids, how);
+    REQUIRE(listed.clip("P01"));
+    CHECK(listed.clip("P01")->duration_ms == 660u);
+}

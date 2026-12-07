@@ -80,8 +80,8 @@ folder holding `.build.info`), read through CascLib (THIRD_PARTY.md), as one mor
   `retail\centaur\4036647.m2` draw them from the install. Another name is found by the hash of its name, which the
   install keeps for its older files only.
 - The files are of `mpq_locale`'s language (enUS when not given). `mpq` may be left out: the install alone is then
-  searched, though the creature, item and spell rows still come from an archive folder's tables (the install's
-  own tables are of another format, not read yet).
+  searched, and the creature, item and spell rows come from the install's own tables ("The install's own tables"
+  below).
 - Read-only and local only: nothing is written into the install, and nothing is downloaded. A file the install does
   not hold locally is missing; one encrypted with a key CascLib does not know is refused, and the log says so.
 - An install that does not open is logged and left out; the archives read as before.
@@ -101,17 +101,17 @@ numbers are not the same.
 
 - **Creatures** (no `CreatureDisplayInfo.dbc` or `CreatureModelData.dbc`): a row's model and its skins by number
   (`TextureVariationFileDataID`: `fileid\4036659.blp`), so retail rows name the skins a player race's own rows leave
-  out; its scale (the row's times the model's). Not its geosets (docs/unknowns.md). AnimationData is the archive
-  folder's alone: a DB2 one has no names, and EQ's animations are found by name, so with the install alone every EQ
-  animation plays EQ's own fallback.
+  out; its scale (the row's times the model's); its sounds (CreatureSoundData, SoundKitEntry's Ogg files by
+  number). Not its geosets (docs/unknowns.md). Its AnimationData gives ids and fallbacks but no names, and EQ's
+  animations are found by name, so the pack's `eq_race_model_mappings.txt` gives them by id ("Animation mappings").
 - **Items** (no `Item.dbc` or `ItemDisplayInfo.dbc`): an item's default appearance (ItemModifiedAppearance's
   modifier 0, else the first by order), its display's first model and texture by number (ModelFileData,
   TextureFileData), and its glows (ItemVisuals' models).
 - **Spells** (no `SpellVisual.dbc`): a spell's name and look (SpellName, SpellXSpellVisual's row of difficulty 0),
   a look's precast, cast, impact, state and channel kits (SpellVisualEvent's start events 1, 3, 6, 7 and 11, found
   by matching the 3.3.5 tables' slots, docs/unknowns.md), each kit's models (SpellVisualKitModelAttach,
-  SpellVisualEffectName) and its missile's model (SpellVisualMissile). Not yet its other events, nor any sound:
-  retail's are Ogg files, which the client does not play yet.
+  SpellVisualEffectName) and its missile's model (SpellVisualMissile). Not yet its other events, nor its sounds
+  (SoundKit; the client plays Ogg files, but a look's sound kits are not read yet).
 
 `m2races`, `m2items` and `m2spells` with `--casc <install> -` list the install's own rows: a retail install's 121,990
 creature rows (9,508 models), 31,647 held items and 65,937 spell looks.
@@ -404,7 +404,7 @@ texture1 = 161                # EQ body texture 1's look (texture0 to texture254
 scale = 1.0                   # over EQ's own size for the spawn (default 1)
 skin1 = Creature\Wolf\WolfSkinGrey.blp  # a file for its skin 1, 2 or 3 in place of the row's (skin1 to skin3)
 STDA = ReadyUnarmed           # which animation plays for an EQ animation: its tag or classic code (C05, P01 ...),
-C05 = Attack1H 1              #   an AnimationData name, and which of its variations (default 0)
+C05 = Attack1H 1              #   an AnimationData name (or id: STND = 0), and which of its variations (default 0)
 grip = 0 90 0                 # how EQ's items sit in its hands: turn, tilt, roll (degrees) [x y z] (below)
 grip_shield = 0 0 0 0 0.2 0   #   grip_right, grip_left, grip_shield: one point; grip: all three
 
@@ -536,6 +536,37 @@ creaturedisplay = 1234
   is drawn now: its `creaturedisplay` (and the `texture<n>` key for its EQ body texture alone, as a comment), its
   `scale`, skins and any grips tried (`CharacterModel::look`, `look_scale`, `look_skins`, `grips`), to paste into the
   file; the block's other keys (animations, `like`, `name`) are as they were.
+
+### Animation mappings
+
+EQ's animations find a creature's by AnimationData name: STND plays "Stand", CRMP "Death" (the table above). A model
+holds only the numbers (an M2 sequence is an id and a variation), and the archive folder's `AnimationData.dbc` names
+them. A CASC install's AnimationData has ids and fallbacks but no names, so with creatures from an install alone
+every name fails and a model stands at rest. The ids are the same in both clients (all 583 of a stock 3.3.5 table's
+are in a retail one with the same behaviour ids), so a pack gives them by id in `m2/eq_race_model_mappings.txt`:
+
+```ini
+[m2 animation mapping]
+# Stand
+STND = 0
+# Death
+CRMP = 1
+# CombatCritical
+MSHT = 10
+```
+
+- `m2races` writes it into the pack's `m2/` when there is none (`--mappings`: anew), from the archive folder's
+  AnimationData: every tag of the table above, its name as the comment above it, its id; a name the table lacks
+  is written commented out. Run it once with a 3.3.5 folder; after that the pack's creatures animate from an install
+  alone. It is the pack's file, made from the player's own: no name list is shipped.
+- A line is `<tag or classic code> = <id or name> [variation]`, or a comma-separated list of them tried left to
+  right: `STND = 0, 12345` plays 12345 for a model that has no sequence 0 (the ids need no AnimationData row: a
+  model's own sequences are matched). When the model has none of them, the first goes through AnimationData's
+  fallbacks, as one alone does. A pack author may point a tag at any id. A race block's animation keys take lists too.
+- What a tag plays: its race block's own key first, then this file, then the table's name for it. A tag in none
+  plays EQ's own fallback, as before.
+- With no `AnimationData.dbc`, the install's AnimationData gives each id its fallback (a missing animation falls back
+  as the table says); its flags are not read (docs/unknowns.md).
 
 ### Creature sounds
 
