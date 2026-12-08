@@ -695,7 +695,7 @@ void ClientApp::enter_zone() {
     special_room_ = false;
     stun_room_ = false;
     yaw_ = game::heading_to_yaw(me->heading);
-    pitch_ = 0.0f;
+    pitch_ = wheel_follow_pitch_offset_ = 0.0f;
     movement_.reset(feet_, yaw_);
     target_manager_ = {};
     zone_entered_ = Clock::now();
