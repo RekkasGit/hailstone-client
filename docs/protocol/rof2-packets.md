@@ -1799,6 +1799,10 @@ summaries (map B, 0x5ae880). The records, access tables, catalog, costs and owne
 arrival volley replaces them. Placed objects go with the zone (`CEverQuest_ClearZoneWorldState` @0x4939b0). 0x5b1cf0,
 which clears more, has no callers.
 
+A 0x1045 for a placed object already known takes the new data and moves, turns and rescales its actor, without
+rebuilding it (`EQPlacedItem_CopyFrom` @0x504fd0). The purchase check's two walks up the parents (0x5b5b60, 0x5b5130)
+are FindChildAtPosition @0x4d6790: the record and at most 10 parents.
+
 Store All, Pack and Unpack ask eqstr 5218, 5238 and 5239 (Yes / No, 10 s, dialogs 100 to 0x66,
 `CRealEstateItemsWnd::WndNotification` @0x73cc50). A yes sends 0x6917 or 0x613d {1} / {0} only while no request is
 pending, and sets the pending latch; a no or a timeout sends nothing (`CRealEstateItemsWnd_DialogResponse` @0x735480).

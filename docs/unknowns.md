@@ -939,7 +939,8 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
     client's prediction in place, as it would the original's; EQEmu then resends only the occupied slots.
 - **The item display's placeable and trophy lines.** `server`
   - The placeable line leaves out the "(of type: ...)" list the original adds from item instance fields EQEmu does not
-    send, and the line before it (0x6a06b0, a placed item's real estate).
+    send, and the line before it: 0x6a06b0, for a real-estate item (ItemBase_IsOrContainsRealEstateItem), appends
+    eqstr 5288 (no estate name) or 5289 (with it) and a number from the item summary's first virtual (not traced).
   - A trophy's benefit lines need the trophy tribute lists, which EQEmu does not send, so they never show.
   - Collectible, No Destroy and the trophy benefit id come from bytes EQEmu's RoF2 struct calls unknown (unknown37,
     unknown30), always 0 / -1 from a stock server.
@@ -1586,19 +1587,17 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate") and tested with unit tests and against the mock server, not yet live against a server with housing (Project Triune).
 
 - **Not checked live.** `server` A live session settles the layouts the analysis could not pin down: the item row's
-  counters, the cost leaf's `sub`, and the record's f18, f28, f34 and f40, which Hailstone keeps but does not read.
-- **Area test.** `server` The original uses the player's position at PlayerZoneClient +0x284. Hailstone tests the
-  server-axis position (x, y, z); the axis order of +0x284 is not confirmed.
+  counters and the record's f18, f28, f34 and f40, which Hailstone keeps but does not read. (The cost leaf's `sub` is
+  the alternate currency's sub id: 0x5aa540 looks {currency, sub} up in the PC's point table, 0x7f7e70.)
+- **Area test.** `server` The original tests the point at player +0x284 (eqlib's LastCollision, stored Y, X, Z), not
+  the spawn's x, y, z. Hailstone tests the server-axis position (x, y, z); which axes the areas' matrices expect, and
+  who writes +0x284, are not traced.
 - **Areas across a zone change.** `server` The original's only `AreaManager::Clear` call is in the 0x49df handler, so
   it may keep the last zone's areas until new ones arrive. Hailstone drops them at the zone change, which is safe (the
   root is reset with them, so no stale area can match). Settle: a trace of the area manager's teardown between zones.
 - **RealEstate_CanPurchasePlot's bypass** `server` (the PC's vt+0x90, 0x5ad900) is read as the GM flag. Its
   feature-restriction-10 refusal for guild plots (0x5b5b90, a line built by 0x7dbc50) is not built; the server refuses
   such accounts instead.
-- **RealEstate_CanPurchasePlot's parent walks.** `server`
-  - Two walks up the parents (0x5b5b60 for a guild plot above, 0x5b5130 for the nearest neighborhood) stop after 10
-    steps, as the manager's other walks (FindChildAtPosition) do, so a parent cycle from the server cannot hang the client.
-  - Unknown: whether the original bounds these two. Settle: reading their loops.
 - **RealEstate_CanSellCurrentPlot.** `server` Only the owner (2), guild (8, 9) and guild permission 28 checks are built.
   Left to the server: 0x5b7fa0's other refusals (3, 5, 6, 7, 10..12), and the lines of code 83 (0x1228) and code 13
   (0x66bf), which 0x7dbd10 builds.
@@ -1615,10 +1614,11 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
 - **Placement's area check and reply.** `server`
   - Uses the areas in the server's axis order, as occupancy does. The original asks with the actor's position and box;
     the axis order there is not confirmed.
-  - The 0x626e reply's three u8s and three u32s after the item index are kept but not understood.
+  - The 0x626e reply's three u8s and three u32s after the item index are kept but not used. Read from BeginPlacement
+    @0x558bb0 (only the first checked here): b1 goes to the session's +0x24 (0: no preview), b2 picks the preview's
+    source (the NPC spawn d3 for an NPC item, else the existing object), b3 makes d1 / d2 the integer screen x / y.
   - The placement shares the manager's 5 s pending timeout; whether it has its own is not traced.
 - **Placed objects.** `server`
-  - Whether an existing actor moves when an update for it arrives is not traced; Hailstone moves it to the new data.
   - The nearby NPC service click and housing-menu override need live checks for pets, merchants, and other services.
 - **Housing exports.** `server` Files use the records and summaries that have reached the client. Verify the loaded
   roster and guild access groups on a live housing server, including guild rank rules for edit permissions.
@@ -1629,8 +1629,7 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
 - **Item menu (0x21ec).** `server`
   - The menu forwards action codes and parameters. Server-side behavior for individual items needs live confirmation.
   - The request includes the item definition ID at +0x2f8. Confirm what servers use from this field.
-- **Wording.** `server`
-  - The access groups' and permissions' names are this client's labels.
+- **Wording.** `server` The access groups' and permissions' names are this client's labels.
 - **The items window.** `server` Verify capacity counters and permission-based button states in a full yard,
   house, and crate, including when the estate contains items owned by different players.
 - **Guild halls.** `server` An instanced guild hall is the one whose zone word has bit 15 set, as the original tests it.

@@ -442,9 +442,8 @@ bool GameConnection::re_can_purchase(std::uint32_t re, bool verbose) {
         return false;
     };
     // 0x5b5b60: under a guild plot the account needs 0x20000, else 0x10000 (the PC's vt+0x5c: the expansions).
-    // Both walks up go through find_up, at most 10 steps as the manager's others (FindChildAtPosition): a parent
-    // cycle from the server (A under B under A) would otherwise loop for ever. Whether 0x5b5b60 / 0x5b5130
-    // bound their own walks is not traced (docs/unknowns.md); a chain of at most 10 is walked the same.
+    // Both walks up (0x5b5b60, 0x5b5130) are FindChildAtPosition @0x4d6790 at depth 0: the record and at most 10
+    // parents, so a parent cycle from the server (A under B under A) ends (find_up).
     const bool guild_area = m.find_up(r, kGuildPlotMask) != nullptr;
     if (!guild_area && !(world_expansions_ & kExpansionPlayerPlot)) return say(0x14c3);
     if (guild_area && !(world_expansions_ & kExpansionGuildPlot)) return say(0x1536);
