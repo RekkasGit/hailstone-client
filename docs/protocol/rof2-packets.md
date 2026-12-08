@@ -1784,6 +1784,16 @@ Occupancy, once a second (`RealEstateManagerClient_Process`):
 
 Buy, sell and transfer checks print the original's refusals before sending; the server decides.
 
+Window titles (`hs.WindowTitle`): the plot window shows the record's name (+0x38), with " (<id>)" for a GM
+(`CRealEstatePurchaseWnd_SetPlotInfo` @0x74dcb0). The items window shows "Items - " and the yard's name, else the
+house's, each with the GM suffix, and "Real Estate Items" with neither (`CRealEstateItemsWnd_UpdateTitleAndCounts`
+@0x7320d0).
+
+The price and upkeep combos (`RealEstate::PopulateCostCombo` @0x74d240) list each cost entry whose text is not empty,
+its leaves joined by "," (0x5aa760). A coin leaf is FormatMoneyWords of its amount (" 50 platinum"); another
+currency is " <amount> " and the currency's name: dbstr type 0x11 for an amount of 1, else 0x12, of the name id the
+OP_AltCurrency entry with that currency and sub id carries (0x5aa540, 0x7f7e70; none known gives no name).
+
 A zone change (ProcessGame @0x541016 → 0x5aff20) resets the root to none and its type to 10 and empties the item
 summaries (map B, 0x5ae880). The records, access tables, catalog, costs and owned-estate lists stay; the server's
 arrival volley replaces them. Placed objects go with the zone (`CEverQuest_ClearZoneWorldState` @0x4939b0). 0x5b1cf0,

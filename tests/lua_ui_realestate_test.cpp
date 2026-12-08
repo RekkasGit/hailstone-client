@@ -112,7 +112,7 @@ TEST_CASE("real estate windows: the plot window's purchase, the manage window's 
         CHECK(ui("return (hs.WindowText(" + pw + ", 'TypeLabel'))") == "Player");
         CHECK(ui("return (hs.WindowText(" + pw + ", 'CapacityLabel'))") == "40");
         CHECK(ui("return #(hs.ComboInfo(" + pw + ", 'PriceCombo'))") == "2");
-        CHECK(ui("return (hs.ComboInfo(" + pw + ", 'PriceCombo'))[1]") == "50 platinum");
+        CHECK(ui("return (hs.ComboInfo(" + pw + ", 'PriceCombo'))[1]") == " 50 platinum");
         CHECK(ui("return (hs.ChildState(" + pw + ", 'PurchaseButton'))") == "true");
         CHECK(ui("return hs.ChildShown(" + pw + ", 'SellButton')") == "false");
         // The second price, then Purchase: 0x45be with keys 12 and 3.
@@ -239,6 +239,50 @@ TEST_CASE("real estate windows: the plot window's purchase, the manage window's 
             CHECK(r.le<std::uint32_t>() == 2);
             CHECK(r.le<std::uint32_t>() == 9);
         }
+    }
+    ImGui::DestroyContext(ctx);
+}
+
+TEST_CASE("real estate windows: the plot and items titles name the record, with its id for a GM") {
+    ImGuiContext* ctx = ImGui::CreateContext();
+    {
+        Ui ui;
+        auto& rig = ui.rig;
+        auto& server = rig.server;
+        REQUIRE(rig.to_zone());
+        const std::string iw = "'RealEstateItemsWnd'", pw = "'RealEstatePurchaseWnd'";
+        // UpdateTitleAndCounts @0x7320d0: with no yard and no house, "Real Estate Items".
+        CHECK(ui("return hs.WindowTitle(" + iw + ")") == "Real Estate Items");
+
+        ReCatalog catalog;
+        catalog.definitions = {def(10, ReType::Neighborhood), def(20, ReType::Plot, 7), def(30, ReType::House)};
+        // PopulateCostCombo @0x74d240: an entry's leaves joined by ",", an entry with no text left out.
+        catalog.costs = {{100, {{11, {{0, 0, 50000}, {5, 1, 1}}}, {12, {}}, {13, {{0, 0, 1234}, {5, 0, ~std::uint64_t{19}}}}}},
+                         {200, {{3, {{0, 0, 1000}}}}}};
+        server.zone.send_reliable(encode(catalog));
+        ReRecord plot = rec(2, 1, 20, {3});
+        plot.name = "Hilltop Plot";
+        server.zone.send_reliable(encode_re_record(kOpReRecord, plot));
+        server.zone.send_reliable(encode_re_record(kOpReRecord, rec(3, 2, 30)));
+        server.zone.send_reliable(encode_re_record(kOpReSetCurrent, rec(1, game::kReNone, 10, {2})));
+        ReArea area;
+        area.id = 7;
+        area.m = {86, 0, 0, 0, 0, 86, 0, 0, 0, 0, 350, 0, -285, -148, 0, 1};
+        server.zone.send_reliable(encode(std::vector<ReArea>{area}));
+        REQUIRE(rig.until([&] { return rig.conn.real_estate().occupancy().yard == 2; }));
+
+        // SetPlotInfo @0x74dcb0: the record's name (+0x38), not its address.
+        rig.conn.re_show_plot(2);
+        CHECK(ui("return hs.WindowTitle(" + pw + ")") == "Hilltop Plot");
+        // 0x5aa5e0: coin in words with a leading space; another currency " <n> " and its name (none known here, and
+        // -20 shown as 20).
+        CHECK(ui("return #(hs.ComboInfo(" + pw + ", 'PriceCombo'))") == "2");
+        CHECK(ui("return (hs.ComboInfo(" + pw + ", 'PriceCombo'))[1]") == " 50 platinum, 1 ");
+        CHECK(ui("return (hs.ComboInfo(" + pw + ", 'PriceCombo'))[2]") == " 1 platinum 2 gold 3 silver 4 copper, 20 ");
+        CHECK(ui("return hs.WindowTitle(" + iw + ")") == "Items - Hilltop Plot");
+        rig.conn.world_for_test().spawns.at(rig.conn.world().player_id).gm = true;
+        CHECK(ui("return hs.WindowTitle(" + pw + ")") == "Hilltop Plot (2)");
+        CHECK(ui("return hs.WindowTitle(" + iw + ")") == "Items - Hilltop Plot (2)");
     }
     ImGui::DestroyContext(ctx);
 }

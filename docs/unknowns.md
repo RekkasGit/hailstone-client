@@ -1633,10 +1633,6 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
 - **Wording.** `server`
   - The text of the Store All / Pack / Unpack questions is not traced, so the windows use their own wording.
   - The access groups' and permissions' names are this client's labels.
-  - The cost text is this client's own (PopulateCostCombo @0x74d240 not traced).
-  - An alternate currency's name is dbstr type 0x12 of its id, as the inventory's and the point merchant's lists read
-    it; whether real estate passes the same id is not traced.
-  - The plot window's title (the address, plus " (id)" for a GM) is a guess.
 - **The items window.** `server` Verify capacity counters and permission-based button states in a full yard,
   house, and crate, including when the estate contains items owned by different players.
 - **Guild halls.** `server` An instanced guild hall is the one whose zone word has bit 15 set, as the original tests it.
