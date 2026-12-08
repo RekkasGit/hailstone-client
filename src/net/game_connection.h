@@ -1468,6 +1468,12 @@ public:
     bool adventure_recruiter_available() const;
     bool adventure_request_options_ready() const;
     bool adventure_request_ready() const;
+    // Send_OP_AdventureRequest @0x4209f0's local refusal for the player's raid and group: the eqstr id of the line
+    // (5137 raid but not its leader, 5125 no group or a group of one, 5127 group but not its leader), 0 to send.
+    std::uint32_t adventure_request_refusal() const;
+    // The question the Leave button asks (eqstr 8511, the original's Request while on an adventure).
+    std::string adventure_leave_question() const;
+    // Refused (adventure_request_refusal): the line becomes the window's text and nothing is sent.
     void adventure_request(std::uint32_t risk, std::uint32_t type);
     void adventure_answer(bool accept);
     // OP_LeaveAdventure (no body): leave the current adventure (EQEmu's world server may refuse, with its own line).

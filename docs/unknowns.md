@@ -135,6 +135,10 @@ Short entries stay on one line.
   - Settle: a server-provided request identifier.
   - Native disables selectors during its ten-second guard. Hailstone deliberately allows choosing a pending category
     and sends only the latest after the previous reply.
+- **Request with no known group leader.** `trace` RoF2's leader test (`0x4209f0`) reads the group's leader without
+  checking it exists, so a group with no leader does not happen there. Hailstone can hold a group before the leader
+  is known. Now: refused with eqstr 5127, as for a member who is not the leader. Settle: a capture where the group
+  list arrives without its leader.
 - **Delayed offers.** `server` An offer carries no recruiter or request ID. After the eight-second wait expires and a
   new request is sent, a very late offer can be mistaken for the newer one.
 - **Leave replies on other servers.** `server`
