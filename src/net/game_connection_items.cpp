@@ -824,6 +824,7 @@ void GameConnection::destroy_held() {
     in.item = held != nullptr;
     in.money = std::any_of(cursor_coins_.begin(), cursor_coins_.end(), [](std::uint32_t c) { return c != 0; });
     in.satchel_in_trader = held && held->is_bag() && held->bag_type == 0x33 && trader_.window_open && trader_.trader;
+    in.real_estate = held && game::is_or_contains_real_estate(*held);
     in.fast_destroy = client_option(game::ClientOption::FastItemDestroy);
     game::DestroyResult r = game::destroy_held_decision(in);
     switch (r.decision) {
@@ -1583,11 +1584,11 @@ bool GameConnection::item_command(const std::string& command, const std::string&
     }
     if (command == "/destroycursor") {
         // Hailstone: /destroy without its question, for a plugin: only when the item on the cursor has the id the
-        // plugin read, never coin, never a bag (it may hold other items). Real-estate items are not refused here
-        // (docs/unknowns.md: RoF2's item data as EQEmu sends it does not say which they are).
+        // plugin read, never coin, never a bag (it may hold other items), never a real-estate item (CInventoryWnd::
+        // DestroyHeld @0x692340 always asks about one, eqstr 5222, even with Fast Item Destroy on).
         auto id = game::destroy_cursor_item_id(args);
         const Item* held = inventory_.cursor();
-        if (!id || !held || held->id != *id || held->is_bag()) return true;
+        if (!id || !held || held->id != *id || held->is_bag() || game::is_or_contains_real_estate(*held)) return true;
         destroy_cursor(); // also checks InZone and the user's kept-item protection
         return true;
     }

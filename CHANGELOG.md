@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- A housing item on the cursor (or a bag holding one) is no longer destroyed by a plugin's `/destroycursor`, and the inventory's Destroy always asks before destroying one, even with Fast Item Destroy on, as RoF2 does.
 - A fellowship invitation left unanswered for 100 seconds is now declined, as RoF2 does, so the inviter's server knows the offer was turned down.
 - A spawn that dies now plays its race's death sound, as RoF2 does: an NPC's as it falls, and the local player's beside the death music. A corpse that was already dead when first seen stays silent.
 - Ducking on foot lowers the first-person view, so you can get a better angle on ground items and low zone entrances.

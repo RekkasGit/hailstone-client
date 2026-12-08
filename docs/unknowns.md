@@ -943,12 +943,6 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - A trophy's benefit lines need the trophy tribute lists, which EQEmu does not send, so they never show.
   - Collectible, No Destroy and the trophy benefit id come from bytes EQEmu's RoF2 struct calls unknown (unknown37,
     unknown30), always 0 / -1 from a stock server.
-- **`/destroycursor <id>`** `server` (Hailstone's, for plugins; docs/plugins.md).
-  - Refuses coin, bags and an item whose id differs, and keeps the Keep marks.
-  - Does not refuse a real-estate item: RoF2's item data as EQEmu sends it marks none (SerializeItem in EQEmu's
-    common/patches/rof2.cpp writes the header's unnamed `unknowna4` as -1 for every item).
-  - Settle: knowing which item field, if any, marks a real-estate item on the cursor (from the original's item display
-    or real-estate code).
 - **Augment appearance-slot gating by game feature 0x15.** `player`
   - Now: the feature is treated as on for EQEmu accounts. The insert into a type-21 socket works live (2026-10-31).
   - Unknown: what the original reads for that feature on an EQEmu account (and so whether it would refuse with 5485).
