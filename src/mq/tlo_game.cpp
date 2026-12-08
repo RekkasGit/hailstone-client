@@ -3145,6 +3145,29 @@ void register_state_members() {
         const auto skill = static_cast<std::uint32_t>(n);
         return V::integer(c.skill_value(skill) ? c.adjusted_skill_value(skill) : 0);
     });
+    // Me.HaveExpansion[n|name]: the character's expansion flags (MQ: PcClient ExpansionFlags; here the profile's
+    // mask, EQEmu's m_pp.expansions, the one the client's own leadership and heroic stat checks read; OP_ExpansionInfo's
+    // may differ at character select). Expansion n is bit n - 1 (MQ's EQ_EXPANSION, EQEmu's ExpansionBitmask). A
+    // number past the RoF2 build's 19, or below 1, or a name not in MQ's list, is FALSE; no index NULL.
+    me_member("HaveExpansion", [](const Context&, const GameConnection& c, std::string_view index) -> V {
+        // eqlib's szExpansions for MQ's RoF2 build (src/eqlib/src/game/Globals.cpp).
+        static constexpr std::array<std::string_view, 19> kExpansions{
+            "The Ruins of Kunark", "The Scars of Velious", "The Shadows of Luclin", "The Planes of Power",
+            "The Legacy of Ykesha", "Lost Dungeons of Norrath", "Gates of Discord", "Omens of War",
+            "Dragons of Norrath", "Depths of Darkhollow", "Prophecy of Ro", "The Serpent's Spine", "The Buried Sea",
+            "Secrets of Faydwer", "Seeds of Destruction", "Underfoot", "House of Thule", "Veil of Alaris",
+            "Rain of Fear"};
+        if (index.empty()) return V::nil();
+        const std::uint32_t flags = c.profile() ? c.profile()->expansions : 0;
+        std::int64_t n = 0;
+        if (!parse_int(index, n)) {
+            n = 0;
+            for (std::size_t k = 0; k < kExpansions.size(); ++k)
+                if (iequals(kExpansions[k], index)) n = static_cast<std::int64_t>(k) + 1;
+        }
+        if (n < 1 || n > static_cast<std::int64_t>(kExpansions.size())) return V::boolean(false);
+        return V::boolean((flags & (1u << (n - 1))) != 0);
+    });
     // Me.Haste: CharacterZoneClient::TotalEffect(SPA 11, items, 0, AAs, buffs), as MQ reads it.
     me_member("Haste", [](const Context&, const GameConnection& c, std::string_view) {
         return V::integer(c.total_effect_value(game::SPA_HASTE));

@@ -2165,6 +2165,18 @@ TEST_CASE("TLO: Target.AggroHolder is the target's current target, from the aggr
     CHECK(f.p("${Target.AggroHolder}") == "NULL");
 }
 
+TEST_CASE("TLO: Me.HaveExpansion reads the profile's expansion flags, by number or MQ's name") {
+    Fixture f;
+    using A = net::GameConnectionTestAccess;
+    A::profile(*f.world.conn)->expansions = 0x00040001; // Kunark (bit 0) and Rain of Fear (bit 18), as EQEmu's mask
+    CHECK(f.p("${Me.HaveExpansion[1]} ${Me.HaveExpansion[2]} ${Me.HaveExpansion[19]}") == "TRUE FALSE TRUE");
+    CHECK(f.p("${Me.HaveExpansion[the ruins of kunark]} ${Me.HaveExpansion[Rain of Fear]} "
+              "${Me.HaveExpansion[The Scars of Velious]}") == "TRUE TRUE FALSE");
+    CHECK(f.p("${Me.HaveExpansion[20]} ${Me.HaveExpansion[0]} ${Me.HaveExpansion[Call of the Forsaken]}") ==
+          "FALSE FALSE FALSE");
+    CHECK(f.p("${Me.HaveExpansion}") == "NULL");
+}
+
 TEST_CASE("TLO: raid.MainAssist and Me.Haste") {
     Fixture f;
     using A = net::GameConnectionTestAccess;

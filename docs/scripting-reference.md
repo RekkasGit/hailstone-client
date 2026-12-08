@@ -285,6 +285,7 @@ character's name.
 | `CombatAbility[n]` | `spell` | the player's nth combat ability |
 | `CombatAbility[name]` | int | that combat ability's number |
 | `AbilityTimer`, `CombatAbilityTimer`, `AltAbilityTimer` | `timestamp` | time left before it is ready |
+| `HaveExpansion[n\|name]` | bool | the character's expansion flags (the profile's, as the server sets them): n 1..19 (Kunark .. Rain of Fear) or MQ's full name (`The Ruins of Kunark`, any case); FALSE past them |
 | `Haste` | int | the melee haste total of items, AAs and buffs (TotalEffect of SPA 11) |
 | `AbilityTimerTotal[skill]` | `timestamp` | the skill's whole reuse time; 0 for no such ability |
 | `Skill[n\|name]` | int | the skill with the player's modifiers (GetAdjustedSkill); 0 for one the profile holds at 0; n is 1-based, a name the game's (eqstr) |
