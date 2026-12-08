@@ -2125,7 +2125,7 @@ TEST_CASE("TLO: the Skill TLO and Me.Skill, by number or the game's names") {
     CHECK(f.p("${Me.Skill[Bash]}") == f.p("${Me.Skill[11]}"));
 }
 
-TEST_CASE("TLO: Target.AggroHolder is the top of the target's hate list, from the aggro meter") {
+TEST_CASE("TLO: Target.AggroHolder is the target's current target, from the aggro meter") {
     Fixture f;
     using A = net::GameConnectionTestAccess;
     CHECK(f.p("${Target.AggroHolder}") == "NULL"); // no meter yet
@@ -2134,13 +2134,30 @@ TEST_CASE("TLO: Target.AggroHolder is the top of the target's hate list, from th
     ag.secondary_id = 12;
     ag.pct[net::kAggroPlayer] = 100;
     ag.received[net::kAggroPlayer] = true;
-    // The player on top: the player, not the secondary (MQ's label would give Groupie here).
+    ag.pct[net::kAggroSecondary] = 80; // the next on the list
+    ag.received[net::kAggroSecondary] = true;
+    // The NPC is on the player: the player at exactly 100 (MQ's label would name Groupie here).
     CHECK(f.p("${Target.AggroHolder.Name}") == "Tester");
-    ag.pct[net::kAggroPlayer] = 140; // more hate than the NPC's target: on top too
+    ag.pct[net::kAggroSecondary] = 130; // more hate behind, but the NPC has not turned
     CHECK(f.p("${Target.AggroHolder.Name}") == "Tester");
-    ag.pct[net::kAggroPlayer] = 60; // below: the secondary is the NPC's target
+    // The NPC is on Groupie (the secondary at 100): even with the player's hate past theirs, Groupie holds it.
+    ag.pct[net::kAggroSecondary] = 100;
+    ag.pct[net::kAggroPlayer] = 120;
     CHECK(f.p("${Target.AggroHolder.Name}") == "Groupie");
+    ag.pct[net::kAggroPlayer] = 60;
+    CHECK(f.p("${Target.AggroHolder.Name}") == "Groupie");
+    // Equal hate (both 100): the target's target decides when it is one of the two, else NULL.
+    ag.pct[net::kAggroPlayer] = 100;
+    CHECK(f.p("${Target.AggroHolder}") == "NULL");
+    A::target_of_target(*f.world.conn) = 12;
+    CHECK(f.p("${Target.AggroHolder.Name}") == "Groupie");
+    A::target_of_target(*f.world.conn) = 1;
+    CHECK(f.p("${Target.AggroHolder.Name}") == "Tester");
+    A::target_of_target(*f.world.conn) = 11; // a stale one, of another target
+    CHECK(f.p("${Target.AggroHolder}") == "NULL");
+    // No secondary and the player below 100: nobody the meter names.
     ag.secondary_id = 0;
+    ag.pct[net::kAggroPlayer] = 60;
     CHECK(f.p("${Target.AggroHolder}") == "NULL");
     // The meter locked on another spawn says nothing about the target.
     ag.secondary_id = 12;

@@ -2095,19 +2095,32 @@ void register_e3_members() {
     add(g.target, "SecondaryAggroPlayer", [](const Context& c, const Value&, std::string_view) -> V {
         return c.conn && c.conn->aggro().secondary_id ? spawn_value(spawn_of(c, c.conn->aggro().secondary_id)) : V::nil();
     });
-    // Target.AggroHolder: the spawn at the top of the target's hate list, from the aggro meter while it is on the
-    // target. The player's percent is its hate over the NPC's current target's (EQEmu Client::ProcessAggroMeter,
-    // HateList::GetHateRatio), so 100 or more puts the player on top; below that the secondary the meter sends is the
-    // NPC's target, the one holding it. NULL while the meter is on another spawn or has not sent the player's percent.
-    // Hailstone's rule (a deliberate difference): MQ gives its label cache's AggroMostHatedNameNoLock, the meter's
-    // secondary label, which is the second on the list while the player holds aggro.
+    // Target.AggroHolder: the target's current target, the spawn holding its aggro (MQ's documented meaning), from
+    // the aggro meter while it is on the target. EQEmu (Client::ProcessAggroMeter, HateList::GetHateRatio) sends:
+    // with the player as the NPC's target, the player's percent exactly 100 and the secondary's (the next on the
+    // list) its hate over the player's; otherwise the secondary is the NPC's target at exactly 100 and the player's
+    // percent its hate over that target's, which may pass 100 before the NPC turns. So the player holds it when its
+    // percent is 100 and the secondary's is not; with both at 100 (equal hate) the meter cannot tell, and the
+    // target's target the server last sent (OP_TargetHoTT) decides when it is one of the two, else NULL. NULL while
+    // the meter is on another spawn or has not sent the player's percent. (MQ's code reads the meter's secondary
+    // label, AggroMostHatedNameNoLock, which names the next on the list while the player holds aggro.)
     add(g.target, "AggroHolder", [](const Context& c, const Value& v, std::string_view) -> V {
         if (!c.conn) return V::nil();
         const auto& a = c.conn->aggro();
         const std::uint32_t meter = a.lock_id ? a.lock_id : a.target_id;
         if (meter == 0 || static_cast<std::int64_t>(meter) != v.i || !a.received[net::kAggroPlayer]) return V::nil();
-        if (a.pct[net::kAggroPlayer] >= 100) return spawn_value(me(c));
-        return a.secondary_id ? spawn_value(spawn_of(c, a.secondary_id)) : V::nil();
+        const game::Spawn* player = me(c);
+        const game::Spawn* secondary = a.secondary_id ? spawn_of(c, a.secondary_id) : nullptr;
+        const bool player_at_100 = a.pct[net::kAggroPlayer] == 100;
+        const bool secondary_at_100 = secondary && a.received[net::kAggroSecondary] && a.pct[net::kAggroSecondary] == 100;
+        if (player_at_100 && secondary_at_100) {
+            const std::uint32_t tot = c.conn->target_of_target();
+            if (player && tot == player->id) return spawn_value(player);
+            if (tot == secondary->id) return spawn_value(secondary);
+            return V::nil();
+        }
+        if (player_at_100) return spawn_value(player);
+        return spawn_value(secondary);
     });
     const_cast<Type&>(*g.xtarget).parent = g.spawn;
     add(g.xtarget, "PctAggro", [](const Context& c, const Value& v, std::string_view) {
