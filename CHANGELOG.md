@@ -10,6 +10,7 @@
 - M2 creatures (docs/m2-models.md "Creature models"): A race's block can name a creature's skin files with `skin1` to `skin3`, in place of its row's (some rows name none, as a modified client composes those skins itself); `/debug_m2_creature_change` takes them as `skin1=<file>` after the row and scale. `m2races` lists the skin files a model's folder offers when some of its rows name none; for a model whose files are named by number, give it a listfile of numbers and names with `--listfile`.
 - Item descriptions show weapon damage divided by delay, matching the equipment comparison. A weapon with 82 damage and 25 delay shows 3.28.
 - First person follows the classic sit and stand animation, lowering the view while seated and raising it when you get up.
+- Hero's Forge armor keeps Luclin necks visible and reduces duplicate shoulder plates when female Dark Elves mix generic Forge plate chests with ordinary plate arms. Item previews show enabled Forge ornaments, and armor material details update as soon as you equip a piece.
 - A spawn that dies now plays its race's death sound, as RoF2 does: an NPC's as it falls, and the local player's beside the death music. A corpse that was already dead when first seen stays silent.
 - Ducking on foot lowers the first-person view, so you can get a better angle on ground items and low zone entrances.
 - Background mailbox refreshes update Mail quietly. Opening Mail and switching mailboxes still show the message count in chat.

@@ -1197,12 +1197,12 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 - **Modern Hero's Forge.** `player`
   - Uses an armour-specific alias resolver and native normal/environment maps in modern lighting.
   - Need original-client comparison: fits across every race/gender, animation, preview and illusion/equipment transition.
+  - Some matching Forge shoulders and bracers intersect in the supplied meshes or in bent-arm poses. Compare visible
+    seams against the original client before changing the shared bone fitting or adding more set-specific corrections.
   - Unverified: EQGL v1/v2 scalar tails, and parameters supplied only by native shader defaults.
   - Layer overrides require matching properties in the base mesh.
   - A layer row whose base mesh is missing (a mixed install) is not followed: the piece keeps its direct model, plainly
     lit. What the live client shows then is not traced.
-  - The fifth armour word is kept, but explicit nonzero values are not substituted for primary Material in the dressing
-    rules. Settle that with a native comparison before changing robe visibility.
 - **Incomplete layer catalogs.** `player`
   - Some installed layer catalogs are incomplete: a black robe mapping can request `GENERIC_CLOTH_ROBE_BLACK` while the
     available modern layer is `GENERIC_ROBE_BLACK`.

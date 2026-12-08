@@ -1601,6 +1601,75 @@ TEST_CASE("hero's forge aliases bypass colliding WLD armor parts while held item
     CHECK(held->mesh.vertices[0].position.x >= 100.0f);
 }
 
+TEST_CASE("Dark Elf female Forge plate chest replaces only the conflicting ordinary plate pauldrons") {
+    const char* modern_dir = std::getenv("EQ_LIVE_DIR");
+    if (!modern_dir) return;
+    auto library = CharacterLibrary::load(GameDir(modern_dir), "", true);
+    auto data = std::make_shared<game::AppearanceData>(*library.appearance_data());
+    data->set_new_armor_filter(game::kNewArmorAllBits);
+    library.set_appearance_data(data);
+    auto model = library.model("DAF");
+    REQUIRE(model);
+    REQUIRE(model->luclin);
+
+    auto triangles = [](const CharacterMesh& mesh, std::string_view material_prefix) {
+        std::uint32_t count = 0;
+        for (const auto& part : mesh.parts)
+            if (mesh.materials[part.material].name.starts_with(material_prefix)) count += part.index_count / 3;
+        return count;
+    };
+    auto textured_triangles = [](const CharacterMesh& mesh, std::string_view texture) {
+        std::uint32_t count = 0;
+        for (const auto& part : mesh.parts) {
+            const auto& frames = mesh.materials[part.material].frames;
+            if (!frames.empty() && frames.front() == texture) count += part.index_count / 3;
+        }
+        return count;
+    };
+
+    game::Appearance appearance;
+    appearance.material[game::kSlotChest] = 3;
+    appearance.material[game::kSlotArms] = 3;
+    appearance.material[game::kSlotWrists] = 3;
+    auto ordinary = library.dress(*model, appearance);
+    REQUIRE(ordinary);
+    const auto ordinary_pauldron = triangles(*ordinary, "IT7216");
+    const auto ordinary_upper_arm = triangles(*ordinary, "DAFUA");
+    const auto ordinary_bracer = triangles(*ordinary, "IT8216");
+    REQUIRE(ordinary_pauldron > 0);
+    REQUIRE(ordinary_upper_arm > 0);
+    REQUIRE(ordinary_bracer > 0);
+
+    for (const auto& [forge, texture] : std::array{std::pair{2001u, "plate_generic_c.dds"},
+                                                  std::pair{10801u, "generic_plate_blue_c.dds"}}) {
+        CAPTURE(forge);
+        appearance.hero_forge[game::kSlotChest] = forge;
+        auto mixed = library.dress(*model, appearance);
+        REQUIRE(mixed);
+        CHECK(triangles(*mixed, "IT7216") == 0);
+        CHECK(triangles(*mixed, "DAFUA") == ordinary_upper_arm);
+        CHECK(triangles(*mixed, "IT8216") == ordinary_bracer);
+        CHECK(textured_triangles(*mixed, texture) > 0);
+    }
+
+    appearance.hero_forge[game::kSlotArms] = 10802;
+    auto matched = library.dress(*model, appearance);
+    REQUIRE(matched);
+    auto chest_only = appearance;
+    chest_only.hero_forge[game::kSlotArms] = 0;
+    auto mixed_blue = library.dress(*model, chest_only);
+    REQUIRE(mixed_blue);
+    CHECK(textured_triangles(*matched, "generic_plate_blue_c.dds") >
+          textured_triangles(*mixed_blue, "generic_plate_blue_c.dds"));
+
+    appearance.hero_forge[game::kSlotArms] = 0;
+    game::resolve_new_armor_filter(appearance, 0);
+    auto filtered = library.dress(*model, appearance);
+    REQUIRE(filtered);
+    CHECK(triangles(*filtered, "IT7216") == ordinary_pauldron);
+    CHECK(textured_triangles(*filtered, "generic_plate_blue_c.dds") == 0);
+}
+
 TEST_CASE("modern hero's forge real assets resolve Celestial and Holiday armor separately from held models") {
     // Runs with a live install in EQ_LIVE_DIR (its Resources/Layers rows and modern armor).
     const char* modern_dir = std::getenv("EQ_LIVE_DIR");
@@ -1645,6 +1714,75 @@ TEST_CASE("modern hero's forge real assets resolve Celestial and Holiday armor s
         CHECK(std::any_of(dressed->materials.begin(), dressed->materials.end(), [&](const Material& m) {
             return !m.frames.empty() && m.frames[0] == expected;
         }));
+    }
+}
+
+TEST_CASE("Hero's Forge chest hides Luclin torso armor while keeping the neck skin"
+          * doctest::skip(!std::getenv("EQ_LIVE_DIR"))) {
+    auto library = CharacterLibrary::load(GameDir(std::getenv("EQ_LIVE_DIR")), "", true);
+    auto data = std::make_shared<game::AppearanceData>(*library.appearance_data());
+    data->set_new_armor_filter(game::kNewArmorAllBits);
+    constexpr std::uint32_t missing_armor = 1000000001;
+    data->new_armor.parse_tags("1000000001\tDAF\t1000000002\t\t-1\t\t1\n");
+    library.set_appearance_data(data);
+    auto model = library.model("DAF");
+    REQUIRE(model);
+    REQUIRE(model->luclin);
+
+    auto chest_piece = [](const CharacterMesh& mesh, std::string_view suffix) -> const MeshPart* {
+        const auto part = std::find_if(mesh.parts.begin(), mesh.parts.end(), [&](const MeshPart& p) {
+            const auto& name = mesh.materials[p.material].name;
+            return name.starts_with("DAFCH") && name.ends_with(suffix);
+        });
+        return part == mesh.parts.end() ? nullptr : &*part;
+    };
+
+    game::Appearance appearance;
+    appearance.show_helm = false;
+    appearance.material[game::kSlotChest] = 3;
+    appearance.tint[game::kSlotChest] = 0xffd080a0;
+    const auto plain = library.dress(*model, appearance);
+    REQUIRE(plain);
+    const auto* plain_neck = chest_piece(*plain, "01_MDF");
+    REQUIRE(plain_neck);
+    CHECK_FALSE(plain->materials[plain_neck->material].tint_layer.empty());
+    REQUIRE(chest_piece(*plain, "02_MDF"));
+    REQUIRE(chest_piece(*plain, "03_MDF"));
+
+    // The three Hide Mesh chests reproduced the opening beneath the head.
+    for (std::uint32_t hero : {20301u, 17701u, 16501u}) {
+        CAPTURE(hero);
+        const auto tag = data->new_armor.find_tag(hero, "DAF");
+        REQUIRE(tag);
+        REQUIRE(tag->hide_mesh);
+        appearance.hero_forge[game::kSlotChest] = hero;
+        const auto dressed = library.dress(*model, appearance);
+        REQUIRE(dressed);
+        const auto* neck = chest_piece(*dressed, "01_MDF");
+        REQUIRE(neck);
+        CHECK(neck->first_index == plain_neck->first_index);
+        CHECK(neck->index_count == plain_neck->index_count);
+        CHECK(dressed->materials[neck->material].frames == plain->materials[plain_neck->material].frames);
+        CHECK(dressed->materials[neck->material].tint_layer.empty());
+        CHECK(dressed->tints[neck->material] == 0);
+        CHECK_FALSE(chest_piece(*dressed, "02_MDF"));
+        CHECK_FALSE(chest_piece(*dressed, "03_MDF"));
+        CHECK_FALSE(dressed->skin_bindings.empty());
+    }
+
+    // Blue Plate does not request Hide Mesh. An unbuildable replacement
+    // must also leave the existing body geometry in place.
+    for (std::uint32_t hero : {10801u, missing_armor}) {
+        CAPTURE(hero);
+        appearance.hero_forge[game::kSlotChest] = hero;
+        const auto dressed = library.dress(*model, appearance);
+        REQUIRE(dressed);
+        const auto* neck = chest_piece(*dressed, "01_MDF");
+        REQUIRE(neck);
+        CHECK_FALSE(dressed->materials[neck->material].tint_layer.empty());
+        CHECK(chest_piece(*dressed, "02_MDF"));
+        CHECK(chest_piece(*dressed, "03_MDF"));
+        CHECK(dressed->skin_bindings.empty() == (hero == missing_armor));
     }
 }
 
