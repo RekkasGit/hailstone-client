@@ -742,11 +742,6 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 - **Packets EQEmu may drop.** `player` `/dismount`, buff removal by the client and the toggled pet commands send packets
   EQEmu may drop (a pet command targeting the pet itself is ignored by the server).
 - **Hot buttons: small differences.** `player` Ranged attack, the AA window on right click and the key-map text placement differ slightly.
-- **Hot buttons: item links** `player` (type 12).
-  - Now: the item is found by its serial and, when no item has it, by the first with its item id (`game::hot_button_item_slot`).
-  - Unknown: how the original fills the record's item (+8) from the saved GUID and id. EQEmu gives items new serials in
-    each zone, so the id fallback is this client's.
-  - Settle: tracing the writes of the record's +8, and trying a saved link after zoning in the original against EQEmu.
 - **Hot buttons: dragging off an inventory slot.** `player`
   - The modern pack also makes an inventory slot's hotbutton when the left button drags off the slot, not only on the
     half-second hold (CInvSlotWnd::HandleLButtonHeld). The hold's length is taken as the right button's 500 ms.
