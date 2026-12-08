@@ -334,6 +334,7 @@ struct SoundCue {
         Bag,      // a bag in a carried slot opening or closing
         BankBag,  // a bag in a bank or shared bank slot opening or closing
         ItemWorn, // an item put into or taken out of a worn slot
+        AAGain,   // EQEmu's standalone OP_Sound chime, also used when earning AA points
     };
     Context context = Context::None;
 };
@@ -661,6 +662,12 @@ public:
     std::vector<game::MissilePacket> take_missiles() { return std::exchange(missiles_, {}); }
     // Spell 859 local presentation; no packet is encoded or sent.
     void spell_missile_hit(const game::Missile& missile);
+    // Hailstone (/debug_m2_spell_play): the cues a spell's cast stage (`landing` false: OP_BeginCast's, `cast_ms` its
+    // cast time, on `caster`) or landing (OP_Action 231's, `caster` its source, on `target`) queues, for its particles
+    // and sounds alone: nothing is sent, and no cast, buff or hit is recorded. False when the spell is not in the
+    // spell table.
+    bool play_spell_stage_locally(bool landing, std::uint32_t caster, std::uint32_t target, std::uint32_t spell,
+                                  std::int32_t cast_ms = 0);
     // The sound events since the last call (doors included).
     std::vector<SoundCue> take_sound_cues();
     // CContainerMgr::OpenContainer / CloseContainer's sound for a bag of `bag_type`: a 2D wave cue

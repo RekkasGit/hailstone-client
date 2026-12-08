@@ -427,8 +427,9 @@ void GameConnection::handle_item(Op op, const AppPacket& p) {
     case Op::Sound:
     case Op::CashReward: {
         // EQEmu's QuestReward / CashReward add the coin (AddMoneyToPP, per denomination) without a coin update.
+        // EQEmu's standalone chime uses OP_Sound without a recipient.
         auto r = op == Op::Sound ? decode_quest_reward(p) : decode_cash_reward(p);
-        if (!r || (op == Op::Sound && r->target_id != world_.player_id)) break;
+        if (!r || (r->target_id && *r->target_id != world_.player_id)) break;
         coins_.platinum += r->coins.platinum;
         coins_.gold += r->coins.gold;
         coins_.silver += r->coins.silver;
@@ -440,6 +441,7 @@ void GameConnection::handle_item(Op op, const AppPacket& p) {
             SoundCue cue;
             cue.kind = SoundCue::Kind::Wave;
             cue.spell = game::kSoundEndQuest;
+            if (!r->target_id) cue.context = SoundCue::Context::AAGain;
             sound_cues_.push_back(cue);
         }
         break;

@@ -1876,11 +1876,14 @@ unk_PlayerClient_UpdateNameSprite @0x58f050.
 
 #### Which names show
 
-- Options > Display "Show Player Names" / "Show NPC Names" (hailstone.ini `display.pc_names`, `display.npc_names`;
+Modern shows these display controls under **EQ → UI Managers → Nameplate Manager → Standard Names**.
+Gamepad presents nameplate controls under **Options → Interface**.
+
+- **Show Player Names** and **Show NPC Names** (hailstone.ini `display.pc_names`, `display.npc_names`;
   `/shownames off` clears the first) switch the sprites by kind. Corpses go with the NPCs.
 - The player's own name is drawn as the original draws it, with the same `/shownames` parts: title and suffix above
   3, last name at 2, 3, 4 and 6, the `<guild>` line at 3 and 4; not in first person.
-- A deliberate difference: Options > Display "Show My Name" (hailstone.ini `display.own_name`, on by default) switches
+- A deliberate difference: **Show My Name** (hailstone.ini `display.own_name`, on by default) switches
   the own name alone.
 - Not done: the original shows the title window's chosen title and suffix on the own sprite while that window is open.
 
@@ -1910,7 +1913,7 @@ race from 0x8cd up. Checked: PlayerClient::SetNameSpriteState @0x58e2d0.
   Stock EQEmu sends the hider nothing (the others get SpawnAppearance 3), and nothing at all on a failed server roll,
   so the mark shows then too, as in the original.
 
-A Hailstone addition, off by default: Options > Display **Bracket Invis vs. Undead** (`display.show_invis_undead`)
+A Hailstone addition, off by default: **Bracket Invis vs. Undead** (`display.show_invis_undead`)
 shows `[Name]` for invisibility versus undead the client knows of (SPAs 28 and 315 in the own buffs, or the target's
 OP_TargetBuffs), `([Name])` with both.
 
@@ -1934,8 +1937,8 @@ Hailstone's own:
 - A plate's text is hidden pixel by pixel wherever the scene is nearer.
 - Of overlapping names the nearer is drawn over and the covered one fades.
 - The target's name never fades and stays at its head; the scene hides it unless
-  `display.target_plate_through_walls` (Options > Display "Target Name Through Walls", off by default).
-- Its highlight is `display.target_plate_highlight` (Options > Display "Highlight Target Name", on by default):
+  `display.target_plate_through_walls` (**Target Name Through Walls**, off by default).
+- Its highlight is `display.target_plate_highlight` (**Highlight Target Name**, on by default):
   docs/graphics.md "Name plates".
 
 ## Extended chat routing
