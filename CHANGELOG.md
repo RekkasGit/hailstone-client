@@ -11,6 +11,7 @@
 - Item descriptions show weapon damage divided by delay, matching the equipment comparison. A weapon with 82 damage and 25 delay shows 3.28.
 - First person follows the classic sit and stand animation, lowering the view while seated and raising it when you get up.
 - Hero's Forge armor keeps Luclin necks visible and reduces duplicate shoulder plates when female Dark Elves mix generic Forge plate chests with ordinary plate arms. Item previews show enabled Forge ornaments, and armor material details update as soon as you equip a piece.
+- The login screen now checks all managed add-ons for pending updates and repository removal requests, including add-ons with auto-update off. Choose **Review add-ons** to see the affected add-ons or **Dismiss** to hide the notice. A removal request shows the repository's reason and lets you keep or remove the add-on.
 - A spawn that dies now plays its race's death sound, as RoF2 does: an NPC's as it falls, and the local player's beside the death music. A corpse that was already dead when first seen stays silent.
 - Ducking on foot lowers the first-person view, so you can get a better angle on ground items and low zone entrances.
 - Background mailbox refreshes update Mail quietly. Opening Mail and switching mailboxes still show the message count in chat.

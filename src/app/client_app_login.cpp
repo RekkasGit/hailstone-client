@@ -292,6 +292,9 @@ void ClientApp::login_action(ui::LoginAction action) {
     case ui::LoginAction::AddonFolder:
     case ui::LoginAction::AddonPage:
     case ui::LoginAction::AddonCheck:
+    case ui::LoginAction::AddonReviewPending:
+    case ui::LoginAction::AddonDismissPending:
+    case ui::LoginAction::AddonKeep:
     case ui::LoginAction::AddonRevoke:
     case ui::LoginAction::AddonAskAgain:
     case ui::LoginAction::AddonSuggestLook:

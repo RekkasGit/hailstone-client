@@ -1892,6 +1892,8 @@ private:
     bool addons_view_built_ = false;
     std::uint32_t addons_changes_ = 0;
     std::string addons_view_key_;
+    std::set<std::string> addons_pending_notices_;
+    std::set<std::string> addons_dismissed_notices_;
     std::vector<ServerAddon> server_addons_;
     std::vector<ManualAddon> manual_addons_;
     plugin::Rules addons_rules_;

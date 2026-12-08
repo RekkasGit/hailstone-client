@@ -120,7 +120,7 @@ hailstone/
                              each other by them (docs/plugins.md "Actors"). The .lock is held while the client
                              runs; a pair whose lock no one holds (a crash) is removed by the next client to see it
   addons/                    the add-on manager's (docs/addons.md): installed.txt (each add-on installed from GitHub,
-                             its source, version, accepted capabilities, key and files) and its copy
+                             its source, version, accepted capabilities, key, files and any declined removal reason's hash) and its copy
                              installed.bak.txt, its downloads, an
                              install's journal and the add-on index (index.txt); the add-ons themselves go in
                              scripts/lua/<name>/ and plugins/<name>/
