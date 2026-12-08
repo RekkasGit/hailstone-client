@@ -888,7 +888,8 @@ A deliberate difference: on open Hailstone uses "All Items" as the current categ
 (`game::MarketplaceWindow`); the rest follows the original (game/marketplace.h; docs/protocol/rof2-packets.md
 "Marketplace"). The original sets index 1, "Player Studio", while highlighting "All Items", so the next refilter not
 caused by a category click (a sort, a find) shows only Player Studio items. Checked: ResetView (@0x6e1df0),
-SyncShelfToSelection (@0x6d8030), NavigateToEntry's fallback.
+SyncShelfToSelection (@0x6d8030). NavigateToEntry (@0x6dca60) has no such fallback: it takes the entry's own
+category, or "New and Featured" for a new or featured entry in game, as this client does.
 
 ## Tradeskill window: Hailstone's combine batch
 
