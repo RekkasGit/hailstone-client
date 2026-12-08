@@ -333,6 +333,7 @@ struct SoundCue {
         Bag,      // a bag in a carried slot opening or closing
         BankBag,  // a bag in a bank or shared bank slot opening or closing
         ItemWorn, // an item put into or taken out of a worn slot
+        AAGain,   // EQEmu's standalone OP_Sound chime, also used when earning AA points
     };
     Context context = Context::None;
 };

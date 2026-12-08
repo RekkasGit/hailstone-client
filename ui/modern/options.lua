@@ -1186,7 +1186,9 @@ local function audioTab()
     slider("npc_hits", "NPC Hit Sounds", 0, 100, pct,
       "NPCs being hit, blocking and dodging, on top of Sound Effects (a Hailstone option).")
     if API.settings.Option("own_footsteps") ~= nil then
-      row("Individual Sounds", "A volume for each of a few tiresome sounds: footsteps, bags, money, thunder, equipping and /beep, and the sound /beep plays (Hailstone options).",
+      row("Individual Sounds",
+        "Set volumes for footsteps, bags, money, thunder, equipping, creature sounds, AA gain, level-up and /beep. " ..
+        "Choose the sound /beep plays.",
         function() if ui.Button("Individual Sounds...", FILL_WIDTH, AUTO_SIZE) then soundsOpen = true end end)
     end
   end)
