@@ -470,7 +470,7 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
   - Same-frame per-pixel occlusion against the scene's depth: a hidden name is dropped, no ghost.
   - Nearer over farther with overlap fading: 10 %-20 % coverage to 10 % alpha, tau 0.3 s; the Fade Overlapping Names option.
   - The target always full at its projected head; a Highlight Target Name option.
-- [x] **Name plate text options** (Options > Display "Name Plates"): font face, size, bold, shadow / outline / no edge, shrink with distance, guild and owner line size.
+- [x] **Name plate text options** (**Nameplate Manager → Standard Names** in Modern): font face, size, bold, shadow / outline / no edge, shrink with distance, guild and owner line size.
 - [x] Invisibility markers on nameplates and HUD captions, with optional brackets for known invisibility versus undead.
 - [x] **Animation layering:** the original's upper/lower bone groups, actions over the legs, per-group cross-fades and SyncToBoneGroup; rider actions on the arms, other spawns' water (d8c9fc2). Live split not seen in a screenshot.
 - [x] Animation: a busy upper body queues (classic, +0x10c4) or drops an action as the original does; the same action never replays over itself (84046fb).

@@ -2105,9 +2105,11 @@ if hs.remove_ui_contribution then hs.remove_ui_contribution('nameplate-settings'
 
 - `id` identifies a contribution within its owner. Calling `ui_contribution` again with the same ID replaces it.
   Unloading, deactivating or losing `ui` or `extend` removes the owner's contributions.
-- Omit `target` for a window notice. Stock Options also presents `section:display`, `section:graphics`,
-  `section:nameplates`, and `setting:<id>` for supported controls. The IDs are the setting keys the Options scripts
-  pass to `hs.UI.settings.Option`, such as `setting:render_scale` and `setting:target_plate_highlight`.
+- Omit `target` for a window notice. Stock presenters support `section:display`, `section:graphics`,
+  `section:nameplates`, and `setting:<id>` for supported controls. The IDs are setting keys such as
+  `setting:render_scale` and `setting:target_plate_highlight`. In Modern, the managers present the
+  nameplate section and the moved nameplate, buff, song and tell window settings. Keep registering
+  those contributions under `OptionsWindow` for both packs.
 - Set `disabled = true` for a supported individual control. Supply `text` for a custom explanation or omit it to use
   the stock one. Three rows are the player's way out of an add-on or a broken pack and are never disabled:
   `setting:upscaler` (an upscaler add-on), `setting:ui_name` (a UI pack, or one that stopped working) and

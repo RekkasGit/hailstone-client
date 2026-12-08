@@ -74,8 +74,9 @@ The cards show the open frames and the tabs in each frame. Select a frame to man
 position lock, and tabs. Select a tab to edit its incoming filters, formatting, appearance, and placement.
 **Filters** shows what the selected tab receives and what is available to move into it. Adding a message type
 moves that route to the selected tab. Removing it sends the route back to Main Chat. **Chat-wide settings** holds
-tell windows and the `/filter name` list shared by all characters. Set melee or spell hit reports in bulk, or
-expand **Individual hit modes…** to set each report type.
+**Use Tell Windows** and the `/filter name` list shared by all characters. Set melee or spell hit reports in bulk,
+or expand **Individual hit modes…** to set each report type. **Options → Chat** sets which game messages are shown,
+such as hiding a category or showing only your group's messages.
 
 **Formatting** offers an opt-in player level, abbreviated or full class label, class-colored names, local name
 mentions, channel labels, and timestamp formats and color. It starts with the existing chat format. The preview
@@ -530,6 +531,9 @@ Open **EQ → UI Managers → Nameplate Manager** in Modern. **Design** edits a 
 style for NPCs, group members, other players, pets, mercenaries, corpses, and your own plate. Each type can be
 shown or hidden while it inherits the shared style. **Arrange** previews offsets and overlap separation against
 sample world anchors. Name rules are evaluated in order and match literal names.
+
+**Standard Names** contains the regular nameplate visibility, highlighting, font and sizing controls. These settings
+apply immediately and use the character's existing preferences. Gamepad presents its nameplate controls in Options → Interface.
 
 **Presets & Copy** puts all 26 graphical presets in one searchable gallery. **Preset**, **Draft**, and **Saved**
 show the same sample scene. Use **Load preset into draft** to stage all settings, only the appearance, or one
@@ -1172,6 +1176,9 @@ PlayerWindow, TargetWindow, GroupWindow, BuffWindow, ShortDurationBuffWindow, Ca
 - The bundled Hotbar Manager uses `hs.UI.hotbars.FlushLayout()` and `ui.FlushSettings()` to confirm that the character's stock and pack settings reached disk. Both return success and keep pending changes on a write failure.
 - In Modern, open **Buff & Song Bar Manager** from **EQ → UI Managers** or either tray's frame menu. **Design** styles both trays independently, **Arrange** sets their screen anchors and offsets, and **Presets & Copy** loads either or both bars. **Apply draft** saves each bar in the character's Modern layout. A previously configured tray retains its legacy settings until you apply a draft. Every layout keeps RoF2's fade of an effect's icon under 19 s (CBuffWindow::OnProcessFrame; not a bard's own short song). Once a draft is applied, the tray reads its effects with `hs.BuffSlot`'s `presentationDetails` (a Hailstone extension, `BuffWindow::buff` in `lua_ui_hud.cpp`): each icon's cure counters and limited-use hits come from its own slot (CBuffWindow::PostDraw sums the counters over every effect of the spell), a slot whose counters the server has not sent shows none, and the manager's **Cure counters remaining** and **Limited-use hits remaining** decide whether they show in place of the stock ShowBuffCounters, ShowSongCounters and ShowBuffLimitUse options; a draft starts from those options. A duration bar's full length is `nominalMs`, an estimate for display only (docs/unknowns.md "Buff tray nominal duration"). The draft is kept in memory only, as the Unit Frame Manager's is: closing the manager with its X button while changes are not applied asks to apply or discard them first, but changes not applied are dropped without asking when the window is hidden any other way or the character leaves the world, and the manager opens on a fresh draft of the saved settings. The duration preview can scrub a sample effect without changing any live buff or song. `--ui-demo buff-song-presets` and `--ui-demo buff-song-positions` open the alternate manager screens. With the timer **On icon**, **Icon timer background opacity** (Element Positions, Timer; 50% by default; it was a fixed 94% before) sets how dark the box behind it is; at 0 the time is drawn alone, and under 50% it keeps its text shadow. **Hit badge background opacity** (Element Positions, Hit badge; 50% by default) does the same for the box behind a limited-use hit count. `--ui-demo buff-song-presets` and `--ui-demo buff-song-positions` open the alternate manager screens.
 - In **Buff Bar → Layout → Order and slots**, **Maximum Visible Slots** sets how many cells to fill when **Show empty slots** is on and **Sort effects** is set to **Slot order**. Use **All effects** and turn off **Hide permanent effects** to show empty slots. Choose 10 to 42 (every Buff Bar slot), with 42 as the default for saved layouts without a value, so the bar shows as many cells as before until you lower it. The bar drops empty cells first and expands if it needs more room for active buffs. **Apply draft** saves the choice for the character's Buff Bar.
+- **Standard Overlays** holds the six stock timer, cure counter and limited-use hit switches for buffs and songs.
+  These save immediately. Stock timers control the stock overlays. Set a Modern tray's own timer under **Design →
+  Element Positions → Timer** and a managed tray's counters under **Design → Counters**.
 - Custom duration labels expand the case-sensitive `{slot}`, `{name}`, and `{time}` tokens. Other text is drawn literally. The Live preview and the visible trays share each effect's icon within a frame. Legacy and managed layouts retain their respective counters and hit counts when both presentations are visible.
 - The live trays check visibility before collecting effects. A settings revision prompts a comparison of the relevant layout fields, and each tray keeps its slot records, fitted labels and drawing storage between frames. The manager's **Live effects** preview can request the same slot snapshot.
   In **Duration Bars → Fill and track**, set **Fill color source** to **Spell status** to use that tray's beneficial and detrimental colors, even when its icon highlights are off. **Use warning color at expiry** can temporarily override either fill source.
