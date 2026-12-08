@@ -3125,8 +3125,10 @@ there the window stays empty.
 
 - The first roster member leads. Members toggle their own sharing; the leader may toggle another's.
 - Confirmation dialogs recheck fellowship identity and permission.
-- An invitation shows its dialog only when the inviter's spawn is known; yes sends action 3, no action 4. Checked:
-  `Handle_Opcode_0x62ab` @0x667db0, `Send_Opcode_0x7121` @0x668710.
+- An invitation shows its dialog only when the inviter's spawn is known; yes sends action 3, no action 4. The
+  dialog's 100-second timeout also sends action 4: it answers the fellowship window's handler with 2, as no does.
+  Checked: `Handle_Opcode_0x62ab` @0x667db0, `CConfirmationDialogBoxWnd_CloseAndNotify` @0x71de30,
+  `Send_Opcode_0x7121` @0x668710 (the handler at the window's +0x220, vtable 0x9e7be0).
 - `/fsay` uses channel 21 and needs membership, else eqstr 4573 in colour 342 (`FellowshipSay` @0x524330).
 - MQ's `fellowship` spawn filter matches the roster by name.
 - The window opens with Ctrl+Shift+F (Options > Keys) or the EQ menu's Fellowship entry.

@@ -243,7 +243,7 @@ These are not in the original client.
 | `/abilitybook [auto [on\|off]]` | The Ability Book; `auto` turns autoskill on or off. |
 | `/finditem [text]`, `/advi [text]` | The Advanced Inventory, searching everything you have for the text. |
 | `/destroy` | Destroy the item on your cursor (the inventory's Destroy button). |
-| `/destroycursor <id>` | Destroy the item on your cursor without asking, only if its item id is `<id>`; never coin or a bag. For plugins (docs/plugins.md). |
+| `/destroycursor <id>` | Destroy the item on your cursor without asking, only if its item id is `<id>`; never coin, a bag or a real-estate item. For plugins (docs/plugins.md). |
 | `/stowcursor <id>` | Put the item on your cursor into your packs (never a worn slot), only if its item id is `<id>`. For plugins (docs/plugins.md). |
 | `/exchange "<item name\|id>" <slot>` | Put an item from your packs in a worn slot; what the slot held goes where the item was, or into your packs if it does not fit there (MQ2Exchange's command, which E3 uses). The name is exact, any case; the slots are MacroQuest's names (`/exchange help list`). |
 | `/unequip <slot>` | Take the item off a worn slot into the first free general slot or bag slot. |

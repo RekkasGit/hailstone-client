@@ -1784,6 +1784,33 @@ Occupancy, once a second (`RealEstateManagerClient_Process`):
 
 Buy, sell and transfer checks print the original's refusals before sending; the server decides.
 
+Window titles (`hs.WindowTitle`): the plot window shows the record's name (+0x38), with " (<id>)" for a GM
+(`CRealEstatePurchaseWnd_SetPlotInfo` @0x74dcb0). The items window shows "Items - " and the yard's name, else the
+house's, each with the GM suffix, and "Real Estate Items" with neither (`CRealEstateItemsWnd_UpdateTitleAndCounts`
+@0x7320d0).
+
+The price and upkeep combos (`RealEstate::PopulateCostCombo` @0x74d240) list each cost entry whose text is not empty,
+its leaves joined by "," (0x5aa760). A coin leaf is FormatMoneyWords of its amount (" 50 platinum"); another
+currency is " <amount> " and the currency's name: dbstr type 0x11 for an amount of 1, else 0x12, of the name id the
+OP_AltCurrency entry with that currency and sub id carries (0x5aa540, 0x7f7e70; none known gives no name).
+
+A zone change (ProcessGame @0x541016 → 0x5aff20) resets the root to none and its type to 10 and empties the item
+summaries (map B, 0x5ae880). The records, access tables, catalog, costs and owned-estate lists stay; the server's
+arrival volley replaces them. Placed objects go with the zone (`CEverQuest_ClearZoneWorldState` @0x4939b0). 0x5b1cf0,
+which clears more, has no callers.
+
+A 0x1045 for a placed object already known takes the new data and moves, turns and rescales its actor, without
+rebuilding it (`EQPlacedItem_CopyFrom` @0x504fd0). The purchase check's two walks up the parents (0x5b5b60, 0x5b5130)
+are FindChildAtPosition @0x4d6790: the record and at most 10 parents.
+
+Store All, Pack and Unpack ask eqstr 5218, 5238 and 5239 (Yes / No, 10 s, dialogs 100 to 0x66,
+`CRealEstateItemsWnd::WndNotification` @0x73cc50). A yes sends 0x6917 or 0x613d {1} / {0} only while no request is
+pending, and sets the pending latch; a no or a timeout sends nothing (`CRealEstateItemsWnd_DialogResponse` @0x735480).
+
+Access edits change the table at once and queue its estate (the manage window's +0x2c4). The queue goes out 3 s
+after the last edit (`CRealEstateManageWnd::OnProcessFrame` @0x748180) and before a 0x485d is applied (0x3968 does
+not send it): one 0x3146 per queued estate, in estate order (`CRealEstateManageWnd_SendQueuedUpdates` @0x747ed0).
+
 Where the client's code corrects the headers:
 - Escrow is one serialized object in both directions, not a fixed struct.
 - The server's escrow reply sets the *cursor's* coin, not the purse.
@@ -1976,7 +2003,7 @@ Requests never change membership locally; the server validates everything.
 
 #### Fellowships: invitations
 
-The invitation opcode is `0x62ab`, 0x434 bytes; only the inviter spawn at 12 is read, and no dialog shows when that spawn is not found. The dialog expires after 100 seconds. Acceptance sends action 3, declining action 4, with no target (PR #5134 reads 4 as a legacy camp destruction; the client still sends what RoF2 sends). Checked: `Handle_Opcode_0x62ab` @0x667db0, `Send_Opcode_0x7121` @0x668710.
+The invitation opcode is `0x62ab`, 0x434 bytes; only the inviter spawn at 12 is read, and no dialog shows when that spawn is not found. The dialog expires after 100 seconds and then sends action 4, as declining does. Acceptance sends action 3, declining action 4, with no target (PR #5134 reads 4 as a legacy camp destruction; the client still sends what RoF2 sends). Checked: `Handle_Opcode_0x62ab` @0x667db0, `CConfirmationDialogBoxWnd_CloseAndNotify` @0x71de30, `Send_Opcode_0x7121` @0x668710.
 
 **Extension beyond RoF2:** a 1080-byte invitation (PR #5134's form: action 5 at 0, inviter at 4) is accepted too, inviter from 12 when set, else 4. If that spawn is not in the zone the dialog shows without a name (such a server may invite across zones). The 0x434-byte form never does either.
 

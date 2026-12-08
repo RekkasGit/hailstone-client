@@ -24,6 +24,7 @@
 #include <unordered_map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -1376,7 +1377,11 @@ public:
     void re_opt_out(bool opt_out);
     bool re_can_deposit() const;
     void re_escrow(ReEscrowAction action, std::vector<ReEscrow::Entry> entries = {});
+    // An access edit (CRealEstateManageWnd::WndNotification @0x745090): the manager's table takes it at once and the
+    // estate is queued; the queue goes out 3 s after the last edit, or before a 0x485d is applied
+    // (CRealEstateManageWnd_SendQueuedUpdates @0x747ed0: one 0x3146 per queued estate).
     void re_save_access(std::uint32_t re, const ReAccess& access);
+    std::size_t re_queued_access_edits() const { return re_access_queue_.size(); }
     // The item's serial as its key (net::Item::serial), its estate and id; the destination re_container_index's.
     void re_to_storage(std::string_view key, std::uint32_t re, std::uint32_t item, std::uint32_t destination);
     bool re_can_store_cursor(std::uint32_t destination) const;
@@ -4673,6 +4678,9 @@ private:
     RealEstateUi re_ui_;
     game::Placement placement_;
     std::unordered_map<std::uint32_t, ReNpcItem> re_npc_items_;
+    std::set<std::uint32_t> re_access_queue_; // ManageWnd +0x2c4: the estates with access edits to send
+    std::int64_t re_access_stamp_ms_ = 0;     // ManageWnd +0x228 (session_now_ms): the last edit or flush
+    void re_flush_access_edits();
     Aggro aggro_;
     bool bug_report_open_ = false;
     bool feedback_open_ = false;
