@@ -1039,8 +1039,8 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
     definitions reload, and recomputes counts from them (0x403200). Hailstone clears them with a new catalog and waits
     for the next progress packet, which EQEmu#5119 sends after definitions and primary.
   - 0x28e0 (case 0x4c6d30, handler 0x402cd0) reads a C string of at most 64 bytes, the achievement id, the state with
-    counts and a u8, and hands them to the achievement window (0x611730).
-  - Open: what that window does with the trailing u8.
+    counts and a u8, and hands them to the achievement window (0x611730). The u8 is settled (docs/protocol/rof2-packets.md
+    "Achievement comparisons and links").
 - **Category badges.** `server` Resolved from their received XML animation names and installed atlas rectangles. This
   covers category art only; the earned-toast/individual-achievement icon selection below is a separate question.
 - **Live acceptance.** `server`
@@ -1049,15 +1049,11 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
     messages, link/share, comparison, zoning, reward delivery.
   - The host never runs criteria or grants locally.
 - **Reply identity.** `server`
-  - Comparison replies have no target id or catalog generation; link replies have no request nonce.
+  - Comparison replies have no target id or catalog generation; link replies have no request nonce. No RoF2 reply
+    carries one (0x059d's handler 0x4040e0 and 0x28e0's 0x402cd0 read none), so a wire nonce cannot settle this.
   - Now: local catalog epochs, spawn incarnations, one outstanding request and retired tombstones prevent reattributing
     a late reply. The 10-second timeout is host policy.
-  - Settle: a wire nonce, or a recorded original/server exchange.
-- **Clicked link refresh.** `server`
-  - The local-owner-only network refresh of a clicked link follows the owned server's contract; its native lookup
-    branch has not been independently traced.
-  - Nonlocal links show their received read-only snapshot. No selected-target or range gate is invented for links.
-  - Settle: a focused native link-click trace.
+  - Settle: a recorded original/server exchange showing how the original treats a late or duplicate reply.
 - **Completion toast.** `server`
   - Self completion uses Hailstone's overlay, with 500 ms fades and a 3-second hold.
   - Need a native comparison: exact toast layout/timing, the achievement icon resource mapping, and whether native

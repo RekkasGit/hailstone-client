@@ -2739,7 +2739,9 @@ public:
     bool request_achievements();
     bool compare_achievements();
     void clear_achievement_comparison();
-    bool inspect_achievement_link(std::string_view metadata);
+    // A chat achievement link clicked (CChatWindow::WndNotification @0x656640, notification 0x1f). `shift`: the Shift
+    // key was held (keyboard flags & 1), sent as the request's trailing u8 (net/achievement_packets.h).
+    bool inspect_achievement_link(std::string_view metadata, bool shift = false);
     bool achievement_reward(std::uint64_t catalog_token, std::uint32_t definition_index);
     std::optional<std::string> achievement_chat_link(std::uint64_t catalog_token, std::uint32_t definition_index) const;
     void show_reward_selection(bool show);

@@ -952,7 +952,7 @@ Keep the received definition order, including hidden definitions: an achievement
 | Refresh | C→Z | 0x47cb | native one-byte 0x30 (servers may also accept an empty request) |
 | Open window | Z→C | 0x171e | empty; opens the window without querying again |
 | Compare request | C→Z | 0x1665 | u32 target spawn id, u32 requester spawn id |
-| Link inspection | C→Z / Z→C | 0x675d / 0x28e0 | player name C string, u32 achievement id, state with counts, u8 trailing flag |
+| Link inspection | C→Z / Z→C | 0x675d / 0x28e0 | player name C string, u32 achievement id, state with counts, u8 window flag (the Shift key at the click; echoed by the reply) |
 | Earned | Z→C | 0x17f8 | u32 achiever spawn id, achievement id, sound id, caret-delimited link metadata C string |
 | Guild announcement | Z→C | GuildUpdate action 3 | action at 0, fixed 64-byte player name at 12, achievement id at 80, link metadata at 84 |
 
@@ -993,7 +993,10 @@ Checked: progress handler 0x403020, sum 0x7c53b0, primary update 0x403b90.
 Catalog replacement retires selection, linked detail and comparison views; all data retires on character/zone/connection changes.
 
 - A comparison is bound to the current catalog and the exact nearby PC spawn (within 20). Only one reply (which carries no identity) may be outstanding; after cancellation or the 10 s timeout it is still awaited, so a late reply cannot attach to a newer comparison.
-- Link inspection is bound to the named player, catalog and current detail; changing target does not affect it. A nonlocal link can show its received snapshot without a request.
+- Link inspection is bound to the named player, catalog and current detail; changing target does not affect it.
+- A clicked link (CChatWindow::WndNotification 0x656640, notification 0x1f) looks up a spawn by the link's player name. With none, the link's own snapshot shows and nothing is sent. A player spawn (Type 0) is sent 0x675d and nothing shows until the 0x28e0 reply. Any other spawn by that name does nothing.
+- The request's trailing u8 is the Shift key (keyboard flags & 1). The server echoes it in 0x28e0, whose handler 0x402cd0 passes it to the display manager (ShowAchievement 0x611730 -> FindWindow 0x796420 with `u8 == 0`): 0 opens a new or hidden display window, non-zero reuses the most recently shown one. Hailstone has one linked-detail view, which every reply replaces.
+- Hailstone keeps one link request outstanding (no reply carries a nonce or target id). A player's link clicked while one drains shows the link's own snapshot, where the original would send another request.
 - These views never overwrite the character's own state. Getters and drawing send nothing.
 - A request in flight when definitions change keeps its original catalog for decoding; its reply then drains without touching the new views. Malformed replies do not clear it.
 

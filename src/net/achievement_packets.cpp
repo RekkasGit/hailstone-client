@@ -408,12 +408,12 @@ std::optional<AchievementLink> make_achievement_link(std::string_view player_nam
 AppPacket encode_achievement_window_request() {
     ByteWriter w; w.le<std::uint8_t>(0x30); return {kOpAchievementWindowRequest, w.take()};
 }
-AppPacket encode_achievement_link_request(const AchievementLink& link) {
+AppPacket encode_achievement_link_request(const AchievementLink& link, bool shift) {
     ByteWriter w;
     if (!valid_player_name(link.player_name))
         throw std::out_of_range("invalid achievement link player");
     detail::write_cstring(w, link.player_name); w.le(link.achievement_id); write_state(w, link.state);
-    w.le<std::uint8_t>(0); return {kOpAchievementLinkRequest, w.take()};
+    w.le<std::uint8_t>(shift ? 1 : 0); return {kOpAchievementLinkRequest, w.take()};
 }
 
 } // namespace hailstone::net
