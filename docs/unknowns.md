@@ -1800,11 +1800,52 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - Now: the 16 bytes are not read; the gravity is its pull down alone (the direction's z times its strength); the
     first texture is drawn. A modified client's loader of these models does the same with gravity and textures.
   - Settle: emitters of the newer kind compared, side by side, with a viewer that draws them as their own client does.
+- **Which EQ sound kind a creature's sound takes.** `player` (`assets/m2/m2_creatures.cpp` eq_kind_sounds;
+  docs/m2-models.md "Creature sounds")
+  - Unknown: nothing to settle from the original: EQ's 44 kinds and a creature's CreatureSoundData sounds are two
+    clients' lists, and the match between them is Hailstone's choice, opt-in by a race block's `sounds = creature`.
+  - Now: loop, idle1 and idle2 (stand and fidgets), jump, hit1 to hit4 (injury), gasp1 and gasp2 (critical injury),
+    death and attack1 to attack3 (exertion) take the creature's; every other kind, and any of these the creature has
+    none of, is silent (a block's `sound_<kind> = eq` gives one back its EQ race's). A creature's loop sound is not
+    looped (the race has none then); the M2 file's own timed sound events are not read.
+  - Also: a CASC install's AnimationData rows give their fallbacks but not their flags (whether a fallback plays
+    backwards or held): the bits of a newer client's two flag words are not checked against 3.3.5's 0x10 and 0x20.
+  - Also taken without the original's code: a row's sounds are its CreatureDisplayInfo SoundID, else its
+    CreatureModelData SoundID (the field names WoWDBDefs gives; 1,205 of a stock folder's 24,262 rows give one of
+    their own).
+  - Settle: by ear, in game, against creatures whose sounds are known; a block's `sound_<kind>` changes any one.
+- **A CASC install's creature, item and spell looks from its DB2 tables.** `player` (`assets/m2/m2_creatures.cpp`
+  look_db2, `assets/m2/m2_models.cpp` entry_db2, `assets/m2/m2_spells.cpp` visual_db2; docs/m2-models.md "The
+  install's own tables")
+  - Found by matching (not documented for the current client): a spell look's SpellVisualEvent start events 1, 3,
+    6, 7 and 11 are its precast, cast, impact, state and channel kits. Of every stock 3.3.5 spell with a look, its
+    retail look's kits that share a model with a 3.3.5 slot's put 1 in the precast slot 5,639 times, 3 in the cast
+    slot 8,348, 6 in the impact slot 17,276, 7 in the state slot 4,937 and 11 in the channel slot 1,038, each far above
+    any other slot (a modified client's 3.3.5 tables give nearly the same).
+  - Unknown: the other start events (4 and 5, 8, 9 and 10, and rarer ones) and the TargetType values past 1 (the
+    caster): an impact's kit goes on the impact slot whatever its target; how the client chooses among a spell's
+    SpellXSpellVisual rows beyond the difficulty (priority, conditions) and among a missile set's rows; which of an
+    item's appearances and of a model or material resource's files the client draws; how a creature row's geosets
+    are given (CreatureGeosetDataID, CreatureDisplayInfoGeosetData); what a kit model's own scale does with its
+    effect's.
+  - Now: a spell look gives its precast, cast, impact, state and channel kits' models and its missile's model, no
+    sounds (retail's are Ogg files, not played); a spell's row of difficulty 0, else its first; a missile set's
+    first row; an item's appearance of modifier 0, else the first by order, and each resource's first file; a
+    creature row with no geosets; a kit model's own scale left out (noted in spell_visuals.txt).
+  - Settle: the other events and target types from a source that documents them, or more spells' kits compared
+    with them (tools/match_spell_events.py makes the counts above); the geosets from rows whose models' parts are
+    known.
 - **A chunked M2's bone files and names by listfile.** `player` (`assets/m2/m2.cpp`, docs/formats/m2.md "Chunked")
-  - Unknown: nothing about the format; not done yet. `BFID` names `.bone` files (none of them in the folder checked).
+  - Seen in a retail install: a player race's skeleton names them (`BFID` in the `.skel`, after `AFID`: the human
+    male's 2138400.skel names 22). A `.bone` file is a version (1), then `BIDA` (16-bit bone indices, 31 in
+    `humanmale_hd_03.bone`) and `BOMT` (that many 4x4 matrices). By the listfile's names they are per face (most of
+    its 3,470 are `character\<race>\<sex>\..._<n>.bone`). The centaurs' models and skeletons name none. A modified
+    client's loader does not read them.
+  - Unknown: which face option chooses which file, and how a matrix applies (replacing the bone's pose, or over it).
   - Now: `BFID` bone files are not read; a loose folder's files named by their path are found only for skins
     (`<name>00.skin`), not textures.
-  - Settle: a folder with `.bone` files, then a listfile for loose files named by path.
+  - Settle: with the character models: a face chosen in the reference data compared with its `.bone` file; then a
+    listfile for loose files named by path.
 - **How a shared skeleton merges its parent's.** `player` (`assets/m2/m2.cpp` merge_parent, docs/formats/m2.md
   "Shared skeletons")
   - Unknown: how the client merges a `.skel` file with its parent (`SKPD`): which sequence an inherited alias of a
@@ -1922,6 +1963,12 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - Now: 3 times its size (an M2 human some 2 tall, an EQ one 6), times its rows' and the block's scales, then EQ's
     height rules for the spawn.
   - Settle: a few races side by side with their EQ models in the model viewer; then perhaps a scale a race.
+- **M2 spell sizes.** `player` (`assets/m2/m2_models.h` kM2SpellToEqScale)
+  - Unknown: what scale makes an archive folder's spell models the size EQ's own spell effects are on EQ's spawns.
+  - Now: 10 times their size (the looks tried by eye needed it), and a kit's model offsets ten times as far, times
+    the stage's `<stage>_scale`; a pack's `spell_scale` (m2/assets.txt) in place of the 10.
+  - Settle: a few looks beside EQ's own effects of the same kind (a heal, a bolt, a nuke's landing) on the same
+    spawn in the model viewer.
 - **M2 item sizes.** `player` (`assets/m2/m2_models.h` kM2ItemToEqScale)
   - Unknown: what scale makes an archive folder's weapon or shield the size of EQ's items in EQ's hands.
   - Now: 2 times its size (every item tried by eye needed it), times the block's `scale`; a pack's `item_scale`

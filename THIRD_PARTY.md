@@ -1,9 +1,10 @@
 # Third-party code and references
 
 Hailstone itself is GPL-2.0-only (it includes MacroQuest code, below); its plugin SDK (`sdk/`) is MIT (NOTICE.md). Everything listed here keeps its own
-licence. All of it is compatible with GPL version 2 except MoltenVK and Material Icons (both Apache-2.0). Neither is
-compiled in: MoltenVK is a separate library shipped beside the macOS binary, and Material Icons a font file the client
-reads from `fonts/` at run time, each unchanged and with its licence.
+licence. All of it is compatible with GPL version 2 except MoltenVK and Material Icons (both Apache-2.0) and
+WoWDBDefs' table definitions (CC BY-SA 4.0). None of them is compiled in: MoltenVK is a separate library shipped
+beside the macOS binary, Material Icons a font file the client reads from `fonts/` at run time, and the table
+definitions data files it reads from `m2/db2/dbdef/` at run time, each unchanged and with its licence.
 
 ## Libraries
 
@@ -26,12 +27,15 @@ reads from `fonts/` at run time, each unchanged and with its licence.
 | Material Icons (Google's material-design-icons 3.0, `iconfont/MaterialIcons-Regular.ttf`, version 1.011, 128180 bytes, sha256 b7f4a3ab562048f28dd1fa691601bc43363a61d0f876d16d8316c52e4f32d696; the file MacroQuest embeds), copyright 2015 Google, Inc. | Apache-2.0 (`fonts/MaterialIcons-Apache-2.0.txt`) | `fonts/MaterialIcons-Regular.ttf`, unchanged and separately licensed data, not compiled in: read at run time and merged into the same fonts as Font Awesome, for MacroQuest scripts' `icons.MD_*` |
 | TinySoundFont (github.com/schellingb/TinySoundFont, commit 853a0a1) | MIT | SoundFont synthesis of the XMI music (`src/audio/xmi_player.cpp`) with a General MIDI SoundFont |
 | stb_image (github.com/nothings/stb, commit 2c980bb) | public domain / MIT | JPEG pictures on the pre-game and loading screens (`src/assets/jpeg_read.cpp`) |
+| libogg 1.3.6 and libvorbis 1.3.7 (github.com/xiph/ogg, github.com/xiph/vorbis), copyright Xiph.org Foundation | BSD-3-Clause | Ogg Vorbis sounds, a newer client's (`src/audio/pcm.cpp`: an M2 creature's sounds from a CASC install); their decoding sources only |
 | Lua 5.5.1 (`third_party/lua`; two changes, see note) | MIT | the Lua UI's scripting (`src/ui/lua`) and the MQ-style scripts (`src/mq`) |
 | SQLite 3.54.1 (sqlite.org, the amalgamation `sqlite-amalgamation-3540100.zip`) | public domain | the MQ-style scripts' databases (`require('lsqlite3')`, `src/mq/lua_mq_sqlite.cpp`) |
 | lsqlite3 0.9.6 (`third_party/lsqlite3`, from lua.sqlite.org, check-in fc2c936; changed, see note), copyright 2002-2016 Tiago Dionizio, Doug Currie | MIT | the MQ-style scripts' `require('lsqlite3')` |
 | Recast Navigation (github.com/recastnavigation/recastnavigation, tag v1.6.0) | zlib | navigation meshes and path queries (`src/nav`) |
 | cgltf (github.com/jkuhlmann/cgltf, v1.15) | MIT | binary glTF reading for replacement models (`src/assets/gltf_mesh.cpp`) |
 | bzip2 (sourceware.org/bzip2, 1.0.8) | bzip2 licence (BSD-style) | bzip2-compressed MPQ sectors (`src/assets/mpq/mpq.cpp`), with the M2 models extension only (`cmake/extensions/m2.cmake`) |
+| WoWDBDefs table definitions (github.com/wowdev/WoWDBDefs, commit 7f300e6: `definitions/<table>.dbd` for the tables read, and `manifest.json`), by the WoWDBDefs contributors | CC BY-SA 4.0 (`m2/db2/dbdef/LICENSE.md`) | `m2/db2/dbdef/`, unchanged and separately licensed data, not compiled in: read at run time for the columns of a CASC install's DB2 tables (`src/assets/dbc/db2_defs.cpp`), with the M2 models extension only |
+| CascLib (github.com/ladislav-zezula/CascLib, commit 6b889ec), copyright 2014 Ladislav Zezula | MIT | reading a local CASC install of the newer clients (`src/platform/casc_storage.cpp`), with the M2 models extension only (`cmake/extensions/m2.cmake`); local installs only |
 | bcdec (github.com/iOrange/bcdec, commit 80859ed) | MIT or Unlicense | BC7 block decoding for texture packs on devices without BC formats (`src/assets/texture.cpp`) |
 | AMD FidelityFX FSR 1 (`third_party/fsr1`: `ffx_a.h`, `ffx_fsr1.h` from github.com/GPUOpen-Effects/FidelityFX-FSR, commit a21ffb8) | MIT | the render scale's upscale and sharpening (`shaders/fsr_easu.frag`, `fsr_rcas.frag`) |
 | AMD FidelityFX SDK v1.1.4, the FSR 3.1 upscaler's GLSL (`third_party/fidelityfx`, github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK, commit c6efa6b; see note) | MIT | the FSR 3.1 upscaler (`display.upscaler = fsr3`) |
