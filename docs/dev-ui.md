@@ -524,6 +524,37 @@ The palette is Options > Display > Interface > Colour Palette (`palette` in `ui/
 
 ### Modern frames and dialogs
 
+#### Nameplate Manager
+
+Open **EQ → UI Managers → Nameplate Manager** in Modern. **Design** edits a shared style or an independent
+style for NPCs, group members, other players, pets, mercenaries, corpses, and your own plate. Each type can be
+shown or hidden while it inherits the shared style. **Arrange** previews offsets and overlap separation against
+sample world anchors. Name rules are evaluated in order and match literal names.
+
+**Presets & Copy** puts all 26 graphical presets in one searchable gallery. **Preset**, **Draft**, and **Saved**
+show the same sample scene. Use **Load preset into draft** to stage all settings, only the appearance, or one
+type's appearance. Name rules stay in the draft unless you choose to replace them. Use **Apply draft** to save
+the character's layout or **Discard draft** to return to the saved layout. You can save, load, rename, and delete
+named profiles. A fresh character starts with **Classic** configured and selected
+in the gallery. **Enable custom nameplates** starts off, so the regular caption settings still control what appears
+in the world.
+
+When the character has no native nameplate file, Hailstone loads that character's compiled Crest settings, or the
+archived Lua Crest settings if the compiled store is absent. The import keeps the layout, enabled state, named
+profiles, and name-rule order. Saving an applied draft or a named profile creates the native file and leaves the
+Crest source intact.
+
+Spellwatch displays observed NPC casts. Aftermath shows nearby corpse names and distances. Crowd Control displays
+observed casts, stock group and raid marks, and known target effects. Warder Badge places pet health and a mint
+nameplate badge side by side. Iron Vanguard gives NPCs a shield and segmented health, Beacon gives group members a
+compass and their known health and mana, and Blackglass gives NPCs a faceted frame that highlights known aggro
+and shows observed casts. Missing resources and effects are omitted. The preset tiles, sample previews and
+world plates share the same native drawing code.
+Optional server-specific signals remain the responsibility of that server's add-on. Visible custom nameplates use the
+same scene depth and guarded click-to-target path as other world nameplates. Add-on canvas providers keep first claim.
+The saved layout renders in both packs. The editor is in Modern. Use `--ui-demo nameplate-manager` or
+`--ui-demo nameplate-presets` to inspect the editor against a zone backdrop with sample data.
+
 #### Unit Frame Manager
 
 In Modern, open **Unit Frame Manager** from **EQ → UI Managers** or a managed frame's right-click menu. Select a frame or click a bar in the preview to open its settings. Use **Arrange** to drag frames or set anchors and offsets. **Presets & Copy** can stage a preset for all eligible frames or the selected frame, and copy selected settings between frames. **Show saved layout** compares your edits with the current HUD. Use **Apply draft** to save or **Discard draft** to restore the saved settings. The draft is kept in memory only: changes not applied are lost when the manager is closed (it opens on a fresh draft of the saved layout), and a change of character starts a fresh draft from that character's frames.

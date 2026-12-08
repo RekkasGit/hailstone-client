@@ -10,7 +10,7 @@ does not bypass a function's own caller, screen or server-state checks.
 `API.version`, `API.Supports(module[, member])` and `API.Describe([module[, member]])`
 provide contract version and structural discovery. They confer no permissions.
 
-Coverage: **406/406 method implementation links**, **274/406 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
+Coverage: **414/414 method implementation links**, **274/414 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
 
 Unresolved method implementations: none.
 Unresolved constant implementations: none.
@@ -416,8 +416,16 @@ called it, by priority and registration order.
 
 | Member | Documented signature / binding comment | Existing binding | Required capabilities | Hook policy |
 | --- | --- | --- | --- | --- |
+| `API.nameplates.Apply` | **See binding** | `hs.NameplateManagerApply` · [source](../src/app/lua_ui_nameplate_manager.cpp) | ui, commands | closed |
+| `API.nameplates.DeleteProfile` | **See binding** | `hs.NameplateManagerDeleteProfile` · [source](../src/app/lua_ui_nameplate_manager.cpp) | ui, commands | closed |
+| `API.nameplates.DrawPreview` | **See binding** | `hs.NameplateManagerDrawPreview` · [source](../src/app/lua_ui_nameplate_manager.cpp) | ui | closed |
 | `API.nameplates.MeasureText` | `NameplateMeasureText(text [, size=16 [, font=0]]) -> width/height and ink-bounds table, or nil.`<br>`Size is 4..256; font 0 is the nameplate font and 1..6 selects a host UI font.` | `hs.NameplateMeasureText` · [source](../src/app/lua_ui.cpp) | read, ui, extend | closed |
+| `API.nameplates.Profiles` | **See binding** | `hs.NameplateManagerProfiles` · [source](../src/app/lua_ui_nameplate_manager.cpp) | ui | closed |
+| `API.nameplates.Read` | **See binding** | `hs.NameplateManagerRead` · [source](../src/app/lua_ui_nameplate_manager.cpp) | ui | closed |
 | `API.nameplates.Register` | `NameplateRegister([name,] callback) -> opaque handle, or nil, reason. The owner-scoped callback receives a`<br>`current candidate frame and returns bounded local-coordinate drawing models; nil preserves stock captions.` | `hs.NameplateRegister` · [source](../src/app/lua_ui.cpp) | read, ui, extend | closed |
+| `API.nameplates.RenameProfile` | **See binding** | `hs.NameplateManagerRenameProfile` · [source](../src/app/lua_ui_nameplate_manager.cpp) | ui, commands | closed |
+| `API.nameplates.Revision` | **See binding** | `hs.NameplateManagerRevision` · [source](../src/app/lua_ui_nameplate_manager.cpp) | ui | closed |
+| `API.nameplates.SaveProfile` | **See binding** | `hs.NameplateManagerSaveProfile` · [source](../src/app/lua_ui_nameplate_manager.cpp) | ui, commands | closed |
 | `API.nameplates.Unregister` | `NameplateUnregister(handle) -> bool. Only the registration's live source owner can remove it.` | `hs.NameplateUnregister` · [source](../src/app/lua_ui.cpp) | read, ui, extend | closed |
 | `API.nameplates.Version` | `= 1` | `hs.NameplateCanvasVersion` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 
