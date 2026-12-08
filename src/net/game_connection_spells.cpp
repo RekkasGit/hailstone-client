@@ -1532,8 +1532,15 @@ void GameConnection::handle_spell(Op op, const AppPacket& p) {
                 // The target window's buffs (OP_TargetBuffs is OP_BuffCreate's layout).
                 if (spells_.target_buffs_entity != bi->entity_id || bi->all_buffs) spells_.target_buffs.clear();
                 spells_.target_buffs_entity = bi->entity_id;
+                // RefreshTargetBuffs @0x76a1b0 asks the current target (pinstTarget) whether it is a player or a
+                // mercenary; without one, the packet's spawn, and without that the smaller (a player's) count.
+                auto who = world_.spawns.find(world_.target_id);
+                if (who == world_.spawns.end()) who = world_.spawns.find(bi->entity_id);
+                const bool player_or_merc = who == world_.spawns.end() ||
+                    (!who->second.is_npc && !who->second.is_corpse) || who->second.mercenary;
+                const std::uint32_t slots = target_buff_slots(player_or_merc);
                 for (const auto& e : bi->entries) {
-                    if (e.slot >= kMaxSpawnBuffSlots) continue;
+                    if (e.slot >= slots) continue;
                     auto it = std::find_if(spells_.target_buffs.begin(), spells_.target_buffs.end(),
                                            [&](const auto& t) { return t.first == e.slot; });
                     if (e.spell_id == 0xffffffffu) {

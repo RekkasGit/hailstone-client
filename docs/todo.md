@@ -208,7 +208,7 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 
 ### Combat and spells (do first)
 - [ ] **Right-click consider: remaining interactions** (docs/mechanics.md "Right click on an NPC"): consider a non-trader player before inspecting, fall through to consider when a merchant, banker or guildmaster interaction fails, and consider within 20 with the USE key.
-- [ ] **Target and pet window buff slot limit.** Check the original's against the 97 the client keeps (`net::kMaxSpawnBuffSlots`, docs/unknowns.md).
+- [x] **Target and pet window buff slot limit.** The target window takes slots below 42 for a player or mercenary target and below 55 for an NPC (CTargetWnd::RefreshTargetBuffs 0x76a1b0); the pet window below 97 (0x7101b0). `net::target_buff_slots`, `net::kPetBuffWindowSlots`.
 - [x] **Cure counters over multiple effect slots of one buff.**
   - A cure spends against that buff's whole local counter pool and caps it at zero, leaving removal to the server's fade.
   - Surplus is not carried to later buffs, as in RoF2. Tests: `tests/cure_counters_test.cpp`.
