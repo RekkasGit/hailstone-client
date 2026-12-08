@@ -103,6 +103,8 @@ bool GameConnection::handle_real_estate(const AppPacket& p) {
     case kOpReAccessUpdate: {
         auto v = decode_re_access(p);
         if (!v) return bad();
+        // HandleMessage @0x5b2500: 0x485d (not 0x3968) sends the queued edits before it is applied.
+        if (p.opcode == kOpReAccessUpdate && !re_access_queue_.empty() && in_zone_before_exit()) re_flush_access_edits();
         m.set_access(v->re, std::move(v->access));
         changed();
         return true;
@@ -343,6 +345,9 @@ bool GameConnection::handle_real_estate(const AppPacket& p) {
 }
 
 void GameConnection::real_estate_tick() {
+    // CRealEstateManageWnd::OnProcessFrame @0x748180: the queued access edits once 3000 ms have passed since +0x228.
+    if (!re_access_queue_.empty() && in_zone_before_exit() && session_now_ms() - re_access_stamp_ms_ > 3000)
+        re_flush_access_edits();
     // RealEstateManagerClient_Process, from the main loop.
     const game::Spawn* me = world_.player();
     real_estate_.process(static_cast<std::uint32_t>(now_ms()), me != nullptr, game::world_to_server(position_));
@@ -576,9 +581,22 @@ void GameConnection::re_escrow(ReEscrowAction action, std::vector<ReEscrow::Entr
 }
 
 void GameConnection::re_save_access(std::uint32_t re, const ReAccess& access) {
-    // CRealEstateManageWnd_SendQueuedUpdates @0x747ed0: 0x3146 per edited estate.
+    // WndNotification @0x745090: the edit is made to the table, the estate goes into the set at +0x2c4 and +0x228
+    // takes CDisplay's time stamp.
     if (!in_zone_before_exit()) return;
-    send_zone(encode_re_access_save(re, access));
+    real_estate_.set_access(re, access);
+    re_access_queue_.insert(re);
+    re_access_stamp_ms_ = session_now_ms();
+    ++re_ui_.changes;
+}
+
+void GameConnection::re_flush_access_edits() {
+    // CRealEstateManageWnd_SendQueuedUpdates @0x747ed0: in estate order, 0x3146 with the manager's table for each
+    // queued estate that has one; the set is emptied and +0x228 restamped.
+    for (const std::uint32_t re : re_access_queue_)
+        if (const ReAccess* access = real_estate_.access(re)) send_zone(encode_re_access_save(re, *access));
+    re_access_queue_.clear();
+    re_access_stamp_ms_ = session_now_ms();
 }
 
 void GameConnection::re_to_storage(std::string_view key, std::uint32_t re, std::uint32_t item, std::uint32_t destination) {

@@ -1624,7 +1624,6 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   roster and guild access groups on a live housing server, including guild rank rules for edit permissions.
 - **Housing item text.** `server` The text-entry callback sends 352 bytes on 0x3c8b with action 2, the estate and item IDs at 8 and 12, a u32 value of 2 at 28 and text at 32. A server implementation is needed to confirm the action before connecting it to the Items window.
 - **The windows.** `server`
-  - Access edits are sent at once as the whole table on 0x3146; the original queues them (SendQueuedUpdates @0x747ed0, not traced).
   - "May manage" (0x4ff6c0 with 0xc) is read as "your own plot, or a GM". The opt-out and upkeep checks (0x5b09d0,
     0x5aee30) are left to the server.
 - **Item menu (0x21ec).** `server`

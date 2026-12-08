@@ -1803,6 +1803,10 @@ Store All, Pack and Unpack ask eqstr 5218, 5238 and 5239 (Yes / No, 10 s, dialog
 `CRealEstateItemsWnd::WndNotification` @0x73cc50). A yes sends 0x6917 or 0x613d {1} / {0} only while no request is
 pending, and sets the pending latch; a no or a timeout sends nothing (`CRealEstateItemsWnd_DialogResponse` @0x735480).
 
+Access edits change the table at once and queue its estate (the manage window's +0x2c4). The queue goes out 3 s
+after the last edit (`CRealEstateManageWnd::OnProcessFrame` @0x748180) and before a 0x485d is applied (0x3968 does
+not send it): one 0x3146 per queued estate, in estate order (`CRealEstateManageWnd_SendQueuedUpdates` @0x747ed0).
+
 Where the client's code corrects the headers:
 - Escrow is one serialized object in both directions, not a fixed struct.
 - The server's escrow reply sets the *cursor's* coin, not the purse.

@@ -12,6 +12,7 @@
 #include "app/lua_ui.h"
 #include "app/lua_ui_windows.h"
 #include "core/byte_io.h"
+#include "manual_clock.h"
 #include "mock_server/harness.h"
 #include "mq_test_world.h"
 #include "net/real_estate_packets.h"
@@ -61,8 +62,22 @@ const AppPacket* last_sent(const std::vector<AppPacket>& log, std::uint16_t op) 
     return nullptr;
 }
 
+net::ConnectionOptions clocked(const ManualClock& clock) {
+    auto options = quick_options();
+    options.session.clock = clock.source();
+    return options;
+}
+
+// Access edits go out 3 s after the last one (CRealEstateManageWnd::OnProcessFrame @0x748180): the session clock
+// held and moved past that.
+void pass_access_delay(ManualClock& clock) {
+    clock.hold();
+    clock.advance(std::chrono::milliseconds(3001));
+}
+
 struct Ui {
-    Rig rig;
+    ManualClock clock;
+    Rig rig{MockConfig::standard(), clocked(clock)};
     app::UiHost host;
     app::UiApi api{host};
     lua_State* L = nullptr;
@@ -163,9 +178,15 @@ TEST_CASE("real estate windows: the plot window's purchase, the manage window's 
         CHECK(ui("return hs.ComboSelect(" + mw + ", 'UpkeepCombo', 0)") == "true");
         REQUIRE(rig.until([&] { return decode_re_escrow(*last_sent(server.zone_log, kOpReEscrow))->action == 2; }));
         CHECK(decode_re_escrow(*last_sent(server.zone_log, kOpReEscrow))->f8 == 3);
-        // An access bit toggled sends the whole table on 0x3146 (Everyone's Enter goes off).
+        // An access bit toggled: the table takes it at once (Everyone's Enter goes off), and the whole table goes on
+        // 0x3146 3 s later (WndNotification @0x745090, OnProcessFrame @0x748180).
         CHECK(ui("return (select(2, hs.ChildState(" + mw + ", 'Perm_0_1')))") == "true");
         CHECK(ui("return hs.ClickChild(" + mw + ", 'Perm_0_1', 'left')") == "true");
+        CHECK(ui("return (select(2, hs.ChildState(" + mw + ", 'Perm_0_1')))") == "false");
+        CHECK(rig.conn.re_queued_access_edits() == 1);
+        rig.step();
+        CHECK(last_sent(server.zone_log, kOpReAccessSave) == nullptr);
+        pass_access_delay(ui.clock);
         REQUIRE(rig.until([&] { return last_sent(server.zone_log, kOpReAccessSave) != nullptr; }));
         {
             ByteReader r(last_sent(server.zone_log, kOpReAccessSave)->data);
@@ -723,6 +744,7 @@ TEST_CASE("real estate management prompts keep their original plot") {
         previous_add("WrongPlot");
         withdraw()(1);
         add_member()("RightPlot");
+        pass_access_delay(ui.clock);
         REQUIRE(rig.until([&] {
             return last_sent(server.zone_log, kOpReEscrow) && last_sent(server.zone_log, kOpReAccessSave);
         }));

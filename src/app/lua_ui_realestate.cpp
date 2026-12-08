@@ -550,8 +550,7 @@ private:
         return a ? *a : net::ReAccess{};
     }
     void save(UiHost& host, const net::ReAccess& a) {
-        // The original queues edits and sends them with CRealEstateManageWnd_SendQueuedUpdates @0x747ed0 (0x3146);
-        // here each edit goes at once, and the server's 0x485d brings the table back.
+        // Queued, as the original: GameConnection::re_save_access.
         host.conn->re_save_access(host.conn->real_estate().occupancy().yard, a);
     }
     static std::string group_name(std::uint32_t g) {
