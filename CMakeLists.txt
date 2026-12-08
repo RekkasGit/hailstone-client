@@ -152,6 +152,7 @@ add_library(hailstone_engine STATIC
   src/net/zone_guide_packets.cpp
   src/net/server_files_packets.cpp
   src/net/server_files.cpp
+  src/mq/buff_search.cpp
   src/mq/calc.cpp
   src/mq/tlo.cpp
   src/mq/tlo_game.cpp

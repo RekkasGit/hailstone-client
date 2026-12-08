@@ -446,12 +446,12 @@ answers while HSMono, which runs MQ2Mono's programs such as E3Next, is loaded), 
 `GameTime`, `EverQuest` (`.GameState`, `.Server`), `MacroQuest` (`.Path[config]` and `.Path[resources]`:
 `scripts/config/` in Hailstone's folder, without a trailing separator, and a script's own `scripts/config/<script>/`
 (its `mq.configDir`) while a script asks; MQ's other folder names are NULL. `.Build`: MQ's build target, 4 for Emu.
-`.BuildDate`: the day the client was built, as an int, yyyymmdd. `.Version`: Hailstone's release version. Other
+`.BuildName`: the build target's name, `Emu`. `.BuildDate`: the day the client was built, as an int, yyyymmdd. `.Version`: Hailstone's release version. Other
 members are `EverQuest`'s, as in MQ, so `.Server` is the server's name), `Hailstone` (the members of `MacroQuest`
 plus `.NativeNameplateManager`, a boolean that identifies clients with the built-in Nameplate Manager),
 `Heading[deg]`, `Int`, `Float`, `Bool`, `String`, `Select`, `Math`,
-`If`, `Range`, `LineOfSight[...]`, `Debuff` and `Debuff[pet]` (`.Count`, `.Poisoned`, `.Diseased`, `.Cursed`,
-`.Corrupted`: the counters on the player or the pet; `.Silenced`; docs/scripting-reference.md), `Navigation`, `Stick`,
+`If`, `Range`, `LineOfSight[...]`, `Lua` (MQ2Lua's: `Script[name].Status`, `Dir`; docs/scripting-reference.md), `Debuff` and `Debuff[pet]` (`.Count`, `.Poisoned`, `.Diseased`, `.Cursed`,
+`.Corrupted`: the counters on the player or the pet; `.Silenced`; docs/scripting-reference.md), `Navigation` (and `Nav`), `Stick`,
 `MoveTo`, `MoveUtils` and `AdvPath` (below).
 Compiled plugins can add more.
 

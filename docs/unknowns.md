@@ -1671,10 +1671,13 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
 - **`Spell.WillLandPet` past the pet's buffs.** `player` When the pet's buffs fill every slot from the first with no
   gap, the answer is the next slot + 1: the pet window's slot count (MQ's `GetMaxBuffs`) is not known, so a full pet bar
   is not noticed. Settle: the RoF2 pet window's buff count.
-- **`AltAbility[name]`'s rank.** `player` MQ asks the game for the ability's "level appropriate" rank
+- **`AltAbility[name]`'s rank, and `Spell.RankName`'s AAs.** `player` MQ asks the game for the ability's "level appropriate" rank
   (AltAdvManager::GetAAById with the player's level), which is not decoded. Now: the player's owned rank when they have
   one (the rank they cast), else the first rank the AA table holds. Settle: GetAAById's use of the level argument.
 
+- **`Me.Skill[name]`'s names.** `player` (`mq/tlo_game.cpp`) MQ matches a skill's name against its own `szSkills`
+  list; Hailstone against the game's names (eqstr, `GameConnection::skill_name`). Where the two spell a skill
+  differently, a name MQ takes may find nothing here. Settle: comparing MQ's `szSkills` with RoF2's eqstr skill names.
 - **`lfs.currentdir()` and lfs's file times** `player` (docs/plugins.md "Databases and files").
   - Unknown: what MacroQuest's `lfs.currentdir()` answers in a script (the process's working folder, which is not
     checked), and whether scripts rely on `access` and `change` differing from `modification`.

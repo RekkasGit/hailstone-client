@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 // The game's MacroQuest TLOs and data types (mq/tlo.h), from GameConnection's state.
 #include <algorithm>
 #include <charconv>
@@ -26,9 +27,12 @@
 #include "game/item_links.h"
 #include "game/mercenary.h"
 #include "game/server_ext.h"
+#include "game/spa_ids.h"
 #include "game/spell_effect_text.h"
 #include "game/spells.h"
 #include "game/world_state.h"
+#include "game/xtarget.h"
+#include "mq/buff_search.h"
 #include "mq/calc.h"
 #include "mq/spawn_search.h"
 #include "mq/tlo.h"
@@ -45,7 +49,7 @@ using net::GameConnection;
 struct Types {
     const Type *spawn, *character, *cls, *race, *heading, *spell, *buff, *timestamp, *item, *zone, *group, *member,
         *everquest, *macroquest, *hailstone, *window, *plugin, *time, *gametime, *navigation, *stick, *debuff, *moveto, *moveutils,
-        *bandolier, *bandolier_item, *advpath, *target, *xtarget, *altability, *aug, *ticks, *body, *raid, *raidmember, *corpse, *pet, *invslot, *merchant, *door, *mercenary, *aura;
+        *bandolier, *bandolier_item, *advpath, *target, *xtarget, *altability, *aug, *ticks, *body, *raid, *raidmember, *corpse, *pet, *invslot, *merchant, *door, *mercenary, *aura, *lua, *luainfo;
 };
 
 Types g; // set once by register_game_tlos (the types live in the registry that registered them)
@@ -1399,9 +1403,11 @@ void register_misc_types() {
     // Build is MQ's build target, an int (BuildTarget: 1 Live, 2 Test, 3 Beta, 4 Emu), not a version: Hailstone is an
     // emulator client, so 4. E3 reads it as its MQBuild and takes any other value for live. BuildDate is the day the
     // client was built as yyyymmdd (MQ's is MQ2Main.dll's file date); Version Hailstone's release version
-    // ("0.7.2-beta"), where MQ gives its own file version.
+    // ("0.7.2-beta"), where MQ gives its own file version. BuildName is the build target's name
+    // (GetBuildTargetName): "Emu" for 4; scripts test it to choose between Live's and the emulator's rules.
     for (const Type* t : {g.macroquest, g.hailstone}) {
         add(t, "Build", [](const Context&, const Value&, std::string_view) { return V::integer(4); });
+        add(t, "BuildName", [](const Context&, const Value&, std::string_view) { return V::string("Emu"); });
         add(t, "BuildDate", [](const Context&, const Value&, std::string_view) { return V::integer(build_date()); });
         add(t, "Version", [](const Context&, const Value&, std::string_view) { return V::string(release_version()); });
     }
@@ -2740,6 +2746,600 @@ void register_e3_members4() {
     });
 }
 
+
+// ---------------------------------------------------------------- spell ranks and effects (MQ2SpellType.cpp)
+
+// MQ's spell rank (SpellMembers::Rank): the record's rank, its 1 / 5 / 10 read as 1 / 2 / 3, or with none the rank
+// the name ends in (GetSpellRankByName: " II" .. " XXX", then ".II" / ".III"; 0 for none).
+int spell_rank_by_name(std::string_view name) {
+    static constexpr std::array<std::string_view, 29> kNumerals{
+        "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV", "XVI",
+        "XVII", "XVIII", "XIX", "XX", "XXI", "XXII", "XXIII", "XXIV", "XXV", "XXVI", "XXVII", "XXVIII", "XXIX", "XXX"};
+    const auto ends_with = [name](std::string_view sep, std::string_view n) {
+        return name.size() >= sep.size() + n.size() && iequals(name.substr(name.size() - n.size()), n) &&
+               name.substr(name.size() - n.size() - sep.size(), sep.size()) == sep;
+    };
+    for (std::size_t i = 0; i < kNumerals.size(); ++i)
+        if (ends_with(" ", kNumerals[i])) return static_cast<int>(i) + 2;
+    if (ends_with(".", "II")) return 2;
+    if (ends_with(".", "III")) return 3;
+    return 0;
+}
+
+int spell_rank(const game::SpellData& s) {
+    switch (s.spell_rank) {
+    case 1: return 1;
+    case 5: return 2;
+    case 10: return 3;
+    default: break;
+    }
+    return s.spell_rank != 0 ? s.spell_rank : spell_rank_by_name(s.name);
+}
+
+// MQ's TruncateSpellRankName: the name cut three characters before its last '.' ("Name Rk. II" -> "Name").
+std::string truncate_spell_rank_name(std::string name) {
+    const auto dot = name.rfind('.');
+    if (dot != std::string::npos && dot >= 3) name.resize(dot - 3);
+    return name;
+}
+
+// The combat abilities the Combat Skills window lists (CCombatSkillsSelectWnd::ShouldDisplayThisSkill, as
+// app/lua_ui_abilities.cpp's should_display): an ability is left out while another of the player's is a higher rank of
+// its spell group.
+bool combat_ability_shown(const GameConnection& c, std::int32_t n, const game::SpellData& s) {
+    constexpr std::int32_t kCombatAbilities = 300;
+    for (std::int32_t k = 0; k < kCombatAbilities; ++k) {
+        if (k == n) continue;
+        const game::SpellData* o = c.spell_table().get(c.combat_ability(k));
+        if (o && o->spell_group == s.spell_group && s.spell_rank < o->spell_rank) return false;
+    }
+    return true;
+}
+
+// MQ's GetHighestLearnedSpellByGroupID: the highest rank of the group in the player's spell book.
+const game::SpellData* highest_learned_in_group(const Context& c, std::int32_t group) {
+    if (!c.conn) return nullptr;
+    const game::SpellData* best = nullptr;
+    for (std::uint32_t id : c.conn->spell_state().book) {
+        const game::SpellData* s = spell_data(c, id);
+        if (s && s->spell_group == group && (!best || best->spell_rank < s->spell_rank)) best = s;
+    }
+    return best;
+}
+
+// MQ's spell effect slot index: Index as a 1-based slot (GetIntFromString(Index, 0) - 1); nullopt for none or below
+// the first. A slot past the twelfth reads as empty (EQ_Spell::GetEffect*: 0), as in MQ.
+std::optional<std::size_t> effect_slot(std::string_view index) {
+    std::int64_t n = 0;
+    if (index.empty() || !parse_int(index, n) || n < 1) return std::nullopt;
+    return static_cast<std::size_t>(std::min<std::int64_t>(n - 1, 1000));
+}
+template <typename A> std::int64_t slot_of(const A& array, std::size_t i) { return i < array.size() ? array[i] : 0; }
+
+// MQ's IsSPAEffect over the spell's 12 slots.
+bool has_spa(const game::SpellData& s, std::int32_t spa) {
+    return std::find(s.effect.begin(), s.effect.end(), spa) != s.effect.end();
+}
+
+// MQ's GetTriggerSPA: the first of the trigger effects the spell has, in MQ's order.
+constexpr std::int32_t kSpaChanceSpell = 340, kSpaTriggerSpell = 374, kSpaChanceBestInGroup = 469,
+                       kSpaTriggerBestInGroup = 470;
+std::int32_t trigger_spa(const game::SpellData& s) {
+    for (std::int32_t spa : {kSpaTriggerBestInGroup, kSpaChanceBestInGroup, kSpaTriggerSpell, kSpaChanceSpell})
+        if (has_spa(s, spa)) return spa;
+    return 0;
+}
+
+// A buff's time left in ticks as EQ_Affect::Duration reads (-1 permanent).
+std::int64_t buff_ticks_left(const Context& c, const game::BuffSlot& b) {
+    const std::int64_t ms = buff_ms_left(c, b);
+    return ms < 0 ? -1 : ms / 6000;
+}
+
+// ---------------------------------------------------------------- FindBuff (mq/buff_search.h)
+
+BuffSearchEnv buff_search_env(const Context& c) {
+    BuffSearchEnv env;
+    env.spawn_name = [&c](std::uint32_t id) -> std::optional<std::string> {
+        const game::Spawn* s = spawn_of(c, id);
+        return s ? std::optional(s->name) : std::nullopt;
+    };
+    return env;
+}
+
+// MQ's GetSelfBuff over the player's effect slots in order, empty ones included (a `not` search can match one, as
+// in MQ). `caster` gives the caster MQ reads for a slot.
+template <typename Caster> V find_self_buff(const Context& c, std::string_view index, Caster caster) {
+    if (!c.conn || index.empty()) return V::nil();
+    const BuffPredicate match = parse_buff_search(index, buff_search_env(c));
+    const auto& buffs = c.conn->spell_state().buffs;
+    for (std::size_t i = 0; i < buffs.size() && i < static_cast<std::size_t>(game::kBuffSlots); ++i) {
+        const game::BuffSlot& b = buffs[i];
+        const std::string caster_name = caster(b);
+        if (match({b.spell, spell_data(c, b.spell), caster_name})) return V::object(g.buff, static_cast<std::int64_t>(i));
+    }
+    return V::nil();
+}
+
+void register_find_buff() {
+    // Me.FindBuff[search]: the player's first buff the search matches, a buff.
+    me_member("FindBuff", [](const Context& ctx, const GameConnection&, std::string_view index) {
+        return find_self_buff(ctx, index, [](const game::BuffSlot& b) { return b.caster_name; });
+    });
+    // Spawn.FindBuff[search] (and Target's): the first of the spawn's known buffs the search matches. MQ gives a
+    // cachedbuff, NULL as text when none matches; Hailstone's spawn buffs are buff values (docs/plugins.md).
+    spawn_member("FindBuff", [](const Context& ctx, const game::Spawn& s, std::string_view index) -> V {
+        if (index.empty()) return V::nil();
+        const BuffPredicate match = parse_buff_search(index, buff_search_env(ctx));
+        for (const auto& b : spawn_buffs(ctx, s))
+            if (match({b.buff->spell, spell_data(ctx, b.buff->spell), b.buff->caster_name})) return b.value;
+        return V::nil();
+    });
+    // Pet.FindBuff[search]: as MQ's PetType, the player's own buffs (GetSelfBuff), with the caster the pet window
+    // shows for that spell.
+    add(g.pet, "FindBuff", [](const Context& ctx, const Value&, std::string_view index) -> V {
+        if (!ctx.conn) return V::nil();
+        return find_self_buff(ctx, index, [&ctx](const game::BuffSlot& b) {
+            for (const auto& [slot, pb] : ctx.conn->pet_buffs())
+                if (!pb.empty() && pb.spell == b.spell) return pb.caster_name;
+            return std::string();
+        });
+    });
+}
+
+// ---------------------------------------------------------------- methods that act (MQ's TypeMethods)
+
+// A method that runs a command line (MQ: pEverQuest->InterpretCmd), TRUE when it ran; NULL with nothing to run it.
+V run_method(const Context& c, const std::string& line) {
+    return c.run_command ? V::boolean(c.run_command(line)) : V::nil();
+}
+
+// ---------------------------------------------------------------- buff shortcuts (MQ2TargetType, MQ2CharacterType)
+
+// MQ's class masks (SpellClassMask: bit = class id).
+constexpr std::uint32_t class_bit(int cls) { return 1u << cls; }
+constexpr int kClr = 2, kPal = 3, kRng = 4, kDru = 6, kShm = 10, kMag = 13, kEnc = 14, kBst = 15;
+
+bool in_cat(const game::SpellData& s, int cat) { return s.category == cat; }
+bool in_subcat(const game::SpellData& s, int sub) { return s.subcategory == sub; }
+bool for_class(const game::SpellData& s, std::uint32_t mask) { return spell_usable_for_class(s, mask); }
+
+// EQ_Spell::IsDetrimentalSpell: not beneficial, or a beneficial spell used detrimentally (its first effect a hate
+// wipe, aggro radius, faction or dispel, or any effect a lull's).
+bool detrimental(const game::SpellData& s) {
+    if (s.spell_type == 0) return true;
+    const int first = s.effect[0];
+    return first == game::SPA_NPC_WIPE_HATE_LIST || first == game::SPA_NPC_AGGRO_RADIUS ||
+           first == game::SPA_NPC_FACTION || first == game::SPA_DISPEL_MAGIC || s.has_effect(game::SPA_NPC_AGGRO) ||
+           s.has_effect(game::SPA_NPC_AGGRO_RADIUS) || s.has_effect(game::SPA_NPC_HELP_RADIUS);
+}
+// EQ_Spell::IsDoTSpell: SpellAffects 0, 20, 69, 114 or 125.
+bool dot_spell(const game::SpellData& s) {
+    for (int spa : {0, 20, 69, 114, 125})
+        if (s.has_effect(spa)) return true;
+    return false;
+}
+
+using SpellTest = bool (*)(const game::SpellData&);
+
+struct BuffShortcut {
+    const char* name;
+    SpellTest target;  // MQ2TargetType's (a target's cached buffs)
+    SpellTest self;    // MQ2CharacterType's (the player's buffs); null: the same test
+};
+
+// The shortcuts Hailstone did not have before (Slowed, Rooted, Mezzed, ... are by effect, docs/plugins.md).
+const BuffShortcut kBuffShortcuts[] = {
+    {"Crippled", [](const game::SpellData& s) { return in_subcat(s, game::SPELLCAT_DISEMPOWERING); }, nullptr},
+    {"Maloed", [](const game::SpellData& s) {
+         return in_subcat(s, game::SPELLCAT_RESIST_DEBUFFS) && for_class(s, class_bit(kShm) | class_bit(kMag));
+     }, nullptr},
+    {"Tashed", [](const game::SpellData& s) {
+         return in_subcat(s, game::SPELLCAT_RESIST_DEBUFFS) && for_class(s, class_bit(kEnc));
+     }, nullptr},
+    {"Hasted", [](const game::SpellData& s) { return spell_has_spa(s, game::SPA_HASTE, true); }, nullptr},
+    {"Beneficial", [](const game::SpellData& s) { return s.spell_type != 0; }, nullptr},
+    {"DSed", [](const game::SpellData& s) { return spell_has_spa(s, game::SPA_DAMAGE_SHIELD, true); }, nullptr},
+    {"RevDSed", [](const game::SpellData& s) { return spell_has_spa(s, game::SPA_IRONMAIDEN, true); }, nullptr},
+    {"Aego", [](const game::SpellData& s) {
+         return spell_has_spa(s, game::SPA_AC, true) && in_cat(s, game::SPELLCAT_HP_BUFFS) &&
+                (in_subcat(s, game::SPELLCAT_AEGOLISM) || in_subcat(s, game::SPELLCAT_SYMBOL)) && for_class(s, class_bit(kClr));
+     }, nullptr},
+    {"Skin", [](const game::SpellData& s) {
+         return in_cat(s, game::SPELLCAT_HP_BUFFS) && in_subcat(s, game::SPELLCAT_HP_TYPE_ONE) && for_class(s, class_bit(kDru));
+     }, nullptr},
+    {"Focus", [](const game::SpellData& s) {
+         return in_cat(s, game::SPELLCAT_HP_BUFFS) && in_subcat(s, game::SPELLCAT_SHIELDING) && for_class(s, class_bit(kShm));
+     }, nullptr},
+    {"Regen", [](const game::SpellData& s) {
+         return spell_has_spa(s, game::SPA_HP, true) && !for_class(s, class_bit(kBst));
+     }, nullptr},
+    {"Symbol", [](const game::SpellData& s) {
+         return in_cat(s, game::SPELLCAT_HP_BUFFS) && in_subcat(s, game::SPELLCAT_SYMBOL) && for_class(s, class_bit(kClr));
+     }, nullptr},
+    {"Clarity", [](const game::SpellData& s) {
+         return spell_has_spa(s, game::SPA_MANA, true) && for_class(s, class_bit(kEnc));
+     }, nullptr},
+    {"Pred", [](const game::SpellData& s) {
+         return in_cat(s, game::SPELLCAT_STATISTIC_BUFFS) && in_subcat(s, game::SPELLCAT_ATTACK) && for_class(s, class_bit(kRng));
+     }, nullptr},
+    {"Strength", [](const game::SpellData& s) {
+         return in_cat(s, game::SPELLCAT_HP_BUFFS) && in_subcat(s, game::SPELLCAT_HP_TYPE_TWO) && for_class(s, class_bit(kRng));
+     }, nullptr},
+    {"Brells", [](const game::SpellData& s) {
+         return in_cat(s, game::SPELLCAT_HP_BUFFS) && in_subcat(s, game::SPELLCAT_HP_TYPE_TWO) && for_class(s, class_bit(kPal));
+     }, nullptr},
+    {"SV", [](const game::SpellData& s) {
+         return in_cat(s, game::SPELLCAT_REGEN) && in_subcat(s, game::SPELLCAT_MANA) && for_class(s, class_bit(kBst));
+     }, nullptr},
+    {"SE", [](const game::SpellData& s) {
+         return in_cat(s, game::SPELLCAT_REGEN) && in_subcat(s, game::SPELLCAT_HEALTH_MANA) && for_class(s, class_bit(kBst));
+     }, nullptr},
+    {"HybridHP", [](const game::SpellData& s) {
+         return in_cat(s, game::SPELLCAT_HP_BUFFS) && in_subcat(s, game::SPELLCAT_HP_TYPE_ONE) && for_class(s, class_bit(kRng));
+     }, nullptr},
+    {"Growth", [](const game::SpellData& s) {
+         return in_cat(s, game::SPELLCAT_HP_BUFFS) && in_subcat(s, game::SPELLCAT_TEMPORARY) && for_class(s, class_bit(kDru));
+     }, nullptr},
+    // The player's Shining also asks for the melee guard effect (MQ2CharacterType; the target's does not).
+    {"Shining", [](const game::SpellData& s) {
+         return in_cat(s, game::SPELLCAT_UTILITY_BENEFICIAL) && in_subcat(s, game::SPELLCAT_MELEE_GUARD) && for_class(s, class_bit(kClr));
+     }, [](const game::SpellData& s) {
+         return in_cat(s, game::SPELLCAT_UTILITY_BENEFICIAL) && in_subcat(s, game::SPELLCAT_MELEE_GUARD) &&
+                spell_has_spa(s, game::SPA_MELEE_GUARD, true) && for_class(s, class_bit(kClr));
+     }},
+    {"Dotted", [](const game::SpellData& s) {
+         return spell_has_spa(s, game::SPA_HP, false) && detrimental(s) && dot_spell(s);
+     }, nullptr},
+};
+
+void register_buff_shortcuts() {
+    for (const BuffShortcut& b : kBuffShortcuts) {
+        // Target.<name>: the target's first known buff that passes (MQ: a cachedbuff, NULL as text with none).
+        const SpellTest on_target = b.target;
+        add(g.target, b.name, [on_target](const Context& c, const Value& v, std::string_view) -> V {
+            const game::Spawn* s = self_spawn(c, v);
+            if (!s) return V::nil();
+            for (const auto& sb : spawn_buffs(c, *s))
+                if (const game::SpellData* d = spell_data(c, sb.buff->spell); d && on_target(*d)) return sb.value;
+            return V::nil();
+        });
+        // Me.<name>: the player's first buff that passes (GetSelfBuff), a buff; NULL with none.
+        const SpellTest on_me = b.self ? b.self : b.target;
+        me_member(b.name, [on_me](const Context& ctx, const GameConnection& c, std::string_view) -> V {
+            const auto& buffs = c.spell_state().buffs;
+            for (std::size_t i = 0; i < buffs.size() && i < static_cast<std::size_t>(game::kBuffSlots); ++i)
+                if (const game::SpellData* d = spell_data(ctx, buffs[i].spell); d && on_me(*d))
+                    return V::object(g.buff, static_cast<std::int64_t>(i));
+            return V::nil();
+        });
+    }
+}
+
+// ---------------------------------------------------------------- state members (MQ2SpawnType, MQ2CharacterType, ...)
+
+void register_state_members() {
+    // Positions as text: MQ's LocYXZ and MQLoc (Y, X, Z) and EQLoc (X, Y, Z), the server's coordinates.
+    for (const auto& [name, yx] : std::initializer_list<std::pair<const char*, bool>>{{"LocYXZ", true}, {"MQLoc", true},
+                                                                                      {"EQLoc", false}}) {
+        const bool y_first = yx;
+        spawn_member(name, [y_first](const Context&, const game::Spawn& s, std::string_view) {
+            const glm::vec3 p = game::world_to_server(spawn_position(s));
+            return V::string(y_first ? std::format("{:.2f}, {:.2f}, {:.2f}", p.y, p.x, p.z)
+                                     : std::format("{:.2f}, {:.2f}, {:.2f}", p.x, p.y, p.z));
+        });
+    }
+    spawn_member("PlayerState", [](const Context&, const game::Spawn& s, std::string_view) {
+        return V::integer(s.player_state);
+    });
+    // Me.BlockedBuff[n|name] and BlockedPetBuff: the blocked spell list's n-th (a number below 1 is the first), or the
+    // first whose name starts with the text (any case); a spell.
+    for (const auto& [name, pet] : std::initializer_list<std::pair<const char*, bool>>{{"BlockedBuff", false},
+                                                                                      {"BlockedPetBuff", true}}) {
+        const bool pets = pet;
+        me_member(name, [pets](const Context& ctx, const GameConnection& c, std::string_view index) -> V {
+            if (index.empty()) return V::nil();
+            const auto& list = c.blocked_buffs(pets);
+            std::int64_t n = 0;
+            if (parse_int(index, n)) {
+                n = std::max<std::int64_t>(n - 1, 0);
+                if (n >= static_cast<std::int64_t>(list.size())) return V::nil();
+                const std::int32_t id = list[static_cast<std::size_t>(n)];
+                return id > 0 ? spell_value(ctx, static_cast<std::uint32_t>(id)) : V::nil();
+            }
+            for (std::int32_t id : list) {
+                const game::SpellData* s = id > 0 ? spell_data(ctx, id) : nullptr;
+                if (s && s->name.size() >= index.size() && iequals(std::string_view(s->name).substr(0, index.size()), index))
+                    return V::object(g.spell, s->id);
+            }
+            return V::nil();
+        });
+    }
+    // Me.AbilityTimerTotal[skill]: the skill's whole reuse time, a timestamp (0 for no such ability).
+    me_member("AbilityTimerTotal", [](const Context& ctx, const GameConnection&, std::string_view index) -> V {
+        auto a = ability(ctx, AbilityKind::Skill, index);
+        return V::object(g.timestamp, a ? std::max<std::int64_t>(a->reuse_ms, 0) : 0);
+    });
+    // The leadership targets (PlayerZoneClient GroupAssistNPC / RaidAssistNPC, the marked NPCs): a spawn, NULL when
+    // none or the spawn is gone. The raid's and the marks take a 1-based number.
+    me_member("GroupAssistTarget", [](const Context& ctx, const GameConnection& c, std::string_view) -> V {
+        return spawn_value(spawn_of(ctx, c.leadership().assist_targets[0]));
+    });
+    auto numbered = [](const char* name, auto pick) {
+        me_member(name, [pick](const Context& ctx, const GameConnection& c, std::string_view index) -> V {
+            std::int64_t n = 0;
+            if (index.empty() || !parse_int(index, n) || n < 1 || n > 3) return V::nil();
+            return spawn_value(spawn_of(ctx, pick(c.leadership(), static_cast<std::size_t>(n - 1))));
+        });
+    };
+    numbered("RaidAssistTarget", [](const GameConnection::Leadership& l, std::size_t i) { return l.assist_targets[i + 1]; });
+    numbered("GroupMarkNPC", [](const GameConnection::Leadership& l, std::size_t i) { return l.group_marks[i]; });
+    numbered("RaidMarkNPC", [](const GameConnection::Leadership& l, std::size_t i) { return l.raid_marks[i]; });
+    // Me.Skill[n|name]: the skill with the player's modifiers (GetAdjustedSkill), 0 for a skill the profile holds at 0
+    // or no such skill; a number is 1-based. MQ matches a name against its own szSkills list; here the game's names
+    // (eqstr, conn->skill_name), which a stock RoF2 folder gives in the same English.
+    me_member("Skill", [](const Context&, const GameConnection& c, std::string_view index) -> V {
+        constexpr std::int64_t kSkills = 100;
+        if (index.empty()) return V::nil();
+        std::int64_t n = 0;
+        if (parse_int(index, n)) {
+            if (--n < 0) return V::nil();
+        } else {
+            for (n = 0; n < kSkills; ++n)
+                if (iequals(c.skill_name(static_cast<std::uint32_t>(n)), index)) break;
+        }
+        if (n >= kSkills) return V::nil();
+        const auto skill = static_cast<std::uint32_t>(n);
+        return V::integer(c.skill_value(skill) ? c.adjusted_skill_value(skill) : 0);
+    });
+    // xtarget.TargetType: the slot's role name (ExtendedTargetRoleName, __GetXTargetType), "UNKNOWN" past them.
+    add(g.xtarget, "TargetType", [](const Context& c, const Value& v, std::string_view) -> V {
+        if (!c.conn) return V::nil();
+        const auto& slots = c.conn->xtargets().slots;
+        if (!(v.f >= 0) || v.f >= static_cast<double>(slots.size())) return V::nil();
+        const auto n = static_cast<std::size_t>(v.f);
+        const char* name = game::xtarget_type_name(slots[n].type);
+        return V::string(name ? name : "UNKNOWN");
+    });
+}
+
+// ---------------------------------------------------------------- item stats (MQ2ItemType.cpp)
+
+void register_item_stats() {
+    auto im = [](const char* name, auto fn) {
+        add(g.item, name, [fn](const Context& c, const Value& v, std::string_view) -> V {
+            const net::Item* it = item_of(c, v);
+            return it ? fn(*it) : V::nil();
+        });
+    };
+    // The stats MQ gives only for a common item (ItemDefinition::Type ITEMTYPE_NORMAL, the item class 0): 0 for a
+    // container or a book.
+    using Field = std::int64_t (*)(const net::Item&);
+    struct Stat {
+        const char* name;
+        Field field;
+    };
+    static constexpr Stat kCommonStats[] = {
+        {"AC", [](const net::Item& i) -> std::int64_t { return i.ac; }},
+        {"HP", [](const net::Item& i) -> std::int64_t { return i.hp; }},
+        {"Mana", [](const net::Item& i) -> std::int64_t { return i.mana; }},
+        {"Endurance", [](const net::Item& i) -> std::int64_t { return i.endurance; }},
+        {"STR", [](const net::Item& i) -> std::int64_t { return i.astr; }},
+        {"STA", [](const net::Item& i) -> std::int64_t { return i.asta; }},
+        {"AGI", [](const net::Item& i) -> std::int64_t { return i.aagi; }},
+        {"DEX", [](const net::Item& i) -> std::int64_t { return i.adex; }},
+        {"CHA", [](const net::Item& i) -> std::int64_t { return i.acha; }},
+        {"INT", [](const net::Item& i) -> std::int64_t { return i.aint; }},
+        {"WIS", [](const net::Item& i) -> std::int64_t { return i.awis; }},
+        {"svCold", [](const net::Item& i) -> std::int64_t { return i.cr; }},
+        {"svFire", [](const net::Item& i) -> std::int64_t { return i.fr; }},
+        {"svMagic", [](const net::Item& i) -> std::int64_t { return i.mr; }},
+        {"svDisease", [](const net::Item& i) -> std::int64_t { return i.dr; }},
+        {"svPoison", [](const net::Item& i) -> std::int64_t { return i.pr; }},
+        {"svCorruption", [](const net::Item& i) -> std::int64_t { return i.sv_corruption; }},
+        {"HPRegen", [](const net::Item& i) -> std::int64_t { return i.regen; }},
+        {"ManaRegen", [](const net::Item& i) -> std::int64_t { return i.mana_regen; }},
+        {"EnduranceRegen", [](const net::Item& i) -> std::int64_t { return i.end_regen; }},
+        {"Attack", [](const net::Item& i) -> std::int64_t { return i.attack; }},
+        {"Haste", [](const net::Item& i) -> std::int64_t { return i.haste; }},
+        {"Range", [](const net::Item& i) -> std::int64_t { return i.range; }},
+        {"AugType", [](const net::Item& i) -> std::int64_t { return i.aug_type; }},
+        {"AugRestrictions", [](const net::Item& i) -> std::int64_t { return i.aug_restrict; }},
+        {"Purity", [](const net::Item& i) -> std::int64_t { return i.purity; }},
+        {"HeroicSTR", [](const net::Item& i) -> std::int64_t { return i.heroic_str; }},
+        {"HeroicINT", [](const net::Item& i) -> std::int64_t { return i.heroic_int; }},
+        {"HeroicWIS", [](const net::Item& i) -> std::int64_t { return i.heroic_wis; }},
+        {"HeroicAGI", [](const net::Item& i) -> std::int64_t { return i.heroic_agi; }},
+        {"HeroicDEX", [](const net::Item& i) -> std::int64_t { return i.heroic_dex; }},
+        {"HeroicSTA", [](const net::Item& i) -> std::int64_t { return i.heroic_sta; }},
+        {"HeroicCHA", [](const net::Item& i) -> std::int64_t { return i.heroic_cha; }},
+        {"HealAmount", [](const net::Item& i) -> std::int64_t { return i.heal_amt; }},
+        {"SpellDamage", [](const net::Item& i) -> std::int64_t { return i.spell_dmg; }},
+        {"Clairvoyance", [](const net::Item& i) -> std::int64_t { return i.clairvoyance; }},
+    };
+    for (const Stat& s : kCommonStats) {
+        const Field field = s.field;
+        im(s.name, [field](const net::Item& it) { return V::integer(it.item_class == 0 ? field(it) : 0); });
+    }
+    // The ones MQ reads for any item.
+    im("Damage", [](const net::Item& it) { return V::integer(it.damage); });
+    im("ItemDelay", [](const net::Item& it) { return V::integer(it.delay); });
+    im("Size", [](const net::Item& it) { return V::integer(it.size); });
+    im("Tribute", [](const net::Item& it) { return V::integer(it.favor); });
+    im("Attuneable", [](const net::Item& it) { return V::boolean(it.attuneable != 0); });
+    im("Attunable", [](const net::Item& it) { return V::boolean(it.attuneable != 0); }); // MQ's older spelling
+    im("Quest", [](const net::Item& it) { return V::boolean(it.quest_item != 0); });
+    im("Collectible", [](const net::Item& it) { return V::boolean(it.collectible()); });
+    im("NoDestroy", [](const net::Item& it) { return V::boolean(it.no_destroy()); });
+}
+
+void register_action_methods() {
+    // MQ's CharacterMethods: the game's own commands.
+    for (const auto& [name, line] : std::initializer_list<std::pair<const char*, const char*>>{
+             {"Stand", "/stand on"}, {"Sit", "/sit on"}, {"Dismount", "/dismount"}, {"StopCast", "/stopcast"}}) {
+        const std::string cmd = line;
+        add(g.character, name, [cmd](const Context& c, const Value&, std::string_view) { return run_method(c, cmd); });
+    }
+    // SpawnMethods::DoTarget (MQ sets pTarget) and DoFace (Face(me, "id N")): /target id N and /face id N here, so
+    // the 'target' and 'move' capabilities apply as they do to the commands.
+    spawn_member("DoTarget", [](const Context& c, const game::Spawn& s, std::string_view) {
+        return run_method(c, "/target id " + std::to_string(s.id));
+    });
+    spawn_member("DoFace", [](const Context& c, const game::Spawn& s, std::string_view) {
+        return run_method(c, "/face id " + std::to_string(s.id));
+    });
+    // BuffMethods::Remove (RemoveBuffByIndex): the player's own buffs only; a target's or pet's buff is NULL.
+    add(g.buff, "Remove", [](const Context& c, const Value& v, std::string_view) -> V {
+        if (v.f != 0 || !buff_of(c, v) || !c.act) return V::nil();
+        return V::boolean(c.act("remove_buff", v.i));
+    });
+    // AuraTypeMethods::Remove: the aura window's Remove on this aura.
+    add(g.aura, "Remove", [](const Context& c, const Value& v, std::string_view) -> V {
+        if (!c.conn || !c.act) return V::nil();
+        const auto& auras = c.conn->auras();
+        if (v.i < 0 || v.i >= static_cast<std::int64_t>(auras.size())) return V::nil();
+        return V::boolean(c.act("remove_aura", auras[static_cast<std::size_t>(v.i)].spawn_id));
+    });
+}
+
+void register_spell_ranks() {
+    auto sm = [](const char* name, auto fn) {
+        add(g.spell, name, [fn](const Context& c, const Value& v, std::string_view index) -> V {
+            const game::SpellData* s = spell_data(c, v.i);
+            return s ? fn(c, *s, index) : V::nil();
+        });
+    };
+    sm("Rank", [](const Context&, const game::SpellData& s, std::string_view) { return V::integer(spell_rank(s)); });
+    sm("SpellGroup", [](const Context&, const game::SpellData& s, std::string_view) { return V::integer(s.spell_group); });
+    sm("SubSpellGroup", [](const Context&, const game::SpellData& s, std::string_view) { return V::integer(s.spell_subgroup); });
+    // BaseName: the name without its rank, cut only when the rank is above 1.
+    sm("BaseName", [](const Context&, const game::SpellData& s, std::string_view) {
+        return V::string(spell_rank(s) > 1 ? truncate_spell_rank_name(s.name) : s.name);
+    });
+    // RankName: the rank of this spell the player has, a spell. MQ looks in order at the AAs (a name starting with
+    // this spell's whose spell shares its group, category and subcategory), the combat abilities the window lists (the
+    // same group, a name starting with this one's), and the spell book (this spell, or the same non-zero group and a
+    // name starting with this one's); with none, this spell. For the AAs MQ asks each ability's rank at the player's
+    // level (GetAAById), which is not decoded: here each AA's rank is the one the AltAbility TLO takes (the player's
+    // own, else the table's first; docs/unknowns.md "AltAbility[name]'s rank").
+    sm("RankName", [](const Context& c, const game::SpellData& s, std::string_view) -> V {
+        if (!c.conn) return V::object(g.spell, s.id);
+        const auto starts = [](std::string_view text, std::string_view prefix) {
+            return text.size() >= prefix.size() && iequals(text.substr(0, prefix.size()), prefix);
+        };
+        const auto& aa = c.conn->alt_adv();
+        std::set<std::int32_t> seen;
+        for (const auto& [id, first] : aa.table) {
+            if (!seen.insert(first.group).second) continue;
+            const game::AltAbility* a = aa.owned_rank(first.group);
+            if (!a) a = &first;
+            if (a->spell == -1 || !starts(c.conn->aa_name(*a), s.name)) continue;
+            const game::SpellData* f = spell_data(c, a->spell);
+            if (f && f->spell_group == s.spell_group && f->category == s.category && f->subcategory == s.subcategory)
+                return V::object(g.spell, f->id);
+        }
+        for (std::int32_t i = 0; i < 300; ++i) {
+            const game::SpellData* f = spell_data(c, c.conn->combat_ability(i));
+            if (f && f->spell_group == s.spell_group && starts(f->name, s.name) && combat_ability_shown(*c.conn, i, *f))
+                return V::object(g.spell, f->id);
+        }
+        for (std::uint32_t id : c.conn->spell_state().book) {
+            const game::SpellData* f = spell_data(c, id);
+            if (f && (f->id == s.id || (s.spell_group != 0 && f->spell_group == s.spell_group && starts(f->name, s.name))))
+                return V::object(g.spell, f->id);
+        }
+        return V::object(g.spell, s.id);
+    });
+    // The effect slots, by 1-based slot: NULL without one.
+    sm("NumEffects", [](const Context&, const game::SpellData& s, std::string_view) {
+        return V::integer(static_cast<std::int64_t>(s.effect.size()));
+    });
+    sm("HasSPA", [](const Context&, const game::SpellData& s, std::string_view index) -> V {
+        std::int64_t spa = 0;
+        if (index.empty() || !parse_int(index, spa) || spa < 0) return V::nil(); // MQ: GetIntFromString(Index, -1) < 0
+        return V::boolean(spa <= std::numeric_limits<std::int32_t>::max() && has_spa(s, static_cast<std::int32_t>(spa)));
+    });
+    sm("Attrib", [](const Context&, const game::SpellData& s, std::string_view index) -> V {
+        auto i = effect_slot(index);
+        return i ? V::integer(slot_of(s.effect, *i)) : V::nil();
+    });
+    sm("Base2", [](const Context&, const game::SpellData& s, std::string_view index) -> V {
+        auto i = effect_slot(index);
+        return i ? V::integer(slot_of(s.base2, *i)) : V::nil();
+    });
+    sm("Max", [](const Context&, const game::SpellData& s, std::string_view index) -> V {
+        auto i = effect_slot(index);
+        return i ? V::integer(slot_of(s.max, *i)) : V::nil();
+    });
+    sm("Calc", [](const Context&, const game::SpellData& s, std::string_view index) -> V {
+        auto i = effect_slot(index);
+        return i ? V::integer(slot_of(s.formula, *i)) : V::nil();
+    });
+    // MQ's Extra is the record's third text field, which EQEmu calls teleport_zone (a summoned pet's or a zone's name).
+    sm("Extra", [](const Context&, const game::SpellData& s, std::string_view) { return V::string(s.teleport_zone); });
+    // The reagents by 1-based slot (4 of each): NULL outside them.
+    sm("ReagentID", [](const Context&, const game::SpellData& s, std::string_view index) -> V {
+        auto i = effect_slot(index);
+        return i && *i < s.reagent_id.size() ? V::integer(s.reagent_id[*i]) : V::nil();
+    });
+    sm("ReagentCount", [](const Context&, const game::SpellData& s, std::string_view index) -> V {
+        auto i = effect_slot(index);
+        return i && *i < s.reagent_count.size() ? V::integer(s.reagent_count[*i]) : V::nil();
+    });
+    sm("NoExpendReagentID", [](const Context&, const game::SpellData& s, std::string_view index) -> V {
+        auto i = effect_slot(index);
+        return i && *i < s.no_expend_reagent.size() ? V::integer(s.no_expend_reagent[*i]) : V::nil();
+    });
+    sm("AutoCast", [](const Context&, const game::SpellData& s, std::string_view) { return V::integer(s.recourse_link); });
+    // Trigger[n]: the spell the n-th effect slot triggers (SPA 469/470: the highest rank of that spell group in the
+    // book; 374/340: that spell); with no trigger effect, no slot or a slot out of range, the AutoCast spell.
+    sm("Trigger", [](const Context& c, const game::SpellData& s, std::string_view index) -> V {
+        const std::int32_t spa = trigger_spa(s);
+        const std::int32_t autocast = s.recourse_link;
+        if (spa == 0 && autocast == 0) return V::nil();
+        std::int64_t n = 0;
+        if (!parse_int(index, n)) n = 0;
+        const std::int64_t i = n - 1;
+        if (spa == 0 || i < 0 || i >= static_cast<std::int64_t>(s.effect.size())) return spell_value(c, static_cast<std::uint32_t>(autocast));
+        const std::int32_t base2 = s.base2[static_cast<std::size_t>(i)];
+        if (base2 == 0) return V::nil();
+        if (spa == kSpaTriggerBestInGroup || spa == kSpaChanceBestInGroup) {
+            const game::SpellData* f = highest_learned_in_group(c, base2);
+            return f ? V::object(g.spell, f->id) : V::nil();
+        }
+        return spell_value(c, static_cast<std::uint32_t>(base2));
+    });
+    // Stacks[ticks] (and NewStacks): it would land on the player (FindAffectSlot), and with a number, only over a buff
+    // with fewer ticks left than that (a spell without a duration never).
+    for (const char* name : {"Stacks", "NewStacks"}) {
+        sm(name, [](const Context& c, const game::SpellData& s, std::string_view index) -> V {
+            if (!c.conn) return V::nil();
+            const std::int32_t slot = c.conn->spell_landing_slot(s.id);
+            const auto& buffs = c.conn->spell_state().buffs;
+            if (slot < 0 || static_cast<std::size_t>(slot) >= buffs.size()) return V::boolean(false);
+            std::int64_t ticks = 0;
+            if (!parse_int(index, ticks)) ticks = 0;
+            if (ticks == 0) return V::boolean(true);
+            const auto& b = buffs[static_cast<std::size_t>(slot)];
+            const std::int64_t left = b.empty() ? 0 : buff_ticks_left(c, b);
+            return V::boolean(ticks > 0 && c.conn->spell_duration_ticks(s) >= 1 && left < ticks);
+        });
+    }
+    // StacksPet[ticks]: no pet buff blocks it (WillStackWith), a blocking buff counting only when its duration is
+    // permanent or it has more ticks left than the number (with no number, always). TRUE with no pet, as MQ's empty pet window.
+    sm("StacksPet", [](const Context& c, const game::SpellData& s, std::string_view index) -> V {
+        if (!c.conn) return V::nil();
+        std::int64_t ticks = 0;
+        if (!parse_int(index, ticks)) ticks = 0;
+        for (const auto& [slot, b] : c.conn->pet_buffs()) {
+            const game::SpellData* d = b.empty() ? nullptr : spell_data(c, b.spell);
+            if (!d || c.conn->spell_landing_slot(s.id, d->id) != -1) continue;
+            // (MQ: GetSpellDuration(buff, level) < -1, or the pet window's timer in whole ticks above the number)
+            if (ticks == 0 || c.conn->spell_duration_ticks(*d) < -1 || buff_ticks_left(c, b) > ticks) return V::boolean(false);
+        }
+        return V::boolean(true);
+    });
+}
 } // namespace
 
 // MQ2Nav's destination syntax in an index: "id <#>", "target", "spawn <search>", "loc <y> <x> <z>", "locxyz <x> <y>
@@ -3129,6 +3729,51 @@ void register_moveto() {
     };
 }
 
+// The Lua TLO (MQ2Lua.cpp's MQ2LuaType and MQ2LuaInfoType). Hailstone's scripts have names but no process ids, and
+// a script that ended is let go rather than kept for its return values, so Script[...] finds only a script the host
+// still holds, by name; PID, PIDs, StartTime, EndTime and Return are NULL.
+static std::optional<LuaScriptInfo> lua_script(const Context& c, std::string_view name) {
+    if (!c.lua_scripts || name.empty()) return std::nullopt;
+    for (auto& s : c.lua_scripts())
+        if (iequals(s.name, name)) return std::move(s);
+    return std::nullopt;
+}
+
+static void register_lua() {
+    Type& lua = const_cast<Type&>(*g.lua);
+    lua.to_value = [](const Context&, const Value&) { return V::string("Lua"); };
+    add(g.lua, "Dir", [](const Context& c, const Value&, std::string_view index) -> V {
+        const std::string& dir = index.empty() || iequals(index, "lua") ? c.lua_dir
+                                 : iequals(index, "modules")             ? c.lua_modules_dir
+                                                                         : std::string();
+        return dir.empty() ? V::nil() : V::string(dir);
+    });
+    add(g.lua, "Script", [](const Context& c, const Value&, std::string_view index) -> V {
+        auto s = lua_script(c, index);
+        return s ? V::object(g.luainfo, 0, 0, s->name) : V::nil();
+    });
+    Type& info = const_cast<Type&>(*g.luainfo);
+    info.to_value = [](const Context&, const Value&) { return V::nil(); }; // MQ: the return values, which ended scripts have
+    add(g.luainfo, "Name", [](const Context& c, const Value& v, std::string_view) -> V {
+        auto s = lua_script(c, v.s);
+        return s ? V::string(s->name) : V::nil();
+    });
+    add(g.luainfo, "Status", [](const Context& c, const Value& v, std::string_view) -> V {
+        auto s = lua_script(c, v.s);
+        return s ? V::string(s->status) : V::nil();
+    });
+    add(g.luainfo, "Arguments", [](const Context& c, const Value& v, std::string_view) -> V {
+        auto s = lua_script(c, v.s);
+        if (!s) return V::nil();
+        std::string out;
+        for (const auto& a : s->args) out += (out.empty() ? "" : ",") + a;
+        return V::string(out);
+    });
+    add(g.luainfo, "ReturnCount", [](const Context& c, const Value& v, std::string_view) -> V {
+        return lua_script(c, v.s) ? V::integer(0) : V::nil();
+    });
+}
+
 // MQ's DegToRad is 180/pi: Sin[x] takes degrees, Asin gives them.
 constexpr double kDegToRad = 57.295779513082320876846364344191;
 
@@ -3335,6 +3980,8 @@ void register_game_tlos(Registry& r) {
     g.door = &r.type("switch");
     g.mercenary = &r.type("mercenary");
     g.aura = &r.type("auratype");
+    g.lua = &r.type("lua");
+    g.luainfo = &r.type("luainfo");
     register_spawn();
     register_character();
     register_abilities();
@@ -3349,6 +3996,13 @@ void register_game_tlos(Registry& r) {
     register_moveutils();
     register_bandolier();
     register_auras();
+    register_spell_ranks();
+    register_find_buff();
+    register_action_methods();
+    register_state_members();
+    register_item_stats();
+    register_buff_shortcuts();
+    register_lua();
     register_advpath();
     register_e3_members();
     register_e3_members2();
@@ -3385,9 +4039,14 @@ void register_game_tlos(Registry& r) {
         const auto seen = c.line_of_sight({a->x, a->y, a->z}, {b->x, b->y, b->z});
         return seen ? V::boolean(*seen) : V::nil();
     }, "Check line of sight between zone coordinates.");
-    r.add_tlo("Navigation", [](const Context& c, std::string_view) -> V {
-        return c.nav ? V::object(g.navigation, 0) : V::nil();
-    }, "Navigation mesh and active path status.");
+    r.add_tlo("Lua", [](const Context&, std::string_view) { return V::object(g.lua, 1); },
+              "The client's Lua scripts: Script[name].Status, Dir[lua|modules].");
+    // MQ2Nav registers its TLO under both names (NavigationType.cpp: AddMQ2Data "Navigation" and "Nav").
+    for (const char* name : {"Navigation", "Nav"}) {
+        r.add_tlo(name, [](const Context& c, std::string_view) -> V {
+            return c.nav ? V::object(g.navigation, 0) : V::nil();
+        }, "Navigation mesh and active path status.");
+    }
     r.add_tlo("Stick", [](const Context& c, std::string_view) -> V { return c.nav ? V::object(g.stick, 0) : V::nil(); },
               "Stick movement and positioning status.");
     r.add_tlo("MoveTo", [](const Context& c, std::string_view) -> V { return c.nav ? V::object(g.moveto, 0) : V::nil(); },

@@ -11,6 +11,7 @@
 #include "game/doors.h"
 #include "game/spells.h"
 #include "game/window_notify.h"
+#include "mq/buff_search.h"
 #include "mq/commands.h"
 #include "mq/parse.h"
 #include "plugin/hooks.h"
@@ -683,6 +684,8 @@ TEST_CASE("TLO: Group, items, Zone and the rest") {
     CHECK(f.p("${MacroQuest.Server.Equal[testserver]} ${MacroQuest.GameState}") == "TRUE INGAME");
     // Build is MQ's build target (4, Emu), a number E3 casts; BuildDate the build's yyyymmdd, Version Hailstone's.
     CHECK(f.p("${MacroQuest.Build} ${Hailstone.Build}") == "4 4");
+    // BuildName is the build target's name (GetBuildTargetName): scripts compare it with "Emu".
+    CHECK(f.p("${MacroQuest.BuildName} ${Hailstone.BuildName}") == "Emu Emu");
     const std::string date = std::to_string(build_date());
     CHECK(date.size() == 8);
     CHECK(build_date() >= 20260101);
@@ -1842,4 +1845,303 @@ TEST_CASE("TLO: Me.TargetOfTarget and Instance, EverQuest.Foreground and Ping, M
     CHECK(f.p("${Mercenary.Name} ${Mercenary.CleanName} ${Mercenary.ID}") == "Tanker Tanker 15");
     merc.state = game::kMercSuspended;
     CHECK(f.p("${Mercenary.State}") == "SUSPENDED");
+}
+
+TEST_CASE("The Lua TLO finds the client's scripts by name, as MQ2Lua's does") {
+    Fixture f;
+    CHECK(f.p("${Lua} ${Lua.Script[buttonmaster]} ${Lua.Dir}") == "Lua NULL NULL");
+    f.ctx.lua_dir = "/data/scripts/lua";
+    f.ctx.lua_modules_dir = "/data/scripts/lua_modules";
+    f.ctx.lua_scripts = [] {
+        return std::vector<mq::LuaScriptInfo>{{"buttonmaster", "RUNNING", {}},
+                                              {"lootnscoot", "PAUSED", {"directed", "rgmercs"}}};
+    };
+    CHECK(f.p("${Lua.Dir} ${Lua.Dir[LUA]} ${Lua.Dir[modules]} ${Lua.Dir[macros]}") ==
+          "/data/scripts/lua /data/scripts/lua /data/scripts/lua_modules NULL");
+    CHECK(f.p("${Lua.Script[ButtonMaster].Status} ${Lua.Script[lootnscoot].Status}") == "RUNNING PAUSED");
+    CHECK(f.p("${Lua.Script[lootnscoot].Name} ${Lua.Script[lootnscoot].Arguments}") == "lootnscoot directed,rgmercs");
+    CHECK(f.p("${Lua.Script[buttonmaster].Arguments.Length} ${Lua.Script[buttonmaster].ReturnCount}") == "0 0");
+    // No process ids and no kept return values: an unknown name, a number, a bare Script and PID are NULL.
+    CHECK(f.p("${Lua.Script[rgmercs].Status} ${Lua.Script[1]} ${Lua.Script} ${Lua.Script[buttonmaster].PID}") ==
+          "NULL NULL NULL NULL");
+    CHECK(f.p("${Lua.Script[buttonmaster]}") == "NULL");
+}
+
+TEST_CASE("Nav is MQ2Nav's second name for the Navigation TLO") {
+    Fixture f;
+    CHECK(f.p("${Nav} ${Navigation}") == "NULL NULL"); // no navigation in the test world
+    CHECK(f.reg.has_tlo("Nav"));
+}
+
+TEST_CASE("TLO: a spell's ranks, effect slots, trigger and reagents, as MQ2SpellType reads them") {
+    Fixture f;
+    std::string text;
+    {
+        std::ifstream in(f.world.dir / "spells_us.txt");
+        text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    using P = std::pair<int, std::string>;
+    auto line = [](std::vector<P> set) {
+        std::vector<P> cols;
+        for (int k = 0; k < 12; ++k) cols.push_back({86 + k, "254"}); // unused effect slots
+        cols.insert(cols.end(), set.begin(), set.end());
+        std::vector<std::string> v(237, "0");
+        for (int i = 1; i <= 8; ++i) v[static_cast<std::size_t>(i)].clear();
+        for (const auto& [c, s] : cols) v[static_cast<std::size_t>(c)] = s;
+        std::string out;
+        for (std::size_t i = 0; i < v.size(); ++i) out += (i ? "^" : "") + v[i];
+        return out + "\n";
+    };
+    // Three ranks of one spell group (207), the record's rank (208) 1, 5 and 10.
+    text += line({{0, "6001"}, {1, "Test Bolt"}, {207, "900"}, {208, "1"}, {156, "20"}, {157, "21"}});
+    text += line({{0, "6002"}, {1, "Test Bolt Rk. II"}, {207, "900"}, {208, "5"}, {156, "20"}, {157, "21"}});
+    text += line({{0, "6003"}, {1, "Test Bolt Rk. III"}, {207, "900"}, {208, "10"}, {156, "20"}, {157, "21"}});
+    // No record rank: the rank from the name's numeral; no '.' to cut at, so BaseName keeps it (MQ's quirk).
+    text += line({{0, "6004"}, {1, "Test Ancient XIV"}});
+    // A trigger of the best rank of group 900 in slot 2 (SPA 470), an autocast (recourse, 150) of Holy Armor.
+    text += line({{0, "6010"}, {1, "Test Proc"}, {87, "470"}, {33, "900"}, {150, "11"}, {44, "7"}, {70, "100"},
+                  {3, "a_pet_name"}, {58, "13073"}, {62, "2"}, {66, "10000"}});
+    // A plain trigger (SPA 374) of Minor Healing in slot 1, no autocast.
+    text += line({{0, "6011"}, {1, "Test Echo"}, {86, "374"}, {32, "200"}});
+    // Two ranks of a discipline, both in the player's combat abilities.
+    text += line({{0, "6021"}, {1, "Test Rally"}, {207, "901"}, {208, "1"}});
+    text += line({{0, "6022"}, {1, "Test Rally Rk. II"}, {207, "901"}, {208, "5"}});
+    auto table = std::make_shared<game::SpellTable>();
+    REQUIRE(table->parse(text) > 10);
+    f.world.conn->set_spell_table_for_test(table);
+    using A = net::GameConnectionTestAccess;
+    A::spells(*f.world.conn).book[0] = 6002;
+    A::profile(*f.world.conn)->disciplines = {6021, 6022};
+
+    CHECK(f.p("${Spell[6001].Rank} ${Spell[6002].Rank} ${Spell[6003].Rank} ${Spell[6004].Rank} ${Spell[200].Rank}") ==
+          "1 2 3 14 0");
+    CHECK(f.p("${Spell[6002].BaseName}|${Spell[6001].BaseName}|${Spell[6004].BaseName}") ==
+          "Test Bolt|Test Bolt|Test Ancient XIV");
+    // RankName: the rank in the book; a spell the player has no rank of is itself.
+    CHECK(f.p("${Spell[Test Bolt].RankName} ${Spell[Test Bolt].RankName.ID}") == "Test Bolt Rk. II 6002");
+    CHECK(f.p("${Spell[6003].RankName.ID} ${Spell[Holy Armor].RankName}") == "6003 Holy Armor");
+    // The combat abilities the window lists: the lower rank is hidden behind the higher one.
+    CHECK(f.p("${Spell[Test Rally].RankName.ID}") == "6022");
+    // An AA whose name starts with the spell's, casting a spell of its group, category and subcategory.
+    auto& aa = A::alt_adv(*f.world.conn);
+    game::AltAbility r1;
+    r1.id = 2001;
+    r1.group = 6;
+    r1.rank = 1;
+    r1.title_sid = 9002; // Mystical Shielding
+    r1.spell = 6003;
+    aa.add(r1);
+    text += line({{0, "6031"}, {1, "Mystical"}, {207, "900"}, {156, "20"}, {157, "21"}});
+    auto table2 = std::make_shared<game::SpellTable>();
+    REQUIRE(table2->parse(text) > 10);
+    f.world.conn->set_spell_table_for_test(table2);
+    CHECK(f.p("${Spell[Mystical].RankName.ID}") == "6003");
+
+    // Effect slots by 1-based number: NULL with none or below 1, 0 past the twelfth.
+    CHECK(f.p("${Spell[Test Proc].NumEffects} ${Spell[Test Proc].Attrib[2]} ${Spell[Test Proc].Base2[2]}") ==
+          "12 470 900");
+    CHECK(f.p("${Spell[Test Proc].Max[1]} ${Spell[Test Proc].Calc[1]} ${Spell[Test Proc].Attrib[13]}") == "7 100 0");
+    CHECK(f.p("${Spell[Test Proc].Attrib} ${Spell[Test Proc].Attrib[0]} ${Spell[Test Proc].Base2[x]}") ==
+          "NULL NULL NULL");
+    CHECK(f.p("${Spell[Test Proc].HasSPA[470]} ${Spell[Test Proc].HasSPA[31]} ${Spell[Test Proc].HasSPA}") ==
+          "TRUE FALSE NULL");
+    CHECK(f.p("${Spell[Test Proc].HasSPA[-1]}") == "NULL");
+    // Trigger: SPA 470 gives the group's best rank in the book; a slot whose base2 is 0 none; no slot the autocast.
+    CHECK(f.p("${Spell[Test Proc].Trigger[2].ID} ${Spell[Test Proc].Trigger[1]} ${Spell[Test Proc].Trigger}") ==
+          "6002 NULL Holy Armor");
+    CHECK(f.p("${Spell[Test Echo].Trigger[1]} ${Spell[Test Echo].Trigger}") == "Minor Healing NULL");
+    CHECK(f.p("${Spell[Holy Armor].Trigger} ${Spell[Test Proc].AutoCast}") == "NULL 11");
+    CHECK(f.p("${Spell[Test Proc].Extra} ${Spell[Test Echo].Extra.Length}") == "a_pet_name 0");
+    CHECK(f.p("${Spell[Test Proc].ReagentID[1]} ${Spell[Test Proc].ReagentCount[1]} "
+              "${Spell[Test Proc].NoExpendReagentID[1]} ${Spell[Test Proc].ReagentID[5]}") == "13073 2 10000 NULL");
+    CHECK(f.p("${Spell[Test Bolt].SpellGroup} ${Spell[Test Bolt].SubSpellGroup}") == "900 0");
+}
+
+TEST_CASE("TLO: Spell.Stacks and StacksPet, with and without a tick count") {
+    Fixture f;
+    // Holy Armor is on the player (10 ticks left) and lands over itself.
+    CHECK(f.p("${Spell[Holy Armor].Stacks} ${Spell[Holy Armor].NewStacks}") == "TRUE TRUE");
+    CHECK(f.p("${Spell[Holy Armor].Stacks[-1]}") == "FALSE");
+    CHECK(f.p("${Spell[Holy Armor].Stacks[5]}") == "FALSE"); // 10 ticks left is not under 5
+    // No pet buffs: nothing blocks it.
+    CHECK(f.p("${Spell[Holy Armor].StacksPet} ${Spell[Holy Armor].StacksPet[3]}") == "TRUE TRUE");
+}
+
+TEST_CASE("TLO: FindBuff takes MacroQuest's buff search on the player and a spawn") {
+    Fixture f;
+    using A = net::GameConnectionTestAccess;
+    auto& sp = A::spells(*f.world.conn);
+    sp.buffs[0].caster_name = "Groupie";
+    sp.buffs[5].spell = 3002; // Test Slow: SPA 11 at 70, a decrease
+    sp.buffs[5].tics = 5;
+    sp.buffs[5].received_ms = net::GameConnection::now_ms();
+    CHECK(f.p("${Me.FindBuff[id 11]} ${Me.FindBuff[ID 717]}") == "Holy Armor Selo's Accelerando");
+    CHECK(f.p("${Me.FindBuff[name holy]}|${Me.FindBuff[name =holy]}|${Me.FindBuff[name =holy armor]}") ==
+          "Holy Armor|NULL|Holy Armor");
+    CHECK(f.p("${Me.FindBuff[name \"Selo's Accelerando\"]}") == "Selo's Accelerando");
+    // An SPA by number or MQ's name; detspa asks for a decrease of the effects that go either way.
+    CHECK(f.p("${Me.FindBuff[detspa 11]} ${Me.FindBuff[detspa haste]} ${Me.FindBuff[spa 11]}") ==
+          "Test Slow Test Slow NULL");
+    CHECK(f.p("${Me.FindBuff[detspa hp and spa mana and spa ultravision]}") == "NULL");
+    // Classes that can cast it (Holy Armor: clerics), the caster by name or spawn id.
+    CHECK(f.p("${Me.FindBuff[class clr and id 11]} ${Me.FindBuff[class Warrior and id 11]}") == "Holy Armor NULL");
+    CHECK(f.p("${Me.FindBuff[caster =groupie]} ${Me.FindBuff[caster 12]} ${Me.FindBuff[caster 999]}") ==
+          "Holy Armor Holy Armor NULL");
+    // and / or left to right, not, groups.
+    CHECK(f.p("${Me.FindBuff[(id 5 or id 717) and not caster bob]}") == "Selo's Accelerando");
+    CHECK(f.p("${Me.FindBuff[not (id 11)]}") == "NULL"); // the first slot that is not 11 is empty
+    // Text MQ cannot parse matches nothing; no search is NULL.
+    CHECK(f.p("${Me.FindBuff[id]} ${Me.FindBuff[holy]} ${Me.FindBuff[(id 11]} ${Me.FindBuff[id 11 and]}") ==
+          "NULL NULL NULL NULL");
+    CHECK(f.p("${Me.FindBuff}") == "NULL");
+    // A spawn's known buffs: the target's from OP_TargetBuffs.
+    game::BuffSlot b;
+    b.spell = 3002;
+    b.caster_id = 1;
+    b.caster_name = "Tester";
+    b.tics = 10;
+    b.received_ms = net::GameConnection::now_ms();
+    sp.target_buffs_entity = 10;
+    sp.target_buffs = {{0, b}};
+    CHECK(f.p("${Target.FindBuff[detspa 11]} ${Target.FindBuff[caster =tester]} ${Target.FindBuff[id 11]}") ==
+          "Test Slow Test Slow NULL");
+    CHECK(f.p("${Spawn[id 10].FindBuff[cat 0 and id 3002]}") == "Test Slow");
+}
+
+TEST_CASE("TLO: the methods that act run the command or action they stand for") {
+    Fixture f;
+    std::vector<std::string> lines;
+    std::vector<std::pair<std::string, std::int64_t>> acts;
+    // Without a runner they do nothing.
+    CHECK(f.p("${Me.Sit} ${Target.DoTarget} ${Me.Buff[1].Remove}") == "NULL NULL NULL");
+    f.ctx.run_command = [&](std::string_view line) {
+        lines.emplace_back(line);
+        return true;
+    };
+    f.ctx.act = [&](std::string_view action, std::int64_t arg) {
+        acts.emplace_back(std::string(action), arg);
+        return true;
+    };
+    CHECK(f.p("${Me.Stand} ${Me.Sit} ${Me.StopCast} ${Me.Dismount}") == "TRUE TRUE TRUE TRUE");
+    CHECK(f.p("${Spawn[id 12].DoTarget} ${Target.DoFace}") == "TRUE TRUE");
+    CHECK(lines == std::vector<std::string>{"/stand on", "/sit on", "/stopcast", "/dismount", "/target id 12",
+                                             "/face id 10"});
+    // The player's buff by its slot; an empty slot, or another spawn's buff, is NULL.
+    CHECK(f.p("${Me.Buff[Holy Armor].Remove} ${Me.Buff[2].Remove}") == "TRUE NULL");
+    REQUIRE(acts.size() == 1);
+    CHECK(acts[0] == std::pair<std::string, std::int64_t>{"remove_buff", 0});
+}
+
+TEST_CASE("TLO: MQ's buff shortcuts on the player and the target, by category, class and effect") {
+    Fixture f;
+    std::string text;
+    {
+        std::ifstream in(f.world.dir / "spells_us.txt");
+        text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    // A resist debuff only enchanters cast (class 14's level, column 104 + 13), a haste, a damage over time.
+    text += mq_test::spell_line({{0, "6101"}, {1, "Test Tash"}, {83, "0"}, {157, "81"}, {117, "20"}, {86, "254"}}) + "\n";
+    text += mq_test::spell_line({{0, "6102"}, {1, "Test Haste"}, {83, "1"}, {86, "11"}, {20, "130"}}) + "\n";
+    text += mq_test::spell_line({{0, "6103"}, {1, "Test DoT"}, {83, "0"}, {86, "0"}, {20, "-50"}}) + "\n";
+    auto table = std::make_shared<game::SpellTable>();
+    REQUIRE(table->parse(text) > 3);
+    f.world.conn->set_spell_table_for_test(table);
+    using A = net::GameConnectionTestAccess;
+    auto& sp = A::spells(*f.world.conn);
+    sp.buffs[6].spell = 6102;
+    sp.buffs[6].tics = 5;
+    sp.buffs[6].received_ms = net::GameConnection::now_ms();
+    CHECK(f.p("${Me.Hasted} ${Me.Beneficial} ${Me.Tashed} ${Me.Dotted}") == "Test Haste Holy Armor NULL NULL");
+    game::BuffSlot b;
+    b.tics = 10;
+    b.received_ms = net::GameConnection::now_ms();
+    sp.target_buffs_entity = 10;
+    b.spell = 6101;
+    sp.target_buffs = {{0, b}};
+    b.spell = 6103;
+    sp.target_buffs.push_back({1, b});
+    CHECK(f.p("${Target.Tashed} ${Target.Maloed} ${Target.Dotted} ${Target.Hasted} ${Target.Beneficial}") ==
+          "Test Tash NULL Test DoT NULL NULL");
+    CHECK(f.p("${Target.Tashed.Duration.TotalSeconds}") != "NULL");
+}
+
+TEST_CASE("TLO: spawn and player state members: positions, blocked buffs, leadership targets, xtarget roles") {
+    Fixture f;
+    using A = net::GameConnectionTestAccess;
+    CHECK(f.p("${Spawn[id 10].LocYXZ}|${Spawn[id 10].MQLoc}|${Spawn[id 10].EQLoc}") ==
+          "40.00, 30.00, 0.00|40.00, 30.00, 0.00|30.00, 40.00, 0.00");
+    A::world(*f.world.conn).spawns[10].player_state = 4;
+    CHECK(f.p("${Spawn[id 10].PlayerState} ${Me.PlayerState}") == "4 0");
+    A::blocked_buffs(*f.world.conn)[0] = {200, 0, 11};
+    A::blocked_buffs(*f.world.conn)[1] = {717};
+    CHECK(f.p("${Me.BlockedBuff[1]} ${Me.BlockedBuff[0]} ${Me.BlockedBuff[2]} ${Me.BlockedBuff[3]}") ==
+          "Minor Healing Minor Healing NULL Holy Armor");
+    CHECK(f.p("${Me.BlockedBuff[holy]} ${Me.BlockedBuff[x]} ${Me.BlockedBuff} ${Me.BlockedPetBuff[sel]}") ==
+          "Holy Armor NULL NULL Selo's Accelerando");
+    auto& l = A::leadership(*f.world.conn);
+    l.assist_targets = {10, 0, 11, 0};
+    l.group_marks = {11, 0, 0};
+    CHECK(f.p("${Me.GroupAssistTarget} ${Me.RaidAssistTarget[2]} ${Me.RaidAssistTarget[1]} ${Me.RaidAssistTarget}") ==
+          "a rat Fippy Darkpaw NULL NULL");
+    CHECK(f.p("${Me.GroupMarkNPC[1].ID} ${Me.GroupMarkNPC[4]} ${Me.RaidMarkNPC[1]}") == "11 NULL NULL");
+    auto& x = A::xtargets(*f.world.conn);
+    x.slots.resize(3);
+    x.slots[0] = {1, 0, 10, "a rat"};
+    x.slots[1] = {5, 0, 12, "Groupie"};
+    x.slots[2] = {99, 0, 11, "Fippy"};
+    CHECK(f.p("${Me.XTarget[1].TargetType}|${Me.XTarget[2].TargetType}|${Me.XTarget[3].TargetType}") ==
+          "Auto Hater|Group Tank|UNKNOWN");
+}
+
+TEST_CASE("TLO: an item's stats, 0 for a container as in MQ") {
+    Fixture f;
+    using A = net::GameConnectionTestAccess;
+    net::Item ring;
+    ring.name = "Test Ring";
+    ring.id = 7001;
+    ring.ac = 5;
+    ring.hp = -3;
+    ring.astr = 4;
+    ring.cr = 2;
+    ring.heroic_sta = 6;
+    ring.haste = 21;
+    ring.damage = 9;
+    ring.delay = 30;
+    ring.size = 1;
+    ring.favor = 40;
+    ring.quest_item = 1;
+    A::inventory(*f.world.conn).put(net::ItemSlot::possessions(net::kSlotGeneral1 + 2), ring);
+    CHECK(f.p("${FindItem[=Test Ring].AC} ${FindItem[=Test Ring].HP} ${FindItem[=Test Ring].STR} "
+              "${FindItem[=Test Ring].svCold} ${FindItem[=Test Ring].HeroicSTA} ${FindItem[=Test Ring].Haste}") ==
+          "5 -3 4 2 6 21");
+    CHECK(f.p("${FindItem[=Test Ring].Damage} ${FindItem[=Test Ring].ItemDelay} ${FindItem[=Test Ring].Size} "
+              "${FindItem[=Test Ring].Tribute} ${FindItem[=Test Ring].Quest} ${FindItem[=Test Ring].Attuneable}") ==
+          "9 30 1 40 TRUE FALSE");
+    // A container's stats are 0 (MQ reads them only for a common item).
+    CHECK(f.p("${FindItem[=Small Bag].AC} ${FindItem[=Small Bag].Size}") == "0 0");
+}
+
+TEST_CASE("Buff search: MQ's SPA and category names, and the lexer's tokens") {
+    CHECK(mq::spa_from_name("hp") == 0);
+    CHECK(mq::spa_from_name("ULTRAVISION") == 66);
+    CHECK(mq::spa_from_name("Mana") == 15);
+    CHECK(mq::spa_from_name("nothing") == -1);
+    CHECK(mq::spell_category_from_name("serpent's spine") == 134);
+    CHECK(mq::spell_category_from_name("Armor Class") > 0);
+    CHECK(mq::spell_category_from_name("armor_class") == 0);
+    mq::BuffSearchEnv env;
+    game::SpellData s;
+    s.id = 7;
+    s.name = "Spirit of Wolf";
+    s.effect.fill(254);
+    s.effect[0] = 3; // movement
+    s.base[0] = 40;
+    const mq::BuffFacts facts{7, &s, "Bob"};
+    std::string error;
+    CHECK(mq::parse_buff_search("spa movement_rate", env)(facts));
+    CHECK_FALSE(mq::parse_buff_search("detspa 3", env)(facts));
+    CHECK(mq::parse_buff_search("name 'spirit of wolf' and caster bob", env)(facts));
+    CHECK(mq::parse_buff_search("NOT id 8 AND (id 7 OR id 9)", env)(facts));
+    CHECK_FALSE(mq::parse_buff_search("id 7 or", env, &error)(facts));
+    CHECK(error == "Parse error: dangling keyword.");
 }

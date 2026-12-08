@@ -1964,6 +1964,8 @@ public:
     // For the MQ TLOs (mq/tlo_game.cpp), with the stats port of with_character:
     // a spell's duration in ticks at the player's level (SpellDuration; the record's cap without a profile);
     std::int32_t spell_duration_ticks(const game::SpellData& s) const;
+    // a skill with the player's modifiers (GetAdjustedSkill: items, spells, AAs), for Me.Skill;
+    std::int32_t adjusted_skill_value(std::uint32_t skill) const;
     // the range focus on a spell (GetFocusRangeModifier), added to its range for Spell.MyRange;
     std::int32_t spell_range_focus(const game::SpellData& s) const;
     // FindAffectSlot's slot for the spell on the player (game::buff_landing_slot): over the player's buffs, or with

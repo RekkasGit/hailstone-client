@@ -99,6 +99,7 @@ struct GameConnectionTestAccess {
         return {c.evolving_cache_.builds, c.evolving_cache_.checks};
     }
     static game::XTargetState& xtargets(GameConnection& c) { return c.xtargets_; }
+    static std::array<std::vector<std::int32_t>, 2>& blocked_buffs(GameConnection& c) { return c.blocked_buffs_; }
     static GameConnection::Aggro& aggro(GameConnection& c) { return c.aggro_; }
     static Coins& coins(GameConnection& c) { return c.coins_; }
     static std::optional<PlayerProfile>& profile(GameConnection& c) { return touch(c, c.profile_); }

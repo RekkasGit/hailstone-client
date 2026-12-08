@@ -443,6 +443,12 @@ std::int32_t GameConnection::spell_duration_ticks(const game::SpellData& s) cons
     return ticks;
 }
 
+std::int32_t GameConnection::adjusted_skill_value(std::uint32_t skill) const {
+    std::int32_t value = 0;
+    with_cached_character(false, [&](game::mechanics::Character& ch) { value = ch.adjusted_skill(skill); });
+    return value;
+}
+
 std::int32_t GameConnection::spell_range_focus(const game::SpellData& s) const {
     std::int32_t mod = 0;
     with_cached_character(false, [&](game::mechanics::Character& ch) { mod = ch.focus_range_modifier(s); });

@@ -703,7 +703,22 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 
 Measured against MacroQuest's emulator branch (`src/main/datatypes/`, `MQDataAPI.cpp`) for the RoF2 build: its member lists per type against `mq/tlo.cpp` and `mq/tlo_game.cpp`. Each item follows MQ's member names and NULL rules, with unit tests; check MQ's getter before guessing a value, and add a row to docs/unknowns.md where it cannot be confirmed.
 
-Not wanted: what MQ's RoF2 build leaves out (`AdvLoot`, the keyring TLOs `Mount` / `Illusion` / `Familiar` / `TeleportationItem` / `ActivatedItem` / `EquipmentItem`, `TradeskillDepot`), members it answers NULL for in that build (leadership experience pieces, personas, subscription, most post-RoF2 alt currencies), and MQ's own internals (`AutoLogin`, `FrameLimiter`, `MacroQuest.Parser` / `MQ2DataError` / `SyntaxError`).
+Not wanted: what MQ's RoF2 build leaves out (`AdvLoot`, the keyring TLOs `Mount` / `Illusion` / `Familiar` / `TeleportationItem` / `ActivatedItem` / `EquipmentItem`, `TradeskillDepot`), members it answers NULL for in that build (leadership experience pieces, personas, subscription, most post-RoF2 alt currencies), and MQ's own internals (`MacroQuest.Parser` / `MQ2DataError` / `SyntaxError`).
+
+Not ported, by decision:
+- The macro engine's TLOs: `Macro`, `Defined`, `SubDefined`, `Alias`, `Type` (and MQ's `timer` type with them).
+- `AutoLogin` and `FrameLimiter`.
+- Probably not, unless a script gives a good reason: `Alert` (`alert`, `alertlist`), `LastSpawn`, `NamingSpawn`.
+
+**First, in this order** (what rgmercs, a large MQ Lua script, reads and Hailstone lacks; calls / files in its tree):
+1. [x] `MacroQuest.BuildName` (`Emu`), the `Lua` TLO (`Script[name]`, `Dir`; no process ids or kept return values), `Nav` (MQ2Nav registers both names). Unit tests only.
+2. [x] Spell ranks and effects: `Rank`, `RankName`, `BaseName`, `Trigger`, `AutoCast`, `Stacks` / `NewStacks` / `StacksPet`, `HasSPA`, `NumEffects`, `Attrib`, `Base2`, `Max`, `Calc`, `Extra`, the reagents, `SpellGroup`. Unit tests only.
+3. [x] `FindBuff` on `Me`, `Target`, `Pet` and spawns, with MQ's buff search (`mq/buff_search.h`). Unit tests only.
+4. [x] Actions: `auratype.Remove`, `buff.Remove`, `Me.Stand` / `Sit` / `StopCast` / `Dismount`, `Spawn.DoTarget` / `DoFace`. Unit tests with a stand-in runner; not tried in game.
+5. [ ] State. Done (unit tests only): `LocYXZ` / `MQLoc` / `EQLoc`, `PlayerState`, `Me.BlockedBuff` / `BlockedPetBuff`, `AbilityTimerTotal`, `GroupAssistTarget` / `RaidAssistTarget` / `GroupMarkNPC` / `RaidMarkNPC`, `xtarget.TargetType`, and the buff shortcuts (`Tashed`, `Maloed`, `Hasted`, `Beneficial`, `Aego`, `Clarity`, `Dotted`, ...) on `Me` and `Target`. Left: `Hovering`, `HeadWet`, `AARank`, `Animation`, `FloorZ`, `CanEngage`, `Fleeing` (their data is not decoded, or MQ's test is not read yet); `Me.SpellInCooldown`, `Haste`, `Zoning` (MQ's read has a side effect), `CanMount`, `HaveExpansion` (MQ's name table), `SpellRankCap`, `BardSongPlaying`; `raid.MainAssist`, `Target.AggroHolder`; the `window` members; `Me.Fellowship.Campfire`. `Me.XTarget[n]` is NULL for an empty slot, where MQ gives an xtarget, so its `TargetType` cannot be read there.
+6. [ ] `Me.Skill` done (GetAdjustedSkill; unit tests only). Left: `SkillBase` and `SkillCap` (which of the client's functions MQ's `GetBaseSkill` and `GetPcSkillLimit` are in RoF2 is not settled), the `Skill` TLO, `CursorAttachment`, then the rest of the `item` members below (the common stats, `Damage`, `ItemDelay`, `Size`, `Tribute` and a few flags are done; unit tests only).
+
+The lists below hold the rest; a member done above is done there too.
 
 **Small, self-contained members:**
 - [ ] `xtarget.TargetType` (the slot's kind: auto hater, target of target, group member ...).
@@ -734,15 +749,14 @@ Not wanted: what MQ's RoF2 build leaves out (`AdvLoot`, the keyring TLOs `Mount`
 - [ ] **`everquest`:** `LastTell`, `LastCommand`, `MouseX`, `MouseY`, `LastMouseOver`, `LClickedObject`, the `Viewport*` members, `ScreenMode`, `Path`, `LoginName`, `CurrentUI`, `IsDefaultUILoaded`, `ChatChannel`/`ChatChannels`, `ConnectionStrength`, `CharSelectList` (MQ's `charselectlist`), `ValidLoc`, `Running`, `WinTitle`, `PID`, `MaxFPS`, `MaxBGFPS`.
 
 **Missing TLOs and their types:**
-- [ ] `Switch` and `SwitchTarget` (the `DoorTarget` type, by search or the targeted door), `SelectedItem`, `LastSpawn`, `NamingSpawn`.
+- [ ] `Switch` and `SwitchTarget` (the `DoorTarget` type, by search or the targeted door), `SelectedItem`.
 - [ ] `Ground`, `ItemTarget`, `GroundItemCount` and MQ's `ground` type (ground items by search, `DoTarget`, `Grab`, `DoFace`, `Next`/`Prev`).
 - [ ] `Skill` (MQ's `skill` type: `ID`, `Name`, `ReuseTime`, `MinLevel`, `SkillCap`, `Activated`, `Auto`, `AltTimer`).
 - [ ] `Task` (`task`, `taskobjective`, `taskmember`), from the quest journal's state.
 - [ ] `DynamicZone` (`dynamiczone`, `dzmember`, `dztimer`), from the expedition state.
 - [ ] `Me.Fellowship` (`fellowship`, `fellowshipmember`), from the fellowship roster.
 - [ ] `Friends`, `Social` (the social buttons), `Menu`, `CursorAttachment`, `Inventory` (`Inventory.Bank`: MQ's `bank` type), `PointMerchant` (`pointmerchantitem`), `Achievement` (the four achievement types).
-- [ ] `Defined`, `SubDefined`, `Macro`, `Alias`, `Ini` (MQ's `iniadv` types), `Type`, MQ's `timer` type: they belong with a macro engine, if one comes.
-- [ ] `Alert` (`alert`, `alertlist`), with MacroQuest's alert lists above.
+- [ ] **Undecided: `Ini`** (MQ's `iniadv` types). Only with sandbox limits: reads held to the caller's own `scripts/config/<name>/` folder (as `mq.pickle` and lsqlite3 are), no paths outside it, and a size limit. Decide whether that is still worth having before starting.
 
 ## 3. UI
 

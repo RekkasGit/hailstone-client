@@ -116,11 +116,12 @@ manifest's `caps` (docs/addons.md).
 | `GameTime` | | `gametime` | Norrath's time of day; NULL before the server sent it |
 | `Heading` | degrees | `heading` | a heading made from a number (wrapped to 0..360) |
 | `LineOfSight` | `y,x,z:y,x,z` | bool | line of sight between two points through the zone's collision (below) |
-| `Navigation` | | `navigation` | the client's navigation (docs/navigation.md) |
+| `Navigation`, `Nav` | | `navigation` | the client's navigation (docs/navigation.md); MQ2Nav registers both names |
 | `Stick` | | `stick` | `/stick`'s state (docs/navigation.md) |
 | `MoveTo` | | `moveto` | `/moveto`'s state (docs/navigation.md) |
 | `MoveUtils` | | `moveutils` | whether a `/moveto` or `/stick` walk is stuck (docs/navigation.md) |
 | `AdvPath` | | `advpath` | `/afollow`'s state (docs/navigation.md) |
+| `Lua` | | `lua` | the client's Lua scripts (MQ2Lua's TLO): `Script[name]` a script the client holds (`Name`, `Status` `RUNNING` / `PAUSED` / `EXITED` / `ERROR`, `Arguments` comma-joined, `ReturnCount` 0), `Dir` / `Dir[lua]` and `Dir[modules]` the folders. Scripts have no process ids and an ended script is not kept for its return values, so `Script[pid]`, a bare `Script`, `PID`, `PIDs`, `StartTime`, `EndTime` and `Return` are NULL |
 | `Int` | number | int | the number cut toward zero; NULL for NaN, infinity or a number beyond 64 bits |
 | `Float` | number | float | the number |
 | `Bool` | text | bool | false for empty, `false`, `null` or `0`; true otherwise |
@@ -157,6 +158,10 @@ the clean name.
 | `Gender` | string | `male`, `female` or `neuter` |
 | `Type` | string | `PC`, `NPC`, `Pet`, `Mercenary` or `Corpse` |
 | `Deity`, `BodyType` | int | the body type is the spawn record's first property (11: untargetable) |
+| `LocYXZ`, `MQLoc` / `EQLoc` | string | the position as `y, x, z` / `x, y, z`, two decimals |
+| `PlayerState` | int | the spawn's player state bits |
+| `FindBuff[search]` | `buff` | the first of its known buffs the [buff search](#buff-searches) matches (MQ gives a cachedbuff) |
+| `DoTarget`, `DoFace` | bool | methods: run `/target id N`, `/face id N` |
 | `Guild` | string | the guild's name from the server's guild list; NULL for no guild and for a guild the client has no name for |
 | `PctHPs` | int | health percent |
 | `CurrentHPs`, `MaxHPs` | int | for others the server sends only a percent, so these are the percent and 100 (`Me` has real values) |
@@ -279,6 +284,13 @@ character's name.
 | `CombatAbility[n]` | `spell` | the player's nth combat ability |
 | `CombatAbility[name]` | int | that combat ability's number |
 | `AbilityTimer`, `CombatAbilityTimer`, `AltAbilityTimer` | `timestamp` | time left before it is ready |
+| `AbilityTimerTotal[skill]` | `timestamp` | the skill's whole reuse time; 0 for no such ability |
+| `Skill[n\|name]` | int | the skill with the player's modifiers (GetAdjustedSkill); 0 for one the profile holds at 0; n is 1-based, a name the game's (eqstr) |
+| `FindBuff[search]` | `buff` | the player's first buff slot the [buff search](#buff-searches) matches (empty slots included, as MQ's) |
+| `BlockedBuff[n\|name]`, `BlockedPetBuff[...]` | `spell` | the blocked buff list's nth spell (1-based; below 1 is the first), or the first whose name starts with the text |
+| `GroupAssistTarget`, `RaidAssistTarget[1..3]`, `GroupMarkNPC[1..3]`, `RaidMarkNPC[1..3]` | `spawn` | the main assists' targets and the marked NPCs |
+| `Stand`, `Sit`, `StopCast`, `Dismount` | bool | methods: run `/stand on`, `/sit on`, `/stopcast`, `/dismount` as the script's own commands (their permissions apply) |
+| `Crippled`, `Maloed`, `Tashed`, `Hasted`, `Beneficial`, `DSed`, `RevDSed`, `Aego`, `Skin`, `Focus`, `Regen`, `Symbol`, `Clarity`, `Pred`, `Strength`, `Brells`, `SV`, `SE`, `HybridHP`, `Growth`, `Shining`, `Dotted` | `buff` | the player's first buff that is one (MQ's tests by category, subcategory, class and effect); NULL with none |
 
 "Ready" means only that the reuse timer has run out. Checking endurance and mana is up to the script. Ability names
 are matched as the Ability Book shows them.
@@ -299,6 +311,7 @@ A buff slot. It has every `spell` member (the buff's spell), and these. Its plai
 | `Counters`, `HitCount` | int | the hits or counters left |
 | `Mod` | float | the modifier |
 | `Duration`, `Dur` | `timestamp` | time left; NULL for a permanent buff |
+| `Remove` | bool | method: clicks off one of the player's own buffs (the 'actions' permission); NULL for a target's or pet's buff |
 
 `Spawn.BuffDuration` and `MyBuffDuration` are NULL for a permanent buff as well.
 
@@ -334,6 +347,19 @@ The value of `Spell[...]`, `Me.Gem[n]`, `Me.Casting` and the like. Its plain val
 | `Beneficial` | bool | |
 | `ResistType` | string | `Magic`, `Fire`, `Cold`, `Poison`, `Disease`, `Chromatic`, `Prismatic`, `Physical`, `Corruption` or `Unresistable` |
 | `ResistAdj`, `Skill`, `SpellIcon`, `GemIcon`, `Category` | int | raw spell file values |
+| `SpellGroup`, `SubSpellGroup` | int | raw spell file values |
+| `Rank` | int | the record's rank (its 1 / 5 / 10 read as 1 / 2 / 3), else the rank the name ends in (` II` .. ` XXX`, `.II`, `.III`); 0 for none |
+| `BaseName` | string | the name without its rank, cut three characters before its last `.` when the rank is above 1 (MQ's TruncateSpellRankName) |
+| `RankName` | `spell` | the rank of this spell the player has: an AA whose name starts with it and casts a spell of its group, category and subcategory; a combat ability the window lists of its group whose name starts with it; the spell book's (this spell, or its non-zero group with a name starting with it); else this spell. An AA's rank is the one the `AltAbility` TLO takes |
+| `NumEffects` | int | 12 |
+| `HasSPA[n]` | bool | it has that effect in a slot; NULL without a number |
+| `Attrib[n]`, `Base2[n]`, `Max[n]`, `Calc[n]` | int | effect slot n's effect, second base, maximum and formula (1..12; 0 past them; NULL without one or below 1) |
+| `Trigger[n]` | `spell` | the spell slot n triggers (SPA 469 / 470: the highest rank of that spell group in the book; 374 / 340: that spell); with no trigger effect or no slot, its `AutoCast` spell; NULL when neither |
+| `AutoCast` | int | the spell it casts on itself after landing (the record's recourse link) |
+| `Extra` | string | the record's third text field (a summoned pet's or a teleport zone's name) |
+| `ReagentID[n]`, `ReagentCount[n]`, `NoExpendReagentID[n]` | int | its reagents, 1..4 |
+| `Stacks[ticks]`, `NewStacks[ticks]` | bool | it would land on the player; with a number, only over a buff with fewer ticks left (and never for a spell without a duration) |
+| `StacksPet[ticks]` | bool | none of the pet's buffs blocks it, a blocking buff counting only when its duration is permanent or, with a number, it has more ticks left; TRUE without a pet |
 
 The stacking and stats reads (`WillLand`, `StacksWith`, `StacksTarget`, `WillLandPet`, `Duration`, `MyRange`, and `Me.SpellShieldBonus` / `SpellDamageBonus`) work out the player's character once and share it until the client's state may have changed: the next frame, a packet the client sends, or a buff it drops itself. A script that asks them over each of a target's buffs in one frame pays for one build.
 
@@ -373,6 +399,9 @@ An item in a slot. Its plain value is the item's name.
 | `ItemLink` | string | its item link's text; `ItemLink[CLICKABLE]` with the link marks, for a chat line |
 | `Augs` | int | its visible augment sockets |
 | `AugSlot[n]` | `augtype` | augment socket n (1..6) of a common item |
+| `AC`, `HP`, `Mana`, `Endurance`, `STR` .. `WIS`, `svCold` .. `svCorruption`, `HPRegen`, `ManaRegen`, `EnduranceRegen`, `Attack`, `Haste`, `Range`, `AugType`, `AugRestrictions`, `Purity`, `HeroicSTR` .. `HeroicCHA`, `HealAmount`, `SpellDamage`, `Clairvoyance` | int | the item's own stats (augments not added); 0 for a container or a book, as MQ's |
+| `Damage`, `ItemDelay`, `Size`, `Tribute` | int | |
+| `Attuneable` (`Attunable`), `Quest`, `Collectible`, `NoDestroy` | bool | |
 
 ### group and groupmember
 
@@ -478,6 +507,8 @@ name.
 | `target.PctAggro`, `target.SecondaryPctAggro` | int | the aggro meter's percentages for the player and for the secondary |
 | `target.SecondaryAggroPlayer` | `spawn` | the secondary: the next on the hate list when the player has aggro, else the one that has it |
 | `xtarget.PctAggro` | int | the player's aggro percentage on that slot's spawn |
+| `xtarget.TargetType` | string | the slot's role (`Auto Hater`, `Group Tank`, ...; `UNKNOWN` past them) |
+| `target.Crippled` .. `target.Dotted` | `buff` | the shortcuts `character` has, over the target's known buffs (`Shining` without the melee guard effect, as MQ's) |
 
 ### altability
 
@@ -517,7 +548,7 @@ An AA the player owns. Its plain value is its ability (group) id.
 | `gametime` | `hh:mm` | `Hour`, `Minute`, `Day`, `Month`, `Year`, `Night`, `Time24` |
 | `navigation` | `Active` | `Active`, `Paused`, `MeshLoaded`, `MeshComplete`, `TilesBuilt`, `TilesTotal`, `Destination`, `Remaining`, `PathExists[dest]`, `PathLength[dest]` (-1 for no path), `Velocity` (the player's speed, units a second); docs/navigation.md "The Navigation TLO" |
 | `stick` | `ON` or `OFF` | `Active`, `Status` (`ON`, `PAUSED` or `OFF`), `Distance`, `StickTarget` (spawn id, 0 none), `StickTargetName`, `Stopped` (within the stick's distance), `Behind` (and at the spawn's back); docs/navigation.md |
-| `auratype` | its name | `ID` (its number, 1-based), `Name`, `SpawnID` (the aura's spawn), `Find[text]` (where the text first appears in the name, 1-based, any case). MacroQuest's `Remove` method is not supported: `/removeaura <name>` removes one |
+| `auratype` | its name | `ID` (its number, 1-based), `Name`, `SpawnID` (the aura's spawn), `Find[text]` (where the text first appears in the name, 1-based, any case). `Remove` (a method: removes that aura; the 'actions' permission) |
 | `bandolier` | its name | `Active` (each of its four items is the one worn in its slot, an empty one an empty slot), `Index` (1..20), `Name`, `Item[1..4]` (primary, secondary, range, ammo; clamped). A set without a name is NULL to every member. To switch sets: `/bandolier activate <name>` |
 | `bandolieritem` | its name | `ID`, `IconID`, `Name` |
 | `advpath` | `TRUE` | `Active`, `State` (1 following, 0 not), `Status` (0 off, 1 on, 2 paused), `Following`, `Paused`, `WaitingWarp`, `Waypoints`, `Length`, `Monitor` (spawn), `Playing` and `Recording` (FALSE); docs/navigation.md |
@@ -588,6 +619,18 @@ Every number, string and boolean has these members, as in MQ.
 | `float` | `Int` (cut toward zero; NULL for NaN, infinity or beyond 64 bits), `Deci`, `Centi`, `Milli` (1, 2 or 3 decimals, as text), `Precision[n]` (n decimals, 0..12), `Raw` (the 32-bit float's bits), `Prettify[n]` (thousands grouped, 2 decimals by default; MQ groups the value's bits instead) |
 | `string` | `Length`, `Upper`, `Lower`, `Left[n]`, `Right[n]` (a negative n counts from the other end), `Mid[start,n]` (1-based), `Find[text]` (1-based, case-insensitive; NULL when absent), `Equal[text]`, `NotEqual[text]` (case-insensitive), `EqualCS[text]`, `NotEqualCS[text]`, `Compare[text]`, `CompareCS[text]` (-1, 0 or 1), `Arg[n,sep]` (the nth word, `sep` a space by default), `Token[n,sep]` (like `Arg`, but empty fields count), `Count[c]` (occurrences of character c), `Replace[search,replacement]` (case sensitive), `StripLinks` |
 | `bool` | none |
+
+## Buff searches
+
+`FindBuff[...]` on `Me`, a spawn, `Target` and `Pet` takes MacroQuest's buff search (src/mq/buff_search.h):
+
+- terms: `spa N|NAME` (the effect; for HP, mana, movement, haste and damage shields an increase), `detspa N|NAME` (a
+  decrease), `cat N|NAME`, `subcat N|NAME`, `class N|NAME` (a class that can cast it), `id N`, `name [=]TEXT`,
+  `caster [=]NAME|SPAWNID`. SPA names are MQ's (`HP`, `MANA`, `ULTRAVISION`, `MOVEMENT_RATE`, ...), category names its
+  words (`Armor Class`); any case. `=` asks for the whole name.
+- `and`, `or` (left to right, no precedence), `not` before a term, `( )` groups; quotes keep words together.
+- Text that does not parse matches nothing (MQ prints the parse error; Hailstone does not).
+- `Pet.FindBuff` looks, as MQ's does, at the player's own buffs with the casters the pet window shows.
 
 ## Spawn searches
 
