@@ -349,18 +349,11 @@ void GameConnection::real_estate_tick() {
 }
 
 void GameConnection::reset_real_estate_for_zone() {
-    // The records, catalog, areas and placed objects come again on arrival (the bring-up order); the character's
-    // owned lists are the profile's and stay. Where the original resets its manager (0x5b1cf0's callers) is not
-    // traced (docs/unknowns.md).
-    auto lists = std::array{real_estate_.owned(game::RealEstateManager::OwnedList::A),
-                            real_estate_.owned(game::RealEstateManager::OwnedList::B),
-                            real_estate_.owned(game::RealEstateManager::OwnedList::C)};
-    real_estate_.reset();
+    // The manager keeps what the original keeps across a zone (RealEstateManager::reset_for_zone); the windows'
+    // state, the placement and the placed NPC marks are this client's and are dropped.
+    real_estate_.reset_for_zone();
     placement_.stop();
     re_npc_items_.clear();
-    real_estate_.set_owned(game::RealEstateManager::OwnedList::A, lists[0]);
-    real_estate_.set_owned(game::RealEstateManager::OwnedList::B, lists[1]);
-    real_estate_.set_owned(game::RealEstateManager::OwnedList::C, lists[2]);
     re_ui_ = RealEstateUi{};
 }
 

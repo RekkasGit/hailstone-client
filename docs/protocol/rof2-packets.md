@@ -1784,6 +1784,11 @@ Occupancy, once a second (`RealEstateManagerClient_Process`):
 
 Buy, sell and transfer checks print the original's refusals before sending; the server decides.
 
+A zone change (ProcessGame @0x541016 → 0x5aff20) resets the root to none and its type to 10 and empties the item
+summaries (map B, 0x5ae880). The records, access tables, catalog, costs and owned-estate lists stay; the server's
+arrival volley replaces them. Placed objects go with the zone (`CEverQuest_ClearZoneWorldState` @0x4939b0). 0x5b1cf0,
+which clears more, has no callers.
+
 Where the client's code corrects the headers:
 - Escrow is one serialized object in both directions, not a fixed struct.
 - The server's escrow reply sets the *cursor's* coin, not the purse.

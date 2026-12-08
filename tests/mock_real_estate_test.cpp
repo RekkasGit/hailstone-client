@@ -546,6 +546,35 @@ TEST_CASE("mock server: real estate arrives, occupancy follows the plot's area, 
     REQUIRE(rig.until([&] { return conn.real_estate().placed(2, 9) == nullptr; }));
 }
 
+TEST_CASE("mock server: a zone change keeps the records and forgets the root and the item rows") {
+    Rig rig;
+    auto& conn = rig.conn;
+    auto& server = rig.server;
+    REQUIRE(rig.to_zone());
+    ReCatalog catalog;
+    catalog.definitions = {def(10, ReType::Neighborhood), def(20, ReType::Plot, 7)};
+    server.zone.send_reliable(encode(catalog));
+    server.zone.send_reliable(encode_re_record(kOpReRecord, rec(2, 1, 20)));
+    server.zone.send_reliable(encode_re_record(kOpReSetCurrent, rec(1, game::kReNone, 10, {2})));
+    ReItemList list;
+    list.re = 2;
+    list.name = "Lot 2";
+    server.zone.send_reliable(encode(kOpReItemSummary, list));
+    REQUIRE(rig.until([&] { return conn.real_estate().occupancy().root == 1 && conn.real_estate().summary(2); }));
+    conn.set_real_estate_window(GameConnection::ReWindow::Items, true);
+
+    // ProcessGame @0x541016 -> 0x5aff20: the root and its type, and map B; the records and catalog stay.
+    server.request_zone_change(1, 20, 10, 3);
+    REQUIRE(rig.until([&] { return conn.state() == ConnectionState::ZoneConnecting; }));
+    CHECK(conn.real_estate().occupancy().root == game::kReNone);
+    CHECK(conn.real_estate().occupancy().root_type == ReType::Unknown);
+    CHECK(conn.real_estate().summaries().empty());
+    CHECK(conn.real_estate().record(1) != nullptr);
+    CHECK(conn.real_estate().record(2) != nullptr);
+    CHECK(conn.real_estate().definition(20) != nullptr);
+    CHECK_FALSE(conn.real_estate_ui().items_open);
+}
+
 TEST_CASE("mock server: a purchase check on a plot whose parents form a cycle ends") {
     // Plot 5 under house 6 under plot 5: neither a guild plot nor a neighborhood, so both walks up used to loop.
     Rig rig;

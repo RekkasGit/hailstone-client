@@ -1589,9 +1589,9 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   counters, the cost leaf's `sub`, and the record's f18, f28, f34 and f40, which Hailstone keeps but does not read.
 - **Area test.** `server` The original uses the player's position at PlayerZoneClient +0x284. Hailstone tests the
   server-axis position (x, y, z); the axis order of +0x284 is not confirmed.
-- **Zone change reset.** `server` Where the original resets its manager on a zone change is not traced (0x5b1cf0 has no
-  function in the DB). Hailstone forgets everything but the owned-estate lists at each zone change and relies on the
-  server's arrival volley.
+- **Areas across a zone change.** `server` The original's only `AreaManager::Clear` call is in the 0x49df handler, so
+  it may keep the last zone's areas until new ones arrive. Hailstone drops them at the zone change, which is safe (the
+  root is reset with them, so no stale area can match). Settle: a trace of the area manager's teardown between zones.
 - **RealEstate_CanPurchasePlot's bypass** `server` (the PC's vt+0x90, 0x5ad900) is read as the GM flag. Its
   feature-restriction-10 refusal for guild plots (0x5b5b90, a line built by 0x7dbc50) is not built; the server refuses
   such accounts instead.
