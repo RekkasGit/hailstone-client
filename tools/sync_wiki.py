@@ -102,6 +102,7 @@ PAGES = [
         ("docs/hardening.md", "Parser-Hardening"),
         ("docs/static-analysis.md", "Static-Analysis"),
         ("docs/wiki.md", "Wiki"),
+        ("docs/research/animation-packs.md", "Research-Animation-Packs"),
         ("docs/research/external-resources.md", "Research-External-Resources"),
         ("docs/research/device-loss.md", "Research-Device-Loss"),
         ("docs/research/m2-characters.md", "Research-M2-Characters"),

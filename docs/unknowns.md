@@ -1205,6 +1205,13 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - Unknown: how the original's ActorAnimation finds a borrowed track by name across the loaded WLDs, and whether it
     would lend the classic ELF's few shared bones. The "most bones" threshold is this client's.
   - Settle: tracing that lookup, or watching a Luclin human throw in the original.
+- **A Luclin model whose donor's Luclin model is off.** `trace` (docs/research/animation-packs.md).
+  - Now: only the Luclin archives eqclient.ini turns on load. With `UseLuclinDarkElfMale=TRUE` and
+    `UseLuclinWoodElfMale=FALSE`, the Luclin dark elf male finds no clips from its donor (the Luclin ELM): 28
+    one-frame clips, and a T-pose (seen 2026-12-07 with a Project Lazarus eqclient.ini). DAF, HIF and HAF the same.
+  - Unknown: whether `ConfigureLuclinModels` loads a donor's `global<code>_chr` anyway, or the original shows the same
+    T-pose.
+  - Settle: `ConfigureLuclinModels` traced, or the original seen with that eqclient.ini.
 - **Race 127's IVM** `player` (the enchanter pet, docs/formats/characters.md).
   - Now: a world click takes it through the spawn-size sphere a spawn without a model gets. In the nameplate depth test
     only its posed held items hide a plate.
