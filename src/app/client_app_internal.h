@@ -90,6 +90,8 @@
 #include "core/server_profile.h"
 #include "core/wipe.h"
 #include "app/nameplate_layer.h"
+#include "app/nameplate_manager_render.h"
+#include "app/nameplate_manager_personal.h"
 #include "app/nameplate_input.h"
 #include "app/spawn_pick.h"
 #include "game/nameplate_overlap.h"
@@ -1536,8 +1538,11 @@ private:
     void update_game_camera(const glm::vec3& feet);
     // unk_EQCamera_SetPosition's sweep for the cameras 1..6 (game/cameras.h).
     game::CameraSweep camera_sweep() const;
+    const game::Spawn* view_actor() const;
+    std::uint8_t view_actor_posture(const game::Spawn& actor) const;
     // The view actor's eye. The rendered first-person view follows the actor's crouch.
     glm::vec3 eye_position(bool first_person_view = false) const;
+    std::optional<glm::vec3> first_person_sit_position(float dt);
     void draw_ui(float fps, const AbilityView& ability);
     bool update_in_game_ui(AbilityView& ability);
     // The listener's place, environment and room (audio/listener.h) and the global music selections
@@ -1922,6 +1927,9 @@ private:
     // Declared after vk_, so it is destroyed before the Vulkan device it holds objects of: draw_nameplates makes it at its
     // first use.
     std::unique_ptr<NameplateLayer> plate_layer_; // draw_nameplates, made at its first use
+    nameplates::Renderer native_nameplates_;
+    std::weak_ptr<void> native_nameplate_registry_;
+    game::NameplateCanvasOwner native_nameplate_owner_ = 0;
     ChatBubbleFeed chat_bubbles_;
     ChatBubbleRenderer chat_bubble_renderer_;
     struct ChatBubbleSight {
@@ -1944,12 +1952,17 @@ private:
         std::uint32_t id = 0;
         NameplateText plate;
         glm::vec3 head{0.0f};
+        float distance = 0;
         std::uint64_t canvas_owner = 0;
     };
     std::vector<PlateEntry> plates_;
     std::size_t plate_count_ = 0;
     std::string plate_market_prefix_; // draw_nameplates: a player's market words, its storage kept from plate to plate
     std::vector<game::PlateBox> plate_boxes_;
+    std::vector<std::size_t> plate_box_entries_;
+    game::NameplateCanvasFrame plate_canvas_frame_;
+    std::vector<std::size_t> plate_canvas_order_, plate_canvas_entries_;
+    std::vector<game::NameplateCanvasSubmission> plate_canvas_submissions_;
     std::vector<float> plate_alpha_;
     std::vector<std::size_t> plate_order_;
     std::vector<NameplateHit> plate_hits_; // actual draw order, from the most recent displayed frame only
@@ -2058,6 +2071,8 @@ private:
     bool addons_view_built_ = false;
     std::uint32_t addons_changes_ = 0;
     std::string addons_view_key_;
+    std::set<std::string> addons_pending_notices_;
+    std::set<std::string> addons_dismissed_notices_;
     std::vector<ServerAddon> server_addons_;
     std::vector<ManualAddon> manual_addons_;
     plugin::Rules addons_rules_;
@@ -2608,6 +2623,7 @@ private:
     float drunk_fov_offset_ = 0.0f; // on top of camera_.fov_units (game::drunkenness_fov_offset)
     std::optional<int> unconscious_camera_;
     std::array<game::GameCamera, 6> cameras_;
+    game::SitCameraAnimation sit_camera_animation_;
     // The isometric camera (game/iso_camera.h): its state, its settings (hailstone.ini camera.iso_*), the field of
     // view the other cameras use while it has its own, and this frame's distance from the player (the view and the
     // shadow cascades are measured from the player with it).

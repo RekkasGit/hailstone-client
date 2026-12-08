@@ -503,6 +503,7 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 - [x] **Solid ladders** (Hailstone's own, switched by `hailstone.cfg` `[movement] solid_ladders`). The movement meets a ladder as one slab, so every race climbs the rung ladders small races fell through. Seen live 2026-11-18.
 - [x] Complete five-word armor records across spawn/wear/save/preview paths, Hero's Forge category and membership filters, Drakkin illusion feature updates.
 - [x] **Modern Hero's Forge aliases resolved in an armor-only cache**, carrying their native surface maps and layer parameters into modern actor lighting.
+- [x] **Hero's Forge body visibility** keeps Luclin neck skin when a Forge chest hides the torso and keeps base body meshes when the replacement armor fails to load.
 - [ ] **Compare modern Hero's Forge fits against the original client** across races/genders, animations, previews and illusion/equipment transitions.
 - [x] Luclin eye colours and `SwapFace` (e7a5849). Open: one-texture Luclin materials' tint (female dwarf faces 2 and 3).
 - [x] **Elementals: UseLuclinElementals** (default on). On, race 75 is drawn as the typed Luclin elementals 209–212 by texture; off draws those as race 75 (CreatePlayerActor's swap). Not seen live.
@@ -688,6 +689,7 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] **Plugin windows: the pack's functions are wrapped.** What they return or raise reaches the plugin as a view; the pack's arguments to a plugin's callbacks are views; `getmetatable` gives a view of a metatable the plugin did not set (ui/lua/lua_host.cpp).
 - [x] **A function or table a plugin passes to the pack is wrapped** (as an argument to a pack function, or returned or raised from a callback): it reaches the pack as what the plugin leaves in a shared table does (`push_export`: a table as an owned view, a function as the plugin's), so a pack function that keeps it and uses it later runs none of the plugin's code as the player (ui/lua/lua_host.cpp `call_pack`, `call_as`).
 - [x] **Auto-update:** the check at start (`addons.check_hours`), locally modified files, files moved only at the login screen, approval when the caps grow.
+- [x] **Pending add-on notices:** the startup check includes add-ons with auto-update off. The login notification opens the installed list for pending updates and repository removal requests.
 - [x] Signatures: the key pinned at the first install, an update with another key (or unsigned) refused.
 - [x] **Suggested add-ons:** the signed add-on index (projecthailstone/hailstone-addon-index) and a server's `[addons] suggest`. A line on the server select; Look at it / Not now / Don't ask again on the login screen, in both packs and the client's own. A suggestion's card held to the index's name and key.
 - [ ] Suggested add-ons live: a first login to Project Triune from a fresh install, with the real index on GitHub.
@@ -897,7 +899,7 @@ Not wanted: what MQ's RoF2 build leaves out (`AdvLoot`, the keyring TLOs `Mount`
   `qol_npc_class`); no level and no class tag for merchants, bankers and trainers.
 - [x] A click on an NPC's map mark targets it; Shift + click walks there (`qol_map_click_target`, `qol_map_shift_nav`), on the
   map and the minimap; the minimap's closer zoom steps (40 to 100).
-- [x] Spell Slot Details: damage per mana, the resist type, an item's proc rate and required level, the delay/damage
+- [x] Spell Slot Details: damage per mana, the resist type, an item's proc rate and required level, the damage/delay
   ratio; the item window's generated effect slots follow the switch too.
 
 ## Isometric camera (docs/isometric.md)
