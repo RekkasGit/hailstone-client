@@ -987,28 +987,23 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - **Catalog at zone-in.** Project Triune sends the catalog and its states at zone-in. The client drops them while the
     window is hidden, as the original does (0x1e9f to a hidden window sets +0x318, which 0x77a7 tests); the window's
     Ready brings both again.
-    - One session showed an empty window and was not logged, so whether the server failed to answer Ready then is not known.
+    - The states' and categories' receivers (0x6d8030, 0x6d9490) also refuse while +0x318 is set.
+    - One session showed an empty window and was not logged. The likeliest cause is the server not answering Ready
+      (0x356f) with the states (0x77a7); not confirmed.
   - **State 1 rows.** Shown but cannot be bought.
     - The original re-checks one every 2 s through the local player (vfunc +0x38, 0x57d9d0, read as "owns this lore
       item" from a neighbouring function's name) and sets it to 0 when that fails.
     - Now: left to the server's next state feed.
     - Settle: a capture of a state-1 row and the item it names.
-  - **Kind 3** (a quest-reward gate). The original refuses Buy (exe text @0x9f1368) when PendingRewardMgr is missing or
-    its pending rewards reached a cap.
-    - The stock pending manager is tracked, but the marketplace's cap and Inspect route (PendingRewardMgr 0x463c10)
-      are not connected. Kind 3 is bought as kind 0.
-    - Trace the native purchase gate and inspect route before binding these controls.
-  - **Popups.** For the zip-code and quest-reward popups, the original's callback (0x6d8570) is read for the purchase
-    answer (Results OK, then the buttons enabled). For the other popups this client only enables the window again and
-    stays on the page.
-  - **Open work:** the Alt modifier on MKPW_DetailsIcon's right click; 0x5f8920 → 0x5f84c0 after a wallet or result
-    (may send 0x7679); what the Results OK click's 0x88e060(1) does; the tree's starting state of a new branch (only the
-    toggle of "All Items" was read).
-  - **Catalog size.** Whether MarketplaceItemList::Parse (0x7f90e0) limits the count of a catalog (0x1e9f) is not
-    read. Now: a count over 10,000 refuses the catalog (Hailstone's limit against a flood of near-empty entries).
-    Settle: the parse loop's bound in the disassembly, or the largest catalog a server sends.
-  - **Shelf on reset.** The original's ResetView, SyncShelfToSelection and NavigateToEntry set the shelf to array[1]
-    ("Player Studio") while they highlight "All Items". This client uses "All Items" (a deliberate difference, docs/mechanics.md).
+  - **Kind 3 Inspect's answer.** Inspect on a kind 3 entry sends 0x6411 action 8 with the entry's id
+    (docs/protocol/rof2-packets.md "Reward selection"). PendingRewardMgr_HandleMessage (0x4656e0) has no case 8, so
+    what a server answers, if anything, is not known. Now: sent; a reply with action 8 is refused by the reward decoder
+    and logged. Settle: a capture from a server that sells kind 3 entries.
+  - **Open work:** what the Results OK click's 0x88e060(1) does (it writes the byte at +0x1da of the control at
+    wnd +0x678; that byte's reader is not traced); the tree's starting state of a new branch (only the toggle of "All
+    Items" was read).
+  - **Shelf on reset.** The original's ResetView and SyncShelfToSelection set the shelf to array[1] ("Player Studio")
+    while they highlight "All Items". This client uses "All Items" (a deliberate difference, docs/mechanics.md).
 - **Merchant sell price for a unit price outside int32** `trace` (a tiny, negative or NaN rate). `game::sell_value`
   gives 0x80000000, the x86 conversion's result. Settle: a capture with an odd merchant rate.
 

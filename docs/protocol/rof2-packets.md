@@ -904,6 +904,7 @@ An offered task's Preview Reward sends the same action-4 request as an active ta
 | 4 | C→Z | u32 task id; preview manager only |
 | 5 | C→Z | u32 achievement definition **index**, not achievement id; pending manager |
 | 6 | C→Z | no body; explicitly restore pending rewards |
+| 8 | C→Z | u32 marketplace entry id: Inspect on a kind 3 marketplace entry (0x463c10 on the pending manager); no reply case in 0x4656e0 |
 
 ##### Reward set layout
 
@@ -1615,7 +1616,38 @@ A catalog counting more than 10,000 entries is refused (Hailstone's limit; docs/
 2. States: ignored while a catalog that came with the window hidden waits for the next show. Every row starts in state 2, which keeps it out of the category counts (and so out of the tree); Buy needs state 0. Only rows of an open window take it: answer every Ready.
 3. PurchaseResult: u32 +0x40 entry id, u8 +0xc8 success, u32 +0xd8 (set: eqstr 7621, else 5361), u32 +0xdc new balance, u32 +0xe0 where the item went (1 inventory, 2 bank, 4 shared bank), u32 +0xec failure code (1, 4 → 7622; 2 → 7623; 3 → 7624; 6 → 7632; 8 → 714; else 7626), cstr +0xf0, cstr +0x4f0 (appended to the success text).
 
-Opcodes the original sends that this client does not (their meaning is unknown or belongs to the publisher's services): 0x2a44, 0x3e15, 0x14c3, 0x6c8b, 0x7679, 0x54e6.
+A catalog's count is not bounded by the original: `MarketplaceItemList::Parse` (@0x7f90e0) makes one entry per count, past the packet's end too. The 10,000 above is this client's own limit.
+
+Kind 3 (a quest-reward gate):
+
+- Inspect asks the claimable reward manager (0x6411 action 8, "Reward selection" above) instead of linking an item (0x6d2d00 → `PendingRewardMgr` 0x463c10). The server's answer to it is not known (docs/unknowns.md).
+- Buy is refused while 10 claimable rewards wait (`PendingRewardMgr_Ctor(10, 0, 0)`; 0x6e4670), with an OK popup: "You must claim one or more of your quest rewards before purchasing this item." (exe text @0x9f1368).
+
+A right click on the details icon inspects; with Alt (keyboard flags & 0xc) it shows the object preview instead (0x6d2db0).
+
+The window's popups share one callback (0x6d8570), by dialog id:
+
+| Id | Popup | Answer |
+|---|---|---|
+| 0 | the zip code refused; kind 3 refused | the buttons enabled again, the page kept |
+| 2 | "Please Enter a Valid CSV" (@0x9f1310; the publisher's card pages, not offered) | the same |
+| 3 | not traced (not offered) | the same |
+| 1 | not traced (not offered) | answer 2: the add-card screen; answer 1: a Cancel click; else as id 0 |
+| 4 | not traced (not offered) | a Results OK click, then the hello (0x5bd5) and Commerce's funds ping (0x6d5f90) |
+| -1, any other | a purchase's answer, its 60 s give-up | a Results OK click (back to the main page), the buttons enabled again |
+
+Every answer also clears the window's popup flag (+0x315). A Results OK click (0x6e3420) also calls 0x88e060(1), which writes the byte at +0x1da of a control; what that byte does is not traced.
+
+Opcodes the original sends that this client does not. They belong to the welcome screen and Commerce, the publisher's services (layouts from the senders; nothing in the window needs them):
+
+| Opcode | Layout | Sender |
+|---|---|---|
+| 0x7679 | u32: 0 from 0x5f84c0 (the welcome screen, reached after a wallet or a purchase answer through 0x5f8920), 2 from WelcomeScreen_Process | welcome screen |
+| 0x6c8b | 14 B: u32 open time, u32 time accumulated, u32 0xFFFFFF00 ORed with a byte | the welcome window's close (0x5f7eb0) |
+| 0x3e15 | C string: the chat friends' names joined by commas | 0x5f76f0 |
+| 0x14c3 | C string from the welcome and web code | 0x5f8080 |
+| 0x2a44 | 72 B; +0x40 = 0x19 from the welcome screen, 2 from Commerce | welcome screen, Commerce (0x6d9b00) |
+| 0x54e6 | no body: Commerce's funds refresh | 0x6d5f90 |
 
 Opcodes it accepts that this client ignores: 0x1eba (a funding preview's debug line), 0x3036, and the eight the original also ignores (0x1b5d, 0x1f6e, 0x20d9, 0x3042, 0x4ffc, 0x6e2a, 0x740d, 0x7aa9).
 

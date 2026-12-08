@@ -2,6 +2,7 @@
 
 ## Unreleased
 - Asking an adventure recruiter for an adventure follows RoF2's rules: only the leader of a group of two or more, or of a raid, may ask, and the window says why in the game's own words (from your string table) when you cannot. Leave Adventure asks the game's own question.
+- Marketplace: a quest-reward item (kind 3) can no longer be bought while 10 quest rewards wait to be claimed; the window says so, as RoF2 does. Inspecting one asks the server's reward manager about it, and Alt + right click on the item's icon opens the item preview.
 - A spawn that dies now plays its race's death sound, as RoF2 does: an NPC's as it falls, and the local player's beside the death music. A corpse that was already dead when first seen stays silent.
 - Ducking on foot lowers the first-person view, so you can get a better angle on ground items and low zone entrances.
 - Background mailbox refreshes update Mail quietly. Opening Mail and switching mailboxes still show the message count in chat.

@@ -222,8 +222,8 @@ inline constexpr std::uint32_t kConfirmSacrifice = 0x65;
 // The name changes (ConfirmationDialog_HandleResponse 0x7c, 0x8c, 0x8d; value the new name), a name change window's
 // Disable Reminder question (the window's own dialog 100; data the window, GameConnection::NameKind) and the
 // server's answer shown as dialog 0xb (OK only).
-// The marketplace window's popups (callback wnd +0x220): a purchase's answer (id -1) and its refusals (the zip code,
-// a quest-reward gate).
+// The marketplace window's popups (callback wnd +0x220, 0x6d8570): a purchase's answer (id -1, then a Results OK
+// click) and the refusals (id 0, the page kept: the zip code, the kind 3 quest-reward cap).
 inline constexpr std::uint32_t kConfirmMarketplaceResult = 0x10300, kConfirmMarketplaceNotice = 0x10301;
 inline constexpr std::uint32_t kConfirmNameChange = 0x7c, kConfirmPetNameChange = 0x8c, kConfirmMercNameChange = 0x8d,
                                kConfirmNameReminderOff = 0x10200, kConfirmNameResult = 0x10201;
