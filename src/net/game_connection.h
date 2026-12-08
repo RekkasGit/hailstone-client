@@ -1987,6 +1987,9 @@ public:
     // (CharacterZoneClient's SpellShieldBonus and SpellDamageBonus).
     std::int32_t spell_shield_bonus() const;
     std::int32_t spell_damage_bonus() const;
+    // The player's Character after ProcessAllStats (the stats window's numbers: Me.STR, the saves, the item bonuses,
+    // the regens), shared as the reads above share it; `fn` is not called before a profile.
+    void with_player_stats(const std::function<void(game::mechanics::Character&)>& fn) const;
     // PlayerBase::CanSee's zone test (the app's collision): true when nothing blocks the segment (world coordinates).
     void set_line_of_sight(std::function<bool(const glm::vec3&, const glm::vec3&)> los) { line_of_sight_ = std::move(los); }
     // True once the app has given this connection its hooks (line of sight, teleport, app commands): the app installs
@@ -3098,6 +3101,7 @@ public:
     bool send_stop_at_once() const { return send_stop_at_once_; }
     // The player's air supply (PcBase AirSupply, kept by the app's ProcessAirSupply), which the saves carry.
     void set_air_supply(std::int32_t air) { air_supply_ = air; }
+    std::int32_t air_supply() const { return air_supply_; }
     void disconnect();
 
     // ---- players: duels, inspect, player commands (game/interact.h; net/game_connection_player.cpp) ----

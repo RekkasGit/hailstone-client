@@ -159,7 +159,8 @@ the clean name.
 | `Race` | `race` | |
 | `Gender` | string | `male`, `female` or `neuter` |
 | `Type` | string | `PC`, `NPC`, `Pet`, `Mercenary` or `Corpse` |
-| `Deity`, `BodyType` | int | the body type is the spawn record's first property (11: untargetable) |
+| `Deity` | `deity` | |
+| `BodyType` | int | the spawn record's first property (11: untargetable) |
 | `LocYXZ`, `MQLoc` / `EQLoc` | string | the position as `y, x, z` / `x, y, z`, two decimals |
 | `PlayerState` | int | the spawn's player state bits |
 | `FindBuff[search]` | `buff` | the first of its known buffs the [buff search](#buff-searches) matches (MQ gives a cachedbuff) |
@@ -219,7 +220,7 @@ character's name.
 
 | Member | Gives | What |
 |---|---|---|
-| `Name`, `Level`, `Class`, `Race`, `Deity` | | from the player's profile |
+| `Name`, `Level`, `Class`, `Race`, `Deity` | | from the player's profile (`Deity` a `deity`) |
 | `GuildID` | int | the player's guild id; -1 for none (`Guild` gives the name) |
 | `PctHPs`, `CurrentHPs`, `MaxHPs` | int | real values, the items' HP included (as the windows show them) |
 | `PctMana`, `CurrentMana`, `MaxMana` | int | |
@@ -294,6 +295,33 @@ character's name.
 | `BlockedBuff[n\|name]`, `BlockedPetBuff[...]` | `spell` | the blocked buff list's nth spell (1-based; below 1 is the first), or the first whose name starts with the text |
 | `GroupAssistTarget`, `RaidAssistTarget[1..3]`, `GroupMarkNPC[1..3]`, `RaidMarkNPC[1..3]` | `spawn` | the main assists' targets and the marked NPCs |
 | `Stand`, `Sit`, `StopCast`, `Dismount` | bool | methods: run `/stand on`, `/sit on`, `/stopcast`, `/dismount` as the script's own commands (their permissions apply) |
+| `STR`, `STA`, `CHA`, `DEX`, `INT`, `AGI`, `WIS`, `svMagic`, `svFire`, `svCold`, `svPoison`, `svDisease`, `svCorruption` | int | the stats and saves as the stats window has them (items and buffs, capped) |
+| `svPrismatic`, `svChromatic` | int | the five classic saves' average and lowest |
+| `BaseSTR` .. `BaseWIS` | int | the profile's base stats |
+| `HPBonus`, `ManaBonus`, `EnduranceBonus`, `AttackBonus`, `HPRegenBonus`, `ManaRegenBonus`, `EnduranceRegenBonus`, `HealAmountBonus`, `ClairvoyanceBonus`, `HeroicSTRBonus` .. `HeroicCHABonus` | int | the items' totals (augments included) |
+| `CombatEffectsBonus`, `ShieldingBonus`, `AvoidanceBonus`, `AccuracyBonus`, `StunResistBonus`, `StrikeThroughBonus`, `DoTShieldBonus`, `DamageShieldMitigationBonus`, `DamageShieldBonus` | int | the items' whole totals, past RoF2's caps (MQ applies them, as the stats window does), since the server decides the caps. MQ's RoF2 build always gives 0 for `DamageShieldBonus`; Hailstone gives the total |
+| `AttackSpeed` | int | the items' haste as the client works it out (100 + %, 0 for none) |
+| `CurrentWeight` | int | |
+| `HPRegen`, `ManaRegen`, `EnduranceRegen` | int | regeneration a tick with items and buffs, out of combat (the client's own rules) |
+| `MaxLevel` | int | the highest level the character may reach |
+| `AirSupply`, `MaxAirSupply`, `PctAirSupply` | int | the air left under water |
+| `Drunk` | int | drunkenness (0..200) |
+| `TotalCounters`, `CountersPoison`, `CountersDisease`, `CountersCurse`, `CountersCorruption` | int | the counters on the player's detrimental buffs |
+| `CursorPlatinum`, `CursorGold`, `CursorSilver`, `CursorCopper` | int | money held on the cursor |
+| `InInstance` | bool | the zone is an instance |
+| `Spawn` | `spawn` | the player's spawn |
+| `SPA[n]` | int | effect n's total over items, AAs and buffs |
+| `ExpansionFlags` | int | the profile's expansion bits |
+| `AmIGroupLeader` | bool | |
+| `AggroLock`, `SecondaryAggroPlayer` | `spawn` | the aggro meter's locked target and its secondary |
+| `ZoneBound` | `zone` | the bind point's zone; NULL with none |
+| `ZoneBoundX`, `ZoneBoundY`, `ZoneBoundZ` | float | the bind point |
+| `Language[n]` | string | language n's name (1..27) |
+| `Language[name]` | int | that language's number (MQ's names; Hadal, 27, is NULL as in MQ) |
+| `LanguageSkill[n\|name]` | int | the player's skill in it |
+| `AltCurrency[n]` | int | the alternate currency of that number; 0 for one the server has not sent |
+| `Doubloons`, `Orux`, `Phosphenes`, `Phosphites`, `Faycites`, `Chronobines`, `SilverTokens`, `GoldTokens`, `McKenzie`, `Bayle`, `Reclamation`, `Brellium`, `Motes`, `RebellionChits`, `DiamondCoins`, `BronzeFiats`, `Voucher`, `VeliumShards`, `CrystallizedFear`, `ShadowStones`, `DreadStones`, `MarksOfValor`, `MedalsOfHeroism`, `Commemoratives`, `Fists`, `Nobles`, `EnergyCrystals`, `PiecesofEight` | int | MQ's named alternate currencies (its numbers 10..37) |
+| `RadiantCrystals`, `EbonCrystals`, `LDoNPoints` | int | from the profile |
 | `Crippled`, `Maloed`, `Tashed`, `Hasted`, `Beneficial`, `DSed`, `RevDSed`, `Aego`, `Skin`, `Focus`, `Regen`, `Symbol`, `Clarity`, `Pred`, `Strength`, `Brells`, `SV`, `SE`, `HybridHP`, `Growth`, `Shining`, `Dotted` | `buff` | the player's first buff that is one (MQ's tests by category, subcategory, class and effect); NULL with none |
 
 "Ready" means only that the reuse timer has run out. Checking endurance and mana is up to the script. Ability names
@@ -363,6 +391,22 @@ The value of `Spell[...]`, `Me.Gem[n]`, `Me.Casting` and the like. Its plain val
 | `Extra` | string | the record's third text field (a summoned pet's or a teleport zone's name) |
 | `ReagentID[n]`, `ReagentCount[n]`, `NoExpendReagentID[n]` | int | its reagents, 1..4 |
 | `Stacks[ticks]`, `NewStacks[ticks]` | bool | it would land on the player; with a number, only over a buff with fewer ticks left (and never for a spell without a duration) |
+| `WillStack[name]`, `NewStacksWith[name]` | bool | MQ's other names for `StacksWith` |
+| `StacksSpawn[id\|name]` | bool | as `StacksTarget`, for that spawn |
+| `EQSpellDuration` | `ticks` | MQ's other name for `Duration` |
+| `DurationValue1` | int | the record's duration cap (ticks) |
+| `HastePct` | int | how much its first attack-speed effect above 100% hastes, at the player's level; 0 for none |
+| `CastByMe`, `CastByOther`, `CastOnYou`, `CastOnAnother`, `WearOff` | string | the spell's messages; MQ's words for an unknown spell when it has none |
+| `RecastTimerID` | int | its linked timer (0 for none) |
+| `MinCasterLevel` | int | the lowest level any class gets it; 1 when no player class does |
+| `MaxLevel` | int | the first effect's maximum (MQ's name) |
+| `PushBack` | float | |
+| `Location`, `TimeOfDay` | int | where and when it may be cast (raw spell file values) |
+| `IsSkill`, `Deletable` | bool | |
+| `IsSwarmSpell` | bool | it summons swarm pets (SPA 152 or 300) |
+| `PreventsRegen` | bool | detrimental and not marked to let fast regeneration run |
+| `BookIcon` | int | MQ's other name for `SpellIcon` |
+| `CategoryID` | int | its category's number |
 | `StacksPet[ticks]` | bool | none of the pet's buffs blocks it, a blocking buff counting only when its duration is permanent or, with a number, it has more ticks left; TRUE without a pet |
 
 The stacking and stats reads (`WillLand`, `StacksWith`, `StacksTarget`, `WillLandPet`, `Duration`, `MyRange`, and `Me.SpellShieldBonus` / `SpellDamageBonus`) work out the player's character once and share it until the client's state may have changed: the next frame, a packet the client sends, or a buff it drops itself. A script that asks them over each of a target's buffs in one frame pays for one build.
@@ -391,7 +435,7 @@ An item in a slot. Its plain value is the item's name.
 | `ItemSlot2` | int | its place in the bag (0-based); -1 when it is not in a bag |
 | `NoTrade` | bool | |
 | `Tradeskills` | bool | |
-| `Clicky` | `spell` | its click effect's spell; NULL without one |
+| `Clicky`, `Proc`, `Worn`, `Focus`, `Scroll`, `Focus2` | `itemspell` | its click, proc, worn, focus, scroll and sixth (bard) effect blocks; `Mount`, `Illusion`, `Familiar` and `Blessing` are the click block, as in MQ's RoF2 build |
 | `CastTime` | `timestamp` | its click effect's cast time (milliseconds); NULL without a click effect |
 | `Spell` | `spell` | the spell of its first effect of click, scroll, proc, focus and worn, in that order (MQ's); NULL without one |
 | `EffectType` | string | `Spell Scroll`, `Click Worn`, `Click Inventory`, `Click Unknown`, `Worn` or `Combat` (the first it has) |
@@ -405,7 +449,34 @@ An item in a slot. Its plain value is the item's name.
 | `AugSlot[n]` | `augtype` | augment socket n (1..6) of a common item |
 | `AC`, `HP`, `Mana`, `Endurance`, `STR` .. `WIS`, `svCold` .. `svCorruption`, `HPRegen`, `ManaRegen`, `EnduranceRegen`, `Attack`, `Haste`, `Range`, `AugType`, `AugRestrictions`, `Purity`, `HeroicSTR` .. `HeroicCHA`, `HealAmount`, `SpellDamage`, `Clairvoyance` | int | the item's own stats (augments not added); 0 for a container or a book, as MQ's |
 | `Damage`, `ItemDelay`, `Size`, `Tribute` | int | |
-| `Attuneable` (`Attunable`), `Quest`, `Collectible`, `NoDestroy` | bool | |
+| `Attuneable` (`Attunable`), `Quest`, `Collectible`, `NoDestroy`, `Expendable`, `Heirloom`, `Prestige` | bool | |
+| `Magic` | bool | a common item marked magic |
+| `HeroicSvMagic` .. `HeroicSvCorruption`, `Accuracy`, `Avoidance`, `SpellShield`, `DamShield`, `Shielding`, `StrikeThrough`, `StunResist`, `CombatEffects`, `DoTShielding`, `DamageShieldMitigation`, `RequiredLevel`, `RecommendedLevel`, `SizeCapacity`, `SkillModValue`, `SkillModMax` | int | the item's own, for any item |
+| `AugSlot1` .. `AugSlot6` | int | the augment socket's type; 0 for anything but a common item |
+| `InstrumentMod` | float | the bard modifier |
+| `IDFile`, `IDFile2` | string | the model texts (`IT63`) |
+| `WornSlots`, `Classes`, `Races`, `Deities` | int | how many it allows |
+| `Class[n\|name]`, `Race[n\|name]`, `Deity[n\|name]` | `class`, `race`, `deity` | the nth it allows (1-based), or the one of that name (a class's three-letter code too) |
+| `FirstFreeSlot` | int | a bag's first empty place (0-based); -1 when full or not a bag |
+| `SlotsUsedByItem[name]` | int | a bag's places holding an item of that name (`=name` exact) |
+| `ContentSize` | int | a bag's places |
+| `SellPrice` | int | what the open merchant pays for it; NULL with none open |
+| `BuyPrice`, `MerchQuantity` | int | the open merchant's price and count for its own stock; NULL otherwise |
+
+`Delay`, `Light`, `BaneDMG`, `DMGBonus`, `Summoned`, `Artifact`, `Combinable`, `LoreText` and `Level` are NULL, as in MQ's RoF2 build (it lists them but answers none).
+
+### itemspell
+
+One of an item's spell blocks (`Item.Clicky`, `Item.Proc`, ...). Its plain value is the spell's name; NULL for an empty block, whose numbers are still read (0).
+
+| Member | Gives | What |
+|---|---|---|
+| `SpellID` | int | |
+| `Spell` | `spell` | |
+| `RequiredLevel`, `EffectType`, `EffectiveCasterLevel`, `MaxCharges`, `CastTime`, `TimerID`, `RecastType`, `ProcRate` | int | the block's numbers (`CastTime` in milliseconds, `TimerID` the recast in seconds) |
+| `OverrideName` (`OtherName`), `OtherID` | | the name the block carries and its number |
+
+Hailstone: any other member is the spell's (`Clicky.Name`, `Clicky.ID`).
 
 ### group and groupmember
 
@@ -545,7 +616,8 @@ An AA the player owns. Its plain value is its ability (group) id.
 | `body` | its name | `ID`, `Name` |
 | `augtype` | the augment's name; NULL for an empty socket | `Name`, `Item` (`item`), `Empty`, `Slot`, `Type` (the socket's type), `Visible` |
 | `timestamp` | milliseconds | `Raw` (ms), `TotalSeconds`, `TotalMinutes`, `Hours`, `Minutes` (0..59), `Seconds` (0..59), `Ticks` (6 s, rounded up), `TimeHMS` (`h:mm:ss`), `Time` (`m:ss`) |
-| `zone` | its long name | `ID`, `Name`, `ShortName` |
+| `zone` | its long name | `ID`, `Name`, `ShortName`: the current zone's as the server sent them; another's (`Me.ZoneBound`) from the client's zone table |
+| `deity` | its name | `ID` (201..216, 396 agnostic), `Name`, `Team` (`good`, `neutral`, `evil` or `none`) |
 | `everquest` | `EverQuest` | `GameState` (`INGAME`, `CHARSELECT` or `PRECHARSELECT`; `INGAME` throughout a zone change), `Server` (the server's name), `UIScale` (always 1.0), `Ping` (the connection's average round trip, ms, as `/netstats` shows it), `Foreground` (the game's window has the focus) |
 | `window` | `TRUE` or `FALSE` | `Open`, `Name` |
 | `plugin` | its name when loaded, else NULL | `IsLoaded`, `Name` |

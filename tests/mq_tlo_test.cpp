@@ -2312,3 +2312,188 @@ TEST_CASE("Buff search: MQ's SPA and category names, and the lexer's tokens") {
     CHECK_FALSE(mq::parse_buff_search("id 7 or", env, &error)(facts));
     CHECK(error == "Parse error: dangling keyword.");
 }
+
+TEST_CASE("TLO: item restrictions, sockets and stats MQ reads for any item") {
+    Fixture f;
+    using A = net::GameConnectionTestAccess;
+    net::Item ring;
+    ring.name = "Test Ring";
+    ring.id = 7001;
+    ring.heroic_mr = 3;
+    ring.accuracy = 7;
+    ring.ds_mitigation = 2;
+    ring.req_level = 45;
+    ring.rec_level = 50;
+    ring.aug_sockets[0] = {7, 1, 0};
+    ring.aug_sockets[5] = {20, 1, 0};
+    ring.classes = 0b11;                // Warrior, Cleric
+    ring.races = 1u | (1u << 12);       // Human, Iksar
+    ring.deity = (1u << 1) | (1u << 4); // 201, 204
+    ring.equip_slots = (1u << net::kSlotFinger1) | (1u << net::kSlotFinger2);
+    ring.expendable_arrow = 1;
+    ring.heirloom = 1;
+    ring.id_file = "IT63";
+    A::inventory(*f.world.conn).put(net::ItemSlot::possessions(net::kSlotGeneral1 + 2), ring);
+    CHECK(f.p("${FindItem[=Test Ring].HeroicSvMagic} ${FindItem[=Test Ring].Accuracy} "
+              "${FindItem[=Test Ring].DamageShieldMitigation} ${FindItem[=Test Ring].RequiredLevel} "
+              "${FindItem[=Test Ring].RecommendedLevel}") == "3 7 2 45 50");
+    CHECK(f.p("${FindItem[=Test Ring].AugSlot1} ${FindItem[=Test Ring].AugSlot2} ${FindItem[=Test Ring].AugSlot6}") == "7 0 20");
+    CHECK(f.p("${FindItem[=Test Ring].Classes} ${FindItem[=Test Ring].Class[2]} ${FindItem[=Test Ring].Class[2].ID} "
+              "${FindItem[=Test Ring].Class[3]} ${FindItem[=Test Ring].Class[war].ID} ${FindItem[=Test Ring].Class[Wizard]}") ==
+          "2 Cleric 2 NULL 1 NULL");
+    CHECK(f.p("${FindItem[=Test Ring].Races} ${FindItem[=Test Ring].Race[2].ID} ${FindItem[=Test Ring].Race[1].ID}") ==
+          "2 128 1");
+    CHECK(f.p("${FindItem[=Test Ring].Deities} ${FindItem[=Test Ring].Deity[1].ID} ${FindItem[=Test Ring].Deity[1].Team} "
+              "${FindItem[=Test Ring].Deity[2].Team} ${FindItem[=Test Ring].Deity[3]}") == "2 201 evil good NULL");
+    CHECK(f.p("${FindItem[=Test Ring].WornSlots} ${FindItem[=Test Ring].Expendable} ${FindItem[=Test Ring].Heirloom} "
+              "${FindItem[=Test Ring].IDFile} ${FindItem[=Test Ring].Magic}") == "2 TRUE TRUE IT63 FALSE");
+    // A bag: its first empty place, its places, and the places holding an item of a name.
+    CHECK(f.p("${FindItem[=Small Bag].FirstFreeSlot} ${FindItem[=Small Bag].ContentSize} "
+              "${FindItem[=Small Bag].SlotsUsedByItem[Healing Potion]} ${FindItem[=Test Ring].FirstFreeSlot}") == "1 4 1 -1");
+    // The merchant's prices: NULL with none open; its stock's price and count, and what it pays for anything.
+    CHECK(f.p("${FindItem[=Test Ring].SellPrice} ${FindItem[=Test Ring].BuyPrice}") == "NULL NULL");
+    auto& m = A::merchant(*f.world.conn);
+    m.emplace();
+    m->npc_id = 11;
+    m->open = true;
+    m->rate = 2.0f;
+    net::Item bread;
+    bread.name = "Loaf of Bread";
+    bread.price = 25;
+    bread.merchant_slot = 12;
+    bread.value = 10;
+    m->items[3] = bread;
+    A::inventory(*f.world.conn).at(net::ItemSlot::possessions(net::kSlotGeneral1 + 2))->value = 100;
+    CHECK(f.p("${FindItem[=Test Ring].SellPrice} ${FindItem[=Test Ring].BuyPrice} ${FindItem[=Test Ring].MerchQuantity}") ==
+          "50 NULL NULL");
+    CHECK(f.p("${Merchant.Item[1].BuyPrice} ${Merchant.Item[1].MerchQuantity} ${Merchant.Item[1].SellPrice}") == "25 12 5");
+}
+
+TEST_CASE("TLO: an item's spell blocks are MQ's itemspell type") {
+    Fixture f;
+    using A = net::GameConnectionTestAccess;
+    net::Item wand;
+    wand.name = "Wand of Testing";
+    wand.id = 6001;
+    auto& click = wand.effects[net::kEffectClick];
+    click.effect = 200;
+    click.level2 = 5;
+    click.type = 4;
+    click.level = 30;
+    click.extra = {3, 1500, 60, 7, 0};
+    auto& proc = wand.effects[net::kEffectProc];
+    proc.effect = 3002;
+    proc.extra = {0, 0, 0, 0, 25};
+    proc.name = "Override";
+    A::inventory(*f.world.conn).put(net::ItemSlot::possessions(net::kSlotGeneral1 + 2), wand);
+    CHECK(f.p("${FindItem[Wand].Clicky} ${FindItem[Wand].Clicky.SpellID} ${FindItem[Wand].Clicky.RequiredLevel} "
+              "${FindItem[Wand].Clicky.EffectType} ${FindItem[Wand].Clicky.EffectiveCasterLevel}") ==
+          "Minor Healing 200 5 4 30");
+    CHECK(f.p("${FindItem[Wand].Clicky.MaxCharges} ${FindItem[Wand].Clicky.CastTime} ${FindItem[Wand].Clicky.TimerID} "
+              "${FindItem[Wand].Clicky.RecastType} ${FindItem[Wand].Clicky.Spell.ID}") == "3 1500 60 7 200");
+    CHECK(f.p("${FindItem[Wand].Proc} ${FindItem[Wand].Proc.ProcRate} ${FindItem[Wand].Proc.OverrideName}") ==
+          "Test Slow 25 Override");
+    // MQ's RoF2 Mount, Illusion and Familiar are the click block.
+    CHECK(f.p("${FindItem[Wand].Mount.SpellID} ${FindItem[Wand].Illusion} ${FindItem[Wand].Familiar.SpellID}") ==
+          "200 Minor Healing 200");
+    // An empty block is still an itemspell: NULL as a value, its numbers 0.
+    CHECK(f.p("${FindItem[Wand].Worn} ${FindItem[Wand].Worn.SpellID} ${FindItem[Wand].Worn.Spell}") == "NULL 0 NULL");
+    // Hailstone: the spell's own members through the block (as Clicky answered before).
+    CHECK(f.p("${FindItem[Wand].Clicky.Name} ${FindItem[Wand].Clicky.ID} ${FindItem[Wand].Worn.Name}") ==
+          "Minor Healing 200 NULL");
+}
+
+TEST_CASE("TLO: spell texts, MQ's spell aliases and the newer spell reads") {
+    Fixture f;
+    CHECK(f.p("${Spell[Test Slow].CastOnYou}") == "You feel bogus as an unknown spell accosts you.");
+    CHECK(f.p("${Spell[Test Slow].WearOff}") == "An unknown spell is gone.");
+    CHECK(f.p("${Spell[Test Slow].DurationValue1} ${Spell[Test Slow].SlowPct} ${Spell[Test Slow].HastePct}") == "30 30 0");
+    CHECK(f.p("${Spell[Test Slow].PreventsRegen} ${Spell[Minor Healing].PreventsRegen}") == "TRUE FALSE");
+    CHECK(f.p("${Spell[Test Slow].IsSwarmSpell} ${Spell[Test Slow].MaxLevel}") == "FALSE 0");
+    CHECK(f.p("${Spell[Holy Armor].EQSpellDuration} ${Spell[Holy Armor].BookIcon}") ==
+          f.p("${Spell[Holy Armor].Duration} ${Spell[Holy Armor].SpellIcon}"));
+    CHECK(f.p("${Spell[Holy Armor].WillStack[Minor Healing]} ${Spell[Holy Armor].NewStacksWith[Minor Healing]}") ==
+          f.p("${Spell[Holy Armor].StacksWith[Minor Healing]} ${Spell[Holy Armor].StacksWith[Minor Healing]}"));
+    CHECK(f.p("${Spell[Test Slow].StacksSpawn[nobody]}") == "NULL");
+    // The same answer StacksTarget gives with that spawn targeted.
+    net::GameConnectionTestAccess::world(*f.world.conn).target_id = 1;
+    CHECK(f.p("${Spell[Holy Armor].StacksSpawn[1]} ${Spell[Holy Armor].StacksSpawn[Tester]}") ==
+          f.p("${Spell[Holy Armor].StacksTarget} ${Spell[Holy Armor].StacksTarget}"));
+}
+
+TEST_CASE("TLO: Me's stats and bonuses from the character sheet, and its state reads") {
+    Fixture f;
+    using A = net::GameConnectionTestAccess;
+    auto& c = *f.world.conn;
+    A::profile(c)->str = 75;
+    A::profile(c)->wis = 90;
+    A::profile(c)->deity = 201;
+    CHECK(f.p("${Me.BaseSTR} ${Me.BaseWIS} ${Me.Deity.ID} ${Me.Deity.Team}") == "75 90 201 evil");
+    const int str = std::stoi(f.p("${Me.STR}"));
+    net::Item robe;
+    robe.name = "Strong Robe";
+    robe.id = 7001;
+    robe.equip_slots = 1u << net::kSlotChest;
+    robe.races = 0xffffffffu;
+    robe.classes = 0xffff;
+    robe.astr = 10;
+    robe.hp = 20;
+    robe.shielding = 5;
+    robe.ds_mitigation = 4;
+    robe.heroic_str = 3;
+    A::inventory(c).put(net::ItemSlot::possessions(net::kSlotChest), robe);
+    CHECK(std::stoi(f.p("${Me.STR}")) > str);
+    CHECK(f.p("${Me.HPBonus} ${Me.ShieldingBonus} ${Me.DamageShieldMitigationBonus} ${Me.HeroicSTRBonus}") == "20 5 4 3");
+    // Past RoF2's caps (35 for shielding): the whole total, as the server decides the caps.
+    net::Item legs = robe;
+    legs.name = "Shielding Leggings";
+    legs.id = 7002;
+    legs.equip_slots = 1u << net::kSlotLegs;
+    legs.astr = 0;
+    legs.hp = 0;
+    legs.heroic_str = 0;
+    legs.shielding = 40;
+    legs.ds_mitigation = 0;
+    legs.avoidance = 120;
+    A::inventory(c).put(net::ItemSlot::possessions(net::kSlotLegs), legs);
+    CHECK(f.p("${Me.ShieldingBonus} ${Me.AvoidanceBonus}") == "45 120");
+    // The saves' sums, and the regens and caps as numbers.
+    const int magic = std::stoi(f.p("${Me.svMagic}"));
+    CHECK(std::stoi(f.p("${Me.svChromatic}")) <= magic);
+    CHECK(f.p("${Me.HPRegen} ${Me.ManaRegen} ${Me.MaxAirSupply}").find("NULL") == std::string::npos);
+    // Without a profile, NULL.
+    auto saved = A::profile(c);
+    A::profile(c).reset();
+    CHECK(f.p("${Me.STR} ${Me.BaseSTR}") == "NULL NULL");
+    A::profile(c) = saved;
+
+    A::drunkenness(c) = 20;
+    A::cursor_coins(c) = {4, 3, 2, 1};
+    CHECK(f.p("${Me.Drunk} ${Me.CursorPlatinum} ${Me.CursorGold} ${Me.CursorSilver} ${Me.CursorCopper}") == "20 1 2 3 4");
+    CHECK(f.p("${Me.InInstance} ${Me.Spawn.Name} ${Me.AmIGroupLeader}") == "FALSE Tester FALSE");
+    A::group(c).leader = "Tester";
+    CHECK(f.p("${Me.AmIGroupLeader}") == "TRUE");
+    auto& ag = A::aggro(c);
+    ag.lock_id = 10;
+    ag.secondary_id = 12;
+    CHECK(f.p("${Me.AggroLock.ID} ${Me.SecondaryAggroPlayer.Name}") == "10 Groupie");
+    A::profile(c)->binds = {net::Bind{2, 10.5f, -20.0f, 3.0f, 0}};
+    CHECK(f.p("${Me.ZoneBound.ID} ${Me.ZoneBoundX} ${Me.ZoneBoundY} ${Me.ZoneBoundZ}") == "2 10.50 -20.00 3.00");
+    CHECK(f.p("${Me.ZoneBound.ShortName}") == "qeynos2"); // the client's zone table: 2 is North Qeynos
+    CHECK(f.p("${Zone.ShortName}") == "qeynos2");
+    A::profile(c)->languages.assign(32, 0);
+    A::profile(c)->languages[0] = 100;
+    A::profile(c)->languages[24] = 40;
+    CHECK(f.p("${Me.Language[Common]} ${Me.Language[vah shir]} ${Me.Language[Hadal]} ${Me.Language[0]}") == "1 25 NULL NULL");
+    CHECK(f.p("${Me.LanguageSkill[1]} ${Me.LanguageSkill[Vah Shir]} ${Me.LanguageSkill[28]}") == "100 40 NULL");
+    net::GameConnection::AltCurrency doubloons;
+    doubloons.amount = 7;
+    A::alt_currencies(c)[10] = doubloons;
+    CHECK(f.p("${Me.Doubloons} ${Me.AltCurrency[10]} ${Me.Orux} ${Me.AltCurrency[x]}") == "7 7 0 NULL");
+    // The detrimental buffs' counters: Test Venom's 3 poison and 2 curse.
+    auto& sp = A::spells(c);
+    sp.buffs[7].spell = 3006;
+    sp.buffs[7].tics = 10;
+    sp.buffs[7].received_ms = net::GameConnection::now_ms();
+    CHECK(f.p("${Me.TotalCounters} ${Me.CountersPoison} ${Me.CountersCurse} ${Me.CountersDisease}") == "5 3 2 0");
+}

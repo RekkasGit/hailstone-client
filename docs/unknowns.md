@@ -1681,6 +1681,17 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   type, is not read for them. A held item's and money's `Index` is -1, and a non-stackable item's `Quantity` 1, where
   MQ reads CCursorAttachment's own fields. Settle: 0x54ee90's table, and CCursorAttachment::AttachToCursor's index
   and count for an item and for money.
+- **An item's spell blocks (`itemspell`) field by field.** `player` (`mq/tlo_game.cpp`) Each block's numbers are given
+  in eqlib's ItemSpellData::SpellData order, which is the wire's (EQEmu's ClickEffectStruct): spell, required level
+  (the second byte), effect type, caster level, charges, cast time, recast time (MQ's `TimerID`), recast type, the
+  last dword as `ProcRate` for every block, then the name and its trailing dword (`OtherID`). That
+  ItemClient_UnSerializeItem copies them in that order is not checked. Settle: the unserializer's spell-block reads.
+- **A bag's `FirstFreeSlot`, `ContentSize` and `SlotsUsedByItem` for an item that is not a bag.** `player`
+  (`mq/tlo_game.cpp`) MQ reads the item's held items, which for a common item may be its augment sockets; Hailstone
+  answers as for no places (-1, 0, 0). Settle: what ItemBase::GetHeldItems holds for a common item in RoF2.
+- **`Item.MerchQuantity`.** `player` (`mq/tlo_game.cpp`) The merchant's count is the item header's dword EQEmu calls
+  merchant_slot (its merchant count, 1 otherwise), as the merchant window reads it; which of ItemBase's MerchantSlot
+  and MerchantQuantity the original fills from it is not checked. Settle: the header's reads in the unserializer.
 - **`Me.Skill[name]`'s names.** `player` (`mq/tlo_game.cpp`) MQ matches a skill's name against its own `szSkills`
   list; Hailstone against the game's names (eqstr, `GameConnection::skill_name`). Where the two spell a skill
   differently, a name MQ takes may find nothing here. Settle: comparing MQ's `szSkills` with RoF2's eqstr skill names.

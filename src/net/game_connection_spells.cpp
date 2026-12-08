@@ -491,6 +491,11 @@ std::int32_t GameConnection::spell_damage_bonus() const {
     return v;
 }
 
+void GameConnection::with_player_stats(const std::function<void(game::mechanics::Character&)>& fn) const {
+    if (!profile_) return;
+    with_cached_character(true, fn);
+}
+
 int GameConnection::spell_landing_slot(std::uint32_t spell, std::optional<std::uint32_t> existing) const {
     if (!profile_ || !spell_table_ || !world_.player()) return -1;
     int slot = -1;

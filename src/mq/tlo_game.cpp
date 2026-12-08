@@ -28,6 +28,7 @@
 #include "game/hotbuttons.h"
 #include "game/item_links.h"
 #include "game/mechanics/abilities.h"
+#include "game/mechanics/character.h"
 #include "game/mechanics/tables.h"
 #include "game/mercenary.h"
 #include "game/server_ext.h"
@@ -35,6 +36,7 @@
 #include "game/spell_effect_text.h"
 #include "game/spells.h"
 #include "game/world_state.h"
+#include "game/zone_names.h"
 #include "game/xtarget.h"
 #include "mq/buff_search.h"
 #include "mq/calc.h"
@@ -53,7 +55,7 @@ using net::GameConnection;
 struct Types {
     const Type *spawn, *character, *cls, *race, *heading, *spell, *buff, *timestamp, *item, *zone, *group, *member,
         *everquest, *macroquest, *hailstone, *window, *plugin, *time, *gametime, *navigation, *stick, *debuff, *moveto, *moveutils,
-        *bandolier, *bandolier_item, *advpath, *target, *xtarget, *altability, *aug, *ticks, *body, *raid, *raidmember, *corpse, *pet, *invslot, *merchant, *door, *mercenary, *aura, *lua, *luainfo, *skill, *cursor_attachment;
+        *bandolier, *bandolier_item, *advpath, *target, *xtarget, *altability, *aug, *ticks, *body, *raid, *raidmember, *corpse, *pet, *invslot, *merchant, *door, *mercenary, *aura, *lua, *luainfo, *skill, *cursor_attachment, *itemspell, *deity;
 };
 
 Types g; // set once by register_game_tlos (the types live in the registry that registered them)
@@ -1361,16 +1363,20 @@ bool window_open_member(const Context& c, const Value& v) {
 }
 
 void register_misc_types() {
+    // A zone value holds its id: the current zone names itself as the server sent it, another (Me.ZoneBound) from
+    // the client's zone table.
     Type& zone = const_cast<Type&>(*g.zone);
-    zone.to_value = [](const Context& c, const Value&) {
-        return c.conn ? V::string(c.conn->world().zone_long_name) : V::nil();
+    auto current = [](const Context& c, const Value& v) { return c.conn && v.i == c.conn->zone_id(); };
+    auto long_name = [current](const Context& c, const Value& v) -> V {
+        if (!c.conn) return V::nil();
+        return V::string(current(c, v) ? c.conn->world().zone_long_name : game::zone_long_name(static_cast<std::uint32_t>(v.i)));
     };
-    add(g.zone, "ID", [](const Context& c, const Value&, std::string_view) { return c.conn ? V::integer(c.conn->zone_id()) : V::nil(); });
-    add(g.zone, "Name", [](const Context& c, const Value&, std::string_view) {
-        return c.conn ? V::string(c.conn->world().zone_long_name) : V::nil();
-    });
-    add(g.zone, "ShortName", [](const Context& c, const Value&, std::string_view) {
-        return c.conn ? V::string(c.conn->world().zone_short_name) : V::nil();
+    zone.to_value = long_name;
+    add(g.zone, "ID", [](const Context& c, const Value& v, std::string_view) { return c.conn ? V::integer(v.i) : V::nil(); });
+    add(g.zone, "Name", [long_name](const Context& c, const Value& v, std::string_view) { return long_name(c, v); });
+    add(g.zone, "ShortName", [current](const Context& c, const Value& v, std::string_view) -> V {
+        if (!c.conn) return V::nil();
+        return V::string(current(c, v) ? c.conn->world().zone_short_name : game::zone_short_name(static_cast<std::uint32_t>(v.i)));
     });
 
     Type& eq = const_cast<Type&>(*g.everquest);
@@ -1703,11 +1709,13 @@ bool spell_too_powerful(const Context& c, const game::Spawn& target, const game:
     return level > 50 && target_level < level / 2 + 15;
 }
 
-// MQ's GetMeleeSpeedPctFromSpell(spell, false): the slow of the spell's first SPA 11 below 100%, at the player's
-// level. Hailstone leaves out MQ's look into a triggered spell's effects.
-std::int64_t slow_pct(const Context& c, const game::SpellData& s) {
+// MQ's GetMeleeSpeedPctFromSpell(spell, increase): the haste (increase) or slow of the spell's first SPA 11 above
+// (below) 100%, at the player's level. Hailstone leaves out MQ's look into a triggered spell's effects.
+std::int64_t melee_speed_pct(const Context& c, const game::SpellData& s, bool increase) {
     for (std::size_t e = 0; e < s.effect.size(); ++e) {
-        if (s.effect[e] != 11 || s.base[e] - 100 >= 0) continue;
+        if (s.effect[e] != 11) continue;
+        const std::int64_t base = std::int64_t{s.base[e]} - 100;
+        if (increase ? base <= 0 : base >= 0) continue;
         int min_level = 255;
         for (std::uint8_t l : s.class_level)
             if (l < min_level) min_level = l;
@@ -1717,6 +1725,7 @@ std::int64_t slow_pct(const Context& c, const game::SpellData& s) {
     }
     return 0;
 }
+std::int64_t slow_pct(const Context& c, const game::SpellData& s) { return melee_speed_pct(c, s, false); }
 
 void register_e3_members() {
     // ---- Me
@@ -3468,6 +3477,541 @@ void register_item_stats() {
     im("NoDestroy", [](const net::Item& it) { return V::boolean(it.no_destroy()); });
 }
 
+// ---------------------------------------------------------------- item, itemspell, deity (MQ2ItemType.cpp,
+// MQ2ItemSpellType.cpp, MQ2DeityType.cpp)
+
+// MQ's ItemSpellTypes for RoF2 (eqlib Items.h): the item's spell blocks in its order; Mount, Illusion, Familiar and
+// Blessing are the click block in this version, and Focus2 is the sixth block (the bard one here).
+constexpr int kItemSpellClicky = net::kEffectClick, kItemSpellProc = net::kEffectProc, kItemSpellWorn = net::kEffectWorn,
+              kItemSpellFocus = net::kEffectFocus, kItemSpellScroll = net::kEffectScroll, kItemSpellFocus2 = net::kEffectBard;
+
+// An itemspell value: the item's value (its packed place) and the block (`f`).
+const net::ItemEffect* item_spell_of(const Context& c, const Value& v) {
+    const net::Item* it = item_of(c, v);
+    const int kind = static_cast<int>(v.f);
+    if (!it || kind < 0 || kind >= net::kEffectCount) return nullptr;
+    return &it->effects[static_cast<std::size_t>(kind)];
+}
+
+// The bits set in the low `count` bits of a mask: the item's classes, races, deities and worn slots counted as MQ does.
+std::int64_t mask_bits(std::uint32_t mask, int count) {
+    std::int64_t n = 0;
+    for (int bit = 0; bit < count; ++bit)
+        if (mask & (1u << bit)) ++n;
+    return n;
+}
+
+// MQ's item Race: bit 12..15 are Iksar, Vah Shir, Froglok and Drakkin; the others race bit + 1.
+std::uint32_t item_race_of_bit(int bit) {
+    switch (bit) {
+    case 12: return 128;
+    case 13: return 130;
+    case 14: return 330;
+    case 15: return 522;
+    default: return static_cast<std::uint32_t>(bit + 1);
+    }
+}
+
+std::string deity_name(const Context& c, std::uint32_t deity) {
+    return c.conn ? c.conn->strings().format(game::deity_eqstr(deity), {}) : std::string();
+}
+
+// MQ's item Class[n|name], Race[n|name] and Deity[n|name]: the n-th set bit of the mask (1-based), or the one whose
+// name matches; `value` turns the bit into the value, `matches` tests a name.
+template <typename Value_, typename Matches>
+V nth_bit(std::uint32_t mask, int count, std::string_view index, Value_ value, Matches matches) {
+    if (index.empty()) return V::nil();
+    std::int64_t n = 0;
+    if (parse_int(index, n)) {
+        if (n == 0) return V::nil();
+        for (int bit = 0; bit < count; ++bit)
+            if ((mask & (1u << bit)) && --n == 0) return value(bit);
+        return V::nil();
+    }
+    for (int bit = 0; bit < count; ++bit)
+        if ((mask & (1u << bit)) && matches(bit)) return value(bit);
+    return V::nil();
+}
+
+constexpr int kItemClassBits = 16, kItemRaceBits = 17, kItemDeityBits = 16; // TotalPlayerClasses, NUM_RACES, NUM_DEITIES
+
+void register_item_gaps() {
+    // ---- itemspell: one of the item's spell blocks. Its plain value is the spell's name (NULL without one).
+    // Each block's fields are the wire's in eqlib's ItemSpellData::SpellData order: spell, required level (the
+    // block's second byte), effect type, the caster level, then charges, cast time, recast time (MQ's TimerID),
+    // recast type and proc rate, the name and its trailing dword (OverrideDesc).
+    Type& is = const_cast<Type&>(*g.itemspell);
+    // Hailstone: a member MQ's itemspell lacks is the spell's (Clicky.Name, Clicky.ID), as Clicky answered before.
+    is.parent = g.spell;
+    is.convert = [](const Context& c, const Value& v) -> V {
+        const net::ItemEffect* e = item_spell_of(c, v);
+        return e && e->effect > 0 ? spell_value(c, static_cast<std::uint32_t>(e->effect)) : V::nil();
+    };
+    is.to_value = [](const Context& c, const Value& v) -> V {
+        const net::ItemEffect* e = item_spell_of(c, v);
+        const game::SpellData* s = e && e->effect != 0 ? spell_data(c, e->effect) : nullptr;
+        return s ? V::string(s->name) : V::nil();
+    };
+    auto ism = [](const char* name, auto fn) {
+        add(g.itemspell, name, [fn](const Context& c, const Value& v, std::string_view) -> V {
+            const net::ItemEffect* e = item_spell_of(c, v);
+            return e ? fn(c, *e) : V::nil();
+        });
+    };
+    ism("SpellID", [](const Context&, const net::ItemEffect& e) { return V::integer(e.effect); });
+    ism("RequiredLevel", [](const Context&, const net::ItemEffect& e) { return V::integer(e.level2); });
+    ism("EffectType", [](const Context&, const net::ItemEffect& e) { return V::integer(e.type); });
+    ism("EffectiveCasterLevel", [](const Context&, const net::ItemEffect& e) { return V::integer(e.level); });
+    ism("MaxCharges", [](const Context&, const net::ItemEffect& e) { return V::integer(e.max_charges()); });
+    ism("CastTime", [](const Context&, const net::ItemEffect& e) { return V::integer(e.cast_time()); });
+    ism("TimerID", [](const Context&, const net::ItemEffect& e) { return V::integer(static_cast<std::int32_t>(e.recast_delay())); });
+    ism("RecastType", [](const Context&, const net::ItemEffect& e) { return V::integer(e.recast_type()); });
+    ism("ProcRate", [](const Context&, const net::ItemEffect& e) { return V::integer(static_cast<std::int32_t>(e.proc_rate())); });
+    ism("OverrideName", [](const Context&, const net::ItemEffect& e) { return V::string(e.name); });
+    ism("OtherName", [](const Context&, const net::ItemEffect& e) { return V::string(e.name); });
+    ism("OtherID", [](const Context&, const net::ItemEffect& e) { return V::integer(static_cast<std::int32_t>(e.trailer)); });
+    ism("Spell", [](const Context& c, const net::ItemEffect& e) { return spell_value(c, static_cast<std::uint32_t>(e.effect)); });
+
+    // ---- item: the spell blocks, always an itemspell as in MQ (its members answer for an empty block too).
+    for (const auto& [name, kind] : std::initializer_list<std::pair<const char*, int>>{
+             {"Clicky", kItemSpellClicky}, {"Proc", kItemSpellProc}, {"Worn", kItemSpellWorn}, {"Focus", kItemSpellFocus},
+             {"Scroll", kItemSpellScroll}, {"Focus2", kItemSpellFocus2}, {"Mount", kItemSpellClicky},
+             {"Illusion", kItemSpellClicky}, {"Familiar", kItemSpellClicky}, {"Blessing", kItemSpellClicky}}) {
+        const double block = kind;
+        add(g.item, name, [block](const Context& c, const Value& v, std::string_view) -> V {
+            return item_of(c, v) ? V::object(g.itemspell, v.i, block) : V::nil();
+        });
+    }
+
+    auto im = [](const char* name, auto fn) {
+        add(g.item, name, [fn](const Context& c, const Value& v, std::string_view index) -> V {
+            const net::Item* it = item_of(c, v);
+            return it ? fn(c, v, *it, index) : V::nil();
+        });
+    };
+    // The ones MQ reads for any item (ItemBase's getters of the definition).
+    using Field = std::int64_t (*)(const net::Item&);
+    struct Stat {
+        const char* name;
+        Field field;
+    };
+    static constexpr Stat kAnyItem[] = {
+        {"HeroicSvMagic", [](const net::Item& i) -> std::int64_t { return i.heroic_mr; }},
+        {"HeroicSvFire", [](const net::Item& i) -> std::int64_t { return i.heroic_fr; }},
+        {"HeroicSvCold", [](const net::Item& i) -> std::int64_t { return i.heroic_cr; }},
+        {"HeroicSvDisease", [](const net::Item& i) -> std::int64_t { return i.heroic_dr; }},
+        {"HeroicSvPoison", [](const net::Item& i) -> std::int64_t { return i.heroic_pr; }},
+        {"HeroicSvCorruption", [](const net::Item& i) -> std::int64_t { return i.heroic_sv_corrup; }},
+        {"Accuracy", [](const net::Item& i) -> std::int64_t { return i.accuracy; }},
+        {"Avoidance", [](const net::Item& i) -> std::int64_t { return i.avoidance; }},
+        {"SpellShield", [](const net::Item& i) -> std::int64_t { return i.spell_shield; }},
+        {"DamShield", [](const net::Item& i) -> std::int64_t { return i.damage_shield; }},
+        {"Shielding", [](const net::Item& i) -> std::int64_t { return i.shielding; }},
+        {"StrikeThrough", [](const net::Item& i) -> std::int64_t { return i.strike_through; }},
+        {"StunResist", [](const net::Item& i) -> std::int64_t { return i.stun_resist; }},
+        {"CombatEffects", [](const net::Item& i) -> std::int64_t { return i.combat_effects; }},
+        {"DoTShielding", [](const net::Item& i) -> std::int64_t { return i.dot_shield; }},
+        {"DamageShieldMitigation", [](const net::Item& i) -> std::int64_t { return i.ds_mitigation; }},
+        {"SizeCapacity", [](const net::Item& i) -> std::int64_t { return i.bag_size; }},
+        {"RequiredLevel", [](const net::Item& i) -> std::int64_t { return i.req_level; }},
+        {"RecommendedLevel", [](const net::Item& i) -> std::int64_t { return i.rec_level; }},
+        {"SkillModValue", [](const net::Item& i) -> std::int64_t { return i.skill_mod_value; }},
+        {"SkillModMax", [](const net::Item& i) -> std::int64_t { return i.skill_mod_max; }},
+    };
+    for (const Stat& s : kAnyItem) {
+        const Field field = s.field;
+        im(s.name, [field](const Context&, const Value&, const net::Item& it, std::string_view) { return V::integer(field(it)); });
+    }
+    // The augment sockets' types, 0 for anything but a common item.
+    for (int n = 0; n < 6; ++n) {
+        const auto name = std::format("AugSlot{}", n + 1);
+        const auto at = static_cast<std::size_t>(n);
+        const_cast<Type*>(g.item)->members[name] = [at](const Context& c, const Value& v, std::string_view) -> V {
+            const net::Item* it = item_of(c, v);
+            if (!it) return V::nil();
+            return V::integer(it->item_class == 0 ? it->aug_sockets[at].type : 0);
+        };
+    }
+    im("Magic", [](const Context&, const Value&, const net::Item& it, std::string_view) {
+        return V::boolean(it.item_class == 0 && it.magic != 0);
+    });
+    im("Expendable", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::boolean(it.expendable_arrow != 0); });
+    im("Heirloom", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::boolean(it.heirloom != 0); });
+    im("Prestige", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::boolean(it.prestige != 0); });
+    // MQ's InstrumentMod: the bard modifier in tenths.
+    im("InstrumentMod", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::number(it.bard_value / 10.0); });
+    // The model texts (MQ's string IDFile for clients before 2020-04-13, RoF2 among them).
+    im("IDFile", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::string(it.id_file); });
+    im("IDFile2", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::string(it.id_file2); });
+    im("WornSlots", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::integer(mask_bits(it.equip_slots, 32)); });
+    im("Classes", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::integer(mask_bits(it.classes, kItemClassBits)); });
+    im("Races", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::integer(mask_bits(it.races, kItemRaceBits)); });
+    im("Deities", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::integer(mask_bits(it.deity, kItemDeityBits)); });
+    // Class[n|name]: a class (MQ matches its name or three-letter code).
+    im("Class", [](const Context&, const Value&, const net::Item& it, std::string_view index) {
+        return nth_bit(
+            it.classes, kItemClassBits, index, [](int bit) { return V::object(g.cls, bit + 1); },
+            [index](int bit) {
+                const auto cls = static_cast<std::uint32_t>(bit + 1);
+                return iequals(index, game::class_name(cls)) || iequals(index, game::class_short_name(cls));
+            });
+    });
+    im("Race", [](const Context&, const Value&, const net::Item& it, std::string_view index) {
+        return nth_bit(
+            it.races, kItemRaceBits, index, [](int bit) { return V::object(g.race, item_race_of_bit(bit)); },
+            [index](int bit) { return iequals(index, game::race_name(item_race_of_bit(bit))); });
+    });
+    im("Deity", [](const Context& c, const Value&, const net::Item& it, std::string_view index) {
+        return nth_bit(
+            it.deity, kItemDeityBits, index, [](int bit) { return V::object(g.deity, bit + 200); },
+            [&c, index](int bit) { return iequals(index, deity_name(c, static_cast<std::uint32_t>(bit + 200))); });
+    });
+    // A bag's first empty place (0-based), -1 when full; the count of its contents named `index` (MQ's
+    // MaybeExactCompare); the places it has. MQ reads the item's held items, which for a bag are its places; for
+    // anything else Hailstone answers as for an empty bag of no places (docs/unknowns.md).
+    im("FirstFreeSlot", [](const Context&, const Value&, const net::Item& it, std::string_view) {
+        if (!it.is_bag()) return V::integer(-1);
+        for (std::uint32_t i = 0; i < it.bag_slots; ++i)
+            if (!it.content(i)) return V::integer(i);
+        return V::integer(-1);
+    });
+    im("SlotsUsedByItem", [](const Context&, const Value&, const net::Item& it, std::string_view index) {
+        std::int64_t n = 0;
+        if (it.is_bag())
+            for (const auto& b : it.contents)
+                if (maybe_exact_compare(b.item.name, index)) ++n;
+        return V::integer(n);
+    });
+    im("ContentSize", [](const Context&, const Value&, const net::Item& it, std::string_view) {
+        return V::integer(it.is_bag() ? it.bag_slots : 0);
+    });
+    // The open merchant's prices: what it pays for the item (its value over the merchant's rate) and, for its own
+    // stock, the price and the count it has. NULL with no merchant open (and BuyPrice and MerchQuantity for an item
+    // not of its stock).
+    im("SellPrice", [](const Context& c, const Value&, const net::Item& it, std::string_view) -> V {
+        const net::MerchantSession* m = open_merchant(c);
+        if (!m || m->rate == 0.0f) return V::nil();
+        return V::integer(static_cast<std::int64_t>(static_cast<float>(it.value) * (1.0f / m->rate)));
+    });
+    im("BuyPrice", [](const Context& c, const Value& v, const net::Item& it, std::string_view) -> V {
+        if (!open_merchant(c) || unpack_slot(v.i).type != net::kInvMerchant) return V::nil();
+        return V::integer(it.price);
+    });
+    im("MerchQuantity", [](const Context& c, const Value& v, const net::Item& it, std::string_view) -> V {
+        if (!open_merchant(c) || unpack_slot(v.i).type != net::kInvMerchant) return V::nil();
+        return V::integer(it.merchant_slot); // EQEmu's merchant count (Item::merchant_slot)
+    });
+
+    // ---- deity (MQ2DeityType): a deity id; its plain value is the name.
+    Type& deity = const_cast<Type&>(*g.deity);
+    deity.to_value = [](const Context& c, const Value& v) { return V::string(deity_name(c, static_cast<std::uint32_t>(v.i))); };
+    add(g.deity, "ID", [](const Context&, const Value& v, std::string_view) { return V::integer(v.i); });
+    add(g.deity, "Name", [](const Context& c, const Value& v, std::string_view) {
+        return V::string(deity_name(c, static_cast<std::uint32_t>(v.i)));
+    });
+    // GetDeityTeamByID: good, neutral, evil or none.
+    add(g.deity, "Team", [](const Context&, const Value& v, std::string_view) {
+        switch (v.i) {
+        case 204: case 208: case 212: case 210: case 215: return V::string("good");
+        case 202: case 205: case 207: case 209: case 213: case 214: case 216: return V::string("neutral");
+        case 201: case 203: case 206: case 211: return V::string("evil");
+        default: return V::string("none");
+        }
+    });
+    // MQ's Spawn.Deity and Me.Deity are the deity type.
+    spawn_member("Deity", [](const Context&, const game::Spawn& s, std::string_view) { return V::object(g.deity, s.deity); });
+    me_member("Deity", [](const Context&, const GameConnection& c, std::string_view) {
+        return c.profile() ? V::object(g.deity, c.profile()->deity) : V::nil();
+    });
+}
+
+// ---------------------------------------------------------------- spell (MQ2SpellType.cpp)
+
+void register_spell_gaps() {
+    auto sm = [](const char* name, auto fn) {
+        add(g.spell, name, [fn](const Context& c, const Value& v, std::string_view index) -> V {
+            const game::SpellData* s = spell_data(c, v.i);
+            return s ? fn(c, *s, index) : V::nil();
+        });
+    };
+    // MQ's names for the same reads.
+    Type& t = const_cast<Type&>(*g.spell);
+    t.members["WillStack"] = t.members.at("StacksWith");
+    t.members["NewStacksWith"] = t.members.at("StacksWith");
+    t.members["EQSpellDuration"] = t.members.at("Duration");
+    t.members["BookIcon"] = t.members.at("SpellIcon");
+    sm("DurationValue1", [](const Context&, const game::SpellData& s, std::string_view) { return V::integer(s.duration_cap); });
+    // The spell's texts, with MQ's words when the spell has none.
+    struct Text {
+        const char* name;
+        std::string game::SpellData::*field;
+        const char* none;
+    };
+    for (const Text& m : {Text{"CastByMe", &game::SpellData::cast_by_me, " casts Unknown Spell."},
+                          Text{"CastByOther", &game::SpellData::cast_by_other, " casts Unknown Spell."},
+                          Text{"CastOnYou", &game::SpellData::cast_on_you, "You feel bogus as an unknown spell accosts you."},
+                          Text{"CastOnAnother", &game::SpellData::cast_on_other, " is the victim of an unknown spell."},
+                          Text{"WearOff", &game::SpellData::wear_off, "An unknown spell is gone."}}) {
+        const auto field = m.field;
+        const std::string none = m.none;
+        sm(m.name, [field, none](const Context&, const game::SpellData& s, std::string_view) {
+            return V::string((s.*field).empty() ? none : s.*field);
+        });
+    }
+    sm("RecastTimerID", [](const Context&, const game::SpellData& s, std::string_view) { return V::integer(s.reuse_timer_index); });
+    // CalcMinSpellLevel: the lowest class level for it, 1 when none is a player's (above 255's cap, MAX_PC_LEVEL).
+    sm("MinCasterLevel", [](const Context&, const game::SpellData& s, std::string_view) {
+        int lowest = 255;
+        for (std::uint8_t l : s.class_level) lowest = std::min<int>(lowest, l);
+        return V::integer(lowest > 254 ? 1 : lowest);
+    });
+    sm("MaxLevel", [](const Context&, const game::SpellData& s, std::string_view) { return V::integer(s.max[0]); });
+    sm("PushBack", [](const Context&, const game::SpellData& s, std::string_view) { return V::number(s.push_back); });
+    sm("Location", [](const Context&, const game::SpellData& s, std::string_view) { return V::integer(s.zone_type); });
+    sm("TimeOfDay", [](const Context&, const game::SpellData& s, std::string_view) { return V::integer(s.time_of_day); });
+    sm("IsSkill", [](const Context&, const game::SpellData& s, std::string_view) { return V::boolean(s.is_skill); });
+    sm("Deletable", [](const Context&, const game::SpellData& s, std::string_view) { return V::boolean(s.deletable); });
+    sm("CategoryID", [](const Context&, const game::SpellData& s, std::string_view) { return V::integer(s.category); });
+    sm("IsSwarmSpell", [](const Context&, const game::SpellData& s, std::string_view) {
+        return V::boolean(s.has_effect(game::SPA_PET_SWARM) || s.has_effect(game::SPA_DOPPELGANGER));
+    });
+    sm("PreventsRegen", [](const Context&, const game::SpellData& s, std::string_view) {
+        return V::boolean(!s.beneficial() && !s.bypass_regen_check);
+    });
+    sm("HastePct", [](const Context& c, const game::SpellData& s, std::string_view) { return V::integer(melee_speed_pct(c, s, true)); });
+    // MQ's StacksSpawn[id|name]: not too powerful for that spawn, and stacking with each buff it is known to have.
+    sm("StacksSpawn", [](const Context& c, const game::SpellData& s, std::string_view index) -> V {
+        if (!c.conn || index.empty()) return V::nil();
+        std::int64_t id = 0;
+        const game::Spawn* who = parse_int(index, id) && id >= 0 ? spawn_of(c, id) : spawn_named(c, index);
+        if (!who) return V::nil();
+        if (spell_too_powerful(c, *who, s)) return V::boolean(false);
+        for (const auto& b : spawn_buffs(c, *who)) {
+            const game::SpellData* d = spell_data(c, b.buff->spell);
+            if (d && c.conn->spell_landing_slot(s.id, d->id) == -1) return V::boolean(false);
+        }
+        return V::boolean(true);
+    });
+}
+
+// ---------------------------------------------------------------- Me (MQ2CharacterType.cpp)
+
+// A stat of the player's Character after ProcessAllStats; NULL before a profile.
+template <typename F> V player_stat(const GameConnection& c, F read) {
+    std::optional<std::int64_t> v;
+    c.with_player_stats([&](game::mechanics::Character& ch) { v = read(ch); });
+    return v ? V::integer(*v) : V::nil();
+}
+
+// MQ's GetLanguageIDByName: a language's number (1-based) by name; -1 for none.
+int language_id_by_name(std::string_view name) {
+    static constexpr std::pair<const char*, int> kNames[] = {
+        {"Common", 1}, {"Common Tongue", 1}, {"Barbarian", 2}, {"Erudian", 3}, {"Elvish", 4}, {"Dark Elvish", 5},
+        {"Dwarvish", 6}, {"Troll", 7}, {"Ogre", 8}, {"Gnomish", 9}, {"Halfling", 10}, {"Thieves Cant", 11},
+        {"Old Erudian", 12}, {"Elder Elvish", 13}, {"Froglok", 14}, {"Goblin", 15}, {"Gnoll", 16},
+        {"Combine Tongue", 17}, {"Elder Tier'Dal", 18}, {"Elder Teir'Dal", 18}, {"Lizardman", 19}, {"Orcish", 20},
+        {"Faerie", 21}, {"Dragon", 22}, {"Elder Dragon", 23}, {"Dark Speech", 24}, {"Vah Shir", 25}, {"Alaran", 26},
+        {"Hadal", 27}};
+    for (const auto& [n, id] : kNames)
+        if (iequals(name, n)) return id;
+    return -1;
+}
+
+void register_character_gaps() {
+    using game::mechanics::Character;
+    // The stats as the stats window has them (CharacterZoneClient's fields after ProcessAllStats).
+    using Read = std::int64_t (*)(Character&);
+    struct Stat {
+        const char* name;
+        Read read;
+    };
+    static constexpr Stat kStats[] = {
+        {"STR", [](Character& ch) -> std::int64_t { return ch.stats().stats.str; }},
+        {"STA", [](Character& ch) -> std::int64_t { return ch.stats().stats.sta; }},
+        {"CHA", [](Character& ch) -> std::int64_t { return ch.stats().stats.cha; }},
+        {"DEX", [](Character& ch) -> std::int64_t { return ch.stats().stats.dex; }},
+        {"INT", [](Character& ch) -> std::int64_t { return ch.stats().stats.int_; }},
+        {"AGI", [](Character& ch) -> std::int64_t { return ch.stats().stats.agi; }},
+        {"WIS", [](Character& ch) -> std::int64_t { return ch.stats().stats.wis; }},
+        {"svMagic", [](Character& ch) -> std::int64_t { return ch.stats().stats.sv_magic; }},
+        {"svFire", [](Character& ch) -> std::int64_t { return ch.stats().stats.sv_fire; }},
+        {"svCold", [](Character& ch) -> std::int64_t { return ch.stats().stats.sv_cold; }},
+        {"svPoison", [](Character& ch) -> std::int64_t { return ch.stats().stats.sv_poison; }},
+        {"svDisease", [](Character& ch) -> std::int64_t { return ch.stats().stats.sv_disease; }},
+        {"svCorruption", [](Character& ch) -> std::int64_t { return ch.stats().stats.sv_corruption; }},
+        {"svPrismatic", [](Character& ch) -> std::int64_t {
+             const auto& s = ch.stats().stats;
+             return (std::int64_t{s.sv_magic} + s.sv_fire + s.sv_cold + s.sv_poison + s.sv_disease) / 5;
+         }},
+        {"svChromatic", [](Character& ch) -> std::int64_t {
+             const auto& s = ch.stats().stats;
+             return std::min({s.sv_magic, s.sv_fire, s.sv_cold, s.sv_poison, s.sv_disease});
+         }},
+        {"HPBonus", [](Character& ch) -> std::int64_t { return ch.stats().hp_bonus; }},
+        {"ManaBonus", [](Character& ch) -> std::int64_t { return ch.stats().mana_bonus; }},
+        {"EnduranceBonus", [](Character& ch) -> std::int64_t { return ch.stats().endurance_bonus; }},
+        // The items' totals before RoF2's mod caps (CharacterZoneClient's *Bonus2 copies), as SpellShieldBonus: the
+        // server decides the caps, and may allow more. MQ caps these (GetModCap), as the stats window shows them.
+        {"CombatEffectsBonus", [](Character& ch) -> std::int64_t { return ch.stats().combat_effects_uncapped; }},
+        {"ShieldingBonus", [](Character& ch) -> std::int64_t { return ch.stats().shielding_uncapped; }},
+        {"AvoidanceBonus", [](Character& ch) -> std::int64_t { return ch.stats().avoidance_uncapped; }},
+        {"AccuracyBonus", [](Character& ch) -> std::int64_t { return ch.stats().accuracy_uncapped; }},
+        {"StunResistBonus", [](Character& ch) -> std::int64_t { return ch.stats().stun_resist_uncapped; }},
+        {"StrikeThroughBonus", [](Character& ch) -> std::int64_t { return ch.stats().strike_through_uncapped; }},
+        {"DoTShieldBonus", [](Character& ch) -> std::int64_t { return ch.stats().dot_shielding_uncapped; }},
+        {"DamageShieldMitigationBonus", [](Character& ch) -> std::int64_t { return ch.stats().ds_mitigation_uncapped; }},
+        // MQ's RoF2 build reads 0 here (eqlib's GetDamageShieldBonus is a stub for it); Hailstone gives the total.
+        {"DamageShieldBonus", [](Character& ch) -> std::int64_t { return ch.stats().damage_shield_uncapped; }},
+        {"HeroicSTRBonus", [](Character& ch) -> std::int64_t { return ch.stats().heroic_str; }},
+        {"HeroicINTBonus", [](Character& ch) -> std::int64_t { return ch.stats().heroic_int; }},
+        {"HeroicWISBonus", [](Character& ch) -> std::int64_t { return ch.stats().heroic_wis; }},
+        {"HeroicAGIBonus", [](Character& ch) -> std::int64_t { return ch.stats().heroic_agi; }},
+        {"HeroicDEXBonus", [](Character& ch) -> std::int64_t { return ch.stats().heroic_dex; }},
+        {"HeroicSTABonus", [](Character& ch) -> std::int64_t { return ch.stats().heroic_sta; }},
+        {"HeroicCHABonus", [](Character& ch) -> std::int64_t { return ch.stats().heroic_cha; }},
+        {"HealAmountBonus", [](Character& ch) -> std::int64_t { return ch.stats().heal_amount; }},
+        {"ClairvoyanceBonus", [](Character& ch) -> std::int64_t { return ch.stats().clairvoyance; }},
+        {"AttackBonus", [](Character& ch) -> std::int64_t { return ch.stats().attack; }},
+        {"HPRegenBonus", [](Character& ch) -> std::int64_t { return ch.stats().hp_regen; }},
+        {"ManaRegenBonus", [](Character& ch) -> std::int64_t { return ch.stats().mana_regen; }},
+        {"EnduranceRegenBonus", [](Character& ch) -> std::int64_t { return ch.stats().endurance_regen; }},
+        {"AttackSpeed", [](Character& ch) -> std::int64_t { return ch.stats().attack_speed; }},
+        {"CurrentWeight", [](Character& ch) -> std::int64_t { return ch.stats().weight; }},
+        // MQ's GetHPRegen / GetManaRegen / GetEnduranceRegen: with items and buffs, not in combat.
+        {"HPRegen", [](Character& ch) -> std::int64_t {
+             bool bleeding = false;
+             return ch.hp_regen(true, &bleeding, false);
+         }},
+        {"ManaRegen", [](Character& ch) -> std::int64_t { return ch.mana_regen(true, false); }},
+        {"EnduranceRegen", [](Character& ch) -> std::int64_t { return ch.endurance_regen(true, false); }},
+        {"MaxAirSupply", [](Character& ch) -> std::int64_t { return ch.max_air_supply(); }},
+        {"MaxLevel", [](Character& ch) -> std::int64_t { return ch.max_level(); }},
+    };
+    for (const Stat& s : kStats) {
+        const Read read = s.read;
+        me_member(s.name, [read](const Context&, const GameConnection& c, std::string_view) { return player_stat(c, read); });
+    }
+    me_member("AirSupply", [](const Context&, const GameConnection& c, std::string_view) { return V::integer(c.air_supply()); });
+    me_member("PctAirSupply", [](const Context&, const GameConnection& c, std::string_view) -> V {
+        V max = player_stat(c, [](Character& ch) -> std::int64_t { return ch.max_air_supply(); });
+        if (max.is_nil() || max.i <= 0) return V::nil();
+        return V::integer(std::int64_t{c.air_supply()} * 100 / max.i);
+    });
+    // The profile's base stats (PcProfile BaseSTR ...).
+    using ProfileField = std::uint32_t net::PlayerProfile::*;
+    for (const auto& [name, field] : std::initializer_list<std::pair<const char*, ProfileField>>{
+             {"BaseSTR", &net::PlayerProfile::str}, {"BaseSTA", &net::PlayerProfile::sta}, {"BaseCHA", &net::PlayerProfile::cha},
+             {"BaseDEX", &net::PlayerProfile::dex}, {"BaseINT", &net::PlayerProfile::int_}, {"BaseAGI", &net::PlayerProfile::agi},
+             {"BaseWIS", &net::PlayerProfile::wis}}) {
+        const ProfileField f = field;
+        me_member(name, [f](const Context&, const GameConnection& c, std::string_view) {
+            return c.profile() ? V::integer((*c.profile()).*f) : V::nil();
+        });
+    }
+    me_member("Drunk", [](const Context&, const GameConnection& c, std::string_view) { return V::integer(c.drunkenness()); });
+    // MQ's spell counters: the detrimental buffs' counters left (TotalCounters: all four kinds).
+    me_member("TotalCounters", [](const Context& ctx, const GameConnection&, std::string_view) { return V::integer(debuff_counters(ctx, false).total()); });
+    me_member("CountersPoison", [](const Context& ctx, const GameConnection&, std::string_view) { return V::integer(debuff_counters(ctx, false).poison); });
+    me_member("CountersDisease", [](const Context& ctx, const GameConnection&, std::string_view) { return V::integer(debuff_counters(ctx, false).disease); });
+    me_member("CountersCurse", [](const Context& ctx, const GameConnection&, std::string_view) { return V::integer(debuff_counters(ctx, false).curse); });
+    me_member("CountersCorruption", [](const Context& ctx, const GameConnection&, std::string_view) {
+        return V::integer(debuff_counters(ctx, false).corruption);
+    });
+    // The money held on the cursor (copper, silver, gold, platinum in the connection's order).
+    for (const auto& [name, coin] : std::initializer_list<std::pair<const char*, std::size_t>>{
+             {"CursorPlatinum", 3}, {"CursorGold", 2}, {"CursorSilver", 1}, {"CursorCopper", 0}}) {
+        const std::size_t at = coin;
+        me_member(name, [at](const Context&, const GameConnection& c, std::string_view) { return V::integer(c.cursor_coins()[at]); });
+    }
+    me_member("InInstance", [](const Context&, const GameConnection& c, std::string_view) { return V::boolean(c.zone_instance() != 0); });
+    me_member("Spawn", [](const Context& ctx, const GameConnection&, std::string_view) { return spawn_value(me(ctx)); });
+    me_member("SPA", [](const Context&, const GameConnection& c, std::string_view index) -> V {
+        std::int64_t spa = 0;
+        if (!parse_int(index, spa) || spa < std::numeric_limits<std::int32_t>::min() || spa > std::numeric_limits<std::int32_t>::max())
+            return V::nil();
+        return V::integer(c.total_effect_value(static_cast<std::int32_t>(spa)));
+    });
+    me_member("ExpansionFlags", [](const Context&, const GameConnection& c, std::string_view) {
+        return c.profile() ? V::integer(c.profile()->expansions) : V::nil();
+    });
+    me_member("AmIGroupLeader", [](const Context&, const GameConnection& c, std::string_view) {
+        return V::boolean(c.group().active && c.group().is_leader(c.character_name()));
+    });
+    me_member("AggroLock", [](const Context& ctx, const GameConnection& c, std::string_view) {
+        return c.aggro().lock_id ? spawn_value(spawn_of(ctx, c.aggro().lock_id)) : V::nil();
+    });
+    me_member("SecondaryAggroPlayer", [](const Context& ctx, const GameConnection& c, std::string_view) {
+        return c.aggro().secondary_id ? spawn_value(spawn_of(ctx, c.aggro().secondary_id)) : V::nil();
+    });
+    // The bind point (the profile's first bind): its zone and place.
+    me_member("ZoneBound", [](const Context&, const GameConnection& c, std::string_view) -> V {
+        if (!c.profile() || c.profile()->binds.empty() || c.profile()->binds[0].zone_id == 0) return V::nil();
+        return V::object(g.zone, c.profile()->binds[0].zone_id);
+    });
+    using BindField = float net::Bind::*;
+    for (const auto& [name, field] : std::initializer_list<std::pair<const char*, BindField>>{
+             {"ZoneBoundX", &net::Bind::x}, {"ZoneBoundY", &net::Bind::y}, {"ZoneBoundZ", &net::Bind::z}}) {
+        const BindField f = field;
+        me_member(name, [f](const Context&, const GameConnection& c, std::string_view) -> V {
+            if (!c.profile() || c.profile()->binds.empty()) return V::nil();
+            return V::number(c.profile()->binds[0].*f);
+        });
+    }
+    // Language[n]: the name of language n (1-based); Language[name]: its number. LanguageSkill[n|name]: the
+    // player's skill in it. MQ's range is 27 languages (so Hadal's 27 is out of it).
+    me_member("Language", [](const Context&, const GameConnection& c, std::string_view index) -> V {
+        if (index.empty()) return V::nil();
+        std::int64_t n = 0;
+        if (parse_int(index, n)) {
+            if (n < 1 || n > 27) return V::nil();
+            return V::string(c.strings().format(game::language_eqstr(static_cast<std::uint32_t>(n - 1)), {}));
+        }
+        const int id = language_id_by_name(index);
+        return id < 0 || id >= 27 ? V::nil() : V::integer(id);
+    });
+    me_member("LanguageSkill", [](const Context&, const GameConnection& c, std::string_view index) -> V {
+        if (index.empty() || !c.profile()) return V::nil();
+        std::int64_t n = 0;
+        if (!parse_int(index, n)) n = language_id_by_name(index);
+        --n;
+        if (n < 0 || n >= 27 || static_cast<std::size_t>(n) >= c.profile()->languages.size()) return V::nil();
+        return V::integer(c.profile()->languages[static_cast<std::size_t>(n)]);
+    });
+    // The alternate currencies: AltCurrency[n] by the client's number, and MQ's named ones (0 for one the server
+    // has not sent).
+    auto alt_currency = [](const GameConnection& c, std::uint32_t id) -> std::int64_t {
+        auto it = c.alt_currencies().find(id);
+        return it == c.alt_currencies().end() ? 0 : it->second.amount;
+    };
+    me_member("AltCurrency", [alt_currency](const Context&, const GameConnection& c, std::string_view index) -> V {
+        std::int64_t n = 0;
+        if (!parse_int(index, n) || n < 0 || n > std::numeric_limits<std::uint32_t>::max()) return V::nil();
+        return V::integer(alt_currency(c, static_cast<std::uint32_t>(n)));
+    });
+    static constexpr std::pair<const char*, std::uint32_t> kCurrencies[] = {
+        {"Doubloons", 10}, {"Orux", 11}, {"Phosphenes", 12}, {"Phosphites", 13}, {"Faycites", 14}, {"Chronobines", 15},
+        {"SilverTokens", 16}, {"GoldTokens", 17}, {"McKenzie", 18}, {"Bayle", 19}, {"Reclamation", 20},
+        {"Brellium", 21}, {"Motes", 22}, {"RebellionChits", 23}, {"DiamondCoins", 24}, {"BronzeFiats", 25},
+        {"Voucher", 26}, {"VeliumShards", 27}, {"CrystallizedFear", 28}, {"ShadowStones", 29}, {"DreadStones", 30},
+        {"MarksOfValor", 31}, {"MedalsOfHeroism", 32}, {"Commemoratives", 33}, {"Fists", 34}, {"Nobles", 35},
+        {"EnergyCrystals", 36}, {"PiecesofEight", 37}};
+    for (const auto& [name, id] : kCurrencies) {
+        const std::uint32_t currency = id;
+        me_member(name, [alt_currency, currency](const Context&, const GameConnection& c, std::string_view) {
+            return V::integer(alt_currency(c, currency));
+        });
+    }
+    me_member("RadiantCrystals", [](const Context&, const GameConnection& c, std::string_view) {
+        return c.profile() ? V::integer(c.profile()->radiant_crystals) : V::nil();
+    });
+    me_member("EbonCrystals", [](const Context&, const GameConnection& c, std::string_view) {
+        return c.profile() ? V::integer(c.profile()->ebon_crystals) : V::nil();
+    });
+    me_member("LDoNPoints", [](const Context&, const GameConnection& c, std::string_view) {
+        return c.profile() ? V::integer(c.profile()->adventure_points_available) : V::nil();
+    });
+}
+
 void register_action_methods() {
     // MQ's CharacterMethods: the game's own commands.
     for (const auto& [name, line] : std::initializer_list<std::pair<const char*, const char*>>{
@@ -4279,6 +4823,8 @@ void register_game_tlos(Registry& r) {
     g.luainfo = &r.type("luainfo");
     g.skill = &r.type("skill");
     g.cursor_attachment = &r.type("cursorattachment");
+    g.itemspell = &r.type("itemspell");
+    g.deity = &r.type("deity");
     register_spawn();
     register_character();
     register_abilities();
@@ -4307,6 +4853,10 @@ void register_game_tlos(Registry& r) {
     register_e3_members2();
     register_e3_members3();
     register_e3_members4();
+    // After the E3 sets: these replace some of their members with MQ's types (Clicky, Deity) and alias others.
+    register_item_gaps();
+    register_spell_gaps();
+    register_character_gaps();
 
     // MQ's LineOfSight[y,x,z:y,x,z]: two points in the server's coordinates (MQ's Loc order).
     r.add_tlo("LineOfSight", [](const Context& c, std::string_view index) -> V {
