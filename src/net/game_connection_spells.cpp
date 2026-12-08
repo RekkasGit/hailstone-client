@@ -449,6 +449,27 @@ std::int32_t GameConnection::adjusted_skill_value(std::uint32_t skill) const {
     return value;
 }
 
+std::int32_t GameConnection::skill_cap_value(std::uint32_t skill) const {
+    if (!profile_) return 0;
+    std::int32_t value = 0;
+    const auto level = static_cast<std::int32_t>(profile_->level);
+    const auto cls = static_cast<std::int32_t>(profile_->class_);
+    with_cached_character(false, [&](game::mechanics::Character& ch) {
+        value = ch.skill_cap(level, cls, static_cast<std::int32_t>(skill), true, true, true, true);
+    });
+    return value;
+}
+
+std::int32_t GameConnection::skill_min_level(std::uint32_t skill, std::uint32_t cls) const {
+    return tables().skill_caps.min_level(skill, cls);
+}
+
+std::int32_t GameConnection::total_effect_value(std::int32_t spa) const {
+    std::int32_t value = 0;
+    with_cached_character(false, [&](game::mechanics::Character& ch) { value = ch.total_effect(spa, true, 0, true, true); });
+    return value;
+}
+
 std::int32_t GameConnection::spell_range_focus(const game::SpellData& s) const {
     std::int32_t mod = 0;
     with_cached_character(false, [&](game::mechanics::Character& ch) { mod = ch.focus_range_modifier(s); });

@@ -121,6 +121,7 @@ manifest's `caps` (docs/addons.md).
 | `MoveTo` | | `moveto` | `/moveto`'s state (docs/navigation.md) |
 | `MoveUtils` | | `moveutils` | whether a `/moveto` or `/stick` walk is stuck (docs/navigation.md) |
 | `AdvPath` | | `advpath` | `/afollow`'s state (docs/navigation.md) |
+| `Skill` | n (1-based) or name | `skill` | a skill of the skill table: `Name`, `ID` (0-based), `ReuseTime` (ms), `AltTimer` (its combat type), `Activated`, `MinLevel[class]` (the player's class without one; a number, name or three-letter code), `SkillCap` (at the player's level and class, with items, AAs and buffs), `Auto` (FALSE: RoF2 has no auto skills list); its plain value is the name. Names are the game's (eqstr) |
 | `Lua` | | `lua` | the client's Lua scripts (MQ2Lua's TLO): `Script[name]` a script the client holds (`Name`, `Status` `RUNNING` / `PAUSED` / `EXITED` / `ERROR`, `Arguments` comma-joined, `ReturnCount` 0), `Dir` / `Dir[lua]` and `Dir[modules]` the folders. Scripts have no process ids and an ended script is not kept for its return values, so `Script[pid]`, a bare `Script`, `PID`, `PIDs`, `StartTime`, `EndTime` and `Return` are NULL |
 | `Int` | number | int | the number cut toward zero; NULL for NaN, infinity or a number beyond 64 bits |
 | `Float` | number | float | the number |
@@ -284,6 +285,7 @@ character's name.
 | `CombatAbility[n]` | `spell` | the player's nth combat ability |
 | `CombatAbility[name]` | int | that combat ability's number |
 | `AbilityTimer`, `CombatAbilityTimer`, `AltAbilityTimer` | `timestamp` | time left before it is ready |
+| `Haste` | int | the melee haste total of items, AAs and buffs (TotalEffect of SPA 11) |
 | `AbilityTimerTotal[skill]` | `timestamp` | the skill's whole reuse time; 0 for no such ability |
 | `Skill[n\|name]` | int | the skill with the player's modifiers (GetAdjustedSkill); 0 for one the profile holds at 0; n is 1-based, a name the game's (eqstr) |
 | `FindBuff[search]` | `buff` | the player's first buff slot the [buff search](#buff-searches) matches (empty slots included, as MQ's) |
@@ -304,7 +306,7 @@ A buff slot. It has every `spell` member (the buff's spell), and these. Its plai
 
 | Member | Gives | What |
 |---|---|---|
-| `ID` | int | the slot, 1-based |
+| `ID` | int | the slot in its window, 1-based (a song's counted in the song window, as MQ's); the spell's id is `Spell.ID` |
 | `Spell` | `spell` | |
 | `Level` | int | the caster's level |
 | `Caster` | string | the caster's name |
@@ -473,6 +475,7 @@ while the server has not sent the pet's buffs as a target's.
 | `Locked` | bool | |
 | `LootType` | int | 1 leader, 2 group leaders, 3 looters, 4 everyone |
 | `TotalLevels`, `AverageLevel` | int, float | |
+| `MainAssist[n\|name]` | `raidmember` | as MQ's emulator build: a number 1..3 (or a name that is no main assist) gives the first main assist in the list; a main assist's name that member; NULL past 1..3 |
 
 A `raidmember` has every `spawn` member (of its spawn when it is in the zone), and these. Its plain value is the
 name.

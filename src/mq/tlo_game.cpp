@@ -25,6 +25,8 @@
 #include "game/group.h"
 #include "game/inventory.h"
 #include "game/item_links.h"
+#include "game/mechanics/abilities.h"
+#include "game/mechanics/tables.h"
 #include "game/mercenary.h"
 #include "game/server_ext.h"
 #include "game/spa_ids.h"
@@ -49,7 +51,7 @@ using net::GameConnection;
 struct Types {
     const Type *spawn, *character, *cls, *race, *heading, *spell, *buff, *timestamp, *item, *zone, *group, *member,
         *everquest, *macroquest, *hailstone, *window, *plugin, *time, *gametime, *navigation, *stick, *debuff, *moveto, *moveutils,
-        *bandolier, *bandolier_item, *advpath, *target, *xtarget, *altability, *aug, *ticks, *body, *raid, *raidmember, *corpse, *pet, *invslot, *merchant, *door, *mercenary, *aura, *lua, *luainfo;
+        *bandolier, *bandolier_item, *advpath, *target, *xtarget, *altability, *aug, *ticks, *body, *raid, *raidmember, *corpse, *pet, *invslot, *merchant, *door, *mercenary, *aura, *lua, *luainfo, *skill;
 };
 
 Types g; // set once by register_game_tlos (the types live in the registry that registered them)
@@ -1101,7 +1103,14 @@ void register_spell() {
         });
     };
     bm("ID", [](const Context& c, const Value& v, const game::BuffSlot&, std::string_view) -> V {
-        if (v.f == 0 || v.f == kPetBuffs) return V::integer(v.i + 1); // the player's or the pet window's slot
+        // The player's: the slot in its window (MQ2BuffType: a song's numbered from 1 in the song window; the
+        // discipline slot has none). The pet window's: its slot.
+        if (v.f == 0) {
+            if (v.i < game::kLongBuffSlots) return V::integer(v.i + 1);
+            if (v.i < game::kLongBuffSlots + game::kShortBuffSlots) return V::integer(v.i - game::kLongBuffSlots + 1);
+            return V::nil();
+        }
+        if (v.f == kPetBuffs) return V::integer(v.i + 1);
         return V::integer(std::int64_t{c.conn->spell_state().target_buffs[static_cast<std::size_t>(v.i)].first} + 1);
     });
     bm("Spell", [](const Context& c, const Value&, const game::BuffSlot& s, std::string_view) { return spell_value(c, s.spell); });
@@ -2288,6 +2297,23 @@ void register_e3_members2() {
             if (iequals((*m)[i].name, index)) return raid_member_value((*m)[i], i);
         return V::nil();
     });
+    // MainAssist[n|name] (MQ2RaidType, the emulator build's path before CotF): a number 1..3 or a name that is no
+    // main assist gives the first main assist in the list (MQ keeps no order of assists there); a main assist's
+    // name gives that member; NULL past 1..3 or without one.
+    add(g.raid, "MainAssist", [members](const Context& c, const Value&, std::string_view index) -> V {
+        const auto* m = members(c);
+        if (!m) return V::nil();
+        std::int64_t n = 0;
+        if (!index.empty() && parse_int(index, n)) {
+            if (n <= 0 || n > 3) return V::nil();
+        } else if (!index.empty()) {
+            for (std::size_t i = 0; i < m->size(); ++i)
+                if ((*m)[i].main_assist && iequals((*m)[i].name, index)) return raid_member_value((*m)[i], i);
+        }
+        for (std::size_t i = 0; i < m->size(); ++i)
+            if ((*m)[i].main_assist) return raid_member_value((*m)[i], i);
+        return V::nil();
+    });
     add(g.raid, "Leader", [members](const Context& c, const Value&, std::string_view) -> V {
         const auto* m = members(c);
         if (!m) return V::nil();
@@ -3092,6 +3118,10 @@ void register_state_members() {
         const auto skill = static_cast<std::uint32_t>(n);
         return V::integer(c.skill_value(skill) ? c.adjusted_skill_value(skill) : 0);
     });
+    // Me.Haste: CharacterZoneClient::TotalEffect(SPA 11, items, 0, AAs, buffs), as MQ reads it.
+    me_member("Haste", [](const Context&, const GameConnection& c, std::string_view) {
+        return V::integer(c.total_effect_value(game::SPA_HASTE));
+    });
     // xtarget.TargetType: the slot's role name (ExtendedTargetRoleName, __GetXTargetType), "UNKNOWN" past them.
     add(g.xtarget, "TargetType", [](const Context& c, const Value& v, std::string_view) -> V {
         if (!c.conn) return V::nil();
@@ -3101,6 +3131,70 @@ void register_state_members() {
         const char* name = game::xtarget_type_name(slots[n].type);
         return V::string(name ? name : "UNKNOWN");
     });
+}
+
+// ---------------------------------------------------------------- the Skill TLO (MQ2SkillType.cpp)
+
+constexpr std::uint32_t kSkillCount = 100; // NUM_SKILLS
+
+// A skill the skill table has (pSkillMgr->pSkill[n], here one with a name).
+bool skill_exists(const Context& c, std::uint32_t skill) {
+    return c.conn && skill < kSkillCount && !c.conn->skill_name(skill).empty();
+}
+
+void register_skill() {
+    Type& t = const_cast<Type&>(*g.skill);
+    t.to_value = [](const Context& c, const Value& v) -> V {
+        return skill_exists(c, static_cast<std::uint32_t>(v.i)) ? V::string(c.conn->skill_name(static_cast<std::uint32_t>(v.i)))
+                                                               : V::nil();
+    };
+    auto sk = [](const char* name, auto fn) {
+        add(g.skill, name, [fn](const Context& c, const Value& v, std::string_view index) -> V {
+            const auto skill = static_cast<std::uint32_t>(v.i);
+            return skill_exists(c, skill) ? fn(c, skill, index) : V::nil();
+        });
+    };
+    sk("Name", [](const Context& c, std::uint32_t skill, std::string_view) { return V::string(c.conn->skill_name(skill)); });
+    // ID: GetSkillIDFromName, the first skill of that name (0-based).
+    sk("ID", [](const Context& c, std::uint32_t skill, std::string_view) {
+        const std::string name = c.conn->skill_name(skill);
+        for (std::uint32_t i = 0; i < kSkillCount; ++i)
+            if (iequals(c.conn->skill_name(i), name)) return V::integer(i);
+        return V::integer(0);
+    });
+    sk("ReuseTime", [](const Context&, std::uint32_t skill, std::string_view) {
+        return V::integer(game::mechanics::skill_table_entry(skill).reuse_ms);
+    });
+    sk("AltTimer", [](const Context&, std::uint32_t skill, std::string_view) {
+        return V::integer(game::mechanics::skill_table_entry(skill).combat_type);
+    });
+    sk("Activated", [](const Context&, std::uint32_t skill, std::string_view) {
+        return V::boolean(game::mechanics::skill_activated(skill));
+    });
+    // MinLevel[class]: the class by number, long name or three-letter code; the player's without one.
+    sk("MinLevel", [](const Context& c, std::uint32_t skill, std::string_view index) -> V {
+        std::int64_t cls = c.conn->profile() ? c.conn->profile()->class_ : 0;
+        if (!index.empty()) {
+            std::int64_t n = 0;
+            if (parse_int(index, n)) {
+                cls = n;
+            } else {
+                for (std::uint32_t k = 1; k < 17; ++k)
+                    if (iequals(index, game::stock_class_name(k)) || iequals(index, game::stock_class_short_name(k))) {
+                        cls = k;
+                        break;
+                    }
+            }
+        }
+        if (cls < 0 || cls > 255) return V::nil();
+        return V::integer(c.conn->skill_min_level(skill, static_cast<std::uint32_t>(cls)));
+    });
+    sk("SkillCap", [](const Context& c, std::uint32_t skill, std::string_view) -> V {
+        if (!c.conn->profile()) return V::nil();
+        return V::integer(c.conn->skill_cap_value(skill));
+    });
+    // Auto: /autoskill's skills, which MQ reads only in clients with auto skills (2017 on): FALSE for RoF2.
+    sk("Auto", [](const Context&, std::uint32_t, std::string_view) { return V::boolean(false); });
 }
 
 // ---------------------------------------------------------------- item stats (MQ2ItemType.cpp)
@@ -3982,6 +4076,7 @@ void register_game_tlos(Registry& r) {
     g.aura = &r.type("auratype");
     g.lua = &r.type("lua");
     g.luainfo = &r.type("luainfo");
+    g.skill = &r.type("skill");
     register_spawn();
     register_character();
     register_abilities();
@@ -4001,6 +4096,7 @@ void register_game_tlos(Registry& r) {
     register_action_methods();
     register_state_members();
     register_item_stats();
+    register_skill();
     register_buff_shortcuts();
     register_lua();
     register_advpath();
@@ -4039,6 +4135,19 @@ void register_game_tlos(Registry& r) {
         const auto seen = c.line_of_sight({a->x, a->y, a->z}, {b->x, b->y, b->z});
         return seen ? V::boolean(*seen) : V::nil();
     }, "Check line of sight between zone coordinates.");
+    // Skill[n|name]: a number is 1-based (below 1 the first), a name the game's (any case).
+    r.add_tlo("Skill", [](const Context& c, std::string_view index) -> V {
+        if (index.empty() || !c.conn) return V::nil();
+        std::int64_t n = 0;
+        if (parse_int(index, n)) {
+            n = std::max<std::int64_t>(n - 1, 0);
+            return skill_exists(c, static_cast<std::uint32_t>(std::min<std::int64_t>(n, kSkillCount)))
+                       ? V::object(g.skill, n) : V::nil();
+        }
+        for (std::uint32_t i = 0; i < kSkillCount; ++i)
+            if (skill_exists(c, i) && iequals(c.conn->skill_name(i), index)) return V::object(g.skill, i);
+        return V::nil();
+    }, "A skill: its name, reuse time, minimum level and cap.");
     r.add_tlo("Lua", [](const Context&, std::string_view) { return V::object(g.lua, 1); },
               "The client's Lua scripts: Script[name].Status, Dir[lua|modules].");
     // MQ2Nav registers its TLO under both names (NavigationType.cpp: AddMQ2Data "Navigation" and "Nav").

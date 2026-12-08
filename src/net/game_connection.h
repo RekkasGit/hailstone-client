@@ -1966,6 +1966,13 @@ public:
     std::int32_t spell_duration_ticks(const game::SpellData& s) const;
     // a skill with the player's modifiers (GetAdjustedSkill: items, spells, AAs), for Me.Skill;
     std::int32_t adjusted_skill_value(std::uint32_t skill) const;
+    // an effect's total over items, AAs and buffs (TotalEffect(spa, true, 0, true, true)), for Me.Haste;
+    std::int32_t total_effect_value(std::int32_t spa) const;
+    // CSkillMgr::GetSkillCap(this, level, class, skill, items, AAs, buffs) at the player's level and class, for the
+    // Skill TLO's SkillCap; 0 before a profile;
+    std::int32_t skill_cap_value(std::uint32_t skill) const;
+    // EQ_Skill::MinLevel[cls] (game::mechanics::SkillCapTable::min_level), for the Skill TLO's MinLevel;
+    std::int32_t skill_min_level(std::uint32_t skill, std::uint32_t cls) const;
     // the range focus on a spell (GetFocusRangeModifier), added to its range for Spell.MyRange;
     std::int32_t spell_range_focus(const game::SpellData& s) const;
     // FindAffectSlot's slot for the spell on the player (game::buff_landing_slot): over the player's buffs, or with

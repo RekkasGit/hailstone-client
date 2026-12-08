@@ -2093,6 +2093,56 @@ TEST_CASE("TLO: spawn and player state members: positions, blocked buffs, leader
           "Auto Hater|Group Tank|UNKNOWN");
 }
 
+TEST_CASE("TLO: a song's ID is its slot in the song window, as MQ2BuffType numbers it") {
+    Fixture f;
+    auto& sp = net::GameConnectionTestAccess::spells(*f.world.conn);
+    // Selo's Accelerando (a short buff) moved to the song window's second slot.
+    sp.buffs[game::kLongBuffSlots + 1] = sp.buffs[3];
+    sp.buffs[3] = game::BuffSlot{};
+    CHECK(f.p("${Me.Song[Selo's Accelerando].ID} ${Me.Buff[Holy Armor].ID} ${Me.Buff[Holy Armor].Spell.ID}") == "2 1 11");
+}
+
+TEST_CASE("TLO: the Skill TLO and Me.Skill, by number or the game's names") {
+    Fixture f;
+    // The skills' names (eqstr: 0 1H Blunt, 10 Bash, 30 Kick) and a cleric's Bash from level 5.
+    std::ofstream(f.world.dir / "eqstr_us.txt", std::ios::app) << "13855 1H Blunt\n13867 Bash\n13893 Kick\n";
+    std::filesystem::create_directories(f.world.dir / "Resources");
+    std::ofstream(f.world.dir / "Resources/SkillCaps.txt") << "2^10^5^20^0\n2^10^50^60^0\n2^10^100^100^0\n";
+    f.world.game->rescan();
+    f.world.conn->reload_game_files();
+    using A = net::GameConnectionTestAccess;
+    A::profile(*f.world.conn)->skills.assign(100, 0);
+    A::profile(*f.world.conn)->skills[10] = 12;
+    CHECK(f.p("${Skill[Kick]} ${Skill[kick].ID} ${Skill[31].Name} ${Skill[1]} ${Skill[0]}") == "Kick 30 Kick 1H Blunt 1H Blunt");
+    CHECK(f.p("${Skill[Bash].Activated} ${Skill[1H Blunt].Activated} ${Skill[Bash].Auto}") == "TRUE FALSE FALSE");
+    CHECK(f.p("${Skill[Bash].MinLevel} ${Skill[Bash].MinLevel[Cleric]} ${Skill[Bash].MinLevel[clr]} ${Skill[Bash].MinLevel[2]}") ==
+          "5 5 5 5");
+    CHECK(f.p("${Skill[Bash].SkillCap}") != "NULL");
+    CHECK(f.p("${Skill[No Such Skill]} ${Skill[200]} ${Skill}") == "NULL NULL NULL");
+    // Me.Skill: 0 for a skill the profile holds at 0.
+    CHECK(f.p("${Me.Skill[Kick]} ${Me.Skill[kick]} ${Me.Skill[No Such Skill]} ${Me.Skill[0]}") == "0 0 NULL NULL");
+    // (The value itself is GetAdjustedSkill's, mechanics_test's to check: this table gives it no cap.)
+    CHECK(f.p("${Me.Skill[Bash]}") == f.p("${Me.Skill[11]}"));
+}
+
+TEST_CASE("TLO: raid.MainAssist and Me.Haste") {
+    Fixture f;
+    using A = net::GameConnectionTestAccess;
+    CHECK(f.p("${Raid.MainAssist}") == "NULL");
+    auto& raid = A::raid(*f.world.conn);
+    raid.active = true;
+    raid.members.resize(3);
+    raid.members[0].name = "Tester";
+    raid.members[1].name = "Groupie";
+    raid.members[1].main_assist = true;
+    raid.members[2].name = "Other";
+    raid.members[2].main_assist = true;
+    CHECK(f.p("${Raid.MainAssist} ${Raid.MainAssist[1]} ${Raid.MainAssist[3]} ${Raid.MainAssist[Other]}") ==
+          "Groupie Groupie Groupie Other");
+    CHECK(f.p("${Raid.MainAssist[4]} ${Raid.MainAssist[0]} ${Raid.MainAssist[Tester]}") == "NULL NULL Groupie");
+    CHECK(f.p("${Me.Haste}") == "0");
+}
+
 TEST_CASE("TLO: an item's stats, 0 for a container as in MQ") {
     Fixture f;
     using A = net::GameConnectionTestAccess;
