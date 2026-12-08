@@ -17,6 +17,9 @@
 - A housing item on the cursor (or a bag holding one) is no longer destroyed by a plugin's `/destroycursor`, and the inventory's Destroy always asks before destroying one, even with Fast Item Destroy on, as RoF2 does.
 - A fellowship invitation left unanswered for 100 seconds is now declined, as RoF2 does, so the inviter's server knows the offer was turned down.
 - Housing follows RoF2 more closely: plot and price lists keep what the server sent across a zone change; price choices read as the game writes them; Store All, Pack and Unpack ask the game's own questions and give up after 10 seconds; access changes are sent together 3 seconds after the last one. Scripts reading the plot and items windows' titles (`hs.WindowTitle`) get the plot's name instead of its address.
+- An item link on a hot bar whose saved serial no item has, found by its item id instead, now keeps that item's serial and saves it, as RoF2 does.
+- Clicking an achievement link of a player in your zone now asks the server for that player's current progress and shows it when the reply arrives, as RoF2 does, instead of showing the link's older copy first. A link naming an NPC does nothing. Holding Shift on the click is passed to the server as RoF2 does.
+- The target window keeps at most 42 buff slots for a player or mercenary target and 55 for an NPC, as RoF2 does.
 - A spawn that dies now plays its race's death sound, as RoF2 does: an NPC's as it falls, and the local player's beside the death music. A corpse that was already dead when first seen stays silent.
 - Ducking on foot lowers the first-person view, so you can get a better angle on ground items and low zone entrances.
 - Background mailbox refreshes update Mail quietly. Opening Mail and switching mailboxes still show the message count in chat.

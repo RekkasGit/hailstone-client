@@ -570,7 +570,7 @@ The online client never finishes a cast itself: it gates the cast, starts its ca
 | Damage (spell) | Z→C | 0x6f15 | as above with type 231: the client prints the landing text from it (`ReportSuccessfulHit`). See note 1 |
 | Buff | both | 0x659c | 100 B: u32 entity, SpellBuff (88 B), u32 slot, u32 fade. See note 2 |
 | BuffCreate | Z→C | 0x3377 | u32 entity, u32 tic timer, u8 all buffs (1 = the whole list), u16 count, count × {u32 slot, u32 spell (0xffffffff = removed), u32 tics, u32 num hits, cstr caster}, u8 type (0 own window). See note 3 |
-| TargetBuffs | Z→C | 0x4f4b | as BuffCreate, type 5 (PC) or 7 (NPC): the target window's buffs; an entry for slot 97 or past it (an NPC's most in RoF2, EQEmu's `NPC_BUFFS`) is ignored |
+| TargetBuffs | Z→C | 0x4f4b | as BuffCreate, type 5 (PC) or 7 (NPC): the target window's buffs. CTargetWnd::RefreshTargetBuffs (0x76a1b0) skips an entry for slot 42 or past it when the target is a player or a mercenary, and for slot 55 or past it otherwise |
 | BuffRemoveRequest | C→Z | 0x64f2 | 8 B: u32 slot, u32 entity (own id or the pet's): click a buff off. EQEmu fades it if it is not detrimental |
 | DeleteSpell | both | 0x3358 | 8 B: i16 book slot, 2 B, u8 success (the echo: 1 = deleted), 3 B |
 | LoadSpellSet | C→Z | 0x261d | 16 B: u8 forget[12] (non-zero = forget that gem), u32 count (12). See note 4 |
@@ -672,7 +672,7 @@ EQEmu server; the GUI client and `playprobe` as the second player.
 | PetCommands | C→Z | 0x0159 | 12 B: u32 command, u32 target, u8 flag 0, 3 B (note 1) |
 | PetCommandState | Z→C | 0x1dc8 | 8 B: u32 button (EQEmu PET_BUTTON_*: 0 sit, 1 stop, 2 regroup, 3 follow, 4 guard, 5 taunt, 6 hold, 7 ghold, 8 focus, 9 spell hold), u32 state |
 | PetHoTT | Z→C | 0x794a | 4 B: the focused pet's target |
-| PetBuffWindow | Z→C | 0x5882 | the OP_BuffCreate layout (u32 pet, u32 0, u8 1, u16 count, entries, u8 0); slots from 97 on are ignored, as for TargetBuffs |
+| PetBuffWindow | Z→C | 0x5882 | the OP_BuffCreate layout (u32 pet, u32 0, u8 1, u16 count, entries, u8 0); slots from 97 on are ignored (0x7101b0 takes slots below 98 into 97 buttons, an off-by-one) |
 | SpawnAppearance type 25 | Z→C | 0x0971 | the spawn's owner (MasterID); 0 when a charm breaks |
 
 1. PetCommands:
@@ -950,9 +950,9 @@ Keep the received definition order, including hidden definitions: an achievement
 | Progress | Z→C | 0x2b42 | u32 count, then 20-byte records: achievement id, component id, requirement id, requirement type (any value; part of the record's key), current count |
 | Comparison snapshot | Z→C | 0x059d | one state for every received definition, no leading count or target identity; never initializes own state |
 | Refresh | C→Z | 0x47cb | native one-byte 0x30 (servers may also accept an empty request) |
-| Open window | Z→C | 0x171e | empty; opens the window without querying again |
+| Open window | Z→C | 0x171e | no body is read (any is ignored); shows the window without querying again |
 | Compare request | C→Z | 0x1665 | u32 target spawn id, u32 requester spawn id |
-| Link inspection | C→Z / Z→C | 0x675d / 0x28e0 | player name C string, u32 achievement id, state with counts, u8 trailing flag |
+| Link inspection | C→Z / Z→C | 0x675d / 0x28e0 | player name C string, u32 achievement id, state with counts, u8 window flag (the Shift key at the click; echoed by the reply) |
 | Earned | Z→C | 0x17f8 | u32 achiever spawn id, achievement id, sound id, caret-delimited link metadata C string |
 | Guild announcement | Z→C | GuildUpdate action 3 | action at 0, fixed 64-byte player name at 12, achievement id at 80, link metadata at 84 |
 
@@ -986,14 +986,17 @@ Initialization is definitions, complete dense primary, then progress, including 
 - The primary update's leading u32 is ignored, so every well-formed update applies.
 - Hidden or class-ineligible definitions keep their wire indices.
 
-Checked: progress handler 0x403020, sum 0x7c53b0, primary update 0x403b90.
+Checked: progress handler 0x403020, sum 0x7c53b0, primary update 0x403b90. In the receive dispatch (CEverQuest::HandleWorldMessage 0x4c3250), 0xdab0 inflates the body after its u32 length and hands it to AchievementManager::HandleDefinitionsMessage 0x403f50; 0x059d goes to HandleComparisonStatesMessage 0x4040e0 (the comparison snapshot); 0x171e reads nothing and calls the achievements window's vf+0xd8 with (1, 1, 1), its show (0x4ccfc5). 0x675d is sent by the chat window (above).
 
 ##### Achievement comparisons and links
 
 Catalog replacement retires selection, linked detail and comparison views; all data retires on character/zone/connection changes.
 
 - A comparison is bound to the current catalog and the exact nearby PC spawn (within 20). Only one reply (which carries no identity) may be outstanding; after cancellation or the 10 s timeout it is still awaited, so a late reply cannot attach to a newer comparison.
-- Link inspection is bound to the named player, catalog and current detail; changing target does not affect it. A nonlocal link can show its received snapshot without a request.
+- Link inspection is bound to the named player, catalog and current detail; changing target does not affect it.
+- A clicked link (CChatWindow::WndNotification 0x656640, notification 0x1f) looks up a spawn by the link's player name. With none, the link's own snapshot shows and nothing is sent. A player spawn (Type 0) is sent 0x675d and nothing shows until the 0x28e0 reply. Any other spawn by that name does nothing.
+- The request's trailing u8 is the Shift key (keyboard flags & 1). The server echoes it in 0x28e0, whose handler 0x402cd0 passes it to the display manager (ShowAchievement 0x611730 -> FindWindow 0x796420 with `u8 == 0`): 0 opens a new or hidden display window, non-zero reuses the most recently shown one. Hailstone has one linked-detail view, which every reply replaces.
+- Hailstone keeps one link request outstanding (no reply carries a nonce or target id). A player's link clicked while one drains shows the link's own snapshot, where the original would send another request.
 - These views never overwrite the character's own state. Getters and drawing send nothing.
 - A request in flight when definitions change keeps its original catalog for decoding; its reply then drains without touching the new views. Malformed replies do not clear it.
 
