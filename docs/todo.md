@@ -208,7 +208,7 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 
 ### Combat and spells (do first)
 - [ ] **Right-click consider: remaining interactions** (docs/mechanics.md "Right click on an NPC"): consider a non-trader player before inspecting, fall through to consider when a merchant, banker or guildmaster interaction fails, and consider within 20 with the USE key.
-- [ ] **Target and pet window buff slot limit.** Check the original's against the 97 the client keeps (`net::kMaxSpawnBuffSlots`, docs/unknowns.md).
+- [x] **Target and pet window buff slot limit.** The target window takes slots below 42 for a player or mercenary target and below 55 for an NPC (CTargetWnd::RefreshTargetBuffs 0x76a1b0); the pet window below 97 (0x7101b0). `net::target_buff_slots`, `net::kPetBuffWindowSlots`.
 - [x] **Cure counters over multiple effect slots of one buff.**
   - A cure spends against that buff's whole local counter pool and caps it at zero, leaving removal to the server's fade.
   - Surplus is not carried to later buffs, as in RoF2. Tests: `tests/cure_counters_test.cpp`.
@@ -470,7 +470,7 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
   - Same-frame per-pixel occlusion against the scene's depth: a hidden name is dropped, no ghost.
   - Nearer over farther with overlap fading: 10 %-20 % coverage to 10 % alpha, tau 0.3 s; the Fade Overlapping Names option.
   - The target always full at its projected head; a Highlight Target Name option.
-- [x] **Name plate text options** (Options > Display "Name Plates"): font face, size, bold, shadow / outline / no edge, shrink with distance, guild and owner line size.
+- [x] **Name plate text options** (**Nameplate Manager → Standard Names** in Modern): font face, size, bold, shadow / outline / no edge, shrink with distance, guild and owner line size.
 - [x] Invisibility markers on nameplates and HUD captions, with optional brackets for known invisibility versus undead.
 - [x] **Animation layering:** the original's upper/lower bone groups, actions over the legs, per-group cross-fades and SyncToBoneGroup; rider actions on the arms, other spawns' water (d8c9fc2). Live split not seen in a screenshot.
 - [x] Animation: a busy upper body queues (classic, +0x10c4) or drops an action as the original does; the same action never replays over itself (84046fb).

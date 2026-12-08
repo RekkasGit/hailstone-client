@@ -72,6 +72,7 @@ audio::SoundGroup wave_cue_group(const net::SoundCue& cue) {
     case Context::Bag: return audio::SoundGroup::OpenBag;
     case Context::BankBag: return audio::SoundGroup::OpenBank;
     case Context::ItemWorn: return audio::SoundGroup::Equip;
+    case Context::AAGain: return audio::SoundGroup::AAGain;
     case Context::None: break;
     }
     return static_cast<std::int32_t>(cue.spell) == game::kSoundCoin ? audio::SoundGroup::Money : audio::SoundGroup::None;
@@ -89,6 +90,8 @@ std::int32_t test_wave(audio::SoundGroup group, std::uint32_t pick) {
     case audio::SoundGroup::Money: return game::kSoundCoin;
     case audio::SoundGroup::Thunder: return game::Weather::kThunder1;
     case audio::SoundGroup::Equip: return game::kSoundItemMoved;
+    case audio::SoundGroup::AAGain: return game::kSoundEndQuest;
+    case audio::SoundGroup::LevelUp: return game::kSoundLevelUp;
     case audio::SoundGroup::Beep: // no wave id: the chosen Beep sound (ClientApp::beep_command)
     case audio::SoundGroup::None:
     case audio::SoundGroup::Count: break;
@@ -359,14 +362,13 @@ void SoundEvents::play_cue(net::GameConnection& conn, const net::SoundCue& c) {
                c.damage, c.spell);
     switch (c.kind) {
     case net::SoundCue::Kind::Wave:
-        // Hailstone: the coin sound, a bag opening and an item put on or off have volumes of their own.
         audio_.play_group_2d(static_cast<std::int32_t>(c.spell), wave_cue_group(c));
         break;
     case net::SoundCue::Kind::NewMail:
         audio_.play_named_2d("YouveGotMail");
         break;
     case net::SoundCue::Kind::LevelUp:
-        audio_.play_wave_2d(game::kSoundLevelUp);
+        audio_.play_group_2d(game::kSoundLevelUp, audio::SoundGroup::LevelUp);
         break;
     case net::SoundCue::Kind::Door:
         for (std::int32_t w : game::door_sounds(c.door_type, c.door_state))
