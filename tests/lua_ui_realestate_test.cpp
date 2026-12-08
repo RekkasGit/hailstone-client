@@ -745,3 +745,53 @@ TEST_CASE("real estate management prompts keep their original plot") {
     }
     ImGui::DestroyContext(ctx);
 }
+
+TEST_CASE("real estate items: Store All and Pack ask the original's questions and set the pending latch") {
+    ImGuiContext* ctx = ImGui::CreateContext();
+    {
+        Ui ui;
+        auto& rig = ui.rig;
+        auto& server = rig.server;
+        REQUIRE(rig.to_zone());
+        ReCatalog catalog;
+        catalog.definitions = {def(20, ReType::Plot), def(40, ReType::Crate)};
+        server.zone.send_reliable(encode(catalog));
+        server.zone.send_reliable(encode_re_record(kOpReRecord, rec(4, 2, 40)));
+        server.zone.send_reliable(encode_re_record(kOpReSetCurrent, rec(2, game::kReNone, 20, {4})));
+        REQUIRE(rig.until([&] { return rig.conn.real_estate().occupancy().crate == 4; }));
+        ui("iw = 'RealEstateItemsWnd'; hs.ShowWindow(iw, true)");
+
+        // WndNotification @0x73cc50: eqstr 5218, Yes / No, 10 s.
+        CHECK(ui("return hs.ClickChild(iw, 'StowButton', 'left')") == "true");
+        REQUIRE(ui.host.confirm);
+        CHECK(ui.host.confirm->timeout_ms == 10000);
+        CHECK(ui.host.confirm->text == rig.conn.strings().format(5218, std::vector<std::string>{}));
+        auto store = ui.host.confirm->done;
+        ui.host.confirm.reset();
+        // Pack: eqstr 5238.
+        CHECK(ui("return hs.ClickChild(iw, 'PackButton', 'left')") == "true");
+        REQUIRE(ui.host.confirm);
+        CHECK(ui.host.confirm->text == rig.conn.strings().format(5238, std::vector<std::string>{}));
+        auto pack = ui.host.confirm->done;
+        ui.host.confirm.reset();
+
+        // DialogResponse @0x735480: a yes sends 0x6917 and sets the pending latch, so the pack's yes sends nothing.
+        store(true);
+        CHECK(rig.conn.real_estate().pending());
+        pack(true);
+        REQUIRE(rig.until([&] { return last_sent(server.zone_log, kOpReStoreAll) != nullptr; }));
+        ByteWriter result;
+        result.le<std::int32_t>(0);
+        server.zone.send_reliable(AppPacket(kOpReResult, result.take()));
+        REQUIRE(rig.until([&] { return !rig.conn.real_estate().pending(); }));
+        CHECK(last_sent(server.zone_log, kOpRePackCrate) == nullptr);
+        CHECK(ui("return hs.ClickChild(iw, 'UnpackButton', 'left')") == "true");
+        REQUIRE(ui.host.confirm);
+        CHECK(ui.host.confirm->text == rig.conn.strings().format(5239, std::vector<std::string>{}));
+        ui.host.confirm->done(true);
+        REQUIRE(rig.until([&] { return last_sent(server.zone_log, kOpRePackCrate) != nullptr; }));
+        ByteReader r(last_sent(server.zone_log, kOpRePackCrate)->data);
+        CHECK(r.le<std::uint8_t>() == 0);
+    }
+    ImGui::DestroyContext(ctx);
+}

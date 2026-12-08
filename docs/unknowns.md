@@ -1631,7 +1631,6 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   - The menu forwards action codes and parameters. Server-side behavior for individual items needs live confirmation.
   - The request includes the item definition ID at +0x2f8. Confirm what servers use from this field.
 - **Wording.** `server`
-  - The text of the Store All / Pack / Unpack questions is not traced, so the windows use their own wording.
   - The access groups' and permissions' names are this client's labels.
 - **The items window.** `server` Verify capacity counters and permission-based button states in a full yard,
   house, and crate, including when the estate contains items owned by different players.

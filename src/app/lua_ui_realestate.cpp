@@ -726,8 +726,9 @@ public:
             const bool pack = id == "PackButton";
             const auto context = c.zone_action_context();
             const auto occupancy = c.real_estate().occupancy();
-            ask_confirm(host, store ? "Move every placed item into storage?" :
-                        pack ? "Pack the moving crate?" : "Unpack the moving crate?", 0,
+            // WndNotification @0x73cc50: eqstr 5218 (Store All, dialog 100), 5238 (Pack, 0x65), 5239 (Unpack, 0x66),
+            // Yes / No, 10 s; a timeout sends nothing (DialogResponse @0x735480 acts only on a yes).
+            ask_confirm(host, eqstr(host, store ? 5218 : pack ? 5238 : 5239), 10000,
                         [&host, context, occupancy, store, pack] {
                 if (!host.conn || host.conn->zone_action_context() != context) return;
                 const auto& estate = host.conn->real_estate();

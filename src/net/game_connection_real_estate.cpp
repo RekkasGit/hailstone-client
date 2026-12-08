@@ -663,13 +663,18 @@ void GameConnection::re_swap_houses(std::pair<std::uint32_t, std::uint32_t> sour
 }
 
 void GameConnection::re_store_all() {
-    if (!in_zone_before_exit()) return;
+    // CRealEstateItemsWnd_DialogResponse @0x735480 (dialog 100): 0x6917 only while no request is pending, then the
+    // pending latch is set.
+    if (!in_zone_before_exit() || real_estate_.pending()) return;
     send_zone(encode_re_store_all());
+    real_estate_.set_pending(static_cast<std::uint32_t>(now_ms()));
 }
 
 void GameConnection::re_pack_crate(bool pack) {
-    if (!in_zone_before_exit()) return;
+    // DialogResponse @0x735480 (dialogs 0x65 / 0x66): 0x613d {1} / {0}, as Store All.
+    if (!in_zone_before_exit() || real_estate_.pending()) return;
     send_zone(encode_re_pack_crate(pack));
+    real_estate_.set_pending(static_cast<std::uint32_t>(now_ms()));
 }
 
 void GameConnection::re_inspect(std::uint32_t re, std::uint32_t item) {

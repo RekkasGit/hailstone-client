@@ -1799,6 +1799,10 @@ summaries (map B, 0x5ae880). The records, access tables, catalog, costs and owne
 arrival volley replaces them. Placed objects go with the zone (`CEverQuest_ClearZoneWorldState` @0x4939b0). 0x5b1cf0,
 which clears more, has no callers.
 
+Store All, Pack and Unpack ask eqstr 5218, 5238 and 5239 (Yes / No, 10 s, dialogs 100 to 0x66,
+`CRealEstateItemsWnd::WndNotification` @0x73cc50). A yes sends 0x6917 or 0x613d {1} / {0} only while no request is
+pending, and sets the pending latch; a no or a timeout sends nothing (`CRealEstateItemsWnd_DialogResponse` @0x735480).
+
 Where the client's code corrects the headers:
 - Escrow is one serialized object in both directions, not a fixed struct.
 - The server's escrow reply sets the *cursor's* coin, not the purse.
