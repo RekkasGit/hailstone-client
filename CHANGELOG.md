@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- A fellowship invitation left unanswered for 100 seconds is now declined, as RoF2 does, so the inviter's server knows the offer was turned down.
 - A spawn that dies now plays its race's death sound, as RoF2 does: an NPC's as it falls, and the local player's beside the death music. A corpse that was already dead when first seen stays silent.
 - Ducking on foot lowers the first-person view, so you can get a better angle on ground items and low zone entrances.
 - Background mailbox refreshes update Mail quietly. Opening Mail and switching mailboxes still show the message count in chat.

@@ -166,10 +166,9 @@ Short entries stay on one line.
   - PR #5134 hard-caps its model and serializers at twelve, so its membership rule alone cannot enable 64.
   - Settle: a server that sends expanded rosters, and a live roster capture above twelve.
 - **Declining an invitation.** `server`
-  - Sends action 4, as RoF2 does (`Send_Opcode_0x7121` @0x668710). PR #5134 reads action 4 as a legacy camp
-    destruction; that is the server's to fix, since RoF2 sends the same.
-  - Unknown: a timed-out invitation sends nothing here; whether the original's dialog sends action 4 on its 100-second timeout is not traced.
-  - Settle: the confirmation dialog's timeout path (dialog type 0xc).
+  - Sends action 4, as RoF2 does (`Send_Opcode_0x7121` @0x668710), on no and on the dialog's 100-second timeout.
+    PR #5134 reads action 4 as a legacy camp destruction; that is the server's to fix, since RoF2 sends the same.
+  - Settle: a server that handles action 4 as a decline.
 
 ## Social and friends
 

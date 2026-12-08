@@ -1976,7 +1976,7 @@ Requests never change membership locally; the server validates everything.
 
 #### Fellowships: invitations
 
-The invitation opcode is `0x62ab`, 0x434 bytes; only the inviter spawn at 12 is read, and no dialog shows when that spawn is not found. The dialog expires after 100 seconds. Acceptance sends action 3, declining action 4, with no target (PR #5134 reads 4 as a legacy camp destruction; the client still sends what RoF2 sends). Checked: `Handle_Opcode_0x62ab` @0x667db0, `Send_Opcode_0x7121` @0x668710.
+The invitation opcode is `0x62ab`, 0x434 bytes; only the inviter spawn at 12 is read, and no dialog shows when that spawn is not found. The dialog expires after 100 seconds and then sends action 4, as declining does. Acceptance sends action 3, declining action 4, with no target (PR #5134 reads 4 as a legacy camp destruction; the client still sends what RoF2 sends). Checked: `Handle_Opcode_0x62ab` @0x667db0, `CConfirmationDialogBoxWnd_CloseAndNotify` @0x71de30, `Send_Opcode_0x7121` @0x668710.
 
 **Extension beyond RoF2:** a 1080-byte invitation (PR #5134's form: action 5 at 0, inviter at 4) is accepted too, inviter from 12 when set, else 4. If that spawn is not in the zone the dialog shows without a name (such a server may invite across zones). The 0x434-byte form never does either.
 
