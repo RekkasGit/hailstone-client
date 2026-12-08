@@ -257,6 +257,11 @@ On foot, first person drops to the spawn's Z (feet plus AvatarHeight) while duck
 on the next camera update when the actor stands (EQCamera_FirstPerson_UpdateFromActor @0x79795a).
 Mouse picking uses that camera height.
 
+While sitting down, seated, or getting up in first person on foot, the camera follows the world position of bone 0
+of the classic P02 animation (EQCamera_FirstPerson_UpdateFromActor @0x797931). It holds the end while seated and
+follows the reversed clip on standing before returning to normal eye height. Models without the classic pose,
+including new-style EQG models, use the normal eye position.
+
 The player's model is drawn in every camera but first person. The third-person cameras, including wheel-follow,
 sweep a 0.25 sphere from the player's eye toward the camera's intended position (unk_EQCamera_SetPosition,
 `wheel_follow_position`).
