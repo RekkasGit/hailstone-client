@@ -509,6 +509,7 @@ name.
 |---|---|---|
 | `target.PctAggro`, `target.SecondaryPctAggro` | int | the aggro meter's percentages for the player and for the secondary |
 | `target.SecondaryAggroPlayer` | `spawn` | the secondary: the next on the hate list when the player has aggro, else the one that has it |
+| `target.AggroHolder` | `spawn` | the top of the target's hate list, from the aggro meter while it is on the target: the player when its percent is 100 or more, else the secondary (the NPC's target); NULL while the meter is elsewhere or silent. MQ gives the meter's secondary label instead, the second on the list while the player holds aggro: a deliberate difference |
 | `xtarget.PctAggro` | int | the player's aggro percentage on that slot's spawn |
 | `xtarget.TargetType` | string | the slot's role (`Auto Hater`, `Group Tank`, ...; `UNKNOWN` past them) |
 | `target.Crippled` .. `target.Dotted` | `buff` | the shortcuts `character` has, over the target's known buffs (`Shining` without the melee guard effect, as MQ's) |

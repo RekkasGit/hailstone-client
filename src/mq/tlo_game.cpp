@@ -2095,6 +2095,20 @@ void register_e3_members() {
     add(g.target, "SecondaryAggroPlayer", [](const Context& c, const Value&, std::string_view) -> V {
         return c.conn && c.conn->aggro().secondary_id ? spawn_value(spawn_of(c, c.conn->aggro().secondary_id)) : V::nil();
     });
+    // Target.AggroHolder: the spawn at the top of the target's hate list, from the aggro meter while it is on the
+    // target. The player's percent is its hate over the NPC's current target's (EQEmu Client::ProcessAggroMeter,
+    // HateList::GetHateRatio), so 100 or more puts the player on top; below that the secondary the meter sends is the
+    // NPC's target, the one holding it. NULL while the meter is on another spawn or has not sent the player's percent.
+    // Hailstone's rule (a deliberate difference): MQ gives its label cache's AggroMostHatedNameNoLock, the meter's
+    // secondary label, which is the second on the list while the player holds aggro.
+    add(g.target, "AggroHolder", [](const Context& c, const Value& v, std::string_view) -> V {
+        if (!c.conn) return V::nil();
+        const auto& a = c.conn->aggro();
+        const std::uint32_t meter = a.lock_id ? a.lock_id : a.target_id;
+        if (meter == 0 || static_cast<std::int64_t>(meter) != v.i || !a.received[net::kAggroPlayer]) return V::nil();
+        if (a.pct[net::kAggroPlayer] >= 100) return spawn_value(me(c));
+        return a.secondary_id ? spawn_value(spawn_of(c, a.secondary_id)) : V::nil();
+    });
     const_cast<Type&>(*g.xtarget).parent = g.spawn;
     add(g.xtarget, "PctAggro", [](const Context& c, const Value& v, std::string_view) {
         return aggro_pct(c, net::kAggroXTarget1 + static_cast<int>(v.f));

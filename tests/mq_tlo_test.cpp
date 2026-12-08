@@ -2125,6 +2125,29 @@ TEST_CASE("TLO: the Skill TLO and Me.Skill, by number or the game's names") {
     CHECK(f.p("${Me.Skill[Bash]}") == f.p("${Me.Skill[11]}"));
 }
 
+TEST_CASE("TLO: Target.AggroHolder is the top of the target's hate list, from the aggro meter") {
+    Fixture f;
+    using A = net::GameConnectionTestAccess;
+    CHECK(f.p("${Target.AggroHolder}") == "NULL"); // no meter yet
+    auto& ag = A::aggro(*f.world.conn);
+    ag.target_id = 10; // the rat, the target
+    ag.secondary_id = 12;
+    ag.pct[net::kAggroPlayer] = 100;
+    ag.received[net::kAggroPlayer] = true;
+    // The player on top: the player, not the secondary (MQ's label would give Groupie here).
+    CHECK(f.p("${Target.AggroHolder.Name}") == "Tester");
+    ag.pct[net::kAggroPlayer] = 140; // more hate than the NPC's target: on top too
+    CHECK(f.p("${Target.AggroHolder.Name}") == "Tester");
+    ag.pct[net::kAggroPlayer] = 60; // below: the secondary is the NPC's target
+    CHECK(f.p("${Target.AggroHolder.Name}") == "Groupie");
+    ag.secondary_id = 0;
+    CHECK(f.p("${Target.AggroHolder}") == "NULL");
+    // The meter locked on another spawn says nothing about the target.
+    ag.secondary_id = 12;
+    ag.lock_id = 11;
+    CHECK(f.p("${Target.AggroHolder}") == "NULL");
+}
+
 TEST_CASE("TLO: raid.MainAssist and Me.Haste") {
     Fixture f;
     using A = net::GameConnectionTestAccess;
