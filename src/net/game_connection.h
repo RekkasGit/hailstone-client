@@ -1976,6 +1976,15 @@ public:
     // For the MQ TLOs (mq/tlo_game.cpp), with the stats port of with_character:
     // a spell's duration in ticks at the player's level (SpellDuration; the record's cap without a profile);
     std::int32_t spell_duration_ticks(const game::SpellData& s) const;
+    // a skill with the player's modifiers (GetAdjustedSkill: items, spells, AAs), for Me.Skill;
+    std::int32_t adjusted_skill_value(std::uint32_t skill) const;
+    // an effect's total over items, AAs and buffs (TotalEffect(spa, true, 0, true, true)), for Me.Haste;
+    std::int32_t total_effect_value(std::int32_t spa) const;
+    // CSkillMgr::GetSkillCap(this, level, class, skill, items, AAs, buffs) at the player's level and class, for the
+    // Skill TLO's SkillCap; 0 before a profile;
+    std::int32_t skill_cap_value(std::uint32_t skill) const;
+    // EQ_Skill::MinLevel[cls] (game::mechanics::SkillCapTable::min_level), for the Skill TLO's MinLevel;
+    std::int32_t skill_min_level(std::uint32_t skill, std::uint32_t cls) const;
     // the range focus on a spell (GetFocusRangeModifier), added to its range for Spell.MyRange;
     std::int32_t spell_range_focus(const game::SpellData& s) const;
     // FindAffectSlot's slot for the spell on the player (game::buff_landing_slot): over the player's buffs, or with
@@ -1990,6 +1999,9 @@ public:
     // (CharacterZoneClient's SpellShieldBonus and SpellDamageBonus).
     std::int32_t spell_shield_bonus() const;
     std::int32_t spell_damage_bonus() const;
+    // The player's Character after ProcessAllStats (the stats window's numbers: Me.STR, the saves, the item bonuses,
+    // the regens), shared as the reads above share it; `fn` is not called before a profile.
+    void with_player_stats(const std::function<void(game::mechanics::Character&)>& fn) const;
     // PlayerBase::CanSee's zone test (the app's collision): true when nothing blocks the segment (world coordinates).
     void set_line_of_sight(std::function<bool(const glm::vec3&, const glm::vec3&)> los) { line_of_sight_ = std::move(los); }
     // True once the app has given this connection its hooks (line of sight, teleport, app commands): the app installs
@@ -3103,6 +3115,7 @@ public:
     bool send_stop_at_once() const { return send_stop_at_once_; }
     // The player's air supply (PcBase AirSupply, kept by the app's ProcessAirSupply), which the saves carry.
     void set_air_supply(std::int32_t air) { air_supply_ = air; }
+    std::int32_t air_supply() const { return air_supply_; }
     void disconnect();
 
     // ---- players: duels, inspect, player commands (game/interact.h; net/game_connection_player.cpp) ----

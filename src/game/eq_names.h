@@ -15,6 +15,8 @@ namespace hailstone::game {
 // CEverQuest::GetLangDesc @0x5159f0: the eqstr id of a language's name (EQEmu's language ids;
 // 3115 for unknown ones).
 std::uint32_t language_eqstr(std::uint32_t lang);
+// CEverQuest::GetDeityDesc: the eqstr id of a deity's name (201..216; any other id, agnostic's).
+std::uint32_t deity_eqstr(std::uint32_t deity);
 
 // Race name, or "Race <id>" for ids not in the table.
 std::string race_name(std::uint32_t race_id);
