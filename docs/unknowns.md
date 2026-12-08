@@ -632,8 +632,10 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - Now: OP_PlayerProfile's rest timer starts the downtime only (PcClient_ApplyPlayerProfileData @0x57a04a), as the
     original does, and the combat flag (+0x31bc) keeps its last OP_RestState value. A new login starts out of combat.
     Zoning while in combat leaves the crossed swords up until the next OP_RestState, if EQEmu sends none at zone-in.
-  - Settle: whether the original clears +0x31bc elsewhere on zoning (the PcClient constructor or the zone-in path), or a
-    capture of zoning while in combat against stock EQEmu.
+  - Unknown: no named function but the OP_RestState handler (PcClient_HandleRestState @0x578530) writes +0x31bc; the
+    PcClient constructor's memsets and unnamed functions were not checked.
+  - Settle: whether the original clears +0x31bc in the constructor or the zone-in path, or a capture of zoning while in
+    combat against stock EQEmu.
 - **Leadership purchase costs.** `player`
   - Now: RoF2's native progression (constructor `0x55d8e0`, next-cost getter `0x561750`): group Mark NPC costs 3/4/5,
     raid Delegate Main Assist (index 19) costs 6/7/8. Legacy EQEmu `zone/aa.h` charges 1/2/3 at index 0 and 6/6/6 at index 19.
