@@ -223,8 +223,8 @@ inline constexpr std::uint32_t kConfirmSacrifice = 0x65;
 // The name changes (ConfirmationDialog_HandleResponse 0x7c, 0x8c, 0x8d; value the new name), a name change window's
 // Disable Reminder question (the window's own dialog 100; data the window, GameConnection::NameKind) and the
 // server's answer shown as dialog 0xb (OK only).
-// The marketplace window's popups (callback wnd +0x220): a purchase's answer (id -1) and its refusals (the zip code,
-// a quest-reward gate).
+// The marketplace window's popups (callback wnd +0x220, 0x6d8570): a purchase's answer (id -1, then a Results OK
+// click) and the refusals (id 0, the page kept: the zip code, the kind 3 quest-reward cap).
 inline constexpr std::uint32_t kConfirmMarketplaceResult = 0x10300, kConfirmMarketplaceNotice = 0x10301;
 inline constexpr std::uint32_t kConfirmNameChange = 0x7c, kConfirmPetNameChange = 0x8c, kConfirmMercNameChange = 0x8d,
                                kConfirmNameReminderOff = 0x10200, kConfirmNameResult = 0x10201;
@@ -1473,6 +1473,12 @@ public:
     bool adventure_recruiter_available() const;
     bool adventure_request_options_ready() const;
     bool adventure_request_ready() const;
+    // Send_OP_AdventureRequest @0x4209f0's local refusal for the player's raid and group: the eqstr id of the line
+    // (5137 raid but not its leader, 5125 no group or a group of one, 5127 group but not its leader), 0 to send.
+    std::uint32_t adventure_request_refusal() const;
+    // The question the Leave button asks (eqstr 8511, the original's Request while on an adventure).
+    std::string adventure_leave_question() const;
+    // Refused (adventure_request_refusal): the line becomes the window's text and nothing is sent.
     void adventure_request(std::uint32_t risk, std::uint32_t type);
     void adventure_answer(bool accept);
     // OP_LeaveAdventure (no body): leave the current adventure (EQEmu's world server may refuse, with its own line).

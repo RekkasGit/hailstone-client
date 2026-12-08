@@ -893,7 +893,8 @@ A deliberate difference: on open Hailstone uses "All Items" as the current categ
 (`game::MarketplaceWindow`); the rest follows the original (game/marketplace.h; docs/protocol/rof2-packets.md
 "Marketplace"). The original sets index 1, "Player Studio", while highlighting "All Items", so the next refilter not
 caused by a category click (a sort, a find) shows only Player Studio items. Checked: ResetView (@0x6e1df0),
-SyncShelfToSelection (@0x6d8030), NavigateToEntry's fallback.
+SyncShelfToSelection (@0x6d8030). NavigateToEntry (@0x6dca60) has no such fallback: it takes the entry's own
+category, or "New and Featured" for a new or featured entry in game, as this client does.
 
 ## Tradeskill window: Hailstone's combine batch
 
@@ -3190,8 +3191,18 @@ Closing the window runs RoF2's `Send_OP_LDoNButton_0041fe10`:
   `0x4201b0`);
 - an offer with no recruiter (after zoning) is declined at once.
 
-Closing the status window keeps the mission; leaving uses a separate confirmed control. The server picks the mission
-and decides eligibility, acceptance and departure.
+Closing the status window keeps the mission; leaving uses a separate confirmed control. It asks eqstr 8511, the
+question RoF2 asks when Request is pressed on an adventure (states 3 and 4; dialog 100, whose Yes sends
+OP_LeaveAdventure, `0x420960`). The server picks the mission and decides eligibility, acceptance and departure.
+
+Request first runs RoF2's own checks (`Send_OP_AdventureRequest` @0x4209f0). A refusal sends nothing and puts the
+line from the player's string table in the window as the recruiter's text (`0x420230`):
+
+- in a raid: only its leader may ask (eqstr 5137), whatever the group;
+- not in a raid, with no group or a group of one: eqstr 5125. `GetNumPlayersInGroup(1)` counts every filled slot,
+  the player, mercenaries and offline members included. A server extension's `solo_adventure` switch
+  (game/server_ext.h) lets such a player ask; stock EQEmu drops that request unanswered;
+- in a group: only its leader may ask (eqstr 5127). A leader not yet known counts as someone else.
 
 - Kind and Risk stay editable at a nearby recruiter during the request cooldown. The risk of an assigned adventure
   is shown separately from the selection for the next request.
