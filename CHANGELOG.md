@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Looking down in the scroll-out third-person view tilts the camera independently while levitating. First-person mouse look and Move Down still control descent.
 - M2 spell looks (docs/m2-models.md "The archive folder"): a look's models are drawn ten times their size by default, as the archive folder's are about a tenth of the size EQ's spawns need; the pack's `m2/assets.txt` changes that with `spell_scale` (1: as before). A block's `<stage>_scale` multiplies it, so a pack that set 10 on its stages should set them back to 1.
 - M2 spell looks (docs/m2-models.md "Trying a look in game"): `/debug_m2_spell_change <spell> key=value ...` tries an `eqspell_overrides.txt` block for a spell (or `effect <n>`) in place of the file's until the zone changes and prints it to paste; `/debug_m2_spell_change <spell>` says what each stage of a spell plays and why (its block, look, kits' models and sounds, and what does not read); alone, it lists the spells last cast near you. `/debug_m2_spell_play <spell> [casting|landing]` plays a spell's cast on you and its landing on your target, particles and sounds only, with nothing sent to the server.
 - M2 creatures (docs/m2-models.md "Animation mappings"): the pack's `m2/eq_race_model_mappings.txt` gives EQ's animations their M2 animation ids, so creatures from a CASC install animate even though its tables have no animation names; `m2races` writes it from a 3.3.5 folder, and a race block's animation keys take an id too.

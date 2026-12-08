@@ -566,6 +566,7 @@ public:
         // CameraAngle's units are 256 to a half turn; the look keys and LookSpring take it from there.
         aenv.look = [this](float angle) {
             pitch_ = std::clamp(angle * std::numbers::pi_v<float> / 256.0f, -1.5f, 1.5f);
+            wheel_follow_pitch_offset_ = 0.0f;
         };
         aenv.keypress = [this](std::string_view command, int mode) { return script_keypress(command, mode); };
         aenv.max_camera_distance = [this] { return max_camera_distance_; };
@@ -1518,6 +1519,7 @@ private:
     // The world's mouse presses and releases (__ProcessMouseEvents): the mouse look (game/mouse_look.h), the left
     // click to act on (left_click_) and whether the right release clicks (right_click_).
     void update_mouse_look();
+    void tilt_view(float delta);
     // A movement key command (game/mechanics/controls.h execute_movement_command) to the controls; CENTERVIEW's
     // CameraAngle = 0 in the first person camera is here, as the pitch is pitch_.
     void movement_command(int command, bool down, bool accept);
@@ -2246,6 +2248,7 @@ private:
     std::optional<glm::vec2> left_click_;
     bool right_click_ = false;
     float chase_heading_ = 0.0f;
+    float wheel_follow_pitch_offset_ = 0.0f;
     Clock::time_point in_zone_since_{};
     Clock::time_point chat_saved_{}; // the chat history's last save (save_chat_history, every 10 s)
     bool auto_cast_done_ = false, auto_shot_ = false;
@@ -2548,6 +2551,7 @@ private:
     std::optional<PlayerMovement> local_body_movement_; // the passive body while an Eye has the controls
     std::uint32_t driven_eye_ = 0;
     float local_body_height_ = 0.0f, local_body_yaw_ = 0.0f, local_body_pitch_ = 0.0f;
+    float local_body_wheel_pitch_offset_ = 0.0f;
     // Riding (game/mounts.h): the link's questions answered from the models and the movement's room test
     // (client_app_player.cpp), and the mount the controls moved last frame (0: the player itself).
     struct MountAnswers final : game::MountQueries {
