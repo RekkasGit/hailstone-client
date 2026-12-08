@@ -9,6 +9,7 @@
 #include "core/build_info.h"
 #include "manual_clock.h"
 #include "game/doors.h"
+#include "game/hotbuttons.h"
 #include "game/spells.h"
 #include "game/window_notify.h"
 #include "mq/buff_search.h"
@@ -2175,6 +2176,70 @@ TEST_CASE("TLO: Me.HaveExpansion reads the profile's expansion flags, by number 
     CHECK(f.p("${Me.HaveExpansion[20]} ${Me.HaveExpansion[0]} ${Me.HaveExpansion[Call of the Forsaken]}") ==
           "FALSE FALSE FALSE");
     CHECK(f.p("${Me.HaveExpansion}") == "NULL");
+}
+
+TEST_CASE("TLO: CursorAttachment names what the mouse carries, as MQ's types") {
+    Fixture f;
+    using A = net::GameConnectionTestAccess;
+    std::optional<mq::CursorHold> hold;
+    // Nothing on the mouse: the members are NULL, the plain value the type's name.
+    CHECK(f.p("${CursorAttachment} ${CursorAttachment.Type} ${CursorAttachment.Item}") == "cursorattachment NULL NULL");
+    f.ctx.cursor_attachment = [&] { return hold; };
+    CHECK(f.p("${CursorAttachment.Type} ${CursorAttachment.Index}") == "NULL NULL");
+    // A held item: the cursor's item.
+    net::Item gem;
+    gem.name = "Ruby";
+    gem.id = 10035;
+    gem.stack_count = 3;
+    gem.max_stack = 20;
+    A::inventory(*f.world.conn).put(net::ItemSlot::possessions(net::kSlotCursor), gem);
+    hold = mq::CursorHold{};
+    CHECK(f.p("${CursorAttachment.Type} ${CursorAttachment.Item} ${CursorAttachment.ItemID} ${CursorAttachment.Quantity}") ==
+          "ITEM Ruby 10035 3");
+    CHECK(f.p("${CursorAttachment.IconID} ${CursorAttachment.ButtonText.Length}") == "-1 0");
+    // Money: its count.
+    hold->kind = mq::CursorHold::Kind::Money;
+    hold->coins = 25;
+    CHECK(f.p("${CursorAttachment.Type} ${CursorAttachment.Quantity} ${CursorAttachment.Item}") == "MONEY 25 NULL");
+    // A spell picked up in the book: its slot and spell.
+    A::spells(*f.world.conn).book[4] = 200;
+    hold->kind = mq::CursorHold::Kind::BookSpell;
+    hold->book_slot = 4;
+    CHECK(f.p("${CursorAttachment.Type} ${CursorAttachment.Index} ${CursorAttachment.Spell}") ==
+          "MEMORIZE_SPELL 4 Minor Healing");
+    // Hot buttons: a spell gem (gem 2 holds Holy Armor), an inventory slot, a social, an item link.
+    hold->kind = mq::CursorHold::Kind::Button;
+    hold->button_type = static_cast<std::uint8_t>(game::HotButtonType::SpellGem);
+    hold->button_slot = 1;
+    hold->button_text = "Holy Armor";
+    CHECK(f.p("${CursorAttachment.Type} ${CursorAttachment.Index} ${CursorAttachment.Spell} ${CursorAttachment.ButtonText}") ==
+          "SPELL_GEM 1 Holy Armor Holy Armor");
+    hold->button_type = static_cast<std::uint8_t>(game::HotButtonType::InventorySlot);
+    hold->button_slot = net::kSlotGeneral1;
+    CHECK(f.p("${CursorAttachment.Type} ${CursorAttachment.Item}") == "INVSLOT Healing Potion");
+    hold->button_type = static_cast<std::uint8_t>(game::HotButtonType::Social);
+    hold->button_slot = 3;
+    hold->button_text = "Camp";
+    CHECK(f.p("${CursorAttachment.Type} ${CursorAttachment.Index} ${CursorAttachment.ButtonText} ${CursorAttachment.Spell}") ==
+          "SOCIAL 3 Camp NULL");
+    hold->button_type = static_cast<std::uint8_t>(game::HotButtonType::ItemLink);
+    hold->button_item_id = 5001;
+    CHECK(f.p("${CursorAttachment.Type} ${CursorAttachment.Index} ${CursorAttachment.ItemID} ${CursorAttachment.Item}") ==
+          "ITEM_LINK -1 5001 Healing Potion");
+    // The rest of the button types by MQ's names.
+    const std::pair<game::HotButtonType, const char*> kinds[] = {
+        {game::HotButtonType::WeaponSlot, "COMBAT"},       {game::HotButtonType::CombatSkill, "COMBAT"},
+        {game::HotButtonType::Ability, "ABILITY"},         {game::HotButtonType::MenuButton, "MENU_BUTTON"},
+        {game::HotButtonType::PetCommand, "PET_COMMAND"},  {game::HotButtonType::Skill, "SKILL"},
+        {game::HotButtonType::CombatAbility, "MELEE_ABILITY"}, {game::HotButtonType::Leadership, "LEADERSHIP_ABILITY"},
+        {game::HotButtonType::KronoSlot, "KRONO_SLOT"},
+    };
+    for (const auto& [type, name] : kinds) {
+        hold->button_type = static_cast<std::uint8_t>(type);
+        CHECK(f.p("${CursorAttachment.Type}") == name);
+    }
+    hold.reset();
+    CHECK(f.p("${CursorAttachment.Type}") == "NULL");
 }
 
 TEST_CASE("TLO: raid.MainAssist and Me.Haste") {

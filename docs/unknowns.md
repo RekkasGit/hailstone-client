@@ -1675,6 +1675,12 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
   (AltAdvManager::GetAAById with the player's level), which is not decoded. Now: the player's owned rank when they have
   one (the rank they cast), else the first rank the AA table holds. Settle: GetAAById's use of the level argument.
 
+- **`CursorAttachment` for the Actions window's attack and combat skill buttons, and an item's `Index`.** `player`
+  (`mq/tlo_game.cpp`) Hot buttons of types 1 (Melee / Range Attack) and 2 (a combat skill) give `Type` `COMBAT`, the
+  one attachment type no other button takes; the original's 0x54ee90, which turns an attachment type into a hot button
+  type, is not read for them. A held item's and money's `Index` is -1, and a non-stackable item's `Quantity` 1, where
+  MQ reads CCursorAttachment's own fields. Settle: 0x54ee90's table, and CCursorAttachment::AttachToCursor's index
+  and count for an item and for money.
 - **`Me.Skill[name]`'s names.** `player` (`mq/tlo_game.cpp`) MQ matches a skill's name against its own `szSkills`
   list; Hailstone against the game's names (eqstr, `GameConnection::skill_name`). Where the two spell a skill
   differently, a name MQ takes may find nothing here. Settle: comparing MQ's `szSkills` with RoF2's eqstr skill names.

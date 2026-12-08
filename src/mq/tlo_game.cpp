@@ -24,6 +24,8 @@
 #include "game/eq_names.h"
 #include "game/group.h"
 #include "game/inventory.h"
+#include "game/hot_button_menu.h"
+#include "game/hotbuttons.h"
 #include "game/item_links.h"
 #include "game/mechanics/abilities.h"
 #include "game/mechanics/tables.h"
@@ -51,7 +53,7 @@ using net::GameConnection;
 struct Types {
     const Type *spawn, *character, *cls, *race, *heading, *spell, *buff, *timestamp, *item, *zone, *group, *member,
         *everquest, *macroquest, *hailstone, *window, *plugin, *time, *gametime, *navigation, *stick, *debuff, *moveto, *moveutils,
-        *bandolier, *bandolier_item, *advpath, *target, *xtarget, *altability, *aug, *ticks, *body, *raid, *raidmember, *corpse, *pet, *invslot, *merchant, *door, *mercenary, *aura, *lua, *luainfo, *skill;
+        *bandolier, *bandolier_item, *advpath, *target, *xtarget, *altability, *aug, *ticks, *body, *raid, *raidmember, *corpse, *pet, *invslot, *merchant, *door, *mercenary, *aura, *lua, *luainfo, *skill, *cursor_attachment;
 };
 
 Types g; // set once by register_game_tlos (the types live in the registry that registered them)
@@ -3247,6 +3249,155 @@ void register_skill() {
     sk("Auto", [](const Context&, std::uint32_t, std::string_view) { return V::boolean(false); });
 }
 
+// ---------------------------------------------------------------- CursorAttachment (MQCursorAttachmentType.cpp)
+
+// eqlib's eCursorAttachment values (UI.h) MQ names.
+enum class Attach : int {
+    None = -1, MemorizeSpell = 1, Item, Money, Social, MenuButton, Ability, Combat, InvSlot, SpellGem, PetCommand,
+    SkillID, MeleeAbility, LeadershipAbility, ItemLink, KronoSlot,
+};
+
+// A hot button's attachment type (the original's 0x54ee90 turns one into the other). Inventory slot 8 / 5, pet
+// command 10 / 8, combat ability 12 / 10, leadership 13 / 11 and item link 14 / 12 are the original's (game/
+// hot_button_menu.h, pet_buttons.h, leadership.h, app/lua_ui_abilities.cpp); social, menu button, ability, spell gem,
+// skill and Krono slot by their names. The Actions window's attack and combat skill buttons (1, 2) as Combat, the one
+// type left: not confirmed (docs/unknowns.md).
+Attach attach_type_of_button(std::uint8_t button) {
+    switch (static_cast<game::HotButtonType>(button)) {
+    case game::HotButtonType::WeaponSlot:
+    case game::HotButtonType::CombatSkill: return Attach::Combat;
+    case game::HotButtonType::Ability: return Attach::Ability;
+    case game::HotButtonType::Social: return Attach::Social;
+    case game::HotButtonType::InventorySlot: return Attach::InvSlot;
+    case game::HotButtonType::MenuButton: return Attach::MenuButton;
+    case game::HotButtonType::SpellGem: return Attach::SpellGem;
+    case game::HotButtonType::PetCommand: return Attach::PetCommand;
+    case game::HotButtonType::Skill: return Attach::SkillID;
+    case game::HotButtonType::CombatAbility: return Attach::MeleeAbility;
+    case game::HotButtonType::Leadership: return Attach::LeadershipAbility;
+    case game::HotButtonType::ItemLink: return Attach::ItemLink;
+    case game::HotButtonType::KronoSlot: return Attach::KronoSlot;
+    default: return Attach::None;
+    }
+}
+
+Attach attach_type(const CursorHold& h) {
+    switch (h.kind) {
+    case CursorHold::Kind::Item: return Attach::Item;
+    case CursorHold::Kind::Money: return Attach::Money;
+    case CursorHold::Kind::BookSpell: return Attach::MemorizeSpell;
+    case CursorHold::Kind::Button: return attach_type_of_button(h.button_type);
+    }
+    return Attach::None;
+}
+
+// MQ's Type names (the RoF2 build has no keyring, command or combat ability attachments).
+const char* attach_type_name(Attach t) {
+    switch (t) {
+    case Attach::MemorizeSpell: return "MEMORIZE_SPELL";
+    case Attach::Item: return "ITEM";
+    case Attach::Money: return "MONEY";
+    case Attach::Social: return "SOCIAL";
+    case Attach::MenuButton: return "MENU_BUTTON";
+    case Attach::Ability: return "ABILITY";
+    case Attach::Combat: return "COMBAT";
+    case Attach::InvSlot: return "INVSLOT";
+    case Attach::SpellGem: return "SPELL_GEM";
+    case Attach::PetCommand: return "PET_COMMAND";
+    case Attach::SkillID: return "SKILL";
+    case Attach::MeleeAbility: return "MELEE_ABILITY";
+    case Attach::LeadershipAbility: return "LEADERSHIP_ABILITY";
+    case Attach::ItemLink: return "ITEM_LINK";
+    case Attach::KronoSlot: return "KRONO_SLOT";
+    default: return nullptr;
+    }
+}
+
+game::HotButton button_of(const CursorHold& h) {
+    game::HotButton b;
+    b.type = static_cast<game::HotButtonType>(h.button_type);
+    b.slot = h.button_slot;
+    b.item_id = h.button_item_id;
+    b.guid = h.button_guid;
+    b.label = h.button_text;
+    return b;
+}
+
+void register_cursor_attachment() {
+    // Every member is NULL with nothing on the mouse (MQ reads the attachment's last values there). The plain value
+    // is the type's name, as MQ's (no ToString of its own).
+    auto ca = [](const char* name, auto fn) {
+        add(g.cursor_attachment, name, [fn](const Context& c, const Value&, std::string_view) -> V {
+            if (!c.conn || !c.cursor_attachment) return V::nil();
+            const auto h = c.cursor_attachment();
+            return h ? fn(c, *h) : V::nil();
+        });
+    };
+    ca("Type", [](const Context&, const CursorHold& h) -> V {
+        const char* name = attach_type_name(attach_type(h));
+        return name ? V::string(name) : V::nil();
+    });
+    // Index: the book slot of a book spell, a hot button's value (the gem, the inventory slot, the skill ...), -1 for an
+    // item link (no slot); for a held item or money MQ's value is not known here: -1.
+    ca("Index", [](const Context&, const CursorHold& h) -> V {
+        switch (h.kind) {
+        case CursorHold::Kind::BookSpell: return V::integer(h.book_slot);
+        case CursorHold::Kind::Button:
+            return V::integer(static_cast<game::HotButtonType>(h.button_type) == game::HotButtonType::ItemLink ? -1 : h.button_slot);
+        default: return V::integer(-1);
+        }
+    });
+    ca("IconID", [](const Context&, const CursorHold&) { return V::integer(-1); }); // MQ: -1 before 2018's clients
+    ca("ItemID", [](const Context& c, const CursorHold& h) -> V {
+        if (h.kind == CursorHold::Kind::Item) {
+            const net::Item* it = c.conn->inventory().cursor();
+            return V::integer(it ? static_cast<std::int64_t>(it->id) : 0);
+        }
+        return V::integer(h.kind == CursorHold::Kind::Button ? h.button_item_id : 0);
+    });
+    ca("Quantity", [](const Context& c, const CursorHold& h) -> V {
+        if (h.kind == CursorHold::Kind::Money) return V::integer(h.coins);
+        if (h.kind == CursorHold::Kind::Item) {
+            const net::Item* it = c.conn->inventory().cursor();
+            return V::integer(it && it->stackable() ? std::max<std::int64_t>(it->stack_count, 1) : 1);
+        }
+        return V::integer(0);
+    });
+    ca("ButtonText", [](const Context&, const CursorHold& h) {
+        return V::string(h.kind == CursorHold::Kind::Button ? h.button_text : std::string());
+    });
+    // Item: the held item; an inventory slot's item; an item link's item (by its GUID, else its id, carried).
+    ca("Item", [](const Context& c, const CursorHold& h) -> V {
+        const Attach t = attach_type(h);
+        if (t == Attach::Item) return item_value(c, net::ItemSlot::possessions(net::kSlotCursor));
+        if (t == Attach::InvSlot) {
+            if (h.button_slot < 0 || h.button_slot > net::kSlotCursor) return V::nil();
+            const net::ItemSlot at = net::ItemSlot::possessions(static_cast<std::int16_t>(h.button_slot));
+            return c.conn->inventory().at(at) ? item_value(c, at) : V::nil();
+        }
+        if (t == Attach::ItemLink) {
+            auto at = game::hot_button_item_slot(c.conn->inventory(), button_of(h));
+            return at ? item_value(c, *at) : V::nil();
+        }
+        return V::nil();
+    });
+    // Spell: a spell gem's memorized spell, or the book slot's spell.
+    ca("Spell", [](const Context& c, const CursorHold& h) -> V {
+        const Attach t = attach_type(h);
+        if (t == Attach::SpellGem) {
+            const auto& gems = c.conn->spell_state().gems;
+            if (h.button_slot < 0 || h.button_slot >= static_cast<std::int32_t>(gems.size())) return V::nil();
+            return spell_value(c, gems[static_cast<std::size_t>(h.button_slot)].spell);
+        }
+        if (t == Attach::MemorizeSpell) {
+            const auto& book = c.conn->spell_state().book;
+            if (h.book_slot < 0 || h.book_slot >= static_cast<std::int32_t>(book.size())) return V::nil();
+            return spell_value(c, book[static_cast<std::size_t>(h.book_slot)]);
+        }
+        return V::nil();
+    });
+}
+
 // ---------------------------------------------------------------- item stats (MQ2ItemType.cpp)
 
 void register_item_stats() {
@@ -4127,6 +4278,7 @@ void register_game_tlos(Registry& r) {
     g.lua = &r.type("lua");
     g.luainfo = &r.type("luainfo");
     g.skill = &r.type("skill");
+    g.cursor_attachment = &r.type("cursorattachment");
     register_spawn();
     register_character();
     register_abilities();
@@ -4147,6 +4299,7 @@ void register_game_tlos(Registry& r) {
     register_state_members();
     register_item_stats();
     register_skill();
+    register_cursor_attachment();
     register_buff_shortcuts();
     register_lua();
     register_advpath();
@@ -4185,6 +4338,8 @@ void register_game_tlos(Registry& r) {
         const auto seen = c.line_of_sight({a->x, a->y, a->z}, {b->x, b->y, b->z});
         return seen ? V::boolean(*seen) : V::nil();
     }, "Check line of sight between zone coordinates.");
+    r.add_tlo("CursorAttachment", [](const Context&, std::string_view) { return V::object(g.cursor_attachment, 0); },
+              "What the mouse carries: an item, money, a spell from the book or a hot button.");
     // Skill[n|name]: a number is 1-based (below 1 the first), a name the game's (any case).
     r.add_tlo("Skill", [](const Context& c, std::string_view index) -> V {
         if (index.empty() || !c.conn) return V::nil();

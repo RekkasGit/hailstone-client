@@ -560,6 +560,36 @@ public:
         aenv.window_act = [this](std::string_view w, std::string_view c, std::string_view action) {
             return window_act(w, c, action);
         };
+        // What the mouse carries, in hs.CursorAttachment's order (app/lua_ui.cpp): a held item, a hot button, a spell
+        // from the book, then money.
+        aenv.cursor_attachment = [this]() -> std::optional<mq::CursorHold> {
+            net::GameConnection* c = ui_host_.conn;
+            if (!c || !ui_host_.in_game) return std::nullopt;
+            mq::CursorHold h;
+            if (c->inventory().cursor()) return h; // Kind::Item
+            if (const auto& b = ui_host_.cursor_button) {
+                h.kind = mq::CursorHold::Kind::Button;
+                h.button_type = static_cast<std::uint8_t>(b->type);
+                h.button_slot = b->slot;
+                h.button_item_id = b->item_id;
+                h.button_guid = b->guid;
+                h.button_text = ui_host_.button_label ? ui_host_.button_label(*b) : b->label;
+                return h;
+            }
+            if (const auto& slot = ui_host_.cursor_spell; slot && *slot >= 0 && *slot < game::kSpellBookSize &&
+                                                          c->spell_state().book[static_cast<std::size_t>(*slot)] != game::kNoSpell) {
+                h.kind = mq::CursorHold::Kind::BookSpell;
+                h.book_slot = *slot;
+                return h;
+            }
+            for (int t = 3; t >= 0; --t) // by wire type, 0 copper .. 3 platinum: the first held from platinum
+                if (std::uint32_t n = c->cursor_coins()[static_cast<std::size_t>(t)]) {
+                    h.kind = mq::CursorHold::Kind::Money;
+                    h.coins = n;
+                    return h;
+                }
+            return std::nullopt;
+        };
         aenv.world_placement_scene = [this] { return world_placement_scene(); };
         aenv.world_placement_input_allowed = [this] { return world_placement_input_allowed(); };
         aenv.face = [this](double degrees, bool) { face_degrees(degrees); };
