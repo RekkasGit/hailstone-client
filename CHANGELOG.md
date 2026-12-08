@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Earning AA points plays the chime on servers that enable it. Quest scripts can also play the chime by itself.
+- Set independent volumes for AA gains and level-ups in Modern's Individual Sounds or Gamepad's Sounds page.
 - M2 item models whose parts move (spinning rings, bobbing gems, glow cards that turn to the camera) now move in the hand, lit and shadowed like the rest of the character. Items whose every part moves, among them many raid weapons and shields, used to be not drawn at all; they now draw. Their particles and ribbons play as before.
 - M2 models (docs/m2-models.md "Chunked models"): newer models of the chunked kind (versions 272 and 274) now load, as zone objects, item models, creatures and spell effects, with their skins, textures and animation files named by number. An archive folder of files saved by number serves them, and a pack can name such a model as `fileid\<number>.m2`; creatures whose tables name their models by number (`retail\ethereal\5926159.m2`) work too. Models built on a shared skeleton (the player races' newer models) take their bones and animations from it, and from the skeleton it builds on. `mpqdump model` says when a model is chunked.
 - Fixed: a newer model's animation files holding only its bones' keys were read 8 bytes off, so those animations twisted its bones.
