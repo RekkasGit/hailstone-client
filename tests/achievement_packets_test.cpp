@@ -209,5 +209,7 @@ TEST_CASE("achievement packets: authoritative inspect and notifications never co
     const auto open = encode_achievement_window_request();
     CHECK(open.opcode == 0x47cb); REQUIRE(open.data.size() == 1); CHECK(open.data[0] == std::byte{0x30});
     CHECK(decode_achievement_window(AppPacket(0x171e)));
-    CHECK_FALSE(decode_achievement_window(AppPacket(0x171e, {std::byte{0}})));
+    // HandleWorldMessage's 0x171e case (@0x4ccfc5) reads no body: it only shows the window.
+    CHECK(decode_achievement_window(AppPacket(0x171e, {std::byte{0}})));
+    CHECK_FALSE(decode_achievement_window(AppPacket(0x171f)));
 }

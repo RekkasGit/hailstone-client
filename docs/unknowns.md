@@ -1021,12 +1021,6 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 
 ## Achievements
 
-- **Four opcodes from EQEmu#5119.** `server`
-  - Taken from the server side of EQEmu#5119, not traced in the original client: 0xdab0 (catalog), 0x059d (state
-    snapshot), 0x171e (window), 0x675d (link request). Their packet layouts come from that PR too.
-  - Confirmed (tools/gen_opcodes.py): 0x6411, 0x6471, 0x47cb, 0x1665, 0x17f8.
-  - Now: a change to that server PR is followed here.
-  - Settle: finding each in the original's receive dispatch or senders, or a capture of the original client against that server.
 - **Traced in the original's receive dispatch (0x4c3250).** `server`
   - 0x618f (case 0x4d363a, handler 0x403b90) steps over its leading u32 unread, then reads the dense flag, count and
     states as decoded here.

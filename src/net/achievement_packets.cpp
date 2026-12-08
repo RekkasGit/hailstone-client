@@ -353,7 +353,9 @@ std::optional<AchievementEarned> decode_achievement_earned(const AppPacket& p, c
     });
 }
 std::optional<AchievementWindow> decode_achievement_window(const AppPacket& p) {
-    if (p.opcode != kOpAchievementWindow || !p.data.empty()) return std::nullopt;
+    // CEverQuest::HandleWorldMessage's 0x171e case (@0x4ccfc5) reads no body: it calls pinstCAchievementsWnd's
+    // vf+0xd8 with (1, 1, 1), the window's show.
+    if (p.opcode != kOpAchievementWindow) return std::nullopt;
     return AchievementWindow{};
 }
 std::optional<AchievementGuild> decode_achievement_guild(const AppPacket& p, const AchievementCatalog* catalog) {

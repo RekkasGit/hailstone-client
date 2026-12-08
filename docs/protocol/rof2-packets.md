@@ -950,7 +950,7 @@ Keep the received definition order, including hidden definitions: an achievement
 | Progress | Z→C | 0x2b42 | u32 count, then 20-byte records: achievement id, component id, requirement id, requirement type (any value; part of the record's key), current count |
 | Comparison snapshot | Z→C | 0x059d | one state for every received definition, no leading count or target identity; never initializes own state |
 | Refresh | C→Z | 0x47cb | native one-byte 0x30 (servers may also accept an empty request) |
-| Open window | Z→C | 0x171e | empty; opens the window without querying again |
+| Open window | Z→C | 0x171e | no body is read (any is ignored); shows the window without querying again |
 | Compare request | C→Z | 0x1665 | u32 target spawn id, u32 requester spawn id |
 | Link inspection | C→Z / Z→C | 0x675d / 0x28e0 | player name C string, u32 achievement id, state with counts, u8 window flag (the Shift key at the click; echoed by the reply) |
 | Earned | Z→C | 0x17f8 | u32 achiever spawn id, achievement id, sound id, caret-delimited link metadata C string |
@@ -986,7 +986,7 @@ Initialization is definitions, complete dense primary, then progress, including 
 - The primary update's leading u32 is ignored, so every well-formed update applies.
 - Hidden or class-ineligible definitions keep their wire indices.
 
-Checked: progress handler 0x403020, sum 0x7c53b0, primary update 0x403b90.
+Checked: progress handler 0x403020, sum 0x7c53b0, primary update 0x403b90. In the receive dispatch (CEverQuest::HandleWorldMessage 0x4c3250), 0xdab0 inflates the body after its u32 length and hands it to AchievementManager::HandleDefinitionsMessage 0x403f50; 0x059d goes to HandleComparisonStatesMessage 0x4040e0 (the comparison snapshot); 0x171e reads nothing and calls the achievements window's vf+0xd8 with (1, 1, 1), its show (0x4ccfc5). 0x675d is sent by the chat window (above).
 
 ##### Achievement comparisons and links
 
