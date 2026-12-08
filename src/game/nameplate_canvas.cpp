@@ -187,6 +187,8 @@ void NameplateCanvasRegistry::frame(NameplateCanvasFrame& frame, std::vector<Nam
     constexpr std::string_view start = "frame:";
     auto* const end = token_buffer.data() + token_buffer.size();
     auto* const serial_end = std::to_chars(std::copy(start.begin(), start.end(), token_buffer.data()), end, frame.serial).ptr;
+    // Cannot happen (see above); the check keeps GCC from flagging the write past the buffer.
+    if (serial_end == end) return;
     *serial_end = ':';
     auto* const suffix = serial_end + 1;
     const std::string_view prefix(token_buffer.data(), static_cast<std::size_t>(suffix - token_buffer.data()));

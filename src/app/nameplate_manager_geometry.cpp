@@ -554,7 +554,7 @@ void Geometry::draw_bar(const std::optional<Bar>& value, float y0, float height,
         polygon(points, tone(border, 0.45f));
         polygon(points, border, 1.4f * unit_);
         if (primary) {
-            for (const auto side : {-1, 1}) {
+            for (const float side : {-1.0f, 1.0f}) {
                 const Point center{(side < 0 ? x0 : x1) + side * 10 * unit_, middle};
                 diamond(center, 5 * unit_, border);
                 circle(center, 1.6f * unit_, bg);
