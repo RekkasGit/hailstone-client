@@ -187,7 +187,15 @@ void ClientApp::update_mouse_look() {
     last_mouse_look_ = Clock::now();
     if (mouse_look_.turns_camera(camera6)) chase_heading_ -= in.mouse_dx * k;
     else if (can_move) yaw_ -= in.mouse_dx * k;
-    pitch_ = std::clamp(pitch_ - (mouse_invert_y_ ? -in.mouse_dy : in.mouse_dy) * k, -1.5f, 1.5f);
+    tilt_view(-(mouse_invert_y_ ? -in.mouse_dy : in.mouse_dy) * k);
+}
+
+void ClientApp::tilt_view(float delta) {
+    if (camera_type_ == game::kCameraWheelFollow) {
+        wheel_follow_pitch_offset_ = std::clamp(pitch_ + wheel_follow_pitch_offset_ + delta, -1.5f, 1.5f) - pitch_;
+    } else {
+        pitch_ = std::clamp(pitch_ + delta, -1.5f, 1.5f);
+    }
 }
 
 // Riding (game/mounts.h): the link asks the models and the room; a change of the controlled spawn moves the
@@ -409,18 +417,20 @@ void ClientApp::update_player(float dt) {
             floor_offset_ = local_body_height_;
             yaw_ = local_body_yaw_;
             pitch_ = local_body_pitch_;
+            wheel_follow_pitch_offset_ = camera_type_ == game::kCameraWheelFollow ? local_body_wheel_pitch_offset_ : 0.0f;
         }
         driven_eye_ = conn_->eye_id();
         if (auto eye = conn_->world().spawns.find(driven_eye_); driven_eye_ && eye != conn_->world().spawns.end()) {
             local_body_height_ = floor_offset_;
             local_body_yaw_ = yaw_;
             local_body_pitch_ = pitch_;
+            local_body_wheel_pitch_offset_ = wheel_follow_pitch_offset_;
             local_body_movement_.emplace(std::move(movement_));
             movement_ = PlayerMovement{};
             floor_offset_ = eye->second.heights.avatar_height;
             feet_ = eye->second.position - glm::vec3(0, 0, floor_offset_);
             yaw_ = game::heading_to_yaw(eye->second.heading);
-            pitch_ = 0.0f;
+            pitch_ = wheel_follow_pitch_offset_ = 0.0f;
             movement_.reset(feet_, yaw_);
             movement_.controls_state().local.pitch = local_body_pitch_ * 256.0f / glm::pi<float>();
             movement_.push(eye->second.velocity);
@@ -436,7 +446,7 @@ void ClientApp::update_player(float dt) {
                 floor_offset_ = me->heights.avatar_height;
                 feet_ = respawn->position - glm::vec3(0, 0, floor_offset_);
                 yaw_ = game::heading_to_yaw(respawn->heading);
-                pitch_ = chase_heading_ = 0.0f;
+                pitch_ = chase_heading_ = wheel_follow_pitch_offset_ = 0.0f;
                 mouse_look_.cancel();
                 left_click_pending_.reset();
                 window_.set_mouse_captured(false);
@@ -881,7 +891,10 @@ void ClientApp::update_player(float dt) {
                     step.heading = direct.heading;
                     step.move = direct.move;
                     step.run = (enhanced_profile->flags & game::FollowPreserveRun) ? conn_->running() : game::follow_step(fi).run;
-                    pitch_ = direct.pitch * glm::pi<float>() / 256.0f;
+                    if (enhanced_profile->flags & game::FollowLookPitch) {
+                        pitch_ = direct.pitch * glm::pi<float>() / 256.0f;
+                        wheel_follow_pitch_offset_ = 0.0f;
+                    }
                 } else {
                     step = game::follow_step(fi);
                 }
@@ -919,6 +932,7 @@ void ClientApp::update_player(float dt) {
                             if (step.move) {
                                 if (auto p = nav_->swim_pitch(swim_frame, aim, along, help.detour && help.shore)) {
                                     pitch_ = *p;
+                                    wheel_follow_pitch_offset_ = 0.0f;
                                     mk.follow_swim = game::mechanics::SwimSteering{*p * 256.0f / glm::pi<float>(), false};
                                 }
                             }
@@ -953,7 +967,10 @@ void ClientApp::update_player(float dt) {
                 mk.jump = mk.jump || steer.jump;
                 mk.strafe_left = steer.strafe < 0;
                 mk.strafe_right = steer.strafe > 0;
-                if (steer.pitch) pitch_ = *steer.pitch;
+                if (steer.pitch) {
+                    pitch_ = *steer.pitch;
+                    wheel_follow_pitch_offset_ = 0.0f;
+                }
                 if (steer.vertical_only && steer.pitch)
                     mk.follow_swim = game::mechanics::SwimSteering{*steer.pitch * 256.0f / glm::pi<float>(), true};
             }
@@ -966,6 +983,7 @@ void ClientApp::update_player(float dt) {
         mk.mouse_look = mouse_look_.active && !iso();
         mk.both_buttons = mouse_look_.both_buttons && !iso();
         mk.camera_index = iso() ? game::kCameraWheelFollow : camera_type_;
+        mk.wheel_follow_pitch_offset = camera_type_ == game::kCameraWheelFollow ? wheel_follow_pitch_offset_ : 0.0f;
         if (camera_type_ > game::kCameraFirstPerson && camera_type_ < game::kCameraWheelFollow) {
             const game::UserCamera& f = cameras_[camera_type_].f;
             mk.camera = {f.height, f.pitch, f.distance, f.heading};
@@ -1255,8 +1273,9 @@ void ClientApp::update_player(float dt) {
     if (wheel_zooms && iso()) {
         game::iso_zoom(iso_camera_, in.wheel, iso_settings_);
     } else if (wheel_zooms && (camera_type_ == game::kCameraFirstPerson || camera_type_ == game::kCameraWheelFollow)) {
-        camera_distance_ = std::clamp(camera_distance_ - in.wheel * 4.0f, 0.0f, max_camera_distance_);
-        camera_type_ = camera_distance_ > 0.0f ? game::kCameraWheelFollow : game::kCameraFirstPerson;
+        const float distance = std::clamp(camera_distance_ - in.wheel * 4.0f, 0.0f, max_camera_distance_);
+        apply_camera_selection({distance > 0.0f ? game::kCameraWheelFollow : game::kCameraFirstPerson,
+                                distance, pad_camera_distance_});
     }
     // Drawn between the last two steps (core/step_clock.h): the camera is where the player was a share of a step ago
     // (1 - alpha of what the last step moved and turned); the mouse's turn since then is in yaw_ already. In
@@ -1267,8 +1286,10 @@ void ClientApp::update_player(float dt) {
     // the camera by a twelfth of a second, which showed most when strafing in the camera behind the player.
     conn_->set_player_drawn(feet_ + glm::vec3(0.0f, 0.0f, floor_offset_) - behind * step_move_,
                             game::yaw_to_heading(yaw_ - behind * step_turn_));
-    camera_.yaw = yaw_ - behind * step_turn_ + (camera_type_ == game::kCameraWheelFollow ? chase_heading_ : 0.0f);
-    camera_.pitch = std::clamp(pitch_ - behind * step_pitch_, -1.5f, 1.5f);
+    const bool wheel_follow = camera_type_ == game::kCameraWheelFollow;
+    camera_.yaw = yaw_ - behind * step_turn_ + (wheel_follow ? chase_heading_ : 0.0f);
+    const float orbit_pitch = wheel_follow ? wheel_follow_pitch_offset_ : 0.0f;
+    camera_.pitch = std::clamp(pitch_ - behind * step_pitch_ + orbit_pitch, -1.5f, 1.5f);
     const glm::vec3 eye = eye_position(camera_type_ == game::kCameraFirstPerson) -
                           (seated ? glm::vec3(0.0f) : behind * step_move_);
     camera_.position = first_person_sit_position(dt).value_or(eye);

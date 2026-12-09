@@ -1068,7 +1068,7 @@ void register_spell() {
     });
     m("Level", [](const Context& c, const game::SpellData& s, std::string_view) -> V {
         if (!c.conn || !c.conn->profile()) return V::nil();
-        int cls = c.conn->profile()->class_;
+        int cls = static_cast<int>(c.conn->rules_class()); // a new class: its stock class's level
         if (cls < 1 || cls > 16) return V::nil();
         auto lvl = s.class_level[static_cast<std::size_t>(cls - 1)];
         return lvl == 255 ? V::nil() : V::integer(lvl);
@@ -3234,11 +3234,11 @@ void register_skill() {
     });
     // MinLevel[class]: the class by number, long name or three-letter code; the player's without one.
     sk("MinLevel", [](const Context& c, std::uint32_t skill, std::string_view index) -> V {
-        std::int64_t cls = c.conn->profile() ? c.conn->profile()->class_ : 0;
+        std::int64_t cls = c.conn->rules_class(); // a new class: its stock class's
         if (!index.empty()) {
             std::int64_t n = 0;
             if (parse_int(index, n)) {
-                cls = n;
+                cls = n >= 0 && n <= 255 ? game::rules_class(static_cast<std::uint32_t>(n)) : n;
             } else {
                 for (std::uint32_t k = 1; k < 17; ++k)
                     if (iequals(index, game::stock_class_name(k)) || iequals(index, game::stock_class_short_name(k))) {
