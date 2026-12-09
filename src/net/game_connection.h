@@ -1798,7 +1798,8 @@ public:
     // eqstr_us.txt / dbstr_us.txt (spell descriptions are dbstr type 6).
     const game::EqStrings& strings() const { return strings_; }
     const game::CharacterPropertySets& character_property_sets() const { return character_property_sets_; }
-    // The player's classes as a bit mask: server_class_mask(), else the profile's class.
+    // The player's classes as a bit mask: server_class_mask(), else the profile's class; with a new class's stock
+    // class added (game::rules_class_mask).
     std::uint32_t player_class_mask() const;
     // player_class_mask() where the server extension tests those class checks over the player's classes
     // (game/server_ext.h research_classes, focus_classes), else 0 (the profile's class alone).
@@ -1818,12 +1819,16 @@ public:
     // A guild member's class column: the member's class value as the server stores it, through the extension's
     // guild_member_classes (a class mask: "War/Clr"), else the class's short name.
     std::string guild_member_class(std::uint32_t class_value) const;
-    // The class the original's checks see: the profile's, or the extension's (the NMS patch's cast spoof while a
+    // The profile's class as the client's rules see it: a new class (17-19, game/eq_names.h register_extra_class)
+    // is the stock class it is like. 0 before the profile.
+    std::uint8_t rules_class() const;
+    // The class the original's checks see: rules_class(), or the extension's (the NMS patch's cast spoof while a
     // non-bard spell is being cast, 0x1016b670).
     std::uint8_t visible_class() const;
     // EQ_Character::IsSpellcaster for the local character (the extension may answer it).
     bool is_spellcaster() const;
-    // EQ_Spell::GetSpellLevelNeeded(class_id) as the client answers it: the stock byte, or the extension's.
+    // EQ_Spell::GetSpellLevelNeeded(class_id) as the client answers it: the stock byte, or the extension's. A new
+    // class the extension does not answer for reads its stock class's byte.
     std::uint8_t spell_level_needed(const game::SpellData& spell, std::uint32_t class_id) const;
     // CEverQuest::GetClassDesc(id).
     std::string class_desc(std::int32_t id) const { return game::class_name(static_cast<std::uint32_t>(id)); }

@@ -918,6 +918,7 @@ code. A script that registers any of these stays loaded after its main chunk ret
 | `set_player_classes(mask)` | the player's classes, bit c-1 for class c (multiclass) |
 | `set_character_classes(name, mask)` | a character's classes at character select; 0 removes them |
 | `set_class_name(class_id, name [, short_name])` | the server's name for a player class (1-16) and its short name ("Vanguard", "VAN"), shown wherever the client names the class (display only); nil or `""` the stock one. At most 32 and 4 bytes, no control characters, else an error. Dropped when the script stops, loses `extend` or the session leaves the server; the latest caller wins ([plugins.md "Class names"](plugins.md#class-names)) |
+| `register_class(class_id, name, short_name, like)` | a new player class (17-19) for a server with more than RoF2's 16: the client's rules treat it as stock class `like` (1-16) wherever the script's hooks do not answer, and it shows `name` and `short_name` (nil or `""`: the name). `like` 0 takes the script's class back. Bad input is an error. Dropped as `set_class_name`'s names are ([plugins.md "New classes"](plugins.md#new-classes)) |
 | `set_pet_list{{spawn = id, class = c}, ...}` | the player's pets, when the server allows several |
 | `set_vitals{max_hp, cur_hp, max_mana, cur_mana, max_endurance, cur_endurance}` | the server's vitals in place of the client's formulas (any subset); nil clears them |
 | `map_policy(fn)`, `map_visible(fn)` | shorthands for those two hooks (below); nil removes one. They need `ui` as well as `extend` |
@@ -1273,7 +1274,7 @@ plus `cooldown` (0..1 of the recast left) on the slot readers while a recast run
 | GameState | () → int\|nil | 1 char select, 2 char create, 5 in game; nil before | — |
 | Name | () → string\|nil | Character name | — |
 | SlotName | (slot) → string | Possessions slot name ("Primary", …) | — |
-| ClassName | (id [, short]) → string | A class's name as the client shows it, or its short name: the server's where its plugin or script named the class (`set_class_name`), else the stock one | — |
+| ClassName | (id [, short]) → string | A class's name as the client shows it, or its short name: the server's where its plugin or script named the class (`set_class_name`) or registered a new one (`register_class`, 17-19), else the stock one | — |
 | ClassNamesRevision | () → int | Changes whenever ClassName's answers may have | — |
 | Money | () → pp, gp, sp, cp | Carried coin | — |
 | Label | (eqType) → text [, r, g, b] | Text a game label with that EQType shows | — |
@@ -1850,6 +1851,7 @@ or -1 and say so in the chat window. Only call these on the client's thread, fro
 | `imgui_context()` | `ui` | for `ImGui::SetCurrentContext` (build with the client's Dear ImGui version) |
 | `set_active`, `set_flag`, `set_player_classes`, `set_character_classes`, `set_pet_list`, `set_vitals` | `extend` | as in the `hailstone` module |
 | `set_class_name(class_id, name, short_name)` | `extend` | as in the `hailstone` module; NULL or `""` the stock name; refused input changes nothing and logs a line (once). Added later in ABI 3: test `HAILSTONE_HOST_HAS(host, set_class_name)` |
+| `register_class(class_id, name, short_name, like_class)` | `extend` | as in the `hailstone` module; returns 1, or 0 when refused (nothing changes; a line in the log, once). Added later in ABI 4: test `HAILSTONE_HOST_HAS(host, register_class)` |
 | `get_player`, `get_spawn(id)`, `next_spawn(after_id)`, `get_spell(id)`, `get_item(slot)`, `get_buff(i)`, `get_xtarget(i)` | `read` | fill the [structs](#structs); `next_spawn` from 0 walks every spawn by id. Indexes are 0-based |
 | `eqstr(id, args, count, out, size)` | `read` | a game string with `%1`.. filled; -1 when there is none |
 | `zone_name(id, out, size)` | `read` | a zone's short name |

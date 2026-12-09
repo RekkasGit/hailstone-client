@@ -1024,6 +1024,11 @@ The lists below name only what is still missing (checked against the registered 
   - Open: trace the original opening the bank window with sound on; if it plays one, give it that volume (`app::wave_cue_group`).
   - Until then a bag in a slot that is not a bank slot opens at the ordinary bag volume (`in_bank_slot`, app/lua_ui_items.cpp).
 - [x] **Augment appearance-slot gating.** With game feature 0x15 on (the client's setting for EQEmu accounts) a type-21 ornament into a type-21 socket is not refused; seen live 2026-10-31 (stored in `inventory.augment_six`). The refusal with the feature off is unit-tested only (docs/unknowns.md).
+- [ ] **New classes 17-19 in a live session** (`register_class`, docs/plugins.md "New classes"). Unit, mock-world, plugin and script tests only; stock EQEmu has no class past 16, so it needs a server changed to add one.
+  - Creating a class-17 character in both UI packs from the server's combinations; the stock layout's character creation has no button for it.
+  - The stats, inventory, group, raid and guild windows, `/who`, nameplates and chat colours with the new class's name and its stock class's colour.
+  - Spell levels for the new class from the plugin's `spell_level_needed`; skills, HP and mana against the server's numbers.
+  - Spell descriptions list only the 16 stock classes' levels (spell_description.cpp), and the party finder's class list stays the stock 16.
 - [ ] **A server's class names in a live session** (`set_class_name`, docs/plugins.md "Class names"). Unit, plugin and script tests only.
   - A plugin that names classes on its server's hello, then every window that names a class (both UI packs).
   - `/who`; camping to character select and back.
