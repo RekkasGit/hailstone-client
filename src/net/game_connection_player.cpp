@@ -736,7 +736,8 @@ void GameConnection::answer_confirmation(bool yes) {
                 if (const auto* rez = respawn_resurrection_option()) {
                     hover_rez_choice_ = *rez;
                     hover_rez_accepted_ = yes;
-                    log::info("hover resurrection offer {} locally; awaiting destination selection", yes ? "accepted" : "declined");
+                    log::debug("hover resurrection offer {} locally; awaiting destination selection",
+                               yes ? "accepted" : "declined");
                 } else if (yes) {
                     log::warn("hover resurrection offer has no reserved destination; leaving respawn choices unchanged");
                 }
@@ -1101,7 +1102,7 @@ bool GameConnection::return_item_to_inventory(Item item) {
             }
         }
     }
-    log::info("bandolier: no room for {}", item.name);
+    log::debug("bandolier: no room for {}", item.name);
     return false;
 }
 

@@ -120,7 +120,7 @@ void GameConnection::handle_progress(Op op, const AppPacket& p) {
             s.greed = g->greed;
             training_ = std::move(s);
             training_->rows = game::training_rows(trainee(), training_->skill_caps, training_->language_caps);
-            log::info("training with {} ({} rows)", training_->trainer_name, training_->rows.size());
+            log::debug("training with {} ({} rows)", training_->trainer_name, training_->rows.size());
         }
         break;
     case Op::GMTrainSkillConfirm:
@@ -189,7 +189,7 @@ void GameConnection::handle_progress(Op op, const AppPacket& p) {
             ++tasks_.revision;
             task_compass_dirty_ = true;
             if (open) window_toggle_ = "show:TaskWnd";
-            log::info("task {} '{}' (type {}, slot {})", task.task_id, task.title, task.type, task.sequence);
+            log::debug("task {} '{}' (type {}, slot {})", task.task_id, task.title, task.type, task.sequence);
         } else {
             log::warn("could not decode OP_TaskDescription ({} bytes)", p.data.size());
         }
@@ -216,7 +216,7 @@ void GameConnection::handle_progress(Op op, const AppPacket& p) {
     case Op::TaskSelectWindow:
     case Op::SharedTaskSelectWindow:
         if (auto o = decode_task_select(p)) {
-            log::info("{} task offer(s) from {}", o->offers.size(), o->giver_id);
+            log::debug("{} task offer(s) from {}", o->offers.size(), o->giver_id);
             tasks_.offers = std::move(*o);
         } else {
             log::warn("could not decode the task select window ({} bytes)", p.data.size());
@@ -874,7 +874,7 @@ bool GameConnection::combine_container(std::int16_t bag_slot) {
     for (const BagItem& b : bag->contents) contents.push_back(&b.item);
     if (!combine_checks(bag->bag_type, contents)) return false;
     send_combine(ItemSlot::possessions(bag_slot), bag->bag_type);
-    log::info("combine in {} ({}, type {})", possessions_slot_name(bag_slot), bag->name, bag->bag_type);
+    log::debug("combine in {} ({}, type {})", possessions_slot_name(bag_slot), bag->name, bag->bag_type);
     return true;
 }
 
@@ -1066,7 +1066,7 @@ std::string GameConnection::tradeskill_start_batch(std::uint32_t count) {
     b.recipe_id = tradeskill_.selected;
     b.wanted = count;
     tradeskill_.batch = b;
-    log::info("combine batch: recipe {} x {}", b.recipe_id, count ? std::to_string(count) : std::string("all"));
+    log::debug("combine batch: recipe {} x {}", b.recipe_id, count ? std::to_string(count) : std::string("all"));
     return {};
 }
 

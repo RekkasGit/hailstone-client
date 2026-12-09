@@ -114,8 +114,11 @@ hailstone/
                              start, but for the newest 5 and those written in the last day). A run's file stops at
                              100 MiB with a last line saying so; stdout and stderr still get every line. Each line
                              starts with its time in the player's time zone, to the millisecond, then the level:
-                             "[2026-12-09 14:03:22.123] [info] ...". Chat is not in it: the player's chat log
-                             (/log) has that
+                             "[2026-12-09 14:03:22.123] [info] ...". It holds technical lines only (loading,
+                             connection, zoning, assets, GPU, settings, plugins, problems). Chat and the player's
+                             own actions in play (an item used, a spell cast, a door clicked, a trade, nav's walking)
+                             are not in it: the player's chat log (/log, eqlog_*.txt) keeps what the game said, and
+                             --verbose adds the actions as debug lines
   logs/hailstone.lock        held while a client writes hailstone.log, so a second one writes its own (left behind
                              on Linux and macOS, where it is only locked; Windows deletes it at exit)
   logs/crash-<time>.txt      a crash's report (crash-<time>.reported.txt once bundled into bug-reports/)

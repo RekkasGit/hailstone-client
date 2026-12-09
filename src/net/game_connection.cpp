@@ -1407,10 +1407,10 @@ void GameConnection::create_character(const std::string& name, const CharCreate&
     a.class_ = request.class_;
     a.deity = request.deity;
     send_world(encode(a));
-    log::info("character creation: {} race {} class {} gender {}, face {} hair {} / {} beard {} / {} eyes {} / {} "
-              "heritage {} tattoo {} details {}", name, request.race, request.class_, request.gender, request.face,
-              request.hair_style, request.hair_color, request.beard, request.beard_color, request.eye_color1,
-              request.eye_color2, request.drakkin_heritage, request.drakkin_tattoo, request.drakkin_details);
+    log::debug("character creation: {} race {} class {} gender {}, face {} hair {} / {} beard {} / {} eyes {} / {} "
+               "heritage {} tattoo {} details {}", name, request.race, request.class_, request.gender, request.face,
+               request.hair_style, request.hair_color, request.beard, request.beard_color, request.eye_color1,
+               request.eye_color2, request.drakkin_heritage, request.drakkin_tattoo, request.drakkin_details);
     pending_create_ = request;
     pending_create_name_ = name;
     error_.clear();
@@ -4105,7 +4105,7 @@ bool GameConnection::set_stand_state(std::uint32_t state, bool room_to_stand) {
     a.type = kAppearanceAnimation;
     a.parameter = want;
     send_zone(encode(a));
-    log::info("stand state {} -> {}: OP_SpawnAppearance {{{}, 14, {}}}", current, want, a.spawn_id, want);
+    log::debug("stand state {} -> {}: OP_SpawnAppearance {{{}, 14, {}}}", current, want, a.spawn_id, want);
     // Then the new state's animation: lying down ('s', 0x73) gets off the mount and ends the summon mount effect.
     if (want == 0x73 && mount_id()) {
         game::MountEvents ev;
@@ -4567,8 +4567,8 @@ void GameConnection::handle_combat(Op op, const AppPacket& p) {
                 if (hover_rez_choice_ && (!rez || *hover_rez_choice_ != *rez)) clear_hover_rez();
                 respawn_shown_ms_ = respawn_now_ms();
                 respawn_chosen_ = chosen;
-                log::info("hover respawn window: {} options, {} ms left, default {}", respawn_->options.size(),
-                          respawn_->time_remaining_ms, respawn_->selected);
+                log::debug("hover respawn window: {} options, {} ms left, default {}", respawn_->options.size(),
+                           respawn_->time_remaining_ms, respawn_->selected);
             }
         break;
     default:

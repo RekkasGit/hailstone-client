@@ -186,7 +186,7 @@ void GameConnection::init_spells_from_profile(bool zone_reentry) {
     }
     std::size_t book = std::count_if(spells_.book.begin(), spells_.book.end(),
                                      [](std::uint32_t s) { return s != game::kNoSpell && s != 0; });
-    log::info("spells: {} in the book, gems {}", book, [&] {
+    log::debug("spells: {} in the book, gems {}", book, [&] {
         std::string g;
         for (int i = 0; i < game::kSpellGems; ++i) {
             auto id = spells_.gems[static_cast<std::size_t>(i)].spell;
@@ -758,11 +758,11 @@ void GameConnection::update_usable_gems() {
     };
     while (n < game::kSpellGems && usable(n)) ++n;
     if (n != usable_gems_ && !stock)
-        log::info("spells: {} gems usable (the server's rule)", n);
+        log::debug("spells: {} gems usable (the server's rule)", n);
     else if (n != usable_gems_ && totals_known && profile_)
-        log::info("spells: {} gems usable (SPA 326: AA {}, buffs {}, items {})", n, aa, buff, item);
+        log::debug("spells: {} gems usable (SPA 326: AA {}, buffs {}, items {})", n, aa, buff, item);
     else if (n != usable_gems_)
-        log::info("spells: {} gems usable", n);
+        log::debug("spells: {} gems usable", n);
     usable_gems_ = n;
 }
 
