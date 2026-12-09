@@ -315,7 +315,11 @@ public:
     ClientApp& operator=(const ClientApp&) = delete;
     explicit ClientApp(ClientOptions& options)
         : opts_(options), window_(window_desc(options)),
-          vk_(window_, options.validation, start_upscaler_provider(options)),
+          vk_(render::make_with_provider_fallback(start_upscaler_provider(options),
+                                                  [&](std::unique_ptr<render::UpscalerProvider> p) {
+                                                      return render::VkContext(window_, options.validation,
+                                                                               std::move(p));
+                                                  })),
           ui_(window_, vk_,
               ui::ImGuiLayerDesc{.scale_override = ui_scale_setting(options),
                                  .ini_path = platform::imgui_ini(),
