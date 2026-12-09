@@ -1,13 +1,14 @@
 # Add-ons: scripts, plugins and tools from GitHub
 
 The add-on manager installs add-ons from a GitHub link pasted on the login screen and keeps them up to date, so the
-player never opens the Hailstone folder. Five kinds:
+player never opens the Hailstone folder. Six kinds:
 
 - a MacroQuest Lua script;
 - a compiled plugin (docs/plugins.md);
 - a tool: a program of its own (below);
 - an upscaler: a temporal upscaler from outside the client (below);
-- an interface (UI packs, below).
+- an interface (UI packs, below);
+- a hosted add-on: code a plugin add-on runs, in a folder of that plugin's (below).
 
 It is a Hailstone feature with no counterpart in the original client, built on the updater's parts (docs/updater.md):
 the HTTPS download (`platform/http_get`), the zip reader (`core/zip_read`), SHA-256 and Ed25519 (`core/ed25519`).
@@ -194,6 +195,62 @@ next start (docs/graphics.md "Upscaler providers").
 
 An older Hailstone refuses an upscaler's manifest ("the kind is script, plugin or tool").
 
+## Hosted add-ons
+
+A hosted add-on is code a plugin add-on runs: the plugin is its host, and the client never loads anything of it
+itself. The first host is HSMono, which runs .NET scripts such as E3Next from `plugins/hsmono/apps/<name>/`.
+
+- **The host offers a folder.** A plugin's manifest names each folder of its own it takes hosted add-ons into, and
+  what they may hold there: `hosts apps managed,native` (at most 4). The client names no host in its code: any
+  plugin may offer a slot.
+- **The hosted add-on names its host.** `kind hosted`, `host <name> [<version>] [<source>]` and `slot <slot>`. The
+  host is a `requires` too, listed first ("Dependencies"). Its `caps` are `none`: it has its host's.
+- **It installs into its host's folder,** `plugins/<host>/<slot>/<name>/`, with its own record in `installed.txt`
+  (its host and slot) and its own row in My add-ons.
+- **The host comes first.** The install card refuses a hosted add-on until its host is installed by the manager, at
+  the version its `host` record names or later, and offers the slot: "e3 runs inside hsmono: install hsmono from
+  Add-ons first". (The card does not yet offer the host on its own: the player installs it from its link or the store,
+  then the hosted add-on.) A folder of its name in the slot that no add-on put there blocks it, as a hand-installed
+  plugin's does.
+- **It stays where it is.** An update that names another host or slot is refused (remove it, then install again).
+- **The host's updates leave it alone.** They replace only the host's own files. One that no longer offers a slot a
+  hosted add-on is in waits: "hsmono 2.0.0 no longer takes add-ons in apps, where e3 is: remove e3 first".
+- **The host is not removed while one is in it.** Remove says which to remove first. Files the add-on did not put
+  there stay, as for every kind: what the host writes in the folder (HSMono's per-character copies), logs.
+- **Trust.** Its code runs inside its host, with the host's ceiling (the server's `player_caps` and what the host
+  declared). The card says so and carries a warning like a plugin's: its code can do anything on the computer the
+  host can. A server's opted-in add-on policy requires or blocks it by its repository, as any add-on; the policy's
+  block is not enforced on it yet, since its host loads it without asking the client (see below).
+- **Servers** never send hosted add-ons: what a server may send into a plugin's folder refuses `.dll` files below it.
+
+**What its package holds** (What is checked, below):
+
+- **libraries** (`.dll`, `.so`, `.dylib`, a versioned `.so.<n>`), each sorted by its header, not its name or folder:
+  - a .NET assembly of IL alone (a PE DLL whose CLI header has `COMIMAGE_FLAGS_ILONLY`): where the slot takes
+    `managed`, in any package and anywhere in it;
+  - anything else is native code (`sqlite3.dll`, a mixed-mode assembly): where the slot takes `native`, in a package
+    for this platform (never `any`), and a library for this platform by its header;
+- data anywhere (`.config`, `.pdb`, `.png`, ...);
+- nothing else that runs: no program, no shell or system script, no Lua (the client runs none of it).
+
+How the host lays the folder out inside (HSMono's `characters/<character>/` copies) is the host's business: the
+client neither reserves nor checks it.
+
+**Packages.** A hosted add-on may have a package for `any` platform (.NET assemblies and data), packages for single
+platforms (native libraries too), or both: its platform's is taken before `any`. E3Next has a `windows-x64` package
+with `libs/64bit/sqlite3.dll` and an `any` package for the rest, where Mono uses the system's `libsqlite3`.
+
+**Not done yet:**
+
+- The host does not ask the client before it loads one, so My add-ons has no Enabled switch for it, a server's block
+  of its repository does not stop it, and it does not count as running for another add-on's `requires`.
+  A later SDK addition (`hosted_addon_status`, `hosted_addon_running`; docs/research/hosted-addons.md) would.
+- The install card does not offer the host first, in a chain, as it offers dependencies after an add-on.
+- An older Hailstone reads a `hosted` record of `installed.txt` as an add-on of an unknown kind: it installs, updates
+  and removes nothing until the newer Hailstone is back or the add-on is removed (A record that cannot be read).
+
+An older Hailstone refuses a hosted add-on's manifest ("the kind is script, plugin, tool, upscaler or ui").
+
 ## Finding add-ons
 
 The store shows the whole add-on index (Suggested add-ons, below), whatever server each add-on is for. The first time
@@ -309,17 +366,20 @@ signature <128 hex digits>
 |---|---|
 | `hailstone-addon 1` | the first line; another version needs a newer Hailstone |
 | `name` | 1 to 32 letters, digits, `-` and `_`, starting with a letter or digit: its folder, `scripts/lua/<name>/` or `plugins/<name>/`; a plugin's library is named after it |
-| `kind` | `script`, `plugin`, `tool`, `upscaler` or `ui` (UI packs, below) |
+| `kind` | `script`, `plugin`, `tool`, `upscaler`, `ui` (UI packs, below) or `hosted` (Hosted add-ons, above) |
 | `version`, `min_client` | SemVer (`core/version.h`); `min_client` is optional |
 | `author`, `description` | optional, one line each of at most 200 bytes |
-| `caps` | what it needs (docs/plugins.md "Capabilities"); required, and the ceiling below; a tool's and an upscaler's are `none` |
+| `caps` | what it needs (docs/plugins.md "Capabilities"); required, and the ceiling below; a tool's, an upscaler's and a hosted add-on's are `none` |
 | `required_tlos` | TLO roots a script or native plugin needs for its main function, or `none` |
 | `suggested_tlos` | TLO roots for features the add-on can turn off or work without, or `none` |
 | `requires <name> [<version>] [<source>]` | optional, once for each: another add-on it needs ("Dependencies" below) |
 | `wants <name> [<version>] [<source>]` | optional, once for each: another add-on it can use, and works without |
+| `hosts <slot> <what>` | a plugin's, optional, at most 4: a folder `plugins/<name>/<slot>/` it takes hosted add-ons into; `<what>` is `managed`, `native` or both, comma-separated |
+| `host <name> [<version>] [<source>]` | a hosted add-on's, once: the plugin it runs inside, read as a `requires` |
+| `slot <slot>` | a hosted add-on's, once: the host's slot it goes in |
 | `notes` | optional: its release notes |
 | `removal_reason` | optional: a nonempty reason of at most 200 bytes asking the player to remove the installed add-on |
-| `package <platform> <size> <sha256> <file>` | a script has one, for `any`; a plugin, a tool or an upscaler one per platform it is built for (`linux-x64`, `windows-x64`, `macos-arm64` ...); see the note below |
+| `package <platform> <size> <sha256> <file>` | a script has one, for `any`; a plugin, a tool or an upscaler one per platform it is built for (`linux-x64`, `windows-x64`, `macos-arm64` ...); a hosted add-on either or both, its platform's taken first; see the note below |
 | `key`, `signature` | optional, together: Ed25519 over every byte before the `signature` line, which ends the file |
 
 A `package` file is a name beside the manifest's address (the same release's asset, or the same branch's file) or an
@@ -397,8 +457,9 @@ wants mapmarks owner/mapmarks          it can use mapmarks, and works without it
 
 - **The record:** the name; a version (SemVer, as `version`) when an older one will not do; a source
   (`owner/repo`, `owner/repo@tag`, `owner/repo#branch` or a GitHub link) only for an add-on the index does not list.
-  At most 16 records, each name once, never the add-on's own. Only a script or a plugin has them, and only a script
-  or a plugin meets one: a tool, an upscaler or a UI pack neither needs nor counts as another add-on.
+  At most 16 records (a hosted add-on's `host` among them), each name once, never the add-on's own. Only a script, a
+  plugin or a hosted add-on has them, and only a script or a plugin meets one: a tool, an upscaler or a UI pack
+  neither needs nor counts as another add-on, and a hosted add-on does not count yet (Hosted add-ons).
 - **Older clients** skip the records (unknown records are skipped), so they install the add-on without the others.
   An add-on that cannot work without them sets `min_client` to the first Hailstone that reads them, or checks at run
   time (below).
@@ -561,7 +622,7 @@ Everything is checked before anything is written; any failure refuses the whole 
 | Check | |
 |---|---|
 | The manifest | a strict parse within 64 KiB; the parser is in the libFuzzer zip target and the random-input tests |
-| The capabilities | each word one this Hailstone knows, and at least one (`plugin::parse_caps_strict`); a tool or an upscaler none |
+| The capabilities | each word one this Hailstone knows, and at least one (`plugin::parse_caps_strict`); a tool, an upscaler or a hosted add-on none |
 | The name | not another add-on's, not already in `scripts/lua/` or `plugins/`; see the note below |
 | The client | `min_client` against `release_version()`; a plugin, a tool or an upscaler needs a package for `update_platform()` |
 | The signature | unsigned add-ons are refused when `addons.allow_unsigned` is off |
@@ -570,6 +631,8 @@ Everything is checked before anything is written; any failure refuses the whole 
 | What it holds | what a server may send into the same folder; see the note below |
 | The Lua | every `.lua` compiles as text (`luaL_loadbufferx(..., "t")`, not run): syntax errors and precompiled chunks are refused at the install |
 | The library | its header (ELF, PE or Mach-O, a universal file too; `core/binary_header.h`) is a shared library for this platform's system and architecture. Never loaded at the install; its ABI is checked at load |
+| A hosted add-on's libraries | each sorted by its header: a .NET assembly of IL alone (`core/binary_header.h` `managed`) where the host's slot takes managed code; anything else where it takes native code, from this platform's own package, a library for this platform. Never loaded at the install |
+| A hosted add-on's host | installed by the manager, at least the version its `host` record names, offering its slot (`hosted_addon_problem`) |
 | A tool's program | its header is a program for this platform (ELF `ET_EXEC` or `ET_DYN`; a PE executable image that is not a DLL; a Mach-O `MH_EXECUTE`). Never run at the install |
 
 **The name.** Not another add-on's (any case), nor a folder or file already in `scripts/lua/` or `plugins/` (by hand or
@@ -620,6 +683,7 @@ plugins/<name>/   an installed plugin
 tools/<name>/     an installed tool (its program, its libraries, its data)
 upscalers/<name>/ an installed upscaler (its provider, the libraries it loads, their notices)
 ui-addons/<addon>/ an installed interface add-on (its ui/<pack>/ folders, UI packs above)
+plugins/<host>/<slot>/<name>/ an installed hosted add-on (Hosted add-ons above), in its host plugin's folder
 ```
 
 - **An update replaces only the files the add-on shipped,** and takes out those the newer version no longer ships.
@@ -690,7 +754,7 @@ login screen first appears. In the Modern pack `test.addontab=store` (or `mine`)
 | `core/addon_dependency.*` | `requires` and `wants`: the records, and what is unmet against what is installed |
 | `app/addon_dependency_gate.*` | while the client runs: what waits for a dependency, what stops with one, `mq.addon` / `addon_version` |
 | `core/addon_source.*` | GitHub links, the manifest's addresses, the hosts a download may end on |
-| `core/binary_header.*` | a library's or a program's format and architecture |
+| `core/binary_header.*` | a library's or a program's format and architecture, and whether it is a .NET assembly of IL alone |
 | `core/addon_index.*` | the add-on index and which of its add-ons a login's worlds are for |
 | `app/addon_suggest.*` | which suggestions the player sees, and the ones put away |
 | `app/client_app_addons.cpp` | the login notification for pending updates and removal requests, with `addonReviewPending`, `addonDismissPending` and `addonKeep` actions |
@@ -709,7 +773,7 @@ cannot install another.
 ## Tests and what is not checked
 
 Tests: `tests/addon_*_test.cpp` (manifest, dependencies, install, manager against GitHub in memory, index and store,
-upscaler, tool, requirements, upscaler policy), `tests/test_make_addon_*.py`, plus `tests/plugin_policy_test.cpp`, `tests/lua_ui_pregame_test.cpp`,
+upscaler, tool, hosted, requirements, upscaler policy), `tests/test_make_addon_*.py`, plus `tests/plugin_policy_test.cpp`, `tests/lua_ui_pregame_test.cpp`,
 `tests/ui_pack_windows*_test.cpp` and `tests/dev_ui_test.cpp`.
 
 Not checked yet:
@@ -721,5 +785,7 @@ Not checked yet:
 - **Suggested add-ons live.** Checked in memory and drawn in tests; a first login to a real server that lists a
   suggested world has not been tried.
 - **macOS.** No plugin add-on has been installed there.
+- **Hosted add-ons live.** Checked on disk with made-up assemblies; no hosted add-on or host offering a slot has been
+  released or installed from GitHub, and HSMono has not loaded one installed this way.
 - **Dependencies live.** The records, the cards one after another and the waiting are checked in memory and with the
   test hosts; no add-on with a `requires` has been released or installed from GitHub yet.

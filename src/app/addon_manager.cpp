@@ -330,11 +330,12 @@ std::string AddonManager::manifest_problem(const AddonManifest& m, std::uint32_t
             return m.name + " " + m.version_text + " needs Hailstone " + m.min_client_text + " or newer";
     }
     if (!m.removal_reason.empty()) return "The repository requests removal: " + m.removal_reason;
-    if (m.kind != AddonKind::Script && m.kind != AddonKind::Ui && !addon_package_for(m, env_.platform))
+    if (!addon_package_to_install(m, env_.platform))
         return m.name + " has no build for " + (env_.platform.empty() ? std::string("this system") : env_.platform);
     // Tools and upscalers request no host capabilities. UI packs use the separately disclosed full-interface
-    // trust grant, rather than a script/plugin capability ceiling.
-    if (m.kind == AddonKind::Tool || m.kind == AddonKind::Upscaler || m.kind == AddonKind::Ui) {
+    // trust grant, rather than a script/plugin capability ceiling. A hosted add-on runs with its host's.
+    if (m.kind == AddonKind::Tool || m.kind == AddonKind::Upscaler || m.kind == AddonKind::Ui ||
+        m.kind == AddonKind::Hosted) {
         if (caps) *caps = 0;
         if (!m.key && !env_.settings.allow_unsigned)
             return m.name + " is not signed, and hailstone.ini addons.allow_unsigned is off";
@@ -514,6 +515,8 @@ void AddonManager::inspect_card(std::string link, std::optional<AddonExpect> exp
         } else if (offer.blocked.empty()) {
             offer.blocked = addon_name_taken(env_.data_dir, installed, m.kind, m.name);
         }
+        // A hosted add-on goes in its host's folder: the host is installed first, at a version that offers the slot.
+        if (offer.blocked.empty()) offer.blocked = hosted_addon_problem(env_.data_dir, installed, m);
         offer.needs = offer_needs(m);
         Changing lock(*this);
         status_.inspecting = false;
@@ -699,7 +702,7 @@ void AddonManager::cancel_offer() {
 std::optional<AddonManager::Staged> AddonManager::download(const AddonManifest& m, const std::string& manifest_url,
                                                            const std::string& source, std::uint32_t caps,
                                                            bool auto_update, std::string* error) {
-    const AddonPackage* p = addon_package_for(m, m.kind == AddonKind::Script || m.kind == AddonKind::Ui ? "any" : env_.platform);
+    const AddonPackage* p = addon_package_to_install(m, env_.platform);
     if (!p) {
         if (error) *error = "no package for " + env_.platform;
         return std::nullopt;
@@ -762,6 +765,9 @@ std::optional<AddonManager::Staged> AddonManager::download(const AddonManifest& 
     a.required_tlos = m.required_tlos;
     a.suggested_tlos = m.suggested_tlos;
     a.dependencies = m.dependencies;
+    a.hosts = m.hosts;
+    if (m.host) a.host = m.host->name;
+    a.slot = m.slot;
     return Staged{std::move(a), file};
 }
 

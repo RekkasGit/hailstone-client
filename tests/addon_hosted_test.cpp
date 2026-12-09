@@ -1,0 +1,337 @@
+// Hosted add-ons (docs/addons.md "Hosted add-ons"): the manifest's host, slot and hosts records, the platform package
+// taken before "any", a .NET assembly told from native code by its header, and a hosted add-on installed into, kept in
+// and removed from its host plugin's slot.
+
+#include <doctest/doctest.h>
+
+#include <span>
+
+#include "addon_test_util.h"
+#include "app/addon_install.h"
+#include "core/addon_manifest.h"
+#include "core/binary_header.h"
+#include "scratch_dir.h"
+
+using namespace hailstone;
+using namespace hailstone::app;
+using namespace hailstone::addon_test;
+namespace fs = std::filesystem;
+
+namespace {
+
+std::optional<AddonManifest> parse(const std::string& text, std::string* why = nullptr) {
+    return parse_addon_manifest(text, why);
+}
+
+// A hosted add-on's manifest: its packages for "any" and, when `platform` is given, for that platform too.
+std::string hosted_text(const std::string& extra, const std::string& platform = {}) {
+    std::string text = manifest_for("e3", "hosted", "1.0.0", "none", "any", "x", "e3-any.zip", extra);
+    if (!platform.empty()) text += "package " + platform + " 1 " + to_hex(sha256(std::string("y"))) + " e3-p.zip\n";
+    return text;
+}
+
+AddonManifest hosted(const std::string& extra = "host hsmono\nslot apps\n", const std::string& platform = {}) {
+    std::string why;
+    auto m = parse(hosted_text(extra, platform), &why);
+    REQUIRE_MESSAGE(m, why);
+    return *m;
+}
+
+// Installs the plugin hsmono, offering `hosts` ("apps managed,native" ...).
+void install_host(const fs::path& dir, const std::vector<std::string>& hosts, const std::string& version = "1.0.0") {
+    std::string extra;
+    for (const auto& h : hosts) extra += "hosts " + h + "\n";
+    std::string why;
+    auto m = parse(manifest_for("hsmono", "plugin", version, "read,ui", this_platform(), "x", "p.zip", extra), &why);
+    REQUIRE_MESSAGE(m, why);
+    const fs::path zip = dir / "host.zip";
+    put_file(zip, zip_of({{"hsmono" + lib_ext(), library_for(this_platform())}, {"hsmono.ini", "[hsmono]\n"}}));
+    auto files = unpack_addon(dir, *m, zip, this_platform(), &why);
+    REQUIRE_MESSAGE(files, why);
+    InstalledAddon a;
+    a.name = m->name;
+    a.kind = m->kind;
+    a.source = "owner/hsmono";
+    a.version = m->version_text;
+    a.caps = plugin::kCapRead | plugin::kCapUi;
+    a.hosts = m->hosts;
+    a.files = std::move(*files);
+    REQUIRE_MESSAGE(apply_addon(dir, a, &why), why);
+}
+
+std::optional<std::vector<AddonFile>> unpack(const fs::path& dir, const AddonManifest& m,
+                                             const std::map<std::string, std::string>& files, std::string* why) {
+    const fs::path zip = dir / "hosted.zip";
+    put_file(zip, zip_of(files));
+    return unpack_addon(dir, m, zip, this_platform(), why);
+}
+
+InstalledAddon record(const AddonManifest& m, std::vector<AddonFile> files) {
+    InstalledAddon a;
+    a.name = m.name;
+    a.kind = m.kind;
+    a.source = "owner/e3";
+    a.version = m.version_text;
+    a.host = m.host->name;
+    a.slot = m.slot;
+    a.files = std::move(files);
+    return a;
+}
+
+} // namespace
+
+TEST_CASE("addon_hosted: the manifest names a host and a slot, and a plugin offers slots") {
+    const AddonManifest m = hosted("requires buffcore\nhost hsmono 10.2.0 owner/hsmono\nslot apps\n");
+    CHECK(m.kind == AddonKind::Hosted);
+    REQUIRE(m.host);
+    CHECK(m.host->name == "hsmono");
+    CHECK(m.host->min_version_text == "10.2.0");
+    CHECK(m.slot == "apps");
+    CHECK(m.caps.empty());
+    // The host is a requires, first, wherever its record is.
+    REQUIRE(m.dependencies.size() == 2);
+    CHECK(m.dependencies[0].name == "hsmono");
+    CHECK(m.dependencies[0].required);
+    CHECK(m.dependencies[1].name == "buffcore");
+
+    std::string why;
+    auto host = parse(manifest_for("hsmono", "plugin", "1.0.0", "read", "linux-x64", "x", "p.zip",
+                                   "hosts apps managed,native\nhosts extras native\n"),
+                      &why);
+    REQUIRE_MESSAGE(host, why);
+    REQUIRE(host->hosts.size() == 2);
+    CHECK(host->hosts[0].slot == "apps");
+    CHECK(host->hosts[0].managed);
+    CHECK(host->hosts[0].native);
+    CHECK_FALSE(host->hosts[1].managed);
+    CHECK(addon_host_slot(host->hosts, "APPS") == &host->hosts[0]);
+    CHECK(addon_host_slot(host->hosts, "other") == nullptr);
+    CHECK(addon_host_slot_text(host->hosts[0]) == "apps managed,native");
+    CHECK(addon_host_slot_text(host->hosts[1]) == "extras native");
+
+    struct Case {
+        std::string text;
+        const char* why;
+    };
+    const std::string plugin = manifest_for("p", "plugin", "1.0.0", "read", "linux-x64", "x", "p.zip");
+    const std::string script = manifest_for("s", "script", "1.0.0", "read", "any", "x", "s.zip");
+    for (const Case& c : std::vector<Case>{
+             {hosted_text("slot apps\n"), "names its host"},
+             {hosted_text("host hsmono\n"), "names its host"},
+             {manifest_for("e3", "hosted", "1.0.0", "read", "any", "x", "e.zip", "host h\nslot s\n"), "caps none"},
+             {hosted_text("host hsmono\nhost other\nslot apps\n"), "bad host"},
+             {hosted_text("host hsmono\nslot apps\nslot other\n"), "bad slot"},
+             {hosted_text("host hsmono\nslot ../up\n"), "bad slot"},
+             {hosted_text("host e3\nslot apps\n"), "itself"},
+             {hosted_text("host hsmono\nrequires hsmono\nslot apps\n"), "again"},
+             {hosted_text("requires hsmono\nhost hsmono\nslot apps\n"), "again"},
+             {plugin + "host hsmono\n", "only a hosted"},
+             {plugin + "slot apps\n", "only a hosted"},
+             {script + "hosts apps managed\n", "only a plugin"},
+             {plugin + "hosts apps\n", "bad hosts"},
+             {plugin + "hosts apps managed,lua\n", "bad hosts"},
+             {plugin + "hosts apps managed,managed\n", "bad hosts"},
+             {plugin + "hosts apps managed\nhosts APPS native\n", "repeats the slot"},
+             {plugin + "hosts a managed\nhosts b managed\nhosts c managed\nhosts d managed\nhosts e managed\n",
+              "too many slots"},
+         }) {
+        CAPTURE(c.text);
+        CHECK_FALSE(parse(c.text, &why));
+        CHECK_MESSAGE(why.find(c.why) != std::string::npos, why);
+    }
+}
+
+TEST_CASE("addon_hosted: a hosted add-on's own platform's package is taken before \"any\"") {
+    const AddonManifest both = hosted("host hsmono\nslot apps\n", "linux-x64");
+    REQUIRE(addon_package_to_install(both, "linux-x64"));
+    CHECK(addon_package_to_install(both, "linux-x64")->platform == "linux-x64");
+    REQUIRE(addon_package_to_install(both, "windows-x64"));
+    CHECK(addon_package_to_install(both, "windows-x64")->platform == "any");
+    CHECK(addon_package_to_install(both, "")->platform == "any");
+
+    // The other kinds as before: a plugin only its own platform's, a script only "any".
+    auto plugin = parse(manifest_for("p", "plugin", "1.0.0", "read", "linux-x64", "x", "p.zip"));
+    REQUIRE(plugin);
+    CHECK(addon_package_to_install(*plugin, "linux-x64"));
+    CHECK_FALSE(addon_package_to_install(*plugin, "windows-x64"));
+    auto script = parse(manifest_for("s", "script", "1.0.0", "read", "any", "x", "s.zip"));
+    REQUIRE(script);
+    CHECK(addon_package_to_install(*script, "windows-x64")->platform == "any");
+}
+
+TEST_CASE("addon_hosted: a .NET assembly of IL alone is told from native code by its header") {
+    const std::string il = managed_assembly();
+    const BinaryHeader h = read_binary_header(std::as_bytes(std::span(il.data(), il.size())));
+    CHECK(h.format == BinaryFormat::Pe);
+    CHECK(h.library);
+    CHECK(h.managed);
+
+    const std::string mixed = managed_assembly(false);
+    CHECK_FALSE(read_binary_header(std::as_bytes(std::span(mixed.data(), mixed.size()))).managed);
+    for (const char* platform : {"windows-x64", "linux-x64", "macos-arm64"}) {
+        const std::string native = library_for(platform);
+        CHECK_FALSE(read_binary_header(std::as_bytes(std::span(native.data(), native.size()))).managed);
+    }
+    // A CLI header past the end of the file, or a section that does not hold it, is not read.
+    std::string cut = il.substr(0, 0x210);
+    CHECK_FALSE(read_binary_header(std::as_bytes(std::span(cut.data(), cut.size()))).managed);
+    std::string moved = il;
+    moved[0x98 + 0xe0 + 12 + 1] = 0x40; // the section at 0x4000: the CLI header's RVA is in none
+    CHECK_FALSE(read_binary_header(std::as_bytes(std::span(moved.data(), moved.size()))).managed);
+}
+
+TEST_CASE("addon_hosted: what a hosted package may hold is what its host's slot takes") {
+    if (this_platform().empty()) return; // a platform with no plugin builds
+    test::ScratchDir dir("addon_hosted_unpack");
+    std::string why;
+    const AddonManifest any = hosted();
+    // No host yet.
+    CHECK_FALSE(unpack(dir.path(), any, {{"E3.dll", managed_assembly()}}, &why));
+    CHECK_MESSAGE(why.find("install hsmono") != std::string::npos, why);
+
+    install_host(dir.path(), {"apps managed"});
+    auto files = unpack(dir.path(), any,
+                        {{"E3.dll", managed_assembly()},
+                         {"Dapper.dll", managed_assembly()},
+                         {"E3.dll.config", "<configuration/>"},
+                         {"data/zones.txt", "x"}},
+                        &why);
+    REQUIRE_MESSAGE(files, why);
+    CHECK(files->size() == 4);
+
+    const std::string native = "libs/64bit/sqlite3" + lib_ext();
+    struct Case {
+        std::map<std::string, std::string> files;
+        const char* why;
+    };
+    for (const Case& c : std::vector<Case>{
+             {{{native, library_for(this_platform())}}, "native code"},
+             {{{"E3.dll", managed_assembly(false)}}, "native code"},
+             {{{"E3.dll", managed_assembly()}, {"E3Discord.exe", program_for("windows-x64")}}, "no programs"},
+             {{{"E3.dll", managed_assembly()}, {"run.sh", "#!/bin/sh\n"}}, "no programs"},
+             {{{"E3.dll", managed_assembly()}, {"init.lua", "return 1\n"}}, "no Lua"},
+             {{{"E3.dll", managed_assembly()}, {"e3.DLL", managed_assembly()}}, "twice"},
+         }) {
+        std::string names;
+        for (const auto& [n, _] : c.files) names += n + " ";
+        CAPTURE(names);
+        CHECK_FALSE(unpack(dir.path(), any, c.files, &why));
+        CHECK_MESSAGE(why.find(c.why) != std::string::npos, why);
+    }
+
+    // A slot the host does not offer.
+    CHECK_FALSE(unpack(dir.path(), hosted("host hsmono\nslot other\n"), {{"E3.dll", managed_assembly()}}, &why));
+    CHECK_MESSAGE(why.find("does not take add-ons in other") != std::string::npos, why);
+}
+
+TEST_CASE("addon_hosted: native code only from a platform's own package, into a slot that takes it") {
+    if (this_platform().empty()) return;
+    test::ScratchDir dir("addon_hosted_native");
+    std::string why;
+    const std::string native = "libs/64bit/sqlite3" + lib_ext();
+    const std::string other = this_platform().starts_with("linux") ? "windows-x64" : "linux-x64";
+    const AddonManifest own = hosted("host hsmono\nslot apps\n", this_platform());
+
+    install_host(dir.path(), {"apps managed"});
+    CHECK_FALSE(unpack(dir.path(), own, {{native, library_for(this_platform())}}, &why));
+    CHECK_MESSAGE(why.find("takes none") != std::string::npos, why);
+
+    install_host(dir.path(), {"apps managed,native"}, "1.1.0");
+    auto files = unpack(dir.path(), own, {{"E3.dll", managed_assembly()}, {native, library_for(this_platform())}}, &why);
+    REQUIRE_MESSAGE(files, why);
+    CHECK(files->size() == 2);
+    CHECK_FALSE(unpack(dir.path(), own, {{native, library_for(other)}}, &why));
+    CHECK_MESSAGE(why.find("not a library for") != std::string::npos, why);
+    // Only native: no .NET assemblies.
+    install_host(dir.path(), {"apps native"}, "1.2.0");
+    CHECK_FALSE(unpack(dir.path(), own, {{"E3.dll", managed_assembly()}}, &why));
+    CHECK_MESSAGE(why.find(".NET assembly") != std::string::npos, why);
+}
+
+TEST_CASE("addon_hosted: installed in its host's slot, kept there, and removed before its host") {
+    if (this_platform().empty()) return;
+    test::ScratchDir dir("addon_hosted_install");
+    std::string why;
+    install_host(dir.path(), {"apps managed"});
+    const AddonManifest m = hosted();
+    auto files = unpack(dir.path(), m, {{"E3.dll", managed_assembly()}, {"E3.dll.config", "<configuration/>"}}, &why);
+    REQUIRE_MESSAGE(files, why);
+    REQUIRE_MESSAGE(apply_addon(dir.path(), record(m, *files), &why), why);
+    const fs::path folder = dir.path() / "plugins" / "hsmono" / "apps" / "e3";
+    CHECK(fs::is_regular_file(folder / "E3.dll"));
+    CHECK(fs::is_regular_file(folder / "E3.dll.config"));
+    CHECK(fs::is_regular_file(dir.path() / "plugins" / "hsmono" / ("hsmono" + lib_ext())));
+
+    // installed.txt keeps the host's slots and the hosted add-on's place.
+    const auto installed = read_installed_addons(dir.path());
+    const InstalledAddon* e3 = find_addon(installed, "e3");
+    REQUIRE(e3);
+    CHECK(e3->kind == AddonKind::Hosted);
+    CHECK(e3->host == "hsmono");
+    CHECK(e3->slot == "apps");
+    CHECK(addon_folder(dir.path(), *e3) == folder);
+    CHECK(addon_owns_folder(dir.path(), "plugins/hsmono/apps/e3"));
+    CHECK(modified_addon_files(dir.path(), *e3).empty());
+    const InstalledAddon* host = find_addon(installed, "hsmono");
+    REQUIRE(host);
+    REQUIRE(host->hosts.size() == 1);
+    CHECK(host->hosts[0].slot == "apps");
+    CHECK(host->hosts[0].managed);
+    CHECK_FALSE(host->hosts[0].native);
+    // Nothing of it is a script's or a plugin's for the capability ceilings: the client loads none of it.
+    for (const auto& c : addon_ceilings(installed, dir.path())) CHECK(c.addon_name != "e3");
+
+    // The host's per-character copies stay the player's.
+    put_file(folder / "characters" / "Rekka" / "E3.dll", managed_assembly());
+
+    // A host update keeps the slot; one that drops it waits until the hosted add-on is removed.
+    install_host(dir.path(), {"apps managed,native"}, "1.1.0");
+    CHECK(fs::is_regular_file(folder / "E3.dll"));
+    {
+        auto dropped = parse(manifest_for("hsmono", "plugin", "2.0.0", "read,ui", this_platform(), "x", "p.zip"));
+        REQUIRE(dropped);
+        const fs::path zip = dir.path() / "host2.zip";
+        put_file(zip, zip_of({{"hsmono" + lib_ext(), library_for(this_platform())}}));
+        auto host_files = unpack_addon(dir.path(), *dropped, zip, this_platform(), &why);
+        REQUIRE_MESSAGE(host_files, why);
+        InstalledAddon a = *find_addon(read_installed_addons(dir.path()), "hsmono");
+        a.version = "2.0.0";
+        a.hosts.clear();
+        a.files = std::move(*host_files);
+        CHECK_FALSE(apply_addon(dir.path(), a, &why));
+        CHECK_MESSAGE(why.find("no longer takes add-ons in apps") != std::string::npos, why);
+    }
+
+    // The host is not removed while e3 is in it.
+    CHECK_FALSE(remove_addon(dir.path(), "hsmono", &why));
+    CHECK_MESSAGE(why.find("remove e3 first") != std::string::npos, why);
+    REQUIRE_MESSAGE(remove_addon(dir.path(), "e3", &why), why);
+    CHECK_FALSE(fs::exists(folder / "E3.dll"));
+    CHECK(fs::is_regular_file(folder / "characters" / "Rekka" / "E3.dll"));
+    REQUIRE_MESSAGE(remove_addon(dir.path(), "hsmono", &why), why);
+    CHECK(read_installed_addons(dir.path()).empty());
+}
+
+TEST_CASE("addon_hosted: why one cannot go in its host now") {
+    if (this_platform().empty()) return;
+    test::ScratchDir dir("addon_hosted_problem");
+    const AddonManifest m = hosted("host hsmono 1.1.0\nslot apps\n");
+    CHECK(hosted_addon_problem(dir.path(), {}, m).find("install hsmono") != std::string::npos);
+    install_host(dir.path(), {"apps managed"});
+    auto installed = read_installed_addons(dir.path());
+    CHECK(hosted_addon_problem(dir.path(), installed, m).find("1.1.0 or later") != std::string::npos);
+    install_host(dir.path(), {"apps managed"}, "1.1.0");
+    installed = read_installed_addons(dir.path());
+    CHECK(hosted_addon_problem(dir.path(), installed, m).empty());
+    CHECK(hosted_addon_problem(dir.path(), installed, hosted("host hsmono\nslot other\n")).find("does not take") !=
+          std::string::npos);
+    // A folder of its name put there by hand (any case) is in the way; an empty one is not.
+    fs::create_directories(dir.path() / "plugins" / "hsmono" / "apps" / "E3");
+    CHECK(hosted_addon_problem(dir.path(), installed, m).empty());
+    put_file(dir.path() / "plugins" / "hsmono" / "apps" / "E3" / "E3.dll", managed_assembly());
+    CHECK(hosted_addon_problem(dir.path(), installed, m).find("installed by hand") != std::string::npos);
+    // A plugin of the host's name put in by hand is not the host.
+    CHECK(hosted_addon_problem(dir.path(), {}, m).find("install hsmono") != std::string::npos);
+    CHECK(addon_name_taken(dir.path(), installed, AddonKind::Hosted, "hsmono").find("installed already") !=
+          std::string::npos);
+}

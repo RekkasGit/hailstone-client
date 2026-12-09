@@ -510,6 +510,11 @@ LoginAction addons_window(AddonsView& a, bool busy, bool* open, bool review_pend
             ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s",
                                "A plugin is a program: the permissions limit what it does through Hailstone, not what "
                                "it can do on your computer. Install only plugins you trust.");
+        else if (o.kind == "hosted")
+            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s",
+                               "A hosted add-on is code its host plugin runs: it does what that plugin may do "
+                               "through Hailstone, and can do anything on your computer the plugin can. Install only "
+                               "add-ons you trust.");
         else if (o.kind == "tool")
             ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s",
                                "A tool is a program of its own: it runs on your computer with your rights, outside "

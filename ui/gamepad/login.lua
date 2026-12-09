@@ -1496,6 +1496,9 @@ function offerSection(a, x0, y, x1, w, back)
     elseif o.kind == "plugin" then
       y = lines("A plugin is a program: these permissions limit what it does through Hailstone, not what it can do "
         .. "on your computer. Install only plugins you trust.", x0, y, x1, true)
+    elseif o.kind == "hosted" then
+      y = lines("A hosted add-on is code its host plugin runs: it does what that plugin may do through Hailstone, "
+        .. "and can do anything on your computer the plugin can. Install only add-ons you trust.", x0, y, x1, true)
     elseif o.kind == "tool" then
       y = lines("A tool is a program of its own: it runs on your computer with your rights, outside Hailstone, which "
         .. "starts it when you ask. Install only tools you trust.", x0, y, x1, true)

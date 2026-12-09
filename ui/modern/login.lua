@@ -69,6 +69,8 @@ local TOOL_WARNING = "A tool is a program of its own: it runs on your computer w
 local UPSCALER_WARNING = "An upscaler runs inside Hailstone with your rights: it sees only the frames it upscales "
   .. "through Hailstone, but it is a program and can do anything on your computer. Install only upscalers you trust. "
   .. "Pick it under Options, Graphics, Upscaler; it starts the next time the game does."
+local HOSTED_WARNING = "A hosted add-on is code its host plugin runs: it does what that plugin may do through "
+  .. "Hailstone, and can do anything on your computer the plugin can. Install only add-ons you trust."
 local UI_TIP = "The look and layout of the game's windows on this server, kept with it. The screen changes to it now."
 local DELETE_NOTE = "Its folder (the server's files, maps and the characters' files) moves to servers/.deleted/, from "
   .. "where it can be brought back by hand."
@@ -1623,9 +1625,9 @@ function offerCard(o, s, bh)
   if o.kind == "ui" then
     ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, "Full client interface access")
     ui.TextWrapped("A UI pack can call host interface, account and game actions. Install only interfaces you trust.")
-  elseif o.kind == "plugin" or o.kind == "tool" or o.kind == "upscaler" then
+  elseif o.kind == "plugin" or o.kind == "tool" or o.kind == "upscaler" or o.kind == "hosted" then
     ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, o.kind == "tool" and TOOL_WARNING
-      or o.kind == "upscaler" and UPSCALER_WARNING or PLUGIN_WARNING)
+      or o.kind == "upscaler" and UPSCALER_WARNING or o.kind == "hosted" and HOSTED_WARNING or PLUGIN_WARNING)
   end
   if o.older then
     ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, string.format(
@@ -1773,7 +1775,7 @@ local function storeItem(a, it, s, lh)
   ui.TextColored(C.text[1], C.text[2], C.text[3], 1, it.name)
   ui.PopFont()
   local kind = (it.kind == "plugin" or it.kind == "script" or it.kind == "tool" or it.kind == "upscaler"
-    or it.kind == "ui") and it.kind or nil
+    or it.kind == "ui" or it.kind == "hosted") and it.kind or nil
   if kind or it.worlds ~= "" then
     ui.SameLine()
     local px, py = ui.GetCursorScreenPos()

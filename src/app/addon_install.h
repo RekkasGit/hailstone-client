@@ -1,7 +1,8 @@
 #pragma once
 
 // Installing and removing add-ons (docs/addons.md): a Lua script into scripts/<name>/, a compiled plugin into
-// plugins/<name>/ or a tool (a program of its own) into tools/<name>/ of the Hailstone folder, from a package the add-on manager (app/addon_manager.h) downloaded and
+// plugins/<name>/, a tool (a program of its own) into tools/<name>/ or a hosted add-on into its host plugin's
+// plugins/<host>/<slot>/<name>/ of the Hailstone folder, from a package the add-on manager (app/addon_manager.h) downloaded and
 // checked against its manifest. A Hailstone feature with no original counterpart. Everything of its own lives in
 // <data>/addons/:
 //   installed.txt   each add-on: where it came from, its version, key, capabilities, and every file it put in with
@@ -15,7 +16,9 @@
 // (net::server_file_destination), a script needs an init.lua, a plugin exactly one library of this platform named
 // after it (read from its header, never loaded), and every Lua file must compile as text (no precompiled chunks). A
 // tool holds one program of this platform named after it at its top (read from its header, never run), may hold
-// this platform's libraries beside it and data anywhere, and nothing else that runs.
+// this platform's libraries beside it and data anywhere, and nothing else that runs. A hosted add-on holds what its
+// host's slot allows: .NET assemblies of IL alone, libraries for this platform (in its platform's package), data; no
+// programs, no Lua, nothing the client runs.
 
 #include <cstdint>
 #include <filesystem>
@@ -53,6 +56,8 @@ struct InstalledAddon {
     std::vector<AddonFile> files;
     std::optional<std::vector<std::string>> required_tlos, suggested_tlos;
     std::vector<AddonDependency> dependencies; // the manifest's requires and wants (core/addon_dependency.h)
+    std::vector<AddonHostSlot> hosts; // a plugin's: the folders it takes hosted add-ons into (its manifest's hosts)
+    std::string host, slot;           // a hosted add-on's: its host plugin, and the host's folder it is in
 };
 
 std::filesystem::path addons_dir(const std::filesystem::path& data_dir);
@@ -78,9 +83,14 @@ private:
 };
 // nullopt while another process holds it (or addons/ cannot be written).
 std::optional<AddonsLock> lock_addons(const std::filesystem::path& data_dir);
-// scripts/<name>, plugins/<name>, tools/<name> or ui-addons/<name> under the data folder.
+// scripts/<name>, plugins/<name>, tools/<name> or ui-addons/<name> under the data folder. Not for a hosted add-on,
+// whose folder is its host's: addon_folder(data_dir, addon) or hosted_addon_folder.
 std::filesystem::path addon_folder(const std::filesystem::path& data_dir, AddonKind kind, std::string_view name);
-std::string_view addon_kind_word(AddonKind kind); // "script", "plugin", "tool", "upscaler", "ui"
+// The installed add-on's folder: addon_folder's, or a hosted add-on's plugins/<host>/<slot>/<name>.
+std::filesystem::path addon_folder(const std::filesystem::path& data_dir, const InstalledAddon& addon);
+std::filesystem::path hosted_addon_folder(const std::filesystem::path& data_dir, std::string_view host,
+                                          std::string_view slot, std::string_view name);
+std::string_view addon_kind_word(AddonKind kind); // "script", "plugin", "tool", "upscaler", "ui", "hosted"
 // A tool's program in its package and its folder for `platform`: <name>.exe on Windows, <name> elsewhere.
 std::string addon_tool_program(std::string_view name, std::string_view platform);
 
@@ -141,6 +151,10 @@ bool addon_file_matches(const std::filesystem::path& file, std::uint64_t size, c
 // folder already there that is not an add-on's (installed by hand, or by Hailstone's own updates).
 std::string addon_name_taken(const std::filesystem::path& data_dir, const std::vector<InstalledAddon>& addons,
                              AddonKind kind, std::string_view name);
+// The same for the hosted add-on `manifest`, and why it cannot go in its host now ("" it can): its host is not
+// installed by the manager, does not offer its slot, or a folder of its name is in the slot already.
+std::string hosted_addon_problem(const std::filesystem::path& data_dir, const std::vector<InstalledAddon>& addons,
+                                 const AddonManifest& manifest);
 
 // Whether `folder` (relative to the data folder, "plugins/x") is an installed add-on's.
 bool addon_owns_folder(const std::filesystem::path& data_dir, std::string_view folder);
@@ -160,7 +174,7 @@ bool lua_compiles(std::string_view text, std::string_view chunk_name, std::strin
 // earlier version's auto-update switch is kept.
 bool apply_addon(const std::filesystem::path& data_dir, const InstalledAddon& addon, std::string* error);
 // Takes out the files the add-on shipped and its record; the player's other files in its folder stay (the folder
-// goes when it is left empty).
+// goes when it is left empty). A host is not removed while a hosted add-on is installed in it: those go first.
 bool remove_addon(const std::filesystem::path& data_dir, std::string_view name, std::string* error);
 
 // The capability ceilings of the installed add-ons' files (plugin::Policy::set_ceilings): a script's Lua files and a
