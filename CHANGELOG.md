@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- Fixed: a client started minimised (a box set's background windows) or minimised while the GPU device was being made again could fail to start, or crash in the graphics driver: it asked for a swapchain of size 0. It now makes one when the window is shown.
+- Fixed: an upscaler add-on whose Vulkan features the driver refuses no longer stops the client from starting; it starts again with its own upscaler and says why in the log.
+- Characters and placed objects with cut-out textures (fences, plants, skeletons) under MSAA now take their edge coverage from the shader, as zones do, instead of the GPU's alpha-to-coverage, which lost geometry on some Radeon cards.
+- The client no longer stops answering when the graphics driver holds every swapchain image (a hidden window on some drivers); it skips the frame.
+- A browser page larger than the GPU's largest texture is not shown, instead of being handed to the driver.
 - Every log line (logs/hailstone.log, the console and a crash report's last lines) starts with the time it was written, in your time zone, to the millisecond: `[2026-12-09 14:03:22.123] [info] ...`.
 - Chat is no longer written to logs/hailstone.log (nor the console, nor a crash report's last lines). Turn on the chat log (`/log`) to keep it.
 - logs/hailstone.log holds technical lines only: what you do in play (items used, spells cast, doors clicked, trades, merchants, autoskill, nav walking to a spot) is no longer written there. The chat log (`/log`) keeps the game's own messages; `--verbose` brings the action lines back for a bug hunt.
