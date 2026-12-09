@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Characters and placed objects with cut-out textures (fences, plants, skeletons) under MSAA now take their edge coverage from the shader, as zones do, instead of the GPU's alpha-to-coverage, which lost geometry on some Radeon cards.
 - Every log line (logs/hailstone.log, the console and a crash report's last lines) starts with the time it was written, in your time zone, to the millisecond: `[2026-12-09 14:03:22.123] [info] ...`.
 - Chat is no longer written to logs/hailstone.log (nor the console, nor a crash report's last lines). Turn on the chat log (`/log`) to keep it.
 - logs/hailstone.log holds technical lines only: what you do in play (items used, spells cast, doors clicked, trades, merchants, autoskill, nav walking to a spot) is no longer written there. The chat log (`/log`) keeps the game's own messages; `--verbose` brings the action lines back for a bug hunt.
