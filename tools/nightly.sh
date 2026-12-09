@@ -240,8 +240,9 @@ if [ "$gpu_fallbacks" = 1 ] && [ -n "${EQ_GAME_DIR:-}" ]; then
       if grep -q 'validation requested but' "$log"; then
         note "GPU fallbacks: not checked (no Vulkan validation layer installed)"; bad=(); drawn=-1; break
       fi
-      errors=$(grep -c '^\[error\] vulkan:' "$log")
-      warnings=$((warnings + $(grep -c '^\[warn\] vulkan:' "$log")))
+      # A line starts with its time ("[2026-12-09 14:03:22.123] [error] vulkan: ..."), core/log.h.
+      errors=$(grep -cE '^(\[[0-9: .-]+\] )?\[error\] vulkan:' "$log")
+      warnings=$((warnings + $(grep -cE '^(\[[0-9: .-]+\] )?\[warn\] vulkan:' "$log")))
       grep -q 'cannot be forced' "$log" && unforced+=("$word")
       if [ "$rc" != 0 ] || [ "$errors" -gt 0 ]; then
         bad+=("$word ($([ "$rc" != 0 ] && echo "exit $rc, ")$errors validation errors)")
