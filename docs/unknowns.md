@@ -1274,6 +1274,9 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
     dependency clears grass flicker).
   - Unverified: generated-tree LOD transitions, other GPUs' live sessions, Linux/macOS GPU rendering. The
     driver-internal cause of the grass artifact is not established.
+  - Actors and placed objects moved to the same shader sample mask (no fixed-function alpha-to-coverage) without a
+    failure seen on them: their shaders discard with that state on, close to the zone's failing combination. Not yet
+    checked on an RX 9070 XT: cut-out characters (Iksar skeletons, Chroma) and objects (fences, plants) at 2x and 4x.
   - The AO memory barrier in `VkContext::begin_overlay` repeats the depth image barrier before it (`frame_sync.h`), so
     by the spec it does nothing. The same change stopped zero-height lawn blades sending NaN (`shaders/lawn.vert`),
     the more likely cure. The client keeps the barrier.

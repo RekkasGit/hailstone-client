@@ -2532,12 +2532,17 @@ as `config_dir` for settings and logs.
 | `create` | the device made: instance, physical device, device, the one queue and its family, both `Get*ProcAddr`, and `HAILSTONE_UPSCALER_DEVICE_REACTIVE` when every frame will carry a reactive mask |
 | `resize` | render and view sizes, before the first frame and on change; the device is idle |
 | `evaluate` | each frame: record the upscale into the given command buffer (outside rendering) |
-| `destroy` | before the device goes, when `create` succeeded |
+| `destroy` | before the device goes, when `create` succeeded. The library is unloaded right after, so every thread the provider or its runtime started has ended when it returns |
+
+**The queue** given to `create` is the client's only one, and the client takes no lock on it. Vulkan requires a
+queue's use to be externally synchronized, so a provider submits to it only inside its own calls, on the render thread.
+A runtime that submits from a thread of its own needs a queue of its own making.
 
 **Device features** are set to `VK_TRUE` in a `VkPhysicalDeviceFeatures2` chained to the Vulkan 1.1, 1.2 and 1.3
 feature structs; a core feature goes in through its core field. An extension feature with no core field
 (`VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT`, which XeSS needs) goes in as the provider's own struct added to
-the chain, valid until `create`; the provider checks its support itself.
+the chain, valid until `create`; the provider checks its support itself. If the device cannot be made with what the
+provider adds (a feature or extension the driver refuses), the client starts again without the provider and logs why.
 
 A 0 or NULL from a required call, or an exception there, drops the provider; the client falls back to FSR 3.1
 (or its own temporal upscaler where the GPU cannot run FSR 3.1) and logs why. A failed `evaluate` drops it from

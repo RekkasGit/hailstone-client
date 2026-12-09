@@ -214,7 +214,7 @@ void GameConnection::handle_track_reply(const AppPacket& p) {
         if (auto actor = capture_actor_ref(static_cast<std::uint32_t>(entry.spawn_id), request.context))
             tracking_actors_.emplace(entry.spawn_id, *actor);
     std::size_t n = std::count_if(tracking_.list.begin(), tracking_.list.end(), [](const auto& e) { return e.position >= 0; });
-    log::info("track: {} spawns in the reply", n);
+    log::debug("track: {} spawns in the reply", n);
 }
 
 std::vector<GameConnection::TrackLine> GameConnection::tracking_lines() const {

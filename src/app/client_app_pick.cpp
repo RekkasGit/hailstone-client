@@ -308,8 +308,8 @@ ClientApp::PickTarget ClientApp::pick_at(float x, float y, std::uint32_t require
     std::string name;
     if (out.kind == PickTarget::Kind::Spawn)
         if (auto it = world.spawns.find(out.id); it != world.spawns.end()) name = " " + it->second.name;
-    log::info("pick ({}) at ({:.0f}, {:.0f}): {} {}{} t {:.4f}, world t {:.4f}, {} passes, {} actors tested", why, x, y,
-              kKinds[static_cast<int>(out.kind)], out.id, name, hit.t, hit.world_t, hit.passes, actors.size());
+    log::debug("pick ({}) at ({:.0f}, {:.0f}): {} {}{} t {:.4f}, world t {:.4f}, {} passes, {} actors tested", why, x, y,
+               kKinds[static_cast<int>(out.kind)], out.id, name, hit.t, hit.world_t, hit.passes, actors.size());
     return out;
 }
 
