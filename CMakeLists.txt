@@ -152,6 +152,7 @@ add_library(hailstone_engine STATIC
   src/net/zone_guide_packets.cpp
   src/net/server_files_packets.cpp
   src/net/server_files.cpp
+  src/mq/buff_search.cpp
   src/mq/calc.cpp
   src/mq/tlo.cpp
   src/mq/tlo_game.cpp
@@ -799,6 +800,10 @@ if(MSVC)
   set_source_files_properties(src/audio/codec_impl.cpp PROPERTIES COMPILE_OPTIONS "/W0")
 else()
   set_source_files_properties(src/audio/codec_impl.cpp PROPERTIES COMPILE_OPTIONS "-w")
+endif()
+# The MQ TLO members outgrow MSVC's default object file (C1128, too many sections).
+if(MSVC)
+  set_source_files_properties(src/mq/tlo_game.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
 endif()
 # The character rules reproduce the original's x87 rounding step by step (src/game/mechanics/fpu.h): no fused
 # multiply-adds there.

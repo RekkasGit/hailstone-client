@@ -246,4 +246,11 @@ std::uint32_t language_eqstr(std::uint32_t lang) {
     return 3115;
 }
 
+std::uint32_t deity_eqstr(std::uint32_t deity) {
+    // CEverQuest::GetDeityDesc: deities 201..216 say eqstr 3251.. in this order; any other id 3250 (agnostic).
+    static constexpr std::uint32_t kDeity[] = {0xcb3, 0xcbe, 0xcb5, 0xcb8, 0xcb4, 0xcb6, 0xcb7, 0xcb9,
+                                               0xcbb, 0xcbc, 0xcc2, 0xcba, 0xcbd, 0xcbf, 0xcc0, 0xcc1};
+    return deity >= 0xc9 && deity - 0xc9 < std::size(kDeity) ? kDeity[deity - 0xc9] : 0xcb2;
+}
+
 } // namespace hailstone::game

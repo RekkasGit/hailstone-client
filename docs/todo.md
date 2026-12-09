@@ -703,46 +703,59 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 
 Measured against MacroQuest's emulator branch (`src/main/datatypes/`, `MQDataAPI.cpp`) for the RoF2 build: its member lists per type against `mq/tlo.cpp` and `mq/tlo_game.cpp`. Each item follows MQ's member names and NULL rules, with unit tests; check MQ's getter before guessing a value, and add a row to docs/unknowns.md where it cannot be confirmed.
 
-Not wanted: what MQ's RoF2 build leaves out (`AdvLoot`, the keyring TLOs `Mount` / `Illusion` / `Familiar` / `TeleportationItem` / `ActivatedItem` / `EquipmentItem`, `TradeskillDepot`), members it answers NULL for in that build (leadership experience pieces, personas, subscription, most post-RoF2 alt currencies), and MQ's own internals (`AutoLogin`, `FrameLimiter`, `MacroQuest.Parser` / `MQ2DataError` / `SyntaxError`).
+Not wanted: what MQ's RoF2 build leaves out (`AdvLoot`, the keyring TLOs `Mount` / `Illusion` / `Familiar` / `TeleportationItem` / `ActivatedItem` / `EquipmentItem`, `TradeskillDepot`), members it answers NULL for in that build (leadership experience pieces, personas, subscription, most post-RoF2 alt currencies), and MQ's own internals (`MacroQuest.Parser` / `MQ2DataError` / `SyntaxError`).
+
+Not ported, by decision:
+- The macro engine's TLOs: `Macro`, `Defined`, `SubDefined`, `Alias`, `Type` (and MQ's `timer` type with them).
+- `AutoLogin` and `FrameLimiter`.
+- Probably not, unless a script gives a good reason: `Alert` (`alert`, `alertlist`), `LastSpawn`, `NamingSpawn`.
+
+**First, in this order** (what rgmercs, a large MQ Lua script, reads and Hailstone lacks; calls / files in its tree):
+1. [x] `MacroQuest.BuildName` (`Emu`), the `Lua` TLO (`Script[name]`, `Dir`; no process ids or kept return values), `Nav` (MQ2Nav registers both names). Unit tests only.
+2. [x] Spell ranks and effects: `Rank`, `RankName`, `BaseName`, `Trigger`, `AutoCast`, `Stacks` / `NewStacks` / `StacksPet`, `HasSPA`, `NumEffects`, `Attrib`, `Base2`, `Max`, `Calc`, `Extra`, the reagents, `SpellGroup`. Unit tests only.
+3. [x] `FindBuff` on `Me`, `Target`, `Pet` and spawns, with MQ's buff search (`mq/buff_search.h`). Unit tests only.
+4. [x] Actions: `auratype.Remove`, `buff.Remove`, `Me.Stand` / `Sit` / `StopCast` / `Dismount`, `Spawn.DoTarget` / `DoFace`. Unit tests with a stand-in runner; not tried in game.
+5. [x] State, done (unit tests only): `Me.HaveExpansion`, `Target.AggroHolder` (the target's current target, from the aggro meter), `Me.Haste`, `raid.MainAssist`, a song's `ID` numbered in the song window, `LocYXZ` / `MQLoc` / `EQLoc`, `PlayerState`, `Me.BlockedBuff` / `BlockedPetBuff`, `AbilityTimerTotal`, `GroupAssistTarget` / `RaidAssistTarget` / `GroupMarkNPC` / `RaidMarkNPC`, `xtarget.TargetType`, `Beneficial` and the buff shortcuts on `Me` and `Target`. What is left of it is in the lists below.
+6. [x] `Me.Skill`, the `Skill` TLO, `CursorAttachment` (unit tests with a stand-in hook; not tried in game), and the common `item` stats (unit tests only). What is left of it is in the lists below.
+
+The lists below name only what is still missing (checked against the registered members 2026-12-08).
+
+**Open questions from the work above:**
+- [ ] `Hovering`, `HeadWet`, `AARank`, `Animation`, `FloorZ`, `CanEngage`, `Fleeing`: their data is not decoded, or MQ's test is not read yet.
+- [ ] `Me.SkillBase` and `Me.SkillCap`: which of the client's functions MQ's `GetBaseSkill` and `GetPcSkillLimit` are in RoF2 is not settled.
+- [ ] `Me.XTarget[n]` is NULL for an empty slot, where MQ gives an xtarget, so its `TargetType` cannot be read there.
+- [ ] `Me.Zoning`: MQ's read has a side effect.
 
 **Small, self-contained members:**
-- [ ] `xtarget.TargetType` (the slot's kind: auto hater, target of target, group member ...).
-- [ ] `Me.TotalCounters` and `Me.CountersPoison` / `CountersDisease` / `CountersCurse` / `CountersCorruption`, and the same on `buff` (the numbers `Debuff` already has).
-- [ ] `Target.Beneficial` and `Me.Beneficial` (the first beneficial buff), `Target.AggroHolder`.
-- [ ] The buff shortcuts on `character` and `target`: `Haste`/`Hasted`, `Aego`, `Skin`, `Clarity`, `Regen`, `Focus`, `Symbol`, `Brells`, `SV`, `SE`, `HybridHP`, `Growth`, `Shining`, `Pred`, `Strength`, `DSed`, `RevDSed`, `Tashed`, `Maloed`, `Crippled`, `Dotted` (MQ matches them by spell effect and name; read its getters first).
+- [ ] The spell counters on `buff`: `TotalCounters`, `CountersPoison` / `CountersDisease` / `CountersCurse` / `CountersCorruption` (`Me`'s are done).
 - [ ] `class`: `CanCast`, `PureCaster`, `PetClass`, `HealerType`, `ClericType`, `DruidType`, `ShamanType`, `NecromancerType`, `MercType`.
 - [ ] `time`: `Format`, `Hour12`, `Time12`, `Millisecond`, `MillisecondsSinceEpoch`, `MillisecondsSinceMidnight`; `timestamp`: `Days`, `TimeDHM`, `Float`.
 - [ ] `altability`: `ShortName`, `ShortName2`, `Category`, `Index`, `NextIndex`, `CanTrain`, `PointsSpent`, `MyReuseTime`, `AARankRequired`, `RequiresAbility`, `RequiresAbilityPoints`, `Expansion`, `Flags`.
-- [ ] `raid`: `MainAssist`, `MasterLooter`, `Looter`, `Looters`, `MarkNPC`, `Invited`.
-- [ ] `mercenary`: `Stance`, `AAPoints`. `pet`: `Stance`, `Taunt`, `Hold`, `GHold`, `SpellHold`, `ProcHold`, `Stop`, `ReGroup`, `Resume`, `Focus`, `FindBuff`.
-- [ ] `switch`: `Toggle`, `Use`, `LineOfSight`, `DefaultHeading`, `Target`. `zone.ZoneFlags`, `plugin.Version`, `auratype.Remove`, `bandolier.Activate`, `augtype.Infusable` / `Solvent`.
+- [ ] `raid`: `MasterLooter`, `Looter`, `Looters`, `MarkNPC`, `Invited`.
+- [ ] `mercenary`: `Stance`, `AAPoints`. `pet`: `Stance`, `Taunt`, `Hold`, `GHold`, `SpellHold`, `ProcHold`, `Stop`, `ReGroup`, `Resume`, `Focus`.
+- [ ] `switch`: `Toggle`, `Use`, `LineOfSight`, `DefaultHeading`, `Target`. `zone.ZoneFlags`, `plugin.Version`, `bandolier.Activate`, `augtype.Infusable` / `Solvent`.
 - [ ] `merchant`: `Buy`, `Sell`, `SelectItem`, `SelectedItem`, `OpenWindow`, `CloseWindow`, `Full`.
 
 **Larger member sets on existing types:**
-- [ ] **`item` stats** (32 of MQ's 169): `AC`, `HP`, `Mana`, `Endurance`, `Damage`, `Delay`, `ItemDelay`, the stats and `Heroic*`, the resists and `HeroicSv*`, `Haste`, `Attack`, `Accuracy`, `Avoidance`, the regens, `SpellShield`, `DamShield`, `Shielding`, `StrikeThrough`, `StunResist`, `CombatEffects`, `DoTShielding`, `HealAmount`, `SpellDamage`, `Clairvoyance`, `BaneDMG`, `DMGBonus`, `Range`, `Size`, `SizeCapacity`, `Light`.
-- [ ] **`item` restrictions and slots:** `Class`/`Classes`, `Race`/`Races`, `Deity`/`Deities`, `RequiredLevel`, `RecommendedLevel`, `Level`, `CanUse`, `WornSlots`, `InvSlot`, `AugSlot1`..`AugSlot6`, `AugType`, `AugRestrictions`, `FirstFreeSlot`, `SlotsUsedByItem`, `SellPrice`, `BuyPrice`, `MerchQuantity`, flags (`Artifact`, `Summoned`, `Quest`, `Expendable`, `Attuneable`, `Heirloom`, `Collectible`, `NoDestroy`, `Combinable`), `LoreText`, `IDFile`, `Inspect`.
-- [ ] **MQ's `itemspell` type** and `item.Clicky` / `Proc` / `Focus` / `Focus2` / `Worn` / `Scroll` / `Familiar` / `Illusion` / `Mount` returning it (`Spell`, `SpellID`, `CastTime`, `EffectType`, `RequiredLevel`, `ProcRate`, `MaxCharges`, `TimerID`, `RecastType`); settles the `Item.Spell` order row in docs/unknowns.md.
-- [ ] **`character` stats:** `STR`..`CHA`, `Base*`, `Heroic*Bonus`, `sv*` saves, `HPBonus`, `ManaBonus`, `EnduranceBonus`, the `*Regen` and `*RegenBonus`, `AttackBonus`, `AttackSpeed`, `AccuracyBonus`, `AvoidanceBonus`, `ShieldingBonus`, `StrikeThroughBonus`, `StunResistBonus`, `DoTShieldBonus`, `DamageShieldBonus`, `HealAmountBonus`, `ClairvoyanceBonus`, `CombatEffectsBonus`, `CurrentWeight`.
-- [ ] **`character` skills and state:** `Skill`, `SkillBase`, `SkillCap`, `Language`, `LanguageSkill`, `BoundLocation`, `ZoneBound*`, `AirSupply`/`MaxAirSupply`/`PctAirSupply`, `Drunk`, `Zoning`, `LastZoned`, `InInstance`, `Running`, `XTHaterCount`, `XTAggroCount`, `SecondaryAggroPlayer`, `AggroLock`, `BardSongPlaying`, `SpellInCooldown`, `RangedReady`, `AltTimerReady`, `AmIGroupLeader`, `Invited`/`Inviter`, `GroupAssistTarget`, `RaidAssistTarget`, `GroupMarkNPC`, `RaidMarkNPC`, `BlockedBuff`, `BlockedPetBuff`, `NumBagSlots`, `LargestFreeInventory`, the `Cursor*` coins, `Vitality` / `AAVitality` and their percents, `PctExpToAA`, `GroupLeaderExp` / `RaidLeaderExp` and the `LA*` leadership abilities, `AltCurrency` and the RoF2-era named currencies (`LDoNPoints`, `Doubloons`, `Orux`, `Phosphenes`, `Phosphites`, `Faycites`, `Chronobines`, `SilverTokens`, `GoldTokens`, `McKenzie`, `Bayle`, `Reclamation`, `Brellium`, `Motes`, `RebellionChits`, `DiamondCoins`, `BronzeFiats`, `Voucher`, `VeliumShards`, `CrystallizedFear`, `ShadowStones`, `DreadStones`, `MarksOfValor`, `MedalsOfHeroism`, `RadiantCrystals`, `EbonCrystals`, `Commemoratives`, `Nobles`, `Fists`, `EnergyCrystals`, `PiecesofEight` ...).
-- [ ] **`character` methods:** `Sit`, `Stand`, `StopCast`, `Dismount`, `Spell` (a book spell), `Spawn`, `FindBuff`, `Fellowship`.
-- [ ] **`spawn` for any spawn:** `CurrentMana`, `MaxMana`, `CurrentEndurance`, `MaxEndurance` (where the server sends them), `Invis`, `SeeInvis`, `Sneaking`, `Stunned`, `State`, `Following`, `Fleeing`, `Holding`, `Binding`, `Blind`, `Hovering`, `Underwater`, `GroupLeader`, `GuildStatus`, `GMRank`, `AARank`, `AATitle`, `Mark`, `Assist`/`AssistName`, `MercID`, `ContractorID`, `TemporaryPet`, `IsSummoned`, `TimeBeenDead`, `Speed`, `PlayerState`, `Light`, `Animation`, `FloorZ`, `MaxRange`, `MaxRangeTo`, `TargetOfTarget`, `EncounterLock*`, `CanSplashLand`.
-- [ ] **`spawn` positions and walks:** `N`/`S`/`E`/`W`/`U`/`D`, `DistanceX`/`Y`/`N`/`W`/`U`, `DistancePredict`, `HeadingToLoc`, `LocYXZ`, `MQLoc`, `EQLoc`, `Next`, `Prev`, `NearestSpawn[...]`.
-- [ ] **`spawn` methods:** `DoTarget`, `DoFace`, `DoAssist`, `LeftClick`, `RightClick`, `Look`.
-- [ ] **`spawn` cached buffs:** MQ's `cachedbuff` type, `CachedBuff`, `CachedBuffCount`, `MyBuffCount`, `FindBuff`.
-- [ ] **`spell`:** `Stacks`, `StacksPet`, `StacksSpawn`, `WillStack`, `NewStacks`/`NewStacksWith`, `Rank`, `RankName`, `BaseName`, `HasSPA`, `NumEffects`, `Attrib`, `Base2`, `Max`, `Calc`, `CalcIndex`, `Extra`, `Trigger`, `ReagentID`/`ReagentCount`, `NoExpendReagentID`, `MyDuration`, `DurationValue1`, `EQSpellDuration`, `CastByMe`/`CastByOther`/`CastOnYou`/`CastOnAnother`/`WearOff`, `Link`, `Inspect`, `SpellGroup`, `SubSpellGroup`, `RecastTimerID`, `MinCasterLevel`, `MaxLevel`, `PushBack`, `Location`, `TimeOfDay`, `IsSkill`, `IsSwarmSpell`, `IsActiveAA`, `CanMGB`, `Deletable`, `BookIcon`, `CategoryID`, `HastePct`, `SongCap`, `PreventsRegen`, `IllusionOkWhenMounted`, `AutoCast`.
+- [ ] **`item`:** `CanUse` (which of the client's CanUseItem variants MQ's `CanUseItem(item, false, false)` is, is not settled), `InvSlot` (MQ's comes from the UI's slot windows, so a closed bag's item has none), `Inspect`, `Evolving`, `LDoNTheme`, `DMGBonusType`, `PctPower` / `Power` / `MaxPower`, `LoreEquipped`. MQ's RoF2 build answers NULL for `Delay`, `Light`, `BaneDMG`, `DMGBonus`, `Summoned`, `Artifact`, `Combinable`, `LoreText` and `Level`, so they stay NULL.
+- [ ] **`character` skills and state:** `SkillBase`, `SkillCap`, `BoundLocation` (MQ's `worldlocation` type), `Zoning`, `LastZoned`, `Running`, `XTHaterCount`, `XTAggroCount`, `BardSongPlaying`, `SpellInCooldown`, `SpellRankCap`, `CanMount`, `RangedReady`, `AltTimerReady`, `Invited`/`Inviter`, `NumBagSlots`, `LargestFreeInventory`, `Vitality` / `AAVitality` and their caps and percents, `PctExpToAA`, `GroupLeaderExp` / `RaidLeaderExp` and the `LA*` leadership abilities (MQ's RoF2 build gives 0 for the experience), `AltCurrency[name]` (needs the currency names from dbstr), the named currencies past `PiecesofEight` (38 on, after RoF2), `Shrouded`, `Downtime`, `TributeTimer`, `GukEarned` and the other LDoN themes' points, `Dar`, `LCK`.
+- [ ] **`character` methods:** `Spell` (a book spell), `Fellowship` (with `Campfire`).
+- [ ] **`spawn` for any spawn:** `CurrentMana`, `MaxMana`, `CurrentEndurance`, `MaxEndurance` (where the server sends them), `Invis`, `SeeInvis`, `Sneaking`, `Stunned`, `State`, `Following`, `Fleeing`, `Holding`, `Binding`, `Blind`, `Hovering`, `Underwater`, `GroupLeader`, `GuildStatus`, `GMRank`, `AARank`, `AATitle`, `Mark`, `Assist`/`AssistName`, `MercID`, `ContractorID`, `TemporaryPet`, `IsSummoned`, `TimeBeenDead`, `Speed`, `Light`, `Animation`, `FloorZ`, `MaxRange`, `TargetOfTarget`, `EncounterLock*`, `CanSplashLand`.
+- [ ] **`spawn` positions and walks:** `N`/`S`/`E`/`W`/`U`/`D`, `DistanceX`/`Y`/`N`/`W`/`U`, `DistancePredict`, `HeadingToLoc`, `Next`, `Prev`, `NearestSpawn[...]`.
+- [ ] **`spawn` methods:** `DoAssist`, `LeftClick`, `RightClick`, `Look`.
+- [ ] **`spawn` cached buffs:** MQ's `cachedbuff` type, `CachedBuff`, `CachedBuffCount`, `MyBuffCount`.
+- [ ] **`spell`:** `MyDuration` (needs the client's duration focus, GetFocusDurationMod, not ported), `Link` (no spell link builder yet), `Inspect`, `CalcIndex` (not read from the spell file), `CanMGB`, `IsActiveAA`, `SongCap`, `IllusionOkWhenMounted`.
 - [ ] **`window`:** `X`, `Y`, `Width`, `Height`, `Size`, `Minimized`, `MouseOver`, `Style`, `BGColor`, `Type`, `ScreenID`, `Tooltip`, `Checked`, `Highlighted`, `Items`, `Select`, `SelectedIndex`, `GetCurSel`, `Tab`, `TabCount`, `CurrentTab`, `CurrentTabIndex`, `SetCurrentTab`, `SetText`, `SetAlpha`, `SetFadeAlpha`, `SetBGColor`, `Move`, `Parent`, `FirstChild`, `Next`, `Children`, `Siblings`, the scroll members, `LeftMouseDown`/`Held`/`HeldUp` and the right-button ones, `HisTradeReady`, `MyTradeReady`, `InvSlot`, `HotButton` (MQ's `hotbuttonwindow` and `invslotwindow` types).
 - [ ] **`everquest`:** `LastTell`, `LastCommand`, `MouseX`, `MouseY`, `LastMouseOver`, `LClickedObject`, the `Viewport*` members, `ScreenMode`, `Path`, `LoginName`, `CurrentUI`, `IsDefaultUILoaded`, `ChatChannel`/`ChatChannels`, `ConnectionStrength`, `CharSelectList` (MQ's `charselectlist`), `ValidLoc`, `Running`, `WinTitle`, `PID`, `MaxFPS`, `MaxBGFPS`.
 
 **Missing TLOs and their types:**
-- [ ] `Switch` and `SwitchTarget` (the `DoorTarget` type, by search or the targeted door), `SelectedItem`, `LastSpawn`, `NamingSpawn`.
+- [ ] `Switch` and `SwitchTarget` (the `DoorTarget` type, by search or the targeted door), `SelectedItem`.
 - [ ] `Ground`, `ItemTarget`, `GroundItemCount` and MQ's `ground` type (ground items by search, `DoTarget`, `Grab`, `DoFace`, `Next`/`Prev`).
-- [ ] `Skill` (MQ's `skill` type: `ID`, `Name`, `ReuseTime`, `MinLevel`, `SkillCap`, `Activated`, `Auto`, `AltTimer`).
 - [ ] `Task` (`task`, `taskobjective`, `taskmember`), from the quest journal's state.
 - [ ] `DynamicZone` (`dynamiczone`, `dzmember`, `dztimer`), from the expedition state.
 - [ ] `Me.Fellowship` (`fellowship`, `fellowshipmember`), from the fellowship roster.
-- [ ] `Friends`, `Social` (the social buttons), `Menu`, `CursorAttachment`, `Inventory` (`Inventory.Bank`: MQ's `bank` type), `PointMerchant` (`pointmerchantitem`), `Achievement` (the four achievement types).
-- [ ] `Defined`, `SubDefined`, `Macro`, `Alias`, `Ini` (MQ's `iniadv` types), `Type`, MQ's `timer` type: they belong with a macro engine, if one comes.
-- [ ] `Alert` (`alert`, `alertlist`), with MacroQuest's alert lists above.
+- [ ] `Friends`, `Social` (the social buttons), `Menu`, `Inventory` (`Inventory.Bank`: MQ's `bank` type), `PointMerchant` (`pointmerchantitem`), `Achievement` (the four achievement types).
+- [ ] **Undecided: `Ini`** (MQ's `iniadv` types). Only with sandbox limits: reads held to the caller's own `scripts/config/<name>/` folder (as `mq.pickle` and lsqlite3 are), no paths outside it, and a size limit. Decide whether that is still worth having before starting.
 
 ## 3. UI
 
