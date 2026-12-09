@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Fixed: story, help and tip pages kept every blank and new line of their file, so a page written with blanks after its line breaks (a server's guide index) was indented at random. A run of blanks is now one, and none starts a line, as in the original client.
 - Every log line (logs/hailstone.log, the console and a crash report's last lines) starts with the time it was written, in your time zone, to the millisecond: `[2026-12-09 14:03:22.123] [info] ...`.
 - Chat is no longer written to logs/hailstone.log (nor the console, nor a crash report's last lines). Turn on the chat log (`/log`) to keep it.
 - logs/hailstone.log holds technical lines only: what you do in play (items used, spells cast, doors clicked, trades, merchants, autoskill, nav walking to a spot) is no longer written there. The chat log (`/log`) keeps the game's own messages; `--verbose` brings the action lines back for a bug hunt.
