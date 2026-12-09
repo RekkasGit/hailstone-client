@@ -44,7 +44,7 @@ void stamp(char (&out)[kStampSize]) {
     using namespace std::chrono;
     const auto now = system_clock::now();
     const auto second = floor<seconds>(now);
-    const auto ms = static_cast<int>(duration_cast<milliseconds>(now - second).count());
+    const auto ms = static_cast<unsigned>(duration_cast<milliseconds>(now - second).count());
     const std::time_t t = system_clock::to_time_t(second);
     if (t != g_stamp_second) {
         auto tm = platform::local_time(t);
@@ -55,7 +55,7 @@ void stamp(char (&out)[kStampSize]) {
                       when.tm_min % 100, when.tm_sec % 100);
         g_stamp_second = t;
     }
-    std::snprintf(out, kStampSize, "[%s.%03d] ", g_stamp_text, ms % 1000);
+    std::snprintf(out, kStampSize, "[%.19s.%03u] ", g_stamp_text, ms % 1000); // 19: "2026-12-09 14:03:22"
 }
 
 void remember_line(const char* when, const char* tag, std::string_view message) {
