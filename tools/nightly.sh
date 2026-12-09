@@ -140,8 +140,9 @@ fi
 
 # 2. The fuzz targets, side by side.
 if [ "$fuzz" = 1 ]; then
-  if { [ -f build-fuzz/CMakeCache.txt ] ||
-       cmake -S . -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DHAILSTONE_LIBFUZZER=ON \
+  # Configured every night, not only the first: the target list below is read from build.ninja, which a new fuzz
+  # target joins only when CMake runs again.
+  if { cmake -S . -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DHAILSTONE_LIBFUZZER=ON \
          -DHAILSTONE_BUILD_TESTS=OFF -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++; } \
        > "$logs/fuzz-configure.log" 2>&1; then
     targets=$(ninja -C build-fuzz -t targets all 2>/dev/null | grep -o '^fuzz_[a-z_]*:' | tr -d : | sort -u)
