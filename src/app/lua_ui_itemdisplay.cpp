@@ -633,7 +633,7 @@ private:
         ctx.character_property_sets = &c.character_property_sets();
         ctx.character = host.character;
         ctx.player_level = c.player_status().level;
-        ctx.player_class = c.profile() ? static_cast<std::uint8_t>(c.profile()->class_) : 0;
+        ctx.player_class = c.rules_class(); // a new class (game/eq_names.h): its stock class
         ctx.player_classes = c.player_class_mask();
         ctx.class_color = [&host](std::uint32_t id) { return host.class_colors.color(id); };
         ctx.modified = modified_;

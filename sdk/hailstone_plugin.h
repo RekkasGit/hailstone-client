@@ -1303,6 +1303,19 @@ typedef struct PluginHostApi {
      * Returns 1, or 0 without the 'ui' capability. Needs 'ui'. Added later in ABI 4: test
      * HAILSTONE_HOST_HAS(host, request_ui_refresh) first. */
     int (*request_ui_refresh)(void* host, uint32_t delay_ms);
+    /* EXTEND: a new player class, an extension past RoF2 for a server with more classes than RoF2's 16. `class_id`
+     * is 17, 18 or 19 (20-35 are the guildmasters). `like_class` is the stock class (1-16) whose rules the client
+     * applies to it wherever this plugin's hooks do not answer: spell levels, skills and their caps, HP / mana /
+     * endurance, songs, items, AAs and the rest. The hooks are asked with the class the rules see (`like_class`),
+     * except spell_level_needed, which is asked with the class itself. `name` (1 to 32 bytes) and `short_name` (0 to
+     * 4; empty shows the name), without control characters, are shown wherever the client names the class, as
+     * set_class_name's are. Everything sent to and read from the server keeps the class's own id. `like_class` 0 takes
+     * this plugin's class back. Returns 1, or 0 when refused (nothing changes; the first refusal writes a line in the
+     * log). The class goes when the plugin unloads, when the server's rules take `extend` away, and when the session
+     * leaves the server; when two plugins or scripts register one id, the latest call wins. Added later in ABI 4: test
+     * HAILSTONE_HOST_HAS(host, register_class) first. */
+    int (*register_class)(void* host, uint32_t class_id, const char* name, const char* short_name,
+                          uint32_t like_class);
 } PluginHostApi;
 /* What use_ability and ability_state take: the kinds of ability the Ability Book lists. The values are stable. */
 enum HS_AbilityKinds {

@@ -708,6 +708,7 @@ compiled plugin does. Each part needs the same capability as in a compiled plugi
 | `set_active(on)`, `set_flag(name, on)` | the switches: `wide_item_links`, `items_any_class`, `hide_any_class`, `aa_any_level`, `aa_train_all`, `augment_classes`, `research_classes`, `focus_classes`, `backstab_either_hand`, `solo_adventure`, `block_fast_camp` (`extend`) |
 | `set_player_classes(mask)`, `set_character_classes(name, mask)`, `set_pet_list{{spawn =, class =}}`, `set_vitals{max_hp =, ...}` | what the server knows (`extend`) |
 | `set_class_name(class_id, name [, short_name])` | the server's name and short name for a player class (1-16); see "Class names from Lua" below (`extend`) |
+| `register_class(class_id, name, short_name, like)` | a new player class (17-19) whose rules are stock class `like`'s (1-16); see "New classes" below (`extend`) |
 | `on_packet(stream, direction, opcode, fn)` | `fn(opcode, data)` for each such packet (`'world'` / `'zone'`, `'in'` / `'out'`, opcode 0 all): `true` drops it, a string replaces its data. At most 256 a script (each call adds one until the script ends; an error past them). Use `string.pack` / `string.unpack` for layouts (`packets`) |
 | `send_packet(stream, opcode, data)` | a packet to the server (`packets`) |
 | `ui_function(name, fn)`, `option{name, label, min, max, get, set}`, `menu(label, command)` | for its windows, as a compiled plugin's (`ui`); `hs.UI.plugins.Get("<script name>")`. A Lua social cannot call them (an error) |
@@ -748,6 +749,9 @@ it; extensions run in order. Only the world nameplate changes, not the target wi
 Bad input (see "Class names" below for the limits) is an error; nothing changes. The names go when the script
 stops, loses `extend`, or the session leaves the server. A script that names classes stays loaded after its main
 chunk returns.
+
+`register_class(class_id, name, short_name, like)` registers a new class the same way (see "New classes" below):
+`short_name` may be nil or `""`, and `like` 0 takes the script's class back. Bad input is an error.
 
 #### Game state tables
 
@@ -1204,6 +1208,8 @@ changes as a plugin. With the `extend` capability a plugin can:
     character select and the guild window;
   - `set_class_name(class_id, name, short_name)`: the server's name and short name for a player class (1-16) (class 1
     shown as "Vanguard", "VAN"); see "Class names" below;
+  - `register_class(class_id, name, short_name, like_class)`: a class past RoF2's 16 (17-19) that plays by a stock
+    class's rules; see "New classes" below;
   - `set_pet_list`: several pets, with their gauges and the focused pet;
   - `set_vitals`: the server's HP, mana and endurance in place of the client's formulas; the values also become the
     current points until the next update.
@@ -1260,6 +1266,36 @@ ABI 3, so test `HAILSTONE_HOST_HAS(host, set_class_name)` first. Lua:
 - **For interfaces.** Text the client gives a Lua UI already carries the names. An interface with its own class list
   asks `hs.ClassName(id [, short])` (`API.character.ClassName`, UI API 1.7) and keys a cache on
   `hs.ClassNamesRevision()` (docs/ui-api.md "Class names").
+
+#### New classes
+
+`register_class(host, class_id, name, short_name, like_class)` is an extension past RoF2 for a server with more than
+RoF2's 16 player classes. Stock EQEmu has 16, so only a server changed to add classes sends a class past them; against
+a stock server nothing registers and nothing changes. Needs `extend`; added later in ABI 4, so test
+`HAILSTONE_HOST_HAS(host, register_class)` first. It returns 1, or 0 when refused. Lua:
+`hailstone.register_class(class_id, name, short_name, like)`.
+
+- **Ids.** 17, 18 and 19: the ids RoF2 leaves free below the guildmasters (20-35). A class past 19 cannot be
+  registered.
+- **Rules.** `like_class` (1-16) is the stock class whose rules the client uses for the new class wherever it tests a
+  class: the character sheet's formulas (HP, mana, endurance, regeneration, skill caps from `SkillCaps.txt` and
+  `BaseData.txt`), spell levels, songs, combat abilities, AAs, tracking, trainers, tradeskill containers, MQ's
+  `Spell.Level` and `Skill.MinLevel`, and other players' animations and role searches (`healer`, `tank`, ...). The
+  client never makes up a rule for the new class: what the plugin's hooks and setters (`spell_level_needed`,
+  `skill_gate`, `set_vitals`, `set_flag`, ...) do not answer follows the stock class.
+- **Hooks.** They are asked with the class the rules see (`like_class`), except `spell_level_needed`, which is asked
+  with the new class's own id, so a plugin can give the new class spell levels of its own (a spell file has
+  columns for 16 classes only). `get_player`'s `class_id` is the new id, its `visible_class` the stock one.
+- **Class masks.** The player's class mask (`get_player`'s `class_mask`, the item and AA checks) has the new class's
+  own bit (bit 16 for class 17) and its stock class's: an item or AA the server marks for either passes the client's
+  check. The server has the last word.
+- **What the player reads.** The name and short name show wherever the client names a class, as `set_class_name`'s
+  do: the windows, `/who`, chat, the multiclass list ("War/Spb"), MQ's `${Me.Class}` (`Class.ID` is the new id),
+  and character creation in the Lua interfaces, whose class list is the server's combinations. The stock character
+  creation layout has no button for a class past 16. The class's colour is its stock class's.
+- **Searches.** A spawn search and a `/who` class word take the new class's name and short name.
+- **Input and lifetime.** As `set_class_name`'s (a name 1 to 32 bytes, a short name 0 to 4; empty shows the name).
+  `like_class` 0 takes the caller's class back. Registering or taking back a class rebuilds the character sheet.
 
 #### What else a plugin can do
 

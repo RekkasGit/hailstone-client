@@ -24,6 +24,7 @@
 #include "game/appearance_data.h"
 #include "game/combat.h"
 #include "game/coords.h"
+#include "game/eq_names.h"
 #include "game/mechanics/anim_select.h"
 #include "game/race_models.h"
 #include "game/spawn_animation.h"
@@ -1995,7 +1996,7 @@ void ActorRenderer::prepare_spawns(const FrameInfo& frame, const glm::vec3& came
             st.action_seq_known = true;
         } else if (s.action_seq != st.action_seq) {
             st.action_seq = s.action_seq;
-            game::ActionGate gate{s.class_id, in.stand_state, game::holds_instrument(s)};
+            game::ActionGate gate{static_cast<std::uint8_t>(game::rules_class(s.class_id)), in.stand_state, game::holds_instrument(s)};
             game::NewStyleTrackInput track_in{s.player_state, st.anim.anim, in.weapon_animation_column, mount != nullptr};
             std::uint8_t playing = s.action;
             std::uint8_t normalized = s.action;

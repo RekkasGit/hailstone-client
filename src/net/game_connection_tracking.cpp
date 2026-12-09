@@ -166,7 +166,7 @@ void GameConnection::track_spawn(std::int32_t spawn_id, std::uint32_t expected_r
 void GameConnection::set_track_sort(std::uint32_t order) {
     tracking_.sort_order = order;
     // DoTrackSort: a ranger's order (above 6 nothing), others order 0.
-    bool ranger = profile_ && profile_->class_ == 4;
+    bool ranger = profile_ && rules_class() == 4;
     std::uint32_t o = ranger ? order : 0;
     if (o <= 6) game::track_sort(tracking_.list, static_cast<int>(o));
     ++tracking_.revision;
@@ -178,7 +178,7 @@ void GameConnection::set_track_filter(const game::TrackFilter& f) {
 }
 
 void GameConnection::track_filter_all() {
-    const bool ranger = profile_ && profile_->class_ == 4;
+    const bool ranger = profile_ && rules_class() == 4;
     const int mine = pstatus_.level;
     for (auto& e : tracking_.list) {
         if (e.spawn_id == 0) continue;
@@ -203,7 +203,7 @@ void GameConnection::handle_track_reply(const AppPacket& p) {
         log::debug("track: the reply is a timer, not a list");
         return;
     }
-    const bool ranger = profile_ && profile_->class_ == 4;
+    const bool ranger = profile_ && rules_class() == 4;
     const auto* d = reinterpret_cast<const std::uint8_t*>(p.data.data());
     game::set_tracking_list(tracking_.list, std::span<const std::uint8_t>(d, p.data.size()), ranger,
                             tracking_.sort_order, &trim_name);
