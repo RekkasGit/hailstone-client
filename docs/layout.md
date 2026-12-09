@@ -114,7 +114,8 @@ hailstone/
                              start, but for the newest 5 and those written in the last day). A run's file stops at
                              100 MiB with a last line saying so; stdout and stderr still get every line. Each line
                              starts with its time in the player's time zone, to the millisecond, then the level:
-                             "[2026-12-09 14:03:22.123] [info] ..."
+                             "[2026-12-09 14:03:22.123] [info] ...". Chat is not in it: the player's chat log
+                             (/log) has that
   logs/hailstone.lock        held while a client writes hailstone.log, so a second one writes its own (left behind
                              on Linux and macOS, where it is only locked; Windows deletes it at exit)
   logs/crash-<time>.txt      a crash's report (crash-<time>.reported.txt once bundled into bug-reports/)
@@ -997,8 +998,9 @@ The report is posted in public, so every text in it is scrubbed:
 - every saved server's address, and this login's, becomes `<server>` (the whole name, any case); `report.txt` names
   the server by its saved name, not its address;
 - every LAN address (10/8, 172.16/12, 192.168/16, 100.64/10, 169.254/16) becomes `<lan>`, a zone or chat server's too;
-- in the logs and the crash report, the words of every chat line (`[info] chat: ...`, with or without the time before
-  it) are taken out; the line stays.
+- the client no longer writes chat to its log; in a log from an earlier version (`hailstone.1.log` to `.3.log`) and
+  the crash report, the words of every chat line (`[info] chat: ...`, with or without the time before it) are taken
+  out; the line stays.
 
 A Windows `.dmp` goes in unchanged (see above); screenshots are not touched.
 

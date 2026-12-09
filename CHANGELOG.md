@@ -2,6 +2,7 @@
 
 ## Unreleased
 - Every log line (logs/hailstone.log, the console and a crash report's last lines) starts with the time it was written, in your time zone, to the millisecond: `[2026-12-09 14:03:22.123] [info] ...`.
+- Chat is no longer written to logs/hailstone.log (nor the console, nor a crash report's last lines). Turn on the chat log (`/log`) to keep it.
 - Fixed: a damaged MP3 sound file cut short after its first frame header could make the client read past the end of the file (dr_mp3 updated to 0.7.4).
 - Plugins and scripts for a server with more than RoF2's 16 classes can add classes 17 to 19 (docs/plugins.md "New classes"): `register_class` in the SDK and `hailstone.register_class` in the `hailstone` module, with the `extend` permission. The new class shows its server's name everywhere the client names a class, including character creation in the Lua interfaces, and plays by a stock class's rules wherever the plugin does not answer. Against a stock server nothing changes.
 - Looking down in the scroll-out third-person view tilts the camera independently while levitating. First-person mouse look and Move Down still control descent.

@@ -313,7 +313,7 @@ windows_start() {
   [ "$rc" = 0 ] && rc=$(cat "$cache/windows-start.rc" 2> /dev/null || echo "none")
   rm -f "$cache/windows-start.sh" "$cache/windows-start.rc"
   unset WINEPREFIX WINEDEBUG
-  if [ "$rc" = 0 ] && grep -q 'chat: You have entered' "$logs/windows.log" && [ -s "$logs/windows.png" ]; then
+  if [ "$rc" = 0 ] && grep -q 'zone-in: loading screen up' "$logs/windows.log" && [ -s "$logs/windows.png" ]; then
     note "Windows package: started under Wine, logged in and entered the world"
   else
     fail "Windows package: did not reach the world under Wine (exit $rc; windows.log)"

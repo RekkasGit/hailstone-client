@@ -249,8 +249,8 @@ std::string redact_lan_addresses(std::string_view text) {
 }
 
 std::string redact_chat(std::string_view text) {
-    // GameConnection::chat logs each line as "[info] chat: <the line>" (core/log.h), the crash report's last lines
-    // the same way: tells, guild and group chat are other players' words, and the report is posted in public. A
+    // Clients up to 0.7.5 logged each chat line as "[info] chat: <the line>" (core/log.h), and the earlier runs'
+    // logs (hailstone.1.log ...) a report takes may be theirs: tells, guild and group chat are other players' words, and the report is posted in public. A
     // chat text with a newline in it (a server's or a plugin's can have one) goes on over lines with no level's tag:
     // those go too, up to the next tagged line.
     static constexpr std::string_view kMark = "] chat: ";

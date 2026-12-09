@@ -279,17 +279,15 @@ bool GameConnection::prepare_chat(ChatEvent& event, std::optional<std::string> d
         event.rgb = line.color;
     }
     if (group_member && !valid_chat_group_text(event.text, kChatGroupMaxRowBytes)) return false;
-    // Hit modes change presentation only: logs and incoming-chat parsers retain the complete sentence.
+    // Hit modes change presentation only: the chat log and incoming-chat parsers retain the complete sentence.
     // Hailstone: a plugin's or a script's own line (print, /echo, WriteChatf) stays out of the chat log, which holds
-    // what the game said, as a log parser expects; the client's own log still has it.
-    const bool chat_log = chat_logging() && !event.from_code;
-    if (event.text.find(game::kMqColorCode) == std::string::npos) {
-        log::info("chat: {}", event.text);
-        if (chat_log) write_chat_log(event.text); // dsp_chat's OutputTextToLog (Log on)
-    } else {
-        const std::string plain = game::strip_mq_colors(event.text); // the logs are plain text
-        log::info("chat: {}", plain);
-        if (chat_log) write_chat_log(plain);
+    // what the game said, as a log parser expects. Chat is not written to the client's own log (logs/hailstone.log):
+    // other players' words have no place there, and the player's chat log (/log) is where it is kept.
+    if (chat_logging() && !event.from_code) {
+        if (event.text.find(game::kMqColorCode) == std::string::npos)
+            write_chat_log(event.text); // dsp_chat's OutputTextToLog (Log on)
+        else
+            write_chat_log(game::strip_mq_colors(event.text)); // the log is plain text
     }
     if (display_text) event.text = std::move(*display_text);
     return true;
