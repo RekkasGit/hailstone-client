@@ -3,6 +3,9 @@
 ## Unreleased
 - Fixed: an upscaler add-on whose Vulkan features the driver refuses no longer stops the client from starting; it starts again with its own upscaler and says why in the log.
 - Characters and placed objects with cut-out textures (fences, plants, skeletons) under MSAA now take their edge coverage from the shader, as zones do, instead of the GPU's alpha-to-coverage, which lost geometry on some Radeon cards.
+- A browser page larger than the GPU's largest texture is not shown, instead of being handed to the driver.
+- Fixed: an upscaler add-on whose Vulkan features the driver refuses no longer stops the client from starting; it starts again with its own upscaler and says why in the log.
+- Characters and placed objects with cut-out textures (fences, plants, skeletons) under MSAA now take their edge coverage from the shader, as zones do, instead of the GPU's alpha-to-coverage, which lost geometry on some Radeon cards.
 - Characters and placed objects with cut-out textures (fences, plants, skeletons) under MSAA now take their edge coverage from the shader, as zones do, instead of the GPU's alpha-to-coverage, which lost geometry on some Radeon cards.
 - Every log line (logs/hailstone.log, the console and a crash report's last lines) starts with the time it was written, in your time zone, to the millisecond: `[2026-12-09 14:03:22.123] [info] ...`.
 - Chat is no longer written to logs/hailstone.log (nor the console, nor a crash report's last lines). Turn on the chat log (`/log`) to keep it.

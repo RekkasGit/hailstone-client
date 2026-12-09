@@ -647,6 +647,7 @@ void VkContext::pick_physical_device() {
         caps_.srgb_mip_blit = (fp.optimalTilingFeatures & need) == need && !fallbacks_.no_mip_blit;
     }
     caps_.max_anisotropy = features.samplerAnisotropy ? props.limits.maxSamplerAnisotropy : 0.0f;
+    caps_.max_image_2d = props.limits.maxImageDimension2D;
     // Frame generation's GPU time (the performance window): every graphics queue can time where this is set.
     timestamp_period_ns_ = props.limits.timestampComputeAndGraphics ? props.limits.timestampPeriod : 0.0f;
     {
