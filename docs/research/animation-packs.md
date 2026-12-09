@@ -30,11 +30,15 @@ Verified 2026-12-08 against a live game folder, with `chrdump`:
 The Dark Elf model's whole animation set is borrowed from the wood-elf donor (`DAM` → `ELM`; `DAF`, `HIF` and
 `HAF` → `ELF`; [formats/characters.md](../formats/characters.md) "Luclin player model donors"). With the wood
 elf archives loaded, DAM plays 203 borrowed clips, every one multi-frame. With `UseLuclinWoodElfMale=FALSE` in
-eqclient.ini the wood-elf archives do not load, the donor falls back to the classic wood elf of `global_chr`,
-whose skeleton shares only the root, the chest, neck, head and points with the Luclin one, and the
-skeleton-matching rule refuses to lend its tracks: DAM is left with 28 one-frame borrowed clips (O02, O03, P07,
-P08, S05..S28) and no walk, stand or combat — a T-pose. DAF, HIF and HAF fail the same way with 27. (SKE is
-unaffected: it owns its clips in `global6_chr`.)
+eqclient.ini the male wood-elf archives do not load, the donor falls back to the classic wood elf of `global_chr`,
+whose skeleton shares only five bone names with the Luclin one (the root and the head, left, right and shield
+points; the Luclin rig names its pelvis, chest, neck and head `PEBIP01`, `CHCHEST`, `NENECK` and `HEHEAD`), and
+the skeleton-matching rule refuses to lend its tracks: DAM is left with 28 one-frame borrowed clips (O02, O03,
+P07, P08, S05..S28) and no walk, stand or combat — a T-pose. Those 28 are lent only because a track of each lies
+outside the classic ELM's WLD; every clip whose tracks are all there is refused. The female models are untouched
+by the male flag: with `UseLuclinWoodElfFemale=TRUE` DAF, HIF and HAF still borrow all 203 clips. With that flag
+off too they fail the same way with 27 (DAM's less P08). (SKE is unaffected: it owns its clips in
+`global6_chr`.)
 
 Two fixes are open for that, and they compose:
 
@@ -80,14 +84,21 @@ named by its code, each animation in it a clip named by its clip code:
 ```
 animations/
   mypack/
-    pack.ini            optional: name, version, the models it covers (like texpack's pack.ini)
+    pack.ini            optional, written by the author: name, version, the models it covers
     DAM.glb             the Dark Elf male: animations "L01", "P01", "C01", "C01B", ...
     DAF.glb
 ```
 
+The pack.ini is a manifest the author writes by hand. It is not texpack's pack.ini (`src/texpack/pack_job.h`),
+which is a build record the tool writes (title, model ids, counts, tool version) and lists no coverage. The reader
+does not need it: what a pack covers is the files it holds.
+
 Files are found by walking the folder, like a texture pack's images; the name's case does not matter. A model's
-file may sit at any depth in any pack; the key is the file name. A pack holds only animation: a mesh in the file is
-ignored (the author may leave the body in for reference), and textures are never read from it.
+file may sit at any depth in any pack; the key is the file name. Two files for one model in the same pack (a
+`DAM.glb` at two depths, or `dam.glb` beside `DAM.glb`) have no winner: both are refused and logged, and the
+model takes its clips from the packs below and the game as if this pack had no file for it. A pack holds only
+animation: a mesh in the file is ignored (the author may leave the body in for reference), and textures are never
+read from it.
 
 ### Why glTF, read directly
 
@@ -112,21 +123,30 @@ The reader (`src/assets/animation_packs.{h,cpp}`, beside `gltf_mesh.cpp`):
   `L01`, `C01B`) is a clip. Blender may write an action as `Armature|L01`; the part after the last `|` is the
   name. An animation with any other name is skipped and logged.
 - **Bones:** a channel's target node is a joint, matched to the model's bone by the node's name: the exact track
-  name (`DAMPEBIP01_TRACK`), else the name with `_TRACK` left off, which Blender may strip on import. A joint the
-  model does not have is logged and ignored; a model bone no channel moves holds the pose below.
+  name (`DAMPEBIP01_TRACK`), else the name with `_TRACK` left off. Blender's importer and exporter keep node names,
+  so the exporter's names come back exact; the shorter form is accepted for files named by hand or by other tools.
+  A joint the model does not have is logged and ignored; a model bone no channel moves holds the pose below.
 - **Calibration, not raw copying.** Blender's glTF importer may turn the bones' axes on the way in ("Bone Dir"),
   and the file is Y up where EQ is Z up, so a joint's local rotation in the file need not be in the EQ bone's
-  frame. The reader does not copy local rotations. It compares the file's rest pose (the joint nodes' own
-  transforms) with the EQ model's rest pose, bone by bone in model space, and keeps the difference as a fixed
-  offset per bone. Each frame, a bone's model-space rotation is the file joint's times that offset; local
-  rotations are worked out down the EQ hierarchy. The axis change and any bone roll fall out of the same step.
-- **Translation:** bone lengths stay the EQ model's. The root and pelvis take the file's model-space motion from
-  its rest pose, in EQ's axes; other bones keep their rest translation. (A file exported at another scale moves the
-  pelvis by that scale: the exporter's 1:1 units below keep it right.)
+  frame. The reader does not copy local rotations. It compares the file's rest pose with the EQ model's rest pose,
+  bone by bone in model space, and keeps the difference as a fixed offset per bone. The file's rest pose is its
+  skin's bind pose (the inverses of `inverseBindMatrices`), not the joint nodes' own transforms: glTF lets a node
+  hold any pose, and some tools save the scene's current frame there. A file with no skin falls back to the node
+  transforms, which Blender writes as the rest pose. Each frame, a bone's model-space rotation is the file joint's
+  times that offset; local rotations are worked out down the EQ hierarchy. The axis change and any bone roll fall
+  out of the same step.
+- **Translation:** bone lengths stay the EQ model's. The root (`DAM_TRACK`) and the hip bone, the root's child
+  (`DAMPEBIP01_TRACK` on the Luclin rig, `PE_TRACK` on a classic one), take the file's model-space motion from its
+  rest pose, in EQ's axes; every other bone, `DAMPEPELVIS_TRACK` included, keeps its rest translation. (A file
+  exported at another scale moves the hips by that scale: the exporter's 1:1 units below keep it right.)
+- **Scale:** scale channels are ignored, and every key keeps the EQ bone's rest scale. A pack moves bones; it does
+  not resize them. A file with scale channels is logged once.
 - **Timing:** each bone's channels may have their own key times and STEP, LINEAR or CUBICSPLINE interpolation.
   The reader samples every channel onto one even grid, the smallest key interval in the clip rounded to whole
-  milliseconds (Blender's sampled export: about 33 ms at 30 fps), and the clip gets that `frame_ms`. EQ's
-  per-track halving rule does not apply to a pack clip.
+  milliseconds (Blender's sampled export: about 33 ms at 30 fps), and the clip gets that `frame_ms`. The interval
+  is at least 1 ms: keys closer than that are merged onto the 1 ms grid, so a rounding to 0 never divides by zero
+  or inflates the frame count. A clip whose channels have one key each is a one-frame pose with the classic
+  100 ms. EQ's per-track halving rule does not apply to a pack clip.
 - **Refusals:** a file that does not parse, has no joint in common with the model, or whose numbers are not
   finite is refused whole and logged, and the model keeps its clips, as a bad model override or M2 file is
   ([m2-models.md](../m2-models.md)). One bad animation in a good file is skipped alone. The reader joins the asset
@@ -219,8 +239,8 @@ pack is .glb whatever the source was.
 ### The steps
 
 1. **Inspect the source.** Import the FBX into Blender and list its skeleton (bone names, hierarchy, rest pose),
-   frame rate and clips. Compare with the Dark Elf's 104 bones before anything is baked: what maps, what has no
-   partner, and what the two rest poses are (a Luclin model rests with its arms out).
+   frame rate and clips. Compare with the Dark Elf's bones (DAM has 104, DAF 109) before anything is baked: what
+   maps, what has no partner, and what the two rest poses are (a Luclin model rests with its arms out).
 2. **The bone map:** a file pairing each source bone with a Dark Elf bone, kept beside the source files so it can
    be corrected and reused for every clip of the same seller. The Luclin rig is Biped-like (`PEBIP01`, `CHCHEST`,
    `CHCHEST1`, `CHCHEST2`, `BICLAVL`, `BIBICEPL`, `FOFOREARML`, `FIHANDL`, ...), so a Biped or Mixamo source maps
@@ -250,7 +270,8 @@ authoring help, kept with the pack's sources: the client does not depend on it.
 - **Loops and ends:** walks, runs, stands and idles loop, so their first and last frames must meet. D05 holds its
   last frame as the corpse pose.
 - **Length:** the attack clips' lengths matter to how they line up with the swings the server reports; they are
-  matched to the game's (the Luclin C01 is about 1.05 s) unless a test shows otherwise.
+  matched to the game's unless a test shows otherwise. The Luclin C01 is 21 frames × 50 ms = 1.05 s on the male
+  wood-elf set (ELM, which DAM borrows) and 16 × 50 ms = 0.80 s on the female (ELF, for DAF, HIF and HAF).
 - **Expect hand work:** the weapon's angle in the attacks (`R_POINT_TRACK` follows the hand), the shoulders, and
   anything near the robe bones usually need adjusting after the first transfer.
 
@@ -274,16 +295,17 @@ authoring help, kept with the pack's sources: the client does not depend on it.
   `src/assets/character.cpp`, and the skinned, animated writer for `chrdump --gltf`.
 - Tests: in `tests/` (`ScratchDir`, `unique_temp_path`): the reader's names (`Armature|L01`, a stripped
   `_TRACK`), calibration (a file whose bones are turned against the model's still poses the model as the file
-  does), resampling of mixed key times and interpolations, and refusals; the reader joined to the fuzz set;
-  game-dir-gated cases beside the Luclin ones in `tests/character_test.cpp` (a DAM.glb with an L01 replaces the
-  walk; without the pack the model is unchanged; a partial pack leaves the borrowed clips; the held rule; two
-  packs' precedence; the generation drop); the exporter's file read back through the reader, giving the model's
-  own clips unchanged.
+  does, and a bind pose that differs from the node transforms), resampling of mixed key times and interpolations,
+  the 1 ms floor, ignored scale channels, refusals, and two files for one model in a pack; the reader joined to
+  the fuzz set; game-dir-gated cases beside the Luclin ones in `tests/character_test.cpp` (a DAM.glb with an L01
+  replaces the walk; without the pack the model is unchanged; a partial pack leaves the borrowed clips; the held
+  rule; two packs' precedence; the generation drop); the exporter's file read back through the reader, giving the
+  model's own clips unchanged.
 - A live check: the Dark Elf walking, fighting and casting on the author's client with the pack in the stack.
 
 ## Open points
 
-- **Race keys:** a pack manifest mapping a race and gender to a model code (`[race 13 male]` → DAM), so one file
+- **Race keys:** a pack manifest mapping a race and gender to a model code (`[race 6 male]` → DAM), so one file
   set covers a race's models without naming codes: later, once codes prove the right key.
 - **Triggered new codes:** a clip code the game's action mapping never requests plays on nothing; replacing or
   supplying a code the mapping reaches is what a pack does, and adding whole new animations wants a trigger (a
