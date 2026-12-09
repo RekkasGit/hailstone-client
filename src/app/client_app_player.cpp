@@ -271,12 +271,12 @@ bool ClientApp::touching_switch(std::uint8_t id) {
     mech::TouchResult r = mech::touching_switch(sw, me, now, last_damage_switch_, h);
     touch_time_ = me.last_touch_ms;
     if (r.damage) {
-        log::info("touching switch {} ({}, type {}): {} trap damage", d->id, d->name, d->type, *r.damage);
+        log::debug("touching switch {} ({}, type {}): {} trap damage", d->id, d->name, d->type, *r.damage);
         conn_->report_env_damage(static_cast<std::uint32_t>(*r.damage), mech::kTrapDamageType);
     }
     if (r.use) {
-        log::info("touching switch {} ({}, type {}): used by {} with key {}", d->id, d->name, d->type, r.use->user,
-                  r.use->key);
+        log::debug("touching switch {} ({}, type {}): used by {} with key {}", d->id, d->name, d->type, r.use->user,
+                   r.use->key);
         conn_->use_switch(id, r.use->user, world_objects_ ? world_objects_->door_radius(id) : 0.0f, r.use->key);
     }
     if (r.close_now) conn_->set_door_state_now(id, game::kSwitchClosed);
@@ -382,10 +382,10 @@ void ClientApp::update_riding() {
     if (cid == riding_id_) return;
     if (cid) {
         // do_stand: the mount took the player's physics block and spawn z; the player's speeds are 0.
-        log::info("riding: mounted spawn {} (feet {:.2f} {:.2f} {:.2f})", cid, feet_.x, feet_.y, feet_.z);
+        log::debug("riding: mounted spawn {} (feet {:.2f} {:.2f} {:.2f})", cid, feet_.x, feet_.y, feet_.z);
     } else {
         // The dismount: the rider took the mount's position (AttachRiderToMount on its own mount).
-        log::info("riding: dismounted spawn {}", riding_id_);
+        log::debug("riding: dismounted spawn {}", riding_id_);
     }
     riding_id_ = cid;
 }
@@ -943,8 +943,8 @@ void ClientApp::update_player(float dt) {
                     }
                     if (follow_logged_ != follow || step.move != follow_move_ || (step.move && step.run != follow_run_) ||
                         help.detour != follow_detour_)
-                        log::info("follow: {} at distance {:.1f} (heading {:.1f}){}", step.move ? (step.run ? "run" : "walk") : "stop",
-                                  distance, step.heading, help.detour ? std::format(", round by the mesh ({:.0f} to go)", help.remaining) : "");
+                        log::debug("follow: {} at distance {:.1f} (heading {:.1f}){}", step.move ? (step.run ? "run" : "walk") : "stop",
+                                   distance, step.heading, help.detour ? std::format(", round by the mesh ({:.0f} to go)", help.remaining) : "");
                     follow_logged_ = follow;
                     follow_move_ = step.move;
                     follow_run_ = step.run;
@@ -1187,8 +1187,8 @@ void ClientApp::update_player(float dt) {
                           });
         if (hold && !boat_hold_) {
             boat_hold_ = feet_before; // where the zone-in put it, before this frame's fall
-            log::info("vehicle: holding the player at ({:.1f} {:.1f} {:.1f}) until the boat near it is ready",
-                      boat_hold_->x, boat_hold_->y, boat_hold_->z);
+            log::debug("vehicle: holding the player at ({:.1f} {:.1f} {:.1f}) until the boat near it is ready",
+                       boat_hold_->x, boat_hold_->y, boat_hold_->z);
         }
         if (!hold) boat_hold_.reset();
         if (boat_hold_) {
@@ -1208,7 +1208,7 @@ void ClientApp::update_player(float dt) {
             if (boat && top > feet_.z && top - feet_.z <= kClimbAboardHeight) {
                 feet_ = glm::vec3(ahead.x, ahead.y, top + 0.1f);
                 movement_.place(feet_);
-                log::info("vehicle: climbed aboard {} at ({:.1f} {:.1f} {:.1f})", boat, feet_.x, feet_.y, feet_.z);
+                log::debug("vehicle: climbed aboard {} at ({:.1f} {:.1f} {:.1f})", boat, feet_.x, feet_.y, feet_.z);
             }
         }
         last_velocity_ = frame.velocity;
@@ -1243,7 +1243,7 @@ void ClientApp::update_player(float dt) {
         // +0x150: the vehicle the floor test stood on; the position goes out in its frame
         // (PackPlayerPositionUpdateOnVehicle).
         if (!local_body_movement_ && movement_.standing_on() != conn_->standing_on())
-            log::info("vehicle: standing on {} (was {})", movement_.standing_on(), conn_->standing_on());
+            log::debug("vehicle: standing on {} (was {})", movement_.standing_on(), conn_->standing_on());
         if (!local_body_movement_) conn_->set_standing_on(movement_.standing_on());
         // +0x2d4 (the movement's pTouchingSwitch, game/mechanics/touching_switch.h): the trader stall check reads it.
         if (std::int32_t t = movement_.touching_switch(); t >= 0) conn_->set_touching_switch(static_cast<std::uint8_t>(t));

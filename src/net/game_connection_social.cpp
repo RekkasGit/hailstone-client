@@ -1386,7 +1386,7 @@ void GameConnection::update_afk() {
         social_.afk = false;
         system(13200);
         set_own_afk(false);
-        log::info("afk: input after the zone's auto AFK; cleared");
+        log::debug("afk: input after the zone's auto AFK; cleared");
         break;
     }
 }

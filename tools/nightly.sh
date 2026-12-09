@@ -240,8 +240,9 @@ if [ "$gpu_fallbacks" = 1 ] && [ -n "${EQ_GAME_DIR:-}" ]; then
       if grep -q 'validation requested but' "$log"; then
         note "GPU fallbacks: not checked (no Vulkan validation layer installed)"; bad=(); drawn=-1; break
       fi
-      errors=$(grep -c '^\[error\] vulkan:' "$log")
-      warnings=$((warnings + $(grep -c '^\[warn\] vulkan:' "$log")))
+      # A line starts with its time ("[2026-12-09 14:03:22.123] [error] vulkan: ..."), core/log.h.
+      errors=$(grep -cE '^(\[[0-9: .-]+\] )?\[error\] vulkan:' "$log")
+      warnings=$((warnings + $(grep -cE '^(\[[0-9: .-]+\] )?\[warn\] vulkan:' "$log")))
       grep -q 'cannot be forced' "$log" && unforced+=("$word")
       if [ "$rc" != 0 ] || [ "$errors" -gt 0 ]; then
         bad+=("$word ($([ "$rc" != 0 ] && echo "exit $rc, ")$errors validation errors)")
@@ -312,7 +313,7 @@ windows_start() {
   [ "$rc" = 0 ] && rc=$(cat "$cache/windows-start.rc" 2> /dev/null || echo "none")
   rm -f "$cache/windows-start.sh" "$cache/windows-start.rc"
   unset WINEPREFIX WINEDEBUG
-  if [ "$rc" = 0 ] && grep -q 'chat: You have entered' "$logs/windows.log" && [ -s "$logs/windows.png" ]; then
+  if [ "$rc" = 0 ] && grep -q 'zone-in: loading screen up' "$logs/windows.log" && [ -s "$logs/windows.png" ]; then
     note "Windows package: started under Wine, logged in and entered the world"
   else
     fail "Windows package: did not reach the world under Wine (exit $rc; windows.log)"
