@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Gamepad interface: Options gains the rows the Modern interface's Options had that it lacked: the General page's other switches and the Mail page (Game), resolution (A opens Video Modes), frame rate caps, field of view, font, particles, brightness, contrast and gamma and the remaining graphics settings (Display), the target ring's colours (Interface), reverb (Audio), the asset folder (Advanced), and a new Controls page with the mouse settings and the key bindings (A or X, then a key on the keyboard). The login screen's Saved accounts can forget an account.
 - Gamepad interface: the login screen's Box set page makes, renames, copies and deletes sets, adds accounts, moves them and takes them out, and sets the background frame rate and starting again after a crash.
 - Gamepad interface: the map has your own markers (put at the centre, listed, renamed and removed), your zone's exits, and a route to a zone found by name with a banner for the next zone and Walk through its zone line.
 - Gamepad interface: searches typed on the on-screen keys in the mailbox (sender or subject), Friends and Ignore, Lua Scripts, the zone guide and the expedition lockouts; the adventure and PvP leaderboards also sort.

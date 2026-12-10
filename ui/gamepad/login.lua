@@ -7,8 +7,8 @@
 --                   its interface (stepped in place, kept with the server); then, with characters, Log in with
 --                   another account (the Account page), else the account itself as on that page. Start logs in, or
 --                   asks for the first field missing
---   Account         username and password on the on-screen keys, the saved accounts in a list, Remember me (then
---                   Save my password), Log in
+--   Account         username and password on the on-screen keys, the saved accounts in a list (its last entry
+--                   forgets one, after a question), Remember me (then Save my password), Log in
 --   Server settings the server's name, address, port, its own files folder, Save and Delete
 --   Find servers    Hailstone's list of servers (view.serverIndex, docs/server-index.md), from the server list and
 --                   the setup's server step: A on one adds it (then offers its required add-ons' install cards),
@@ -260,6 +260,24 @@ local function accountList(v)
     if a.character ~= "" then sub = a.character .. "  ·  " .. sub end
     items[#items + 1] = { label = a.username, sub = sub, current = a.username == v.username,
       fn = function() API.pregame.LoginDo("account", a.username) end }
+  end
+  -- Forget one (Modern's Forget the account): its saved password leaves the system keyring, and it leaves every box
+  -- set; the question comes first.
+  if #v.accounts > 0 then
+    items[#items + 1] = { label = "Forget an account", sub = "Its saved password goes, and it leaves every box set",
+      fn = function()
+        local forget = {}
+        for _, a in ipairs(v.accounts) do
+          local name = a.username
+          forget[#forget + 1] = { label = name, fn = function()
+            st.confirm = { "Forget " .. name .. " on this server?", function()
+              API.pregame.LoginDo("forget", name)
+              F:want("##user")
+            end }
+          end }
+        end
+        openPick("Forget which account?", forget, "##accounts")
+      end }
   end
   return items
 end

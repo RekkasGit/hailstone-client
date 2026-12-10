@@ -430,11 +430,33 @@ bind a pad button to Cycle extended targets (CYCLE_XTARGET) or Target extended t
 while Shift, Ctrl or Alt is held, in combat or with a pet, Off or 1 to 10; tried in that order), each saved to the
 character's UI.ini at once (`hs.UI.hotbars.SetPaging`, the rules Modern's Hotbar Manager saves on Apply), a line
 when a rule holds now, the out-of-range cue, and the keys bound to the bar's twelve buttons, read only
-(`hs.UI.hotbars.Bindings("read")`; Options > Keys or Modern's manager change them).
+(`hs.UI.hotbars.Bindings("read")`; Options > Controls or Modern's manager change them).
 
 **Options > Chat Filters and Chat Colors**: what the chat shows of each kind of message (left / right picks the next
 setting) and the chat's user colours (A opens the colour picker on one; the last row restores the defaults), as
 Modern's Options > Chat and Colors.
+
+**Options > Game, Display, Interface, Audio and Advanced** also carry the rest of Modern's Options rows, as pad rows
+(left / right steps, A changes or presses): on Game, the original's General page's other switches (trading, raid
+invites, consent, general channels, kick requests, fast drop, the tradeskill Ctrl right click, the fast purchases,
+the mercenary and Offline Mode questions, target click help, Hailstone's server buff stacking, click through self,
+pets and mercs) and its Mail page; on Display, the resolution (left / right steps it, A opens Video Modes), the frame
+rate caps, the field of view (A puts back the original's), the font, the graphics rows (shadow clip plane,
+sharpening, distance blur, horizon hills, zone edge fog, volumetric clouds, bloom, view distance, far clip plane, tone
+map, exposure, colour grade), the particle densities, brightness, contrast and gamma with Reset picture, and Texture
+Studio (A starts it where installed); on Interface, the target ring's colour per con (A opens the colour picker) and
+its default colours; on Audio, reverb and its amount; on Advanced, the asset folder (read only) and the switch that
+shows the folder picker on the login screen. Modern's window transparency and fade rows are not here: this pack's
+windows do not fade or read those UI ini values.
+
+**Options > Controls**: the mouse's settings (invert Y, wheel zoom, mouse look, look spring, turn zoom, right-handed,
+sensitivity), then the key bindings (the window's `OKP_*` children, as Modern's Controls tab): the Show filter, Default
+Keys (the game's question first), and a row per command with its key and alternate key (red: bound to another
+command too). A on a command waits for the keyboard's next key for it, X for its alternate (Escape clears it);
+closing the window stops the wait. Only the rows in view are read.
+
+**Login > Account > Saved accounts**: the last entry, Forget an account, lists the saved accounts; the one picked is
+forgotten after a question (`LoginDo("forget")`: its saved password leaves the keyring, and it leaves every box set).
 
 ### Raid
 
@@ -620,7 +642,8 @@ Gamepad rows have no tooltips, so an option that is Hailstone's own rather than 
 it starts "Hailstone:") shows a dim **Hailstone** tag after its label: on the Interface page, the name plate,
 targeting, spell, item comparison, context menu, hot button and layout options; on the Game page, riding while
 illusioned, proc cast animations, the auto-inventory and casting switches, the XTarget and facing options and fast
-camp; and every row of the Advanced page (the shared asset cache).
+camp, and server buff stacking; on the Display page, Texture Studio; the target ring colours; and every row of the
+Advanced page (the shared asset cache, the asset folder).
 
 ### Colour palettes
 
