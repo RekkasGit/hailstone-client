@@ -339,12 +339,23 @@ Find Items tile, the inventory's Advanced button): everything worn, carried, ban
   and Keep all shown. While a job runs, its progress and Stop.
 - `/finditem <text>` opens it searching for that, its filters cleared.
 
-**Spell gems and the spell book**: Y on a spell or a gem opens its Spell Info (`hs.UI.spells.Show`). RT in the book
-opens the spell sets (RT again goes back); A loads one and X edits it.
+**Spell gems and the spell book**: A on a spell takes it (sitting or mounted), then A on a gem memorizes it there.
+X on a gem forgets its spell; X on a spell picks it up to move in the book (the stock right click,
+`hs.UI.spells.BookSwap`), X on another slot (an empty one too) swaps the two, and X on the same one puts it back.
+Y on a spell or a gem opens its Spell Info (`hs.UI.spells.Show`). LB / RB turn the pages. RT opens the spell sets
+(RT again goes back); A loads one and X edits it. LT opens Find (LT again goes back).
+
+- Find lists the whole book. Filters along the top: Search (the on-screen keys; a name or category), Category (a list
+  of the categories and subcategories with their counts), Level (all, up to your level, above it), Kind (beneficial
+  or detrimental), Gems (memorized or not), Sort (level, name, category, mana, cast time, book order), Order and
+  Clear. The focused spell's details are at the right: its level, skill, category, mana, cast and recast time, range
+  and the game's spell display text (`hs.UI.spells.Details`; the right stick scrolls it).
+- In Find, A memorizes the spell into a gem picked from a list (an empty one, unless Drop Replaces a Memorized Spell is on;
+  `hs.UI.spells.BookMemorize`), X moves it in the book as on the pages, Y opens its Spell Info. B steps back.
 
 - The editor fills a set's twelve slots from the whole book, LB / RB its pages, without memorizing anything.
 - A on a spell then A on a slot, or A on an empty slot then the spell. X empties a slot, Y saves.
-- Testing: `test.book.view=sets|edit<n>|editnew`.
+- Testing: `test.book.view=sets|find|edit<n>|editnew`.
 
 **Buffs** (`buffs.lua`, the main menu's Buffs tile): the HUD's buff icons take no focus, so this window lists the
 effects with their names, time left, cure counters and hits left. LB / RB turn the pages:
@@ -467,16 +478,34 @@ controls sit beside the roster, raid-wide controls (Invite Expedition, Invite Ta
 
 ### Abilities, skills and AAs
 
-abilities.lua, skills.lua, aa.lua.
+abilities.lua, abilitybook.lua, skills.lua, aa.lua.
 
 - **Active discipline**: above the list, remaining seconds and a draining bar. Its icon or LB ends it; the icon is
   out of pad navigation, so A never ends it.
 - **Cooldowns**: a faded red reuse fill and countdown, on every entry sharing the timer.
 - **The Actions window's four pages** (LB / RB). Y chooses an ability button's skill.
-- **The combat abilities** (disciplines): icon, level, reuse time left and the spell's description.
-- **The skills**: value / cap, the usable ones used with A, and their reuse time.
-- **The AA window**: its tabs, Train with the game's confirmation, Use for an owned ability with a reuse time, the
-  "Can purchase" filter and the AA experience percentage.
+- **The combat abilities** (disciplines): icon, level, reuse time left and the spell's description. RT here and in
+  the Actions window opens the Ability Book.
+- **The Ability Book** (`AbilityBookWnd`: RT in Actions or Combat Abilities, the EQ menu's Ability Book,
+  `/abilitybook`): the activated AAs, combat abilities and activated skills in one list (`hs.UI.abilities.Book`).
+  LB / RB turn its two pages.
+  - Abilities: filters along the top (Search on the on-screen keys, by name or description; Kind; Ready;
+    Favorites; On autoskill; Class with more than one; Sort; Order; Clear), and the focused ability's costs, reuse,
+    timer group (with what shares it) and description at the right. A uses it, X assigns it to a slot, Y makes it a
+    favourite or not, RT puts it on the autoskill list or takes it off.
+  - Autoskill: the switch (A on it), then the list in order with each entry's conditions. X moves an entry earlier,
+    Y later, RT takes it off; A sets its conditions on a page of rows (when to use it, only when its buff has worn
+    off, endurance, mana, your and the target's health; left / right change one, saved at once). B steps back.
+  - Testing: `test.abilitybook.page=autoskill` opens it on that page.
+- **The skills**: value / cap, the usable ones used with A, and their reuse time. Search (on the on-screen keys)
+  narrows the list to the names holding what is typed.
+- **The AA window**: one list of every tab's abilities (the window's `ModernList`, as Modern reads it) with the rank,
+  cost, category and era. Filters along the top: Search (the on-screen keys), Tab (LB / RB step it too), Category (a
+  list with each one's count), Show (owned, not owned, not maxed), the game's "Can purchase" and Clear, then the AA
+  experience percentage (- / +). The details at the right give the rank, the next rank's cost, the level and the
+  abilities it needs (met or not), its reuse time and the description. A trains with the game's confirmation, RT
+  turns Train all ranks on or off (Train then buys every rank it can), Y uses an owned ability with a reuse time and
+  X assigns it to a slot.
 
 **The slot picker** (slotpicker.lua): X on an entry assigns it. LB / RB step through the three cross sets and ten hot
 bars; A drops the hotbutton there, as a drag does.
@@ -516,7 +545,8 @@ through `lib/stock.lua`'s `G.edit` on the on-screen keys.
 - The colour picker and armour dye: the D-pad picks a channel and changes it.
 - Set appearance: the D-pad steps the features.
 - The item preview: the right stick turns it, LB / RB zoom.
-- Titles: LB / RB titles or suffixes, X uses, Y removes.
+- Titles: LB / RB titles or suffixes, X uses, Y removes. Search beside the list (on the on-screen keys) narrows
+  both lists to the names holding what is typed.
 - The hot button icon picker: the D-pad moves through the icons, LB / RB pages, LT the type, RT the page size, X
   types the number.
 

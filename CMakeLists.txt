@@ -1423,6 +1423,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/ui_pack_windows3_test.cpp
     tests/ui_pack_windows4_test.cpp
     tests/gamepad_buffs_test.cpp
+    tests/gamepad_books_test.cpp
     tests/gamepad_quests_test.cpp
     tests/gamepad_xt_hotbar_test.cpp
     tests/gamepad_guild_misc_test.cpp
