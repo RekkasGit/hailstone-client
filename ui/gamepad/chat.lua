@@ -188,6 +188,9 @@ ui.window("Chat Ticker", function()
   end
   ui.SetNextWindowPos(T.px(24), bottom - h, ui.Cond.Always)
   ui.SetNextWindowSize(w, h, ui.Cond.Always)
+  -- the Options window's Window Transparency and the HUD's fades (lib/theme.lua T.hudAlpha)
+  local fade = T.hudAlpha("Chat Ticker", T.px(24), bottom - h, T.px(24) + w, bottom)
+  if fade < 1 then ui.PushStyleVar(ui.StyleVar.Alpha, fade) end
   ui.PushStyleVar(ui.StyleVar.WindowPadding, 0, 0)
   ui.PushStyleVar(ui.StyleVar.WindowBorderSize, 0)
   -- a click on it opens the chat with the keyboard on its input (the pad's navigation passes it by)
@@ -227,7 +230,7 @@ ui.window("Chat Ticker", function()
     T.unfont()
   end
   ui.End()
-  ui.PopStyleVar(2)
+  ui.PopStyleVar(fade < 1 and 3 or 2)
 end)
 
 -- ---------------------------------------------------------------- the log, quick chat and keyboard
