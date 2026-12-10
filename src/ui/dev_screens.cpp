@@ -530,8 +530,11 @@ LoginAction addons_window(AddonsView& a, bool busy, bool* open, bool review_pend
                                "installing it goes back to %s.", o.installed_version.c_str(), o.version.c_str());
         if (!o.blocked.empty()) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", o.blocked.c_str());
         ImGui::BeginDisabled(!o.blocked.empty());
-        if (ImGui::Button(o.older ? "Install the older version" : o.installed_version.empty() ? "Install"
-                                                                                               : "Install this version")) {
+        const std::string host_first = "Install " + o.host_first + " first";
+        if (ImGui::Button(!o.host_first.empty()         ? host_first.c_str()
+                          : o.older                     ? "Install the older version"
+                          : o.installed_version.empty() ? "Install"
+                                                        : "Install this version")) {
             action = LoginAction::AddonInstall;
             a.choice_on = o.older;
         }

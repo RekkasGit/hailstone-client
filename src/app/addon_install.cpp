@@ -844,8 +844,7 @@ std::string host_problem(const std::vector<InstalledAddon>& addons, std::string_
 }
 } // namespace
 
-std::string hosted_addon_problem(const fs::path& data_dir, const std::vector<InstalledAddon>& addons,
-                                 const AddonManifest& m) {
+std::string hosted_host_problem(const std::vector<InstalledAddon>& addons, const AddonManifest& m) {
     if (m.kind != AddonKind::Hosted || !m.host) return {};
     if (std::string why = host_problem(addons, m.name, m.host->name, m.slot); !why.empty()) return why;
     const InstalledAddon* host = find_addon(addons, m.host->name);
@@ -855,6 +854,25 @@ std::string hosted_addon_problem(const fs::path& data_dir, const std::vector<Ins
             return m.name + " needs " + host->name + " " + m.host->min_version_text + " or later: update " +
                    host->name + " first";
     }
+    return {};
+}
+
+std::vector<InstalledAddon> addons_with_staged(std::vector<InstalledAddon> installed,
+                                               const std::vector<InstalledAddon>& staged) {
+    for (const InstalledAddon& s : staged) {
+        auto at = std::find_if(installed.begin(), installed.end(),
+                               [&](const InstalledAddon& a) { return iequal(a.name, s.name); });
+        if (at != installed.end()) *at = s;
+        else installed.push_back(s);
+    }
+    return installed;
+}
+
+std::string hosted_addon_problem(const fs::path& data_dir, const std::vector<InstalledAddon>& addons,
+                                 const AddonManifest& m) {
+    if (m.kind != AddonKind::Hosted || !m.host) return {};
+    if (std::string why = hosted_host_problem(addons, m); !why.empty()) return why;
+    const InstalledAddon* host = find_addon(addons, m.host->name);
     if (const InstalledAddon* a = find_addon(addons, m.name)) {
         if (a->kind == AddonKind::Hosted && (!iequal(a->host, host->name) || !iequal(a->slot, m.slot)))
             return a->name + " is installed in " + folder_text(*a) + ": remove it first to move it";
@@ -1167,15 +1185,17 @@ std::optional<std::vector<AddonFile>> unpack_ui(const fs::path& data_dir, const 
 // allows native code; data anywhere. Each library is sorted by its header, not its name or folder. No programs and no
 // Lua (the client runs nothing of it). How the host lays out the folder inside is its own business.
 std::optional<std::vector<AddonFile>> unpack_hosted(const fs::path& data_dir, const AddonManifest& m, ZipReader& zip,
-                                                    std::string_view platform, std::string* error) {
+                                                    std::string_view platform, std::string* error,
+                                                    const std::vector<InstalledAddon>& staged) {
     auto fail = [&](std::string why) -> std::optional<std::vector<AddonFile>> {
         if (error) *error = std::move(why);
         return std::nullopt;
     };
     if (!m.host) return fail("a hosted add-on names its host");
-    const AddonRegistry reg = read_addon_registry(data_dir);
-    if (std::string why = host_problem(reg.addons, m.name, m.host->name, m.slot); !why.empty()) return fail(why);
-    const AddonHostSlot slot = *addon_host_slot(find_addon(reg.addons, m.host->name)->hosts, m.slot);
+    // Its host as it will be: one downloaded with it (its card came first) is installed before it.
+    const auto hosts = addons_with_staged(read_addon_registry(data_dir).addons, staged);
+    if (std::string why = host_problem(hosts, m.name, m.host->name, m.slot); !why.empty()) return fail(why);
+    const AddonHostSlot slot = *addon_host_slot(find_addon(hosts, m.host->name)->hosts, m.slot);
     // Native code only from a package for this platform: an "any" package runs everywhere, so it holds none.
     const bool platform_package = !platform.empty() && addon_package_for(m, platform) != nullptr;
 
@@ -1228,7 +1248,7 @@ std::optional<std::vector<AddonFile>> unpack_hosted(const fs::path& data_dir, co
 
 std::optional<std::vector<AddonFile>> unpack_addon(const fs::path& data_dir, const AddonManifest& m,
                                                    const fs::path& zip_path, std::string_view platform,
-                                                   std::string* error) {
+                                                   std::string* error, const std::vector<InstalledAddon>& staged) {
     auto fail = [&](std::string why) -> std::optional<std::vector<AddonFile>> {
         if (error) *error = std::move(why);
         return std::nullopt;
@@ -1241,7 +1261,7 @@ std::optional<std::vector<AddonFile>> unpack_addon(const fs::path& data_dir, con
     if (m.kind == AddonKind::Tool) return unpack_tool(data_dir, m, zip, platform, error);
     if (m.kind == AddonKind::Upscaler) return unpack_upscaler(data_dir, m, zip, platform, error);
     if (m.kind == AddonKind::Ui) return unpack_ui(data_dir, m, zip, error);
-    if (m.kind == AddonKind::Hosted) return unpack_hosted(data_dir, m, zip, platform, error);
+    if (m.kind == AddonKind::Hosted) return unpack_hosted(data_dir, m, zip, platform, error, staged);
     const bool script = m.kind == AddonKind::Script;
     const std::string top = std::string(script ? "scripts/" : "plugins/") + m.name + "/";
     const std::string_view lib_ext = plugin_extension(platform);

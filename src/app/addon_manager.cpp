@@ -443,12 +443,20 @@ bool AddonManager::next_dependency_card() {
         card = std::move(dependency_cards_.front());
         dependency_cards_.pop_front();
     }
-    inspect_card(std::move(card.link), std::move(card.expect), std::move(card.needed_by), card.for_server);
+    inspect_card(std::move(card.link), std::move(card.expect), std::move(card.needed_by), card.for_server,
+                 card.after_host);
     return true;
 }
 
+std::vector<InstalledAddon> AddonManager::staged_addons() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<InstalledAddon> out = installing_;
+    for (const Staged& s : staged_) out.push_back(s.addon);
+    return out;
+}
+
 void AddonManager::inspect_card(std::string link, std::optional<AddonExpect> expect, std::string needed_by,
-                                bool for_server) {
+                                bool for_server, bool after_host) {
     {
         Changing lock(*this);
         status_.inspecting = true;
@@ -459,13 +467,16 @@ void AddonManager::inspect_card(std::string link, std::optional<AddonExpect> exp
         status_.message_error = false;
         ++status_.message_serial;
     }
-    post([this, link = std::move(link), expect = std::move(expect), needed_by = std::move(needed_by), for_server] {
+    post([this, link = std::move(link), expect = std::move(expect), needed_by = std::move(needed_by), for_server,
+          after_host] {
         std::string error;
         AddonOffer offer;
         offer.link = link;
         offer.suggested = expect.has_value();
+        offer.expect = expect;
         offer.needed_by = needed_by;
         offer.for_server = for_server;
+        offer.after_host = after_host;
         auto source = parse_addon_link(link, &error);
         std::optional<std::pair<AddonManifest, std::string>> got;
         if (source) {
@@ -516,8 +527,28 @@ void AddonManager::inspect_card(std::string link, std::optional<AddonExpect> exp
             offer.blocked = addon_name_taken(env_.data_dir, installed, m.kind, m.name);
         }
         // A hosted add-on goes in its host's folder: the host is installed first, at a version that offers the slot.
-        if (offer.blocked.empty()) offer.blocked = hosted_addon_problem(env_.data_dir, installed, m);
+        // The host as it will be: one downloaded and not yet installed counts (its card came first in this chain).
+        const auto hosts = addons_with_staged(installed, staged_addons());
+        if (offer.blocked.empty()) offer.blocked = hosted_addon_problem(env_.data_dir, hosts, m);
         offer.needs = offer_needs(m);
+        // What the host's own card can mend, when that card can be had and was not offered in this chain: offered
+        // first, then this card again. Once offered, what is still wrong is said, so the chain cannot go round.
+        if (const std::string host_why = hosted_host_problem(hosts, m); !host_why.empty() && offer.blocked == host_why) {
+            bool offered = false;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                offered = dependency_offered_.contains(lower(m.host->name));
+            }
+            for (AddonOfferNeed& need : offer.needs) {
+                if (offered || !iequal(need.dependency.name, m.host->name) || need.link.empty()) continue;
+                need.text = "Runs inside " + m.host->name + ": its card comes first, " +
+                            (need.expect ? std::string("from Hailstone's add-on index") : "from " + need.link) +
+                            ", then this one again.";
+                offer.host_first = need;
+                offer.blocked.clear();
+                break;
+            }
+        }
         Changing lock(*this);
         status_.inspecting = false;
         status_.offer = std::move(offer);
@@ -688,7 +719,7 @@ void AddonManager::cancel_offer() {
     bool chain = false;
     {
         Changing lock(*this);
-        chain = status_.offer && !status_.offer->needed_by.empty();
+        chain = status_.offer && (!status_.offer->needed_by.empty() || status_.offer->after_host);
         status_.offer.reset();
         if (!chain) {
             dependency_cards_.clear();
@@ -746,7 +777,7 @@ std::optional<AddonManager::Staged> AddonManager::download(const AddonManifest& 
             return std::nullopt;
         }
     }
-    auto files = unpack_addon(env_.data_dir, m, file, env_.platform, error);
+    auto files = unpack_addon(env_.data_dir, m, file, env_.platform, error, staged_addons());
     if (!files) return std::nullopt;
     InstalledAddon a;
     a.name = m.name;
@@ -790,6 +821,25 @@ void AddonManager::install_offer(bool older_ok) {
         status_.offer.reset();
     }
     if (!offer || !offer->blocked.empty()) return;
+    // Its host first: the host's card, then this one again, looked at afresh once the host is downloaded. Nothing of
+    // this one is downloaded now.
+    if (offer->host_first) {
+        {
+            Changing lock(*this);
+            if (offer->needed_by.empty() && !offer->after_host) {
+                dependency_cards_.clear();
+                dependency_offered_.clear();
+                dependency_errors_.clear();
+            }
+            const AddonOfferNeed& host = *offer->host_first;
+            dependency_offered_.insert(lower(host.dependency.name));
+            dependency_cards_.push_front(
+                {offer->needed_by, offer->manifest.name, offer->link, offer->expect, offer->for_server, true});
+            dependency_cards_.push_front({offer->manifest.name, host.dependency.name, host.link, host.expect});
+        }
+        next_dependency_card();
+        return;
+    }
     const AddonManifest& m = offer->manifest;
     // Its row at once, as it downloads.
     AddonStatus s;
@@ -828,7 +878,7 @@ void AddonManager::install_offer(bool older_ok) {
     // own card begins afresh, and each name is offered once in it.
     {
         Changing lock(*this);
-        if (offer->needed_by.empty()) {
+        if (offer->needed_by.empty() && !offer->after_host) {
             dependency_cards_.clear();
             dependency_offered_.clear();
             dependency_errors_.clear();
@@ -1213,6 +1263,11 @@ std::vector<std::string> AddonManager::install_ready() {
     {
         Changing lock(*this);
         staged.swap(staged_);
+        // A host before what it hosts: a hosted add-on downloaded after its host's card goes into its folder.
+        std::stable_partition(staged.begin(), staged.end(),
+                              [](const Staged& s) { return s.addon.kind != AddonKind::Hosted; });
+        // Still a host for a card looked at meanwhile, until installed.txt has it.
+        for (const Staged& s : staged) installing_.push_back(s.addon);
     }
     std::vector<std::string> done;
     for (auto& st : staged) {
@@ -1275,7 +1330,10 @@ std::vector<std::string> AddonManager::install_ready() {
         }
         ++status_.message_serial;
         if (AddonStatus* r = row(st.addon.name)) *r = s;
+        std::erase_if(installing_, [&](const InstalledAddon& a) { return iequal(a.name, st.addon.name); });
     }
+    Changing lock(*this);
+    installing_.clear(); // (and those passed over: removed, or auto-update switched off)
     return done;
 }
 

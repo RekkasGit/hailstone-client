@@ -1515,7 +1515,8 @@ function offerSection(a, x0, y, x1, w, back)
     y = lines(o.blocked, x0, y, x1, true)
     P.at(x0, y)
     local bw = (w - 2 * gap) / 3
-    local label = o.older and "Install the older version"
+    local label = o.hostFirst ~= "" and ("Install " .. o.hostFirst .. " first")
+      or o.older and "Install the older version"
       or (o.installedVersion == "" and "Install" or "Install this version")
     if P.button(F, "##addoninstall", label, bw, px(64),
           { primary = o.blocked == "", disabled = o.blocked ~= "" }) then

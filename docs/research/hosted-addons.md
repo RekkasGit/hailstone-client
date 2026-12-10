@@ -3,7 +3,7 @@
 Status: the install side is implemented (docs/addons.md "Hosted add-ons" is the behaviour): the manifest records,
 the managed-assembly check, the unpack, install, update and removal rules, the card's host check and warning, and
 `tools/make_addon.py`, and the SDK's `hosted_addon_status` / `hosted_addon_running` with the Enabled switch
-(Running, below; HSMono asks before each load). Not done: the card offering the host first. HSMono loads scripts from `apps/<name>/` and keeps their per-character copies in
+(Running, below; HSMono asks before each load), and the card offering the host first. HSMono loads scripts from `apps/<name>/` and keeps their per-character copies in
 `characters/<character>/`, and E3Next finds its `libs/` beside its originals. The first user is E3Next on HSMono.
 
 A hosted add-on is an add-on that runs inside another add-on, its host, and is installed into a folder the host

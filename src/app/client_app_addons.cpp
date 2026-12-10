@@ -411,6 +411,7 @@ void ClientApp::update_addons() {
         for (const auto& need : o.needs) ov.needs.push_back(need.text);
         ov.needed_by = o.needed_by;
         ov.needed_by_server = o.for_server;
+        if (o.host_first) ov.host_first = o.host_first->dependency.name;
         v.offer = std::move(ov);
     }
 

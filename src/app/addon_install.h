@@ -158,15 +158,23 @@ std::string addon_name_taken(const std::filesystem::path& data_dir, const std::v
 // installed by the manager, does not offer its slot, or a folder of its name is in the slot already.
 std::string hosted_addon_problem(const std::filesystem::path& data_dir, const std::vector<InstalledAddon>& addons,
                                  const AddonManifest& manifest);
+// Only the part of that its host's own card can mend ("" none): the host is not installed by the manager, is older than
+// the `host` record names, or does not offer the slot.
+std::string hosted_host_problem(const std::vector<InstalledAddon>& addons, const AddonManifest& manifest);
+// `installed` with `staged` (downloaded and checked, installed at the login screen) in place of the records of their
+// names: what a hosted add-on's host will be once they are installed.
+std::vector<InstalledAddon> addons_with_staged(std::vector<InstalledAddon> installed,
+                                               const std::vector<InstalledAddon>& staged);
 
 // Whether `folder` (relative to the data folder, "plugins/x") is an installed add-on's.
 bool addon_owns_folder(const std::filesystem::path& data_dir, std::string_view folder);
 
 // Checks the package zip at `zip` for `manifest` on `platform` (update_platform()'s name) and unpacks it into
-// addons/new/<name>/. The files it holds, or nullopt with *error why the whole package is refused.
+// addons/new/<name>/. The files it holds, or nullopt with *error why the whole package is refused. `staged`: add-ons
+// downloaded and not yet installed; a hosted add-on's host may be one of them (installed before it).
 std::optional<std::vector<AddonFile>> unpack_addon(const std::filesystem::path& data_dir, const AddonManifest& manifest,
                                                    const std::filesystem::path& zip, std::string_view platform,
-                                                   std::string* error);
+                                                   std::string* error, const std::vector<InstalledAddon>& staged = {});
 
 // Whether `text` compiles as a Lua chunk (text only, not run); *error the compiler's message when it does not.
 bool lua_compiles(std::string_view text, std::string_view chunk_name, std::string* error);

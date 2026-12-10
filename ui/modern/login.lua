@@ -1637,7 +1637,8 @@ function offerCard(o, s, bh)
   if o.blocked ~= "" then ui.TextColored(C.danger[1], C.danger[2], C.danger[3], 1, o.blocked) end
   ui.PopTextWrapPos()
   ui.Dummy(0, 2 * s)
-  local label = o.older and "Install the older version" or (o.installedVersion == "" and "Install" or "Install this version")
+  local label = o.hostFirst ~= "" and ("Install " .. o.hostFirst .. " first")
+    or o.older and "Install the older version" or (o.installedVersion == "" and "Install" or "Install this version")
   if P.Primary(label, 0, bh, o.blocked == "") then
     API.pregame.LoginDo("addonInstall", o.older and "older" or nil)
     addonTab = "mine" -- (where it shows up, with its progress)

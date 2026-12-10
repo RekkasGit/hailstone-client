@@ -207,11 +207,15 @@ itself. The first host is HSMono, which runs .NET scripts such as E3Next from `p
   host is a `requires` too, listed first ("Dependencies"). Its `caps` are `none`: it has its host's.
 - **It installs into its host's folder,** `plugins/<host>/<slot>/<name>/`, with its own record in `installed.txt`
   (its host and slot) and its own row in My add-ons.
-- **The host comes first.** The install card refuses a hosted add-on until its host is installed by the manager, at
-  the version its `host` record names or later, and offers the slot: "e3 runs inside hsmono: install hsmono from
-  Add-ons first". (The card does not yet offer the host on its own: the player installs it from its link or the store,
-  then the hosted add-on.) A folder of its name in the slot that no add-on put there blocks it, as a hand-installed
-  plugin's does.
+- **The host comes first.** A hosted add-on goes in only once its host is installed by the manager (or downloaded
+  and waiting to be installed), at the version its `host` record names or later, and offers the slot. When it is not,
+  and the host's card can be had (the add-on index, else the `host` record's source), the card's button is
+  **Install hsmono first** and its line for the host says so: the host's own card comes up, on its own yes, and then
+  the hosted add-on's card again, looked at afresh. Both are installed together, the host first.
+  - The host is offered once in a chain. Declined or still not right (a version that does not offer the slot), the
+    hosted add-on's card says why: "e3 runs inside hsmono: install hsmono from Add-ons first".
+  - A host the card cannot find is not offered: the card says the same.
+  - A folder of its name in the slot that no add-on put there blocks it, as a hand-installed plugin's does.
 - **It stays where it is.** An update that names another host or slot is refused (remove it, then install again).
 - **The host's updates leave it alone.** They replace only the host's own files. One that no longer offers a slot a
   hosted add-on is in waits: "hsmono 2.0.0 no longer takes add-ons in apps, where e3 is: remove e3 first".
@@ -257,7 +261,6 @@ SDK's `hosted_addon_status` (docs/plugins.md, the compiled plugins' host functio
 
 **Not done yet:**
 
-- The install card does not offer the host first, in a chain, as it offers dependencies after an add-on.
 - An older Hailstone reads a `hosted` record of `installed.txt` as an add-on of an unknown kind: it installs, updates
   and removes nothing until the newer Hailstone is back or the add-on is removed (A record that cannot be read).
 
@@ -470,8 +473,8 @@ wants mapmarks owner/mapmarks          it can use mapmarks, and works without it
 - **The record:** the name; a version (SemVer, as `version`) when an older one will not do; a source
   (`owner/repo`, `owner/repo@tag`, `owner/repo#branch` or a GitHub link) only for an add-on the index does not list.
   At most 16 records (a hosted add-on's `host` among them), each name once, never the add-on's own. Only a script, a
-  plugin or a hosted add-on has them, and only a script or a plugin meets one: a tool, an upscaler or a UI pack
-  neither needs nor counts as another add-on, and a hosted add-on does not count yet (Hosted add-ons).
+  plugin or a hosted add-on has them, and only a script, a plugin or a hosted add-on its host has loaded (Hosted
+  add-ons) meets one: a tool, an upscaler or a UI pack neither needs nor counts as another add-on.
 - **Older clients** skip the records (unknown records are skipped), so they install the add-on without the others.
   An add-on that cannot work without them sets `min_client` to the first Hailstone that reads them, or checks at run
   time (below).
