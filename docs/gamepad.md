@@ -331,12 +331,23 @@ Find Items tile, the inventory's Advanced button): everything worn, carried, ban
   and Keep all shown. While a job runs, its progress and Stop.
 - `/finditem <text>` opens it searching for that, its filters cleared.
 
-**Spell gems and the spell book**: Y on a spell or a gem opens its Spell Info (`hs.UI.spells.Show`). RT in the book
-opens the spell sets (RT again goes back); A loads one and X edits it.
+**Spell gems and the spell book**: A on a spell takes it (sitting or mounted), then A on a gem memorizes it there.
+X on a gem forgets its spell; X on a spell picks it up to move in the book (the stock right click,
+`hs.UI.spells.BookSwap`), X on another slot (an empty one too) swaps the two, and X on the same one puts it back.
+Y on a spell or a gem opens its Spell Info (`hs.UI.spells.Show`). LB / RB turn the pages. RT opens the spell sets
+(RT again goes back); A loads one and X edits it. LT opens Find (LT again goes back).
+
+- Find lists the whole book. Filters along the top: Search (the on-screen keys; a name or category), Category (a list
+  of the categories and subcategories with their counts), Level (all, up to your level, above it), Kind (beneficial
+  or detrimental), Gems (memorized or not), Sort (level, name, category, mana, cast time, book order), Order and
+  Clear. The focused spell's details are at the right: its level, skill, category, mana, cast and recast time, range
+  and the game's spell display text (`hs.UI.spells.Details`; the right stick scrolls it).
+- In Find, A memorizes the spell into a gem picked from a list (an empty one, unless Drop Replaces a Memorized Spell is on;
+  `hs.UI.spells.BookMemorize`), X moves it in the book as on the pages, Y opens its Spell Info. B steps back.
 
 - The editor fills a set's twelve slots from the whole book, LB / RB its pages, without memorizing anything.
 - A on a spell then A on a slot, or A on an empty slot then the spell. X empties a slot, Y saves.
-- Testing: `test.book.view=sets|edit<n>|editnew`.
+- Testing: `test.book.view=sets|find|edit<n>|editnew`.
 
 **Buffs** (`buffs.lua`, the main menu's Buffs tile): the HUD's buff icons take no focus, so this window lists the
 effects with their names, time left, cure counters and hits left. LB / RB turn the pages:
