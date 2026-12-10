@@ -186,8 +186,10 @@ void type_keys(GamepadFixture& f, std::initializer_list<const char*> keys) {
     f.press_a();
 }
 
+// Focuses the button `id` (the nth of that id in a frame) and presses A on it; the navigation cursor is shown, as a
+// pad's earlier D-pad press would have shown it (ImGui takes the first A without it as showing it).
 void focus_a(GamepadFixture& f, const char* id, int nth = 1) {
-    f.run((std::string("focusId, focusNth = '") + id + "', " + std::to_string(nth)).c_str());
+    f.run((std::string("focusId, focusNth = '") + id + "', " + std::to_string(nth) + " ui.SetNavCursorVisible(true)").c_str());
     f.s->frames(3);
     f.press_a();
 }
@@ -353,5 +355,26 @@ hs.LuaSocial = function() return nil end
     CHECK(f.run("return SE.texts.SEW_NameInput") == "Assist");
     CHECK(f.run("return SE.texts.SEW_Line1Input") == "/attack on");
     CHECK(f.run("return SE.texts.SEW_Line2Input") == "");
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}
+
+TEST_CASE("UI packs (gamepad): the browser opens the page in your own browser") {
+    GamepadFixture f("ui_gamepad_browser_external_test");
+    f.run(R"lua(
+BR = { opened = nil }
+local shown = hs.WindowShown
+hs.WindowShown = function(w, ...) if w == "BrowserWnd" then return true end return shown(w, ...) end
+hs.WebAvailable = function() return true end
+hs.WebTabs = function() return { 1 } end
+hs.WebState = function() return { url = "https://example.org/", title = "Example", canBack = false,
+  canForward = false, loading = false, closed = false, why = "" } end
+hs.WebView = function() end
+hs.WebOpenExternal = function(url) BR.opened = url return true end
+)lua");
+    f.s->frames(250);
+    REQUIRE(ImGui::FindWindowByName("Web Browser") != nullptr);
+    CHECK(f.drawn_now("Open in your own browser") == "yes");
+    focus_a(f, "##webexternal");
+    CHECK(f.run("return BR.opened") == "https://example.org/");
     CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
 }

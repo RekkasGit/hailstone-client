@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Gamepad interface: the web browser has Open in your own browser.
 - Gamepad interface: the social editor suggests slash commands while a line is typed on the on-screen keys, moves lines up and down (X / Y) and has the Examples (More).
 - Gamepad interface: a server dialog with a voice has Replay (X), Mute (Y) and its volume (LB / RB).
 - Gamepad interface: the Guild window gains a roster search and sort, the Alt flag, public notes, the trophy tribute opt-out and Dump, an Information page (the guild channel with Join, the web page) and a Ranks page (members per rank, renaming, and each rank's permissions).
