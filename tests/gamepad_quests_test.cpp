@@ -196,6 +196,49 @@ end
     CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
 }
 
+TEST_CASE("Gamepad quests: Objectives HUD shows tracked achievements even with no tracked quests") {
+    PadPack p;
+    p.run(kForcedAndDrawn);
+    p.run(kTasks);
+    p.run(R"lua(
+hs.WindowShown = function() return false end
+achievementReads, achievementRevision = 0, "1"
+achievementRow = {
+  id = 7, name = "Explorer", catalog_token = "20", definition_index = 2, status = "Open",
+  done = 1, total = 2, objective_total = 2,
+  objectives = {{ text = "Explore the ruins", count = "1", goal = "4" }},
+}
+hs.AchievementTracked = function(ids, revision)
+  assert(#ids == 1 and ids[1] == 7, "expected only the pinned achievement ID")
+  achievementReads = achievementReads + 1
+  return achievementRevision, revision ~= achievementRevision and {achievementRow} or nil
+end
+)lua");
+    p.frames(2);
+    CHECK(p.run("return tostring(achievementReads)") == "0");
+    CHECK(ImGui::FindWindowByName("HUD Quest Tracker") == nullptr);
+    p.run("ui.SetSetting('achievements.tracked', '7'); drawn = {}");
+    p.frames(2);
+    const auto* tracker = ImGui::FindWindowByName("HUD Quest Tracker");
+    REQUIRE(tracker != nullptr);
+    CHECK(tracker->Active);
+    CHECK((tracker->Flags & ImGuiWindowFlags_NoInputs) == ImGuiWindowFlags_NoInputs);
+    CHECK(p.run(R"lua(return tostring(drawn.OBJECTIVES and drawn.ACHIEVEMENTS and not drawn.QUESTS
+        and drawn.Explorer and drawn['1/2'] and drawn['Explore the ruins'] and drawn['1/4']))lua") == "true");
+
+    p.run("ui.SetSetting('tasks.tracked.7', '1'); drawn = {}");
+    p.frames(2);
+    CHECK(p.run("return tostring(drawn.QUESTS and drawn.ACHIEVEMENTS and drawn['Rats in the Cellar'] and drawn.Explorer)") == "true");
+    p.run("achievementRevision = '2'; achievementRow.objectives[1].count = '3'; drawn = {}");
+    p.frames(2);
+    CHECK(p.run("return tostring(drawn['3/4'] and not drawn['1/4'])") == "true");
+
+    p.run("achievementRevision = '3'; achievementRow.status = 'Completed'; drawn = {}");
+    p.frames(2);
+    CHECK(p.run("return tostring(not drawn.Explorer and drawn['Rats in the Cellar'] and (ui.GetSetting('achievements.tracked') or '') == '')") == "true");
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}
+
 TEST_CASE("Gamepad quests: the Shared page adds, removes, promotes and invites through the stock buttons") {
     PadPack p;
     p.run(kForcedAndDrawn);
