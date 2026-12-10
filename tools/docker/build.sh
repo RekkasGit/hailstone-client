@@ -10,12 +10,17 @@
 #               hardening.md "Crash reports"): never part of dist/, so never in a download
 #   MSVC_DIR    msvc-wine's install (default ~/opt/msvc when it has bin/x64/cl, else .docker/msvc); with no install
 #               there, windows-x64 downloads one only when MSVC_ACCEPT_LICENSE=1
+#   BUILD_TARGETS  only these targets (space-separated), as an add-on's release builds its plugin (a plugin cloned into
+#               plugins/, its library in build-<platform>/hailstone/plugins/<name>/): no tests and no install then
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 usage="usage: tools/docker/build.sh linux-x64|linux-arm64|windows-x64|all [--no-test]"
 what=${1:?$usage}
 test=1
 if [ "${2:-}" = --no-test ]; then test=0; elif [ -n "${2:-}" ]; then echo "$usage"; exit 1; fi
+# Part of a build: the tests and the install need all of it.
+targets=${BUILD_TARGETS:-}
+if [ -n "$targets" ]; then test=0; fi
 
 SRC_DIR=$(pwd -P)
 GIT_COMMON_DIR=$(cd "$(git rev-parse --git-common-dir)" && pwd -P)
@@ -68,9 +73,10 @@ linux() { # <platform>
         exit 1
     fi
     dc build "$1"
-    dc run --rm --no-deps "$1" tools/docker/linux_build.sh "build-$1" ${cmake_args[@]+"${cmake_args[@]}"}
+    dc run --rm --no-deps -e BUILD_TARGETS="$targets" "$1" tools/docker/linux_build.sh "build-$1" \
+        ${cmake_args[@]+"${cmake_args[@]}"}
     if [ $test = 1 ]; then dc run --rm --no-deps -e EQ_GAME_DIR= "$1-test" "build-$1/hailstone_tests"; fi
-    install_tree "$1" "$1"
+    if [ -z "$targets" ]; then install_tree "$1" "$1"; fi
 }
 
 windows() {
@@ -85,7 +91,8 @@ windows() {
         mkdir -p "$MSVC_DIR"
         dc --profile setup run --rm --no-deps msvc-setup
     fi
-    dc run --rm --no-deps windows-x64 tools/docker/msvc_build.sh . build-windows-x64 ${cmake_args[@]+"${cmake_args[@]}"}
+    dc run --rm --no-deps -e BUILD_TARGETS="$targets" windows-x64 tools/docker/msvc_build.sh . build-windows-x64 \
+        ${cmake_args[@]+"${cmake_args[@]}"}
     if [ $test = 1 ]; then
         # Microsoft's runtime DLLs next to the tests: Wine's own msvcp140_atomic_wait lacks __std_calloc_crt and the
         # run crashes.
@@ -99,6 +106,7 @@ windows() {
             windows-x64 wine build-windows-x64/hailstone_tests.exe '-sfe=*browser_host_test*' \
             '-tce=*stalled?waiting?for?the?answer*,*allow_url?refuses?an?empty*'
     fi
+    if [ -n "$targets" ]; then return; fi
     install_tree windows-x64 windows-x64
     # The default Windows install also writes zlib's bin/, include/ and lib/ (docs/updater.md "Making a release").
     rm -rf dist/windows-x64/hailstone/bin dist/windows-x64/hailstone/include dist/windows-x64/hailstone/lib

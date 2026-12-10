@@ -300,7 +300,8 @@ def check(name, kind, files, platform, folder=None, bundles=()):
             sys.exit(f"{f} is native code, and --bundles {b[0]} takes none")
     files = [f for f in files if not bundle_of(bundles, f)]
     libs = [f for f in files if f.lower().endswith(lib)]
-    if libs != [f"{name}{lib}"] and libs != [f"lib{name}{lib}"]:
+    # In any case, as the client compares a plugin's library with its name (HSMono.dll for hsmono).
+    if [f.lower() for f in libs] not in ([f"{name}{lib}".lower()], [f"lib{name}{lib}".lower()]):
         sys.exit(f"{platform}: the package has exactly one library at its top, {name}{lib} (found {libs or 'none'})")
     for f in files:
         low = f.lower()

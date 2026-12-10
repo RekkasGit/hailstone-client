@@ -480,6 +480,11 @@ The Project Triune plugin is released that way (projecthailstone/hailstone-proje
 the Auto Combat script from their own repositories. Each has its own `tools/release.sh` that builds, packs, signs and
 uploads (this repository has none).
 
+A plugin cloned into `plugins/` is built for a release in the client's release containers, alone:
+`BUILD_TARGETS=<target> tools/docker/build.sh linux-x64 --no-test` (and `windows-x64`) builds only that target, and
+neither tests nor installs; its library is in `build-<platform>/hailstone/plugins/<name>/`. HSMono's `tools/release.sh`
+works this way. `make_addon.py` takes the library's name in any case (`HSMono.dll` for `hsmono`), as the client does.
+
 ## Dependencies
 
 A script or a plugin can name other add-ons in its manifest:

@@ -132,6 +132,13 @@ class BundleTests(unittest.TestCase):
             self.assertIn("hosts apps managed\n", manifest)
             self.assertIn("bundles runtime/mono managed,native\n", manifest)
 
+    def test_the_library_is_named_after_the_plugin_in_any_case(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            win = folder(tmp, "win", {"HSMono.dll": b"MZ plugin"})
+            result, _ = run(tmp, "--name", "hsmono", "--kind", "plugin", "--caps", "read", "--required-tlos", "none",
+                            "--suggested-tlos", "none", "--platform", f"windows-x64={win}")
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_what_a_bundled_folder_may_not_hold(self):
         cases = [
             ({"runtime/mono/mono.exe": b"MZ"}, "managed,native", "no programs"),
