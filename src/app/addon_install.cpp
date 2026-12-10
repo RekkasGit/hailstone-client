@@ -570,6 +570,10 @@ std::vector<mq::ManagedScript> managed_addon_scripts(const fs::path& data_dir) {
     return out;
 }
 
+bool addon_switchable(const InstalledAddon& addon) {
+    return (addon.kind == AddonKind::Script && addon.autoload) || addon.kind == AddonKind::Hosted;
+}
+
 bool set_addon_enabled(const fs::path& data_dir, std::string_view name, bool enabled) {
     const auto lock = lock_addons(data_dir);
     if (!lock) {
@@ -579,7 +583,7 @@ bool set_addon_enabled(const fs::path& data_dir, std::string_view name, bool ena
     auto registry = read_addon_registry(data_dir);
     if (!registry.writable()) return false;
     for (auto& addon : registry.addons) {
-        if (!iequal(addon.name, name) || addon.kind != AddonKind::Script || !addon.autoload) continue;
+        if (!iequal(addon.name, name) || !addon_switchable(addon)) continue;
         addon.enabled = enabled;
         return write_installed_addons(data_dir, registry.addons);
     }
@@ -1424,6 +1428,9 @@ bool apply_addon(const fs::path& data_dir, const InstalledAddon& addon, std::str
     for (const auto& f : addon.files) batch.emplace_back(src / rel(f.path), target / rel(f.path));
     if (!journal.moves(batch, &why)) return undo(why);
     InstalledAddon entry = addon;
+    // A hosted add-on starts enabled: its host loads it only when the player asks (/mono load), and the switch is there
+    // to stop that. An update keeps the player's switch.
+    if (entry.kind == AddonKind::Hosted) entry.enabled = !old || old->kind != AddonKind::Hosted || old->enabled;
     // An update keeps the player's auto-update switch as installed.txt has it now (they may have changed it while
     // the update downloaded).
     if (old) {
@@ -1433,7 +1440,7 @@ bool apply_addon(const fs::path& data_dir, const InstalledAddon& addon, std::str
         // Dropping a manifest flag must not turn a disabled addon into an ordinary autorun script.
         entry.autoload = entry.autoload || old->autoload;
         // An update cannot silently activate a formerly ordinary script or undo the player's disabled switch.
-        entry.enabled = entry.autoload && old->autoload && old->enabled;
+        if (entry.kind != AddonKind::Hosted) entry.enabled = entry.autoload && old->autoload && old->enabled;
     }
     std::erase_if(all, [&](const InstalledAddon& a) { return iequal(a.name, addon.name); });
     all.push_back(std::move(entry));

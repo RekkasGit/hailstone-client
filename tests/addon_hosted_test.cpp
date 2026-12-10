@@ -7,6 +7,7 @@
 #include <span>
 
 #include "addon_test_util.h"
+#include "app/addon_hosted.h"
 #include "app/addon_install.h"
 #include "core/addon_manifest.h"
 #include "core/binary_header.h"
@@ -334,4 +335,117 @@ TEST_CASE("addon_hosted: why one cannot go in its host now") {
     CHECK(hosted_addon_problem(dir.path(), {}, m).find("install hsmono") != std::string::npos);
     CHECK(addon_name_taken(dir.path(), installed, AddonKind::Hosted, "hsmono").find("installed already") !=
           std::string::npos);
+}
+
+TEST_CASE("addon_hosted: one installed starts enabled, keeps the player's switch, and has one") {
+    if (this_platform().empty()) return;
+    test::ScratchDir dir("addon_hosted_enabled");
+    std::string why;
+    install_host(dir.path(), {"apps managed"});
+    const AddonManifest m = hosted();
+    auto files = unpack(dir.path(), m, {{"E3.dll", managed_assembly()}}, &why);
+    REQUIRE_MESSAGE(files, why);
+    REQUIRE_MESSAGE(apply_addon(dir.path(), record(m, *files), &why), why);
+    const InstalledAddon* e3 = find_addon(read_installed_addons(dir.path()), "e3");
+    REQUIRE(e3);
+    CHECK(e3->enabled);
+    CHECK(addon_switchable(*e3));
+    CHECK_FALSE(addon_switchable(*find_addon(read_installed_addons(dir.path()), "hsmono")));
+
+    REQUIRE(set_addon_enabled(dir.path(), "E3", false));
+    CHECK_FALSE(find_addon(read_installed_addons(dir.path()), "e3")->enabled);
+    // An update keeps it off.
+    auto again = unpack(dir.path(), m, {{"E3.dll", managed_assembly()}}, &why);
+    REQUIRE_MESSAGE(again, why);
+    InstalledAddon update = record(m, *again);
+    update.version = "1.1.0";
+    REQUIRE_MESSAGE(apply_addon(dir.path(), update, &why), why);
+    CHECK_FALSE(find_addon(read_installed_addons(dir.path()), "e3")->enabled);
+    // The host's switch is not a hosted add-on's.
+    CHECK_FALSE(set_addon_enabled(dir.path(), "hsmono", false));
+}
+
+namespace {
+InstalledAddon hosted_record(const std::string& name, const std::string& host, bool enabled = true) {
+    InstalledAddon a;
+    a.name = name;
+    a.kind = AddonKind::Hosted;
+    a.source = "owner/" + name;
+    a.host = host;
+    a.slot = "apps";
+    a.enabled = enabled;
+    return a;
+}
+} // namespace
+
+TEST_CASE("addon_hosted: what a host may load, and what it says it runs") {
+    AddonRegistry reg;
+    reg.addons.push_back(hosted_record("e3", "hsmono"));
+    reg.addons.push_back(hosted_record("off", "hsmono", false));
+    reg.addons.push_back(hosted_record("other", "otherhost"));
+    InstalledAddon plugin;
+    plugin.name = "buffcore";
+    plugin.kind = AddonKind::Plugin;
+    reg.addons.push_back(plugin);
+    reg.unreadable.push_back({"broken", std::nullopt});
+    reg.unreadable.push_back({"brokenscript", AddonKind::Script});
+    HostedAddons h;
+    h.set_installed(reg);
+
+    std::string why;
+    HostedAddons::Checks checks;
+    CHECK(h.status("HSMono", "APPS", "E3", checks, why) == HostedState::MayLoad); // any case
+    CHECK(why.empty());
+    // Not the manager's there: a copy put in by hand, for the host to decide.
+    CHECK(h.status("hsmono", "apps", "byhand", checks, why) == HostedState::NotManaged);
+    CHECK(h.status("hsmono", "apps", "other", checks, why) == HostedState::NotManaged);  // another host's
+    CHECK(h.status("hsmono", "macros", "e3", checks, why) == HostedState::NotManaged);  // another slot
+    CHECK(h.status("hsmono", "apps", "buffcore", checks, why) == HostedState::NotManaged); // another kind
+    CHECK(h.status("hsmono", "apps", "brokenscript", checks, why) == HostedState::NotManaged);
+    // Its record does not read: not loaded until it does.
+    CHECK(h.status("hsmono", "apps", "broken", checks, why) == HostedState::MustNotLoad);
+    CHECK(why == "its record in installed.txt does not read");
+    CHECK(h.status("hsmono", "apps", "off", checks, why) == HostedState::MustNotLoad);
+    CHECK(why == "it is switched off in Add-ons");
+
+    checks.server_allows = [](std::string_view source) { return source != "owner/e3"; };
+    CHECK(h.status("hsmono", "apps", "e3", checks, why) == HostedState::MustNotLoad);
+    CHECK(why == "this server blocks it");
+    checks.server_allows = nullptr;
+    checks.unmet = [](std::string_view name) {
+        return name == "e3" ? std::string("needs buffcore, which is not running") : std::string();
+    };
+    CHECK(h.status("hsmono", "apps", "e3", checks, why) == HostedState::MustNotLoad);
+    CHECK(why == "it needs buffcore, which is not running");
+
+    // Running, while its host is loaded.
+    bool host_loaded = true;
+    const auto loaded = [&](std::string_view host) { return host_loaded && host == "hsmono"; };
+    CHECK_FALSE(h.running("e3", loaded));
+    CHECK(h.set_running("hsmono", "apps", "e3", true));
+    CHECK(h.running("E3", loaded));
+    host_loaded = false;
+    CHECK_FALSE(h.running("e3", loaded));
+    CHECK(h.reported("e3"));
+    host_loaded = true;
+    CHECK(h.set_running("hsmono", "apps", "e3", false));
+    CHECK_FALSE(h.running("e3", loaded));
+    // A hand copy may count as running; one the manager installed elsewhere, or as another kind, may not.
+    CHECK(h.set_running("hsmono", "apps", "byhand", true));
+    CHECK(h.running("byhand", loaded));
+    CHECK_FALSE(h.set_running("hsmono", "apps", "other", true));
+    CHECK_FALSE(h.set_running("hsmono", "macros", "e3", true));
+    CHECK_FALSE(h.set_running("hsmono", "apps", "buffcore", true));
+    CHECK_FALSE(h.set_running("hsmono", "apps", "broken", true));
+    // Two hosts cannot both run one name.
+    CHECK_FALSE(h.set_running("otherhost", "apps", "byhand", true));
+    // The host went: nothing it reported runs.
+    h.host_gone("HSMONO");
+    CHECK_FALSE(h.reported("byhand"));
+
+    // installed.txt moves it to another host: the old host's report is dropped.
+    CHECK(h.set_running("hsmono", "apps", "e3", true));
+    reg.addons[0].host = "otherhost";
+    h.set_installed(reg);
+    CHECK_FALSE(h.reported("e3"));
 }

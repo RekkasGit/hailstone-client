@@ -400,6 +400,7 @@ add_library(hailstone_engine STATIC
   src/app/updater.cpp
   src/app/update_install.cpp
   src/app/addon_dependency_gate.cpp
+  src/app/addon_hosted.cpp
   src/app/addon_install.cpp
   src/app/addon_manager.cpp
   src/app/addon_suggest.cpp

@@ -624,7 +624,7 @@ LoginAction addons_window(AddonsView& a, bool busy, bool* open, bool review_pend
             const bool removal = !r.removal_reason.empty();
             const bool pending_removal = removal && !r.removal_kept;
             const std::string label = r.name + (r.version.empty() ? "" : " " + r.version) + "  (" +
-                                      (r.managed ? std::string("add-on") : r.kind) + ")" +
+                                      (r.managed && r.kind != "hosted" ? std::string("add-on") : r.kind) + ")" +
                                       (pending_removal ? "   Removal requested" : "");
             const ImGuiTreeNodeFlags row_flags = pending_removal ? ImGuiTreeNodeFlags_DefaultOpen : 0;
             const bool expanded = ImGui::TreeNodeEx("##row", row_flags, "%s", label.c_str());
@@ -662,7 +662,9 @@ LoginAction addons_window(AddonsView& a, bool busy, bool* open, bool review_pend
                             action = LoginAction::AddonEnabled;
                         }
                         ImGui::EndDisabled();
-                        ImGui::TextDisabled("Starts automatically when this server allows it.");
+                        ImGui::TextDisabled("%s", r.kind == "hosted"
+                                                      ? "Its plugin may load it when this server allows it."
+                                                      : "Starts automatically when this server allows it.");
                     }
                     bool on = r.auto_update;
                     if (ImGui::Checkbox("Update by itself", &on)) {

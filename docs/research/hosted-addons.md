@@ -2,8 +2,8 @@
 
 Status: the install side is implemented (docs/addons.md "Hosted add-ons" is the behaviour): the manifest records,
 the managed-assembly check, the unpack, install, update and removal rules, the card's host check and warning, and
-`tools/make_addon.py`. Not done: the SDK's `hosted_addon_status` / `hosted_addon_running` (Running, below) and the card
-offering the host first. HSMono loads scripts from `apps/<name>/` and keeps their per-character copies in
+`tools/make_addon.py`, and the SDK's `hosted_addon_status` / `hosted_addon_running` with the Enabled switch
+(Running, below; HSMono asks before each load). Not done: the card offering the host first. HSMono loads scripts from `apps/<name>/` and keeps their per-character copies in
 `characters/<character>/`, and E3Next finds its `libs/` beside its originals. The first user is E3Next on HSMono.
 
 A hosted add-on is an add-on that runs inside another add-on, its host, and is installed into a folder the host
@@ -133,8 +133,11 @@ int (*hosted_addon_status)(void* host, const char* slot, const char* name, char*
 void (*hosted_addon_running)(void* host, const char* slot, const char* name, int running);
 ```
 
-- `app/addon_dependency_gate` adds hosted add-ons to its `Running` set from `hosted_addon_running`. When the host
-  unloads (or stops), every hosted add-on it reported is no longer running.
+- `app/addon_hosted` keeps what each host reported through `hosted_addon_running`, and Automation counts it as
+  running while that host is loaded. When the host unloads, every hosted add-on it reported is no longer running.
+  `app/addon_dependency_gate` takes hosted records for their `requires` and version, and answers the host's question
+  without putting it among the waiting (`unmet_now`): the host asks again at each load.
+- A hosted add-on whose dependency stops while it runs cannot be stopped by the client: it says so once.
 - **Enabled** in My add-ons applies to a hosted add-on, and `hosted_addon_status` honours it.
 - A hand-installed copy (status 0) loads as it does today, so a developer's build folder keeps working.
 

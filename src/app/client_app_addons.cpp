@@ -548,7 +548,7 @@ void ClientApp::update_addons() {
         if (s.installed) r.note += dependency_note(a);
         if (r.note.starts_with(' ')) r.note.erase(0, 1);
         r.auto_update = a.auto_update;
-        r.managed = a.kind == AddonKind::Script && a.autoload;
+        r.managed = addon_switchable(a);
         r.enabled = r.managed && a.enabled;
         r.signed_ = a.key.has_value();
         r.can_update = addons_ != nullptr && s.installed &&
@@ -607,7 +607,7 @@ void ClientApp::update_addons() {
             r.note += dependency_note(a);
             if (r.note.starts_with(' ')) r.note.erase(0, 1);
             r.auto_update = a.auto_update;
-            r.managed = a.kind == AddonKind::Script && a.autoload;
+            r.managed = addon_switchable(a);
             r.enabled = r.managed && a.enabled;
             r.signed_ = a.key.has_value();
             r.can_remove = true;

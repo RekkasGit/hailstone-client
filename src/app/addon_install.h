@@ -121,6 +121,9 @@ std::vector<InstalledAddon> read_installed_addons(const std::filesystem::path& d
 // Managed activation records, including disabled/modified ones so they cannot fall back to manual autorun.
 std::vector<mq::ManagedScript> managed_addon_scripts(const std::filesystem::path& data_dir);
 bool set_addon_enabled(const std::filesystem::path& data_dir, std::string_view name, bool enabled);
+// Whether My add-ons has an Enabled switch for it: a managed Lua add-on (autoload), or a hosted add-on, whose host asks
+// before it loads one (app/addon_hosted.h).
+bool addon_switchable(const InstalledAddon& addon);
 // The add-on's auto-update switch, read and written back in one hold of lock_addons (no other process's change to
 // installed.txt in between is lost). False when it cannot be written.
 bool set_addon_auto_update(const std::filesystem::path& data_dir, std::string_view name, bool on);

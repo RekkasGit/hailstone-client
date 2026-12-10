@@ -219,8 +219,7 @@ itself. The first host is HSMono, which runs .NET scripts such as E3Next from `p
   there stay, as for every kind: what the host writes in the folder (HSMono's per-character copies), logs.
 - **Trust.** Its code runs inside its host, with the host's ceiling (the server's `player_caps` and what the host
   declared). The card says so and carries a warning like a plugin's: its code can do anything on the computer the
-  host can. A server's opted-in add-on policy requires or blocks it by its repository, as any add-on; the policy's
-  block is not enforced on it yet, since its host loads it without asking the client (see below).
+  host can. A server's opted-in add-on policy requires or blocks it by its repository, as any add-on (Running, below).
 - **Servers** never send hosted add-ons: what a server may send into a plugin's folder refuses `.dll` files below it.
 
 **What its package holds** (What is checked, below):
@@ -240,11 +239,24 @@ client neither reserves nor checks it.
 platforms (native libraries too), or both: its platform's is taken before `any`. E3Next has a `windows-x64` package
 with `libs/64bit/sqlite3.dll` and an `any` package for the rest, where Mono uses the system's `libsqlite3`.
 
+**Running.** The client never loads a hosted add-on: its host does (`/mono load e3`). The host asks first, with the
+SDK's `hosted_addon_status` (docs/plugins.md, the compiled plugins' host functions), and says when it loaded or unloaded one, with
+`hosted_addon_running` (`app/addon_hosted.*`).
+
+- **Enabled.** Its row in My add-ons has an Enabled switch, on when it is installed; an update keeps the player's
+  choice. Off, the host is told not to load it: "e3 is not loaded: it is switched off in Add-ons".
+- **Not loaded either** when the server's opted-in add-on policy blocks its repository, when an add-on it `requires`
+  does not run (its host does: it is loaded and asking), or when its record in `installed.txt` does not read.
+- **A copy put in by hand** (no record, or one for another host or slot) is the host's to decide, as before.
+- **Counts as running.** While its host has it loaded, it counts as running for another add-on's `requires` and for
+  `addon_version` / `mq.addon`, with its installed version. When the host unloads, nothing it reported runs.
+- **When a dependency stops** while it runs, the client cannot stop it: it says once that it should stop, and to
+  unload it in its host. Nothing asks the host to.
+- **The host asks at each load.** A switch turned off, or a server's block that arrives at a zone-in, stops the next
+  load, not one that runs.
+
 **Not done yet:**
 
-- The host does not ask the client before it loads one, so My add-ons has no Enabled switch for it, a server's block
-  of its repository does not stop it, and it does not count as running for another add-on's `requires`.
-  A later SDK addition (`hosted_addon_status`, `hosted_addon_running`; docs/research/hosted-addons.md) would.
 - The install card does not offer the host first, in a chain, as it offers dependencies after an add-on.
 - An older Hailstone reads a `hosted` record of `installed.txt` as an add-on of an unknown kind: it installs, updates
   and removes nothing until the newer Hailstone is back or the add-on is removed (A record that cannot be read).
@@ -753,6 +765,7 @@ login screen first appears. In the Modern pack `test.addontab=store` (or `mine`)
 | `core/addon_manifest.*` | the manifest |
 | `core/addon_dependency.*` | `requires` and `wants`: the records, and what is unmet against what is installed |
 | `app/addon_dependency_gate.*` | while the client runs: what waits for a dependency, what stops with one, `mq.addon` / `addon_version` |
+| `app/addon_hosted.*` | while the client runs: whether a host may load a hosted add-on (`hosted_addon_status`), and which it says run (`hosted_addon_running`) |
 | `core/addon_source.*` | GitHub links, the manifest's addresses, the hosts a download may end on |
 | `core/binary_header.*` | a library's or a program's format and architecture, and whether it is a .NET assembly of IL alone |
 | `core/addon_index.*` | the add-on index and which of its add-ons a login's worlds are for |

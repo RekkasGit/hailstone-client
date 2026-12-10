@@ -1653,7 +1653,7 @@ local function addonRow(a, r, s, busy)
   ui.PushID(r.group .. ":" .. r.name)
   local removal = r.removalReason ~= ""
   local pendingRemoval = removal and not r.removalKept
-  local label = r.name .. (r.version ~= "" and (" " .. r.version) or "") .. "  \194\183  " .. (r.managed and "add-on" or r.kind)
+  local label = r.name .. (r.version ~= "" and (" " .. r.version) or "") .. "  \194\183  " .. ((r.managed and r.kind ~= "hosted") and "add-on" or r.kind)
   if pendingRemoval then label = label .. "  \194\183  Removal requested"
   elseif r.state ~= "" and r.state ~= "uptodate" and r.state ~= "idle" then label = label .. "  \194\183  " .. r.state end
   local expanded = ui.TreeNode(label .. "###row", pendingRemoval and ui.TreeNodeFlags.DefaultOpen or 0)
@@ -1696,7 +1696,8 @@ local function addonRow(a, r, s, busy)
         local enabled, changedEnabled = ui.Checkbox("Enabled", r.enabled)
         if changedEnabled then API.pregame.LoginDo("addonEnabled", r.name, enabled) end
         ui.EndDisabled()
-        ui.TextDisabled("Starts automatically when this server allows it.")
+        ui.TextDisabled(r.kind == "hosted" and "Its plugin may load it when this server allows it."
+          or "Starts automatically when this server allows it.")
       end
       local v, changed = ui.Checkbox("Update by itself", r.autoUpdate)
       if changed then API.pregame.LoginDo("addonAuto", r.name, v) end
