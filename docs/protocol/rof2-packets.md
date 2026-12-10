@@ -1764,7 +1764,7 @@ The record holds 10 pairs; this client skips any further ones (stance count kept
 1. MercenaryDataResponse: no types gives "You do not meet the requirements to purchase any mercenaries." (with a liaison open) and hides the merchant window. A leftover length logs "ERROR: Corrupt MSG_MERCENARIES.". Event 0xd fills the window. Type lists and stance pairs stop where the bytes do.
 2. MercenaryTimer: EQEmu puts the entity id at +0, so an id with low byte 0 reads as none. A data update request goes out when the flag goes 0 → set, or an active state meets a packet state other than 5. A set flag, a clear packet flag and state 5 dismiss locally.
 
-Not built: the ownership transfer offer and its answer (0x5df8 from the server, 0x4333) and the upgrade prompt (0x69ca, 0x6e9f).
+Ownership transfer: the server's offer (0x5df8, 28 B: sender, recipient, cost, alternate currency, 8 B, result) asks the recipient, whose answer goes back as 0x4333 with the result at +0x18 (0 accepted, 1 declined). The server's 0x4333 is the outcome: `Merc_HandleTransferResult` @0x565560 prints result 0..8 in colour 15, naming the recipient (+4): transferred, denied, not in your group, already at the maximum, transfer pending, requirements not met, membership level, both must be in fast regeneration mode, cannot transfer. The upgrade prompt is 0x69ca, answered with 0x6e9f.
 
 ### Real estate: housing, guild halls, placed objects (`net/real_estate_packets.h`, `GameConnection` in `net/game_connection_real_estate.cpp`, state in `game/real_estate.{h,cpp}`)
 
