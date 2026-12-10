@@ -378,3 +378,113 @@ hs.WebOpenExternal = function(url) BR.opened = url return true end
     CHECK(f.run("return BR.opened") == "https://example.org/");
     CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
 }
+
+// A stock list window stub: `win` shown, its lists' rows from LISTS[list] (texts tables), list clicks recorded.
+constexpr const char* kListStub = R"lua(
+LISTS, LCLICKS, SHOWN = {}, {}, {}
+local shown, info, row, lclick = hs.WindowShown, hs.ListInfo, hs.ListRow, hs.ListClick
+hs.WindowShown = function(w, ...) if SHOWN[w] then return true end return shown(w, ...) end
+hs.ListInfo = function(w, l, ...)
+  if not SHOWN[w] then return info(w, l, ...) end
+  return #(LISTS[l] or {}), 6, -1
+end
+hs.ListRow = function(w, l, r, ...)
+  if not SHOWN[w] then return row(w, l, r, ...) end
+  return (LISTS[l] or {})[r + 1]
+end
+hs.ListClick = function(w, l, r, b, ...)
+  if not SHOWN[w] then return lclick(w, l, r, b, ...) end
+  LCLICKS[#LCLICKS + 1] = l .. ":" .. r .. ":" .. b
+  return true
+end
+function lclicked(c) for _, x in ipairs(LCLICKS) do if x == c then return 'yes' end end return 'no' end
+)lua";
+
+TEST_CASE("UI packs (gamepad): mail, friends and Lua scripts search on the keys") {
+    GamepadFixture f("ui_gamepad_list_searches_test");
+    f.run(kListStub);
+    f.run(R"lua(
+SHOWN.MailWindow = true
+LISTS.InboxList = { { "Aldric", "Raid tonight", "1/1" }, { "Brenna", "Selling ore", "1/2" }, { "Caldor", "Re: raid", "1/3" } }
+)lua");
+    f.s->frames(250);
+    REQUIRE(ImGui::FindWindowByName("Mail") != nullptr);
+    CHECK(f.drawn_now("Selling ore") == "yes");
+    focus_a(f, "##vsearchmailinbox");
+    type_keys(f, {"##kb2_4", "##kb3_1", "##kb2_8", "##kb3_3"}); // "raid"
+    CHECK(f.drawn_now("Selling ore") == "no");
+    CHECK(f.drawn_now("Re: raid") == "yes");
+    // the second message shown is Caldor's, the stock list's third row
+    focus_a(f, "##row", 2);
+    CHECK(f.run("return lclicked('InboxList:2:left')") == "yes");
+    f.run("SHOWN.MailWindow = nil SHOWN.FriendsWindow = true LISTS.FriendsList = { { 'Aldric' }, { 'Brenna' } }");
+    f.s->frames(30);
+    REQUIRE(ImGui::FindWindowByName("Friends") != nullptr);
+    CHECK(f.drawn_now("Aldric") == "yes");
+    focus_a(f, "##frsearch");
+    type_keys(f, {"##kb4_5", "##kb2_4"}); // "br"
+    CHECK(f.drawn_now("Aldric") == "no");
+    CHECK(f.drawn_now("Brenna") == "yes");
+    focus_a(f, "##row");
+    CHECK(f.run("return lclicked('FriendsList:1:left')") == "yes");
+    f.run(R"lua(
+SHOWN.FriendsWindow = nil SHOWN.ScriptsWnd = true
+hs.Scripts = function() return { { name = "autocombat", status = "stopped", allowed = true, found = true, caps = "",
+  error = "", why = "" }, { name = "buffbot", status = "stopped", allowed = true, found = true, caps = "", error = "",
+  why = "" } }, { folders = {} } end
+)lua");
+    f.s->frames(30);
+    REQUIRE(ImGui::FindWindowByName("Lua Scripts") != nullptr);
+    CHECK(f.drawn_now("autocombat") == "yes");
+    focus_a(f, "##vsearchscripts");
+    type_keys(f, {"##kb4_5", "##kb2_7"}); // "bu"
+    CHECK(f.drawn_now("autocombat") == "no");
+    CHECK(f.drawn_now("buffbot") == "yes");
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}
+
+TEST_CASE("UI packs (gamepad): the zone guide, lockouts and leaderboards search, and a leaderboard sorts") {
+    GamepadFixture f("ui_gamepad_board_searches_test");
+    f.run(kListStub);
+    f.run(R"lua(
+SHOWN.ZoneGuideWnd = true
+LISTS.ZGW_Zones_ListBox = { { "East Commonlands" }, { "North Qeynos" }, { "West Commonlands" } }
+)lua");
+    f.s->frames(250);
+    REQUIRE(ImGui::FindWindowByName("Zone Guide") != nullptr);
+    focus_a(f, "##vsearchzoneguide");
+    type_keys(f, {"##kb2_1", "##kb2_3"}); // "qe"
+    CHECK(f.drawn_now("East Commonlands") == "no");
+    CHECK(f.drawn_now("North Qeynos") == "yes");
+    focus_a(f, "##row");
+    CHECK(f.run("return lclicked('ZGW_Zones_ListBox:1:left')") == "yes");
+    f.run(R"lua(
+SHOWN.ZoneGuideWnd = nil SHOWN.DynamicZoneWnd = true
+LISTS.DZ_TimerList = { { "2d 3h", "Miragul's Menagerie", "Replay" }, { "5h", "Crypt of Nadox", "Event" } }
+)lua");
+    f.s->frames(30);
+    REQUIRE(ImGui::FindWindowByName("Expedition") != nullptr);
+    CHECK(f.drawn_now("Crypt of Nadox") == "yes");
+    focus_a(f, "##vsearchdzlockouts");
+    type_keys(f, {"##kb4_3", "##kb2_4"}); // "cr"
+    CHECK(f.drawn_now("Miragul") == "no");
+    CHECK(f.drawn_now("Crypt of Nadox") == "yes");
+    f.run(R"lua(
+SHOWN.DynamicZoneWnd = nil SHOWN.PvpLeaderboardWnd = true
+LISTS.PvpLeaderboard_LeaderList = { { "1", "Aldric", "10", "2", "100", "5" }, { "2", "Brenna", "30", "1", "90", "1" },
+  { "3", "Caldor", "20", "9", "80", "2" } }
+)lua");
+    f.s->frames(30);
+    REQUIRE(ImGui::FindWindowByName("PvP Leaderboard") != nullptr);
+    // Sort: Name, then Kills (most first): Brenna's row first
+    focus_a(f, "##vsortPvpLeaderboardWnd");
+    focus_a(f, "##vsortPvpLeaderboardWnd");
+    CHECK(f.drawn_now("Kills") == "yes");
+    focus_a(f, "##row");
+    CHECK(f.run("return lclicked('PvpLeaderboard_LeaderList:1:left')") == "yes");
+    focus_a(f, "##vsearchPvpLeaderboardWnd");
+    type_keys(f, {"##kb4_3", "##kb3_1"}); // "ca"
+    CHECK(f.drawn_now("Brenna") == "no");
+    CHECK(f.drawn_now("Caldor") == "yes");
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}

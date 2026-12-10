@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Gamepad interface: searches typed on the on-screen keys in the mailbox (sender or subject), Friends and Ignore, Lua Scripts, the zone guide and the expedition lockouts; the adventure and PvP leaderboards also sort.
 - Gamepad interface: the web browser has Open in your own browser.
 - Gamepad interface: the social editor suggests slash commands while a line is typed on the on-screen keys, moves lines up and down (X / Y) and has the Examples (More).
 - Gamepad interface: a server dialog with a voice has Replay (X), Mute (Y) and its volume (LB / RB).

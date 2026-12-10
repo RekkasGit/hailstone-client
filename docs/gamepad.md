@@ -466,8 +466,8 @@ The main menu's **Hot Bars** opens the picker holding nothing:
   `/taskaddplayer`), Remove Member and Make Leader (on the focused member; Make Leader asks first), Invite Raid,
   Invite Expedition and End Shared Task.
 - **A task giver's offers**: A accepts, X declines.
-- **The mailbox**: inbox and trash, read, delete, reply, mailbox switch, and composing with the on-screen keyboard
-  (`lib/keyfield.lua`).
+- **The mailbox**: inbox and trash, a Search over sender and subject, read, delete, reply, mailbox switch, and
+  composing with the on-screen keyboard (`lib/keyfield.lua`).
 - **The tradeskill window**: recipes (Sort orders them by name or trivial, the pack's own order), the search (X: the
   keys type the name or the trivial range, A on a field picks which), favourites, components carried, how many you
   can make, Combine, Combine All / Stop and a count to combine (A on Count types it); a container's slots beside the
@@ -499,9 +499,10 @@ adventure.lua, expedition.lua.
 
 - **An adventure recruiter's window**: text, the current adventure's time and progress, kind and risk, Request,
   Accept / Decline, Leave (asked first), View Stats.
-- The adventure record and leaderboard, and the PvP record and leaderboard (X refreshes).
+- The adventure record and leaderboard, and the PvP record and leaderboard (X refreshes; the boards have a name
+  Search and Sort).
 - **The expedition**: members, Quit (asked first), the leader's Add / Remove / Make Leader / Invite Raid / Invite
-  Task, the lockouts.
+  Task, the lockouts (with a Search).
 - The choice of expeditions a door leads into.
 
 ### Help, story, journal, the zone guide
@@ -512,7 +513,7 @@ help.lua, journal.lua, navigation.lua, trophy.lua.
 - The storyline and the alert history.
 - **The NPC journal**: NPCs and their lines, X adds to the selection, Search, category filter and entry category
   (typed on the keys), Delete (asked first), Save.
-- Find and Zone Path.
+- Find, the zone guide (a Search over the zones) and Zone Path.
 - **The tribute trophies**: LB / RB Personal / Guild, X / Y upgrade / downgrade, Opted in for the guild's trophies.
 
 ### Display, layout
@@ -558,6 +559,7 @@ edit boxes on the on-screen keys, lists as W.list.
   saves and presses it (Stop while running); Hot bar uses the slot picker.
 - **Hailstone's Lua social editor**: the code as lines (A types one with a row of code keys, X adds, Y deletes), or
   the text editor for a real keyboard.
+- Friends and ignore have a Search beside the page tabs; the Lua Scripts window has one over its list.
 - **The address book and the ignore list** (from the mail windows' Address Book): X adds a name to an open message's
   To.
 - Raid options, the combat abilities list (Make Hotkey goes through the slot picker), group search and its filters,
@@ -576,7 +578,8 @@ searchable tables): Search types a filter on the keys (Done with nothing typed s
 the orders with A (the list's own order first), and toggles such as Affordable only leave rows out. The game is not
 asked; A and Y still act on the game's row. It is on the merchant's goods, the bazaar search's results, a buyer's
 and the barter search's buy lines, the point merchants' goods (with Affordable only), the guild bank's two lists
-and the tribute master's available benefits.
+and the tribute master's available benefits. Outside the markets it is on the guild roster, the mailbox, the Lua
+Scripts window, the zone guide, the expedition's lockouts and the adventure and PvP leaderboards.
 
 - **The bazaar trader**: wares as slots, the price as coin buttons, begin / end trading, add / remove, Offline Mode
   (when the game offers it), the activity text.
