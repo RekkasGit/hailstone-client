@@ -2,6 +2,8 @@
 --   Gamepad       the pad's settings (hs.gamepad.setting / set_setting: dead zone, thresholds, camera, rumble)
 --   Buttons       what each button does in game mode (hs.gamepad.binding / set_binding), A picks a new action
 --   Cross Hotbar  which hot button each cross hotbar slot fires (hs.gamepad.cross_slot / set_cross_slot)
+--   Hot Bars      a bar's paging rules (hs.UI.hotbars.Paging / SetPaging, the rules Modern's Hotbar Manager edits),
+--                 the out-of-range cue and the keys bound to the bar's buttons (hs.UI.hotbars.Bindings "read")
 --   Interface, Game, Display, Audio   the client options (hs.Option / hs.SetOption), as the classic Options window
 --   Sounds        the Individual Sounds volumes: left / right steps one, A plays the sound (Test), the last row resets
 --   Colors        the character's class colors: A opens the picker or resets the defaults
@@ -186,8 +188,10 @@ local ACTIONS = {
   { "STOP_CAST", "Stop casting" }, { "INVENTORY", "Inventory" }, { "SPELLBOOK", "Spell book" },
   { "menu", "Main menu" }, { "cursor", "Cursor mode" }, { "camera_toggle", "First person / behind" },
   { "camera_iso", "Isometric camera" },
-  { "chat", "Chat keyboard" }, { "none", "Nothing" },
+  { "chat", "Chat keyboard" }, { "CYCLE_XTARGET", "Cycle extended targets" }, { "none", "Nothing" },
 }
+-- the extended target slots' keys (TARGET_XTARGET_n: the 5 slots every character has), before Nothing
+for n = 1, 5 do table.insert(ACTIONS, #ACTIONS, { "TARGET_XTARGET_" .. n, "Target extended target " .. n }) end
 local ACTION_NAME = {}
 for _, a in ipairs(ACTIONS) do ACTION_NAME[a[1]] = a[2] end
 local function actionName(a)
@@ -230,6 +234,60 @@ local function inputLabel(input)
   local parts = {}
   for b in input:gmatch("[^+]+") do parts[#parts + 1] = pad.label(b) end
   return table.concat(parts, " + ")
+end
+
+-- ---------------------------------------------------------------- the Hot Bars page
+-- A bar's paging rules (a Hailstone extension, docs/layout.md), saved at once to the character's UI.ini as Modern's
+-- Hotbar Manager saves them on Apply: the starting page, then the overrides in the order the host tries them.
+local PAGING_ROWS = {
+  { "defaultPage", "Starting page", 1 }, { "shiftPage", "Shift held", 0 }, { "ctrlPage", "Ctrl held", 0 },
+  { "altPage", "Alt held", 0 }, { "combatPage", "In combat", 0 }, { "petPage", "Pet present", 0 },
+}
+local RANGE_CUES = { "Tint button", "None" }
+local hotBar, hotBarMessage = 1, nil -- the bar the page edits; why the last change was not saved
+local pagingRecord = {}
+
+local function hotBarRows()
+  local rows = {}
+  rows[#rows + 1] = { "Hot bar", "Hot bar " .. hotBar, function(dir)
+    hotBar, hotBarMessage = (hotBar - 1 + dir) % 10 + 1, nil
+  end }
+  local paging = API.hotbars.Paging and API.hotbars.Paging(hotBar, pagingRecord)
+  if paging and API.hotbars.SetPaging then
+    for _, f in ipairs(PAGING_ROWS) do
+      local v = paging[f[1]] or f[3]
+      rows[#rows + 1] = { f[2], v == 0 and "Off" or ("Page " .. v), function(dir)
+        local lo = f[3]
+        local rules = {}
+        for _, g in ipairs(PAGING_ROWS) do rules[g[1]] = paging[g[1]] or g[3] end
+        rules[f[1]] = (v - lo + dir) % (11 - lo) + lo -- (Off and 1..10 for an override, 1..10 for the start)
+        hotBarMessage = API.hotbars.SetPaging(hotBar, rules)
+      end, ext = true }
+    end
+    if paging.effectivePage and paging.basePage and paging.effectivePage ~= paging.basePage then
+      rows[#rows + 1] = { "Showing now", "Page " .. paging.effectivePage .. " (a rule holds; your page is "
+        .. paging.basePage .. ")" }
+    end
+  else
+    rows[#rows + 1] = { "Paging rules", "Not available here" }
+  end
+  if hotBarMessage then rows[#rows + 1] = { "Not saved", hotBarMessage, valueColor = C.bad } end
+  local cue = ui.GetSetting("hotbar.rangeCue", RANGE_CUES[1])
+  rows[#rows + 1] = { "Out-of-range cue", cue, function()
+    ui.SetSetting("hotbar.rangeCue", cue == "None" and RANGE_CUES[1] or "None")
+  end, ext = true }
+  -- the keys bound to the bar's buttons (Options > Keys, or Modern's Hotbar Manager, change them); nothing to show
+  -- where the interface may not read them
+  local read = API.hotbars.Bindings
+  if read and read("read", 1, 1) ~= nil then
+    for b = 1, 12 do
+      local primary, alternate = read("read", hotBar, b)
+      local text = (primary ~= nil and primary ~= "") and primary or "-"
+      if alternate and alternate ~= "" then text = text .. "  or  " .. alternate end
+      rows[#rows + 1] = { "Button " .. b .. " key", text }
+    end
+  end
+  return rows
 end
 
 local classColors, classNamesRevision = {}, nil
@@ -702,6 +760,7 @@ local PAGES = {
     if #rows == 0 then rows[1] = { "No plugin has options", "", function() end } end
     return rows
   end },
+  { "Hot Bars", hotBarRows }, -- (last: the pages before it keep their places, which tests use)
 }
 
 local restoreSection = ui.GetSetting("options.section")
