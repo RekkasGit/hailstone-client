@@ -549,3 +549,85 @@ TEST_CASE("UI packs (gamepad): the Ability Book lists, uses and filters abilitie
     CHECK(f.run("return shows[#shows]") == "AbilityBookWnd:false");
     CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
 }
+
+namespace {
+
+// The Skills and Titles windows' lists as the game would answer.
+constexpr const char* kListsStub = R"lua(
+listClicks, skillsShown, titlesShown = {}, false, false
+local LISTS = {
+  SkillList = { { "1H Blunt", "Master", "200/200" }, { "Bash", "Expert", "150/175" }, { "Kick", "Expert", "140/175" },
+    { "Swimming", "Adept", "100/200" } },
+  Title_AvailableTitles = { { "Baron" }, { "Sir" }, { "Grand Master" } },
+  Title_AvailableSuffixes = { { "the Brave" }, { "of the Grove" } },
+}
+local shown, info, row, list, click = hs.WindowShown, hs.ListInfo, hs.ListRow, hs.WindowList, hs.ListClick
+hs.WindowShown = function(win)
+  if win == "SkillsWindow" then shown(win) return skillsShown end
+  if win == "TitleWnd" then shown(win) return titlesShown end
+  return shown(win)
+end
+hs.ListInfo = function(win, id)
+  if LISTS[id] then return #LISTS[id], 1, -1 end
+  return info(win, id)
+end
+hs.ListRow = function(win, id, r)
+  if LISTS[id] then
+    local t = LISTS[id][r + 1]
+    return t and { table.unpack(t) } or nil
+  end
+  return row(win, id, r)
+end
+hs.WindowList = function(win, id)
+  if LISTS[id] then
+    local out = {}
+    for i, t in ipairs(LISTS[id]) do out[i] = { table.unpack(t) } end
+    return out
+  end
+  return list(win, id)
+end
+hs.ListClick = function(win, id, r, b)
+  if LISTS[id] then listClicks[#listClicks + 1] = id .. ":" .. r return true end
+  return click(win, id, r, b)
+end
+)lua";
+
+} // namespace
+
+TEST_CASE("UI packs (gamepad): Skills and Titles search their lists by name on the on-screen keys") {
+    GamepadFixture f("ui_gamepad_skills_titles_search_test");
+    f.run(kListsStub);
+    f.s->frames(245);
+
+    // Skills: "ki" leaves Kick; A on it selects the stock row (row 2)
+    f.run("skillsShown = true");
+    f.s->frames(5);
+    CHECK(f.drawn_now("Swimming") == "yes");
+    f.click("##skillsearch");
+    f.type("ki");
+    CHECK(f.drawn_now("Swimming") == "no");
+    CHECK(f.drawn_now("Kick") == "yes");
+    CHECK(f.drawn_now("1 of 4 skills and languages") == "yes");
+    f.focus("##row");
+    f.press_a();
+    CHECK(f.run("return listClicks[#listClicks]") == "SkillList:2");
+    f.run("skillsShown = false");
+    f.s->frames(5);
+
+    // Titles: "gr" leaves Grand Master among the titles and of the Grove among the suffixes
+    f.run("titlesShown = true");
+    f.s->frames(5);
+    CHECK(f.drawn_now("Baron") == "yes");
+    f.click("##titlesearch");
+    f.type("gr");
+    CHECK(f.drawn_now("Baron") == "no");
+    CHECK(f.drawn_now("Grand Master") == "yes");
+    CHECK(f.drawn_now("Titles (1 of 3)") == "yes");
+    f.focus("##row");
+    f.press_a();
+    CHECK(f.run("return listClicks[#listClicks]") == "Title_AvailableTitles:2");
+    f.press("rb");
+    CHECK(f.drawn_now("of the Grove") == "yes");
+    CHECK(f.drawn_now("the Brave") == "no");
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}

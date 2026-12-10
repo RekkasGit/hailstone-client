@@ -467,7 +467,8 @@ abilities.lua, abilitybook.lua, skills.lua, aa.lua.
     Y later, RT takes it off; A sets its conditions on a page of rows (when to use it, only when its buff has worn
     off, endurance, mana, your and the target's health; left / right change one, saved at once). B steps back.
   - Testing: `test.abilitybook.page=autoskill` opens it on that page.
-- **The skills**: value / cap, the usable ones used with A, and their reuse time.
+- **The skills**: value / cap, the usable ones used with A, and their reuse time. Search (on the on-screen keys)
+  narrows the list to the names holding what is typed.
 - **The AA window**: one list of every tab's abilities (the window's `ModernList`, as Modern reads it) with the rank,
   cost, category and era. Filters along the top: Search (the on-screen keys), Tab (LB / RB step it too), Category (a
   list with each one's count), Show (owned, not owned, not maxed), the game's "Can purchase" and Clear, then the AA
@@ -513,7 +514,8 @@ through `lib/stock.lua`'s `G.edit` on the on-screen keys.
 - The colour picker and armour dye: the D-pad picks a channel and changes it.
 - Set appearance: the D-pad steps the features.
 - The item preview: the right stick turns it, LB / RB zoom.
-- Titles: LB / RB titles or suffixes, X uses, Y removes.
+- Titles: LB / RB titles or suffixes, X uses, Y removes. Search beside the list (on the on-screen keys) narrows
+  both lists to the names holding what is typed.
 - The hot button icon picker: the D-pad moves through the icons, LB / RB pages, LT the type, RT the page size, X
   types the number.
 
