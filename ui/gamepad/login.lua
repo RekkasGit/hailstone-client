@@ -1508,6 +1508,7 @@ function offerSection(a, x0, y, x1, w, back)
         .. "Hailstone, but it is a program and can do anything on your computer. Install only upscalers you trust. "
         .. "Pick it under Options, Graphics, Upscaler; it starts the next time the game does.", x0, y, x1, true)
     end
+    if (o.bundled or "") ~= "" then y = lines(o.bundled, x0, y, x1, false) end
     if o.older then
       y = lines("This is an older version than the one installed (" .. o.installedVersion .. "): installing it goes "
         .. "back to " .. o.version .. ".", x0, y, x1, true)

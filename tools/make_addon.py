@@ -9,7 +9,8 @@ provider (<name>.dll, <name>.so, <name>.dylib) and the libraries it loads at the
 one portable folder containing ui/<pack>/ui.ini plus presentation Lua/assets and optional notices; they require no
 startup script. A hosted add-on (one a plugin runs, as HSMono runs .NET scripts) names its host and the host's slot,
 and is one folder for any platform (--dir: .NET assemblies and data), one for each platform (--platform: native
-libraries too), or both; a plugin offers a slot with --hosts. Upload everything in --out to a GitHub release of the add-on's repository: the client finds the manifest as the newest
+libraries too), or both; a plugin offers a slot with --hosts, and brings libraries of its own besides its one (a
+runtime it loads itself) in a folder named with --bundles. Upload everything in --out to a GitHub release of the add-on's repository: the client finds the manifest as the newest
 release's asset and the packages beside it.
 
 usage:
@@ -24,7 +25,8 @@ usage:
   tools/make_addon.py --name xess --kind upscaler --version 1.0.0 \
       --platform windows-x64=dist/windows --out release/
   tools/make_addon.py --name hsmono --kind plugin --version 10.2.0 --caps read,commands,actions,ui \
-      --hosts apps=managed,native --platform linux-x64=dist/linux --platform windows-x64=dist/windows --out release/
+      --hosts apps=managed,native --bundles runtime/mono=managed,native \
+      --platform linux-x64=dist/linux --platform windows-x64=dist/windows --out release/
   tools/make_addon.py --name e3 --kind hosted --version 4.1.0 --host hsmono:10.2.0@owner/hsmono --slot apps \
       --dir dist/e3-any --platform windows-x64=dist/e3-windows --out release/
 
@@ -167,7 +169,15 @@ def pe_il_only(path):
         return False
 
 
-def check(name, kind, files, platform, folder=None):
+def bundle_of(bundles, f):
+    """core/addon_manifest.cpp addon_bundle_of: the (folder, what) of --bundles that f lies in, in any case."""
+    for b, what in bundles:
+        if f.lower().startswith(b.lower() + "/"):
+            return b, what
+    return None
+
+
+def check(name, kind, files, platform, folder=None, bundles=()):
     """The client's own rules (app/addon_install.cpp unpack_addon), so a mistake shows here, not on a player's
     machine."""
     lowered = set()
@@ -269,6 +279,26 @@ def check(name, kind, files, platform, folder=None):
                 sys.exit(f"{f}: a tool may hold its one program, its libraries for {platform} and data, nothing "
                          "else that runs")
         return
+    # Its bundled folders (app/addon_install.cpp, a plugin's package): libraries sorted by their header, as a hosted
+    # add-on's are; data; no Lua, no programs.
+    for f in files:
+        b = bundle_of(bundles, f)
+        if not b:
+            continue
+        low = f.lower()
+        if low.endswith(".lua"):
+            sys.exit(f"{f}: {b[0]} holds libraries and data, no Lua (Lua goes in ui/<pack>/)")
+        is_lib = low.endswith((".dll", ".so", ".dylib")) or VERSIONED_SO.match(low.rsplit("/", 1)[-1])
+        if not is_lib:
+            if low.endswith(PROGRAMS):
+                sys.exit(f"{f}: a plugin may hold libraries in {b[0]}, no programs")
+            continue
+        managed = low.endswith(".dll") and pe_il_only(os.path.join(folder, *f.split("/")))
+        if managed and "managed" not in b[1]:
+            sys.exit(f"{f} is a .NET assembly, and --bundles {b[0]} takes none")
+        if not managed and "native" not in b[1]:
+            sys.exit(f"{f} is native code, and --bundles {b[0]} takes none")
+    files = [f for f in files if not bundle_of(bundles, f)]
     libs = [f for f in files if f.lower().endswith(lib)]
     if libs != [f"{name}{lib}"] and libs != [f"lib{name}{lib}"]:
         sys.exit(f"{platform}: the package has exactly one library at its top, {name}{lib} (found {libs or 'none'})")
@@ -365,6 +395,9 @@ def main():
     ap.add_argument("--slot", help="a hosted add-on's slot in its host (the host's --hosts)")
     ap.add_argument("--hosts", action="append", default=[],
                     help="a plugin's SLOT=managed,native: a folder it takes hosted add-ons into, once for each")
+    ap.add_argument("--bundles", action="append", default=[],
+                    help="a plugin's FOLDER=managed,native: a folder of its package holding libraries besides its own "
+                         "(a runtime it loads itself), once for each")
     ap.add_argument("--dir", help="a script's, UI package's or hosted add-on's folder for any platform")
     ap.add_argument("--platform", action="append", default=[], help="a plugin's, a tool's or an upscaler's PLATFORM=FOLDER, once for each")
     ap.add_argument("--author", default="")
@@ -426,6 +459,28 @@ def main():
         hosts.append((slot, ",".join(w for w in ("managed", "native") if w in words)))
     if len(hosts) > 4:
         sys.exit("--hosts: at most 4 slots")
+    bundles = []
+    if a.bundles and a.kind != "plugin":
+        sys.exit("--bundles is only for a plugin")
+    for spec in a.bundles:
+        folder, _, what = spec.partition("=")
+        words = what.split(",")
+        parts = folder.split("/")
+        if not 1 <= len(parts) <= 3 or not all(NAME.match(p) for p in parts) or not what or \
+                any(w not in ("managed", "native") for w in words) or len(set(words)) != len(words):
+            sys.exit(f"--bundles {spec}: FOLDER=managed, FOLDER=native or FOLDER=managed,native "
+                     "(FOLDER: 1 to 3 names joined by /)")
+        if parts[0].lower() == "ui":
+            sys.exit(f"--bundles {folder}: ui/ holds the plugin's windows")
+        if parts[0].lower() in (h.lower() for h, _ in hosts):
+            sys.exit(f"--bundles {folder}: {parts[0]} is a slot for hosted add-ons (--hosts)")
+        for other, _ in bundles:
+            o, f = other.lower(), folder.lower()
+            if o == f or f.startswith(o + "/") or o.startswith(f + "/"):
+                sys.exit(f"--bundles {folder}: overlaps {other}")
+        bundles.append((folder, ",".join(w for w in ("managed", "native") if w in words)))
+    if len(bundles) > 4:
+        sys.exit("--bundles: at most 4 folders")
     for record, specs in (("requires", a.requires), ("wants", a.wants)):
         for spec in specs:
             dependencies.append((record, dependency_words(spec, f"--{record}", a.name, seen_dependencies)))
@@ -491,13 +546,15 @@ def main():
         lines.append(f"slot {a.slot}")
     for slot, what in hosts:
         lines.append(f"hosts {slot} {what}")
+    for folder, what in bundles:
+        lines.append(f"bundles {folder} {what}")
     if a.notes:
         lines.append(f"notes {a.notes}")
     for plat, folder in builds:
         files = files_under(folder)
         if not files:
             sys.exit(f"{folder}: empty")
-        check(a.name, a.kind, files, plat, folder)
+        check(a.name, a.kind, files, plat, folder, bundles)
         file = f"{a.name}-{a.version}.zip" if plat == "any" else f"{a.name}-{a.version}-{plat}.zip"
         path = os.path.join(a.out, file)
         make_zip(path, folder, files, [tool_program(a.name, plat)] if a.kind == "tool" else [])

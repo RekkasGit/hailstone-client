@@ -412,6 +412,16 @@ void ClientApp::update_addons() {
         ov.needed_by = o.needed_by;
         ov.needed_by_server = o.for_server;
         if (o.host_first) ov.host_first = o.host_first->dependency.name;
+        // Code it brings besides its own library, which it loads itself (docs/addons.md "A plugin's own runtime").
+        for (const AddonBundle& b : o.manifest.bundles) {
+            ov.bundled += ov.bundled.empty() ? "It brings code of its own, which it loads itself: " : "; ";
+            ov.bundled += b.folder + " (" +
+                          (b.managed && b.native ? ".NET assemblies and native libraries"
+                           : b.managed           ? ".NET assemblies"
+                                                 : "native libraries") +
+                          ")";
+        }
+        if (!ov.bundled.empty()) ov.bundled += ".";
         v.offer = std::move(ov);
     }
 

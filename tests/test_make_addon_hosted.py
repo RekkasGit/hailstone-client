@@ -115,5 +115,60 @@ class HostedTests(unittest.TestCase):
                 self.assertIn("--hosts", result.stderr)
 
 
+class BundleTests(unittest.TestCase):
+    def plugin(self, tmp, files, *extra):
+        win = folder(tmp, "win", {"hsmono.dll": b"MZ plugin", **files})
+        return run(tmp, "--name", "hsmono", "--kind", "plugin", "--caps", "read", "--required-tlos", "none",
+                   "--suggested-tlos", "none", *extra, "--platform", f"windows-x64={win}")
+
+    def test_a_plugin_bundles_a_runtime(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, output = self.plugin(tmp, {"runtime/mono/mono-2.0-sgen.dll": b"MZ native",
+                                               "runtime/mono/lib/mono/4.5/mscorlib.dll": managed_assembly(),
+                                               "runtime/mono/etc/mono/config": b"<configuration/>"},
+                                         "--hosts", "apps=managed", "--bundles", "runtime/mono=native,managed")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            manifest = (output / "hailstone-addon.txt").read_text()
+            self.assertIn("hosts apps managed\n", manifest)
+            self.assertIn("bundles runtime/mono managed,native\n", manifest)
+
+    def test_what_a_bundled_folder_may_not_hold(self):
+        cases = [
+            ({"runtime/mono/mono.exe": b"MZ"}, "managed,native", "no programs"),
+            ({"runtime/mono/x.lua": b"return 1\n"}, "managed,native", "no Lua"),
+            ({"runtime/mono/mono-2.0-sgen.dll": b"MZ native"}, "managed", "native code"),
+            ({"runtime/mono/mscorlib.dll": managed_assembly()}, "native", ".NET assembly"),
+            ({"libs/sqlite3.dll": b"MZ native"}, "managed,native", "exactly one library"),
+        ]
+        for files, what, why in cases:
+            with self.subTest(files=list(files)), tempfile.TemporaryDirectory() as tmp:
+                result, output = self.plugin(tmp, files, "--bundles", f"runtime/mono={what}")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(why, result.stderr)
+                self.assertFalse((output / "hailstone-addon.txt").exists())
+
+    def test_bad_bundles_are_refused(self):
+        cases = [
+            (["--bundles", "rt"], "--bundles"),
+            (["--bundles", "rt=lua"], "--bundles"),
+            (["--bundles", "rt=native,native"], "--bundles"),
+            (["--bundles", "../rt=native"], "--bundles"),
+            (["--bundles", "a/b/c/d=native"], "--bundles"),
+            (["--bundles", "ui/rt=native"], "ui/ holds"),
+            (["--hosts", "apps=managed", "--bundles", "apps/rt=native"], "slot for hosted"),
+            (["--bundles", "rt=native", "--bundles", "RT/x=managed"], "overlaps"),
+        ]
+        for extra, why in cases:
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as tmp:
+                result, _ = self.plugin(tmp, {}, *extra)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(why, result.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            src = folder(tmp, "s", {"init.lua": b"return 1\n"})
+            result, _ = run(tmp, "--name", "s", "--kind", "script", "--caps", "read", "--bundles", "rt=native",
+                            "--dir", str(src))
+            self.assertIn("only for a plugin", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -525,6 +525,7 @@ LoginAction addons_window(AddonsView& a, bool busy, bool* open, bool review_pend
                                "upscales through Hailstone, but it is a program and can do anything on your computer. "
                                "Install only upscalers you trust. Pick it under Options, Graphics, Upscaler; it starts "
                                "the next time the game does.");
+        if (!o.bundled.empty()) ImGui::TextWrapped("%s", o.bundled.c_str());
         if (o.older)
             ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "This is an older version than the one installed (%s): "
                                "installing it goes back to %s.", o.installed_version.c_str(), o.version.c_str());

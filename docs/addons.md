@@ -266,6 +266,26 @@ SDK's `hosted_addon_status` (docs/plugins.md, the compiled plugins' host functio
 
 An older Hailstone refuses a hosted add-on's manifest ("the kind is script, plugin, tool, upscaler or ui").
 
+#### A plugin's own runtime
+
+A plugin can bring code it loads itself besides its own library, as HSMono brings Mono on Windows, in folders of its
+package its manifest names: `bundles runtime/mono managed,native` (at most 4).
+
+- **The folder** is 1 to 3 names joined by `/`, inside `plugins/<name>/`. Not in `ui/` (its windows), not a slot it
+  offers hosted add-ons (`hosts`), and no two overlap.
+- **Its files** are checked as a hosted add-on's are, each library by its header: a .NET assembly of IL alone where the
+  record says `managed`, any other library where it says `native`, a library for the package's platform. Data
+  anywhere. No programs and no Lua.
+- **Outside them** the package is checked as before: its one library at its top, Lua only in `ui/<pack>/`.
+- **The client loads none of it.** Only the plugin's own library gets the permissions its manifest asks for; what the
+  plugin does with the rest it does with its own rights.
+- **The files are the plugin's**: an update replaces them, Remove takes them out, and a changed one is the player's, as
+  any of its files.
+- **The card** says so: "It brings code of its own, which it loads itself: runtime/mono (.NET assemblies and native
+  libraries)."
+- **An older Hailstone** skips the record (unknown records are skipped) and refuses the package for its libraries. Set
+  `min_client` to the first Hailstone that reads it.
+
 ## Finding add-ons
 
 The store shows the whole add-on index (Suggested add-ons, below), whatever server each add-on is for. The first time
@@ -390,6 +410,7 @@ signature <128 hex digits>
 | `requires <name> [<version>] [<source>]` | optional, once for each: another add-on it needs ("Dependencies" below) |
 | `wants <name> [<version>] [<source>]` | optional, once for each: another add-on it can use, and works without |
 | `hosts <slot> <what>` | a plugin's, optional, at most 4: a folder `plugins/<name>/<slot>/` it takes hosted add-ons into; `<what>` is `managed`, `native` or both, comma-separated |
+| `bundles <folder> <what>` | a plugin's, optional, at most 4: a folder of its package (1 to 3 names joined by `/`) that holds libraries besides its own, which it loads itself; `<what>` as for `hosts` ("A plugin's own runtime") |
 | `host <name> [<version>] [<source>]` | a hosted add-on's, once: the plugin it runs inside, read as a `requires` |
 | `slot <slot>` | a hosted add-on's, once: the host's slot it goes in |
 | `notes` | optional: its release notes |
@@ -647,6 +668,7 @@ Everything is checked before anything is written; any failure refuses the whole 
 | The Lua | every `.lua` compiles as text (`luaL_loadbufferx(..., "t")`, not run): syntax errors and precompiled chunks are refused at the install |
 | The library | its header (ELF, PE or Mach-O, a universal file too; `core/binary_header.h`) is a shared library for this platform's system and architecture. Never loaded at the install; its ABI is checked at load |
 | A hosted add-on's libraries | each sorted by its header: a .NET assembly of IL alone (`core/binary_header.h` `managed`) where the host's slot takes managed code; anything else where it takes native code, from this platform's own package, a library for this platform. Never loaded at the install |
+| A plugin's bundled libraries | as a hosted add-on's, against its `bundles` record ("A plugin's own runtime") |
 | A hosted add-on's host | installed by the manager, at least the version its `host` record names, offering its slot (`hosted_addon_problem`) |
 | A tool's program | its header is a program for this platform (ELF `ET_EXEC` or `ET_DYN`; a PE executable image that is not a DLL; a Mach-O `MH_EXECUTE`). Never run at the install |
 
@@ -660,7 +682,8 @@ package replaces is kept aside (see Files).
 device names.
 
 - A script has `init.lua` at its top.
-- A plugin has exactly one library at its top, named after it (`<name>.so`, `lib<name>.so` ...).
+- A plugin has exactly one library at its top, named after it (`<name>.so`, `lib<name>.so` ...), and other libraries
+  only in the folders its `bundles` records name.
 - A tool: see Tools (names shaped as the server's files, `net::is_safe_file_path_shape`).
 - An upscaler: see Upscalers (the same shape).
 

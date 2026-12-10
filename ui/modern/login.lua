@@ -1629,6 +1629,7 @@ function offerCard(o, s, bh)
     ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, o.kind == "tool" and TOOL_WARNING
       or o.kind == "upscaler" and UPSCALER_WARNING or o.kind == "hosted" and HOSTED_WARNING or PLUGIN_WARNING)
   end
+  if (o.bundled or "") ~= "" then ui.TextWrapped(o.bundled) end
   if o.older then
     ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, string.format(
       "This is an older version than the one installed (%s): installing it goes back to %s.",

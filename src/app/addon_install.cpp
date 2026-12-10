@@ -1180,6 +1180,20 @@ std::optional<std::vector<AddonFile>> unpack_ui(const fs::path& data_dir, const 
     return write_unpacked(data_dir, m.name, zip, files, {}, error);
 }
 
+// Why the library `name`, of header `h`, may not go in a folder that takes `managed` and/or `native` code ("" it may):
+// a hosted add-on's slot, a plugin's bundled folder. `where` names the folder ("hsmono's apps"). Native code comes only
+// in a package for one platform, and only for that platform.
+std::string library_fit_problem(std::string_view name, const BinaryHeader& h, bool managed, bool native,
+                                bool platform_package, std::string_view platform, std::string_view where) {
+    const std::string n(name);
+    if (h.managed && h.library)
+        return managed ? std::string() : n + " is a .NET assembly, and " + std::string(where) + " takes none";
+    if (!native) return n + " is native code, and " + std::string(where) + " takes none";
+    if (!platform_package) return n + " is native code: it goes in a package for one platform, not \"any\"";
+    if (!binary_fits_platform(h, platform)) return n + " is not a library for " + std::string(platform);
+    return {};
+}
+
 // A hosted add-on's package (docs/addons.md "Hosted add-ons"), checked against its host's slot: .NET assemblies of IL
 // alone where the slot allows managed code; libraries for this platform, in this platform's own package, where it
 // allows native code; data anywhere. Each library is sorted by its header, not its name or folder. No programs and no
@@ -1228,18 +1242,10 @@ std::optional<std::vector<AddonFile>> unpack_hosted(const fs::path& data_dir, co
         auto bytes = read_entry(zip, *e, kMaxLibrary, error);
         if (!bytes) return std::nullopt;
         const BinaryHeader h = read_binary_header(std::as_bytes(std::span(bytes->data(), bytes->size())));
-        if (h.managed && h.library) {
-            if (!slot.managed)
-                return fail(e->name + " is a .NET assembly, and " + m.host->name + "'s " + slot.slot +
-                            " takes none");
-            continue;
-        }
-        if (!slot.native)
-            return fail(e->name + " is native code, and " + m.host->name + "'s " + slot.slot + " takes none");
-        if (!platform_package)
-            return fail(e->name + " is native code: it goes in a package for one platform, not \"any\"");
-        if (!binary_fits_platform(h, platform))
-            return fail(e->name + " is not a library for " + std::string(platform));
+        if (std::string why = library_fit_problem(e->name, h, slot.managed, slot.native, platform_package, platform,
+                                                  m.host->name + "'s " + slot.slot);
+            !why.empty())
+            return fail(why);
     }
     return write_unpacked(data_dir, m.name, zip, files, {}, error);
 }
@@ -1274,11 +1280,29 @@ std::optional<std::vector<AddonFile>> unpack_addon(const fs::path& data_dir, con
     std::uint64_t total = 0;
     const ZipEntry* library = nullptr;
     bool init = false;
+    // A plugin's bundled folders (its manifest's `bundles`): libraries besides its own, each checked by its header.
+    std::vector<std::pair<const ZipEntry*, const AddonBundle*>> bundled;
     for (const auto& e : zip.entries()) {
         if (e.is_directory()) continue;
         if (files.size() >= kMaxFiles) return fail("the package holds too many files");
         total += e.size;
         if (total > max_bytes) return fail("the package is too large");
+        if (const AddonBundle* b = script ? nullptr : addon_bundle_of(m.bundles, e.name)) {
+            if (!net::is_safe_file_path_shape(e.name)) return fail(e.name + " is not a name a plugin may hold");
+            if (!seen.emplace(lower(e.name), e.name).second) return fail(e.name + " is in the package twice");
+            const std::string name = lower(file_of(e.name));
+            if (library_name(name, "linux-x64") || library_name(name, "windows-x64") || library_name(name, "macos-x64")) {
+                bundled.emplace_back(&e, b);
+            } else if (extension_of(e.name) == ".lua") {
+                return fail(e.name + ": " + b->folder + " holds libraries and data, no Lua (Lua goes in ui/<pack>/)");
+            } else {
+                for (std::string_view ext : kToolRefused)
+                    if (name.size() > ext.size() && name.ends_with(ext))
+                        return fail(e.name + " is not something a plugin may hold (no programs)");
+            }
+            files.push_back(&e);
+            continue;
+        }
         const std::string full = top + e.name;
         bool other_platform = false;
         const auto dest = net::server_file_destination(full, &other_platform);
@@ -1302,6 +1326,15 @@ std::optional<std::vector<AddonFile>> unpack_addon(const fs::path& data_dir, con
     }
     if (script && !init) return fail("a script's package has init.lua at its top");
     if (!script && !library) return fail("the package has no library for " + std::string(platform));
+    for (const auto& [e, b] : bundled) {
+        auto bytes = read_entry(zip, *e, kMaxLibrary, error);
+        if (!bytes) return std::nullopt;
+        const BinaryHeader h = read_binary_header(std::as_bytes(std::span(bytes->data(), bytes->size())));
+        if (std::string why = library_fit_problem(e->name, h, b->managed, b->native, true, platform,
+                                                  m.name + "'s " + b->folder);
+            !why.empty())
+            return fail(why);
+    }
 
     // The checks that read a file's contents: each Lua file compiles, and the library is one this platform loads.
     for (const ZipEntry* e : files) {

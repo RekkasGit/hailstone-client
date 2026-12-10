@@ -1,6 +1,7 @@
 // Hosted add-ons (docs/addons.md "Hosted add-ons"): the manifest's host, slot and hosts records, the platform package
 // taken before "any", a .NET assembly told from native code by its header, and a hosted add-on installed into, kept in
-// and removed from its host plugin's slot.
+// and removed from its host plugin's slot; and a plugin's bundled folders (`bundles`), whose libraries are sorted the
+// same way.
 
 #include <doctest/doctest.h>
 
@@ -448,4 +449,111 @@ TEST_CASE("addon_hosted: what a host may load, and what it says it runs") {
     reg.addons[0].host = "otherhost";
     h.set_installed(reg);
     CHECK_FALSE(h.reported("e3"));
+}
+
+TEST_CASE("addon_hosted: a plugin bundles folders of its own libraries") {
+    std::string why;
+    auto m = parse(manifest_for("hsmono", "plugin", "1.0.0", "read", "linux-x64", "x", "p.zip",
+                                "hosts apps managed\nbundles runtime/mono managed,native\nbundles tools native\n"),
+                   &why);
+    REQUIRE_MESSAGE(m, why);
+    REQUIRE(m->bundles.size() == 2);
+    CHECK(m->bundles[0].folder == "runtime/mono");
+    CHECK(m->bundles[0].managed);
+    CHECK(m->bundles[0].native);
+    CHECK_FALSE(m->bundles[1].managed);
+    CHECK(addon_bundle_of(m->bundles, "Runtime/Mono/lib/mono/4.5/mscorlib.dll") == &m->bundles[0]);
+    CHECK(addon_bundle_of(m->bundles, "tools/x.dll") == &m->bundles[1]);
+    CHECK(addon_bundle_of(m->bundles, "runtime/mono") == nullptr); // the folder itself is no file in it
+    CHECK(addon_bundle_of(m->bundles, "runtime/monox/a.dll") == nullptr);
+    CHECK(addon_bundle_of(m->bundles, "hsmono.dll") == nullptr);
+
+    struct Case {
+        std::string text;
+        const char* why;
+    };
+    const std::string plugin = manifest_for("p", "plugin", "1.0.0", "read", "linux-x64", "x", "p.zip");
+    const std::string script = manifest_for("s", "script", "1.0.0", "read", "any", "x", "s.zip");
+    for (const Case& c : std::vector<Case>{
+             {script + "bundles rt managed\n", "only a plugin"},
+             {plugin + "bundles rt\n", "bad bundles"},
+             {plugin + "bundles rt lua\n", "bad bundles"},
+             {plugin + "bundles rt native,native\n", "bad bundles"},
+             {plugin + "bundles ../rt native\n", "bad bundles"},
+             {plugin + "bundles a/b/c/d native\n", "bad bundles"},
+             {plugin + "bundles a//b native\n", "bad bundles"},
+             {plugin + "bundles rt managed\nbundles RT/mono native\n", "overlaps"},
+             {plugin + "bundles UI/x managed\n", "ui/ holds"},
+             {plugin + "bundles apps/rt managed\nhosts apps managed\n", "slot for hosted"},
+             {plugin + "bundles a native\nbundles b native\nbundles c native\nbundles d native\nbundles e native\n",
+              "too many folders"},
+         }) {
+        CAPTURE(c.text);
+        CHECK_FALSE(parse(c.text, &why));
+        CHECK_MESSAGE(why.find(c.why) != std::string::npos, why);
+    }
+}
+
+TEST_CASE("addon_hosted: a plugin's bundled folder holds libraries sorted by their header") {
+    if (this_platform().empty()) return;
+    test::ScratchDir dir("addon_hosted_bundles");
+    std::string why;
+    const std::string other = this_platform().starts_with("linux") ? "windows-x64" : "linux-x64";
+    auto bundling = [&](const std::string& what) {
+        auto m = parse(manifest_for("hsmono", "plugin", "1.0.0", "read", this_platform(), "x", "p.zip",
+                                    "bundles runtime/mono " + what + "\n"),
+                       &why);
+        REQUIRE_MESSAGE(m, why);
+        return *m;
+    };
+    const std::string own = "hsmono" + lib_ext();
+    const std::string runtime = "runtime/mono/mono-2.0-sgen" + lib_ext();
+    const std::string corlib = "runtime/mono/lib/mono/4.5/mscorlib.dll";
+
+    const AddonManifest both = bundling("managed,native");
+    auto files = unpack(dir.path(), both,
+                        {{own, library_for(this_platform())},
+                         {runtime, library_for(this_platform())},
+                         {corlib, managed_assembly()},
+                         {"runtime/mono/etc/mono/config", "<configuration/>"},
+                         {"runtime/mono/LICENSE", "MIT"}},
+                        &why);
+    REQUIRE_MESSAGE(files, why);
+    CHECK(files->size() == 5);
+    InstalledAddon a;
+    a.name = both.name;
+    a.kind = both.kind;
+    a.source = "owner/hsmono";
+    a.version = both.version_text;
+    a.caps = plugin::kCapRead;
+    a.files = std::move(*files);
+    REQUIRE_MESSAGE(apply_addon(dir.path(), a, &why), why);
+    const fs::path folder = addon_folder(dir.path(), AddonKind::Plugin, "hsmono");
+    CHECK(fs::exists(folder / fs::path(runtime)));
+    CHECK(fs::exists(folder / fs::path(corlib)));
+    // Its own library is still the one its permissions are for.
+    const auto ceilings = addon_ceilings(read_installed_addons(dir.path()));
+    REQUIRE(ceilings.size() == 1);
+
+    struct Case {
+        std::string what;
+        std::map<std::string, std::string> files;
+        const char* why;
+    };
+    for (const Case& c : std::vector<Case>{
+             {"managed", {{runtime, library_for(this_platform())}}, "is native code, and hsmono's runtime/mono"},
+             {"managed", {{corlib, managed_assembly(false)}}, "is native code"},
+             {"native", {{corlib, managed_assembly()}}, "is a .NET assembly, and hsmono's runtime/mono"},
+             {"managed,native", {{runtime, library_for(other)}}, "not a library for"},
+             {"managed,native", {{"runtime/mono/bin/mono.exe", "MZ"}}, "no programs"},
+             {"managed,native", {{"runtime/mono/x.lua", "return 1\n"}}, "no Lua"},
+             // Outside the bundled folder, the one-library rule holds as before.
+             {"managed,native", {{"libs/sqlite3" + lib_ext(), library_for(this_platform())}}, "goes at the top"},
+         }) {
+        CAPTURE(c.what);
+        std::map<std::string, std::string> package = c.files;
+        package.emplace(own, library_for(this_platform()));
+        CHECK_FALSE(unpack(dir.path(), bundling(c.what), package, &why));
+        CHECK_MESSAGE(why.find(c.why) != std::string::npos, why);
+    }
 }

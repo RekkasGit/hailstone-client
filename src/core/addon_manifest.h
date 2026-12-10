@@ -20,6 +20,8 @@
 //   wants mapmarks owner/mapmarks    another add-on it can use; optional
 //   hosts apps managed,native        a plugin's: a folder of its own it takes hosted add-ons into, and what they may
 //                                    hold; optional, at most 4
+//   bundles runtime/mono managed,native  a plugin's: a folder of its own package that holds libraries besides its
+//                                    own (a runtime it loads itself), and which; optional, at most 4
 //   host hsmono 10.2.0 owner/hsmono  a hosted add-on's: the plugin it runs inside (as a requires), once
 //   slot apps                        a hosted add-on's: the host's folder it goes in, plugins/<host>/<slot>/<name>/
 //   notes https://...                optional: its release notes
@@ -63,6 +65,15 @@ struct AddonHostSlot {
 };
 inline constexpr std::size_t kMaxAddonHostSlots = 4;
 
+// A folder of a plugin's own package that holds libraries besides the plugin's (its manifest's `bundles` record): a
+// runtime the plugin loads itself, as HSMono loads Mono. Its files are checked as a hosted add-on's are, by header.
+struct AddonBundle {
+    std::string folder;   // 1 to 3 addon_name_ok parts joined by '/', inside plugins/<name>/
+    bool managed = false; // .NET assemblies of IL alone
+    bool native = false;  // libraries for the package's platform
+};
+inline constexpr std::size_t kMaxAddonBundles = 4;
+
 struct AddonPackage {
     std::string platform; // "any" (a script or UI pack), or "linux-x64", "windows-x64" ... (plugin/tool/upscaler)
     std::uint64_t size = 0;
@@ -92,6 +103,7 @@ struct AddonManifest {
     std::vector<AddonDependency> dependencies; // requires and wants, in the manifest's order (a script, plugin or
                                                // hosted add-on's); a hosted add-on's host is first, as a requires
     std::vector<AddonHostSlot> hosts;          // a plugin's: the folders it takes hosted add-ons into
+    std::vector<AddonBundle> bundles;          // a plugin's: the folders of its package that hold other libraries
     std::optional<AddonDependency> host;       // a hosted add-on's: the plugin it runs inside
     std::string slot;                          // a hosted add-on's: the host's folder it goes in
 };
@@ -118,6 +130,10 @@ const AddonHostSlot* addon_host_slot(const std::vector<AddonHostSlot>& hosts, st
 std::string addon_host_slot_text(const AddonHostSlot& slot);
 // The words after `hosts`: "<slot> <what>", nullopt when they do not read.
 std::optional<AddonHostSlot> parse_addon_host_slot(std::string_view text);
+// The words after `bundles`: "<folder> <what>", nullopt when they do not read.
+std::optional<AddonBundle> parse_addon_bundle(std::string_view text);
+// The bundle `path` (a file of the package, '/'-separated) lies in, by its folder in any case, or null.
+const AddonBundle* addon_bundle_of(const std::vector<AddonBundle>& bundles, std::string_view path);
 
 // All of an add-on's files, unpacked, at most: a script's or UI pack's, and a plugin's, tool's, upscaler's or hosted
 // add-on's.
