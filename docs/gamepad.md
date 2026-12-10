@@ -165,10 +165,14 @@ The Gamepad UI draws its own pre-game screens (`ui/gamepad/login.lua`, `serverse
   opens the keys on the first empty field); on the Box set page it plays the set. B goes back from a page.
   A first start opens on Setup's three steps (game files, server, account). An error that has a fix (no server
   answered, a refused password) shows its button under the status.
-- **Box set** (More options): the Set field picks a set from a list; its accounts show five a page with Previous and
-  Next (a toggle turns each on or off, its Plays field picks what it plays), Start spacing (Wait until ready or a delay), "This window plays too",
-  the accounts still missing a saved password, and Play. While a set plays, its windows' states show on the Launch page
-  and in the System page's Box Set row in the world. Copying settings, tags and import / export are Modern's.
+- **Box set** (More options): the Set field picks a set from a list, which also makes a new set (named on the keys),
+  renames, copies or deletes (asked first) the picked one; its accounts show four a page with Previous and Next (a
+  toggle turns each on or off; its Plays field picks what it plays and ends with Move up, Move to the top, Move down
+  and Take out of the set). Add an account offers the saved accounts not in the set (all at once first), beside New
+  account. Start spacing (Wait until ready or a delay), Background (the frame rate of a window without the focus),
+  "Start again after a crash", "This window plays too", the accounts still missing a saved password, and Play. While a
+  set plays, its windows' states show on the Launch page and in the System page's Box Set row in the world. Copying
+  settings, tags, import / export and one password for several accounts are Modern's.
 - **Server select**: A plays the focused world, Y marks it a favourite (or unmarks it), B goes back.
 - **Character select**: the focused character is the one the scene shows. A or Start enters the world, X creates,
   Y deletes (asked first), B goes back.

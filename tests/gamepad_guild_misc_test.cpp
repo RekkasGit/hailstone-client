@@ -4,6 +4,7 @@
 // shared Session.
 #include <doctest/doctest.h>
 
+#include "platform/credentials.h"
 #include "ui_pack_session.h"
 
 namespace {
@@ -535,5 +536,106 @@ hs.FindMapLocation = function(x, y) MP.found = x .. "," .. y return true end
     CHECK(f.drawn_now("next: North Qeynos") == "yes");
     focus_a(f, "##mapwalk");
     CHECK(f.run("return tostring(MP.walked)") == "qeynos2");
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}
+
+TEST_CASE("Gamepad login: the box set pages make, copy and delete sets, add, move and remove accounts and set the launch options") {
+    fs::path src = fs::path(__FILE__).parent_path().parent_path() / "ui" / "gamepad";
+    test::ScratchDir scratch("gamepad_login_boxsets");
+    const fs::path dir = scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(src, dir / "gamepad", fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ctx(ImGui::CreateContext(), ImGui::DestroyContext);
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    Session s(dir, "gamepad");
+    s.host.in_game = s.host.ui_ready = false;
+    REQUIRE(luaL_dostring(s.lua.state(), "hs.InGame = function() return false end; hs.UI.session.InGame = hs.InGame") == LUA_OK);
+    platform::MemoryCredentials keyring;
+    ui::LoginView login;
+    login.servers_dir = dir / "servers";
+    login.ui_packs = {{"gamepad", "Gamepad", "", "gamepad", false, {}}};
+    login.ui = login.default_ui = "gamepad";
+    login.credentials = &keyring;
+    ServerProfile p;
+    p.id = "alpha";
+    p.name = "Alpha";
+    p.host = "127.0.0.1";
+    p.username = "first";
+    p.accounts = {{"first", "Bob", "World One", {{"Bob", "World One", 12, "WAR"}}, true, true},
+                  {"second", "", "", {{"Cid", "World Two", 50, "SHD/CLR"}}, false, false}};
+    login.profiles = {p};
+    ui::select_profile(login, 0);
+    login.worlds = {"World One", "World Two"};
+    login.game_folders = {{"/games/rof2", false, true}};
+    s.host.login = &login;
+    lua_State* L = s.lua.state();
+    // A button whose id is CLICK reports a click, past the first SKIP of them (the pick list's rows share one id).
+    REQUIRE(luaL_dostring(L, R"lua(
+CLICK, SKIP = nil, 0
+local invisible = ui.InvisibleButton
+ui.InvisibleButton = function(id, ...)
+  local hit = invisible(id, ...)
+  if id == CLICK then
+    if SKIP > 0 then SKIP = SKIP - 1 else CLICK = nil; return true end
+  end
+  return hit
+end
+)lua") == LUA_OK);
+    auto click = [&](const char* id, int skip = 0) {
+        REQUIRE(luaL_dostring(L, (std::string("CLICK, SKIP = [[") + id + "]], " + std::to_string(skip)).c_str()) == LUA_OK);
+        s.frames(2);
+        CHECK_MESSAGE(s.lua.run_for_test("", "return CLICK == nil") == "true", id);
+        s.frames(1);
+    };
+    REQUIRE(luaL_dostring(L, "ui.SetSetting('test.login', 'boxset')") == LUA_OK);
+    s.frames(3);
+    auto& sets = login.box.sets.sets;
+    REQUIRE(sets.size() == 1); // the old ticks made the first set
+    REQUIRE(sets[0].entries.size() == 1);
+
+    // Add an account: only the one not in the set is offered.
+    click("##boxadd");
+    click("##row");
+    REQUIRE(sets[0].entries.size() == 2);
+    CHECK(sets[0].entries[1].username == "second");
+    // An entry's Plays list ends with its place: its character, Character select on the last world and on each
+    // world, then Move up (second's fifth row) and, last, Take out of the set.
+    click("##plays2");
+    click("##row", 4);
+    REQUIRE(sets[0].entries.size() == 2);
+    CHECK(sets[0].entries[0].username == "second");
+    click("##plays2");
+    click("##row", 6);
+    REQUIRE(sets[0].entries.size() == 1);
+    CHECK(sets[0].entries[0].username == "second");
+    click("##boxadd");
+    click("##row");
+    REQUIRE(sets[0].entries.size() == 2);
+    // The launch options: the background frame rate (its third choice, 10) and starting again after a crash.
+    click("##boxbgfps");
+    click("##row", 2);
+    CHECK(sets[0].background_fps == 10);
+    CHECK_FALSE(sets[0].relaunch);
+    click("##boxrelaunch");
+    CHECK(sets[0].relaunch);
+
+    // The Set field: the set, New set..., Rename, Make a copy, Delete. A new set is named on the keys (left blank:
+    // "New set").
+    click("##boxsetpick");
+    click("##row", 1);
+    click("##kdone");
+    REQUIRE(sets.size() == 2);
+    CHECK(sets[1].name == "New set");
+    // A copy of the picked set (now the new one: two sets, New, Rename, then Make a copy).
+    click("##boxsetpick");
+    click("##row", 4);
+    REQUIRE(sets.size() == 3);
+    // Delete asks first; Delete is the confirmation's first row.
+    click("##boxsetpick");
+    click("##row", 6);
+    REQUIRE(sets.size() == 3);
+    click("##row");
+    CHECK(sets.size() == 2);
     CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
 }

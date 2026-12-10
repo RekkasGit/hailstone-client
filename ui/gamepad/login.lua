@@ -966,7 +966,91 @@ local function boxPlaysList(v, i, e, back)
     items[#items + 1] = { label = "Character select", sub = "On " .. wname, current = e.character == "" and e.world == wname,
       fn = function() API.pregame.LoginDo("boxEntrySet", i, "world", wname) end }
   end
-  openPick("What " .. e.username .. " plays", items, back)
+  -- the entry itself: its place in the set, or out of it
+  local n = #(v.boxSets[v.boxSet] or { entries = {} }).entries
+  if i > 1 then
+    items[#items + 1] = { label = "Move up", sub = "Starts before the one above", fn = function()
+      API.pregame.LoginDo("boxEntryMove", i, i - 1)
+    end }
+    items[#items + 1] = { label = "Move to the top", sub = "Starts first", fn = function()
+      API.pregame.LoginDo("boxEntryMove", i, 1)
+    end }
+  end
+  if i < n then
+    items[#items + 1] = { label = "Move down", sub = "Starts after the one below", fn = function()
+      API.pregame.LoginDo("boxEntryMove", i, i + 1)
+    end }
+  end
+  items[#items + 1] = { label = "Take out of the set", sub = "The account and its characters stay", fn = function()
+    API.pregame.LoginDo("boxEntryRemove", i)
+  end }
+  openPick(e.username .. ": what it plays, its place", items, back)
+end
+
+-- Background windows' frame rate (the set's backgroundFps), as Modern's choices.
+local BG_FPS = { { 0, "Each window's own setting" }, { 30, "30 frames a second" }, { 10, "10 frames a second" },
+  { 5, "5 frames a second" }, { -1, "Nothing (only the focused window draws)" } }
+local function bgFpsText(set)
+  for _, o in ipairs(BG_FPS) do if o[1] == set.backgroundFps then return o[2] end end
+  return BG_FPS[1][2]
+end
+
+-- The Set field's list: the sets, then New set, and for the picked one Rename, Make a copy and Delete (asked first).
+local function boxSetList(v, set)
+  local items = {}
+  for i, bs in ipairs(v.boxSets) do
+    items[#items + 1] = { label = bs.name, sub = #bs.entries .. " characters", current = i == v.boxSet,
+      fn = function()
+        API.pregame.LoginDo("boxSetPick", i)
+        st.boxFirst = 0
+      end }
+  end
+  items[#items + 1] = { label = "New set...", sub = "Name it on the keys", fn = function()
+    openEdit({ title = "The new set's name", text = "", back = "##boxsetpick", done = function(t)
+      t = t:match("^%s*(.-)%s*$") or ""
+      API.pregame.LoginDo("boxSetNew", t ~= "" and t or "New set")
+      st.boxFirst = 0
+    end })
+  end }
+  if set then
+    items[#items + 1] = { label = "Rename " .. set.name .. "...", fn = function()
+      openEdit({ title = "The set's name", text = set.name, back = "##boxsetpick", done = function(t)
+        t = t:match("^%s*(.-)%s*$") or ""
+        if t ~= "" then API.pregame.LoginDo("boxSetRename", t) end
+      end })
+    end }
+    items[#items + 1] = { label = "Make a copy of " .. set.name, fn = function() API.pregame.LoginDo("boxSetDuplicate") end }
+    items[#items + 1] = { label = "Delete " .. set.name .. "...", sub = "Asked first", fn = function()
+      openPick("Delete the set " .. set.name .. "? Only the set: the accounts, characters and their settings stay.", {
+        { label = "Delete", fn = function() API.pregame.LoginDo("boxSetDelete") end },
+        { label = "Cancel", fn = noop },
+      }, "##boxsetpick")
+      st.list.focusNext = 2 -- (on Cancel)
+    end }
+  end
+  return items
+end
+
+-- Add an account: the saved accounts not in the set yet (all of them at once first).
+local function boxAddList(v, set)
+  local missingAccounts = {}
+  for _, a in ipairs(v.accounts) do
+    local inSet = false
+    for _, e in ipairs(set.entries) do if e.username:lower() == a.username:lower() then inSet = true end end
+    if not inSet then missingAccounts[#missingAccounts + 1] = a end
+  end
+  local items = {}
+  if #missingAccounts > 1 then
+    items[1] = { label = string.format("Add all %d", #missingAccounts), fn = function()
+      for _, a in ipairs(missingAccounts) do API.pregame.LoginDo("boxEntryAdd", a.username) end
+    end }
+  end
+  for _, a in ipairs(missingAccounts) do
+    items[#items + 1] = { label = a.username, sub = a.character ~= "" and a.character or nil, fn = function()
+      API.pregame.LoginDo("boxEntryAdd", a.username)
+    end }
+  end
+  return items
 end
 
 -- How the set's windows are spaced as they start, as a few choices (the mouse's screen sets each number).
@@ -981,7 +1065,7 @@ local function spacingText(set)
   return string.format("Every %d second%s", set.delay, set.delay == 1 and "" or "s")
 end
 
-local BOX_ROWS = 5
+local BOX_ROWS = 4
 local BOX_STATE = {
   waiting = "Waiting", starting = "Starting", loggingIn = "Logging in", retrying = "Trying again",
   serverSelect = "Picking the world", characterSelect = "Character select", entering = "Entering the world",
@@ -996,17 +1080,9 @@ local function boxPage(v, x0, y, x1, w)
   -- the set
   P.at(x0, y)
   if P.field(F, "##boxsetpick", "Set", set and set.name or "None yet", w, rh,
-        { chevron = #v.boxSets > 0, labelW = 110, disabled = busy or #v.boxSets == 0,
-          note = #v.boxSets == 0 and "Make sets on the mouse's login screen (or import one there)" or nil }) then
-    local items = {}
-    for i, bs in ipairs(v.boxSets) do
-      items[#items + 1] = { label = bs.name, sub = #bs.entries .. " characters", current = i == v.boxSet,
-        fn = function()
-          API.pregame.LoginDo("boxSetPick", i)
-          st.boxFirst = 0
-        end }
-    end
-    openPick("Box sets", items, "##boxsetpick")
+        { chevron = true, labelW = 110, disabled = busy,
+          note = #v.boxSets == 0 and "A makes one (New set)" or "A picks another, or makes, renames, copies or deletes one" }) then
+    openPick("Box sets", boxSetList(v, set), "##boxsetpick")
   end
   y = y + rh + gap
   if launch then
@@ -1054,7 +1130,14 @@ local function boxPage(v, x0, y, x1, w)
     y = y + rh + gap
   end
   P.at(x0, y)
-  if P.button(F, "##boxacctopen", "New account", w, rh, { disabled = busy or v.boxLaunching or not v.canSavePasswords,
+  local addable = boxAddList(v, set)
+  local hw2 = (w - gap) / 2
+  if P.button(F, "##boxadd", "Add an account", hw2, rh, { disabled = busy or v.boxLaunching or #addable == 0,
+        note = #addable == 0 and "Every saved account is in" or "A saved account not in the set" }) then
+    openPick("Add to " .. set.name, addable, "##boxadd")
+  end
+  ui.SameLine(0, gap)
+  if P.button(F, "##boxacctopen", "New account", hw2, rh, { disabled = busy or v.boxLaunching or not v.canSavePasswords,
         note = "Add an account and its character without logging in" }) then
     st.page = "boxaccount"
     st.acctSent = false
@@ -1079,6 +1162,24 @@ local function boxPage(v, x0, y, x1, w)
   if P.toggle(F, "##boxlauncher", "This window plays too", not set.launcher, hw, rh,
         { disabled = busy, note = set.launcher and "It stays here and starts the others" or "It plays the first" }) then
     API.pregame.LoginDo("boxSetOption", "launcher", not set.launcher)
+  end
+  y = y + rh + gap
+  -- the background windows' frame rate, and starting a crashed window again
+  P.at(x0, y)
+  if P.field(F, "##boxbgfps", "Background", bgFpsText(set), hw, rh, { chevron = true, labelW = 140, disabled = busy,
+        note = "What a window draws while another has the focus" }) then
+    local items = {}
+    for _, o in ipairs(BG_FPS) do
+      items[#items + 1] = { label = o[2], current = o[1] == (set.backgroundFps or 0), fn = function()
+        API.pregame.LoginDo("boxSetOption", "backgroundFps", o[1])
+      end }
+    end
+    openPick("Background windows draw", items, "##boxbgfps")
+  end
+  ui.SameLine(0, gap)
+  if P.toggle(F, "##boxrelaunch", "Start again after a crash", set.relaunch == true, hw, rh,
+        { disabled = busy, note = "Three times at most" }) then
+    API.pregame.LoginDo("boxSetOption", "relaunch", not set.relaunch)
   end
   y = y + rh + gap
   if #v.boxMissing > 0 then

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Gamepad interface: the login screen's Box set page makes, renames, copies and deletes sets, adds accounts, moves them and takes them out, and sets the background frame rate and starting again after a crash.
 - Gamepad interface: the map has your own markers (put at the centre, listed, renamed and removed), your zone's exits, and a route to a zone found by name with a banner for the next zone and Walk through its zone line.
 - Gamepad interface: searches typed on the on-screen keys in the mailbox (sender or subject), Friends and Ignore, Lua Scripts, the zone guide and the expedition lockouts; the adventure and PvP leaderboards also sort.
 - Gamepad interface: the web browser has Open in your own browser.
