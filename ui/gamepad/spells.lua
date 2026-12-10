@@ -4,8 +4,10 @@
 --                               hotbar or the CAST keys)
 --   Spell book (SpellBookWnd)   the book's two pages and the gems side by side. A on a spell takes it (the book's
 --                               own click: sitting or mounted), then A on a gem memorizes it there;
---                               X on a gem forgets its spell; LB / RB turn the pages. B closes the book.
---   Spell sets (Y in the book)  the character's sets as cards: A loads one onto the gems, X edits it; New set and
+--                               X on a gem forgets its spell; Y on a spell or a gem opens its Spell Info
+--                               (hs.ShowSpell, as the book's Alt + click and a gem's held right button do);
+--                               LB / RB turn the pages. B closes the book.
+--   Spell sets (RT in the book) the character's sets as cards: A loads one onto the gems, X edits it; New set and
 --                               From gems make one. The editor puts spells from the whole book into the set's
 --                               twelve slots without memorizing anything; Y saves, B steps back.
 -- The book and gems are clicks on the stock windows' children, so memorizing, scribing and casting follow the game;
@@ -136,7 +138,7 @@ local function jumpHere(kind, i)
 end
 
 -- ---------------------------------------------------------------- spell sets
--- The book's Y page: the game's spell sets (hotbuttons.ini [SpellLoadouts], /memspellset) as cards, A loads one, X
+-- The book's RT page: the game's spell sets (hotbuttons.ini [SpellLoadouts], /memspellset) as cards, A loads one, X
 -- edits it. The editor (Hailstone's own: hs.SaveSpellSet(name, spells) / hs.EditSpellSet) puts spells into a set's
 -- twelve slots without memorizing them: A on a spell then A on a slot (or A on an empty slot, then the spell),
 -- X empties a slot, A on a full slot then on another swaps the two; Y saves.
@@ -249,6 +251,7 @@ local function setIcons(spells, x0, y0, size, gap)
 end
 
 local function drawSets(x0, y0, x1, y1, wx, wy)
+  if W.pressed("rt") then view = "book" end -- (back to the pages, as RT came here)
   local sets = API.spells.Sets() or {}
   local used = {}
   for n, set in ipairs(sets) do
@@ -516,6 +519,25 @@ local function drawEditor(x0, y0, x1, y1, wx, wy)
   if W.pressed("y") then save(sets) end
 end
 
+-- Y: Spell Info for the gem's spell (hs.SpellBookState's gems, -1 for an empty gem) or the page slot's (the book
+-- shows slots (left page - 1) * 8 + 0..15; hs.SpellBook gives each slot's spell). Read only on the press.
+local function gemInfoShown(g)
+  local st = API.spells.BookState()
+  local id = st and st.gems and st.gems[g + 1]
+  if id and id ~= -1 and id ~= 0 then API.spells.Show(id) end
+end
+local function bookInfoShown(m)
+  local left = tonumber(API.windows.Text(BOOK, "SBW_LeftPageNum") or "")
+  if not left then return end
+  local slot = (left - 1) * 8 + m
+  for _, e in ipairs(API.spells.Book() or {}) do
+    if e.slot == slot then
+      API.spells.Show(e.id)
+      return
+    end
+  end
+end
+
 local function drawBook(x0, y0, x1, y1, wx, wy, holding, holdingSpell)
   -- the gems on the left, two columns of six
   local gsize, ggap = T.px(76), T.px(12)
@@ -537,6 +559,7 @@ local function drawBook(x0, y0, x1, y1, wx, wy, holding, holdingSpell)
     if focused then
       T.focusRing(gx0, gy0, gx0 + gsize, gy0 + gsize, T.px(10))
       if W.pressed("x") then API.spells.GemClick("CSPW_Spell" .. g, "right") end
+      if W.pressed("y") then gemInfoShown(g) end
       if col == 1 and W.pressed("right") then jump = { spell = row } end
     end
     if clicked then API.spells.GemClick("CSPW_Spell" .. g, "left") end
@@ -581,6 +604,7 @@ local function drawBook(x0, y0, x1, y1, wx, wy, holding, holdingSpell)
         if page == 0 and W.pressed("left") then jump = { gem = 6 + math.min(i, 5) } end
         if page == 0 and W.pressed("right") then jump = { spell = m + 8 } end
         if page == 1 and W.pressed("left") then jump = { spell = m - 8 } end
+        if W.pressed("y") and name ~= "" then bookInfoShown(m) end
       end
       if clicked and name ~= "" then API.windows.ClickChild(BOOK, "SBW_Spell" .. m, "left") end
     end
@@ -596,7 +620,7 @@ local function drawBook(x0, y0, x1, y1, wx, wy, holding, holdingSpell)
     T.draw(x0, ty + lh, T.fit(holding.spell, px0 - x0 - T.px(10)), C.text)
     T.unfont()
   end
-  if W.pressed("y") then
+  if W.pressed("rt") then
     view = "sets"
     jump = { new = 1 }
   end
@@ -639,11 +663,11 @@ ui.window("Spell Book", function()
   if view == "book" then
     title = "Spell Book"
     subtitle = "Pages " .. (API.windows.Text(BOOK, "SBW_LeftPageNum") or "") .. " - " .. (API.windows.Text(BOOK, "SBW_RightPageNum") or "")
-    hints = { { "a", holdingSpell and "Memorize here" or "Take spell" }, { "x", "Forget" }, { "lb", "Page" },
-      { "rb", "Page" }, { "y", "Spell sets" }, { "b", "Close" } }
+    hints = { { "a", holdingSpell and "Memorize here" or "Take spell" }, { "x", "Forget" }, { "y", "Spell info" },
+      { "lb", "Page" }, { "rb", "Page" }, { "rt", "Spell sets" }, { "b", "Close" } }
   elseif view == "sets" then
     title, subtitle = "Spell Sets", "Load a set onto your gems, or edit one without memorizing it"
-    hints = { { "a", "Load" }, { "x", "Edit" }, { "y", "Spell book" }, { "b", "Back" } }
+    hints = { { "a", "Load" }, { "x", "Edit" }, { "rt", "Spell book" }, { "b", "Back" } }
   else
     refreshBook()
     title = ed.n and "Edit Spell Set" or "New Spell Set"

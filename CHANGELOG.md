@@ -1,12 +1,14 @@
 # Changelog
 
 ## Unreleased
+- Gamepad interface: a Buffs window (main menu, Buffs; the Pet window's RB) lists your buffs, songs, your pet's and your target's buffs and your auras with their time left, cure counters and hits; A opens Spell Info, X removes a buff or aura, Y blocks a buff. Y on a spell or a gem in the spell book opens its Spell Info (the spell sets moved to RT). The HUD shows a bard's pulsing song under endurance.
 - Gamepad interface: a quest tracker on the HUD (right side, under the buffs) shows the tasks you track with Y in the Quest Journal, with their time left and next objectives; the compass shows the expedition, adventure, /find and task marks; the target panel shows the target's distance; and the journal's Shared page has Add Target, Add by Name (on-screen keyboard), Remove Member, Make Leader, Invite Raid and Invite Expedition. Lua interfaces can read the distance with `hs.UI.session.TargetDistance()` (UI API 1.21).
 - Fixed: a client started minimised (a box set's background windows) or minimised while the GPU device was being made again could fail to start, or crash in the graphics driver: it asked for a swapchain of size 0. It now makes one when the window is shown.
 - Fixed: an upscaler add-on whose Vulkan features the driver refuses no longer stops the client from starting; it starts again with its own upscaler and says why in the log.
 - Characters and placed objects with cut-out textures (fences, plants, skeletons) under MSAA now take their edge coverage from the shader, as zones do, instead of the GPU's alpha-to-coverage, which lost geometry on some Radeon cards.
 - The client no longer stops answering when the graphics driver holds every swapchain image (a hidden window on some drivers); it skips the frame.
 - A browser page larger than the GPU's largest texture is not shown, instead of being handed to the driver.
+- Fixed: story, help and tip pages kept every blank and new line of their file, so a page written with blanks after its line breaks (a server's guide index) was indented at random. A run of blanks is now one, and none starts a line, as in the original client.
 - Every log line (logs/hailstone.log, the console and a crash report's last lines) starts with the time it was written, in your time zone, to the millisecond: `[2026-12-09 14:03:22.123] [info] ...`.
 - Chat is no longer written to logs/hailstone.log (nor the console, nor a crash report's last lines). Turn on the chat log (`/log`) to keep it.
 - logs/hailstone.log holds technical lines only: what you do in play (items used, spells cast, doors clicked, trades, merchants, autoskill, nav walking to a spot) is no longer written there. The chat log (`/log`) keeps the game's own messages; `--verbose` brings the action lines back for a bug hunt.
