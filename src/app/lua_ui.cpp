@@ -731,6 +731,16 @@ int InGame(lua_State* L) {
     return 1;
 }
 
+// hs.TargetDistance() -> the distance to the target in world units (feet) as the range checks measure it
+// (GameConnection::target_distance), nil with no target or out of game
+int TargetDistance(lua_State* L) {
+    auto& h = Impl::of(L).host;
+    const auto d = h.conn && h.in_game ? h.conn->target_distance() : std::nullopt;
+    if (d) lua_pushnumber(L, static_cast<lua_Number>(*d));
+    else lua_pushnil(L);
+    return 1;
+}
+
 // hs.UiReady() -> true in game or at character select / creation
 int UiReady(lua_State* L) {
     lua_pushboolean(L, Impl::of(L).host.ui_ready);
@@ -4035,6 +4045,8 @@ std::optional<ui::lua::paint::Classes> hs_read_classes(std::string_view binding)
     // (the target's distance, a spell's range on a hot button): Source::Motion, which other spawns' steps leave.
     static constexpr std::string_view kMotionReads[] = {
         "Label", "WindowText", "ChildState", "ChildColor", "ChildTooltip", "ComboInfo", "ChildRect", "WindowClient",
+        // The distance to the target (hs.TargetDistance): moves with the player and the target alone.
+        "TargetDistance",
         // Volatile when it is an animation the UI draws (push_art).
         "ChildArt",
         // A hot button: a spell's range to the target moves with either; Volatile while its cool-down runs or for a
@@ -4155,7 +4167,7 @@ void UiApi::register_functions(lua_State* L) {
     register_scripts_api(L, impl_->host);
     register_pregame_api(L, impl_->host, impl_->screens);
     static const luaL_Reg fns[] = {
-        {"InGame", InGame}, {"UiReady", UiReady}, {"GameState", GameState}, {"Name", Name}, {"SlotName", SlotName},
+        {"InGame", InGame}, {"UiReady", UiReady}, {"GameState", GameState}, {"TargetDistance", TargetDistance}, {"Name", Name}, {"SlotName", SlotName},
         {"ClassName", ClassName}, {"ClassNamesRevision", ClassNamesRevision},
         {"ClassColor", ClassColor}, {"ClassColorPick", ClassColorPick}, {"ClassColorReset", ClassColorReset},
         {"Item", Item}, {"CanReuseItemRecord", CanReuseItemRecord}, {"ItemIcon", ItemIcon}, {"Money", Money}, {"Label", Label}, {"Gauge", Gauge},
@@ -4199,7 +4211,7 @@ void UiApi::register_functions(lua_State* L) {
     // this frame (Impl::list) before it runs. A function missing here costs only a list built again.
     static constexpr std::string_view kReads[] = {
         "InGame", "UiReady", "GameState", "Name", "SlotName", "Item", "CanReuseItemRecord", "ItemIcon", "Money", "Label", "Gauge", "GaugeValues",
-        "PulsingSong", "HasSlot",
+        "PulsingSong", "HasSlot", "TargetDistance",
         "AltCurrencies", "UiTexture", "UiImage", "UiInterfaceImage", "UiInterfaceImageByHash", "UiAnimation", "ReplaceWindow", "WindowShown", "WindowPlaced", "WindowText", "ChildShown",
         "WindowList", "ChildArt", "GemTint", "GemOverlay", "ButtonCoolDown", "CoolDownColor", "ItemPreviewImage",
         "BuffSlot", "BuffOverlay", "HotButton", "HotButtonFace", "HotButtonChecked", "HotButtonState", "HotButtonInfo", "HotButtonPageInfo",
