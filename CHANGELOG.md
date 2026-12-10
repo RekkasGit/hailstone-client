@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Gamepad interface: the social editor suggests slash commands while a line is typed on the on-screen keys, moves lines up and down (X / Y) and has the Examples (More).
 - Gamepad interface: a server dialog with a voice has Replay (X), Mute (Y) and its volume (LB / RB).
 - Gamepad interface: the Guild window gains a roster search and sort, the Alt flag, public notes, the trophy tribute opt-out and Dump, an Information page (the guild channel with Join, the web page) and a Ranks page (members per rank, renaming, and each rank's permissions).
 - Gamepad interface: an Extended Target window (main menu, Targets) lists your extended target slots, empty ones too; A targets a slot and X opens its slot menu (type, auto-add haters, mana and endurance bars, target sets). The HUD's extended targets show aggro and the mana and endurance bars. Options > Buttons can bind Cycle extended targets and Target extended target 1 to 5. A new Options > Hot Bars page sets each bar's paging rules and shows its key bindings; spells out of range are tinted red on the cross hotbar and hot bars; the Raid window searches members by name (X).

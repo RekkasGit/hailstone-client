@@ -304,3 +304,54 @@ function ldClicked(c) for _, x in ipairs(LD.clicks) do if x == c then return 'ye
     CHECK(f.run("return ldClicked('LDW_OkButton')") == "no");
     CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
 }
+
+TEST_CASE("UI packs (gamepad): the social editor moves lines, suggests slash commands and fills in an example") {
+    GamepadFixture f("ui_gamepad_socialedit_test");
+    f.run(R"lua(
+SE = { texts = { SEW_NameInput = "Mine", SEW_Line0Input = "/sit", SEW_Line1Input = "/stand", SEW_Line2Input = "/as" } }
+local W = "SocialEditWnd"
+local shown, text, set, slash, editor, lsocial = hs.WindowShown, hs.WindowText, hs.SetWindowText, hs.SlashCommands,
+  hs.SocialEditorSocial, hs.LuaSocial
+hs.WindowShown = function(w, ...) if w == W then return true end return shown(w, ...) end
+hs.WindowText = function(w, c, ...) if w ~= W then return text(w, c, ...) end return SE.texts[c] or "" end
+hs.SetWindowText = function(w, c, t, ...) if w ~= W then return set(w, c, t, ...) end SE.texts[c] = t return true end
+hs.SlashCommands = function(word)
+  local out = {}
+  for _, c in ipairs({ "/assist", "/attack", "/auction" }) do
+    if c:sub(1, #word) == word then out[#out + 1] = c end
+  end
+  return out
+end
+hs.SocialEditorSocial = function() return 3 end
+hs.LuaSocial = function() return nil end
+)lua");
+    f.s->frames(250);
+    REQUIRE(ImGui::FindWindowByName("Edit Social") != nullptr);
+    // X on line 2 moves it up
+    f.run("focusId = '##editSocialEditWndSEW_Line1Input'");
+    f.s->frames(3);
+    f.press("x");
+    CHECK(f.run("return SE.texts.SEW_Line0Input") == "/stand");
+    CHECK(f.run("return SE.texts.SEW_Line1Input") == "/sit");
+    // line 3 holds "/as": its keys suggest /assist, which types the rest
+    focus_a(f, "##editSocialEditWndSEW_Line2Input");
+    CHECK(f.drawn_now("/assist") == "yes");
+    CHECK(f.drawn_now("/auction") == "no");
+    type_keys(f, {"##xkey1"});
+    CHECK(f.run("return SE.texts.SEW_Line2Input") == "/assist ");
+    // More > Examples > Assist and attack
+    f.run("focusId = '##sewmore'");
+    f.s->frames(30);
+    f.press_a();
+    f.run("focusId, focusNth = '##row', 5");
+    f.s->frames(30);
+    f.press_a();
+    CHECK(f.drawn_now("Camp out") == "yes");
+    f.run("focusId, focusNth = '##row', 1");
+    f.s->frames(30);
+    f.press_a();
+    CHECK(f.run("return SE.texts.SEW_NameInput") == "Assist");
+    CHECK(f.run("return SE.texts.SEW_Line1Input") == "/attack on");
+    CHECK(f.run("return SE.texts.SEW_Line2Input") == "");
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}

@@ -552,9 +552,10 @@ edit boxes on the on-screen keys, lists as W.list.
   and personal notes, guild and trophy tribute opt-outs). Information sets the guild's channel (Join) and web page
   (View) on the keys; Ranks lists each rank with its member count (A renames) and the focused rank's permissions (A
   changes one the game lets you change).
-- **The social editor**: each line shows its command's kind; Wait after picks its /pause. More has the cooldown,
-  Copy / Paste share text and Edit as Lua. Test saves and presses it (Stop while running); Hot bar uses the slot
-  picker.
+- **The social editor**: each line shows its command's kind; Wait after picks its /pause; X / Y move the focused
+  line up / down. While a line is typed, the slash commands that start with the word typed are keys under the
+  keyboard (A types the rest). More has the cooldown, Copy / Paste share text, Edit as Lua and the Examples. Test
+  saves and presses it (Stop while running); Hot bar uses the slot picker.
 - **Hailstone's Lua social editor**: the code as lines (A types one with a row of code keys, X adds, Y deletes), or
   the text editor for a real keyboard.
 - **The address book and the ignore list** (from the mail windows' Address Book): X adds a name to an open message's
