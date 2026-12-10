@@ -199,10 +199,16 @@ The header's Shared members control shows the roster count and opens a managemen
 
 #### The tracker
 
-Track puts a quest in `questtracker.lua`, a `hud.Window` independent of `TaskWnd`: a Hailstone presentation feature, with no extra server requests or rules.
+Track puts a quest in `questtracker.lua`, a `hud.Window` independent of `TaskWnd`. The same floating Objectives panel
+also shows pinned achievements in their own section. Gamepad shows both groups in its HUD tracker below the buffs.
+Tracking is local Hailstone presentation and sends no server requests.
 
 - Each tracked quest shows up to three revealed, unfinished objectives in native order, with counts and locations.
 - Its title and All objectives open that quest in the journal.
+- In Achievements, **Track** / **Tracked** toggles your own Open or Locked achievement. Pins use stable achievement
+  IDs and follow the character across catalog refreshes and logins. The tracker shows up to three known unfinished
+  objectives and their available counts. Only received own completion clears a pin automatically.
+- In Modern, a tracked achievement's title and All objectives open its details, and either type can be collapsed.
 - It has the ordinary HUD move, resize, lock, fade and roll-up.
 - Hiding it keeps the tracking flags; the journal's Show tracker brings it back. With nothing tracked it starts hidden unless shown.
 
@@ -1280,6 +1286,7 @@ AchievementsWnd and AchievementWnd (`achievements.lua`, both packs; `lib/achieve
 - The browser: a collapsible category tree (parent/child order, local expansion), name/description search, All / Open / Completed / Locked filters, completion and points totals, explicit Refresh / Compare target / Clear comparison. Hidden and unknown states are left out, and category totals deduplicate descendant associations.
 - Wide windows put list and detail side by side; small ones stack them. Objective bars show known counts only and never decide completion. Reward and Link are explicit actions.
 - The detail window shows objectives and comparison columns, or a linked snapshot labelled with its player. Closing the browser hides its own detail; linked snapshots stay independent.
+- Track / Tracked acts on your own progress in the selected detail, including during a comparison.
 - Category badges: a category's `icon` is a stock XML animation name, drawn through `hs.UiAnimation` (base, Hover or Selected, falling back to base, then the name). They are wide badges with baked lettering: aspect kept, no name drawn over them, counts in a right-aligned column, full name in the tooltip.
 - The gamepad pack adds its search keyboard and B-close.
 
@@ -1298,6 +1305,9 @@ AchievementsWnd and AchievementWnd (`achievements.lua`, both packs; `lib/achieve
 - `count_text` is the exact unsigned decimal, beyond signed Lua integers too: display it rather than `count`.
 - Missing counts stay unavailable; a known zero is real. Satisfaction never implies counts or completion. Type 3 is descriptive only.
 - Comparison rows match by bucket and component ID. Received text is plain.
+
+**Tracker API.** `hs.UI.achievements.Tracked(ids[, revision])` reads the compact own-progress view for the Objectives HUD
+independently of the selected detail. See [Achievement tracking](ui-api.md#achievement-tracking).
 
 **Achievement actions** return `(accepted, reason)`; indices are unsigned 32-bit integers, tokens exact decimal strings, and the connection rechecks both.
 

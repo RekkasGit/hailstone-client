@@ -10,7 +10,7 @@ does not bypass a function's own caller, screen or server-state checks.
 `API.version`, `API.Supports(module[, member])` and `API.Describe([module[, member]])`
 provide contract version and structural discovery. They confer no permissions.
 
-Coverage: **415/415 method implementation links**, **275/415 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
+Coverage: **416/416 method implementation links**, **276/416 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
 
 Unresolved method implementations: none.
 Unresolved constant implementations: none.
@@ -43,6 +43,7 @@ Unresolved constant implementations: none.
 | `API.achievements.Open` | **See binding** | `hs.AchievementOpen` · [source](../src/app/lua_ui_achievements.cpp) | commands | closed |
 | `API.achievements.Refresh` | **See binding** | `hs.AchievementRefresh` · [source](../src/app/lua_ui_achievements.cpp) | actions | closed |
 | `API.achievements.Reward` | **See binding** | `hs.AchievementReward` · [source](../src/app/lua_ui_achievements.cpp) | actions | closed |
+| `API.achievements.Tracked` | `revision, rows = hs.AchievementTracked(ids [, revision])   -- own HUD progress for stable IDs, in input order.`<br>`Nil outside a character session. Reuse rows for the same IDs while the revision matches (second result nil).`<br>`Hidden or unavailable IDs are omitted; completed rows carry identity and status for retiring a pin.` | `hs.AchievementTracked` · [source](../src/app/lua_ui_achievements.cpp) | none (outer gate) | closed |
 
 ## addons
 

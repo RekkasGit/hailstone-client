@@ -33,6 +33,7 @@ UI_METHOD("Achievements", "achievements", "List", 0)
 UI_METHOD("AchievementOpen", "achievements", "Open", kCapCommands)
 UI_METHOD("AchievementRefresh", "achievements", "Refresh", kCapActions)
 UI_METHOD("AchievementReward", "achievements", "Reward", kCapActions)
+UI_METHOD("AchievementTracked", "achievements", "Tracked", 0)
 
 // addons
 UI_METHOD("AddonPolicy", "addons", "Policy", 0)

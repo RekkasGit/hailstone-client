@@ -3999,6 +3999,7 @@ std::optional<ui::lua::paint::Classes> hs_read_classes(std::string_view binding)
         "ItemsRevision", "ItemIcon", "UiTexture", "UiImage", "UiInterfaceImage", "UiInterfaceImageByHash",
         "SpellIcon", "Option", "OptionChoices", "UiIni", "ClassColor", "TasksRevision", "HotBarSettingsRevision",
         "LayoutProfilesGeneration", "Achievement", "Achievements", "ItemExpTransfer", "PluginConsent", "AddonPolicy",
+        "AchievementTracked",
         "TakeCloseTopWindow", "TakeWindowMenu", "CursorCoin", "Parcels", "ItemPreview", "RewardSelection",
         "CascadeMenus", "GameMenus", "HotBarPaging", "BoxLaunch", "LuaSocialEditRequest",
         // Whether the game has a window up, and its title and page: opened and closed by input, a command, an hs

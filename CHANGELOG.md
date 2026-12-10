@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Track an achievement from its details to see its next objectives and progress alongside quests in the floating Objectives panel in Modern and Gamepad.
 - Fixed: when a group member's name changes (OP_GroupRename 0x5c24, from a server that sends it), the group window shows the new name instead of keeping the old one.
 - Fixed: the messages after offering a mercenary to another player now match the original client's: several refusals named the wrong reason, and the lines now name the player.
 - A race change reply also updates your Drakkin heritage and bind point, as the original client does.
