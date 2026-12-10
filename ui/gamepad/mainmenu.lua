@@ -121,6 +121,13 @@ function P.paw(x, y, s, c, t)
     ui.DrawCircle(x + math.cos(a) * s * 0.72, y + s * 0.2 + math.sin(a) * s * 0.72, s * 0.17, c[1], c[2], c[3], 1, t)
   end
 end
+function P.flask(x, y, s, c, t) -- a potion: a round bottle with a neck and a stopper
+  ui.DrawCircle(x, y + s * 0.3, s * 0.52, c[1], c[2], c[3], 1, t)
+  line(x - s * 0.18, y - s * 0.22, x - s * 0.18, y - s * 0.62, c, t)
+  line(x + s * 0.18, y - s * 0.22, x + s * 0.18, y - s * 0.62, c, t)
+  ui.DrawRect(x - s * 0.28, y - s * 0.85, x + s * 0.28, y - s * 0.62, c[1], c[2], c[3], 1, s * 0.06, t)
+  line(x - s * 0.4, y + s * 0.3, x + s * 0.4, y + s * 0.3, c, t * 0.6)
+end
 function P.crowd(x, y, s, c, t)
   for i = -1, 1 do
     local cx, top = x + i * s * 0.55, i == 0 and -0.15 or 0
@@ -191,6 +198,8 @@ local TILES = {
   { "Group", "people", "Invite, follow, disband", function() GPSTATE.groupOpen = true return true end },
   { "Targets", "crosshair", "Extended target slots", function() GPSTATE.xtOpen = true return true end }, -- (xtarget.lua)
   { "Pet", "paw", "Pet commands and buffs", function() return GPSTATE.openPet and GPSTATE.openPet() end },
+  { "Potion Belt", "flask", "Put potions on the belt, use them", function() -- (potionbelt.lua)
+    return GPSTATE.openPotionBelt and GPSTATE.openPotionBelt() end },
   { "Raid", "crowd", "Raid groups and invites", function() return A.open("Raid", "RaidWindow") end },
   { "Guild", "shield", "Guild management", function() return A.open("Guild", "GuildManagementWnd") end },
   { "Friends", "heart", "Friends and ignore list", function() return A.open("Friends/Ignore", "FriendsWindow") end },

@@ -293,7 +293,7 @@ for the roles the server confirmed.
 Start opens `mainmenu.lua`, a tiled menu. Each tile opens the gamepad window, or the C++ window in cursor mode where
 there is none:
 
-- Inventory, Spells, Buffs, Abilities, AA, Skills, Map, Group, Targets, Pet, Raid, Guild, Friends, Who, Bazaar,
+- Inventory, Spells, Buffs, Abilities, AA, Skills, Map, Group, Targets, Pet, Potion Belt, Raid, Guild, Friends, Who, Bazaar,
   Quests, Mail, Chat, Options;
 - All Windows: every window of the EQ menu;
 - More (`system.lua`), the game's other windows: help, a bug report, the storyline, the NPC journal, adventures,
@@ -335,9 +335,18 @@ Buff Slot Details option is on (docs/dev-ui.md).
 
 **Loot**: A loots the item, X takes it, Y its details, LB Loot All, RB Link All (every item's link in the chat input).
 
-**Item details**: X links the item in the chat input, as a click on its icon does; B closes.
+**Item details**: X links the item in the chat input, as a click on its icon does; B closes. Under the stats, Modified
+values switches the grid between the item's own values and those that apply to you (the stock IDW_ModButton), and an
+appearance socket shows Buy Now when the game offers one.
 
-**Merchant**.
+**Merchant**: Buy, Sell and (at a parcel merchant) Parcels pages. On Buy, X switches Usable only (the game's), and a
+bar over the goods searches them by name (on the keys), sorts them (name, price, level, how many) and switches
+Affordable only. The search, sort and Affordable only are the pack's own, as in the modern pack: the game is not
+asked, and A still buys the game's row.
+
+**Potion Belt** (`potionbelt.lua`, the main menu's Potion Belt tile): the HUD's belt takes no focus, so this window
+shows its five slots over your bags. A on a slot uses its item, or puts the held item there (the game then puts the
+held item away); Y holds the right button on it (the game's hold). A in the bags picks an item up, X puts it away.
 
 **The chat log** (chat.lua): the chat windows' lines, with a quick-chat list and an on-screen keyboard.
 
@@ -434,8 +443,10 @@ The main menu's **Hot Bars** opens the picker holding nothing:
 - **A task giver's offers**: A accepts, X declines.
 - **The mailbox**: inbox and trash, read, delete, reply, mailbox switch, and composing with the on-screen keyboard
   (`lib/keyfield.lua`).
-- **The tradeskill window**: recipes, search, favourites, components carried, how many you can make, Combine and
-  Combine All / Stop; a container's slots beside the bags.
+- **The tradeskill window**: recipes (Sort orders them by name or trivial, the pack's own order), the search (X: the
+  keys type the name or the trivial range, A on a field picks which), favourites, components carried, how many you
+  can make, Combine, Combine All / Stop and a count to combine (A on Count types it); a container's slots beside the
+  bags.
 - **The tribute master** (benefits, modify / upgrade / downgrade / save, donations) and the tribute benefits window.
 
 ### Dialogs, readers and pickers
@@ -476,7 +487,7 @@ help.lua, journal.lua, navigation.lua, trophy.lua.
 - **The NPC journal**: NPCs and their lines, X adds to the selection, Search, category filter and entry category
   (typed on the keys), Delete (asked first), Save.
 - Find and Zone Path.
-- **The tribute trophies**: LB / RB Personal / Guild, X / Y upgrade / downgrade.
+- **The tribute trophies**: LB / RB Personal / Guild, X / Y upgrade / downgrade, Opted in for the guild's trophies.
 
 ### Display, layout
 
@@ -496,7 +507,7 @@ hudextras.lua, hotbars.lua. None takes the pad's focus, and B leaves them up.
   done, time left and its first three unfinished objectives, up to four tasks (`lib/tracked_tasks.lua`; the flags
   are the pack's `tasks.tracked.<task id>` settings, the keys the Modern pack uses). It reads `hs.UI.tasks.List`
   only when `hs.UI.tasks.Revision` changes, and a task that leaves the list drops its flag.
-- The potion belt (bottom right).
+- The potion belt (bottom right); the main menu's Potion Belt window puts items on it and uses them with the pad.
 - The cursor's item: at the pointer, or in menu mode a "Holding ..." card.
 - Hot bars 2..10 when opened, as rows above the cross hotbar, for the mouse or cursor mode; the main menu's Hot Bars
   edits them with the pad.
@@ -525,17 +536,27 @@ Testing: `test.show = <ScreenID>,...` in ui/settings/gamepad.txt shows those sto
 
 ### Markets and services
 
-bazaar.lua, barter.lua, pointmerchant.lua, mercenary.lua, guildbank.lua, train.lua, tracking.lua; shared pieces in
-`lib/markets.lua`.
+bazaar.lua, barter.lua, pointmerchant.lua, mercenary.lua, guildbank.lua, train.lua, tracking.lua, marketplace.lua;
+shared pieces in `lib/markets.lua`.
 
-- **The bazaar trader**: wares as slots, the price as coin buttons, begin / end trading, add / remove, the activity
-  text.
-- **The bazaar search** (the main menu's **Bazaar** tile): filters as keyboard fields and pickers; A buys, Y inspects;
-  the purchase confirmation's focus starts on Cancel.
+The goods lists have a bar of the pack's own over them (`M.view` / `M.viewBar`, as the modern pack's sortable,
+searchable tables): Search types a filter on the keys (Done with nothing typed shows everything), Sort steps through
+the orders with A (the list's own order first), and toggles such as Affordable only leave rows out. The game is not
+asked; A and Y still act on the game's row. It is on the merchant's goods, the bazaar search's results, a buyer's
+and the barter search's buy lines, the point merchants' goods (with Affordable only), the guild bank's two lists
+and the tribute master's available benefits.
+
+- **The bazaar trader**: wares as slots, the price as coin buttons, begin / end trading, add / remove, Offline Mode
+  (when the game offers it), the activity text.
+- **The bazaar search** (the main menu's **Bazaar** tile): filters as keyboard fields and pickers, Hide other
+  traders; A buys, Y inspects, Find Trader shows the way to the trader; the purchase confirmation's focus starts on
+  Cancel.
 - **The barter buyer** (item, offer and buy-line pages), a buyer's window and the barter search.
 - **The point and adventure merchants**: buy, Y inspects a good, and a sell page with your bags.
 - The mercenary merchant, manager and info.
 - **The guild bank**: bank and deposits pages, with your bags to deposit from.
+- **The marketplace**: categories, the shelf with its search and sort, the selected item and its purchase pages; the
+  landing shows the item of the week (Show me goes to it) over the new and featured items.
 - **A guildmaster's training**: X trains, Y changes the order.
 - **Tracking**: con filters, options; A tracks.
 
