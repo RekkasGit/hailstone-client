@@ -456,8 +456,13 @@ abilities.lua, skills.lua, aa.lua.
 - **The Actions window's four pages** (LB / RB). Y chooses an ability button's skill.
 - **The combat abilities** (disciplines): icon, level, reuse time left and the spell's description.
 - **The skills**: value / cap, the usable ones used with A, and their reuse time.
-- **The AA window**: its tabs, Train with the game's confirmation, Use for an owned ability with a reuse time, the
-  "Can purchase" filter and the AA experience percentage.
+- **The AA window**: one list of every tab's abilities (the window's `ModernList`, as Modern reads it) with the rank,
+  cost, category and era. Filters along the top: Search (the on-screen keys), Tab (LB / RB step it too), Category (a
+  list with each one's count), Show (owned, not owned, not maxed), the game's "Can purchase" and Clear, then the AA
+  experience percentage (- / +). The details at the right give the rank, the next rank's cost, the level and the
+  abilities it needs (met or not), its reuse time and the description. A trains with the game's confirmation, RT
+  turns Train all ranks on or off (Train then buys every rank it can), Y uses an owned ability with a reuse time and
+  X assigns it to a slot.
 
 **The slot picker** (slotpicker.lua): X on an entry assigns it. LB / RB step through the three cross sets and ten hot
 bars; A drops the hotbutton there, as a drag does.

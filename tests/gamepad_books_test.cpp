@@ -43,6 +43,7 @@ ui.InvisibleButton = function(id, ...)
     seen = seen + 1
     if seen == (focusNth or 1) then
       ui.SetKeyboardFocusHere()
+      ui.SetNavCursorVisible(true) -- (as the pad's own move shows it)
       focusId, focusNth = nil, nil
     end
   end
@@ -256,5 +257,154 @@ TEST_CASE("UI packs (gamepad): the spell book moves a spell with X, and LT finds
     CHECK(f.run("return swaps[#swaps]") == "2");
     f.press("b");
     CHECK(f.drawn_now("Pages 1 - 2") == "yes");
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}
+
+namespace {
+
+// The AA window as the game would answer: four abilities on two tabs (ModernList: title, cur/max, cost, category,
+// tab, era, activated, expansion), the selection following hs.ListClick, Hand of Piety greyed (not trainable).
+constexpr const char* kAAStub = R"lua(
+aaClicks, aaChildClicks, aaSel, trainAll = {}, {}, nil, false
+local AA_ROWS = {
+  { "Innate Strength", "0/5", "1", "Statistics", "1", "Classic", "0", "1" },
+  { "Mass Group Buff", "1/1", "", "Spells", "1", "Luclin", "1", "3" },
+  { "Fury of Magic", "2/3", "4", "Spells", "3", "Planes of Power", "0", "4" },
+  { "Hand of Piety", "0/1", "9", "Healing", "3", "Luclin", "1", "3" },
+}
+local shown, text, list, row, info, click, state, child, clickChild = hs.WindowShown, hs.WindowText, hs.WindowList,
+  hs.ListRow, hs.ListInfo, hs.ListClick, hs.ChildState, hs.ChildShown, hs.ClickChild
+hs.WindowShown = function(win)
+  if win == "AAWindow" then
+    shown(win)
+    return true
+  end
+  return shown(win)
+end
+hs.WindowList = function(win, id)
+  if win == "AAWindow" and id == "ModernList" then
+    local out = {}
+    for i, r in ipairs(AA_ROWS) do out[i] = { table.unpack(r) } end
+    return out
+  end
+  return list(win, id)
+end
+hs.ListRow = function(win, id, r)
+  if win == "AAWindow" and id == "ModernList" then
+    local t = AA_ROWS[r + 1]
+    if not t then return nil end
+    local grey = r == 3 and 0.75 or 1
+    return { table.unpack(t) }, grey, grey, grey
+  end
+  return row(win, id, r)
+end
+hs.ListInfo = function(win, id)
+  if win == "AAWindow" and id == "ModernList" then return #AA_ROWS, 8, aaSel or -1 end
+  return info(win, id)
+end
+hs.ListClick = function(win, id, r, b)
+  if win == "AAWindow" then
+    aaClicks[#aaClicks + 1] = id .. ":" .. r
+    aaSel = r
+    return true
+  end
+  return click(win, id, r, b)
+end
+hs.WindowText = function(win, id)
+  if win == "AAWindow" then
+    local t = aaSel and AA_ROWS[aaSel + 1]
+    if id == "ModernSelected" then
+      if not t then return "" end
+      local cur, max = t[2]:match("(%d+)/(%d+)")
+      return table.concat({ 100 + aaSel, t[1], cur, max, t[3] }, "\t")
+    end
+    if id == "ModernLevel" then return t and "51" or "" end
+    if id == "ModernPrereqs" then
+      if aaSel == 2 then return "Innate Strength\t2\t0\nMass Group Buff\t1\t1" end
+      return ""
+    end
+    if id == "ModernReuse" then return (t and t[7] == "1") and "900\t0" or "" end
+    if id == "Description" then return t and ("About" .. aaSel) or "" end
+    if id == "CurrentCount" then return "12" end
+    if id == "ExpCount" then return "50%" end
+    return ""
+  end
+  return text(win, id)
+end
+hs.ChildState = function(win, id)
+  if win == "AAWindow" then
+    if id == "TrainAllButton" then return true, trainAll end
+    if id == "TrainButton" then return aaSel ~= 3 end
+    if id == "ModernLevel" then return true, false end
+    if id == "CanPurchaseFilter" then return true, false end
+    return true
+  end
+  return state(win, id)
+end
+hs.ChildShown = function(win, id)
+  if win == "AAWindow" then return id ~= "MonsterLabel" end
+  return child(win, id)
+end
+hs.ClickChild = function(win, id, b)
+  if win == "AAWindow" then
+    aaChildClicks[#aaChildClicks + 1] = id
+    if id == "TrainAllButton" then trainAll = not trainAll end
+    return true
+  end
+  return clickChild(win, id, b)
+end
+)lua";
+
+} // namespace
+
+TEST_CASE("UI packs (gamepad): the AA window lists every tab, filters, shows the requirements and trains all ranks") {
+    GamepadFixture f("ui_gamepad_aa_test");
+    f.run(kAAStub);
+    f.s->frames(245);
+    REQUIRE(f.drawn_now("Alternate Advancement") == "yes");
+
+    // one list over the tabs, with the era column
+    CHECK(f.drawn_now("Innate Strength") == "yes");
+    CHECK(f.drawn_now("Fury of Magic") == "yes");
+    CHECK(f.drawn_now("Planes of Power") == "yes");
+    // the focus selects the row in the game's list: the details show its level and description
+    f.focus("##row");
+    CHECK(f.run("return aaClicks[#aaClicks]") == "ModernList:0");
+    CHECK(f.drawn_now("About0") == "yes");
+    CHECK(f.drawn_now("51") == "yes");
+    // Fury of Magic: the abilities it needs, one held and one not
+    f.focus("##row", 3);
+    CHECK(f.run("return aaClicks[#aaClicks]") == "ModernList:2");
+    CHECK(f.drawn_now("Requires") == "yes");
+    CHECK(f.drawn_now("rank 2") == "yes");
+
+    // A trains (the stock button); RT: Train all ranks
+    f.press_a();
+    CHECK(f.run("return aaChildClicks[#aaChildClicks]") == "TrainButton");
+    f.press("rt");
+    CHECK(f.run("return tostring(trainAll)") == "true");
+    CHECK(f.drawn_now("All ranks: on") == "yes");
+
+    // RB: the General tab alone; the search and the category filter
+    f.press("rb");
+    CHECK(f.drawn_now("Fury of Magic") == "no");
+    CHECK(f.drawn_now("Innate Strength") == "yes");
+    f.press("lb");
+    f.click("##aasearch");
+    f.type("hand");
+    CHECK(f.drawn_now("Hand of Piety") == "yes");
+    CHECK(f.drawn_now("Innate Strength") == "no");
+    f.click("##aaclear");
+    f.click("##aacat");
+    CHECK(f.drawn_now("All categories") == "yes");
+    f.focus("##row", 3); // All, Healing, Spells, Statistics
+    f.press_a();
+    CHECK(f.drawn_now("Mass Group Buff") == "yes");
+    CHECK(f.drawn_now("Innate Strength") == "no");
+    // Show: owned only leaves those with a rank
+    f.click("##aaclear");
+    f.click("##aaview");
+    CHECK(f.drawn_now("Fury of Magic") == "yes");
+    CHECK(f.drawn_now("Hand of Piety") == "no");
     CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
 }
