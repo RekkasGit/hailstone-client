@@ -894,6 +894,14 @@ and an active character layout. It returns false for unknown keys, out-of-range 
   `class`), `longMode` (`expand`, `wrap`, `clip`), `stack` (`replace`, `stack`), and `overlap` (`shift`, `hide`).
   Applying a preset changes its appearance fields together. Editing one of those fields selects Custom.
 
+## Target distance
+
+UI API 1.21 adds `hs.UI.session.TargetDistance()` (flat `hs.TargetDistance`): the distance from the player to the
+current target in world units (feet), as the client's own range and interaction checks measure it (the original's
+`CDisplay::PlayerDistance`, 3D, from the player's own position). It returns nil with no target, before the
+player's spawn exists and out of game. A cached HUD draws a window that reads it again when the player or the
+target moves (it is a motion read), not when other spawns move.
+
 ## Adding a new client feature
 
 1. Implement its authoritative model and public Lua binding in the client, with tests. Server-specific

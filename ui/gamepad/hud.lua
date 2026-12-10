@@ -1,13 +1,13 @@
 -- The HUD (gamepad pack): always on, never takes the pad's focus. Each part stands in for a stock window, so its
 -- key and the EQ menu still show and hide it, and the C++ window stays off:
---   Player (PlayerWindow)      name, level and class, HP / mana / endurance, experience
+--   Player (PlayerWindow)      name, level and class, HP / mana / endurance, a bard's pulsing song, experience
 --   Target (TargetWindow)      name in its con colour, HP, its buffs, the target's target
 --   Group (GroupWindow)        the members' HP / mana / endurance (a click targets one, as F2..F6)
 --   Pet (PetInfoWindow)        the pet's name and HP
 --   Extended Target (ExtendedTargetWnd)   the slots holding a spawn: name, HP, role (a click targets one)
 --   Casting (CastingWindow)    the spell being cast and its bar
 --   Buffs (BuffWindow, ShortDurationBuffWindow)   icons with the time left
---   Compass (CompassWindow)    a heading strip
+--   Compass (CompassWindow)    a heading strip with the compass marks (expedition, adventure, /find path, task)
 --   Minimap (a client extension, no stock window): the zone map around the player, top right; a click opens the
 --                              map window (MapViewWnd), the wheel or + / - zoom, a right click turns rotation on/off
 -- Every value is the game's (hs.Label / hs.Gauge by EQType, the stock windows' children); nothing is computed here.
@@ -82,7 +82,11 @@ ui.window("HUD Player", function()
   local parcelLabel = showParcel and API.windows.ChildTooltip("PlayerWindow", parcelIcon) or nil
   local parcelX0, parcelY0, parcelX1, parcelY1
   nameRow.shown = false
-  local height = (mraw ~= -1 and 176 or 148) + (parcelLabel and 24 or 0)
+  -- a bard's song repeating after its first cast (hs.PulsingSong, a Hailstone extension the modern player window
+  -- shows too): a bar under endurance while it pulses
+  local _, song = API.character.PulsingSong()
+  if song == "" then song = nil end
+  local height = (mraw ~= -1 and 176 or 148) + (parcelLabel and 24 or 0) + (song and 27 or 0)
   hud("HUD Player", 32, 28, 470, height, false, function(x0, y0, x1, y1)
     T.panel(x0, y0, x1, y1, 0.9)
     -- auto attack (PlayerWindow's A_AttackIndicatorAnim*): a pulsing red wash and a thick red ring
@@ -147,6 +151,10 @@ ui.window("HUD Player", function()
     end
     local en = API.character.Gauge(3)
     T.bar(x0 + p, y, x1 - p, y + small, en, C.endurance, num(126) .. " / " .. num(127), num(21) .. "%")
+    if song then
+      y = y + small + T.px(5)
+      T.bar(x0 + p, y, x1 - p, y + small, 1, C.cast, T.fit(song, (x1 - x0 - 2 * p) * 0.7), "Pulsing")
+    end
     if parcelLabel then
       local animation = parcelWarning and "A_ParcelsOverLimitIcon" or "A_ParcelsIcon"
       local tex, u0, v0, u1, v1, aw, ah = API.assets.Animation(animation)
@@ -246,7 +254,7 @@ ui.window("HUD Target", function()
     local _, nh = ui.CalcTextSize("Ag")
     T.textIn(x0 + p + T.px(4), y0 + p - T.px(2), x1 - p - T.px(90), y0 + p + nh, shown, con or C.text, 0)
     T.unfont()
-    -- A distance is optional; the current host does not export this capability.
+    -- The distance the client's range checks use (hs.UI.session.TargetDistance, UI API 1.21); an older host lacks it.
     if HAS_TARGET_DISTANCE then
       local d = API.session.TargetDistance()
       if d then
@@ -404,11 +412,14 @@ end)
 
 -- ---------------------------------------------------------------- extended target
 -- The slots that hold a spawn (the server's auto haters: NPCs with aggro on you or your group; the roles the game's
--- menu or /xtarget set), under the minimap: name in its con colour, HP, the role when it is not an auto hater. The
--- count of slots is the server's (5 + the Extended Target AA's) less the slots the server module hides. A click targets the slot's spawn.
+-- menu or /xtarget set), under the minimap: name in its con colour, HP, the role when it is not an auto hater, the
+-- aggro and the mana and endurance bars while the game shows them (the slot menu's switches, as Modern's rows). The
+-- count of slots is the server's (5 + the Extended Target AA's) less the slots the server module hides. A click
+-- targets the slot's spawn. The pad uses the slots, empty ones too, from the main menu's Targets (xtarget.lua).
 local XT_IDS = {} -- each slot's children
 for n = 0, 19 do
-  XT_IDS[n] = { gauge = "ETW_Gauge" .. n, hpLabel = "ETW_HPLabel" .. n, role = "ETW_Role" .. n, button = "##xtarget" .. n }
+  XT_IDS[n] = { gauge = "ETW_Gauge" .. n, hpLabel = "ETW_HPLabel" .. n, role = "ETW_Role" .. n, button = "##xtarget" .. n,
+    mana = "ETW_ManaGauge" .. n, stamina = "ETW_STAGauge" .. n, aggro = "ETW_AggroPct" .. n }
 end
 local xtRows = {} -- the slots holding a spawn this frame (records kept from frame to frame)
 -- Each slot's role (its tooltip), asked every 0.25 s rather than a frame: it changes only when a role is set.
@@ -423,7 +434,7 @@ end
 ui.window("HUD Extended Target", function()
   if not W.shown("ExtendedTargetWnd") then return end
   local WINDOW = "ExtendedTargetWnd"
-  local nRows, slots = 0, 0
+  local nRows, slots, bars = 0, 0, false
   for n = 0, 19 do
     local ids = XT_IDS[n]
     -- a slot the game shows: in the server's count and not left out by a server's plugin (NMS: your own pets)
@@ -442,6 +453,11 @@ ui.window("HUD Extended Target", function()
       end
       row.n, row.name, row.hp, row.pct = n, name or "", frac, API.character.Label(151 + n) or ""
       row.role = role ~= "" and role ~= "Auto Hater" and role or nil
+      row.mana = API.windows.ChildShown(WINDOW, ids.mana) == true and API.character.Gauge(62 + n) or nil
+      row.endurance = API.windows.ChildShown(WINDOW, ids.stamina) == true and API.character.Gauge(82 + n) or nil
+      row.aggro = API.windows.ChildShown(WINDOW, ids.aggro) == true and API.windows.Text(WINDOW, ids.aggro) or nil
+      if row.aggro == "" then row.aggro = nil end
+      bars = bars or row.mana ~= nil or row.endurance ~= nil
       if r then
         row.con = row.conRgba
         row.con[1], row.con[2], row.con[3] = r, g, b
@@ -453,7 +469,7 @@ ui.window("HUD Extended Target", function()
   end
   if nRows == 0 then return end
   local rows = xtRows
-  local rowH = 52
+  local rowH = bars and 60 or 52
   hud("HUD Extended Target", -24, 390, 300, 34 + nRows * (rowH + 4), true, function(x0, y0, x1, y1)
     T.font(16)
     local _, th = ui.CalcTextSize("Ag")
@@ -472,13 +488,21 @@ ui.window("HUD Extended Target", function()
       T.panel(x0, y, x1, ry1, ui.IsItemHovered() and 1 or 0.85, T.px(10))
       local p = T.px(10)
       T.font(17)
-      T.textIn(x0 + p, y + T.px(5), x1 - p - T.px(r.role and 110 or 50), y + T.px(5) + h, T.fit(r.name, x1 - x0 - 2 * p - T.px(r.role and 110 or 50)), r.con or C.text, 0)
+      local reserve = T.px((r.role and 110 or 50) + (r.aggro and 50 or 0))
+      T.textIn(x0 + p, y + T.px(5), x1 - p - reserve, y + T.px(5) + h, T.fit(r.name, x1 - x0 - 2 * p - reserve), r.con or C.text, 0)
       local right = r.pct ~= "" and (r.pct .. "%") or ""
+      if r.aggro then right = r.aggro .. "  " .. right end
       if r.role then right = r.role .. "  " .. right end
       T.textIn(x0 + p, y + T.px(5), x1 - p, y + T.px(5) + h, right, C.dim, 1)
       T.unfont()
       local by = y + T.px(9) + h
       T.bar(x0 + p, by, x1 - p, by + T.px(10), r.hp, r.con and r.conBar or C.hp)
+      if r.mana or r.endurance then
+        local half = (x1 - x0 - 2 * p - T.px(6)) / 2
+        by = by + T.px(13)
+        if r.mana then T.bar(x0 + p, by, x0 + p + half, by + T.px(5), r.mana, C.mana) end
+        if r.endurance then T.bar(x1 - p - half, by, x1 - p, by + T.px(5), r.endurance, C.endurance) end
+      end
       y = ry1 + T.px(4)
     end
   end)
@@ -590,6 +614,7 @@ ui.window("HUD Buffs", function()
 end)
 
 -- ---------------------------------------------------------------- compass
+local NO_MARKERS = {}
 local CARDINALS = { { 0, "N" }, { 45, "NW" }, { 90, "W" }, { 135, "SW" }, { 180, "S" }, { 225, "SE" }, { 270, "E" }, { 315, "NE" } }
 
 ui.window("HUD Compass", function()
@@ -614,6 +639,13 @@ ui.window("HUD Compass", function()
       T.draw(x - tw / 2, (y0 + y1 - th) / 2, c[2], c[2] == "N" and C.accent or (#c[2] == 1 and C.text or C.dim))
     end
     T.unfont()
+    -- the stock compass's marks: expedition, adventure, the /find path's end, the task NPC (hs.CompassMarkers: its
+    -- window x, half a pixel a degree from its centre column 49, a mark to the left smaller), moved onto the strip
+    -- as upward triangles
+    for _, mx in ipairs(API.compass.Markers() or NO_MARKERS) do
+      local x = cx + (mx - 49) / 0.5 * k
+      T.triangle("up", x, y1 - T.px(9), T.px(6), C.good, 1)
+    end
     ui.PopClipRect()
     T.triangle("down", cx, y0 + T.px(5), T.px(5), C.accent, 1)
   end)

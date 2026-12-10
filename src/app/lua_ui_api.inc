@@ -406,6 +406,7 @@ UI_METHOD("ServerManagementView", "serverManagement", "View", 0)
 UI_METHOD("GameState", "session", "GameState", 0)
 UI_METHOD("GameTime", "session", "GameTime", 0)
 UI_METHOD("InGame", "session", "InGame", 0)
+UI_METHOD("TargetDistance", "session", "TargetDistance", 0)
 UI_METHOD("UiReady", "session", "UiReady", 0)
 UI_METHOD("VoiceChat", "session", "VoiceChat", 0)
 

@@ -10,7 +10,7 @@ does not bypass a function's own caller, screen or server-state checks.
 `API.version`, `API.Supports(module[, member])` and `API.Describe([module[, member]])`
 provide contract version and structural discovery. They confer no permissions.
 
-Coverage: **414/414 method implementation links**, **274/414 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
+Coverage: **415/415 method implementation links**, **275/415 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
 
 Unresolved method implementations: none.
 Unresolved constant implementations: none.
@@ -513,6 +513,7 @@ called it, by priority and registration order.
 | `API.session.GameState` | `hs.GameState() -> CEverQuest::GameState (1 character select, 2 character creation, 5 in game), nil before it exists` | `hs.GameState` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.session.GameTime` | `hour, minute = hs.GameTime()   -- the game clock, 0..23 and 0..59 (EQ hour h is h - 1 o'clock); nil before the`<br>`server sent the time` | `hs.GameTime` · [source](../src/app/lua_ui_map.cpp) | none (outer gate) | closed |
 | `API.session.InGame` | `hs.InGame() -> true when a character is loaded` | `hs.InGame` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
+| `API.session.TargetDistance` | `hs.TargetDistance() -> the distance to the target in world units (feet) as the range checks measure it`<br>`(GameConnection::target_distance), nil with no target or out of game` | `hs.TargetDistance` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.session.UiReady` | `hs.UiReady() -> true in game or at character select / creation` | `hs.UiReady` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.session.VoiceChat` | **See binding** | `hs.VoiceChat` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 
