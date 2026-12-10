@@ -1453,7 +1453,7 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - Now: `/import` loads the compatible window and chat layout through `UI.ini`. Pack-specific windows use their own placement.
   - Settle: confirm the equivalent windows and placement rules in each pack.
 
-- **Quest Journal and Quest Tracker** `player` (modern).
+- **Quest Journal and Quest Tracker** `player` (modern; the gamepad pack's HUD tracker and Shared page too).
   - Not checked live: quest updates across zoning, timed quest expiry, shared roster updates and membership actions,
     mouse move/resize.
   - The journal keeps the server's objective group boundaries as separators; a quest's groups are not labelled as numbered stages.

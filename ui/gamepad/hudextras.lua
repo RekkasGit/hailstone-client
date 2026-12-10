@@ -4,6 +4,9 @@
 --                               turning from cyan to red as it runs out and pulsing in its last quarter
 --   Aggro (AggroMeterWnd)       under the target: your share of the target's hate (gauge 149, label 305) and the
 --                               most hated besides you (labels 303 / 307), while the meter is on your target
+--   Quest Tracker (no stock window, as the Modern pack's)   on the right under the buffs, while a task is tracked
+--                               (Y in the Quest Journal): each one's title, objectives done, time left and its first
+--                               unfinished objectives
 --   Potion Belt (PotionBeltWnd) five tiles at the bottom right with how many of each item you carry; the game's
 --                               slots: a click with an item on the cursor puts it on the belt, a right click uses it,
 --                               the right button held shows it (the mouse, or the pad in cursor mode)
@@ -88,6 +91,113 @@ ui.window("HUD Aggro", function()
   aggro.other = API.character.Label(303) or ""
   aggro.otherPct = tonumber((API.character.Label(307))) or 0
   hud("HUD Aggro", 660, 232, 600, aggro.other ~= "" and 92 or 58, false, drawAggro)
+end)
+
+-- ---------------------------------------------------------------- quest tracker
+-- The tasks tracked in the Quest Journal (Y there, lib/tracked_tasks.lua): each one's title, done / all objectives,
+-- time left and its first unfinished objectives, as the Modern pack's tracker shows them. hs.UI.tasks.List builds
+-- every task's texts, so it is read only when hs.UI.tasks.Revision changes (a task given, updated, done); what is
+-- shown is worked out again then and when the settings change (a task tracked or not, ui.StateRevision). A timed
+-- task counts down from the list's time left by whole seconds (ui.Seconds).
+local TQ = dofile("lib/tracked_tasks.lua")
+local MAX_TRACKED, MAX_OBJECTIVES = 4, 3
+local TRACKER_W = 300
+local tracker = { shown = {}, h = 0 } -- revision, settings (the StateRevision built for), list, readAt, timed, more
+
+local function trackerBuild()
+  local shown = tracker.shown
+  for k = #shown, 1, -1 do shown[k] = nil end
+  local more, timed = 0, false
+  local h = 46 -- design px: the heading
+  for _, t in ipairs(tracker.list or shown) do
+    if TQ.isTracked(t.id) then
+      if #shown >= MAX_TRACKED then
+        more = more + 1
+      else
+        local e = { title = t.title or "", count = (t.done or 0) .. "/" .. (t.total or 0), objectives = {} }
+        if (t.duration or 0) > 0 then e.left, timed = t.left or 0, true end
+        for _, o in ipairs(t.objectives or e.objectives) do
+          if not o.separator and not o.hidden and not o.done then
+            local goal = tonumber(o.goal) or 0
+            e.objectives[#e.objectives + 1] = { text = o.text or "", status = goal > 0 and ((o.count or 0) .. "/" .. goal) or "" }
+            if #e.objectives == MAX_OBJECTIVES then break end
+          end
+        end
+        h = h + 34 + (e.left and 24 or 0) + #e.objectives * 28 + 10
+        shown[#shown + 1] = e
+      end
+    end
+  end
+  tracker.timed = timed
+  tracker.moreText = more > 0 and ("+" .. more .. " more in the Quest Journal") or nil
+  tracker.h = h + (more > 0 and 28 or 0) + 6
+end
+
+-- `text` cut to `w` px in the current font, kept in `o` until the width changes (a row's text does not).
+local function fitted(o, w)
+  if o.fitW ~= w then o.fitW, o.fit = w, T.fit(o.text or o.title, w) end
+  return o.fit
+end
+
+local function drawTracker(x0, y0, x1, y1)
+  T.panel(x0, y0, x1, y1, 0.85, T.px(14))
+  local p = T.px(14)
+  T.font(17)
+  T.draw(x0 + p, y0 + T.px(12), "QUESTS", C.dim)
+  T.unfont()
+  local y = y0 + T.px(46)
+  local now = tracker.timed and ui.Seconds() or 0
+  for _, e in ipairs(tracker.shown) do
+    T.font(21)
+    local cw = ui.CalcTextSize(e.count)
+    T.textIn(x0 + p, y, x1 - p - cw - T.px(8), y + T.px(30), fitted(e, x1 - x0 - 2 * p - cw - T.px(8)), C.text, 0)
+    T.textIn(x1 - p - cw, y, x1 - p, y + T.px(30), e.count, C.dim, 1)
+    T.unfont()
+    y = y + T.px(34)
+    T.font(17)
+    if e.left then
+      local left = math.max(0, e.left - (now - (tracker.readAt or now)))
+      if left ~= e.shownLeft then e.shownLeft, e.leftText = left, TQ.time(left) .. " left" end
+      T.draw(x0 + p + T.px(12), y, e.leftText, left <= 120 and C.bad or C.endurance)
+      y = y + T.px(24)
+    end
+    for _, o in ipairs(e.objectives) do
+      local sw = o.status ~= "" and ui.CalcTextSize(o.status) + T.px(8) or 0
+      ui.DrawCircleFilled(x0 + p + T.px(16), y + T.px(12), T.px(3), C.faint[1], C.faint[2], C.faint[3], 1)
+      T.textIn(x0 + p + T.px(26), y, x1 - p - sw, y + T.px(24), fitted(o, x1 - x0 - 2 * p - T.px(26) - sw), C.text, 0)
+      if sw > 0 then T.textIn(x1 - p - sw, y, x1 - p, y + T.px(24), o.status, C.dim, 1) end
+      y = y + T.px(28)
+    end
+    T.unfont()
+    y = y + T.px(10)
+  end
+  if tracker.moreText then
+    T.font(16)
+    T.draw(x0 + p, y, tracker.moreText, C.faint)
+    T.unfont()
+  end
+end
+
+ui.window("HUD Quest Tracker", function()
+  if not API.session.InGame() then
+    tracker.list, tracker.revision = nil, nil -- (a new connection starts the revision over: nothing is pruned)
+    return
+  end
+  local revision = API.tasks.Revision()
+  if revision ~= tracker.revision then
+    local old = tracker.list
+    tracker.list, tracker.readAt, tracker.revision = API.tasks.List() or {}, ui.Seconds(), revision
+    TQ.prune(old, tracker.list)
+    tracker.settings = nil
+  end
+  local settings = ui.StateRevision()
+  if settings ~= tracker.settings then
+    trackerBuild()
+    tracker.settings = ui.StateRevision() -- (after any flag the prune dropped)
+  end
+  if #tracker.shown == 0 then return end
+  -- right of the screen, under the buffs (HUD Buffs: -344, 24, 420 tall) and left of the extended target
+  hud("HUD Quest Tracker", -344, 460, TRACKER_W, tracker.h, false, drawTracker)
 end)
 
 -- ---------------------------------------------------------------- potion belt

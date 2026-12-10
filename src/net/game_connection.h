@@ -763,6 +763,9 @@ public:
     // Also sets the player's own spawn's HP percent again (SetSpawnHP's, from own_hp()) when the items' HP changed.
     void set_own_hp_items(std::int64_t cur, std::int64_t max);
     std::uint32_t target() const { return world_.target_id; }
+    // The distance to the target as the client's range checks measure it (distance_to: CDisplay::PlayerDistance from
+    // the player's own position), nullopt with no target or before the player's spawn exists.
+    std::optional<float> target_distance() const;
     // Sets the target and tells the server (OP_TargetMouse, as the original
     // does on every target change); 0 clears it.
     void set_target(std::uint32_t spawn_id);
