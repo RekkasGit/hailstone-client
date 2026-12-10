@@ -628,6 +628,7 @@ Server side: zone `Handle_OP_Group*` (client_packet.cpp), `Group::*` (groups.cpp
 | GroupDisband | C→Z | 0x4c10 | 148 B GroupGeneric: `char[64]` name1, `char[64]` name2, 20 B. A member leaving: {me, me}; a leader removing a member: {member, leader}. EQEmu decides from the sender's target: a leader with no target disbands the group, with a member targeted removes it |
 | GroupDisbandYou | Z→C | 0x1ae5 | 148 B GroupGeneric {you, member}: you left or the group was disbanded. "You have been removed from the group." (12001); the group is deleted |
 | GroupDisbandOther | Z→C | 0x74da | 148 B GroupGeneric: name2 left |
+| GroupRename | Z→C | 0x5c24 | 148 B GroupGeneric: the member named name1 is renamed name2. Not in EQEmu's RoF2 table |
 | GroupUpdate | Z→C | 0x3abb | 148 B (RoF2 GroupJoin_Struct): `char[64]` owner (mercenaries), `char[64]` member, u8 merc, 3 B, u32 level, 12 B. EQEmu fills only the member name (note 4) |
 | GroupUpdateB | Z→C | 0x6194 | u32 group id (0), u32 count, cstr leader; count × {u32 slot, cstr name, u16 merc, cstr owner, u32 level, u8 tank, u8 assist, u8 puller, u32 offline, u32 timestamp}. The client rebuilds every slot (note 5) |
 | GroupLeaderChange | Z→C | 0x21b4 | 148 B: 64 B, `char[64]` leader, 20 B |
