@@ -438,8 +438,8 @@ sharpening, distance blur, horizon hills, zone edge fog, volumetric clouds, bloo
 map, exposure, colour grade), the particle densities, brightness, contrast and gamma with Reset picture, and Texture
 Studio (A starts it where installed); on Interface, the target ring's colour per con (A opens the colour picker) and
 its default colours; on Audio, reverb and its amount; on Advanced, the asset folder (read only) and the switch that
-shows the folder picker on the login screen. Modern's window transparency and fade rows are not here: this pack's
-windows do not fade or read those UI ini values.
+shows the folder picker on the login screen. Interface also has the window fade rows (see "Window transparency and
+fades" below).
 
 **Options > Controls**: the mouse's settings (invert Y, wheel zoom, mouse look, look spring, turn zoom, right-handed,
 sensitivity), then the key bindings (the window's `OKP_*` children, as Modern's Controls tab): the Show filter, Default
@@ -626,6 +626,28 @@ targeting, spell, item comparison, context menu, hot button and layout options; 
 illusioned, proc cast animations, the auto-inventory and casting switches, the XTarget and facing options and fast
 camp, and server buff stacking; on the Display page, Texture Studio; the target ring colours; and every row of the
 Advanced page (the shared asset cache, the asset folder).
+
+### Window transparency and fades
+
+Options > Interface: **Window transparency**, **Fade-to transparency**, **Fade delay** and **Fade duration** are
+Modern's Options > Display > Windows sliders, kept in the same place (the character's UI ini, `[Main]`
+`GlobalAlpha`, `GlobalFadeToAlpha`, `GlobalFadeDelay`, `GlobalFadeDuration`), so either pack's change holds in both;
+left / right steps 5 % or half a second, over Modern's ranges (10 to 100 %, 0 to 100 %, 0 to 10 s, 0.5 to 10 s).
+Modern ticks Fades per window in its right-click menu; this pack's windows have none, so two switches (Hailstone's
+own, the settings `fades.hud` and `fades.menus`, both off at first) pick which windows fade:
+
+- every HUD panel (the HUD, More of the HUD, the cross hotbar, the hot bars, the chat ticker) and every menu-mode
+  window is drawn at the Window transparency;
+- **Fade HUD panels**: a panel eases to the Fade-to transparency once the mouse has been off it for the Fade delay,
+  and back when the mouse comes over it, each over the Fade duration (Modern's rule). The cross hotbar stays in full
+  view while a set is held;
+- **Fade menu windows**: a window fades the same way while it has neither the pad's focus nor the mouse (the pad back
+  in the game, or another window on top).
+
+`lib/theme.lua` (`T.hudAlpha`, `T.menuAlpha`) works the alpha out and the window pushes it as ImGui's style alpha,
+which every draw call takes. At the defaults (fully opaque, no fades) it costs a revision check and reads no clock; a
+fade reads `ui.Clock` and says when it next changes with `ui.RedrawIn`, so a settled window stays keepable by the
+cached HUD. The HUD's fades read the mouse's position, which draws those panels on every refresh while they are on.
 
 ### Colour palettes
 

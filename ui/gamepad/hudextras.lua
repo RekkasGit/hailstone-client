@@ -21,6 +21,7 @@ local CH = dofile("lib/child.lua") -- (testing: CH.testOpen)
 local C = T.C
 
 -- A HUD window at x, y (design px; negative: from the right / bottom), w x h; inputs: the mouse may click in it.
+-- Drawn at the Options window's Window Transparency and the HUD's fades (lib/theme.lua T.hudAlpha).
 local function hud(name, x, y, w, h, inputs, draw)
   T.frame()
   T.resetFonts()
@@ -34,13 +35,17 @@ local function hud(name, x, y, w, h, inputs, draw)
   local flags = ui.WindowFlags.NoDecoration | ui.WindowFlags.NoBackground | ui.WindowFlags.NoSavedSettings
       | ui.WindowFlags.NoMove | ui.WindowFlags.NoFocusOnAppearing | ui.WindowFlags.NoBringToFrontOnFocus | W.NoNav
   if not inputs then flags = flags | ui.WindowFlags.NoInputs end
+  -- the Options window's Window Transparency and the HUD's fades (lib/theme.lua T.hudAlpha)
+  local alpha = T.hudAlpha(name, px, py, px + pw, py + ph)
+  if alpha < 1 then ui.PushStyleVar(ui.StyleVar.Alpha, alpha) end
   if ui.Begin(name, nil, flags) then
     T.font(T.BASE)
     draw(px, py, px + pw, py + ph)
     T.unfont()
   end
   ui.End()
-  ui.PopStyleVar(2)
+  ui.PopStyleVar(alpha < 1 and 3 or 2)
+  return alpha
 end
 
 -- ---------------------------------------------------------------- breath

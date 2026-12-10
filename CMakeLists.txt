@@ -1729,6 +1729,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/gamepad_bindings_test.cpp
     tests/gamepad_chat_test.cpp
     tests/gamepad_options_test.cpp
+    tests/gamepad_alpha_test.cpp
     tests/anim_vectors_test.cpp
     tests/anim_layers_test.cpp
     tests/hit_by_spell_vectors_test.cpp

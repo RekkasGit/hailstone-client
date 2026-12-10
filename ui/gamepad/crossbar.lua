@@ -197,7 +197,12 @@ ui.window("Cross Hotbar", function()
   local h = T.px(300)
   local wx0 = math.max(0, (T.W - total) / 2 - T.px(20))
   ui.SetNextWindowPos(wx0, T.H - h, ui.Cond.Always)
-  ui.SetNextWindowSize(math.min(T.W, total + T.px(40)), h, ui.Cond.Always)
+  local ww = math.min(T.W, total + T.px(40))
+  ui.SetNextWindowSize(ww, h, ui.Cond.Always)
+  -- the Options window's Window Transparency and the HUD's fades (lib/theme.lua T.hudAlpha): in full view while a
+  -- set is held, as with the mouse over it
+  local fade = T.hudAlpha("Cross Hotbar", wx0, T.H - h, wx0 + ww, T.H, held ~= 0)
+  if fade < 1 then ui.PushStyleVar(ui.StyleVar.Alpha, fade) end
   ui.PushStyleVar(ui.StyleVar.WindowPadding, 0, 0)
   ui.PushStyleVar(ui.StyleVar.WindowBorderSize, 0)
   local flags = ui.WindowFlags.NoDecoration | ui.WindowFlags.NoBackground | ui.WindowFlags.NoSavedSettings
@@ -230,5 +235,5 @@ ui.window("Cross Hotbar", function()
     T.unfont()
   end
   ui.End()
-  ui.PopStyleVar(2)
+  ui.PopStyleVar(fade < 1 and 3 or 2)
 end)
