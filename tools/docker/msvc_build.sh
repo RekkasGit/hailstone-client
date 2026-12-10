@@ -12,6 +12,13 @@ shift 2
 . "$(dirname "$0")/release_options.sh"
 release_options "$src"
 export PATH="${MSVC_DIR:?set MSVC_DIR to the msvc-wine install}/bin/x64:$PATH" WINEDEBUG=-all
+# A prefix with no registry yet is set up first and its server let go, since the registry is written only as the server
+# stops: the server kept below dies with the container instead, so a prefix whose first run went that way had its
+# .update-timestamp but no registry, wineboot then took it as set up, and with no TEMP cl failed with D8037.
+if [ ! -f "$HOME/.wine/system.reg" ]; then
+    wine wineboot -u >/dev/null 2>&1 || true
+    wineserver -w
+fi
 # One wine server for the whole build, rather than one started and stopped per compile.
 wineserver -p 2>/dev/null || true
 wine wineboot >/dev/null 2>&1 || true

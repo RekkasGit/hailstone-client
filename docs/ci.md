@@ -509,11 +509,13 @@ needs git, rsync and rootless podman, nothing else.
 #### Windows and other platforms
 
 - Windows uses an existing msvc-wine install, read-only: `MSVC_DIR`. By default that is `~/opt/msvc` when it has
-  `bin/x64/cl` (the install above), else `.docker/msvc`.
+  `bin/x64/cl` (the install above), else `.docker/msvc`, or `~/opt/msvc` when the checkout cannot hold symlinks (a
+  network share, such as a CIFS folder shared with Windows): MSVC's unpack is full of them.
   - With none there, `MSVC_ACCEPT_LICENSE=1` accepts Microsoft's license and downloads one into `MSVC_DIR`
     (`tools/docker/msvc_setup.sh`: msvc-wine pinned to a commit, MSVC to 17.14 and the SDK to 10.0.26100, as the
     release install has them). Without it the script stops.
-  - Wine's home is `.docker/wine-home`, one per checkout.
+  - Wine's home (`WINE_HOME`) is `.docker/wine-home`, one per checkout. When the checkout cannot hold symlinks it is
+    a folder of that checkout's own under `~/.cache/hailstone/wine-home/`.
 - The Windows tests run under Wine with Microsoft's runtime DLLs copied beside them. They leave out the cases that
   fail only under Wine:
   - the browser tests (Chromium does not run under Wine);
