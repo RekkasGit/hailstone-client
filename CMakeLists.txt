@@ -1423,6 +1423,12 @@ if(HAILSTONE_BUILD_TESTS)
     tests/ui_pack_windows2_test.cpp
     tests/ui_pack_windows3_test.cpp
     tests/ui_pack_windows4_test.cpp
+    tests/gamepad_buffs_test.cpp
+    tests/gamepad_books_test.cpp
+    tests/gamepad_quests_test.cpp
+    tests/gamepad_xt_hotbar_test.cpp
+    tests/gamepad_guild_misc_test.cpp
+    tests/gamepad_markets_test.cpp
     tests/aa_columns_ui_test.cpp
     tests/ui_pack_stale_state_test.cpp
     tests/net_session_test.cpp
@@ -1722,7 +1728,11 @@ if(HAILSTONE_BUILD_TESTS)
     tests/frame_gen_test.cpp
     tests/click_intent_test.cpp
     tests/iso_occlusion_test.cpp
+    tests/gamepad_advinv_test.cpp
     tests/gamepad_bindings_test.cpp
+    tests/gamepad_chat_test.cpp
+    tests/gamepad_options_test.cpp
+    tests/gamepad_alpha_test.cpp
     tests/anim_vectors_test.cpp
     tests/anim_layers_test.cpp
     tests/hit_by_spell_vectors_test.cpp
