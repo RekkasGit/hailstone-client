@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Gamepad UI: the Chat log steps through every chat tab (LB / RB), pages with LT / RT, acts on the item and player links on screen (A: item display, tell, target, invite), picks the tab's channel from the client's list (joined chat channels included), replies to the last tell and recalls lines sent before. A new Chat Settings window (also `/chatmanager`) edits tabs, filters, windows, tell windows, text filters and chat bubbles, and Options gains Chat Filters and Chat Colors pages.
 - Fixed: a client started minimised (a box set's background windows) or minimised while the GPU device was being made again could fail to start, or crash in the graphics driver: it asked for a swapchain of size 0. It now makes one when the window is shown.
 - Fixed: an upscaler add-on whose Vulkan features the driver refuses no longer stops the client from starting; it starts again with its own upscaler and says why in the log.
 - Characters and placed objects with cut-out textures (fences, plants, skeletons) under MSAA now take their edge coverage from the shader, as zones do, instead of the GPU's alpha-to-coverage, which lost geometry on some Radeon cards.
