@@ -262,3 +262,45 @@ TEST_CASE("UI packs (gamepad): the guild's Information page sets and joins the c
     CHECK(f.run("return listClicked('GT_Rank_List:1:double:nil')") == "yes");
     CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
 }
+
+TEST_CASE("UI packs (gamepad): the large dialog's voice controls replay, mute and set the volume") {
+    GamepadFixture f("ui_gamepad_largedialog_sound_test");
+    f.run(R"lua(
+LD = { clicks = {}, slider = nil }
+local W = "LargeDialogWindow"
+local shown, cshown, state, click, slider, text = hs.WindowShown, hs.ChildShown, hs.ChildState, hs.ClickChild,
+  hs.SetSlider, hs.WindowText
+hs.WindowShown = function(w, ...) if w == W then return true end return shown(w, ...) end
+hs.ChildShown = function(w, c, ...)
+  if w ~= W then return cshown(w, c, ...) end
+  return c ~= "LDW_YesButton" and c ~= "LDW_NoButton"
+end
+hs.ChildState = function(w, c, ...)
+  if w ~= W then return state(w, c, ...) end
+  if c == "LDW_SoundVolumeSlider" then return true, false, 50, 101 end
+  return true, false
+end
+hs.WindowText = function(w, c, ...)
+  if w ~= W then return text(w, c, ...) end
+  if c == "LDW_TextBox" then return "Welcome, traveller." end
+  if c == "LDW_SoundVolumeValueLabel" then return "Vol. 50 %" end
+  return ""
+end
+hs.ClickChild = function(w, c, ...) if w ~= W then return click(w, c, ...) end LD.clicks[#LD.clicks + 1] = c return true end
+hs.SetSlider = function(w, c, v, ...) if w ~= W then return slider(w, c, v, ...) end LD.slider = c .. "=" .. v return true end
+function ldClicked(c) for _, x in ipairs(LD.clicks) do if x == c then return 'yes' end end return 'no' end
+)lua");
+    f.s->frames(250);
+    REQUIRE(ImGui::FindWindowByName("Message") != nullptr);
+    CHECK(f.drawn_now("Vol. 50 %") == "yes");
+    f.press("x");
+    CHECK(f.run("return ldClicked('LDW_ReplayButton')") == "yes");
+    f.press("y");
+    CHECK(f.run("return ldClicked('LDW_MuteButton')") == "yes");
+    f.press("rb");
+    CHECK(f.run("return LD.slider") == "LDW_SoundVolumeSlider=60");
+    f.press("lb");
+    CHECK(f.run("return LD.slider") == "LDW_SoundVolumeSlider=40");
+    CHECK(f.run("return ldClicked('LDW_OkButton')") == "no");
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}

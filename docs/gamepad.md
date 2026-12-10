@@ -482,6 +482,7 @@ through `lib/stock.lua`'s `G.edit` on the on-screen keys.
 - The text prompt, the name changes (character, pet, mercenary), the map label and the alarm.
 - The context tip, notes, books (LB / RB turn the pages) and spell displays (the right stick scrolls them).
 - The bug report, feedback, veteran reward claims and the respawn choices.
+- The server's large dialog (largedialog.lua): with a voice file, Replay (X), Mute (Y) and the volume (LB / RB).
 - The colour picker and armour dye: the D-pad picks a channel and changes it.
 - Set appearance: the D-pad steps the features.
 - The item preview: the right stick turns it, LB / RB zoom.
