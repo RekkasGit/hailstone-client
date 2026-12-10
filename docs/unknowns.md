@@ -1089,6 +1089,8 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 
 ## Characters and models
 
+- **The race change result's starting city.** `server` Handle_RaceChangeResult @0x4ba750 stores the reply's +8 at
+  the character's +0x295c; the client decodes it but keeps it nowhere. Settle: what reads +0x295c in the original.
 - **A material name in both the Luclin and the classic archives.** `trace` (docs/formats/characters.md "Tints").
   - Now: a Luclin body variant resolves to its Luclin definition, and only on a miss to a classic one of the same
     name (`CharacterTables::other_materials`).

@@ -2916,6 +2916,7 @@ void GameConnection::handle_zone(const AppPacket& p) {
     case Op::GroupAcknowledge:
     case Op::GroupDisbandYou:
     case Op::GroupDisbandOther:
+    case Op::GroupRename:
     case Op::GroupLeaderChange:
     case Op::GroupDelete:
     case Op::GroupLeadershipAAUpdate:
