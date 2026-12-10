@@ -246,10 +246,13 @@ Windows the pack lacks fall back to the C++ windows (`lua::replaces`), used in c
 
 Always on, with no focus:
 
-- player HP, mana and endurance, pulsing red while auto attack is on. No mouse input, except in a group its name
-  row: a click targets the player, a right click opens the group role menu;
-- the target with its con colour and distance;
-- the group, the pet, the casting bar, short buff rows, the zone and the compass.
+- player HP, mana and endurance, pulsing red while auto attack is on, and a bard's song while it pulses
+  (`hs.UI.character.PulsingSong`). No mouse input, except in a group its name row: a click targets the player, a
+  right click opens the group role menu;
+- the target with its con colour and distance (`hs.UI.session.TargetDistance`, the distance the client's range
+  checks use);
+- the group, the pet, the casting bar, short buff rows, the zone and the compass, with the compass marks
+  (expedition, adventure, the `/find` path's end and the task NPC, `hs.UI.compass.Markers`) as small triangles.
 
 ### Minimap and map
 
@@ -285,8 +288,8 @@ for the roles the server confirmed.
 Start opens `mainmenu.lua`, a tiled menu. Each tile opens the gamepad window, or the C++ window in cursor mode where
 there is none:
 
-- Inventory, Spells, Abilities, AA, Skills, Map, Group, Pet, Raid, Guild, Friends, Who, Bazaar, Quests, Mail, Chat,
-  Options;
+- Inventory, Spells, Buffs, Abilities, AA, Skills, Map, Group, Pet, Raid, Guild, Friends, Who, Bazaar, Quests, Mail,
+  Chat, Options;
 - All Windows: every window of the EQ menu;
 - More (`system.lua`), the game's other windows: help, a bug report, the storyline, the NPC journal, adventures,
   expeditions, PvP, the zone guide, alerts, trophies, the display and the user interface, the notes, the Lua
@@ -304,11 +307,26 @@ there is none:
 - Alternate currencies under the coins: A claims one onto the cursor; A holding its item, or X on a currency, reclaims
   every item of it you carry (worn, packs and bags, cursor). All are listed while something is held.
 
-**Spell gems and the spell book**: Y in the book opens the spell sets; A loads one and X edits it.
+**Spell gems and the spell book**: Y on a spell or a gem opens its Spell Info (`hs.UI.spells.Show`). RT in the book
+opens the spell sets (RT again goes back); A loads one and X edits it.
 
 - The editor fills a set's twelve slots from the whole book, LB / RB its pages, without memorizing anything.
 - A on a spell then A on a slot, or A on an empty slot then the spell. X empties a slot, Y saves.
 - Testing: `test.book.view=sets|edit<n>|editnew`.
+
+**Buffs** (`buffs.lua`, the main menu's Buffs tile): the HUD's buff icons take no focus, so this window lists the
+effects with their names, time left, cure counters and hits left. LB / RB turn the pages:
+
+- Buffs and Songs (BuffWindow, ShortDurationBuffWindow): A opens Spell Info, X removes the buff (the stock button's
+  click-off), Y adds it to the Blocked Buffs list (that window's own field and Add).
+- Pet: the same, with the Blocked Pet Spells list; X removes only the buffs the server lets you remove. The Pet
+  window's RB opens this page, and B comes back to the Pet window.
+- Target: names and time left; A opens Spell Info.
+- Auras: it stands in for AuraWindow, so the EQ menu's Auras and its key open this page. X removes an aura (the
+  list's right click); B closes the stock window too.
+
+The focused buff's details are on the right, with the same actions as buttons, and its effect slot lines while the
+Buff Slot Details option is on (docs/dev-ui.md).
 
 **Loot**: A loots the item, X takes it, Y its details, LB Loot All, RB Link All (every item's link in the chat input).
 
@@ -389,7 +407,10 @@ The main menu's **Hot Bars** opens the picker holding nothing:
 ### Quests, mail, tradeskills, tribute
 
 - **The quest journal**: tasks, objectives with progress, time left, shared task members, history. X twice abandons
-  the focused task.
+  the focused task; Y (or the Track button) tracks the selected task or stops, for the HUD's quest tracker. The
+  Shared page's buttons beside the members (the leader's): Add Target, Add by Name (the on-screen keyboard, then
+  `/taskaddplayer`), Remove Member and Make Leader (on the focused member; Make Leader asks first), Invite Raid,
+  Invite Expedition and End Shared Task.
 - **A task giver's offers**: A accepts, X declines.
 - **The mailbox**: inbox and trash, read, delete, reply, mailbox switch, and composing with the on-screen keyboard
   (`lib/keyfield.lua`).
@@ -451,6 +472,10 @@ hudextras.lua, hotbars.lua. None takes the pad's focus, and B leaves them up.
 
 - The air meter while short of air.
 - The aggro meter under the target.
+- The quest tracker (right side, under the buffs) while a task is tracked: each tracked task's title, objectives
+  done, time left and its first three unfinished objectives, up to four tasks (`lib/tracked_tasks.lua`; the flags
+  are the pack's `tasks.tracked.<task id>` settings, the keys the Modern pack uses). It reads `hs.UI.tasks.List`
+  only when `hs.UI.tasks.Revision` changes, and a task that leaves the list drops its flag.
 - The potion belt (bottom right).
 - The cursor's item: at the pointer, or in menu mode a "Holding ..." card.
 - Hot bars 2..10 when opened, as rows above the cross hotbar, for the mouse or cursor mode; the main menu's Hot Bars
