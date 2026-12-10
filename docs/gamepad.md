@@ -165,10 +165,14 @@ The Gamepad UI draws its own pre-game screens (`ui/gamepad/login.lua`, `serverse
   opens the keys on the first empty field); on the Box set page it plays the set. B goes back from a page.
   A first start opens on Setup's three steps (game files, server, account). An error that has a fix (no server
   answered, a refused password) shows its button under the status.
-- **Box set** (More options): the Set field picks a set from a list; its accounts show five a page with Previous and
-  Next (a toggle turns each on or off, its Plays field picks what it plays), Start spacing (Wait until ready or a delay), "This window plays too",
-  the accounts still missing a saved password, and Play. While a set plays, its windows' states show on the Launch page
-  and in the System page's Box Set row in the world. Copying settings, tags and import / export are Modern's.
+- **Box set** (More options): the Set field picks a set from a list, which also makes a new set (named on the keys),
+  renames, copies or deletes (asked first) the picked one; its accounts show four a page with Previous and Next (a
+  toggle turns each on or off; its Plays field picks what it plays and ends with Move up, Move to the top, Move down
+  and Take out of the set). Add an account offers the saved accounts not in the set (all at once first), beside New
+  account. Start spacing (Wait until ready or a delay), Background (the frame rate of a window without the focus),
+  "Start again after a crash", "This window plays too", the accounts still missing a saved password, and Play. While a
+  set plays, its windows' states show on the Launch page and in the System page's Box Set row in the world. Copying
+  settings, tags, import / export and one password for several accounts are Modern's.
 - **Server select**: A plays the focused world, Y marks it a favourite (or unmarks it), B goes back.
 - **Character select**: the focused character is the one the scene shows. A or Start enters the world, X creates,
   Y deletes (asked first), B goes back.
@@ -266,7 +270,11 @@ the map.
 group, the /find path and the player. It follows the player until panned (stick or drag). LB / RB zoom, Y recentres,
 X toggles labels, RT toggles Auto Z (`hs.MapAutoZ`). Use the D-pad to focus **Map Pack**, A to open it or select a
 pack, and B to dismiss the dropdown.
-Reopening the map keeps its zoom and centre until zoning or logging out.
+Reopening the map keeps its zoom and centre until zoning or logging out. A row under the map (D-pad down) has Mark
+the centre and Markers (your own markers, per zone, as Modern's: centre on one, a find path to it, rename, remove),
+Exits (your zone's exits on the map, `hs.ZoneExits`), Route (find a zone by name on the keys and follow the fewest
+zone changes to it: a banner names the next zone) and Walk (through the next zone line, `hs.ZoneExitWalk`). The
+atlas' World view is Modern's only.
 
 Both draw the map window's map (same files, layers, height filter and Auto Z) with dark line colours lightened.
 Neither shows other players or NPCs, as the game's map does not.
@@ -488,8 +496,8 @@ The main menu's **Hot Bars** opens the picker holding nothing:
   `/taskaddplayer`), Remove Member and Make Leader (on the focused member; Make Leader asks first), Invite Raid,
   Invite Expedition and End Shared Task.
 - **A task giver's offers**: A accepts, X declines.
-- **The mailbox**: inbox and trash, read, delete, reply, mailbox switch, and composing with the on-screen keyboard
-  (`lib/keyfield.lua`).
+- **The mailbox**: inbox and trash, a Search over sender and subject, read, delete, reply, mailbox switch, and
+  composing with the on-screen keyboard (`lib/keyfield.lua`).
 - **The tradeskill window**: recipes (Sort orders them by name or trivial, the pack's own order), the search (X: the
   keys type the name or the trivial range, A on a field picks which), favourites, components carried, how many you
   can make, Combine, Combine All / Stop and a count to combine (A on Count types it); a container's slots beside the
@@ -504,6 +512,7 @@ through `lib/stock.lua`'s `G.edit` on the on-screen keys.
 - The text prompt, the name changes (character, pet, mercenary), the map label and the alarm.
 - The context tip, notes, books (LB / RB turn the pages) and spell displays (the right stick scrolls them).
 - The bug report, feedback, veteran reward claims and the respawn choices.
+- The server's large dialog (largedialog.lua): with a voice file, Replay (X), Mute (Y) and the volume (LB / RB).
 - The colour picker and armour dye: the D-pad picks a channel and changes it.
 - Set appearance: the D-pad steps the features.
 - The item preview: the right stick turns it, LB / RB zoom.
@@ -520,9 +529,10 @@ adventure.lua, expedition.lua.
 
 - **An adventure recruiter's window**: text, the current adventure's time and progress, kind and risk, Request,
   Accept / Decline, Leave (asked first), View Stats.
-- The adventure record and leaderboard, and the PvP record and leaderboard (X refreshes).
+- The adventure record and leaderboard, and the PvP record and leaderboard (X refreshes; the boards have a name
+  Search and Sort).
 - **The expedition**: members, Quit (asked first), the leader's Add / Remove / Make Leader / Invite Raid / Invite
-  Task, the lockouts.
+  Task, the lockouts (with a Search).
 - The choice of expeditions a door leads into.
 
 ### Help, story, journal, the zone guide
@@ -533,7 +543,7 @@ help.lua, journal.lua, navigation.lua, trophy.lua.
 - The storyline and the alert history.
 - **The NPC journal**: NPCs and their lines, X adds to the selection, Search, category filter and entry category
   (typed on the keys), Delete (asked first), Save.
-- Find and Zone Path.
+- Find, the zone guide (a Search over the zones) and Zone Path.
 - **The tribute trophies**: LB / RB Personal / Guild, X / Y upgrade / downgrade, Opted in for the guild's trophies.
 
 ### Display, layout
@@ -568,11 +578,18 @@ These stand in for their stock windows child by child (lib/child.lua): check box
 edit boxes on the on-screen keys, lists as W.list.
 
 - Inspect, leadership and group mentoring, Looking for Guild (LB / RB pages).
-- **The social editor**: each line shows its command's kind; Wait after picks its /pause. More has the cooldown,
-  Copy / Paste share text and Edit as Lua. Test saves and presses it (Stop while running); Hot bar uses the slot
-  picker.
+- **The guild** (LB / RB: Roster, Information, Ranks, Banner): the roster's Search (name, class, rank, zone or note)
+  and Sort, Invite and Dump on the page row, and the picked member's actions (promote, demote, rank, Alt flag, public
+  and personal notes, guild and trophy tribute opt-outs). Information sets the guild's channel (Join) and web page
+  (View) on the keys; Ranks lists each rank with its member count (A renames) and the focused rank's permissions (A
+  changes one the game lets you change).
+- **The social editor**: each line shows its command's kind; Wait after picks its /pause; X / Y move the focused
+  line up / down. While a line is typed, the slash commands that start with the word typed are keys under the
+  keyboard (A types the rest). More has the cooldown, Copy / Paste share text, Edit as Lua and the Examples. Test
+  saves and presses it (Stop while running); Hot bar uses the slot picker.
 - **Hailstone's Lua social editor**: the code as lines (A types one with a row of code keys, X adds, Y deletes), or
   the text editor for a real keyboard.
+- Friends and ignore have a Search beside the page tabs; the Lua Scripts window has one over its list.
 - **The address book and the ignore list** (from the mail windows' Address Book): X adds a name to an open message's
   To.
 - Raid options, the combat abilities list (Make Hotkey goes through the slot picker), group search and its filters,
@@ -591,7 +608,8 @@ searchable tables): Search types a filter on the keys (Done with nothing typed s
 the orders with A (the list's own order first), and toggles such as Affordable only leave rows out. The game is not
 asked; A and Y still act on the game's row. It is on the merchant's goods, the bazaar search's results, a buyer's
 and the barter search's buy lines, the point merchants' goods (with Affordable only), the guild bank's two lists
-and the tribute master's available benefits.
+and the tribute master's available benefits. Outside the markets it is on the guild roster, the mailbox, the Lua
+Scripts window, the zone guide, the expedition's lockouts and the adventure and PvP leaderboards.
 
 - **The bazaar trader**: wares as slots, the price as coin buttons, begin / end trading, add / remove, Offline Mode
   (when the game offers it), the activity text.
