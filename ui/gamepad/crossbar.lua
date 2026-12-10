@@ -9,7 +9,8 @@
 -- gem does (hs.GemOverlay / hs.GemTint of the gem holding that spell). The mouse works too: a click uses the slot
 -- (an empty one opens its menu), a quick right click is the game's (a social's editor), the right button held opens
 -- the slot's menu (assign a social, a label, clear), a hot button on the cursor is dropped onto it. With the pad the
--- menu opens from the main menu's Hot Bars (slotpicker.lua).
+-- menu opens from the main menu's Hot Bars (slotpicker.lua). A spell whose known recipient is out of its range is
+-- tinted red (outOfRange, as Modern's "Tint button" cue; Options > Hot Bars > Out-of-range cue, hotbar.rangeCue).
 local API = hs.UI
 local T = dofile("lib/theme.lua")
 local pad = dofile("lib/pad.lua")
@@ -27,6 +28,7 @@ local function screenOf(bar) return SCREENS[bar] or ("HotButtonWnd" .. bar) end
 local function childOf(button) return CHILDREN[button] or ("HB_Button" .. button) end
 
 local rightPress = nil -- the slot the right button went down on: { key, at, held }
+local rangeTint = false -- this frame: the out-of-range cue is on (hotbar.rangeCue)
 
 -- Each slot's (set * 10 + n): the record hs.HotButtonInfo fills, its label's text colour and its fitted label.
 local slots = {}
@@ -105,6 +107,7 @@ local function slot(set, n, cx, cy, size, alpha, held)
     T.outline(x0, y0, x1, y1, C.accent, alpha, r, T.px(3))
   end
   if info.unavailable then ui.DrawRectFilled(x0, y0, x1, y1, 0, 0, 0, 0.55 * alpha, r) end
+  if rangeTint and info.outOfRange then ui.DrawRectFilled(x0, y0, x1, y1, C.bad[1], C.bad[2], C.bad[3], 0.42 * alpha, r) end
   T.outline(x0, y0, x1, y1, pressed and C.accent or C.edge, alpha, r, pressed and T.px(3) or 1)
   if hovered then T.outline(x0, y0, x1, y1, C.accent, 0.8, r, T.px(2)) end
   -- the pad button that fires it, at the slot's outer corner
@@ -183,6 +186,9 @@ ui.window("Cross Hotbar", function()
   if not W.shown("HotButtonWnd") then return end
   T.frame()
   T.resetFonts()
+  -- outOfRange is worked out only while the cue shows it (each draw asks again: the host turns it off every frame)
+  rangeTint = ui.GetSetting("hotbar.rangeCue", "Tint button") ~= "None"
+  if API.hotbars.CheckRange then API.hotbars.CheckRange(rangeTint) end
   local held = pad.cross_set() or 0
   local base, big = T.px(50), T.px(70)
   for s = 1, 3 do sizes[s] = (held == s) and big or base end

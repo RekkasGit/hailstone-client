@@ -1424,6 +1424,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/ui_pack_windows4_test.cpp
     tests/gamepad_buffs_test.cpp
     tests/gamepad_quests_test.cpp
+    tests/gamepad_xt_hotbar_test.cpp
     tests/aa_columns_ui_test.cpp
     tests/ui_pack_stale_state_test.cpp
     tests/net_session_test.cpp

@@ -90,8 +90,8 @@ Button names use Xbox labels. The UI shows each pad's own glyphs (`hs.gamepad.gl
 | Back | cursor mode toggle | |
 | Back + Start | toggle the chat input (an on-screen keyboard in the gamepad pack) | |
 
-A hot bar paging rule (a Hailstone extension set in the Modern pack's Hotbar Manager, docs/layout.md) holds in this
-pack too. While one holds, the bar's page shows in the accent colour with the reason on hover, and a line above the
+A hot bar paging rule (a Hailstone extension, docs/layout.md) holds in this pack too; Options > Hot Bars sets a bar's
+rules with the pad, as the Modern pack's Hotbar Manager does. While one holds, the bar's page shows in the accent colour with the reason on hover, and a line above the
 cross hotbar names each of its bars the rule has turned. D-pad left / right still change the page picked by hand,
 which shows again once the rule stops holding.
 
@@ -252,7 +252,9 @@ Always on, with no focus:
 - the target with its con colour and distance (`hs.UI.session.TargetDistance`, the distance the client's range
   checks use);
 - the group, the pet, the casting bar, short buff rows, the zone and the compass, with the compass marks
-  (expedition, adventure, the `/find` path's end and the task NPC, `hs.UI.compass.Markers`) as small triangles.
+  (expedition, adventure, the `/find` path's end and the task NPC, `hs.UI.compass.Markers`) as small triangles;
+- the extended target slots that hold a spawn, with their role, aggro and health and, while the slot menu shows them,
+  their mana and endurance bars (the main menu's Targets uses them with the pad).
 
 ### Minimap and map
 
@@ -272,7 +274,10 @@ Neither shows other players or NPCs, as the game's map does not.
 ### Cross hotbar
 
 Bottom centre: each set as two diamonds (D-pad, face buttons) in the pad's glyphs, the held set enlarged and the
-others dimmed. Each slot shows its icon, cooldown and usability.
+others dimmed. Each slot shows its icon, cooldown and usability. A spell gem whose known recipient is nearer than its
+minimum or farther than its maximum range is tinted red (`outOfRange` with `hs.UI.hotbars.CheckRange`, Modern's
+"Tint button" cue), on the extra hot bars too; Options > Hot Bars > Out-of-range cue turns it off
+(`hotbar.rangeCue` in `ui/settings/gamepad.txt`).
 
 ### Group roles
 
@@ -288,8 +293,8 @@ for the roles the server confirmed.
 Start opens `mainmenu.lua`, a tiled menu. Each tile opens the gamepad window, or the C++ window in cursor mode where
 there is none:
 
-- Inventory, Spells, Buffs, Abilities, AA, Skills, Map, Group, Pet, Raid, Guild, Friends, Who, Bazaar, Quests, Mail,
-  Chat, Options;
+- Inventory, Spells, Buffs, Abilities, AA, Skills, Map, Group, Targets, Pet, Raid, Guild, Friends, Who, Bazaar,
+  Quests, Mail, Chat, Options;
 - All Windows: every window of the EQ menu;
 - More (`system.lua`), the game's other windows: help, a bug report, the storyline, the NPC journal, adventures,
   expeditions, PvP, the zone guide, alerts, trophies, the display and the user interface, the notes, the Lua
@@ -369,7 +374,21 @@ Testing: `test.chatsettings.page = <page>` in `ui/settings/gamepad.txt` opens it
 
 **Confirmation dialogs**: A / B; the focus starts on No.
 
+**Extended Target** (xtarget.lua, the main menu's Targets): the HUD's panel takes no focus, so this window lists
+every extended target slot the game shows, empty ones too ("(empty)", or the name the slot keeps), with the slot's
+number, its name in its con colour, its role when it is not an auto hater, its aggro, health, and mana and endurance
+bars while the slot menu shows them (as Modern's rows). A targets the slot's spawn; X (or a right click) opens the
+game's menu for that slot (slot type, Current Target, auto-add haters, the mana and endurance bars, target sets),
+drawn by menus.lua, so an empty slot can be given a type; Y shows or hides the HUD's panel. Options > Buttons can
+bind a pad button to Cycle extended targets (CYCLE_XTARGET) or Target extended target 1 to 5 (TARGET_XTARGET_n).
+
 **Options > Gamepad**: the bindings, dead zone, camera speed and inversion.
+
+**Options > Hot Bars**: the first row picks the bar (1 to 10); then its paging rules (starting page, and the page
+while Shift, Ctrl or Alt is held, in combat or with a pet, Off or 1 to 10; tried in that order), each saved to the
+character's UI.ini at once (`hs.UI.hotbars.SetPaging`, the rules Modern's Hotbar Manager saves on Apply), a line
+when a rule holds now, the out-of-range cue, and the keys bound to the bar's twelve buttons, read only
+(`hs.UI.hotbars.Bindings("read")`; Options > Keys or Modern's manager change them).
 
 **Options > Chat Filters and Chat Colors**: what the chat shows of each kind of message (left / right picks the next
 setting) and the chat's user colours (A opens the colour picker on one; the last row restores the defaults), as
@@ -378,7 +397,8 @@ Modern's Options > Chat and Colors.
 ### Raid
 
 raid.lua. Right-click a member, press Y on the row, or use Member actions for the shared member menu (Main Assist,
-Mark NPC delegation, Find PC, leadership and looter actions); A chooses, B closes. Group picker, tell and note
+Mark NPC delegation, Find PC, leadership and looter actions); A chooses, B closes. X searches the members by name on
+the on-screen keys (any part of the name, any case); Done on an empty search shows them all again. Group picker, tell and note
 controls sit beside the roster, raid-wide controls (Invite Expedition, Invite Task among them) above.
 
 ### Abilities, skills and AAs

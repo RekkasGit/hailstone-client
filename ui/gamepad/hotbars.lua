@@ -12,7 +12,8 @@
 -- show the pager. A left click on the page number turns the bar vertical (or back): as the game's bar laid out taller
 -- than wide (CHotButtonWnd::OnCompleteMoveOrResize, rows > columns), a column of the twelve buttons with the page
 -- across its top; vertical bars stand on the right, left of the minimap, the newest furthest left (the setting
--- hotbar.vertical.<window>).
+-- hotbar.vertical.<window>). A spell whose known recipient is out of its range is tinted red, as on the cross hotbar
+-- (hotbar.rangeCue).
 local API = hs.UI
 local T = dofile("lib/theme.lua")
 local W = dofile("lib/window.lua")
@@ -22,6 +23,7 @@ local C = T.C
 local BUTTONS = 12
 
 local rightPress = nil -- the button the right button went down on: { key, at, held }
+local rangeTint = false -- this draw: the out-of-range cue is on (hotbar.rangeCue)
 local order = {}       -- the bars shown, in the order they appeared (stacked upward)
 local vorder = {}      -- the vertical bars shown, in the order they appeared (right to left)
 local LISTS = { order, vorder }
@@ -99,6 +101,7 @@ local function tile(window, n, i, x0, y0, size)
     T.outline(x0, y0, x1, y1, C.accent, 1, r, T.px(3))
   end
   if info.unavailable then ui.DrawRectFilled(x0, y0, x1, y1, 0, 0, 0, 0.55, r) end
+  if rangeTint and info.outOfRange then ui.DrawRectFilled(x0, y0, x1, y1, C.bad[1], C.bad[2], C.bad[3], 0.42, r) end
   T.outline(x0, y0, x1, y1, hovered and C.accent or C.edge, hovered and 0.9 or 1, r, hovered and T.px(2) or 1)
   if info.stackCount then T.hotbarCount(x0 + T.px(2), textBottom, x1 - T.px(3), y1 - T.px(1), info.stackCount, 1) end
   -- the key bound to it (Show Key Map: the button's text is its key, "" with the key map off)
@@ -154,6 +157,9 @@ local function bar(n)
       place = #list
     end
     T.resetFonts()
+    -- outOfRange is worked out only while the cue shows it (each bar's draw asks: the host turns it off every frame)
+    rangeTint = ui.GetSetting("hotbar.rangeCue", "Tint button") ~= "None"
+    if API.hotbars.CheckRange then API.hotbars.CheckRange(rangeTint) end
     local percent = API.hotbars.Setting and API.hotbars.Setting(n, "PercentSize") or 100
     local spinner = not API.hotbars.Setting or API.hotbars.Setting(n, "ShowSpinner") ~= false
     local size, gap = T.px(52 * percent / 100), T.px(5)
