@@ -1,0 +1,264 @@
+// The gamepad pack's guild officer tools (ui/gamepad/guild.lua), the large dialog's voice controls, the social
+// editor's suggestions and line moves, the browser's Open in your own browser, the searches typed on the keys, the
+// map's markers and exits, and the login screen's box set pages, driven with a stand-in pad in menu mode over the
+// shared Session.
+#include <doctest/doctest.h>
+
+#include "ui_pack_session.h"
+
+namespace {
+
+// The pad as hs.gamepad gives it: menu mode, `padPress` the button down this frame, the cross hotbar's slots bars 1..3,
+// buttons 1..8. Text the pack draws is kept in `drawn`; buttons a test wants focused are focused as they are drawn
+// (`focusId`, the focusNth-th of that id in a frame).
+constexpr const char* kPadStub = R"lua(
+padPress, drawn, focusId, focusNth = nil, {}, nil, nil
+hs.gamepad = {
+  connected = function() return true end,
+  type = function() return 'xbox' end,
+  mode = function() return 'menu' end,
+  set_mode = function() return 'menu' end,
+  pressed = function(b) return b == padPress end,
+  down = function(b) return b == padPress end,
+  released = function() return false end,
+  axis = function() return 0 end,
+  glyph = function(b) return string.upper(b) end,
+  takes_b = function() end,
+  request_focus = function(window) ui.SetWindowFocus(window) end,
+  cross_slot = function(set, n) return set, n end,
+  cross_set = function() return nil end,
+}
+local drawText = ui.DrawText
+ui.DrawText = function(...)
+  local n = select('#', ...)
+  drawn[#drawn + 1] = tostring(select(n, ...))
+  return drawText(...)
+end
+local button = ui.InvisibleButton
+local seen, seenFrame = 0, -1
+ui.InvisibleButton = function(id, ...)
+  if focusId and id == focusId then
+    local frame = ui.GetFrameCount()
+    if frame ~= seenFrame then seen, seenFrame = 0, frame end
+    seen = seen + 1
+    if seen == (focusNth or 1) then
+      ui.SetKeyboardFocusHere()
+      focusId, focusNth = nil, nil
+    end
+  end
+  return button(id, ...)
+end
+function wasDrawn(text)
+  for _, t in ipairs(drawn) do
+    if t:find(text, 1, true) then return 'yes' end
+  end
+  return 'no'
+end
+)lua";
+
+struct GamepadFixture {
+    test::ScratchDir scratch;
+    ImGuiContext* ctx = nullptr;
+    std::unique_ptr<Session> s;
+
+    explicit GamepadFixture(const char* name) : scratch(name) {
+        const auto dir = scratch.path();
+        fs::create_directories(dir / "game");
+        fs::copy(fs::path(__FILE__).parent_path().parent_path() / "ui" / "gamepad", dir / "gamepad",
+                 fs::copy_options::recursive);
+        ctx = ImGui::CreateContext();
+        auto& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+        io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures; // 1.92: the atlas is built by NewFrame
+        s = std::make_unique<Session>(dir, "gamepad");
+        s->display_size = ImVec2(1920.0f, 1080.0f);
+        run(kPadStub);
+    }
+    ~GamepadFixture() {
+        s.reset();
+        ImGui::DestroyContext(ctx);
+    }
+    std::string run(const char* code) {
+        auto* L = s->lua.state();
+        const int rc = luaL_dostring(L, code);
+        INFO((rc == LUA_OK ? "" : lua_tostring(L, -1)));
+        REQUIRE(rc == LUA_OK);
+        const std::string result = lua_isstring(L, -1) ? lua_tostring(L, -1) : "";
+        lua_settop(L, 0);
+        return result;
+    }
+    void press(const char* button) {
+        run((std::string("padPress = '") + button + "'").c_str());
+        s->frames(1);
+        run("padPress = nil");
+        s->frames(2);
+    }
+    // A, as ImGui's navigation takes it (the focused item's activation)
+    void press_a() {
+        auto& io = ImGui::GetIO();
+        io.AddKeyEvent(ImGuiKey_GamepadFaceDown, true);
+        s->frames(1);
+        io.AddKeyEvent(ImGuiKey_GamepadFaceDown, false);
+        s->frames(2);
+    }
+    // One frame's text, drawn afresh.
+    std::string drawn_now(const char* text) {
+        run("drawn = {}");
+        s->frames(1);
+        return run((std::string("return wasDrawn([[") + text + "]])").c_str());
+    }
+};
+
+// A stock GuildManagementWnd: three members (Caldor offline), the eight ranks, two permissions (rank 2's Invite may
+// not be changed), the Information page's channel; clicks, typed texts, list clicks and the tab page are recorded.
+constexpr const char* kGuildStub = R"lua(
+G = { clicks = {}, texts = {}, lclicks = {}, tab = 0 }
+local MEMBERS = {
+  { "Aldric", "60", "Warrior", "Officer", "", "", "qeynos", "Tank" },
+  { "Brenna", "45", "Cleric", "Member", "A", "", "freport", "" },
+  { "Caldor", "59", "Wizard", "Member", "", "01/02/26", "", "Nukes" },
+}
+local PERMS = { { "Invite", "X", "", colors = { [3] = { 0.5, 0.5, 0.5 } } }, { "Remove", "X", "X" } }
+local shown, text, info, row, state, click, set, lclick, tab, settab = hs.WindowShown, hs.WindowText, hs.ListInfo,
+  hs.ListRow, hs.ChildState, hs.ClickChild, hs.SetWindowText, hs.ListClick, hs.TabPage, hs.SetTabPage
+local W = "GuildManagementWnd"
+hs.WindowShown = function(w, ...) if w == W then return true end return shown(w, ...) end
+hs.WindowText = function(w, c, ...)
+  if w ~= W then return text(w, c, ...) end
+  if c == "GuildName" then return "The Guild" end
+  return G.texts[c] or (c == "ChannelInput" and "guildchat" or "")
+end
+hs.ListInfo = function(w, l, ...)
+  if w ~= W then return info(w, l, ...) end
+  if l == "MemberList" or l == "NoteList" or l == "TributeList" then return #MEMBERS, 8, G.selected or -1 end
+  if l == "GT_Rank_List" then return 8, 3, -1 end
+  if l == "GT_Permissions_List" then return #PERMS, 9, -1 end
+  return 0, 0, -1
+end
+hs.ListRow = function(w, l, r, ...)
+  if w ~= W then return row(w, l, r, ...) end
+  if l == "MemberList" then return MEMBERS[r + 1] end
+  if l == "NoteList" then return { MEMBERS[r + 1][1], "", "" } end
+  if l == "TributeList" then return { MEMBERS[r + 1][1], "On", "On", "0", "" } end
+  if l == "GT_Rank_List" then return { tostring(r + 1), "Rank" .. (r + 1), tostring(r) } end
+  if l == "GT_Permissions_List" then return PERMS[r + 1] end
+  return nil
+end
+hs.ChildState = function(w, c, ...)
+  if w ~= W then return state(w, c, ...) end
+  if c == "ShowOfflineButton" then return true, true end
+  if c == "AltFlagButton" then return G.selected ~= nil, false end
+  return true, false
+end
+hs.ClickChild = function(w, c, ...)
+  if w ~= W then return click(w, c, ...) end
+  G.clicks[#G.clicks + 1] = c
+  return true
+end
+hs.SetWindowText = function(w, c, t, ...)
+  if w ~= W then return set(w, c, t, ...) end
+  G.texts[c] = t
+  return true
+end
+hs.ListClick = function(w, l, r, b, col, ...)
+  if w ~= W then return lclick(w, l, r, b, col, ...) end
+  G.lclicks[#G.lclicks + 1] = l .. ":" .. r .. ":" .. b .. ":" .. tostring(col)
+  if l == "MemberList" and b == "left" then G.selected = r end
+  return true
+end
+hs.TabPage = function(w, c, ...) if w == W then return G.tab end return tab(w, c, ...) end
+hs.SetTabPage = function(w, c, i, ...) if w == W then G.tab = i return true end return settab(w, c, i, ...) end
+function clicked(c) for _, x in ipairs(G.clicks) do if x == c then return 'yes' end end return 'no' end
+function listClicked(c) for _, x in ipairs(G.lclicks) do if x == c then return 'yes' end end return 'no' end
+)lua";
+
+// Types `keys` (the on-screen keyboard's key ids) and Done.
+void type_keys(GamepadFixture& f, std::initializer_list<const char*> keys) {
+    for (const char* key : keys) {
+        f.run((std::string("focusId = '") + key + "'").c_str());
+        f.s->frames(3);
+        f.press_a();
+    }
+    f.run("focusId = '##kbok'");
+    f.s->frames(3);
+    f.press_a();
+}
+
+void focus_a(GamepadFixture& f, const char* id, int nth = 1) {
+    f.run((std::string("focusId, focusNth = '") + id + "', " + std::to_string(nth)).c_str());
+    f.s->frames(3);
+    f.press_a();
+}
+
+} // namespace
+
+TEST_CASE("UI packs (gamepad): the guild roster searches and sorts, flags an alt, and sets a public note") {
+    GamepadFixture f("ui_gamepad_guild_roster_test");
+    f.run(kGuildStub);
+    f.s->frames(240);
+    f.s->frames(10);
+    REQUIRE(ImGui::FindWindowByName("Guild") != nullptr);
+    CHECK(f.drawn_now("Caldor") == "yes");
+    // Search: "al" (Aldric and Caldor)
+    focus_a(f, "##vsearchguildroster");
+    CHECK(f.drawn_now("Show only the members with") == "yes");
+    type_keys(f, {"##kb3_1", "##kb3_9"});
+    CHECK(f.drawn_now("Aldric") == "yes");
+    CHECK(f.drawn_now("Caldor") == "yes");
+    CHECK(f.drawn_now("Brenna") == "no");
+    // Sort: Name, then Level: highest
+    focus_a(f, "##vsortguildroster");
+    CHECK(f.drawn_now("Name") == "yes");
+    focus_a(f, "##vsortguildroster");
+    CHECK(f.drawn_now("Level: highest") == "yes");
+    // the Search back to everything, Brenna picked: her Alt flag and public note
+    focus_a(f, "##vsearchguildroster");
+    type_keys(f, {"##kbdel", "##kbdel"});
+    f.run("G.selected = 1");
+    f.s->frames(2);
+    focus_a(f, "##alt");
+    CHECK(f.run("return clicked('AltFlagButton')") == "yes");
+    focus_a(f, "##public");
+    CHECK(f.drawn_now("Public note on Brenna") == "yes");
+    type_keys(f, {"##kb3_1"});
+    CHECK(f.run("return G.texts.PublicInput") == "a");
+    CHECK(f.run("return clicked('UpdatePublicButton')") == "yes");
+    focus_a(f, "##GuildManagementWndDumpButton");
+    CHECK(f.run("return clicked('DumpButton')") == "yes");
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}
+
+TEST_CASE("UI packs (gamepad): the guild's Information page sets and joins the channel, Ranks changes a permission") {
+    GamepadFixture f("ui_gamepad_guild_pages_test");
+    f.run(kGuildStub);
+    f.s->frames(250);
+    REQUIRE(ImGui::FindWindowByName("Guild") != nullptr);
+    f.press("rb");
+    CHECK(f.run("return tostring(G.tab)") == "3");
+    CHECK(f.drawn_now("guildchat") == "yes");
+    focus_a(f, "##GuildManagementWndJoinChannel");
+    CHECK(f.run("return clicked('JoinChannel')") == "yes");
+    focus_a(f, "##editguildchannel");
+    type_keys(f, {"##kb3_1"});
+    CHECK(f.run("return G.texts.ChannelInput") == "guildchata");
+    CHECK(f.run("return clicked('UpdateChannel')") == "yes");
+    f.press("rb");
+    CHECK(f.run("return tostring(G.tab)") == "5");
+    CHECK(f.drawn_now("3 members") == "yes");
+    // rank 1's permissions (the first rank row has the focus): Remove (the second permission) changes
+    CHECK(f.drawn_now("PERMISSIONS OF RANK 1  RANK1") == "yes");
+    focus_a(f, "##row", 10);
+    CHECK(f.run("return listClicked('GT_Permissions_List:1:left:1')") == "yes");
+    // rank 2 focused: its Invite is greyed, so A asks nothing
+    f.run("focusId, focusNth = '##row', 2");
+    f.s->frames(3);
+    CHECK(f.drawn_now("PERMISSIONS OF RANK 2  RANK2") == "yes");
+    focus_a(f, "##row", 9);
+    CHECK(f.run("return listClicked('GT_Permissions_List:0:left:2')") == "no");
+    // A on a rank renames it (the stock text entry)
+    focus_a(f, "##row", 2);
+    CHECK(f.run("return listClicked('GT_Rank_List:1:double:nil')") == "yes");
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}

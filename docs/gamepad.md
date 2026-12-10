@@ -546,6 +546,11 @@ These stand in for their stock windows child by child (lib/child.lua): check box
 edit boxes on the on-screen keys, lists as W.list.
 
 - Inspect, leadership and group mentoring, Looking for Guild (LB / RB pages).
+- **The guild** (LB / RB: Roster, Information, Ranks, Banner): the roster's Search (name, class, rank, zone or note)
+  and Sort, Invite and Dump on the page row, and the picked member's actions (promote, demote, rank, Alt flag, public
+  and personal notes, guild and trophy tribute opt-outs). Information sets the guild's channel (Join) and web page
+  (View) on the keys; Ranks lists each rank with its member count (A renames) and the focused rank's permissions (A
+  changes one the game lets you change).
 - **The social editor**: each line shows its command's kind; Wait after picks its /pause. More has the cooldown,
   Copy / Paste share text and Edit as Lua. Test saves and presses it (Stop while running); Hot bar uses the slot
   picker.
