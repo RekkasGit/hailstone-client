@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Gamepad: the Advanced Inventory (`/finditem`, `/advi`, the main menu's Find Items tile, the inventory's Advanced button) with its search, filters, Keep / Sell marks and bulk Sell, Tribute, Withdraw and Destroy. RT marks items in the inventory, bank and merchant; Stack / Sort for your bags and the bank's; the bank's search and Auto-Inventory; the merchant's Recover page and Sell marked; and a full Stats page in the inventory.
 - Fixed: a client started minimised (a box set's background windows) or minimised while the GPU device was being made again could fail to start, or crash in the graphics driver: it asked for a swapchain of size 0. It now makes one when the window is shown.
 - Fixed: an upscaler add-on whose Vulkan features the driver refuses no longer stops the client from starting; it starts again with its own upscaler and says why in the log.
 - Characters and placed objects with cut-out textures (fences, plants, skeletons) under MSAA now take their edge coverage from the shader, as zones do, instead of the GPU's alpha-to-coverage, which lost geometry on some Radeon cards.

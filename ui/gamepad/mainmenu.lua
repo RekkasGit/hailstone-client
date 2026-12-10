@@ -135,6 +135,11 @@ function P.search(x, y, s, c, t)
   ui.DrawCircle(x - s * 0.15, y - s * 0.15, s * 0.5, c[1], c[2], c[3], 1, t)
   line(x + s * 0.22, y + s * 0.22, x + s * 0.75, y + s * 0.75, c, t * 1.4)
 end
+function P.findbag(x, y, s, c, t) -- a bag with a magnifier: everything you have, searched
+  P.bag(x - s * 0.2, y, s * 0.8, c, t)
+  ui.DrawCircle(x + s * 0.45, y + s * 0.3, s * 0.3, c[1], c[2], c[3], 1, t)
+  line(x + s * 0.66, y + s * 0.52, x + s * 0.9, y + s * 0.78, c, t * 1.3)
+end
 
 function P.scales(x, y, s, c, t)
   line(x, y - s * 0.75, x, y + s * 0.7, c, t)
@@ -158,6 +163,7 @@ end
 -- { title, pictogram, description, action }; action returns true when it did something.
 local TILES = {
   { "Inventory", "bag", "Equipment and bags", function() return A.open("Inventory", "InventoryWindow") end },
+  { "Find Items", "findbag", "Search all you have, marks", function() A.toggle("InventoryManagerWnd") return true end },
   { "Spells", "book", "Spell book and gems", function() return A.open("Spell Book", "SpellBookWnd") end },
   { "Abilities", "sword", "Disciplines, skills, actions", function() -- (abilities.lua) the disciplines where the class has them, else the ABILITIES key's page
     if #API.abilities.Disciplines() > 0 then return A.open("Combat Abilities", "CombatAbilityWnd") end

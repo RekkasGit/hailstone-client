@@ -285,8 +285,8 @@ for the roles the server confirmed.
 Start opens `mainmenu.lua`, a tiled menu. Each tile opens the gamepad window, or the C++ window in cursor mode where
 there is none:
 
-- Inventory, Spells, Abilities, AA, Skills, Map, Group, Pet, Raid, Guild, Friends, Who, Bazaar, Quests, Mail, Chat,
-  Options;
+- Inventory, Find Items (the Advanced Inventory), Spells, Abilities, AA, Skills, Map, Group, Pet, Raid, Guild, Friends,
+  Who, Bazaar, Quests, Mail, Chat, Options;
 - All Windows: every window of the EQ menu;
 - More (`system.lua`), the game's other windows: help, a bug report, the storyline, the NPC journal, adventures,
   expeditions, PvP, the zone guide, alerts, trophies, the display and the user interface, the notes, the Lua
@@ -303,6 +303,25 @@ there is none:
 - With nothing held, LB puts the focused item on a hot button through the slot picker, as a link that follows it.
 - Alternate currencies under the coins: A claims one onto the cursor; A holding its item, or X on a currency, reclaims
   every item of it you carry (worn, packs and bags, cursor). All are listed while something is held.
+- Item marks (Hailstone, `lib/itemmarks.lua`, as the modern pack's): every slot shows a Keep shield or a Sell tint, and RT
+  steps the focused item's mark: Keep, then Sell (for an item a merchant buys), then none. Keep is the client's
+  (`kept_items.txt`, both packs); Sell marks are kept in this pack's settings per character.
+- **Stack** and **Sort** under the open bag run on all your bags (`hs.SortItems("inventory")`).
+- **Stats** shows every number the game gives in place of the slots: each attribute and resist as total, base, heroic and
+  cap, the item bonuses with their caps, regeneration, the pools with and without buffs (`hs.CharacterStats`). B goes
+  back to the slots. **Advanced** opens the Advanced Inventory.
+
+**Advanced Inventory** (`inventorymanager.lua`, Hailstone's `InventoryManagerWnd`; `/finditem`, `/advi`, the main menu's
+Find Items tile, the inventory's Advanced button): everything worn, carried, banked and in the shared bank in one list.
+
+- Filters along the top: Search (the on-screen keyboard), Place, Kind, Mark and Sort step on A; Stat and Flags open a
+  list with each choice's count; Order reverses the sort; Clear resets them. LB / RB step the Place.
+- In the list: A selects a row, X opens its actions (Keep, Sell, pick up, use or open, open its bag, show only that
+  name), Y its details, RT its mark. Banked items move only while the bank is open.
+- The right column: with a selection, Sell, Tribute, Withdraw and Destroy (each asked first, and only if the same items
+  are still there: `hs.BulkItems`); else Sell marked at an open merchant, Stack and Sort of your bags, Select all shown
+  and Keep all shown. While a job runs, its progress and Stop.
+- `/finditem <text>` opens it searching for that, its filters cleared.
 
 **Spell gems and the spell book**: Y in the book opens the spell sets; A loads one and X edits it.
 
@@ -314,7 +333,13 @@ there is none:
 
 **Item details**: X links the item in the chat input, as a click on its icon does; B closes.
 
-**Merchant**.
+**Merchant**: Buy, Sell, Recover and Parcels pages (LB / RB). Recover is the stock buy back page; the client has no buy
+back list yet, so it says there is nothing to buy back. On Sell, X sells every carried item marked Sell, one sale after
+another (X again stops), and RT steps the focused item's mark.
+
+**Bank**: the bank, your bags and the coin (LB / RB between them). Search (the on-screen keyboard) dims the bank's items
+that do not match and rings the ones that do and the bags holding them (`hs.FindItems("bank")`); Stack and Sort run on
+the bank's bags; Auto-Inventory puts the held item in your bags. Slots show their marks and RT steps the focused item's.
 
 **The chat log**: read only, with a quick-chat list and an on-screen keyboard.
 
