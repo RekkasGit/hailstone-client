@@ -232,7 +232,7 @@ Allocation 58: base STR 85, DEX 75, AGI 80, STA 85, INT 75, WIS 75, CHA 75, defa
 | Race change options | Z→C | 0x4f2b | Same allocation and combination records as the character creation table. The window lists choices for the current class and owned expansions |
 | Open race change / remind | Z→C | 0x2105 / 0x19e9 | No fields. Immediate open re-enables reminders. A reminder honors the character's saved setting |
 | Confirm race change | C→Z | 0x6995 | 16 B: u32 race, deity, starting city, zero |
-| Race change result | Z→C | 0x6995 | u32 race (-1 means refusal), deity, 4 B, starting city. A successful reply updates the local race and deity |
+| Race change result | Z→C | 0x6995 | 16 B: u32 race (-1 means refusal), deity, starting city, Drakkin heritage. A successful reply updates the local race, deity and heritage and sets bind point 0's zone to 202 (Handle_RaceChangeResult @0x4ba750) |
 
 ## 4. Zone packets
 
