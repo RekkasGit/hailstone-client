@@ -10,6 +10,7 @@
 #               hardening.md "Crash reports"): never part of dist/, so never in a download
 #   MSVC_DIR    msvc-wine's install (default ~/opt/msvc when it has bin/x64/cl, else .docker/msvc); with no install
 #               there, windows-x64 downloads one only when MSVC_ACCEPT_LICENSE=1
+#   REBUILD_IMAGES=1  build the images even when they are up to date with their Dockerfiles (.docker/images/)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 usage="usage: tools/docker/build.sh linux-x64|linux-arm64|windows-x64|all [--no-test]"
@@ -40,6 +41,36 @@ read -ra cmake_args <<< "${CMAKE_ARGS:-}"
 dc() { docker compose "$@"; }
 docker compose version >/dev/null 2>&1 || { echo "needs Docker Compose v2 (docker compose)"; exit 1; }
 
+# A service's image is built only when it is missing or its Dockerfiles changed since it was built (REBUILD_IMAGES=1
+# builds it anyway). Building one with every layer cached still needs the network when Docker's build cache has
+# dropped a layer (its own clean-up does): the packages are installed again from Ubuntu's snapshot server, which was
+# down for the night of 2026-12-10 and failed the nightly's Windows package. A good build stamps the image's ID and
+# a hash of both Dockerfiles in .docker/images/<service>; an image whose stamp still matches is used as it is, and so
+# is one when a build fails.
+image_stamp() { # <service>: "<Dockerfiles' hash> <image ID>", the ID "none" when there is no image
+    local id
+    id=$(docker image inspect -f '{{.Id}}' "$(dc config --images "$1")" 2>/dev/null) || id=none
+    echo "$(cat tools/docker/linux.Dockerfile tools/docker/msvc.Dockerfile | sha256sum | cut -d' ' -f1) $id"
+}
+build_image() { # <service>
+    local stamp=.docker/images/$1 now
+    now=$(image_stamp "$1")
+    if [ "${REBUILD_IMAGES:-}" != 1 ] && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$now" ]; then
+        echo "build.sh: the $1 image is up to date with its Dockerfiles, not rebuilt"
+        return 0
+    fi
+    if dc build "$1"; then
+        mkdir -p .docker/images
+        image_stamp "$1" > "$stamp"
+        return 0
+    fi
+    if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$now" ]; then
+        echo "build.sh: building the $1 image failed; using the one already built from these Dockerfiles" >&2
+        return 0
+    fi
+    return 1
+}
+
 install_tree() { # <platform> <service>
     rm -rf "dist/$1"
     dc run --rm --no-deps "$2" cmake --install "build-$1" --prefix "dist/$1/hailstone"
@@ -67,15 +98,15 @@ linux() { # <platform>
         echo "  docker run --privileged --rm tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install arm64"
         exit 1
     fi
-    dc build "$1"
+    build_image "$1"
     dc run --rm --no-deps "$1" tools/docker/linux_build.sh "build-$1" ${cmake_args[@]+"${cmake_args[@]}"}
     if [ $test = 1 ]; then dc run --rm --no-deps -e EQ_GAME_DIR= "$1-test" "build-$1/hailstone_tests"; fi
     install_tree "$1" "$1"
 }
 
 windows() {
-    dc build linux-x64
-    dc build windows-x64
+    build_image linux-x64
+    build_image windows-x64
     if [ ! -x "$MSVC_DIR/bin/x64/cl" ]; then
         if [ "${MSVC_ACCEPT_LICENSE:-}" != 1 ]; then
             echo "no MSVC in $MSVC_DIR: set MSVC_DIR to an install, or MSVC_ACCEPT_LICENSE=1 to accept Microsoft's"
