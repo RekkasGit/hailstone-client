@@ -748,6 +748,47 @@ local function findDetails(e, x0, y0, x1, y1, st)
   T.unfont()
 end
 
+-- The Find list's rows (made once: W.list is given the same functions each frame), reading `fv`, filled each frame.
+local fv = {}
+local function findRow(i, rx0, ry0, rx1, ry1)
+  local rows, lvl, st, rowH = fv.rows, fv.lvl, fv.st, fv.rowH
+  local e = rows[i]
+  local dim = e.level > lvl
+  local is = T.px(rowH) - T.px(12)
+  local tex, u0, v0, u1, v1 = API.spells.Icon(e.icon)
+  if tex then T.icon(tex, u0, v0, u1, v1, rx0 + T.px(6), ry0 + T.px(6), rx0 + T.px(6) + is, ry0 + T.px(6) + is, dim and 0.45 or 1) end
+  if st.swapSlot == e.slot then T.outline(rx0, ry0, rx1, ry1, C.gold, 1, T.px(10), T.px(3)) end
+  local w = rx1 - rx0
+  local nx = rx0 + is + T.px(18)
+  T.font(20)
+  T.textIn(nx, ry0, rx0 + w * 0.5, ry1, T.fit(e.name, rx0 + w * 0.5 - nx - T.px(8)), dim and C.faint or C.text, 0)
+  T.unfont()
+  T.font(17)
+  T.textIn(rx0 + w * 0.5, ry0, rx0 + w * 0.6, ry1, "L" .. e.level, dim and C.bad or C.dim, 0)
+  local cost = (e.mana or 0) > 0 and tostring(e.mana) or ((e.endurance or 0) > 0 and (e.endurance .. " end") or "-")
+  T.textIn(rx0 + w * 0.6, ry0, rx0 + w * 0.7, ry1, cost, C.dim, 0)
+  local cat = (e.subcategoryName or "") ~= "" and e.subcategoryName or (e.categoryName or "")
+  T.textIn(rx0 + w * 0.7, ry0, rx1 - T.px(54), ry1, T.fit(cat, rx1 - T.px(54) - rx0 - w * 0.7), C.faint, 0)
+  T.unfont()
+  if e.gem then
+    local bx, byy = rx1 - T.px(30), (ry0 + ry1) / 2
+    ui.DrawCircleFilled(bx, byy, T.px(16), C.accent[1], C.accent[2], C.accent[3], 1)
+    T.font(16)
+    T.textIn(bx - T.px(16), byy - T.px(16), bx + T.px(16), byy + T.px(16), tostring(e.gem + 1), C.onAccent, 0.5)
+    T.unfont()
+  end
+end
+local function findPress(i)
+  local rows = fv.rows
+  local e = rows[i]
+  if not e then return end
+  if e.gem then
+    say(e.name .. " is in gem " .. (e.gem + 1) .. ".", C.dim)
+    return
+  end
+  find.picker, find.gemFor, find.pick.offset, find.pick.focusNext = "gem", e, 0, 1
+end
+
 local function drawFind(x0, y0, x1, y1, wx, wy, st)
   refreshBook()
   local c = findRows()
@@ -852,41 +893,8 @@ local function drawFind(x0, y0, x1, y1, wx, wy, st)
     end
     find.list.shown = visible
     local lvl = c.myLevel
-    focused = W.list("findspells", find.list, #rows, visible, rowH, listW, function(i, rx0, ry0, rx1, ry1, isFocused)
-      local e = rows[i]
-      local dim = e.level > lvl
-      local is = T.px(rowH) - T.px(12)
-      local tex, u0, v0, u1, v1 = API.spells.Icon(e.icon)
-      if tex then T.icon(tex, u0, v0, u1, v1, rx0 + T.px(6), ry0 + T.px(6), rx0 + T.px(6) + is, ry0 + T.px(6) + is, dim and 0.45 or 1) end
-      if st.swapSlot == e.slot then T.outline(rx0, ry0, rx1, ry1, C.gold, 1, T.px(10), T.px(3)) end
-      local w = rx1 - rx0
-      local nx = rx0 + is + T.px(18)
-      T.font(20)
-      T.textIn(nx, ry0, rx0 + w * 0.5, ry1, T.fit(e.name, rx0 + w * 0.5 - nx - T.px(8)), dim and C.faint or C.text, 0)
-      T.unfont()
-      T.font(17)
-      T.textIn(rx0 + w * 0.5, ry0, rx0 + w * 0.6, ry1, "L" .. e.level, dim and C.bad or C.dim, 0)
-      local cost = (e.mana or 0) > 0 and tostring(e.mana) or ((e.endurance or 0) > 0 and (e.endurance .. " end") or "-")
-      T.textIn(rx0 + w * 0.6, ry0, rx0 + w * 0.7, ry1, cost, C.dim, 0)
-      local cat = (e.subcategoryName or "") ~= "" and e.subcategoryName or (e.categoryName or "")
-      T.textIn(rx0 + w * 0.7, ry0, rx1 - T.px(54), ry1, T.fit(cat, rx1 - T.px(54) - rx0 - w * 0.7), C.faint, 0)
-      T.unfont()
-      if e.gem then
-        local bx, byy = rx1 - T.px(30), (ry0 + ry1) / 2
-        ui.DrawCircleFilled(bx, byy, T.px(16), C.accent[1], C.accent[2], C.accent[3], 1)
-        T.font(16)
-        T.textIn(bx - T.px(16), byy - T.px(16), bx + T.px(16), byy + T.px(16), tostring(e.gem + 1), C.onAccent, 0.5)
-        T.unfont()
-      end
-    end, function(i)
-      local e = rows[i]
-      if not e then return end
-      if e.gem then
-        say(e.name .. " is in gem " .. (e.gem + 1) .. ".", C.dim)
-        return
-      end
-      find.picker, find.gemFor, find.pick.offset, find.pick.focusNext = "gem", e, 0, 1
-    end)
+    fv.rows, fv.lvl, fv.st, fv.rowH = rows, lvl, st, rowH
+    focused = W.list("findspells", find.list, #rows, visible, rowH, listW, findRow, findPress)
     local e = focused and rows[focused]
     if e then
       find.list.selected = focused
@@ -1048,6 +1056,12 @@ local function forCharacter()
   book, byId, bookRead = {}, {}, -1
 end
 
+-- (made once: the window's options and the Find page's hints are filled in, not made, each frame)
+local BOOK_OPTS = { w = 1500, h = 900 }
+local FIND_HINTS_CAT = { { "a", "Choose" }, { "b", "Back" } }
+local FIND_HINTS_GEM = { { "a", "Memorize here" }, { "b", "Back" } }
+local FIND_HINTS = { { "a", "Memorize" }, { "x", "Move" }, { "y", "Spell info" }, { "lt", "Spell book" }, { "b", "Back" } }
+
 ui.window("Spell Book", function()
   forCharacter()
   if not W.shown(BOOK) then return end
@@ -1081,13 +1095,14 @@ ui.window("Spell Book", function()
   elseif view == "find" then
     title, subtitle = "Find Spells", "Every spell in your book: search, filter, memorize, move"
     if find.picker == "cat" then
-      hints = { { "a", "Choose" }, { "b", "Back" } }
+      hints = FIND_HINTS_CAT
     elseif find.picker == "gem" then
-      hints = { { "a", "Memorize here" }, { "b", "Back" } }
+      hints = FIND_HINTS_GEM
     else
       local x = "Move"
       if st.swapSlot then x = (find.focused and find.focused.slot == st.swapSlot) and "Put back" or "Move here" end
-      hints = { { "a", "Memorize" }, { "x", x }, { "y", "Spell info" }, { "lt", "Spell book" }, { "b", "Back" } }
+      FIND_HINTS[2][2] = x
+      hints = FIND_HINTS
     end
   elseif view == "sets" then
     title, subtitle = "Spell Sets", "Load a set onto your gems, or edit one without memorizing it"
@@ -1101,7 +1116,9 @@ ui.window("Spell Book", function()
       { "y", "Save" }, { "b", busy and "Cancel" or "Back" } }
   end
   if kb.open then hints = K.HINTS end
-  if W.begin("Spell Book", { w = 1500, h = 900, title = title, subtitle = subtitle, hints = hints }) then
+  local opts = BOOK_OPTS
+  opts.title, opts.subtitle, opts.hints = title, subtitle, hints
+  if W.begin("Spell Book", opts) then
     local x0, y0, x1, y1 = W.area()
     local wx, wy = ui.GetWindowPos()
     if state.confirm then

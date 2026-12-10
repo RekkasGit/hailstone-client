@@ -30,8 +30,10 @@ hs.gamepad = {
 }
 local drawText = ui.DrawText
 ui.DrawText = function(...)
-  local n = select('#', ...)
-  drawn[#drawn + 1] = tostring(select(n, ...))
+  if drawn then -- (nil while allocation is measured)
+    local n = select('#', ...)
+    drawn[#drawn + 1] = tostring(select(n, ...))
+  end
   return drawText(...)
 end
 local button = ui.InvisibleButton
@@ -131,6 +133,16 @@ struct GamepadFixture {
             }
         }
         click("##kbok");
+    }
+    // Lua bytes allocated a frame, warmed, with nothing changing (the text is not recorded meanwhile).
+    std::size_t per_frame() {
+        run("drawn = nil");
+        s->frames(90);
+        const std::size_t before = s->lua.allocated_bytes();
+        s->frames(120);
+        const std::size_t n = (s->lua.allocated_bytes() - before) / 120;
+        run("drawn = {}");
+        return n;
     }
     // One frame's text, drawn afresh.
     std::string drawn_now(const char* text) {
@@ -629,5 +641,42 @@ TEST_CASE("UI packs (gamepad): Skills and Titles search their lists by name on t
     f.press("rb");
     CHECK(f.drawn_now("of the Grove") == "yes");
     CHECK(f.drawn_now("the Brave") == "no");
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}
+
+TEST_CASE("UI packs (gamepad): the spell book's Find page, the Ability Book and the AA window allocate little a frame") {
+    GamepadFixture f("ui_gamepad_books_alloc_test");
+    f.run(kBookStub);
+    f.run(kAAStub);
+    f.run(kAbilityBookStub);
+    f.run("hs.WindowShown = (function(shown) return function(win) "
+          "if win == 'SpellBookWnd' then shown(win) return bookOpen == true end "
+          "if win == 'AAWindow' then shown(win) return aaOpen == true end return shown(win) end end)(hs.WindowShown)");
+    f.s->frames(245);
+    const std::size_t hud = f.per_frame();
+    f.run("bookOpen = true");
+    f.s->frames(5);
+    f.press("lt");
+    REQUIRE(f.drawn_now("Find Spells") == "yes");
+    const std::size_t find = f.per_frame();
+    f.run("bookOpen = false; aaOpen = true");
+    f.s->frames(5);
+    REQUIRE(f.drawn_now("Fury of Magic") == "yes");
+    const std::size_t aa = f.per_frame();
+    f.run("aaOpen = false; abShown = true");
+    f.s->frames(5);
+    REQUIRE(f.drawn_now("Defensive Discipline") == "yes");
+    const std::size_t abilities = f.per_frame();
+    f.press("rb");
+    REQUIRE(f.drawn_now("Autoskill: Off") == "yes");
+    const std::size_t autoskill = f.per_frame();
+    INFO("Lua bytes per frame: HUD " << hud << ", Find " << find << ", AA " << aa << ", Ability Book " << abilities
+                                        << ", Autoskill " << autoskill);
+    // (measured over this HUD: about 1070 bytes a frame for Find, 770 for AA, 840 for the Ability Book and 960 for its
+    // Autoskill page, the stand-in answers' own tables and the windows' quarter-second re-reads included)
+    CHECK(find < hud + 2500);
+    CHECK(aa < hud + 2500);
+    CHECK(abilities < hud + 2500);
+    CHECK(autoskill < hud + 2500);
     CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
 }

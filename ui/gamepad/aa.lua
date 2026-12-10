@@ -76,9 +76,11 @@ end
 -- The list's rows read four times a second (hs.WindowList makes new tables each read), the rows shown (their row
 -- numbers in the list, 1-based) and the categories with their counts, made again when a read or a filter changes.
 local data = { rows = {}, read = -1, shown = {}, cats = {} }
+local lv = { colors = {} } -- the list's frame state for its row functions (below), and the rows' colours
 local function refresh(force)
   if not force and ui.GetTime() - data.read < 0.25 then return end
   data.read = ui.GetTime()
+  lv.colors = {} -- (the greys follow the points and the purchases)
   local rows = API.windows.List(AW, LIST) or {}
   -- unchanged rows keep the lists made from them
   local same = #rows == #data.rows
@@ -243,6 +245,54 @@ local function train(row)
   data.read = -1
 end
 
+-- The list's rows (made once: W.list is given the same functions each frame), reading `lv`, filled each frame.
+-- A row's colour (the game greys what it will not train) is read with the rows, four times a second, not each frame.
+local function aaRow(i, rx0, ry0, rx1, ry1, focused)
+  local row = lv.map[i]
+  local texts = lv.rows[row]
+  if not texts then return end
+  local col = lv.colors[row]
+  if not col then
+    local _, r, g, b = API.windows.ListRow(AW, LIST, row - 1)
+    col = { r or 1, g or 1, b or 1, 1 }
+    lv.colors[row] = col
+  end
+  local cRank, cCost, cCat, cEra = lv.cRank, lv.cCost, lv.cCat, lv.cEra
+  local cur, max = ranks(texts)
+  local maxed = max > 0 and cur >= max
+  T.textIn(rx0 + T.px(20), ry0, cRank - T.px(10), ry1, T.fit(texts[1] or "", cRank - rx0 - T.px(30)), col, 0)
+  T.textIn(cRank, ry0, cCost, ry1, texts[2] or "", maxed and C.exp or col, 0.5)
+  T.textIn(cCost, ry0, cCat, ry1, maxed and "MAX" or (texts[3] or ""), maxed and C.exp or C.endurance, 0.5)
+  T.font(17)
+  T.textIn(cCat + T.px(10), ry0, cEra, ry1, T.fit(texts[4] or "", cEra - cCat - T.px(20)), C.dim, 0)
+  local era = texts[6] or ""
+  T.textIn(cEra + T.px(10), ry0, rx1 - T.px(16), ry1, T.fit(era ~= "" and era or "-", rx1 - cEra - T.px(26)), C.faint, 0)
+  T.unfont()
+  if focused then
+    if list.lastFocus ~= row or list.lastName ~= texts[1] then -- the stock selection follows the focus
+      list.lastFocus, list.lastName = row, texts[1]
+      API.windows.ListClick(AW, LIST, row - 1, "left")
+    end
+    if W.pressed("y") then
+      if lv.canUse then API.cursor.PressButtonFrom(AW, "HotButton")
+      else say("Only an owned ability with a reuse time can be used.") end
+    end
+    if W.pressed("x") then
+      if not AS.start(texts[1] or "", function() return API.cursor.PickUp(AW, LIST, row) end, "Alternate Advancement") then
+        say("This ability makes no hot button.")
+      end
+    end
+  end
+end
+local function aaPress(i)
+  if lv.settled and lv.map[i] then train(lv.map[i]) end
+end
+
+local HINTS_PICK = { { "a", "Choose" }, { "b", "Back" } }
+local HINTS = { { "a", "Train" }, { "rt", "All ranks: off" }, { "y", "Use" }, { "x", "Assign to slot" }, { "lb", "Tab" },
+  { "rb", "Tab" }, { "b", "Close" } }
+local WINDOW_OPTS = { w = 1700, h = 940, title = "Alternate Advancement" }
+
 ui.window("Alternate Advancement", function()
   if not W.shown(AW) then
     kb.open, G.picker = false, false
@@ -270,15 +320,15 @@ ui.window("Alternate Advancement", function()
   local _, allOn = API.windows.ChildState(AW, "TrainAllButton")
   local hints
   if kb.open then hints = K.HINTS
-  elseif G.picker then hints = { { "a", "Choose" }, { "b", "Back" } }
+  elseif G.picker then hints = HINTS_PICK
   else
-    hints = { { "a", "Train" }, { "rt", allOn and "All ranks: on" or "All ranks: off" },
-      { "y", canUse and "Use" or "Use (owned, with a timer)" }, { "x", "Assign to slot" }, { "lb", "Tab" },
-      { "rb", "Tab" }, { "b", "Close" } }
+    hints = HINTS
+    hints[2][2] = allOn and "All ranks: on" or "All ranks: off"
+    hints[3][2] = canUse and "Use" or "Use (owned, with a timer)"
   end
-  if W.begin("Alternate Advancement", { w = 1700, h = 940, title = "Alternate Advancement",
-        subtitle = pointsLabel .. ": " .. label("CurrentCount") .. "   Spent: " .. label("TotalCount"),
-        hints = hints }) then
+  WINDOW_OPTS.subtitle = pointsLabel .. ": " .. label("CurrentCount") .. "   Spent: " .. label("TotalCount")
+  WINDOW_OPTS.hints = hints
+  if W.begin("Alternate Advancement", WINDOW_OPTS) then
     local settled = AS.settled("Alternate Advancement")
     local x0, y0, x1, y1, cw = W.area()
     local wx, wy = ui.GetWindowPos()
@@ -377,41 +427,9 @@ ui.window("Alternate Advancement", function()
         T.unfont()
       end
       list.shown = visible
-      local focusedRow = W.list("aa", list, #map, visible, rowH, listW, function(i, rx0, ry0, rx1, ry1, focused)
-        local row = map[i]
-        local texts = rows[row]
-        if not texts then return end
-        local _, r, g, b = API.windows.ListRow(AW, LIST, row - 1)
-        local col = rowCol
-        col[1], col[2], col[3] = r or 1, g or 1, b or 1
-        local cur, max = ranks(texts)
-        local maxed = max > 0 and cur >= max
-        T.textIn(rx0 + T.px(20), ry0, cRank - T.px(10), ry1, T.fit(texts[1] or "", cRank - rx0 - T.px(30)), col, 0)
-        T.textIn(cRank, ry0, cCost, ry1, texts[2] or "", maxed and C.exp or col, 0.5)
-        T.textIn(cCost, ry0, cCat, ry1, maxed and "MAX" or (texts[3] or ""), maxed and C.exp or C.endurance, 0.5)
-        T.font(17)
-        T.textIn(cCat + T.px(10), ry0, cEra, ry1, T.fit(texts[4] or "", cEra - cCat - T.px(20)), C.dim, 0)
-        local era = texts[6] or ""
-        T.textIn(cEra + T.px(10), ry0, rx1 - T.px(16), ry1, T.fit(era ~= "" and era or "-", rx1 - cEra - T.px(26)), C.faint, 0)
-        T.unfont()
-        if focused then
-          if list.lastFocus ~= row or list.lastName ~= texts[1] then -- the stock selection follows the focus
-            list.lastFocus, list.lastName = row, texts[1]
-            API.windows.ListClick(AW, LIST, row - 1, "left")
-          end
-          if W.pressed("y") then
-            if canUse then API.cursor.PressButtonFrom(AW, "HotButton")
-            else say("Only an owned ability with a reuse time can be used.") end
-          end
-          if W.pressed("x") then
-            if not AS.start(texts[1] or "", function() return API.cursor.PickUp(AW, LIST, row) end, "Alternate Advancement") then
-              say("This ability makes no hot button.")
-            end
-          end
-        end
-      end, function(i)
-        if settled and map[i] then train(map[i]) end
-      end)
+      lv.map, lv.rows, lv.canUse, lv.settled = map, rows, canUse, settled
+      lv.cRank, lv.cCost, lv.cCat, lv.cEra = cRank, cCost, cCat, cEra
+      local focusedRow = W.list("aa", list, #map, visible, rowH, listW, aaRow, aaPress)
       if focusedRow then list.selected = focusedRow end
     end
     -- the right column: the selected ability

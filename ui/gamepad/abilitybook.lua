@@ -229,6 +229,7 @@ end
 
 -- ---------------------------------------------------------------- the details
 local shares = {}
+local tagLine = {}
 local TILES = { { "COST" }, { "REUSE" }, { "TIMER" }, { "READY" } } -- (filled in for the ability shown)
 local detailText = { key = nil }
 local function details(e, x0, y0, x1, y1)
@@ -253,12 +254,15 @@ local function details(e, x0, y0, x1, y1)
   if e.maxRank > 1 then sub = sub .. string.format("  -  rank %d of %d", e.rank, e.maxRank) end
   if e.level > 0 then sub = sub .. "  -  level " .. e.level end
   T.draw(px + is + T.px(14), py + th + T.px(2), T.fit(sub, w - is - T.px(14)), C.dim)
-  local tags = {}
-  if e.favorite then tags[#tags + 1] = "Favorite" end
-  local ai = onAutoskill(e.key)
-  if ai then tags[#tags + 1] = "Autoskill #" .. ai end
-  if multiclass() then tags[#tags + 1] = (classOf(e)) end
-  if #tags > 0 then T.draw(px + is + T.px(14), py + th + lh + T.px(4), T.fit(table.concat(tags, "  -  "), w - is - T.px(14)), C.accent) end
+  if tagLine.stamp ~= stamp or tagLine.key ~= e.key then -- (made again with each read)
+    local tags = {}
+    if e.favorite then tags[#tags + 1] = "Favorite" end
+    local ai = onAutoskill(e.key)
+    if ai then tags[#tags + 1] = "Autoskill #" .. ai end
+    if multiclass() then tags[#tags + 1] = (classOf(e)) end
+    tagLine.stamp, tagLine.key, tagLine.text = stamp, e.key, table.concat(tags, "  -  ")
+  end
+  if tagLine.text ~= "" then T.draw(px + is + T.px(14), py + th + lh + T.px(4), T.fit(tagLine.text, w - is - T.px(14)), C.accent) end
   T.unfont()
   -- the numbers in tiles
   local ty = py + math.max(is, th + 2 * lh + T.px(4)) + T.px(12)
@@ -318,6 +322,34 @@ local function details(e, x0, y0, x1, y1)
 end
 
 -- ---------------------------------------------------------------- the Abilities page
+-- The Abilities list's rows (made once: W.list is given the same functions each frame), reading `av`, filled each
+-- frame.
+local av = {}
+local function abilityRow(i, rx0, ry0, rx1, ry1)
+  local rows, rowH, cKind, cTimer, cReuse, cReady = av.rows, av.rowH, av.cKind, av.cTimer, av.cReuse, av.cReady
+  local e = rows[i]
+  local is = T.px(rowH) - T.px(12)
+  icon(e, rx0 + T.px(10), ry0 + T.px(6), is)
+  local nx = rx0 + is + T.px(24)
+  local name = e.name .. (e.maxRank > 1 and (" " .. e.rank) or "")
+  T.font(20)
+  T.textIn(nx, ry0, cKind - T.px(34), ry1, T.fit(name, cKind - nx - T.px(40)), C.text, 0)
+  if e.favorite then T.textIn(cKind - T.px(30), ry0, cKind - T.px(8), ry1, "*", C.gold, 0.5) end
+  T.unfont()
+  T.font(17)
+  T.textIn(cKind, ry0, cTimer - T.px(8), ry1, KIND_SHORT[e.kind] or "", C.dim, 0)
+  T.textIn(cTimer, ry0, cReuse - T.px(8), ry1, T.fit(timerLabel(e), cReuse - cTimer - T.px(12)), C.dim, 0)
+  T.textIn(cReuse, ry0, cReady - T.px(8), ry1, seconds(e.reuse), C.dim, 0)
+  T.textIn(cReady, ry0, rx1 - T.px(36), ry1, e.ready and "Ready" or seconds(e.remaining), e.ready and C.good or C.cast, 0)
+  T.unfont()
+  if onAutoskill(e.key) then
+    ui.DrawCircleFilled(rx1 - T.px(22), (ry0 + ry1) / 2, T.px(6), C.accent[1], C.accent[2], C.accent[3], 1)
+  end
+end
+local function abilityPress(i)
+  if AS.settled(NAME) then use(av.rows[i]) end
+end
+
 local function drawAbilities(x0, y0, x1, y1, cw, wx, wy)
   local rows = shownRows()
   local gap, fh = T.px(10), T.px(76)
@@ -385,28 +417,8 @@ local function drawAbilities(x0, y0, x1, y1, cw, wx, wy)
     T.unfont()
   end
   list.shown = visible
-  local focusedRow = W.list("abook", list, #rows, visible, rowH, listW, function(i, rx0, ry0, rx1, ry1)
-    local e = rows[i]
-    local is = T.px(rowH) - T.px(12)
-    icon(e, rx0 + T.px(10), ry0 + T.px(6), is)
-    local nx = rx0 + is + T.px(24)
-    local name = e.name .. (e.maxRank > 1 and (" " .. e.rank) or "")
-    T.font(20)
-    T.textIn(nx, ry0, cKind - T.px(34), ry1, T.fit(name, cKind - nx - T.px(40)), C.text, 0)
-    if e.favorite then T.textIn(cKind - T.px(30), ry0, cKind - T.px(8), ry1, "*", C.gold, 0.5) end
-    T.unfont()
-    T.font(17)
-    T.textIn(cKind, ry0, cTimer - T.px(8), ry1, KIND_SHORT[e.kind] or "", C.dim, 0)
-    T.textIn(cTimer, ry0, cReuse - T.px(8), ry1, T.fit(timerLabel(e), cReuse - cTimer - T.px(12)), C.dim, 0)
-    T.textIn(cReuse, ry0, cReady - T.px(8), ry1, seconds(e.reuse), C.dim, 0)
-    T.textIn(cReady, ry0, rx1 - T.px(36), ry1, e.ready and "Ready" or seconds(e.remaining), e.ready and C.good or C.cast, 0)
-    T.unfont()
-    if onAutoskill(e.key) then
-      ui.DrawCircleFilled(rx1 - T.px(22), (ry0 + ry1) / 2, T.px(6), C.accent[1], C.accent[2], C.accent[3], 1)
-    end
-  end, function(i)
-    if AS.settled(NAME) then use(rows[i]) end
-  end)
+  av.rows, av.rowH, av.cKind, av.cTimer, av.cReuse, av.cReady = rows, rowH, cKind, cTimer, cReuse, cReady
+  local focusedRow = W.list("abook", list, #rows, visible, rowH, listW, abilityRow, abilityPress)
   local e = focusedRow and rows[focusedRow] or nil
   if e then
     list.selected = focusedRow
@@ -422,7 +434,11 @@ end
 
 -- ---------------------------------------------------------------- the Autoskill page
 -- An entry's conditions in a line.
+local summaries, summariesAt = {}, -1
 local function summary(r, e)
+  if summariesAt ~= stamp then summaries, summariesAt = {}, stamp end
+  local kept = summaries[r]
+  if kept then return kept end
   local when = (e and not e.beneficial) and "fighting" or (r.when or "fighting")
   local parts = { WHEN[when] }
   if r.keepBuff and e and e.buff then parts[#parts + 1] = "when its buff is off" end
@@ -431,7 +447,9 @@ local function summary(r, e)
   if r.selfHp > 0 then parts[#parts + 1] = "you under " .. r.selfHp .. "%" end
   if r.targetHp > 0 then parts[#parts + 1] = "target under " .. r.targetHp .. "%" end
   if r.targetHpAbove > 0 then parts[#parts + 1] = "target over " .. r.targetHpAbove .. "%" end
-  return table.concat(parts, ", ")
+  kept = table.concat(parts, ", ")
+  summaries[r] = kept
+  return kept
 end
 
 -- The condition rows of the entry being set: { label, value text, step(dir) }; a change is saved at once.
@@ -515,6 +533,37 @@ local function drawConditions(x0, y0, x1, y1, cw, wx, wy)
   end)
 end
 
+-- The Autoskill list's rows (made once), reading `autoV`, filled each frame.
+local autoV = {}
+local function autoRow(k, rx0, ry0, rx1, ry1)
+  local entries, rowH, cw = autoV.entries, autoV.rowH, autoV.cw
+  local r = entries[k]
+  local e = byKey[r.key]
+  T.font(20)
+  T.textIn(rx0 + T.px(14), ry0, rx0 + T.px(54), ry1, tostring(k), C.dim, 0.5)
+  T.unfont()
+  local is = T.px(rowH) - T.px(14)
+  if e then icon(e, rx0 + T.px(60), ry0 + T.px(7), is) end
+  local nx = rx0 + T.px(70) + is
+  T.font(20)
+  T.textIn(nx, ry0, rx0 + cw * 0.45, ry1, T.fit(e and e.name or (r.key .. " (not available now)"), rx0 + cw * 0.45 - nx - T.px(10)),
+    e and C.text or C.faint, 0)
+  T.unfont()
+  T.font(17)
+  T.textIn(rx0 + cw * 0.45, ry0, rx1 - T.px(20), ry1, T.fit(summary(r, e), rx1 - rx0 - cw * 0.45 - T.px(30)), C.dim, 0)
+  T.unfont()
+end
+local function autoPress(k)
+  local r = autoV.entries[k]
+  if r then
+    editing = r.key
+    condList.offset, condList.focusNext = 0, 1
+  end
+end
+
+local AUTO_ABOUT = "While it is on, autoskill uses the first ready ability of the list, one at a time, while you fight "
+  .. "(auto attack on an NPC in melee range). A beneficial one can be set to any time or out of combat."
+
 local function drawAutoskill(x0, y0, x1, y1, cw, wx, wy)
   local a = st.autoskill
   if editing then
@@ -534,8 +583,7 @@ local function drawAutoskill(x0, y0, x1, y1, cw, wx, wy)
   ui.PushTextWrapPos(x1)
   ui.SetCursorPos(x0 + T.px(440) - wx, y0 + T.px(6) - wy)
   ui.PushStyleColor(ui.Col.Text, C.dim[1], C.dim[2], C.dim[3], 1)
-  ui.TextWrapped("While it is on, autoskill uses the first ready ability of the list, one at a time, while you fight "
-    .. "(auto attack on an NPC in melee range). A beneficial one can be set to any time or out of combat.")
+  ui.TextWrapped(AUTO_ABOUT)
   ui.PopStyleColor(1)
   ui.PopTextWrapPos()
   T.unfont()
@@ -550,29 +598,8 @@ local function drawAutoskill(x0, y0, x1, y1, cw, wx, wy)
     T.unfont()
   end
   autoList.shown = visible
-  local focusedRow = W.list("abauto", autoList, #entries, visible, rowH, cw, function(k, rx0, ry0, rx1, ry1)
-    local r = entries[k]
-    local e = byKey[r.key]
-    T.font(20)
-    T.textIn(rx0 + T.px(14), ry0, rx0 + T.px(54), ry1, tostring(k), C.dim, 0.5)
-    T.unfont()
-    local is = T.px(rowH) - T.px(14)
-    if e then icon(e, rx0 + T.px(60), ry0 + T.px(7), is) end
-    local nx = rx0 + T.px(70) + is
-    T.font(20)
-    T.textIn(nx, ry0, rx0 + cw * 0.45, ry1, T.fit(e and e.name or (r.key .. " (not available now)"), rx0 + cw * 0.45 - nx - T.px(10)),
-      e and C.text or C.faint, 0)
-    T.unfont()
-    T.font(17)
-    T.textIn(rx0 + cw * 0.45, ry0, rx1 - T.px(20), ry1, T.fit(summary(r, e), rx1 - rx0 - cw * 0.45 - T.px(30)), C.dim, 0)
-    T.unfont()
-  end, function(k)
-    local r = entries[k]
-    if r then
-      editing = r.key
-      condList.offset, condList.focusNext = 0, 1
-    end
-  end)
+  autoV.entries, autoV.rowH, autoV.cw = entries, rowH, cw
+  local focusedRow = W.list("abauto", autoList, #entries, visible, rowH, cw, autoRow, autoPress)
   local r = focusedRow and entries[focusedRow]
   if r then
     if W.pressed("x") and focusedRow > 1 then
