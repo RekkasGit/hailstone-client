@@ -448,13 +448,25 @@ controls sit beside the roster, raid-wide controls (Invite Expedition, Invite Ta
 
 ### Abilities, skills and AAs
 
-abilities.lua, skills.lua, aa.lua.
+abilities.lua, abilitybook.lua, skills.lua, aa.lua.
 
 - **Active discipline**: above the list, remaining seconds and a draining bar. Its icon or LB ends it; the icon is
   out of pad navigation, so A never ends it.
 - **Cooldowns**: a faded red reuse fill and countdown, on every entry sharing the timer.
 - **The Actions window's four pages** (LB / RB). Y chooses an ability button's skill.
-- **The combat abilities** (disciplines): icon, level, reuse time left and the spell's description.
+- **The combat abilities** (disciplines): icon, level, reuse time left and the spell's description. RT here and in
+  the Actions window opens the Ability Book.
+- **The Ability Book** (`AbilityBookWnd`: RT in Actions or Combat Abilities, the EQ menu's Ability Book,
+  `/abilitybook`): the activated AAs, combat abilities and activated skills in one list (`hs.UI.abilities.Book`).
+  LB / RB turn its two pages.
+  - Abilities: filters along the top (Search on the on-screen keys, by name or description; Kind; Ready;
+    Favorites; On autoskill; Class with more than one; Sort; Order; Clear), and the focused ability's costs, reuse,
+    timer group (with what shares it) and description at the right. A uses it, X assigns it to a slot, Y makes it a
+    favourite or not, RT puts it on the autoskill list or takes it off.
+  - Autoskill: the switch (A on it), then the list in order with each entry's conditions. X moves an entry earlier,
+    Y later, RT takes it off; A sets its conditions on a page of rows (when to use it, only when its buff has worn
+    off, endurance, mana, your and the target's health; left / right change one, saved at once). B steps back.
+  - Testing: `test.abilitybook.page=autoskill` opens it on that page.
 - **The skills**: value / cap, the usable ones used with A, and their reuse time.
 - **The AA window**: one list of every tab's abilities (the window's `ModernList`, as Modern reads it) with the rank,
   cost, category and era. Filters along the top: Search (the on-screen keys), Tab (LB / RB step it too), Category (a

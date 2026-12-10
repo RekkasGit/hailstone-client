@@ -408,3 +408,144 @@ TEST_CASE("UI packs (gamepad): the AA window lists every tab, filters, shows the
     CHECK(f.drawn_now("Hand of Piety") == "no");
     CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
 }
+
+namespace {
+
+// The Ability Book as the game would answer: an AA, a combat ability and a skill, the AA on the autoskill list.
+constexpr const char* kAbilityBookStub = R"lua(
+abShown, used, favs, autos, moves, rules, enables, shows = false, {}, {}, {}, {}, {}, {}, {}
+autoOn, autoList = false, { { key = "aa:1", endurance = 0, mana = 0, targetHp = 0, targetHpAbove = 0, selfHp = 0,
+  when = "fighting", keepBuff = false }, { key = "skill:8", endurance = 0, mana = 0, targetHp = 0, targetHpAbove = 0,
+  selfHp = 0, when = "fighting", keepBuff = false } }
+local shown, show = hs.WindowShown, hs.ShowWindow
+hs.WindowShown = function(win)
+  if win == "AbilityBookWnd" then
+    shown(win)
+    return abShown
+  end
+  if win == "CombatAbilityWnd" then
+    shown(win)
+    return cawShown == true
+  end
+  return shown(win)
+end
+hs.ShowWindow = function(win, on)
+  if win == "AbilityBookWnd" or win == "CombatAbilityWnd" then
+    shows[#shows + 1] = win .. ":" .. tostring(on)
+    if win == "AbilityBookWnd" then abShown = on else cawShown = on end
+    return
+  end
+  return show(win, on)
+end
+local function ability(key, kind, name, desc, timer, reuse, remaining, fav)
+  return { key = key, kind = kind, id = 1, name = name, icon = -1, spell = 0, classes = 0, level = 10, rank = 1,
+    maxRank = 1, endurance = kind == "disc" and 50 or 0, mana = 0, timerKind = kind, timer = timer, reuse = reuse,
+    remaining = remaining, ready = remaining <= 0, description = desc, combat = kind == "skill", autoable = true,
+    beneficial = kind == "aa", buff = kind == "aa", buffOn = false, favorite = fav }
+end
+hs.AbilityBook = function()
+  return { ability("aa:1", "aa", "Rampage", "Hits everything near you", 5, 600, 0, false),
+    ability("disc:3", "disc", "Defensive Discipline", "", 2, 1200, 300, true),
+    ability("skill:8", "skill", "Kick", "A swift kick", -1, 6, 0, false) }
+end
+hs.AbilityBookState = function()
+  local list = {}
+  for i, r in ipairs(autoList) do
+    list[i] = {}
+    for k, v in pairs(r) do list[i][k] = v end
+  end
+  return { classes = { { id = 1, name = "Warrior" } }, autoskill = { on = autoOn, allowed = true, held = false, list = list } }
+end
+hs.AbilityBookUse = function(key) used[#used + 1] = key return true end
+hs.AbilityBookFavorite = function(key, on) favs[#favs + 1] = key .. ":" .. tostring(on) end
+hs.AbilityBookAutoskill = function(key, on) autos[#autos + 1] = key .. ":" .. tostring(on) end
+hs.AbilityBookAutoskillMove = function(key, d) moves[#moves + 1] = key .. ":" .. d end
+hs.AbilityBookAutoskillRule = function(key, e, m, th, ta, s, when, keep)
+  rules[#rules + 1] = table.concat({ key, e, m, th, ta, s, when, tostring(keep) }, ",")
+  for _, r in ipairs(autoList) do
+    if r.key == key then
+      r.endurance, r.mana, r.targetHp, r.targetHpAbove, r.selfHp, r.when, r.keepBuff = e, m, th, ta, s, when, keep
+    end
+  end
+end
+hs.AbilityBookAutoskillEnable = function(on) enables[#enables + 1] = tostring(on) autoOn = on end
+)lua";
+
+} // namespace
+
+TEST_CASE("UI packs (gamepad): the Ability Book lists, uses and filters abilities and sets Autoskill's list") {
+    GamepadFixture f("ui_gamepad_ability_book_test");
+    f.run(kAbilityBookStub);
+    f.s->frames(245);
+    CHECK(f.s->api.replaces("AbilityBookWnd")); // (the EQ menu offers the Ability Book, and /abilitybook opens it)
+
+    // RT in Combat Abilities opens it
+    f.run("cawShown = true");
+    f.s->frames(5);
+    f.press("rt");
+    CHECK(f.run("return table.concat(shows, ',')") == "AbilityBookWnd:true");
+    f.run("cawShown = false");
+    f.s->frames(5);
+    CHECK(f.drawn_now("Ability Book") == "yes");
+
+    // the list, with the focused ability's details; A uses it, Y makes it a favourite, RT puts it on autoskill
+    CHECK(f.drawn_now("Defensive Discipline") == "yes");
+    CHECK(f.drawn_now("Kick") == "yes");
+    f.focus("##row"); // sorted by name: Defensive Discipline, Kick, Rampage
+    CHECK(f.drawn_now("50 end") == "yes");
+    f.press_a();
+    CHECK(f.run("return table.concat(used, ',')") == "disc:3");
+    f.press("y");
+    CHECK(f.run("return table.concat(favs, ',')") == "disc:3:false");
+    f.press("rt");
+    CHECK(f.run("return table.concat(autos, ',')") == "disc:3:true");
+    f.focus("##row", 3);
+    CHECK(f.drawn_now("Hits everything near you") == "no"); // (words drawn one by one)
+    CHECK(f.drawn_now("near") == "yes");
+
+    // the search on the keys (a name or the description), and the kind filter
+    f.s->frames(200); // (the last word, naming the discipline, gone)
+    f.click("##absearch");
+    f.type("kick");
+    CHECK(f.drawn_now("Rampage") == "no");
+    CHECK(f.drawn_now("Kick") == "yes");
+    f.click("##abclear");
+    f.click("##abkind"); // All -> AAs
+    CHECK(f.drawn_now("Rampage") == "yes");
+    CHECK(f.drawn_now("Kick") == "no");
+    f.click("##abclear");
+    f.click("##abready"); // the discipline's reuse runs: not ready
+    CHECK(f.drawn_now("Defensive Discipline") == "no");
+    f.click("##abclear");
+
+    // RB: Autoskill. The switch; X / Y move an entry; A sets its conditions (left / right); RT takes it off
+    f.press("rb");
+    CHECK(f.drawn_now("Autoskill: Off") == "yes");
+    CHECK(f.drawn_now("While you fight") == "yes");
+    f.click("##abswitch");
+    CHECK(f.run("return table.concat(enables, ',')") == "true");
+    f.focus("##row", 2);
+    f.press("x");
+    CHECK(f.run("return table.concat(moves, ',')") == "skill:8:-1");
+    f.focus("##row");
+    f.press("y");
+    CHECK(f.run("return moves[#moves]") == "aa:1:1");
+    f.focus("##row");
+    f.press_a();
+    CHECK(f.drawn_now("Only when its buff has worn off") == "yes"); // Rampage leaves a buff
+    f.focus("##row"); // Use it: While you fight -> Any time (Rampage is beneficial)
+    f.press("right");
+    CHECK(f.run("return rules[#rules]") == "aa:1,0,0,0,0,0,always,false");
+    f.focus("##row", 3); // Endurance at least: 5%
+    f.press("right");
+    CHECK(f.run("return rules[#rules]") == "aa:1,5,0,0,0,0,always,false");
+    f.press("b");
+    CHECK(f.drawn_now("Autoskill: On") == "yes");
+    f.focus("##row");
+    f.press("rt");
+    CHECK(f.run("return autos[#autos]") == "aa:1:false");
+    // B closes it
+    f.press("b");
+    CHECK(f.run("return shows[#shows]") == "AbilityBookWnd:false");
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}
