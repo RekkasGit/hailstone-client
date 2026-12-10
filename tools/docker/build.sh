@@ -8,8 +8,13 @@
 #   CMAKE_ARGS  extra configure options, split at whitespace (an option cannot hold a space)
 #   SYMBOLS_DIR where each build's symbol files are kept, as <version>/<platform>/ (default release-symbols; docs/
 #               hardening.md "Crash reports"): never part of dist/, so never in a download
-#   MSVC_DIR    msvc-wine's install (default ~/opt/msvc when it has bin/x64/cl, else .docker/msvc); with no install
-#               there, windows-x64 downloads one only when MSVC_ACCEPT_LICENSE=1
+#   MSVC_DIR    msvc-wine's install (default ~/opt/msvc when it has bin/x64/cl, else .docker/msvc, or ~/opt/msvc when
+#               the checkout cannot hold symlinks); with no install there, windows-x64 downloads one only when
+#               MSVC_ACCEPT_LICENSE=1
+#   WINE_HOME   Wine's home folder for the Windows build (default .docker/wine-home, or a folder of the checkout's own
+#               under ~/.cache/hailstone/wine-home when the checkout cannot hold symlinks)
+#   BUILD_TARGETS  only these targets (space-separated), as an add-on's release builds its plugin (a plugin cloned into
+#               plugins/, its library in build-<platform>/hailstone/plugins/<name>/): no tests and no install then
 #   REBUILD_IMAGES=1  build the images even when they are up to date with their Dockerfiles (.docker/images/)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -17,6 +22,9 @@ usage="usage: tools/docker/build.sh linux-x64|linux-arm64|windows-x64|all [--no-
 what=${1:?$usage}
 test=1
 if [ "${2:-}" = --no-test ]; then test=0; elif [ -n "${2:-}" ]; then echo "$usage"; exit 1; fi
+# Part of a build: the tests and the install need all of it.
+targets=${BUILD_TARGETS:-}
+if [ -n "$targets" ]; then test=0; fi
 
 SRC_DIR=$(pwd -P)
 GIT_COMMON_DIR=$(cd "$(git rev-parse --git-common-dir)" && pwd -P)
@@ -26,15 +34,26 @@ JOBS=${JOBS:-$CPUS}
 # as root, and nothing in the checkout should end up owned by root.
 HOST_UID=${HOST_UID:-$(stat -c %u .)}
 HOST_GID=${HOST_GID:-$(stat -c %g .)}
+mkdir -p .docker/ccache/linux-x64 .docker/ccache/linux-arm64 dist
+# MSVC's unpack and Wine's home are full of symlinks, which a checkout on a network share (CIFS, as one shared with
+# Windows) cannot hold ("Operation not permitted"): those two then go on the local disk.
+links=1
+rm -f .docker/.symlink-test
+if ln -s . .docker/.symlink-test 2>/dev/null; then rm -f .docker/.symlink-test; else links=0; fi
 if [ -z "${MSVC_DIR:-}" ]; then
-    if [ -x "${HOME:-}/opt/msvc/bin/x64/cl" ]; then MSVC_DIR=$HOME/opt/msvc; else MSVC_DIR=$SRC_DIR/.docker/msvc; fi
+    if [ -x "${HOME:-}/opt/msvc/bin/x64/cl" ] || [ $links = 0 ]; then MSVC_DIR=$HOME/opt/msvc
+    else MSVC_DIR=$SRC_DIR/.docker/msvc; fi
 fi
-export SRC_DIR GIT_COMMON_DIR CPUS JOBS HOST_UID HOST_GID MSVC_DIR
+if [ -z "${WINE_HOME:-}" ]; then
+    if [ $links = 1 ]; then WINE_HOME=$SRC_DIR/.docker/wine-home
+    else WINE_HOME=${XDG_CACHE_HOME:-$HOME/.cache}/hailstone/wine-home/$(printf '%s' "$SRC_DIR" | sha1sum | cut -c1-12); fi
+fi
+export SRC_DIR GIT_COMMON_DIR CPUS JOBS HOST_UID HOST_GID MSVC_DIR WINE_HOME
 if [ "$HOST_UID" = 0 ]; then echo "warning: the checkout belongs to root, so the browser tests will fail (Chromium refuses root)"; fi
-mkdir -p .docker/ccache/linux-x64 .docker/ccache/linux-arm64 .docker/wine-home dist
+mkdir -p "$WINE_HOME"
 # Started by root, the folders it just made are still root's: hand them to the containers' user (Wine refuses a home
 # folder it does not own).
-if [ "$(id -u)" = 0 ]; then chown "$HOST_UID:$HOST_GID" .docker .docker/ccache .docker/ccache/* .docker/wine-home dist; fi
+if [ "$(id -u)" = 0 ]; then chown "$HOST_UID:$HOST_GID" .docker .docker/ccache .docker/ccache/* "$WINE_HOME" dist; fi
 # Whitespace-split on purpose; ${cmake_args[@]+...} below keeps an empty array from tripping set -u in old bash.
 read -ra cmake_args <<< "${CMAKE_ARGS:-}"
 
@@ -99,9 +118,10 @@ linux() { # <platform>
         exit 1
     fi
     build_image "$1"
-    dc run --rm --no-deps "$1" tools/docker/linux_build.sh "build-$1" ${cmake_args[@]+"${cmake_args[@]}"}
+    dc run --rm --no-deps -e BUILD_TARGETS="$targets" "$1" tools/docker/linux_build.sh "build-$1" \
+        ${cmake_args[@]+"${cmake_args[@]}"}
     if [ $test = 1 ]; then dc run --rm --no-deps -e EQ_GAME_DIR= "$1-test" "build-$1/hailstone_tests"; fi
-    install_tree "$1" "$1"
+    if [ -z "$targets" ]; then install_tree "$1" "$1"; fi
 }
 
 windows() {
@@ -116,7 +136,8 @@ windows() {
         mkdir -p "$MSVC_DIR"
         dc --profile setup run --rm --no-deps msvc-setup
     fi
-    dc run --rm --no-deps windows-x64 tools/docker/msvc_build.sh . build-windows-x64 ${cmake_args[@]+"${cmake_args[@]}"}
+    dc run --rm --no-deps -e BUILD_TARGETS="$targets" windows-x64 tools/docker/msvc_build.sh . build-windows-x64 \
+        ${cmake_args[@]+"${cmake_args[@]}"}
     if [ $test = 1 ]; then
         # Microsoft's runtime DLLs next to the tests: Wine's own msvcp140_atomic_wait lacks __std_calloc_crt and the
         # run crashes.
@@ -130,6 +151,7 @@ windows() {
             windows-x64 wine build-windows-x64/hailstone_tests.exe '-sfe=*browser_host_test*' \
             '-tce=*stalled?waiting?for?the?answer*,*allow_url?refuses?an?empty*'
     fi
+    if [ -n "$targets" ]; then return; fi
     install_tree windows-x64 windows-x64
     # The default Windows install also writes zlib's bin/, include/ and lib/ (docs/updater.md "Making a release").
     rm -rf dist/windows-x64/hailstone/bin dist/windows-x64/hailstone/include dist/windows-x64/hailstone/lib

@@ -512,6 +512,7 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 - [ ] UseLuclinElementals off: whether the original also skips those archives when `GlobalLoad.txt` names them (docs/unknowns.md); they still load here.
 - [ ] **Hero's forge pieces without bones on Luclin models.** Bracers' UVs land on the mail fill; gloves beside the hands. Needs the DLL's rigid attach traced (ChangeBoneAttachment @0x10042c60).
 - [x] Head items: the head's armour colour on helms (110650f); "keep head" has no effect in the original; the Velious helms beyond the table don't exist in the RoF2 files.
+- [ ] **Animation packs** (docs/research/animation-packs.md): pack-supplied clips replacing a model's own or borrowed ones, stacked with precedence; the Luclin Dark Elf's model-only archives (globaldam/globaldaf_chr hold no clips; their whole set is borrowed from the wood-elf donor, and gating that donor off leaves a T-pose) are the first case. Not built.
 Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-feel pass, not ports (user, 2026-10-29: "make it look good"). Branches: `look-atmosphere` and `look-surfaces`.
 
 - [x] Fog and haze: eased between places, the sky's colour, a storm band, lightning (e069ae2). The original's area fog has no data in either install.

@@ -1553,7 +1553,8 @@ local function addonActions(r, back)
     end
     if r.managed then
       items[#items + 1] = { label = r.enabled and "Disable add-on" or "Enable add-on",
-        sub = "Runs automatically when enabled and allowed by this server",
+        sub = r.kind == "hosted" and "Its plugin may load it when enabled and allowed by this server"
+          or "Runs automatically when enabled and allowed by this server",
         fn = function() API.pregame.LoginDo("addonEnabled", r.name, not r.enabled) end }
     end
     items[#items + 1] = { label = r.autoUpdate and "Stop updating by itself" or "Update by itself",
@@ -1615,6 +1616,9 @@ function offerSection(a, x0, y, x1, w, back)
     elseif o.kind == "plugin" then
       y = lines("A plugin is a program: these permissions limit what it does through Hailstone, not what it can do "
         .. "on your computer. Install only plugins you trust.", x0, y, x1, true)
+    elseif o.kind == "hosted" then
+      y = lines("A hosted add-on is code its host plugin runs: it does what that plugin may do through Hailstone, "
+        .. "and can do anything on your computer the plugin can. Install only add-ons you trust.", x0, y, x1, true)
     elseif o.kind == "tool" then
       y = lines("A tool is a program of its own: it runs on your computer with your rights, outside Hailstone, which "
         .. "starts it when you ask. Install only tools you trust.", x0, y, x1, true)
@@ -1623,6 +1627,7 @@ function offerSection(a, x0, y, x1, w, back)
         .. "Hailstone, but it is a program and can do anything on your computer. Install only upscalers you trust. "
         .. "Pick it under Options, Graphics, Upscaler; it starts the next time the game does.", x0, y, x1, true)
     end
+    if (o.bundled or "") ~= "" then y = lines(o.bundled, x0, y, x1, false) end
     if o.older then
       y = lines("This is an older version than the one installed (" .. o.installedVersion .. "): installing it goes "
         .. "back to " .. o.version .. ".", x0, y, x1, true)
@@ -1630,7 +1635,8 @@ function offerSection(a, x0, y, x1, w, back)
     y = lines(o.blocked, x0, y, x1, true)
     P.at(x0, y)
     local bw = (w - 2 * gap) / 3
-    local label = o.older and "Install the older version"
+    local label = o.hostFirst ~= "" and ("Install " .. o.hostFirst .. " first")
+      or o.older and "Install the older version"
       or (o.installedVersion == "" and "Install" or "Install this version")
     if P.button(F, "##addoninstall", label, bw, px(64),
           { primary = o.blocked == "", disabled = o.blocked ~= "" }) then
@@ -1733,7 +1739,7 @@ local function addonsPage(v, x0, y, x1, w)
       local pw = P.pill(rx1 - px(16), mid, group[r.group] or r.group, r.group == "server" and C.endurance or C.accent, 1)
       local right = rx1 - px(32) - pw
       T.textIn(rx0 + px(18), mid - th, right, mid, T.fit(r.name .. (r.version ~= "" and ("  " .. r.version) or "")
-        .. "  ·  " .. (r.managed and "add-on" or r.kind), right - rx0 - px(18)), C.text, 0)
+        .. "  ·  " .. ((r.managed and r.kind ~= "hosted") and "add-on" or r.kind), right - rx0 - px(18)), C.text, 0)
       T.unfont()
       T.font(17)
       local sub = r.removalReason ~= "" and not r.removalKept and "Removal requested"

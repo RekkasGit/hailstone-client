@@ -400,6 +400,7 @@ add_library(hailstone_engine STATIC
   src/app/updater.cpp
   src/app/update_install.cpp
   src/app/addon_dependency_gate.cpp
+  src/app/addon_hosted.cpp
   src/app/addon_install.cpp
   src/app/addon_manager.cpp
   src/app/addon_suggest.cpp
@@ -1819,6 +1820,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/zone_models_test.cpp
     tests/addon_tool_test.cpp
     tests/addon_upscaler_test.cpp
+    tests/addon_hosted_test.cpp
   )
   target_include_directories(hailstone_tests PRIVATE tests sdk)
   add_dependencies(hailstone_tests hailstone_shared_cache_probe)

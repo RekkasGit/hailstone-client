@@ -979,6 +979,16 @@ Host functions:
   `requires` another starts only while that one runs; this is how one that only `wants` another finds out
   (docs/addons.md "Dependencies"). Needs no capability. Added later in ABI 4: test
   `HAILSTONE_HOST_HAS(host, addon_version)` first;
+- `host->hosted_addon_status(host->host, slot, name, why, size)` and
+  `host->hosted_addon_running(host->host, slot, name, 1 / 0)`: for a plugin that runs code of its own from a folder
+  its manifest offers (`hosts <slot> ...`; docs/addons.md "Hosted add-ons"). Ask `hosted_addon_status` before each
+  load: `HAILSTONE_HOSTED_NOT_MANAGED` (the add-on manager did not install it there: a copy put in by hand, the
+  plugin's to decide), `HAILSTONE_HOSTED_MAY_LOAD`, or `HAILSTONE_HOSTED_MUST_NOT_LOAD` with the reason in `why` (the
+  player's Enabled switch, an unmet `requires`, the server's add-on policy, an unreadable record); -1 for a bad slot
+  or name. Report each load and unload with `hosted_addon_running`, so it counts as running for other add-ons'
+  `requires` and `addon_version` (0 when refused: a name the manager installed as another kind or elsewhere).
+  Everything a plugin reported stops running when it unloads. HSMono does both for its `apps/` scripts. Needs no
+  capability. Added later in ABI 4: test `HAILSTONE_HOST_HAS` for each first;
 - `host->world_placement_start`, `world_placement_get` and `world_placement_cancel`: a one-shot ground aim for the
   player (needs `ui` and `extend`; see "Mouse-aimed ground placement"). Added later in ABI 4: test
   `HAILSTONE_HOST_HAS` for all three first;

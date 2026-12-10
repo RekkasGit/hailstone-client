@@ -2,6 +2,7 @@
 
 ## Unreleased
 - Track an achievement from its details to see its next objectives and progress alongside quests in the floating Objectives panel in Modern and Gamepad.
+- Add-ons (docs/addons.md "Hosted add-ons"): a new kind, the hosted add-on, is code a plugin add-on runs, installed into a folder that plugin offers. HSMono's .NET scripts, such as E3Next, can be installed and updated from Add-ons this way, with HSMono installed first: a hosted add-on's card offers its plugin's card first when it is missing, then itself again. `tools/make_addon.py` makes them (`--kind hosted --host --slot`, and `--hosts` for the plugin). A hosted add-on has an Enabled switch in My add-ons, and its plugin asks before loading it, so the switch, a server's add-on policy and its `requires` hold for it; while loaded it counts as running for other add-ons. Plugins get `hosted_addon_status` and `hosted_addon_running` in the SDK. A plugin can also bring a runtime of its own that it loads itself (`bundles`, `make_addon.py --bundles`), as HSMono brings Mono for Windows: its libraries are checked by their header, and the install card says so.
 - Fixed: when a group member's name changes (OP_GroupRename 0x5c24, from a server that sends it), the group window shows the new name instead of keeping the old one.
 - Fixed: the messages after offering a mercenary to another player now match the original client's: several refusals named the wrong reason, and the lines now name the player.
 - A race change reply also updates your Drakkin heritage and bind point, as the original client does.

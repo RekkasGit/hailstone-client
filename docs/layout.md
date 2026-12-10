@@ -57,6 +57,9 @@ hailstone/
   textures/<pack>/           texture packs; display.texture_folder names one (empty: textures/default/). A pack built
                              by Hailstone Texture Studio or tools/texpack holds by-hash/<hash>[.m|.k|.n|.r].dds and
                              pack.ini (what it was built with)
+  plugins/<host>/<slot>/<name>/  hosted add-ons, in a folder their host plugin offers (docs/addons.md "Hosted
+                             add-ons"), the add-on manager's; what the host writes there (HSMono's per-character
+                             copies) is the player's
   tools/<name>/              tool add-ons, each a program of its own with its files (docs/addons.md "Tools"): the
                              add-on manager's alone, as nothing else is put there
   upscalers/<name>/          upscaler add-ons, each a temporal upscaler (docs/addons.md "Upscalers"): <name>.so (.dll,
