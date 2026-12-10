@@ -90,8 +90,8 @@ Button names use Xbox labels. The UI shows each pad's own glyphs (`hs.gamepad.gl
 | Back | cursor mode toggle | |
 | Back + Start | toggle the chat input (an on-screen keyboard in the gamepad pack) | |
 
-A hot bar paging rule (a Hailstone extension set in the Modern pack's Hotbar Manager, docs/layout.md) holds in this
-pack too. While one holds, the bar's page shows in the accent colour with the reason on hover, and a line above the
+A hot bar paging rule (a Hailstone extension, docs/layout.md) holds in this pack too; Options > Hot Bars sets a bar's
+rules with the pad, as the Modern pack's Hotbar Manager does. While one holds, the bar's page shows in the accent colour with the reason on hover, and a line above the
 cross hotbar names each of its bars the rule has turned. D-pad left / right still change the page picked by hand,
 which shows again once the rule stops holding.
 
@@ -249,8 +249,12 @@ Always on, with no focus:
 - player HP, mana and endurance, pulsing red while auto attack is on, and a bard's song while it pulses
   (`hs.UI.character.PulsingSong`). No mouse input, except in a group its name row: a click targets the player, a
   right click opens the group role menu;
-- the target with its con colour and distance;
-- the group, the pet, the casting bar, short buff rows, the zone and the compass.
+- the target with its con colour and distance (`hs.UI.session.TargetDistance`, the distance the client's range
+  checks use);
+- the group, the pet, the casting bar, short buff rows, the zone and the compass, with the compass marks
+  (expedition, adventure, the `/find` path's end and the task NPC, `hs.UI.compass.Markers`) as small triangles;
+- the extended target slots that hold a spawn, with their role, aggro and health and, while the slot menu shows them,
+  their mana and endurance bars (the main menu's Targets uses them with the pad).
 
 ### Minimap and map
 
@@ -270,7 +274,10 @@ Neither shows other players or NPCs, as the game's map does not.
 ### Cross hotbar
 
 Bottom centre: each set as two diamonds (D-pad, face buttons) in the pad's glyphs, the held set enlarged and the
-others dimmed. Each slot shows its icon, cooldown and usability.
+others dimmed. Each slot shows its icon, cooldown and usability. A spell gem whose known recipient is nearer than its
+minimum or farther than its maximum range is tinted red (`outOfRange` with `hs.UI.hotbars.CheckRange`, Modern's
+"Tint button" cue), on the extra hot bars too; Options > Hot Bars > Out-of-range cue turns it off
+(`hotbar.rangeCue` in `ui/settings/gamepad.txt`).
 
 ### Group roles
 
@@ -286,7 +293,7 @@ for the roles the server confirmed.
 Start opens `mainmenu.lua`, a tiled menu. Each tile opens the gamepad window, or the C++ window in cursor mode where
 there is none:
 
-- Inventory, Spells, Buffs, Abilities, AA, Skills, Map, Group, Pet, Potion Belt, Raid, Guild, Friends, Who, Bazaar,
+- Inventory, Spells, Buffs, Abilities, AA, Skills, Map, Group, Targets, Pet, Potion Belt, Raid, Guild, Friends, Who, Bazaar,
   Quests, Mail, Chat, Options;
 - All Windows: every window of the EQ menu;
 - More (`system.lua`), the game's other windows: help, a bug report, the storyline, the NPC journal, adventures,
@@ -341,19 +348,66 @@ asked, and A still buys the game's row.
 shows its five slots over your bags. A on a slot uses its item, or puts the held item there (the game then puts the
 held item away); Y holds the right button on it (the game's hold). A in the bags picks an item up, X puts it away.
 
-**The chat log**: read only, with a quick-chat list and an on-screen keyboard.
+**The chat log** (chat.lua): the chat windows' lines, with a quick-chat list and an on-screen keyboard.
 
+- LB / RB step through every tab of every chat window (the tabs show above the log, new lines marked); the tab picked
+  becomes the active chat window, as a click on it does.
+- On the log, the D-pad scrolls three lines and LT / RT a page; the Page Up / Down keys page it too.
+- A on the log lists the links on screen, newest first: an item or achievement opens its display, a group opens or
+  closes, and a player's name offers Send a tell (their tell window with Use Tell Windows on), Target and Invite to
+  group.
+- X lists where plain text goes: the tab's Channel menu (Say, Group, Raid, Guild, OOC, Auction and the chat channels
+  joined; picking one sets the tab's outgoing channel, as the menu does), Shout (for the pad only: `/shout` goes
+  before the text), and Reply to the last tell.
+- Reply puts `/tell <the last player who told you> ` in the input; again steps back through the players, as Tab does
+  on a `/tell` line. Older and Newer under the keys recall the lines sent before.
+- Settings opens Chat Settings for the tab shown.
 - Keys: digits, letters, `' , . ?` and a row of `/ # @ % : - ! ( ) +`. Shift gives capitals and
   `! @ # $ % ^ & * ( )` over the digits. The windows' smaller keyboards (lib/keyboard.lua) match.
 
+**Chat Settings** (chatsettings.lua): stands in for the Chat Window Manager, so `/chatmanager` opens it, and for the
+chat window's menu, which the pad cannot open. LB / RB change the page; left / right change a row, A presses it.
+
+- Tab: the first row picks the tab edited. Its name (on the keys), outgoing channel, language, Always Chat Here,
+  timestamps, font size and face, highlight, the formatting switches (level, class, class colours, mentions, channel
+  tags), its position, moving it to another window, detaching it, a new tab beside it, clearing and closing it.
+- Filters: a category row, then each kind of message with where it goes now; A sends it to the tab, or back to the
+  main tab.
+- Windows: each window's name, tab label size, a new tab and closing it; a new window.
+- Chat-wide: Use tell windows, melee and spell hit reports, the text filters (`/filter name`: on or off, remove one,
+  add one on the keys).
+- Bubbles: the overhead chat bubbles, Modern's Chat bubbles settings as rows. A colour is set by its red, green and
+  blue (16 a step).
+
+Testing: `test.chatsettings.page = <page>` in `ui/settings/gamepad.txt` opens it on that page.
+
 **Confirmation dialogs**: A / B; the focus starts on No.
 
+**Extended Target** (xtarget.lua, the main menu's Targets): the HUD's panel takes no focus, so this window lists
+every extended target slot the game shows, empty ones too ("(empty)", or the name the slot keeps), with the slot's
+number, its name in its con colour, its role when it is not an auto hater, its aggro, health, and mana and endurance
+bars while the slot menu shows them (as Modern's rows). A targets the slot's spawn; X (or a right click) opens the
+game's menu for that slot (slot type, Current Target, auto-add haters, the mana and endurance bars, target sets),
+drawn by menus.lua, so an empty slot can be given a type; Y shows or hides the HUD's panel. Options > Buttons can
+bind a pad button to Cycle extended targets (CYCLE_XTARGET) or Target extended target 1 to 5 (TARGET_XTARGET_n).
+
 **Options > Gamepad**: the bindings, dead zone, camera speed and inversion.
+
+**Options > Hot Bars**: the first row picks the bar (1 to 10); then its paging rules (starting page, and the page
+while Shift, Ctrl or Alt is held, in combat or with a pet, Off or 1 to 10; tried in that order), each saved to the
+character's UI.ini at once (`hs.UI.hotbars.SetPaging`, the rules Modern's Hotbar Manager saves on Apply), a line
+when a rule holds now, the out-of-range cue, and the keys bound to the bar's twelve buttons, read only
+(`hs.UI.hotbars.Bindings("read")`; Options > Keys or Modern's manager change them).
+
+**Options > Chat Filters and Chat Colors**: what the chat shows of each kind of message (left / right picks the next
+setting) and the chat's user colours (A opens the colour picker on one; the last row restores the defaults), as
+Modern's Options > Chat and Colors.
 
 ### Raid
 
 raid.lua. Right-click a member, press Y on the row, or use Member actions for the shared member menu (Main Assist,
-Mark NPC delegation, Find PC, leadership and looter actions); A chooses, B closes. Group picker, tell and note
+Mark NPC delegation, Find PC, leadership and looter actions); A chooses, B closes. X searches the members by name on
+the on-screen keys (any part of the name, any case); Done on an empty search shows them all again. Group picker, tell and note
 controls sit beside the roster, raid-wide controls (Invite Expedition, Invite Task among them) above.
 
 ### Abilities, skills and AAs
@@ -382,7 +436,10 @@ The main menu's **Hot Bars** opens the picker holding nothing:
 ### Quests, mail, tradeskills, tribute
 
 - **The quest journal**: tasks, objectives with progress, time left, shared task members, history. X twice abandons
-  the focused task.
+  the focused task; Y (or the Track button) tracks the selected task or stops, for the HUD's quest tracker. The
+  Shared page's buttons beside the members (the leader's): Add Target, Add by Name (the on-screen keyboard, then
+  `/taskaddplayer`), Remove Member and Make Leader (on the focused member; Make Leader asks first), Invite Raid,
+  Invite Expedition and End Shared Task.
 - **A task giver's offers**: A accepts, X declines.
 - **The mailbox**: inbox and trash, read, delete, reply, mailbox switch, and composing with the on-screen keyboard
   (`lib/keyfield.lua`).
@@ -446,6 +503,10 @@ hudextras.lua, hotbars.lua. None takes the pad's focus, and B leaves them up.
 
 - The air meter while short of air.
 - The aggro meter under the target.
+- The quest tracker (right side, under the buffs) while a task is tracked: each tracked task's title, objectives
+  done, time left and its first three unfinished objectives, up to four tasks (`lib/tracked_tasks.lua`; the flags
+  are the pack's `tasks.tracked.<task id>` settings, the keys the Modern pack uses). It reads `hs.UI.tasks.List`
+  only when `hs.UI.tasks.Revision` changes, and a task that leaves the list drops its flag.
 - The potion belt (bottom right); the main menu's Potion Belt window puts items on it and uses them with the pad.
 - The cursor's item: at the pointer, or in menu mode a "Holding ..." card.
 - Hot bars 2..10 when opened, as rows above the cross hotbar, for the mouse or cursor mode; the main menu's Hot Bars

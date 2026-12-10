@@ -798,6 +798,10 @@ The lists below name only what is still missing (checked against the registered 
   - Objectives/Description/Rewards sections, individual hidden objective rows with native group separators, per-character tracking flags.
   - The tracker reads authoritative active tasks while the journal is closed and uses the shared HUD move/resize/lock/roll-up behaviour.
   - Open: live quest updates across zoning, shared roster updates and membership actions, mouse interaction.
+- [x] **Gamepad quest tracker, Track toggle and Shared page buttons; compass marks; target distance** (`hs.UI.session.TargetDistance`, UI API 1.21). UI pack tests only.
+  - Open: a live session with a physical pad (tracking across zoning, shared task membership actions, the marks).
+- [x] **Gamepad Extended Target window, Options > Hot Bars (paging rules, key bindings view), out-of-range tint on the cross hotbar and hot bars, raid member search.** UI pack tests only.
+  - Open: a live session with a physical pad (the slot menu's actions, a paging rule saved and holding, the range tint).
 
 - [x] **Labels: combat timer, breath, respawn gauge, aggro meter, title, ATK, regeneration, and more EQTypes**, in the modern and gamepad packs (90aa43f; checked live). ATK leaves out profile +0x3468. Untracked label and gauge types are in unknowns.md.
 - [x] Buff icon fading below 19 s; gauge colours for special values (not seen live).

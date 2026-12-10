@@ -143,6 +143,14 @@ function P.search(x, y, s, c, t)
   line(x + s * 0.22, y + s * 0.22, x + s * 0.75, y + s * 0.75, c, t * 1.4)
 end
 
+function P.crosshair(x, y, s, c, t) -- extended targets: a reticle
+  ui.DrawCircle(x, y, s * 0.55, c[1], c[2], c[3], 1, t)
+  line(x - s * 0.85, y, x - s * 0.3, y, c, t)
+  line(x + s * 0.3, y, x + s * 0.85, y, c, t)
+  line(x, y - s * 0.85, x, y - s * 0.3, c, t)
+  line(x, y + s * 0.3, x, y + s * 0.85, c, t)
+end
+
 function P.spark(x, y, s, c, t) -- a buff: a four-pointed glint and a small one
   local pts = {}
   for i = 0, 7 do
@@ -188,6 +196,7 @@ local TILES = {
   { "Skills", "bars", "Skill levels", function() return A.open("Skills", "SkillsWindow") end },
   { "Map", "map", "The zone map", function() A.toggle("MapViewWnd") return true end },
   { "Group", "people", "Invite, follow, disband", function() GPSTATE.groupOpen = true return true end },
+  { "Targets", "crosshair", "Extended target slots", function() GPSTATE.xtOpen = true return true end }, -- (xtarget.lua)
   { "Pet", "paw", "Pet commands and buffs", function() return GPSTATE.openPet and GPSTATE.openPet() end },
   { "Potion Belt", "flask", "Put potions on the belt, use them", function() -- (potionbelt.lua)
     return GPSTATE.openPotionBelt and GPSTATE.openPotionBelt() end },
@@ -217,6 +226,7 @@ ui.window("Main Menu", function()
   if not API.session.InGame() then
     if GPSTATE.wasInGame then -- left the world (camped): the pad's own windows close
       GPSTATE.menuOpen, GPSTATE.chatOpen, GPSTATE.groupOpen, GPSTATE.eqMenuOpen = false, false, false, false
+      GPSTATE.xtOpen = false
     end
     GPSTATE.wasInGame = false
     return
