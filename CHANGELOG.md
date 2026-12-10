@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Gamepad interface: a quest tracker on the HUD (right side, under the buffs) shows the tasks you track with Y in the Quest Journal, with their time left and next objectives; the compass shows the expedition, adventure, /find and task marks; the target panel shows the target's distance; and the journal's Shared page has Add Target, Add by Name (on-screen keyboard), Remove Member, Make Leader, Invite Raid and Invite Expedition. Lua interfaces can read the distance with `hs.UI.session.TargetDistance()` (UI API 1.21).
 - Fixed: a client started minimised (a box set's background windows) or minimised while the GPU device was being made again could fail to start, or crash in the graphics driver: it asked for a swapchain of size 0. It now makes one when the window is shown.
 - Fixed: an upscaler add-on whose Vulkan features the driver refuses no longer stops the client from starting; it starts again with its own upscaler and says why in the log.
 - Characters and placed objects with cut-out textures (fences, plants, skeletons) under MSAA now take their edge coverage from the shader, as zones do, instead of the GPU's alpha-to-coverage, which lost geometry on some Radeon cards.
