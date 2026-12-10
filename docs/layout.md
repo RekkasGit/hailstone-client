@@ -836,6 +836,10 @@ character's `plugin-config/crest/crest-settings.txt`, then the archived Lua Cres
 encode the exact character name and login world's host and name as hex. Hailstone reads the Lua file as saved table
 data. Applying or editing named profiles saves `nameplates.txt` and leaves both Crest files intact.
 
+Copy Layout's **Nameplates** option uses the same source order. It can look up an archived Lua Crest file for another
+character on the current world. A successful copy replaces the destination's `nameplates.txt` and applies the
+layout immediately. A missing or invalid source leaves the destination's saved nameplates intact.
+
 #### Character settings import
 
 Use `/import` while playing the character that should receive the settings. Select the source character and world
