@@ -841,7 +841,8 @@ The lists below name only what is still missing (checked against the registered 
   - Keep and Sell marks per item (in bulk too); Sell marked at a merchant; Stack / Sort / Tidy.
   - The EQ menu row after Inventory, and a button in the inventory window, whose search, Stack / Sort and ... menu moved here.
   - Keep (`game/kept_items.h`, `kept_items.txt` per character) blocks destroying, dropping, trading, giving, selling, parcels, barter sales, bazaar offers, buyer compensation and tribute (docs/mechanics.md "Kept items"). Bulk Keep marks write kept_items.txt once.
-  - Open: not checked live (bulk tribute, withdraw and destroy against a real EQEmu especially); the gamepad pack's page; a key binding.
+  - The gamepad pack's window (`ui/gamepad/inventorymanager.lua`): the same filters, marks and bulk actions with the pad; marks, Stack / Sort and Sell marked in its inventory, bank and merchant.
+  - Open: not checked live (bulk tribute, withdraw and destroy against a real EQEmu especially; the gamepad window with a physical pad); a key binding; the gamepad pack keeps Sell marks in its own settings, not the modern pack's.
 - [x] **The bank as last seen** (`game/bank_snapshot.h`, `bank.dat` per character; docs/mechanics.md "The bank as last seen"). EQEmu's `Inventory:LazyLoadBank` sends the bank only near a banker, so the Advanced Inventory and `/finditem` list the last copy until then, marked stale and out of reach (`hs.BankSeen`). Seen live (playprobe `--bank-file`).
   - Open: a server with the rule off, the real client's window live (docs/unknowns.md); socketed augments are not listed or searched yet.
 - [x] **Modern UI item marks are kept per server and character** (junk, locked slots, bag filters; `ui/modern/lib/itemtools.lua`). `items.` keys are the character's settings (`LuaUi::character_setting`), in `servers/<profile>/.../ui-modern.txt`. Marks from the shared file are read until the character changes them; a layout copy leaves them.

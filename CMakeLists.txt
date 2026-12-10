@@ -1725,6 +1725,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/frame_gen_test.cpp
     tests/click_intent_test.cpp
     tests/iso_occlusion_test.cpp
+    tests/gamepad_advinv_test.cpp
     tests/gamepad_bindings_test.cpp
     tests/gamepad_chat_test.cpp
     tests/gamepad_options_test.cpp

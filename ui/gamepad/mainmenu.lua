@@ -142,6 +142,11 @@ function P.search(x, y, s, c, t)
   ui.DrawCircle(x - s * 0.15, y - s * 0.15, s * 0.5, c[1], c[2], c[3], 1, t)
   line(x + s * 0.22, y + s * 0.22, x + s * 0.75, y + s * 0.75, c, t * 1.4)
 end
+function P.findbag(x, y, s, c, t) -- a bag with a magnifier: everything you have, searched
+  P.bag(x - s * 0.2, y, s * 0.8, c, t)
+  ui.DrawCircle(x + s * 0.45, y + s * 0.3, s * 0.3, c[1], c[2], c[3], 1, t)
+  line(x + s * 0.66, y + s * 0.52, x + s * 0.9, y + s * 0.78, c, t * 1.3)
+end
 
 function P.crosshair(x, y, s, c, t) -- extended targets: a reticle
   ui.DrawCircle(x, y, s * 0.55, c[1], c[2], c[3], 1, t)
@@ -187,6 +192,7 @@ end
 -- { title, pictogram, description, action }; action returns true when it did something.
 local TILES = {
   { "Inventory", "bag", "Equipment and bags", function() return A.open("Inventory", "InventoryWindow") end },
+  { "Find Items", "findbag", "Search all you have, marks", function() A.toggle("InventoryManagerWnd") return true end },
   { "Spells", "book", "Spell book and gems", function() return A.open("Spell Book", "SpellBookWnd") end },
   { "Buffs", "spark", "Buffs, songs, pet, auras", function() return GPSTATE.openBuffs and GPSTATE.openBuffs("buffs") end },
   { "Abilities", "sword", "Disciplines, skills, actions", function() -- (abilities.lua) the disciplines where the class has them, else the ABILITIES key's page
