@@ -1251,8 +1251,9 @@ pack's Buy page switches it with X.
 ## Kept items: Hailstone's Keep mark
 
 A deliberate difference with no counterpart in the original: the Advanced Inventory window (`InventoryManagerWnd`,
-`ui/modern/inventorymanager.lua`, opened from the EQ menu and the inventory window) marks items Keep or Sell by item
-id, so every copy has the mark; one clears the other.
+`ui/modern/inventorymanager.lua` and the gamepad pack's `ui/gamepad/inventorymanager.lua`, opened from the EQ menu
+and the inventory window) marks items Keep or Sell by item id, so every copy has the mark; one clears the other. Each
+pack keeps its Sell marks in its own settings; Keep is the client's, so both packs share it.
 
 - Sell is what the merchant's Sell marked sells (`hs.SellJunk`; "junk" in the code and settings).
 - Keep is client-side (`game/kept_items.h`, `GameConnection::set_item_kept`), saved per character in `kept_items.txt`.
