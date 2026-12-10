@@ -305,6 +305,41 @@ local function addRingColorRows(rows)
   end
 end
 
+-- The original's window fade sliders, as Modern's Options > Display > Windows sets them (COptionsWnd::WndNotification,
+-- CXWndManager::SetGlobal*: every window's value at once, kept in the UI ini's [Main]); this pack's windows read them
+-- in lib/theme.lua (T.hudAlpha, T.menuAlpha). Which windows fade is this pack's own pair of switches (Modern ticks
+-- Fades per window in its right-click menu). The steps are Modern's sliders': the transparencies in 5 %, the times
+-- in half seconds.
+local function pct(a) return a * 100 // 255 end
+local function alphaRow(label, key, default, lo)
+  local a = math.max(lo, math.min(255, tonumber(API.settings.UiIni("Main", key) or "") or default))
+  return { label, pct(a) .. " %", function(dir)
+    local p = math.max(0, math.min(100, (pct(a) + 2) // 5 * 5 + dir * 5))
+    API.settings.SetUiIni("Main", key, tostring(math.max(lo, math.min(255, (p * 255 + 50) // 100))))
+  end, key = "fade:" .. key }
+end
+local function secondsRow(label, key, default, lo, hi)
+  local ms = tonumber(API.settings.UiIni("Main", key) or "") or default
+  local v = math.max(lo, math.min(hi, ms // 500))
+  return { label, string.format("%.1f s", v * 0.5), function(dir)
+    API.settings.SetUiIni("Main", key, tostring(math.max(lo, math.min(hi, v + dir)) * 500))
+  end, key = "fade:" .. key }
+end
+local function fadeSwitch(label, setting)
+  local on = ui.GetSetting(setting) == "1"
+  return { label, on and "On" or "Off", function() ui.SetSetting(setting, on and "0" or "1") end,
+    key = "fade:" .. setting, ext = true }
+end
+local function addWindowFadeRows(rows)
+  if not (API.settings.UiIni and API.settings.SetUiIni) then return end
+  rows[#rows + 1] = alphaRow("Window transparency", "GlobalAlpha", 255, 26)
+  rows[#rows + 1] = fadeSwitch("Fade HUD panels", "fades.hud")
+  rows[#rows + 1] = fadeSwitch("Fade menu windows", "fades.menus")
+  rows[#rows + 1] = alphaRow("Fade-to transparency", "GlobalFadeToAlpha", 128, 0)
+  rows[#rows + 1] = secondsRow("Fade delay", "GlobalFadeDelay", 2000, 0, 20)
+  rows[#rows + 1] = secondsRow("Fade duration", "GlobalFadeDuration", 500, 1, 20)
+end
+
 -- What a binding can be (docs/gamepad.md section 4), with friendly names.
 local ACTIONS = {
   { "interact", "Interact / use" }, { "cancel", "Cancel" }, { "AUTOPRIM", "Auto attack" }, { "JUMP", "Jump" },
@@ -720,6 +755,7 @@ local PAGES = {
         end
       end
     end
+    addWindowFadeRows(rows)
     return rows
   end },
   { "Game", function()

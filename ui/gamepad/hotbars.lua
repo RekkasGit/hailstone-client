@@ -185,6 +185,9 @@ local function bar(n)
     end
     ui.SetNextWindowPos(x0, y0, ui.Cond.Always)
     ui.SetNextWindowSize(w, h, ui.Cond.Always)
+    -- the Options window's Window Transparency and the HUD's fades (lib/theme.lua T.hudAlpha)
+    local alpha = T.hudAlpha(name, x0, y0, x0 + w, y0 + h)
+    if alpha < 1 then ui.PushStyleVar(ui.StyleVar.Alpha, alpha) end
     ui.PushStyleVar(ui.StyleVar.WindowPadding, 0, 0)
     ui.PushStyleVar(ui.StyleVar.WindowBorderSize, 0)
     local flags = ui.WindowFlags.NoDecoration | ui.WindowFlags.NoBackground | ui.WindowFlags.NoSavedSettings
@@ -237,7 +240,7 @@ local function bar(n)
       T.unfont()
     end
     ui.End()
-    ui.PopStyleVar(2)
+    ui.PopStyleVar(alpha < 1 and 3 or 2)
   end)
 end
 

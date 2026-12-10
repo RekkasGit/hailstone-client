@@ -24,7 +24,8 @@ local C = T.C
 local ROLE_COLORS = { C.mana, C.accent, C.endurance }
 local playerClassColor = { 0, 0, 0, 1 }
 
--- A HUD window at x, y (design px), w x h; inputs: the mouse may click in it. draw(x0, y0, x1, y1).
+-- A HUD window at x, y (design px), w x h; inputs: the mouse may click in it. draw(x0, y0, x1, y1). Returns the
+-- alpha it drew at (T.hudAlpha), for a hit area that draws over it.
 local function hud(name, x, y, w, h, inputs, draw)
   T.frame()
   T.resetFonts()
@@ -38,13 +39,17 @@ local function hud(name, x, y, w, h, inputs, draw)
   local flags = ui.WindowFlags.NoDecoration | ui.WindowFlags.NoBackground | ui.WindowFlags.NoSavedSettings
       | ui.WindowFlags.NoMove | ui.WindowFlags.NoFocusOnAppearing | ui.WindowFlags.NoBringToFrontOnFocus | W.NoNav
   if not inputs then flags = flags | ui.WindowFlags.NoInputs end
+  -- the Options window's Window Transparency and the HUD's fades (lib/theme.lua T.hudAlpha)
+  local alpha = T.hudAlpha(name, px, py, px + pw, py + ph)
+  if alpha < 1 then ui.PushStyleVar(ui.StyleVar.Alpha, alpha) end
   if ui.Begin(name, nil, flags) then
     T.font(T.BASE)
     draw(px, py, px + pw, py + ph)
     T.unfont()
   end
   ui.End()
-  ui.PopStyleVar(2)
+  ui.PopStyleVar(alpha < 1 and 3 or 2)
+  return alpha
 end
 
 local function num(type)
@@ -53,8 +58,9 @@ local function num(type)
 end
 
 -- A window that takes the mouse over x0, y0 .. x1, y1 (screen px) alone, over a HUD window that takes none: the part
--- of a panel a click does something on, so the rest of the panel leaves the mouse to the world. draw(x0, y0, x1, y1).
-local function hitArea(name, x0, y0, x1, y1, draw)
+-- of a panel a click does something on, so the rest of the panel leaves the mouse to the world. draw(x0, y0, x1, y1);
+-- alpha: the panel's (what hud returned), for a hit area that draws.
+local function hitArea(name, x0, y0, x1, y1, draw, alpha)
   ui.SetNextWindowPos(x0, y0, ui.Cond.Always)
   ui.SetNextWindowSize(math.max(1, x1 - x0), math.max(1, y1 - y0), ui.Cond.Always)
   ui.PushStyleVar(ui.StyleVar.WindowPadding, 0, 0)
@@ -63,9 +69,11 @@ local function hitArea(name, x0, y0, x1, y1, draw)
   if minSize then ui.PushStyleVar(minSize, 1, 1) end
   local flags = ui.WindowFlags.NoDecoration | ui.WindowFlags.NoBackground | ui.WindowFlags.NoSavedSettings
       | ui.WindowFlags.NoMove | ui.WindowFlags.NoFocusOnAppearing | ui.WindowFlags.NoBringToFrontOnFocus | W.NoNav
+  local faded = alpha and alpha < 1
+  if faded then ui.PushStyleVar(ui.StyleVar.Alpha, alpha) end
   if ui.Begin(name, nil, flags) then draw(x0, y0, x1, y1) end
   ui.End()
-  ui.PopStyleVar(minSize and 3 or 2)
+  ui.PopStyleVar((minSize and 3 or 2) + (faded and 1 or 0))
 end
 
 -- ---------------------------------------------------------------- player
@@ -87,7 +95,7 @@ ui.window("HUD Player", function()
   local _, song = API.character.PulsingSong()
   if song == "" then song = nil end
   local height = (mraw ~= -1 and 176 or 148) + (parcelLabel and 24 or 0) + (song and 27 or 0)
-  hud("HUD Player", 32, 28, 470, height, false, function(x0, y0, x1, y1)
+  local panelAlpha = hud("HUD Player", 32, 28, 470, height, false, function(x0, y0, x1, y1)
     T.panel(x0, y0, x1, y1, 0.9)
     -- auto attack (PlayerWindow's A_AttackIndicatorAnim*): a pulsing red wash and a thick red ring
     if API.windows.ChildShown("PlayerWindow", "A_AttackIndicatorAnimTop") == true then
@@ -188,7 +196,7 @@ ui.window("HUD Player", function()
     local roleHovered = roles.Draw(r.mask, r.ix, r.iy, r.size, r.gap, ROLE_COLORS)
     if hovered and not roleHovered then ui.SetTooltip("Right-click for group roles") end
     if hovered and ui.IsMouseClicked(ui.Mouse.Right) then API.windows.ClickChild("PlayerWindow", "PlayerHP", "right") end
-  end)
+  end, panelAlpha)
 end)
 
 -- ---------------------------------------------------------------- target
