@@ -136,6 +136,20 @@ function P.search(x, y, s, c, t)
   line(x + s * 0.22, y + s * 0.22, x + s * 0.75, y + s * 0.75, c, t * 1.4)
 end
 
+function P.spark(x, y, s, c, t) -- a buff: a four-pointed glint and a small one
+  local pts = {}
+  for i = 0, 7 do
+    local a = -math.pi / 2 + i * math.pi / 4
+    local r = (i % 2 == 0) and s * 0.8 or s * 0.22
+    pts[#pts + 1] = { x - s * 0.15 + math.cos(a) * r, y + s * 0.1 + math.sin(a) * r }
+  end
+  for i = 1, 8 do
+    local p, q = pts[i], pts[i % 8 + 1]
+    line(p[1], p[2], q[1], q[2], c, t)
+  end
+  ui.DrawCircle(x + s * 0.6, y - s * 0.6, s * 0.16, c[1], c[2], c[3], 1, t)
+end
+
 function P.scales(x, y, s, c, t)
   line(x, y - s * 0.75, x, y + s * 0.7, c, t)
   line(x - s * 0.75, y - s * 0.45, x + s * 0.75, y - s * 0.45, c, t)
@@ -159,6 +173,7 @@ end
 local TILES = {
   { "Inventory", "bag", "Equipment and bags", function() return A.open("Inventory", "InventoryWindow") end },
   { "Spells", "book", "Spell book and gems", function() return A.open("Spell Book", "SpellBookWnd") end },
+  { "Buffs", "spark", "Buffs, songs, pet, auras", function() return GPSTATE.openBuffs and GPSTATE.openBuffs("buffs") end },
   { "Abilities", "sword", "Disciplines, skills, actions", function() -- (abilities.lua) the disciplines where the class has them, else the ABILITIES key's page
     if #API.abilities.Disciplines() > 0 then return A.open("Combat Abilities", "CombatAbilityWnd") end
     API.windows.SetTabPage("ActionsWindow", "ACTW_ActionsSubwindows", 1) API.windows.Show("ActionsWindow", true) return true end },
