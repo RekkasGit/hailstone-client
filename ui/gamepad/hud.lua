@@ -1,6 +1,6 @@
 -- The HUD (gamepad pack): always on, never takes the pad's focus. Each part stands in for a stock window, so its
 -- key and the EQ menu still show and hide it, and the C++ window stays off:
---   Player (PlayerWindow)      name, level and class, HP / mana / endurance, experience
+--   Player (PlayerWindow)      name, level and class, HP / mana / endurance, a bard's pulsing song, experience
 --   Target (TargetWindow)      name in its con colour, HP, its buffs, the target's target
 --   Group (GroupWindow)        the members' HP / mana / endurance (a click targets one, as F2..F6)
 --   Pet (PetInfoWindow)        the pet's name and HP
@@ -82,7 +82,11 @@ ui.window("HUD Player", function()
   local parcelLabel = showParcel and API.windows.ChildTooltip("PlayerWindow", parcelIcon) or nil
   local parcelX0, parcelY0, parcelX1, parcelY1
   nameRow.shown = false
-  local height = (mraw ~= -1 and 176 or 148) + (parcelLabel and 24 or 0)
+  -- a bard's song repeating after its first cast (hs.PulsingSong, a Hailstone extension the modern player window
+  -- shows too): a bar under endurance while it pulses
+  local _, song = API.character.PulsingSong()
+  if song == "" then song = nil end
+  local height = (mraw ~= -1 and 176 or 148) + (parcelLabel and 24 or 0) + (song and 27 or 0)
   hud("HUD Player", 32, 28, 470, height, false, function(x0, y0, x1, y1)
     T.panel(x0, y0, x1, y1, 0.9)
     -- auto attack (PlayerWindow's A_AttackIndicatorAnim*): a pulsing red wash and a thick red ring
@@ -147,6 +151,10 @@ ui.window("HUD Player", function()
     end
     local en = API.character.Gauge(3)
     T.bar(x0 + p, y, x1 - p, y + small, en, C.endurance, num(126) .. " / " .. num(127), num(21) .. "%")
+    if song then
+      y = y + small + T.px(5)
+      T.bar(x0 + p, y, x1 - p, y + small, 1, C.cast, T.fit(song, (x1 - x0 - 2 * p) * 0.7), "Pulsing")
+    end
     if parcelLabel then
       local animation = parcelWarning and "A_ParcelsOverLimitIcon" or "A_ParcelsIcon"
       local tex, u0, v0, u1, v1, aw, ah = API.assets.Animation(animation)

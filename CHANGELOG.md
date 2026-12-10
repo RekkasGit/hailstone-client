@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Gamepad interface: a Buffs window (main menu, Buffs; the Pet window's RB) lists your buffs, songs, your pet's and your target's buffs and your auras with their time left, cure counters and hits; A opens Spell Info, X removes a buff or aura, Y blocks a buff. Y on a spell or a gem in the spell book opens its Spell Info (the spell sets moved to RT). The HUD shows a bard's pulsing song under endurance.
 - Fixed: a client started minimised (a box set's background windows) or minimised while the GPU device was being made again could fail to start, or crash in the graphics driver: it asked for a swapchain of size 0. It now makes one when the window is shown.
 - Fixed: an upscaler add-on whose Vulkan features the driver refuses no longer stops the client from starting; it starts again with its own upscaler and says why in the log.
 - Characters and placed objects with cut-out textures (fences, plants, skeletons) under MSAA now take their edge coverage from the shader, as zones do, instead of the GPU's alpha-to-coverage, which lost geometry on some Radeon cards.
