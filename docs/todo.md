@@ -875,7 +875,7 @@ The lists below name only what is still missing (checked against the registered 
 - [x] **The map's World view and zone finder** (docs/navigation.md "Zone atlas"; modern pack). Atlas pages zoomed and panned; zones searched by name; another zone's map; routes over the server script's zone links or the zone points learned per server; the exits on the map and "Walk there" through the next zone line. Not tried live.
 - [ ] **Zone atlas, open.**
   - Live against a server with the script and a stock one.
-  - The World view in the gamepad pack.
+  - The World view in the gamepad pack (its map has the markers, exits, the route and a zone search by name).
   - The route going on by itself after each zone (with `/travel`).
   - While another zone's map is shown the minimap draws it too (they share the map state).
 - [x] `/stick` (distance, behind, id; the `Stick` TLO), the `LineOfSight` TLO and `Spawn.LineOfSight` (the abilities' own check). Not tried live.

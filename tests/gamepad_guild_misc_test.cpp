@@ -488,3 +488,52 @@ LISTS.PvpLeaderboard_LeaderList = { { "1", "Aldric", "10", "2", "100", "5" }, { 
     CHECK(f.drawn_now("Caldor") == "yes");
     CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
 }
+
+TEST_CASE("UI packs (gamepad): the map marks the centre, lists markers, shows exits and follows a route") {
+    GamepadFixture f("ui_gamepad_map_extras_test");
+    f.run(R"lua(
+MP = { walked = nil, found = nil }
+local shown = hs.WindowShown
+hs.WindowShown = function(w, ...) if w == "MapViewWnd" then return true end return shown(w, ...) end
+hs.ZoneName = function() return "Qeynos Hills", "qeytoqrg", 1 end
+hs.DrawZoneMap = function() return 1, 10, 20, 10, 20 end
+hs.ZoneExits = function() return { { id = 2, zone = "qeynos2", name = "North Qeynos", x = 50, y = 60, x0 = 45,
+  y0 = 55, x1 = 55, y1 = 65 } } end
+hs.ZoneLinks = function() return false, 3, nil, nil end
+hs.AtlasIndex = function() return { pages = {}, zones = { { zone = "qeynos2", name = "North Qeynos", page = "p",
+  allowed = true }, { zone = "blackburrow", name = "Blackburrow", page = "p", allowed = true } } } end
+hs.ZoneRoute = function(to) if to == "blackburrow" then return { { zone = "qeytoqrg", name = "Qeynos Hills" },
+  { zone = "qeynos2", name = "North Qeynos" }, { zone = "blackburrow", name = "Blackburrow" } } end return nil end
+hs.ZoneExitWalk = function(z) MP.walked = z return 1, 2 end
+hs.FindMapLocation = function(x, y) MP.found = x .. "," .. y return true end
+)lua");
+    f.s->frames(250);
+    REQUIRE(ImGui::FindWindowByName("Map") != nullptr);
+    CHECK(f.drawn_now("North Qeynos") == "yes"); // the exit's label
+    focus_a(f, "##mapmark");
+    CHECK(f.run("return ui.GetSetting('map.markers.qeytoqrg')") == "Marker 1|10.0|20.0|1");
+    CHECK(f.drawn_now("Marker 1") == "yes");
+    // Markers > Marker 1 > Find a path to it
+    f.run("focusId = '##mapmarks' ui.SetNavCursorVisible(true)");
+    f.s->frames(30);
+    f.press_a();
+    f.run("focusId, focusNth = '##row', 1");
+    f.s->frames(30);
+    f.press_a();
+    CHECK(f.drawn_now("Find a path to it") == "yes");
+    f.run("focusId, focusNth = '##row', 2");
+    f.s->frames(30);
+    f.press_a();
+    CHECK(f.run("return tostring(MP.found)") == "10.0,20.0");
+    // Route: "black" on the keys, Blackburrow picked; the banner names the next zone and Walk goes through its line
+    focus_a(f, "##maproute");
+    type_keys(f, {"##kb4_5", "##kb3_9", "##kb3_1", "##kb4_3", "##kb3_8"}); // "black"
+    f.run("focusId, focusNth = '##row', 1");
+    f.s->frames(30);
+    f.press_a();
+    CHECK(f.run("return ui.GetSetting('atlas.route')") == "blackburrow");
+    CHECK(f.drawn_now("next: North Qeynos") == "yes");
+    focus_a(f, "##mapwalk");
+    CHECK(f.run("return tostring(MP.walked)") == "qeynos2");
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}

@@ -266,7 +266,11 @@ the map.
 group, the /find path and the player. It follows the player until panned (stick or drag). LB / RB zoom, Y recentres,
 X toggles labels, RT toggles Auto Z (`hs.MapAutoZ`). Use the D-pad to focus **Map Pack**, A to open it or select a
 pack, and B to dismiss the dropdown.
-Reopening the map keeps its zoom and centre until zoning or logging out.
+Reopening the map keeps its zoom and centre until zoning or logging out. A row under the map (D-pad down) has Mark
+the centre and Markers (your own markers, per zone, as Modern's: centre on one, a find path to it, rename, remove),
+Exits (your zone's exits on the map, `hs.ZoneExits`), Route (find a zone by name on the keys and follow the fewest
+zone changes to it: a banner names the next zone) and Walk (through the next zone line, `hs.ZoneExitWalk`). The
+atlas' World view is Modern's only.
 
 Both draw the map window's map (same files, layers, height filter and Auto Z) with dark line colours lightened.
 Neither shows other players or NPCs, as the game's map does not.
