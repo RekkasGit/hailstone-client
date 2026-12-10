@@ -5,6 +5,8 @@
 --   Interface, Game, Display, Audio   the client options (hs.Option / hs.SetOption), as the classic Options window
 --   Sounds        the Individual Sounds volumes: left / right steps one, A plays the sound (Test), the last row resets
 --   Colors        the character's class colors: A opens the picker or resets the defaults
+--   Chat Filters  what the chat shows of each kind of message (the stock window's FilterList)
+--   Chat Colors   the chat's user colours: A opens the picker on one, or resets the defaults
 --   Camera        the isometric camera's (the iso_* options, docs/isometric.md)
 -- Every row is changed with the D-pad left / right (or A); the mouse clicks a row (right click: back).
 local API = hs.UI
@@ -242,6 +244,51 @@ local function classColorRows()
     classNamesRevision = revision
   end
   return classColors
+end
+
+-- The chat's message filters and user colours: the stock window's FilterList (each kind of message, and what the
+-- chat shows of it: left / right picks the next setting, through its FilterComboBox as the drop-down does) and its
+-- ColorChooseList (A opens the colour picker on one: UserColorChange, the pack's Color Picker; the last row puts the
+-- defaults back: UserColorDefault).
+local CHAT_FILTERS, CHAT_FILTER_SETTING, CHAT_COLORS = "FilterList", "FilterComboBox", "ColorChooseList"
+local function chatFilterRows()
+  local rows = {}
+  local count = API.windows.ListInfo(OW, CHAT_FILTERS)
+  for r = 0, (count or 0) - 1 do
+    local texts = API.windows.ListRow(OW, CHAT_FILTERS, r)
+    if texts then
+      rows[#rows + 1] = { texts[1] or "", texts[2] or "", function(dir)
+        API.windows.ListClick(OW, CHAT_FILTERS, r)
+        local choices, selected = API.windows.ComboInfo(OW, CHAT_FILTER_SETTING)
+        if choices and #choices > 0 then
+          API.windows.ComboSelect(OW, CHAT_FILTER_SETTING, ((selected or 0) + dir) % #choices)
+        end
+      end, key = "chat-filter:" .. r }
+    end
+  end
+  if #rows == 0 then rows[1] = { "No chat filters to show", "" } end
+  return rows
+end
+local function chatColorRows()
+  local rows = {}
+  local count = API.windows.ListInfo(OW, CHAT_COLORS)
+  for r = 0, (count or 0) - 1 do
+    local texts = API.windows.ListRow(OW, CHAT_COLORS, r)
+    if texts then
+      local c = texts.colors and texts.colors[2]
+      rows[#rows + 1] = { texts[1] or "", texts[2] or "", press = function()
+        API.windows.ListClick(OW, CHAT_COLORS, r)
+        API.windows.ClickChild(OW, "UserColorChange")
+      end, key = "chat-color:" .. r, valueColor = c and { c[1], c[2], c[3], 1 } or nil }
+    end
+  end
+  if count then
+    rows[#rows + 1] = { "Reset Default Colors", "", press = function() API.windows.ClickChild(OW, "UserColorDefault") end,
+      key = "chat-color-default" }
+  else
+    rows[1] = { "No chat colours to show", "" }
+  end
+  return rows
 end
 
 local PAGES = {
@@ -615,6 +662,8 @@ local PAGES = {
     return rows
   end },
   { "Colors", classColorRows },
+  { "Chat Filters", chatFilterRows },
+  { "Chat Colors", chatColorRows },
   -- Hailstone's settings for this computer, every character's (hailstone.ini): the shared asset cache (docs/layout.md
   -- "Shared archive memory", app/shared_memory_options.h), read at start.
   { "Advanced", function()
@@ -690,7 +739,7 @@ ui.window("Options", function()
   local hints = picking and { { "a", "Choose" }, { "b", "Back" } }
       or page == 2 and { { "a", "Choose action" }, { "lb", "Page" }, { "rb", "Page" }, { "b", "Close" } }
       or PAGES[page][1] == "Sounds" and { { "left", "Less" }, { "right", "More" }, { "a", "Test / reset" }, { "lb", "Page" }, { "rb", "Page" }, { "b", "Close" } }
-      or PAGES[page][1] == "Colors" and { { "a", "Select" }, { "lb", "Page" }, { "rb", "Page" }, { "b", "Close" } }
+      or (PAGES[page][1] == "Colors" or PAGES[page][1] == "Chat Colors") and { { "a", "Select" }, { "lb", "Page" }, { "rb", "Page" }, { "b", "Close" } }
       or { { "left", "Less" }, { "right", "More" }, { "a", "Change" }, { "lb", "Page" }, { "rb", "Page" }, { "b", "Close" } }
   local back = false
   if W.begin("Options", { w = 1300, h = 940, title = picking and ("Button " .. inputLabel(picking)) or "Options", hints = hints }) then
@@ -767,7 +816,7 @@ ui.window("Options", function()
           T.triangle("right", geo.rightX, midY, T.px(7), focused and C.accent or C.dim, 1)
           vx1 = vx1 - T.px(26)
         end
-        local tw = T.textIn(rx0 + cw * 0.5, ry0, vx1, ry1, T.fit(r[2], vx1 - rx0 - cw * 0.5), r[3] and C.text or C.dim, 1)
+        local tw = T.textIn(rx0 + cw * 0.5, ry0, vx1, ry1, T.fit(r[2], vx1 - rx0 - cw * 0.5), r.valueColor or (r[3] and C.text or C.dim), 1)
         if r[3] then
           geo.leftX = vx1 - tw - T.px(16)
           T.triangle("left", geo.leftX, midY, T.px(7), focused and C.accent or C.dim, 1)

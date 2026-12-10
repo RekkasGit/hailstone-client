@@ -1724,6 +1724,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/click_intent_test.cpp
     tests/iso_occlusion_test.cpp
     tests/gamepad_bindings_test.cpp
+    tests/gamepad_chat_test.cpp
     tests/anim_vectors_test.cpp
     tests/anim_layers_test.cpp
     tests/hit_by_spell_vectors_test.cpp

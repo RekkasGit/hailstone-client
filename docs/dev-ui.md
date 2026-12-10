@@ -69,7 +69,8 @@ while (window.poll_events()) {
 ### Modern chat tabs
 
 Open **EQ → UI Managers → Chat Window Manager**, choose it by right-clicking a chat tab or the chat output, or enter
-`/chatmanager`.
+`/chatmanager`. In the Gamepad pack `/chatmanager` opens its Chat Settings window, which edits the same settings
+([gamepad.md, Gamepad windows](gamepad.md#gamepad-windows)).
 The cards show the open frames and the tabs in each frame. Select a frame to manage its name, tab-label size,
 position lock, and tabs. Select a tab to edit its incoming filters, formatting, appearance, and placement.
 **Filters** shows what the selected tab receives and what is available to move into it. Adding a message type

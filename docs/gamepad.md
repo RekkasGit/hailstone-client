@@ -334,14 +334,46 @@ Buff Slot Details option is on (docs/dev-ui.md).
 
 **Merchant**.
 
-**The chat log**: read only, with a quick-chat list and an on-screen keyboard.
+**The chat log** (chat.lua): the chat windows' lines, with a quick-chat list and an on-screen keyboard.
 
+- LB / RB step through every tab of every chat window (the tabs show above the log, new lines marked); the tab picked
+  becomes the active chat window, as a click on it does.
+- On the log, the D-pad scrolls three lines and LT / RT a page; the Page Up / Down keys page it too.
+- A on the log lists the links on screen, newest first: an item or achievement opens its display, a group opens or
+  closes, and a player's name offers Send a tell (their tell window with Use Tell Windows on), Target and Invite to
+  group.
+- X lists where plain text goes: the tab's Channel menu (Say, Group, Raid, Guild, OOC, Auction and the chat channels
+  joined; picking one sets the tab's outgoing channel, as the menu does), Shout (for the pad only: `/shout` goes
+  before the text), and Reply to the last tell.
+- Reply puts `/tell <the last player who told you> ` in the input; again steps back through the players, as Tab does
+  on a `/tell` line. Older and Newer under the keys recall the lines sent before.
+- Settings opens Chat Settings for the tab shown.
 - Keys: digits, letters, `' , . ?` and a row of `/ # @ % : - ! ( ) +`. Shift gives capitals and
   `! @ # $ % ^ & * ( )` over the digits. The windows' smaller keyboards (lib/keyboard.lua) match.
+
+**Chat Settings** (chatsettings.lua): stands in for the Chat Window Manager, so `/chatmanager` opens it, and for the
+chat window's menu, which the pad cannot open. LB / RB change the page; left / right change a row, A presses it.
+
+- Tab: the first row picks the tab edited. Its name (on the keys), outgoing channel, language, Always Chat Here,
+  timestamps, font size and face, highlight, the formatting switches (level, class, class colours, mentions, channel
+  tags), its position, moving it to another window, detaching it, a new tab beside it, clearing and closing it.
+- Filters: a category row, then each kind of message with where it goes now; A sends it to the tab, or back to the
+  main tab.
+- Windows: each window's name, tab label size, a new tab and closing it; a new window.
+- Chat-wide: Use tell windows, melee and spell hit reports, the text filters (`/filter name`: on or off, remove one,
+  add one on the keys).
+- Bubbles: the overhead chat bubbles, Modern's Chat bubbles settings as rows. A colour is set by its red, green and
+  blue (16 a step).
+
+Testing: `test.chatsettings.page = <page>` in `ui/settings/gamepad.txt` opens it on that page.
 
 **Confirmation dialogs**: A / B; the focus starts on No.
 
 **Options > Gamepad**: the bindings, dead zone, camera speed and inversion.
+
+**Options > Chat Filters and Chat Colors**: what the chat shows of each kind of message (left / right picks the next
+setting) and the chat's user colours (A opens the colour picker on one; the last row restores the defaults), as
+Modern's Options > Chat and Colors.
 
 ### Raid
 
