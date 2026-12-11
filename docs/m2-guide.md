@@ -275,7 +275,7 @@ no target. They need the pack to be set and its sources to read.
 
 | Command | Does |
 |---|---|
-| `/debug_m2_creature_change <row> [scale] [skin1=<file>] [skin2=<file>] [skin3=<file>]` | draws the target as that CreatureDisplayInfo row, with its race block's animations |
+| `/debug_m2_creature_change <row> [scale] [skin1=<file>] [skin2=<file>] [skin3=<file>] [held=<factor>]` | draws the target as that CreatureDisplayInfo row, with its race block's animations; `held=` sizes the EQ items it holds (a block's `held_scale`) |
 | `/debug_m2_creature_change` | prints the `[race n]` lines that draw it as it is drawn now |
 | `/debug_m2_creature_change off` | its own model again |
 | `/debug_m2_creature_change sounds` | lists the row's creature sounds, by EQ sound kind |
@@ -284,6 +284,7 @@ no target. They need the pack to be set and its sources to read.
 ```
 /debug_m2_creature_change 165                  a wolf, from a 3.3.5 folder
 /debug_m2_creature_change 165 1.4              the same, 1.4 times the size
+/debug_m2_creature_change 1455 held=4          a large model whose hands dwarf EQ's weapons: them 4 times the size
 /debug_m2_creature_change 100205               a retail row, from a CASC install (needs the mappings file)
 /debug_m2_creature_change 60074 1 skin1=fileid\4036659.blp skin2=fileid\4036660.blp
                                                a row whose skins are left to the client, given by number

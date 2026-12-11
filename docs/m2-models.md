@@ -413,6 +413,7 @@ races dressed in armour), is [research/m2-characters.md](research/m2-characters.
 creaturedisplay = 165         # CreatureDisplayInfo row: model, skins, geosets, scale (race_visuals.txt lists them)
 texture1 = 161                # EQ body texture 1's look (texture0 to texture254), in place of creaturedisplay's
 scale = 1.0                   # over EQ's own size for the spawn (default 1)
+held_scale = 1.0              # EQ's items in its hands this many times the size its scale gives them (default 1)
 skin1 = Creature\Wolf\WolfSkinGrey.blp  # a file for its skin 1, 2 or 3 in place of the row's (skin1 to skin3)
 STDA = ReadyUnarmed           # which animation plays for an EQ animation: its tag or classic code (C05, P01 ...),
 C05 = Attack1H 1              #   an AnimationData name (or id: STND = 0), and which of its variations (default 0)
@@ -473,7 +474,17 @@ creaturedisplay = 1234
   (docs/unknowns.md).
 - **Points.** EQ's held items go in the creature's hands (attachments 1 and 2; a shield at 0), its nameplate stands at
   attachment 18, and spell effects at its head (20), chest (34), feet (19), hands (21, 22) and mouth (17). A model
-  without one of them uses EQ's rule for a model without the point.
+  without one of them uses EQ's rule for a model without the point, except the hands: a model without attachment 1 or
+  2 holds EQ's items at its spell hand point (22 right, 21 left) instead, so a creature with only those still holds
+  its weapons (docs/unknowns.md), and a shield without point 0 goes to the left hand. `m2races` marks such a hand
+  "(its spell point)".
+- **Held items' size.** EQ's items in a creature's hands are drawn at the creature's own scale (its row's scale times
+  its race block's `scale`, `CharacterModel::held_scale`), as its hands are: a row that shrinks a large model (an
+  Ancient of Lore at 0.2) shrinks what it holds with it, and a block that doubles a creature doubles its weapons.
+  Their emitters and glows follow. The conversion from M2 units to EQ's (`kM2ToEqScale`) is not part of it. A model
+  whose hands are out of proportion to EQ's items (a large creature at its row's scale holding a dagger-sized sword)
+  takes the block's `held_scale` on top (2: twice that size); try one with `/debug_m2_creature_change <row> [scale]
+  held=<factor>`, and `/debug_m2_creature_change` alone prints it as a line of the block.
 - **Grips.** An M2 attachment has a place and its bone's own axes; EQ's items are made for EQ's grip bones, so an EQ
   sword in an M2 hand may point anywhere. The race's block turns each hand point (`assets::CreatureGrip`):
   `grip_right`, `grip_left` and `grip_shield` (`grip` all three, a point's own key winning) take a turn, a tilt and a

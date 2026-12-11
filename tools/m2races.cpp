@@ -34,6 +34,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <tuple>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -341,8 +342,13 @@ std::vector<std::string> model_notes(const MpqArchiveSet& archives, const std::s
 
     // Where EQ's items, the nameplate and spell effects go.
     std::string hands;
-    for (const auto& [id, what] : {std::pair{1u, "right hand"}, std::pair{2u, "left hand"}, std::pair{0u, "shield"}})
-        if (m2_attachment(*m, id)) hands += (hands.empty() ? "" : ", ") + std::string(what);
+    // A hand without its held-item point holds them at its spell hand point (m2_creature_model).
+    for (const auto& [id, fallback, what] : {std::tuple{1u, 22u, "right hand"}, std::tuple{2u, 21u, "left hand"},
+                                             std::tuple{0u, 0u, "shield"}}) {
+        const bool own = m2_attachment(*m, id) != nullptr;
+        if (own || (fallback && m2_attachment(*m, fallback)))
+            hands += (hands.empty() ? "" : ", ") + std::string(what) + (own ? "" : " (its spell point)");
+    }
     std::string points;
     for (const auto& [id, what] : {std::pair{20u, "head"}, std::pair{34u, "chest"}, std::pair{19u, "feet"},
                                    std::pair{21u, "left hand"}, std::pair{22u, "right hand"}, std::pair{17u, "mouth"}})

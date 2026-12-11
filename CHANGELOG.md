@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- M2 creatures (docs/m2-models.md "Creature models"): a creature whose model has no held-item hand points (many have only their spell hand points) now holds EQ's weapons and shields at its spell hand points instead of showing none; `/debug_m2_creature_grip` adjusts how they sit, and `m2races` marks such hands "(its spell point)".
+- M2 creatures (docs/m2-models.md "Creature models"): EQ's weapons and shields in a creature's hands are drawn at the creature's own scale (its CreatureDisplayInfo row's times its race block's), so a creature drawn small no longer holds weapons of full size. A pack whose blocks shrank or grew a creature sees its held items change size with it.
+- M2 creatures (docs/m2-models.md "Creature models"): a race block's `held_scale` sizes the EQ weapons and shields a creature holds on top of its own scale, for a model whose hands dwarf them; `/debug_m2_creature_change <row> [scale] held=<factor>` tries one, and `/debug_m2_creature_change` alone prints it for the block.
 - Fixed: in a RoF2 game folder that has both a revamped zone's `.eqg` and its classic `.s3d` (Project Lazarus adds lavastorm.s3d beside RoF2's lavastorm.eqg), the zone loads the `.eqg` as the original client does, so the character no longer zones in under the world. The log's "zone ... loaded" line now names the file it loaded.
 - Fixed: carried tradeskill containers such as Mixing Bowls can open their recipe window at zero trained skill when the character can use the tradeskill.
 - Track an achievement from its details to see its next objectives and progress alongside quests in the floating Objectives panel in Modern and Gamepad.

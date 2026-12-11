@@ -202,6 +202,7 @@ struct CreatureConversion {
     // (CharacterLibrary::dress), so a model of another size needs another (creature_code).
     std::string code;
     float scale = 1.0f;      // applied to every position (kM2ToEqScale x the look's x the pack's)
+    float held_scale = 1.0f; // applied to EQ's items it holds (the look's x the block's scale x its held_scale)
     std::uint32_t geosets = 0;
     std::array<std::string, 3> skins; // replaceable textures 11, 12, 13
     // The pack's choices over creature_animations(), by tag (upper case).
@@ -217,9 +218,9 @@ struct CreatureConversion {
 
 // The code of CreatureDisplayInfo row `display`'s model at a race block's `scale`, `grips` and `skins`: "M2C1234",
 // "M2C1234S0.5" at a scale other than 1, "G" and a number for grips other than none, and "K" and a number for skins
-// given (the same skins the same number on every run).
+// given (the same skins the same number on every run), and "H" and the factor for a held_scale other than 1.
 std::string creature_code(std::int32_t display, float scale, const std::array<CreatureGrip, 3>& grips = {},
-                          const std::array<std::string, 3>& skins = {});
+                          const std::array<std::string, 3>& skins = {}, float held_scale = 1.0f);
 
 // `model` with `skin` as a character model (docs/research/m2-characters.md "Where it lives in the code"): vertices in
 // bind space with up to four weights, each bone posed about its pivot (an M2 bone's T(pivot + t) R S T(-pivot) is the
@@ -247,6 +248,9 @@ struct EqRaceModelOverride {
     std::int32_t creaturedisplay = 0; // 0: none
     std::map<std::uint8_t, std::int32_t> textures; // EQ body texture -> CreatureDisplayInfo row
     float scale = 1.0f;
+    // held_scale: EQ's items in its hands this many times the size its scale gives them (CharacterModel::held_scale),
+    // for a model whose hands are out of proportion to EQ's items.
+    float held_scale = 1.0f;
     std::array<std::string, 3> skins; // skin1 to skin3: files over the row's creature skins; empty: the row's
     std::map<std::string, AnimationChoice, std::less<>> animations; // by tag, upper case
     std::array<CreatureGrip, 3> grips{};                            // kGripRight, kGripLeft, kGripShield

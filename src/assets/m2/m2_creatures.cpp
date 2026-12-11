@@ -550,7 +550,7 @@ bool m2_locomotion_animation(std::uint32_t id) {
 }
 
 std::string creature_code(std::int32_t display, float scale, const std::array<CreatureGrip, 3>& grips,
-                          const std::array<std::string, 3>& skins) {
+                          const std::array<std::string, 3>& skins, float held_scale) {
     std::string code = "M2C" + std::to_string(display);
     if (scale != 1.0f) {
         char s[32];
@@ -566,6 +566,11 @@ std::string creature_code(std::int32_t display, float scale, const std::array<Cr
             hash = (hash ^ 0xffu) * 16777619u; // between the names
         }
         code += "K" + std::to_string(hash);
+    }
+    if (held_scale != 1.0f) {
+        char s[32];
+        std::snprintf(s, sizeof s, "H%g", static_cast<double>(held_scale));
+        code += s;
     }
     return code;
 }
@@ -736,13 +741,31 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
         if (!a || a->bone >= n) return -1;
         return add_bone(std::move(name), static_cast<std::int32_t>(a->bone), a->position);
     };
-    // The hands, in their grips (hand_grip_pose, in the rest pose below).
-    const std::pair<const char*, std::uint32_t> hands[] = {{"ARMR_WEAP", 1}, {"ARML_WEAP", 2}, {"ARML_SHLD", 0}};
+    // The hands, in their grips (hand_grip_pose, in the rest pose below). A model without a held-item hand point
+    // (attachments 1 and 2; many creatures have none) holds EQ's items at its spell hand point instead (22 right, 21
+    // left), so they are drawn rather than left out. A guess at where the hand holds, not a rule of the original:
+    // docs/unknowns.md. A shield without point 0 goes to the left hand, as EQG dressing already does
+    // (character_dress.cpp).
+    struct Hand {
+        const char* name;
+        std::uint32_t attachment;
+        std::uint32_t fallback; // 0: none
+    };
+    const Hand hands[] = {{"ARMR_WEAP", 1, 22}, {"ARML_WEAP", 2, 21}, {"ARML_SHLD", 0, 0}};
+    std::vector<std::string> fell_back;
     for (std::size_t i = 0; i < 3; ++i) {
-        m.grip_bones[i] = point_bone(hands[i].first, hands[i].second);
+        m.grip_bones[i] = point_bone(hands[i].name, hands[i].attachment);
+        if (m.grip_bones[i] < 0 && hands[i].fallback) {
+            m.grip_bones[i] = point_bone(hands[i].name, hands[i].fallback);
+            if (m.grip_bones[i] >= 0) fell_back.push_back(std::to_string(hands[i].fallback));
+        }
         if (m.grip_bones[i] >= 0) m.grip_places[i] = extras.back().at * k;
     }
+    if (!fell_back.empty())
+        note("no held-item hand point; EQ's items at spell hand point" + std::string(fell_back.size() > 1 ? "s " : " ") +
+             fell_back.front() + (fell_back.size() > 1 ? " and " + fell_back.back() : std::string()));
     m.grips = how.grips;
+    m.held_scale = std::isfinite(how.held_scale) && how.held_scale > 0.0f ? how.held_scale : 1.0f;
     m.name_bone = point_bone("HEAD_NAME", 18);
     const std::pair<const char*, std::uint32_t> spell_points[] = {
         {"SPELLPOINT_DEFAULT", 19}, {"SPELLPOINT_CHEST", 34}, {"SPELLPOINT_HEAD", 20},
@@ -1115,6 +1138,10 @@ std::vector<EqRaceModelOverride> parse_eq_race_model_overrides(std::string_view 
                 const auto v = override_float(k.value);
                 if (v && *v > 0.0f) o.scale = *v;
                 else bad("a number above 0");
+            } else if (k.key == "held_scale") {
+                const auto v = override_float(k.value);
+                if (v && *v > 0.0f) o.held_scale = *v;
+                else bad("a number above 0");
             } else if (k.key == "skin1" || k.key == "skin2" || k.key == "skin3") {
                 const std::string_view v = trim(k.value);
                 if (v.empty()) bad("a texture file (Creature\\Wolf\\WolfSkin.blp, fileid\\123.blp)");
@@ -1185,6 +1212,8 @@ std::string eq_race_model_overrides_template() {
 #                               skins, geosets and scale
 #   texture<t> = <n>            the look for EQ body texture t (0 to 254), in place of creaturedisplay's
 #   scale = <factor>            over EQ's own size for the spawn (1 when not given)
+#   held_scale = <factor>       EQ's weapons and shields in its hands this many times the size the creature's
+#                               scale gives them, for a model whose hands dwarf them (1 when not given)
 #   skin1, skin2, skin3 = <file>
 #                               the texture file for the creature's skin 1, 2 or 3 in place of the row's (a row
 #                               whose skins its own client composes, such as a newer player race's, names none)
@@ -1245,15 +1274,14 @@ struct RaceIndex {
 
     mutable std::mutex mutex;
     mutable std::shared_ptr<const CreatureDbcTables> tables;
-    // (race, CreatureDisplayInfo row, EQ model code, scale, skins) -> its model, or null with why when it could not be
-    // made (logged once).
+    // (race, CreatureDisplayInfo row, EQ model code, the model's own code) -> its model, or null with why when it could
+    // not be made (logged once). The model's code (creature_code) names every key of the block that changes the model
+    // made, so a change tried (/debug_m2_creature_change's scale, skins or held=) is made anew, not taken from here.
     struct Made {
         std::shared_ptr<const CharacterModel> model;
         std::string why;
     };
-    mutable std::map<std::tuple<std::uint32_t, std::int32_t, std::string, float, std::array<std::string, 3>>, Made,
-                     std::less<>>
-        models;
+    mutable std::map<std::tuple<std::uint32_t, std::int32_t, std::string, std::string>, Made, std::less<>> models;
 };
 
 std::mutex race_index_mutex;
@@ -1329,7 +1357,8 @@ std::shared_ptr<const CreatureDbcTables> creature_tables(const RaceIndex& index)
 std::shared_ptr<const CharacterModel> race_model_of(const RaceIndex& index, const EqRaceModelOverride& o,
                                                     std::int32_t display, std::string_view eq_code,
                                                     std::string* why_out = nullptr) {
-    const auto key = std::make_tuple(o.race, display, std::string(eq_code), o.scale, o.skins);
+    const std::string code = creature_code(display, o.scale, o.grips, o.skins, o.held_scale);
+    const auto key = std::make_tuple(o.race, display, std::string(eq_code), code);
     {
         std::lock_guard lock(index.mutex);
         if (const auto it = index.models.find(key); it != index.models.end()) {
@@ -1359,8 +1388,9 @@ std::shared_ptr<const CharacterModel> race_model_of(const RaceIndex& index, cons
             auto skin = model ? read_m2_skin(*skin_bytes, &why) : std::nullopt;
             if (model && skin) {
                 CreatureConversion how;
-                how.code = creature_code(display, o.scale, o.grips, o.skins);
+                how.code = code;
                 how.scale = kM2ToEqScale * look->scale * o.scale;
+                how.held_scale = look->scale * o.scale * o.held_scale;
                 how.geosets = look->geosets;
                 // The block's skins over the row's.
                 for (std::size_t i = 0; i < how.skins.size(); ++i)
@@ -1379,6 +1409,7 @@ std::shared_ptr<const CharacterModel> race_model_of(const RaceIndex& index, cons
                 m.root_offset_code = std::string(eq_code);
                 m.look = display;
                 m.look_scale = o.scale;
+                m.look_held_scale = o.held_scale;
                 m.look_skins = o.skins;
                 for (const std::string& n : notes) log::info("race {}: {}: {}", o.race, look->model, n);
                 log::info("race {}: {} (creaturedisplay {}): {} clips", o.race, look->model, display, m.clips.size());
@@ -1450,6 +1481,7 @@ std::shared_ptr<const CharacterModel> m2_creature_look(std::int32_t display, con
     o.race = race;
     o.creaturedisplay = display;
     o.scale = std::isfinite(how.scale) && how.scale > 0.0f ? how.scale : 1.0f;
+    o.held_scale = std::isfinite(how.held_scale) && how.held_scale > 0.0f ? how.held_scale : 1.0f;
     for (std::size_t i = 0; i < o.skins.size(); ++i)
         if (!how.skins[i].empty()) o.skins[i] = how.skins[i];
     return race_model_of(*index, o, display, eq_code, why);
