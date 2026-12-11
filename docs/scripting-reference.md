@@ -1880,7 +1880,7 @@ or -1 and say so in the chat window. Only call these on the client's thread, fro
 | `add_option(name, label, min, max, get, set, user)` | `ui` | an option in the Options window |
 | `add_menu(label, command)` | `ui` | an entry in the EQ menu's Plugins submenu |
 | `tcp_open(address, port)`, `tcp_state`, `tcp_send`, `tcp_recv`, `tcp_error`, `tcp_close` | `net` | the plugin's own TCP connections (docs/plugins.md "Connections (ABI 2)") |
-| `ws_open(url)`, `ws_state`, `ws_send`, `ws_recv`, `ws_error`, `ws_close` | `net` | the plugin's own WebSocket connections, `ws://` and `wss://`, binary messages (docs/plugins.md "WebSocket connections"). Added later in ABI 4: test `HAILSTONE_HOST_HAS(host, ws_open)` first |
+| `ws_open(url)`, `ws_state`, `ws_send`, `ws_recv`, `ws_error`, `ws_close` | `net` | the plugin's own WebSocket connections, `ws://` and `wss://`, binary messages (docs/plugins.md "WebSocket connections"; on Windows through WinHTTP, not yet run on Windows itself). Added later in ABI 4: test `HAILSTONE_HOST_HAS(host, ws_open)` first |
 | `web_open(url, w, h)`, `web_navigate`, `web_nav`, `web_close`, `web_eval`, `web_post`, `web_text`, `web_message`, `web_state`, `web_view` | `web` | browser tabs (docs/plugins.md "Web pages") |
 | `use_ability(kind, name)`, `ability_state(kind, name, remaining_ms, reuse_ms)`, `get_ability_data_bulk(out, size)` | `actions` (the other two `read`) | use an Ability Book entry (as its row or hot button), its readiness, every entry at once. Added later in ABI 3: test `HAILSTONE_HOST_HAS` first |
 | `select_raid_member(spawn_id, incarnation)`, `raid_action(name, action, group)` | `read` and `target` / `actions` | targets a raid member; asks the server to move one, as the raid leader does. Added later in ABI 3 |

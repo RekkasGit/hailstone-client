@@ -3,10 +3,10 @@
 // WebSocket connections (RFC 6455), ws:// and wss://, for the plugins' own services (the plugin SDK's ws_*
 // functions). The system's own HTTP and TLS, as http_get.h. Linux and macOS: the system's libcurl, loaded at run
 // time, from 8.14.0 on and built with WebSocket support (`ws` and `wss` in its protocols); without it there are no
-// connections (websocket_available() says why). Windows: WinHTTP's WebSocket calls, compiled but switched off until
-// that back end has been tested (HAILSTONE_WINHTTP_WEBSOCKET, websocket.cpp). Certificates and host names are always
-// checked for wss://, with the system's certificates. Pings are answered by the worker, between the caller's
-// messages.
+// connections (websocket_available() says why). Windows: WinHTTP's WebSocket calls, tested under Wine but not yet run
+// on Windows itself (HAILSTONE_WINHTTP_WEBSOCKET switches them off, websocket.cpp). Certificates and host names are
+// always checked for wss://, with the system's certificates. Pings are answered by the worker (libcurl), between the
+// caller's messages, or by WinHTTP itself.
 //
 // Nothing here waits for the network: each connection has a worker thread of its own, and every call only takes a
 // lock and moves bytes between the caller and that thread's queues (websocket.cpp says why). One exception: the
@@ -62,7 +62,8 @@ public:
 
     // Closes without waiting: a clean close is sent if the connection is open, and the worker ends on its own: at
     // once, also while it connects (lookup, TLS, upgrade), except during a name lookup with a libcurl built with a
-    // blocking resolver, and on Windows, where it waits for the connect phase's timeout.
+    // blocking resolver, and on Windows: there a close while connecting takes effect when the blocking call it lands
+    // in times out (the handshake's timeouts, docs/plugins.md), and a send in progress gets a second to finish.
     ~WebSocket();
     WebSocket(const WebSocket&) = delete;
     WebSocket& operator=(const WebSocket&) = delete;

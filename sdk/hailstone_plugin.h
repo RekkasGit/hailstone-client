@@ -1335,7 +1335,7 @@ typedef struct PluginHostApi {
     int (*hosted_addon_running)(void* host, const char* slot, const char* name, int running);
     /* NET. The plugin's own WebSocket connections (docs/plugins.md "WebSocket connections"), shaped like tcp_*:
      * ws:// and wss:// through the system's own HTTP and TLS (on Linux and macOS the system's libcurl, 8.14.0 or later
-     * with WebSocket support; on Windows not yet available), the certificate and host name always checked for wss://.
+     * with WebSocket support; on Windows WinHTTP), the certificate and host name always checked for wss://.
      * The request carries no Origin header, no cookies and no subprotocol; a redirect is not followed. Nothing waits
      * for the network. ws_open starts connecting: a handle above 0, or 0 when refused (no permission,
      * HAILSTONE_WS_MAX handles not yet given to ws_close, closed ones included; not a ws:// or wss:// address; no

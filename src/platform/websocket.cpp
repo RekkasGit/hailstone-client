@@ -1,6 +1,6 @@
 #include "platform/websocket.h"
 
-// How nothing waits: each connection has one worker thread (two on Windows), which alone makes the system's calls
+// How nothing waits: each connection has one worker thread (three on Windows), which alone makes the system's calls
 // for it: the connect, TLS and the upgrade, which block for seconds, and then every send and receive. The caller's
 // side (the game's thread) only queues messages and takes bytes, under Shared::mutex, and wakes the worker. The
 // libraries' own non-blocking modes would do the TLS work on the game's thread and still need a thread for WinHTTP's
@@ -12,8 +12,10 @@
 // shared_ptr to Shared, so closing (~WebSocket) only sets `stop` and wakes the worker, which closes cleanly and ends
 // on its own: closing never waits for the network. The libcurl worker drives its handshake itself (handshake():
 // libcurl's non-blocking multi interface, on the worker's thread), so a close or the deadline ends it at once; the
-// WinHTTP worker sees a close between its blocking calls, which end at their timeouts. The worker
-// is detached; websocket_wait_stopped lets the client's exit wait a bounded time for the last ones.
+// WinHTTP worker sees a close while connecting only between its blocking calls, which end at their timeouts (nothing
+// documented ends a synchronous WinHttpSendRequest or WinHttpReceiveResponse from another thread; WinHTTP's
+// asynchronous mode would, docs/todo.md). The worker is detached; websocket_wait_stopped lets the client's exit wait a
+// bounded time for the last ones.
 
 #include <algorithm>
 #include <array>
@@ -377,11 +379,12 @@ std::unique_ptr<WebSocket> WebSocket::open(std::string_view url, const WebSocket
 
 #ifdef _WIN32
 
-// The WinHTTP back end below has been written from Microsoft's documentation but never built and run on Windows
-// (docs/unknowns.md). Until someone has, websocket_available() says no and nothing reaches it; a maintainer who has
-// tested it builds with HAILSTONE_WINHTTP_WEBSOCKET=ON (CMakeLists.txt) to turn it on. It is compiled either way.
+// The WinHTTP back end below is written from Microsoft's documentation. It is built with MSVC and clang-cl and its
+// tests run under Wine, whose WinHTTP differs in places (docs/ci.md); it has not run on Windows itself
+// (docs/unknowns.md). HAILSTONE_WINHTTP_WEBSOCKET=OFF (CMakeLists.txt) switches it off: websocket_available() then
+// says no and nothing reaches it. It is compiled either way.
 #ifndef HAILSTONE_WINHTTP_WEBSOCKET
-#define HAILSTONE_WINHTTP_WEBSOCKET 0
+#define HAILSTONE_WINHTTP_WEBSOCKET 1
 #endif
 
 namespace {
@@ -395,10 +398,14 @@ std::wstring widen(const std::string& s) {
     return out;
 }
 
+// WSAETIMEDOUT (winsock2.h, not included for this one value). WinHTTP documents ERROR_WINHTTP_TIMEOUT for its
+// timeouts (WinHttpSendRequest, WinHttpReceiveResponse); Wine's passes the socket's own error on instead.
+constexpr DWORD kSocketTimedOut = 10060;
+
 std::string win_error(const char* what, DWORD code) {
     if (code == ERROR_WINHTTP_SECURE_FAILURE)
         return "the server's certificate was refused (WinHTTP error " + std::to_string(code) + ")";
-    if (code == ERROR_WINHTTP_TIMEOUT) return std::string(what) + " timed out";
+    if (code == ERROR_WINHTTP_TIMEOUT || code == kSocketTimedOut) return std::string(what) + " timed out";
     return std::string(what) + " failed (WinHTTP error " + std::to_string(code) + ")";
 }
 
@@ -413,9 +420,11 @@ struct Handle {
     }
 };
 
-// The WebSocket handle, shared by the reader and the sender thread, guarded as http_get.cpp's Request guards its
-// request handle: closing a handle from another thread is how WinHTTP ends a synchronous call on it, so cancel()
-// closes it only while a call is in progress (WinHTTP keeps it alive until that call returns), and once cancelled no
+// The WebSocket handle, shared by the reader, the sender and the watcher thread, guarded as http_get.cpp's Request
+// guards its request handle: closing a handle from another thread is meant to end a synchronous call on it (Microsoft
+// documents that for asynchronous requests only, WinHttpCloseHandle; Wine's does not end a synchronous one;
+// docs/unknowns.md), so cancel() closes it only while a call is in progress (WinHTTP keeps it alive until that call
+// returns), and once cancelled no
 // further call is made on it: its value may already name another connection's new handle. Without a call in
 // progress cancel() only refuses the later calls, and the handle is closed here at the end. The one window left is
 // between call() marking itself in progress and WinHTTP taking the handle, a few instructions. Its own mutex, never
@@ -469,10 +478,16 @@ private:
     USHORT reply_ = 0;
 };
 
+// How long, once the connection is over, the sender may take to finish the send it is in and the close frame before
+// the watcher cancels the handle. A send to a peer that stopped reading may never end on its own: no send timeout of
+// the WebSocket handle's is documented. The libcurl worker drops a part-sent message at once; this lets a send that
+// is moving finish, and keeps the worker's end well inside the exit's wait (native_plugins.cpp).
+constexpr std::chrono::milliseconds kSenderGrace{1000};
+
 // Hands the queued messages to WinHTTP, one at a time (its synchronous send blocks), until the connection is over.
 // Then the close frame (1000 when the caller closed it, else the reply the reader set), and cancel(), which ends the
-// reader's blocking receive.
-void send_loop(WebSocket::Shared& s, WsHandle& ws) {
+// reader's blocking receive. `done` (under Shared::mutex) tells the watcher it got this far.
+void send_loop(WebSocket::Shared& s, WsHandle& ws, bool& done) {
     for (;;) {
         std::vector<std::byte> msg;
         {
@@ -507,7 +522,22 @@ void send_loop(WebSocket::Shared& s, WsHandle& ws) {
     DWORD ignored = NO_ERROR;
     if (code) ws.call([&](HINTERNET h) { return WinHttpWebSocketShutdown(h, code, nullptr, 0); }, &ignored);
     ws.cancel();
+    {
+        std::lock_guard l(s.mutex);
+        done = true;
+    }
     s.cv.notify_all();
+}
+
+// The one thread not inside a WinHTTP call when the connection ends while the sender is stuck in a send (the caller
+// closed it, the peer's close came, a send overflowed): it gives the sender kSenderGrace, then cancels the handle,
+// which ends both threads' calls where closing the handle does (docs/unknowns.md).
+void watch(WebSocket::Shared& s, WsHandle& ws, const bool& sender_done) {
+    std::unique_lock l(s.mutex);
+    s.cv.wait(l, [&] { return s.over(); });
+    if (s.cv.wait_for(l, kSenderGrace, [&] { return sender_done; })) return;
+    l.unlock();
+    ws.cancel();
 }
 
 void run_worker(WebSocket::Shared& s) {
@@ -545,8 +575,11 @@ void run_worker(WebSocket::Shared& s) {
     if (!session.h) return fail(win_error("WinHttpOpen", GetLastError()));
     const int connect_ms = static_cast<int>(std::max<long long>(1, s.options.connect_timeout.count()));
     const int handshake_ms = static_cast<int>(std::max<long long>(1, s.options.handshake_timeout.count()));
-    // WinHTTP's timeouts are per phase (lookup, connect, send, receive), not one for the whole handshake; a stalled
-    // send ends after the handshake timeout too (the connection then closes).
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(handshake_ms);
+    // WinHTTP's timeouts are per phase, not one for the whole handshake (WinHttpSetTimeouts): the lookup and each
+    // address's connect take the connect timeout, each send and receive of TLS and of the request the handshake
+    // timeout. So WinHttpSendRequest has no bound of its own; the deadline is checked when it returns, and the wait
+    // for the answer gets what is left (below).
     WinHttpSetTimeouts(session.h, connect_ms, connect_ms, handshake_ms, handshake_ms);
     Handle connection(WinHttpConnect(session.h, host.c_str(), parts.nPort, 0));
     if (!connection.h) return fail(win_error("WinHttpConnect", GetLastError()));
@@ -566,10 +599,27 @@ void run_worker(WebSocket::Shared& s) {
         return fail(win_error("WinHttpSetOption(DISABLE_FEATURE)", GetLastError()));
     if (!WinHttpSetOption(request.h, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, nullptr, 0))
         return fail(win_error("WinHttpSetOption(UPGRADE_TO_WEB_SOCKET)", GetLastError()));
-    // No cancelling these: a close meanwhile is seen after each call, and each ends within its timeout above.
+    // The wait for the answer's headers has a timeout of its own, 90 s by default
+    // (WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT); Wine's WinHTTP waits for the answer with it alone (21 s by default).
+    // Set before the request goes out, and again to what is left of the deadline once it has. Best effort, as the
+    // receive timeout bounds the wait on Windows anyway (below).
+    auto bound_answer = [&](DWORD ms) {
+        WinHttpSetOption(request.h, WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, &ms, sizeof(ms));
+    };
+    bound_answer(static_cast<DWORD>(handshake_ms));
+    // No cancelling these: a close meanwhile is seen after each call, and each ends within its timeouts above.
     if (!WinHttpSendRequest(request.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0))
         return fail(win_error("connecting", GetLastError()));
     if (stopped()) return;
+    const auto left =
+        std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+    if (left.count() <= 0)
+        return fail("the WebSocket upgrade did not finish within " + std::to_string(handshake_ms) + " ms");
+    // Windows checks the answer's timeout only when data arrives, so against a server that sends nothing the receive
+    // timeout is what ends the wait (WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT): both get what is left.
+    DWORD left_ms = static_cast<DWORD>(left.count());
+    WinHttpSetOption(request.h, WINHTTP_OPTION_RECEIVE_TIMEOUT, &left_ms, sizeof(left_ms));
+    bound_answer(left_ms);
     if (!WinHttpReceiveResponse(request.h, nullptr)) return fail(win_error("the upgrade", GetLastError()));
     if (stopped()) return;
     DWORD status = 0, size = sizeof(status);
@@ -585,17 +635,25 @@ void run_worker(WebSocket::Shared& s) {
     if (!upgraded) return fail(win_error("WinHttpWebSocketCompleteUpgrade", GetLastError()));
     WinHttpCloseHandle(request.h);
     request.h = nullptr;
-    WsHandle ws(upgraded); // closed when this function returns, after both threads are done with it
+    WsHandle ws(upgraded); // closed when this function returns, after the other threads are done with it
     {
         std::lock_guard l(s.mutex);
         if (s.state == WebSocket::State::Connecting && !s.stop) s.state = WebSocket::State::Open;
     }
 
-    std::thread sender;
+    bool sender_done = false; // under s.mutex
+    std::thread sender, watcher;
     try {
-        sender = std::thread([&s, &ws] { send_loop(s, ws); });
+        sender = std::thread([&s, &ws, &sender_done] { send_loop(s, ws, sender_done); });
+        watcher = std::thread([&s, &ws, &sender_done] { watch(s, ws, sender_done); });
     } catch (const std::system_error&) {
-        return fail("could not start the connection's thread");
+        fail("could not start the connection's thread");
+        if (sender.joinable()) {
+            s.cv.notify_all();
+            ws.cancel(); // in case the sender is already inside a send
+            sender.join();
+        }
+        return;
     }
     std::vector<std::byte> buf(64 * 1024);
     for (;;) {
@@ -648,6 +706,7 @@ void run_worker(WebSocket::Shared& s) {
     }
     s.cv.notify_all();
     sender.join();
+    watcher.join();
 }
 
 } // namespace
@@ -658,8 +717,7 @@ bool websocket_available(std::string* why) {
     return true;
 #else
     if (why) {
-        *why = "WebSocket connections are not available on Windows yet: their WinHTTP back end has not been tested "
-               "(HAILSTONE_WINHTTP_WEBSOCKET)";
+        *why = "WebSocket connections are switched off in this Windows build (HAILSTONE_WINHTTP_WEBSOCKET)";
     }
     return false;
 #endif
