@@ -398,12 +398,16 @@ copies in this manager store the bars' appearance, visibility, paging and positi
 Layout Profiles, Hotbutton Sets and key assignments. Loading a layout keeps the current locks. Copies are kept
 in the character's `ui-modern.txt` file.
 
-#### Quest preferences
+#### Quest and achievement preferences
 
 The modern UI's quest state (tracked IDs, tracker visibility, collapsed quests, journal category and section:
 `tasks.tracked.*`, `tasks.tracker.*`, `tasks.category`, `tasks.section.*`) is per character in `ui-modern.txt`, with
 no shared fallback; Copy layout does not copy it. The tracker's position, size and lock are ordinary `hud.*` layout
 keys.
+
+Achievement pins (`achievements.tracked`, an ordered list of stable IDs) are also per character and per UI pack.
+Modern's `achievements.collapsed.*` settings keep each pinned achievement's expanded state. Neither setting falls
+back to the shared layout or gets copied with it.
 
 #### Scripts and plugins in the install
 
@@ -834,6 +838,10 @@ character's `plugin-config/crest/crest-settings.txt`, then the archived Lua Cres
 `scripts/config/crest/crest/characters/` in the client data folder. The archived filename and parent directory
 encode the exact character name and login world's host and name as hex. Hailstone reads the Lua file as saved table
 data. Applying or editing named profiles saves `nameplates.txt` and leaves both Crest files intact.
+
+Copy Layout's **Nameplates** option uses the same source order. It can look up an archived Lua Crest file for another
+character on the current world. A successful copy replaces the destination's `nameplates.txt` and applies the
+layout immediately. A missing or invalid source leaves the destination's saved nameplates intact.
 
 #### Character settings import
 

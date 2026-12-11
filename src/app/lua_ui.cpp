@@ -274,6 +274,7 @@ struct UiApi::Impl {
             bool current = !layout_file.empty() && std::filesystem::equivalent(file, layout_file, ec);
             bool has_key_bindings = !current && !dir.empty() &&
                                     std::filesystem::is_regular_file(CharacterFiles{dir}.settings(), ec);
+            bool has_nameplates = !current && host.nameplate_settings.has_saved_layout(dir);
             for (const std::string& section : ini.sections())
                 for (const std::string& key : ini.keys(section)) {
                     if (key.size() < 4 || !game::same_no_case(std::string_view(key).substr(0, 4), "XPos")) continue;
@@ -281,7 +282,7 @@ struct UiApi::Impl {
                     if (current && game::same_no_case(mode, "Windowed")) continue;
                     bool listed = false;
                     for (const auto& o : out) listed = listed || (o.file == file && o.mode == mode);
-                    if (!listed) out.push_back({file, label, mode, dir, world, has_key_bindings});
+                    if (!listed) out.push_back({file, label, mode, dir, world, has_key_bindings, has_nameplates});
                 }
         };
         if (!layout_file.empty() && layout_file.filename() == "UI.ini") {
@@ -375,6 +376,8 @@ struct UiApi::Impl {
             host.conn->copy_character_settings(from.character_dir, parts.chat, parts.options);
         if (host.actions && parts.key_bindings && !from.character_dir.empty())
             host.actions->copy_key_bindings(CharacterFiles{from.character_dir}.settings());
+        if (parts.nameplates && !host.nameplate_settings.copy_from(from.character_dir) && host.conn)
+            host.conn->show_chat_unfiltered(std::format("Could not copy saved nameplates from {}.", from.label));
         if (host.copy_ui_layout) host.copy_ui_layout(from.character_dir);
         reload_layout = true;
         return std::nullopt;
@@ -3999,6 +4002,7 @@ std::optional<ui::lua::paint::Classes> hs_read_classes(std::string_view binding)
         "ItemsRevision", "ItemIcon", "UiTexture", "UiImage", "UiInterfaceImage", "UiInterfaceImageByHash",
         "SpellIcon", "Option", "OptionChoices", "UiIni", "ClassColor", "TasksRevision", "HotBarSettingsRevision",
         "LayoutProfilesGeneration", "Achievement", "Achievements", "ItemExpTransfer", "PluginConsent", "AddonPolicy",
+        "AchievementTracked",
         "TakeCloseTopWindow", "TakeWindowMenu", "CursorCoin", "Parcels", "ItemPreview", "RewardSelection",
         "CascadeMenus", "GameMenus", "HotBarPaging", "BoxLaunch", "LuaSocialEditRequest",
         // Whether the game has a window up, and its title and page: opened and closed by input, a command, an hs

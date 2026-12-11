@@ -155,6 +155,8 @@ void GameConnection::set_own_hp_items(std::int64_t cur, std::int64_t max) {
 void GameConnection::reload_game_files() {
     strings_.load(game_);
     tables_.reset();
+    // Load skill caps before inventory clicks can need them.
+    if (game_.exists("Resources/SkillCaps.txt")) (void)tables();
     auto table = std::make_shared<game::SpellTable>();
     if (!table->load(game_)) log::warn("spells_us.txt not found; spell names and rules are unavailable");
     invalidate_character();
