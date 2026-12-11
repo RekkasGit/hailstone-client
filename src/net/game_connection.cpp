@@ -16,6 +16,7 @@
 #include <utility>
 
 #include "core/ascii_case.h"
+#include "core/build_info.h"
 #include "core/ui_revision.h"
 #include "core/game_dir.h"
 #include "core/byte_io.h"
@@ -476,6 +477,8 @@ void GameConnection::update() {
             info.account_id = std::to_string(ticket_.account_id);
             info.session_key = ticket_.session_key;
             info.zoning = zoning_;
+            info.hello = ClientHello{.build = build_version()};
+            server_hello_.reset();
             if (!login_info_fits(info)) {
                 // EQEmu's login server sends a 10-character key; a longer one cannot be sent whole.
                 const std::size_t room = info.account_id.size() < 62 ? 62 - info.account_id.size() : 0;
@@ -928,6 +931,22 @@ void GameConnection::reject_zone_admission(std::string message) {
     }
 }
 
+void GameConnection::handle_server_hello(const AppPacket& p) {
+    auto v = decode_server_hello(p);
+    if (!v) {
+        log::warn("world: a bad OP_HailstoneHandshake ({} bytes) ignored", p.data.size());
+        return;
+    }
+    server_hello_ = *v;
+    log::info("world: Hailstone protocol {} (accepts clients from {}), capabilities {:#x}", v->protocol,
+              v->min_client_protocol, v->caps);
+    // The server also puts its refusal in the character list; this says why in the client's own words.
+    if (v->min_client_protocol > kHailstoneProtocolVersion)
+        fail(std::format("This server needs a newer Hailstone (protocol {} or later; this build has {}). Update Hailstone "
+                         "to play here.",
+                         v->min_client_protocol, kHailstoneProtocolVersion));
+}
+
 bool GameConnection::handle_world_admission(const AppPacket& p) {
     switch (p.opcode) {
     case kOpCharacterStillInZone:
@@ -1087,6 +1106,10 @@ void GameConnection::session_control_tick() {
 }
 
 void GameConnection::handle_world(const AppPacket& p) {
+    if (p.opcode == kOpHailstoneHandshake) {
+        handle_server_hello(p);
+        return;
+    }
     if (handle_world_admission(p)) return;
     Op op = from_wire(p.opcode);
     if (handle_identity_packet(p, true)) return;

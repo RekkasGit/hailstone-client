@@ -145,6 +145,7 @@ add_library(hailstone_engine STATIC
   src/plugin/consent.cpp
   src/plugin/policy.cpp
   src/plugin/command_policy.cpp
+  src/net/handshake_packets.cpp
   src/net/settings_packets.cpp
   src/net/server_management_packets.cpp
   src/net/quest_npc_packets.cpp
