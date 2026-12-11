@@ -4542,7 +4542,7 @@ private:
     game::CameraShake camera_shake_{[] { return std::rand() & game::kCameraShakeRandMax; }};
     bool aa_requested_ = false;
     std::uint32_t aa_buy_all_ = 0; // the rank a client-side "buy all ranks" is waiting on (0: none)
-    mutable std::unique_ptr<game::mechanics::GameTables> tables_; // SkillCaps / BaseData, loaded when first needed
+    mutable std::unique_ptr<game::mechanics::GameTables> tables_; // SkillCaps / BaseData, shared by character rules
     std::int64_t sat_down_ms_ = 0;  // the spawn's +0x374: when the player sat down (0 standing)
     bool was_sitting_ = false;
     std::uint32_t tick_rand_ = 0;   // the buff tick's rand() state
