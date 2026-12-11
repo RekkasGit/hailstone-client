@@ -467,6 +467,9 @@ public:
     // The camp countdown is still in the zone. Actions that can run while seated stop when logout starts.
     bool in_zone_before_exit() const { return in_zone() && zone_exit_ == ZoneExit::None; }
     const std::string& error() const { return error_; }
+    // The world's answer to the Hailstone handshake (net/handshake_packets.h) on this login; nullopt from a stock EQEmu
+    // world, which never sends one.
+    const std::optional<ServerHello>& server_hello() const { return server_hello_; }
     // Where a finished camp goes (the camp kind at 0xdd2664: 0 character select, 1 the desktop, 2 the server list), once the
     // zone has dropped the link after OP_Logout (state Disconnected, error "Camped out."); nullopt otherwise.
     std::optional<std::uint32_t> camped_out() const { return camped_out_; }
@@ -3418,6 +3421,7 @@ public:
 private:
     void fail(std::string message);
     void handle_world(const AppPacket& p);
+    void handle_server_hello(const AppPacket& p);
     bool handle_world_admission(const AppPacket& p);
     bool handle_zone_session_control(const AppPacket& p);
     bool handle_petitions(const AppPacket& p);
@@ -4678,6 +4682,7 @@ private:
     std::unordered_map<std::string, std::uint8_t> quest_npcs_;
     bool quest_npcs_asked_ = false;
     bool hailstone_script_ = false;   // a zone answered OP_HailstoneSettingsRequest
+    std::optional<ServerHello> server_hello_; // the world's OP_HailstoneHandshake, reset at each world login
     std::optional<int> command_account_status_;
     std::chrono::steady_clock::time_point settings_requested_at_{};
     std::chrono::steady_clock::time_point command_account_status_received_at_{};
