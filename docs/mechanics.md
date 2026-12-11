@@ -901,6 +901,10 @@ category, or "New and Featured" for a new or featured entry in game, as this cli
 
 ## Tradeskill window: Hailstone's combine batch
 
+For a carried tradeskill container, RoF2's `HasSkill` checks adjusted skill when choosing the recipe
+window. An untrained skill available at level 1 can count as 1, so a Mixing Bowl can open its recipe
+window with zero trained Baking. The container's class, race and deity requirements still apply.
+
 A deliberate difference: the original combines once per click. Hailstone's window adds what the character carries of
 each component, how many combines that makes, and Combine / Combine N / Combine All (`game/tradeskill.h`,
 `GameConnection::tradeskill_start_batch`). Each combine is the window's own OP_RecipeAutoCombine, which stock EQEmu
