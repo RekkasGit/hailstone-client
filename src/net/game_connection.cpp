@@ -3511,6 +3511,13 @@ void GameConnection::report_successful_hit(const CombatDamage& d, bool reported)
             last_hit_ = {d.target, d.source, d.damage, Clock::now()};
         }
         melee_sound(d.target, d.source, d.damage);
+        // IWasHit's push on the local player (game/combat.h melee_push). The movement takes it as it takes a
+        // spell's push; the position sample is IWasHit's (reason 7).
+        if (const game::Spawn* t = d.target == me ? spawn(me) : nullptr)
+            if (auto push = game::melee_push(d.type, d.damage, d.force, d.hit_heading, d.hit_pitch, t->stand_state)) {
+                landing_.velocity_change += *push;
+                record_position_sample(7);
+            }
     }
     // ReportSuccessfulHit's animation on the target (game/combat.h hit_animation).
     if (auto* t = spawn(d.target)) {

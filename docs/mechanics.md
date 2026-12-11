@@ -664,6 +664,14 @@ Handle_OP_Damage reports a hit between two others only within 75 units of the vi
 blow and death text only within 50 (`game::report_death`). Damage by or on the player always reports. Checked:
 @0x4b5a8a.
 
+A melee hit (type below 231) that lands on the player (damage above 0) pushes it: ReportSuccessfulHit hands the
+packet's force, hit heading and hit pitch to PlayerZoneClient::IWasHit (@0x5a07b0), which adds cos(heading) x force
+to the world x speed, sin(heading) x force to the world y speed and sin(pitch) x force to the vertical speed (the
+sine table, not interpolated), and records a position sample (reason 7). A player lying down (stand state 115) or in
+state 120 is not pushed; neither is anyone else (the server moves NPCs it pushes). The push goes through the same
+per-frame path as a spell's push, so friction then slows it. Stock EQEmu fills in the force under `Combat:MeleePush`
+(on by default) for about half the hits. Code: `game::melee_push` (game/combat.h).
+
 **Extension** (hailstone.ini `combat.report_range`, unset by default): one player-to-victim distance replaces both,
 for others' melee lines, hit sounds, killing blows and "X has been slain by Y". Unset, not a number or not above 0
 keeps 75 and 50. Spell and server text are not affected. Stock EQEmu sends OP_Damage only within
