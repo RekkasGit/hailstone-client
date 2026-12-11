@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- Melee hits now push you back as the server asks (stock EQEmu's melee push): a hit's force moves you along the attacker's heading, as in the original client. Lying down, you are not pushed.
+- Melee hits now push you back as the server asks (stock EQEmu's melee push): a hit's force moves you along the attacker's heading, as in the original client. Lying down or mounted, you are not pushed. A melee hit that lands on you also ends hiding, sneaking and invisibility, as the original client does.
 - Servers built for Hailstone can tell it from other clients: the world login carries a protocol handshake (docs/protocol/login.md "The Hailstone handshake"), and a server that needs a newer Hailstone says so at login. A stock EQEmu server ignores it.
 - Fixed: carried tradeskill containers such as Mixing Bowls can open their recipe window at zero trained skill when the character can use the tradeskill.
 - Track an achievement from its details to see its next objectives and progress alongside quests in the floating Objectives panel in Modern and Gamepad.

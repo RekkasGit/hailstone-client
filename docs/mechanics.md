@@ -668,8 +668,14 @@ A melee hit (type below 231) that lands on the player (damage above 0) pushes it
 packet's force, hit heading and hit pitch to PlayerZoneClient::IWasHit (@0x5a07b0), which adds cos(heading) x force
 to the world x speed, sin(heading) x force to the world y speed and sin(pitch) x force to the vertical speed (the
 sine table, not interpolated), and records a position sample (reason 7). A player lying down (stand state 115) or in
-state 120 is not pushed; neither is anyone else (the server moves NPCs it pushes). The push goes through the same
-per-frame path as a spell's push, so friction then slows it. Stock EQEmu fills in the force under `Combat:MeleePush`
+state 120 is not pushed; neither is anyone else (the server moves NPCs it pushes), nor a mounted player (IWasHit
+pushes the rider, never the mount; see docs/unknowns.md). The sample is recorded only while the player itself is
+controlled (not at a boat's helm or behind an Eye). The push goes through the same per-frame path as a spell's push,
+so friction then slows it.
+
+The same landed melee hit ends hiding quietly: IWasHit clears the hide flag, HideMode and Sneak, and removes the first
+SPA 12, 28, 29, 314, 315 and 316 effects (each removal sends its OP_Buff, as any local removal does). Unlike a cast's
+MakeMeVisible it sends no appearance and no OP_Hide and prints nothing. Stock EQEmu fills in the force under `Combat:MeleePush`
 (on by default) for about half the hits. Code: `game::melee_push` (game/combat.h).
 
 **Extension** (hailstone.ini `combat.report_range`, unset by default): one player-to-victim distance replaces both,

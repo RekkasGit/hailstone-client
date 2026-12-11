@@ -615,6 +615,12 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 
 ## Combat, abilities and spells
 
+- **A melee push while riding.** `player`
+  - Unknown: IWasHit (@0x5a07b0) adds a melee hit's force to the rider's own speeds, never the mount's; whether the
+    rider's speeds move it while seated was not traced (getting off copies the mount's speeds over them, @0x590510).
+  - Now: a mounted player is not pushed (`GameConnection::report_successful_hit`); on foot the push applies.
+  - Settle: the rider's per-frame physics while mounted in DoMainLoop, or a mounted player hit with force on a stock
+    server under the original client.
 - **A cure's counters after a fade.** `player` EQEmu fades a fully cured buff before the cure's landing OP_Action.
   - Now: the client skips its counter prediction for that type only when both arrive in the same network update (one `GameConnection::update`).
   - In different updates, the next debuff of that type shows fewer counters than the server holds (its icon stays;
