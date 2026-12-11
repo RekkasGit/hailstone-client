@@ -76,7 +76,7 @@ Each function below names the capability it needs. docs/plugins.md "Capabilities
 | 0x100 | `packets` | `on_packet`, `send_packet`, `OnPacket` |
 | 0x200 | `extend` | hooks, `set_flag`, `set_*` server knowledge |
 | 0x400 | `login` | running before the zone-in |
-| 0x800 | `net` | `tcp_*`, `ws_*` |
+| 0x800 | `net` | `tcp_*`, `ws_*`, `server_message`, `on_server_message` |
 | 0x1000 | `web` | `mq.web`, `hs.Web*`, `web_*`, `/url`, `/www` |
 
 The C names are `HAILSTONE_CAP_READ` ... `HAILSTONE_CAP_WEB`. A script asks for the bits it needs in its add-on
@@ -904,6 +904,8 @@ code. A script that registers any of these stays loaded after its main chunk ret
 | `chat(text [, color])` | | a chat line in one of the game's chat colours (15 yellow, 2 green, 6 grey, ...) |
 | `on_packet(stream, direction, opcode, fn)` | `packets` | `fn(opcode, data)` for each matching packet; `stream` is `'world'` or `'zone'`, `direction` `'in'` or `'out'`, and opcode 0 matches every packet. Return `true` to drop the packet, or a string to replace its data. Use `string.pack` / `string.unpack` for the layout |
 | `send_packet(stream, opcode, data)` | `packets` | sends a packet to the server |
+| `server_message(addon, payload)` | `net` | sends `payload` (at most 8192 bytes, any bytes) to the zone's server add-on named `addon` (OP_HailstoneAddonMessage, docs/protocol/rof2-packets.md "Hailstone add-on messages"); true when it went out. A stock EQEmu zone drops it |
+| `on_server_message(addon, fn)` | `net` | `fn(payload, addon)` for each message the zone's add-on `addon` sends this client; it counts as a packet hook and lasts until the script ends |
 | `ui_function(name, fn)` | `ui` | a function the script's windows call as `hs.Plugin("<script>").<name>(...)`. Not from a Lua social, nor `option` or `menu` |
 | `option{name, label, min, max, get, set}` | `ui` | an option in the Options window's Plugins section; `max = 1` makes a switch, otherwise a slider |
 | `menu(label, command)` | `ui` | an entry in the EQ menu's Plugins submenu that runs `command` |

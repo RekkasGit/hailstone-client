@@ -194,7 +194,7 @@ close.
 | 256 | `packets` | see, change, drop and send raw packets (compiled plugins: `OnPacket`, `send_packet`) |
 | 512 | `extend` | change the client's rules as a server's own client does (compiled plugins: the server extension below) |
 | 1024 | `login` | run before the zone-in: from the world login and at character select (above) |
-| 2048 | `net` | open the plugin's own TCP and WebSocket connections (compiled plugins: `tcp_open` and `ws_open`, below), for a service the server runs beside the game |
+| 2048 | `net` | open the plugin's own TCP and WebSocket connections (compiled plugins: `tcp_open` and `ws_open`, below), for a service the server runs beside the game; Lua scripts also message the server's add-ons with it (`hailstone.server_message`, docs/scripting-reference.md) |
 | 4096 | `web` | web pages: `/url`, `/www`, tabs of its own in the in-game browser (`mq.web`, `hs.Web*` in its windows, `web_*`); http and https only, on the hosts `[web] allow` names ("Web pages" below) |
 
 Every command (`mq.cmd`, `/docommand`, `/squelch`, a bind, `DoCommand`) is checked against the running code's
