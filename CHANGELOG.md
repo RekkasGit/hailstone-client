@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Plugins with the `net` permission can open WebSocket connections, `ws://` and `wss://` (`ws_open` and the rest in `sdk/hailstone_plugin.h`; docs/plugins.md "WebSocket connections"), for a service a server offers only that way. They use the system's own TLS and certificates; on Linux and macOS that needs the system's libcurl 8.14.0 or later with WebSocket support. The client answers the server's pings. Not yet on Windows.
 - Melee hits now push you back as the server asks (stock EQEmu's melee push): a hit's force moves you along the attacker's heading, as in the original client. Lying down or mounted, you are not pushed. A melee hit that lands on you also ends hiding, sneaking and invisibility, as the original client does.
 - Servers built for Hailstone can tell it from other clients: the world login carries a protocol handshake (docs/protocol/login.md "The Hailstone handshake"), and a server that needs a newer Hailstone says so at login. A stock EQEmu server ignores it.
 - Fixed: in a RoF2 game folder that has both a revamped zone's `.eqg` and its classic `.s3d` (Project Lazarus adds lavastorm.s3d beside RoF2's lavastorm.eqg), the zone loads the `.eqg` as the original client does, so the character no longer zones in under the world. The log's "zone ... loaded" line now names the file it loaded.

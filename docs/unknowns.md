@@ -357,6 +357,26 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - Unknown: the original appears to read one whenever bit 0x20 is set (`EQPlayer::UnSerializeSpawn`), and to treat
     only bit 0x04 as interactive.
   - Settle: a capture of a destructible spawn with a suffix, or the original's register use at `UnSerializeSpawn`.
+- **Plugins' WebSocket connections on Windows and over TLS.** `server`
+  - Now: the WinHTTP back end (`platform/websocket.cpp`) is written from Microsoft's documentation and compiles, but
+    has never been built and run, so it is switched off: on Windows `websocket_available()` says no and `ws_open`
+    returns 0 unless the build sets `HAILSTONE_WINHTTP_WEBSOCKET=ON`. Unchecked there: the timeouts after the upgrade
+    (no receive timeout, a stalled send ends after 20 s, or never if the WebSocket handle does not take them over), a
+    close while connecting (seen only between WinHTTP's blocking calls, so up to their per-phase timeouts), an IPv6
+    address (cracked by `WinHttpCrackUrl` as `http_get` does), and the server's `Sec-WebSocket-Accept`, which libcurl
+    does not check. Before the switch goes on, test first: the caller closing while the sender thread is inside
+    `WinHttpWebSocketSend` to a peer that stopped reading. Only the sender calls `cancel()`, after its loop, so the
+    worker and its handles stay until that send times out, if it ever does; the likely fix is a bounded wait for the
+    sender, then `cancel()` from the reader's side. `wss://` is not unit tested on any platform (no certificates in
+    the tests); on Linux a plugin's `wss://` connection has run against a real service, with libcurl 8.23.0 only.
+    libcurl 8.14 to 8.22 were read in its source, not run. libcurl 8.16.0 alone cancels a running name lookup's
+    thread when a transfer is taken away during the lookup (dropped again in 8.17.0, whose source says it caused
+    hanging and resource leaks); with 8.16.0 a connection closed or timed out during a lookup meets that code, as
+    `http_get`'s cancel does. 8.16.0 was not run, and it is not refused.
+  - Settle: the unit tests run with MSVC under Wine and on Windows with the switch on, and a plugin's `wss://`
+    connection on Windows against a real service; then the switch's default goes on. For 8.16.0: a run of the tests
+    and of a close during a slow name lookup with that libcurl. For the minimum: a run of the tests with libcurl
+    8.14.0.
 
 ## Updates
 

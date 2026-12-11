@@ -479,6 +479,8 @@ add_library(hailstone_engine STATIC
   src/platform/folder_dialog.cpp
   src/platform/open_folder_dialog.cpp
   src/platform/http_get.cpp
+  src/platform/curl_dl.cpp
+  src/platform/websocket.cpp
   src/platform/credentials.cpp
   src/platform/child_processes.cpp
   src/platform/helper_process.cpp
@@ -902,6 +904,11 @@ set(HAILSTONE_PROJECT_PAGE "https://github.com/projecthailstone/hailstone-client
 option(HAILSTONE_ALLOW_IN_EQ_FOLDER "Allow Hailstone's folder to be a subfolder of the EverQuest folder" OFF)
 set_property(SOURCE src/core/asset_folder_choice.cpp APPEND PROPERTY COMPILE_DEFINITIONS
              HAILSTONE_ALLOW_IN_EQ_FOLDER=$<BOOL:${HAILSTONE_ALLOW_IN_EQ_FOLDER}>)
+# The plugins' WebSocket connections on Windows (platform/websocket.cpp's WinHTTP back end). Compiled always, but off
+# until it has been built and run on Windows with the unit tests (docs/unknowns.md): turn it on only then.
+option(HAILSTONE_WINHTTP_WEBSOCKET "Plugins' WebSocket connections on Windows (WinHTTP back end, untested)" OFF)
+set_property(SOURCE src/platform/websocket.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+             HAILSTONE_WINHTTP_WEBSOCKET=$<BOOL:${HAILSTONE_WINHTTP_WEBSOCKET}>)
 set(HAILSTONE_UPDATE_KEY_DEFAULT "")
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/update-key.pub)
   file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/update-key.pub HAILSTONE_UPDATE_KEY_DEFAULT REGEX "^[0-9a-fA-F]+$" LIMIT_COUNT 1)
@@ -1414,6 +1421,7 @@ if(HAILSTONE_BUILD_TESTS)
     ${HAILSTONE_TRIUNE_LOGIC}
     tests/tcp_socket_test.cpp
     tests/plugin_tcp_test.cpp
+    tests/websocket_test.cpp
     tests/merchant_buy_test.cpp
     tests/npc_interaction_distance_test.cpp
     tests/player_trade_distance_test.cpp
