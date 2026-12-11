@@ -38,6 +38,7 @@
 #include "game/spells.h"
 #include "game/zone_names.h"
 #include "mq/lua_script.h"
+#include "net/addon_message_packets.h"
 #include "net/game_connection.h"
 #include "net/social_packets.h"
 #include "plugin/lua_keep.h"
@@ -916,6 +917,65 @@ int l_send_packet(lua_State* L) {
     return 0;
 }
 
+// ---------------------------------------------------------------- server add-ons
+
+// hailstone.server_message(addon, payload): sends payload (at most 8192 bytes) to the zone's add-on `addon`
+// (net/addon_message_packets.h); true when it went out. A stock EQEmu zone drops it.
+int l_server_message(lua_State* L) {
+    need_cap(L, plugin::kCapNet, "hailstone.server_message");
+    std::size_t name_len = 0, n = 0;
+    const char* name = luaL_checklstring(L, 1, &name_len);
+    const char* data = luaL_optlstring(L, 2, "", &n);
+    if (!net::addon_message_name_ok(std::string_view(name, name_len)))
+        return luaL_error(L, "hailstone.server_message: '%s' is not an add-on's name", name);
+    if (n > net::kAddonPayloadMax)
+        return luaL_error(L, "hailstone.server_message: a message is at most %d bytes", static_cast<int>(net::kAddonPayloadMax));
+    Script& s = Script::of(L);
+    bool sent = false;
+    if (s.host->env.send) {
+        auto p = net::encode(net::AddonMessage{std::string(name, name_len), std::string(data, n)});
+        if (p) {
+            s.host->env.send(plugin::Stream::Zone, *p);
+            sent = true;
+        }
+    }
+    lua_pushboolean(L, sent);
+    return 1;
+}
+
+// hailstone.on_server_message(addon, fn): fn(payload, addon) for each message the zone's add-on `addon` sends this
+// client. The registration counts as a packet hook and stays until the script ends.
+int l_on_server_message(lua_State* L) {
+    need_cap(L, plugin::kCapNet, "hailstone.on_server_message");
+    std::size_t name_len = 0;
+    const char* name = luaL_checklstring(L, 1, &name_len);
+    if (!net::addon_message_name_ok(std::string_view(name, name_len)))
+        return luaL_error(L, "hailstone.on_server_message: '%s' is not an add-on's name", name);
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+    Script& s = Script::of(L);
+    if (!s.host->env.hooks) return 0;
+    if (s.packet_hooks >= kMaxPacketHooks)
+        return luaL_error(L, "hailstone.on_server_message: a script has at most %d packet hooks", static_cast<int>(kMaxPacketHooks));
+    lua_pushvalue(L, 2);
+    const int ref = luaL_ref(L, LUA_REGISTRYINDEX);
+    ++s.packet_hooks;
+    Script* sp = &s;
+    s.host->env.hooks->on_packet(s.owner, plugin::Stream::Zone, plugin::Direction::In, net::kOpHailstoneAddonMessage,
+                                 [sp, ref, addon = std::string(name, name_len)](net::AppPacket& p) {
+                                     if (!usable(*sp) || !(sp->caps & plugin::kCapNet)) return plugin::Flow::Continue;
+                                     const auto m = net::decode_addon_message(p);
+                                     if (!m || m->addon != addon) return plugin::Flow::Continue;
+                                     lua_State* l = sp->L;
+                                     lua_rawgeti(l, LUA_REGISTRYINDEX, ref);
+                                     lua_pushlstring(l, m->payload.data(), m->payload.size());
+                                     lua_pushlstring(l, m->addon.data(), m->addon.size());
+                                     call_script(*sp, 2, 0);
+                                     return plugin::Flow::Continue;
+                                 });
+    s.registered = true;
+    return 0;
+}
+
 // ---------------------------------------------------------------- ui
 
 // A Lua social cannot add to the client's UI: what it adds would call into its state by a name it does not own (its
@@ -1772,6 +1832,8 @@ void register_hailstone(lua_State* L) {
              {"set_vitals", l_set_vitals},
              {"on_packet", l_on_packet},
              {"send_packet", l_send_packet},
+             {"server_message", l_server_message},
+             {"on_server_message", l_on_server_message},
              {"ui_function", l_ui_function},
              {"option", l_option},
              {"menu", l_menu},
