@@ -1085,3 +1085,83 @@ TEST_CASE("OP_Damage: a melee hit with force on the player reaches the movement"
     c.update();
     CHECK(c.take_landing_effects().velocity_change == glm::vec3(0.0f));
 }
+
+TEST_CASE("OP_Damage: a mounted player is not pushed") {
+    mq_test::World w("hailstone_melee_push_mounted_test");
+    auto& c = *w.conn;
+    net::GameConnectionTestAccess::world(c).spawns.at(1).mount_id = 13;
+    c.take_landing_effects();
+    net::CombatDamage d;
+    d.target = 1;
+    d.source = 11;
+    d.type = 1;
+    d.damage = 5;
+    d.force = 0.5f;
+    c.receive_zone_packet_for_test(net::encode(d));
+    c.update();
+    CHECK(c.take_landing_effects().velocity_change == glm::vec3(0.0f));
+}
+
+TEST_CASE("IWasHit: a landed melee hit on the player ends hiding, sneaking and invisibility quietly") {
+    test::Rig rig;
+    REQUIRE(rig.to_zone());
+    auto& c = rig.conn;
+    auto spells = std::make_shared<game::SpellTable>();
+    REQUIRE(spells->parse(mq_test::spell_line({{0, "4200"}, {1, "Test Invisibility"}, {17, "10"}, {20, "1"}, {83, "1"},
+                                               {86, "12"}}) + "\n" +
+                          mq_test::spell_line({{0, "4201"}, {1, "Test Shroud"}, {17, "10"}, {20, "1"}, {83, "1"},
+                                               {86, "315"}}) + "\n" +
+                          mq_test::spell_line({{0, "4202"}, {1, "Test Ward"}, {17, "10"}, {20, "1"}, {83, "1"},
+                                               {86, "40"}})) == 3);
+    c.set_spell_table_for_test(spells);
+    auto& st = net::GameConnectionTestAccess::spells(c);
+    st.buffs[0].spell = 4200;
+    st.buffs[0].tics = 10;
+    st.buffs[1].spell = 4202;
+    st.buffs[1].tics = 10;
+    st.buffs[2].spell = 4201;
+    st.buffs[2].tics = 10;
+    c.note_hide_state(true, true);
+    REQUIRE(c.invisible());
+    c.take_visibility_cleared();
+
+    const auto me = static_cast<std::uint16_t>(c.world().player_id);
+    net::CombatDamage d;
+    d.target = me;
+    d.source = 0;
+    d.type = 1;
+    // A miss, a spell and a hit on another change nothing.
+    d.damage = 0;
+    c.receive_zone_packet_for_test(net::encode(d));
+    net::CombatDamage spell = d;
+    spell.type = 231;
+    spell.damage = 5;
+    c.receive_zone_packet_for_test(net::encode(spell));
+    net::CombatDamage other = d;
+    other.target = static_cast<std::uint16_t>(me + 1);
+    other.damage = 5;
+    c.receive_zone_packet_for_test(net::encode(other));
+    CHECK(c.invisible());
+    CHECK(c.sneaking());
+    CHECK(st.buffs[0].spell == 4200);
+
+    const int buffs = test::MockEqServer::count(rig.server.zone_log, Op::Buff);
+    const int appearances = test::MockEqServer::count(rig.server.zone_log, Op::SpawnAppearance);
+    const int hides = test::MockEqServer::count(rig.server.zone_log, Op::Hide);
+    d.damage = 5;
+    c.receive_zone_packet_for_test(net::encode(d));
+    CHECK_FALSE(c.invisible());
+    CHECK_FALSE(c.sneaking());
+    auto cleared = c.take_visibility_cleared();
+    CHECK(cleared.hide);
+    CHECK(cleared.sneak);
+    CHECK(st.buffs[0].empty());
+    CHECK(st.buffs[1].spell == 4202); // not an invisibility
+    CHECK(st.buffs[2].empty());
+    // Each removal tells the server; no appearance and no OP_Hide.
+    REQUIRE(rig.until([&] { return test::MockEqServer::count(rig.server.zone_log, Op::Buff) == buffs + 2; }));
+    rig.run_for(std::chrono::milliseconds(50));
+    CHECK(test::MockEqServer::count(rig.server.zone_log, Op::Buff) == buffs + 2);
+    CHECK(test::MockEqServer::count(rig.server.zone_log, Op::SpawnAppearance) == appearances);
+    CHECK(test::MockEqServer::count(rig.server.zone_log, Op::Hide) == hides);
+}

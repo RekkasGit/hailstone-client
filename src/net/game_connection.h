@@ -3565,6 +3565,8 @@ private:
     // CEverQuest::ReportSuccessfulHit @0x52ee40 for a hit (OP_Damage, or the player's own environmental damage):
     // its chat line, sounds and the target's animation.
     void report_successful_hit(const CombatDamage& d, bool reported);
+    // PlayerZoneClient::IWasHit's melee half on the local player: hiding, sneaking and invisibility end quietly.
+    void melee_hit_ends_hiding();
     void update_doors();
     bool switch_in_reach(const game::Door& door, const game::Spawn* eye, float actor_radius,
                          std::optional<glm::vec3> hit) const;
