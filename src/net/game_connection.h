@@ -677,8 +677,8 @@ public:
     // (game/sound_rules.h container_sound). The windows and the bag keys call it; nothing is sent.
     // `in_bank`: the bag sits in a bank slot (Hailstone: its opening has its own volume).
     void container_sound(std::uint32_t bag_type, bool open, bool in_bank = false);
-    // What spells landing on the player changed that the movement owns
-    // (EQ_Character::HitBySpell, game/hit_landing.h): taken once a frame.
+    // What spells landing on the player (EQ_Character::HitBySpell, game/hit_landing.h) and melee hits on it
+    // (PlayerZoneClient::IWasHit, game/combat.h melee_push) changed that the movement owns: taken once a frame.
     struct LandingEffects {
         glm::vec3 velocity_change{0.0f}; // units per tick, world axes
         std::optional<float> heading;    // EQ heading units
