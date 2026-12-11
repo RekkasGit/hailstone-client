@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <array>
 #include <cstddef>
@@ -23,10 +24,12 @@
 #include <utility>
 
 #include "platform/shared_library.h"
+#include "platform/websocket.h"
 
 #include "core/ascii_case.h"
 #include "core/atomic_file.h"
 #include "core/binary_measurement.h"
+#include "core/build_info.h"
 #include "core/frame_sections.h"
 #include "core/ui_revision.h"
 #include "core/log.h"
@@ -374,6 +377,13 @@ struct Loaded {
     };
     std::vector<std::unique_ptr<Tcp>> tcp;
     std::int32_t next_tcp = 1;
+    // Its WebSocket connections (ws_open ...), closed with it.
+    struct Ws {
+        std::int32_t id = 0;
+        std::unique_ptr<platform::WebSocket> conn;
+    };
+    std::vector<Ws> ws;
+    std::int32_t next_ws = 1;
 
     static Loaded& of(void* h) { return *static_cast<Loaded*>(h); }
     bool can(std::uint32_t cap) const { return (caps & cap) == cap; }
@@ -3189,6 +3199,96 @@ int h_tcp_error(void* h, std::int32_t handle, char* out, std::size_t size) {
     return copy_out(t->conn->error(), out, size);
 }
 
+// ---- the plugin's WebSocket connections (HAILSTONE_CAP_NET; platform/websocket.h runs each on a thread of its own)
+
+// What arrived and the plugin has not taken, per connection: at it the connection stops reading (backpressure).
+constexpr std::size_t kWsRecvBufferMax = std::size_t{4} << 20;
+constexpr std::chrono::milliseconds kWsConnectTimeout{10000};   // TCP connect, with the name's lookup
+constexpr std::chrono::milliseconds kWsHandshakeTimeout{20000}; // connect, TLS and the upgrade together
+// How long the client's exit waits for connection threads still ending (a closed one ends at once, also while it
+// connects, unless a blocking name lookup holds it); past it the exit goes on without them.
+constexpr std::chrono::milliseconds kWsExitWait{1500};
+
+// As find_tcp: none once 'net' is gone.
+Loaded::Ws* find_ws(Loaded& l, std::int32_t handle) {
+    if (!l.can(kCapNet)) {
+        l.ws.clear();
+        return nullptr;
+    }
+    for (auto& w : l.ws)
+        if (w.id == handle) return &w;
+    return nullptr;
+}
+
+std::int32_t h_ws_open(void* h, const char* url) {
+    Loaded& l = Loaded::of(h);
+    if (!l.can(kCapNet)) {
+        l.denied("ws_open", kCapNet);
+        return 0;
+    }
+    if (!url || !*url) return 0;
+    // The log names the host and port only: a query may carry the plugin's token.
+    const auto parts = platform::parse_websocket_url(url);
+    const std::string where = parts ? std::format("{}://{}:{}", parts->secure ? "wss" : "ws", parts->host, parts->port)
+                                    : std::string("an address that is not ws:// or wss://");
+    if (l.ws.size() >= HAILSTONE_WS_MAX) {
+        log::warn("plugin {}: websocket to {}: already {} open", l.name, where, HAILSTONE_WS_MAX);
+        return 0;
+    }
+    platform::WebSocketOptions options;
+    options.user_agent = std::string("Hailstone/") + release_version();
+    options.connect_timeout = kWsConnectTimeout;
+    options.handshake_timeout = kWsHandshakeTimeout;
+    options.send_buffer_max = HAILSTONE_WS_SEND_MAX;
+    options.recv_buffer_max = kWsRecvBufferMax;
+    std::string error;
+    auto conn = platform::WebSocket::open(url, options, error);
+    if (!conn) {
+        log::warn("plugin {}: websocket to {}: {}", l.name, where, error);
+        return 0;
+    }
+    log::info("plugin {}: websocket to {}", l.name, where);
+    l.ws.push_back({l.next_ws++, std::move(conn)});
+    return l.ws.back().id;
+}
+
+std::int32_t h_ws_state(void* h, std::int32_t handle) {
+    Loaded::Ws* w = find_ws(Loaded::of(h), handle);
+    if (!w) return -1;
+    switch (w->conn->state()) {
+    case platform::WebSocket::State::Open: return 1;
+    case platform::WebSocket::State::Connecting: return 0;
+    default: return -1;
+    }
+}
+
+std::int64_t h_ws_send(void* h, std::int32_t handle, const void* data, std::size_t size) {
+    Loaded::Ws* w = find_ws(Loaded::of(h), handle);
+    if (!w) return -1;
+    // No bytes, no message: a null pointer sends nothing (as tcp_send). A size of 0 with a pointer is an empty message.
+    if (!data) return w->conn->state() == platform::WebSocket::State::Closed ? -1 : 0;
+    if (!w->conn->send(std::span<const std::byte>(static_cast<const std::byte*>(data), size))) return -1;
+    return static_cast<std::int64_t>(size);
+}
+
+std::int64_t h_ws_recv(void* h, std::int32_t handle, void* out, std::size_t size) {
+    Loaded::Ws* w = find_ws(Loaded::of(h), handle);
+    if (!w) return -1;
+    const auto n = w->conn->recv(std::span<std::byte>(static_cast<std::byte*>(out), out ? size : 0));
+    return n ? static_cast<std::int64_t>(*n) : -1;
+}
+
+void h_ws_close(void* h, std::int32_t handle) {
+    Loaded& l = Loaded::of(h);
+    std::erase_if(l.ws, [handle](const Loaded::Ws& w) { return w.id == handle; });
+}
+
+int h_ws_error(void* h, std::int32_t handle, char* out, std::size_t size) {
+    Loaded::Ws* w = find_ws(Loaded::of(h), handle);
+    if (!w) return -1;
+    return copy_out(w->conn->error(), out, size);
+}
+
 float h_max_camera_distance(void* h) {
     Loaded& l = Loaded::of(h);
     return l.host->env.max_camera_distance ? l.host->env.max_camera_distance() : 0.0f;
@@ -3513,6 +3613,10 @@ NativePlugins::NativePlugins(NativeEnv env) : impl_(std::make_unique<Impl>()) {
 
 NativePlugins::~NativePlugins() {
     unload_all();
+    // The unloads closed every WebSocket connection; their threads end on their own. Wait a bounded time, so none is
+    // inside the system's TLS library while the process tears it down at exit.
+    if (platform::websocket_workers() && !platform::websocket_wait_stopped(kWsExitWait))
+        log::warn("plugins: {} websocket connection(s) still ending at exit", platform::websocket_workers());
     if (impl_->env.hooks) impl_->env.hooks->remove(impl_->owner);
 }
 
@@ -3994,6 +4098,12 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
     p.table.get_map_policy = main_only<h_get_map_policy>;
     p.table.set_class_name = main_only<h_set_class_name>;
     p.table.register_class = main_only<h_register_class>;
+    p.table.ws_open = main_only<h_ws_open>;
+    p.table.ws_state = main_only<h_ws_state>;
+    p.table.ws_send = main_only<h_ws_send>;
+    p.table.ws_recv = main_only<h_ws_recv>;
+    p.table.ws_close = main_only<h_ws_close>;
+    p.table.ws_error = main_only<h_ws_error>;
     p.table.nameplate_register = main_only<h_nameplate_register>;
     p.table.nameplate_unregister = main_only<h_nameplate_unregister>;
     p.table.nameplate_submit = main_only<h_nameplate_submit>;
@@ -4240,8 +4350,11 @@ void NativePlugins::policy_changed(const std::vector<std::string>& autoload, boo
         // No longer allowed windows: its Lua windows, functions, options and menu entries go.
         if (!l->can(kCapUi) && m.env.ui) m.env.ui->remove(l->name);
         else if (!l->can(kCapExtend) && m.env.ui) m.env.ui->remove_contributions(l->name);
-        // No longer allowed its own connections: they close (tcp_state -1 from now on).
-        if (!l->can(kCapNet)) l->tcp.clear();
+        // No longer allowed its own connections: they close (tcp_state and ws_state -1 from now on).
+        if (!l->can(kCapNet)) {
+            l->tcp.clear();
+            l->ws.clear();
+        }
     }
     for (const auto& n : drop) {
         m.say("[Plugin] " + n + ": it may not run here", zone_policy, notice_subject(n), true);
