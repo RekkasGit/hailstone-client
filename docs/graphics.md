@@ -2672,6 +2672,8 @@ rendering rule.
 - Walls, objects, doors and characters can occlude a name; a pole or wall edge hides only the covered pixels.
 - **Target Name Through Walls** (`display.target_plate_through_walls`, off by default) allows the target's name to
   show through geometry.
+- **Show plates through walls** in the Nameplate Manager's shared Visibility settings lets all custom plates
+  drawn by the Manager show through scene geometry, including closed doors.
 - Hidden pixels are dropped. The viewer's `--plate-test-ghost A` can still draw the test names behind the scene with
   an alpha A.
 
