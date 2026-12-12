@@ -234,12 +234,13 @@ TEST_CASE("M2: a version 264 model and its skin read back") {
     CHECK(m->materials[1].blend == 2);
     CHECK(m->texture_lookup == std::vector<std::uint16_t>{0, 1});
 
-    // A section's starts take the "level" as their high 16 bits.
+    // A section's index start takes the "level" as its high 16 bits; its vertex start does not (a skin's vertices
+    // are counted in 16 bits: a retail skin's level-1 sections start their vertices where the last left off).
     const auto skin = read_m2_skin(make_skin({0}, {0, 0, 0}, {{7, 2, 5, 1, 9, 3}}, {batch(0, 1, 0, 2)}), &why);
     REQUIRE_MESSAGE(skin, why);
     REQUIRE(skin->sections.size() == 1);
     CHECK(skin->sections[0].id == 7);
-    CHECK(skin->sections[0].first_vertex == (2u << 16) + 5u);
+    CHECK(skin->sections[0].first_vertex == 5u);
     CHECK(skin->sections[0].first_index == (2u << 16) + 9u);
     CHECK(skin->sections[0].index_count == 3);
     REQUIRE(skin->batches.size() == 1);
