@@ -1439,6 +1439,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/gamepad_quests_test.cpp
     tests/gamepad_xt_hotbar_test.cpp
     tests/gamepad_guild_misc_test.cpp
+    tests/gamepad_boxset_atlas_test.cpp
     tests/gamepad_markets_test.cpp
     tests/aa_columns_ui_test.cpp
     tests/ui_pack_stale_state_test.cpp

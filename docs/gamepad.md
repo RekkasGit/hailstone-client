@@ -166,13 +166,23 @@ The Gamepad UI draws its own pre-game screens (`ui/gamepad/login.lua`, `serverse
   A first start opens on Setup's three steps (game files, server, account). An error that has a fix (no server
   answered, a refused password) shows its button under the status.
 - **Box set** (More options): the Set field picks a set from a list, which also makes a new set (named on the keys),
-  renames, copies or deletes (asked first) the picked one; its accounts show four a page with Previous and Next (a
-  toggle turns each on or off; its Plays field picks what it plays and ends with Move up, Move to the top, Move down
-  and Take out of the set). Add an account offers the saved accounts not in the set (all at once first), beside New
-  account. Start spacing (Wait until ready or a delay), Background (the frame rate of a window without the focus),
-  "Start again after a crash", "This window plays too", the accounts still missing a saved password, and Play. While a
-  set plays, its windows' states show on the Launch page and in the System page's Box Set row in the world. Copying
-  settings, tags, import / export and one password for several accounts are Modern's.
+  renames, copies, exports or deletes (asked first) the picked one, and imports one. Export and import go through the
+  clipboard as Modern's do (the set's text, no passwords); an import of something else says so under the set. Its
+  accounts show four a page with Previous and Next (a toggle turns each on or off, its note the tag and Minimized;
+  its Plays field picks what it plays, then Tag (on the keys), Start minimized, Move up, Move to the top, Move down
+  and Take out of the set). A row of four: Add an account (the saved accounts not in the set, all at once first), New
+  account, Several at once and Copy settings. Start spacing (Wait until ready or a delay), Background (the frame rate
+  of a window without the focus), "Start again after a crash", "This window plays too", and, while accounts in the
+  set have no saved password, one field that saves one password (typed on the keys) for all of them in the system
+  keyring (Modern's Save for N). Play. While a set plays, its windows' states show on the Launch page and in the
+  System page's Box Set row in the world.
+  - **Several at once** (Modern's selection): Pick picks every entry, none or those with a tag; each entry is also a
+    toggle (five a page). The picked ones get Play, Leave out, Minimized, Not minimized, Tag (on the keys) or Take out
+    (asked first). The pick stays for Copy settings.
+  - **Copy settings** (Modern's tab): From picks the character whose settings are copied; To is every other
+    character, those with a tag, or those picked on Several at once; seven toggles pick the parts (Window and frame
+    rate is on and greyed while Client settings and keys is on). Those playing now or with no character are left out
+    (counted). Copy (or Start) asks first; Undo the last copy shows once a copy left a backup. B goes back.
 - **Server select**: A plays the focused world, Y marks it a favourite (or unmarks it), B goes back.
 - **Character select**: the focused character is the one the scene shows. A or Start enters the world, X creates,
   Y deletes (asked first), B goes back.
@@ -273,8 +283,18 @@ pack, and B to dismiss the dropdown.
 Reopening the map keeps its zoom and centre until zoning or logging out. A row under the map (D-pad down) has Mark
 the centre and Markers (your own markers, per zone, as Modern's: centre on one, a find path to it, rename, remove),
 Exits (your zone's exits on the map, `hs.ZoneExits`), Route (find a zone by name on the keys and follow the fewest
-zone changes to it: a banner names the next zone) and Walk (through the next zone line, `hs.ZoneExitWalk`). The
-atlas' World view is Modern's only.
+zone changes to it: a banner names the next zone), Walk (through the next zone line, `hs.ZoneExitWalk`) and World.
+
+**World** is Modern's World view (`ui/gamepad/lib/atlas.lua`, docs/navigation.md "Zone atlas"): the atlas pages,
+opening on your zone's page. A cross in the middle picks the region or zone under it (or the nearest within a short
+reach), named at the bottom; the page's title is at the top. A stick pans, LB / RB zoom, Y goes to your zone's page
+and X up a page. A on a region opens its page; A on a zone lists Its map and Follow the route here (with how many
+zones away it is), or Stop following the route. Zones the server does not have are dimmed and cannot be picked. B
+goes back to the zone's map. The row under it: Zone map, Find a zone (its name on the keys, then the atlas turned to
+it), Up, Your zone and Stop route. Its map shows that zone in the map (`hs.ShowZoneMap`) with a banner, without your
+markers, exits or find path; Y goes back to your own. While the window is closed the minimap shows your own zone,
+and reopening shows the browsed map again, as Modern's. The view is kept in `map.view` (`ui/settings/gamepad.txt`).
+Modern's zone finder list beside the atlas is Find a zone's list here.
 
 Both draw the map window's map (same files, layers, height filter and Auto Z) with dark line colours lightened.
 Neither shows other players or NPCs, as the game's map does not.

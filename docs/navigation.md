@@ -655,7 +655,8 @@ The map window's **World** view draws the game folder's atlas pages (`Atlas\<ski
     walk goes through rather than stopping at it ("Zone lines on the way" above). It needs the 'move' permission.
   - Your zone's exits are marked on its map (the next one stands out); the map's right-click menu hides them.
   - The gamepad pack's map has the route, the exits and the markers under the map (Route finds a zone by name on
-    the on-screen keys; its own `atlas.route` in `ui/settings/gamepad.txt`), but not the World view.
+    the on-screen keys; its own `atlas.route` in `ui/settings/gamepad.txt`), and the World view, driven by the pad
+    (a cross picks a region or zone; docs/gamepad.md "Map").
 
 **Where routes come from.** How zones connect is kept per server in `servers/<profile>/zone_links.txt`
 (`docs/layout.md`), from two sources:
