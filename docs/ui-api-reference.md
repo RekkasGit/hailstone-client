@@ -450,7 +450,7 @@ called it, by priority and registration order.
 | `API.plugins.Get` | `p = hs.Plugin(name)   -- name: a bare name or an owner tag; nil for none, and from a plugin's code for another's` | `hs.Plugin` · [source](../src/app/lua_ui_plugins.cpp) | none (outer gate) | closed |
 | `API.plugins.Menu` | `hs.PluginMenu(): {plugin, owner, label, command} each; a plugin's code sees its own entries alone, numbered as`<br>`hs.PluginMenuClick takes them.` | `hs.PluginMenu` · [source](../src/app/lua_ui_plugins.cpp) | none (outer gate) | closed |
 | `API.plugins.MenuClick` | `hs.PluginMenuClick(i): runs entry i of hs.PluginMenu() (the caller's own list) as its owner (run_plugin_menu).` | `hs.PluginMenuClick` · [source](../src/app/lua_ui_plugins.cpp) | none (outer gate) | closed |
-| `API.plugins.Options` | `hs.PluginOptions(): {plugin, owner (its tag: plugin::UiBridge::owner_tag), name, label, min, max, value} each` | `hs.PluginOptions` · [source](../src/app/lua_ui_plugins.cpp) | none (outer gate) | closed |
+| `API.plugins.Options` | `hs.PluginOptions(): {plugin, owner, name, label, section, min, max, value} each` | `hs.PluginOptions` · [source](../src/app/lua_ui_plugins.cpp) | none (outer gate) | closed |
 | `API.plugins.SetOption` | ``hs.SetPluginOption(plugin, name, value)   -- plugin: a name or an owner tag (an option's `owner`)`` | `hs.SetPluginOption` · [source](../src/app/lua_ui_plugins.cpp) | none (outer gate) | closed |
 
 ## pregame

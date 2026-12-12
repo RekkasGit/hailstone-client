@@ -1464,20 +1464,28 @@ void h_out_end(void*, HailstoneOut* o) {
     if (o && !o->open.empty()) o->open.pop_back();
 }
 
-int h_add_option(void* h, const char* name, const char* label, int min, int max, HailstoneOptionGetFn get,
-                 HailstoneOptionSetFn set, void* user) {
+int h_add_option_in_section(void* h, const char* section, const char* name, const char* label, int min, int max,
+                            HailstoneOptionGetFn get, HailstoneOptionSetFn set, void* user) {
     Loaded& l = Loaded::of(h);
     if (!name || !*name || !get || !set || !l.host->env.ui || !may_ui(l, "add_option")) return 0;
+    const auto section_label = UiBridge::option_section_from_sdk(section);
+    if (!section_label) return 0;
     Loaded* lp = &l;
     UiBridge::Option o;
     o.plugin = l.name;
     o.name = name;
     o.label = label && *label ? label : name;
+    o.section = *section_label;
     o.min = min;
     o.max = std::max(min, max);
     o.get = [lp, get, user] { return guarded(*lp, "an option", [&] { return get(user); }); };
     o.set = [lp, set, user](int v) { guarded(*lp, "an option", [&] { set(user, v); }); };
     return l.host->env.ui->add_option(std::move(o)) ? 1 : 0;
+}
+
+int h_add_option(void* h, const char* name, const char* label, int min, int max, HailstoneOptionGetFn get,
+                 HailstoneOptionSetFn set, void* user) {
+    return h_add_option_in_section(h, nullptr, name, label, min, max, get, set, user);
 }
 
 int h_add_menu(void* h, const char* label, const char* command) {
@@ -4131,6 +4139,7 @@ bool NativePlugins::load_file(std::string_view name_in, std::string* why, Asker 
     p.table.addon_version = main_only<h_addon_version>;
     p.table.hosted_addon_status = main_only_or<h_hosted_addon_status, -1>; // off the thread "bad call", not "by hand"
     p.table.hosted_addon_running = main_only<h_hosted_addon_running>;
+    p.table.add_option_in_section = main_only<h_add_option_in_section>;
     Hooks& hooks = *m.env.hooks;
     Loaded* lp = &p;
     // Each callback runs with the plugin's capabilities and counts as the plugin being busy (no unloading under it).

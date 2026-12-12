@@ -477,8 +477,8 @@ when a rule holds now, the out-of-range cue, and the keys bound to the bar's twe
 (`hs.UI.hotbars.Bindings("read")`; Options > Controls or Modern's manager change them).
 
 **Options > Chat Filters and Chat Colors**: what the chat shows of each kind of message (left / right picks the next
-setting) and the chat's user colours (A opens the colour picker on one; the last row restores the defaults), as
-Modern's Options > Chat and Colors.
+setting) and the chat's user colours (A opens the colour picker on one; the last row restores the defaults).
+Modern presents these under **Options > Chat & Social**.
 
 **Options > Game, Display, Interface, Audio and Advanced** also carry the rest of Modern's Options rows, as pad rows
 (left / right steps, A changes or presses): on Game, the original's General page's other switches (trading, raid
@@ -494,10 +494,13 @@ shows the folder picker on the login screen. Interface also has the window fade 
 fades" below).
 
 **Options > Controls**: the mouse's settings (invert Y, wheel zoom, mouse look, look spring, turn zoom, right-handed,
-sensitivity), then the key bindings (the window's `OKP_*` children, as Modern's Controls tab): the Show filter, Default
+sensitivity), then the key bindings (the window's `OKP_*` children, as in Modern): the Show filter, Default
 Keys (the game's question first), and a row per command with its key and alternate key (red: bound to another
 command too). A on a command waits for the keyboard's next key for it, X for its alternate (Escape clears it);
 closing the window stops the wait. Only the rows in view are read.
+
+**Options > Addons**: each editable row shows its add-on and its section. Settings registered without a section
+appear under **General**. Use A or left/right to change the selected row.
 
 **Login > Account > Saved accounts**: the last entry, Forget an account, lists the saved accounts; the one picked is
 forgotten after a question (`LoginDo("forget")`: its saved password leaves the keyring, and it leaves every box set).

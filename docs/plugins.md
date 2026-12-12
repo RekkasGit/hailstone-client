@@ -711,7 +711,7 @@ compiled plugin does. Each part needs the same capability as in a compiled plugi
 | `register_class(class_id, name, short_name, like)` | a new player class (17-19) whose rules are stock class `like`'s (1-16); see "New classes" below (`extend`) |
 | `on_packet(stream, direction, opcode, fn)` | `fn(opcode, data)` for each such packet (`'world'` / `'zone'`, `'in'` / `'out'`, opcode 0 all): `true` drops it, a string replaces its data. At most 256 a script (each call adds one until the script ends; an error past them). Use `string.pack` / `string.unpack` for layouts (`packets`) |
 | `send_packet(stream, opcode, data)` | a packet to the server (`packets`) |
-| `ui_function(name, fn)`, `option{name, label, min, max, get, set}`, `menu(label, command)` | for its windows, as a compiled plugin's (`ui`); `hs.UI.plugins.Get("<script name>")`. A Lua social cannot call them (an error) |
+| `ui_function(name, fn)`, `option{name, label, section, min, max, get, set}`, `menu(label, command)` | for its windows, as a compiled plugin's (`ui`); `hs.UI.plugins.Get("<script name>")`. A Lua social cannot call them (an error) |
 | `player()`, `spawn(id)`, `spawns()`, `spell(id)`, `item(slot [, sub])`, `buff(i)`, `xtarget(i)`, `raid()`, `eqstr(id, ...)`, `zone_name(id)`, `server()` | the game state as tables (`read`); see "Game state tables", "The raid roster" and "Item fields" below |
 | `spell(id)` display fields | raw spell data: `range`, `ae_range`, `push_back`, `duration_formula`, `duration_cap` (ticks), `spell_type`, `resist`, `resist_adj`, `spell_icon`, `category`, `subcategory`, `cast_on_you`, `cast_on_other`, `wear_off`, and `effects` (12 1-based entries with `effect`, `base`, `base2`, `max`, `formula`). Loaded record values, not computed descriptions |
 | `hs.DisplaySpellId(n)`, `hs.DisplayItemData(n)` | see "Display instances" below |
@@ -2302,9 +2302,10 @@ Values cross both ways as plain data:
 
 It can also add:
 
-- **options**: `add_option(name, label, min, max, get, set, user)`. A switch when max is 1, else a slider. The packs'
-  Options windows list them under the plugin's name (Modern: a Plugins tab; Gamepad: a Plugins page;
-  `hs.PluginOptions`, `hs.SetPluginOption`); the plugin keeps the value.
+- **options**: `add_option(name, label, min, max, get, set, user)` or
+  `add_option_in_section(section, name, label, min, max, get, set, user)`. Both packs list them under the add-on's
+  name and section in **Options > Addons**. A range of 0 to 1 draws a switch. Other ranges use an integer slider
+  in Modern and left/right steps in Gamepad. The add-on keeps the value.
 - **menu entries**: `add_menu(label, command)`. The EQ menu (a Plugins submenu) and the gamepad pack's More page list
   them (`hs.PluginMenu`, `hs.PluginMenuClick`). Choosing one runs the command with the plugin's capabilities, even
   though the player chose it: one that needs more than the plugin may do is refused.
@@ -2312,10 +2313,50 @@ It can also add:
 Limits per owner (a compiled plugin or a script): 256 UI functions, 64 options and 32 menu entries
 (`UiBridge::kMaxFunctions`, `kMaxOptions`, `kMaxMenuEntries`).
 
-- Past them `add_ui_function`, `add_option` and `add_menu` return 0, and the `hailstone` module's `ui_function`,
+- Past them `add_ui_function`, `add_option`, `add_option_in_section` and `add_menu` return 0, and the `hailstone` module's `ui_function`,
   `option` and `menu` raise an error.
 - A function or option of a name the owner already has replaces it, and a menu entry of a label it already has
   changes that entry's command, without counting twice: a plugin that adds its entry at each load or zone keeps one.
+
+#### Sections in Addons
+
+Choose a section for each option that belongs to a named group, such as Display or Notifications. Sections belong to
+their registering add-on. Omit the section or pass an empty string to use **General**. A named section must contain
+nonblank text, use at most 128 UTF-8 bytes and contain no control characters. Invalid native registrations return 0
+and invalid Lua registrations raise an error. An earlier registration with the same name remains usable.
+
+A Lua add-on with the `ui` capability can register a switch:
+
+```lua
+local hs = require("hailstone")
+local showMarkers = true
+hs.option{
+    name = "show_markers",
+    label = "Show markers",
+    section = "Display",
+    min = 0,
+    max = 1,
+    get = function() return showMarkers end,
+    set = function(value) showMarkers = value ~= 0 end,
+}
+```
+
+For a compiled add-on, `add_option_in_section` is an optional entry appended to ABI 4. Check the host table before
+calling it. The original `add_option` places the option in General and works on hosts that predate sections.
+
+```c
+if (HAILSTONE_HOST_HAS(host, add_option_in_section)) {
+    host->add_option_in_section(host->host, "Display", "show_markers", "Show markers",
+                                0, 1, get_show_markers, set_show_markers, user);
+} else {
+    host->add_option(host->host, "show_markers", "Show markers",
+                     0, 1, get_show_markers, set_show_markers, user);
+}
+```
+
+`hs.UI.plugins.Options()` includes the registered `section` string, which is empty for General when omitted at
+registration. The same owner and name identify the option when its label or section changes. Use those two fields to
+write it through `hs.UI.plugins.SetOption(owner, name, value)`.
 
 #### Owners
 
@@ -2584,7 +2625,8 @@ the game.
 - Servers do not send providers. An opted-in add-on policy can require, allow or block one by repository, checked at
   the character's entry ("Opt-in add-on policies" below).
 - The player installs it with the add-on manager (kind `upscaler`, docs/addons.md "Upscalers") and picks it under
-  Options, Graphics, Upscaler (`display.upscaler = <name>`). It loads at the next start.
+  Options > Graphics & Display > Advanced rendering > Upscaler in Modern (`display.upscaler = <name>`).
+  It loads at the next start.
 - docs/graphics.md "Upscaler providers" covers the client's side.
 
 **Licence.** `sdk/hailstone_upscaler.h` is MIT. NOTICE.md's plugin and add-on exception covers a provider that talks
@@ -2802,7 +2844,7 @@ solid_ladders = on        ; the player's movement meets a ladder as one solid sl
                           ; small race slips between them and any race can stick partway up
 
 [qol]
-npc_level = on            ; the QoL tab's features (docs/dev-ui.md "QoL tab"), each on by default. Off: the feature
+npc_level = on            ; the QoL options (docs/dev-ui.md "QoL tab"), each on by default. Off: the feature
 npc_class = on            ; stops on this server, its row says so, and the player's choice stays for other servers.
 spell_slot_details = on   ; map_npcs holds the NPC map filter (and NPCConColor), map_target_line TargetLine;
 buff_slot_details = on    ; map_shift_nav also needs /nav allowed by [commands]
@@ -2837,7 +2879,7 @@ advisory: a modified client can ignore `hailstone.cfg`.
 
 #### QoL features
 
-`[qol]` turns off the features of the players' QoL options tab (docs/dev-ui.md "QoL tab") on this server. Each key is
+`[qol]` turns off the players' QoL options (docs/dev-ui.md "QoL tab") on this server. Each key is
 on unless set off; a server without the section, or without `hailstone.cfg`, leaves them all on. Off, the feature
 stops, the player's row reads "Off on this server", and their own choice is kept for other servers, as Fast Camp's
 rule does. `map_npcs` and `map_target_line` hold `/mapfilter`'s NPC and TargetLine options off the same way a
@@ -3034,7 +3076,8 @@ players out of the world. Use the versioned form only once your players run a cl
     stopped, paused or unloaded on that server.
   - A required compiled plugin still needs the player's approval of its bytes ("The server's compiled plugins ask
     first").
-  - A required upscaler must be the one picked under Options, Graphics, Upscaler and loaded (it loads only at start).
+  - A required upscaler must be selected in Options and loaded. Find Upscaler in Modern under **Graphics & Display →
+    Advanced rendering**. It loads at the next start.
   - A required tool is met by its intact installation; the client neither starts it nor can tell whether it runs.
 - **The server's own files** (its `scripts/` and `plugins/`, listed by hash at the zone-in) are not add-ons; the
   policy never refuses them. The server decides by sending them or not.
