@@ -762,6 +762,12 @@ textures/<pack>/m2/race-images/
   scale: 1.00, 4.00
   skins: 588767, 588769, 588768
   ```
+- **Names for files named by number.** A CASC install names its models and skins by number (`fileid\1339502.m2`).
+  With `--listfile` (a listfile of numbers and names, such as wow-listfile's `community-listfile.csv`), m2races
+  writes each one's listed name after it, in `race_visuals.txt` (the model's heading and each look's skins), the
+  pictures' comments and `index.html`, whose search finds them: `fileid\1339502.m2
+  (creature/vrykulfemale2/vrykulfemale2.m2)`, `1352638 (vrykulfemale2_1_kvaldiergreen)`. The pack's
+  `make_race_images.py` passes one when a `*listfile*.csv` is beside it or in the pack's folder.
 - **Not drawn in them:** the creature's own particles and ribbons, and EQ's held items.
 
 ## Spell effects

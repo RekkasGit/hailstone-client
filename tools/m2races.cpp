@@ -22,6 +22,8 @@
 // look (a model with its skins and geosets; rows differing only in scale share one, named for the first), and
 // index.html, the pictures by model with a search. The pictures themselves are drawn into race-images/images/ by
 // the client: hailstone --textures <pack> --model-batch OUT_FOLDER/race-images/jobs.txt (the command is printed).
+// With --listfile, the models and skins named by number also carry their listed names in race_visuals.txt and, with
+// --images, in the pictures' comments and index.html (whose search finds them).
 // find: lists the rows of the creature models whose name holds TEXT (any case), folded as above.
 
 #include <algorithm>
@@ -83,7 +85,14 @@ std::string file_part(std::string_view path) {
 
 
 // A row's look: its scale, geosets and skins (their file names without the folder and .blp).
-std::string look_of(const CreatureLook& l) {
+// A listed name with '\\' between folders, as file_part splits it.
+std::string listed_slashes(std::string name) {
+    for (char& c : name)
+        if (c == '/') c = '\\';
+    return name;
+}
+
+std::string look_of(const CreatureLook& l, const ListedNames* names = nullptr) {
     char head[32];
     std::snprintf(head, sizeof head, "scale %.2f", static_cast<double>(l.scale));
     std::string line = head;
@@ -101,6 +110,11 @@ std::string look_of(const CreatureLook& l) {
         std::string name = file_part(s);
         if (lower(name).ends_with(".blp")) name.resize(name.size() - 4);
         skins += (skins.empty() ? "" : ", ") + name;
+        if (const std::string listed = listed_name(names, s); !listed.empty()) {
+            std::string n = file_part(listed_slashes(listed));
+            if (lower(n).ends_with(".blp")) n.resize(n.size() - 4);
+            skins += " (" + n + ")";
+        }
     }
     if (!skins.empty()) line += "  skins " + skins;
     return line;
@@ -108,10 +122,10 @@ std::string look_of(const CreatureLook& l) {
 
 // A model's rows, those of the same look on one line ("creaturedisplay 161, 4210  scale 1.00  skins ..."), the looks
 // in the order of their first row.
-std::vector<std::string> folded_lines(const std::vector<CreatureLook>& looks) {
+std::vector<std::string> folded_lines(const std::vector<CreatureLook>& looks, const ListedNames* names = nullptr) {
     std::vector<std::pair<std::string, std::string>> out; // look, its rows
     for (const CreatureLook& l : looks) {
-        const std::string look = look_of(l);
+        const std::string look = look_of(l, names);
         auto it = std::find_if(out.begin(), out.end(), [&](const auto& o) { return o.first == look; });
         if (it == out.end()) it = out.insert(out.end(), {look, "creaturedisplay "});
         else it->second += ", ";
@@ -463,7 +477,7 @@ std::vector<std::string> sound_notes(const CreatureDbcTables& tables, const std:
 }
 
 // --images: race-images/jobs.txt and index.html, and the empty images/ the client draws into.
-bool write_race_images(const ByModel& by_model, const std::filesystem::path& out_folder) {
+bool write_race_images(const ByModel& by_model, const std::filesystem::path& out_folder, const ListedNames* names) {
     std::vector<CreatureLook> rows;
     for (const auto& [model, looks] : by_model) rows.insert(rows.end(), looks.begin(), looks.end());
     const auto images = race_images(rows);
@@ -484,12 +498,12 @@ bool write_race_images(const ByModel& by_model, const std::filesystem::path& out
         return false;
     };
     const std::filesystem::path jobs = folder / "jobs.txt";
-    if (!write(jobs, write_look_jobs(race_image_jobs(images),
+    if (!write(jobs, write_look_jobs(race_image_jobs(images, names),
                                      {"race-images/jobs.txt: a picture of each creature look, written by m2races --images.",
                                       "Drawn into images/ by: hailstone --textures <pack> --model-batch <this file>",
                                       "(pictures already there are kept; delete one to draw it again).",
                                       "Each line: creaturedisplay, picture, the comment written into it."})) ||
-        !write(folder / "index.html", race_images_index(images)))
+        !write(folder / "index.html", race_images_index(images, names)))
         return false;
     std::size_t drawn = 0;
     for (const RaceImage& image : images)
@@ -571,6 +585,24 @@ int main(int argc, char** argv) {
 
         const auto by_model = creatures(tables);
         const FolderSkins skins = folder_skins(*archives, by_model, listfile);
+        // The listfile's names of the models and skins named by number, for the lists and pictures (none without it).
+        ListedNames listed;
+        if (listfile) {
+            std::set<std::uint32_t> wanted;
+            for (const auto& [model, looks] : by_model)
+                for (const CreatureLook& l : looks) {
+                    if (const auto id = file_id_of(l.model)) wanted.insert(*id);
+                    for (const std::string& skin : l.skins)
+                        if (const auto id = file_id_of(skin)) wanted.insert(*id);
+                }
+            if (!wanted.empty() && !read_listfile(*listfile, [&](std::uint32_t id, std::string_view name) {
+                    if (wanted.count(id)) listed.emplace(id, std::string(name));
+                }))
+                throw std::runtime_error("the listfile " + path_utf8(*listfile) + " does not open");
+            std::printf("%s: names for %zu of the %zu models and skins named by number\n", path_utf8(*listfile).c_str(),
+                        listed.size(), wanted.size());
+        }
+        const ListedNames* const names = listfile ? &listed : nullptr;
         std::string text =
             "# race_visuals.txt: the archive folder's creatures (CreatureDisplayInfo rows), written by m2races.\n"
             "# Each model with the animations it has, then the rows that draw it, those that look the same on one\n"
@@ -579,11 +611,12 @@ int main(int argc, char** argv) {
             "# CreatureDisplayInfoExtra) are left out. Not read by the client; written anew each time.\n";
         std::size_t rows = 0, lines = 0;
         for (const auto& [model, looks] : by_model) {
-            text += "\n# " + model + "\n";
+            const std::string model_name = listed_name(names, model);
+            text += "\n# " + model + (model_name.empty() ? "" : "  (" + model_name + ")") + "\n";
             for (const std::string& note : model_notes(*archives, model, looks, tables.animations(), skins))
                 text += "#   " + note + "\n";
             for (const std::string& note : sound_notes(tables, looks)) text += "#   " + note + "\n";
-            for (const std::string& line : folded_lines(looks)) {
+            for (const std::string& line : folded_lines(looks, names)) {
                 text += line + "\n";
                 ++lines;
             }
@@ -628,7 +661,7 @@ int main(int argc, char** argv) {
                             rewrite_mappings ? "written anew" : "a starting one");
             }
         }
-        if (images && !write_race_images(by_model, out_folder)) return 1;
+        if (images && !write_race_images(by_model, out_folder, names)) return 1;
         return problems.empty() ? 0 : 1;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "m2races: %s\n", e.what());

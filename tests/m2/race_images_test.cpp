@@ -117,3 +117,28 @@ TEST_CASE("race images: the index page shows each picture under its model, escap
         ++sections;
     CHECK(sections == 1);
 }
+
+TEST_CASE("race images: a listfile's names for files named by number, in the comment and the index page") {
+    CreatureLook l = row(86043, "fileid\\1339502.m2", 1.0f, "fileid\\1352638.blp", "fileid\\1339537.blp");
+    const auto images = race_images({l});
+    REQUIRE(images.size() == 1);
+    const ListedNames names{{1339502, "creature/felorc/felorc_male.m2"}, {1352638, "creature/felorc/felorcskin_a.blp"}};
+    CHECK(listed_name(&names, "fileid\\1339502.m2") == "creature/felorc/felorc_male.m2");
+    CHECK(listed_name(&names, "FileID/1352638.blp") == "creature/felorc/felorcskin_a.blp");
+    CHECK(listed_name(&names, "fileid\\999.blp").empty());          // not listed
+    CHECK(listed_name(&names, "Creature\\Wolf\\Wolf.m2").empty()); // named already
+    CHECK(listed_name(nullptr, "fileid\\1339502.m2").empty());
+
+    // The listed name after the number; a skin the listfile lacks stays a number alone.
+    const std::string comment = race_image_comment(images[0], &names);
+    CHECK(comment.find("model: fileid\\1339502.m2 (creature/felorc/felorc_male.m2)\n") != std::string::npos);
+    CHECK(comment.find("skins: 1352638 (felorcskin_a), 1339537\n") != std::string::npos);
+    // Without names, as before.
+    CHECK(race_image_comment(images[0]).find("model: fileid\\1339502.m2\n") != std::string::npos);
+    CHECK(race_image_jobs(images, &names)[0].comment == comment);
+
+    // The index page shows the name and finds it.
+    const std::string page = race_images_index(images, &names);
+    CHECK(page.find("<h2>fileid\\1339502.m2 (creature/felorc/felorc_male.m2)</h2>") != std::string::npos);
+    CHECK(page.find("data-find=\"fileid\\1339502.m2 (creature/felorc/felorc_male.m2) 86043") != std::string::npos);
+}
