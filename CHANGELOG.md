@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Gamepad interface: LB on a memorized spell gem in the spell book puts it on a hot button or a cross hotbar slot, so spells can be cast from the cross hotbar without a mouse.
 - Tracked achievements show up to three unfinished objectives. Use **Show all** in the floating Objectives panel to see the full list with completed steps marked, then **Show fewer** to return to the preview.
 - Modern lighting separates crowded rooms and floors, and keeps nearby spells and lamps lit in crowds of torch carriers.
 - Reduced the work needed to fade overlapping names when many characters stand together.
