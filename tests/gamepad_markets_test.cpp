@@ -326,6 +326,45 @@ stock.lists["TributeMasterWnd.TMW_AvailableBenefitList"] = { rows = {
     CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
 }
 
+TEST_CASE("UI packs (gamepad): the barter buyer's pages sort their lists as the modern pack's columns do") {
+    GamepadFixture f("ui_gamepad_barter_buyer_sort_test");
+    f.run(R"lua(
+stock.shown.BarterWnd = true
+stock.lists["BarterWnd.ItemSearchList"] = { rows = { { "", "Wolf Pelt" }, { "", "Bear Pelt" }, { "", "Cat Tail" } } }
+stock.lists["BarterWnd.InventoryList"] = { rows = { { "", "Ruby", "2" }, { "", "Amber", "1" }, { "", "Pearl", "20" } } }
+stock.lists["BarterWnd.CompensationList"] = { rows = { { "", "Sapphire", "1" }, { "", "Jade", "3" } } }
+stock.lists["BarterWnd.BuyLineList"] = { rows = {
+  { "X", "", "Wolf Pelt", "10", "2p" }, { "", "", "Bear Pelt", "4", "9p 5g" }, { "X", "", "Rat Whisker", "50", "3c" } } }
+)lua");
+    f.s->frames(240);
+    // the item search's results: the list's order, then by name
+    CHECK(f.after_frame("inOrder('Wolf Pelt', 'Bear Pelt', 'Cat Tail')") == "yes");
+    f.a_on("##vsortbtrsearch");
+    CHECK(f.after_frame("inOrder('Bear Pelt', 'Cat Tail', 'Wolf Pelt')") == "yes");
+    // the offer page: your items by name, then the most first; the offer's items too
+    f.press("rb");
+    CHECK(f.after_frame("inOrder('Ruby', 'Amber', 'Pearl')") == "yes");
+    f.a_on("##vsortbtrinv");
+    CHECK(f.after_frame("inOrder('Amber', 'Pearl', 'Ruby')") == "yes");
+    f.a_on("##vsortbtrinv");
+    CHECK(f.after_frame("inOrder('Pearl', 'Ruby', 'Amber')") == "yes");
+    f.a_on("##vsortbtrcomp");
+    CHECK(f.after_frame("inOrder('Jade', 'Sapphire')") == "yes");
+    // the buy lines: by name, the most wanted, the best paid
+    f.press("rb");
+    f.a_on("##vsortbtrlines");
+    CHECK(f.after_frame("inOrder('Bear Pelt', 'Rat Whisker', 'Wolf Pelt')") == "yes");
+    f.a_on("##vsortbtrlines");
+    CHECK(f.after_frame("inOrder('Rat Whisker', 'Wolf Pelt', 'Bear Pelt')") == "yes");
+    f.a_on("##vsortbtrlines");
+    CHECK(f.after_frame("inOrder('Bear Pelt', 'Wolf Pelt', 'Rat Whisker')") == "yes");
+    // A on a sorted row still selects the game's row
+    f.run("clicks = {}");
+    f.a_on("##row");
+    CHECK(f.run("return clicked('BarterWnd:BuyLineList:1:left')") == "yes");
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}
+
 TEST_CASE("UI packs (gamepad): Tradeskill searches a trivial range, combines a count and sorts the recipes") {
     GamepadFixture f("ui_gamepad_tradeskill_test");
     f.run(R"lua(

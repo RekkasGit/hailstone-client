@@ -654,7 +654,9 @@ Scripts window, the zone guide, the expedition's lockouts and the adventure and 
 - **The bazaar search** (the main menu's **Bazaar** tile): filters as keyboard fields and pickers, Hide other
   traders; A buys, Y inspects, Find Trader shows the way to the trader; the purchase confirmation's focus starts on
   Cancel.
-- **The barter buyer** (item, offer and buy-line pages), a buyer's window and the barter search.
+- **The barter buyer** (item, offer and buy-line pages), a buyer's window and the barter search. Each of the buyer's
+  lists has a Sort over it, as the modern pack's sortable columns: the item search's results by name, your items and
+  the offer's by name or most first, the buy lines by name, most wanted or best paid.
 - **The point and adventure merchants**: buy, Y inspects a good, and a sell page with your bags.
 - The mercenary merchant, manager and info.
 - **The guild bank**: bank and deposits pages, with your bags to deposit from.
