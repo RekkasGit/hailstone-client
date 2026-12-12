@@ -501,8 +501,10 @@ abilities.lua, abilitybook.lua, skills.lua, aa.lua.
   narrows the list to the names holding what is typed.
 - **The AA window**: one list of every tab's abilities (the window's `ModernList`, as Modern reads it) with the rank,
   cost, category and era. Filters along the top: Search (the on-screen keys), Tab (LB / RB step it too), Category (a
-  list with each one's count), Show (owned, not owned, not maxed), the game's "Can purchase" and Clear, then the AA
-  experience percentage (- / +). The details at the right give the rank, the next rank's cost, the level and the
+  list with each one's count), Show (owned, not owned, not maxed), the game's "Can purchase", Sort and Clear, then the
+  AA experience percentage (- / +). Sort steps through the orders the modern pack's column heads give (name, category,
+  tab, era, activated or passive, rank, the next rank's cost, each either way; maxed counts as the dearest), kept under
+  the modern pack's key `aa.sort`; the list starts by name, A to Z, as Modern's does. The details at the right give the rank, the next rank's cost, the level and the
   abilities it needs (met or not), its reuse time and the description. A trains with the game's confirmation, RT
   turns Train all ranks on or off (Train then buys every rank it can), Y uses an owned ability with a reuse time and
   X assigns it to a slot.
