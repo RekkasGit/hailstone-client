@@ -935,6 +935,14 @@ The two reads are game reads of state no hit point update changes, so a cached H
 until a mark changes. Before 1.23 each pack kept its Sell marks in its own settings (`items.<name>.junk`); each pack
 now folds that key into the client's marks the first time it reads them for a character and then empties it.
 
+## Players to reply to
+
+UI API 1.24 adds `hs.UI.chat.ReplyNames()` (flat `hs.ChatReplyNames`): the players who told you last, newest first
+(at most 50), the names the chat window's Reply to... menu lists, as a new array of strings; `{}` with no connection.
+A name from another server keeps its leading `[`, as the menu shows it. Unlike `CycleReply` it is a read: the
+reply keys' place in the list stays where it was. A cached HUD draws a window that reads it again when a chat line
+or another packet arrives (a game read of the chat and the other area), not on hit point updates.
+
 ## Adding a new client feature
 
 1. Implement its authoritative model and public Lua binding in the client, with tests. Server-specific

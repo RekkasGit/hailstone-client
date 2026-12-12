@@ -332,7 +332,8 @@ wrapped when they are registered, and each call adds its class to the drawing wi
 
 - The revisions (`core/ui_revision.h`): the game's state is split into areas, so that the packets a fight brings
   many times a second draw again only the windows that read their area:
-  - **Chat**: a chat line. Read by `hs.ChatText`, `hs.ChatWindows`, `hs.ChatTimestamps`, `hs.ChatInfo` and the chat settings (`hs.ChatFontFace`, `hs.ChatFilters`, `hs.ChatFilterGroups`, `hs.ChatTextFilters`, `hs.ChatDefaultChannels`, `hs.ChatTellWindows`, `hs.ChatHitModes`) alone.
+  - **Chat**: a chat line. Read by `hs.ChatText`, `hs.ChatWindows`, `hs.ChatTimestamps`, `hs.ChatInfo` and the chat settings (`hs.ChatFontFace`, `hs.ChatFilters`, `hs.ChatFilterGroups`, `hs.ChatTextFilters`, `hs.ChatDefaultChannels`, `hs.ChatTellWindows`, `hs.ChatHitModes`) alone. `hs.ChatReplyNames` reads the chat and the other area (a tell's
+    line, or another packet that changes the social state).
   - **Animation**: `OP_Animation`, and `OP_Damage` between two other spawns (the flinch). No read shows it.
   - **Vitals**: the player's own points (`OP_HPUpdate`, `OP_ManaUpdate`, `OP_EnduranceUpdate`).
   - **SpawnHp**: another spawn's hit points (`OP_MobHealth`, `OP_HPUpdate`).
