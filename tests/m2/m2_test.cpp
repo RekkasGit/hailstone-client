@@ -1136,7 +1136,8 @@ struct TestDbc {
                 w.le(max_id);
                 w.le(0xffffffffu); // its locale
                 w.le(0u);          // no copied rows
-                if (max_id != 0) w.zeros((std::size_t{max_id} - min_id + 1) * 6);
+                // Ids out of order (the reader's refusal) get no index: its size would wrap.
+                if (max_id != 0 && max_id >= min_id) w.zeros((std::size_t{max_id} - min_id + 1) * 6);
             }
         }
         for (const auto& r : rows) {
