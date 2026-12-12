@@ -4,6 +4,7 @@
 - Tracked achievements show up to three unfinished objectives. Use **Show all** in the floating Objectives panel to see the full list with completed steps marked, then **Show fewer** to return to the preview.
 - Modern lighting separates crowded rooms and floors, and keeps nearby spells and lamps lit in crowds of torch carriers.
 - Reduced the work needed to fade overlapping names when many characters stand together.
+- NPCs and illusions loaded outside their usual zones keep their shared animations, held items and effects. New races can use models named by a live game folder.
 - Nameplates and picking follow the displayed viewport during resizing. Dragging Render Scale waits until the slider settles.
 - Upscaler add-ons without sharpening now get native-resolution sharpening. Options shows when a different upscaler is running.
 - Fixed: `m2items` found no weapons or shields in a Mists of Pandaria (or Cataclysm) archive folder, so `item_visuals.txt` and the item pictures were empty: those archives keep `Item.db2` (the older WDB2 format) in place of `Item.dbc`, which the client now reads, and their `ItemDisplayInfo.dbc` has a column more, which moved the item glows' column.
