@@ -12,6 +12,8 @@
 #include "assets/item_model_hooks.h"
 #include "assets/texture_overrides.h"
 #include "game/appearance.h"
+#include "game/spawn_heights.h"
+#include "render/actor_renderer.h"
 #include "game_files.h"
 #include "pfs_fixtures.h"
 #include "scratch_dir.h"
@@ -223,7 +225,12 @@ TEST_CASE("shared character cache: another texture pack builds the item models a
     const auto fresh = b.item_mesh(5);
     REQUIRE(fresh);
     CHECK(fresh->mesh.indices.size() == 3);
-    CHECK(a.item_mesh(5)); // the library of before drops its own copy too
+    CHECK(b.item_mesh(5) == fresh);
+    CHECK(a.item_mesh(5) == fresh); // the library of before drops its stale entry too
+    CHECK(b.cache_memory().items == 1);
+    texture_overrides().set_folder(folder);
+    CHECK(b.item_mesh(5) != fresh);
+    CHECK(fresh->mesh.indices.size() == 3); // an outstanding user keeps its mesh
 
     pack_item::on = false;
     truncate_item_model_sources_for_tests(before);
@@ -239,7 +246,7 @@ TEST_CASE("shared character cache: next_zone keeps what was handed out since the
     cache.dresses.emplace(std::pair{model.get(), std::string("key")},
                           SharedCharacterCache::Entry<std::shared_ptr<const CharacterMesh>>{mesh, names, 1});
     cache.owners[mesh.get()] = {names, model.get()};
-    cache.items.emplace(7, SharedCharacterCache::Entry<std::optional<CharacterLibrary::ItemMesh>>{std::nullopt, names, 1});
+    cache.items.emplace(7, SharedCharacterCache::Entry<CharacterLibrary::ItemPtr>{nullptr, names, 1});
 
     cache.next_zone(); // all used in generation 1: kept
     CHECK(cache.generation() == 2);
@@ -505,6 +512,188 @@ TEST_CASE("character libraries: one zone's dressed on a worker thread while the 
     CHECK(zone->dress(*zone->model("AAA"), look) == first); // the library's own cache, not another zone's
 }
 
+TEST_CASE("standalone actors keep global equipment without retaining a zone's model override") {
+    test::ScratchDir dir("chr-standalone");
+    auto write = [&](const std::string& name, const std::vector<std::byte>& bytes) {
+        std::ofstream(dir.path() / name, std::ios::binary)
+            .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    write("global_chr.s3d", archive_bytes("global_chr.s3d", {"IT5"}, {"a.bmp"}, std::byte{1}));
+    write("aaa_chr.s3d", archive_bytes("aaa_chr.s3d", {"AAA"}, {"own.bmp"}, std::byte{2}));
+    write("tst_chr.s3d", archive_bytes("tst_chr.s3d", {"AAA"}, {"zone.bmp"}, std::byte{3}));
+    GameDir game(dir.path());
+    auto check = [](const CharacterLibrary& lib) {
+        auto model = lib.model("AAA");
+        REQUIRE(model);
+        CHECK(model->source.starts_with("aaa_chr.s3d"));
+        CHECK(lib.has_file("own.bmp"));
+        CHECK_FALSE(lib.has_file("zone.bmp"));
+        // Give the static fixture's single bone a grip to test the same dressing path as a skeletal NPC.
+        auto body = *model;
+        body.bone_names.at(0) = "AAAR_POINT_DAG";
+        game::Appearance look;
+        auto bare = lib.dress(body, look);
+        REQUIRE(bare);
+        look.material[game::kSlotPrimary] = 5;
+        auto equipped = lib.dress(body, look);
+        REQUIRE(equipped);
+        CHECK(equipped->indices.size() == bare->indices.size() + body.indices.size());
+    };
+    check(CharacterLibrary::load(game, "other"));
+    CharacterArchiveCache cache;
+    auto first = cache.library_for_zone(game, "other");
+    check(*first);
+    auto zone = cache.library_for_zone(game, "tst");
+    auto local = zone->model("AAA");
+    REQUIRE(local);
+    CHECK(local->source.starts_with("tst_chr.s3d"));
+    auto again = cache.library_for_zone(game, "other");
+    check(*again);
+    CHECK(first->model("AAA") == again->model("AAA"));
+    cache.clear();
+    check(*first);
+}
+
+TEST_CASE("standalone actor: a siren outside the zone manifest keeps shared animation tracks and held effects" *
+          doctest::skip(!hailstone::test::game_dir())) {
+    const auto& game = *hailstone::test::game_dir();
+    if (!game.exists("sir_chr.s3d") || !game.exists("chardokb_chr.txt")) return;
+    CharacterArchiveCache cache(true);
+    auto declared = cache.library_for_zone(game, "chardokb");
+    auto reference = declared->model("SIR");
+    if (!reference || !reference->source.starts_with("sir_chr.s3d") || !reference->clips.contains("L01")) return;
+    auto outside = cache.library_for_zone(game, "qeynos2");
+    auto model = outside->model("SIR");
+    REQUIRE(model);
+    if (model->source != reference->source) return; // a zone-specific replacement
+    CHECK(model->clips.contains("L01"));
+    CHECK(model->clips.contains("C01") == reference->clips.contains("C01"));
+    game::Appearance look;
+    look.material[game::kSlotPrimary] = 62;
+    auto equipped = outside->dress(*model, look);
+    auto expected = declared->dress(*reference, look);
+    REQUIRE(equipped);
+    REQUIRE(expected);
+    CHECK(equipped->indices.size() == expected->indices.size());
+    CHECK(equipped->emitters.size() == expected->emitters.size());
+}
+
+TEST_CASE("actor model queue: unmapped races try live codes before the human fallback") {
+    auto library = std::make_shared<CharacterLibrary>(
+        std::vector{actor_archive("global_chr.s3d", {"HUM", "HUF", "AAA", "BBB"}, {}, std::byte{1})});
+    auto tables = std::make_shared<game::HeightTables>();
+    tables->racedata_codes[900 * 4] = "AAA";
+    tables->racedata_codes[900 * 4 + 2] = "BBB";
+    tables->racedata_codes[1 * 4] = "BBB";
+    render::ActorModelQueue queue;
+    auto check = [&](std::uint16_t race, std::uint8_t gender, const char* code, bool fallback) {
+        auto picked = queue.lookup(library, tables, race, gender, false);
+        REQUIRE(picked);
+        REQUIRE(picked->model);
+        CHECK(picked->model->code == code);
+        CHECK(picked->human_fallback == fallback);
+    };
+    check(900, 0, "AAA", false);
+    check(900, 1, "BBB", false);
+    check(1, 0, "HUM", false);
+    check(901, 1, "HUF", true);
+    auto world = std::make_unique<game::WorldState>();
+    world->spawns[1].race = 901;
+    world->make_actors([](const game::Spawn&) { return std::optional(game::WorldState::ActorModel{false, true}); });
+    CHECK(world->spawns[1].human_actor);
+    CHECK(world->spawns[1].race == 901);
+}
+
+TEST_CASE("actor model queue: first sightings coalesce, then supply world updates and hidden poses without a GPU") {
+    test::ScratchDir dir("chr-model-queue");
+    auto bytes = archive_bytes("global_chr.s3d", {"HUM", "HUF", "AAA"}, {"a.bmp"}, std::byte{1});
+    std::ofstream(dir.path() / "global_chr.s3d", std::ios::binary)
+        .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    GameDir game(dir.path());
+    CharacterArchiveCache cache(false);
+    auto library = cache.library_for_zone(game, "tst");
+    auto tables = std::make_shared<game::HeightTables>();
+    tables->racedata_codes[2 * 4] = "AAA"; // race 2's male live name, no BAM in these archives
+    render::ActorModelQueue queue;
+    auto world = std::make_unique<game::WorldState>();
+    auto& spawn = world->spawns[13];
+    spawn.id = 13;
+    spawn.race = 2;
+    spawn.position = {10, 20, 30};
+    auto actor = [&](const game::Spawn& s) -> std::optional<game::WorldState::ActorModel> {
+        auto choice = queue.lookup(library, tables, s.race, s.gender, true);
+        if (!choice) return std::nullopt;
+        return game::WorldState::ActorModel{false, choice->human_fallback};
+    };
+    CHECK(world->make_actors(actor).empty());
+    CHECK_FALSE(spawn.actor_made);
+    CHECK(spawn.race == 2);
+    queue.wait_idle(); // even a completed job is pending until the owner polls
+    CHECK(world->make_actors(actor).empty());
+    CHECK(queue.stats().pending == 1);
+    queue.poll();
+    CHECK(world->make_actors(actor).size() == 1);
+    CHECK(spawn.actor_made);
+    CHECK(spawn.race == 2);
+    auto choice = queue.lookup(library, tables, 2, 0, true);
+    REQUIRE(choice);
+    REQUIRE(choice->model);
+    CHECK(choice->model == library->model("AAA"));
+    glm::mat4 transform(0.0f);
+    REQUIRE(render::ActorRenderer::undrawn_transform(spawn, choice->model.get(), {}, tables.get(), transform));
+    CHECK(glm::vec3(transform[3]) == spawn.position);
+    CHECK(queue.stats().resolved == 1);
+    CHECK(queue.stats().synchronous == 0);
+    CHECK(queue.stats().pending == 0);
+
+    // An immediate consumer can take over a queued lookup. Its late result cannot replace the answer.
+    CHECK_FALSE(queue.lookup(library, tables, 3, 1, true));
+    auto fallback = queue.lookup(library, tables, 3, 1, false);
+    REQUIRE(fallback);
+    CHECK(fallback->human_fallback);
+    CHECK(fallback->model == library->model("HUF"));
+    queue.wait_idle();
+    queue.poll();
+    CHECK(queue.stats().resolved == 1);
+    CHECK(queue.stats().synchronous == 1);
+    CHECK(queue.stats().pending == 0);
+    CHECK_FALSE(queue.lookup(library, tables, 1, 0, true));
+    queue.stop();
+    CHECK(queue.stats().pending == 0);
+    CHECK_FALSE(queue.lookup(library, tables, 2, 0, true)); // no retained choices in the next zone
+}
+
+TEST_CASE("actor models: player and target first, then in-range actors, keeping hidden geometry requests") {
+    using core::JobPriority;
+    auto world = std::make_unique<game::WorldState>();
+    world->player_id = 11;
+    world->target_id = 12;
+    auto priority = [&](std::uint32_t id, bool hidden, float distance) {
+        return render::ActorModelQueue::priority(*world, id, hidden, distance, 100.0f);
+    };
+    CHECK(priority(11, true, 1.0f) == JobPriority::Highest);
+    CHECK(priority(12, false, 300.0f) == JobPriority::Highest);
+    CHECK(priority(13, false, 100.0f) == JobPriority::High);
+    CHECK(priority(14, false, 101.0f) == JobPriority::Normal);
+    CHECK(priority(15, true, 1.0f) == JobPriority::Normal);
+    CHECK(render::ActorModelQueue::priority(*world, 16, false, 300.0f, 0.0f) == JobPriority::High);
+
+    auto library = std::make_shared<CharacterLibrary>(
+        std::vector{actor_archive("global_chr.s3d", {"HUM"}, {}, std::byte{1})});
+    render::ActorModelQueue queue;
+    CHECK_FALSE(queue.lookup(library, {}, 1, 0, true, priority(15, true, 1.0f)));
+    world->target_id = 15;
+    CHECK_FALSE(queue.lookup(library, {}, 1, 0, true, priority(15, false, 1.0f)));
+    CHECK(queue.stats().pending == 1);
+    queue.wait_idle();
+    queue.poll();
+    REQUIRE(queue.stats().resolved == 1);
+    auto choice = queue.lookup(library, {}, 1, 0, true);
+    REQUIRE(choice);
+    CHECK(choice->model == library->model("HUM"));
+    CHECK(queue.stats().synchronous == 0);
+}
+
 TEST_CASE("character libraries: dressed looks nobody wears are dropped as the cache grows, worn ones kept") {
     // Each distinct look (an NPC tint here) is a whole dressed mesh: a zone that shows many must not keep them all.
     test::ScratchDir dir("chr-dress-cap");
@@ -516,27 +705,39 @@ TEST_CASE("character libraries: dressed looks nobody wears are dropped as the ca
     write("tst_chr.s3d", archive_bytes("tst_chr.s3d", {"AAA"}, {"a.bmp"}, std::byte{3}));
     GameDir game(dir.path());
     CharacterArchiveCache cache(false);
-    auto zone = cache.library_for_zone(game, "tst");
-    auto model = zone->model("AAA");
+    bool global = false;
+    SUBCASE("zone archive") {}
+    SUBCASE("shared across zones") { global = true; }
+    auto zone = cache.library_for_zone(game, global ? "other" : "tst");
+    auto model = zone->model(global ? "BBB" : "AAA");
     REQUIRE(model);
     game::Appearance worn_look;
     worn_look.npc_tint = 1;
     auto worn = zone->dress(*model, worn_look);
     REQUIRE(worn);
+    REQUIRE(zone->shares(worn.get()) == global);
+    game::Appearance again;
+    again.npc_tint = 2;
+    std::weak_ptr<const CharacterMesh> released = zone->dress(*model, again);
+    REQUIRE_FALSE(released.expired());
     std::size_t most = 0;
-    for (std::uint32_t tint = 2; tint < 3000; ++tint) {
+    for (std::uint32_t tint = 3; tint < 3000; ++tint) {
         game::Appearance look;
         look.npc_tint = tint;
         CHECK(zone->dress(*model, look)); // used and let go
         if (tint % 50 == 0) most = std::max(most, zone->cache_memory().appearances);
     }
-    CHECK(most <= 1024);
-    CHECK(zone->cache_memory().appearances < 1024);
+    CHECK(most <= 512);
+    CHECK(zone->cache_memory().appearances <= 512);
     // The worn look is still the same mesh; a dropped one is dressed again.
     CHECK(zone->dress(*model, worn_look) == worn);
-    game::Appearance again;
-    again.npc_tint = 2;
+    CHECK(released.expired());
     CHECK(zone->dress(*model, again));
+    if (global) {
+        auto next = cache.library_for_zone(game, "another");
+        REQUIRE(next->model("BBB") == model);
+        CHECK(next->dress(*model, worn_look) == worn);
+    }
 }
 
 TEST_CASE("character libraries: dressing real models on a worker while the main thread builds others" *

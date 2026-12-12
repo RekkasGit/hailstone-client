@@ -6,6 +6,8 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "assets/zone.h"
+#include "core/byte_io.h"
+#include "render/zone_surface.h"
 #include "render/zone_renderer.h"
 
 using namespace hailstone;
@@ -66,6 +68,78 @@ TEST_CASE("zone models: a replacement mesh is stored once and drawn at each plac
     CHECK(n.chunks == 15);    // a chunk for each level at each placement
 }
 
+TEST_CASE("static props share large meshes with identical vertex light and keep their cover") {
+    using render::ZoneRenderer;
+    assets::Zone zone;
+    auto& mesh = zone.objects["WALL"];
+    const auto quad = quad_model(1);
+    mesh.materials = quad.materials;
+    // Four large panels in two pairs. Each pair fits in one culling box.
+    for (std::uint32_t row = 0; row < 192; ++row) {
+        for (auto v : quad.vertices) {
+            v.position.y += static_cast<float>(row) * 0.25f;
+            mesh.vertices.push_back(v);
+        }
+        for (const auto index : quad.indices) mesh.indices.push_back(index + row * 4);
+    }
+    mesh.parts.push_back({0, static_cast<std::uint32_t>(mesh.indices.size()), 0, true});
+    for (float x : {0.0f, 24.0f, 300.0f, 324.0f}) {
+        auto& p = zone.placements.emplace_back();
+        p.actor = "WALL";
+        p.transform = glm::translate(glm::mat4(1.0f), glm::vec3(x, 0, 0));
+        p.vertex_colors.assign(mesh.vertices.size(), 0xffaaaaaau);
+        p.vertex_colors[0] = 0xff888888u;
+    }
+    bool share = false;
+    SUBCASE("shared with the full per-vertex gradient") { share = true; }
+    SUBCASE("no baked light") {
+        for (auto& p : zone.placements) p.vertex_colors.clear();
+        share = true;
+    }
+    SUBCASE("masked parts stay out of the cover map") {
+        mesh.materials[0].blend = assets::BlendMode::Masked;
+        share = true;
+    }
+    SUBCASE("a plant keeps its wind") {
+        mesh.materials[0].blend = assets::BlendMode::Masked;
+        mesh.materials[0].name = "greenleaf";
+    }
+    SUBCASE("the same average with a different gradient") {
+        auto& colors = zone.placements.back().vertex_colors;
+        std::swap(colors[0], colors[1]);
+    }
+    SUBCASE("incomplete lighting") { zone.placements.front().vertex_colors.pop_back(); }
+    SUBCASE("a missing WLD normal falls back to world up even on a tilted placement") {
+        zone.placements.front().transform = glm::rotate(glm::mat4(1.0f), 0.4f, glm::vec3(1, 0, 0));
+        mesh.vertices.front().normal = glm::vec3(0.0f);
+    }
+    SUBCASE("different scaling along each axis") { zone.placements.front().transform[0].x = 2; }
+    SUBCASE("blending order matters") { mesh.materials[0].blend = assets::BlendMode::Transparent50; }
+    SUBCASE("animated texture") { mesh.materials[0].frames.push_back("next.dds"); }
+    SUBCASE("too few copies") { zone.placements.pop_back(); }
+    SUBCASE("too little geometry") {
+        mesh = quad;
+        for (auto& p : zone.placements) p.vertex_colors.clear();
+    }
+    render::ZoneRenderOptions options;
+    options.instance_static_props = false;
+    const auto expanded = ZoneRenderer::prepare(zone, options, 16);
+    const auto grouped = ZoneRenderer::prepare(zone, {}, 16);
+    REQUIRE(expanded);
+    REQUIRE(grouped);
+    const auto n = ZoneRenderer::prepared_counts(*grouped);
+    CHECK(n.instances == (share ? zone.placements.size() : 0u));
+    CHECK(n.vertices == mesh.vertices.size() * (share ? 1u : zone.placements.size()));
+    CHECK(n.triangles == ZoneRenderer::prepared_counts(*expanded).triangles);
+    CHECK(ZoneRenderer::prepared_cover_triangles(*grouped) == ZoneRenderer::prepared_cover_triangles(*expanded));
+    if (share) {
+        CHECK(n.chunks == 2);
+        CHECK(ZoneRenderer::prepared_bytes(*grouped) < ZoneRenderer::prepared_bytes(*expanded));
+        CHECK(ZoneRenderer::prepared_cover_triangles(*grouped) ==
+              (mesh.materials[0].blend == assets::BlendMode::Masked ? 0u : n.triangles));
+    }
+}
+
 TEST_CASE("zone background: WLD detail blends require sky before the opaque group") {
     assets::Zone zone;
     zone.terrain.push_back(quad_model(1));
@@ -86,6 +160,47 @@ TEST_CASE("zone background: WLD detail blends require sky before the opaque grou
     material.detail_layers.clear();
     material.blend = assets::BlendMode::Transparent25;
     prepare(false); // ordinary translucency is already outside the opaque group
+}
+
+TEST_CASE("zone models: coverage maps stay with their own materials and water skips unused cubes") {
+    // A 2 by 2 opaque, uncompressed TGA. The prepared size counts uploaded texture levels.
+    ByteWriter image;
+    image.zeros(2);
+    image.le<std::uint8_t>(2);
+    image.zeros(9);
+    image.le<std::uint16_t>(2);
+    image.le<std::uint16_t>(2);
+    image.le<std::uint8_t>(24);
+    image.le<std::uint8_t>(0);
+    image.zeros(12);
+    assets::Zone zone;
+    zone.generated_files["first.tga"] = image.take();
+    zone.generated_files["second.tga"] = zone.generated_files.at("first.tga");
+    zone.terrain = {quad_model(1), quad_model(1)};
+    auto bytes = [&] {
+        const auto p = render::ZoneRenderer::prepare(zone, {}, 16);
+        REQUIRE(p);
+        return render::ZoneRenderer::prepared_bytes(*p);
+    };
+    const auto base = bytes();
+    auto& first = zone.terrain[0].materials[0];
+    auto& second = zone.terrain[1].materials[0];
+    first.effect.coverage_map = "missing.tga";
+    CHECK(bytes() == base);
+    first.effect.coverage_map = second.effect.coverage_map = "first.tga";
+    const auto shared = bytes();
+    CHECK(shared > base);
+    second.effect.coverage_map = "second.tga";
+    CHECK(bytes() == shared + (shared - base));
+    using namespace render::zone_surface;
+    CHECK(view_surface_flags(kMplCoverage | kNormalMap, true) == kNormalMap);
+    CHECK(view_surface_flags(kMplCoverage, false) == kMplCoverage);
+    first.effect = second.effect = {};
+    first.eqg_shader = second.eqg_shader = assets::EqgShader::Water;
+    first.effect.textures = {"first.tga", "second.tga"};
+    const auto water = bytes();
+    first.effect.textures[1].clear();
+    CHECK(bytes() == water);
 }
 
 TEST_CASE("zone models: a generated tree sways by its branches' heights, or stands still, and never flutters") {

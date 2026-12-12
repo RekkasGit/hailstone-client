@@ -2,6 +2,8 @@
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_GOOGLE_include_directive : require
 
+#include "texture_indexing.glsl"
+
 #include "lighting.glsl"
 #include "coverage.glsl"
 #include "weather.glsl"
@@ -62,16 +64,20 @@ layout(location = 8) in vec3 v_point;
 layout(location = 9) in vec3 v_rest; // the plants at rest, as the lights' shadow cubes hold them (point_shadow_at)
 layout(location = 10) flat in float v_lod_distance; // zone.vert: a level of detail's fades
 
+#ifdef HAILSTONE_SCENE_MOTION
 layout(location = 11) in vec4 v_now;
 layout(location = 12) in vec4 v_then;
+#endif
 layout(location = 13) in vec4 v_tangent; // zone.vert: the mesh's tangent frame (lighting.glsl tangent_frame)
 
 layout(location = 0) out vec4 o_color;
+#ifdef HAILSTONE_SCENE_MOTION
 layout(location = 1) out vec2 o_motion;   // the opaque pass's (render/vk_context.h SceneOutput)
 layout(location = 2) out float o_reactive; // the blended and additive passes' (water, glass, glows)
 
 #define MOTION_SET 2
 #include "motion.glsl"
+#endif
 
 const uint kUnlit = 1u;
 const uint kNoFog = 2u;
@@ -88,6 +94,7 @@ const uint kFlagLodFade = 4096u; // a level of detail: extra3 its band (coverage
 const uint kPackedNormal = 131072u; // CBGG1/CBSG1: RG normal, B glow, A gloss
 const uint kGlow = 262144u;         // blue channel of slot 1
 const uint kAdditiveGlow = 524288u; // AddAlpha surfaces emit into modern HDR
+const uint kMplCoverage = 4194304u; // classic effect mode only, slot 4
 const uint kLandSplat = 2097152u;   // render/zone_renderer.cpp: the land's rock (slot 1) and sand (slot 2) by v_uv2
 
 vec4 tex(uint i, vec2 uv) { return texture(textures[nonuniformEXT(i)], uv); }
@@ -132,6 +139,13 @@ void zone_point_lights(vec3 p, vec3 n, float wrap, out vec3 display, out vec3 po
     ivec2 c = ivec2(floor((p.xy - zone_lights.grid.xy) * zone_lights.grid.z));
     if (c.x < 0 || c.y < 0 || c.x >= int(dims.x) || c.y >= int(dims.y)) return;
     uvec2 cell = light_cells.cells[uint(c.y) * dims.x + uint(c.x)];
+    if (cell.y == 0x80000000u) { // kLightSubgrid in light_grid.h
+        vec2 z = uintBitsToFloat(light_cells.cells[cell.x]);
+        vec2 local = (p.xy - zone_lights.grid.xy) * zone_lights.grid.z - vec2(c);
+        uvec2 xy = uvec2(clamp(local * 4.0, 0.0, 3.0));
+        uint layer = uint(clamp((p.z - z.x) * z.y, 0.0, 7.0));
+        cell = light_cells.cells[cell.x + 1u + layer * 16u + xy.y * 4u + xy.x];
+    }
     for (uint i = 0u; i < cell.y; ++i) {
         uint index = light_indices.indices[cell.x + i];
         PointLightGpu l = zone_lights.lights[index];
@@ -801,6 +815,8 @@ void main() {
         alpha = v_color2.a;
     } else {
         vec4 t = tex(pc.tex.x, v_uv);
+        if ((flags & kMplCoverage) != 0u)
+            t.rgb = surface_coverage_color(t.rgb, tex(pc.tex2.x, v_uv * pc.params.z).rgb);
         // The land's generated terrain (render/horizon.h): rock on the steep and the high, sand by the water, the edges
         // between broken up by the textures' own light and dark so they do not follow the triangles.
         if ((flags & kLandSplat) != 0u) {
@@ -892,9 +908,11 @@ void main() {
         color = to_linear(color);
     }
     o_color = vec4(color, out_alpha);
+#ifdef HAILSTONE_SCENE_MOTION
     o_motion = motion_uv(v_now, v_then);
     // Water is drawn blended but covers what is under it: a full reactive value would leave its waves without any
     // history (shimmering); it takes a little.
     bool watery = mode == 5u || (flags & kWaterSurface) != 0u;
     o_reactive = reactive_of(o_color) * (watery ? 0.35 : 1.0);
+#endif
 }

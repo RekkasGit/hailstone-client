@@ -92,7 +92,9 @@ hailstone/
                              scripts.ini (the Lua scripts started for this character: the Scripts window's Autorun);
                              chat_history.txt (the chat windows' last lines, each its last 1000, put back at the
                              next entry into the world; the new lines are appended every 10 seconds in the world,
-                             and the file is written whole, its last 32000 lines, at a camp or the end);
+                             and the file is written whole, its last 32000 lines, at a camp or the end).
+                             Leaving a character detaches this file even if the chat view is empty. A later
+                             login that fails before loading a character layout cannot rewrite it.
                              hailstone.ini, the client's settings for this character ("A character's settings" below);
                              cfg/, the character's .cfg command files, over the server's and the global ones
                              (docs/autoexec.md);
@@ -100,6 +102,8 @@ hailstone/
                              "<item id> <name>" a line; game/kept_items.h);
                              sell_items.txt (the items marked Sell, which a merchant's Sell marked sells, in
                              kept_items.txt's format, the name optional; net/sell_items.h; both UI packs share it);
+                             housing.dat (named layouts and the last restore's Undo, shared by both UI packs for
+                             this character, in the client's versioned format in game/housing_layout.cpp);
                              bank.dat (the bank and shared bank as last seen, which the Advanced Inventory lists
                              while the server has not sent the bank; game/bank_snapshot.h);
                              ui-<pack>.txt, the UI's window layout for this character (places, sizes, scales,
@@ -408,8 +412,9 @@ no shared fallback; Copy layout does not copy it. The tracker's position, size a
 keys.
 
 Achievement pins (`achievements.tracked`, an ordered list of stable IDs) are also per character and per UI pack.
-Modern's `achievements.collapsed.*` settings keep each pinned achievement's expanded state. Neither setting falls
-back to the shared layout or gets copied with it.
+Modern's `achievements.collapsed.*` settings remember which titles are folded. Neither setting falls back to
+the shared layout or gets copied with it. **Show all** lasts only for the current session and resets when
+the achievement is untracked.
 
 #### Scripts and plugins in the install
 
@@ -547,11 +552,12 @@ Still open:
 - Live dropped the zones' own `<zone>_chr.s3d`; its `<zone>_chr.txt` names each model's own archive (`kob,kob_chr` for
   `kob_chr.s3d`). RoF2's rule would take such a line for an EQG; `chr_txt_entry_is_s3d` takes it for an S3D when that
   file exists.
-- Live renamed models (Kael's frost giants are `FSG`, `GAM` in RoF2). When the client's code for a race has no model,
-  `ActorRenderer::choose_model` tries the live `racedata.txt`'s code for the spawn's gender, then 2 (both), 0 and 1.
-  Heights, dressing and animations still go by the client's code.
+- Live renamed models (Kael's frost giants are `FSG`, `GAM` in RoF2). If the RoF2 table has no row or the model
+  is missing, `ActorRenderer::choose_model` tries the live `racedata.txt` code for the spawn's gender, then 2
+  (both), 0 and 1. A race without a row keeps its number even if it must be drawn as a human.
 - A model no global, zone or EQG archive has is read from `<code>_chr.s3d` on first use (`ModelArchiveStore`), since
-  live's `GlobalLoad.txt` loads few of them.
+  live's `GlobalLoad.txt` loads few of them. That archive shares the global animation donors, equipment and
+  appearance settings. The active zone's own model still takes precedence over a remembered standalone model.
 - With live and a classic folder, only these race codes have no model: HSN (race 216, RoF2's `ponightmare_chr`), MCR
   (race 656, `mcr_chr`) and race 72's PRE (live's boats are SHIP in `ship1`-`ship3_chr`). A server ships those
   archives.
@@ -593,7 +599,9 @@ The selection uses the per-character `[Main] MapSkin` setting in `UI.ini`.
 
 The map looks in the chosen subfolder in all four locations first, then in the plain folders. **Default** uses
 the plain folders. The list holds the subfolders of all four. It is read again each time you open the map or
-view the Gamepad Options control, so a pack dropped in shows up without a restart.
+view the Gamepad Options control, so a pack dropped in shows up without a restart. The last complete list stays
+visible while the file reader scans the folders. Selecting a different pack saves edits to the previous pack first.
+The reader waits for queued edits in both the chosen pack and Default before deciding which files to show.
 
 #### Zone names
 
@@ -950,6 +958,9 @@ The screenshot key saves the next frame as `screenshots/hailstone-<YYYYMMDD>-<HH
 - It is the key map's Screen Capture command (`SCREENCAP`), unbound by default except in the third set (NPAD -).
 - Print Screen takes one too, on every screen, unless the player gave that key to another command.
 - `/screenshot` does the same.
+- For an ordinary screenshot the frame slot owns the readback until its fence signals. The file thread converts
+  the pixels, chooses a free filename and writes the PNG. A capture needed immediately by another operation waits
+  for the frame.
 - `--screenshot FILE` (the test runs) writes FILE, a relative one under `screenshots/`.
 
 #### The pipeline cache
@@ -957,7 +968,9 @@ The screenshot key saves the next frame as `screenshots/hailstone-<YYYYMMDD>-<HH
 The Vulkan pipeline cache is read from `cache/pipelines.bin` when the device is made and written back (through a
 temporary file) at close (`render/pipeline_cache.h`). The file is used only when it is whole (size and hash match) and
 the same GPU and driver made it (vendor, device, driver version and the driver's cache UUID); otherwise the cache
-starts empty and the file is replaced at the end of the run.
+starts empty and the file is replaced at the end of a clean run. Compatible data survives client updates. If the
+driver rejects valid saved data, the renderer retries with an empty cache. If that also fails, it can build
+pipelines without a cache. A device loss skips the save. The driver's own cache is left alone.
 
 #### Crash reports
 

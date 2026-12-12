@@ -1123,12 +1123,12 @@ CharacterLibrary CharacterLibrary::load(const GameDir& game, std::string_view zo
     auto list = open_archives(game, global_character_archives(game, luclin), long_track_archives(game, luclin));
     auto zone_list = open_archives(game, zone_character_archives(game, zone));
     std::vector<int> levels = levels_of(list, global_archive_levels(game));
-    levels.resize(list.size() + zone_list.size(), kZoneResourceLevel);
-    list.insert(list.end(), zone_list.begin(), zone_list.end());
-    CharacterLibrary lib(std::move(list), std::move(levels));
+    auto globals = std::make_shared<const CharacterArchiveIndex>(std::move(list), std::move(levels));
+    CharacterLibrary lib(globals, std::move(zone_list));
     lib.set_eqg_store(std::make_shared<EqgCharacterStore>(game));
-    lib.set_model_archive_store(std::make_shared<ModelArchiveStore>(game));
     lib.set_appearance_data(load_appearance_data(game));
+    lib.set_model_archive_store(std::make_shared<ModelArchiveStore>(
+        game, ModelArchiveStore::Sources{globals, lib.eqg_, lib.appearance_, lib.mutex_}));
     return lib;
 }
 
@@ -1163,10 +1163,10 @@ std::shared_ptr<const CharacterLibrary> CharacterArchiveCache::library_for_zone(
         auto levels = levels_of(list, global_archive_levels(game));
         globals_ = std::make_shared<const CharacterArchiveIndex>(std::move(list), std::move(levels));
         eqg_ = std::make_shared<EqgCharacterStore>(game);
-        own_ = std::make_shared<ModelArchiveStore>(game);
         appearance_ = load_appearance_data(game);
         shared_ = std::make_shared<SharedCharacterCache>();
         mutex_ = std::make_shared<std::recursive_mutex>();
+        own_ = std::make_shared<ModelArchiveStore>(game, ModelArchiveStore::Sources{globals_, eqg_, appearance_, mutex_});
         loaded_ = true;
         log::info("character archives: {} global{} in {} ms", globals_->archives().size(), luclin_ ? " (with Luclin models)" : "",
                   std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
@@ -1178,6 +1178,7 @@ std::shared_ptr<const CharacterLibrary> CharacterArchiveCache::library_for_zone(
     {
         std::lock_guard lock(*mutex_); // the last zone's library may still be in use on another thread
         shared_->next_zone();
+        eqg_->next_zone(); // after the shared cache has released its cold model references
     }
     lib->set_mutex(mutex_);
     lib->set_shared_cache(shared_);
@@ -1195,8 +1196,11 @@ std::shared_ptr<const CharacterLibrary> ModelArchiveStore::library(std::string_v
     if (game_.exists(file)) {
         auto archives = CharacterLibrary::open_archives(game_, {file});
         if (!archives.empty()) {
-            auto lib = std::make_shared<CharacterLibrary>(std::move(archives));
+            auto lib = std::make_shared<CharacterLibrary>(sources_.globals, std::move(archives));
             if (lib->has_model(code)) {
+                if (sources_.mutex) lib->set_mutex(sources_.mutex);
+                lib->set_eqg_store(sources_.eqg);
+                lib->set_appearance_data(sources_.appearance);
                 log::info("character model {}: from {} (no global or zone archive has it)", code, file);
                 result = std::move(lib);
             }
@@ -1254,14 +1258,15 @@ const CharacterLibrary::TrackLoc* CharacterLibrary::track(const std::string& nam
     return tracks().find(name);
 }
 
-std::optional<std::vector<std::byte>> CharacterLibrary::read_file(std::string_view name) const {
+std::optional<std::vector<std::byte>> CharacterLibrary::read_file(std::string_view name,
+                                                                std::string_view item_archive) const {
     Lock lock(*mutex_);
     const std::size_t* index = files().find(lower(name));
     // An extension item model's texture (.blp): where it came from, for the log (--verbose).
     const bool item_texture = lower(name).ends_with(".blp");
     if (!index) {
         if (eqg_)
-            if (auto data = eqg_->read_file(name)) {
+            if (auto data = eqg_->read_file(name, item_archive)) {
                 if (item_texture) log::debug("character file {}: from the EQG models", name);
                 return data;
             }

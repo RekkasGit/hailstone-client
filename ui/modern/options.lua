@@ -798,12 +798,12 @@ end
 -- ---------------------------------------------------------------- Graphics
 -- Quality presets: each sets the costlier settings together; "Custom" when the settings match none.
 local PRESETS = {
-  { name = "Low", shadows = 0, msaa = 0, ao = 0, distance_blur = 0, view_distance = 2 },
-  { name = "Medium", shadows = 1, msaa = 1, ao = 0, distance_blur = 1, view_distance = 4 },
-  { name = "High", shadows = 2, msaa = 2, ao = 1, distance_blur = 1, view_distance = 6 },
-  { name = "Ultra", shadows = 3, msaa = 2, ao = 1, distance_blur = 1, view_distance = 12 },
+  { name = "Low", shadows = 0, light_shadows = 0, msaa = 0, ao = 0, distance_blur = 0, view_distance = 2 },
+  { name = "Medium", shadows = 1, light_shadows = 4, msaa = 1, ao = 0, distance_blur = 1, view_distance = 4 },
+  { name = "High", shadows = 2, light_shadows = 8, msaa = 2, ao = 1, distance_blur = 1, view_distance = 6 },
+  { name = "Ultra", shadows = 3, light_shadows = 8, msaa = 2, ao = 1, distance_blur = 1, view_distance = 12 },
 }
-local PRESET_KEYS = { "shadows", "msaa", "ao", "distance_blur", "view_distance" }
+local PRESET_KEYS = { "shadows", "light_shadows", "msaa", "ao", "distance_blur", "view_distance" }
 
 local presetValues = {}
 local function currentPreset()
@@ -908,6 +908,8 @@ local function graphicsTab()
     end
     combo("shadows", "Shadows", { "Off", "Low", "Medium", "High" },
       "Sun and moon shadows (modern lighting). Higher is sharper and slower.")
+    combo("light_shadows", "Point Light Shadows", { "Off", "1", "2", "3", "4", "5", "6", "7", "8" },
+      "How many nearby lights can cast shadows at once in Modern lighting, including carried lights and spells.")
     check("shadow_keep", "Keep Far Shadows",
       "Redraws the sun's two farthest shadow ranges every second and fourth frame instead of every frame, and at once when the view turns or moves past them (modern lighting). Faster; moving shadows far off update in small steps. Applies at once.")
     slider("shadow_clip_plane", "Shadow Clip Plane", 0, 100,
@@ -927,6 +929,8 @@ local function graphicsTab()
     combo("upscaler", "Upscaler", upscalers,
       "Off draws the 3D world at full size with no upscaling and no Frame Generation. FSR 1 sharpens each frame on its own, below a render scale of 100. Temporal and FSR 3.1 build a smooth picture over several frames at every render scale and replace MSAA; FSR 3.1 is AMD's, Temporal is Hailstone's own. Upscalers installed as add-ons follow them, and work as FSR 3.1 does; one the graphics card cannot run falls back to FSR 3.1. Takes effect the next time the game starts.")
     local upscaler = API.settings.Option("upscaler")
+    local active = API.settings.Option("active_upscaler")
+    if active and active ~= upscaler then note("Currently running " .. (upscalers[active + 1] or "an add-on")) end
     -- Off and FSR 1 draw the same way, so a change between them needs no restart.
     if upscaler ~= nil and upscalerAtStart ~= nil and upscaler ~= upscalerAtStart
         and (upscaler >= 2 or upscalerAtStart >= 2) then
@@ -1062,6 +1066,7 @@ local function graphicsTab()
     setOption("distance_blur", 1)
     if API.settings.Option("color_grade") ~= nil then setOption("color_grade", 1) end
     setOption("shadows", 2)
+    if API.settings.Option("light_shadows") ~= nil then setOption("light_shadows", 8) end
     setOption("tonemap", 0)
     setOption("clip_plane", 15)
     if API.settings.Option("bloom") ~= nil then setOption("bloom", 10) end
