@@ -31,6 +31,24 @@ Hailstone refuses a file that is not `WDBC`, whose records are narrower than the
 match the file. A field past the record, or a string offset past the block, reads as 0 or empty. A table's first
 field is its id; the last row of an id given twice is the one found by it.
 
+## Hailstone's own tables
+
+`CreatureDisplayInfoGeosetData.dbc` has no counterpart in the reference client's data: a pack's cache made from a
+CASC install (m2cache, docs/m2-models.md "A pack's cache") writes it, because a newer client keeps a creature row's
+geoset choices in a table of their own, which the reference client's `CreatureDisplayInfo` cannot hold (its 4 bits a
+group reach the 800s, and its 0 shows every variant where a newer row's unnamed group is hidden). Its columns are the
+newer client's DB2 table's, by WoWDBDefs' names:
+
+| Field | Column |
+|---|---|
+| 0 | ID (the row's own number) |
+| 1 | CreatureDisplayInfoID |
+| 2 | GeosetIndex (the group less one: 0 is the 100s) |
+| 3 | GeosetValue (the variant: index 0 value 3 shows geoset 103) |
+
+Read with the pair when there (`assets::CreatureDbcTables`); an archive folder of the reference client's has none,
+and its rows keep `CreatureDisplayInfo`'s own geosets.
+
 ## The item tables
 
 | Table | Fields read |

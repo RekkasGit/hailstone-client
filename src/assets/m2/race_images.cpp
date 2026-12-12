@@ -39,9 +39,17 @@ std::string skins_text(const CreatureLook& l) {
     return out;
 }
 
-std::string geosets_text(std::uint32_t geosets) {
+// A row's geosets as race_visuals.txt shows them: a 3.3.5 row's four bits a group ("0x21"), a newer row's variants
+// ("103 202"); empty for none.
+std::string geosets_text(const CreatureLook& l) {
+    if (!l.geoset_ids.empty()) {
+        std::string out;
+        for (const std::uint16_t id : l.geoset_ids) out += (out.empty() ? "" : " ") + std::to_string(id);
+        return out;
+    }
+    if (!l.geosets) return {};
     char g[32];
-    std::snprintf(g, sizeof g, "0x%x", geosets);
+    std::snprintf(g, sizeof g, "0x%x", l.geosets);
     return g;
 }
 
@@ -84,12 +92,13 @@ std::vector<RaceImage> race_images(const std::vector<CreatureLook>& rows) {
     // By model (any case), then its looks in the order of their first rows.
     std::map<std::string, std::vector<RaceImage>> by_model;
     // (model, skins, geosets), any case -> its index among its model's looks.
-    std::map<std::tuple<std::string, std::array<std::string, 3>, std::uint32_t>, std::size_t> where;
+    std::map<std::tuple<std::string, std::array<std::string, 3>, std::uint32_t, std::vector<std::uint16_t>>, std::size_t>
+        where;
     for (const CreatureLook& l : without_character_npcs(rows)) {
         const std::string model = lowered(l.model);
         std::array<std::string, 3> skins;
         for (std::size_t i = 0; i < skins.size(); ++i) skins[i] = lowered(l.skins[i]);
-        const auto key = std::make_tuple(model, skins, l.geosets);
+        const auto key = std::make_tuple(model, skins, l.geosets, l.geoset_ids);
         auto& looks = by_model[model];
         if (const auto it = where.find(key); it != where.end()) {
             looks[it->second].rows.push_back(l);
@@ -110,7 +119,7 @@ std::string race_image_comment(const RaceImage& image) {
     out += "scale: " + scales_text(image) + "\n";
     if (!image.rows.empty()) {
         if (const std::string skins = skins_text(image.rows.front()); !skins.empty()) out += "skins: " + skins + "\n";
-        if (image.rows.front().geosets) out += "geosets: " + geosets_text(image.rows.front().geosets) + "\n";
+        if (const std::string g = geosets_text(image.rows.front()); !g.empty()) out += "geosets: " + g + "\n";
     }
     out += "drawn by Hailstone (m2races --images, hailstone --model-batch)";
     return out;
@@ -195,8 +204,8 @@ figcaption span { display: block; color: var(--muted); }
             out += "<figcaption><b>creaturedisplay " + html(rows) + "</b>";
             out += "<span>scale " + html(scales_text(image)) + "</span>";
             if (!skins.empty()) out += "<span>skins " + html(skins) + "</span>";
-            if (image.rows.front().geosets)
-                out += "<span>geosets " + html(geosets_text(image.rows.front().geosets)) + "</span>";
+            if (const std::string g = geosets_text(image.rows.front()); !g.empty())
+                out += "<span>geosets " + html(g) + "</span>";
             out += "</figcaption></figure>\n";
         }
         out += "</div>\n</section>\n";

@@ -87,7 +87,10 @@ std::string look_of(const CreatureLook& l) {
     char head[32];
     std::snprintf(head, sizeof head, "scale %.2f", static_cast<double>(l.scale));
     std::string line = head;
-    if (l.geosets) {
+    if (!l.geoset_ids.empty()) {
+        line += "  geosets";
+        for (const std::uint16_t id : l.geoset_ids) line += " " + std::to_string(id);
+    } else if (l.geosets) {
         char g[32];
         std::snprintf(g, sizeof g, "  geosets 0x%x", l.geosets);
         line += g;

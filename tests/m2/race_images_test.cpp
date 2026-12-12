@@ -73,6 +73,19 @@ TEST_CASE("race images: one picture a model, skins and geosets; another scale is
     CHECK(comment.find("geosets") == std::string::npos);
     CHECK(race_image_comment(images[1]).find("geosets: 0x10\n") != std::string::npos);
 
+    // A newer client's rows: their picked variants tell looks apart, and show as geoset numbers.
+    CreatureLook legs103 = row(86043, kAncient, 1.0f, "a.blp"), legs109 = legs103, again = legs103;
+    legs103.geoset_ids = {103, 203};
+    legs109.display = 86044;
+    legs109.geoset_ids = {109, 304};
+    again.display = 86045;
+    again.scale = 2.0f;
+    again.geoset_ids = {103, 203};
+    const auto newer = race_images({legs103, legs109, again});
+    REQUIRE(newer.size() == 2);
+    CHECK(newer[0].rows.size() == 2);
+    CHECK(race_image_comment(newer[0]).find("geosets: 103 203\n") != std::string::npos);
+
     const auto jobs = race_image_jobs(images);
     REQUIRE(jobs.size() == images.size());
     CHECK(jobs[0].look == 41304);

@@ -326,6 +326,11 @@ CreatureDbcTables CreatureDbcTables::read(const MpqArchiveSet& archives, std::ve
         problems = &quiet;
         out.sound_data_ = table("CreatureSoundData", 38);
         out.sound_entries_ = table("SoundEntries", 30);
+        // A pack's cache made from a CASC install: its rows' geosets, which a 3.3.5 CreatureDisplayInfo cannot hold
+        // (id, display, geoset index, value: the DB2 table's columns; docs/formats/dbc.md).
+        if (const auto g = table("CreatureDisplayInfoGeosetData", 4))
+            for (std::uint32_t r = 0; r < g->rows(); ++r)
+                out.dbc_geosets_[g->i32(r, 1)].emplace_back(g->u32(r, 2), g->u32(r, 3));
         return out;
     }
 
@@ -338,6 +343,10 @@ CreatureDbcTables CreatureDbcTables::read(const MpqArchiveSet& archives, std::ve
     if (displays2 && models2) {
         out.displays2_ = std::move(displays2);
         out.models2_ = std::move(models2);
+        // Since the 8.x clients a row's geosets are rows of their own (CreatureGeosetData was CreatureDisplayInfo's
+        // column before). An older install has no such table, which is no problem: every variant shows, as there.
+        out.geosets2_ = Db2NamedTable::read(archives, "CreatureDisplayInfoGeosetData", definitions);
+        if (out.geosets2_) out.geosets2_->index_by(out.geosets2_->column("CreatureDisplayInfoID"));
         out.sound_data2_ = Db2NamedTable::read(archives, "CreatureSoundData", definitions);
         out.sound_kit_entries2_ = Db2NamedTable::read(archives, "SoundKitEntry", definitions);
         if (out.sound_kit_entries2_) out.sound_kit_entries2_->index_by(out.sound_kit_entries2_->column("SoundKitID"));
@@ -379,6 +388,15 @@ std::optional<CreatureLook> CreatureDbcTables::look_db2(std::int32_t display) co
     look.sound_data = displays2_->i32(*row, displays2_->column("SoundID"));
     if (look.sound_data <= 0) look.sound_data = models2_->i32(*model_row, models2_->column("SoundID"));
     look.extended = displays2_->i32(*row, displays2_->column("ExtendedDisplayInfoID"));
+    if (geosets2_) {
+        const Db2NamedTable& g = *geosets2_;
+        const Db2Column* index = g.column("GeosetIndex");
+        const Db2Column* value = g.column("GeosetValue");
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> pairs;
+        for (const std::uint32_t r : g.rows_with(g.column("CreatureDisplayInfoID"), static_cast<std::uint32_t>(display)))
+            pairs.emplace_back(g.u32(r, index), g.u32(r, value));
+        look.geoset_ids = geoset_ids_of(pairs);
+    }
     return look;
 }
 
@@ -484,7 +502,17 @@ std::optional<CreatureLook> CreatureDbcTables::look(std::int32_t display) const 
     look.sound_data = displays_->i32(*row, 2);
     if (look.sound_data <= 0) look.sound_data = models_->i32(*model_row, 13);
     look.extended = displays_->i32(*row, 3); // CreatureDisplayInfoRec m_extendedDisplayInfoID
+    if (const auto g = dbc_geosets_.find(display); g != dbc_geosets_.end()) look.geoset_ids = geoset_ids_of(g->second);
     return look;
+}
+
+std::vector<std::uint16_t> geoset_ids_of(std::span<const std::pair<std::uint32_t, std::uint32_t>> pairs) {
+    std::vector<std::uint16_t> ids;
+    for (const auto& [index, value] : pairs)
+        if (index < 600 && value < 100) ids.push_back(static_cast<std::uint16_t>((index + 1) * 100 + value));
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    return ids;
 }
 
 bool character_npc(const CreatureLook& look) {
@@ -683,6 +711,10 @@ CharacterModel m2_creature_model(M2Model model, const M2Skin& skin, const Animat
     // variant of the group alone), each with its colour, transparency and texture motion.
     auto shown = [&](std::uint16_t id) {
         const std::uint32_t group = id / 100;
+        // A newer client's row: the variants it picks, its other groups' parts hidden; the ungrouped parts (0 to 99)
+        // always.
+        if (!how.geoset_ids.empty())
+            return group == 0 || std::binary_search(how.geoset_ids.begin(), how.geoset_ids.end(), id);
         if (group < 1 || group > 8) return true;
         const std::uint32_t pick = (how.geosets >> ((group - 1) * 4)) & 0xF;
         return pick == 0 || id == group * 100 + pick;
@@ -1408,6 +1440,7 @@ std::shared_ptr<const CharacterModel> race_model_of(const RaceIndex& index, cons
                 how.scale = kM2ToEqScale * look->scale * o.scale;
                 how.held_scale = look->scale * o.scale * o.held_scale;
                 how.geosets = look->geosets;
+                how.geoset_ids = look->geoset_ids;
                 // The block's skins over the row's.
                 for (std::size_t i = 0; i < how.skins.size(); ++i)
                     how.skins[i] = o.skins[i].empty() ? look->skins[i] : o.skins[i];

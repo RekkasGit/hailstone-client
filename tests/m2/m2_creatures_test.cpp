@@ -349,6 +349,33 @@ TEST_CASE("M2 creatures: bones on a global sequence keep the scene's clock; bill
     for (std::size_t i = 0; i < a.size(); ++i) CHECK(a[i] == b[i]);
 }
 
+TEST_CASE("M2 creatures: a newer client's row shows the geoset variants it picks, its other groups hidden") {
+    // CreatureDisplayInfoGeosetData's (index, value) pairs: (index + 1) x 100 + value, sorted, each once; past the
+    // eighth group too (index 19: 2004).
+    const std::vector<std::pair<std::uint32_t, std::uint32_t>> pairs{{1, 3}, {0, 3}, {19, 4}, {0, 3}};
+    CHECK(geoset_ids_of(pairs) == std::vector<std::uint16_t>{103, 203, 2004});
+    CHECK(geoset_ids_of({}).empty());
+
+    TestCreature c = test_creature(); // the body (geoset 0), variants 101 and 102
+    CreatureConversion how;
+    how.code = "M2C8";
+    how.skins = {"Creature\\Test\\TestSkin.blp", "", ""};
+    auto drawn = [&](std::vector<std::uint16_t> ids) {
+        how.geoset_ids = std::move(ids);
+        const CharacterModel m = m2_creature_model(c.model, c.skin, test_animations(), how);
+        std::size_t triangles = 0;
+        for (const MeshPart& p : m.parts) triangles += p.index_count / 3;
+        return triangles;
+    };
+    // Variant 101 alone, with the body; 102 alone; a group the model has none of named: its grouped parts hidden.
+    CHECK(drawn({101}) == 2);
+    CHECK(drawn({102}) == 2);
+    CHECK(drawn({101, 102}) == 3);
+    CHECK(drawn({201}) == 1);
+    // None picked: the 3.3.5 rule (geosets 0: every variant).
+    CHECK(drawn({}) == 3);
+}
+
 TEST_CASE("M2 creatures: EQ's items sit at the hand points in the race's grips") {
     TestCreature c = test_creature();
     CreatureConversion how;

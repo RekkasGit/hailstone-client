@@ -155,6 +155,9 @@ does (DBC, else the install's DB2), then:
   ItemVisuals, ItemVisualEffects, Spell, SpellVisual, SpellVisualKit, SpellVisualEffectName,
   SpellVisualKitModelAttach and SoundEntries in the reference client's DBC layout, with only the rows used and only the fields Hailstone reads, so
   they give the same looks whether the rows were DBC or DB2 ones; AnimationData whole, as the archive folder has it.
+  A CASC install's rows pick their geosets in a table of their own, which the reference client's CreatureDisplayInfo
+  has no room for, so their pairs go into a `CreatureDisplayInfoGeosetData.dbc` of Hailstone's own beside it
+  (docs/formats/dbc.md "Hailstone's own tables"), read back with the pair.
 - **Files the pack has itself** (a block's model or texture in `m2/`) are not copied.
 
 It prints what it kept and each file not found, with the block that wanted it. Then keep `OUT.MPQ` as the only
@@ -431,6 +434,14 @@ creaturedisplay = 1234
   model's own folder, in replaceable texture 11, 12 or 13. `ApplyMonsterGeosets` @0x004E7790: four bits a geoset
   group, 100s to 800s; a group's bits not 0 show that variant of it alone. The rest of the model draws as a held
   item's does (its batches' colour, transparency and texture motion, their layers).
+- **A CASC install's geosets.** A newer client keeps a row's geosets in a table of their own,
+  `CreatureDisplayInfoGeosetData` (rows of a display, a geoset index and a value; `CreatureDisplayInfo` has no geoset
+  column there). Each pair shows variant (index + 1) x 100 + value (index 0 value 3: 103), groups past 800s too, and
+  a group the row names no pair for is hidden (`assets::geoset_ids_of`, docs/unknowns.md): a retail humanoid's rows
+  pick its legs (1xx) always and its shoulder pads (3xx) only sometimes. The ungrouped parts (0 to 99) always show. A
+  row of no pairs at all keeps the rule above (every variant). Before this table was read every variant of every
+  group showed at once: four sets of shoulder pads overlapping. A pack's cache (m2cache) keeps the pairs in a table
+  beside its 3.3.5 ones ("A pack's cache"), so a cached row picks the same.
 - **Skins of the block's own.** `skin1` to `skin3` name the files for replaceable textures 11 to 13, in place of the
   row's, as written (a path, or `fileid\<n>.blp`). A row whose skins its own client composes at run time, such as a
   newer player race's (a modified client's centaur and ethereal rows), names none: every part needing one is left
