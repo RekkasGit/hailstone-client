@@ -412,8 +412,9 @@ no shared fallback; Copy layout does not copy it. The tracker's position, size a
 keys.
 
 Achievement pins (`achievements.tracked`, an ordered list of stable IDs) are also per character and per UI pack.
-Modern's `achievements.collapsed.*` settings keep each pinned achievement's expanded state. Neither setting falls
-back to the shared layout or gets copied with it.
+Modern's `achievements.collapsed.*` settings remember which titles are folded. Neither setting falls back to
+the shared layout or gets copied with it. **Show all** lasts only for the current session and resets when
+the achievement is untracked.
 
 #### Scripts and plugins in the install
 

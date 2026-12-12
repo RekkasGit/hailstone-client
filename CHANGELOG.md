@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Tracked achievements show up to three unfinished objectives. Use **Show all** in the floating Objectives panel to see the full list with completed steps marked, then **Show fewer** to return to the preview.
 - Reduced the work needed to fade overlapping names when many characters stand together.
 - Nameplates and picking follow the displayed viewport during resizing. Dragging Render Scale waits until the slider settles.
 - Upscaler add-ons without sharpening now get native-resolution sharpening. Options shows when a different upscaler is running.

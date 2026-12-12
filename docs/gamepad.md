@@ -642,10 +642,12 @@ hudextras.lua, hotbars.lua. None takes the pad's focus, and B leaves them up.
 
 - The air meter while short of air.
 - The aggro meter under the target.
-- The quest tracker (right side, under the buffs) while a task is tracked: each tracked task's title, objectives
-  done, time left and its first three unfinished objectives, up to four tasks (`lib/tracked_tasks.lua`; the flags
-  are the pack's `tasks.tracked.<task id>` settings, the keys the Modern pack uses). It reads `hs.UI.tasks.List`
-  only when `hs.UI.tasks.Revision` changes, and a task that leaves the list drops its flag.
+- The Objectives tracker under the buffs shows up to four tracked quests and achievements. Each shows its title,
+  progress and first three unfinished objectives. On an achievement, use the mouse or A in cursor mode to select
+  **Show all**. Finished objectives are marked **Done**. Scroll long lists with the wheel or right stick and
+  select **Show fewer** to return to the unfinished preview. Quests stay in place while achievements scroll.
+  Timed quests also show time left. The tracker reads `hs.UI.tasks.List` only when `hs.UI.tasks.Revision`
+  changes. A task that leaves the list drops its `tasks.tracked.<task id>` setting (`lib/tracked_tasks.lua`).
 - The potion belt (bottom right); the main menu's Potion Belt window puts items on it and uses them with the pad.
 - The cursor's item: at the pointer, or in menu mode a "Holding ..." card.
 - Hot bars 2..10 when opened, as rows above the cross hotbar, for the mouse or cursor mode; the main menu's Hot Bars
