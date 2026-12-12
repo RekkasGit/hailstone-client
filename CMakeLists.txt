@@ -126,6 +126,8 @@ add_library(hailstone_engine STATIC
   src/core/build_info.cpp
   src/core/zip_write.cpp
   src/core/jpeg_write.cpp
+  src/core/vp8_encode.cpp
+  src/core/webm_write.cpp
   src/core/zip_read.cpp
   src/core/version.cpp
   src/core/ed25519.cpp
@@ -1294,6 +1296,8 @@ if(HAILSTONE_BUILD_TESTS)
     tests/screen_pictures_test.cpp
     tests/window_icon_test.cpp
     tests/jpeg_write_test.cpp
+    tests/vp8_encode_test.cpp
+    tests/webm_write_test.cpp
     tests/look_jobs_test.cpp
     tests/model_batch_test.cpp
     tests/sha256_test.cpp
