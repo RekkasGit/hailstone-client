@@ -14,6 +14,7 @@
 - Moving or stopping named flames now updates their light on scenery and characters.
 - Modern lighting shares one shadow cube between overlapping lamps with the same reach, skips offscreen characters outside the active shadows and follows animated textures when drawing cutout shadows.
 - Fixed: several Hailstones started at once (a box set, or eight copies drawing race images) could stop with "cannot write to" their own folder: each checked the folder with a test file of the same name, which on Windows another copy's removal briefly made impossible to create. Each check now uses a name of its own.
+- EQG terrain and scenery now show their authored MPL color detail. Water skips unused reflection textures.
 - Classic and Smooth Classic use less graphics memory. Modern and Gamepad Options can set how many point lights cast shadows.
 - Item previews keep enabled ornaments in both hands, respect your Hero's Forge display setting and update when your form, size or other hand changes. Held EQG items keep their own reflections when another equipment archive contains a texture with the same name.
 - M2 creatures (docs/m2-models.md "Race images"): with `--listfile` (such as wow-listfile's `community-listfile.csv`), `m2races` names a CASC install's models and skins in `race_visuals.txt`, the race pictures' comments and `index.html` (`fileid\1339502.m2 (creature/vrykulfemale2/vrykulfemale2.m2)`), and the index search finds creatures by those names.

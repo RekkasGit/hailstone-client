@@ -6,6 +6,8 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "assets/zone.h"
+#include "core/byte_io.h"
+#include "render/zone_surface.h"
 #include "render/zone_renderer.h"
 
 using namespace hailstone;
@@ -158,6 +160,47 @@ TEST_CASE("zone background: WLD detail blends require sky before the opaque grou
     material.detail_layers.clear();
     material.blend = assets::BlendMode::Transparent25;
     prepare(false); // ordinary translucency is already outside the opaque group
+}
+
+TEST_CASE("zone models: coverage maps stay with their own materials and water skips unused cubes") {
+    // A 2 by 2 opaque, uncompressed TGA. The prepared size counts uploaded texture levels.
+    ByteWriter image;
+    image.zeros(2);
+    image.le<std::uint8_t>(2);
+    image.zeros(9);
+    image.le<std::uint16_t>(2);
+    image.le<std::uint16_t>(2);
+    image.le<std::uint8_t>(24);
+    image.le<std::uint8_t>(0);
+    image.zeros(12);
+    assets::Zone zone;
+    zone.generated_files["first.tga"] = image.take();
+    zone.generated_files["second.tga"] = zone.generated_files.at("first.tga");
+    zone.terrain = {quad_model(1), quad_model(1)};
+    auto bytes = [&] {
+        const auto p = render::ZoneRenderer::prepare(zone, {}, 16);
+        REQUIRE(p);
+        return render::ZoneRenderer::prepared_bytes(*p);
+    };
+    const auto base = bytes();
+    auto& first = zone.terrain[0].materials[0];
+    auto& second = zone.terrain[1].materials[0];
+    first.effect.coverage_map = "missing.tga";
+    CHECK(bytes() == base);
+    first.effect.coverage_map = second.effect.coverage_map = "first.tga";
+    const auto shared = bytes();
+    CHECK(shared > base);
+    second.effect.coverage_map = "second.tga";
+    CHECK(bytes() == shared + (shared - base));
+    using namespace render::zone_surface;
+    CHECK(view_surface_flags(kMplCoverage | kNormalMap, true) == kNormalMap);
+    CHECK(view_surface_flags(kMplCoverage, false) == kMplCoverage);
+    first.effect = second.effect = {};
+    first.eqg_shader = second.eqg_shader = assets::EqgShader::Water;
+    first.effect.textures = {"first.tga", "second.tga"};
+    const auto water = bytes();
+    first.effect.textures[1].clear();
+    CHECK(bytes() == water);
 }
 
 TEST_CASE("zone models: a generated tree sways by its branches' heights, or stands still, and never flutters") {
