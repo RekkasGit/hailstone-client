@@ -829,26 +829,39 @@ constexpr std::string_view kSpellVisualsExample =
 
 } // namespace
 
-std::string write_spell_visuals(const SpellDbcTables& tables) {
-    std::string out(kSpellVisualsExample);
+std::vector<SpellLookEntry> spell_look_entries(const SpellDbcTables& tables) {
     // Each look's spells, by name: "Fireball (133, 143, ...)".
     std::map<std::int32_t, std::map<std::string, std::vector<std::int32_t>>> users;
     for (const SpellDbcRow& s : tables.spells())
         for (const std::int32_t v : s.visuals)
             if (v > 0) users[v][std::string(s.name)].push_back(s.id);
+    std::vector<SpellLookEntry> out;
     for (const auto& [id, names] : users) {
-        const auto look = tables.visual(id);
+        auto look = tables.visual(id);
         if (!look || look->empty()) continue;
-        out += "\n[spell_visual " + std::to_string(id) + "]\n";
+        SpellLookEntry e{id, std::move(*look), {names.begin(), names.end()}};
         // The names most spells share first (a spell's ranks), so the look's own spell leads.
-        std::vector<std::pair<std::string, std::vector<std::int32_t>>> by_use(names.begin(), names.end());
-        std::stable_sort(by_use.begin(), by_use.end(),
+        std::stable_sort(e.spells.begin(), e.spells.end(),
                          [](const auto& x, const auto& y) { return x.second.size() > y.second.size(); });
+        out.push_back(std::move(e));
+    }
+    return out;
+}
+
+std::string write_spell_visuals(const SpellDbcTables& tables) { return write_spell_visuals(spell_look_entries(tables)); }
+
+std::string write_spell_visuals(const std::vector<SpellLookEntry>& entries) {
+    std::string out(kSpellVisualsExample);
+    for (const SpellLookEntry& entry : entries) {
+        const std::int32_t id = entry.visual;
+        const auto* look = &entry.look;
+        const auto& by_use = entry.spells;
+        out += "\n[spell_visual " + std::to_string(id) + "]\n";
         std::string comment = "# Spell.dbc:";
         std::size_t shown = 0;
         for (const auto& [n, ids] : by_use) {
             if (shown == 6) {
-                comment += ", ... (" + std::to_string(names.size() - shown) + " more)";
+                comment += ", ... (" + std::to_string(by_use.size() - shown) + " more)";
                 break;
             }
             comment += (shown++ == 0 ? " " : ", ") + (n.empty() ? std::string("(no name)") : n) + " (";

@@ -57,7 +57,13 @@ figcaption span { display: block; color: var(--muted); }
 #zoom .hint { font-size: 12px; color: #8a8a84; }
 #zoom.undrawn img { visibility: hidden; }
 #zoom.undrawn #zoom-text::before { content: "not drawn yet"; display: block; font-weight: 600; }
-</style>
+figure { position: relative; }
+figure video.hover { position: absolute; left: 0; top: 0; width: 100%; aspect-ratio: 1; object-fit: contain;
+                     background: #4a4d52; cursor: zoom-in; }
+#zoom video { width: min(1024px, calc(100vw - 152px), calc(100vh - 120px)); height: auto; aspect-ratio: 1;
+              object-fit: contain; background: #4a4d52; border-radius: 6px; }
+#zoom video[hidden] { display: none; }
+@WIDE@</style>
 </head>
 <body>
 <header>
@@ -70,7 +76,7 @@ figcaption span { display: block; color: var(--muted); }
 
 constexpr std::string_view kTail = R"(</main>
 <div id="zoom" role="dialog" aria-modal="true" aria-label="Picture">
-<div class="row"><button class="nav" id="zoom-prev" type="button" aria-label="Previous picture">&#8249;</button><img alt=""><button class="nav" id="zoom-next" type="button" aria-label="Next picture">&#8250;</button></div>
+<div class="row"><button class="nav" id="zoom-prev" type="button" aria-label="Previous picture">&#8249;</button><img alt=""><video muted loop playsinline hidden></video><button class="nav" id="zoom-next" type="button" aria-label="Next picture">&#8250;</button></div>
 <p id="zoom-text"></p>
 <p class="hint">click or Esc to close; the arrows (or the arrow keys) for the previous and next picture</p>
 </div>
@@ -112,6 +118,7 @@ filter();
 // Click a picture to see it twice its size (1024 pixels), as far as the window allows; the arrows step through the pictures the search shows.
 const zoom = document.getElementById('zoom');
 const zoomImage = zoom.querySelector('img');
+const zoomVideo = zoom.querySelector('video');
 const zoomText = document.getElementById('zoom-text');
 let current = null;
 function show(card) {
@@ -121,6 +128,17 @@ function show(card) {
   zoomImage.onerror = () => zoom.classList.add('undrawn'); // a picture not drawn yet (or not scrolled to before)
   zoomImage.src = img.src;
   zoomImage.alt = img.alt;
+  // A card with a video (a spell look's) plays it here, its picture shown instead when it is not there.
+  zoomVideo.pause();
+  zoomVideo.hidden = true;
+  zoomImage.hidden = false;
+  if (card.dataset.video) {
+    zoomVideo.onerror = () => { zoomVideo.hidden = true; zoomImage.hidden = false; };
+    zoomVideo.src = card.dataset.video;
+    zoomVideo.hidden = false;
+    zoomImage.hidden = true;
+    zoomVideo.play().catch(() => {});
+  }
   const model = card.closest('section').querySelector('h2').textContent;
   zoomText.innerHTML = card.querySelector('figcaption').innerHTML + '<span>' + model.replace(/[&<>]/g,
     c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c])) + '</span>';
@@ -128,6 +146,7 @@ function show(card) {
 }
 function close() {
   zoom.classList.remove('open');
+  zoomVideo.pause();
   current = null;
 }
 function step(by) {
@@ -139,6 +158,22 @@ function step(by) {
 }
 for (const card of cards) {
   card.querySelector('img').addEventListener('click', () => show(card));
+  // A video plays over the picture while the pointer is on it, loaded only then (thousands on a page would not
+  // play at once).
+  const src = card.dataset.video;
+  if (!src) continue;
+  card.addEventListener('mouseenter', () => {
+    if (card.querySelector('video')) return;
+    const v = document.createElement('video');
+    Object.assign(v, {src, muted: true, loop: true, playsInline: true, autoplay: true, className: 'hover'});
+    v.onerror = () => v.remove();
+    v.addEventListener('click', () => show(card));
+    card.querySelector('img').after(v);
+  });
+  card.addEventListener('mouseleave', () => {
+    const v = card.querySelector('video');
+    if (v) v.remove();
+  });
 }
 // The buttons step without closing (a click anywhere else closes).
 for (const [id, by] of [['zoom-prev', -1], ['zoom-next', 1]])
@@ -185,7 +220,7 @@ std::string html_escaped(std::string_view text) {
 }
 
 std::string images_page(std::string_view title, std::string_view placeholder, const std::vector<ImageSection>& sections,
-                        bool kind_boxes) {
+                        bool kind_boxes, int aspect) {
     // A box a section heading (the sections of one heading share it), with its count of pictures.
     std::vector<std::string> kinds;
     std::vector<std::size_t> counts;
@@ -212,12 +247,24 @@ std::string images_page(std::string_view title, std::string_view placeholder, co
     std::string out = replaced(replaced(replaced(kHead, "@TITLE@", html_escaped(title)), "@PLACEHOLDER@",
                                         html_escaped(placeholder)),
                                "@KINDS@", boxes);
+    // Pictures `aspect` times as wide as tall: wider cards, and the zoom as wide as the window allows.
+    std::string wide;
+    if (aspect > 1) {
+        const std::string a = std::to_string(aspect);
+        wide = ".grid { grid-template-columns: repeat(auto-fill, minmax(" + std::to_string(200 * std::min(aspect, 2)) +
+               "px, 1fr)); }\nfigure img, figure video.hover, figure.missing::before { aspect-ratio: " + a +
+               "; }\n#zoom img, #zoom video { width: min(" + std::to_string(1024 * aspect) +
+               "px, calc(100vw - 152px), calc((100vh - 120px) * " + a + ")); aspect-ratio: " + a + "; }\n";
+    }
+    out = replaced(out, "@WIDE@", wide);
     for (std::size_t i = 0; i < sections.size(); ++i) {
         const ImageSection& section = sections[i];
         if (section.cards.empty()) continue;
         out += "<section data-kind=\"" + std::to_string(kind_of[i]) + "\">\n<h2>" + html_escaped(section.heading) + "</h2>\n<div class=\"grid\">\n";
         for (const ImageCard& card : section.cards) {
-            out += "<figure data-find=\"" + html_escaped(card.find) + "\"><img loading=\"lazy\" src=\"" +
+            out += "<figure data-find=\"" + html_escaped(card.find) + "\"" +
+                   (card.video.empty() ? std::string() : " data-video=\"" + html_escaped(card.video) + "\"") +
+                   "><img loading=\"lazy\" src=\"" +
                    html_escaped(card.file) + "\" alt=\"" + html_escaped(card.title) +
                    "\" onerror=\"this.parentNode.classList.add('missing')\">";
             out += "<figcaption><b>" + html_escaped(card.title) + "</b>";

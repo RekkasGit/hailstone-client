@@ -825,6 +825,44 @@ textures/<pack>/m2/item-images/
   tools/m2_create_item_images.py <pack>/m2 --instances 4`, with the same options (`--m2items` for the tool).
 - **Not drawn in them:** the item's glows and its own particles and ribbons.
 
+### Spell images
+
+`m2spells --images ARCHIVES <pack>/m2` writes `spell-images/` beside `spell_visuals.txt`, and the client draws each
+look as a short video and a still:
+
+```
+textures/<pack>/m2/spell-images/
+  index.html      every look by its first spell's initial, its spells and models under it, with a search
+  jobs.txt        the looks to draw (spell:<spell_visual> a line; the client reads it)
+  images/
+    13.webm       the look cast, flying and landing: VP8 in WebM, 1536 x 512
+    13.jpg        a still of it, a moment after it lands
+```
+
+- **One video a look's models.** Looks whose kits play the same models in the same places and sizes share one,
+  whatever their sounds (`assets::spell_images`); a look that draws nothing (sounds alone, or only a channel kit,
+  which EQ never plays) has none. A 3.3.5 folder's 10,875 looks are 5,027 videos.
+- **What plays.** The batch tries each look as `/debug_m2_spell_change` does (`spell_visual = <n>`, as a spell of
+  the pack's own range), so it plays as the pack would play it in game (`app::SpellStrip`). Two figures stand in a
+  strip, the Luclin wood elf woman (race 4, gender 1) at spawn size 6, each turned a little toward the other:
+  - 0 to 1 s: the caster casts (the precast kit), playing a casting clip (T02, else T03 or T04);
+  - 1 to 1.6 s: the missile flies from her chest to the target's (when the look has one);
+  - then it lands: the impact or targetimpact kit on the target, cast and casterimpact on the caster, and the
+    lasting state kit on the target, for 1.2 s more.
+
+  The camera stays put, fitted to all of it: the look is played through once unseen first to find how far it
+  reaches. The still is taken 0.35 s after it lands.
+- **The video.** `--batch-fps` frames a second (10; the script's `--fps`, 5 to 30), each frame drawn a few times at its
+  moment so the temporal upscaler settles, then encoded by the client's own VP8 encoder (`core/vp8_encode.h`, from
+  RFC 6386: a key frame, then each macroblock coded only where it changed) into WebM (`core/webm_write.h`). Chrome,
+  Edge and Firefox play it from a local file; a look comes to some 30 to 200 KB. The look's comment is the video's
+  COMMENT tag and the still's JPEG comment.
+- **The page.** `index.html` shows the stills, three times as wide as tall; a look's video plays while the pointer is
+  over it, loaded only then, and in the zoom (click it), the still in its place when there is no video.
+- **All in one: `tools/m2_create_spell_images.py`,** as the race and item ones, running m2spells: `python
+  tools/m2_create_spell_images.py <pack>/m2 --instances 4 --fps 10`. `--redo` deletes the videos with the stills.
+- **Not drawn in them:** the looks' sounds, EQ's own emitters (`keepeq`), and a channel kit.
+
 ## Spell effects
 
 M2 models can play as an EQ spell's cast or impact stage, each at a point of the spawn (its head, chest, hands,

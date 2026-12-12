@@ -1962,6 +1962,13 @@ bool VkContext::request_screenshot(std::filesystem::path path, std::uint32_t max
     screenshot_path_ = std::move(path);
     screenshot_max_width_ = max_width;
     screenshot_comment_ = std::move(comment);
+    screenshot_sink_ = nullptr;
+    return true;
+}
+
+bool VkContext::request_frame(FrameSink sink, std::uint32_t max_width) {
+    if (!request_screenshot("(frame)", max_width)) return false;
+    screenshot_sink_ = std::move(sink);
     return true;
 }
 
@@ -3326,6 +3333,10 @@ FrameOutcome VkContext::end_frame_impl(const FrameInfo& frame) {
                 width = w;
                 height = h;
             }
+            if (screenshot_sink_) { // request_frame: the real frame alone, to the sink
+                if (shot == 0) screenshot_sink_(std::move(rgba), width, height);
+                continue;
+            }
             std::string extension = path_utf8(path.extension());
             for (char& c : extension) c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
             const bool jpeg = extension == ".jpg" || extension == ".jpeg";
@@ -3337,6 +3348,7 @@ FrameOutcome VkContext::end_frame_impl(const FrameInfo& frame) {
         }
         vmaDestroyBuffer(allocator_, readback, readback_alloc);
         screenshot_path_.clear();
+        screenshot_sink_ = nullptr;
     }
 
     frame_index_ = (frame_index_ + 1) % kFramesInFlight;

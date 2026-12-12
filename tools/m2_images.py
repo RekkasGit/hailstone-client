@@ -189,15 +189,18 @@ def batch_summary(hailstone, since):
 
 
 class Kind:
-    """What a script pictures: the tool that writes its list, and the folder beside the pack's list it is written to."""
+    """What a script pictures: the tool that writes its list, the folder beside the pack's list it is written to, and
+    whether each look is a video too (a spell look's WebM beside its still, at --fps frames a second)."""
 
-    def __init__(self, tool, folder):
+    def __init__(self, tool, folder, video=False):
         self.tool = tool      # "m2races"
         self.folder = folder  # "race-images"
+        self.video = video
 
 
 RACES = Kind("m2races", "race-images")
 ITEMS = Kind("m2items", "item-images")
+SPELLS = Kind("m2spells", "spell-images", video=True)
 
 
 def main(kind, doc):
@@ -205,7 +208,10 @@ def main(kind, doc):
     parser = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("path", help="the pack's m2 folder (holding assets.txt), or the pack's own folder")
     parser.add_argument("--redo", action="store_true", help="delete the pictures there and draw them all again")
-    parser.add_argument("--size", type=int, default=512, help="the pictures' width and height in pixels (512)")
+    parser.add_argument("--size", type=int, default=512,
+                        help="the pictures' height in pixels, and their width (a spell's three times it) (512)")
+    if kind.video:
+        parser.add_argument("--fps", type=int, default=10, help="the videos' frames a second (5 to 30; 10)")
     parser.add_argument("--instances", type=int, default=1,
                         help="copies of the client drawing at once, each its share of the list (1 to 64; 1)")
     parser.add_argument("--game-dir", help="the EQ game folder (default: hailstone.ini's assets.path)")
@@ -275,11 +281,13 @@ def main(kind, doc):
         sys.exit(f"{jobs} is not there: run without --draw-only first")
     if args.redo and images.is_dir():
         removed = 0
-        for picture in images.glob("*.jpg"):
+        for picture in [*images.glob("*.jpg"), *images.glob("*.webm")]:
             picture.unlink()
             removed += 1
         print(f"deleted {removed} pictures from {images}")
     command = [hailstone, "--textures", pack, "--model-batch", jobs, "--batch-size", args.size]
+    if kind.video:
+        command += ["--batch-fps", max(5, min(args.fps, 30))]
     if args.game_dir:
         command += ["--game-dir", args.game_dir]
     started = time.time()
@@ -295,6 +303,8 @@ def main(kind, doc):
     for line in batch_summary(hailstone, started - 2):
         print(line)
     drawn = len(list(images.glob("*.jpg"))) if images.is_dir() else 0
+    if kind.video and images.is_dir():
+        print(f"{len(list(images.glob('*.webm')))} videos beside them")
     print(f"{drawn} pictures in {images}")
     print(f"open {out / 'index.html'} to browse them")
     sys.exit(code)

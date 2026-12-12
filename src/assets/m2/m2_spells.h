@@ -21,6 +21,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -196,9 +197,20 @@ private:
     std::multimap<std::int32_t, std::uint32_t> attaches_by_kit_;
 };
 
+// A look a Spell.dbc row uses, with the spells that use it: by name, the names most spells share first (a spell's
+// ranks), each name's rows in order.
+struct SpellLookEntry {
+    std::int32_t visual = 0;
+    SpellVisualLook look;
+    std::vector<std::pair<std::string, std::vector<std::int32_t>>> spells;
+};
+// Every look a Spell.dbc row uses that plays something, by number.
+std::vector<SpellLookEntry> spell_look_entries(const SpellDbcTables& tables);
+
 // spell_visuals.txt's text (m2spells): its full example, then a [spell_visual <n>] block for each look a Spell.dbc
-// row uses, its comment the spells that use it, and only its kits that play something.
+// row uses (spell_look_entries), its comment the spells that use it, and only its kits that play something.
 std::string write_spell_visuals(const SpellDbcTables& tables);
+std::string write_spell_visuals(const std::vector<SpellLookEntry>& entries);
 // A starting eqspell_overrides.txt: its full example alone, commented out.
 std::string eqspell_overrides_template();
 

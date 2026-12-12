@@ -30,6 +30,8 @@ struct ModelBatchOptions {
     // --batch-part K/N: this run draws the K-th of N shares of the list (batch_part_takes), so N runs at once share
     // it without drawing a picture twice: the drawing is one model at a time, one CPU core a run.
     int part = 1, parts = 1;
+    // --batch-fps: a spell look's video's frames a second (app/model_batch_spells.h), 5 to 30.
+    int fps = 10;
 };
 
 // "K/N" with 1 <= K <= N <= 64, as --batch-part takes it, or nullopt.

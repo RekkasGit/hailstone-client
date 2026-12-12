@@ -161,7 +161,8 @@ creature's skins" below) and
 `--mappings` (write `eq_race_model_mappings.txt` again over the one there) and `--images` (a picture of each
 creature look in `race-images/`, drawn by `hailstone --model-batch`, with `index.html` to browse them:
 [Race images](m2-models.md#race-images)). m2items takes `--listfile` and `--images` too: a picture of each held
-item's model and texture in `item-images/` ([Item images](m2-models.md#item-images)).
+item's model and texture in `item-images/` ([Item images](m2-models.md#item-images)), and m2spells a short video of
+each spell look in `spell-images/` ([Spell images](m2-models.md#spell-images)).
 
 ### Examples, by setup
 

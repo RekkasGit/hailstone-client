@@ -435,6 +435,11 @@ public:
     // whole factor (averaged) until it fits. False (and nothing is saved) when the swapchain's images cannot be copied
     // from (the surface does not offer TRANSFER_SRC).
     bool request_screenshot(std::filesystem::path path, std::uint32_t max_width = 0, std::string comment = {});
+    // The next presented frame's pixels handed to `sink` instead of saved (8-bit RGBA, rows top first, alpha 255),
+    // shrunk as request_screenshot's are; called inside end_frame, after the GPU has finished the frame. False (and
+    // `sink` is never called) when the swapchain's images cannot be copied from.
+    using FrameSink = std::function<void(std::vector<std::byte> rgba, std::uint32_t width, std::uint32_t height)>;
+    bool request_frame(FrameSink sink, std::uint32_t max_width = 0);
     // With frame generation, the screenshot saves the frame's in-between frame instead of the real one (the viewer's
     // --screenshot-generated; the real one when the frame made none).
     void screenshot_generated(bool on) { screenshot_generated_ = on; }
@@ -863,6 +868,7 @@ private:
     std::filesystem::path screenshot_path_;
     std::uint32_t screenshot_max_width_ = 0;
     std::string screenshot_comment_; // a JPEG's (request_screenshot)
+    FrameSink screenshot_sink_;      // request_frame's: the frame goes to it, not to screenshot_path_
     bool screenshot_generated_ = false;
     std::string gpu_description_;
     std::string gpu_name_;
