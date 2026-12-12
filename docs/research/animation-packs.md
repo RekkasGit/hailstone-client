@@ -200,20 +200,26 @@ defines a clip wins**; a clip no pack defines stays the model's own or borrowed 
 ## Export: the model into Blender
 
 The first step an author needs is the model itself, with its skeleton and its existing clips as reference.
-`chrdump` reads the game's archives (`tools/chrdump.cpp`); the export adds a writer:
+Built (`write_character_glb`, `src/assets/gltf_character.h`; `chrdump --gltf`, `tools/chrdump.cpp`):
 
-- **`chrdump --gltf <file.glb> CODE`** (or a small `tools/charexport.cpp` of its own): reads the model the way the
-  client builds it (archives per eqclient.ini, `--luclin` for the Luclin models) and writes a binary glTF 2.0:
-  - the body mesh, for reference (textures named by file, found as the texture packs' are,
-    [graphics.md](../graphics.md) "Model overrides");
-  - the armature: every bone a node named with the model's exact track name (DAMPEBIP01_TRACK, ...), parented as
-    the skeleton is, its rest pose the node's transform;
-  - every clip the model has (its own and its borrowed, takes included) as a named animation (L01, C01B, ...), so
-    the author sees the baseline timing and can work over it or discard it;
-  - skinned: glTF wants inverse bind matrices, which the writer computes from the rest pose (WLD vertices follow
-    one bone, weights {1, 0, 0, 0}, [wld.md](../formats/wld.md)).
-- The writer side exists in the repo only for static meshes (`write_glb`, `src/assets/gltf_mesh.h`, what the
-  texpack trees and `mpqdump` use); a skinned, animated writer is new work, the largest piece of this proposal.
+- **`chrdump [--luclin] --gltf <file.glb> CODE`** reads the model the way the client builds it (archives per
+  eqclient.ini, `--luclin` for the Luclin models) and writes a binary glTF 2.0:
+  - the body mesh in its default look (`CharacterLibrary::dress` with a default appearance), for reference. Each
+    textured material's image is decoded as the client draws it (a Luclin model's layered materials composed) and
+    written as a PNG beside the .glb, named by the material (`DAMCH0101_MDF.png`), so Blender shows it textured.
+    A held item's triangles are left out;
+  - the armature: every bone a node named with the model's exact track name (DAMPEBIP01_TRACK, ...), in the model's
+    bone order, parented as the skeleton is, its rest pose (the "" clip) the node's transform;
+  - every clip the model has (its own and its borrowed, takes included; an EQG model's classic codes too) as a
+    named animation (L01, C01B, ...), so the author sees the baseline timing and can work over it or discard it.
+    Its keys are the clip's frames at its `frame_ms`, every bone keyed in every clip (a channel that never changes
+    with one key), so the clip reads back as it plays. The animation's extras give `hailstone_frame_ms` and
+    `hailstone_borrowed`;
+  - skinned: the inverse bind matrices are the rest pose's (WLD vertices follow one bone, weights {1, 0, 0, 0},
+    [wld.md](../formats/wld.md)), an EQG model's its own.
+- The turn from EQ's Z up to glTF's Y up is on the root bones alone; every other bone's local transform is EQ's
+  own. Blender's importer turns Y up back to Z up, so the root rests there as in EQ.
+- The game folder is read-only: an output path inside it is refused.
 - Units: exported 1:1 in the model's own units (the classic T-pose is about 6.7 units tall,
   [formats/characters.md](../formats/characters.md)). The author works at that scale and rescales nothing.
 - Because the reader calibrates against the rest pose, the round trip does not depend on Blender keeping the
