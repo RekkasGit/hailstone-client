@@ -3,7 +3,9 @@
 // stands in for the Chat Window Manager) and the Options pages for the chat's filters and colours.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <string>
+#include <vector>
 
 #include "ui_pack_session.h"
 
@@ -374,5 +376,58 @@ TEST_CASE("UI packs (gamepad): the Chat Log's Tell list allocates little a frame
     const std::size_t tells = per_frame();
     INFO("Lua bytes per frame: quick chat " << quick << ", tell list " << tells);
     CHECK(tells < quick + 1500);
+    CHECK(f.no_errors());
+}
+
+TEST_CASE("UI packs (gamepad): Chat Settings combines chat windows, and a tab detaches again") {
+    namespace tabs = app::chat_tabs;
+    PackFixture f;
+    auto& s = *f.s;
+    REQUIRE(s.lua.set_setting("test.chatsettings.page", "Windows"));
+    const int second = tabs::new_window();
+    const int third = tabs::new_window();
+    REQUIRE(second != 0);
+    REQUIRE(third != 0);
+    REQUIRE(tabs::new_tab(second, "Trade") != 0);
+    s.api.show("ChatWindowManagerWindow", true);
+    s.frames(3);
+    REQUIRE(f.no_errors());
+
+    // The second window's Combine into (its first other window, until left / right picks another): A moves every
+    // tab there (Modern's Combine into window..., the manager's combine-window).
+    const auto from = tabs::group(second).tabs;
+    const std::vector<int> moved(from.begin(), from.end());
+    REQUIRE(moved.size() == 2);
+    const int into = std::stoi(f.run("local _, st = hs.UI.chat.ManagerState(-1) "
+                                     "for _, w in ipairs(st.windows) do if w.slot ~= " + std::to_string(second) +
+                                     " then return tostring(w.slot) end end"));
+    const auto into_before = tabs::group(into).tabs.size();
+    f.click_row("wcombine:" + std::to_string(second));
+    CHECK_FALSE(tabs::group(second).slot);
+    CHECK(tabs::group(into).tabs.size() == into_before + 2);
+    const auto now = tabs::group(into).tabs;
+    for (int tab : moved) CHECK(std::find(now.begin(), now.end(), tab) != now.end());
+
+    // Combine every window into the main one (asked first): every tab ends up there.
+    s.frames(2);
+    f.click_row("wcombineall:1");
+    f.click("##confirmyes");
+    s.frames(2);
+    int used = 0;
+    for (int slot = 1; slot <= 32; ++slot) used += tabs::group(slot).slot ? 1 : 0;
+    CHECK(used == 1);
+
+    // Split back: the Tab page's Detach puts a tab in a window of its own again.
+    s.api.show("ChatWindowManagerWindow", false);
+    s.frames(2);
+    REQUIRE(s.lua.set_setting("test.chatsettings.page", "Tab"));
+    f.run("GPSTATE.chatSettingsTab = " + std::to_string(moved.back()));
+    s.api.show("ChatWindowManagerWindow", true);
+    s.frames(3);
+    f.wheel(-20);
+    f.click_row("detach");
+    used = 0;
+    for (int slot = 1; slot <= 32; ++slot) used += tabs::group(slot).slot ? 1 : 0;
+    CHECK(used == 2);
     CHECK(f.no_errors());
 }

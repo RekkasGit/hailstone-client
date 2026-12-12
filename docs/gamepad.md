@@ -421,7 +421,10 @@ chat window's menu, which the pad cannot open. LB / RB change the page; left / r
   tags), its position, moving it to another window, detaching it, a new tab beside it, clearing and closing it.
 - Filters: a category row, then each kind of message with where it goes now; A sends it to the tab, or back to the
   main tab.
-- Windows: each window's name, tab label size, a new tab and closing it; a new window.
+- Windows: each window's name, tab label size, a new tab and closing it; a new window. Combine into (left / right
+  picks the window, A moves every tab there: Modern's Combine into window...) and Combine every window into this one
+  (asked first: the chat menu's Combine Chat Windows). The Tab page's Detach splits a tab back out. The layout is the
+  client's chat manager's, shared with Modern.
 - Chat-wide: Use tell windows, melee and spell hit reports, the text filters (`/filter name`: on or off, remove one,
   add one on the keys).
 - Bubbles: the overhead chat bubbles, Modern's Chat bubbles settings as rows. A colour is set by its red, green and
