@@ -374,6 +374,31 @@ std::shared_ptr<const ItemDbcTables> item_tables(const ItemIndex& index) {
     return index.tables;
 }
 
+// The file `name` in m2/: by its name in any case, else a path under it; nullopt for none.
+std::optional<std::filesystem::path> loose_item_file(const std::string& name,
+                                                     const std::optional<std::filesystem::path>& folder) {
+    if (!folder) return std::nullopt;
+    if (auto path = file_in(*folder, name)) return path;
+    const std::u8string utf8(name.begin(), name.end());
+    std::filesystem::path relative(utf8);
+    if (relative.is_absolute() || relative.has_root_name()) return std::nullopt;
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(*folder / relative, ec)) return *folder / relative;
+    return std::nullopt;
+}
+
+// Whether item_m2 would find the M2 `name`: in the archive folder (or its CASC install), else in m2/.
+bool item_model_held(const std::string& name, const std::optional<std::filesystem::path>& folder) {
+    if (const auto archives = mpq_archives()) {
+        try {
+            if (archives->source(name) || archives->in_casc(name)) return true;
+        } catch (const std::exception&) {
+            return true; // there, but damaged: item_m2 says so when it reads it
+        }
+    }
+    return loose_item_file(name, folder).has_value();
+}
+
 // IT<number>'s look: its block's itemdbc's (item_visuals.txt's block, else the archive folder's tables), its own keys
 // over it; null when the pack has no block for it.
 std::shared_ptr<const ItemLook> item_look_of(const ItemIndex& index, std::uint32_t number) {
@@ -386,10 +411,17 @@ std::shared_ptr<const ItemLook> item_look_of(const ItemIndex& index, std::uint32
     const EqItemModelOverride& o = *block;
     ItemLook base;
     if (o.itemdbc != 0) {
-        if (const auto v = index.item_visuals.find(o.itemdbc); v != index.item_visuals.end()) {
-            base = v->second;
-        } else if (const auto entry = item_tables(index)->entry(o.itemdbc)) {
-            base = entry->look;
+        const auto v = index.item_visuals.find(o.itemdbc);
+        const ItemLook* listed = v == index.item_visuals.end() ? nullptr : &v->second;
+        bool fell_back = false;
+        if (auto found = itemdbc_base_look(
+                listed, [&] { return item_tables(index)->entry(o.itemdbc); },
+                [&](const std::string& name) { return item_model_held(name, index.folder); }, &fell_back)) {
+            base = std::move(*found);
+            if (fell_back)
+                log::info("m2/item_visuals.txt: [itemdbc {}]: {} is in neither the archive folder nor m2/; the "
+                          "archive folder's own row is drawn ({})",
+                          o.itemdbc, listed->m2model, base.m2model);
         } else {
             log::warn("m2/eq_item_model_overrides.txt: [model {}]: itemdbc {} is neither in item_visuals.txt nor a "
                       "held item of the archive folder's Item.dbc",
@@ -426,18 +458,7 @@ std::optional<ItemM2> item_m2(const std::string& name, const std::optional<std::
             return ItemM2{std::move(*m2), std::move(skin), name};
         }
     }
-    std::optional<std::filesystem::path> path;
-    if (folder) {
-        path = file_in(*folder, name);
-        if (!path) {
-            const std::u8string utf8(name.begin(), name.end());
-            std::filesystem::path relative(utf8);
-            if (!relative.is_absolute() && !relative.has_root_name()) {
-                std::error_code ec;
-                if (std::filesystem::is_regular_file(*folder / relative, ec)) path = *folder / relative;
-            }
-        }
-    }
+    const std::optional<std::filesystem::path> path = loose_item_file(name, folder);
     if (!path) {
         if (error) *error = "neither the archive folder nor m2/ has " + name;
         return std::nullopt;
@@ -791,6 +812,19 @@ ItemLook merge_looks(ItemLook base, const ItemLook& own) {
         if (own.effects[i].scale) base.effects[i].scale = own.effects[i].scale;
     }
     return base;
+}
+
+std::optional<ItemLook> itemdbc_base_look(const ItemLook* listed,
+                                          const std::function<std::optional<ItemDbcEntry>()>& tabled,
+                                          const std::function<bool(const std::string&)>& held, bool* fell_back) {
+    if (fell_back) *fell_back = false;
+    if (listed && (listed->m2model.empty() || held(listed->m2model))) return *listed;
+    if (auto entry = tabled()) {
+        if (fell_back) *fell_back = listed != nullptr;
+        return std::move(entry->look);
+    }
+    if (listed) return *listed; // drawn as before: item_m2 says the model is missing
+    return std::nullopt;
 }
 
 ItemDbcTables ItemDbcTables::read(const MpqArchiveSet& archives, std::vector<std::string>* problems,

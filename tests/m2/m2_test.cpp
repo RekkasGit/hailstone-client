@@ -877,6 +877,56 @@ TEST_CASE("M2: item_visuals.txt: [itemdbc n] looks, and a block's own keys over 
     CHECK(merged.effects[1].scale == 3.0f);
 }
 
+TEST_CASE("M2: an item_visuals.txt row whose model is held nowhere gives way to the archive folder's own row") {
+    ItemLook listed;
+    listed.m2model = "Item\\ObjectComponents\\Shield\\Shield_A.m2"; // a 3.3.5 path a CASC install lacks
+    listed.m2texture = "Item\\ObjectComponents\\Shield\\Shield_A.blp";
+    listed.kind = HeldKind::Shield;
+    ItemDbcEntry row;
+    row.look.m2model = "fileid\\143052.m2";
+    row.look.kind = HeldKind::Shield;
+    int asked = 0;
+    auto tabled = [&]() -> std::optional<ItemDbcEntry> {
+        ++asked;
+        return row;
+    };
+    auto none = []() -> std::optional<ItemDbcEntry> { return std::nullopt; };
+    auto held_all = [](const std::string&) { return true; };
+    auto held_none = [](const std::string&) { return false; };
+
+    bool fell_back = true;
+    // Held: the listed row, and the tables are not read.
+    auto look = itemdbc_base_look(&listed, tabled, held_all, &fell_back);
+    REQUIRE(look);
+    CHECK(look->m2model == listed.m2model);
+    CHECK_FALSE(fell_back);
+    CHECK(asked == 0);
+    // Not held: the tables' row, its texture (none) too.
+    look = itemdbc_base_look(&listed, tabled, held_none, &fell_back);
+    REQUIRE(look);
+    CHECK(look->m2model == "fileid\\143052.m2");
+    CHECK(look->m2texture.empty());
+    CHECK(fell_back);
+    // Not held and not in the tables: the listed row all the same, so the missing model is still named.
+    look = itemdbc_base_look(&listed, none, held_none, &fell_back);
+    REQUIRE(look);
+    CHECK(look->m2model == listed.m2model);
+    CHECK_FALSE(fell_back);
+    // No listed row: the tables', not counted as falling back; neither: none.
+    look = itemdbc_base_look(nullptr, tabled, held_none, &fell_back);
+    REQUIRE(look);
+    CHECK(look->m2model == "fileid\\143052.m2");
+    CHECK_FALSE(fell_back);
+    CHECK_FALSE(itemdbc_base_look(nullptr, none, held_all, &fell_back));
+    // A listed row with no model (glows only) is kept.
+    ItemLook glows;
+    glows.effects[0].m2model = "Spells\\Glow.m2";
+    look = itemdbc_base_look(&glows, tabled, held_none, &fell_back);
+    REQUIRE(look);
+    CHECK(look->effects[0].m2model == "Spells\\Glow.m2");
+    CHECK_FALSE(fell_back);
+}
+
 TEST_CASE("M2: item models from m2/eq_item_model_overrides.txt: the mesh, its textures and how it is held") {
     REQUIRE(register_m2_models());
     test::ScratchDir dir("m2_items");

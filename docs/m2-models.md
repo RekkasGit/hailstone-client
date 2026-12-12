@@ -113,11 +113,15 @@ numbers are not the same.
 - **Creatures** (no `CreatureDisplayInfo.dbc` or `CreatureModelData.dbc`): a row's model and its skins by number
   (`TextureVariationFileDataID`: `fileid\4036659.blp`), so retail rows name the skins a player race's own rows leave
   out; its scale (the row's times the model's); its sounds (CreatureSoundData, SoundKitEntry's Ogg files by
-  number). Not its geosets (docs/unknowns.md). Its AnimationData gives ids and fallbacks but no names, and EQ's
-  animations are found by name, so the pack's `eq_race_model_mappings.txt` gives them by id ("Animation mappings").
+  number); its geosets (CreatureDisplayInfoGeosetData, "Creature models" below). Its AnimationData gives ids and
+  fallbacks but no names, and EQ's animations are found by name, so the pack's `eq_race_model_mappings.txt` gives
+  them by id ("Animation mappings").
 - **Items** (no `Item.dbc` or `ItemDisplayInfo.dbc`): an item's default appearance (ItemModifiedAppearance's
   modifier 0, else the first by order), its display's first model and texture by number (ModelFileData,
-  TextureFileData), and its glows (ItemVisuals' models).
+  TextureFileData), and its glows (ItemVisuals' models). A pack's `item_visuals.txt` row still comes first, but one
+  whose model is in neither the archives, the install nor `m2/` (an `item_visuals.txt` made from 3.3.5 archives
+  names its models by path, which a retail install mostly lacks) gives way to the install's own row, and the log
+  says so. Its keys are all left behind with it; a block's own keys in `eq_item_model_overrides.txt` still apply.
 - **Spells** (no `SpellVisual.dbc`): a spell's name and look (SpellName, SpellXSpellVisual's row of difficulty 0),
   a look's precast, cast, impact, state and channel kits (SpellVisualEvent's start events 1, 3, 6, 7 and 11, found
   by matching the 3.3.5 tables' slots, docs/unknowns.md), each kit's models (SpellVisualKitModelAttach,
