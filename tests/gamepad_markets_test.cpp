@@ -475,6 +475,40 @@ stock.texts["PotionBeltWnd.PotionSlotLabel0"] = "4"
     f.a_on("##belt2");
     CHECK(f.run("return clicked('PotionBeltWnd:PotionSlot2:left')") == "yes");
     f.run("heldItem = nil");
+    // LB on a slot with an item: an item hot button for the first one carried (the game's left button held on it),
+    // then the slot picker
+    f.run(R"lua(
+holding, slotClicks = false, {}
+hs.HoldingButton = function() return holding end
+local item = hs.Item
+hs.Item = function(slot, bag)
+  if slot == 33 and bag == nil then return heldItem end
+  if slot == 23 and bag == nil then return { name = 'Bread', id = 3 } end
+  if slot == 24 and bag == nil then return { name = 'Small Bag', id = 4, bagSlots = 4 } end
+  if slot == 24 and bag == 2 then return { name = 'Healing Potion', id = 9 } end
+  if slot == 24 and bag == 3 then return { name = 'Healing Potion', id = 9 } end
+  return nil
+end
+hs.ClickSlot = function(slot, bag, b)
+  slotClicks[#slotClicks + 1] = slot .. ':' .. tostring(bag) .. ':' .. b
+  if b == 'leftheld' then holding = true end
+  return true
+end
+)lua");
+    f.a_on("##belt0"); // (the focus back on the first slot: A uses it)
+    f.press("lb");
+    CHECK(f.run("return slotClicks[1] or ''") == "24:2:leftheld");
+    CHECK(f.run("return GPSTATE.assign and GPSTATE.assign.label or ''") == "Healing Potion");
+    CHECK(f.run("return GPSTATE.assign and GPSTATE.assign.from or ''") == "Potion Belt");
+    f.run("GPSTATE.assign, holding, slotClicks = nil, false, {}");
+    // an item not carried: nothing picked up, a line says so
+    f.run("stock.tips['PotionBeltWnd.PotionSlot1'] = 'Elixir'");
+    f.s->frames(2);
+    f.a_on("##belt1");
+    f.press("lb");
+    CHECK(f.run("return tostring(#slotClicks)") == "0");
+    CHECK(f.run("return tostring(GPSTATE.assign == nil)") == "true");
+    CHECK(f.drawn_now("You carry no Elixir.") == "yes");
     f.press("b");
     f.s->frames(3);
     CHECK(f.run("return tostring(GPSTATE.potionBeltOpen)") == "false");

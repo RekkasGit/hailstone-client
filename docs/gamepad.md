@@ -390,7 +390,10 @@ the bank's bags; Auto-Inventory puts the held item in your bags. Slots show thei
 
 **Potion Belt** (`potionbelt.lua`, the main menu's Potion Belt tile): the HUD's belt takes no focus, so this window
 shows its five slots over your bags. A on a slot uses its item, or puts the held item there (the game then puts the
-held item away); Y holds the right button on it (the game's hold). A in the bags picks an item up, X puts it away.
+held item away); Y holds the right button on it (the game's hold); LB puts its item on a hot button or a cross
+hotbar slot through the slot picker, as an item hot button for the first one you carry (the inventory's LB). The
+stock belt's own hot button (the left button held on a slot) is not built in either pack. A in the bags picks an item
+up, X puts it away.
 
 **The chat log** (chat.lua): the chat windows' lines, with a quick-chat list and an on-screen keyboard.
 
