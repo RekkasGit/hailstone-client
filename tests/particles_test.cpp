@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "app/zone_particles.h"
+#include "assets/zone.h"
 #include "assets/character.h"
 #include "assets/model_points.h"
 #include "assets/pfs.h"
@@ -648,6 +649,64 @@ hailstone::assets::EmitterDefinition rising_flame(float lifetime, float accel) {
 }
 
 } // namespace
+
+TEST_CASE("a timed zone fire retains its remaining EDD lifetime through a device reset") {
+    using namespace hailstone;
+    auto def = rising_flame(1.0f, 0.0f);
+    def.duration = -2.0f;
+    assets::Zone zone;
+    zone.particle_definitions = {{}, def};
+    zone.particle_fixtures = {{1, glm::mat4(1.0f), "Torch", 0}};
+    app::ZoneParticles first(zone);
+    CHECK(first.update_named_emitter("Torch", {}, 500));
+    CHECK_FALSE(first.update(1.25f, {}));
+    app::ZoneParticles restored(zone);
+    restored.restore(first.replacements());
+    CHECK_FALSE(restored.update(0.5f, {}));
+    CHECK(restored.update(0.3f, {}));
+    CHECK(restored.light_sources({}).empty());
+
+    game::ParticleSystem sim(zone.particle_definitions);
+    REQUIRE(sim.add_fixture(1, glm::mat4(1.0f), 1, 500, 0.0f, 0.75f));
+    sim.set_fixture_density(1.0f);
+    CHECK(sim.emitters().front().density == 1.0f);
+    CHECK(sim.emitters().front().duration == 0.75f);
+    sim.set_fixture_density(0.0f);
+    CHECK(sim.emitters().front().density == 0.0f);
+}
+
+TEST_CASE("named fires keep shared lamps, move, expire and survive a device rebuild") {
+    using namespace hailstone;
+    assets::Zone zone;
+    zone.particle_definitions = {{}, rising_flame(1.0f, 0.0f)};
+    zone.particle_fixtures = {{1, glm::mat4(1.0f), "FireA", 0}, {1, glm::mat4(1.0f), "FireB", 0}};
+    app::ZoneParticles first(zone);
+    auto lamps = [&](const app::ZoneParticles& sim) {
+        zone.lights.clear();
+        return assets::add_fire_lights(zone, sim.light_sources({}));
+    };
+    CHECK(lamps(first) == 1);
+    CHECK_FALSE(first.update_named_emitter("absent", {}, -1));
+    CHECK(first.update_named_emitter("firea", {}, -1));
+    CHECK(lamps(first) == 1);
+    CHECK(first.update_named_emitter("FireB", {100, 0, 0}, 500));
+    REQUIRE(lamps(first) == 1);
+    CHECK(zone.lights.front().position.x > 90.0f);
+    CHECK_FALSE(first.update(0.25f, {}));
+    app::ZoneParticles restored(zone);
+    restored.restore(first.replacements());
+    REQUIRE(lamps(restored) == 1);
+    CHECK(zone.lights.front().position.x > 90.0f);
+    CHECK(restored.update(0.26f, {}));
+    CHECK(lamps(restored) == 0);
+    CHECK_FALSE(restored.update(0.1f, {}));
+    CHECK(restored.update_named_emitter("FireB", {50, 0, 0}, 0));
+    restored.set_density(0.0f);
+    CHECK(lamps(restored) == 0);
+    CHECK(restored.light_sources({assets::ZoneFire{}}).size() == 1);
+    restored.set_density(1.0f);
+    CHECK(lamps(restored) == 1);
+}
 
 TEST_CASE("measure_flame_cloud: a long-lived cloud is measured once its oldest particles have risen") {
     using namespace hailstone;
