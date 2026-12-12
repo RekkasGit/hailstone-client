@@ -340,11 +340,10 @@ there is none:
 - Alternate currencies under the coins: A claims one onto the cursor; A holding its item, or X on a currency, reclaims
   every item of it you carry (worn, packs and bags, cursor). All are listed while something is held.
 - Item marks (Hailstone, `lib/itemmarks.lua`, as the modern pack's): every slot shows a Keep shield or a Sell tint, and RT
-  steps the focused item's mark: Keep, then Sell (for an item a merchant buys), then none. Keep is the client's
-  (`kept_items.txt`, both packs); Sell marks are kept in this pack's settings per character
-  (`items.<name>.junk` in the character's `ui-gamepad.txt`, the key Modern keeps in `ui-modern.txt`), so the two
-  packs do not see each other's: a pack's script settings are its own file, and sharing them needs a client store as
-  Keep has (docs/todo.md).
+  steps the focused item's mark: Keep, then Sell (for an item a merchant buys), then none. Both marks are the
+  client's (`kept_items.txt` and `sell_items.txt`, per character), so Modern and the gamepad pack see the same ones.
+  The Sell marks this pack kept before in its own settings (`items.<name>.junk` in the character's `ui-gamepad.txt`)
+  are folded into the client's the first time it reads them, and the key is emptied.
 - **Stack** and **Sort** under the open bag run on all your bags (`hs.SortItems("inventory")`).
 - **Stats** shows every number the game gives in place of the slots: each attribute and resist as total, base, heroic and
   cap, the item bonuses with their caps, regeneration, the pools with and without buffs (`hs.CharacterStats`). B goes

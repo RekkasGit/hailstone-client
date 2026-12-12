@@ -2515,7 +2515,8 @@ large dialog or task offer).
 - the menus' rows: `hs.CascadeClick`, `hs.GameMenuClick`;
 - items and the cursor: `hs.ClickSlot`, `hs.BagSlotClick`, `hs.BankSlotClick`, `hs.PlaceClick`, `hs.PickUp`,
   `hs.SortItems`, `hs.SellJunk`, `hs.BulkItems` (sell, tribute, destroy or withdraw chosen items), `hs.StopItemJob`,
-  `hs.SetItemKept` / `hs.SetItemsKept` (a Keep mark taken off lets the item be destroyed), the parcels,
+  `hs.SetItemKept` / `hs.SetItemsKept` (a Keep mark taken off lets the item be destroyed),
+  `hs.SetItemSellMarked` / `hs.SetItemsSellMarked` (what the merchant's Sell marked sells), the parcels,
   `hs.gamepad.drop_cursor`;
 - hot buttons and gems: `hs.ClickHotButton`, `hs.PressButtonFrom`, `hs.ClearCursorButton`, `hs.SpellGemClick`;
 - spells and abilities: `hs.SpellBookClick`, `hs.SpellBookMemorize`, `hs.SpellBookSwap`, `hs.MemorizeSpellSet`,

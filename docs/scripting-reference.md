@@ -1456,11 +1456,15 @@ send a request. `OpenTask` changes the journal selection and visibility, not tas
 | Function | Args → returns | What | Cap |
 |---|---|---|---|
 | AllItems | () → {{item, place, where, slot, sub, bag, kept, stale}} | Everything worn, carried, banked and shared. item has extra fields (value, noTrade, temporary, attuned, reqLevel, recLevel, equipSlots, tradeskill, augment, usable, tribute, noDestroy, stats). stale: a banked row from the bank as last seen (hs.BankSeen), not in reach | — |
-| ItemsRevision | () → inv, keep | Change counters | — |
+| ItemsRevision | () → inv, keep, sell | Change counters (sell since UI API 1.23) | — |
 | BankSeen | () → live, age | live: the bank's rows are the bank as the server has it now; else they are the copy as last seen at a bank, age seconds ago (nil: never seen) | — |
 | ItemKept | (id) → bool | Item is marked Keep | — |
 | SetItemKept | (id, name, on) → — | Mark or unmark every copy as Keep | actions |
 | SetItemsKept | ({{id, name}…}, on) → — | SetItemKept for many items at once, with one write (up to 4096) | actions |
+| ItemSellMarked | (id) → bool | Item is marked Sell (UI API 1.23) | — |
+| SellMarkedItems | () → {id…} | Every item id marked Sell, in id order | — |
+| SetItemSellMarked | (id, name, on) → stored | Mark or unmark every copy as Sell; a kept item is not marked. stored: kept for the character (false before one is in the world) | actions |
+| SetItemsSellMarked | ({{id, name}…}, on) → stored | SetItemSellMarked for many items at once, with one write (up to 4096; name optional) | actions |
 | ItemStats | () → {{key, label}} (array pairs) | Stats the window filters and sorts by | — |
 | BulkItems | (mode, {place…} [, dry]) → count, err\|nil [, asked] | Bulk "sell", "destroy", "tribute" or "withdraw" (bank to your packs, never equipped) of the chosen items; Keep-marked items are refused. A destroy asks the client's confirmation first (count, nil, true) unless Fast Item Destroy is on, in a window of the client's own that no script can answer | actions |
 | TakeItemSearch | () → text\|nil | /finditem's search, once | — |

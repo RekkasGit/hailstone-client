@@ -124,6 +124,7 @@ endif()
 add_library(hailstone_engine STATIC
   src/core/log.cpp
   src/core/build_info.cpp
+  src/core/item_id_lines.cpp
   src/core/zip_write.cpp
   src/core/zip_read.cpp
   src/core/version.cpp
@@ -146,6 +147,7 @@ add_library(hailstone_engine STATIC
   src/plugin/policy.cpp
   src/plugin/command_policy.cpp
   src/net/addon_message_packets.cpp
+  src/net/sell_items.cpp
   src/net/handshake_packets.cpp
   src/net/settings_packets.cpp
   src/net/server_management_packets.cpp
@@ -1768,6 +1770,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/item_moves_vectors_test.cpp
     tests/item_sort_test.cpp
     tests/kept_items_test.cpp
+    tests/sell_items_test.cpp
     tests/inventory_manager_ui_test.cpp
     tests/commerce_edges_test.cpp
     tests/tribute_donation_test.cpp
