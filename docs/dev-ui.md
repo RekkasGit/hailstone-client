@@ -1431,6 +1431,10 @@ Hailstone's own login, server select, character select and creation screens, dra
       back.
     - *Playing*: the launch below.
 
+    The Gamepad pack has the same through pages: the entries four a page (each one's list sets its tag and Start
+    minimized), *Several at once* for the selection, *Copy settings* as a page, and the set list's Export and Import
+    (docs/gamepad.md).
+
     A password missing from the keyring is named under Play, with one field that saves the same password for several
     accounts. A connection that fails while a started window logs in is tried again up to 8 times, waiting 5 seconds
     and doubling to a minute; a refused password is not.

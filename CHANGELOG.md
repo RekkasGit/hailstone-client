@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Gamepad interface: the login screen's Box set page gains what the Modern interface's had: tags, Start minimized, Several at once (one edit for many entries: play or leave out, minimized, a tag, take out), Copy settings (one character's settings to others, with Undo), export and import of a set through the clipboard, and one password saved for every account that lacks one.
+
 ## 0.7.6-beta (2026-12-11)
 - Plugins with the `net` permission can open WebSocket connections, `ws://` and `wss://` (`ws_open` and the rest in `sdk/hailstone_plugin.h`; docs/plugins.md "WebSocket connections"), for a service a server offers only that way. They use the system's own TLS and certificates; on Linux and macOS that needs the system's libcurl 8.14.0 or later with WebSocket support. The client answers the server's pings. On Windows they go through WinHTTP (Windows 8 and later); that has been tested under Wine but not yet on Windows itself.
 - Melee hits now push you back as the server asks (stock EQEmu's melee push): a hit's force moves you along the attacker's heading, as in the original client. Lying down or mounted, you are not pushed. A melee hit that lands on you also ends hiding, sneaking and invisibility, as the original client does.
