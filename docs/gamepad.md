@@ -321,7 +321,10 @@ there is none:
   every item of it you carry (worn, packs and bags, cursor). All are listed while something is held.
 - Item marks (Hailstone, `lib/itemmarks.lua`, as the modern pack's): every slot shows a Keep shield or a Sell tint, and RT
   steps the focused item's mark: Keep, then Sell (for an item a merchant buys), then none. Keep is the client's
-  (`kept_items.txt`, both packs); Sell marks are kept in this pack's settings per character.
+  (`kept_items.txt`, both packs); Sell marks are kept in this pack's settings per character
+  (`items.<name>.junk` in the character's `ui-gamepad.txt`, the key Modern keeps in `ui-modern.txt`), so the two
+  packs do not see each other's: a pack's script settings are its own file, and sharing them needs a client store as
+  Keep has (docs/todo.md).
 - **Stack** and **Sort** under the open bag run on all your bags (`hs.SortItems("inventory")`).
 - **Stats** shows every number the game gives in place of the slots: each attribute and resist as total, base, heroic and
   cap, the item bonuses with their caps, regeneration, the pools with and without buffs (`hs.CharacterStats`). B goes
@@ -650,7 +653,8 @@ and the tribute master's available benefits. Outside the markets it is on the gu
 Scripts window, the zone guide, the expedition's lockouts and the adventure and PvP leaderboards.
 
 - **The bazaar trader**: wares as slots, the price as coin buttons, begin / end trading, add / remove, Offline Mode
-  (when the game offers it), the activity text.
+  (when the game offers it), the activity text. The wares are in the satchels' order: the modern pack's trader
+  window does not sort them either.
 - **The bazaar search** (the main menu's **Bazaar** tile): filters as keyboard fields and pickers, Hide other
   traders; A buys, Y inspects, Find Trader shows the way to the trader; the purchase confirmation's focus starts on
   Cancel.
