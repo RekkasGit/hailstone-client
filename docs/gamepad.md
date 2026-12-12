@@ -321,7 +321,10 @@ there is none:
   every item of it you carry (worn, packs and bags, cursor). All are listed while something is held.
 - Item marks (Hailstone, `lib/itemmarks.lua`, as the modern pack's): every slot shows a Keep shield or a Sell tint, and RT
   steps the focused item's mark: Keep, then Sell (for an item a merchant buys), then none. Keep is the client's
-  (`kept_items.txt`, both packs); Sell marks are kept in this pack's settings per character.
+  (`kept_items.txt`, both packs); Sell marks are kept in this pack's settings per character
+  (`items.<name>.junk` in the character's `ui-gamepad.txt`, the key Modern keeps in `ui-modern.txt`), so the two
+  packs do not see each other's: a pack's script settings are its own file, and sharing them needs a client store as
+  Keep has (docs/todo.md).
 - **Stack** and **Sort** under the open bag run on all your bags (`hs.SortItems("inventory")`).
 - **Stats** shows every number the game gives in place of the slots: each attribute and resist as total, base, heroic and
   cap, the item bonuses with their caps, regeneration, the pools with and without buffs (`hs.CharacterStats`). B goes
@@ -390,7 +393,10 @@ the bank's bags; Auto-Inventory puts the held item in your bags. Slots show thei
 
 **Potion Belt** (`potionbelt.lua`, the main menu's Potion Belt tile): the HUD's belt takes no focus, so this window
 shows its five slots over your bags. A on a slot uses its item, or puts the held item there (the game then puts the
-held item away); Y holds the right button on it (the game's hold). A in the bags picks an item up, X puts it away.
+held item away); Y holds the right button on it (the game's hold); LB puts its item on a hot button or a cross
+hotbar slot through the slot picker, as an item hot button for the first one you carry (the inventory's LB). The
+stock belt's own hot button (the left button held on a slot) is not built in either pack. A in the bags picks an item
+up, X puts it away.
 
 **The chat log** (chat.lua): the chat windows' lines, with a quick-chat list and an on-screen keyboard.
 
@@ -501,8 +507,10 @@ abilities.lua, abilitybook.lua, skills.lua, aa.lua.
   narrows the list to the names holding what is typed.
 - **The AA window**: one list of every tab's abilities (the window's `ModernList`, as Modern reads it) with the rank,
   cost, category and era. Filters along the top: Search (the on-screen keys), Tab (LB / RB step it too), Category (a
-  list with each one's count), Show (owned, not owned, not maxed), the game's "Can purchase" and Clear, then the AA
-  experience percentage (- / +). The details at the right give the rank, the next rank's cost, the level and the
+  list with each one's count), Show (owned, not owned, not maxed), the game's "Can purchase", Sort and Clear, then the
+  AA experience percentage (- / +). Sort steps through the orders the modern pack's column heads give (name, category,
+  tab, era, activated or passive, rank, the next rank's cost, each either way; maxed counts as the dearest), kept under
+  the modern pack's key `aa.sort`; the list starts by name, A to Z, as Modern's does. The details at the right give the rank, the next rank's cost, the level and the
   abilities it needs (met or not), its reuse time and the description. A trains with the game's confirmation, RT
   turns Train all ranks on or off (Train then buys every rank it can), Y uses an owned ability with a reuse time and
   X assigns it to a slot.
@@ -520,7 +528,10 @@ The main menu's **Hot Bars** opens the picker holding nothing:
 ### Quests, mail, tradeskills, tribute
 
 - **The quest journal**: tasks, objectives with progress, time left, shared task members, history. X twice abandons
-  the focused task; Y (or the Track button) tracks the selected task or stops, for the HUD's quest tracker. The
+  the focused task; Y (or the Track button) tracks the selected task or stops, for the HUD's quest tracker. A tracked
+  task's row has an accent bar and "Tracked", as Modern's journal marks it: the selected row by its id, the others by
+  their title's task in `hs.UI.tasks.List` (read again only on a new revision; two tasks of one title are not told
+  apart, so only the selected one of them is marked). The
   Shared page's buttons beside the members (the leader's): Add Target, Add by Name (the on-screen keyboard, then
   `/taskaddplayer`), Remove Member and Make Leader (on the focused member; Make Leader asks first), Invite Raid,
   Invite Expedition and End Shared Task.
@@ -642,11 +653,14 @@ and the tribute master's available benefits. Outside the markets it is on the gu
 Scripts window, the zone guide, the expedition's lockouts and the adventure and PvP leaderboards.
 
 - **The bazaar trader**: wares as slots, the price as coin buttons, begin / end trading, add / remove, Offline Mode
-  (when the game offers it), the activity text.
+  (when the game offers it), the activity text. The wares are in the satchels' order: the modern pack's trader
+  window does not sort them either.
 - **The bazaar search** (the main menu's **Bazaar** tile): filters as keyboard fields and pickers, Hide other
   traders; A buys, Y inspects, Find Trader shows the way to the trader; the purchase confirmation's focus starts on
   Cancel.
-- **The barter buyer** (item, offer and buy-line pages), a buyer's window and the barter search.
+- **The barter buyer** (item, offer and buy-line pages), a buyer's window and the barter search. Each of the buyer's
+  lists has a Sort over it, as the modern pack's sortable columns: the item search's results by name, your items and
+  the offer's by name or most first, the buy lines by name, most wanted or best paid.
 - **The point and adventure merchants**: buy, Y inspects a good, and a sell page with your bags.
 - The mercenary merchant, manager and info.
 - **The guild bank**: bank and deposits pages, with your bags to deposit from.
