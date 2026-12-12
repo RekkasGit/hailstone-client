@@ -43,14 +43,17 @@ local searchCache = {}
 local function searchMatch(label, tooltip, context)
   if search == "" then return true end
   label = label or ""
-  local text = tooltip or ""
-  if context then text = text .. " " .. context end
+  tooltip, context = tooltip or "", context or ""
   local cache = searchCache[label]
   if not cache then cache = {} searchCache[label] = cache end
-  local yes = cache[text]
+  local byTooltip = cache[context]
+  if not byTooltip then byTooltip = {} cache[context] = byTooltip end
+  local yes = byTooltip[tooltip]
   if yes == nil then
+    -- A steady search draws its results without rebuilding the text it already matched.
+    local text = context == "" and tooltip or tooltip .. " " .. context
     yes = fuzzy.match(search, label, text)
-    cache[text] = yes
+    byTooltip[tooltip] = yes
   end
   return yes
 end
