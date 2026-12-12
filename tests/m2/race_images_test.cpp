@@ -113,7 +113,7 @@ TEST_CASE("race images: the index page shows each picture under its model, escap
     CHECK(page.find("id=\"zoom-next\"") != std::string::npos);
     // One section for the model's two looks.
     std::size_t sections = 0;
-    for (std::size_t at = page.find("<section>"); at != std::string::npos; at = page.find("<section>", at + 1))
+    for (std::size_t at = page.find("<section "); at != std::string::npos; at = page.find("<section ", at + 1))
         ++sections;
     CHECK(sections == 1);
 }

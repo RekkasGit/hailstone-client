@@ -1,8 +1,8 @@
 #pragma once
 
-// The viewer's batch of pictures (--model-batch, docs/m2-models.md "Race images"): each look of a job list
-// (assets/look_jobs.h, written by m2races --images) drawn alone, the camera fitted to it, and saved as a JPEG with
-// the job's comment, all in one run so the renderer starts once. A picture already there is kept unless --batch-redo.
+// The viewer's batch of pictures (--model-batch, docs/m2-models.md "Race images", "Item images"): each look of a job
+// list (assets/look_jobs.h, written by m2races --images or m2items --images: a creature or an item) drawn alone, the
+// camera fitted to it, and saved as a JPEG with the job's comment, all in one run so the renderer starts once. A picture already there is kept unless --batch-redo.
 
 #include <algorithm>
 #include <charconv>

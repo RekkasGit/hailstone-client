@@ -52,3 +52,20 @@ TEST_CASE("look jobs: lines that are not jobs are left out, with why") {
     CHECK(problems[2] == "line 6: no file");
     CHECK(problems[3].find("inside the list's folder") != std::string::npos);
 }
+
+TEST_CASE("look jobs: an item's look is written item:<n> and read back as one") {
+    using hailstone::assets::LookKind;
+    std::vector<LookJob> jobs{{40266, "images/40266.jpg", "itemdbc: 40266"}, {165, "images/165.jpg", ""}};
+    jobs[0].kind = LookKind::Item;
+    const std::string text = write_look_jobs(jobs);
+    CHECK(text.starts_with("item:40266\timages/40266.jpg\titemdbc: 40266\n165\t"));
+    const auto back = parse_look_jobs(text);
+    REQUIRE(back.size() == 2);
+    CHECK(back[0].kind == LookKind::Item);
+    CHECK(back[0].look == 40266);
+    CHECK(back[1].kind == LookKind::Creature);
+
+    std::vector<std::string> problems;
+    CHECK(parse_look_jobs("item:\timages/a.jpg\nitem:0\timages/b.jpg\nitems:5\timages/c.jpg\n", &problems).empty());
+    CHECK(problems.size() == 3);
+}

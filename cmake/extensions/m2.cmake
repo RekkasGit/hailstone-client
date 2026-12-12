@@ -64,6 +64,8 @@ if(HAILSTONE_M2)
       src/assets/m2/m2_models.cpp
       src/assets/m2/m2_creatures.cpp
       src/assets/m2/race_images.cpp
+      src/assets/m2/item_images.cpp
+      src/assets/m2/images_page.cpp
       src/assets/m2/m2_cache.cpp
       src/assets/m2/override_text.cpp
       src/assets/dbc/dbc.cpp
@@ -83,6 +85,7 @@ if(HAILSTONE_M2)
       tests/m2/m2_test.cpp
       tests/m2/m2_creatures_test.cpp
       tests/m2/race_images_test.cpp
+      tests/m2/item_images_test.cpp
     LIBRARIES hailstone_bzip2 hailstone_casclib)
   # The fuzz tests of its readers (tests/fuzz_assets_test.cpp) and their seeds (tests/m2/m2_test.cpp).
   if(TARGET hailstone_tests)
@@ -136,5 +139,13 @@ if(HAILSTONE_M2)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:${tool}> $<TARGET_FILE_DIR:${tool}>
         COMMAND_EXPAND_LISTS)
     endif()
+  endforeach()
+  # The scripts that run them for a pack's pictures (docs/m2-models.md "Race images", "Item images") go beside them,
+  # so a client's tools/ folder holds them all; copied again whenever m2races or m2items is built.
+  set(HAILSTONE_M2_SCRIPTS tools/m2_images.py tools/m2_create_race_images.py tools/m2_create_item_images.py)
+  list(TRANSFORM HAILSTONE_M2_SCRIPTS PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
+  foreach(tool m2races m2items)
+    add_custom_command(TARGET ${tool} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different ${HAILSTONE_M2_SCRIPTS} $<TARGET_FILE_DIR:${tool}>)
   endforeach()
 endif()

@@ -371,10 +371,11 @@ void usage() {
         "                     density and opacity; --spell-id N plays it as EQ spell N (an M2 pack's\n"
         "                     [spell N] looks)\n"
         "  --model-batch FILE pictures of an extension's looks: each job of FILE (m2races --images writes\n"
-        "                     race-images/jobs.txt) drawn alone, the camera fitted to it, saved as a JPEG\n"
-        "                     beside FILE with the job's comment; pictures already there are kept\n"
-        "                     (--batch-redo draws them again); --batch-size PX (512), --heading H; without\n"
-        "                     --textures, the pack whose m2/race-images/ FILE is in; --batch-part K/N: the\n"
+        "                     race-images/jobs.txt, m2items --images item-images/jobs.txt) drawn alone,\n"
+        "                     the camera fitted to it, saved as a JPEG beside FILE with the job's comment;\n"
+        "                     pictures already there are kept (--batch-redo draws them again);\n"
+        "                     --batch-size PX (512), --heading H; without --textures, the pack whose\n"
+        "                     m2/race-images/ or m2/item-images/ FILE is in; --batch-part K/N: the\n"
         "                     K-th of N shares of FILE, to run N at once (one CPU core each)\n"
         "  --ui-demo SCREEN   developer UI demo: login, servers, chars, nochars, loading, game, items,\n"
         "                     client-chat, client-chat-expanded, hotbar-manager, unit-frames,\n"
@@ -942,11 +943,14 @@ int main(int argc, char** argv) {
             }
         }
         if (!opts.batch.jobs.empty() && !opts.textures) {
-            // --model-batch without --textures: the pack whose m2/race-images/ holds the job list (m2races --images).
+            // --model-batch without --textures: the pack whose m2/race-images/ or m2/item-images/ holds the job list
+            // (m2races or m2items --images).
             std::error_code ec;
             const std::filesystem::path jobs = std::filesystem::absolute(opts.batch.jobs, ec).lexically_normal();
             const std::filesystem::path images = jobs.parent_path(), m2 = images.parent_path();
-            if (iequals(path_utf8(images.filename()), "race-images") && iequals(path_utf8(m2.filename()), "m2"))
+            const std::string folder = path_utf8(images.filename());
+            if ((iequals(folder, "race-images") || iequals(folder, "item-images")) &&
+                iequals(path_utf8(m2.filename()), "m2"))
                 opts.textures = path_utf8(m2.parent_path());
         }
         if (viewer) {

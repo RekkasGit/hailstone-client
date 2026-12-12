@@ -463,6 +463,7 @@ add_library(hailstone_engine STATIC
   src/assets/png_read.cpp
   src/assets/jpeg_read.cpp
   src/assets/look_jobs.cpp
+  src/assets/item_stand_in.cpp
   src/assets/texture_overrides.cpp
   src/assets/gltf_mesh.cpp
   src/assets/ground_refine.cpp

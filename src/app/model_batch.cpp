@@ -12,6 +12,8 @@
 #include "app/window_icon.h"
 #include "assets/actor_model_hooks.h"
 #include "assets/character.h"
+#include "assets/item_model_hooks.h"
+#include "assets/item_stand_in.h"
 #include "assets/look_jobs.h"
 #include "assets/texture_overrides.h"
 #include "core/asset_folder.h"
@@ -32,7 +34,7 @@ namespace hailstone::app {
 
 namespace {
 
-// The backdrop: a neutral grey a creature of any colour stands out from (index.html's, #4a4d52).
+// The backdrop: a neutral grey a creature or item of any colour stands out from (index.html's, #4a4d52).
 constexpr glm::vec3 kBackdrop(0.29f, 0.302f, 0.322f);
 // Frames drawn before a picture is taken, at the least and at the most: until the renderer has dressed and put up
 // the look (ActorRenderStats::undressed) for two frames running.
@@ -77,8 +79,8 @@ int run_model_batch(const ModelBatchOptions& opts) {
     auto library = std::make_shared<assets::CharacterLibrary>(assets::CharacterLibrary::load(game, {}, false));
 
     platform::WindowDesc desc;
-    desc.title = opts.parts > 1 ? "Hailstone race images " + std::to_string(opts.part) + "/" + std::to_string(opts.parts)
-                                : std::string("Hailstone race images");
+    desc.title = opts.parts > 1 ? "Hailstone pictures " + std::to_string(opts.part) + "/" + std::to_string(opts.parts)
+                                : std::string("Hailstone pictures");
     desc.width = std::clamp(opts.size, 64, 4096);
     desc.height = desc.width;
     desc.resizable = false;
@@ -109,16 +111,28 @@ int run_model_batch(const ModelBatchOptions& opts) {
             since_trim = 0;
         }
         ++since_trim;
+        const bool item = job.kind == assets::LookKind::Item;
+        const char* const what = item ? "item" : "look";
         std::string why;
-        const auto model = assets::find_extra_actor_look(job.look, {}, 0, {}, &why);
-        if (!model) {
-            log::warn("--model-batch: look {}: not drawn: {}", job.look, why);
-            ++failed;
-            continue;
+        std::shared_ptr<const assets::CharacterModel> model;
+        std::shared_ptr<const assets::CharacterMesh> mesh;
+        if (item) {
+            // Its Item.dbc row as the pack draws it (item_visuals.txt, else the archive folder's tables), alone on a
+            // stand-in as the item preview shows it; its glows are not drawn.
+            const std::uint32_t number =
+                assets::try_extra_item_look("itemdbc = " + std::to_string(job.look) + "\n", &why);
+            if (auto stand_in = number ? assets::item_stand_in(*library, number) : std::nullopt) {
+                model = std::move(stand_in->model);
+                mesh = std::move(stand_in->mesh);
+            } else if (number) {
+                why = "nothing to draw";
+            }
+        } else if ((model = assets::find_extra_actor_look(job.look, {}, 0, {}, &why))) {
+            mesh = library->dress(*model, game::Appearance{});
+            if (!mesh || mesh->indices.empty()) why = "nothing to draw";
         }
-        const auto mesh = library->dress(*model, game::Appearance{});
-        if (!mesh || mesh->indices.empty()) {
-            log::warn("--model-batch: look {}: not drawn: nothing to draw", job.look);
+        if (!model || !mesh || mesh->indices.empty()) {
+            log::warn("--model-batch: {} {}: not drawn: {}", what, job.look, why);
             ++failed;
             continue;
         }
@@ -179,7 +193,8 @@ int run_model_batch(const ModelBatchOptions& opts) {
             saved = last;
         }
         if (!saved) {
-            log::warn("--model-batch: look {}: not drawn: still being dressed after {} frames", job.look, kMaxFrames);
+            log::warn("--model-batch: {} {}: not drawn: still being dressed after {} frames", what, job.look,
+                      kMaxFrames);
             ++failed;
             continue;
         }

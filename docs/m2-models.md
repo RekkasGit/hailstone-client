@@ -784,10 +784,46 @@ textures/<pack>/m2/race-images/
   python tools/m2_create_race_images.py <pack>/m2 --stop         ends a run on that pack, from another prompt
   ```
 
-  The client is found above the pack (`<hailstone>/textures/<pack>/m2`) or in the checkout's build folders, m2races
-  in the client's `tools/`; `--hailstone` and `--m2races` name them, `--game-dir` the EQ folder (else `hailstone.ini`'s).
+  The build copies it, and the item one, into the client's `tools/` beside m2races and m2items, so it runs from
+  there too. The client is found above the pack (`<hailstone>/textures/<pack>/m2`), above the script, or in the
+  checkout's build folders, m2races in the client's `tools/`; `--hailstone` and `--m2races` name them, `--game-dir` the EQ folder (else `hailstone.ini`'s).
   Ctrl+C with the console's focus stops the run and its copies as `--stop` does; the pictures saved are kept.
 - **Not drawn in them:** the creature's own particles and ribbons, and EQ's held items.
+
+### Item images
+
+`m2items --images ARCHIVES <pack>/m2` does the same for held items, beside `item_visuals.txt`:
+
+```
+textures/<pack>/m2/item-images/
+  index.html      every picture by kind of item (one-handed swords, shields ...), its rows, model and texture
+  jobs.txt        the pictures to draw (item:<itemdbc> a line; the client reads it)
+  images/
+    19019.jpg     one look, named for its first Item.dbc row
+```
+
+- **One picture a model and texture.** Items that share both (any case) share a picture, named for the first of them
+  by id (`assets::item_images`), whatever their glows. The pictures are in sections by the first row's class and
+  subclass (`assets::item_kind_name`), then by model. Under the search, a box for each kind of item (with its count,
+  and All and None) shows or hides its section; the browser remembers which are cleared.
+- **Drawn as the pack draws it.** The batch tries each row as `/debug_m2_item_change` does (`itemdbc = <n>`), so it is
+  read the way a pack's `[model n]` block with that itemdbc is: the pack's `item_visuals.txt` row, else the archive
+  folder's tables, at `item_scale`. It is drawn alone, as the item preview shows an item (`assets::item_stand_in`), the
+  camera fitted round it as for a creature.
+- **What is in each file:** its rows, model, texture, displays, kind and the glows its rows name:
+
+  ```
+  itemdbc: 12345, 12346
+  model: Item\ObjectComponents\Weapon\Sword_1H_Example.m2
+  texture: Item\ObjectComponents\Weapon\Sword_1H_Example.blp
+  display: 54321
+  kind: One-handed swords
+  glows (not drawn): Spells\Example_Glow.m2
+  ```
+- **Names for files named by number:** with `--listfile`, as m2races' (the models, textures and glows).
+- **All in one: `tools/m2_create_item_images.py`,** as the race one, running m2items: `python
+  tools/m2_create_item_images.py <pack>/m2 --instances 4`, with the same options (`--m2items` for the tool).
+- **Not drawn in them:** the item's glows and its own particles and ribbons.
 
 ## Spell effects
 

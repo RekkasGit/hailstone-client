@@ -50,7 +50,8 @@ std::string write_look_jobs(const std::vector<LookJob>& jobs, const std::vector<
     std::string text;
     for (const std::string& h : header) text += "# " + h + "\n";
     for (const LookJob& j : jobs)
-        text += std::to_string(j.look) + "\t" + escaped(j.file) + "\t" + escaped(j.comment) + "\n";
+        text += (j.kind == LookKind::Item ? "item:" : "") + std::to_string(j.look) + "\t" + escaped(j.file) + "\t" +
+                escaped(j.comment) + "\n";
     return text;
 }
 
@@ -70,10 +71,14 @@ std::vector<LookJob> parse_look_jobs(std::string_view text, std::vector<std::str
         };
         const std::size_t tab = line.find('\t');
         LookJob j;
-        const auto [p, ec] = std::from_chars(line.data(), line.data() + (tab == std::string_view::npos ? line.size() : tab),
-                                             j.look);
-        if (ec != std::errc{} || p != line.data() + (tab == std::string_view::npos ? line.size() : tab) || j.look < 1) {
-            bad("the look is a number above 0");
+        std::string_view look = line.substr(0, tab);
+        if (look.starts_with("item:")) {
+            j.kind = LookKind::Item;
+            look.remove_prefix(5);
+        }
+        const auto [p, ec] = std::from_chars(look.data(), look.data() + look.size(), j.look);
+        if (ec != std::errc{} || p != look.data() + look.size() || j.look < 1) {
+            bad("the look is a number above 0, or item: and one");
             continue;
         }
         if (tab == std::string_view::npos) {
