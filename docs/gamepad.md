@@ -520,7 +520,10 @@ The main menu's **Hot Bars** opens the picker holding nothing:
 ### Quests, mail, tradeskills, tribute
 
 - **The quest journal**: tasks, objectives with progress, time left, shared task members, history. X twice abandons
-  the focused task; Y (or the Track button) tracks the selected task or stops, for the HUD's quest tracker. The
+  the focused task; Y (or the Track button) tracks the selected task or stops, for the HUD's quest tracker. A tracked
+  task's row has an accent bar and "Tracked", as Modern's journal marks it: the selected row by its id, the others by
+  their title's task in `hs.UI.tasks.List` (read again only on a new revision; two tasks of one title are not told
+  apart, so only the selected one of them is marked). The
   Shared page's buttons beside the members (the leader's): Add Target, Add by Name (the on-screen keyboard, then
   `/taskaddplayer`), Remove Member and Make Leader (on the focused member; Make Leader asks first), Invite Raid,
   Invite Expedition and End Shared Task.
