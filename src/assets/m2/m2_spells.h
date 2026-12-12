@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -183,6 +184,17 @@ public:
     std::int32_t visual_of_spell(std::int32_t spelldbc) const;
     std::vector<SpellDbcRow> spells() const;
     std::vector<std::int32_t> visual_ids() const; // every SpellVisual row's, in order
+    // The spells a player learns: those SkillLineAbility puts in a skill line of one of `categories` (SkillLine's
+    // CategoryID: 7 class skills and pet abilities, 9 secondary skills such as racials and riding, 11 professions),
+    // and the spells those trigger, one step on (Spell.dbc's EffectTriggerSpell, a CASC install's SpellEffect): a
+    // class spell often shows its look through one it triggers (Blizzard's ticks, Arcane Missiles' missiles). A CASC
+    // install's class skills leave out its Internal, Mounts and Companions lines and take in every talent's spell
+    // (TraitDefinition), as most of its class abilities are talents. Read
+    // from `archives` on each call, the same kind of tables as these (DBC, else DB2); empty, with why in `problems`,
+    // when they are not there. Needs the tables read with `spells`.
+    std::set<std::int32_t> player_spells(const MpqArchiveSet& archives, const std::vector<std::uint32_t>& categories,
+                                         std::vector<std::string>* problems = nullptr,
+                                         const std::filesystem::path& definitions = shipped_db2_definitions()) const;
 
 private:
     SpellKitLook kit(std::int32_t id) const;

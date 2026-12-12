@@ -8,6 +8,7 @@
 // their spells' names with a search, a video playing on hover and in the zoom.
 
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,9 @@ struct SpellImage {
 // The looks of `entries` that draw something (a model in a kit the picture plays: precast, cast, impact,
 // casterimpact, targetimpact, state or missile), by their first spell's name (any case), then by number.
 std::vector<SpellImage> spell_images(const std::vector<SpellLookEntry>& entries);
+
+// The looks of `entries` some spell of `spells` uses (SpellDbcTables::player_spells), in their order.
+std::vector<SpellLookEntry> looks_of_spells(const std::vector<SpellLookEntry>& entries, const std::set<std::int32_t>& spells);
 
 // The picture's comment: "spell_visual: ...", "spells: ..." (the first look's, at most six names), a line for each
 // kit with models ("impact: Spells\Fire_Impact.m2 (chest, scale 0.5)"), a channel kit's as not drawn. With `names`, a

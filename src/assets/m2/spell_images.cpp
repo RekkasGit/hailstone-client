@@ -124,6 +124,17 @@ std::vector<SpellImage> spell_images(const std::vector<SpellLookEntry>& entries)
     return out;
 }
 
+std::vector<SpellLookEntry> looks_of_spells(const std::vector<SpellLookEntry>& entries, const std::set<std::int32_t>& spells) {
+    std::vector<SpellLookEntry> out;
+    for (const SpellLookEntry& e : entries)
+        for (const auto& [name, ids] : e.spells)
+            if (std::any_of(ids.begin(), ids.end(), [&](std::int32_t id) { return spells.count(id) != 0; })) {
+                out.push_back(e);
+                break;
+            }
+    return out;
+}
+
 std::string spell_image_comment(const SpellImage& image, const ListedNames* names) {
     std::string out = "spell_visual: " + visuals_text(image) + "\n";
     if (const std::string spells = spells_text(image); !spells.empty()) out += "spells: " + spells + "\n";

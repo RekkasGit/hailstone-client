@@ -8,6 +8,9 @@ Given the pack's m2 folder (the one holding assets.txt), or the pack's own folde
     python tools/m2_create_spell_images.py <pack>/m2 --instances 4  4 copies of the client at once, each a quarter
                                                                     of the list (one CPU core and its own memory a copy)
     python tools/m2_create_spell_images.py <pack>/m2 --fps 15       the videos at 15 frames a second (10)
+    python tools/m2_create_spell_images.py <pack>/m2 --all-spells   every look, not only player spells
+    python tools/m2_create_spell_images.py <pack>/m2 --skill-categories 7,9
+                                                                    the looks of racials and riding too
     python tools/m2_create_spell_images.py <pack>/m2 --stop         end a run on that pack, and every copy it started
 
 It reads the folder's assets.txt for the archive folder (mpq, mpq_locale, casc, casc_product). A listfile of numbers
@@ -17,7 +20,9 @@ index.html. Then it runs:
 
   1. m2spells --images <archives> <m2 folder>
        writes spell_visuals.txt, spell-images/jobs.txt and spell-images/index.html (all written anew each run; the
-       pack's own spell_visuals.txt blocks, numbered from 1,000,000,000 up, are kept)
+       pack's own spell_visuals.txt blocks, numbered from 1,000,000,000 up, are kept). The pictures are of the looks
+       of spells a player learns (class skills and pet abilities, talents, and the spells they trigger), not those
+       only creatures' and items' spells use: --all-spells for every look, --skill-categories for others
   2. hailstone --textures <pack> --model-batch spell-images/jobs.txt
        plays each look on two figures, the Luclin wood elf woman casting it at another: her cast, the missile flying
        across, and its landing and lasting kits on the target, as spell-images/images/<spell_visual>.webm (VP8,

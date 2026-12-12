@@ -17,5 +17,6 @@ WoWDBDefs commit (the tools take `--dbdef <folder>` to try a full `definitions` 
 AnimationData, CreatureDisplayInfo, CreatureDisplayInfoGeosetData, CreatureModelData, CreatureSoundData, Item, ItemModifiedAppearance,
 ItemAppearance, ItemDisplayInfo, ItemVisuals, ModelFileData, TextureFileData, SpellName, SpellXSpellVisual,
 SpellVisual, SpellVisualEvent, SpellVisualKit, SpellVisualKitEffect, SpellVisualKitModelAttach,
-SpellVisualEffectName, SpellVisualMissile, SoundKit, SoundKitEntry (SpellVisualKit, SpellVisualKitEffect and SoundKit
-not read yet; kept for the spell looks still to come).
+SpellVisualEffectName, SpellVisualMissile, SoundKit, SoundKitEntry, and for m2spells' player spells SkillLine,
+SkillLineAbility, SpellEffect and TraitDefinition (SpellVisualKit, SpellVisualKitEffect and SoundKit not read yet;
+kept for the spell looks still to come).

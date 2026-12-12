@@ -212,6 +212,13 @@ def main(kind, doc):
                         help="the pictures' height in pixels, and their width (a spell's three times it) (512)")
     if kind.video:
         parser.add_argument("--fps", type=int, default=10, help="the videos' frames a second (5 to 30; 10)")
+        parser.add_argument("--all-spells", action="store_true",
+                            help="every spell look, not only those of spells a player learns (class skills, pet "
+                                 "abilities and talents) and the spells they trigger")
+        parser.add_argument("--skill-categories", metavar="CATEGORIES",
+                            help="the skill line categories whose spells are a player's (7 class skills, the default; "
+                                 "9 secondary skills such as racials and riding; 11 professions; comma-separated, "
+                                 "as 7,9)")
     parser.add_argument("--instances", type=int, default=1,
                         help="copies of the client drawing at once, each its share of the list (1 to 64; 1)")
     parser.add_argument("--game-dir", help="the EQ game folder (default: hailstone.ini's assets.path)")
@@ -265,6 +272,10 @@ def main(kind, doc):
         print(f"listfile:  {listfile or 'none (files named by number stay numbers)'}")
         if listfile:
             command += ["--listfile", listfile]
+        if kind.video and args.all_spells:
+            command += ["--all-spells"]
+        elif kind.video and args.skill_categories:
+            command += ["--skill-categories", args.skill_categories]
         command += ["--images", mpq or "-", m2]
         started = time.time()
         code = run.one(command)

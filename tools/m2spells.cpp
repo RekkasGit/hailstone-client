@@ -1,5 +1,5 @@
 // m2spells [--locale LOCALE] [--casc INSTALL [--casc-product NAME]] [--dbdef FOLDER] [--listfile LISTFILE] [--images]
-//          ARCHIVES OUT_FOLDER
+//          [--all-spells | --skill-categories CATEGORIES] ARCHIVES OUT_FOLDER
 // m2spells [--locale LOCALE] [--casc INSTALL [--casc-product NAME]] [--dbdef FOLDER] ARCHIVES find TEXT
 // Writes OUT_FOLDER/spell_visuals.txt (docs/m2-models.md "Spell effects"): a [spell_visual <n>] block for each look a
 // Spell.dbc row of the archive folder uses, with the models its kits put at the spawn's points, their sounds, and the
@@ -14,9 +14,14 @@
 // spells' names with a search. The client draws them into spell-images/images/: hailstone --textures <pack>
 // --model-batch OUT_FOLDER/spell-images/jobs.txt (the command is printed). --listfile (wow-listfile's
 // community-listfile.csv): the models a CASC install names by number carry their listed names in the pictures'
-// comments and index.html.
+// comments and index.html. The pictures are of the looks of spells a player learns, those SkillLineAbility puts in a
+// skill line of one of CATEGORIES (SkillLine's category, comma-separated: 7 class skills and pet abilities, the
+// default; 9 secondary skills such as racials and riding; 11 professions) and the spells they trigger
+// (SpellDbcTables::player_spells); --all-spells pictures every look. spell_visuals.txt lists every look either way.
 // find: lists the spells whose name holds TEXT (any case), with the Spell.dbc row and the look each uses.
 
+#include <charconv>
+#include <cstdint>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
@@ -47,6 +52,7 @@ namespace {
 int usage() {
     std::fprintf(stderr, "usage: m2spells [--locale LOCALE] [--casc INSTALL [--casc-product NAME]]\n"
                          "                [--dbdef FOLDER] [--listfile LISTFILE] [--images]\n"
+                         "                [--all-spells | --skill-categories CATEGORIES]\n"
                          "                ARCHIVES OUT_FOLDER\n"
                          "       m2spells [--locale LOCALE] [--casc INSTALL [--casc-product NAME]]\n"
                          "                [--dbdef FOLDER]\n"
@@ -161,11 +167,31 @@ int main(int argc, char** argv) {
     std::filesystem::path dbdef = shipped_db2_definitions();
     std::optional<std::filesystem::path> listfile;
     bool images = false;
+    // The pictures' spells: those a player learns from skill lines of these categories (--skill-categories), or
+    // every look's (--all-spells).
+    std::vector<std::uint32_t> player_categories;
+    bool all_spells = false;
     while (args.size() >= 2 && (args[0] == "--locale" || args[0] == "--casc" || args[0] == "--casc-product" ||
-                                args[0] == "--dbdef" || args[0] == "--listfile" || args[0] == "--images")) {
-        if (args[0] == "--images") {
-            images = true;
+                                args[0] == "--dbdef" || args[0] == "--listfile" || args[0] == "--images" ||
+                                args[0] == "--all-spells" || args[0] == "--skill-categories")) {
+        if (args[0] == "--images" || args[0] == "--all-spells") {
+            (args[0] == "--images" ? images : all_spells) = true;
             args.erase(args.begin());
+            continue;
+        }
+        if (args[0] == "--skill-categories") {
+            std::string_view list = args[1];
+            while (!list.empty()) {
+                const std::size_t comma = list.find(',');
+                const std::string_view part = list.substr(0, comma);
+                std::uint32_t category = 0;
+                const auto [p, ec] = std::from_chars(part.data(), part.data() + part.size(), category);
+                if (ec != std::errc{} || p != part.data() + part.size() || category == 0) return usage();
+                player_categories.push_back(category);
+                list = comma == std::string_view::npos ? std::string_view() : list.substr(comma + 1);
+            }
+            if (player_categories.empty()) return usage();
+            args.erase(args.begin(), args.begin() + 2);
             continue;
         }
         if (args[0] == "--locale") locale = args[1];
@@ -180,6 +206,8 @@ int main(int argc, char** argv) {
     }
     const bool finding = args.size() == 3 && args[1] == "find";
     if (args.size() != 2 && !finding) return usage();
+    if (all_spells && !player_categories.empty()) return usage();
+    if (player_categories.empty()) player_categories = {7}; // class skills and pet abilities
     // "-": no archive folder (with --casc, the install alone).
     const std::filesystem::path archives_path{args[0] == "-" ? std::u8string()
                                                              : std::u8string(args[0].begin(), args[0].end())};
@@ -221,9 +249,23 @@ int main(int argc, char** argv) {
         if (!write_new(out_folder / "eqspell_overrides.txt", eqspell_overrides_template(), "a starting one"))
             return 1;
         if (images) {
+            std::vector<SpellLookEntry> pictured = entries;
+            if (!all_spells) {
+                const std::set<std::int32_t> learned = tables.player_spells(*archives, player_categories, &problems, dbdef);
+                pictured = looks_of_spells(entries, learned);
+                std::printf("player spells: %zu a player learns (or they trigger) use %zu of the %zu looks "
+                            "(--all-spells for every look)\n",
+                            learned.size(), pictured.size(), entries.size());
+                if (learned.empty()) {
+                    for (const std::string& p : problems) std::fprintf(stderr, "m2spells: %s\n", p.c_str());
+                    std::fprintf(stderr, "m2spells: no player spell found (the skill tables are needed); no pictures "
+                                         "listed: --all-spells pictures every look\n");
+                    return 1;
+                }
+            }
             std::optional<ListedNames> names;
-            if (listfile) names = listed_names_of(*listfile, entries);
-            if (!write_spell_images(entries, out_folder, names ? &*names : nullptr)) return 1;
+            if (listfile) names = listed_names_of(*listfile, pictured);
+            if (!write_spell_images(pictured, out_folder, names ? &*names : nullptr)) return 1;
         }
         std::error_code ec;
         const std::string assets =

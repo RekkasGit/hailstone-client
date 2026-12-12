@@ -86,3 +86,15 @@ TEST_CASE("spell images: the index page by the first spell's initial, escaped") 
     CHECK(page.find("Frost<bolt>") == std::string::npos);
     CHECK(page.find("src=\"images/13.jpg\"") != std::string::npos);
 }
+
+TEST_CASE("spell images: only the looks some given spell uses") {
+    SpellLookEntry a = entry(13, "Frostbolt", {116, 205});
+    SpellLookEntry b = entry(67, "Boss Bolt", {5000});
+    b.spells.push_back({"Fireball", {133}});
+    SpellLookEntry c = entry(80, "Boss Nova", {5001});
+    const auto kept = looks_of_spells({a, b, c}, {205, 133});
+    REQUIRE(kept.size() == 2);
+    CHECK(kept[0].visual == 13);
+    CHECK(kept[1].visual == 67); // one of its spells is wanted
+    CHECK(looks_of_spells({a, b, c}, {}).empty());
+}

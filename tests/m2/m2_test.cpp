@@ -16,6 +16,7 @@
 #include <optional>
 #include <random>
 #include <span>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -2839,6 +2840,54 @@ bool any_near(const std::vector<glm::vec3>& points, glm::vec2 xy) {
 }
 
 } // namespace
+
+TEST_CASE("M2 spell looks: the spells a player learns, by their skill line's category, and those they trigger") {
+    // Spell.dbc: 234 fields; m_effectTriggerSpell at 116-118. Blizzard (10) triggers its ticks (42208); a boss's
+    // spell (5000) is in no player's line; a racial (20549) in a secondary line.
+    TestDbc spells;
+    spells.fields = 234;
+    auto row = [&](std::uint32_t id, std::uint32_t trigger = 0) {
+        std::vector<std::uint32_t> r(234, 0);
+        r[0] = id;
+        r[117] = trigger;
+        return r;
+    };
+    spells.rows = {row(10, 42208), row(42208), row(5000, 5001), row(5001), row(20549)};
+    TestDbc visuals; // SpellVisual.dbc, empty: the archive folder's tables are read
+    visuals.fields = 32;
+    TestDbc lines; // SkillLine.dbc: id, category
+    lines.fields = 3;
+    lines.rows = {{6, 7, 0}, {126, 9, 0}, {43, 6, 0}};
+    TestDbc abilities; // SkillLineAbility.dbc: id, skill line, spell
+    abilities.fields = 3;
+    abilities.rows = {{1, 6, 10}, {2, 126, 20549}, {3, 43, 5000}};
+
+    test::ScratchDir dir("m2_player_spells");
+    const auto archives = dir.path() / "archives";
+    write_bytes(archives / "spells.MPQ",
+                test::make_mpq({test::MpqTestFile{"DBFilesClient\\Spell.dbc", spells.bytes()},
+                                test::MpqTestFile{"DBFilesClient\\SpellVisual.dbc", visuals.bytes()},
+                                test::MpqTestFile{"DBFilesClient\\SkillLine.dbc", lines.bytes()},
+                                test::MpqTestFile{"DBFilesClient\\SkillLineAbility.dbc", abilities.bytes()}}));
+    const auto set = MpqArchiveSet::open(archives);
+    std::vector<std::string> problems;
+    const auto tables = SpellDbcTables::read(*set, true, &problems);
+    std::vector<std::string> player_problems;
+    CHECK(tables.player_spells(*set, {7}, &player_problems) == std::set<std::int32_t>{10, 42208});
+    CHECK(player_problems.empty());
+    CHECK(tables.player_spells(*set, {7, 9}) == std::set<std::int32_t>{10, 20549, 42208});
+
+    // Without the skill tables: none, and why.
+    write_bytes(archives / "spells.MPQ",
+                test::make_mpq({test::MpqTestFile{"DBFilesClient\\Spell.dbc", spells.bytes()},
+                                test::MpqTestFile{"DBFilesClient\\SpellVisual.dbc", visuals.bytes()}}));
+    const auto bare = MpqArchiveSet::open(archives);
+    const auto bare_tables = SpellDbcTables::read(*bare, true);
+    player_problems.clear();
+    CHECK(bare_tables.player_spells(*bare, {7}, &player_problems).empty());
+    REQUIRE_FALSE(player_problems.empty());
+    CHECK(player_problems.front().find("SkillLine.dbc") != std::string::npos);
+}
 
 TEST_CASE("M2 spell looks: the archive folder's spell tables, spell_visuals.txt over them, and a look's kits played "
           "on the spawn's points") {

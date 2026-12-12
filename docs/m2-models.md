@@ -859,8 +859,19 @@ textures/<pack>/m2/spell-images/
   COMMENT tag and the still's JPEG comment.
 - **The page.** `index.html` shows the stills, three times as wide as tall; a look's video plays while the pointer is
   over it, loaded only then, and in the zoom (click it), the still in its place when there is no video.
+- **Player spells, unless `--all-spells`.** Most looks belong to creatures' and items' spells, so m2spells pictures
+  only the looks of spells a player learns (`SpellDbcTables::player_spells`): those SkillLineAbility puts in a skill
+  line of one of the categories `--skill-categories` gives (SkillLine's: 7 class skills and pet abilities, the
+  default; 9 secondary skills such as racials and riding; 11 professions; comma-separated), and the spells those
+  trigger, one step on (Blizzard's ticks, Arcane Missiles' missiles). A look is kept when any spell using it is one of
+  them. `--all-spells` pictures every look. `spell_visuals.txt` lists every look either way.
+  - A 3.3.5 folder's category 7 is the class trees and pets, talents among them: 687 of 7,689 looks, 553 videos.
+  - A CASC install's category 7 also holds its Internal (769), Mounts (777) and Companions (778) lines, left out,
+    and most of its class abilities are talents (TraitDefinition), each talent's spell taken in with class skills:
+    a retail install's 1,212 of 115,705 looks, 1,049 videos.
 - **All in one: `tools/m2_create_spell_images.py`,** as the race and item ones, running m2spells: `python
-  tools/m2_create_spell_images.py <pack>/m2 --instances 4 --fps 10`. `--redo` deletes the videos with the stills.
+  tools/m2_create_spell_images.py <pack>/m2 --instances 4 --fps 10` (`--skill-categories 7,9` adds racials and
+  riding, `--all-spells` every look). `--redo` deletes the videos with the stills.
 - **Not drawn in them:** the looks' sounds, EQ's own emitters (`keepeq`), and a channel kit.
 
 ## Spell effects
