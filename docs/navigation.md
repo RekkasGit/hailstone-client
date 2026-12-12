@@ -593,7 +593,7 @@ walk's options), so it goes round walls on every zone, unlike the server's find 
 
 ### The trail
 
-Options > Display > **Find Trail** (gamepad: Options > Interface) chooses the look of both the guide path and the
+Options > Interface > **Find Trail** (in both packs) chooses the look of both the guide path and the
 server's find path (PlayerPath), immediately, saved per character in `hailstone.ini` as `display.find_trail_style`:
 **Gold line (default)** (0), or **Rainbow trail** (1). Unknown values select the default. It changes only the look,
 not the route, and does not start a walk. It works from the first zone entry, also on servers without downloaded

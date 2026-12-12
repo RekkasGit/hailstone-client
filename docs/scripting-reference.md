@@ -907,7 +907,7 @@ code. A script that registers any of these stays loaded after its main chunk ret
 | `server_message(addon, payload)` | `net` | sends `payload` (at most 8192 bytes, any bytes) to the zone's server add-on named `addon` (OP_HailstoneAddonMessage, docs/protocol/rof2-packets.md "Hailstone add-on messages"); true when it went out. A stock EQEmu zone drops it |
 | `on_server_message(addon, fn)` | `net` | `fn(payload, addon)` for each message the zone's add-on `addon` sends this client; it counts as a packet hook and lasts until the script ends |
 | `ui_function(name, fn)` | `ui` | a function the script's windows call as `hs.Plugin("<script>").<name>(...)`. Not from a Lua social, nor `option` or `menu` |
-| `option{name, label, min, max, get, set}` | `ui` | an option in the Options window's Plugins section; `max = 1` makes a switch, otherwise a slider |
+| `option{name, label, section, min, max, get, set}` | `ui` | an option in **Options > Addons**. Optional `section` groups options within the add-on. Omit it or use an empty string for General. A 0–1 range makes a switch. |
 | `menu(label, command)` | `ui` | an entry in the EQ menu's Plugins submenu that runs `command` |
 
 ### Server extensions (`extend`)
@@ -1711,7 +1711,7 @@ AddonPolicy and AddonPolicyAction are refused to plugin code (nil / false).
 | Function | Args → returns | What | Cap |
 |---|---|---|---|
 | Plugin | (name) → p\|nil | Plugin object: p.name, p.owner, p.f() calls, p.call('f') | self |
-| PluginOptions | () → {{plugin, owner, name, label, min, max, value}} | Plugin options | self |
+| PluginOptions | () → {{plugin, owner, name, label, min, max, value, section}} | Add-on options. `section` is always a string and is empty when omitted. | self |
 | SetPluginOption | (plugin, name, value) → — | Set a plugin option | self |
 | PluginMenu | () → {{plugin, owner, label, command}} | Plugin menu entries (a plugin's own alone) | self |
 | PluginMenuClick | (i) → — | Run entry i of PluginMenu's list as its owner | self |
@@ -1879,7 +1879,8 @@ or -1 and say so in the chat window. Only call these on the client's thread, fro
 | `add_ui_function(name, fn, user)`, `remove_ui_function` | `ui` | a function the plugin's windows call as `hs.Plugin("<name>").<name>(...)` |
 | `arg_count`, `arg(i, out)`, `arg_field(i, key, out)` | | a UI function's arguments |
 | `out_value`, `out_begin_array`, `out_begin_table`, `out_key`, `out_end` | | a UI function's result |
-| `add_option(name, label, min, max, get, set, user)` | `ui` | an option in the Options window |
+| `add_option(name, label, min, max, get, set, user)` | `ui` | an option under General for the add-on in **Options > Addons** |
+| `add_option_in_section(section, name, label, min, max, get, set, user)` | `ui` | an option in an add-on's authored section. Omit the section with `NULL` or use an empty string for General. Appended to ABI 4. Check `HAILSTONE_HOST_HAS` first. |
 | `add_menu(label, command)` | `ui` | an entry in the EQ menu's Plugins submenu |
 | `tcp_open(address, port)`, `tcp_state`, `tcp_send`, `tcp_recv`, `tcp_error`, `tcp_close` | `net` | the plugin's own TCP connections (docs/plugins.md "Connections (ABI 2)") |
 | `ws_open(url)`, `ws_state`, `ws_send`, `ws_recv`, `ws_error`, `ws_close` | `net` | the plugin's own WebSocket connections, `ws://` and `wss://`, binary messages (docs/plugins.md "WebSocket connections"; on Windows through WinHTTP, not yet run on Windows itself). Added later in ABI 4: test `HAILSTONE_HOST_HAS(host, ws_open)` first |
