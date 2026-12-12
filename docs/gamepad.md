@@ -283,8 +283,18 @@ pack, and B to dismiss the dropdown.
 Reopening the map keeps its zoom and centre until zoning or logging out. A row under the map (D-pad down) has Mark
 the centre and Markers (your own markers, per zone, as Modern's: centre on one, a find path to it, rename, remove),
 Exits (your zone's exits on the map, `hs.ZoneExits`), Route (find a zone by name on the keys and follow the fewest
-zone changes to it: a banner names the next zone) and Walk (through the next zone line, `hs.ZoneExitWalk`). The
-atlas' World view is Modern's only.
+zone changes to it: a banner names the next zone), Walk (through the next zone line, `hs.ZoneExitWalk`) and World.
+
+**World** is Modern's World view (`ui/gamepad/lib/atlas.lua`, docs/navigation.md "Zone atlas"): the atlas pages,
+opening on your zone's page. A cross in the middle picks the region or zone under it (or the nearest within a short
+reach), named at the bottom; the page's title is at the top. A stick pans, LB / RB zoom, Y goes to your zone's page
+and X up a page. A on a region opens its page; A on a zone lists Its map and Follow the route here (with how many
+zones away it is), or Stop following the route. Zones the server does not have are dimmed and cannot be picked. B
+goes back to the zone's map. The row under it: Zone map, Find a zone (its name on the keys, then the atlas turned to
+it), Up, Your zone and Stop route. Its map shows that zone in the map (`hs.ShowZoneMap`) with a banner, without your
+markers, exits or find path; Y goes back to your own. While the window is closed the minimap shows your own zone,
+and reopening shows the browsed map again, as Modern's. The view is kept in `map.view` (`ui/settings/gamepad.txt`).
+Modern's zone finder list beside the atlas is Find a zone's list here.
 
 Both draw the map window's map (same files, layers, height filter and Auto Z) with dark line colours lightened.
 Neither shows other players or NPCs, as the game's map does not.

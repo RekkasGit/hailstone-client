@@ -1,5 +1,5 @@
 // The gamepad pack's box set tools on the login screen (tags, Several at once, Copy settings, export / import, one
-// password for several accounts), driven as the pad drives them.
+// password for several accounts) and the map's World view (the atlas pages), driven as the pad drives them.
 #include <doctest/doctest.h>
 
 #include "platform/credentials.h"
@@ -171,5 +171,232 @@ TEST_CASE("Gamepad login: box sets get tags, edits of several at once, settings 
     f.click("##boxsetpick");
     f.click("##row", 6);
     CHECK(sets.size() == 2);
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}
+
+namespace {
+
+// The pad as hs.gamepad gives it, menu mode: `padPress` the button down this frame. Text the pack draws is kept in
+// `drawn` (nil while allocation is measured); a button whose id is focusId is focused as it is drawn.
+constexpr const char* kPadStub = R"lua(
+padPress, drawn, focusId, focusNth = nil, {}, nil, nil
+hs.gamepad = {
+  connected = function() return true end,
+  type = function() return 'xbox' end,
+  mode = function() return 'menu' end,
+  set_mode = function() return 'menu' end,
+  pressed = function(b) return b == padPress end,
+  down = function(b) return b == padPress end,
+  released = function() return false end,
+  axis = function() return 0 end,
+  glyph = function(b) return string.upper(b) end,
+  takes_b = function() end,
+  request_focus = function(window) ui.SetWindowFocus(window) end,
+  cross_slot = function(set, n) return set, n end,
+  cross_set = function() return nil end,
+}
+local drawText = ui.DrawText
+ui.DrawText = function(...)
+  if drawn then
+    local n = select('#', ...)
+    drawn[#drawn + 1] = tostring(select(n, ...))
+  end
+  return drawText(...)
+end
+local button = ui.InvisibleButton
+local seen, seenFrame = 0, -1
+ui.InvisibleButton = function(id, ...)
+  if focusId and id == focusId then
+    local frame = ui.GetFrameCount()
+    if frame ~= seenFrame then seen, seenFrame = 0, frame end
+    seen = seen + 1
+    if seen == (focusNth or 1) then
+      ui.SetKeyboardFocusHere()
+      focusId, focusNth = nil, nil
+    end
+  end
+  return button(id, ...)
+end
+function wasDrawn(text)
+  for _, t in ipairs(drawn or {}) do
+    if t:find(text, 1, true) then return 'yes' end
+  end
+  return 'no'
+end
+)lua";
+
+// The world: Norrath (Default.xml) with Antonica's region in its middle; Antonica with Qeynos Hills (your zone) and
+// Blackburrow, one zone away. hs.ShowZoneMap is recorded and answered by hs.MapZoneShown.
+constexpr const char* kAtlasStub = R"lua(
+MP = { shown = nil }
+local shown = hs.WindowShown
+hs.WindowShown = function(w, ...) if w == "MapViewWnd" then return true end return shown(w, ...) end
+hs.ZoneName = function() return "Qeynos Hills", "qeytoqrg", 1 end
+hs.DrawZoneMap = function() return 1, 10, 20, 10, 20 end
+hs.ZoneExits = function() return {} end
+hs.ZoneLinks = function() return false, 3, nil, nil end
+local PAGES = {
+  ["Default.xml"] = { width = 200, height = 100, images = {}, labels = {}, links = {
+    { action = 1, target = "Antonica.xml", tip = "Antonica", x0 = 80, y0 = 30, x1 = 120, y1 = 70 } } },
+  ["Antonica.xml"] = { width = 200, height = 100, images = {}, labels = { { text = "The plains", x = 5, y = 5 } },
+    links = { { action = 2, target = "qeytoqrg", tip = "", x0 = 40, y0 = 40, x1 = 60, y1 = 60 },
+      { action = 2, target = "blackburrow", tip = "", x0 = 140, y0 = 40, x1 = 160, y1 = 60 } } },
+}
+hs.AtlasIndex = function() return {
+  pages = { { file = "Default.xml", title = "Norrath", parent = "" },
+    { file = "Antonica.xml", title = "Antonica", parent = "Default.xml" } },
+  zones = { { zone = "qeytoqrg", name = "Qeynos Hills", page = "Antonica.xml", x0 = 40, y0 = 40, x1 = 60, y1 = 60,
+    id = 4, expansion = 0, allowed = true },
+    { zone = "blackburrow", name = "Blackburrow", page = "Antonica.xml", x0 = 140, y0 = 40, x1 = 160, y1 = 60,
+    id = 17, expansion = 0, allowed = true } } } end
+hs.AtlasPageData = function(file) return PAGES[file] end
+hs.AtlasTexture = function() return nil end
+hs.ZoneRoute = function(to) if to == "blackburrow" then return { { zone = "qeytoqrg", name = "Qeynos Hills" },
+  { zone = "blackburrow", name = "Blackburrow" } } end return nil end
+hs.ShowZoneMap = function(z) MP.shown = z end
+hs.MapZoneShown = function()
+  if MP.shown and MP.shown ~= "qeytoqrg" then return "Blackburrow", MP.shown, false end
+  return "Qeynos Hills", "qeytoqrg", true
+end
+)lua";
+
+struct MapFixture {
+    test::ScratchDir scratch;
+    ImGuiContext* ctx = nullptr;
+    std::unique_ptr<Session> s;
+
+    explicit MapFixture(const char* name) : scratch(name) {
+        const auto dir = scratch.path();
+        fs::create_directories(dir / "game");
+        fs::copy(fs::path(__FILE__).parent_path().parent_path() / "ui" / "gamepad", dir / "gamepad",
+                 fs::copy_options::recursive);
+        ctx = ImGui::CreateContext();
+        auto& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+        io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        s = std::make_unique<Session>(dir, "gamepad");
+        s->display_size = ImVec2(1920.0f, 1080.0f);
+        run(kPadStub);
+    }
+    ~MapFixture() {
+        s.reset();
+        ImGui::DestroyContext(ctx);
+    }
+    std::string run(const char* code) {
+        auto* L = s->lua.state();
+        const int rc = luaL_dostring(L, code);
+        INFO((rc == LUA_OK ? "" : lua_tostring(L, -1)));
+        REQUIRE(rc == LUA_OK);
+        const std::string result = lua_isstring(L, -1) ? lua_tostring(L, -1) : "";
+        lua_settop(L, 0);
+        return result;
+    }
+    void press(const char* button) {
+        run((std::string("padPress = '") + button + "'").c_str());
+        s->frames(1);
+        run("padPress = nil");
+        s->frames(2);
+    }
+    void press_a() {
+        auto& io = ImGui::GetIO();
+        io.AddKeyEvent(ImGuiKey_GamepadFaceDown, true);
+        s->frames(1);
+        io.AddKeyEvent(ImGuiKey_GamepadFaceDown, false);
+        s->frames(2);
+    }
+    void focus_a(const char* id, int nth = 1) {
+        run((std::string("focusId, focusNth = '") + id + "', " + std::to_string(nth) + " ui.SetNavCursorVisible(true)").c_str());
+        s->frames(3);
+        press_a();
+    }
+    // The pick list's row n, chosen.
+    void choose(int n) {
+        run(("focusId, focusNth = '##row', " + std::to_string(n)).c_str());
+        s->frames(30);
+        press_a();
+    }
+    std::string drawn_now(const char* text) {
+        run("drawn = {}");
+        s->frames(1);
+        return run((std::string("return wasDrawn([[") + text + "]])").c_str());
+    }
+    std::string setting(const char* key) { return run((std::string("return tostring(ui.GetSetting('") + key + "'))").c_str()); }
+    std::size_t per_frame() {
+        run("drawn = nil");
+        s->frames(90);
+        const std::size_t before = s->lua.allocated_bytes();
+        s->frames(120);
+        const std::size_t n = (s->lua.allocated_bytes() - before) / 120;
+        run("drawn = {}");
+        return n;
+    }
+};
+
+} // namespace
+
+TEST_CASE("UI packs (gamepad): the map's World view opens regions, finds zones, follows routes and shows a zone's map") {
+    MapFixture f("ui_gamepad_map_world_test");
+    f.run(kAtlasStub);
+    f.s->frames(250);
+    REQUIRE(ImGui::FindWindowByName("Map") != nullptr);
+    const std::size_t zoneView = f.per_frame();
+    // World: the atlas opens on your zone's page, the cross on your zone
+    f.focus_a("##mapworld");
+    CHECK(f.setting("map.view") == "world");
+    CHECK(f.drawn_now("Antonica") == "yes");
+    CHECK(f.drawn_now("The plains") == "yes");
+    CHECK(f.drawn_now("Qeynos Hills") == "yes"); // what the cross picks
+    const std::size_t worldView = f.per_frame();
+    // X: up to the world's page, where the cross picks Antonica's region; A opens it
+    f.press("x");
+    CHECK(f.drawn_now("Norrath") == "yes");
+    CHECK(f.drawn_now("The plains") == "no");
+    f.press("a");
+    CHECK(f.drawn_now("The plains") == "yes");
+    // Find a zone: "black" on the keys, Blackburrow picked; the atlas centres on it
+    f.focus_a("##mapfind");
+    for (const char* key : {"##kb4_5", "##kb3_9", "##kb3_1", "##kb4_3", "##kb3_8"}) { // "black"
+        f.run((std::string("focusId = '") + key + "'").c_str());
+        f.s->frames(3);
+        f.press_a();
+    }
+    f.run("focusId = '##kbok'");
+    f.s->frames(3);
+    f.press_a();
+    f.choose(1);
+    CHECK(f.drawn_now("Blackburrow") == "yes");
+    // A on it: its map, or following the route (one zone away)
+    f.run("ui.SetWindowFocus('Map')");
+    f.s->frames(3);
+    f.press("a");
+    CHECK(f.drawn_now("1 zone away") == "yes");
+    CHECK(f.drawn_now("Follow the route here") == "yes");
+    f.choose(2);
+    CHECK(f.setting("atlas.route") == "blackburrow");
+    // Its map: the Zone view on Blackburrow, a banner naming it; Y back to your zone's
+    f.run("ui.SetWindowFocus('Map')");
+    f.s->frames(3);
+    f.press("a");
+    CHECK(f.drawn_now("Stop following the route") == "yes");
+    f.choose(1);
+    CHECK(f.run("return tostring(MP.shown)") == "blackburrow");
+    CHECK(f.setting("map.view") == "zone");
+    CHECK(f.drawn_now("Viewing Blackburrow") == "yes");
+    f.run("ui.SetWindowFocus('Map')");
+    f.s->frames(3);
+    f.press("y");
+    CHECK(f.run("return tostring(MP.shown)") == "nil");
+    // B in the World view goes back to the zone's map; the window stays
+    f.focus_a("##mapworld");
+    CHECK(f.setting("map.view") == "world");
+    f.run("ui.SetWindowFocus('Map')");
+    f.s->frames(3);
+    f.press("b");
+    CHECK(f.setting("map.view") == "zone");
+    CHECK(f.drawn_now("Mark the centre") == "yes");
+    INFO("Lua bytes per frame: Zone view " << zoneView << ", World view " << worldView);
+    CHECK(worldView < zoneView + 2500);
     CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
 }
