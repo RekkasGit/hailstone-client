@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Fixed: M2 models, skins and animations of exactly two 16 KiB sectors in a later client's archives (Mists of Pandaria's `model.MPQ`) no longer fail with "zlib data did not inflate to its declared size". Those archives write each file's sector table one word longer than it needs, which made the reader take a smaller sector size for them.
 - M2 creatures (docs/m2-models.md "Creature models"): a creature whose model has no held-item hand points (many have only their spell hand points) now holds EQ's weapons and shields at its spell hand points instead of showing none; `/debug_m2_creature_grip` adjusts how they sit, and `m2races` marks such hands "(its spell point)".
 - M2 creatures (docs/m2-models.md "Creature models"): EQ's weapons and shields in a creature's hands are drawn at the creature's own scale (its CreatureDisplayInfo row's times its race block's), so a creature drawn small no longer holds weapons of full size. A pack whose blocks shrank or grew a creature sees its held items change size with it.
 - M2 creatures (docs/m2-models.md "Creature models"): a race block's `held_scale` sizes the EQ weapons and shields a creature holds on top of its own scale, for a model whose hands dwarf them; `/debug_m2_creature_change <row> [scale] held=<factor>` tries one, and `/debug_m2_creature_change` alone prints it for the block.
