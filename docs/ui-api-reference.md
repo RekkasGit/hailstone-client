@@ -10,7 +10,7 @@ does not bypass a function's own caller, screen or server-state checks.
 `API.version`, `API.Supports(module[, member])` and `API.Describe([module[, member]])`
 provide contract version and structural discovery. They confer no permissions.
 
-Coverage: **420/420 method implementation links**, **280/420 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
+Coverage: **421/421 method implementation links**, **281/421 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
 
 Unresolved method implementations: none.
 Unresolved constant implementations: none.
@@ -117,6 +117,7 @@ Unresolved constant implementations: none.
 | `API.chat.Page` | `dir = hs.ChatPage(slot)   -- the PAGEUP (-1) / PAGEDOWN (1) key for this window's output, once; nil otherwise` | `hs.ChatPage` · [source](../src/app/lua_ui_chat.cpp) | none (outer gate) | closed |
 | `API.chat.RemoveTextFilter` | `removed = hs.ChatRemoveTextFilter(text)   -- Hailstone: /filter name remove (case ignored); false when not listed` | `hs.ChatRemoveTextFilter` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |
 | `API.chat.ReorderTab` | `moved = hs.ChatReorderTab(windowSlot, tab, delta)   -- moves left for a negative offset or right for a positive one.` | `hs.ChatReorderTab` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |
+| `API.chat.ReplyNames` | `names = hs.ChatReplyNames()   -- the players to reply to, newest first, as the Reply to... menu lists them`<br>`(__LastTell, at most 50); {} with no connection. Reading them leaves the reply keys' index where it is.` | `hs.ChatReplyNames` · [source](../src/app/lua_ui_chat.cpp) | none (outer gate) | closed |
 | `API.chat.SelectTab` | `hs.ChatSelectTab(slot, tab)   -- the tab that is up (a click on it)` | `hs.ChatSelectTab` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |
 | `API.chat.SetAlwaysHere` | `hs.ChatSetAlwaysHere(slot, on)   -- the menu's Always Chat Here for the tab that is up (set_locked)` | `hs.ChatSetAlwaysHere` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |
 | `API.chat.SetBubbleSetting` | `ok = hs.ChatSetBubbleSetting(key, value); validate and apply a setting to the active character.` | `hs.ChatSetBubbleSetting` · [source](../src/app/lua_ui_chat_bubbles.cpp) | commands | closed |

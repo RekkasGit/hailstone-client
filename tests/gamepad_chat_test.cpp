@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "net/zone_packets.h"
 #include "ui_pack_session.h"
 
 namespace {
@@ -322,20 +323,20 @@ TEST_CASE("UI packs (gamepad): the Chat Log's Tell lists friends and raid member
     s.frames(4);
     REQUIRE(ImGui::FindWindowByName("Chat Log") != nullptr);
 
-    // Tell (beside Reply) lists Reply, the friends, then the raid's members (both of its lists).
+    // Tell (beside Reply) lists the friends, then the raid's members (both of its lists); nobody told us yet.
     f.click("##tell");
     CHECK(f.run("return tostring(drewRecently('Send a tell to'))") == "true");
     CHECK(f.run("return tostring(drewRecently('Friend: Aldric'))") == "true");
     CHECK(f.run("return tostring(drewRecently('Raid: Caldor'))") == "true");
     CHECK(f.run("return tostring(drewRecently('Raid: Eldon'))") == "true");
-    f.click_row("##tells:2"); // Aldric
+    f.click_row("##tells:1"); // Aldric
     s.frames(1);
     CHECK(f.run("return chatInput or ''") == "/tell Aldric ");
 
     // A name from another server goes by ";tell", as the chat window's menu puts it (game::tell_menu_text).
     f.press("y"); // (the keys back to the quick chat)
     f.click("##tell");
-    f.click_row("##tells:3"); // srv.Brenna
+    f.click_row("##tells:2"); // srv.Brenna
     s.frames(1);
     CHECK(f.run("return chatInput or ''") == ";tell srv.Brenna ");
 
@@ -344,17 +345,71 @@ TEST_CASE("UI packs (gamepad): the Chat Log's Tell lists friends and raid member
     const std::string last = f.run("return tostring(#select(2, hs.UI.chat.ManagerState(-1)).channels + 3)");
     f.click_row("##channels:" + last);
     CHECK(f.run("return tostring(drewRecently('Raid: Dara'))") == "true");
-    f.click_row("##tells:5"); // Dara
+    f.click_row("##tells:4"); // Dara
     s.frames(1);
     CHECK(f.run("return chatInput or ''") == "/tell Dara ");
 
-    // With no friends and no raid it says so; the row does nothing.
+    // With no tells, no friends and no raid it says so; the row does nothing.
     f.run("FRIENDS = {} RAID = { RAID_PlayerList = {}, RAID_NotInGroupPlayerList = {} }");
     f.press("x");
     f.click_row("##channels:" + last);
-    CHECK(f.run("return tostring(drewRecently('No friends or raid members'))") == "true");
-    f.click_row("##tells:2");
+    CHECK(f.run("return tostring(drewRecently('No tells, friends or raid members'))") == "true");
+    f.click_row("##tells:1");
     CHECK(f.run("return tostring(drewRecently('Send a tell to'))") == "true");
+    CHECK(f.no_errors());
+}
+
+// A tell to the player from `from` (OP_ChannelMessage on the tell channel): it joins the players to reply to.
+void tell_from(Session& s, const char* from) {
+    net::ChannelMessage tell;
+    tell.sender = from;
+    tell.target = "Me";
+    tell.channel = 7;
+    tell.language_skill = 100;
+    tell.message = "hi";
+    s.conn.receive_zone_packet_for_test(net::encode(tell));
+}
+
+TEST_CASE("UI packs (gamepad): the Chat Log's Tell list heads with the players to reply to, by name") {
+    PackFixture f;
+    auto& s = *f.s;
+    f.run(kSocialLists);
+    for (const char* from : {"Gorin", "Hela", "Ivo"}) tell_from(s, from);
+    s.conn.last_tell_index() = 1; // Reply stepped back once
+    f.run("GPSTATE.chatOpen = true");
+    s.frames(4);
+    REQUIRE(ImGui::FindWindowByName("Chat Log") != nullptr);
+
+    // Newest first, as the chat window's Reply to... menu lists them, then the friends and the raid.
+    f.click("##tell");
+    CHECK(f.run(R"lua(
+local order = {}
+for _, text in ipairs({ "Reply: Ivo", "Reply: Hela", "Reply: Gorin", "Friend: Aldric", "Raid: Caldor" }) do
+  order[#order + 1] = drewRecently(text) and text or "-"
+end
+return table.concat(order, ",")
+)lua") == "Reply: Ivo,Reply: Hela,Reply: Gorin,Friend: Aldric,Raid: Caldor");
+    // Listing them leaves Reply's place where it was.
+    CHECK(s.conn.last_tell_index() == 1);
+
+    // Picking one starts the tell line, as a friend's name does; Reply's place still stays.
+    f.click_row("##tells:2"); // Hela
+    s.frames(1);
+    CHECK(f.run("return chatInput or ''") == "/tell Hela ");
+    CHECK(s.conn.last_tell_index() == 1);
+    f.press("y");
+    f.click("##tell");
+    f.click_row("##tells:4"); // Aldric, after the three
+    s.frames(1);
+    CHECK(f.run("return chatInput or ''") == "/tell Aldric ");
+
+    // A new tell heads the list the next time it opens (a tell already there moves up).
+    tell_from(s, "Gorin");
+    f.press("y");
+    f.click("##tell");
+    f.click_row("##tells:1");
+    s.frames(1);
+    CHECK(f.run("return chatInput or ''") == "/tell Gorin ");
     CHECK(f.no_errors());
 }
 
@@ -362,6 +417,7 @@ TEST_CASE("UI packs (gamepad): the Chat Log's Tell list allocates little a frame
     PackFixture f;
     auto& s = *f.s;
     f.run(kSocialLists);
+    for (const char* from : {"Gorin", "Hela", "Ivo"}) tell_from(s, from);
     const auto per_frame = [&] {
         s.frames(60);
         const std::size_t before = s.lua.allocated_bytes();
@@ -373,6 +429,7 @@ TEST_CASE("UI packs (gamepad): the Chat Log's Tell list allocates little a frame
     const std::size_t quick = per_frame();
     f.click("##tell");
     REQUIRE(f.run("return tostring(drewRecently('Friend: Aldric'))") == "true");
+    REQUIRE(f.run("return tostring(drewRecently('Reply: Ivo'))") == "true");
     const std::size_t tells = per_frame();
     INFO("Lua bytes per frame: quick chat " << quick << ", tell list " << tells);
     CHECK(tells < quick + 1500);

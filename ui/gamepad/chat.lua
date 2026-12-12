@@ -6,8 +6,8 @@
 --                  down scroll the log and LT / RT page it (on the log; Page Up / Down too), A on the log lists the
 --                  links on screen (an item's display, a player's tell / target / invite, a group opened or closed),
 --                  X picks where plain text goes (the tab's Channel menu, Shout, or a reply to the last tell).
---                  Tell lists the friends and raid members to start a tell to (the chat window menu's Tell a
---                  friend... and Tell a raidmember...).
+--                  Tell lists the players to reply to, the friends and the raid members to start a tell to (the
+--                  chat window menu's Reply to..., Tell a friend... and Tell a raidmember...).
 --                  The keyboard has the lines sent before (Older / Newer) and Reply; Settings opens Chat Settings.
 -- What is sent goes through the stock chat window (hs.ChatSubmit): its history and the game's command interpreter.
 local API = hs.UI
@@ -364,9 +364,10 @@ local function openChannels(win)
   openList("channel")
 end
 
--- The names to start a tell to, as the chat window's menu lists them (app/lua_ui_chat.cpp chat_menu: Tell a
--- friend... from the friends list, Tell a raidmember... from the raid's members, at most 72): the stock Friends and
--- Raid windows' lists, read once as the list opens. Reply (the last tells, one at a time) heads it.
+-- The names to start a tell to, as the chat window's menu lists them (app/lua_ui_chat.cpp chat_menu: Reply to...
+-- from the players who told you last, newest first (hs.UI.chat.ReplyNames, which leaves Reply's place in them
+-- alone), Tell a friend... from the friends list, Tell a raidmember... from the raid's members, at most 72): the
+-- stock Friends and Raid windows' lists. All are read once as the list opens.
 local FRIENDS_WINDOW, RAID_WINDOW = "FriendsWindow", "RaidWindow"
 local RAID_LISTS = { "RAID_PlayerList", "RAID_NotInGroupPlayerList" }
 local RAID_NAMES = 72 -- (the menu's)
@@ -386,11 +387,11 @@ end
 
 local function openTells()
   for i = #tellRows, 1, -1 do tellRows[i] = nil end
-  tellRows[1] = { "Reply to the last tell", reply = true }
+  for _, name in ipairs(API.chat.ReplyNames()) do tellRows[#tellRows + 1] = { "Reply: " .. name, name = name } end
   addTells(FRIENDS_WINDOW, "FriendsList", 1, "Friend: ")
   local left = RAID_NAMES
   for _, list in ipairs(RAID_LISTS) do left = left - addTells(RAID_WINDOW, list, 2, "Raid: ", left) end
-  if #tellRows == 1 then tellRows[2] = { "No friends or raid members", empty = true } end
+  if #tellRows == 0 then tellRows[1] = { "No tells, friends or raid members", empty = true } end
   openList("tell")
 end
 
@@ -409,7 +410,6 @@ end
 
 local function chooseTell(row)
   if row.empty then return end
-  if row.reply then reply() return end
   inputLinks = {}
   input, inputError = tellLine(row.name), nil
   mode, focusFirst = "keys", true
