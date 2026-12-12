@@ -1112,14 +1112,33 @@ struct TestDbc {
         strings += '\0';
         return at;
     }
-    std::vector<std::byte> bytes(std::uint32_t record_size = 0) const {
+    std::vector<std::byte> bytes(std::uint32_t record_size = 0) const { return write(record_size, false, 0, 0, 0); }
+    // As a Cataclysm or Mists of Pandaria .db2 (WDB2) of that build; a `max_id` other than 0 puts an index of
+    // (max_id - min_id + 1) ids and string lengths before the records.
+    std::vector<std::byte> wdb2(std::uint32_t build, std::uint32_t min_id = 0, std::uint32_t max_id = 0) const {
+        return write(0, true, build, min_id, max_id);
+    }
+    std::vector<std::byte> write(std::uint32_t record_size, bool db2, std::uint32_t build, std::uint32_t min_id,
+                                 std::uint32_t max_id) const {
         if (record_size == 0) record_size = fields * 4;
         ByteWriter w;
-        w.bytes(std::span(reinterpret_cast<const std::byte*>("WDBC"), 4));
+        w.bytes(std::span(reinterpret_cast<const std::byte*>(db2 ? "WDB2" : "WDBC"), 4));
         w.le(static_cast<std::uint32_t>(rows.size()));
         w.le(fields);
         w.le(record_size);
         w.le(static_cast<std::uint32_t>(strings.size()));
+        if (db2) {
+            w.le(0x12345678u); // the table's hash
+            w.le(build);
+            if (build > 12880) {
+                w.le(0u); // when it was written
+                w.le(min_id);
+                w.le(max_id);
+                w.le(0xffffffffu); // its locale
+                w.le(0u);          // no copied rows
+                if (max_id != 0) w.zeros((std::size_t{max_id} - min_id + 1) * 6);
+            }
+        }
         for (const auto& r : rows) {
             for (std::uint32_t i = 0; i < fields; ++i) w.le(i < r.size() ? r[i] : 0u);
             w.zeros(record_size - fields * 4);
@@ -1197,6 +1216,76 @@ TEST_CASE("DBC: a table's fields, strings and rows by id; damaged files refused,
             for (std::uint32_t r = 0; r < d->rows(); ++r)
                 for (std::uint32_t f = 0; f < d->fields(); ++f) (void)d->string(r, f);
     }
+}
+
+TEST_CASE("DBC: a Cataclysm or Mists of Pandaria .db2 (WDB2) reads as a DBC table, its id index skipped") {
+    TestDbc t;
+    t.fields = 2;
+    t.rows = {{5, t.str("Sword")}, {7, 0}};
+    for (const auto& bytes : {t.wdb2(15890), t.wdb2(15890, 5, 7), t.wdb2(12340)}) {
+        std::string why;
+        const auto table = read_dbc(bytes, &why);
+        REQUIRE_MESSAGE(table, why);
+        CHECK(table->rows() == 2);
+        CHECK(table->string(0, 1) == "Sword");
+        CHECK(table->row_of(7) == 1u);
+    }
+    std::string why;
+    auto bytes = t.wdb2(15890, 5, 7);
+    CHECK_FALSE(read_dbc(std::span(bytes).first(bytes.size() - 1), &why)); // the sizes count the index
+    CHECK(why.find("do not match") != std::string::npos);
+    CHECK_FALSE(read_dbc(std::span(bytes).first(30), &why));
+    CHECK(why.find("cut short") != std::string::npos);
+    CHECK_FALSE(read_dbc(t.wdb2(15890, 7, 5), &why)); // ids out of order
+    for (std::size_t n = 0; n < bytes.size(); ++n) {
+        (void)read_dbc(std::span(bytes).first(n));
+        auto changed = bytes;
+        changed[n] = static_cast<std::byte>(static_cast<unsigned>(changed[n]) ^ 0xffu);
+        if (const auto d = read_dbc(changed))
+            for (std::uint32_t r = 0; r < d->rows(); ++r)
+                for (std::uint32_t f = 0; f < d->fields(); ++f) (void)d->string(r, f);
+    }
+}
+
+TEST_CASE("M2: itemdbc from Mists of Pandaria's archives: Item.db2 for Item.dbc, ItemDisplayInfo's item visual "
+          "at its 26 fields' 24") {
+    test::ScratchDir dir("m2_itemdbc_mop");
+    TestDbc items;
+    items.fields = 8;
+    items.rows = {{100, 2, 7, 0, 0, 500, 13, 0}};
+    TestDbc displays;
+    displays.fields = 26;
+    std::vector<std::uint32_t> display(26, 0);
+    display[0] = 500;
+    display[1] = displays.str("Sword_Test.mdx");
+    display[3] = displays.str("Sword_Test");
+    display[24] = 156;
+    display[25] = 9; // its particle colour
+    displays.rows = {display};
+    TestDbc visuals;
+    visuals.fields = 6;
+    visuals.rows = {{156, 11, 0, 0, 0, 0}};
+    TestDbc effects;
+    effects.fields = 2;
+    effects.rows = {{11, effects.str("Spells\\Glow.mdx")}};
+    const auto archives = dir.path() / "archives";
+    write_bytes(archives / "items.MPQ",
+                test::make_mpq({test::MpqTestFile{"DBFilesClient\\Item.db2", items.wdb2(15890, 100, 100)},
+                                test::MpqTestFile{"DBFilesClient\\ItemDisplayInfo.dbc", displays.bytes()},
+                                test::MpqTestFile{"DBFilesClient\\ItemVisuals.dbc", visuals.bytes()},
+                                test::MpqTestFile{"DBFilesClient\\ItemVisualEffects.dbc", effects.bytes()}}));
+    set_mpq_folder(archives);
+    const auto set = mpq_archives();
+    REQUIRE(set);
+    std::vector<std::string> problems;
+    const auto tables = ItemDbcTables::read(*set, &problems);
+    CHECK(problems.empty());
+    const auto held = tables.held_entries();
+    REQUIRE(held.size() == 1);
+    CHECK(held[0].look.m2model == "Item\\ObjectComponents\\Weapon\\Sword_Test.m2");
+    CHECK(held[0].item_visual == 156);
+    CHECK(held[0].look.effects[0].m2model == "Spells\\Glow.m2");
+    set_mpq_folder({});
 }
 
 TEST_CASE("M2: attachments and their id lookup; a table's .mdx name as the .m2") {
