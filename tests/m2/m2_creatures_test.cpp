@@ -682,7 +682,7 @@ TEST_CASE("M2 creatures: the default animations name real tags; the creature tab
     }
 
     Dbc displays{16, {}}, models{28, {}}, anims{8, {}};
-    std::vector<std::uint32_t> d(16, 0), dm(16, 0), mrow(28, 0);
+    std::vector<std::uint32_t> d(16, 0), dm(16, 0), mrow(28, 0), guard(16, 0);
     d[0] = 11416;
     d[1] = 300;
     d[4] = float_bits(1.5f);
@@ -691,7 +691,10 @@ TEST_CASE("M2 creatures: the default animations name real tags; the creature tab
     d[14] = 0x21;
     dm[0] = 11417;
     dm[1] = 999; // no such model
-    displays.rows = {d, dm};
+    guard[0] = 176; // an NPC of a player race: its CreatureDisplayInfoExtra row (field 3) dresses it
+    guard[1] = 300;
+    guard[3] = 41;
+    displays.rows = {d, dm, guard};
     mrow[0] = 300;
     mrow[2] = models.str("Creature\\Wolf\\Wolf.mdx");
     mrow[4] = float_bits(2.0f);
@@ -706,9 +709,35 @@ TEST_CASE("M2 creatures: the default animations name real tags; the creature tab
     CHECK(look->skins[2] == "Creature\\Wolf\\WolfEyes.blp");
     CHECK(look->geosets == 0x21u);
     CHECK(look->scale == doctest::Approx(3.0f));
+    CHECK(look->extended == 0);
+    CHECK_FALSE(character_npc(*look));
+    const auto npc = tables.look(176);
+    REQUIRE(npc);
+    CHECK(npc->extended == 41);
+    CHECK(character_npc(*npc)); // whatever its model is called
     CHECK_FALSE(tables.look(11417));
     CHECK_FALSE(tables.look(1));
-    CHECK(tables.looks().size() == 1);
+    CHECK(tables.looks().size() == 2);
+    // Its model's other rows go with it, any case; a creature's stay.
+    CreatureLook bare = *look, wolf = *look;
+    bare.display = 302;
+    bare.model = "fileid\\1000764.m2";
+    CreatureLook dressed = bare;
+    dressed.display = 176;
+    dressed.model = "FILEID\\1000764.M2";
+    dressed.extended = 41;
+    const auto kept = without_character_npcs({wolf, bare, dressed});
+    REQUIRE(kept.size() == 1);
+    CHECK(kept[0].display == 11416);
+    // A named model's other rows stay: its folder tells what it is (one of Creature\LilliansSoul's rows is dressed).
+    CreatureLook soul = *look, soul_npc = *look;
+    soul.display = 50000;
+    soul.model = soul_npc.model = "Creature\\LilliansSoul\\LilliansSoul.m2";
+    soul_npc.display = 50001;
+    soul_npc.extended = 7;
+    const auto souls = without_character_npcs({soul, soul_npc});
+    REQUIRE(souls.size() == 1);
+    CHECK(souls[0].display == 50000);
     CHECK(tables.animations().id_of("walk") == 4u);
     REQUIRE(tables.animations().row(4));
     CHECK(tables.animations().row(4)->flags == 0x6u);

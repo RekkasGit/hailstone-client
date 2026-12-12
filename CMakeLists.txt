@@ -125,6 +125,7 @@ add_library(hailstone_engine STATIC
   src/core/log.cpp
   src/core/build_info.cpp
   src/core/zip_write.cpp
+  src/core/jpeg_write.cpp
   src/core/zip_read.cpp
   src/core/version.cpp
   src/core/ed25519.cpp
@@ -461,6 +462,7 @@ add_library(hailstone_engine STATIC
   src/assets/texture.cpp
   src/assets/png_read.cpp
   src/assets/jpeg_read.cpp
+  src/assets/look_jobs.cpp
   src/assets/texture_overrides.cpp
   src/assets/gltf_mesh.cpp
   src/assets/ground_refine.cpp
@@ -1071,7 +1073,7 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/plugins/projecttriune/CMakeLists.txt)
   set(HAILSTONE_HAS_TRIUNE ON)
 endif()
 
-add_executable(hailstone src/app/main.cpp src/app/client_app.cpp src/app/client_app_ui.cpp src/app/client_app_draw.cpp src/app/target_ring.cpp src/app/client_app_input.cpp src/app/client_app_testdrive.cpp src/app/client_app_pick.cpp src/app/client_app_iso.cpp src/app/client_app_items.cpp src/app/client_app_player.cpp src/app/client_app_zone.cpp src/app/client_app_device.cpp src/app/client_app_pregame.cpp src/app/client_app_options.cpp src/app/client_app_commands.cpp src/app/client_app_info.cpp src/app/client_app_web.cpp src/app/client_app_login.cpp src/app/client_app_gamepad.cpp src/app/client_app_bugreport.cpp src/app/client_app_update.cpp src/app/client_app_addons.cpp src/app/client_app_server_index.cpp src/app/client_app_addon_upscaler.cpp src/app/input_script.cpp src/app/model_viewer.cpp ${HAILSTONE_WIN_MANIFEST} ${HAILSTONE_WIN_CLIENT_RESOURCES})
+add_executable(hailstone src/app/main.cpp src/app/client_app.cpp src/app/client_app_ui.cpp src/app/client_app_draw.cpp src/app/target_ring.cpp src/app/client_app_input.cpp src/app/client_app_testdrive.cpp src/app/client_app_pick.cpp src/app/client_app_iso.cpp src/app/client_app_items.cpp src/app/client_app_player.cpp src/app/client_app_zone.cpp src/app/client_app_device.cpp src/app/client_app_pregame.cpp src/app/client_app_options.cpp src/app/client_app_commands.cpp src/app/client_app_info.cpp src/app/client_app_web.cpp src/app/client_app_login.cpp src/app/client_app_gamepad.cpp src/app/client_app_bugreport.cpp src/app/client_app_update.cpp src/app/client_app_addons.cpp src/app/client_app_server_index.cpp src/app/client_app_addon_upscaler.cpp src/app/input_script.cpp src/app/model_viewer.cpp src/app/model_batch.cpp ${HAILSTONE_WIN_MANIFEST} ${HAILSTONE_WIN_CLIENT_RESOURCES})
 target_sources(hailstone PRIVATE src/app/client_app_chat_bubbles.cpp)
 target_sources(hailstone PRIVATE src/app/client_app_import.cpp)
 target_compile_options(hailstone PRIVATE ${HAILSTONE_WARNINGS})
@@ -1290,6 +1292,9 @@ if(HAILSTONE_BUILD_TESTS)
     tests/file_time_test.cpp
     tests/screen_pictures_test.cpp
     tests/window_icon_test.cpp
+    tests/jpeg_write_test.cpp
+    tests/look_jobs_test.cpp
+    tests/model_batch_test.cpp
     tests/sha256_test.cpp
     tests/binary_measurement_test.cpp
     tests/zip_read_test.cpp

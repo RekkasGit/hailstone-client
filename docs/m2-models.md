@@ -654,9 +654,9 @@ races EQEmu may add.
 ### `m2races`
 
 ```
-m2races [--listfile LISTFILE] ARCHIVES OUT_FOLDER
+m2races [--listfile LISTFILE] [--images] ARCHIVES OUT_FOLDER
                                   writes OUT_FOLDER/race_visuals.txt (below); a starting eq_race_model_overrides.txt
-                                  when there is none
+                                  when there is none; --images: race-images/ too ("Race images" below)
 m2races ARCHIVES find TEXT        the rows of the creature models whose name holds TEXT
 ```
 
@@ -702,9 +702,56 @@ creaturedisplay 161, 4613, 25265  scale 1.00  skins WolfSkinCoyote, WolfSkinCoyo
   variation is numbered after its name (`Stand 2`, a fidget): the stand is variation 0. Lists are cut after six names.
 
 Then its rows: those that look the same (scale, geosets and skins) are on one line, as they differ only in what the
-client does not draw here (sounds, blood, a portrait); any one of them gives that look. The player races' models
-(`Character\...`) are left out: their rows are NPCs (guards, merchants) whose face, hair and gear other tables give,
-for the character models still to come.
+client does not draw here (sounds, blood, a portrait); any one of them gives that look. The player races' NPCs are
+left out (`assets::character_npc`): rows (guards, merchants) whose face, hair and gear `CreatureDisplayInfoExtra`
+gives, for the character models still to come. A row is one when it names such a row (`ExtendedDisplayInfoID`), or
+when its model is in `Character\`; and for a model named by number, every other row of a model such a row draws goes
+with them (`assets::without_character_npcs`). A named model keeps its other rows, its folder telling what it is
+(Mists of Pandaria's `Creature\LilliansSoul` has one row dressed and one not). A CASC install names its models by number (`fileid\1000764.m2`), so there the
+column is what tells them apart, and it has rows of a player race's model that name no such row (302, 3319, 23886
+on `fileid\1000764.m2`); drawn without that table, such a model shows no more than its eyes' glow.
+
+### Race images
+
+`m2races --images ARCHIVES <pack>/m2` also writes a picture list beside `race_visuals.txt`, and the client draws the
+pictures from it in one run, so a creature can be chosen by sight:
+
+```
+textures/<pack>/m2/race-images/
+  index.html      every picture by model, its rows, scales and skins under it, with a search: open it in a browser
+  jobs.txt        the pictures to draw (written by m2races; the client reads it)
+  images/
+    41304.jpg     one look, named for its first creaturedisplay row
+```
+
+- **One picture a look.** A look is a model with its skins (all three, worn together) and geosets. Rows that differ
+  only in scale, or in what is not drawn (sounds, blood, a portrait), share one picture, named for the first of them
+  in the table's order (`assets::race_images`). `41304, 70208, 90600` with the same skins is `41304.jpg`; `41305` at
+  scale 4 with those skins is the same picture. A cat drawn as `White` at scale 0.35 and 0.5 is one picture.
+- **Drawing them.** m2races prints the command:
+  `hailstone --textures <pack> --model-batch <pack>/m2/race-images/jobs.txt` (`--textures` may be left out: the pack
+  is the folder the list is in). The client starts its renderer once, then draws each look alone in a small window,
+  in its stand at its first frame, from in front, round to its left and a little above (`app::batch_view_direction`).
+  The camera stands back until the sphere round the model's rest bounds fits (`app::fit_distance`), so a creature of
+  any size fills the picture. Each is saved as a JPEG (`core/jpeg_write.h`, quality 90) of `--batch-size` pixels
+  each way (512), on a grey backdrop. Pictures already there are kept, so a second run draws only what is new;
+  `--batch-redo` draws them all again, and deleting one draws it again. A look that cannot be drawn is logged and
+  passed over. The run's log is `logs/viewer.log`.
+- **Several at once.** A run draws one model at a time, on one CPU core. `--batch-part K/N` makes it draw the K-th of N
+  shares of the list (every N-th look, from the K-th, by its place in the whole list: `app::batch_part_takes`), so N
+  runs started together with `1/N` to `N/N` draw it all between them, none twice, each in its own window. A copy that
+  finds `logs/viewer.log` taken logs to `logs/viewer.<pid>.log`. Each copy holds its own models and archives in
+  memory. The pack's `make_race_images.py --instances N` starts them.
+- **What is in each file.** Its comment (a JPEG COM segment, shown by exiftool, IrfanView, GIMP and most viewers'
+  information panels, not by Windows Explorer) gives its rows, model, scales, skins and geosets:
+
+  ```
+  creaturedisplay: 41304, 70208, 90600, 41305
+  model: Creature\AncientOfLore\AncientOfLore.m2
+  scale: 1.00, 4.00
+  skins: 588767, 588769, 588768
+  ```
+- **Not drawn in them:** the creature's own particles and ribbons, and EQ's held items.
 
 ## Spell effects
 

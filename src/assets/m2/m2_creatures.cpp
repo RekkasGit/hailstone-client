@@ -378,6 +378,7 @@ std::optional<CreatureLook> CreatureDbcTables::look_db2(std::int32_t display) co
                  table_scale(models2_->f32(*model_row, models2_->column("ModelScale")));
     look.sound_data = displays2_->i32(*row, displays2_->column("SoundID"));
     if (look.sound_data <= 0) look.sound_data = models2_->i32(*model_row, models2_->column("SoundID"));
+    look.extended = displays2_->i32(*row, displays2_->column("ExtendedDisplayInfoID"));
     return look;
 }
 
@@ -482,7 +483,22 @@ std::optional<CreatureLook> CreatureDbcTables::look(std::int32_t display) const 
     // CreatureDisplayInfoRec m_soundID, else CreatureModelDataRec m_soundID (13): most rows give none of their own.
     look.sound_data = displays_->i32(*row, 2);
     if (look.sound_data <= 0) look.sound_data = models_->i32(*model_row, 13);
+    look.extended = displays_->i32(*row, 3); // CreatureDisplayInfoRec m_extendedDisplayInfoID
     return look;
+}
+
+bool character_npc(const CreatureLook& look) {
+    if (look.extended > 0) return true;
+    const std::string model = lower(look.model);
+    return model.starts_with("character\\") || model.starts_with("character/");
+}
+
+std::vector<CreatureLook> without_character_npcs(std::vector<CreatureLook> rows) {
+    std::set<std::string> dressed; // the models named by number some row dresses, lower case
+    for (const CreatureLook& l : rows)
+        if (character_npc(l) && lower(l.model).starts_with("fileid\\")) dressed.insert(lower(l.model));
+    std::erase_if(rows, [&](const CreatureLook& l) { return character_npc(l) || dressed.contains(lower(l.model)); });
+    return rows;
 }
 
 std::vector<CreatureLook> CreatureDbcTables::looks() const {

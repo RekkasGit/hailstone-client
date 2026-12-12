@@ -430,10 +430,11 @@ public:
     // up to n - kFramesInFlight is done on the GPU (its slot's fence was waited for).
     std::uint64_t frames_begun() const { return frames_begun_; }
 
-    // Saves the next presented frame as a PNG (waits for the GPU on that frame); with `max_width`, a frame wider
-    // than that is shrunk by a whole factor (averaged) until it fits. False (and nothing is saved) when the swapchain's
-    // images cannot be copied from (the surface does not offer TRANSFER_SRC).
-    bool request_screenshot(std::filesystem::path path, std::uint32_t max_width = 0);
+    // Saves the next presented frame as a PNG (waits for the GPU on that frame), or a JPEG when `path` ends in .jpg
+    // or .jpeg (core/jpeg_write.h, `comment` written into it); with `max_width`, a frame wider than that is shrunk by a
+    // whole factor (averaged) until it fits. False (and nothing is saved) when the swapchain's images cannot be copied
+    // from (the surface does not offer TRANSFER_SRC).
+    bool request_screenshot(std::filesystem::path path, std::uint32_t max_width = 0, std::string comment = {});
     // With frame generation, the screenshot saves the frame's in-between frame instead of the real one (the viewer's
     // --screenshot-generated; the real one when the frame made none).
     void screenshot_generated(bool on) { screenshot_generated_ = on; }
@@ -861,6 +862,7 @@ private:
     bool screenshots_supported_ = false; // the swapchain was made with TRANSFER_SRC
     std::filesystem::path screenshot_path_;
     std::uint32_t screenshot_max_width_ = 0;
+    std::string screenshot_comment_; // a JPEG's (request_screenshot)
     bool screenshot_generated_ = false;
     std::string gpu_description_;
     std::string gpu_name_;

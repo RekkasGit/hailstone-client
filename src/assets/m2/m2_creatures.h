@@ -54,7 +54,22 @@ struct CreatureLook {
     std::uint32_t geosets = 0;        // four bits a geoset group, 100s to 800s
     float scale = 1.0f;               // the row's scale times its model's (CreatureModelData)
     std::int32_t sound_data = 0;      // its CreatureSoundData row: its own SoundID, else its model's; 0 none
+    // Its CreatureDisplayInfoExtra row (ExtendedDisplayInfoID; 0 none): an NPC of a player race, whose face, hair and
+    // gear that table gives. Its model alone is a bare character model (a retail one draws as no more than its eyes'
+    // glow), so the lists of creatures leave such rows out (character_npc).
+    std::int32_t extended = 0;
 };
+
+// Whether a row is a player race's NPC, not a creature: it names a CreatureDisplayInfoExtra row, or its model is a
+// player race's (Character\...: a folder of a 3.3.5 archive; a CASC install names its models by number, so the
+// row's ExtendedDisplayInfoID is what tells them there).
+bool character_npc(const CreatureLook& look);
+
+// `rows` without a player race's NPCs, nor, for a model named by number, any other row of a model one of them draws
+// (any case): a CASC install has rows of a player race's model that name no CreatureDisplayInfoExtra row (302, 3319,
+// 23886 on fileid\1000764.m2), drawn bare as its eyes' glow, and no file name to tell such a model by. A named model
+// keeps its other rows: its folder tells (Mists of Pandaria's Creature\LilliansSoul has one row dressed, one not).
+std::vector<CreatureLook> without_character_npcs(std::vector<CreatureLook> rows);
 
 // A CreatureSoundData row's sounds that an EQ kind can take (CreatureSoundDataRec), each a list of files by weight;
 // its five fidgets as one list.

@@ -24,6 +24,7 @@ textures/<pack>/
     eqspell_overrides.txt         EQ spells given M2 looks                 (you write it; m2spells starts one)
     spell_visuals.txt             the looks of SpellVisual rows            (m2spells writes it)
     race_visuals.txt              a list of creature rows to choose from   (m2races writes it; not read by the client)
+    race-images/                  a picture of each creature look, index.html to browse them (m2races --images)
     *.m2, *.skin, *.anim, *.blp   loose files the blocks name that the archives lack
   models/<zone>/
     <object>.m2, <object>.m2ref   zone objects replaced by M2s
@@ -133,7 +134,8 @@ Run it again after adding blocks: the cache has only what the files used when it
 
 ## The tools
 
-They are built with the client (`build/m2races` and so on) and run from a terminal. None writes into an archive
+They are built with the client into its `tools/` folder (`build/hailstone/tools/m2races`; on Windows
+`build\x64\hailstone\tools\m2races.exe`, with the DLLs they need beside them) and run from a terminal. None writes into an archive
 folder or install; each refuses to.
 
 | Tool | What it does |
@@ -156,7 +158,9 @@ Options the first three share:
 
 m2races alone also takes `--listfile LISTFILE` (a `number;path` listfile, to name a model's skin files: "Finding a
 creature's skins" below) and
-`--mappings` (write `eq_race_model_mappings.txt` again over the one there).
+`--mappings` (write `eq_race_model_mappings.txt` again over the one there) and `--images` (a picture of each
+creature look in `race-images/`, drawn by `hailstone --model-batch`, with `index.html` to browse them:
+[Race images](m2-models.md#race-images)).
 
 ### Examples, by setup
 
