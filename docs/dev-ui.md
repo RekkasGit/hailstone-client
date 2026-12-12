@@ -76,7 +76,7 @@ position lock, and tabs. Select a tab to edit its incoming filters, formatting, 
 **Filters** shows what the selected tab receives and what is available to move into it. Adding a message type
 moves that route to the selected tab. Removing it sends the route back to Main Chat. **Chat-wide settings** holds
 **Use Tell Windows** and the `/filter name` list shared by all characters. Set melee or spell hit reports in bulk,
-or expand **Individual hit modes…** to set each report type. **Options → Chat** sets which game messages are shown,
+or expand **Individual hit modes…** to set each report type. **Options → Chat & Social → Chat Filters** sets which game messages are shown,
 such as hiding a category or showing only your group's messages.
 
 **Formatting** offers an opt-in player level, abbreviated or full class label, class-colored names, local name
@@ -86,7 +86,7 @@ use the current local character, live player spawns, and available roster data. 
 ordinary name and color. Reformatting uses the message's structured fields where available. Incoming routing and
 shared text filters use the original message.
 
-Class-colored names use the palette from [Options → Colors → Class Colors](#class-colors).
+Class-colored names use the [Class Colors palette](#class-colors).
 
 The editor's Lua window requests the native settings snapshot by revision only while shown. It reuses the native
 records and refreshes its filter and preview lists only when their inputs change. The HUD can keep the editor
@@ -233,7 +233,7 @@ Every build syncs the UI packs beside the client (the `hailstone_ui_sync` target
 The windows are Lua scripts drawn with ImGui, grouped into user interfaces: every folder of `ui/` with a `ui.ini` (`src/ui/ui_packs.h`).
 
 - The build copies only changed scripts next to the executable and deletes removed ones (`cmake/SyncUiPacks.cmake`); scripts reload when they change.
-- Each saved server keeps its own (`servers/<id>/server.ini` `[Server] ui`), picked on the login screen's Interface list or in Options > Display > Interface > User Interface, applied at once.
+- Each saved server keeps its own (`servers/<id>/server.ini` `[Server] ui`), picked on the login screen's Interface list or in Options > Interface > User Interface, applied at once.
 - `hailstone.ini` `ui.name` is the one for a new server or a test login (`modern` when missing).
 - Script settings live in `ui/settings/<name>.txt` of the Hailstone folder, not in the pack, which an update replaces.
 
@@ -259,7 +259,7 @@ A server or `hailstone.ini` that names `classic` (the removed Classic UI) gets M
 
 ### UI refresh rate
 
-**UI Refresh Rate** is under Options > Display > Interface in Modern and Options > Interface in Gamepad. It
+**UI Refresh Rate** is under Options > Interface in either pack. It
 applies immediately and is shared across characters. The default is 30 FPS, with settings from 15 to 120 FPS
 and an **Uncapped** endpoint. Gamepad changes the rate in 5 FPS steps. In `hailstone.ini`,
 `ui.refresh_fps = 0` selects Uncapped.
@@ -521,7 +521,7 @@ merge.
 
 #### Colour palettes
 
-The palette is Options > Display > Interface > Colour Palette (`palette` in `ui/settings/modern.txt`), applied at once.
+The palette is Options > Interface > Colour Palette (`palette` in `ui/settings/modern.txt`), applied at once.
 
 - `lib/palettes.lua`: Midnight (default), Charcoal, Daylight (light), High Contrast, and accents Ember, Verdant, Amethyst and Rose. Each is a set of named tokens (window, frame, frameBorder, text, muted, heading, accent, onAccent, ink, chat and bar text, coins, ...).
 - `lib/theme.lua` fills `T.color` from it in place, so every window and `lib/style.lua` follows a change.
@@ -640,7 +640,7 @@ Every window that can be put away has a close box, which goes through the window
 
 #### Grid snapping
 
-Grid snapping (`lib/snap.lua`, `hud.snap`) is off by default; it is in every frame's and dialog's right-click menu and in Options > Display > Windows.
+Grid snapping (`lib/snap.lua`, `hud.snap`) is off by default. Find it in a frame or dialog's right-click menu and in Options > Interface > Windows.
 
 - The grid (`hud.snap.size`, 4 to 64, default 10) is in design pixels, times the UI scale; it is drawn faintly while dragging. Shift places freely.
 - **Moving**: the dragged window's nearest left/right and top/bottom edges land on the nearest grid line, or flush with the screen edge when nearer (`snap.Axis`).
@@ -755,7 +755,8 @@ Each entry names the window and what is particular to it; the `hs.*` calls behin
 
 - **SpellDisplayWindow**: Modern and Gamepad share the Spell Info window. **Spell Slot Details**
   (`show_extended_spell_data`, a Hailstone extension: the original's window shows none of these lines) is on by default
-  and saved per character. Find it on the **QoL** tab of Options in both packs. It adds recovery and recast times, range and area range, effect slots, and landing and
+  and saved per character. In Modern Options, search for **Spell Slot Details**. In Gamepad Options, open **QoL**.
+  It adds recovery and recast times, range and area range, effect slots, and landing and
   wear-off messages when present. Spell details in the books use the same setting.
 
 - The **minimap** (`minimap.lua`): `hs.DrawMinimap`, zone name, clock, the Find window's NPC marks. A click opens the map,
@@ -973,18 +974,34 @@ The main button's cascade menu keeps the game's rows and commands, laid out by `
 
 #### The Options window
 
-`options.lua` is this client's own tabbed Options window. Every setting is a client option by name (`hs.UI.settings.Option` / `SetOption`).
+Modern's `options.lua` offers a category sidebar and searches across all categories. **Graphics & Display** puts quality
+presets, window settings and frame rates up front. Open **Advanced rendering** for individual rendering options and
+texture tools. **Addons** lists settings from active add-ons by add-on and section. Options registered without a
+section appear under **General**. The category remains available when there are no registered add-on settings.
 
-Its search field filters the open tab:
+- Search matches every query word against setting labels, tooltips and section titles. It also matches the names of key
+  commands, chat filters, colours and add-ons. Results for settings owned by Options are editable there.
+- Search for moved settings by their former labels. From **Interface**, open **Nameplate Manager → Standard Names**,
+  **Buff & Song Bar Manager → Standard Overlays**, or **Map → Zone**. From **Chat & Social → Chat Filters**, open
+  **Chat Window Manager → Chat-wide settings** for **Use Tell Windows** and the text filters.
+- Key search covers all command categories. Leaving the search restores the chosen **Show** filter. Key and Alternate
+  still bind through the same commands, and chat filters and colours use the same list entries and pickers.
+- Use initials such as `fov` for Field of View, letters in order from a word's first letter (four letters or more), or
+  one letter off (five letters or more). Clearing the search returns to the selected category.
+- The window remembers its category across sessions and reads categories saved by earlier Modern versions.
+  `/filter` opens **Chat & Social** on the chat filters.
+- Controls use their existing setting keys and apply as you edit. Pending changes to anti-aliasing (MSAA), the texture
+  pack, and switching to or from a temporal upscaler show a graphics restart reminder. **Undo Preset** can restore the
+  graphics values just changed by a preset while they still match the chosen preset.
+- Add-on notices and unavailable settings follow their existing window, section and setting IDs.
 
-- A setting stays when every query word is in its label, tooltip or section title (on the Plugins tab, the plugin's name).
-- Words may be loose (`lib/fuzzy.lua`): initials of consecutive words ("fov" for Field of View), a word's letters in order from its first (four letters or more), or one letter off (five or more).
-- Key bindings, chat filters and colours match by name; the key list reads only rows in view without a search.
-- Empty sections are left out whole, and section buttons hide while searching. Tests: `tests/lua_scripts_test.cpp`, `tests/ui_pack_windows4_test.cpp`.
+Gamepad Options uses its controller pages. On **Addons**, each editable row shows its add-on and section above the
+option. Tests: `tests/lua_scripts_test.cpp`, `tests/ui_pack_windows4_test.cpp`.
 
 #### Class Colors
 
-In Modern and Gamepad, open **Options → Colors → Class Colors** and choose a class to open the color picker. Use
+In Modern, open **Options → Chat & Social → Colors → Class Colors**. In Gamepad, open **Options → Colors → Class Colors**.
+Choose a class to open the color picker. Use
 **Reset Class Colors** to restore the original chat palette for all 16 classes. The selections are saved per
 character. Guild and Raid rosters and other class displays use the shared palette. Chat tabs and overhead chat
 bubbles use it when class coloring is enabled in their own settings.
@@ -994,8 +1011,9 @@ unset classes, so those entries use the chat defaults.
 
 #### QoL tab
 
-Hailstone's display conveniences, each a switch, on a tab of their own in both packs' Options (`qolTab` in Modern,
-the `QoL` page in Gamepad). None is a RoF2 rule: off, each gives the original's display. The ideas come from the
+Find Hailstone's display conveniences under **Interface → Nameplate, spell and map conveniences** in Modern Options
+or on the **QoL** page in Gamepad.
+Turn these switches off for the RoF2 display. The ideas come from the
 hailstone-qol add-on (THIRD_PARTY.md); the code is the client's own, and the add-on's automation (pet chain, walking
 to a spawn from a list) and server-specific parts (the named tracker, item versions) are not taken.
 
@@ -1040,7 +1058,7 @@ Tests: `tests/qol_options_test.cpp`, `tests/qol_policy_test.cpp`, `tests/map_fil
 Hailstone's own presentation options (not RoF2 rules), the player's and not a character's (`hailstone.ini`
 `accessibility.*`, a shared key: docs/layout.md). The defaults change nothing. `game/accessibility.h` holds them;
 the client puts them in force for the process (`game::set_accessibility`) and the UI layer when they load or change.
-Modern shows them under Options > Display > Accessibility, Gamepad under Options > Interface; the client's own ImGui
+Modern shows them under Options > Accessibility and Gamepad under Options > Interface. The client's own ImGui
 screens read the same settings.
 
 | Option (`hs.Option`) | Key | Values | What it does |
@@ -1231,7 +1249,7 @@ claim the dialog for that frame.
 
 #### `lua_ui_tint.cpp`
 
-BodyTintWnd and ColorPickerWnd. CColorPickerWnd serves any caller (`UiHost::pick_color(rgb, done)`, notification 0x25): the tint brush, map toolbar colours, label window, Options' Colors page.
+BodyTintWnd and ColorPickerWnd. CColorPickerWnd serves the tint brush, map toolbar colours, label window and Options colours through `UiHost::pick_color(rgb, done)` (notification 0x25).
 The Modern and Gamepad armor dye brush adds a hue wheel to the picker. It changes the same RGB values as the
 sliders, and Accept uses the selected color as the brush.
 
@@ -1240,7 +1258,7 @@ sliders, and Accept uses the selected color as the brush.
 ItemDisplayWindow (.. #6) over `game/item_display.h`, pieces placed where the game places them (`hs.ChildRect`, relative to the parent).
 
 - **Show Item ID** adds the item's numeric ID to the end of its description. The option is on by default and updates
-  open item windows as soon as it changes. Find it under **Options → Display → Interface** in Modern or
+  open item windows as soon as it changes. Find it under **Options → Interface** in Modern or
   **Options → Interface** in Gamepad. The choice is saved as `items.show_id` in the character's `hailstone.ini`.
   In Gamepad's Item Details, use the right stick or mouse wheel to scroll through long descriptions.
 - The description has CreatePlaceableString's "This item is placeable in ..." line, the collection hint and a trophy's benefit lines. `net::Item::placeable_flags`, `collectible`, `no_destroy` and `trophy_benefit` read fields EQEmu's struct calls unknown; `ItemDisplayContext::trophy_benefit` gives the benefit.

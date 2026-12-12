@@ -1030,12 +1030,14 @@ int l_ui_function(lua_State* L) {
 
 // The option l_option read, given to the UI; false when the script has UiBridge::kMaxOptions others. A function of
 // its own so that the Option (strings, std::function) is gone before l_option can raise.
-bool add_option(Script& s, const char* name, const char* label, int min, int max, int get, int set) {
+bool add_option(Script& s, const char* name, const char* label, std::string_view section, int min, int max,
+                int get, int set) {
     plugin::UiBridge::Option o;
     o.plugin = s.name;
     o.kind = plugin::UiBridge::Kind::Script;
     o.name = name;
     o.label = label;
+    o.section = section;
     o.min = min;
     o.max = max;
     Script* sp = &s;
@@ -1056,7 +1058,7 @@ bool add_option(Script& s, const char* name, const char* label, int min, int max
     return s.host->env.ui->add_option(std::move(o));
 }
 
-// hailstone.option{name =, label =, min = 0, max = 1, get = function() return v end, set = function(v) end}
+// hailstone.option{name =, label =, section =, min = 0, max = 1, get = function() return v end, set = function(v) end}
 int l_option(lua_State* L) {
     need_cap(L, plugin::kCapUi, "hailstone.option");
     no_social(L, "hailstone.option");
@@ -1069,6 +1071,18 @@ int l_option(lua_State* L) {
     const char* name = luaL_checkstring(L, -1);
     lua_getfield(L, 1, "label");
     const char* label = lua_isstring(L, -1) ? lua_tostring(L, -1) : name;
+    lua_pushliteral(L, "section");
+    lua_rawget(L, 1); // Optional metadata must not trigger older option tables' __index.
+    std::string_view section;
+    if (!lua_isnil(L, -1)) {
+        luaL_checktype(L, -1, LUA_TSTRING);
+        std::size_t size = 0;
+        const char* title = lua_tolstring(L, -1, &size);
+        section = {title, size};
+        if (!plugin::UiBridge::valid_option_section(section))
+            return luaL_error(L, "hailstone.option: section must be empty or a nonblank UTF-8 label of at most %d bytes without controls",
+                              static_cast<int>(plugin::UiBridge::kMaxOptionSectionBytes));
+    }
     lua_getfield(L, 1, "min");
     const int min = static_cast<int>(luaL_optinteger(L, -1, 0));
     lua_getfield(L, 1, "max");
@@ -1079,9 +1093,9 @@ int l_option(lua_State* L) {
     luaL_checktype(L, -1, LUA_TFUNCTION);
     const int set = luaL_ref(L, LUA_REGISTRYINDEX);
     const int get = luaL_ref(L, LUA_REGISTRYINDEX);
-    const bool added = add_option(s, name, label, min, max, get, set);
+    const bool added = add_option(s, name, label, section, min, max, get, set);
     if (!added) {
-        lua_pop(L, 4); // name, label, min, max: the strings are copied
+        lua_pop(L, 5); // name, label, section, min, max: the strings are copied
         luaL_unref(L, LUA_REGISTRYINDEX, get);
         luaL_unref(L, LUA_REGISTRYINDEX, set);
         return luaL_error(L, "hailstone.option: a script has at most %d options",
@@ -1095,7 +1109,7 @@ int l_option(lua_State* L) {
         auto [it, fresh] = s.option_refs.try_emplace(name, get, set);
         if (!fresh) old = std::exchange(it->second, std::pair<int, int>{get, set});
     });
-    lua_pop(L, 4); // name, label, min, max
+    lua_pop(L, 5); // name, label, section, min, max
     if (old.first != LUA_NOREF) luaL_unref(L, LUA_REGISTRYINDEX, old.first);
     if (old.second != LUA_NOREF) luaL_unref(L, LUA_REGISTRYINDEX, old.second);
     return 0;
