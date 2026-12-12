@@ -512,7 +512,8 @@ bool write_race_images(const ByModel& by_model, const std::filesystem::path& out
     // The pack is OUT_FOLDER's folder (OUT_FOLDER is its m2/), named in full.
     std::filesystem::path m2 = std::filesystem::absolute(out_folder, ec).lexically_normal();
     if (m2.filename().empty()) m2 = m2.parent_path(); // "pack/m2/"
-    std::printf("draw them with:\n  hailstone --textures \"%s\" --model-batch \"%s\"\n",
+    std::printf("draw them with (or all in one: python tools/m2_create_race_images.py <pack>/m2):\n"
+                "  hailstone --textures \"%s\" --model-batch \"%s\"\n",
                 path_utf8(m2.parent_path()).c_str(), path_utf8(m2 / "race-images" / "jobs.txt").c_str());
     return true;
 }

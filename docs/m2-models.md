@@ -752,7 +752,7 @@ textures/<pack>/m2/race-images/
   shares of the list (every N-th look, from the K-th, by its place in the whole list: `app::batch_part_takes`), so N
   runs started together with `1/N` to `N/N` draw it all between them, none twice, each in its own window. A copy that
   finds `logs/viewer.log` taken logs to `logs/viewer.<pid>.log`. Each copy holds its own models and archives in
-  memory. The pack's `make_race_images.py --instances N` starts them.
+  memory. `tools/m2_create_race_images.py <pack>/m2 --instances N` starts them (below).
 - **What is in each file.** Its comment (a JPEG COM segment, shown by exiftool, IrfanView, GIMP and most viewers'
   information panels, not by Windows Explorer) gives its rows, model, scales, skins and geosets:
 
@@ -767,7 +767,22 @@ textures/<pack>/m2/race-images/
   writes each one's listed name after it, in `race_visuals.txt` (the model's heading and each look's skins), the
   pictures' comments and `index.html`, whose search finds them: `fileid\1339502.m2
   (creature/vrykulfemale2/vrykulfemale2.m2)`, `1352638 (vrykulfemale2_1_kvaldiergreen)`. The pack's
-  `make_race_images.py` passes one when a `*listfile*.csv` is beside it or in the pack's folder.
+  `tools/m2_create_race_images.py` passes the `community-listfile.csv` in the folder it is given (else any
+  `*listfile*.csv` there or in the pack's folder).
+- **All in one: `tools/m2_create_race_images.py`.** Given the pack's `m2` folder (or the pack's own), it reads its
+  `assets.txt` for the archive folder or CASC install, runs m2races with the listfile it finds, then the client's
+  batch, and reports the looks it could not draw:
+
+  ```
+  python tools/m2_create_race_images.py <pack>/m2                draws the pictures not drawn yet
+  python tools/m2_create_race_images.py <pack>/m2 --redo         deletes them and draws them all again
+  python tools/m2_create_race_images.py <pack>/m2 --instances 4  four copies of the client at once
+  python tools/m2_create_race_images.py <pack>/m2 --stop         ends a run on that pack, from another prompt
+  ```
+
+  The client is found above the pack (`<hailstone>/textures/<pack>/m2`) or in the checkout's build folders, m2races
+  in the client's `tools/`; `--hailstone` and `--m2races` name them, `--game-dir` the EQ folder (else `hailstone.ini`'s).
+  Ctrl+C with the console's focus stops the run and its copies as `--stop` does; the pictures saved are kept.
 - **Not drawn in them:** the creature's own particles and ribbons, and EQ's held items.
 
 ## Spell effects
