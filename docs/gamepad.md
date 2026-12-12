@@ -405,6 +405,10 @@ held item away); Y holds the right button on it (the game's hold). A in the bags
   before the text), and Reply to the last tell.
 - Reply puts `/tell <the last player who told you> ` in the input; again steps back through the players, as Tab does
   on a `/tell` line. Older and Newer under the keys recall the lines sent before.
+- Tell (beside Reply, and the last row of X's list) lists Reply, your friends and the raid's members (both of the Raid
+  window's lists, at most 72), as the chat window's menu has Tell a friend... and Tell a raidmember...; A puts
+  `/tell <name> ` in the input (`;tell` for a name from another server, as the menu does). The recent tells are
+  Reply's, one at a time: no Lua call lists them.
 - Settings opens Chat Settings for the tab shown.
 - Keys: digits, letters, `' , . ?` and a row of `/ # @ % : - ! ( ) +`. Shift gives capitals and
   `! @ # $ % ^ & * ( )` over the digits. The windows' smaller keyboards (lib/keyboard.lua) match.

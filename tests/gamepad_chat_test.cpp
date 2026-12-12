@@ -3,6 +3,8 @@
 // stands in for the Chat Window Manager) and the Options pages for the chat's filters and colours.
 #include <doctest/doctest.h>
 
+#include <string>
+
 #include "ui_pack_session.h"
 
 namespace {
@@ -284,5 +286,93 @@ TEST_CASE("UI packs (gamepad): Options lists the chat's filters and opens the pi
     f.press("rb"); // Chat Colors
     f.click_row("chat-color:0");
     CHECK(s.api.shown("ColorPickerWnd"));
+    CHECK(f.no_errors());
+}
+
+// The stock Friends and Raid windows' lists, as the tell list reads them (hs.ListInfo / hs.ListRow).
+constexpr const char* kSocialLists = R"lua(
+local info, row = hs.ListInfo, hs.ListRow
+FRIENDS = { { "Aldric" }, { "srv.Brenna" } }
+RAID = { RAID_PlayerList = { { "1", "Caldor" }, { "1", "Dara" } }, RAID_NotInGroupPlayerList = { { "", "Eldon" } } }
+hs.ListInfo = function(w, l, ...)
+  if w == "FriendsWindow" and l == "FriendsList" then return #FRIENDS, 1, -1 end
+  if w == "RaidWindow" and RAID[l] then return #RAID[l], 6, -1 end
+  return info(w, l, ...)
+end
+hs.ListRow = function(w, l, r, ...)
+  if w == "FriendsWindow" and l == "FriendsList" then return FRIENDS[r + 1] end
+  if w == "RaidWindow" and RAID[l] then return RAID[l][r + 1] end
+  return row(w, l, r, ...)
+end
+chatInput = nil
+local input = ui.InputText
+ui.InputText = function(id, text, ...)
+  if id == "##chatinput" then chatInput = text end
+  return input(id, text, ...)
+end
+)lua";
+
+TEST_CASE("UI packs (gamepad): the Chat Log's Tell lists friends and raid members to start a tell to") {
+    PackFixture f;
+    auto& s = *f.s;
+    f.run(kSocialLists);
+    f.run("GPSTATE.chatOpen = true");
+    s.frames(4);
+    REQUIRE(ImGui::FindWindowByName("Chat Log") != nullptr);
+
+    // Tell (beside Reply) lists Reply, the friends, then the raid's members (both of its lists).
+    f.click("##tell");
+    CHECK(f.run("return tostring(drewRecently('Send a tell to'))") == "true");
+    CHECK(f.run("return tostring(drewRecently('Friend: Aldric'))") == "true");
+    CHECK(f.run("return tostring(drewRecently('Raid: Caldor'))") == "true");
+    CHECK(f.run("return tostring(drewRecently('Raid: Eldon'))") == "true");
+    f.click_row("##tells:2"); // Aldric
+    s.frames(1);
+    CHECK(f.run("return chatInput or ''") == "/tell Aldric ");
+
+    // A name from another server goes by ";tell", as the chat window's menu puts it (game::tell_menu_text).
+    f.press("y"); // (the keys back to the quick chat)
+    f.click("##tell");
+    f.click_row("##tells:3"); // srv.Brenna
+    s.frames(1);
+    CHECK(f.run("return chatInput or ''") == ";tell srv.Brenna ");
+
+    // X's list reaches it too (its last row), from the keys.
+    f.press("x");
+    const std::string last = f.run("return tostring(#select(2, hs.UI.chat.ManagerState(-1)).channels + 3)");
+    f.click_row("##channels:" + last);
+    CHECK(f.run("return tostring(drewRecently('Raid: Dara'))") == "true");
+    f.click_row("##tells:5"); // Dara
+    s.frames(1);
+    CHECK(f.run("return chatInput or ''") == "/tell Dara ");
+
+    // With no friends and no raid it says so; the row does nothing.
+    f.run("FRIENDS = {} RAID = { RAID_PlayerList = {}, RAID_NotInGroupPlayerList = {} }");
+    f.press("x");
+    f.click_row("##channels:" + last);
+    CHECK(f.run("return tostring(drewRecently('No friends or raid members'))") == "true");
+    f.click_row("##tells:2");
+    CHECK(f.run("return tostring(drewRecently('Send a tell to'))") == "true");
+    CHECK(f.no_errors());
+}
+
+TEST_CASE("UI packs (gamepad): the Chat Log's Tell list allocates little a frame") {
+    PackFixture f;
+    auto& s = *f.s;
+    f.run(kSocialLists);
+    const auto per_frame = [&] {
+        s.frames(60);
+        const std::size_t before = s.lua.allocated_bytes();
+        s.frames(120);
+        return (s.lua.allocated_bytes() - before) / 120;
+    };
+    f.run("GPSTATE.chatOpen = true");
+    s.frames(4);
+    const std::size_t quick = per_frame();
+    f.click("##tell");
+    REQUIRE(f.run("return tostring(drewRecently('Friend: Aldric'))") == "true");
+    const std::size_t tells = per_frame();
+    INFO("Lua bytes per frame: quick chat " << quick << ", tell list " << tells);
+    CHECK(tells < quick + 1500);
     CHECK(f.no_errors());
 }
