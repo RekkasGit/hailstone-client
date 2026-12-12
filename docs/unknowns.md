@@ -658,6 +658,15 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 
 ## Combat, abilities and spells
 
+- **A cast the server never answers.** `player`
+  - Unknown: whether RoF2 ever ends a cast, or takes off its pending request (IsItemPending), without the server's
+    OP_ManaChange or a zone change. EQEmu answers nothing when a gem holds another spell on the server
+    (Handle_OP_CastSpell) or for an InterruptSpell without a spell while it is not casting (`/stopcast` included).
+  - Now: Hailstone's `cast_reply_timeout` (on by default) lets the cast go after its cast time and recovery (at least
+    1.5 s); off, the client waits for the next zone, with every gem locked
+    (`GameConnection::expire_cast_reply`).
+  - Settle: the original's cast and pending paths traced past StopSpellCast, or the original client against a stock
+    server given a gem that holds another spell there.
 - **A melee push while riding.** `player`
   - Unknown: IWasHit (@0x5a07b0) adds a melee hit's force to the rider's own speeds, never the mount's; whether the
     rider's speeds move it while seated was not traced (getting off copies the mount's speeds over them, @0x590510).
