@@ -1270,10 +1270,14 @@ pack's Buy page switches it with X.
 
 A deliberate difference with no counterpart in the original: the Advanced Inventory window (`InventoryManagerWnd`,
 `ui/modern/inventorymanager.lua` and the gamepad pack's `ui/gamepad/inventorymanager.lua`, opened from the EQ menu
-and the inventory window) marks items Keep or Sell by item id, so every copy has the mark; one clears the other. Each
-pack keeps its Sell marks in its own settings; Keep is the client's, so both packs share it.
+and the inventory window) marks items Keep or Sell by item id, so every copy has the mark; one clears the other. Both
+marks are the client's, so both packs share them.
 
-- Sell is what the merchant's Sell marked sells (`hs.SellJunk`; "junk" in the code and settings).
+- Sell is what the merchant's Sell marked sells (`hs.SellJunk`; "junk" in the code). It is client-side
+  (`net/sell_items.h`, `GameConnection::set_items_sell_marked`), saved per character in `sell_items.txt`. Marking
+  an item Keep takes its Sell mark off, and a kept item is not marked Sell. The Sell marks a pack kept in its own
+  settings before (`items.<name>.junk`) are folded in, without the kept items, the first time that pack reads them
+  for the character; the key is then emptied.
 - Keep is client-side (`game/kept_items.h`, `GameConnection::set_item_kept`), saved per character in `kept_items.txt`.
 
 While an item is kept, or a bag holds one, the client refuses, saying why in chat:

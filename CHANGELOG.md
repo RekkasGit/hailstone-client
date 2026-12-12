@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Sell marks (what a merchant's Sell marked sells) are now kept by the client per character, as Keep marks are, so the Modern and Gamepad interfaces share them. Each interface's own marks from before are added the first time it opens with the character.
 - Fixed: the Nameplate Manager's **Show plates through walls** setting now shows custom nameplates through walls and closed doors.
 - Gamepad interface: the quest journal marks each tracked task's row, as Modern's does.
 - Gamepad interface: the AA window gains Sort, with the orders Modern's column heads give, and starts sorted by name as Modern's list does.
