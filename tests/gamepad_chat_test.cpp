@@ -3,6 +3,10 @@
 // stands in for the Chat Window Manager) and the Options pages for the chat's filters and colours.
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <string>
+#include <vector>
+
 #include "ui_pack_session.h"
 
 namespace {
@@ -284,5 +288,146 @@ TEST_CASE("UI packs (gamepad): Options lists the chat's filters and opens the pi
     f.press("rb"); // Chat Colors
     f.click_row("chat-color:0");
     CHECK(s.api.shown("ColorPickerWnd"));
+    CHECK(f.no_errors());
+}
+
+// The stock Friends and Raid windows' lists, as the tell list reads them (hs.ListInfo / hs.ListRow).
+constexpr const char* kSocialLists = R"lua(
+local info, row = hs.ListInfo, hs.ListRow
+FRIENDS = { { "Aldric" }, { "srv.Brenna" } }
+RAID = { RAID_PlayerList = { { "1", "Caldor" }, { "1", "Dara" } }, RAID_NotInGroupPlayerList = { { "", "Eldon" } } }
+hs.ListInfo = function(w, l, ...)
+  if w == "FriendsWindow" and l == "FriendsList" then return #FRIENDS, 1, -1 end
+  if w == "RaidWindow" and RAID[l] then return #RAID[l], 6, -1 end
+  return info(w, l, ...)
+end
+hs.ListRow = function(w, l, r, ...)
+  if w == "FriendsWindow" and l == "FriendsList" then return FRIENDS[r + 1] end
+  if w == "RaidWindow" and RAID[l] then return RAID[l][r + 1] end
+  return row(w, l, r, ...)
+end
+chatInput = nil
+local input = ui.InputText
+ui.InputText = function(id, text, ...)
+  if id == "##chatinput" then chatInput = text end
+  return input(id, text, ...)
+end
+)lua";
+
+TEST_CASE("UI packs (gamepad): the Chat Log's Tell lists friends and raid members to start a tell to") {
+    PackFixture f;
+    auto& s = *f.s;
+    f.run(kSocialLists);
+    f.run("GPSTATE.chatOpen = true");
+    s.frames(4);
+    REQUIRE(ImGui::FindWindowByName("Chat Log") != nullptr);
+
+    // Tell (beside Reply) lists Reply, the friends, then the raid's members (both of its lists).
+    f.click("##tell");
+    CHECK(f.run("return tostring(drewRecently('Send a tell to'))") == "true");
+    CHECK(f.run("return tostring(drewRecently('Friend: Aldric'))") == "true");
+    CHECK(f.run("return tostring(drewRecently('Raid: Caldor'))") == "true");
+    CHECK(f.run("return tostring(drewRecently('Raid: Eldon'))") == "true");
+    f.click_row("##tells:2"); // Aldric
+    s.frames(1);
+    CHECK(f.run("return chatInput or ''") == "/tell Aldric ");
+
+    // A name from another server goes by ";tell", as the chat window's menu puts it (game::tell_menu_text).
+    f.press("y"); // (the keys back to the quick chat)
+    f.click("##tell");
+    f.click_row("##tells:3"); // srv.Brenna
+    s.frames(1);
+    CHECK(f.run("return chatInput or ''") == ";tell srv.Brenna ");
+
+    // X's list reaches it too (its last row), from the keys.
+    f.press("x");
+    const std::string last = f.run("return tostring(#select(2, hs.UI.chat.ManagerState(-1)).channels + 3)");
+    f.click_row("##channels:" + last);
+    CHECK(f.run("return tostring(drewRecently('Raid: Dara'))") == "true");
+    f.click_row("##tells:5"); // Dara
+    s.frames(1);
+    CHECK(f.run("return chatInput or ''") == "/tell Dara ");
+
+    // With no friends and no raid it says so; the row does nothing.
+    f.run("FRIENDS = {} RAID = { RAID_PlayerList = {}, RAID_NotInGroupPlayerList = {} }");
+    f.press("x");
+    f.click_row("##channels:" + last);
+    CHECK(f.run("return tostring(drewRecently('No friends or raid members'))") == "true");
+    f.click_row("##tells:2");
+    CHECK(f.run("return tostring(drewRecently('Send a tell to'))") == "true");
+    CHECK(f.no_errors());
+}
+
+TEST_CASE("UI packs (gamepad): the Chat Log's Tell list allocates little a frame") {
+    PackFixture f;
+    auto& s = *f.s;
+    f.run(kSocialLists);
+    const auto per_frame = [&] {
+        s.frames(60);
+        const std::size_t before = s.lua.allocated_bytes();
+        s.frames(120);
+        return (s.lua.allocated_bytes() - before) / 120;
+    };
+    f.run("GPSTATE.chatOpen = true");
+    s.frames(4);
+    const std::size_t quick = per_frame();
+    f.click("##tell");
+    REQUIRE(f.run("return tostring(drewRecently('Friend: Aldric'))") == "true");
+    const std::size_t tells = per_frame();
+    INFO("Lua bytes per frame: quick chat " << quick << ", tell list " << tells);
+    CHECK(tells < quick + 1500);
+    CHECK(f.no_errors());
+}
+
+TEST_CASE("UI packs (gamepad): Chat Settings combines chat windows, and a tab detaches again") {
+    namespace tabs = app::chat_tabs;
+    PackFixture f;
+    auto& s = *f.s;
+    REQUIRE(s.lua.set_setting("test.chatsettings.page", "Windows"));
+    const int second = tabs::new_window();
+    const int third = tabs::new_window();
+    REQUIRE(second != 0);
+    REQUIRE(third != 0);
+    REQUIRE(tabs::new_tab(second, "Trade") != 0);
+    s.api.show("ChatWindowManagerWindow", true);
+    s.frames(3);
+    REQUIRE(f.no_errors());
+
+    // The second window's Combine into (its first other window, until left / right picks another): A moves every
+    // tab there (Modern's Combine into window..., the manager's combine-window).
+    const auto from = tabs::group(second).tabs;
+    const std::vector<int> moved(from.begin(), from.end());
+    REQUIRE(moved.size() == 2);
+    const int into = std::stoi(f.run("local _, st = hs.UI.chat.ManagerState(-1) "
+                                     "for _, w in ipairs(st.windows) do if w.slot ~= " + std::to_string(second) +
+                                     " then return tostring(w.slot) end end"));
+    const auto into_before = tabs::group(into).tabs.size();
+    f.click_row("wcombine:" + std::to_string(second));
+    CHECK_FALSE(tabs::group(second).slot);
+    CHECK(tabs::group(into).tabs.size() == into_before + 2);
+    const auto now = tabs::group(into).tabs;
+    for (int tab : moved) CHECK(std::find(now.begin(), now.end(), tab) != now.end());
+
+    // Combine every window into the main one (asked first): every tab ends up there.
+    s.frames(2);
+    f.click_row("wcombineall:1");
+    f.click("##confirmyes");
+    s.frames(2);
+    int used = 0;
+    for (int slot = 1; slot <= 32; ++slot) used += tabs::group(slot).slot ? 1 : 0;
+    CHECK(used == 1);
+
+    // Split back: the Tab page's Detach puts a tab in a window of its own again.
+    s.api.show("ChatWindowManagerWindow", false);
+    s.frames(2);
+    REQUIRE(s.lua.set_setting("test.chatsettings.page", "Tab"));
+    f.run("GPSTATE.chatSettingsTab = " + std::to_string(moved.back()));
+    s.api.show("ChatWindowManagerWindow", true);
+    s.frames(3);
+    f.wheel(-20);
+    f.click_row("detach");
+    used = 0;
+    for (int slot = 1; slot <= 32; ++slot) used += tabs::group(slot).slot ? 1 : 0;
+    CHECK(used == 2);
     CHECK(f.no_errors());
 }

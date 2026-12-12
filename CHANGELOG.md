@@ -6,6 +6,7 @@
 - Gamepad interface: the AA window gains Sort, with the orders Modern's column heads give, and starts sorted by name as Modern's list does.
 - Gamepad interface: LB on a Potion Belt slot puts its item on a hot button or a cross hotbar slot.
 - Gamepad interface: the barter buyer's item search, your items, the offer's items and your buy lines each gain a Sort.
+- Gamepad interface: the Chat log's Tell lists your friends and the raid's members (as the chat window's menu does) and starts a tell to the one picked; X's channel list reaches it too. Chat Settings' Windows page combines a chat window into another, or every other window into one; a tab detaches to a window of its own again from the Tab page.
 
 ## 0.7.6-beta (2026-12-11)
 - Plugins with the `net` permission can open WebSocket connections, `ws://` and `wss://` (`ws_open` and the rest in `sdk/hailstone_plugin.h`; docs/plugins.md "WebSocket connections"), for a service a server offers only that way. They use the system's own TLS and certificates; on Linux and macOS that needs the system's libcurl 8.14.0 or later with WebSocket support. The client answers the server's pings. On Windows they go through WinHTTP (Windows 8 and later); that has been tested under Wine but not yet on Windows itself.

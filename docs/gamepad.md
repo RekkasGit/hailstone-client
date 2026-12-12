@@ -411,6 +411,10 @@ up, X puts it away.
   before the text), and Reply to the last tell.
 - Reply puts `/tell <the last player who told you> ` in the input; again steps back through the players, as Tab does
   on a `/tell` line. Older and Newer under the keys recall the lines sent before.
+- Tell (beside Reply, and the last row of X's list) lists Reply, your friends and the raid's members (both of the Raid
+  window's lists, at most 72), as the chat window's menu has Tell a friend... and Tell a raidmember...; A puts
+  `/tell <name> ` in the input (`;tell` for a name from another server, as the menu does). The recent tells are
+  Reply's, one at a time: no Lua call lists them.
 - Settings opens Chat Settings for the tab shown.
 - Keys: digits, letters, `' , . ?` and a row of `/ # @ % : - ! ( ) +`. Shift gives capitals and
   `! @ # $ % ^ & * ( )` over the digits. The windows' smaller keyboards (lib/keyboard.lua) match.
@@ -423,7 +427,10 @@ chat window's menu, which the pad cannot open. LB / RB change the page; left / r
   tags), its position, moving it to another window, detaching it, a new tab beside it, clearing and closing it.
 - Filters: a category row, then each kind of message with where it goes now; A sends it to the tab, or back to the
   main tab.
-- Windows: each window's name, tab label size, a new tab and closing it; a new window.
+- Windows: each window's name, tab label size, a new tab and closing it; a new window. Combine into (left / right
+  picks the window, A moves every tab there: Modern's Combine into window...) and Combine every window into this one
+  (asked first: the chat menu's Combine Chat Windows). The Tab page's Detach splits a tab back out. The layout is the
+  client's chat manager's, shared with Modern.
 - Chat-wide: Use tell windows, melee and spell hit reports, the text filters (`/filter name`: on or off, remove one,
   add one on the keys).
 - Bubbles: the overhead chat bubbles, Modern's Chat bubbles settings as rows. A colour is set by its red, green and
