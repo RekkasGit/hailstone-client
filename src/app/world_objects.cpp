@@ -104,6 +104,8 @@ void WorldObjects::set_zone(const assets::Zone* zone, std::shared_ptr<const asse
     // Models read the old zone's archives. The object and shadow pipelines stay valid across zones.
     renderer_->clear_models();
     models_.clear();
+    pending_missile_emitters_.clear();
+    pending_object_emitters_.clear();
     zone_assets_.clear();
     zone_assets_loaded_ = false;
     doors_.clear();
@@ -135,13 +137,22 @@ void WorldObjects::reset_game_files() {
     archives_.clear(); // the models made from them go at the next set_zone
 }
 
-const WorldObjects::Model* WorldObjects::model_for(const std::string& raw) {
-    std::string base = upper(raw);
-    if (base.ends_with("_ACTORDEF")) base.resize(base.size() - 9);
-    if (auto it = models_.find(base); it != models_.end()) return it->second.get();
+struct WorldObjects::ModelSource {
     const assets::Mesh* mesh = nullptr;
     std::span<const glm::vec3> collision_hull;
     std::optional<assets::Mesh> owned;
+    render::ObjectRenderer::FileReader read;
+    std::vector<assets::ModelPoint> points;
+    std::vector<assets::ModelEmitter> prt_emitters;
+    std::vector<assets::MeshEmitter> node_emitters;
+
+    assets::Mesh take() { return owned ? std::move(*owned) : *mesh; }
+};
+
+void WorldObjects::resolve_model(const std::string& base, ModelSource& out, bool geometry_only) {
+    auto& mesh = out.mesh;
+    auto& collision_hull = out.collision_hull;
+    auto& owned = out.owned;
     // Different providers can have different images with the same member name. Visibility determines
     // dispatch order, so an earlier missing file must not claim another archive's texture slot.
     const auto qualify = [&](const std::string& provider) {
@@ -149,12 +160,13 @@ const WorldObjects::Model* WorldObjects::model_for(const std::string& raw) {
         for (auto& m : owned->materials)
             if (!m.item_archive) m.item_archive = id;
     };
-    render::ObjectRenderer::FileReader read;
-    std::vector<assets::ModelPoint> points;
-    std::vector<assets::ModelEmitter> prt_emitters;
-    std::vector<assets::MeshEmitter> node_emitters;
+    auto& read = out.read;
+    auto& points = out.points;
+    auto& prt_emitters = out.prt_emitters;
+    auto& node_emitters = out.node_emitters;
     // Keep the model and its optional attachments together. A malformed companion must not invalidate geometry.
     const auto attachments = [&](const std::string& stem) {
+        if (geometry_only) return;
         try {
             auto pts = read(stem + ".pts");
             if (!pts) return;
@@ -199,6 +211,7 @@ const WorldObjects::Model* WorldObjects::model_for(const std::string& raw) {
         read = [z = zone_](std::string_view file) { return z->read_file(file); };
         if (!mesh) loose_model();
         if (mesh) {
+            if (geometry_only) return;
             if (owned || zone_->from_eqg) attachments(stem);
             // A zone can go away while textures are being prepared. Keep the shared archives and only the
             // generated files this mesh can reference, never a pointer into the caller's zone.
@@ -270,6 +283,18 @@ const WorldObjects::Model* WorldObjects::model_for(const std::string& raw) {
             }
         }
     }
+}
+
+const WorldObjects::Model* WorldObjects::model_for(const std::string& raw) {
+    std::string base = upper(raw);
+    if (base.ends_with("_ACTORDEF")) base.resize(base.size() - 9);
+    if (auto it = models_.find(base); it != models_.end()) return it->second.get();
+    ModelSource source;
+    resolve_model(base, source, false);
+    const auto* mesh = source.mesh;
+    const auto collision_hull = source.collision_hull;
+    const auto& points = source.points;
+    const auto& prt_emitters = source.prt_emitters;
     if (!mesh) {
         log::info("no model for door or object {}", base);
         models_.emplace(base, nullptr);
@@ -299,12 +324,16 @@ const WorldObjects::Model* WorldObjects::model_for(const std::string& raw) {
         assets::cover_triangles(*mesh, nullptr, true, model->cover_surfaces);
         if (model->fire) assets::cover_triangles(*mesh, nullptr, false, model->cover_drawn);
     }
-    // Collision, picking and grass cover are ready immediately. The renderer can take ownership of a loose
-    // model now, while one from the zone archive must stay intact for other users.
-    model->gpu = renderer_->stream_model(owned ? std::move(*owned) : *mesh, std::move(read), model->shape.radius);
-    if (!node_emitters.empty()) {
+    // Collision and cover keep their CPU data. Only a queue overflow needs to look the mesh up again.
+    auto reload = [this, base] {
+        ModelSource retry;
+        resolve_model(base, retry, true);
+        return retry.mesh ? retry.take() : assets::Mesh{};
+    };
+    model->gpu = renderer_->stream_model(source.take(), std::move(source.read), model->shape.radius, std::move(reload));
+    if (!source.node_emitters.empty()) {
         model->emitters = std::make_unique<assets::CharacterMesh>();
-        model->emitters->emitters = std::move(node_emitters);
+        model->emitters->emitters = std::move(source.node_emitters);
     }
     for (const auto& e : prt_emitters) {
         const assets::ModelPoint* p = assets::find_point(points, e.point);
@@ -597,6 +626,7 @@ void WorldObjects::update(const net::GameConnection& conn, const game::Collision
 
     prepared_ = false; // an empty list can skip drawing and leave last frame's flag set
     instances_.clear();
+    pending_object_emitters_.clear();
     object_actors_.clear();
     object_transforms_.clear();
     // Each keyed for its motion under the temporal upscaler (a door swinging, the placement ghost following the cursor).
@@ -682,7 +712,9 @@ void WorldObjects::add_object_emitters(Placed& placed) {
         if (next_object_actor_ == kMissileActorBit - 1) return;
         placed.emitter_actor = ++next_object_actor_;
     }
-    object_actors_.push_back({placed.emitter_actor, placed.model->emitters.get()});
+    const MissileActor actor{placed.emitter_actor, placed.model->emitters.get()};
+    if (renderer_->drawable(placed.model->gpu)) object_actors_.push_back(actor);
+    else pending_object_emitters_.push_back({placed.model->gpu, actor});
     object_transforms_.emplace_back(placed.emitter_actor, placed.transform);
 }
 
@@ -720,6 +752,7 @@ void WorldObjects::set_missiles(const std::vector<game::Missile>& missiles,
     constexpr float kUnit = 2.0f * std::numbers::pi_v<float> / 512.0f;
     missile_actors_.clear();
     missile_transforms_.clear();
+    pending_missile_emitters_.clear();
     for (const game::Missile& m : missiles) {
         if (!m.has_actor || (hidden && hidden(m.serial))) continue;
         const Model* model = model_for(m.packet.model);
@@ -730,10 +763,13 @@ void WorldObjects::set_missiles(const std::vector<game::Missile>& missiles,
         t = glm::rotate(t, m.heading * kUnit, glm::vec3(0, 0, 1));
         t = glm::rotate(t, -m.tilt * kUnit, glm::vec3(0, 1, 0));
         t = glm::scale(t, glm::vec3(m.actor_scale));
-        instances_.push_back({model->gpu, t, render::ObjectRenderer::make_motion_key(7, m.serial)});
+        instances_.push_back({model->gpu, t, render::ObjectRenderer::make_motion_key(7, m.serial),
+                              render::ObjectRenderer::PlacementPreview::None, true});
         if (model->emitters) {
             const std::uint32_t id = kMissileActorBit | m.serial;
-            missile_actors_.push_back({id, model->emitters.get()});
+            const MissileActor actor{id, model->emitters.get()};
+            if (renderer_->drawable(model->gpu)) missile_actors_.push_back(actor);
+            else pending_missile_emitters_.push_back({model->gpu, actor});
             missile_transforms_[id] = t;
         }
     }
@@ -749,7 +785,7 @@ bool WorldObjects::missile_transform(std::uint32_t id, glm::mat4& world) const {
 void WorldObjects::draw(const render::FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                         const game::ViewDistance& view, render::ObjectPhase phase) {
     // Both phases use the same recording lane and the same instance transforms.
-    if (phase != render::ObjectPhase::Translucent && !prepared_) renderer_->prepare(frame, instances_);
+    if (phase != render::ObjectPhase::Translucent && !prepared_) prepare(frame, &view_proj);
     renderer_->draw_prepared(frame, view_proj, camera_pos, view, phase);
     prepared_ = false;
 }
@@ -757,6 +793,13 @@ void WorldObjects::draw(const render::FrameInfo& frame, const glm::mat4& view_pr
 void WorldObjects::prepare(const render::FrameInfo& frame, const glm::mat4* view_proj) {
     renderer_->prepare(frame, instances_, view_proj);
     prepared_ = true;
+    const auto publish = [&](auto& pending, auto& actors) {
+        for (const auto& p : pending)
+            if (renderer_->drawable(p.handle)) actors.push_back(p.actor);
+        pending.clear();
+    };
+    publish(pending_missile_emitters_, missile_actors_);
+    publish(pending_object_emitters_, object_actors_);
 }
 
 void WorldObjects::draw_shadow(const render::FrameInfo& frame, std::uint32_t cascade) {
@@ -887,6 +930,8 @@ void WorldObjects::pick_actors(std::vector<game::PickActor>& actors, std::vector
                                bool include_passable) const {
     auto add = [&](const Placed& p, PickSource source, std::uint32_t id) {
         if (!p.model) return;
+        // Camera sweeps and movement use collision immediately. Mouse selection follows the visual.
+        if (include_passable && !renderer_->drawable(p.model->gpu)) return;
         // The DLL's actor pick tests a model's passable triangles too, whatever the actor is (passes 1 and 2,
         // docs/mechanics.md "The four passes"); here only for a door or ground object with no solid triangle
         // (docs/unknowns.md).

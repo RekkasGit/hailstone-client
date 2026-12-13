@@ -67,6 +67,8 @@ struct ObjectRenderer::PendingModel {
         void decode(bool gpu_mips);
     };
     FileReader reader;
+    ReloadMesh reload;
+    std::optional<std::size_t> dependency;
     std::size_t decoded = 0, installed = 0;
     std::size_t index = 0, bytes = 0;
     assets::Mesh mesh;
@@ -232,6 +234,7 @@ void ObjectRenderer::clear_models() {
     for (auto& job : pending_models_) job->task = {}; // join before releasing any inputs, including on device loss
     if (models_.size() != pending_count() || textures_.size() > 1) vk_.wait_idle();
     waiting_.clear();
+    waiting_bytes_ = 0;
     visible_pending_ = 0;
     pending_models_.clear();
     pending_bytes_ = 0;
@@ -371,13 +374,16 @@ int ObjectRenderer::add_model(assets::Mesh mesh, const FileReader& read) {
     return static_cast<int>(models_.size() - 1);
 }
 
-int ObjectRenderer::stream_model(assets::Mesh mesh, FileReader read, float radius) {
+int ObjectRenderer::stream_model(assets::Mesh mesh, FileReader read, float radius, ReloadMesh reload) {
     if (vk_.device_lost()) throw DeviceLost("queue object model");
     if (!read || !core::workers() || !core::workers()->workers()) return add_model(std::move(mesh), read);
     auto job = std::make_unique<PendingModel>();
     job->index = models_.size();
-    job->bytes = mesh.vertices.size() * sizeof(assets::Vertex) + mesh.indices.size() * sizeof(std::uint32_t);
-    job->mesh = std::move(mesh);
+    job->bytes = mesh.vertices.capacity() * sizeof(assets::Vertex) + mesh.indices.capacity() * sizeof(std::uint32_t);
+    // Waiting has its own budget, independent of the in-flight window. Only the model identity and
+    // reader survive a burst above it. A removed instance therefore costs no re-read.
+    if (reload && waiting_bytes_ + job->bytes > 16u * 1024 * 1024) job->reload = std::move(reload);
+    else job->mesh = std::move(mesh);
     job->reader = std::move(read);
     visible_.clear();
     prepared_.clear();
@@ -388,42 +394,67 @@ int ObjectRenderer::stream_model(assets::Mesh mesh, FileReader read, float radiu
         waiting_.pop_back();
         throw;
     }
+    if (!waiting_.back()->reload) waiting_bytes_ += waiting_.back()->bytes;
     return static_cast<int>(models_.size() - 1);
 }
 
 void ObjectRenderer::advance_models(std::span<const Instance> instances, const glm::mat4* view_proj) {
-    // Commit in dispatch order. Later jobs can share a slot reserved by an earlier one. Only the synchronous
-    // API (tools and renderers without workers) requires a model to be available on its first prepare.
-    unsigned uploads = 0;
-    while (!pending_models_.empty()) {
-        const auto& job = *pending_models_.front();
-        if (job.reader && (uploads >= 2 || !job.task.ready())) break;
-        upload_next_model();
-        ++uploads;
-    }
     visible_pending_ = 0;
     if (!pending_count()) return;
-
     priority_.assign(models_.size(), 0);
     const auto frustum = frustum_from(view_proj ? *view_proj : glm::mat4(1.0f));
     for (const auto& instance : instances) {
         const auto id = static_cast<std::size_t>(instance.model);
-        if (id >= models_.size() || priority_[id] == 2) continue;
+        if (id >= models_.size()) continue;
+        const bool urgent = instance.transient || instance.placement_preview != PlacementPreview::None;
+        if (priority_[id] >= (urgent ? 3 : 2)) continue;
         const auto bounds = transform_sphere(instance.transform, models_[id].bounds);
-        priority_[id] = !view_proj || box_in_frustum(frustum, sphere_box(bounds.center, bounds.radius)) ? 2 : 1;
+        const bool visible = !view_proj || box_in_frustum(frustum, sphere_box(bounds.center, bounds.radius));
+        if (visible) priority_[id] = urgent ? 3 : 2;
+        else if (!priority_[id]) priority_[id] = 1;
+    }
+    const auto active = [&](const auto& job) { return priority_[job->index] != 0; };
+    const bool demand = std::ranges::any_of(waiting_, active) || std::ranges::any_of(pending_models_, active);
+    // The synchronous API promises availability on first prepare. For streams, consider ready jobs
+    // independently. A queued texture dependency always points to an earlier producer.
+    unsigned uploads = 0;
+    while (!pending_models_.empty()) {
+        const auto end = pending_models_.size();
+        auto best = end;
+        for (std::size_t i = 0; i < end; ++i) {
+            auto& job = *pending_models_[i];
+            if (!job.reader) {
+                best = 0; // drain in order through this synchronous request
+                break;
+            }
+            if (!demand || uploads >= 2 || !job.task.ready()) continue;
+            if (job.dependency) {
+                const auto owner = *job.dependency;
+                if (std::ranges::any_of(pending_models_, [owner](const auto& p) { return p->index == owner; }))
+                    continue;
+                job.dependency.reset();
+            }
+            if (best == end || priority_[job.index] > priority_[pending_models_[best]->index]) best = i;
+        }
+        if (best == end) break;
+        if (upload_next_model(best)) ++uploads;
     }
     // The zone-in cover waits for visible models only, including jobs still running or waiting to upload.
     for (const auto* queue : {&waiting_, &pending_models_})
         for (const auto& job : *queue)
-            if (priority_[job->index] == 2) ++visible_pending_;
+            if (priority_[job->index] >= 2) ++visible_pending_;
     while (!waiting_.empty() && pending_models_.size() < 4) {
-        // Visible instances first, off-screen shadow casters next, and finally no-longer-active models.
         auto next = std::max_element(waiting_.begin(), waiting_.end(), [&](const auto& a, const auto& b) {
             return priority_[a->index] < priority_[b->index];
         });
-        // Check the budget before dispatch. A stream reads no files in start_model, so its input size
-        // cannot grow there and the synchronous API's backpressure loop is never needed.
+        if (!active(*next)) break;
         if (!pending_models_.empty() && pending_bytes_ + (*next)->bytes > 16u * 1024 * 1024) break;
+        if ((*next)->reload) {
+            (*next)->mesh = (*next)->reload();
+            (*next)->reload = {};
+        } else {
+            waiting_bytes_ -= (*next)->bytes;
+        }
         auto job = std::move(*next);
         waiting_.erase(next);
         start_model(std::move(job), {});
@@ -499,23 +530,31 @@ void ObjectRenderer::submit_models() {
     if (vk_.device_lost()) throw DeviceLost("object model upload");
 }
 
-void ObjectRenderer::upload_next_model() {
-    auto& job = pending_models_.front();
+bool ObjectRenderer::upload_next_model(std::size_t position) {
+    const auto it = pending_models_.begin() + static_cast<std::ptrdiff_t>(position);
+    auto& job = *it;
     try {
         job->task.wait();
+        const auto before = job->installed;
         upload_model(*job);
+        if (job->dependency) {
+            auto& owner = priority_[*job->dependency];
+            owner = std::max(owner, priority_[job->index]);
+            return before != job->installed;
+        }
         if (job->reader && job->installed < job->sources.size()) {
             run_build(*job);
-            return;
+            return true;
         }
     } catch (...) {
         job->forget_unfilled(texture_slots_);
         pending_bytes_ -= job->bytes;
-        pending_models_.pop_front();
+        pending_models_.erase(it);
         throw;
     }
     pending_bytes_ -= job->bytes;
-    pending_models_.pop_front();
+    pending_models_.erase(it);
+    return true;
 }
 
 void ObjectRenderer::upload_model(PendingModel& job) {
@@ -543,16 +582,31 @@ void ObjectRenderer::upload_model(PendingModel& job) {
     }
     job.installed = stop;
     if (stop < job.sources.size()) return;
-    // An earlier job sharing a texture might have failed after this one was queued.
+    // Resolve the actual material keys, including animated frames and pack maps. Slot zero is
+    // final for missing files, but it may also be a reservation held by an unfinished producer.
+    // Only the frame thread changes installed or writes the keys. Workers fill separate image fields.
+    job.dependency.reset();
     const auto slot_for = [&](const std::string& key) {
         auto it = texture_slots_.find(key);
+        if (it != texture_slots_.end() && !it->second && !job.dependency) {
+            for (const auto& earlier : pending_models_) {
+                if (earlier.get() == &job) break;
+                for (auto i = earlier->installed; i < earlier->sources.size(); ++i) {
+                    const auto& s = earlier->sources[i];
+                    if ((s.color && key == s.key) || (s.maps && (key == s.normal_key || key == s.roughness_key))) {
+                        job.dependency = earlier->index;
+                        break;
+                    }
+                }
+                if (job.dependency) break;
+            }
+        }
         return it == texture_slots_.end() ? 0u : it->second;
     };
     const auto& mesh = job.mesh;
     auto& g = models_[job.index];
     g.front_ccw = mesh.front_ccw;
     g.bounds = job.bounds;
-    g.flames = std::move(job.flames);
     if (job.vertices.empty() || mesh.indices.empty()) return;
     std::vector<Part> parts;
     for (const auto& p : mesh.parts) {
@@ -580,6 +634,8 @@ void ObjectRenderer::upload_model(PendingModel& job) {
         part.flame = assets::flame_material_hue(m) != assets::FlameHue::None;
         parts.push_back(std::move(part));
     }
+    if (job.dependency) return;
+    g.flames = std::move(job.flames);
     // Publish drawable parts only after both allocations succeeded. A failed index upload may leave an
     // owned vertex buffer to retire, but no subsequent pass can bind the incomplete pair.
     if (!parts.empty()) {
@@ -595,7 +651,7 @@ void ObjectRenderer::upload_model(PendingModel& job) {
 
 void ObjectRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                           const game::ViewDistance& view, std::span<const Instance> instances) {
-    prepare(frame, instances);
+    prepare(frame, instances, &view_proj);
     draw_prepared(frame, view_proj, camera_pos, view);
 }
 

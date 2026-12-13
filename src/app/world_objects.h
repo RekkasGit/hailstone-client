@@ -238,6 +238,8 @@ private:
         game::GroundObject source; // the record it was built and placed from
     };
 
+    struct ModelSource;
+    void resolve_model(const std::string& base, ModelSource& out, bool geometry_only);
     const Model* model_for(const std::string& name);
     void add_object_emitters(Placed& placed);
     // Resources/OnDemandResources.txt EQGM/EQGS entries: "<NAME>_ACTORDEF" ->
@@ -283,6 +285,11 @@ private:
     bool floor_changed_ = false; // within update(): floor_generation_ moves at its end
     const Model* placed_model(const std::string& tag);
     std::vector<render::ObjectRenderer::Instance> instances_;
+    struct PendingEmitter {
+        int handle;
+        MissileActor actor;
+    };
+    std::vector<PendingEmitter> pending_missile_emitters_, pending_object_emitters_;
     std::vector<MissileActor> missile_actors_;
     std::unordered_map<std::uint32_t, glm::mat4> missile_transforms_;
     std::vector<MissileActor> object_actors_;

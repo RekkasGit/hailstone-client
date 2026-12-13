@@ -871,14 +871,14 @@ int ClientApp::run() {
                                                     housing_preview ? &*housing_preview : nullptr);
                     lap.mark("actors animate_spawns");
                 }
+                // Use this frame's door and ground-object transforms for both illumination and drawing.
+                if (world_objects_) world_objects_->prepare(*f, &plain_vp);
+                lap.mark("objects prepare");
+
                 emitter_view_proj_ = plain_vp;
                 // The emitters see the game camera: the shake is only in the image.
                 update_scene_particles(dt, in_game, pre_game, unshaken_camera);
                 lap.mark("attached particles step");
-
-                // Use this frame's door and ground-object transforms for both illumination and drawing.
-                if (world_objects_) world_objects_->prepare(*f, &plain_vp);
-                lap.mark("objects prepare");
                 render::ObjectRenderer* objects = world_objects_ ? world_objects_->renderer() : nullptr;
                 moving_fires_.clear();
                 if (modern && objects) objects->prepared_fires(moving_fires_);

@@ -177,7 +177,15 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         missile.serial = 1;
         const auto request = [&](const char* name) {
             missile.packet.model = name;
+            const bool cold = objects.renderer()->model_count() == 0;
             objects.set_missiles({missile}, {});
+            if (cold) CHECK(objects.missile_actors().empty());
+            REQUIRE(window.poll_events());
+            auto frame = vk.begin_frame_commands();
+            REQUIRE(frame);
+            objects.prepare(*frame);
+            vk.begin_scene(*frame, glm::vec4(0.0f));
+            REQUIRE(vk.end_frame(*frame).submitted);
             return objects.renderer()->model_count();
         };
         // Isolate the archive list from zone geometry. Kurn uses the on-demand table, Bazaar preloads the EQG.
@@ -226,11 +234,12 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         }
         CHECK(reads.empty());
         const glm::mat4 vp(1.0f);
+        auto active = std::span<const render::ObjectRenderer::Instance>(instances);
         const auto step = [&] {
             REQUIRE(window.poll_events());
             auto frame = vk.begin_frame_commands();
             REQUIRE(frame);
-            renderer.prepare(*frame, instances, &vp);
+            renderer.prepare(*frame, active, &vp);
             vk.begin_scene(*frame, glm::vec4(0.0f));
             renderer.draw_prepared(*frame, vp, glm::vec3(0.0f), {});
             REQUIRE(vk.end_frame(*frame).submitted);
@@ -262,6 +271,59 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         }
         step();
         CHECK(reads.size() == 2);
+        active = {};
+        step();
+        step();
+        CHECK(renderer.pending_count() == 6);
+        CHECK(renderer.visible_pending() == 0);
+        CHECK(reads.size() == 2);
+        active = instances;
+        instances[2].transform[3].x = 0.0f;
+        instances[2].transient = true;
+        step();
+        CHECK(renderer.drawable(0)); // the b.eqg producer, needed even after the camera turns
+        CHECK(renderer.drawable(2));
+        CHECK_FALSE(renderer.drawable(5));
+        step();
+        CHECK(renderer.drawable(5));
+        renderer.clear_models();
+
+        // Both urgent cases can jump a visible backlog, including at upload time.
+        reads.clear();
+        for (int i = 0; i < 6; ++i) {
+            mesh.materials.front().frames = {std::to_string(i) + ".png"};
+            REQUIRE(renderer.stream_model(mesh, read, 1.0f) == i);
+            instances[static_cast<std::size_t>(i)].transform[3].x = 0.0f;
+        }
+        instances[2].transient = false;
+        instances[4].placement_preview = render::ObjectRenderer::PlacementPreview::Blocked;
+        instances[5].transient = true;
+        step();
+        REQUIRE(reads.size() == 4);
+        CHECK(reads[0] == "4.png");
+        CHECK(reads[1] == "5.png");
+        step();
+        CHECK(renderer.drawable(4));
+        CHECK(renderer.drawable(5));
+        CHECK_FALSE(renderer.drawable(0));
+        renderer.clear_models();
+
+        int reloads = 0;
+        auto large = mesh;
+        large.vertices.reserve(16u * 1024 * 1024 / sizeof(assets::Vertex) + 1);
+        REQUIRE(renderer.stream_model(std::move(large), read, 1.0f, [&] {
+            ++reloads;
+            return mesh;
+        }) == 0);
+        active = {};
+        step();
+        CHECK(reloads == 0);
+        CHECK(renderer.waiting_bytes() == 0);
+        active = std::span(instances).first(1);
+        step();
+        CHECK(reloads == 1);
+        step();
+        CHECK(renderer.drawable(0));
         renderer.clear_models(); // finished jobs and undispatched models from a previous zone
         CHECK(renderer.pending_count() == 0);
         CHECK(renderer.visible_pending() == 0);

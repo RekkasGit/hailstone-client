@@ -221,10 +221,14 @@ Between zones, `WorldObjects` waits for outstanding GPU work, releases the old m
 prepared draws and motion history. Each frame's texture array keeps the white fallback at slot zero and fills
 the other slots from the new zone. A new Vulkan device gets a new renderer and all five pipelines.
 
-Collision, picking and grass cover use the mesh immediately. With frame workers enabled, world objects queue
-their visuals separately. Up to four workers can read textures from retained archives and prepare meshes,
-materials and mipmaps. Visible instances get priority over off-camera casters. Each frame collects at most
-two ready models or texture chunks in dispatch order, so a model sharing a texture sees the uploaded slot.
+Collision, camera sweeps and grass cover use the mesh immediately. Mouse picking and attached emitters
+start when the visual becomes drawable. With frame workers enabled, up to four jobs read textures from
+retained archives and prepare meshes, materials and mipmaps. Visible missiles and placement previews
+go first, then other visible models, then off-camera casters. Each frame collects at most two ready
+models or texture chunks. Independent jobs can finish out of order. A model using a reserved texture
+waits for its producer. Removed models stop entering the worker queue. If all outstanding models are
+inactive, uploads pause until there is demand again. The waiting queue retains at most 16 MiB of vertex
+and index storage for world models. Beyond that, preparation looks up geometry again on admission.
 Large animations resume on workers after each 16 MiB chunk (a single image can exceed it). Texture keys
 distinguish providers so a missing member cannot mask another archive's file. Zone-in waits for the visible
 models to finish, subject to the existing 15-second timeout. Off-camera work can continue in play. The renderer
