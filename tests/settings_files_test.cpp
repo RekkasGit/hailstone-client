@@ -261,6 +261,63 @@ TEST_CASE("Settings files: the next queued save retries failed keys over another
     CHECK(read(file) == config.to_string());
 }
 
+TEST_CASE("Settings files: a failed save to another file retries the full replacement until it succeeds") {
+    test::ScratchDir tmp("settings_save_as");
+    const auto source = tmp.path() / "source.ini";
+    const auto parent = tmp.path() / "target";
+    const auto file = parent / "hailstone.ini";
+    Config config;
+    REQUIRE(write_file_atomic(source, "a=mine\n"));
+    REQUIRE(config.load(source));
+    REQUIRE(write_file_atomic(parent, "blocked"));
+    auto restore = [&] { return fs::remove(parent) && write_file_atomic(file, "b=old\n"); };
+    SUBCASE("retry with no edits") {
+        REQUIRE_FALSE(config.save_now(file));
+        REQUIRE(restore());
+        REQUIRE(config.save_now(file));
+        CHECK(read(file) == "# Hailstone settings\na=mine\n");
+    }
+    SUBCASE("retry with a character attached") {
+        REQUIRE(config.attach_character(tmp.path() / "character.ini"));
+        REQUIRE_FALSE(config.save_now(file));
+        REQUIRE(restore());
+        CHECK_FALSE(config.refresh());
+        REQUIRE(config.save_now(file));
+        CHECK(read(file) == "# Hailstone settings\na=mine\n");
+    }
+    SUBCASE("both attempts queued before the first runs") {
+        core::FileWriter writer;
+        std::promise<void> start;
+        writer.post([gate = start.get_future().share()] { gate.wait(); });
+        ConfigTestAccess::queue(config, writer, file);
+        auto restored = writer.run(restore);
+        config.set("c", "second");
+        ConfigTestAccess::queue(config, writer, file);
+        start.set_value();
+        writer.flush();
+        REQUIRE(restored.get());
+        CHECK(writer.stats().failed == 1);
+        CHECK(read(file) == "# Hailstone settings\na=mine\nc=second\n");
+    }
+    // Once the destination was saved, further saves merge other writers' changes as usual.
+    REQUIRE(write_file_atomic(file, "a=latest\nd=theirs\n"));
+    config.set("window.width", "800");
+    REQUIRE(config.save_now(file));
+    CHECK(read(file) == "# Hailstone settings\na=latest\nd=theirs\nwindow.width=800\n");
+    CHECK(read(source) == "a=mine\n");
+}
+
+TEST_CASE("Settings files: a missing file at load is shared when another client creates it") {
+    test::ScratchDir tmp("settings_created");
+    const auto file = tmp.path() / "hailstone.ini";
+    Config config;
+    REQUIRE_FALSE(config.load(file));
+    config.set("a", "ours");
+    REQUIRE(write_file_atomic(file, "b=theirs\n"));
+    REQUIRE(config.save_now(file));
+    CHECK(read(file) == "# Hailstone settings\nb=theirs\na=ours\n");
+}
+
 TEST_CASE("Settings files: a character save failure retries on a save with no new edits") {
     test::ScratchDir tmp("character_retry");
     const auto file = tmp.path() / "hailstone.ini";
