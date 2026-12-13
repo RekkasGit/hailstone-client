@@ -492,14 +492,13 @@ void add_character_tangents(const CharacterModel& model, CharacterMesh& mesh) {
     }
 }
 
-float dressed_reach(const CharacterModel& model, const CharacterMesh& mesh) {
-    if (mesh.vertices.empty() && mesh.emitters.empty()) return 0.0f; // bare: nothing to reach with
+static std::vector<glm::vec2> bone_reach(const CharacterModel& model) {
     const std::size_t n = model.parents.size();
     // Per bone, over every key of every clip: the longest translation and the largest scale factor, never below
     // the identity's (a missing or empty track samples as it). Sampling interpolates between keys (and blends between clips)
     // with mix and a normalised slerp, which never exceed those, and a rotation keeps lengths.
     std::vector<float> longest(n, 0.0f), largest(n, 1.0f);
-    for (const auto& [code, clip] : model.clips)
+    const auto scan = [&](const AnimationClip& clip) {
         for (std::size_t b = 0; b < n && b < clip.tracks.size(); ++b)
             for (std::size_t k = 0; k < clip.tracks[b].size(); ++k) {
                 const BonePose p = clip.tracks[b][k];
@@ -507,18 +506,24 @@ float dressed_reach(const CharacterModel& model, const CharacterMesh& mesh) {
                 const glm::vec3 s = glm::abs(p.scale);
                 largest[b] = std::max({largest[b], s.x, s.y, s.z});
             }
-    // Composed down the hierarchy: a bone's origin lies within `origin` of the model origin, and its frame
-    // stretches a length by at most `stretch`.
-    std::vector<float> origin(n, 0.0f), stretch(n, 1.0f);
+    };
+    for (const auto& [code, clip] : model.clips) scan(clip);
+    if (model.classic_riding_pose) scan(*model.classic_riding_pose);
+    // Composed down the hierarchy: x bounds the bone origin's distance, y its frame's stretch.
+    std::vector<glm::vec2> limits(n, glm::vec2(0.0f, 1.0f));
     for (auto b : model.order) {
         const auto parent = model.parents[b];
-        const float parent_origin = parent < 0 ? 0.0f : origin[static_cast<std::size_t>(parent)];
-        const float parent_stretch = parent < 0 ? 1.0f : stretch[static_cast<std::size_t>(parent)];
-        origin[b] = parent_origin + parent_stretch * longest[b];
-        stretch[b] = parent_stretch * largest[b];
+        const auto base = parent < 0 ? glm::vec2(0.0f, 1.0f) : limits[static_cast<std::size_t>(parent)];
+        limits[b] = {base.x + base.y * longest[b], base.y * largest[b]};
     }
+    return limits;
+}
+
+static float attachment_reach(const CharacterModel& model, const CharacterMesh& mesh,
+                              std::span<const glm::vec2> limits, std::size_t first_vertex, std::size_t first_emitter) {
+    const std::size_t n = limits.size();
     const auto reach = [&](std::size_t b, const glm::vec3& p) {
-        return b < n ? origin[b] + stretch[b] * glm::length(p) : glm::length(p);
+        return b < n ? limits[b].x + limits[b].y * glm::length(p) : glm::length(p);
     };
     // The skin bindings and the inverse bind (EQG) are fixed: they move a vertex into a bone's frame, so its
     // length there is exact. A binding hangs from its host bone's skinned matrix (append_skin_bones).
@@ -533,7 +538,7 @@ float dressed_reach(const CharacterModel& model, const CharacterMesh& mesh) {
     };
     const std::size_t palette = n + mesh.skin_bindings.size();
     float out = 0.0f;
-    for (const auto& v : mesh.vertices) {
+    for (const auto& v : std::span(mesh.vertices).subspan(first_vertex)) {
         float r = 0.0f;
         for_each_influence(v, palette, [&](std::size_t b, float w) {
             std::size_t host = 0;
@@ -542,11 +547,28 @@ float dressed_reach(const CharacterModel& model, const CharacterMesh& mesh) {
         });
         out = std::max(out, r);
     }
-    for (const MeshEmitter& e : mesh.emitters) {
+    for (const MeshEmitter& e : std::span(mesh.emitters).subspan(first_emitter)) {
         const glm::vec3 p(e.local[3]);
         out = std::max(out, e.bone >= 0 ? reach(static_cast<std::size_t>(e.bone), p) : glm::length(p));
     }
     return out;
+}
+
+float dressed_reach(const CharacterModel& model, const CharacterMesh& mesh) {
+    if (mesh.vertices.empty() && mesh.emitters.empty()) return 0.0f;
+    return attachment_reach(model, mesh, bone_reach(model), 0, 0);
+}
+
+float CharacterLibrary::equipment_reach(const CharacterModel& model, const CharacterMesh& mesh,
+                                        std::size_t first_vertex, std::size_t first_emitter) const {
+    if (first_vertex == mesh.vertices.size() && first_emitter == mesh.emitters.size()) return 0.0f;
+    // Only cache the immutable model this library owns. A preview or extension can supply a different one.
+    auto it = cache_.find(model.code);
+    if (it == cache_.end() || it->second.value.get() != &model)
+        return attachment_reach(model, mesh, bone_reach(model), first_vertex, first_emitter);
+    auto& limits = it->second.reach;
+    if (limits.empty()) limits = bone_reach(model);
+    return attachment_reach(model, mesh, limits, first_vertex, first_emitter);
 }
 
 namespace detail {
@@ -1313,7 +1335,7 @@ std::shared_ptr<const CharacterModel> CharacterLibrary::model(std::string_view c
         if (auto it = shared_->models.find(code); it != shared_->models.end() && unaffected(it->second.lookups)) {
             it->second.used = shared_->generation();
             CharacterLookups::note(it->second.lookups);
-            cache_.emplace(code, Cached<std::shared_ptr<const CharacterModel>>{it->second.value, it->second.lookups});
+            cache_.emplace(code, CachedModel{it->second.value, it->second.lookups});
             return it->second.value;
         }
     std::optional<CharacterLookups> rec;
@@ -1335,7 +1357,7 @@ std::shared_ptr<const CharacterModel> CharacterLibrary::model(std::string_view c
                                           m, names, shared_->generation()});
         if (m) shared_->owners[m.get()] = {names, nullptr};
     }
-    cache_.emplace(code, Cached<std::shared_ptr<const CharacterModel>>{m, std::move(names)});
+    cache_.emplace(code, CachedModel{m, std::move(names)});
     return m;
 }
 

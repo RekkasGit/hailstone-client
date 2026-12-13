@@ -951,6 +951,27 @@ TEST_CASE("a skeleton without a mesh loads and dresses its held item, but shows 
     for (const auto& v : armed->vertices)
         CHECK(armed->held_reach >= glm::length(glm::vec3(world[v.bones[0]] * glm::vec4(v.position, 1.0f))));
 
+    // Give the rig a body of its own. The item still widens the culling sphere, while the body vertices
+    // (deliberately farther from the origin here) belong to its authored body radius alone.
+    {
+        CharacterModel body = *model;
+        body.code = "TST";
+        body.vertices.resize(3);
+        body.vertices[0].position.x = armed->held_reach + 10.0f;
+        body.indices = {0, 1, 2};
+        CharacterLibrary body_library({archive});
+        REQUIRE_FALSE(bodiless_skeleton(body));
+        auto plain = body_library.dress(body, {});
+        REQUIRE(plain);
+        REQUIRE(plain->vertices.size() == body.vertices.size());
+        CHECK(plain->held_reach == 0.0f);
+        auto equipped = body_library.dress(body, a);
+        REQUIRE(equipped);
+        REQUIRE(equipped->vertices.size() == body.vertices.size() + armed->vertices.size());
+        CHECK(equipped->held_reach > 0.0f);
+        CHECK(equipped->held_reach == doctest::Approx(armed->held_reach));
+    }
+
     // A model holding its items at a size of its own (an M2 creature's held_scale): the same item, half the size in the
     // hand's frame, its normals still of unit length. A library of its own, as dressed meshes are cached by code.
     {

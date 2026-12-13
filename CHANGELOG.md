@@ -15,6 +15,7 @@
 - Nameplates and picking follow the displayed viewport during resizing. Dragging Render Scale waits until the slider settles.
 - Characters and doors in lamp-filled rooms now receive the lamps beside them even when the camera is near many other lights.
 - Upscaler add-ons without sharpening now get native-resolution sharpening. Options shows when a different upscaler is running.
+- Held equipment stays visible at the screen edge. Offscreen gear no longer crowds visible characters out of the animation budget.
 - Campfires on doors and dropped objects now light nearby characters and scenery in Modern lighting. Red flames cast red light.
 - New ground items and doors load textures in the background. Visible projectiles and placement previews have a reserved loading slot. Click targets, nearest-door use and attached effects appear with the model.
 - Dropped containers keep their particle effects in the Bazaar. On-demand skinned world models use their default pieces instead of falling back to a bag.

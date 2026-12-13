@@ -429,9 +429,9 @@ struct CharacterMesh {
     // Per material: tint 0xAARRGGBB multiplied into the texture (a zero
     // high byte = none).
     std::vector<std::uint32_t> tints;
-    // A body-less skeleton's (bodiless_skeleton) dressed items: how far from the model origin they can reach in any
-    // pose its clips sample (dressed_reach), found once when dressed. 0 for any other model.
+    // How far equipment can reach in the model's clips, found once when dressed. Zero without attachments.
     float held_reach = 0.0f;
+    std::uint32_t first_held_vertex = 0; // attached geometry follows the body vertices
     std::size_t retained_bytes(std::unordered_set<const EmitterDefinition*>* shared_clouds = nullptr,
                               std::unordered_set<const ObjectAnimation*>* shared_animations = nullptr) const;
 };
@@ -971,7 +971,15 @@ private:
     };
     std::shared_ptr<std::recursive_mutex> mutex_ = std::make_shared<std::recursive_mutex>(); // set_mutex
     using Lock = std::lock_guard<std::recursive_mutex>;
-    mutable std::unordered_map<std::string, Cached<std::shared_ptr<const CharacterModel>>> cache_;
+    struct CachedModel {
+        std::shared_ptr<const CharacterModel> value;
+        CharacterLookups::Names lookups;
+        // Maximum origin distance and stretch per bone. Built under the library lock on first equipment.
+        std::vector<glm::vec2> reach{};
+    };
+    mutable std::unordered_map<std::string, CachedModel> cache_;
+    float equipment_reach(const CharacterModel& model, const CharacterMesh& mesh, std::size_t first_vertex,
+                          std::size_t first_emitter) const;
     mutable std::unordered_map<std::string, Cached<std::shared_ptr<const CharacterMesh>>> dress_cache_;
     // Each distinct look holds a whole dressed mesh, and a zone can show many (NPC tints, armour sets): once the
     // zone or shared cache reaches this many, both drop meshes held only by the caches. The next sweep

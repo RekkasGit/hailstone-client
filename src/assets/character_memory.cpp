@@ -148,7 +148,12 @@ CharacterLibrary::CacheMemory CharacterLibrary::cache_memory() const {
     std::function<void(const CharacterLibrary&)> visit = [&](const CharacterLibrary& lib) {
         if (!libraries.insert(&lib).second) return;
         Lock lock(*lib.mutex_);
-        for (const auto& kv : lib.cache_) add_model(kv.second.value);
+        for (const auto& kv : lib.cache_) {
+            add_model(kv.second.value);
+            const auto bytes = vector_bytes(kv.second.reach);
+            out.model_animation_bytes += bytes;
+            out.model_bytes += bytes;
+        }
         for (const auto& kv : lib.dress_cache_) add_appearance(kv.second.value);
         for (const auto& kv : lib.item_cache_) add_item(kv.second.value);
         if (lib.shared_) {

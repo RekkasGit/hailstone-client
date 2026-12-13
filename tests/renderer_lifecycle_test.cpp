@@ -61,6 +61,20 @@ TEST_CASE("Actor bone overflow keeps focus and visible actors before shadow-only
     CHECK(jobs[2].first == 0);
     CHECK(jobs[3].first == 3);
     for (std::size_t i = 0; i < jobs.size(); ++i) CHECK(jobs[i].actor == i);
+
+    std::array<R::PoseJob, 4> crowded{{
+        {0, nullptr, 0, 1, false, P::Shadow},
+        {1, nullptr, 0, 1, false, P::Equipment},
+        {2, nullptr, 0, 1, false, P::Visible},
+        {3, nullptr, 0, 1, false, P::Focus},
+    }};
+    CHECK(R::fit_poses(crowded, 2) == 2);
+    CHECK(crowded[1].first == 2); // only the all-clips equipment bound touched the view
+    CHECK(crowded[2].first == 1);
+    CHECK(crowded[3].first == 0);
+    CHECK(R::fit_poses(crowded, 3) == 3);
+    CHECK(crowded[1].first == 2);
+    CHECK(crowded[0].first == 3);
 }
 
 namespace {
