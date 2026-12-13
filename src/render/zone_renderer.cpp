@@ -216,9 +216,9 @@ bool empty_tile_overlay(const assets::Zone& zone, const assets::Material& m) {
 }
 
 // Each vertex's tangent over the triangles of every list (assets/mesh_tangents.h).
-template <class Indices>
-void set_tangents(std::span<GpuVertex> vertices, const Indices& indices) {
-    if (vertices.empty()) return;
+void set_tangents(std::span<GpuVertex> vertices, std::span<const std::span<const std::uint32_t>> lists,
+                  std::span<const std::uint8_t> selected = {}) {
+    if (vertices.empty() || !assets::mesh_tangents_enabled()) return;
     std::vector<glm::vec3> positions(vertices.size()), normals(vertices.size());
     std::vector<glm::vec2> uvs(vertices.size());
     for (std::size_t i = 0; i < vertices.size(); ++i) {
@@ -226,16 +226,9 @@ void set_tangents(std::span<GpuVertex> vertices, const Indices& indices) {
         normals[i] = vertices[i].normal;
         uvs[i] = vertices[i].uv;
     }
-    const auto tangents = assets::mesh_tangents(positions, normals, uvs, indices);
-    for (std::size_t i = 0; i < vertices.size(); ++i) vertices[i].tangent = assets::pack_tangent(tangents[i]);
-}
-
-template <class Lists>
-void add_tangents(std::vector<GpuVertex>& vertices, const Lists& lists) {
-    std::vector<std::span<const std::uint32_t>> spans;
-    spans.reserve(lists.size());
-    for (const auto& [key, list] : lists) spans.emplace_back(list);
-    set_tangents(vertices, spans);
+    const auto tangents = assets::mesh_tangents(positions, normals, uvs, lists, selected);
+    for (std::size_t i = 0; i < vertices.size(); ++i)
+        if (selected.empty() || selected[i]) vertices[i].tangent = assets::pack_tangent(tangents[i]);
 }
 
 // A placed plant's sway (zone.vert, lighting.glsl wind_offset): the higher a vertex stands above the plant's foot, the
@@ -437,6 +430,8 @@ ZoneRenderer::PreparedCounts ZoneRenderer::prepared_counts(const Prepared& p) {
                           p.out_of_slots};
     for (std::size_t i = 1; i < p.images.size(); ++i)
         if (p.images[i].use == TextureUse::Data) ++counts.data_textures;
+    for (const auto& vertex : p.vertices)
+        if (vertex.tangent != 0) ++counts.tangents;
     for (const auto& draw : p.draws) {
         if (draw.liquid == Liquid::Water) ++counts.water_draws;
         if (blended_ground(draw)) ++counts.blended_ground_draws;
@@ -892,6 +887,9 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     };
     std::unordered_map<std::string, AnimatedDefinition> animated_defs;
     std::size_t animated_placements = 0;
+    // Expanded meshes occupy disjoint vertex ranges in append order. Mark where a new mesh can start
+    // so nearby placements sharing an alpha material can still sort on opposite sides of another surface.
+    std::vector<std::uint32_t> alpha_bases;
     // `instanced`: an instanced model's number + 1, its mesh appended to model_vertices untransformed.
     auto append = [&](const assets::Mesh& mesh, const glm::mat4& transform, const std::vector<std::uint32_t>& colors,
                       bool region, bool plant, const std::vector<std::uint8_t>* liquid = nullptr,
@@ -947,8 +945,11 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             if (part.material >= mesh.materials.size()) continue;
             const auto& m = mesh.materials[part.material];
             if (m.blend == assets::BlendMode::Invisible || m.frames.empty()) continue;
-            if (!material_state(m).draw) continue; // no render effect: the original draws nothing
+            const auto state = material_state(m);
+            if (!state.draw) continue; // no render effect: the original draws nothing
             if (region && empty_tile_overlay(zone, m)) continue;
+            if (!instanced && static_cast<Pass>(state.pass) == Pass::Blended &&
+                (alpha_bases.empty() || alpha_bases.back() != base)) alpha_bases.push_back(base);
             MaterialKey key{m.frames, m.frame_delay_ms, m.blend, m.two_sided, mesh.front_ccw, m.eqg_shader,
                             region && options.multipass_lighting && has_mpl_triple(mesh, m),
                             mode_of(m.eqg_shader) == kWater ? assets::eqg::water_material_key(m.effect) : effect_key(m.effect)};
@@ -1654,6 +1655,24 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
 
     // The mesh tangents (assets/mesh_tangents.h): the zone's own geometry's in the world, welded across its meshes; the
     // instanced models' in their own space (zone.vert turns them with the placement).
+    // Pack maps resolve during texture decoding below, so an active pack keeps the full path. Otherwise only
+    // vertices used by a native normal map need a tangent, even in a zone with millions of other corners.
+    const auto& pack = assets::texture_overrides();
+    const bool pack_maps = options.material_maps && pack.material_maps() && pack.size() != 0;
+    const auto add_tangents = [&](std::span<GpuVertex> verts, const auto& lists) {
+        if (verts.empty() || !assets::mesh_tangents_enabled()) return;
+        std::vector<std::span<const std::uint32_t>> spans;
+        spans.reserve(lists.size());
+        std::vector<std::uint8_t> selected;
+        for (const auto& [key, list] : lists) {
+            spans.emplace_back(list);
+            if (pack_maps || looks.at(key).effect.normal_map.empty()) continue;
+            if (selected.empty()) selected.resize(verts.size());
+            for (const auto index : list)
+                if (index < selected.size()) selected[index] = 1;
+        }
+        if (pack_maps || !selected.empty()) set_tangents(verts, spans, selected);
+    };
     add_tangents(vertices, by_material);
     add_tangents(model_vertices, model_by_material);
     // Make tangents in each prop's own space. Welding unrelated models at their local origins mixes their UVs.
@@ -1666,7 +1685,11 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         const auto start = model_vertices.size();
         append(mesh, glm::mat4(1.0f), placements.front()->vertex_colors, false, false, nullptr,
                static_cast<std::uint32_t>(models.size()));
-        set_tangents(std::span(model_vertices).subspan(start), mesh.indices);
+        if (pack_maps || std::any_of(mesh.materials.begin(), mesh.materials.end(),
+                                     [](const auto& mat) { return !mat.effect.normal_map.empty(); })) {
+            const std::span<const std::uint32_t> lists[] = {mesh.indices};
+            set_tangents(std::span(model_vertices).subspan(start), lists);
+        }
         for (const auto* p : placements) {
             model.instances.push_back(make_instance(p->transform, glm::vec4(1.0f)));
             model.transforms.push_back(p->transform);
@@ -1720,8 +1743,6 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     }
     auto keep_image = [&](assets::Image image, TextureUse use) { prep.images.push_back({std::move(image), use}); };
     std::unordered_map<std::string, std::uint32_t> slots; // name + masked, data and reads-alpha flags -> slot
-    const auto& pack = assets::texture_overrides();
-    const bool pack_maps = options.material_maps && pack.material_maps() && pack.size() != 0;
     std::unordered_map<std::string, assets::TextureMapSource> map_sources;
     auto unavailable = [&](const std::string& name) {
         if (++prep.out_of_slots == 1)
@@ -1949,9 +1970,8 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     // opaque draw's triangles, whose order shows nowhere (the depth test settles what is in front), are sorted by the
     // 128-unit cell of their centre, one chunk a cell. A blended or additive draw keeps its triangles' order (a
     // blended one shows it where its triangles cross), so its chunks are runs of neighbouring triangles: a new one
-    // starts when the next triangle would stretch the run's box past a cell's size across. A placement appends its
-    // triangles together, so a run is mostly one object or a stretch of the zone's own surface. Each vertex counts
-    // with the room its sway can take it (sway_reach).
+    // starts when the next triangle would stretch the run's box past a cell's size across. Ordinary alpha runs
+    // also stop between placements. Each vertex counts with the room its sway can take it (sway_reach).
     constexpr float kChunk = 128.0f;
     std::vector<std::int64_t> chunk_cells; // an opaque draw's chunks' cells, by chunk
     for (std::uint32_t di = 0; di < prep.draws.size(); ++di) {
@@ -2040,6 +2060,8 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             }
         }
         d.first_chunk = static_cast<std::uint32_t>(prep.chunks.size());
+        const bool separate = sort_alpha(d);
+        std::uint32_t next_base = 0;
         for (std::uint32_t t = 0; t < count; ++t) {
             const std::uint32_t* idx = &indices[d.first_index + t * 3];
             glm::vec3 lo(std::numeric_limits<float>::max()), hi(-std::numeric_limits<float>::max());
@@ -2052,6 +2074,11 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                 hi = glm::max(hi, v.position + r);
             }
             bool fresh = t == 0;
+            if (separate && idx[0] >= next_base) {
+                fresh = true;
+                const auto next = std::upper_bound(alpha_bases.begin(), alpha_bases.end(), idx[0]);
+                next_base = next == alpha_bases.end() ? std::numeric_limits<std::uint32_t>::max() : *next;
+            }
             if (!fresh && sorted) fresh = keys[t] != keys[t - 1];
             if (!fresh && !sorted) {
                 const Chunk& c = prep.chunks.back();
@@ -2543,6 +2570,10 @@ bool ZoneRenderer::blended_ground(const Draw& d) {
     return d.pass != Pass::Opaque && (d.mode == kWldDetail || d.mode == kTerrainTile);
 }
 
+bool ZoneRenderer::sort_alpha(const Draw& d) {
+    return d.pass == Pass::Blended && d.mode == kClassic && d.liquid == Liquid::None && !d.distant && !d.land_trees;
+}
+
 bool ZoneRenderer::blends_background(const Draw& d) {
     return d.mode == kWldDetail && d.pass != Pass::Opaque;
 }
@@ -2630,27 +2661,69 @@ void ZoneRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, cons
     const Frustum frustum = frustum_from(view_proj);
 
     VkPipeline bound = VK_NULL_HANDLE;
-    for (const Draw* draw : order) {
-        const Draw& d = *draw;
-        if ((d.distant || d.land_trees) && !show_distant_) continue;
-        auto seen = [&](const Chunk& c) { return box_in_frustum(frustum, Box{c.box_min, c.box_max}); };
-        draw_chunks(cmd, d, Counted::Scene, seen, [&] {
-            int pass = modern_water(d) ? static_cast<int>(Pass::Blended) : static_cast<int>(d.pass);
-            VkPipeline pipeline = prepassed && in_depth_prepass(d) ? opaque_equal_pipeline_ : pipelines_[pass];
-            if (pipeline != bound) {
-                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-                bound = pipeline;
-            }
-            std::uint32_t flags = (lighting_ == VertexLighting::None || !d.lit ? kUnlit : 0u) |
-                                  (d.fog ? 0u : kNoFog) |
-                                  (d.multipass && lighting_ != VertexLighting::None ? kMultiPass : 0u) |
-                                  (d.liquid == Liquid::Water ? kWaterSurface | copies : 0u) |
-                                  (d.liquid == Liquid::Lava ? kLavaSurface : 0u) |
-                                  (d.land_splat ? kLandSplat : 0u) |
-                                  zone_surface::view_surface_flags(d.surface, lighting_ == VertexLighting::None);
-            bind_draw(cmd, d, flags, time_ms);
-        }, kSceneLod);
+    const auto bind = [&](const Draw& d) {
+        const int pass = modern_water(d) ? static_cast<int>(Pass::Blended) : static_cast<int>(d.pass);
+        const VkPipeline pipeline = prepassed && in_depth_prepass(d) ? opaque_equal_pipeline_ : pipelines_[pass];
+        if (pipeline != bound) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+            bound = pipeline;
+        }
+        const std::uint32_t flags = (lighting_ == VertexLighting::None || !d.lit ? kUnlit : 0u) |
+                                    (d.fog ? 0u : kNoFog) |
+                                    (d.multipass && lighting_ != VertexLighting::None ? kMultiPass : 0u) |
+                                    (d.liquid == Liquid::Water ? kWaterSurface | copies : 0u) |
+                                    (d.liquid == Liquid::Lava ? kLavaSurface : 0u) |
+                                    (d.land_splat ? kLandSplat : 0u) |
+                                    zone_surface::view_surface_flags(d.surface, lighting_ == VertexLighting::None);
+        bind_draw(cmd, d, flags, time_ms);
+    };
+    const auto seen = [&](const Chunk& c) { return box_in_frustum(frustum, Box{c.box_min, c.box_max}); };
+    const auto ordinary_draw = [&](const Draw& d) {
+        if ((d.distant || d.land_trees) && !show_distant_) return;
+        draw_chunks(cmd, d, Counted::Scene, seen, [&] { bind(d); }, kSceneLod);
+    };
+
+    // Leave water and the layered ground to their own passes. Collect only visible alpha geometry,
+    // in the LOD the shader will draw. The zone's material order is independent of the camera.
+    alpha_chunks_.clear();
+    auto it = order.begin();
+    for (; it != order.end() && ((*it)->pass != Pass::Additive || modern_water(**it)); ++it) {
+        const auto& d = **it;
+        if (!sort_alpha(d)) {
+            ordinary_draw(d);
+            continue;
+        }
+        if (!box_in_frustum(frustum, Box{d.box_min, d.box_max})) continue;
+        for (std::uint32_t i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i) {
+            const auto& c = chunks_[i];
+            if (!seen(c) || !lod_shows(d, c, kSceneLod)) continue;
+            const auto clip = view_proj * glm::vec4((c.box_min + c.box_max) * 0.5f, 1.0f);
+            // Reversed Z. As with world objects, put a box spanning the eye at the near end.
+            const float depth = clip.w > 0.0f ? clip.z / clip.w : 1.0f;
+            alpha_chunks_.push_back({i, std::isfinite(depth) ? depth : 1.0f});
+        }
     }
+    std::sort(alpha_chunks_.begin(), alpha_chunks_.end(), [](const AlphaChunk& a, const AlphaChunk& b) {
+        return a.depth != b.depth ? a.depth < b.depth : a.index < b.index;
+    });
+    // Adjacent runs in camera order can still be submitted together when their index or instance ranges join.
+    const Draw* previous = nullptr;
+    for (std::size_t i = 0; i < alpha_chunks_.size();) {
+        const auto& c = chunks_[alpha_chunks_[i++].index];
+        const Draw& d = draws_[c.draw];
+        if (previous != &d) bind(d);
+        previous = &d;
+        auto count = c.index_count, instances = c.instance_count;
+        while (i < alpha_chunks_.size()) {
+            const auto& next = chunks_[alpha_chunks_[i].index];
+            if (next.draw != c.draw || !extends_run(next, c.first_index, count, c.instance, instances)) break;
+            ++i;
+        }
+        vkCmdDrawIndexed(cmd, count, instances, c.first_index, 0, c.instance);
+        drawn_.triangles += std::size_t{count / 3} * instances;
+        ++drawn_.calls;
+    }
+    for (; it != order.end(); ++it) ordinary_draw(**it);
 }
 
 void ZoneRenderer::draw_depth(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,

@@ -189,6 +189,7 @@ public:
         std::size_t absent = 0, undecodable = 0, out_of_slots = 0;
         std::size_t water_draws = 0, blended_ground_draws = 0;
         std::size_t data_textures = 0; // excluding slot zero (white)
+        std::size_t tangents = 0; // vertices carrying a nonzero packed tangent
     };
     static PreparedCounts prepared_counts(const Prepared& prepared);
     static bool prepared_blends_background(const Prepared& prepared);
@@ -373,6 +374,7 @@ private:
     bool modern_lighting() const;
     static bool blends_background(const Draw& draw);
     static bool blended_ground(const Draw& draw);
+    static bool sort_alpha(const Draw& draw);
 
     void upload(Prepared& prepared);
     void create_descriptors();
@@ -462,6 +464,11 @@ private:
     // `frame_slot`'s motion buffer; once per frame (VkContext::frames_begun).
     void animate_instances(std::uint32_t frame_slot);
     std::vector<Chunk> chunks_;
+    struct AlphaChunk {
+        std::uint32_t index;
+        float depth;
+    };
+    std::vector<AlphaChunk> alpha_chunks_; // camera order, reused across frames
     // The casts_untextured draws merged for the shadow passes, one chunk a cell (render/shadow_chunks.h): its chunks
     // follow the draws' in chunks_, its indices the draws' in the index buffer. Only its chunk fields are set.
     Draw solid_;
