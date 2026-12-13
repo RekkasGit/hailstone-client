@@ -46,18 +46,22 @@ void draw_point_shadows(VkContext& vk, const FrameInfo& frame, PointShadows& sha
                         std::span<const assets::PointLight> lights, std::span<const std::uint32_t> builds,
                         ZoneRenderer& zone, ActorRenderer* actors, ObjectRenderer* objects) {
     ZoneRenderer::PointReach reach; // a light's chunks in reach, found once for its six faces
-    for (std::uint32_t slot : builds) {
-        const auto& l = lights[static_cast<std::size_t>(shadows.slots()[slot].light)];
-        log::debug("light shadow {}: light {} at ({:.0f}, {:.0f}, {:.0f}), reach {:.0f}", slot,
-                   shadows.slots()[slot].light, l.position.x, l.position.y, l.position.z, l.radius);
-        zone.point_reach(l.position, l.radius, reach);
+    auto build = [&](std::uint32_t slot) {
+        const auto& s = shadows.slots()[slot];
+        const auto& l = lights[static_cast<std::size_t>(s.light)];
+        if (!s.built)
+            log::debug("light shadow {}: light {} at ({:.0f}, {:.0f}, {:.0f}), reach {:.0f}", slot,
+                       s.light, l.position.x, l.position.y, l.position.z, l.radius);
+        zone.point_reach(l.position, l.radius, reach, true);
         for (std::uint32_t face = 0; face < kPointShadowFaces; ++face) {
             vk.begin_point_shadow(frame, slot, face, true);
             zone.draw_point_shadow(frame, reach, face);
             vk.end_point_shadow(frame);
         }
-        shadows.mark_built(slot);
-    }
+        shadows.mark_built(slot, zone.shadow_texture_ms(), reach.cutouts);
+    };
+    for (std::uint32_t slot : builds) build(slot);
+    if (auto slot = shadows.cutout_refresh(zone.shadow_texture_ms(), builds.size())) build(*slot);
     // The lights that move (PointShadows::set_dynamic): their whole cube each frame, the zone, the placed objects and
     // the characters but the ones they sit inside.
     for (std::uint32_t k = 0; k < shadows.dynamic_slots().size(); ++k) {

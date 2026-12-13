@@ -836,6 +836,7 @@ int ClientApp::run() {
                     const auto animation_time=zone_animation_ms(static_cast<std::uint64_t>(
                         std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start_time_).count()));
                     zone_renderer_->set_animation_time(animation_time);
+                    if (zone_renderer_->set_shadow_time(t)) shadow_cache_.invalidate();
                     if(animated_objects_)animated_objects_->set_visual_time(animation_time);
                 }
                 render::Daylight sky;

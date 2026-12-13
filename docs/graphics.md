@@ -1673,8 +1673,12 @@ The zone's lights, the player's carried light and the spells cast shadows in the
 
 #### Light shadows: static cubes and placed objects
 
-- **Drawn once:** the zone and its lights stay put, so a slot's zone cube is drawn when the light gets the slot, and
-  kept.
+- **Cached zone shadows.** A light gets a zone cube when it gets a slot. Animated cutouts such as the gears in
+  Ak'Anon use the same texture frame for color, depth, sun and point shadows. A frame change refreshes the sun
+  cascades. Each cached cube tracks just the cutouts in its reach. After new lights have taken their turns, stale
+  cubes refresh in rotation within the usual budget. A waiting cube keeps its previous silhouette and fade.
+  Single-level RGBA8 and small BC1 animations keep their cache when every frame has the same alpha. Preparing
+  the zone decodes at most 512 × 512 texels per BC1 image for this check. Moving lights already draw every frame.
   - At most one a frame (`kPointShadowBuildsPerFrame`): a cube is six passes over the zone, the frame's longest part
     when lights come into range, so the last of a group of new lights shows its shadow a few frames late, under the
     fade-in.
