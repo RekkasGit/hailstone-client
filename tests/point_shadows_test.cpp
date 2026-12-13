@@ -268,6 +268,52 @@ TEST_CASE("point shadows: the carried light and the brightest spells get the mov
     CHECK_FALSE(shadows.dynamic_slots()[1].used);
 }
 
+TEST_CASE("point shadows: overlapping bursts keep separate light but share one cube") {
+    PointShadows shadows(8);
+    DynamicShadowLights moving;
+    moving.spells = {source_at({10, 0, 0}, 50), source_at({10.05f, 0, 0}, 50),
+                     source_at({100, 0, 0}, 50)};
+    shadows.set_dynamic(moving, {});
+    SceneLighting lighting;
+    lighting.params.y = 3;
+    for (std::size_t i = 0; i < moving.spells.size(); ++i) {
+        lighting.lights[i].position_radius = glm::vec4(moving.spells[i].position, 50);
+        lighting.lights[i].color = glm::vec4(moving.spells[i].color, 0);
+    }
+    shadows.apply(lighting, {}, {}, 512);
+    CHECK(lighting.point_shadow_params.x == 2.0f);
+    CHECK(lighting.lights[0].color.w == 1.0f);
+    CHECK(lighting.lights[1].color.w == 1.0f);
+    CHECK(lighting.lights[2].color.w == 2.0f);
+    CHECK(glm::vec3(lighting.lights[1].color) == moving.spells[1].color);
+    moving.spells.resize(2);
+    shadows.set_dynamic(moving, {});
+    CHECK_FALSE(shadows.dynamic_slots()[2].used);
+    moving.spells[1].radius = 55;
+    shadows.set_dynamic(moving, {});
+    CHECK(shadows.dynamic_slots()[2].used);
+}
+
+TEST_CASE("point shadows: disabled indoor lamps retire only static slots") {
+    PointShadows shadows(8);
+    const std::vector lamps{light_at({10, 0, 0}, 60)};
+    const auto builds = shadows.update(lamps, {}, 0.25f, render::daylight(12, false, 0, 0, 1, 1));
+    REQUIRE(builds.size() == 1);
+    shadows.mark_built(builds.front());
+    DynamicShadowLights moving;
+    moving.spells.push_back(source_at({50, 0, 0}, 70));
+    shadows.set_dynamic(moving, {});
+    const auto dark = render::daylight(12, false, 0, 0, 1, 0);
+    CHECK(shadows.update(lamps, {}, 0.25f, dark).empty());
+    CHECK(shadows.caster_reach(lamps).count == 1);
+    SceneLighting lighting;
+    shadows.apply(lighting, lamps, {}, 512);
+    CHECK(lighting.point_shadow_params.x == 1.0f);
+    CHECK(lighting.point_shadow_light[0].x == 50.0f);
+    // In daylight the baked term can remain visible even at 0% lamp strength.
+    CHECK(shadows.update(lamps, {}, 0.25f, render::daylight(12, true, 0, 0, 1, 0)).size() == 1);
+}
+
 TEST_CASE("point shadows: few slots all go to the zone's lights") {
     PointShadows shadows(2);
     DynamicShadowLights moving;

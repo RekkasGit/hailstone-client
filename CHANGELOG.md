@@ -17,6 +17,7 @@
 - Fixed: a pack's EQ weapons and shields named by `itemdbc` did not show with a CASC install when the pack's `item_visuals.txt` was made from 3.3.5 archives: its rows name models by path, which a retail install lacks. Such a row now gives way to the install's own row for the item (docs/m2-models.md "A CASC install"), and the log says so.
 - Moving or stopping named flames now updates their light on scenery and characters.
 - Modern lighting shares one shadow cube between overlapping lamps with the same reach, skips offscreen characters outside the active shadows and follows animated textures when drawing cutout shadows.
+- Nearby glows keep their light in busy scenes. Overlapping spell bursts share a shadow cube, and the client spends less time grouping particle lights.
 - Fixed: several Hailstones started at once (a box set, or eight copies drawing race images) could stop with "cannot write to" their own folder: each checked the folder with a test file of the same name, which on Windows another copy's removal briefly made impossible to create. Each check now uses a name of its own.
 - EQG terrain and scenery now show their authored MPL color detail. Water skips unused reflection textures.
 - Classic and Smooth Classic use less graphics memory. Modern and Gamepad Options can set how many point lights cast shadows.

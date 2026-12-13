@@ -1591,9 +1591,10 @@ int main(int argc, char** argv) {
                     std::vector<game::LightSource> glows;
                     if (fx_particles && fx_renderer)
                         glows = game::particle_lights(
-                            *fx_particles, [&](const std::string& texture) { return fx_renderer->texture_color(texture); }, 8);
+                            *fx_particles, [&](const std::string& texture) { return fx_renderer->texture_color(texture); },
+                            8, camera.position);
                     if (bolts)
-                        for (const auto& l : app::projectile_lights(*bolts, t, 6)) glows.push_back(l);
+                        for (const auto& l : app::projectile_lights(*bolts, t, 6, camera.position)) glows.push_back(l);
                     auto lights = game::select_lights(zone->lights, glows, camera.position, render::kLampLightDistance,
                                                       render::kMaxSceneLights);
                     render::Daylight sky = render::daylight(sky_hour, tt == 1 || tt == 2 || tt == 5, moon_phase, blood_moon);

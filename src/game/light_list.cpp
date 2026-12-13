@@ -1,6 +1,7 @@
 #include "game/light_list.h"
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <cmath>
 #include <initializer_list>
@@ -10,6 +11,7 @@
 
 #include "assets/model.h"
 #include "assets/spell_effects.h"
+#include "core/saturate.h"
 #include "game/inventory.h"
 #include "game/particles.h"
 #include "game/world_state.h"
@@ -173,16 +175,42 @@ bool particle_glows(const assets::EmitterDefinition& definition) {
                 "globe", "glitter", "pulse", "lightn", "ember", "lava"});
 }
 
+float effect_light_score(const LightSource& light, const glm::vec3& camera) {
+    const float luma = glm::dot(light.color, glm::vec3(0.2126f, 0.7152f, 0.0722f));
+    const float gap = std::max(glm::distance(light.position, camera) - light.radius, 0.0f);
+    return luma * light.radius / (gap + 40.0f); // same falloff as the point shadow picker
+}
+
 std::vector<LightSource> particle_lights(const ParticleSystem& particles,
                                          const std::function<glm::vec3(const std::string& texture)>& texture_color,
-                                         std::size_t max) {
+                                         std::size_t max, std::optional<glm::vec3> camera) {
+    if (!max) return {};
     struct Glow {
         glm::vec3 position{0.0f};
         glm::vec3 color{0.0f};
         float weight = 0.0f; // the particles' opacity, summed
         float spread = 0.0f; // their RMS distance from the centre
+        std::size_t next = 0; // one-based index in a spatial bucket
     };
     std::vector<Glow> glows;
+    // In small or tightly clustered effects the linear search wins. Once 24 distinct groups exist,
+    // index their centres in 12-unit cells. Keep the earliest match even across a cell boundary.
+    std::vector<std::size_t> heads;
+    constexpr float reach = 12.0f;
+    auto cell = [](glm::vec3 p) {
+        glm::uvec3 xyz;
+        for (int i = 0; i < 3; ++i)
+            xyz[i] = static_cast<std::uint32_t>(saturate_cast<std::int32_t>(std::floor(p[i] / reach)));
+        return xyz;
+    };
+    auto bucket = [&](glm::uvec3 c) {
+        return ((c.x * 73856093u) ^ (c.y * 19349663u) ^ (c.z * 83492791u)) & (heads.size() - 1);
+    };
+    auto link = [&](std::size_t i) {
+        auto& first = heads[bucket(cell(glows[i].position))];
+        glows[i].next = first;
+        first = i + 1;
+    };
     for (const Emitter& e : particles.emitters()) {
         if (e.particles.empty() || !particles.glows(e.definition)) continue;
         const auto& d = particles.definitions()[e.definition];
@@ -208,28 +236,63 @@ std::vector<LightSource> particle_lights(const ParticleSystem& particles,
         }
         g.spread = std::sqrt(d2 / g.weight);
         g.color *= texture_color ? texture_color(d.texture) : glm::vec3(1.0f);
-        // Merged into a glow near it: the weighted mean of both.
-        auto near = std::find_if(glows.begin(), glows.end(), [&](const Glow& o) {
-            return glm::distance(o.position, g.position) < 12.0f;
-        });
-        if (near == glows.end()) {
+        if (heads.empty() && glows.size() == 24) {
+            heads.resize(std::bit_ceil(particles.emitters().size() * 2));
+            for (std::size_t i = 0; i < glows.size(); ++i) link(i);
+        }
+        std::size_t match = glows.size();
+        auto consider = [&](std::size_t i) {
+            const glm::vec3 delta = glows[i].position - g.position;
+            if (i < match && glm::dot(delta, delta) < reach * reach) match = i;
+        };
+        if (heads.empty()) {
+            for (std::size_t i = 0; i < match; ++i) consider(i);
+        } else {
+            const auto c = cell(g.position);
+            for (int z = -1; z <= 1; ++z)
+                for (int y = -1; y <= 1; ++y)
+                    for (int x = -1; x <= 1; ++x) {
+                        const auto key = bucket(c + glm::uvec3(x, y, z));
+                        for (auto n = heads[key]; n; n = glows[n - 1].next) consider(n - 1);
+                    }
+        }
+        if (match == glows.size()) {
             glows.push_back(g);
+            if (!heads.empty()) link(match);
             continue;
         }
+        auto* near = &glows[match];
+        const auto old = near->position;
         float w = near->weight + g.weight;
         near->position = (near->position * near->weight + g.position * g.weight) / w;
         near->color = (near->color * near->weight + g.color * g.weight) / w;
         near->spread = std::max(near->spread, g.spread);
         near->weight = w;
+        // A weighted merge can move the centre into another bucket.
+        if (!heads.empty() && bucket(cell(old)) != bucket(cell(near->position))) {
+            auto* n = &heads[bucket(cell(old))];
+            while (*n != match + 1) n = &glows[*n - 1].next;
+            *n = near->next;
+            link(match);
+        }
     }
     std::vector<LightSource> out;
+    std::vector<float> scores;
+    scores.reserve(std::min(max, glows.size()));
+    out.reserve(scores.capacity());
     for (const Glow& g : glows) {
         float strength = std::min(g.weight / 6.0f, 1.0f);
-        out.push_back({g.position, g.color * (1.2f * strength), std::clamp(40.0f + g.spread * 2.5f, 40.0f, 100.0f)});
+        LightSource l{g.position, g.color * (1.2f * strength), std::clamp(40.0f + g.spread * 2.5f, 40.0f, 100.0f)};
+        const float score = camera ? effect_light_score(l, *camera) : glm::dot(l.color, glm::vec3(0.2126f, 0.7152f, 0.0722f));
+        if (!std::isfinite(score) || (scores.size() == max && score <= scores.back())) continue;
+        if (scores.size() == max) {
+            scores.pop_back();
+            out.pop_back();
+        }
+        const auto pos = std::upper_bound(scores.begin(), scores.end(), score, std::greater<float>{});
+        out.insert(out.begin() + (pos - scores.begin()), l);
+        scores.insert(pos, score);
     }
-    auto bright = [](const LightSource& l) { return glm::dot(l.color, glm::vec3(0.2126f, 0.7152f, 0.0722f)); };
-    std::sort(out.begin(), out.end(), [&](const LightSource& a, const LightSource& b) { return bright(a) > bright(b); });
-    if (out.size() > max) out.resize(max);
     return out;
 }
 

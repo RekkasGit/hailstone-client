@@ -32,6 +32,7 @@ namespace hailstone::assets { struct PointLight; }
 namespace hailstone::render {
 
 struct SceneLighting;
+struct Daylight;
 
 inline constexpr std::uint32_t kMaxPointShadows = 8;
 inline constexpr std::uint32_t kPointShadowFaces = 6;
@@ -153,6 +154,8 @@ public:
     // Picks the lights near `camera` (kPointShadowRange) that light the most around it: brighter, larger and nearer
     // first; a light keeps its slot while it is still among the first. Returns the slots whose cache cube is to be
     // drawn this frame (unbuilt slots, nearest first, at most kPointShadowBuildsPerFrame); mark_built them after.
+    std::vector<std::uint32_t> update(std::span<const assets::PointLight> lights, const glm::vec3& camera, float dt,
+                                      const Daylight& sky);
     std::vector<std::uint32_t> update(std::span<const assets::PointLight> lights, const glm::vec3& camera, float dt);
     void mark_built(std::uint32_t slot) { slots_[slot].built = true; }
     void set_live(std::uint32_t slot, bool live) { slots_[slot].live = live; }

@@ -514,7 +514,7 @@ int run_model_viewer(const ModelViewerOptions& opts) {
             auto add_actor_lights = [&](const game::ParticleSystem& sim, bool cloud) {
                 auto lights = game::particle_lights(sim, [&](const std::string& texture) {
                     return actor_emitters.texture_color(texture, cloud);
-                }, 4);
+                }, 4, camera.position);
                 effect_lights.insert(effect_lights.end(), lights.begin(), lights.end());
             };
             add_actor_lights(actor_emitters.simulation(), false);

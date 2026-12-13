@@ -866,12 +866,12 @@ render::SceneLighting ClientApp::scene_lighting(const game::SceneLight& scene, c
             }
         // The glowing spell effects light what is round them, and the bolts and comets what they pass.
         if (spell_particles_ && dynamic_lights_)
-            for (const auto& l : spell_particles_->lights(kSpellLights)) {
+            for (const auto& l : spell_particles_->lights(kSpellLights, camera_.position)) {
                 dynamic.push_back(l);
                 if (moving) moving->spells.push_back(l);
             }
         if (spell_bolts_ && dynamic_lights_)
-            for (const auto& l : spell_bolts_->lights(kBoltLights)) {
+            for (const auto& l : spell_bolts_->lights(kBoltLights, camera_.position)) {
                 dynamic.push_back(l);
                 if (moving) moving->spells.push_back(l);
             }
@@ -881,7 +881,7 @@ render::SceneLighting ClientApp::scene_lighting(const game::SceneLight& scene, c
                 for (const auto& l : game::particle_lights(
                          particles, [this, cloud](const std::string& texture) {
                              return actor_emitters_->texture_color(texture, cloud);
-                         }, kActorLights)) {
+                         }, kActorLights, camera_.position)) {
                     dynamic.push_back(l);
                     if (moving) moving->spells.push_back(l);
                 }

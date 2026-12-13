@@ -2040,13 +2040,18 @@ Open, from the Forgotten Halls comparison:
 
 #### Modern lighting: spell light
 
-`game::particle_lights`: glowing spell effects light what is round them, up to 8 lights of the 32.
+`game::particle_lights` picks up to eight spell lights. Projectiles can add six more. The camera's position,
+the brightness and the reach of each light decide which ones stay. Turning in place does not change that choice.
+A light outside the view can still reach the scene. Equivalent bursts keep their separate colours and share a
+single shadow cube, leaving the next cube for another target. Lamps need no shadow cubes when both their direct
+and baked strengths are zero. This leaves the zone's baked colour calculation and moving shadows in place.
 
 - **Which emitters glow:** additive ones, unless the texture is smoke, dust, rock, cloud, water or darkness;
   alpha-blended ones whose texture is fire or energy (flame, fire, flare, explosion, electric, spark, glow and the
   like).
 - **Position and weight:** one light per emitter at its particles' centre, weighted by opacity and size. Emitters
-  within 12 units merge.
+  within 12 units merge. When 24 groups have formed, a spatial index tracks their moving centres. The first
+  group in reach still wins when several overlap.
 - **Colour:** their tint times the texture's average colour.
 - **Strength and reach:** follows how much of the effect is alive; 40 to 100 units as the particles spread.
 - **Actor effects** use the same calculation, with up to four EDD lights and four WLD cloud lights before the shared
