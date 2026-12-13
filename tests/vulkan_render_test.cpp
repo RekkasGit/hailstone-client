@@ -163,6 +163,36 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         CHECK(ui::chat_font(0) == nullptr);
         CHECK(ui::plate_font() == nullptr);
     }
+    SUBCASE("Stock world models keep companion effects and bind-pose geometry through alternate lookups") {
+        const auto* dir = std::getenv("EQ_GAME_DIR");
+        if (!dir || !*dir) return;
+        GameDir game(dir);
+        if (!game.find("tradeskill_objects.eqg") || !game.find("bazaar_assets.txt") ||
+            !game.find("Resources/OnDemandResources.txt")) return;
+        assets::Zone zone;
+        app::WorldObjects objects(vk, game, shaders);
+        game::Missile missile;
+        missile.has_actor = true;
+        missile.serial = 1;
+        const auto request = [&](const char* name) {
+            missile.packet.model = name;
+            objects.set_missiles({missile}, {});
+            return objects.renderer()->model_count();
+        };
+        // Isolate the archive list from zone geometry. Kurn uses the on-demand table, Bazaar preloads the EQG.
+        for (const char* name : {"kurn", "bazaar"}) {
+            zone.name = name;
+            objects.set_zone(&zone, nullptr);
+            REQUIRE(request("IT10804_ACTORDEF") == 1);
+            REQUIRE(objects.missile_actors().size() == 1);
+            CHECK(request("it10804") == 1);
+            REQUIRE(objects.missile_actors().size() == 1);
+            if (game.find("gbn.eqg") && game.find("kbd.eqg")) {
+                CHECK(request("GBN") == 2);
+                CHECK(request("KBD") == 3); // distinct EQGS meshes, never the shared fallback
+            }
+        }
+    }
     SUBCASE("Changing zones reuses the pipelines and forgets the old casters and textures") {
         SUBCASE("Opaque materials with a single colour attachment") {
             REQUIRE_FALSE(vk.scene_motion());

@@ -136,8 +136,9 @@ void WorldObjects::reset_game_files() {
 }
 
 const WorldObjects::Model* WorldObjects::model_for(const std::string& raw) {
-    std::string name = upper(raw);
-    if (auto it = models_.find(name); it != models_.end()) return it->second.get();
+    std::string base = upper(raw);
+    if (base.ends_with("_ACTORDEF")) base.resize(base.size() - 9);
+    if (auto it = models_.find(base); it != models_.end()) return it->second.get();
     const assets::Mesh* mesh = nullptr;
     std::span<const glm::vec3> collision_hull;
     std::optional<assets::Mesh> owned;
@@ -145,7 +146,38 @@ const WorldObjects::Model* WorldObjects::model_for(const std::string& raw) {
     std::vector<assets::ModelPoint> points;
     std::vector<assets::ModelEmitter> prt_emitters;
     std::vector<assets::MeshEmitter> node_emitters;
-    std::string base = name.ends_with("_ACTORDEF") ? name.substr(0, name.size() - 9) : name;
+    // Keep the model and its optional attachments together. A malformed companion must not invalidate geometry.
+    const auto attachments = [&](const std::string& stem) {
+        try {
+            auto pts = read(stem + ".pts");
+            if (!pts) return;
+            auto prt = read(stem + ".prt");
+            if (!prt) return;
+            points = assets::parse_pts(*pts);
+            prt_emitters = assets::parse_prt(*prt);
+        } catch (const std::exception& e) {
+            log::debug("object effects {}: {}", base, e.what());
+        }
+    };
+    const auto decode = [&](const auto& data, bool skinned, const std::string& tag) {
+        if (skinned) {
+            owned = mds_mesh(data, base);
+        } else {
+            try {
+                assets::eqg::MeshStats stats;
+                owned = assets::eqg::build_mesh(assets::eqg::parse_model(data, false), tag, stats);
+            } catch (const std::exception& e) {
+                log::debug("object model {}: {}", base, e.what());
+            }
+        }
+        if (owned) mesh = &*owned;
+    };
+    const std::string stem = lower(base);
+    const auto loose_model = [&] {
+        if (auto mod = read(stem + ".mod")) decode(*mod, false, base + ".MOD");
+        if (!mesh)
+            if (auto mds = read(stem + ".mds")) decode(*mds, true, base);
+    };
     if (zone_) {
         // EQSwitch::PostInit creates "<name>_ACTORDEF" (classic object
         // archives); EQG zones name their models "<name>.mod".
@@ -157,51 +189,20 @@ const WorldObjects::Model* WorldObjects::model_for(const std::string& raw) {
                 break;
             }
         }
-        if (!mesh) {
-            if (auto data = zone_->read_file(lower(base) + ".mod")) {
-                try {
-                    assets::eqg::MeshStats stats;
-                    owned = assets::eqg::build_mesh(assets::eqg::parse_model(*data, false), base + ".MOD", stats);
-                    mesh = &*owned;
-                } catch (const std::exception& e) {
-                    log::debug("object model {}: {}", base, e.what());
-                }
-            }
-        }
-        if (!mesh) {
-            // EQSwitch's actor definition can also be an EQG skinned model (EQGS, "<name>.mds").
-            if (auto data = zone_->read_file(lower(base) + ".mds")) {
-                owned = mds_mesh(*data, base);
-                if (owned) mesh = &*owned;
-            }
-        }
-        if (mesh) {
-            const assets::Zone* z = zone_;
-            read = [z](std::string_view file) { return z->read_file(file); };
-        }
+        const assets::Zone* z = zone_;
+        read = [z](std::string_view file) { return z->read_file(file); };
+        if (!mesh) loose_model();
+        if (mesh && (owned || zone_->from_eqg)) attachments(stem);
     }
     if (!mesh) {
-        // The archives <zone>_assets.txt names (CDisplay::StartWorldDisplay loads them after the zone's object and
-        // character archives, e.g. the Bazaar's tradeskill_objects.eqg), and PoK's poknowledge_obj3.eqg.
+        // Extra zone archives (the Bazaar's tradeskill_objects.eqg) precede the global actor table.
         load_zone_assets();
         for (const auto& a : zone_assets_) {
-            auto data = a->read(lower(base) + ".mod");
-            if (!data) {
-                if (auto mds = a->read(lower(base) + ".mds"); mds && (owned = mds_mesh(*mds, base))) {
-                    mesh = &*owned;
-                    read = [a](std::string_view file) { return a->read(file); };
-                    break;
-                }
-                continue;
-            }
-            try {
-                assets::eqg::MeshStats stats;
-                owned = assets::eqg::build_mesh(assets::eqg::parse_model(*data, false), base + ".MOD", stats);
-                mesh = &*owned;
-                read = [a](std::string_view file) { return a->read(file); };
+            read = [a](std::string_view file) { return a->read(file); };
+            loose_model();
+            if (mesh) {
+                attachments(stem);
                 break;
-            } catch (const std::exception& e) {
-                log::debug("object model {}: {}", base, e.what());
             }
         }
     }
@@ -230,30 +231,19 @@ const WorldObjects::Model* WorldObjects::model_for(const std::string& raw) {
         // (tradeskill containers such as IT10804 in tradeskill_objects.eqg).
         load_on_demand_index();
         if (auto it = on_demand_.find(base); it != on_demand_.end()) {
-            if (auto a = archive(it->second.first)) {
-                if (auto data = a->read(it->second.second)) {
-                    try {
-                        assets::eqg::MeshStats stats;
-                        owned = assets::eqg::build_mesh(assets::eqg::parse_model(*data, false), base, stats);
-                        mesh = &*owned;
-                        read = [a](std::string_view file) { return a->read(file); };
-                        // The EQGM loader (0x100624e0) reads the model's .pts and .prt beside it.
-                        auto pts = a->read(lower(base) + ".pts");
-                        auto prt = a->read(lower(base) + ".prt");
-                        if (pts && prt) {
-                            points = assets::parse_pts(*pts);
-                            prt_emitters = assets::parse_prt(*prt);
-                        }
-                    } catch (const std::exception& e) {
-                        log::debug("object model {}: {}", base, e.what());
-                    }
+            const auto& file = it->second;
+            if (auto a = archive(file.archive)) {
+                if (auto data = a->read(file.member)) {
+                    decode(*data, file.skinned, base);
+                    read = [a](std::string_view name) { return a->read(name); };
+                    if (mesh) attachments(file.member.substr(0, file.member.rfind('.')));
                 }
             }
         }
     }
     if (!mesh) {
-        log::info("no model for door or object {}", name);
-        models_.emplace(name, nullptr);
+        log::info("no model for door or object {}", base);
+        models_.emplace(base, nullptr);
         return nullptr;
     }
     auto model = std::make_unique<Model>();
@@ -293,12 +283,12 @@ const WorldObjects::Model* WorldObjects::model_for(const std::string& raw) {
         if (!model->emitters) model->emitters = std::make_unique<assets::CharacterMesh>();
         model->emitters->emitters.push_back({0, assets::point_matrix(*p), e, base});
     }
-    log::debug("object model {}: {} points, {} of {} emitters placed, radius {:.1f}, solid ({:.1f}, {:.1f}, {:.1f})..({:.1f}, {:.1f}, {:.1f})", name,
+    log::debug("object model {}: {} points, {} of {} emitters placed, radius {:.1f}, solid ({:.1f}, {:.1f}, {:.1f})..({:.1f}, {:.1f}, {:.1f})", base,
                points.size(), model->emitters ? model->emitters->emitters.size() : 0, prt_emitters.size(),
                model->shape.radius, model->shape.lo.x, model->shape.lo.y, model->shape.lo.z, model->shape.hi.x,
                model->shape.hi.y, model->shape.hi.z);
     const Model* out = model.get();
-    models_.emplace(name, std::move(model));
+    models_.emplace(base, std::move(model));
     return out;
 }
 
@@ -356,7 +346,7 @@ void WorldObjects::load_on_demand_index() {
         if (!file.ends_with(".eqg") || file.find('/') != std::string::npos || file.find('\\') != std::string::npos ||
             file.find("..") != std::string::npos)
             continue;
-        on_demand_.try_emplace(name.substr(0, name.size() - 9), file, member);
+        on_demand_.try_emplace(name.substr(0, name.size() - 9), ObjectFile{file, member, type == "EQGS"});
     }
 }
 

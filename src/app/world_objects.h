@@ -251,7 +251,11 @@ private:
     void note_flora(const Placed& p);
 
     const GameDir& game_;
-    std::unordered_map<std::string, std::pair<std::string, std::string>> on_demand_; // actor -> archive, member
+    struct ObjectFile {
+        std::string archive, member;
+        bool skinned = false;
+    };
+    std::unordered_map<std::string, ObjectFile> on_demand_;
     bool on_demand_loaded_ = false;
     std::vector<std::shared_ptr<const assets::PfsArchive>> zone_assets_;
     bool zone_assets_loaded_ = false;
