@@ -71,6 +71,7 @@ struct EffectParams {
     // TerrainTile of a tile's second or later ecosystem: drawn over the first
     // with the ColorMap alpha (the DAT layer mask) as its opacity.
     bool overlay = false;
+    bool empty_overlay = false; // the generated ColorMap has zero alpha everywhere, before any pack override
     // The opaque, Alpha and Chroma classes' surface maps (the modern lighting draws them; the original binds a
     // Normal map only with bump mapping on, InitFromShaderName): e_TextureNormal0 (a tangent-space normal map),
     // e_fShininess0 and e_fGloss0 (the scene's 40 and 0.2 when the material sets none), and e_fEnvMapStrength0

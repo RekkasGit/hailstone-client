@@ -346,6 +346,67 @@ TEST_CASE("texture overrides: by name in any case and extension, a zone's own fi
     std::filesystem::remove_all(dir);
 }
 
+TEST_CASE("terrain skips an empty overlay before loading details and respects color overrides") {
+    hailstone::test::ScratchDir dir("empty_overlay");
+    auto& pack = texture_overrides();
+    struct Restore {
+        std::filesystem::path folder;
+        ~Restore() { texture_overrides().set_folder(folder); }
+    } restore{pack.folder()};
+    pack.set_folder({});
+    Zone zone;
+    zone.name = "test";
+    auto& mesh = zone.terrain.emplace_back();
+    mesh.vertices.resize(3);
+    mesh.vertices[1].position = {0, 1, 0};
+    mesh.vertices[2].position = {1, 0, 0};
+    mesh.indices = {0, 1, 2};
+    mesh.parts = {{0, 3, 0, true}, {0, 3, 1, false}};
+    mesh.materials.resize(2);
+    mesh.materials[0].eqg_shader = EqgShader::TerrainTile;
+    mesh.materials[0].frames = {"base.bmp"};
+    zone.generated_files["base.bmp"] = bmp(1, {{kGreen}});
+    auto& overlay = mesh.materials[1];
+    overlay.eqg_shader = EqgShader::TerrainTile;
+    overlay.effect.overlay = overlay.effect.empty_overlay = true;
+    overlay.effect.textures = {"", "detail.bmp"};
+    overlay.effect.detail_scale.w = 1;
+    overlay.frames = {"__terrain_test_0_1_c.png"};
+    const auto& original = zone.generated_files[overlay.frames.front()] = rgba_png(1, {{{255, 0, 0, 0}}});
+    const auto counts = [&] {
+        auto p = render::ZoneRenderer::prepare(zone, {}, 8);
+        REQUIRE(p);
+        return render::ZoneRenderer::prepared_counts(*p);
+    };
+    write(dir.path() / "unrelated.png", rgba_png(1, {{kBlue}}));
+    for (const auto& folder : {std::filesystem::path{}, dir.path()}) {
+        pack.set_folder(folder);
+        const auto n = counts();
+        CHECK(n.triangles == 1);
+        CHECK(n.textures == 2); // white and the base
+        CHECK(n.absent == 0);   // no detail lookup
+        CHECK(n.blended_ground_draws == 0);
+    }
+    SUBCASE("a little coverage") {
+        overlay.effect.empty_overlay = false;
+        zone.generated_files[overlay.frames.front()] = rgba_png(2, {{{0, 0, 0, 0}, {0, 0, 0, 1}}});
+    }
+    SUBCASE("zone override") { write(dir.path() / zone.name / overlay.frames.front(), rgba_png(1, {{kBlue}})); }
+    SUBCASE("alpha-reading variant") { write(dir.path() / "__terrain_test_0_1_c.k.png", rgba_png(1, {{kBlue}})); }
+    SUBCASE("content override") {
+        char hex[17];
+        std::snprintf(hex, sizeof hex, "%016llx", static_cast<unsigned long long>(texture_content_hash(original)));
+        write(dir.path() / "by-hash" / (std::string(hex) + ".png"), rgba_png(1, {{kBlue}}));
+    }
+    pack.set_folder(dir.path());
+    const auto n = counts();
+    CHECK(n.triangles == 2);
+    CHECK(n.blended_ground_draws == 1);
+    CHECK(n.absent == 1);
+    CHECK(n.undecodable == 0);
+    CHECK(mesh.parts.size() == 2);
+}
+
 TEST_CASE("zone texture preparation skips unused pack maps and separates missing, invalid and full slots") {
     using render::ZoneRenderer;
     Zone zone;

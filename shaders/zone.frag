@@ -902,6 +902,8 @@ void main() {
     // Water is drawn blended but covers what is under it: a full reactive value would leave its waves without any
     // history (shimmering); it takes a little.
     bool watery = mode == 5u || (flags & kWaterSurface) != 0u;
-    o_reactive = reactive_of(o_color) * (watery ? 0.35 : 1.0);
+    // A terrain overlay blends by its mask. Bright colour under zero alpha contributes nothing to the scene.
+    vec4 visible = mode == 1u ? vec4(color * out_alpha, out_alpha) : o_color;
+    o_reactive = reactive_of(visible) * (watery ? 0.35 : 1.0);
 #endif
 }

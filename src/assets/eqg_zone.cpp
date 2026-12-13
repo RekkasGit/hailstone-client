@@ -873,12 +873,15 @@ void load_heightmap(Zone& zone, const Source& src, std::span<const std::byte> zo
                                                                masks[k][i], k == 0);
                     }
             }
+            bool covered = false;
             for (std::uint32_t y = 0; y < S; ++y)
                 for (std::uint32_t x = 0; x < S; ++x) {
                     float a = e == 0 ? 1.0f
                                      : mask_at(tile_layers[e], (static_cast<float>(x) + 0.5f) / static_cast<float>(S),
                                                (static_cast<float>(y) + 0.5f) / static_cast<float>(S));
-                    color[(y * S + x) * 4 + 3] = static_cast<std::uint8_t>(std::lround(std::clamp(a, 0.0f, 1.0f) * 255.0f));
+                    const auto alpha = static_cast<std::uint8_t>(std::lround(std::clamp(a, 0.0f, 1.0f) * 255.0f));
+                    color[(y * S + x) * 4 + 3] = alpha;
+                    covered |= alpha != 0;
                 }
             std::string stem = "__terrain_" + lower(options.name) + "_" + std::to_string(t) + "_" + std::to_string(e);
             std::string color_name = stem + "_c.dds", mask_name;
@@ -911,6 +914,7 @@ void load_heightmap(Zone& zone, const Source& src, std::span<const std::byte> zo
             }
             mat.effect.detail_scale.w = static_cast<float>(details);
             mat.effect.overlay = e > 0;
+            mat.effect.empty_overlay = e > 0 && !covered;
             mat.blend = e > 0 ? BlendMode::Transparent50 : BlendMode::Opaque; // for tools; drawn by class
             MeshPart part;
             part.first_index = first_index;
