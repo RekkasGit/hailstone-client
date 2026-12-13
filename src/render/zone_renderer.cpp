@@ -866,6 +866,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         float reach = 0.0f;
         bool land_trees = false; // the land's trees (Draw::land_trees)
         bool static_prop = false;
+        bool replacement_cover = false;
     };
     std::vector<InstancedModel> models;
     std::unordered_map<const assets::Mesh*, std::uint32_t> model_numbers; // mesh -> its number in models + 1
@@ -1092,8 +1093,9 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             if (fresh) {
                 models.emplace_back();
                 number->second = static_cast<std::uint32_t>(models.size());
-                append(r->second, glm::mat4(1.0f), kNoColors, false, is_plant(p.actor, r->second), nullptr,
-                       number->second);
+                const bool plant = is_plant(p.actor, r->second);
+                models.back().replacement_cover = !plant && !r->second.sway_heights;
+                append(r->second, glm::mat4(1.0f), kNoColors, false, plant, nullptr, number->second);
             }
             InstancedModel& model = models[number->second - 1];
             model.instances.push_back(make_instance(p.transform, tint));
@@ -1765,7 +1767,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         if (next < max_images) tile_slots.emplace(level, next);
         return next;
     };
-    auto slot_for = [&](const std::string& name, bool masked, TextureUse use = TextureUse::Color,
+    auto slot_for = [&](const assets::Material& material, const std::string& name, bool masked, TextureUse use = TextureUse::Color,
                         bool reads_alpha = false, bool wave = false) -> std::uint32_t {
         if (name.empty()) return 0;
         std::string key = name + (masked ? "#m" : "") + (use == TextureUse::Data ? "#d" : "") +
@@ -1800,12 +1802,13 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                 }
             } else if (data) {
                 ++prep.undecodable;
-                log::warn("zone texture {}: decode failed ({})", name, error);
+                log::warn("{}: zone texture {}: decode failed ({}, material {})", zone.name, name, error, material.name);
             } else {
                 ++prep.absent;
                 const char* role = name == "grid_standard.dds" ? "editor placeholder"
                                  : use == TextureUse::Data ? "surface map" : "texture";
-                log::warn("zone {} {}: not found", role, name);
+                log::warn("{}: zone {} {}: not found (material {}, sources {})", zone.name, role, name, material.name,
+                          zone.from_eqg ? "EQG, loose files, Resources/WaterSwap" : "zone files and archives");
             }
         }
         slots.emplace(std::move(key), slot);
@@ -1863,20 +1866,19 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         d.lod = key.lod;
         d.instanced = key.instanced;
         d.land_trees = key.instanced != 0 && models[key.instanced - 1].land_trees;
-        d.static_prop = key.instanced != 0 && models[key.instanced - 1].static_prop;
         d.land_splat = key.land_splat;
         MaterialState st = material_state(look);
         d.mode = mode_of(look.eqg_shader);
         const auto& e = look.effect;
         // RegionWater and RegionLavaH both scroll a normal. Keep authored mip chains intact.
         const bool waves = d.mode == kWater && !e.textures.empty() && !e.textures.front().empty();
-        if (waves) d.extra_slots[0] = slot_for(e.textures.front(), false, TextureUse::Data, false, true);
+        if (waves) d.extra_slots[0] = slot_for(look, e.textures.front(), false, TextureUse::Data, false, true);
         for (const auto& name : key.frames) {
             // A missing diffuse is represented by the normal's name. Reuse its actual slot so zone.frag
             // never mistakes a second upload of the wave directions for a separate color texture.
             const auto slot = waves && name == e.textures.front()
                                   ? d.extra_slots[0]
-                                  : slot_for(name, st.masked_texture, TextureUse::Color, !st.alpha_unused());
+                                  : slot_for(look, name, st.masked_texture, TextureUse::Color, !st.alpha_unused());
             d.frame_slots.push_back(waves && !slot ? d.extra_slots[0] : slot);
         }
         for (std::size_t i = 0; i < e.textures.size() && i < d.extra_slots.size(); ++i) {
@@ -1884,22 +1886,22 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             if (i < 2 && d.mode == kWater) continue;
             // Terrain blend weights are linear data. Color mip generation would brighten intermediate weights.
             if (i == 0 && look.eqg_shader == assets::EqgShader::TerrainTile) {
-                if (e.detail_scale.w >= 2.0f) d.extra_slots[i] = slot_for(e.textures[i], false, TextureUse::Data);
+                if (e.detail_scale.w >= 2.0f) d.extra_slots[i] = slot_for(look, e.textures[i], false, TextureUse::Data);
                 continue;
             }
-            d.extra_slots[i] = slot_for(e.textures[i], false);
+            d.extra_slots[i] = slot_for(look, e.textures[i], false);
         }
         d.slide = e.slide;
         if (d.mode == kClassic) {
             // The surface maps of the opaque, Alpha and Chroma classes (the modern lighting's): the normal map in
             // slot 1, filtered as data.
             const bool normal_map = !e.normal_map.empty();
-            if (normal_map) d.extra_slots[0] = slot_for(e.normal_map, false, TextureUse::Data);
+            if (normal_map) d.extra_slots[0] = slot_for(look, e.normal_map, false, TextureUse::Data);
             d.surface |= zone_surface::eqg_surface_flags(e, normal_map && d.extra_slots[0] != 0);
             d.extra = {e.shininess, e.gloss, e.env_strength, 0.0f};
             if (!key.land_splat && !e.coverage_map.empty()) {
                 // As on actors, coverage modulates RGB only. Slot 4 and params.z are free on the classic path.
-                d.extra_slots[3] = slot_for(e.coverage_map, false);
+                d.extra_slots[3] = slot_for(look, e.coverage_map, false);
                 if (d.extra_slots[3]) {
                     d.surface |= zone_surface::kMplCoverage;
                     d.param_z = std::clamp(e.coverage_scale, 0.0f, 65536.0f);
@@ -1944,8 +1946,8 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         d.flame = key.flame;
         d.distant = key.distant;
         if (d.land_splat) {
-            d.extra_slots[0] = slot_for(splat_rock, false);
-            d.extra_slots[1] = slot_for(splat_sand, false);
+            d.extra_slots[0] = slot_for(look, splat_rock, false);
+            d.extra_slots[1] = slot_for(look, splat_sand, false);
             // zone.frag: the rock's texture scale (its repeats a unit), half the zone's own: at the zone's scale its
             // pattern repeated every square or two down the land's long slopes, as stripes.
             d.param_z = splat_rock_density * kLandRockScale;
@@ -1990,6 +1992,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                 hi = glm::max(hi, v.position + r);
             }
             const InstancedModel& model = models[d.instanced - 1];
+            d.cover_prop = model.static_prop || (model.replacement_cover && !sways);
             // An animated part: anywhere its animation takes it (a cube round its object's origin).
             if (model.reach > 0.0f) {
                 d.moving = true;
@@ -2018,7 +2021,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                 d.box_max = i == 0 ? c.box_max : glm::max(d.box_max, c.box_max);
                 // Instances are contiguous in spatial order. Coalesce only static props, which have neither
                 // per-instance LOD selection nor moving bounds, and keep their combined box within a cell's span.
-                if (d.static_prop && i != 0) {
+                if (model.static_prop && i != 0) {
                     auto& last = prep.chunks.back();
                     const auto low = glm::min(last.box_min, c.box_min), high = glm::max(last.box_max, c.box_max);
                     if (glm::all(glm::lessThanEqual(high - low, glm::vec3(kChunk)))) {
@@ -2943,7 +2946,7 @@ void ZoneRenderer::draw_shadow(const FrameInfo& frame, std::uint32_t cascade) {
             if (casts_untextured(d)) continue;               // in solid_
             // The cover map keeps to solid things: leaves and grass are crossed cards, which from above would
             // shelter thin lines of ground.
-            // Instanced static props no longer live in solid_. Keep their opaque parts in the cover map.
+            // Instanced props and replacements have their own transforms outside solid_.
             if (cascade == kCoverLayer && !casts_instanced_cover(d)) continue;
         }
         draw_chunks(cmd, d, Counted::Shadow, seen, [&] {
@@ -2951,7 +2954,7 @@ void ZoneRenderer::draw_shadow(const FrameInfo& frame, std::uint32_t cascade) {
             pc.params = glm::vec4(d.alpha_ref, 1.0f, 0.0f, 0.0f);
             vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                                &pc);
-        }, LodPick{min_level, false});
+        }, LodPick{min_level, cascade == kCoverLayer});
     }
 }
 

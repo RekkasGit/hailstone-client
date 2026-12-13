@@ -1372,7 +1372,9 @@ alpha-tested nor flames and have no instances (`casts_untextured`) are merged ag
 whatever the material (`render/shadow_chunks.h`), their indices copied to the end of the index buffer.
 
 The cascades, the cover map and the lights' cubes draw these first, a run of neighbouring cells per call.
-The cover map also draws the opaque parts of instanced static props with their placement transforms. The cascades
+The cover map also draws the opaque parts of instanced static props with their placement transforms.
+Stationary replacement roofs use their finest level of detail so the cached weather cover stays the same as
+the camera moves. Plants, swaying replacements and cutouts stay out of that pass. The cascades
 and light cubes also draw alpha-tested materials. The water map is unchanged.
 
 - **Gain:** a cascade costs about one call per column of cells in view, not one per material and column (roughly 8x
