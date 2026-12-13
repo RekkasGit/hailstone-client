@@ -611,13 +611,15 @@ private:
     // The worker's job: touches nothing of the renderer's but `claims`, and the library through its locked calls.
     static Dressing dress_off_thread(const assets::CharacterLibrary& library,
                                      std::shared_ptr<const assets::CharacterModel> model,
-                                     const game::Appearance& appearance, std::shared_ptr<TextureClaims> claims);
+                                     const game::Appearance& appearance, std::shared_ptr<TextureClaims> claims,
+                                     std::shared_ptr<const assets::CharacterMesh> cached);
     // A texture the plan needs that has no slot, is not in the plan and is pending with another job (TextureClaims):
     // installing now would decode it here, on the main thread.
     bool waits_for_claimed(const MeshPlan& plan) const;
     // Asks the worker (started on first use) for a spawn's appearance; supersedes the spawn's request before.
     void request_dress(std::uint32_t id, const std::shared_ptr<const assets::CharacterModel>& model,
-                       const game::Appearance& appearance, core::JobPriority priority);
+                       const game::Appearance& appearance, core::JobPriority priority,
+                       std::shared_ptr<const assets::CharacterMesh> cached);
     // Stops the worker (waiting for the appearance it is building) and forgets what it finished.
     void stop_dresser();
     std::shared_ptr<TextureClaims> claims_;

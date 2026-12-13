@@ -710,12 +710,15 @@ bool ActorRenderer::waits_for_claimed(const MeshPlan& plan) const {
 ActorRenderer::Dressing ActorRenderer::dress_off_thread(const assets::CharacterLibrary& library,
                                                         std::shared_ptr<const assets::CharacterModel> model,
                                                         const game::Appearance& appearance,
-                                                        std::shared_ptr<TextureClaims> claims) {
+                                                        std::shared_ptr<TextureClaims> claims,
+                                                        std::shared_ptr<const assets::CharacterMesh> cached) {
     Dressing d;
     d.held = ClaimHold(std::move(claims));
     d.model = std::move(model);
     d.appearance = appearance;
-    d.mesh = library.dress(*d.model, appearance);
+    // Texture capacity recovery may have dropped only the GPU copy. Keep the exact mesh the look
+    // already owns, including a fallback body that the library's dress cache does not hold.
+    d.mesh = cached ? std::move(cached) : library.dress(*d.model, appearance);
     if (!d.mesh) {
         // A failed appearance still gets the model's default body. Preparing even that body can read a
         // full set of textures, so do it here, never as a side effect of posing an actor on the frame.
@@ -742,15 +745,16 @@ ActorRenderer::Dressing ActorRenderer::dress_off_thread(const assets::CharacterL
 }
 
 void ActorRenderer::request_dress(std::uint32_t id, const std::shared_ptr<const assets::CharacterModel>& model,
-                                  const game::Appearance& appearance, core::JobPriority priority) {
+                                  const game::Appearance& appearance, core::JobPriority priority,
+                                  std::shared_ptr<const assets::CharacterMesh> cached) {
     if (!dresser_) {
         claims_ = std::make_shared<TextureClaims>();
         for (const auto& kv : texture_slots_) claims_->installed(kv.first); // the textures kept from the last zone
         dresser_ = std::make_unique<ActorDressQueue<Dressing>>(ready_);
     }
     // The job holds its own references (the library, the model, the claims), never the renderer.
-    dresser_->submit(id, model, appearance, [library = library_, model, appearance, claims = claims_] {
-        return dress_off_thread(*library, model, appearance, claims);
+    dresser_->submit(id, model, appearance, [library = library_, model, appearance, claims = claims_, cached] {
+        return dress_off_thread(*library, model, appearance, claims, cached);
     }, priority);
 }
 
@@ -1446,8 +1450,9 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
             // an installed mesh: even a new default would bypass both the worker and the frame budget.
             const auto* mesh = actors[i].mesh;
             if (!prepared_ids_.empty() && (!mesh || (!mesh->parts.empty() && !models_.contains(mesh)))) {
-                prepared_[i].fallback = actor_needs_pose(pose_view_ ? &*pose_view_ : nullptr, actors[i].position,
-                                                         draw_radius(actors[i]), false, {}, 0.0f);
+                prepared_[i].fallback = !actors[i].model->parts.empty() &&
+                    actor_needs_pose(pose_view_ ? &*pose_view_ : nullptr, actors[i].position,
+                                     draw_radius(actors[i]), false, {}, 0.0f);
                 if (!prepared_[i].fallback) ++stats_.unposed;
                 continue;
             }
@@ -2064,7 +2069,7 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
                 if (st.dressed) {
                     if (dresser_) dresser_->cancel(id);
                     st.mesh = *known;
-                } else request_dress(id, model, look, priority);
+                } else request_dress(id, model, look, priority, known ? *known : nullptr);
             }
         }
         if (auto r = ready_.find(id); r != ready_.end()) {
