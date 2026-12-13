@@ -29,6 +29,7 @@
 #include "assets/zone_fires.h"
 #include "render/caster_bounds.h"
 #include "render/gpu.h"
+#include "render/object_surface.h"
 #include "render/point_shadows.h"
 #include "render/scene_lighting.h"
 #include "render/vk_context.h"
@@ -121,6 +122,7 @@ private:
         std::uint32_t index_count = 0;
         std::uint32_t texture = 0;  // the first frame's slot
         std::uint32_t maps = 0;     // a texture pack's normal map slot | roughness map slot << 16 (0 = none)
+        ObjectSurface surface;
         // An animated texture's frames (assets::Material::frames, all uploaded, texture is frames[0]) and its delay;
         // one frame, or no delay, is a still texture. frame_texture picks the slot for the renderer's clock.
         std::vector<std::uint32_t> frames;

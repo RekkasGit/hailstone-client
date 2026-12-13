@@ -40,11 +40,11 @@ struct PushConstants {
     glm::mat4 view_proj;
     glm::vec4 fog_color;
     glm::vec4 fog; // start, end, alpha_ref, opacity
-    glm::vec4 camera_pos; // w: brightness
+    glm::vec4 camera_pos; // w: classic brightness or the modern surface's shininess and gloss
     std::uint32_t texture;
     std::uint32_t instance;
     std::uint32_t maps; // a texture pack's normal map slot | roughness map slot << 16 (0 = none)
-    std::uint32_t flags; // bit 0 unlit, bit 1 no fog, bits 2 and 3 placement preview
+    std::uint32_t flags; // bit 0 unlit, bit 1 no fog, bits 2 and 3 placement preview, then ObjectSurface
 };
 static_assert(sizeof(PushConstants) <= 128);
 
@@ -60,7 +60,7 @@ std::string object_texture_key(const std::string& name, const MaterialState& sta
 struct ObjectRenderer::PendingModel {
     struct Source {
         std::string name, key, normal_key, roughness_key;
-        bool color = false, maps = false, masked = false;
+        bool color = false, maps = false, masked = false, environment = false;
         TextureUse use = TextureUse::Color;
         std::optional<std::vector<std::byte>> bytes;
         std::optional<assets::Image> image, normal, roughness;
@@ -100,7 +100,7 @@ ObjectRenderer::ObjectRenderer(VkContext& vk) : vk_(vk), model_uploads_(vk) {}
 ObjectRenderer::ObjectRenderer(VkContext& vk, const std::filesystem::path& shader_dir) : ObjectRenderer(vk) {
     vk_.check_device("ObjectRenderer construction");
     VkDevice d = vk_.device();
-    // Up to three slots a material with a texture pack (render/actor_renderer.cpp); 16-bit slots in the shaders.
+    // A material can have native maps as well as a texture pack. The shaders use 16-bit slots.
     max_textures_ = std::max(1u, std::min(16384u, vk_.caps().max_sampled_images));
 
     for (std::size_t i = 0; i < instances_.size(); ++i) {
@@ -323,9 +323,15 @@ void ObjectRenderer::PendingModel::build(bool gpu_mips) {
 void ObjectRenderer::PendingModel::Source::decode(bool gpu_mips) {
     // Both WLD and equipment models expect a real BMP's bottom-origin rows exactly once.
     if (color) {
-        image = assets::decode_game_texture(
-            name, bytes, {.palette_index0_transparent = masked, .wld_bmp_rows = true,
-                          .reads_alpha = use == TextureUse::Color}, &error);
+        if (environment) {
+            if (bytes) image = assets::decode_environment_as_octahedral(*bytes);
+            if (!image) error = "missing or invalid environment map";
+        } else {
+            // The alpha of a packed native map is its gloss, even on an opaque mesh.
+            image = assets::decode_game_texture(
+                name, bytes, {.palette_index0_transparent = masked, .wld_bmp_rows = true,
+                              .reads_alpha = use != TextureUse::OpaqueColor}, &error);
+        }
         if (image) {
             if (auto ready = prepare_texture_image(*image, use, gpu_mips)) {
                 image = std::move(ready);
@@ -384,6 +390,25 @@ int ObjectRenderer::add_model(assets::Mesh mesh, const FileReader& read) {
                     texture_slots_.emplace(s.normal_key, 0);
                     texture_slots_.emplace(s.roughness_key, 0);
                 }
+            }
+        }
+        // Reserve all diffuse frames before optional equipment maps. Slots are keyed by archive
+        // and usage, but the reader and texture pack still receive the original member name.
+        for (const auto& part : mesh.parts) {
+            if (part.material >= mesh.materials.size() || !part.index_count) continue;
+            const auto& m = mesh.materials[part.material];
+            for (bool environment : {false, true}) {
+                auto key = object_surface_key(m, environment);
+                if (key.empty() || texture_slots_.contains(key)) continue;
+                auto& s = job->sources.emplace_back();
+                s.name = environment ? object_environment_name(m) : object_normal_name(m);
+                s.key = std::move(key);
+                s.color = true;
+                s.environment = environment;
+                s.use = environment ? TextureUse::Color : TextureUse::Data;
+                if (read) s.bytes = read(s.name);
+                if (s.bytes) job->bytes += s.bytes->size();
+                texture_slots_.emplace(s.key, 0);
             }
         }
         while (!pending_models_.empty() && pending_bytes_ + job->bytes > budget) upload_next_model();
@@ -475,6 +500,11 @@ void ObjectRenderer::upload_model(PendingModel& job) {
         part.texture = part.frames.front();
         const auto id = assets::texture_identity(m.frames.front(), m.item_archive);
         part.maps = slot_for(id + "#n") | (slot_for(id + "#r") << 16);
+        if (st.lit && has_actor_surface(m.effect)) {
+            const auto normal = slot_for(object_surface_key(m, false));
+            const auto environment = slot_for(object_surface_key(m, true));
+            part.surface = object_surface(m, normal, environment);
+        }
         if (part.frames.size() > 1) part.frame_delay_ms = m.frame_delay_ms;
         part.two_sided = m.two_sided;
         part.pass = static_cast<Pass>(st.pass);
@@ -585,10 +615,11 @@ void ObjectRenderer::draw_prepared(const FrameInfo& frame, const glm::mat4& view
                 }
                 vkCmdSetCullMode(cmd, part.two_sided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT);
                 vkCmdSetFrontFace(cmd, g.front_ccw ? opposite(kEqFrontFace) : kEqFrontFace);
-                pc.texture = frame_texture(part);
+                pc.texture = frame_texture(part) | (part.surface.normal << 16);
+                pc.camera_pos.w = lighting_.params.x > 0.5f ? part.surface.shine : brightness_;
                 pc.instance = p.instance;
                 pc.maps = part.maps;
-                pc.flags = (part.lit ? 0u : 1u) | (part.fog ? 0u : 2u) |
+                pc.flags = part.surface.flags | (part.lit ? 0u : 1u) | (part.fog ? 0u : 2u) |
                            (static_cast<std::uint32_t>(p.placement_preview) << 2u);
                 pc.fog = part.fog ? glm::vec4(view.fog_start, view.fog_end, part.alpha_ref, part.opacity)
                                   : glm::vec4(kNoFogStart, kNoFogEnd, part.alpha_ref, part.opacity);
