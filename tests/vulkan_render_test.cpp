@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <memory>
 #include <span>
 #include <utility>
@@ -192,6 +193,71 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
                 CHECK(request("KBD") == 3); // distinct EQGS meshes, never the shared fallback
             }
         }
+    }
+    SUBCASE("Streaming prioritizes visible objects and publishes at most two ready models per frame") {
+        core::WorkerPool worker(1);
+        struct RestorePool {
+            core::WorkerPool* previous = core::workers();
+            ~RestorePool() { core::set_workers(previous); }
+        } restore;
+        core::set_workers(&worker);
+        // A single worker and a FIFO marker let us check exact frame boundaries without sleeping.
+        std::vector<std::string> reads;
+        bool read_on_frame = false;
+        render::ObjectRenderer renderer(vk, shaders);
+        assets::Mesh mesh;
+        mesh.vertices = {{{-0.5f, -0.5f, 0.5f}}, {{0.5f, -0.5f, 0.5f}}, {{0.0f, 0.5f, 0.5f}}};
+        mesh.indices = {0, 1, 2};
+        mesh.parts.push_back({0, 3, 0});
+        mesh.materials.emplace_back();
+        const auto read = [&](std::string_view name) -> std::optional<std::vector<std::byte>> {
+            read_on_frame |= !core::WorkerPool::on_worker();
+            reads.emplace_back(name);
+            if (name == "5.png") throw std::runtime_error("unavailable texture");
+            return std::nullopt;
+        };
+        std::array<render::ObjectRenderer::Instance, 6> instances;
+        for (int i = 0; i < 6; ++i) {
+            mesh.materials.front().frames = {std::to_string(i) + ".png"};
+            REQUIRE(renderer.stream_model(mesh, read, 1.0f) == i);
+            auto& instance = instances[static_cast<std::size_t>(i)];
+            instance.model = i;
+            if (i != 5) instance.transform[3].x = 100.0f;
+        }
+        CHECK(reads.empty());
+        const glm::mat4 vp(1.0f);
+        const auto step = [&] {
+            REQUIRE(window.poll_events());
+            auto frame = vk.begin_frame_commands();
+            REQUIRE(frame);
+            renderer.prepare(*frame, instances, &vp);
+            vk.begin_scene(*frame, glm::vec4(0.0f));
+            renderer.draw_prepared(*frame, vp, glm::vec3(0.0f), {});
+            REQUIRE(vk.end_frame(*frame).submitted);
+            std::promise<void> marker;
+            auto done = marker.get_future();
+            auto task = worker.run([&] { marker.set_value(); });
+            done.wait();
+            task.wait();
+        };
+        step();
+        REQUIRE(reads.size() == 4);
+        CHECK(reads.front() == "5.png");
+        CHECK_FALSE(renderer.any_in_reach(glm::vec3(0.0f), 2.0f));
+        for (std::size_t remaining : {4u, 2u, 0u}) {
+            step();
+            CHECK(renderer.pending_count() == remaining);
+            CHECK(renderer.any_in_reach(glm::vec3(0.0f), 2.0f));
+        }
+        CHECK(reads.size() == 6);
+        CHECK_FALSE(read_on_frame);
+        renderer.clear_models();
+        for (int i = 0; i < 6; ++i) REQUIRE(renderer.stream_model(mesh, read, 1.0f) == i);
+        step();
+        renderer.clear_models(); // finished jobs and undispatched models from a previous zone
+        CHECK(renderer.pending_count() == 0);
+        CHECK(renderer.model_count() == 0);
+        CHECK_FALSE(renderer.any_in_reach(glm::vec3(0.0f), 2.0f));
     }
     SUBCASE("Changing zones reuses the pipelines and forgets the old casters and textures") {
         SUBCASE("Opaque materials with a single colour attachment") {

@@ -79,11 +79,16 @@ public:
     // wld_bmp_rows) whichever archive the model is from: zone objects and the equipment archives' items alike.
     int add_model(assets::Mesh mesh, const FileReader& read);
 
+    // In play the returned handle becomes drawable once its worker and upload finish. The reader owns
+    // its inputs and can run concurrently. Radius from the model origin is only a scheduling hint.
+    int stream_model(assets::Mesh mesh, FileReader read, float radius);
+    std::size_t pending_count() const { return waiting_.size() + pending_models_.size(); }
+
     void draw(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
               const game::ViewDistance& view, std::span<const Instance> instances);
     // draw in two halves, so the shadows can be drawn between them: prepare writes this frame's model matrices and
     // each instance's bounds (before VkContext::begin_scene), draw_prepared records the scene pass.
-    void prepare(const FrameInfo& frame, std::span<const Instance> instances);
+    void prepare(const FrameInfo& frame, std::span<const Instance> instances, const glm::mat4* view_proj = nullptr);
     void draw_prepared(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                        const game::ViewDistance& view, ObjectPhase phase = ObjectPhase::All);
     // The prepared instances' opaque and alpha-tested parts into shadow cascade `cascade` (the cascades from the
@@ -152,6 +157,9 @@ private:
     };
 
     struct PendingModel;
+    void start_model(std::unique_ptr<PendingModel> job, const FileReader& read);
+    void advance_models(std::span<const Instance> instances, const glm::mat4* view_proj);
+    void run_build(PendingModel& job);
     void upload_next_model();
     void upload_model(PendingModel& job);
     void submit_models();
@@ -167,6 +175,8 @@ private:
 
     VkContext& vk_;
     UploadBatch model_uploads_;
+    std::deque<std::unique_ptr<PendingModel>> waiting_;
+    std::vector<std::uint8_t> priority_;
     std::deque<std::unique_ptr<PendingModel>> pending_models_;
     std::size_t pending_bytes_ = 0;
     SceneLighting lighting_{};

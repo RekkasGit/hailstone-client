@@ -221,9 +221,13 @@ Between zones, `WorldObjects` waits for outstanding GPU work, releases the old m
 prepared draws and motion history. Each frame's texture array keeps the white fallback at slot zero and fills
 the other slots from the new zone. A new Vulkan device gets a new renderer and all five pipelines.
 
-The render thread collects source data before dispatching CPU work for meshes, materials and mipmaps.
-Pending models are bounded and their jobs finish before first use or zone teardown. The render thread
-batches uploads and builds a camera-visible list separately from the shadow casters. Point-light faces reuse
+Collision, picking and grass cover use the mesh immediately. With frame workers enabled, world objects queue
+their visuals separately. Up to four workers can read textures from retained archives and prepare meshes,
+materials and mipmaps. Visible instances get priority over off-camera casters. Each frame collects at most
+two ready models or texture chunks in dispatch order, so a model sharing a texture sees the uploaded slot.
+Large animations resume on workers after each 16 MiB chunk (a single image can exceed it). The renderer
+joins outstanding jobs on teardown. Tools without workers keep synchronous first use.
+The renderer builds a camera-visible list separately from the shadow casters. Point-light faces reuse
 the visibility masks. The sky can reuse cloud noise and pipelines while clearing the last view's history.
 
 ### UI upload failures

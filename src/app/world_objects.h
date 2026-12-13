@@ -87,7 +87,7 @@ public:
     // render::plan_point_shadows and draw_point_shadows). The opaque draw prepares if needed.
     // The translucent draw follows it, sharing its matrices and lighting.
     bool has_instances() const { return !instances_.empty(); }
-    void prepare(const render::FrameInfo& frame);
+    void prepare(const render::FrameInfo& frame, const glm::mat4* view_proj = nullptr);
     void draw_shadow(const render::FrameInfo& frame, std::uint32_t cascade);
     render::ObjectRenderer* renderer() { return renderer_.get(); }
     void draw(const render::FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,

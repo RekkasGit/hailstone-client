@@ -877,7 +877,7 @@ int ClientApp::run() {
                 lap.mark("attached particles step");
 
                 // Use this frame's door and ground-object transforms for both illumination and drawing.
-                if (world_objects_) world_objects_->prepare(*f);
+                if (world_objects_) world_objects_->prepare(*f, &plain_vp);
                 lap.mark("objects prepare");
                 render::ObjectRenderer* objects = world_objects_ ? world_objects_->renderer() : nullptr;
                 moving_fires_.clear();

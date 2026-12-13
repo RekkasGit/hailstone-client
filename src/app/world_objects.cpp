@@ -189,10 +189,23 @@ const WorldObjects::Model* WorldObjects::model_for(const std::string& raw) {
                 break;
             }
         }
-        const assets::Zone* z = zone_;
-        read = [z](std::string_view file) { return z->read_file(file); };
+        read = [z = zone_](std::string_view file) { return z->read_file(file); };
         if (!mesh) loose_model();
-        if (mesh && (owned || zone_->from_eqg)) attachments(stem);
+        if (mesh) {
+            if (owned || zone_->from_eqg) attachments(stem);
+            // A zone can go away while textures are being prepared. Keep the shared archives and only the
+            // generated files this mesh can reference, never a pointer into the caller's zone.
+            auto files = std::make_shared<assets::Zone>();
+            files->archives = zone_->archives;
+            if (!zone_->generated_files.empty()) {
+                for (const auto& m : mesh->materials)
+                    for (const auto& frame : m.frames) {
+                        auto it = zone_->generated_files.find(lower(frame));
+                        if (it != zone_->generated_files.end()) files->generated_files.insert(*it);
+                    }
+            }
+            read = [files](std::string_view file) { return files->read_file(file); };
+        }
     }
     if (!mesh) {
         // Extra zone archives (the Bazaar's tradeskill_objects.eqg) precede the global actor table.
@@ -272,7 +285,7 @@ const WorldObjects::Model* WorldObjects::model_for(const std::string& raw) {
     }
     // Collision, picking and grass cover are ready immediately. The renderer can take ownership of a loose
     // model now, while one from the zone archive must stay intact for other users.
-    model->gpu = owned ? renderer_->add_model(std::move(*owned), read) : renderer_->add_model(*mesh, read);
+    model->gpu = renderer_->stream_model(owned ? std::move(*owned) : *mesh, std::move(read), model->shape.radius);
     if (!node_emitters.empty()) {
         model->emitters = std::make_unique<assets::CharacterMesh>();
         model->emitters->emitters = std::move(node_emitters);
@@ -725,8 +738,8 @@ void WorldObjects::draw(const render::FrameInfo& frame, const glm::mat4& view_pr
     prepared_ = false;
 }
 
-void WorldObjects::prepare(const render::FrameInfo& frame) {
-    renderer_->prepare(frame, instances_);
+void WorldObjects::prepare(const render::FrameInfo& frame, const glm::mat4* view_proj) {
+    renderer_->prepare(frame, instances_, view_proj);
     prepared_ = true;
 }
 
