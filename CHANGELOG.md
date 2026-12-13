@@ -3,6 +3,8 @@
 ## Unreleased
 - Zones can load faster by skipping unused mesh tangents while preserving shading across material boundaries.
 - Overlapping transparent scenery now blends back to front as the camera moves.
+- Fixed: dragons and some other creatures, such as the necromancer's Emissary of Thule pet, held a weapon the original never shows (the pet held two). Models that the game's `moddat.ini` marks as unable to hold items now show none, and neither do werewolves (an illusion's included), as in the original.
+- On a server with several pets, the pet window is calmer: it stays on its pet when the server sends another pet's buffs.
 
 ## 0.7.7-beta (2026-12-13)
 - Fixed: all spell gems could stay locked until the next zone when the server never answered a cast (EQEmu drops a cast without a word when the gem holds another spell on the server). The gems now unlock once the cast time and the spell's recovery (at least 1.5 seconds) have passed, and the log says which cast went unanswered. Options > Gameplay "Unlock Gems the Server Never Answers" (Gamepad: Options > Game) switches it off for the original's wait.
