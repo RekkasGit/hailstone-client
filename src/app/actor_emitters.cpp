@@ -228,7 +228,6 @@ void ActorEmitters::update(float dt, std::span<const Actor> actors, const BoneWo
     stop_keys_.clear();
     stop_actors_.clear();
     stop_cloud_actors_.clear();
-    restarts_.clear();
     lives_.assign(actors.size(), nullptr);
     for (std::size_t ai = 0; ai < actors.size(); ++ai) {
         const Actor& a = actors[ai];
@@ -239,7 +238,7 @@ void ActorEmitters::update(float dt, std::span<const Actor> actors, const BoneWo
         live.alpha = a.alpha;
         live.held = !a.in_view;
         live.mesh = a.mesh; // (the same mesh, or one at the same address: the attachments below read this one)
-        const bool changed = live.mesh_serial != a.mesh->serial.value();
+        const bool changed = live.incarnation != a.incarnation || live.mesh_serial != a.mesh->serial.value();
         if (changed) {
             live.elapsed = 0.0;
             live.cloud_poses.clear();
@@ -251,14 +250,15 @@ void ActorEmitters::update(float dt, std::span<const Actor> actors, const BoneWo
             // the actor is its own (always-on, standing and animation-started); its WLD clouds go only with the mesh.
             stop_actors_.push_back(a.id);
             if (changed) stop_cloud_actors_.push_back(a.id);
-            live.keys.clear();
-            if (changed) live.cloud_keys.clear();
-            live.standing_keys.clear();
+            if (changed) live.keys.assign(a.mesh->emitters.size(), 0);
+            else
+                for (std::size_t i = 0; i < live.keys.size(); ++i)
+                    if (!a.mesh->emitters[i].cloud) live.keys[i] = 0;
             live.triggered.clear();
             live.mesh_serial = a.mesh->serial.value();
+            live.incarnation = a.incarnation;
             live.emitter_radius = a.emitter_radius;
-            live.restart_edd = false;
-            restarts_.push_back({ai, changed});
+            live.restart_edd = true;
         }
     }
     for (auto it = live_.begin(); it != live_.end();) {
@@ -274,43 +274,42 @@ void ActorEmitters::update(float dt, std::span<const Actor> actors, const BoneWo
     std::sort(stop_cloud_actors_.begin(), stop_cloud_actors_.end());
     particles_.stop_actors(stop_actors_);
     clouds_.stop_actors(stop_cloud_actors_);
-    for (const auto& [ai, changed] : restarts_) {
-        const Actor& a = actors[ai];
-        Live& live = *lives_[ai];
-        // Tried once per mesh: an entry that makes nothing (an index past the file's end, density 0) is not
-        // tried again each frame; a new mesh (another look or weapon) tries its entries afresh.
-        for (std::size_t i = 0; i < a.mesh->emitters.size(); ++i) {
-            const auto& e = a.mesh->emitters[i].emitter;
-            if (a.mesh->emitters[i].cloud) {
-                if (changed)
-                    if (auto key = start(a, i)) live.cloud_keys.push_back(*key);
-                continue;
-            }
-            if (!edd_on || e.trigger != 0 || e.variant >= 1) continue;
-            if (auto key = start(a, i)) live.keys.push_back(*key);
-        }
-    }
     for (std::size_t ai = 0; ai < actors.size(); ++ai) {
         if (!lives_[ai]) continue;
         const Actor& a = actors[ai];
         Live& live = *lives_[ai];
-        // The standing entries start when it stands and stop when it moves, casts or acts.
-        if (edd_on && a.standing && live.standing_keys.empty()) {
+        // Keep a hand's keys, particles and emission clocks across camera changes. Body and helm entries
+        // disappear immediately in first person. Entering or leaving a standing clip affects only STND/IDLE.
+        if (live.restart_edd || live.hands_only != a.hands_only || live.standing != a.standing) {
             for (std::size_t i = 0; i < a.mesh->emitters.size(); ++i) {
-                const auto& e = a.mesh->emitters[i].emitter;
-                if (a.mesh->emitters[i].cloud) continue;
-                if (e.trigger != 1 || e.variant >= 1 || (e.animation != kStnd && e.animation != kIdle)) continue;
-                if (auto key = start(a, i)) live.standing_keys.push_back(*key);
+                const auto& me = a.mesh->emitters[i];
+                const auto& e = me.emitter;
+                const bool visible = !a.hands_only || me.held_item;
+                const bool standing = e.trigger == 1 && (e.animation == kStnd || e.animation == kIdle);
+                const bool active = edd_on && e.variant < 1 && (e.trigger == 0 || (standing && a.standing));
+                const bool wanted = visible && (me.cloud || active);
+                auto& key = live.keys[i];
+                if (wanted && !key) key = start(a, i).value_or(0u);
+                if (!wanted && key) {
+                    stop_keys_.push_back(key);
+                    key = 0;
+                }
+                if (!visible) {
+                    if (auto t = live.triggered.find(i); t != live.triggered.end()) {
+                        if (t->second.key) stop_keys_.push_back(t->second.key);
+                        live.triggered.erase(t);
+                    }
+                }
             }
-        } else if ((!edd_on || !a.standing) && !live.standing_keys.empty()) {
-            stop_keys_.insert(stop_keys_.end(), live.standing_keys.begin(), live.standing_keys.end());
-            live.standing_keys.clear();
+            live.restart_edd = false;
+            live.hands_only = a.hands_only;
+            live.standing = a.standing;
         }
         // The other animation-started entries: each start (or loop) of the animation starts one after its delay.
         if (playing && edd_on)
             for (std::size_t i = 0; i < a.mesh->emitters.size(); ++i) {
                 const auto& e = a.mesh->emitters[i].emitter;
-                if (a.mesh->emitters[i].cloud) continue;
+                if (a.mesh->emitters[i].cloud || (a.hands_only && !a.mesh->emitters[i].held_item)) continue;
                 if (e.trigger != 1 || e.variant >= 1 || e.animation == kStnd || e.animation == kIdle) continue;
                 const std::string_view code = triggered_clip(e.animation);
                 if (code.empty()) continue;
@@ -343,6 +342,7 @@ void ActorEmitters::update(float dt, std::span<const Actor> actors, const BoneWo
     // The emitters replaced above, in one pass (their replacements have keys of their own).
     std::sort(stop_keys_.begin(), stop_keys_.end());
     particles_.stop_keys(stop_keys_);
+    clouds_.stop_keys(stop_keys_); // both systems allocate from next_key_
     auto held = [this](std::uint32_t id) {
         auto it = live_.find(id);
         return it != live_.end() && it->second.held;

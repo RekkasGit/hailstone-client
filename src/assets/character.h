@@ -302,6 +302,7 @@ struct MeshEmitter {
     // in `local`; named character clips are not selected for an attached item.
     std::shared_ptr<const ObjectAnimation> cloud_animation{};
     std::uint32_t cloud_animation_node = 0;
+    bool held_item = false; // primary or secondary hand, kept when first person hides the body
 };
 
 // How an EQ item sits at one of a model's hand points (an M2 creature's: a [race n] block's grip keys,
@@ -353,6 +354,7 @@ struct MeshGlow {
     // of (AnimationClip::source_sequence); `scale` is the conversion's, M2 units to the model's. `bone` and `local`
     // are unused (game::EffectRun::set_spawn_pose).
     bool spawn_bones = false;
+    bool held_item = false;
 };
 
 // A number no other mesh or model made in this run has, so a mesh freed and another made at its address are told

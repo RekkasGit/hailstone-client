@@ -272,6 +272,12 @@ particles. In both lighting modes, this gives attached particles the current fra
 shadow planning and before drawing. A loop without a drawable frame still steps the particles once, using the latest
 available transforms. Particle textures are prepared outside the Vulkan frame.
 
+First person keeps a pose for effects on the local player's two hands. The body and held geometry stay out of
+drawing, picking and shadow passes. Only the hands' effect entries keep running when the camera changes, so
+particle lights use the same emission clocks and hand positions. Market-hidden or invisible actors, corpses and
+a remote view actor do not get this pose. Reusing a spawn id starts fresh actor effects even when both spawns
+share one dressed mesh.
+
 `game::ParticleSystem::update` distributes particle work across the workers. Attachments and emission are processed
 in emitter order, so a seed draws the same particles however the work is split.
 

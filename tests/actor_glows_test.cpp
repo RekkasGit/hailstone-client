@@ -155,6 +155,27 @@ TEST_CASE("held items' glows: started on the actor's hand, placed each frame, hi
     CHECK(g_made == 3);
     CHECK(g_own);
 
+    // Only the hand stays lit in first person, even on a mesh with a separate body glow.
+    assets::CharacterMesh both;
+    both.glows.push_back(own_parts.glows.front());
+    both.glows.push_back(own_parts.glows.front());
+    both.glows.back().held_item = true;
+    actors[0].mesh = &both;
+    glows.update(0.1f, actors, bones);
+    CHECK(glows.simulation().emitters().size() == 2);
+    const int made = g_made;
+    actors[0].hands_only = true;
+    glows.update(0.1f, actors, bones);
+    CHECK(glows.simulation().emitters().size() == 1);
+    CHECK(g_made == made);
+    actors[0].hands_only = false;
+    glows.update(0.1f, actors, bones);
+    CHECK(glows.simulation().emitters().size() == 2);
+    ++actors[0].incarnation;
+    glows.update(0.1f, actors, bones);
+    CHECK(g_made == made + 2);
+    actors[0].mesh = &own_parts;
+
     // Gone: stopped.
     glows.update(0.1f, std::span<const app::ActorEmitters::Actor>{}, bones);
     CHECK(glows.running() == 0);

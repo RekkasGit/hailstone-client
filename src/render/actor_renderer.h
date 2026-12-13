@@ -349,6 +349,13 @@ public:
     // A bone's world matrix as last drawn. The skeleton is posed once per spawn per frame and kept (bone_cache_):
     // an actor's effects, its nameplate and spells on it each ask for bones of the same pose. Main thread only.
     bool drawn_bone(std::uint32_t id, int bone, glm::mat4& world) const;
+    // First person keeps a local hand pose for attached effects only. It never joins drawing, shadows or picking.
+    static bool keep_hand_pose(const game::WorldState& world, const game::Spawn& spawn, std::uint32_t hide_id,
+                               bool first_person, bool otherwise_hidden);
+    const ActorDraw* hand_pose(std::uint32_t id) const {
+        return id == player_id_ && hand_pose_ ? &*hand_pose_ : nullptr;
+    }
+    bool effect_bone(std::uint32_t id, int bone, glm::mat4& world) const;
     // The actor's own world matrix as last drawn (its place, turn and scale; the actor's vtable +0x2c4 matrix that
     // spell emitters on it take their axes from); false when it was not drawn.
     bool drawn_transform(std::uint32_t id, glm::mat4& world) const;
@@ -715,6 +722,7 @@ private:
     std::unordered_map<std::uint32_t, SpawnState> spawns_;
     std::unordered_set<std::uint32_t> drawn_;
     std::unordered_map<std::uint32_t, ActorDraw> last_draws_; // the spawns drawn last frame, for spawn_pose
+    std::optional<ActorDraw> hand_pose_; // same lifetime as last_draws_, never itself a drawn actor
     std::unordered_map<std::uint32_t, glm::mat4> undrawn_transforms_; // current poses absent from last_draws_
     std::unordered_set<std::uint32_t> pending_transforms_; // known spawns still waiting on their model this frame
     std::uint64_t current_render_frame_ = 0;

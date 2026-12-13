@@ -23,6 +23,50 @@ using namespace hailstone;
 using namespace hailstone::assets;
 using test::pfs_fixtures::make_pfs;
 
+TEST_CASE("First person keeps only the visible local player's held attachments") {
+    auto world = std::make_unique<game::WorldState>();
+    auto& s = world->spawns[7];
+    world->player_id = s.id = 7;
+    auto keep = [&] { return render::ActorRenderer::keep_hand_pose(*world, s, 7, true, false); };
+    CHECK_FALSE(keep());
+    s.appearance.material[game::kSlotPrimary] = 1;
+    CHECK(keep());
+    s.appearance.material[game::kSlotPrimary] = 0;
+    s.appearance.material[game::kSlotSecondary] = 2;
+    CHECK(keep());
+    CHECK_FALSE(render::ActorRenderer::keep_hand_pose(*world, s, 0, true, false));
+    CHECK_FALSE(render::ActorRenderer::keep_hand_pose(*world, s, 7, false, false));
+    CHECK_FALSE(render::ActorRenderer::keep_hand_pose(*world, s, 7, true, true));
+    s.invis_rank = 1;
+    CHECK_FALSE(keep());
+    s.invis_rank = 0;
+    s.is_corpse = true;
+    CHECK_FALSE(keep());
+    s.is_corpse = false;
+    world->view_id = 9;
+    CHECK_FALSE(keep());
+    s.id = 9;
+    CHECK_FALSE(render::ActorRenderer::keep_hand_pose(*world, s, 9, true, false));
+}
+
+TEST_CASE("Both hands mark their own model effects for first person" * doctest::skip(!test::game_dir())) {
+    const auto& game = *test::game_dir();
+    if (!game.exists("omensequip.eqg")) return;
+    CharacterArchiveCache cache(true);
+    auto lib = cache.library_for_zone(game, "qeynos2");
+    auto model = lib->model("HUM");
+    REQUIRE(model);
+    if (!lib->has_item(10735) || !lib->has_item(10738)) return;
+    game::Appearance look;
+    look.material[game::kSlotPrimary] = 10735;
+    look.material[game::kSlotSecondary] = 10738;
+    auto mesh = lib->dress(*model, look);
+    REQUIRE(mesh);
+    for (auto code : {"IT10735", "IT10738"})
+        CHECK(std::any_of(mesh->emitters.begin(), mesh->emitters.end(),
+                          [&](const MeshEmitter& e) { return e.held_item && e.model_code == code; }));
+}
+
 namespace {
 
 std::shared_ptr<const CharacterArchive> archive(const std::string& label, const std::vector<std::string>& files) {

@@ -70,6 +70,8 @@ public:
         // asked for), its animation-started entries start none, and what it emitted already lives on.
         bool in_view = true;
         float emitter_radius = -1.0f;
+        std::uint64_t incarnation = 0; // a different spawn can reuse both an id and a shared dressed mesh
+        bool hands_only = false; // the hidden local body in first person
     };
     // A bone's world matrix on an actor as drawn (false: not drawn).
     using BoneWorld = std::function<bool(std::uint32_t id, int bone, glm::mat4& world)>;
@@ -146,8 +148,11 @@ private:
         // spawn dressed again) has another serial (assets::MeshSerial), so its emitters start afresh.
         const assets::CharacterMesh* mesh = nullptr;
         std::uint64_t mesh_serial = 0;
+        std::uint64_t incarnation = 0;
+        // Persistent and standing effects by mesh entry. Camera changes can stop just the body's entries.
         std::vector<std::uint32_t> keys;
-        std::vector<std::uint32_t> cloud_keys;
+        bool hands_only = false;
+        bool standing = false;
         double elapsed = 0.0; // the attached item's own animation controller starts with this instance/mesh
         struct CloudPose {
             std::uint64_t ms = ~std::uint64_t{0};
@@ -158,7 +163,6 @@ private:
         float alpha = 1.0f;
         float emitter_radius = -1.0f;
         bool held = false; // Actor::in_view false this frame
-        std::vector<std::uint32_t> standing_keys; // the STND / IDLE entries', while it stands
         // The other animation-started entries, by entry: the time into their animation last frame (negative: not
         // playing), a start waiting for the entry's delay (seconds left, negative none) and the emitter running.
         struct Triggered {
@@ -186,10 +190,8 @@ private:
     bool scene_ = true;
     std::unordered_map<std::uint32_t, Live> live_;
     // update's scratch, kept so its memory is reused frame to frame: the emitters to stop in one pass each (by key,
-    // by actor in each system), the actors whose entries start afresh (their index, whether the mesh changed) and
-    // each actor's Live (nullptr: no emitters).
+    // by actor in each system) and each actor's Live (nullptr: no emitters).
     std::vector<std::uint32_t> stop_keys_, stop_actors_, stop_cloud_actors_;
-    std::vector<std::pair<std::size_t, bool>> restarts_;
     std::vector<Live*> lives_;
     std::uint32_t next_key_ = 1;
     PointWorld point_world_;

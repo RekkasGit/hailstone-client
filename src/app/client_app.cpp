@@ -1743,14 +1743,14 @@ void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, co
         };
         actor_glow_list_.clear();
         for (const auto& [id, spawn] : world.spawns) {
-            const auto* mesh = actors->drawn_mesh(id);
-            if (!mesh) continue;
-            if (!mesh->emitters.empty())
-                actor_emitter_list_.push_back({id, mesh, actors->drawn_standing(id), actors->drawn_alpha(id),
-                                               in_view(id), spawn.particle_radius});
-            if (!mesh->glows.empty())
-                actor_glow_list_.push_back({id, mesh, actors->drawn_standing(id), actors->drawn_alpha(id),
-                                            in_view(id)});
+            const auto* hands = actors->hand_pose(id);
+            const auto* mesh = hands ? hands->mesh : actors->drawn_mesh(id);
+            if (!mesh || (mesh->emitters.empty() && mesh->glows.empty())) continue;
+            ActorEmitters::Actor actor{id, mesh, hands ? actors->standing(*hands) : actors->drawn_standing(id),
+                                       hands ? 1.0f : actors->drawn_alpha(id), hands || in_view(id),
+                                       spawn.particle_radius, spawn.incarnation, hands != nullptr};
+            if (!mesh->emitters.empty()) actor_emitter_list_.push_back(actor);
+            if (!mesh->glows.empty()) actor_glow_list_.push_back(actor);
         }
 
         const WorldObjects* objects = in_game ? world_objects_.get() : nullptr;
@@ -1761,11 +1761,12 @@ void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, co
         ActorEmitters::BoneWorld bones = [actors, objects](std::uint32_t id, int bone, glm::mat4& w) {
             if (id & WorldObjects::kMissileActorBit) return objects && bone == 0 && objects->missile_transform(id, w);
             if (id & WorldObjects::kObjectActorBit) return objects && bone == 0 && objects->object_transform(id, w);
-            return actors->drawn_bone(id, bone, w);
+            return actors->effect_bone(id, bone, w);
         };
         if (in_game && conn_) update_level_effects(*conn_);
         actor_emitters_->update(dt, actor_emitter_list_, bones, eye,
                                 [actors](std::uint32_t id, std::string_view code, float& time) {
+                                    if (auto* hands = actors->hand_pose(id)) return actors->playing(*hands, code, time);
                                     return actors->drawn_playing(id, code, time);
                                 });
         actor_emitters_->simulate_async(dt, bones);
