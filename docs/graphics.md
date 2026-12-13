@@ -1912,7 +1912,9 @@ wide, capped at 0.05 of alpha so far minified textures leave no specks against t
   fixed-function alpha-to-coverage off, for the same reason: their shaders discard, the other half of what failed on
   the RX 9070 XT. No pipeline turns the fixed-function state on (`tests/depth_prepass_test.cpp`).
 - **Item previews** use a separate actor shader with the same mask, and store alpha 1 in the covered samples (no
-  squared coverage on resolve).
+  squared coverage on resolve). Switching or clearing a subject removes its mesh from the preview renderer
+  before the address can be reused. The GPU keeps the old buffers until submitted frames finish. Armor Dye
+  keeps the camera orbit when only the colours change.
 
 ## Modern lighting
 

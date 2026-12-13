@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include "app/item_preview_view.h"
@@ -81,6 +82,13 @@ struct PageTransport final : web::Transport {
 // Keep the driver for valid operations. Inject only descriptor allocation errors and inspect the type
 // submitted to the real driver, on the same thread that owns this test's window.
 struct DescriptorProbe {
+    static inline PFN_vkCmdDrawIndexed draw;
+    static inline std::uint32_t indices;
+    static VKAPI_ATTR void VKAPI_CALL count_draw(VkCommandBuffer cmd, std::uint32_t count, std::uint32_t instances,
+                                                std::uint32_t first, std::int32_t vertex, std::uint32_t base) {
+        indices += count * instances;
+        draw(cmd, count, instances, first, vertex, base);
+    }
     static inline PFN_vkAllocateDescriptorSets allocate;
     static inline PFN_vkDestroyDescriptorPool destroy;
     static inline PFN_vkUpdateDescriptorSets update;
@@ -114,12 +122,14 @@ struct DescriptorProbe {
         failure = VK_SUCCESS;
         fail_view = false;
         ui::init_imgui_textures(device);
+        draw = std::exchange(vkCmdDrawIndexed, &count_draw);
         make_view = std::exchange(vkCreateImageView, &create_view);
         allocate = std::exchange(vkAllocateDescriptorSets, &request);
         destroy = std::exchange(vkDestroyDescriptorPool, &drop);
         update = std::exchange(vkUpdateDescriptorSets, &write);
     }
     ~DescriptorProbe() {
+        vkCmdDrawIndexed = draw;
         vkCreateImageView = make_view;
         vkUpdateDescriptorSets = update;
         vkDestroyDescriptorPool = destroy;
@@ -205,11 +215,24 @@ TEST_CASE("Vulkan renderer: descriptor errors, interrupted pipeline creation and
         model->order = {0};
         model->bone_names = {"root"};
         model->clips[""].tracks = {{assets::BonePose{}}};
-        preview.set_subject(model, std::make_shared<assets::CharacterMesh>(), 1.0f, 0.0f, true);
+        // Reuse two addresses deterministically, as the allocator can when switching items. A new object
+        // at an old address must submit its own indices after either replacement or closing the preview.
+        auto slots = std::make_shared<std::array<std::optional<assets::CharacterMesh>, 2>>();
+        constexpr std::size_t order[] = {0, 1, 0, 0, 1};
         std::array<void*, render::VkContext::kFramesInFlight> ids{};
         DescriptorProbe::writes = 0;
         for (int i = 0; i < 5; ++i) {
             REQUIRE(window.poll_events());
+            if (i == 3) preview.clear_subject();
+            auto& mesh = (*slots)[order[i]].emplace();
+            const auto count = 3u * static_cast<std::uint32_t>(i + 1);
+            mesh.vertices.resize(3);
+            mesh.vertices[1].position.x = 1;
+            mesh.vertices[2].position.y = 1;
+            for (int j = 0; j <= i; ++j) mesh.indices.insert(mesh.indices.end(), {0, 1, 2});
+            mesh.parts.push_back({0, count, 0});
+            mesh.materials.emplace_back().frames.push_back("preview.bmp");
+            preview.set_subject(model, std::shared_ptr<const assets::CharacterMesh>(slots, &mesh), 1.0f, 0.0f, true);
             const auto slot = vk.next_frame_slot();
             void* id = preview.image(40 + i * 4, 60);
             REQUIRE(id != nullptr);
@@ -218,7 +241,9 @@ TEST_CASE("Vulkan renderer: descriptor errors, interrupted pipeline creation and
             auto frame = vk.begin_frame_commands();
             REQUIRE(frame);
             DescriptorProbe::fail_view = i == 4;
+            DescriptorProbe::indices = 0;
             preview.record(*frame);
+            CHECK(DescriptorProbe::indices == count);
             CHECK_FALSE(DescriptorProbe::fail_view);
             // Both slots resize once. A failed second resize keeps its previous view and descriptor.
             CHECK(DescriptorProbe::writes == std::min(i + 1, 4));
