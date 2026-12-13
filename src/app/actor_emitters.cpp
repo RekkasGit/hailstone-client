@@ -62,9 +62,9 @@ void ActorEmitters::set_texture_reader(render::ParticleRenderer::TextureReader r
     if (cloud_renderer_) cloud_renderer_->set_texture_reader(texture_reader_, texture_reader_any_thread_);
 }
 
-glm::vec3 ActorEmitters::texture_color(const std::string& name, bool cloud) const {
+std::optional<glm::vec3> ActorEmitters::texture_color(const std::string& name, bool cloud) const {
     const auto* renderer = cloud ? cloud_renderer_.get() : renderer_.get();
-    return renderer ? renderer->texture_color(name) : glm::vec3(1.0f);
+    return renderer ? renderer->texture_color(name) : std::nullopt;
 }
 
 glm::mat4 ActorEmitters::local_matrix(Live& live, const assets::MeshEmitter& me) {

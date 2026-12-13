@@ -182,7 +182,7 @@ float effect_light_score(const LightSource& light, const glm::vec3& camera) {
 }
 
 std::vector<LightSource> particle_lights(const ParticleSystem& particles,
-                                         const std::function<glm::vec3(const std::string& texture)>& texture_color,
+                                         const ParticleTextureColor& texture_color,
                                          std::size_t max, std::optional<glm::vec3> camera) {
     if (!max) return {};
     struct Glow {
@@ -211,31 +211,49 @@ std::vector<LightSource> particle_lights(const ParticleSystem& particles,
         glows[i].next = first;
         first = i + 1;
     };
+    // One lookup per used bitmap, including misses. EDD flipbooks share a single file and need no frame list.
+    std::vector<std::optional<glm::vec3>> frames;
     for (const Emitter& e : particles.emitters()) {
         if (e.particles.empty() || !particles.glows(e.definition)) continue;
         const auto& d = particles.definitions()[e.definition];
+        std::optional<glm::vec3> atlas;
+        frames.clear();
+        frames.resize(d.texture_frames.size());
         Glow g;
-        // Each particle by its opacity and size: a cloud of sparks lights less than a sheet of flame.
-        auto weight = [](const Particle& p) {
-            float size = std::sqrt(std::max(p.width * p.height, 0.0f)) * p.size_factor;
-            return p.color.a * std::clamp(size / 3.0f, 0.1f, 1.0f);
-        };
+        glm::vec3 origin(0.0f);
+        float distance2 = 0.0f;
         for (const Particle& p : e.particles) {
-            float w = weight(p);
-            g.position += p.position * w;
-            g.color += glm::vec3(p.color) * w;
+            if (p.hidden || !(p.color.a > 0.0f)) continue;
+            // Streaks use length and ramp_height for their extent. Mesh triangles supply their own corners.
+            // Only reject collapsed sprites, never ones that happen to be outside the camera's view.
+            if (d.billboard != kTriangleBillboard &&
+                (p.width == 0.0f || p.size_factor == 0.0f || p.ramp_height == 0.0f ||
+                 (d.billboard == 1 ? p.length == 0.0f : p.height == 0.0f || p.ramp_width == 0.0f)))
+                continue;
+            const auto frame = frames.empty() ? 0 : p.frame % frames.size();
+            auto& tint = frames.empty() ? atlas : frames[frame];
+            if (!tint) {
+                const auto& name = frames.empty() ? d.texture : d.texture_frames[frame];
+                tint = texture_color ? texture_color(name).value_or(glm::vec3(0.0f)) : glm::vec3(1.0f);
+            }
+            const glm::vec3 color = glm::vec3(p.color) * *tint;
+            if (color == glm::vec3(0.0f)) continue;
+            const float size = std::sqrt(std::max(p.width * p.height, 0.0f)) * p.size_factor;
+            const float w = p.color.a * std::clamp(size / 3.0f, 0.1f, 1.0f);
+            // Measure from the first contributor to keep the variance precise far from the zone origin.
+            // A single pass gives centre, spread and tint exactly the same set of particles.
+            if (g.weight == 0.0f) origin = p.position;
+            const glm::vec3 offset = p.position - origin;
+            g.position += offset * w;
+            distance2 += glm::dot(offset, offset) * w;
+            g.color += color * w;
             g.weight += w;
         }
         if (g.weight < 0.05f) continue;
         g.position /= g.weight;
         g.color /= g.weight;
-        float d2 = 0.0f;
-        for (const Particle& p : e.particles) {
-            glm::vec3 v = p.position - g.position;
-            d2 += glm::dot(v, v) * weight(p);
-        }
-        g.spread = std::sqrt(d2 / g.weight);
-        g.color *= texture_color ? texture_color(d.texture) : glm::vec3(1.0f);
+        g.spread = std::sqrt(std::max(distance2 / g.weight - glm::dot(g.position, g.position), 0.0f));
+        g.position += origin;
         if (heads.empty() && glows.size() == 24) {
             heads.resize(std::bit_ceil(particles.emitters().size() * 2));
             for (std::size_t i = 0; i < glows.size(); ++i) link(i);

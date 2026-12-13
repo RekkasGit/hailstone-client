@@ -85,13 +85,16 @@ bool particle_glows(const assets::EmitterDefinition& definition);
 // Brightness and reach near the camera, including sources outside the view that can light what is in it.
 float effect_light_score(const LightSource& light, const glm::vec3& camera);
 
-// The light the glowing spell effects give off: each glowing emitter's live particles as one light at their centre
-// (weighted by their opacity and size, sparks under 3 units counting less), coloured by their tint times `texture_color` (the emitter texture's own colour, from
-// the renderer; white when unknown), as bright as there are particles to see (full at 6 particles' weight), reaching
+// The renderer supplies the colour of each sprite, nullopt when unavailable. Without a callback use white.
+using ParticleTextureColor = std::function<std::optional<glm::vec3>(const std::string& texture)>;
+
+// Each glowing emitter's drawable particles as one light at their centre, including those outside the view.
+// Weighted by opacity and size (sparks under 3 units count less), coloured by their tint times the current sprite's
+// colour, as bright as there are particles to see (full at 6 particles' weight), reaching
 // 40 to 100 units as they spread. Emitters within 12 units of each other merge (an effect is several emitters). The
 // `max` strongest near the camera, or brightest when no camera is supplied.
 std::vector<LightSource> particle_lights(const ParticleSystem& particles,
-                                         const std::function<glm::vec3(const std::string& texture)>& texture_color,
+                                         const ParticleTextureColor& texture_color,
                                          std::size_t max, std::optional<glm::vec3> camera = std::nullopt);
 
 } // namespace hailstone::game

@@ -2066,7 +2066,12 @@ and baked strengths are zero. This leaves the zone's baked colour calculation an
 - **Position and weight:** one light per emitter at its particles' centre, weighted by opacity and size. Emitters
   within 12 units merge. When 24 groups have formed, a spatial index tracks their moving centres. The first
   group in reach still wins when several overlap.
-- **Colour:** their tint times the texture's average colour.
+- **Visibility:** hidden particles, fully faded or collapsed sprites and textures that have yet to upload or
+  failed to load contribute nothing to the centre, spread or light budget. Particles outside the view can
+  still light nearby surfaces.
+- **Colour:** each particle's tint times the texture's average colour, weighted with the same opacity and size
+  as its position. WLD animations use the current bitmap of each particle. EDD flipbooks share one atlas colour.
+  A black or fully transparent bitmap gives off no light.
 - **Strength and reach:** follows how much of the effect is alive; 40 to 100 units as the particles spread.
 - **Actor effects** use the same calculation, with up to four EDD lights and four WLD cloud lights before the shared
   scene budget is selected. They follow the posed model or item and obey `/dynamiclights`.
