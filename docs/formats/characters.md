@@ -496,8 +496,11 @@ Armour records keep all five words of RoF2's ArmorProperties:
 
 The wire's record is stored unchanged (ArmorProperties, +0x8c). A new-style model's texture is
 `<code>_<material>_<variation>_<part>`, overlaid with `A_<code>_<material>_<variation>_S<elite material>` when the third
-word is set. Spawns, wear changes, character selection, item previews, appearance cache keys and saves carry the
-complete record. Checked: RefreshEquipSlot @00594e50, PlayerClient_SetActorEquipmentSlot @0042e6f0,
+word is set. Spawns, wear changes, character selection, item previews and saves carry the complete record.
+Appearance cache keys omit the record for a held item the skeleton cannot attach or the model's
+attachment switches or current race suppress. A shield can use the left
+hand if its shield point is absent. An ordinary secondary item needs the left hand.
+Checked: RefreshEquipSlot @00594e50, PlayerClient_SetActorEquipmentSlot @0042e6f0,
 UpdateNewArmorSlot.
 
 #### Hero's forge filter bits

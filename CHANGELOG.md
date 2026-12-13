@@ -3,6 +3,8 @@
 ## Unreleased
 - Fixed a client reverting another window's settings when it saved twice in quick succession.
 - Fixed: dragons and some other creatures, such as the necromancer's Emissary of Thule pet, held a weapon the original never shows (the pet held two). Models that the game's `moddat.ini` marks as unable to hold items now show none, and neither do werewolves (an illusion's included), as in the original.
+- In first person, a newly equipped item's glow can start even while armor colors or the other hand keep changing.
+- NPCs with identical outfits now share a mesh when their different held items have no attachment point or are hidden by the model's attachment rules.
 - On a server with several pets, the pet window is calmer: it stays on its pet when the server sends another pet's buffs.
 - Previewing a campfire keeps the flames visible without lighting the room. Unchanged roofs reuse their weather cover as other objects load.
 - Missiles and placement previews keep their loading priority when they share a texture with an object that has left the scene.

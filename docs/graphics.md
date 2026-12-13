@@ -312,7 +312,9 @@ When equipment changes, each hand keeps its matching effects. The item number, h
 definition must still agree. A different helm or offhand can move these entries in the dressed mesh, so the
 particle systems update their attachment indices before the next simulation step. EDD clocks, WLD clouds
 and extension glows stay with the unchanged hand. While first person waits for a new appearance, it keeps
-effects only on items still in the same slots.
+effects only on items still in the same slots. Changes to the hidden body leave the hand request alone.
+When one hand changes while the other is still loading, the worker can finish the unchanged hand first.
+Returning to third person requests the current full outfit.
 
 `game::ParticleSystem::update` distributes particle work across the workers. Attachments and emission are processed
 in emitter order, so a seed draws the same particles however the work is split.
@@ -1240,7 +1242,9 @@ and distant actors still get models for geometry queries. After eight priority j
 gets a turn. The appearance worker and installation budget prioritize the player and target, then actors
 in the view or within reach of the sun's or point lights' shadows. The last view guides priority only.
 Spawns with the same model and effective look share one pending job and one installation, even when joining
-after preparation. An appearance change or despawn cancels only that spawn's interest.
+after preparation. An appearance change or despawn cancels only that spawn's interest. The renderer and
+character library drop unsupported hand slots from the visual key. The spawn keeps its equipment and
+the same holding animations.
 
 A replacement spawn with a reused id starts with fresh animation, appearance and motion history. A death on the
 same spawn still plays the fall even if its model changes.
