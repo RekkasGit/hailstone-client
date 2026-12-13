@@ -13,6 +13,7 @@
 #include <memory>
 #include <span>
 #include <stdexcept>
+#include <string_view>
 #include <system_error>
 #include <unordered_map>
 #include <utility>
@@ -383,6 +384,8 @@ ZoneRenderer::PreparedCounts ZoneRenderer::prepared_counts(const Prepared& p) {
     PreparedCounts counts{p.vertices.size(), p.indices.size(), p.instances.empty() ? 0 : p.instances.size() - 1,
                           p.triangles, p.draw_chunks, p.images.size(), p.pack_map_lookups, p.absent, p.undecodable,
                           p.out_of_slots};
+    for (std::size_t i = 1; i < p.images.size(); ++i)
+        if (p.images[i].use == TextureUse::Data) ++counts.data_textures;
     for (const auto& draw : p.draws) {
         if (draw.liquid == Liquid::Water) ++counts.water_draws;
         if (blended_ground(draw)) ++counts.blended_ground_draws;
@@ -1655,13 +1658,32 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         if (++prep.out_of_slots == 1)
             log::warn("zone texture {}: no free texture slots ({} used)", name, prep.images.size());
     };
+    // The same heightmap image can occur on hundreds of tiles under different names. Index the decoded level
+    // zero after border handling and pack overrides. Its bytes belong to the image's mip vector, which keeps
+    // its allocation when prep.images grows. Compare the rest of the image too before sharing a slot.
+    std::unordered_multimap<std::string_view, std::uint32_t> tile_slots;
+    auto tile_slot = [&](const assets::Image& image, TextureUse use, std::uint32_t next) {
+        if (image.mips.empty() || image.mips.front().empty()) return next;
+        const auto& pixels = image.mips.front();
+        const std::string_view level(reinterpret_cast<const char*>(pixels.data()), pixels.size());
+        const auto range = tile_slots.equal_range(level);
+        for (auto it = range.first; it != range.second; ++it) {
+            const auto& other = prep.images[it->second];
+            if (other.use == use && other.image.format == image.format && other.image.width == image.width &&
+                other.image.height == image.height && other.image.mips == image.mips) return it->second;
+        }
+        if (next < max_images) tile_slots.emplace(level, next);
+        return next;
+    };
     auto slot_for = [&](const std::string& name, bool masked, TextureUse use = TextureUse::Color,
-                        bool reads_alpha = false) -> std::uint32_t {
+                        bool reads_alpha = false, bool wave = false) -> std::uint32_t {
         if (name.empty()) return 0;
-        std::string key = name + (masked ? "#m" : "") + (use == TextureUse::Data ? "#d" : "") + (reads_alpha ? "#a" : "");
+        std::string key = name + (masked ? "#m" : "") + (use == TextureUse::Data ? "#d" : "") +
+                          (reads_alpha ? "#a" : "") + (wave ? "#w" : "");
         if (auto it = slots.find(key); it != slots.end()) return it->second;
         std::uint32_t slot = 0;
-        if (prep.images.size() >= max_images) {
+        const bool tile = name.starts_with("__terrain_") && zone.generated_files.contains(name);
+        if (prep.images.size() >= max_images && (!tile || generated_textures.contains(name))) {
             unavailable(name);
         } else if (auto g = generated_textures.find(name); g != generated_textures.end()) {
             slot = static_cast<std::uint32_t>(prep.images.size());
@@ -1673,8 +1695,19 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                 name, data, {.palette_index0_transparent = masked, .wld_bmp_rows = true, .reads_alpha = reads_alpha},
                 &error, zone.name, pack_maps ? &map_sources[name] : nullptr);
             if (image) {
-                slot = static_cast<std::uint32_t>(prep.images.size());
-                keep_image(std::move(*image), use);
+                // A single compressed normal needs expanding for the upload's linear UNORM blit.
+                if (wave && image->mips.size() == 1 && image->format != assets::PixelFormat::RGBA8)
+                    *image = assets::to_rgba8(*image);
+                const auto next = static_cast<std::uint32_t>(prep.images.size());
+                slot = tile ? tile_slot(*image, use, next) : next;
+                if (slot == next) {
+                    if (next < max_images) {
+                        keep_image(std::move(*image), use);
+                    } else {
+                        unavailable(name);
+                        slot = 0;
+                    }
+                }
             } else if (data) {
                 ++prep.undecodable;
                 log::warn("zone texture {}: decode failed ({})", name, error);
@@ -1743,11 +1776,22 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         d.static_prop = key.instanced != 0 && models[key.instanced - 1].static_prop;
         d.land_splat = key.land_splat;
         MaterialState st = material_state(look);
-        for (const auto& name : key.frames) d.frame_slots.push_back(slot_for(name, st.masked_texture, TextureUse::Color, !st.alpha_unused()));
+        d.mode = mode_of(look.eqg_shader);
         const auto& e = look.effect;
+        // RegionWater and RegionLavaH both scroll a normal. Keep authored mip chains intact.
+        const bool waves = d.mode == kWater && !e.textures.empty() && !e.textures.front().empty();
+        if (waves) d.extra_slots[0] = slot_for(e.textures.front(), false, TextureUse::Data, false, true);
+        for (const auto& name : key.frames) {
+            // A missing diffuse is represented by the normal's name. Reuse its actual slot so zone.frag
+            // never mistakes a second upload of the wave directions for a separate color texture.
+            const auto slot = waves && name == e.textures.front()
+                                  ? d.extra_slots[0]
+                                  : slot_for(name, st.masked_texture, TextureUse::Color, !st.alpha_unused());
+            d.frame_slots.push_back(waves && !slot ? d.extra_slots[0] : slot);
+        }
         for (std::size_t i = 0; i < e.textures.size() && i < d.extra_slots.size(); ++i) {
-            // Water's second texture is a cube. Only a noswap cube is used, via env_slot_for below.
-            if (i == 1 && mode_of(look.eqg_shader) == kWater) continue;
+            // The wave normal is already bound. Only a noswap cube is used, via env_slot_for below.
+            if (i < 2 && d.mode == kWater) continue;
             // Terrain blend weights are linear data. Color mip generation would brighten intermediate weights.
             if (i == 0 && look.eqg_shader == assets::EqgShader::TerrainTile) {
                 if (e.detail_scale.w >= 2.0f) d.extra_slots[i] = slot_for(e.textures[i], false, TextureUse::Data);
@@ -1755,7 +1799,6 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             }
             d.extra_slots[i] = slot_for(e.textures[i], false);
         }
-        d.mode = mode_of(look.eqg_shader);
         d.slide = e.slide;
         if (d.mode == kClassic) {
             // The surface maps of the opaque, Alpha and Chroma classes (the modern lighting's): the normal map in

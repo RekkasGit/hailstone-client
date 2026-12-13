@@ -1871,7 +1871,13 @@ the display clock, wrapped at 100 seconds.
 Zone surfaces with MPL coverage use the actor color rule on scaled base UVs, keeping diffuse alpha, normal maps
 and the depth pass independent. A missing map or full-bright inspection keeps the original diffuse. RegionTerrain
 and heightmap blends retain their own rules. Water uses the sky unless it has a dedicated noswap cube. Only that
-cube and the water normal need the zone's loose-file and WaterSwap fallback.
+cube and the water normal need the zone's loose-file and WaterSwap fallback. Water and RegionLavaH sample
+their wave normals as linear data. Authored mip levels stay intact. Without a separate diffuse texture the
+normal occupies one shared slot.
+
+Heightmap tiles with identical final images share a texture slot. The renderer checks after tile borders and
+texture pack overrides, comparing dimensions, format, use and every mip byte. Color and linear blend weights
+keep separate slots. A matching tile can reuse a slot even when the descriptor array is full.
 
 #### EQG surface maps: additive zone surfaces
 
