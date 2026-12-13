@@ -34,6 +34,7 @@ layout(set = 1, binding = 3) uniform sampler2DArray water_map;        // its dep
 layout(set = 1, binding = 4) uniform sampler2DArrayShadow point_map;  // the zone lights' cubes (render/point_shadows.h)
 
 #include "actor_surface.glsl"
+#include "light_grid.glsl"
 
 layout(location = 0) in vec2 v_uv;
 layout(location = 1) in vec3 v_world;
@@ -247,7 +248,9 @@ void main() {
         vec3 placed = probe_light(lighting.probe, lighting.sky.w, sky_share);
         vec3 light = hemisphere(sn, lighting.sky.rgb, lighting.ground.rgb) * (water_sky * sky_share) + placed +
                      lighting.light.rgb * ndl * water_sun + to_linear(lighting.special_ambient.rgb) + lighting.vision.rgb;
-        int count = int(lighting.params.y + 0.5);
+        bool grid = zone_lights.dims.x != 0u;
+        if (grid) light += local_lamps(v_world, n, sn, 0.4);
+        int count = int((grid ? lighting.params.z : lighting.params.y) + 0.5);
         vec3 carried_sum = vec3(0.0), carried_top = vec3(0.0);
         for (int i = 0; i < count; ++i) {
             vec3 c = point_light_modern(lighting.lights[i], v_world, sn, 0.4);

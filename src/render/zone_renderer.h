@@ -276,6 +276,8 @@ public:
     void set_scene_light(const game::SceneLight& light);
     // The modern mode's switch, daylight and dynamic lights (render/scene_lighting.h); classic: params.x 0.
     void set_lighting(const SceneLighting& lighting);
+    // Call before recording any world passes, including secondary buffers.
+    void share_light_grid(FrameInfo& frame);
     // Between frames, after a change to the game's named environmental fires.
     void refresh_light_grid(const assets::Zone& zone);
     // The smooth classic lighting (LightingMode::SmoothClassic, Hailstone's own): the classic region light per pixel
@@ -370,6 +372,7 @@ private:
     void create_underwater_pipeline(const std::filesystem::path& shader_dir);
     static void prepare_light_grid(Prepared& prep, const assets::Zone& zone, bool shadow_keys);
     void upload_scene(std::uint32_t frame_slot);
+    void update_light_grid(std::uint32_t frame_slot);
     // What draw and draw_depth share: the geometry and the sets bound, the frame's scene uploaded. Returns the time
     // in milliseconds.
     std::uint64_t begin_draw(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
@@ -399,7 +402,6 @@ private:
     std::uint64_t wind_frame_ = 0;
     std::array<Buffer, VkContext::kFramesInFlight> scene_buffers_{};
     std::array<void*, VkContext::kFramesInFlight> scene_mapped_{};
-    VkDescriptorSetLayout scene_layout_ = VK_NULL_HANDLE;
     std::array<VkDescriptorSet, VkContext::kFramesInFlight> scene_sets_{};
     std::vector<Draw> draws_;
     std::vector<const Draw*> water_draws_; // draws_ is fixed once the zone's geometry has been uploaded

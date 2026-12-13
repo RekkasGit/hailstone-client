@@ -510,6 +510,7 @@ int run_model_viewer(const ModelViewerOptions& opts) {
         if (opts.modern) {
             // The models and the zone in the modern lighting, with the sun's shadows.
             std::vector<game::LightSource> effect_lights;
+            if (zone_renderer) zone_renderer->share_light_grid(*f);
             auto add_actor_lights = [&](const game::ParticleSystem& sim, bool cloud) {
                 auto lights = game::particle_lights(sim, [&](const std::string& texture) {
                     return actor_emitters.texture_color(texture, cloud);

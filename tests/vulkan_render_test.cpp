@@ -22,6 +22,7 @@
 #include "platform/window.h"
 #include "render/sky_renderer.h"
 #include "render/target_ring_renderer.h"
+#include "render/zone_renderer.h"
 #include "scratch_dir.h"
 #include "ui/imgui_layer.h"
 #include "ui/lua/lua_host.h"
@@ -200,11 +201,24 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         render::SceneLighting lighting;
         lighting.shadow_view_proj[0] = glm::mat4(1.0f);
         assets::Zone zone;
+        zone.terrain.push_back(mesh);
+        zone.lights.push_back({{0, 0, 2}, {1, 1, 1}, 5});
+        render::ZoneRenderer lamps(vk, zone, shaders);
+        const auto empty_grid = vk.lamp_grid({});
+        REQUIRE(empty_grid != VK_NULL_HANDLE);
+        std::array<VkDescriptorSet, render::VkContext::kFramesInFlight> grids{};
         for (int pass = 0; pass < 3; ++pass) {
             core::set_workers(pass ? &workers : nullptr);
             zone.name = "test" + std::to_string(pass);
             objects->set_zone(&zone, nullptr);
             auto* renderer = objects->renderer();
+            if (pass == 1) {
+                lighting.params.x = 1.0f;
+                lighting.vision.w = 1.0f;
+                lighting.carried.z = render::kLampLightDistance;
+                zone.lights.front().radius = 10;
+                lamps.refresh_light_grid(zone);
+            }
             renderer->set_lighting(lighting);
             int reads = 0;
             const auto read = [&](std::string_view name) -> std::optional<std::vector<std::byte>> {
@@ -252,8 +266,17 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
             CHECK(instances[0].motion_key != instances[1].motion_key);
             for (unsigned i = 0; i < render::VkContext::kFramesInFlight; ++i) {
                 REQUIRE(window.poll_events());
-                const auto frame = vk.begin_frame_commands();
+                auto frame = vk.begin_frame_commands();
                 REQUIRE(frame);
+                CHECK(vk.lamp_grid(*frame) == empty_grid);
+                if (pass < 2) {
+                    lamps.share_light_grid(*frame);
+                    auto& set = grids[frame->frame_slot];
+                    if (pass == 0) set = vk.lamp_grid(*frame);
+                    CHECK(set == vk.lamp_grid(*frame));
+                    CHECK(set != empty_grid);
+                    CHECK(set != VK_NULL_HANDLE);
+                }
                 if (pass == 1 && i == 0) {
                     FailObjectSubmit failure;
                     CHECK_THROWS_AS(renderer->prepare(*frame, instances), std::runtime_error);

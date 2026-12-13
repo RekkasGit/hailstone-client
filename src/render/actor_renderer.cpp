@@ -1753,8 +1753,8 @@ void ActorRenderer::record(const FrameInfo& frame, const glm::mat4& view_proj, c
                 if (part_hidden(p, part_index)) continue;
                 if (!part_in_pass(pass, part.pass == Pass::Opaque, faded, part_faded(p, part_index))) continue;
                 if (!bound_set) {
-                    VkDescriptorSet sets[2] = {frame_set(frame), vk_.shadow_set()};
-                    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
+                    VkDescriptorSet sets[3] = {frame_set(frame), vk_.shadow_set(), vk_.lamp_grid(frame)};
+                    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 3, sets, 0, nullptr);
                     bound_set = true;
                 }
                 if (bound_pipeline != pass) {
@@ -1810,8 +1810,8 @@ void ActorRenderer::draw_silhouette(const FrameInfo& frame, const glm::mat4& vie
         const Prepared& p = prepared_[i];
         if (!p.gpu || std::find(ids.begin(), ids.end(), prepared_ids_[i]) == ids.end()) continue;
         if (!bound) {
-            VkDescriptorSet sets[2] = {frame_set(frame), vk_.shadow_set()};
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
+            VkDescriptorSet sets[3] = {frame_set(frame), vk_.shadow_set(), vk_.lamp_grid(frame)};
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 3, sets, 0, nullptr);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, silhouette_pipeline_);
             vkCmdSetCullMode(cmd, VK_CULL_MODE_BACK_BIT);
             bound = true;
@@ -2372,8 +2372,8 @@ void ActorRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
     VkDevice d = vk_.device();
     VkPushConstantRange pc{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PushConstants)};
     VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    VkDescriptorSetLayout set_layouts[2] = {set_layout_, vk_.shadow_set_layout()};
-    li.setLayoutCount = 2;
+    VkDescriptorSetLayout set_layouts[3] = {set_layout_, vk_.shadow_set_layout(), vk_.zone_scene_layout()};
+    li.setLayoutCount = 3;
     li.pSetLayouts = set_layouts;
     li.pushConstantRangeCount = 1;
     li.pPushConstantRanges = &pc;

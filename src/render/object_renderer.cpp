@@ -562,8 +562,8 @@ void ObjectRenderer::draw_prepared(const FrameInfo& frame, const glm::mat4& view
     pc.view_proj = view_proj;
     pc.fog_color = glm::vec4(view.fog_color, view.fog_density); // a: the exp2 fog's density
     pc.camera_pos = glm::vec4(camera_pos, brightness_);
-    VkDescriptorSet sets[2] = {frame_set(frame), vk_.shadow_set()};
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
+    VkDescriptorSet sets[3] = {frame_set(frame), vk_.shadow_set(), vk_.lamp_grid(frame)};
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 3, sets, 0, nullptr);
     for (int pass = 0; pass < 3; ++pass) {
         if (!object_pass_in_phase(pass, phase)) continue;
         bool bound = false;
@@ -701,8 +701,8 @@ void ObjectRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
     VkDevice d = vk_.device();
     VkPushConstantRange pcr{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PushConstants)};
     VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    VkDescriptorSetLayout set_layouts[2] = {set_layout_, vk_.shadow_set_layout()};
-    li.setLayoutCount = 2;
+    VkDescriptorSetLayout set_layouts[3] = {set_layout_, vk_.shadow_set_layout(), vk_.zone_scene_layout()};
+    li.setLayoutCount = 3;
     li.pSetLayouts = set_layouts;
     li.pushConstantRangeCount = 1;
     li.pPushConstantRanges = &pcr;

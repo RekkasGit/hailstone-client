@@ -1985,11 +1985,11 @@ Two sliders (Options; Hailstone's own, percent, 100 by default and as above) dar
   brightest of them plus this share of what the others add (`add_scene_light`, `carried_light_total` in
   `shaders/lighting.glsl`; characters, objects, plants and the zone). Lamps and spells still add. Particles, lit on
   the CPU (`ParticleLight`), add them all.
-- **Lamp Light Distance** (`display.lamp_light_distance`, 100 to 1500 units, 600): which of the zone's lamps light the
-  characters, objects and plants: those whose sphere comes within it of the camera, nearest first, after the dynamic
-  lights, up to `render::kMaxSceneLights` (128; it was 32, which a lit city or dungeon filled about 130 units round
-  the player, so people further off walked under lamps unlit). The zone's surfaces take every lamp from their light
-  grid at any distance.
+- **Lamp Light Distance** (`display.lamp_light_distance`, 100 to 1500 units, default 600) measures the distance
+  from the camera to each lamp's sphere. Characters and objects use the zone's light grid at the shaded pixel
+  within that range, with the same shadow keys as the terrain. They take only dynamic lights from the scene list
+  when the grid is present. Plants and views without a grid retain the 128-light scene list. The zone's own
+  surfaces take lamps from their grid at any distance.
 
 At 0 both, only the sun, the moon and the sky it lights, the lamps' pools, carried lights, spells and the lightning
 light the scene (infravision and ultravision have strengths of their own, below); a moonless night without a light
@@ -2977,7 +2977,7 @@ labels.
 | `display.carried_light` | 0 .. 300 | 100 | how bright carried lights are, the player's and every carrier's, percent (Carried Light); 0 none; modern only |
 | `display.carried_light_reach` | 25 .. 200 | 100 | how far carried lights reach, percent of their radius (Carried Light Reach); modern only |
 | `display.carried_light_stacking` | 0 .. 100 | 0 | where carried lights overlap, how much the others add to the brightest, percent (Carried Light Stacking); 0 the brightest alone, 100 they all add; modern only |
-| `display.lamp_light_distance` | 100 .. 1500 | 600 | how far from the camera (to the light's sphere) the zone's lamps are taken for characters, objects and plants, units (Lamp Light Distance); at most `render::kMaxSceneLights` (128) lights with the dynamic ones; the zone's own surfaces take every lamp; modern only |
+| `display.lamp_light_distance` | 100 .. 1500 | 600 | Lamp Light Distance in units from the camera to a light's sphere for characters, objects and plants. Modern terrain uses the grid at any distance. |
 | `display.baked_lamp_light` | 0 .. 300 | 100 | how strong the zone's lamps are, percent (Baked Lamp Light): the baked colour's lamps' part indoors and by night, and their real light on characters and in their pools; modern only |
 | `display.worker_threads` | -1, 0 .. 16 | -1 | frame's worker threads (Worker threads); -1 one fewer than hardware threads, at most 6; 0 none; start-up |
 | `display.particle_offscreen_hold` | 0, 1 | 1 | an actor out of view (or past 500 units in classic lighting) emits no particles of its own (Particles; a deliberate difference); 0 emits everywhere, as the original; start-up |

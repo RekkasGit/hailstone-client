@@ -902,6 +902,7 @@ render::SceneLighting ClientApp::scene_lighting(const game::SceneLight& scene, c
     render::SceneLighting out = render::make_scene_lighting(scene, lights, carried_count + dynamic.size(), lighting_mode_,
                                                             sky, carried_count,
                                                             static_cast<float>(carried_light_stacking_) / 100.0f);
+    out.carried.z = static_cast<float>(lamp_light_distance_);
     out.params.w = 0.04f; // the light characters and objects never fall below (readable in the dark), linear
     // Less of the fill light (display.ambient_light; Hailstone's own, the modern lighting only): the floor goes with the
     // special ambient (scaled where the frame computes the scene light), so at 0 what no light reaches is dark.
