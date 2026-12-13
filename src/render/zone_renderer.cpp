@@ -502,8 +502,11 @@ void ZoneRenderer::upload(Prepared& p) {
               p.indices.size() * sizeof(std::uint32_t) / (1024 * 1024), p.instances.size() - 1);
     draws_ = std::move(p.draws);
     water_draws_.clear();
-    for (const Draw& draw : draws_)
+    shadow_cutouts_.clear();
+    for (const Draw& draw : draws_) {
         if (draw.liquid == Liquid::Water) water_draws_.push_back(&draw);
+        if (draw.animated_cutout) shadow_cutouts_.push_back({draw.frame_delay_ms, draw.frame_slots.size()});
+    }
     opaque_blends_background_ = std::any_of(draws_.begin(), draws_.end(), blends_background);
     chunks_ = std::move(p.chunks);
     instance_origins_.clear();
@@ -1806,6 +1809,13 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         d.opacity = st.opacity;
         d.fog = st.fog;
         d.lit = st.lit;
+        if (d.pass == Pass::Opaque && !d.flame && !d.distant && !d.land_trees && d.alpha_ref > 0.0f &&
+            d.frame_delay_ms && d.frame_slots.size() > 1) {
+            const auto first = d.frame_slots.front();
+            d.animated_cutout = std::any_of(d.frame_slots.begin() + 1, d.frame_slots.end(), [&](auto slot) {
+                return slot != first && !same_shadow_alpha(prep.images[first].image, prep.images[slot].image);
+            });
+        }
         indices.insert(indices.end(), list.begin(), list.end());
         prep.draws.push_back(std::move(d));
     }
@@ -2445,9 +2455,9 @@ std::uint64_t ZoneRenderer::begin_draw(const FrameInfo& frame, const glm::mat4& 
 void ZoneRenderer::bind_draw(VkCommandBuffer cmd, const Draw& d, std::uint32_t flags, std::uint64_t time_ms) {
     vkCmdSetCullMode(cmd, d.two_sided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT);
     vkCmdSetFrontFace(cmd, d.front_ccw ? opposite(kEqFrontFace) : kEqFrontFace);
-    const std::size_t frame_index = texture_frame(time_ms, d.frame_delay_ms, d.frame_slots.size());
     PushConstants pc{};
-    pc.tex = {d.frame_slots[frame_index], d.extra_slots[0], d.extra_slots[1], d.extra_slots[2]};
+    pc.tex = {animated_texture_slot(d.frame_slots, 0, time_ms, d.frame_delay_ms),
+              d.extra_slots[0], d.extra_slots[1], d.extra_slots[2]};
     // The heightmap tiles bind their third detail map in slot 4.
     pc.tex2 = {d.extra_slots[3], d.mode, flags, d.maps};
     pc.params = glm::vec4(d.alpha_ref, d.opacity, d.param_z, static_cast<float>(relief_ ? d.height_slot : 0u));
@@ -2681,6 +2691,13 @@ bool ZoneRenderer::water_in_view(const glm::mat4& view_proj) const {
     return false;
 }
 
+bool ZoneRenderer::set_shadow_time(double time_seconds) {
+    const auto before = shadow_texture_ms_;
+    shadow_texture_ms_ = static_cast<std::uint64_t>(time_seconds * 1000.0);
+    return std::any_of(shadow_cutouts_.begin(), shadow_cutouts_.end(),
+                       [&](const auto& cutout) { return cutout.changed(before, shadow_texture_ms_); });
+}
+
 void ZoneRenderer::draw_shadow(const FrameInfo& frame, std::uint32_t cascade) {
     if (draws_.empty() || !shadow_pipeline_) return;
     VkCommandBuffer cmd = frame.cmd;
@@ -2725,7 +2742,7 @@ void ZoneRenderer::draw_shadow(const FrameInfo& frame, std::uint32_t cascade) {
             if (cascade == kCoverLayer && !casts_instanced_cover(d)) continue;
         }
         draw_chunks(cmd, d, Counted::Shadow, seen, [&] {
-            pc.tex.x = d.frame_slots[0];
+            pc.tex.x = animated_texture_slot(d.frame_slots, 0, shadow_texture_ms_, d.frame_delay_ms);
             pc.params = glm::vec4(d.alpha_ref, 1.0f, 0.0f, 0.0f);
             vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                                &pc);
@@ -2733,10 +2750,11 @@ void ZoneRenderer::draw_shadow(const FrameInfo& frame, std::uint32_t cascade) {
     }
 }
 
-void ZoneRenderer::point_reach(const glm::vec3& light, float radius, PointReach& out) const {
+void ZoneRenderer::point_reach(const glm::vec3& light, float radius, PointReach& out, bool cached) const {
     out.light = light;
     out.radius = radius;
     out.chunks.clear();
+    out.cutouts.clear();
     auto in_reach = [&](const glm::vec3& lo, const glm::vec3& hi) {
         glm::vec3 nearest = glm::clamp(light, lo, hi);
         return glm::dot(nearest - light, nearest - light) <= radius * radius;
@@ -2745,10 +2763,15 @@ void ZoneRenderer::point_reach(const glm::vec3& light, float radius, PointReach&
     // order.
     auto add = [&](const Draw& d) {
         if (d.chunk_count == 0 || !in_reach(d.box_min, d.box_max)) return;
+        bool track = cached && d.animated_cutout;
         for (std::uint32_t i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i) {
             const auto& c = chunks_[i];
-            if (in_reach(c.box_min, c.box_max))
-                out.chunks.push_back({i, point_shadow_faces(light, c.box_min, c.box_max)});
+            if (!in_reach(c.box_min, c.box_max)) continue;
+            out.chunks.push_back({i, point_shadow_faces(light, c.box_min, c.box_max)});
+            if (track && lod_shows(d, c, kPointShadowLod)) {
+                out.cutouts.push_back({d.frame_delay_ms, d.frame_slots.size()});
+                track = false;
+            }
         }
     };
     add(solid_);
@@ -2774,7 +2797,8 @@ void ZoneRenderer::draw_point_shadow(const FrameInfo& frame, const PointReach& r
         if (run_count == 0) return;
         if (!any_pushed || pushed != run_draw) {
             const bool solid = run_draw == std::numeric_limits<std::uint32_t>::max();
-            pc.tex.x = solid ? 0u : draws_[run_draw].frame_slots[0];
+            pc.tex.x = solid ? 0u : animated_texture_slot(draws_[run_draw].frame_slots, 0, shadow_texture_ms_,
+                                                         draws_[run_draw].frame_delay_ms);
             pc.params = glm::vec4(solid ? 0.0f : draws_[run_draw].alpha_ref, 1.0f, 0.0f, 0.0f);
             vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                                &pc);

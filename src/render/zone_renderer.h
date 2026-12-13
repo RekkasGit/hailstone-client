@@ -22,6 +22,7 @@
 #include "render/gpu.h"
 #include "render/horizon.h"
 #include "render/lod_bands.h"
+#include "render/point_shadows.h"
 #include "render/scene_lighting.h"
 #include "render/vk_context.h"
 
@@ -220,6 +221,9 @@ public:
     // (render/cover_map.h): the opaque geometry only; with kWaterLayer, the water map: the water surfaces only. Only
     // the chunks in the layer's view, from the same set_lighting (the cascade's matrix, the maps' square).
     void draw_shadow(const FrameInfo& frame, std::uint32_t cascade);
+    // Before the shadow passes, with the same time as draw(). True when a cutout changes the sun's casters.
+    bool set_shadow_time(double time_seconds);
+    std::uint64_t shadow_texture_ms() const { return shadow_texture_ms_; }
     // The solid geometry within `radius` of `light`, found once for the light's six faces (point_reach: the chunks in
     // its sphere, in drawing order); then into face `face` of its shadow cube (render/point_shadows.h) those on the
     // face's side of it, between VkContext::begin_point_shadow and end_point_shadow; the plants at rest.
@@ -230,8 +234,9 @@ public:
             std::uint32_t chunk, faces;
         };
         std::vector<Entry> chunks; // chunk index and its projected face mask
+        std::vector<ShadowCutout> cutouts; // the clocks a cached cube has to follow
     };
-    void point_reach(const glm::vec3& light, float radius, PointReach& out) const;
+    void point_reach(const glm::vec3& light, float radius, PointReach& out, bool cached = false) const;
     void draw_point_shadow(const FrameInfo& frame, const PointReach& reach, std::uint32_t face);
     // Whether the zone has water surfaces (the water map is worth drawing).
     bool has_water() const { return !water_draws_.empty(); }
@@ -305,6 +310,7 @@ private:
         std::uint32_t index_count = 0;
         std::vector<std::uint32_t> frame_slots; // texture slots; more than one = animated
         std::uint32_t frame_delay_ms = 0;
+        bool animated_cutout = false;
         std::array<std::uint32_t, 4> extra_slots{}; // the effect's other textures (shader slots 1..4)
         std::uint32_t mode = 0;                    // zone.frag's effect
         std::uint32_t maps = 0; // a texture pack's normal map slot | roughness map slot << 16 (kClassic; 0 = none)
@@ -401,6 +407,8 @@ private:
     std::array<void*, VkContext::kFramesInFlight> scene_mapped_{};
     VkDescriptorSetLayout scene_layout_ = VK_NULL_HANDLE;
     std::array<VkDescriptorSet, VkContext::kFramesInFlight> scene_sets_{};
+    std::uint64_t shadow_texture_ms_ = 0;
+    std::vector<ShadowCutout> shadow_cutouts_;
     std::vector<Draw> draws_;
     std::vector<const Draw*> water_draws_; // draws_ is fixed once the zone's geometry has been uploaded
     std::vector<const Draw*> draw_order_; // draw()'s order of draws, reused from call to call

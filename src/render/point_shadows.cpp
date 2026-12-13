@@ -5,6 +5,8 @@
 #include <numeric>
 
 #include "assets/model.h"
+#include "assets/texture.h"
+#include "render/material_state.h"
 #include "render/scene_lighting.h"
 
 namespace hailstone::render {
@@ -89,7 +91,45 @@ DynamicShadowSlots dynamic_shadow_slots(std::uint32_t slots) {
     return out;
 }
 
+bool same_shadow_alpha(const assets::Image& a, const assets::Image& b) {
+    // WLD animations can change just the paint. Their RGBA mip alpha is derived entirely from level zero.
+    // Keep compressed textures and authored mip chains conservative, without decoding them here.
+    if (a.format != assets::PixelFormat::RGBA8 || b.format != assets::PixelFormat::RGBA8 ||
+        a.width != b.width || a.height != b.height || a.mips.size() != 1 || b.mips.size() != 1 ||
+        a.mips.front().size() != b.mips.front().size()) return false;
+    for (std::size_t i = 3; i < a.mips.front().size(); i += 4)
+        if (a.mips.front()[i] != b.mips.front()[i]) return false;
+    return true;
+}
+
+bool ShadowCutout::changed(std::uint64_t before_ms, std::uint64_t now_ms) const {
+    return texture_frame(before_ms, delay_ms, frames) != texture_frame(now_ms, delay_ms, frames);
+}
+
+void PointShadows::mark_built(std::uint32_t slot, std::uint64_t texture_ms, std::span<const ShadowCutout> cutouts) {
+    auto& s = slots_[slot];
+    s.built = true;
+    s.texture_ms = texture_ms;
+    s.cutouts.assign(cutouts.begin(), cutouts.end());
+}
+
+std::optional<std::uint32_t> PointShadows::cutout_refresh(std::uint64_t texture_ms, std::size_t scheduled) {
+    if (scheduled >= kPointShadowBuildsPerFrame) return std::nullopt;
+    for (std::uint32_t i = 0; i < slot_count(); ++i) {
+        const auto slot = (refresh_from_ + i) % slot_count();
+        const auto& s = slots_[slot];
+        if (!s.built) continue;
+        for (const auto& cutout : s.cutouts) {
+            if (!cutout.changed(s.texture_ms, texture_ms)) continue;
+            refresh_from_ = slot + 1;
+            return slot;
+        }
+    }
+    return std::nullopt;
+}
+
 void PointShadows::resize(std::uint32_t slots) {
+    refresh_from_ = 0;
     keys_.clear();
     total_ = std::min(slots, kMaxPointShadows);
     DynamicShadowSlots dynamic = dynamic_shadow_slots(total_);
@@ -99,6 +139,7 @@ void PointShadows::resize(std::uint32_t slots) {
 }
 
 void PointShadows::reset() {
+    refresh_from_ = 0;
     keys_.clear();
     for (Slot& s : slots_) s = Slot{};
     for (DynamicSlot& s : dynamic_) s = DynamicSlot{};
