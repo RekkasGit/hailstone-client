@@ -1046,7 +1046,7 @@ Neither path changes own completion state.
 
 #### Chat: matching a typed line
 
-A typed line is matched against the 391-entry command table, less the commands this client leaves out: the four voice macro commands, /legendsofnorrath, /tcg and /mp3. 384 remain (`src/game/slash_commands.inc`, `tools/gen_slash_commands.py`).
+A typed line is matched against the 391-entry command table, less the commands this client leaves out: the four voice macro commands, /legendsofnorrath, /tcg, /mp3 and the plugin command /gems. 383 remain (`src/game/slash_commands.inc`, `tools/gen_slash_commands.py`).
 
 - Localised names are tried first, then built-in names. A typed word matches the first command (in table order) it is a case-insensitive prefix of: `/wh` = `/who`, `/g` = `/gsay`, `/s` = `/split`, `/lfg` = `/lfgroup` by its localised name.
 - GM-only entries never match for players.
