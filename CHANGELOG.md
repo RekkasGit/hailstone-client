@@ -64,6 +64,7 @@
 - Updated Lua add-ons start correctly when the new script has the same size and file timestamp as the previous version.
 - Delayed item clicks and transformation mold confirmations no longer act on replacement items. Canceled item requests and combines can be retried.
 - Fixed texture indexing in object, character, weather and shadow shaders, and a graphics error when resizing 3D previews.
+- Large zones such as Old Kithicor and North Ro load faster by reusing material lookups across triangles and skipping distant hills that lack a usable ground texture.
 - Changing zones reuses cloud resources and batches more object uploads. Point-light shadows and small previews use less GPU memory.
 - Window resizing keeps presentation resources alive until the display is done with them. A failed upscaler uses the current scene for that frame.
 - After two GPU resets in quick succession, Hailstone also reduces antialiasing and shadows for the session. Saved settings stay unchanged.

@@ -962,8 +962,12 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                     std::lower_bound(bands.begin(), bands.end(), part.lod_near) - bands.begin(), 255));
                 key.lod.levels = static_cast<std::uint8_t>(std::min<std::size_t>(bands.size(), 255));
             }
-            // Classic regions' plain materials: each triangle by the regions around it (classic_liquid_triangles).
+            // Only the liquid class can change within a part. Keep the map entries for a run of that class.
+            // Map insertions leave them valid, and appending in place keeps blended triangles in source order.
             const bool classify = region && liquid != nullptr;
+            const auto default_liquid = key.liquid;
+            std::vector<std::uint32_t>* batch = nullptr;
+            HorizonUse* land_use = nullptr;
             for (std::uint32_t i = 0; i + 2 < part.index_count; i += 3) {
                 std::uint32_t t[3];
                 bool valid = true;
@@ -972,18 +976,25 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                     valid &= t[k] < mesh.vertices.size();
                 }
                 if (!valid) continue;
-                MaterialKey tri_key = key;
+                auto kind = default_liquid;
                 if (classify) {
                     const std::size_t at = (part.first_index + i) / 3;
                     if (at < liquid->size() && (*liquid)[at]) {
-                        tri_key.liquid = (*liquid)[at];
+                        kind = (*liquid)[at];
                         ++liquid_triangles;
                     }
                 }
-                if (region && (tri_key.liquid != 0 || m.blend == assets::BlendMode::Opaque)) {
+                if (!batch || kind != key.liquid) {
+                    key.liquid = kind;
+                    batch = &out_by_material[key];
+                    looks.try_emplace(key, m);
+                    land_use = region && (kind != 0 || m.blend == assets::BlendMode::Opaque)
+                                   ? &horizon_uses[key] : nullptr;
+                }
+                if (land_use) {
                     const GpuVertex &va = vertices[base + t[0]], &vb = vertices[base + t[1]], &vc = vertices[base + t[2]];
-                    horizon_triangles.push_back({va.position, vb.position, vc.position, tri_key.liquid != 0});
-                    HorizonUse& use = horizon_uses[tri_key];
+                    horizon_triangles.push_back({va.position, vb.position, vc.position, kind != 0});
+                    HorizonUse& use = *land_use;
                     const glm::vec3 n = glm::cross(vb.position - va.position, vc.position - va.position);
                     const float twice = glm::length(n);
                     const glm::vec2 mid = (glm::vec2(va.position) + glm::vec2(vb.position) + glm::vec2(vc.position)) / 3.0f;
@@ -996,7 +1007,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                         const glm::vec2 du = vb.uv - va.uv, dv = vc.uv - va.uv;
                         use.uv_area += 0.5f * std::abs(du.x * dv.y - du.y * dv.x);
                         use.area += 0.5f * twice;
-                        if (tri_key.liquid != 0) {
+                        if (kind != 0) {
                             ++use.liquid;
                             use.up += n.z > 0.0f ? 0.5f * twice : -0.5f * twice;
                             if (use.colors.size() < 4096)
@@ -1012,9 +1023,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                         }
                     }
                 }
-                auto& tris_out = out_by_material[tri_key];
-                looks.try_emplace(tri_key, m);
-                for (std::uint32_t k : t) tris_out.push_back(base + k);
+                for (std::uint32_t k : t) batch->push_back(base + k);
             }
         }
         if (region && options.details) append_details(mesh, base);
@@ -1559,7 +1568,11 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         prep.horizon = horizon_land(horizon_triangles, horizon_seed(zone.name));
         // A zone floating in the sky has open sky under it: no land round it (and so no fog past its edge).
         if (horizon_open_below(zone.name)) prep.horizon.valid = false;
-        HorizonField field = horizon_field(horizon_triangles, prep.horizon);
+        // Heightmap tiles can give a valid extent without any plain material for the distant ground.
+        // Keep the measurement, but build and cache hills only when the renderer can draw them.
+        const LandPick pick = pick_land();
+        HorizonField field = pick.ground ? horizon_field(horizon_triangles, prep.horizon) : HorizonField{};
+        HorizonMesh land;
         // Its hills worn (render::horizon_terrain): read back from the cache when worn from the same ground before.
         if (field.valid()) {
             const auto started = std::chrono::steady_clock::now();
@@ -1582,9 +1595,8 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                       cached ? "from the cache" : "worn",
                       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
             if (terrain->valid()) field.terrain = std::make_shared<const HorizonTerrain>(std::move(*terrain));
+            land = horizon_mesh(field);
         }
-        const HorizonMesh land = horizon_mesh(field);
-        const LandPick pick = pick_land();
         std::size_t land_triangles = 0;
         if (pick.ground && !land.empty()) {
             const std::uint32_t land_color = median_color(horizon_uses.at(*pick.ground).colors);
