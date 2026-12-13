@@ -858,7 +858,7 @@ if(CMAKE_C_COMPILER_ID STREQUAL "MSVC" AND CMAKE_CXX_COMPILER_ID STREQUAL "MSVC"
   get_filename_component(hailstone_lua_librarian "${CMAKE_AR}" NAME_WE)
   string(TOLOWER "${hailstone_lua_linker}" hailstone_lua_linker)
   string(TOLOWER "${hailstone_lua_librarian}" hailstone_lua_librarian)
-  if(hailstone_lua_linker STREQUAL "link" AND hailstone_lua_librarian STREQUAL "lib")
+  if(hailstone_lua_linker STREQUAL "link" AND hailstone_lua_librarian MATCHES "^(lib|msvc_lib)$")
     # Optimize the interpreter and instruction-count checks together in production builds.
     set_property(SOURCE third_party/lua/lvm.c third_party/lua/ldebug.c APPEND PROPERTY
       COMPILE_OPTIONS "$<$<CONFIG:Release>:/GL>")
