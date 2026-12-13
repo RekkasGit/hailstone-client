@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Previewing a campfire keeps the flames visible without lighting the room. Unchanged roofs reuse their weather cover as other objects load.
 - Missiles and placement previews keep their loading priority when they share a texture with an object that has left the scene.
 
 ## 0.7.7-beta (2026-12-13)

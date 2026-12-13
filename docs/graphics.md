@@ -1336,7 +1336,9 @@ Their layers keep their depths between frames, so each map is redrawn only when 
 
 Plants with swaying solid parts in its box force a redraw every frame.
 Only solid parts of doors and objects count towards rain cover. Cutouts still cast shadows. Moving a
-housing preview leaves the cover map and the lights' shadow cubes unchanged.
+housing preview leaves the cover map and the lights' shadow cubes unchanged. Its flame is visible but
+only placed fires contribute lamps. The cover map tracks solid models and their transforms independent
+of submission order or additions to the model catalog.
 
 #### Culling: kept sun cascades
 
