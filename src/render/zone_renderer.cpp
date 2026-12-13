@@ -164,6 +164,20 @@ bool share_static_prop(const std::string& actor, const assets::Mesh& mesh,
     return true;
 }
 
+// The generator keeps the tile for flora and for packs. A replacement ColorMap can supply coverage of its
+// own, including a keyed variant or authored mips, so only skip the original at render preparation.
+bool empty_tile_overlay(const assets::Zone& zone, const assets::Material& m) {
+    if (m.eqg_shader != assets::EqgShader::TerrainTile || !m.effect.overlay || !m.effect.empty_overlay ||
+        m.frames.size() != 1) return false;
+    const auto& name = m.frames.front();
+    const auto file = zone.generated_files.find(name);
+    if (file == zone.generated_files.end()) return false;
+    const auto& pack = assets::texture_overrides();
+    if (pack.size() == 0) return true;
+    const auto hash = pack.has_hashed() ? assets::texture_content_hash(file->second) : 0;
+    return !pack.find(name, zone.name, hash, ".k") && !pack.find(name, zone.name, hash);
+}
+
 // Each vertex's tangent over the triangles of every list (assets/mesh_tangents.h).
 template <class Indices>
 void set_tangents(std::span<GpuVertex> vertices, const Indices& indices) {
@@ -892,6 +906,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             const auto& m = mesh.materials[part.material];
             if (m.blend == assets::BlendMode::Invisible || m.frames.empty()) continue;
             if (!material_state(m).draw) continue; // no render effect: the original draws nothing
+            if (region && empty_tile_overlay(zone, m)) continue;
             MaterialKey key{m.frames, m.frame_delay_ms, m.blend, m.two_sided, mesh.front_ccw, m.eqg_shader,
                             region && options.multipass_lighting && has_mpl_triple(mesh, m),
                             mode_of(m.eqg_shader) == kWater ? assets::eqg::water_material_key(m.effect) : effect_key(m.effect)};

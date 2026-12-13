@@ -34,6 +34,7 @@
 - Background windows follow low frame limits more closely. Weather and character animations keep up between draws. The performance window counts submitted frames and accepted images separately, including when frame generation is on.
 - Your character, your target and nearby actors load ahead of distant models. When a new spawn reuses an id, it starts with its own appearance, animation and motion.
 - Fixed: M2 models, skins and animations of exactly two 16 KiB sectors in a later client's archives (Mists of Pandaria's `model.MPQ`) no longer fail with "zlib data did not inflate to its declared size". Those archives write each file's sector table one word longer than it needs, which made the reader take a smaller sector size for them.
+- Transparent terrain layers no longer weaken temporal smoothing where the ground shows through. The renderer skips completely clear layers.
 - Glass and glows on world objects stay visible in front of characters and grass. Roofs keep puddles out as the ground dries.
 - Shadows from animated scenery such as the gears in Ak’Anon now follow the texture animation.
 - The client skips redundant texture reads during zone loading and reports missing files and texture limits separately. Dranik's Catacombs A can show 21 banners whose model names differ in the archive.

@@ -20,6 +20,7 @@
 #include "assets/eqg.h"
 #include "assets/eqg_character.h"
 #include "assets/pfs.h"
+#include "assets/texture.h"
 #include "assets/zone.h"
 #include "core/byte_io.h"
 #include "core/game_dir.h"
@@ -743,13 +744,25 @@ TEST_CASE("heightmap zones load: feerrott2 (feerrott.zon) and oldcommons (common
     CHECK(f.placements.size() == 10901); // OpenEQ's count for the same archive
     REQUIRE_FALSE(f.terrain.empty());
     CHECK(f.generated_files.size() >= f.terrain[0].materials.size());
+    bool found_empty = false;
     for (const auto& m : f.terrain[0].materials) {
         REQUIRE(m.eqg_shader == EqgShader::TerrainTile);
         REQUIRE(m.effect.textures.size() == 4);
         const bool blended = m.effect.detail_scale.w >= 2.0f;
         CHECK(m.effect.textures[0].empty() == !blended);
         CHECK(f.generated_files.contains(m.name + "_m.dds") == blended);
+        if (m.effect.overlay) {
+            const auto image = decode_texture(f.generated_files.at(m.frames.front()));
+            REQUIRE(image);
+            REQUIRE(image->format == PixelFormat::RGBA8);
+            bool empty = true;
+            const auto& pixels = image->mips.front();
+            for (std::size_t i = 3; i < pixels.size(); i += 4) empty &= pixels[i] == std::byte{0};
+            CHECK(m.effect.empty_overlay == empty);
+            found_empty |= empty;
+        } else CHECK_FALSE(m.effect.empty_overlay);
     }
+    CHECK(found_empty);
     CHECK(f.read_file(f.terrain[0].materials[0].frames[0]).has_value());
     auto o = load_zone(game, "oldcommons");
     CHECK_FALSE(o.terrain.empty());

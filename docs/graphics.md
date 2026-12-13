@@ -374,6 +374,10 @@ and the isometric silhouette. The value is the larger of alpha and brightness, a
 third of that, or its waves would keep no history. The resolve keeps that much less history. The sky and the spawns'
 stand-in boxes write neither.
 
+Heightmap terrain overlays contribute brightness in proportion to their coverage. Clear parts of a tile therefore
+leave temporal history alone. When the generated tile has no visible texels, zone preparation skips its draw and
+textures unless the active pack overrides its colour map. The underlying terrain and flora stay in the zone.
+
 Under FSR 1 the same shaders run with the colour alone; the validation layer's one-time warning that locations 1 and 2
 are not drawn into is harmless.
 
