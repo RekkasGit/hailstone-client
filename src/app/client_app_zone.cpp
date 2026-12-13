@@ -473,6 +473,7 @@ void ClientApp::unload_zone(bool gpu_reload) {
     switch_particles_.reset();
     zone_fires_.clear();
     zone_mesh_fires_.clear();
+    moving_fires_.clear();
     frame_fires_.clear();
     frame_fire_list_ = {};
     sky_renderer_.reset();
@@ -819,6 +820,7 @@ namespace {
 constexpr std::size_t kSpellLights = 8; // of render::kMaxSceneLights
 constexpr std::size_t kBoltLights = 6;
 constexpr std::size_t kActorLights = 4; // each of the EDD and WLD actor effects
+constexpr std::size_t kMovingFireLights = 8; // door and ground fires draw on the dynamic scene budget
 } // namespace
 
 render::SceneLighting ClientApp::scene_lighting(const game::SceneLight& scene, const render::Daylight& sky,
@@ -829,6 +831,15 @@ render::SceneLighting ClientApp::scene_lighting(const game::SceneLight& scene, c
     std::vector<game::LightSource> lights;
     std::size_t carried_count = 0;
     if (lighting_mode_ == render::LightingMode::Modern) {
+        // Mesh fires burn even with environment sprites off. They follow Baked Lamp Light, but move
+        // each frame and therefore use the same dynamic slots as effects, outside the carried prefix.
+        if (dynamic_lights_ && zone_ && !moving_fires_.empty() && sky.lamp_light > 0.0f) {
+            for (const auto& l : assets::moving_fire_lights(moving_fires_, zone_->lights, camera_.position,
+                                                           static_cast<float>(lamp_light_distance_), kMovingFireLights)) {
+                dynamic.push_back({l.position, l.color * sky.lamp_light, l.radius});
+                if (moving) moving->spells.push_back(dynamic.back());
+            }
+        }
         // The carried lights, the player's at about chest height. The player's light comes from its own inventory,
         // every other carrier's from its spawn record and SpawnAppearance 5 (game::carrier_light_value says why).
         // A spawn the viewer cannot see (this frame's market_hidden_ set) carries none. Without dynamic

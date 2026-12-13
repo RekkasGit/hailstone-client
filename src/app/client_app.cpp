@@ -875,6 +875,13 @@ int ClientApp::run() {
                 update_scene_particles(dt, in_game, pre_game, unshaken_camera);
                 lap.mark("attached particles step");
 
+                // Use this frame's door and ground-object transforms for both illumination and drawing.
+                if (world_objects_) world_objects_->prepare(*f);
+                lap.mark("objects prepare");
+                render::ObjectRenderer* objects = world_objects_ ? world_objects_->renderer() : nullptr;
+                moving_fires_.clear();
+                if (modern && objects) objects->prepared_fires(moving_fires_);
+
                 // Modern or classic (/lighting, display.lighting): the same scene light for every renderer.
                 render::DynamicShadowLights moving_lights;
                 render::SceneLighting lighting = scene_lighting(scene_light, sky, &moving_lights);
@@ -968,11 +975,6 @@ int ClientApp::run() {
                         zone_fog = fog;
                     }
                 }
-                // The doors and ground objects as they stand this frame (WorldObjects::update ran), so they can
-                // cast shadows: a door swinging in a light's reach keeps its slot live (render/point_shadow_pass.h).
-                if (world_objects_) world_objects_->prepare(*f);
-                lap.mark("objects prepare");
-                render::ObjectRenderer* objects = world_objects_ ? world_objects_->renderer() : nullptr;
                 // The flames: the zone's, then the doors' and objects' as they stand (the modern lighting's own).
                 if (zone_renderer_) zone_renderer_->set_hide_flames(modern);
                 if (objects) objects->set_hide_flames(modern);
@@ -981,8 +983,6 @@ int ClientApp::run() {
                     // The zone's list as it is, copied only when the doors and objects add theirs.
                     const auto& zone_list = environment_particle_density_ > 0.0f ? zone_fires_ : zone_mesh_fires_;
                     frame_fire_list_ = zone_list;
-                    moving_fires_.clear();
-                    if (objects) objects->prepared_fires(moving_fires_);
                     if (!moving_fires_.empty()) {
                         frame_fires_.assign(zone_list.begin(), zone_list.end());
                         for (const auto& fire : moving_fires_) render::add_fire_sources(fire, frame_fires_);
