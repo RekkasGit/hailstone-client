@@ -278,6 +278,12 @@ particle lights use the same emission clocks and hand positions. Market-hidden o
 a remote view actor do not get this pose. Reusing a spawn id starts fresh actor effects even when both spawns
 share one dressed mesh.
 
+When equipment changes, each hand keeps its matching effects. The item number, hand, attachment and effect
+definition must still agree. A different helm or offhand can move these entries in the dressed mesh, so the
+particle systems update their attachment indices before the next simulation step. EDD clocks, WLD clouds
+and extension glows stay with the unchanged hand. While first person waits for a new appearance, it keeps
+effects only on items still in the same slots.
+
 `game::ParticleSystem::update` distributes particle work across the workers. Attachments and emission are processed
 in emitter order, so a seed draws the same particles however the work is split.
 

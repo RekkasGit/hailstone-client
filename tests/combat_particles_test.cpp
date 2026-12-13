@@ -1115,11 +1115,11 @@ TEST_CASE("First-person hand emitters keep their clocks, body emitters stop and 
     entry.bone = 0;
     entry.emitter.emitter = 1;
     mesh.emitters.push_back(entry); // body
-    entry.held_item = true;
+    entry.held_item = 41;
     mesh.emitters.push_back(entry); // hand EDD
     entry.cloud = std::make_shared<assets::EmitterDefinition>(d);
     mesh.emitters.push_back(entry); // hand WLD
-    entry.held_item = false;
+    entry.held_item = 0;
     mesh.emitters.push_back(entry); // body WLD
     app::ActorEmitters system({assets::EmitterDefinition{}, d});
     app::ActorEmitters::Actor actor{7, &mesh};
@@ -1151,11 +1151,33 @@ TEST_CASE("First-person hand emitters keep their clocks, body emitters stop and 
         REQUIRE(wld.size() == 2);
     }
     actor.hands_only = true;
+    // Removing a body entry shifts both hand attachments. Neither the clocks nor the attachment lookup
+    // should follow the old index. No body effects are allowed back while the camera stays in first person.
+    auto redressed = mesh;
+    redressed.emitters.erase(redressed.emitters.begin());
+    actor.mesh = &redressed;
+    step();
+    REQUIRE(edd.size() == 1);
+    REQUIRE(wld.size() == 1);
+    CHECK(edd[0].key == hand);
+    CHECK(wld[0].key == cloud);
+    CHECK(edd[0].point == 0);
+    CHECK(wld[0].point == 1);
+    // The same EDD on a different item must restart. The cloud on the still-equipped hand survives.
+    auto swapped = redressed;
+    swapped.emitters[0].held_item = 42;
+    actor.mesh = &swapped;
+    step();
+    REQUIRE(edd.size() == 1);
+    REQUIRE(wld.size() == 1);
+    const auto replaced = edd[0].key;
+    CHECK_FALSE(replaced == hand);
+    CHECK(wld[0].key == cloud);
     ++actor.incarnation;
     step();
     REQUIRE(edd.size() == 1);
     REQUIRE(wld.size() == 1);
-    CHECK_FALSE(edd[0].key == hand);
+    CHECK_FALSE(edd[0].key == replaced);
     CHECK_FALSE(wld[0].key == cloud);
     CHECK(edd[0].age == doctest::Approx(age));
     system.update(0.01f, {}, {}, {});

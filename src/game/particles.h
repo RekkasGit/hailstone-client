@@ -32,6 +32,7 @@
 #include <random>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -301,6 +302,8 @@ public:
     void stop_actor(std::uint32_t actor);
     // stop and stop_actor for many at once, in one pass over the emitters: `keys` / `actors` sorted ascending.
     void stop_keys(std::span<const std::uint32_t> keys);
+    // A redress can move a surviving hand entry to another index in the dressed mesh.
+    void rebind_points(const std::unordered_map<std::uint32_t, std::int32_t>& points);
     void stop_actors(std::span<const std::uint32_t> actors);
     // Each attached emitter's Emitter::held, from its actor (`held(actor)`); the others are never held.
     void set_held(const std::function<bool(std::uint32_t actor)>& held);
