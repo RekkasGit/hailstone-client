@@ -291,8 +291,13 @@ struct SkinnedVertex {
 struct ObjectAnimation;
 
 struct MeshEmitter {
+    MeshEmitter() = default;
+    MeshEmitter(int at, const glm::mat4& transform, const ModelEmitter& entry, std::string code,
+                std::shared_ptr<const EmitterDefinition> definition = {})
+        : bone(at), local(transform), emitter(entry), model_code(std::move(code)), cloud(std::move(definition)) {}
     int bone = -1;
     glm::mat4 local{1.0f};
+    std::uint32_t held_item = 0; // IT number on the hand bone, zero for the body and helm
     ModelEmitter emitter;
     std::string model_code; // the point-owning model's moddat.ini PESFactor
     // A classic skeleton's 0x34 cloud, converted through wld_particles. Shared by the model and its dressed meshes;
@@ -302,7 +307,8 @@ struct MeshEmitter {
     // in `local`; named character clips are not selected for an attached item.
     std::shared_ptr<const ObjectAnimation> cloud_animation{};
     std::uint32_t cloud_animation_node = 0;
-    bool held_item = false; // primary or secondary hand, kept when first person hides the body
+    bool secondary = false;
+    bool operator==(const MeshEmitter&) const = default;
 };
 
 // How an EQ item sits at one of a model's hand points (an M2 creature's: a [race n] block's grip keys,
@@ -346,6 +352,7 @@ struct LiveBone {
 struct MeshGlow {
     int bone = -1;
     glm::mat4 local{1.0f};
+    std::uint32_t held_item = 0; // different items can use the same glow on the same hand
     std::string model;
     float scale = 1.0f;
     bool own = false; // the item's own model's particles and ribbons (ItemGlow::own)
@@ -354,7 +361,8 @@ struct MeshGlow {
     // of (AnimationClip::source_sequence); `scale` is the conversion's, M2 units to the model's. `bone` and `local`
     // are unused (game::EffectRun::set_spawn_pose).
     bool spawn_bones = false;
-    bool held_item = false;
+    bool secondary = false;
+    bool operator==(const MeshGlow&) const = default;
 };
 
 // A number no other mesh or model made in this run has, so a mesh freed and another made at its address are told

@@ -62,9 +62,32 @@ TEST_CASE("Both hands mark their own model effects for first person" * doctest::
     look.material[game::kSlotSecondary] = 10738;
     auto mesh = lib->dress(*model, look);
     REQUIRE(mesh);
-    for (auto code : {"IT10735", "IT10738"})
-        CHECK(std::any_of(mesh->emitters.begin(), mesh->emitters.end(),
-                          [&](const MeshEmitter& e) { return e.held_item && e.model_code == code; }));
+    for (bool secondary : {false, true}) {
+        const auto item = secondary ? 10738u : 10735u;
+        CHECK(std::any_of(mesh->emitters.begin(), mesh->emitters.end(), [&](const MeshEmitter& e) {
+            return e.held_item == item && e.secondary == secondary && e.model_code == "IT" + std::to_string(item);
+        }));
+    }
+}
+
+TEST_CASE("A pending first-person swap keeps only effects on unchanged hands") {
+    CharacterMesh mesh;
+    for (bool secondary : {false, true}) {
+        auto& e = mesh.emitters.emplace_back();
+        auto& g = mesh.glows.emplace_back();
+        e.secondary = g.secondary = secondary;
+        e.held_item = g.held_item = 41;
+    }
+    mesh.glows.emplace_back(); // body
+    mesh.emitters.emplace_back();
+    game::Appearance look;
+    look.material[game::kSlotPrimary] = 42;
+    look.material[game::kSlotSecondary] = 41;
+    const auto kept = render::ActorRenderer::pending_hand_effects(mesh, look);
+    REQUIRE(kept.emitters.size() == 1);
+    REQUIRE(kept.glows.size() == 1);
+    CHECK(kept.emitters[0].secondary);
+    CHECK(kept.glows[0].secondary);
 }
 
 namespace {

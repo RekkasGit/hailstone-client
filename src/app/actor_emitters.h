@@ -33,13 +33,13 @@
 
 #include <glm/glm.hpp>
 
+#include "assets/character.h"
 #include "core/worker_pool.h"
 #include "game/particles.h"
 #include "game/spawn_heights.h"
 #include "render/particle_renderer.h"
 
 namespace hailstone { class GameDir; }
-namespace hailstone::assets { struct CharacterMesh; struct MeshEmitter; }
 namespace hailstone::assets { struct ObjectAnimation; }
 
 namespace hailstone::app {
@@ -144,17 +144,22 @@ private:
     static constexpr std::int32_t kEffectPointBase = 0x1000;
 
     struct Live {
-        // The mesh from the last update, and which one it is: a mesh freed and another dressed at its address (the
-        // spawn dressed again) has another serial (assets::MeshSerial), so its emitters start afresh.
+        // The previous mesh may already have been released when a new one arrives at the same address.
         const assets::CharacterMesh* mesh = nullptr;
         std::uint64_t mesh_serial = 0;
         std::uint64_t incarnation = 0;
         // Persistent and standing effects by mesh entry. Camera changes can stop just the body's entries.
         std::vector<std::uint32_t> keys;
+        struct Hand {
+            std::size_t index;
+            assets::MeshEmitter source;
+        };
+        std::vector<Hand> hands;
         bool hands_only = false;
         bool standing = false;
-        double elapsed = 0.0; // the attached item's own animation controller starts with this instance/mesh
+        double elapsed = 0.0;
         struct CloudPose {
+            double start = 0.0;
             std::uint64_t ms = ~std::uint64_t{0};
             std::vector<glm::mat4> motion;
         };
@@ -192,7 +197,9 @@ private:
     // update's scratch, kept so its memory is reused frame to frame: the emitters to stop in one pass each (by key,
     // by actor in each system) and each actor's Live (nullptr: no emitters).
     std::vector<std::uint32_t> stop_keys_, stop_actors_, stop_cloud_actors_;
+    void replace_mesh(Live& live, const Actor& actor, bool reset_edd);
     std::vector<Live*> lives_;
+    std::unordered_map<std::uint32_t, std::int32_t> rebound_;
     std::uint32_t next_key_ = 1;
     PointWorld point_world_;
     FloorFn floor_;

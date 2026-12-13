@@ -1886,6 +1886,19 @@ void ActorRenderer::prepare_spawns(const FrameInfo& frame, const glm::vec3& came
     pose_spawns(frame, upload, defer_lighting);
 }
 
+assets::CharacterMesh ActorRenderer::pending_hand_effects(const assets::CharacterMesh& old, const game::Appearance& look) {
+    assets::CharacterMesh result;
+    const auto keep = [&](const auto& entry) {
+        const auto slot = entry.secondary ? game::kSlotSecondary : game::kSlotPrimary;
+        return entry.held_item && entry.held_item == look.material[slot];
+    };
+    for (const auto& entry : old.emitters)
+        if (keep(entry)) result.emitters.push_back(entry);
+    for (const auto& entry : old.glows)
+        if (keep(entry)) result.glows.push_back(entry);
+    return result;
+}
+
 bool ActorRenderer::keep_hand_pose(const game::WorldState& world, const game::Spawn& s, std::uint32_t hide_id,
                                    bool first_person, bool otherwise_hidden) {
     return first_person && hide_id && hide_id == s.id && s.id == world.player_id && s.id == world.view_spawn_id() &&
@@ -2070,10 +2083,9 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
             }
         }
         const auto dress_priority = urgency == core::JobPriority::Highest ? urgency : core::JobPriority::Normal;
-        if (ready_.contains(id) || (dresser_ && dresser_->prioritize_pending(id, dress_priority))) {
+        const bool pending = ready_.contains(id) || (dresser_ && dresser_->prioritize_pending(id, dress_priority));
+        if (pending) {
             ++stats_.undressed;
-            // A hand swap may have started before this camera change. Don't emit from the previous item.
-            if (hands_only) continue;
         }
         if (!st.mesh && hands_only) continue; // the default body has no held effects
         // A spawn still waiting for its appearance is drawn in its model's default one: put up when it is new
@@ -2302,6 +2314,10 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
         a.motion_key = std::uint64_t{id} + 1;
         if (auto cached = bone_cache_.find(id); cached != bone_cache_.end()) cached->second.valid = false;
         if (hands_only) {
+            if (pending) {
+                pending_hands_ = pending_hand_effects(*st.mesh, look);
+                a.mesh = &*pending_hands_;
+            } else pending_hands_.reset();
             hand_pose_ = a;
             continue;
         }

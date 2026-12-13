@@ -293,6 +293,15 @@ void ParticleSystem::stop_keys(std::span<const std::uint32_t> keys) {
     });
 }
 
+void ParticleSystem::rebind_points(const std::unordered_map<std::uint32_t, std::int32_t>& points) {
+    if (points.empty()) return;
+    for (auto& e : emitters_) {
+        const auto key = e.key.local();
+        if (!key || e.server_effect) continue;
+        if (auto it = points.find(*key); it != points.end()) e.point = it->second;
+    }
+}
+
 void ParticleSystem::stop_actors(std::span<const std::uint32_t> actors) {
     if (actors.empty()) return;
     std::erase_if(emitters_, [&](const Emitter& e) {

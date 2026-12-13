@@ -70,9 +70,11 @@ glm::vec3 ActorEmitters::texture_color(const std::string& name, bool cloud) cons
 glm::mat4 ActorEmitters::local_matrix(Live& live, const assets::MeshEmitter& me) {
     if (!me.cloud_animation) return me.local;
     const auto& animation = *me.cloud_animation;
-    auto& posed = live.cloud_poses[&animation];
+    auto [it, added] = live.cloud_poses.try_emplace(&animation);
+    auto& posed = it->second;
+    if (added) posed.start = live.elapsed;
     const auto ms = animation.period_ms > 0
-                        ? static_cast<std::uint64_t>(std::fmod(live.elapsed * 1000.0, animation.period_ms))
+                        ? static_cast<std::uint64_t>(std::fmod((live.elapsed - posed.start) * 1000.0, animation.period_ms))
                         : std::uint64_t{0};
     if (posed.ms != ms) {
         animation.pose(ms, posed.motion);
@@ -176,6 +178,52 @@ void ActorEmitters::prune_effects(const std::function<bool(std::uint32_t id)>& a
     particles_.stop_keys(gone);
 }
 
+void ActorEmitters::replace_mesh(Live& live, const Actor& actor, bool reset_edd) {
+    // A hand can move in the list when a helm or the other hand changes. Match its authored entries once
+    // each, including the item, attachment bone, local transform, trigger and cloud definition. Never read
+    // the old mesh: the owner can already have released it.
+    const bool same_spawn = live.incarnation == actor.incarnation;
+    auto previous = std::move(live.keys);
+    auto hands = std::move(live.hands);
+    auto triggered = std::move(live.triggered);
+    auto poses = std::move(live.cloud_poses);
+    live.keys.assign(actor.mesh->emitters.size(), 0);
+    live.hands.clear();
+    live.triggered.clear();
+    live.cloud_poses.clear();
+    if (!same_spawn) live.elapsed = 0.0;
+    for (std::size_t i = 0; i < actor.mesh->emitters.size(); ++i) {
+        const auto& entry = actor.mesh->emitters[i];
+        if (!entry.held_item) continue;
+        live.hands.push_back({i, entry});
+        if (!same_spawn || (reset_edd && !entry.cloud)) continue;
+        auto old = std::find_if(hands.begin(), hands.end(), [&](const Live::Hand& h) { return h.source == entry; });
+        if (old == hands.end()) continue;
+        old->source.held_item = 0; // consumed, even for duplicate entries
+        const auto j = old->index;
+        const auto rebind = [&](std::uint32_t key) {
+            if (key && i != j) rebound_[key] = static_cast<std::int32_t>(i);
+        };
+        live.keys[i] = std::exchange(previous[j], 0);
+        rebind(live.keys[i]);
+        if (auto t = triggered.find(j); t != triggered.end()) {
+            rebind(t->second.key);
+            live.triggered.emplace(i, t->second);
+            triggered.erase(t);
+        }
+        if (entry.cloud_animation) {
+            auto node = poses.extract(entry.cloud_animation.get());
+            if (!node.empty()) live.cloud_poses.insert(std::move(node));
+        }
+    }
+    for (auto key : previous)
+        if (key) stop_keys_.push_back(key);
+    for (const auto& [index, t] : triggered)
+        if (t.key) stop_keys_.push_back(t.key);
+    live.mesh_serial = actor.mesh->serial.value();
+    live.incarnation = actor.incarnation;
+}
+
 void ActorEmitters::update(float dt, std::span<const Actor> actors, const BoneWorld& bone_world,
                            const glm::vec3& viewer, const Playing& playing) {
     finish();
@@ -221,11 +269,11 @@ void ActorEmitters::update(float dt, std::span<const Actor> actors, const BoneWo
         particles_.create(r);
         return key;
     };
-    // An actor whose mesh changed (or whose EDD entries are made again at a new density) and an actor gone lose their
-    // emitters first, all in one pass over each system (stop_actors), before any are made again: a stop by actor
-    // after the new ones were made would take those too.
+    // Whole actors and density changes stop before starting replacements. Redressed actors retire only
+    // unmatched keys, so a surviving hand can keep emitting while other entries restart.
     const bool edd_on = settings_.density > 0.0f; // ActorParticleDensity 0 makes no EDD emitter: none is tried
     stop_keys_.clear();
+    rebound_.clear();
     stop_actors_.clear();
     stop_cloud_actors_.clear();
     lives_.assign(actors.size(), nullptr);
@@ -239,24 +287,16 @@ void ActorEmitters::update(float dt, std::span<const Actor> actors, const BoneWo
         live.held = !a.in_view;
         live.mesh = a.mesh; // (the same mesh, or one at the same address: the attachments below read this one)
         const bool changed = live.incarnation != a.incarnation || live.mesh_serial != a.mesh->serial.value();
-        if (changed) {
-            live.elapsed = 0.0;
-            live.cloud_poses.clear();
-        } else if (std::isfinite(dt) && dt > 0.0f) {
-            live.elapsed += dt;
-        }
-        if (changed || live.restart_edd || live.emitter_radius != a.emitter_radius) {
-            // A new mesh (dressed again, another weapon): its emitters replace the old ones. Every EDD emitter of
-            // the actor is its own (always-on, standing and animation-started); its WLD clouds go only with the mesh.
-            stop_actors_.push_back(a.id);
-            if (changed) stop_cloud_actors_.push_back(a.id);
-            if (changed) live.keys.assign(a.mesh->emitters.size(), 0);
-            else
+        if (std::isfinite(dt) && dt > 0.0f) live.elapsed += dt;
+        const bool reset_edd = live.restart_edd || live.emitter_radius != a.emitter_radius;
+        if (changed || reset_edd) {
+            if (changed) replace_mesh(live, a, reset_edd);
+            else {
+                stop_actors_.push_back(a.id);
                 for (std::size_t i = 0; i < live.keys.size(); ++i)
                     if (!a.mesh->emitters[i].cloud) live.keys[i] = 0;
-            live.triggered.clear();
-            live.mesh_serial = a.mesh->serial.value();
-            live.incarnation = a.incarnation;
+                live.triggered.clear();
+            }
             live.emitter_radius = a.emitter_radius;
             live.restart_edd = true;
         }
@@ -274,6 +314,8 @@ void ActorEmitters::update(float dt, std::span<const Actor> actors, const BoneWo
     std::sort(stop_cloud_actors_.begin(), stop_cloud_actors_.end());
     particles_.stop_actors(stop_actors_);
     clouds_.stop_actors(stop_cloud_actors_);
+    particles_.rebind_points(rebound_);
+    clouds_.rebind_points(rebound_);
     for (std::size_t ai = 0; ai < actors.size(); ++ai) {
         if (!lives_[ai]) continue;
         const Actor& a = actors[ai];
