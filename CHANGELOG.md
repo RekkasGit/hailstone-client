@@ -74,6 +74,7 @@
 - Changing zones now reuses the graphics pipelines for objects and their shadows.
 - Zones with many copies of the same scenery use less graphics memory by sharing large models with matching lighting.
 - If the graphics driver cannot map memory for the interface, Hailstone skips the affected draw and retries on the next frame.
+- Spell bolts no longer flash at the zone origin when a missile disappears before its first position update. Bolts start without a burst of extra sparks, and replacement effects clear the original sparks.
 - When a GPU resets, the log now includes fault details from drivers that provide them.
 - Fixed: the Nameplate Manager's **Show plates through walls** setting now shows custom nameplates through walls and closed doors.
 - Login and zoning return you to login if a required reply takes three minutes. A message names the missing step. Time choosing a character, reviewing add-on permissions and syncing server files is excluded.

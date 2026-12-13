@@ -1148,7 +1148,9 @@ effects", the missile stage): that projectile is then not drawn, lit or sparked;
 them.
 
 - A bolt spell's bolt follows the server's missile (an item type 20 missile, `game/missiles.h`) as it flies, and
-  bursts where the missile ends.
+  bursts at its last observed position. If the missile disappears before its first position update, the bolt
+  ends without a flash or a light. The spark clock starts at launch. Replacing a projectile's look also
+  removes its sparks, including those emitted during the same frame.
 - A projectile thrown for a missile look: the player's own cast is known from its start, with its target, so it
   leaves in time to arrive as the cast ends (160 units a second, 0.18 to 0.55 s; a fall takes 0.7 s), and waits at
   the target up to 0.7 s for the landing; an interrupted cast's does not leave. Another's cast names no target until
