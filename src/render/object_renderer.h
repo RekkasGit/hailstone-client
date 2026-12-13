@@ -60,6 +60,7 @@ public:
         // camera only).
         std::uint64_t motion_key = 0;
         PlacementPreview placement_preview = PlacementPreview::None;
+        bool transient = false;
     };
     // A motion key for item `id` of a kind of thing (`kind` 1..15, the caller's own numbering).
     static constexpr std::uint64_t make_motion_key(std::uint32_t kind, std::uint64_t id) {
@@ -79,11 +80,21 @@ public:
     // wld_bmp_rows) whichever archive the model is from: zone objects and the equipment archives' items alike.
     int add_model(assets::Mesh mesh, const FileReader& read);
 
+    // In play the returned handle becomes drawable once its worker and upload finish. The reader owns
+    // its inputs and can run concurrently. Radius from the model origin is only a scheduling hint.
+    // If waiting geometry exceeds the budget, prepare can reacquire the mesh on the frame thread
+    // when it actually has a dispatch slot. The callback never runs on a worker or during teardown.
+    using ReloadMesh = std::function<assets::Mesh()>;
+    int stream_model(assets::Mesh mesh, FileReader read, float radius, ReloadMesh reload = {});
+    std::size_t waiting_bytes() const { return waiting_bytes_; }
+    std::size_t pending_count() const { return waiting_.size() + pending_models_.size(); }
+    std::size_t visible_pending() const { return visible_pending_; }
+
     void draw(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
               const game::ViewDistance& view, std::span<const Instance> instances);
     // draw in two halves, so the shadows can be drawn between them: prepare writes this frame's model matrices and
     // each instance's bounds (before VkContext::begin_scene), draw_prepared records the scene pass.
-    void prepare(const FrameInfo& frame, std::span<const Instance> instances);
+    void prepare(const FrameInfo& frame, std::span<const Instance> instances, const glm::mat4* view_proj = nullptr);
     void draw_prepared(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                        const game::ViewDistance& view, ObjectPhase phase = ObjectPhase::All);
     // The prepared instances' opaque and alpha-tested parts into shadow cascade `cascade` (the cascades from the
@@ -99,6 +110,10 @@ public:
     bool any_in_reach(const glm::vec3& light, float radius) const;
     void draw_point_shadow(const FrameInfo& frame, const glm::vec3& light, float radius, std::uint32_t face);
 
+    bool drawable(int handle) const {
+        const auto index = static_cast<std::size_t>(handle);
+        return index < models_.size() && !models_[index].parts.empty();
+    }
     void set_brightness(float b) { brightness_ = b; }
     // The clock the animated textures run on (the zone renderer's: seconds since the client started), so a
     // campfire's flame (FIRE1_SPRITE, four frames at 200 ms) flickers as the zone's own fires do. Set every frame,
@@ -152,7 +167,10 @@ private:
     };
 
     struct PendingModel;
-    void upload_next_model();
+    void start_model(std::unique_ptr<PendingModel> job, const FileReader& read);
+    void advance_models(std::span<const Instance> instances, const glm::mat4* view_proj);
+    void run_build(PendingModel& job);
+    bool upload_next_model(std::size_t position = 0);
     void upload_model(PendingModel& job);
     void submit_models();
     std::uint32_t frame_texture(const Part& part) const;
@@ -167,6 +185,10 @@ private:
 
     VkContext& vk_;
     UploadBatch model_uploads_;
+    std::deque<std::unique_ptr<PendingModel>> waiting_;
+    std::size_t waiting_bytes_ = 0;
+    std::vector<std::uint8_t> priority_;
+    std::size_t visible_pending_ = 0;
     std::deque<std::unique_ptr<PendingModel>> pending_models_;
     std::size_t pending_bytes_ = 0;
     SceneLighting lighting_{};

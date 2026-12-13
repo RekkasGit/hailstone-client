@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <memory>
 #include <span>
 #include <utility>
@@ -18,6 +19,7 @@
 #include "core/png_write.h"
 #include "core/worker_pool.h"
 #include "game/view_distance.h"
+#include "net/game_connection.h"
 #include "platform/paths.h"
 #include "platform/window.h"
 #include "render/sky_renderer.h"
@@ -162,6 +164,252 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         CHECK(ui::ui_font(1) == nullptr);
         CHECK(ui::chat_font(0) == nullptr);
         CHECK(ui::plate_font() == nullptr);
+    }
+    SUBCASE("Stock world models keep companion effects and bind-pose geometry through alternate lookups") {
+        const auto* dir = std::getenv("EQ_GAME_DIR");
+        if (!dir || !*dir) return;
+        GameDir game(dir);
+        if (!game.find("tradeskill_objects.eqg") || !game.find("bazaar_assets.txt") ||
+            !game.find("Resources/OnDemandResources.txt")) return;
+        assets::Zone zone;
+        app::WorldObjects objects(vk, game, shaders);
+        game::Missile missile;
+        missile.has_actor = true;
+        missile.serial = 1;
+        const auto request = [&](const char* name) {
+            missile.packet.model = name;
+            const bool cold = objects.renderer()->model_count() == 0;
+            objects.set_missiles({missile}, {});
+            if (cold) CHECK(objects.missile_actors().empty());
+            REQUIRE(window.poll_events());
+            auto frame = vk.begin_frame_commands();
+            REQUIRE(frame);
+            objects.prepare(*frame);
+            vk.begin_scene(*frame, glm::vec4(0.0f));
+            REQUIRE(vk.end_frame(*frame).submitted);
+            return objects.renderer()->model_count();
+        };
+        // Isolate the archive list from zone geometry. Kurn uses the on-demand table, Bazaar preloads the EQG.
+        for (const char* name : {"kurn", "bazaar"}) {
+            zone.name = name;
+            objects.set_zone(&zone, nullptr);
+            REQUIRE(request("IT10804_ACTORDEF") == 1);
+            REQUIRE(objects.missile_actors().size() == 1);
+            CHECK(request("it10804") == 1);
+            REQUIRE(objects.missile_actors().size() == 1);
+            if (game.find("gbn.eqg") && game.find("kbd.eqg")) {
+                CHECK(request("GBN") == 2);
+                CHECK(request("KBD") == 3); // distinct EQGS meshes, never the shared fallback
+            }
+        }
+
+        auto offline = std::make_unique<net::GameConnection>(game);
+        auto& doors = const_cast<std::vector<game::Door>&>(offline->doors());
+        auto& door = doors.emplace_back();
+        door.id = 42;
+        door.name = "IT10804";
+        objects.set_zone(&zone, nullptr);
+        objects.update(*offline, nullptr);
+        const glm::vec3 at(-15.0f, 0.0f, 0.0f);
+        CHECK_FALSE(objects.nearest_door(at, 0.0f, 40.0f));
+        CHECK(objects.object_actors().empty());
+        REQUIRE(window.poll_events());
+        auto frame = vk.begin_frame_commands();
+        REQUIRE(frame);
+        objects.prepare(*frame);
+        vk.begin_scene(*frame, glm::vec4(0.0f));
+        REQUIRE(vk.end_frame(*frame).submitted);
+        CHECK(objects.nearest_door(at, 0.0f, 40.0f) == 42);
+        CHECK(objects.object_actors().size() == 1);
+    }
+    SUBCASE("Streaming prioritizes visible objects and publishes at most two ready models per frame") {
+        core::WorkerPool worker(1), stalled(1);
+        struct RestorePool {
+            core::WorkerPool* previous = core::workers();
+            ~RestorePool() { core::set_workers(previous); }
+        } restore;
+        core::set_workers(&worker);
+        // A single worker and a FIFO marker let us check exact frame boundaries without sleeping.
+        std::vector<std::string> reads;
+        bool read_on_frame = false;
+        render::ObjectRenderer renderer(vk, shaders);
+        assets::Mesh mesh;
+        mesh.vertices = {{{-0.5f, -0.5f, 0.5f}}, {{0.5f, -0.5f, 0.5f}}, {{0.0f, 0.5f, 0.5f}}};
+        mesh.indices = {0, 1, 2};
+        mesh.parts.push_back({0, 3, 0});
+        mesh.materials.emplace_back();
+        const auto read = [&](std::string_view name) -> std::optional<std::vector<std::byte>> {
+            read_on_frame |= !core::WorkerPool::on_worker();
+            reads.emplace_back(name);
+            if (name == "5.png") throw std::runtime_error("unavailable texture");
+            return std::nullopt;
+        };
+        std::array<render::ObjectRenderer::Instance, 6> instances;
+        for (int i = 0; i < 6; ++i) {
+            mesh.materials.front().frames = {std::to_string(i) + ".png"};
+            REQUIRE(renderer.stream_model(mesh, read, 1.0f) == i);
+            auto& instance = instances[static_cast<std::size_t>(i)];
+            instance.model = i;
+            if (i != 5) instance.transform[3].x = 100.0f;
+        }
+        CHECK(reads.empty());
+        const glm::mat4 vp(1.0f);
+        auto active = std::span<const render::ObjectRenderer::Instance>(instances);
+        const auto step = [&](bool drain = true) {
+            REQUIRE(window.poll_events());
+            auto frame = vk.begin_frame_commands();
+            REQUIRE(frame);
+            renderer.prepare(*frame, active, &vp);
+            vk.begin_scene(*frame, glm::vec4(0.0f));
+            renderer.draw_prepared(*frame, vp, glm::vec3(0.0f), {});
+            REQUIRE(vk.end_frame(*frame).submitted);
+            if (!drain) return;
+            std::promise<void> marker;
+            auto done = marker.get_future();
+            auto task = worker.run([&] { marker.set_value(); });
+            done.wait();
+            task.wait();
+        };
+        step();
+        REQUIRE(reads.size() == 4);
+        CHECK(reads.front() == "5.png");
+        CHECK(renderer.visible_pending() == 1);
+        CHECK_FALSE(renderer.any_in_reach(glm::vec3(0.0f), 2.0f));
+        for (std::size_t remaining : {4u, 2u, 0u}) {
+            step();
+            CHECK(renderer.pending_count() == remaining);
+            CHECK(renderer.visible_pending() == 0);
+            CHECK(renderer.any_in_reach(glm::vec3(0.0f), 2.0f));
+        }
+        CHECK(reads.size() == 6);
+        CHECK_FALSE(read_on_frame);
+        renderer.clear_models();
+        // A failed read of 5.png in one archive cannot reserve its name in the other. Share within each.
+        reads.clear();
+        for (int i = 0; i < 6; ++i) {
+            mesh.materials.front().item_archive = std::make_shared<const std::string>(i == 5 ? "a.eqg" : "b.eqg");
+            REQUIRE(renderer.stream_model(mesh, read, 1.0f) == i);
+        }
+        step();
+        CHECK(reads.size() == 2);
+        active = {};
+        step();
+        step();
+        CHECK(renderer.pending_count() == 6);
+        CHECK(renderer.visible_pending() == 0);
+        CHECK(reads.size() == 2);
+        active = instances;
+        instances[2].transform[3].x = 0.0f;
+        instances[2].transient = true;
+        step();
+        CHECK(renderer.drawable(0)); // the b.eqg producer, needed even after the camera turns
+        CHECK(renderer.drawable(2));
+        CHECK_FALSE(renderer.drawable(5));
+        step();
+        CHECK(renderer.drawable(5));
+        renderer.clear_models();
+
+        // Both urgent cases can jump a visible backlog, including at upload time.
+        reads.clear();
+        for (int i = 0; i < 6; ++i) {
+            mesh.materials.front().frames = {std::to_string(i) + ".png"};
+            REQUIRE(renderer.stream_model(mesh, read, 1.0f) == i);
+            instances[static_cast<std::size_t>(i)].transform[3].x = 0.0f;
+        }
+        instances[2].transient = false;
+        instances[4].placement_preview = render::ObjectRenderer::PlacementPreview::Blocked;
+        instances[5].transient = true;
+        step();
+        REQUIRE(reads.size() == 4);
+        CHECK(reads[0] == "4.png");
+        CHECK(reads[1] == "5.png");
+        step();
+        CHECK(renderer.drawable(4));
+        CHECK(renderer.drawable(5));
+        CHECK_FALSE(renderer.drawable(0));
+        renderer.clear_models();
+
+        int reloads = 0;
+        auto large = mesh;
+        large.vertices.reserve(16u * 1024 * 1024 / sizeof(assets::Vertex) + 1);
+        REQUIRE(renderer.stream_model(std::move(large), read, 1.0f, [&] {
+            ++reloads;
+            return mesh;
+        }) == 0);
+        active = {};
+        step();
+        CHECK(reloads == 0);
+        CHECK(renderer.waiting_bytes() == 0);
+        active = std::span(instances).first(1);
+        step();
+        CHECK(reloads == 1);
+        step();
+        CHECK(renderer.drawable(0));
+        renderer.clear_models();
+
+        // Hold the first reader on its own worker. The second model shares that reservation, the
+        // third can appear immediately. Neither worker pool needs sleeps or a timeout to order the test.
+        std::promise<void> release;
+        const auto slow = [gate = release.get_future().share()](std::string_view) {
+            gate.wait();
+            return std::optional<std::vector<std::byte>>{};
+        };
+        core::set_workers(&stalled);
+        REQUIRE(renderer.stream_model(mesh, slow, 1.0f) == 0);
+        step(false);
+        core::set_workers(&worker);
+        REQUIRE(renderer.stream_model(mesh, read, 1.0f) == 1);
+        mesh.materials.front().frames = {"independent.png"};
+        REQUIRE(renderer.stream_model(mesh, read, 1.0f) == 2);
+        active = std::span(instances).subspan(1, 2);
+        step();
+        step();
+        CHECK_FALSE(renderer.drawable(0));
+        CHECK_FALSE(renderer.drawable(1));
+        CHECK(renderer.drawable(2));
+        release.set_value();
+        std::promise<void> finished;
+        auto done = finished.get_future();
+        auto marker = stalled.run([&] { finished.set_value(); });
+        done.wait();
+        marker.wait();
+        step();
+        CHECK(renderer.drawable(1));
+        renderer.clear_models();
+
+        // Four obsolete reads still own their slots. Use a separate FIFO for the new arrival
+        // so a marker can prove completion without releasing any of the previous work.
+        std::promise<void> resume;
+        const auto blocked = [gate = resume.get_future().share()](std::string_view) {
+            gate.wait();
+            return std::optional<std::vector<std::byte>>{};
+        };
+        for (int i = 0; i < 4; ++i) {
+            mesh.materials.front().frames = {"stale" + std::to_string(i) + ".png"};
+            REQUIRE(renderer.stream_model(mesh, blocked, 1.0f) == i);
+        }
+        core::set_workers(&stalled);
+        active = std::span(instances).first(4);
+        step(false);
+        core::set_workers(&worker);
+        mesh.materials.front().frames = {"urgent.png"};
+        REQUIRE(renderer.stream_model(mesh, read, 1.0f) == 4);
+        instances[4].placement_preview = render::ObjectRenderer::PlacementPreview::None;
+        active = std::span(instances).subspan(4, 1);
+        step();
+        step();
+        CHECK_FALSE(renderer.drawable(4));
+        instances[4].transient = true;
+        step();
+        step();
+        CHECK(renderer.drawable(4));
+        CHECK(renderer.pending_count() == 4);
+        resume.set_value();
+        renderer.clear_models();
+        CHECK(renderer.pending_count() == 0);
+        CHECK(renderer.visible_pending() == 0);
+        CHECK(renderer.model_count() == 0);
+        CHECK_FALSE(renderer.any_in_reach(glm::vec3(0.0f), 2.0f));
     }
     SUBCASE("Changing zones reuses the pipelines and forgets the old casters and textures") {
         SUBCASE("Opaque materials with a single colour attachment") {

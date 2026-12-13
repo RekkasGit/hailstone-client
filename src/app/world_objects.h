@@ -73,6 +73,7 @@ public:
     struct MissileActor {
         std::uint32_t id = 0;
         const assets::CharacterMesh* emitters = nullptr;
+        std::size_t input = 0; // source instance before compaction
     };
     const std::vector<MissileActor>& missile_actors() const { return missile_actors_; }
     bool missile_transform(std::uint32_t id, glm::mat4& world) const;
@@ -87,7 +88,7 @@ public:
     // render::plan_point_shadows and draw_point_shadows). The opaque draw prepares if needed.
     // The translucent draw follows it, sharing its matrices and lighting.
     bool has_instances() const { return !instances_.empty(); }
-    void prepare(const render::FrameInfo& frame);
+    void prepare(const render::FrameInfo& frame, const glm::mat4* view_proj = nullptr);
     void draw_shadow(const render::FrameInfo& frame, std::uint32_t cascade);
     render::ObjectRenderer* renderer() { return renderer_.get(); }
     void draw(const render::FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
@@ -238,6 +239,8 @@ private:
         game::GroundObject source; // the record it was built and placed from
     };
 
+    struct ModelSource;
+    void resolve_model(const std::string& base, ModelSource& out, bool geometry_only);
     const Model* model_for(const std::string& name);
     void add_object_emitters(Placed& placed);
     // Resources/OnDemandResources.txt EQGM/EQGS entries: "<NAME>_ACTORDEF" ->
@@ -251,9 +254,17 @@ private:
     void note_flora(const Placed& p);
 
     const GameDir& game_;
-    std::unordered_map<std::string, std::pair<std::string, std::string>> on_demand_; // actor -> archive, member
+    struct ObjectFile {
+        std::string archive, member;
+        bool skinned = false;
+    };
+    std::unordered_map<std::string, ObjectFile> on_demand_;
     bool on_demand_loaded_ = false;
-    std::vector<std::shared_ptr<const assets::PfsArchive>> zone_assets_;
+    struct ZoneArchive {
+        std::string file;
+        std::shared_ptr<const assets::PfsArchive> archive;
+    };
+    std::vector<ZoneArchive> zone_assets_;
     bool zone_assets_loaded_ = false;
     std::unordered_map<std::string, std::shared_ptr<const assets::PfsArchive>> archives_;
     std::unique_ptr<render::ObjectRenderer> renderer_;
@@ -275,6 +286,11 @@ private:
     bool floor_changed_ = false; // within update(): floor_generation_ moves at its end
     const Model* placed_model(const std::string& tag);
     std::vector<render::ObjectRenderer::Instance> instances_;
+    struct PendingEmitter {
+        int handle;
+        MissileActor actor;
+    };
+    std::vector<PendingEmitter> pending_missile_emitters_, pending_object_emitters_;
     std::vector<MissileActor> missile_actors_;
     std::unordered_map<std::uint32_t, glm::mat4> missile_transforms_;
     std::vector<MissileActor> object_actors_;

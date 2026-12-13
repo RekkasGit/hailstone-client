@@ -376,6 +376,7 @@ void ClientApp::update_zone_settle() {
     }
     auto now = Clock::now();
     if (actor_renderer_) settle_frame_.actors_waiting = actor_renderer_->stats().undressed;
+    if (world_objects_) settle_frame_.objects_waiting = world_objects_->renderer()->visible_pending();
     bool done = zone_settle_.update(settle_frame_, std::chrono::duration<double>(now - start_time_).count());
     settle_frame_ = {};
     loading_view_.detail = zone_settle_.detail();

@@ -221,9 +221,21 @@ Between zones, `WorldObjects` waits for outstanding GPU work, releases the old m
 prepared draws and motion history. Each frame's texture array keeps the white fallback at slot zero and fills
 the other slots from the new zone. A new Vulkan device gets a new renderer and all five pipelines.
 
-The render thread collects source data before dispatching CPU work for meshes, materials and mipmaps.
-Pending models are bounded and their jobs finish before first use or zone teardown. The render thread
-batches uploads and builds a camera-visible list separately from the shadow casters. Point-light faces reuse
+Collision, camera sweeps and grass cover use the mesh immediately. Mouse picking, nearest-door use and
+attached emitters start when the visual becomes drawable. Up to four ordinary jobs read textures from
+retained archives and prepare meshes, materials and mipmaps. One extra slot shares the same geometry
+budget and is reserved for visible missiles and placement previews. Smaller pools with two to four
+workers leave one available for that work. A single worker runs in order. Missiles and previews
+go first, then other visible models, then off-camera casters. Each frame collects at most two ready
+models or texture chunks. Independent jobs can finish out of order. A model using a reserved texture
+waits for its producer. Removed models stop entering the worker queue. If all outstanding models are
+inactive, uploads pause until there is demand again. The waiting queue retains at most 16 MiB of vertex
+and index storage for world models. Beyond that, preparation looks up geometry again on admission.
+Large animations resume on workers after each 16 MiB chunk (a single image can exceed it). Texture keys
+distinguish providers so a missing member cannot mask another archive's file. Zone-in waits for the visible
+models to finish, subject to the existing 15-second timeout. Off-camera work can continue in play. The renderer
+joins outstanding jobs on teardown. Tools without workers keep synchronous first use.
+The renderer builds a camera-visible list separately from the shadow casters. Point-light faces reuse
 the visibility masks. The sky can reuse cloud noise and pipelines while clearing the last view's history.
 
 ### UI upload failures

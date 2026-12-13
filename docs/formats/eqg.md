@@ -18,6 +18,11 @@ An install has about 250 EQG zones: about 33 binary EQGZ v1, 164 EQGZ v2 and 52 
 
 `<zone>_assets.txt` lists extra `.eqg` object archives (tradeskill objects, doors, portals) used by server-spawned objects, not zone geometry. `<zone>_EnvironmentEmitters.txt` and `<zone>.emt` are particle and sound emitters.
 
+World objects share a cache entry with their case-insensitive `_ACTORDEF` alias. The zone, its extra archives,
+the global actor library and finally `Resources/OnDemandResources.txt` are searched in that order. EQGM uses
+the static mesh and EQGS uses the default pieces in their bind pose. Optional `.pts` and `.prt` attachments
+come from the model's provider even when the zone has already loaded the archive.
+
 ### Finding the declaration
 
 In order (OpenEQ `loader.rs` `read_eqg_declaration`):
