@@ -2,6 +2,7 @@
 # Changelog
 
 ## Unreleased
+- On a server with several pets, the pet window is calmer: it stays on its pet when the server sends another pet's buffs.
 - Chat windows now send other casters' spell announcements to **Spells > Others**, so **Spells > Mine** can show your own casts separately.
 - Crowds sharing an appearance now load it once. Rapid outfit changes no longer leave a new character or NPC stuck as a placeholder.
 - Gamepad interface: LB on a memorized spell gem in the spell book puts it on a hot button or a cross hotbar slot, so spells can be cast from the cross hotbar without a mouse.
