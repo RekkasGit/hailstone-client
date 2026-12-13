@@ -1263,6 +1263,11 @@ and an estimated saving of at least 128 KiB overall and 8 KiB per placement and 
 vertices, triangle indices and placement transforms before any savings in the shadow indices. The zone log names
 the number of placements and models shared. `ZoneRenderOptions::instance_static_props` disables it for comparisons.
 
+Heightmap zones sometimes repeat a static prop at exactly the same transform. Both renderer paths draw one copy
+when the actor and transform match and the whole mesh is opaque and still. Per-placement colours, replacement
+models, animated objects, wind, cutouts and blended materials keep their separate copies. Collision, picking and
+effects still see every placement.
+
 Each pass draws only chunks whose box can reach its view (`render/culling.h`); a run of kept chunks is one
 `vkCmdDrawIndexed`. Draw order and push constants are unchanged.
 

@@ -10,6 +10,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <format>
 #include <limits>
 #include <map>
 #include <optional>
@@ -960,44 +961,52 @@ void load_heightmap(Zone& zone, const Source& src, std::span<const std::byte> zo
 
     // Objects: individual placements plus .tog groups.
     std::vector<eqg::HeightmapObject> placements = map.objects;
-    std::size_t missing_groups = 0;
-    // A zone places the same group many times; each .tog is read and parsed once (nullopt: missing).
-    std::map<std::string, std::optional<std::vector<eqg::HeightmapObject>>> togs;
+    // Count references separately from files. A missing group says nothing about how many objects it held.
+    struct Unresolved {
+        glm::vec3 first;
+        std::string reason;
+        std::size_t placements = 1;
+    };
+    std::map<std::string, Unresolved> groups, models;
+    std::map<std::string, std::vector<eqg::HeightmapObject>> togs;
     for (const auto& g : map.groups) {
-        auto [it, fresh] = togs.try_emplace(g.model);
+        const auto file = g.model + ".tog";
+        auto [it, fresh] = togs.try_emplace(file);
         if (fresh) {
-            auto data = src.read(g.model + ".tog");
-            if (data) it->second = eqg::parse_tog(*data);
-            else log::debug("{}: object group {}.tog not found", zone.name, g.model);
+            try {
+                auto data = src.read(file);
+                if (data) it->second = eqg::parse_tog(*data);
+                if (it->second.empty())
+                    groups.emplace(file, Unresolved{glm::vec3(g.transform[3]), data ? "no object records" : "not found"});
+            } catch (const std::runtime_error& e) {
+                groups.emplace(file, Unresolved{glm::vec3(g.transform[3]), e.what()});
+            }
+        } else if (it->second.empty()) {
+            ++groups.at(file).placements;
         }
-        if (!it->second) {
-            ++missing_groups;
-            continue;
-        }
-        for (auto o : *it->second) {
+        for (auto o : it->second) {
             o.transform = g.transform * o.transform;
             placements.push_back(std::move(o));
         }
     }
-    if (missing_groups) log::warn("{}: {} object groups missing", zone.name, missing_groups);
     eqg::MeshStats stats;
-    std::set<std::string> missing_models;
     for (const auto& p : placements) {
         std::string file = ends_with(p.model, ".mod") ? p.model : p.model + ".mod";
         std::string key = upper(file);
         if (!zone.objects.contains(key)) {
-            if (missing_models.contains(key)) continue;
-            auto data = src.archive->read(file);
-            if (!data) {
-                log::debug("{}: object model {} not found in the zone archive", zone.name, file);
-                missing_models.insert(key);
+            if (auto issue = models.find(file); issue != models.end()) {
+                ++issue->second.placements;
                 continue;
             }
             try {
+                auto data = src.archive->read(file);
+                if (!data) {
+                    models.emplace(file, Unresolved{glm::vec3(p.transform[3]), "not found in the zone archive"});
+                    continue;
+                }
                 zone.objects.emplace(key, eqg::build_mesh(eqg::parse_model(*data, false), key, stats));
             } catch (const std::exception& e) {
-                log::debug("{}: model {}: {}", zone.name, file, e.what());
-                missing_models.insert(key);
+                models.emplace(file, Unresolved{glm::vec3(p.transform[3]), e.what()});
                 continue;
             }
         }
@@ -1009,7 +1018,22 @@ void load_heightmap(Zone& zone, const Source& src, std::span<const std::byte> zo
         out.transform = p.transform;
         zone.placements.push_back(std::move(out));
     }
-    if (!missing_models.empty()) log::debug("{}: {} object models missing", zone.name, missing_models.size());
+    auto report = [&](std::string_view kind, const auto& issues) {
+        if (issues.empty()) return;
+        std::size_t count = 0, shown = 0;
+        for (const auto& [file, issue] : issues) {
+            count += issue.placements;
+            // Keep the ordinary log bounded on incomplete installs. Debug still names every affected file.
+            const auto level = shown++ < 4 ? log::Level::Warn : log::Level::Debug;
+            if (!log::enabled(level)) continue;
+            const auto& p = issue.first;
+            log::write(level, std::format("{}: {} {}: {} ({} placements, first at {:.2f}, {:.2f}, {:.2f})",
+                                          zone.name, kind, file, issue.reason, issue.placements, p.x, p.y, p.z));
+        }
+        log::warn("{}: unresolved {} files {}, placements {}", zone.name, kind, issues.size(), count);
+    };
+    report("object group", groups);
+    report("object model", models);
 
     // Water: water.dat's finite sheets, and the tiles' indexed sheets
     // (version > 20, hasSheet): the rectangle (x0 + minX .. x0 + maxX,

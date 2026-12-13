@@ -271,7 +271,10 @@ DAT v21 tiles carry `waterDataIndex`, `hasSheet` and the sheet's local bounds. T
 `(x0 + minX .. x0 + maxX, y0 + minY .. y0 + maxY)` at the water elevation, with the first data block of that INDEX
 (none: a default). Both kinds are drawn as RegionWater with UVs world / 256. Sheets share a material only when
 their texture names, scroll, UV scale, Fresnel settings, both water colors, reflection tint and strength agree.
-For missing heightmap scenery, the debug log names each unresolved group or model once per load.
+For unresolved heightmap scenery, the log counts distinct files and affected placements separately for groups
+and models. It names up to four files of each kind, with the reason and first world position. Debug logging
+includes the rest. A group with no object records is distinct from a missing file. A missing group gives no
+information about the number of models it would have placed. Similar names and other zones are never substituted.
 
 #### Radial flora
 
