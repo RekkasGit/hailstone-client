@@ -606,6 +606,76 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
             REQUIRE_FALSE(vk.device_lost());
         }
     }
+    SUBCASE("Zone glass follows the camera across materials and repeated placements") {
+        options.dither = false;
+        vk.set_scene_options(options, shaders);
+        const auto capture = [&](bool rename, bool reverse, bool sandwich, bool instanced) {
+            assets::Zone zone;
+            auto panel = [&](const char* actor, const char* file, std::size_t channel, float depth) {
+                auto& mesh = zone.objects[actor];
+                mesh.vertices = {{{-0.5f, -0.5f, 0}}, {{0.5f, -0.5f, 0}}, {{0.5f, 0.5f, 0}}, {{-0.5f, 0.5f, 0}}};
+                mesh.indices = {0, 1, 2, 0, 2, 3};
+                mesh.parts.push_back({0, 6, 0});
+                auto& mat = mesh.materials.emplace_back();
+                mat.frames = {file};
+                mat.two_sided = true;
+                mat.blend = assets::BlendMode::Transparent50;
+                if (instanced) zone.draw_objects[actor] = mesh;
+                std::array<std::byte, 4> pixel{};
+                pixel[channel] = pixel[3] = std::byte{255};
+                const auto png = encode_png_rgba(pixel, 1, 1);
+                const auto bytes = std::as_bytes(std::span(png));
+                zone.generated_files[file].assign(bytes.begin(), bytes.end());
+                auto& p = zone.placements.emplace_back();
+                p.actor = actor;
+                p.transform[3].z = depth;
+            };
+            panel("red", rename ? "b.png" : "a.png", 0, 0.75f);
+            panel("blue", rename ? "a.png" : "b.png", 2, 0.5f);
+            if (sandwich) {
+                zone.placements.push_back(zone.placements.front());
+                zone.placements.back().transform[3].z = 0.25f;
+            }
+            render::ZoneRenderer renderer(vk, zone, shaders);
+            renderer.set_lighting(render::classic_full_bright());
+            glm::mat4 vp(1.0f);
+            if (reverse) {
+                vp[2][2] = -1;
+                vp[3][2] = 1;
+            }
+            game::ViewDistance view;
+            view.fog_start = 100.0f;
+            view.fog_end = 500.0f;
+            const glm::vec3 eye(0, 0, reverse ? -1 : 2);
+            REQUIRE(window.poll_events());
+            auto frame = vk.begin_frame_commands();
+            REQUIRE(frame);
+            vk.begin_scene(*frame, glm::vec4(0, 0, 0, 1));
+            renderer.draw(*frame, vp, eye, view, 0, render::ZonePhase::Opaque);
+            vk.begin_translucent(*frame, false);
+            renderer.draw(*frame, vp, eye, view, 0, render::ZonePhase::Translucent);
+            std::array<unsigned, 2> rb{};
+            REQUIRE(vk.request_frame([&](std::vector<std::byte> pixels, std::uint32_t w, std::uint32_t h) {
+                const auto centre = (std::size_t{h / 2} * w + w / 2) * 4;
+                REQUIRE(pixels.size() > centre + 2);
+                rb = {std::to_integer<unsigned>(pixels[centre]), std::to_integer<unsigned>(pixels[centre + 2])};
+            }));
+            REQUIRE(vk.end_frame(*frame).submitted);
+            return rb;
+        };
+        const auto front = capture(false, false, false, false);
+        CHECK(front[0] > front[1]);
+        CHECK(front[1] > 0);
+        CHECK(capture(true, false, false, false) == front);
+        const auto back = capture(false, true, false, false);
+        CHECK(back[1] > back[0]);
+        // Blue between two red panes contributes equally in both directions, even in one material batch.
+        const auto middle = capture(false, false, true, false);
+        CHECK(middle[1] == front[1]);
+        CHECK(middle[0] > front[0]);
+        CHECK(capture(true, true, true, false) == middle);
+        CHECK(capture(false, false, true, true) == middle);
+    }
     SUBCASE("World objects blend back to front and reserve matrix space for visible instances") {
         using Object = render::ObjectRenderer;
         options.dither = false; // Compare the same pixel across frames without the changing output noise.

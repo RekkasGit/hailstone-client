@@ -124,6 +124,11 @@ For ordinary alpha blending, the renderer sorts visible objects from far to near
 object's bounding centre. Its motion key breaks ties, then input order. Opaque parts, cutouts and additive glows
 keep their original order. Parts within a single mesh still draw in authored order within each pass.
 
+The zone renderer sorts visible glass and other ordinary alpha surfaces by the projected depth of each
+culling box, far to near, breaking ties by the prepared chunk order. Separate placements stay sortable even
+when they use the same material. The triangles within a chunk keep their original order, so intersecting
+surfaces can still show an approximation. Water, terrain detail and additive effects keep their own passes.
+
 The object renderer has room for 8,192 instance transforms. If the list is longer, it gives priority to visible
 placement previews and projectiles, then other visible objects, then offscreen shadow casters and finally the
 remaining objects. An unloaded model consumes no transform. Input order decides within each group and the
