@@ -203,7 +203,7 @@ The parser must consume the file exactly.
   their group's transform.
 - Light colours come from `<definition>.def` (`*COLOR` ARGB, `*INTENSITY`).
 - `water.dat` lists finite water sheets (`*WATERSHEET` ... `*MINX/MAXX/MINY/MAXY/ZHEIGHT/UVSCALE` ... `*END_SHEET`),
-  drawn as 50% quads with `Resources/WaterSwap/water_c.bmp`.
+  drawn with their RegionWater material (see below).
 
 #### Terrain texture
 
@@ -268,7 +268,9 @@ The `.tog` group areas are never positioned and are not placed.
 
 DAT v21 tiles carry `waterDataIndex`, `hasSheet` and the sheet's local bounds. The tile's water is the rectangle
 `(x0 + minX .. x0 + maxX, y0 + minY .. y0 + maxY)` at the water elevation, with the first data block of that INDEX
-(none: a default). Both kinds are drawn as RegionWater with UVs world / 256.
+(none: a default). Both kinds are drawn as RegionWater with UVs world / 256. Sheets share a material only when
+their texture names, scroll, UV scale, Fresnel settings, both water colors, reflection tint and strength agree.
+For missing heightmap scenery, the debug log names each unresolved group or model once per load.
 
 #### Radial flora
 

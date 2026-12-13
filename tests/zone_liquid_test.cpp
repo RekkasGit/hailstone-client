@@ -86,6 +86,12 @@ TEST_CASE("classic liquids: passable surfaces on a liquid region's top, carried 
     CHECK(liquid[0][3] == 0);
     CHECK(liquid[0][4] == 0); // solid: the beach, not the sea
 
+    // Opaque in the source material, but only the water map gets these two triangles.
+    const auto prepared = render::ZoneRenderer::prepare(zone, {}, 16);
+    REQUIRE(prepared);
+    CHECK(render::ZoneRenderer::prepared_counts(*prepared).water_draws == 1);
+    CHECK(render::ZoneRenderer::prepared_cover_triangles(*prepared) == 3);
+
     // A passable sand triangle there would be the sea's.
     zone.terrain[0].parts[1].solid = false;
     CHECK(render::classic_liquid_triangles(zone)[0][4] == render::kLiquidWater);
@@ -132,6 +138,36 @@ assets::Mesh flat_terrain(float x0, float y0, float x1, float y1, float cell, fl
 }
 
 } // namespace
+
+TEST_CASE("zone renderer: tile overlays blend with the ground and water keeps each sheet's tint") {
+    using render::ZoneRenderer;
+    assets::Zone zone;
+    auto tile = flat_terrain(0, 0, 10, 10, 10, -1, "base.dds");
+    tile.materials[0].eqg_shader = assets::EqgShader::TerrainTile;
+    zone.terrain.push_back(tile);
+    tile.materials[0].effect.overlay = true;
+    tile.materials[0].frames = {"overlay.dds"};
+    zone.terrain.push_back(tile);
+    auto sheet = flat_terrain(0, 0, 10, 10, 10, 0, "water.dds");
+    sheet.materials[0].eqg_shader = assets::EqgShader::Water;
+    zone.terrain.push_back(sheet);
+    zone.terrain.push_back(sheet);
+    auto& e = zone.terrain.back().materials[0].effect;
+    std::size_t water_draws = 2;
+    SUBCASE("same water") { water_draws = 1; }
+    SUBCASE("tint") { e.reflection_color.g = 0.25f; }
+    SUBCASE("strength") { e.reflection_amount = 0.75f; }
+    SUBCASE("first color") { e.water_color1.b = 0.5f; }
+    SUBCASE("second color") { e.water_color2.g = 0.5f; }
+    SUBCASE("distinct below six decimal places") { e.fresnel_bias = 1e-7f; }
+    const auto p = ZoneRenderer::prepare(zone, {}, 16);
+    REQUIRE(p);
+    const auto counts = ZoneRenderer::prepared_counts(*p);
+    CHECK(counts.water_draws == water_draws);
+    CHECK(counts.blended_ground_draws == 1);
+    CHECK_FALSE(ZoneRenderer::prepared_blends_background(*p));
+    CHECK(ZoneRenderer::prepared_cover_triangles(*p) == 2);
+}
 
 TEST_CASE("zone renderer: the land round the zone takes the zone's ground, and its sea is drawn from both faces") {
     assets::Zone zone;
