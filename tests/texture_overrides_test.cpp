@@ -401,6 +401,93 @@ TEST_CASE("zone texture preparation skips unused pack maps and separates missing
     CHECK(count().pack_map_lookups == 0);
 }
 
+TEST_CASE("zone texture preparation shares identical terrain images after individual pack overrides") {
+    test::ScratchDir dir("terrain_slots");
+    struct Restore {
+        std::filesystem::path folder;
+        ~Restore() { texture_overrides().set_folder(folder); }
+    } restore{texture_overrides().folder()};
+    texture_overrides().set_folder({});
+    Zone zone;
+    auto& mesh = zone.terrain.emplace_back();
+    mesh.vertices.resize(3);
+    mesh.vertices[1].position = {0, 1, 0};
+    mesh.vertices[2].position = {1, 0, 0};
+    mesh.indices = {0, 1, 2};
+    mesh.parts.push_back({0, 3, 0, true});
+    mesh.parts.push_back({0, 3, 1, true});
+    for (const char* name : {"__terrain_a.bmp", "__terrain_b.bmp"}) {
+        auto& m = mesh.materials.emplace_back();
+        m.eqg_shader = EqgShader::TerrainTile;
+        m.frames = {name};
+        m.effect.detail_scale.w = 2.0f;
+        m.effect.textures = {name};
+        zone.generated_files[name] = bmp(1, {{kRed}});
+    }
+    auto count = [&](std::uint32_t slots) {
+        const auto p = render::ZoneRenderer::prepare(zone, {}, slots);
+        REQUIRE(p);
+        return render::ZoneRenderer::prepared_counts(*p);
+    };
+    auto same = count(3); // white, one color, one linear mask
+    CHECK(same.textures == 3);
+    CHECK(same.data_textures == 1);
+    CHECK(same.out_of_slots == 0);
+    write(dir.path() / "__terrain_b.png", rgba_png(1, {{kBlue}}));
+    texture_overrides().set_folder(dir.path());
+    CHECK(count(3).out_of_slots == 2);
+    CHECK(count(5).textures == 5);
+    texture_overrides().set_folder({});
+    // The same pixels in a different shape cannot share an image.
+    zone.generated_files["__terrain_a.bmp"] = bmp(2, {{kRed, kRed}});
+    zone.generated_files["__terrain_b.bmp"] = bmp(1, {{kRed}, {kRed}});
+    CHECK(count(5).textures == 5);
+    // Identical base level, different authored lower mip.
+    zone.generated_files["__terrain_a.bmp"] = bc4_dds(15);
+    auto& other = zone.generated_files["__terrain_b.bmp"];
+    other = bc4_dds(15);
+    other.back() = std::byte{1};
+    CHECK(count(5).textures == 5);
+}
+
+TEST_CASE("zone texture preparation separates real diffuse maps from water and lava normals") {
+    Zone zone;
+    auto& mesh = zone.terrain.emplace_back();
+    mesh.vertices.resize(3);
+    mesh.vertices[1].position = {0, 1, 0};
+    mesh.vertices[2].position = {1, 0, 0};
+    mesh.indices = {0, 1, 2};
+    mesh.parts.push_back({0, 3, 0, true});
+    auto& m = mesh.materials.emplace_back();
+    zone.generated_files["normal.bmp"] = bmp(2, {{kBlue, kRed}, {kRed, kBlue}});
+    zone.generated_files["diffuse.bmp"] = bmp(1, {{kRed}});
+    m.effect.textures = {"normal.bmp"};
+    for (auto shader : {EqgShader::Water, EqgShader::LavaH}) {
+        m.eqg_shader = shader;
+        for (const char* name : {"normal.bmp", "diffuse.bmp", "missing.bmp"}) {
+            m.frames = {name};
+            const auto p = render::ZoneRenderer::prepare(zone, {}, 8);
+            REQUIRE(p);
+            auto counts = render::ZoneRenderer::prepared_counts(*p);
+            CHECK(counts.textures == (m.frames.front() == "diffuse.bmp" ? 3u : 2u));
+            CHECK(counts.data_textures == 1);
+            CHECK(counts.absent == (m.frames.front() == "missing.bmp" ? 1u : 0u));
+        }
+    }
+    m.frames = {"normal.bmp"};
+    auto bytes = [&] {
+        const auto p = render::ZoneRenderer::prepare(zone, {}, 2);
+        REQUIRE(p);
+        return render::ZoneRenderer::prepared_bytes(*p);
+    };
+    zone.generated_files["normal.bmp"] = bc4_dds(55);
+    const auto authored = bytes(); // three compressed blocks, 24 bytes
+    auto& single = zone.generated_files["normal.bmp"];
+    single[28] = std::byte{1}; // level 0 only
+    single.resize(136);
+    CHECK(bytes() == authored + 40); // expanded to 4 × 4 RGBA for linear mip generation
+}
+
 TEST_CASE("texture packs: by content hash before name, the masked variant, maps, files with mips used as stored") {
     hailstone::test::ScratchDir dir_scratch("texture_pack_test");
     auto dir = dir_scratch.path();
