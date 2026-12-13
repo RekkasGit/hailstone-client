@@ -68,6 +68,40 @@ TEST_CASE("zone models: a replacement mesh is stored once and drawn at each plac
     CHECK(n.chunks == 15);    // a chunk for each level at each placement
 }
 
+TEST_CASE("heightmap duplicate scenery only drops exact static opaque copies from rendering") {
+    assets::Zone zone;
+    zone.from_eqg = true;
+    zone.terrain.emplace_back().heightmap_terrain = true;
+    auto& mesh = zone.objects["WALL"];
+    mesh = quad_model(1);
+    auto& m = mesh.materials[0];
+    for (int i = 0; i < 2; ++i) zone.placements.emplace_back().actor = "WALL";
+    std::size_t expected = 4;
+    SUBCASE("identical") { expected = 2; }
+    SUBCASE("nearby") { zone.placements[1].transform[3].x = 0.000001f; }
+    SUBCASE("rotated") { zone.placements[1].transform[0].x = -1.0f; }
+    SUBCASE("outside heightmaps") { zone.terrain[0].heightmap_terrain = false; }
+    SUBCASE("different model") {
+        zone.objects["FENCE"] = mesh;
+        zone.placements[1].actor = "FENCE";
+    }
+    SUBCASE("baked colors") { zone.placements[1].vertex_colors.assign(4, 0xffffffffu); }
+    SUBCASE("replacement model") { zone.draw_objects["WALL"] = mesh; }
+    SUBCASE("blended") { m.blend = assets::BlendMode::Transparent50; }
+    SUBCASE("additive") { m.eqg_shader = assets::EqgShader::AddAlpha; }
+    SUBCASE("masked") { m.blend = assets::BlendMode::Masked; }
+    SUBCASE("animated") { m.frames.push_back("bark2.dds"); }
+    SUBCASE("sway") { mesh.sway_heights = true; }
+    for (bool enabled : {false, true}) {
+        render::ZoneRenderOptions options;
+        options.instance_static_props = enabled;
+        auto prepared = render::ZoneRenderer::prepare(zone, options, 8);
+        REQUIRE(prepared);
+        CHECK(render::ZoneRenderer::prepared_counts(*prepared).triangles == expected);
+        CHECK(zone.placements.size() == 2);
+    }
+}
+
 TEST_CASE("static props share large meshes with identical vertex light and keep their cover") {
     using render::ZoneRenderer;
     assets::Zone zone;
@@ -94,6 +128,13 @@ TEST_CASE("static props share large meshes with identical vertex light and keep 
     SUBCASE("shared with the full per-vertex gradient") { share = true; }
     SUBCASE("no baked light") {
         for (auto& p : zone.placements) p.vertex_colors.clear();
+        share = true;
+    }
+    SUBCASE("repeated heightmap placement keeps only the four distinct instances") {
+        zone.from_eqg = true;
+        zone.terrain.emplace_back().heightmap_terrain = true;
+        for (auto& p : zone.placements) p.vertex_colors.clear();
+        zone.placements.push_back(zone.placements.front());
         share = true;
     }
     SUBCASE("masked parts stay out of the cover map") {
@@ -128,7 +169,7 @@ TEST_CASE("static props share large meshes with identical vertex light and keep 
     REQUIRE(expanded);
     REQUIRE(grouped);
     const auto n = ZoneRenderer::prepared_counts(*grouped);
-    CHECK(n.instances == (share ? zone.placements.size() : 0u));
+    CHECK(n.instances == (share ? 4u : 0u)); // four distinct placements in all shared cases
     CHECK(n.vertices == mesh.vertices.size() * (share ? 1u : zone.placements.size()));
     CHECK(n.triangles == ZoneRenderer::prepared_counts(*expanded).triangles);
     CHECK(ZoneRenderer::prepared_cover_triangles(*grouped) == ZoneRenderer::prepared_cover_triangles(*expanded));

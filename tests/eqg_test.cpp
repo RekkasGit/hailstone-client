@@ -572,6 +572,64 @@ TEST_CASE("heightmap ZON, DAT, ECO and TOG parse") {
     CHECK(tx.z == doctest::Approx(1.0f));
 }
 
+TEST_CASE("heightmap diagnostics count missing group and model placements without inventing geometry") {
+    auto text = [](std::string_view s) {
+        std::vector<std::byte> out;
+        for (char c : s) out.push_back(static_cast<std::byte>(c));
+        return out;
+    };
+    ByteWriter w;
+    w.le<std::uint32_t>(20);
+    w.zeros(8);
+    w.fixed_string("", 1);
+    w.le<std::uint32_t>(1); // one tile at the origin
+    w.le<std::int32_t>(100000);
+    w.le<std::int32_t>(100000);
+    w.zeros(4 + 4 * 12 + 1 + 8); // tile id, heights and colours, quad flag, water
+    w.le<std::uint32_t>(1);
+    w.fixed_string("base", 5);
+    w.zeros(12); // single objects, regions, lights
+    w.le<std::uint32_t>(5);
+    float x = 1.0f;
+    for (std::string_view name : {"camptog", "camptog", "empty", "camp", "camp"}) {
+        w.fixed_string(name, name.size() + 1);
+        w.zeros(8);
+        vec3(w, x, 2, 3);
+        vec3(w, 0, 0, 0);
+        vec3(w, 1, 1, 1);
+        w.f32(0);
+        x += 1;
+    }
+    const auto archive = hailstone::test::pfs_fixtures::make_pfs({
+        {"t.zon", text("EQTZP\n*NAME t\n*MINLNG 0 *MAXLNG 0\n*MINLAT 0 *MAXLAT 0\n*UNITSPERVERT 8\n*QUADSPERTILE 1\n")},
+        {"t.dat", w.take()}, {"base.eco", text("*TEXTUREPART\n*LAYER\n*END_LAYER\n*END_TEXTUREPART\n")},
+        {"empty.tog", text("*BEGIN_OBJECT\n")},
+        {"camp.tog", text("*BEGIN_OBJECT\n*NAME Tent\n*END_OBJECT\n*BEGIN_OBJECT\n*NAME Gone\n*END_OBJECT\n"
+                          "*BEGIN_OBJECT\n*NAME bad\n*END_OBJECT\n")},
+        {"bad.mod", text("invalid")},
+        {"tent.mod", make_model(false, 1, {{"cloth", "Opaque.fx", "cloth.dds"}},
+                                {{0, 0, 0}, {1, 0, 0}, {0, 0, 1}}, {{0, 0}, {1, 0}, {0, 1}}, {{0, 1, 2, 0, 0}})}});
+    hailstone::test::ScratchDir dir("eqg_group_issue");
+    {
+        std::ofstream f(dir.path() / "t.eqg", std::ios::binary);
+        f.write(reinterpret_cast<const char*>(archive.data()), static_cast<std::streamsize>(archive.size()));
+    }
+    const auto zone = load_eqg_zone(GameDir(dir.path()), "t");
+    REQUIRE(zone.placements.size() == 2);
+    CHECK(zone.placements[0].actor == "TENT.MOD");
+    CHECK(zone.placements[0].transform[3].x == 4.0f);
+    CHECK(zone.placements[1].transform[3].x == 5.0f);
+    char recent[4096];
+    hailstone::log::copy_recent_lines(recent, sizeof recent);
+    const std::string lines(recent);
+    CHECK(lines.find("camptog.tog: not found (2 placements, first at 1.00, 2.00, 3.00)") != std::string::npos);
+    CHECK(lines.find("empty.tog: no object records (1 placement, first at 3.00") != std::string::npos);
+    CHECK(lines.find("unresolved object group files 2, placements 3") != std::string::npos);
+    CHECK(lines.find("object model bad.mod:") != std::string::npos);
+    CHECK(lines.find("gone.mod: not found in the zone archive (2 placements, first at 4.00") != std::string::npos);
+    CHECK(lines.find("unresolved object model files 2, placements 4") != std::string::npos);
+}
+
 TEST_CASE("heightmap DAT version 21: indexed water and area records") {
     const std::string zon_text = "EQTZP\n*NAME t\n*MINLNG 0 *MAXLNG 0\n*MINLAT 0 *MAXLAT 0\n*UNITSPERVERT 8.0\n*QUADSPERTILE 1\n";
     std::vector<std::byte> zon;

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -16,6 +17,7 @@
 #include <string_view>
 #include <system_error>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -121,6 +123,40 @@ GpuInstance make_instance(const glm::mat4& m, const glm::vec4& tint) {
     g.normal_row[0].w = glm::length(glm::vec3(m[2]));
     g.tint = tint;
     return g;
+}
+
+// Some heightmaps place the same model at exactly the same transform more than once. Only suppress
+// equivalent static, opaque draws. Collision, picking, effects and placement indices keep every record.
+std::unordered_set<const assets::Placement*> duplicate_props(const assets::Zone& zone) {
+    using Prop = const assets::Placement*;
+    std::unordered_set<Prop> duplicates;
+    if (!zone.from_eqg || zone.terrain.empty() || !zone.terrain.front().heightmap_terrain) return duplicates;
+    auto hash = [](Prop p) {
+        auto h = std::hash<std::string>{}(p->actor);
+        for (int c = 0; c < 4; ++c)
+            for (int r = 0; r < 3; ++r)
+                h = h * 31 + std::hash<float>{}(p->transform[c][r]);
+        return h;
+    };
+    auto equal = [](Prop a, Prop b) { return a->actor == b->actor && a->transform == b->transform; };
+    std::unordered_set<Prop, decltype(hash), decltype(equal)> seen(0, hash, equal);
+    seen.reserve(zone.placements.size());
+    for (const auto& p : zone.placements) {
+        if (!p.vertex_colors.empty() || seen.insert(&p).second) continue;
+        const auto it = zone.objects.find(p.actor);
+        if (it == zone.objects.end() || zone.draw_objects.contains(p.actor) || zone.object_animations.contains(p.actor))
+            continue;
+        const auto& mesh = it->second;
+        if (mesh.sway_heights || mesh.heightmap_terrain || mesh.parts.empty() || is_plant(p.actor, mesh)) continue;
+        const auto opaque = [&](const assets::MeshPart& part) {
+            if (part.material >= mesh.materials.size() || part.lod_near != 0 || part.lod_far != 0) return false;
+            const auto& m = mesh.materials[part.material];
+            return m.blend == assets::BlendMode::Opaque && m.eqg_shader == assets::EqgShader::None &&
+                   m.frames.size() == 1 && !m.animation && assets::flame_material_hue(m) == assets::FlameHue::None;
+        };
+        if (std::all_of(mesh.parts.begin(), mesh.parts.end(), opaque)) duplicates.insert(&p);
+    }
+    return duplicates;
 }
 
 // Each material of an instanced mesh has a separate draw and culling boxes. Keep small props in the zone's
@@ -1006,9 +1042,12 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             if (source[t] < terrain_liquid[mi].size()) liquid[t] = terrain_liquid[mi][source[t]];
         append(zone.draw_terrain[mi], glm::mat4(1.0f), kNoColors, true, false, &liquid);
     }
+    const auto duplicates = duplicate_props(zone);
+    if (!duplicates.empty()) log::info("zone renderer: skipped {} duplicate static prop placements", duplicates.size());
     std::map<std::string, std::vector<const assets::Placement*>> shared_props;
     if (options.instance_static_props) {
-        for (const auto& p : zone.placements) shared_props[p.actor].push_back(&p);
+        for (const auto& p : zone.placements)
+            if (!duplicates.contains(&p)) shared_props[p.actor].push_back(&p);
         for (auto it = shared_props.begin(); it != shared_props.end();) {
             if (cancelled()) return nullptr;
             const auto& actor = it->first;
@@ -1024,7 +1063,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     for (std::size_t pi = 0; pi < zone.placements.size(); ++pi) {
         if (pi % 256 == 0 && cancelled()) return nullptr;
         const auto& p = zone.placements[pi];
-        if (shared_props.contains(p.actor)) continue;
+        if (duplicates.contains(&p) || shared_props.contains(p.actor)) continue;
         auto it = zone.objects.find(p.actor);
         if (it == zone.objects.end()) { ++missing_objects; continue; }
         // A replacement model (assets/model_overrides.h): the placement's baked light is one colour per vertex of the
