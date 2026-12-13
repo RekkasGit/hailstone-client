@@ -600,6 +600,22 @@ grip space; skeletal ones are baked in their rest pose.
 - Matching is exact (`find_bone`, so `HAIR_POINT` is not `R_POINT`).
 - EQG models use `ARMR_WEAP`, `ARML_WEAP`, `ARML_SHLD` and the bone's bind matrix.
 - Items are not tinted (`itmt.ini[Primary/SecondaryTintIndex]` is not read).
+- `Resources\moddat.ini` can leave a model's points empty (`game::HeldItemSwitches`). The graphics DLL reads four
+  switches per model code when it makes a `<code>_ACTORDEF` with a three-letter code (@0x1004bc60), and its part setter
+  (`CHierarchicalActor` vf77 @0x10042c60) then hangs nothing on the points they name:
+  - `DisAtt`: no held model at all, the head point included;
+  - `DisPriAtt`: none on the primary point;
+  - `DisSecAtt`: none on the secondary point (a secondary held in the hand);
+  - `DisShlAtt`: none on the shield point (a secondary `CDisplay::IsShield` calls a shield).
+
+  A switch is on when its value reads as 1 (atoi). The DLL's own ini reader (@0x100e3d90) compares names without
+  case, takes a section's first appearance and a key's first line in it, and ignores a repeated section (the shipped
+  file has `[TAR]` twice; the first sets `DisAtt`). The shipped file sets `DisAtt` on 36 models, among them the dragons
+  (DRG, CDR, MDR, SDR, WYR, DRC) and SPT (race 485), whose own mesh holds a weapon; `DisShlAtt` on FRY, GLM, BFC and
+  GIG; `DisSecAtt` on FRY. So a dragon or a necromancer's SPT pet with a weapon from the server shows none.
+- A spawn whose race (`GetRace`, the current one, so an illusion's too) is 14, the werewolf, holds nothing on any point:
+  `PlayerClient::SetHeldModel` @0x5923f0 returns before it sets one. `game::drawn_appearance` clears
+  `Appearance::held_models`, and the dressing then hangs no held model.
 
 The client sets the held models itself after its own inventory moves, as the original does; each is a
 `SetHeldModel` that sends `OP_WearChange` (below), so the other players see the change:
