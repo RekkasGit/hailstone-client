@@ -243,19 +243,30 @@ as they are ("Reading a clip from a .glb"), so a simple pack needs none.
   | Setting | Meaning |
   |---|---|
   | `single` | what a play normally is: one animation, `pick A, B, C` (one at random each play) or `sequence A, B, C` (in order, back to the first after the last) |
-  | `combo` | `A, B, C`: a run played in order over successive plays, once `combo_every` plays have gone by |
+  | `combo` | `A, B, C`, or one animation that holds the whole run: what plays once `combo_every` single plays have gone by |
+  | `combo_play` | `run` (default): the whole combo on the one play that starts it, its animations back to back; `step`: one animation of it per play, in order |
   | `combo_every` | how many `single` plays come between combos: a number (`3`) or a range drawn at random after each combo (`3-5`) |
-  | `reset_ms` | a pause longer than this between plays (default 3000) ends a combo or a sequence part-way; the next play starts from the beginning |
+  | `reset_ms` | a pause longer than this between plays (default 3000) ends a sequence, or a `step` combo, part-way; the next play starts from the beginning |
 
   - **Per spawn and slot:** each spawn keeps its own count and place for each slot. A change of weapon style
     starts them again. An off-hand swing is its own slot (C06), so it has its own count.
   - **Double attack** sends two swings, so it moves the count on twice, which reads as two hits of a combo.
   - **Random draws** come from the client's own generator. What a spawn plays is each client's own: two players
     may see another's combo start on different swings, as they may see a different texture pack.
-  - **A combo's clips should start and end in the slot's stance**, as the library's standalone swings do
-    (`1Hand_Base_Attack_A_1` to `_3`), so a swing that comes late blends in from the stance. Clips made to cut into
-    the previous swing part-way (the library's `_Combo` versions) only join well when swings come back to back,
-    which the server's timing does not promise.
+  - **A `run` combo plays out on its own:** the swings the server sends while it plays are dropped, not played
+    after it. The original keeps the last attack refused while one plays and plays it once the upper body is free
+    (`game::classic_may_interrupt`, the follow-up, docs/mechanics.md "Which group plays what"); after a combo several
+    seconds long that would almost always add a swing, so the combo would read as one more. The dropped swings do
+    not count toward the next combo, and the hits, damage and messages keep the server's timing; only the motion
+    differs. What interrupts any attack in the original still interrupts a combo: death (D05), a nuke cast (T06),
+    sitting, a rider's own animations. A walk or run takes the legs, as under any attack, and the combo goes on over
+    the upper body.
+  - **A `run` combo may be one baked animation** that the author made to flow from swing to swing (the library's
+    `1Hand_Base_Attack_A_Combo_3`, three swings in 3.9 s), or a list played back to back.
+  - **A `step` combo's clips should start and end in the slot's stance**, as the library's standalone swings do
+    (`1Hand_Base_Attack_A_1` to `_3`), since each waits for the server's next swing and a late one blends in from
+    the stance. Clips made to cut into the previous swing part-way (the library's `_Combo` versions) only join well
+    when swings come back to back, which the server's timing does not promise.
   - Animation names in a list are separated by commas, so a name holding a comma cannot be listed.
 - **Errors are logged, not fatal.** A rule naming an animation the file lacks, an unknown condition or setting, or
   a section that is not a clip code is logged and skipped; the rest of the manifest stands.
@@ -352,7 +363,8 @@ them. The header is the author's reference; the client reads only the sections a
 ##  default -> <animation>              when no rule matched; without it the game's own clip plays
 ##  game:<code>       the model's own clip from the game files (not copied into this pack)
 ##  [clip <name>]     settings for one animation of DAM.glb: loop, hold_last, range, speed, blend_ms, stride
-##  set:<name>        a [set <name>] section: single (one, pick or sequence), combo, combo_every, reset_ms
+##  set:<name>        a [set <name>] section: single (one, pick or sequence), combo, combo_play (run or step),
+##                    combo_every, reset_ms
 ##
 ##  Styles (style=)
 ##  +-------+------------------------------------------------------------------------+
@@ -432,17 +444,18 @@ when style=2B   -> Combat/Staff/Attack_A
 default         -> RPG_Attack_A_1
 
 ## C05: one-handed slashing or blunt attack. A one-hander, with or without a shield, swings its first
-## swing, and after every three to five of those strings the three-swing combo.
+## swing, and after every three to five of those plays the whole three-swing combo on one swing.
 [C05]
 when style=1H,SH -> set:OneHandSwings
 default          -> game:C05
 
-## The one-handed swings: swing 1 most of the time, the combo 1, 2, 3 now and then.
+## The one-handed swings: swing 1 most of the time, now and then the library's baked three-swing combo,
+## played through; swings that come while it plays are dropped.
 [set OneHandSwings]
 single      = 1Hand_Base_Attack_A_1
-combo       = 1Hand_Base_Attack_A_1, 1Hand_Base_Attack_A_2, 1Hand_Base_Attack_A_3
+combo       = 1Hand_Base_Attack_A_Combo_3
+combo_play  = run
 combo_every = 3-5
-reset_ms    = 3000
 
 
 ## Clip settings
@@ -598,9 +611,11 @@ authoring help, kept with the pack's sources: the client does not depend on it.
   `hold_last`); a missing animation, an unknown condition or setting logged and skipped; precedence per slot across
   two packs; a donor's file reaching a borrowing model and the model's own file winning.
 - Tests for sets: `pick` draws among its animations; `sequence` goes in order and wraps; a combo starts after
-  `combo_every` single plays (a fixed number, and every count of a range reached), runs in order, then a new count
-  is drawn; a pause past `reset_ms` ends a combo part-way; a style change starts the count again; each spawn and
-  slot keeps its own (a test clock, `tests/manual_clock.h`, and a seeded generator).
+  `combo_every` single plays (a fixed number, and every count of a range reached), then a new count is drawn; a
+  `run` combo plays its list back to back on one play, drops the swings that come while it plays (no follow-up after
+  it, and they do not count) and is still cut by death, a nuke cast and sitting; a `step` combo goes one part per
+  play and a pause past `reset_ms` ends it part-way; a style change starts the count again; each spawn and slot keeps
+  its own (a test clock, `tests/manual_clock.h`, and a seeded generator).
 - Tests for weapon styles: the reader's styled names (`L01_2H`, `P01B_SH`, a style it does not know refused); the
   fallback chain (`2S`, `2B` and `2P` to `2H`; `DW` and `SH` to `1H`; then the held take, then the base); the
   style from the hands (a shield, both hands, the local player's item types, a C03 or C04 attack then a primary
