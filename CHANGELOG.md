@@ -3,6 +3,7 @@
 ## 0.7.7-beta (2026-12-13)
 ## Unreleased
 - Fixed: dragons and some other creatures, such as the necromancer's Emissary of Thule pet, held a weapon the original never shows (the pet held two). Models that the game's `moddat.ini` marks as unable to hold items now show none, and neither do werewolves (an illusion's included), as in the original.
+- On a server with several pets, the pet window is calmer: it stays on its pet when the server sends another pet's buffs.
 - Chat windows now send other casters' spell announcements to **Spells > Others**, so **Spells > Mine** can show your own casts separately.
 - Crowds sharing an appearance now load it once. Rapid outfit changes no longer leave a new character or NPC stuck as a placeholder.
 - Gamepad interface: LB on a memorized spell gem in the spell book puts it on a hot button or a cross hotbar slot, so spells can be cast from the cross hotbar without a mouse.
