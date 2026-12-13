@@ -240,6 +240,15 @@ as they are ("Reading a clip from a .glb"), so a simple pack needs none.
 - **Stacking stays per slot:** the top pack that defines `[L01]` owns the walk for that model, its rules whole;
   rules are not merged across packs.
 - **Comments:** lines starting `#` or `;`. The example below uses `##` for the author's notes.
+- **Spacing:** the amount of space never matters; the example's columns are only for reading.
+  - Around `->`, any space or none: `default -> game:P01`, `default->game:P01` and an aligned form are the same.
+  - The animation is everything after `->`, trimmed at both ends, so a library name with spaces inside it
+    (`Combat/Staff/Walk F`) works. Only a name holding `->` itself cannot be used.
+  - Conditions are separated by one or more spaces (`class=WIZ,MAG style=2B combat`). A list is separated by
+    commas, with optional spaces around them (`class=WIZ, MAG`). There is no space around `=`, since a space
+    ends a condition.
+  - Keywords (`when`, `default`), condition names, styles, classes, clip codes and `game:` ignore case. Animation
+    names keep theirs: they must match the file's exactly.
 
 ### Weapon styles
 
