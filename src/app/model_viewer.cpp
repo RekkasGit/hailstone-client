@@ -510,6 +510,7 @@ int run_model_viewer(const ModelViewerOptions& opts) {
         if (opts.modern) {
             // The models and the zone in the modern lighting, with the sun's shadows.
             std::vector<game::LightSource> effect_lights;
+            if (zone_renderer) zone_renderer->share_light_grid(*f);
             auto add_actor_lights = [&](const game::ParticleSystem& sim, bool cloud) {
                 auto lights = game::particle_lights(sim, [&](const std::string& texture) {
                     return actor_emitters.texture_color(texture, cloud);
@@ -531,10 +532,7 @@ int run_model_viewer(const ModelViewerOptions& opts) {
                                     vk.shadow_size(), camera.position, camera.forward());
             render::set_haze(lighting, camera.position, std::min(view.fog_end, view.far_plane), view.fog_color);
             actors.set_lighting(lighting);
-            if (zone_renderer) {
-                zone_renderer->set_lighting(lighting);
-                zone_renderer->share_light_grid(*f);
-            }
+            if (zone_renderer) zone_renderer->set_lighting(lighting);
             actors.prepare(*f, draws);
             if (shadows)
                 for (std::uint32_t c = 0; c < render::kShadowCascades; ++c) {
