@@ -443,11 +443,16 @@ void ObjectRenderer::advance_models(std::span<const Instance> instances, const g
     for (const auto* queue : {&waiting_, &pending_models_})
         for (const auto& job : *queue)
             if (priority_[job->index] >= 2) ++visible_pending_;
-    while (!waiting_.empty() && pending_models_.size() < 4) {
+    // Leave a worker for a newly visible missile or preview even when all ordinary reads stall.
+    // Keep the single-worker FIFO useful for tools. No queue can preempt its running read.
+    const unsigned workers = core::workers() ? core::workers()->workers() : 0;
+    const unsigned ordinary = workers > 1 ? std::min(4u, workers - 1) : 4u;
+    while (!waiting_.empty() && pending_models_.size() < ordinary + 1) {
         auto next = std::max_element(waiting_.begin(), waiting_.end(), [&](const auto& a, const auto& b) {
             return priority_[a->index] < priority_[b->index];
         });
         if (!active(*next)) break;
+        if (pending_models_.size() >= ordinary && priority_[(*next)->index] != 3) break;
         if (!pending_models_.empty() && pending_bytes_ + (*next)->bytes > 16u * 1024 * 1024) break;
         if ((*next)->reload) {
             (*next)->mesh = (*next)->reload();

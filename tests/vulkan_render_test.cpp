@@ -19,6 +19,7 @@
 #include "core/png_write.h"
 #include "core/worker_pool.h"
 #include "game/view_distance.h"
+#include "net/game_connection.h"
 #include "platform/paths.h"
 #include "platform/window.h"
 #include "render/sky_renderer.h"
@@ -201,6 +202,25 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
                 CHECK(request("KBD") == 3); // distinct EQGS meshes, never the shared fallback
             }
         }
+
+        net::GameConnection offline(game);
+        auto& doors = const_cast<std::vector<game::Door>&>(offline.doors());
+        auto& door = doors.emplace_back();
+        door.id = 42;
+        door.name = "IT10804";
+        objects.set_zone(&zone, nullptr);
+        objects.update(offline, nullptr);
+        const glm::vec3 at(-15.0f, 0.0f, 0.0f);
+        CHECK_FALSE(objects.nearest_door(at, 0.0f, 40.0f));
+        CHECK(objects.object_actors().empty());
+        REQUIRE(window.poll_events());
+        auto frame = vk.begin_frame_commands();
+        REQUIRE(frame);
+        objects.prepare(*frame);
+        vk.begin_scene(*frame, glm::vec4(0.0f));
+        REQUIRE(vk.end_frame(*frame).submitted);
+        CHECK(objects.nearest_door(at, 0.0f, 40.0f) == 42);
+        CHECK(objects.object_actors().size() == 1);
     }
     SUBCASE("Streaming prioritizes visible objects and publishes at most two ready models per frame") {
         core::WorkerPool worker(1), stalled(1);
@@ -355,6 +375,36 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         marker.wait();
         step();
         CHECK(renderer.drawable(1));
+        renderer.clear_models();
+
+        // Four obsolete reads still own their slots. Use a separate FIFO for the new arrival
+        // so a marker can prove completion without releasing any of the previous work.
+        std::promise<void> resume;
+        const auto blocked = [gate = resume.get_future().share()](std::string_view) {
+            gate.wait();
+            return std::optional<std::vector<std::byte>>{};
+        };
+        for (int i = 0; i < 4; ++i) {
+            mesh.materials.front().frames = {"stale" + std::to_string(i) + ".png"};
+            REQUIRE(renderer.stream_model(mesh, blocked, 1.0f) == i);
+        }
+        core::set_workers(&stalled);
+        active = std::span(instances).first(4);
+        step(false);
+        core::set_workers(&worker);
+        mesh.materials.front().frames = {"urgent.png"};
+        REQUIRE(renderer.stream_model(mesh, read, 1.0f) == 4);
+        instances[4].placement_preview = render::ObjectRenderer::PlacementPreview::None;
+        active = std::span(instances).subspan(4, 1);
+        step();
+        step();
+        CHECK_FALSE(renderer.drawable(4));
+        instances[4].transient = true;
+        step();
+        step();
+        CHECK(renderer.drawable(4));
+        CHECK(renderer.pending_count() == 4);
+        resume.set_value();
         renderer.clear_models();
         CHECK(renderer.pending_count() == 0);
         CHECK(renderer.visible_pending() == 0);

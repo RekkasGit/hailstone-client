@@ -792,7 +792,6 @@ void WorldObjects::draw(const render::FrameInfo& frame, const glm::mat4& view_pr
 
 void WorldObjects::prepare(const render::FrameInfo& frame, const glm::mat4* view_proj) {
     renderer_->prepare(frame, instances_, view_proj);
-    prepared_ = true;
     const auto publish = [&](auto& pending, auto& actors) {
         for (const auto& p : pending)
             if (renderer_->drawable(p.handle)) actors.push_back(p.actor);
@@ -800,6 +799,7 @@ void WorldObjects::prepare(const render::FrameInfo& frame, const glm::mat4* view
     };
     publish(pending_missile_emitters_, missile_actors_);
     publish(pending_object_emitters_, object_actors_);
+    prepared_ = true;
 }
 
 void WorldObjects::draw_shadow(const render::FrameInfo& frame, std::uint32_t cascade) {
@@ -985,7 +985,7 @@ std::optional<std::uint8_t> WorldObjects::nearest_door(const glm::vec3& at, floa
     float best_d = range;
     glm::vec2 facing(std::cos(yaw), std::sin(yaw));
     for (const auto& [id, p] : doors_) {
-        if (!p.model || !p.visible) continue;
+        if (!p.model || !p.visible || !renderer_->drawable(p.model->gpu)) continue;
         glm::vec3 c = p.transform * glm::vec4(p.model->door_center.value_or(glm::vec3(0.0f)), 1.0f);
         glm::vec2 to = glm::vec2(c) - glm::vec2(at);
         float d = glm::length(to);

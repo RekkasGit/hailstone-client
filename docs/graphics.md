@@ -221,9 +221,11 @@ Between zones, `WorldObjects` waits for outstanding GPU work, releases the old m
 prepared draws and motion history. Each frame's texture array keeps the white fallback at slot zero and fills
 the other slots from the new zone. A new Vulkan device gets a new renderer and all five pipelines.
 
-Collision, camera sweeps and grass cover use the mesh immediately. Mouse picking and attached emitters
-start when the visual becomes drawable. With frame workers enabled, up to four jobs read textures from
-retained archives and prepare meshes, materials and mipmaps. Visible missiles and placement previews
+Collision, camera sweeps and grass cover use the mesh immediately. Mouse picking, nearest-door use and
+attached emitters start when the visual becomes drawable. Up to four ordinary jobs read textures from
+retained archives and prepare meshes, materials and mipmaps. One extra slot shares the same geometry
+budget and is reserved for visible missiles and placement previews. Smaller pools with two to four
+workers leave one available for that work. A single worker runs in order. Missiles and previews
 go first, then other visible models, then off-camera casters. Each frame collects at most two ready
 models or texture chunks. Independent jobs can finish out of order. A model using a reserved texture
 waits for its producer. Removed models stop entering the worker queue. If all outstanding models are
