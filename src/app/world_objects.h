@@ -102,8 +102,8 @@ public:
     bool line_of_sight(const glm::vec3& a, const glm::vec3& b,
                        const std::function<bool(const glm::vec3&)>& ignore_hit = {}) const;
     std::optional<float> floor_below(const glm::vec3& p, float step_up) const;
-    // Drawn doors and placed scenery, including passable parts, at their current transform. Never dropped items,
-    // placement ghosts, missiles or creature actors. This does not affect movement collision.
+    // Drawn doors and placed scenery, including passable parts, at their current transform. Dropped items, coins,
+    // placement ghosts, missiles and creatures neither contribute nor advance the revision. Independent of collision.
     std::optional<float> visual_surface_below(const glm::vec3& p) const;
     std::uint32_t visual_generation() const { return visual_generation_; }
     bool visual_surfaces(const glm::vec2& low,const glm::vec2& high,
@@ -224,6 +224,8 @@ private:
         mutable std::vector<glm::vec3> flora_tris;
         mutable glm::mat4 flora_at{0.0f};
         mutable const Model* flora_model = nullptr; // the model flora_tris was made from; null before any
+
+        bool has_visual_surface() const { return visible && model && !model->shape.visual.empty(); }
     };
     struct PlacedDoor : Placed {
         std::string name;
@@ -246,7 +248,8 @@ private:
     // The EQG archives <zone>_assets.txt lists, in its order.
     void load_zone_assets();
     std::shared_ptr<const assets::PfsArchive> archive(const std::string& file);
-    void place(Placed& p, const glm::mat4& transform, float scale);
+    // Returns whether the transform changed. Only the lists sampled by visual_surfaces advance its revision.
+    bool place(Placed& p, const glm::mat4& transform, float scale);
     // Records `p`'s bounds in flora_changes_ when it is drawn with a model.
     void note_flora(const Placed& p);
 
