@@ -16,6 +16,7 @@
 #include "app/world_objects.h"
 #include "assets/sky.h"
 #include "assets/zone.h"
+#include "assets/zone_fires.h"
 #include "core/game_dir.h"
 #include "core/file_writer.h"
 #include "core/png_write.h"
@@ -152,17 +153,20 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         mesh.materials.emplace_back().frames = {"solid.png"};
         mesh.parts.push_back({0, 3, 1});
         const int mixed = renderer.add_model(mesh, {});
-        const auto prepare = [&](int model, float x, Object::PlacementPreview preview = Object::PlacementPreview::None) {
+        const auto cover = [&](std::span<const Object::Instance> instances) {
             REQUIRE(window.poll_events());
             auto frame = vk.begin_frame_commands();
             REQUIRE(frame);
-            Object::Instance item{model};
-            item.placement_preview = preview;
-            item.transform[3].x = x;
-            renderer.prepare(*frame, std::span(&item, 1));
+            renderer.prepare(*frame, instances);
             vk.begin_scene(*frame, glm::vec4(0));
             REQUIRE(vk.end_frame(*frame).submitted);
             return renderer.cover_signature();
+        };
+        const auto prepare = [&](int model, float x, Object::PlacementPreview preview = Object::PlacementPreview::None) {
+            Object::Instance item{model};
+            item.placement_preview = preview;
+            item.transform[3].x = x;
+            return cover(std::span(&item, 1));
         };
         const auto empty = prepare(-1, 0);
         for (auto preview : {Object::PlacementPreview::Allowed, Object::PlacementPreview::Blocked}) {
@@ -179,6 +183,31 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
             CHECK(prepare(model, 0) == still);
             CHECK(prepare(model, 1) != still);
             CHECK(renderer.any_in_reach(glm::vec3(0), 10.0f));
+        }
+        std::array pair{Object::Instance{solid}, Object::Instance{mixed}};
+        pair[1].transform[3].x = 1.0f;
+        const auto both = cover(pair);
+        std::swap(pair[0], pair[1]);
+        CHECK(cover(pair) == both);
+        for (int n = 0; n < 12; ++n) renderer.add_model(mesh, {});
+        CHECK(cover(pair) == both);
+        std::swap(pair[0].transform, pair[1].transform);
+        CHECK(cover(pair) != both);
+        pair[0] = pair[1];
+        const auto duplicate = cover(pair);
+        CHECK(duplicate != empty);
+        CHECK(duplicate != prepare(solid, 1));
+
+        mesh.materials[1].name = "FIRE1_MDF";
+        const int fire = renderer.add_model(mesh, {});
+        for (auto preview : {Object::PlacementPreview::Allowed, Object::PlacementPreview::Blocked,
+                             Object::PlacementPreview::None}) {
+            prepare(fire, 0, preview);
+            std::vector<assets::ZoneFire> flames;
+            renderer.prepared_fires(flames);
+            REQUIRE(flames.size() == 1);
+            const auto lamps = assets::moving_fire_lights(flames, {}, {}, 100, 1);
+            CHECK(lamps.size() == (preview == Object::PlacementPreview::None ? 1u : 0u));
         }
         REQUIRE(vk.wait_idle());
     }
@@ -417,6 +446,13 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         CHECK_FALSE(renderer.drawable(0));
         CHECK_FALSE(renderer.drawable(1));
         CHECK(renderer.drawable(2));
+        // A visible transient still needs model 0 even though it left the scene. Queue one
+        // more regular upload while its read is stalled, then make both ready together.
+        instances[1].transient = true;
+        mesh.materials.front().frames = {"backlog.png"};
+        REQUIRE(renderer.stream_model(mesh, read, 1.0f) == 3);
+        active = std::span(instances).subspan(1, 3);
+        step();
         release.set_value();
         std::promise<void> finished;
         auto done = finished.get_future();
@@ -424,7 +460,12 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         done.wait();
         marker.wait();
         step();
+        CHECK(renderer.drawable(0));
         CHECK(renderer.drawable(1));
+        CHECK_FALSE(renderer.drawable(3));
+        step();
+        CHECK(renderer.drawable(3));
+        instances[1].transient = false;
         renderer.clear_models();
 
         // Four obsolete reads still own their slots. Use a separate FIFO for the new arrival
