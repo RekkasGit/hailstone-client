@@ -407,6 +407,12 @@ void GameConnection::set_pet_list(std::vector<game::PetInfo> list) {
                                       [&](const game::PetInfo& e) { return e.spawn_id == pets_.focused; });
     auto focused = pets_.focused;
     if (!focused_listed) focused = pets_.list.empty() ? 0 : pets_.list.front().spawn_id;
+    if (focused != pets_.focused) {
+        pets_.pet_target = 0;
+        // The list can replace one pet with the next before its spawn arrives.
+        // Presence retained across a respawn belongs only to the previous ID.
+        if (!world_.spawns.count(focused)) pet_present_ = false;
+    }
     set_window_pet(focused);
     log::debug("pet list: {} pet(s)", pets_.list.size());
 }
