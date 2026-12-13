@@ -535,6 +535,7 @@ private:
         std::shared_ptr<const assets::CharacterMesh> mesh; // current appearance, or null
         game::Appearance appearance;
         bool dressed = false;
+        FirstAppearance initial{};
         game::SpawnAnimState anim; // the original's animation choice state
         const assets::AnimationClip* motion_clip = nullptr; // the movement clip last asked
         ActorLayers layers; // the two bone groups and the action playing (OP_Animation)

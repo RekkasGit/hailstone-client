@@ -2054,22 +2054,34 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
             return mesh && (mesh->parts.empty() || models_.contains(mesh.get()));
         };
         const bool changed = fresh || !(st.appearance == look);
+        std::optional<game::Appearance> body;
+        auto priority = urgency;
         if (changed || !st.dressed || !resident(st.mesh)) {
-            auto priority = urgency;
             // The previous pose view is only a hint. Off-screen actors still finish loading, and a
             // camera change, the sun or a light can promote an already queued look.
             if (priority == core::JobPriority::High &&
                 !actor_needs_pose(pose_view_ ? &*pose_view_ : nullptr, pos, bound_radius(*model, st.mesh.get()) * scale,
                                   pose_sun_, shadow_from_, shadow_reach_, pose_points_))
                 priority = core::JobPriority::Normal;
-            if (changed || !dresser_ || !dresser_->prioritize_pending(id, priority)) {
-                st.appearance = look;
+            // A stream of changes can cancel even a completed first mesh before it is installed. Let
+            // an already resident outfit win immediately. Otherwise keep one body request through the
+            // changes, using the normal shared worker and frame budget. Never give first person a body.
+            if (!fresh && !hands_only && !st.mesh && st.initial.needs_body(st.appearance, look)) {
                 const auto* known = applied_look(*model, look);
+                if (!known || !resident(*known)) {
+                    body.emplace();
+                    game::resolve_new_armor_filter(*body, data ? data->new_armor_filter() : 0u);
+                }
+            }
+            const auto& request = body ? *body : look;
+            if (fresh || !(st.appearance == request) || !dresser_ || !dresser_->prioritize_pending(id, priority)) {
+                st.appearance = request;
+                const auto* known = applied_look(*model, request);
                 st.dressed = known && resident(*known);
                 if (st.dressed) {
                     if (dresser_) dresser_->cancel(id);
                     st.mesh = *known;
-                } else request_dress(id, model, look, priority, known ? *known : nullptr);
+                } else request_dress(id, model, request, priority, known ? *known : nullptr);
             }
         }
         if (auto r = ready_.find(id); r != ready_.end()) {
@@ -2109,6 +2121,14 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
                 st.dressed = true;
                 dresser_->cancel(id);
             }
+        }
+        // Keep this spawn in the loading count until the actual outfit arrives. Do not spend a
+        // second installation here, even if another subscriber already has the next plan ready.
+        if (body && st.dressed && !(look == st.appearance)) {
+            st.appearance = look;
+            st.dressed = false;
+            const auto* known = applied_look(*model, look);
+            request_dress(id, model, look, priority, known ? *known : nullptr);
         }
         const auto dress_priority = urgency == core::JobPriority::Highest ? urgency : core::JobPriority::Normal;
         if (ready_.contains(id) || (dresser_ && dresser_->prioritize_pending(id, dress_priority))) {

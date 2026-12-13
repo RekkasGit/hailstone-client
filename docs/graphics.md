@@ -1185,7 +1185,9 @@ are built before the zone-in ends (`load_zone`); some things only as the world i
 
 - spawns' appearances, built on a worker thread and put up a few milliseconds' worth a frame
   (`ActorRenderer::kBuildBudgetMs`). A new visible spawn can use the placeholder box until its first appearance
-  is installed. A change keeps the previous mesh while the replacement loads. Even a failed appearance's
+  is installed. If two changes supersede the first outfit, a shared unarmed body finishes under the
+  same budget while the latest equipment loads. This fallback never runs in the hands-only view.
+  A change keeps the previous mesh while the replacement loads. Even a failed appearance's
   default body is prepared off the frame thread and shares the same installation budget;
 - the light shadow cubes, one a frame;
 - the UI pack's in-game windows, and the zone-in's data (buffs, stats, chat).

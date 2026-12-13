@@ -771,6 +771,43 @@ TEST_CASE("actor model queue: first sightings coalesce, then supply world update
     CHECK_FALSE(queue.lookup(library, tables, 2, 0, true)); // no retained choices in the next zone
 }
 
+TEST_CASE("actor appearance jobs: repeated first-look changes finish a shared unarmed body") {
+    using Queue = render::ActorDressQueue<int>;
+    using core::JobPriority;
+    Queue::Ready ready;
+    Queue queue(ready);
+    const auto model = std::make_shared<CharacterModel>();
+    game::Appearance a, b, body;
+    a.material[game::kSlotPrimary] = 1;
+    b.material[game::kSlotPrimary] = 2;
+    render::FirstAppearance first;
+    auto requested = a;
+    CHECK_FALSE(first.needs_body(a, a));
+    for (int frame = 1; frame <= 12; ++frame) {
+        const auto& desired = frame % 2 ? b : a;
+        const auto& next = first.needs_body(requested, desired) ? body : desired;
+        if (!(next == requested)) {
+            requested = next;
+            queue.submit(1, model, requested, [frame] { return frame; }, JobPriority::Highest);
+        }
+        if (frame == 1) CHECK(requested == b);
+        else CHECK(requested == body);
+        queue.wait_idle();
+        queue.poll();
+    }
+    CHECK(*ready.at(1) == 2); // the first body job survived every subsequent change
+    queue.submit(2, model, body, [] { return 99; }, JobPriority::Normal);
+    CHECK(ready.at(2) == ready.at(1));
+    queue.cancel(1);
+    first = {}; // spawn replacement
+    CHECK_FALSE(first.needs_body(a, b));
+    queue.submit(1, model, b, [] { return 42; }, JobPriority::Highest);
+    queue.wait_idle();
+    queue.poll();
+    CHECK(*ready.at(1) == 42);
+    CHECK(*ready.at(2) == 2);
+}
+
 TEST_CASE("actor appearance jobs: one preparation serves a crowd across cancellation and the upload wait") {
     using Queue = render::ActorDressQueue<int>;
     using core::JobPriority;

@@ -14,6 +14,20 @@
 
 namespace hailstone::render {
 
+// Only while a visible spawn has no mesh. One change can supersede the initial outfit normally.
+// From the second change on, finish a stable unarmed body before chasing the latest outfit again.
+// Owned by the spawn state so neither a replacement spawn nor a different rig inherits the wait.
+class FirstAppearance {
+public:
+    bool needs_body(const game::Appearance& requested, const game::Appearance& desired) {
+        if (requested == desired) return false;
+        return std::exchange(superseded_, true);
+    }
+
+private:
+    bool superseded_ = false;
+};
+
 // A request belongs to a model and its effective look, not to the first spawn that asked for it.
 // The render thread alone manages subscribers, even while the worker holds the request as an opaque key.
 // Keep the group together through the wait for upload budget, so late arrivals join the same result.
