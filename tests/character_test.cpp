@@ -1037,6 +1037,12 @@ TEST_CASE("a skeleton without a mesh loads and dresses its held item, but shows 
             CHECK(dressed->vertices.size() == c.right + c.left);
             CHECK(on(kRightHandBone) == c.right);
             CHECK(on(kLeftHandBone) == c.left);
+            for (auto slot : kHeldSlots) {
+                auto without = a;
+                without.material[slot] = 0;
+                const bool blocked = (slot == game::kSlotPrimary ? c.right : c.left) == 0;
+                CHECK((switched.dress(*model, without) == dressed) == blocked);
+            }
         }
         // A race SetHeldModel turns away (game::drawn_appearance: the werewolf) holds nothing, whatever moddat.ini says.
         game::Appearance turned_away = a;
@@ -1044,6 +1050,9 @@ TEST_CASE("a skeleton without a mesh loads and dresses its held item, but shows 
         auto empty_handed = library.dress(*model, turned_away);
         REQUIRE(empty_handed);
         CHECK(empty_handed->vertices.empty());
+        turned_away.material[game::kSlotPrimary] = 0;
+        turned_away.material[game::kSlotSecondary] = 0;
+        CHECK(library.dress(*model, turned_away) == empty_handed);
         // The flag is part of the dressed mesh's key: the armed look is still the one cached before.
         auto again = library.dress(*model, a);
         REQUIRE(again);

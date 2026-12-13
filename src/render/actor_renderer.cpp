@@ -2127,7 +2127,7 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
             auto& looks = looks_[model.get()];
             if (!looks.hands) {
                 looks.model = model;
-                looks.hands = assets::HandPoints::for_model(*model);
+                looks.hands = assets::HandPoints::for_model(*model, data);
             }
             looks.hands->resolve(look, data);
         }

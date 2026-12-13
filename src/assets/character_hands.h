@@ -14,7 +14,7 @@ struct CharacterModel;
 struct HandPoints {
     bool primary, secondary, shield;
 
-    static HandPoints for_model(const CharacterModel& model);
+    static HandPoints for_model(const CharacterModel& model, const game::AppearanceData* data = nullptr);
     // Remove unsupported slots from a copy used for dressing, never from the spawn.
     void resolve(game::Appearance& look, const game::AppearanceData* data) const;
 };

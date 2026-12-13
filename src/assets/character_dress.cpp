@@ -151,9 +151,16 @@ std::string appearance_key(const CharacterModel& m, const game::Appearance& a) {
 
 } // namespace
 
-HandPoints HandPoints::for_model(const CharacterModel& model) {
+HandPoints HandPoints::for_model(const CharacterModel& model, const game::AppearanceData* data) {
     const bool left = hand_bone(model, true, false) >= 0;
-    return {hand_bone(model, false, false) >= 0, left, left || hand_bone(model, true, true) >= 0};
+    // The part setter (CHierarchicalActor vf77 @0x10042c60) filters the requested point.
+    // A shield on the left-hand fallback still obeys DisShlAtt, independently of DisSecAtt.
+    const auto allowed = [&](game::HeldPoint point) {
+        return !data || !data->held_item_switches.blocks(model.code, point);
+    };
+    return {allowed(game::HeldPoint::Primary) && hand_bone(model, false, false) >= 0,
+            allowed(game::HeldPoint::Secondary) && left,
+            allowed(game::HeldPoint::Shield) && (left || hand_bone(model, true, true) >= 0)};
 }
 
 void HandPoints::resolve(game::Appearance& look, const game::AppearanceData* data) const {
@@ -161,6 +168,11 @@ void HandPoints::resolve(game::Appearance& look, const game::AppearanceData* dat
         look.material[slot] = look.material_variation[slot] = look.elite_material[slot] = 0;
         look.tint[slot] = look.hero_forge[slot] = look.new_armor_type[slot] = 0;
     };
+    if (!look.held_models) {
+        clear(game::kSlotPrimary);
+        clear(game::kSlotSecondary);
+        return;
+    }
     if (!primary) clear(game::kSlotPrimary);
     const auto item = look.material[game::kSlotSecondary];
     const bool use_shield = secondary != shield && item && game::is_shield_model(item, data ? &data->actor_tags : nullptr);
@@ -404,7 +416,7 @@ std::shared_ptr<const CharacterMesh> CharacterLibrary::dress(const CharacterMode
     if (!model.eqg && own_ && !actors().contains(model.code))
         if (auto lib = own_->opened(model.code)) return lib->dress(model, appearance);
     game::Appearance a = appearance;
-    if (game::holds_item(a)) HandPoints::for_model(model).resolve(a, appearance_.get());
+    if (game::holds_item(a)) HandPoints::for_model(model, appearance_.get()).resolve(a, appearance_.get());
     std::string key = appearance_key(model, a);
     if (auto it = dress_cache_.find(key); it != dress_cache_.end()) {
         CharacterLookups::note(it->second.lookups);
@@ -881,13 +893,9 @@ void CharacterLibrary::attach_items(const CharacterModel& model, const game::App
         // number (ActorTagInfo.txt, else the fixed list), whatever its textures are called.
         const bool shield = slot == game::kSlotSecondary &&
                             game::is_shield_model(number, appearance_ ? &appearance_->actor_tags : nullptr);
-        // The part setter (CHierarchicalActor vf77 @0x10042c60) leaves the point empty when the model's moddat.ini
-        // switches say so: a dragon holds nothing, nor does a model whose own mesh carries its weapon (SPT).
-        const game::HeldPoint point = slot == game::kSlotHead      ? game::HeldPoint::Head
-                                      : slot == game::kSlotPrimary ? game::HeldPoint::Primary
-                                      : shield                     ? game::HeldPoint::Shield
-                                                                   : game::HeldPoint::Secondary;
-        if (appearance_ && appearance_->held_item_switches.blocks(model.code, point)) continue;
+        // The hands were filtered before the appearance lookup. Keep the head record for the helm itself.
+        if (slot == game::kSlotHead && appearance_ &&
+            appearance_->held_item_switches.blocks(model.code, game::HeldPoint::Head)) continue;
         int bone = -1;
         if (slot == game::kSlotHead) bone = model.find_bone_prefix("HE");
         else bone = hand_bone(model, slot == game::kSlotSecondary, shield);
