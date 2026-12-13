@@ -240,7 +240,8 @@ budget and is reserved for visible missiles and placement previews. Smaller pool
 workers leave one available for that work. A single worker runs in order. Missiles and previews
 go first, then other visible models, then off-camera casters. Each frame collects at most two ready
 models or texture chunks. Independent jobs can finish out of order. A model using a reserved texture
-waits for its producer. Removed models stop entering the worker queue. If all outstanding models are
+waits for its producer, which inherits the highest waiting priority every frame even after it leaves
+the scene. Removed models stop entering the worker queue. If all outstanding models are
 inactive, uploads pause until there is demand again. The waiting queue retains at most 16 MiB of vertex
 and index storage for world models. Beyond that, preparation looks up geometry again on admission.
 Large animations resume on workers after each 16 MiB chunk (a single image can exceed it). Texture keys

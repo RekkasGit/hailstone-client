@@ -423,6 +423,15 @@ void ObjectRenderer::advance_models(std::span<const Instance> instances, const g
         if (visible) priority_[id] = urgent ? 3 : 2;
         else if (!priority_[id]) priority_[id] = 1;
     }
+    // Rebuild inherited priority too. A consumer can still be waiting when its producer
+    // leaves the scene. Each reservation points backwards, so one reverse pass covers chains.
+    for (auto it = pending_models_.rbegin(); it != pending_models_.rend(); ++it) {
+        const auto& job = **it;
+        if (job.dependency) {
+            auto& owner = priority_[*job.dependency];
+            owner = std::max(owner, priority_[job.index]);
+        }
+    }
     const auto active = [&](const auto& job) { return priority_[job->index] != 0; };
     const bool demand = std::ranges::any_of(waiting_, active) || std::ranges::any_of(pending_models_, active);
     // The synchronous API promises availability on first prepare. For streams, consider ready jobs

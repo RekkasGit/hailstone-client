@@ -417,6 +417,13 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         CHECK_FALSE(renderer.drawable(0));
         CHECK_FALSE(renderer.drawable(1));
         CHECK(renderer.drawable(2));
+        // A visible transient still needs model 0 even though it left the scene. Queue one
+        // more regular upload while its read is stalled, then make both ready together.
+        instances[1].transient = true;
+        mesh.materials.front().frames = {"backlog.png"};
+        REQUIRE(renderer.stream_model(mesh, read, 1.0f) == 3);
+        active = std::span(instances).subspan(1, 3);
+        step();
         release.set_value();
         std::promise<void> finished;
         auto done = finished.get_future();
@@ -424,7 +431,12 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         done.wait();
         marker.wait();
         step();
+        CHECK(renderer.drawable(0));
         CHECK(renderer.drawable(1));
+        CHECK_FALSE(renderer.drawable(3));
+        step();
+        CHECK(renderer.drawable(3));
+        instances[1].transient = false;
         renderer.clear_models();
 
         // Four obsolete reads still own their slots. Use a separate FIFO for the new arrival
