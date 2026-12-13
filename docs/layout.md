@@ -558,6 +558,9 @@ Still open:
 - A model no global, zone or EQG archive has is read from `<code>_chr.s3d` on first use (`ModelArchiveStore`), since
   live's `GlobalLoad.txt` loads few of them. That archive shares the global animation donors, equipment and
   appearance settings. The active zone's own model still takes precedence over a remembered standalone model.
+  Standalone libraries share an immutable equipment mesh only when their own archive leaves its source names
+  unchanged. They release local equipment and dressed meshes at zone changes. An unused shared item expires
+  after the next idle zone. Actors without a matching attachment point skip loading the item.
 - With live and a classic folder, only these race codes have no model: HSN (race 216, RoF2's `ponightmare_chr`), MCR
   (race 656, `mcr_chr`) and race 72's PRE (live's boats are SHIP in `ship1`-`ship3_chr`). A server ships those
   archives.

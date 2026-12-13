@@ -1127,8 +1127,9 @@ CharacterLibrary CharacterLibrary::load(const GameDir& game, std::string_view zo
     CharacterLibrary lib(globals, std::move(zone_list));
     lib.set_eqg_store(std::make_shared<EqgCharacterStore>(game));
     lib.set_appearance_data(load_appearance_data(game));
+    lib.shared_items_ = std::make_shared<SharedCharacterCache>();
     lib.set_model_archive_store(std::make_shared<ModelArchiveStore>(
-        game, ModelArchiveStore::Sources{globals, lib.eqg_, lib.appearance_, lib.mutex_}));
+        game, ModelArchiveStore::Sources{globals, lib.eqg_, lib.appearance_, lib.mutex_, lib.shared_items_}));
     return lib;
 }
 
@@ -1166,7 +1167,8 @@ std::shared_ptr<const CharacterLibrary> CharacterArchiveCache::library_for_zone(
         appearance_ = load_appearance_data(game);
         shared_ = std::make_shared<SharedCharacterCache>();
         mutex_ = std::make_shared<std::recursive_mutex>();
-        own_ = std::make_shared<ModelArchiveStore>(game, ModelArchiveStore::Sources{globals_, eqg_, appearance_, mutex_});
+        own_ = std::make_shared<ModelArchiveStore>(
+            game, ModelArchiveStore::Sources{globals_, eqg_, appearance_, mutex_, shared_});
         loaded_ = true;
         log::info("character archives: {} global{} in {} ms", globals_->archives().size(), luclin_ ? " (with Luclin models)" : "",
                   std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
@@ -1177,6 +1179,7 @@ std::shared_ptr<const CharacterLibrary> CharacterArchiveCache::library_for_zone(
     auto lib = std::make_shared<CharacterLibrary>(globals_, std::move(zone_list));
     {
         std::lock_guard lock(*mutex_); // the last zone's library may still be in use on another thread
+        own_->next_zone();
         shared_->next_zone();
         eqg_->next_zone(); // after the shared cache has released its cold model references
     }
@@ -1186,6 +1189,13 @@ std::shared_ptr<const CharacterLibrary> CharacterArchiveCache::library_for_zone(
     lib->set_model_archive_store(own_);
     lib->set_appearance_data(appearance_);
     return lib;
+}
+
+void ModelArchiveStore::next_zone() {
+    // Per-code libraries outlive a zone. Release their local references just as a zone library would,
+    // leaving in-flight users' shared_ptrs and the global pool's generation tracking intact.
+    for (const auto& kv : libraries_)
+        if (kv.second) kv.second->clear_local_looks();
 }
 
 std::shared_ptr<const CharacterLibrary> ModelArchiveStore::library(std::string_view code_view) {
@@ -1201,6 +1211,7 @@ std::shared_ptr<const CharacterLibrary> ModelArchiveStore::library(std::string_v
                 if (sources_.mutex) lib->set_mutex(sources_.mutex);
                 lib->set_eqg_store(sources_.eqg);
                 lib->set_appearance_data(sources_.appearance);
+                lib->shared_items_ = sources_.shared_items;
                 log::info("character model {}: from {} (no global or zone archive has it)", code, file);
                 result = std::move(lib);
             }

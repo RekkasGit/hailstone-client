@@ -111,6 +111,7 @@ CharacterLibrary::CacheMemory CharacterLibrary::cache_memory() const {
     std::unordered_set<const CharacterMesh*> appearances;
     std::unordered_set<const ItemMesh*> items;
     std::unordered_set<const CharacterLibrary*> libraries;
+    std::unordered_set<const SharedCharacterCache*> item_pools;
     std::unordered_set<const EqgCharacterStore*> eqg;
     std::unordered_set<const eqg_character::MeshFile*> eqg_files;
     std::unordered_set<const eqg_character::Piece*> geometry;
@@ -153,8 +154,9 @@ CharacterLibrary::CacheMemory CharacterLibrary::cache_memory() const {
         if (lib.shared_) {
             for (const auto& kv : lib.shared_->models) add_model(kv.second.value);
             for (const auto& kv : lib.shared_->dresses) add_appearance(kv.second.value);
-            for (const auto& kv : lib.shared_->items) add_item(kv.second.value);
         }
+        if (lib.shared_items_ && item_pools.insert(lib.shared_items_.get()).second)
+            for (const auto& kv : lib.shared_items_->items) add_item(kv.second.value);
         if (lib.eqg_ && eqg.insert(lib.eqg_.get()).second) {
             for (const auto& kv : lib.eqg_->models_) add_model(kv.second);
             for (const auto& kv : lib.eqg_->mesh_files_) add_source(kv.second);

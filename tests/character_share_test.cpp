@@ -554,6 +554,70 @@ TEST_CASE("standalone actors keep global equipment without retaining a zone's mo
     check(*first);
 }
 
+TEST_CASE("standalone actors share eligible items, skip missing grips and release zone-local dresses") {
+    test::ScratchDir dir("chr-standalone-items");
+    auto write = [&](const std::string& name, std::initializer_list<std::string> codes) {
+        auto bytes = archive_bytes(name, codes, {}, std::byte{1});
+        std::ofstream(dir.path() / name, std::ios::binary)
+            .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    write("global_chr.s3d", {"IT5"});
+    write("aaa_chr.s3d", {"AAA"});
+    write("bbb_chr.s3d", {"BBB"});
+    write("ccc_chr.s3d", {"CCC", "IT5"}); // a private definition with the same number
+    write("ddd_chr.s3d", {"DDD"});
+    GameDir game(dir.path());
+    auto dress = [](const CharacterLibrary& lib, const std::string& code, bool grip = true) {
+        auto model = lib.model(code);
+        REQUIRE(model);
+        auto body = *model;
+        if (grip) body.bone_names.at(0) = code + "R_POINT_DAG";
+        game::Appearance look;
+        look.material[game::kSlotPrimary] = 5;
+        auto mesh = lib.dress(body, look);
+        REQUIRE(mesh);
+        CHECK(mesh->indices.size() == body.indices.size() * (grip ? 2 : 1));
+        return mesh;
+    };
+    SUBCASE("one-shot library uses the same source rules") {
+        auto lib = CharacterLibrary::load(game, "other");
+        dress(lib, "AAA");
+        dress(lib, "BBB");
+        REQUIRE(lib.item_mesh(5));
+        CHECK(lib.cache_memory().items == 1);
+        dress(lib, "CCC");
+        CHECK(lib.cache_memory().items == 2);
+    }
+    SUBCASE("the global item bridges one idle generation, even when first requested by a standalone actor") {
+        CharacterArchiveCache cache;
+        auto lib = cache.library_for_zone(game, "other");
+        dress(*lib, "DDD", false);
+        CHECK(lib->cache_memory().items == 0);
+        auto retained = dress(*lib, "AAA");
+        std::weak_ptr<const CharacterMesh> released = dress(*lib, "BBB");
+        REQUIRE_FALSE(released.expired());
+        const auto item = lib->item_mesh(5);
+        REQUIRE(item);
+        CHECK(lib->cache_memory().items == 1);
+        dress(*lib, "CCC");
+        CHECK(lib->cache_memory().items == 2);
+        lib = cache.library_for_zone(game, "next");
+        CHECK(released.expired());
+        CHECK_FALSE(retained->indices.empty()); // an in-flight appearance remains valid
+        CHECK(lib->cache_memory().appearances == 0);
+        CHECK(lib->cache_memory().items == 1);
+        CHECK(lib->item_mesh(5) == item);
+        for (int n = 0; n < 3; ++n) {
+            dress(*lib, "BBB");
+            CHECK(lib->cache_memory().items == 1);
+            lib = cache.library_for_zone(game, "again");
+        }
+        lib = cache.library_for_zone(game, "idle");
+        CHECK(lib->cache_memory().items == 0);
+        CHECK(lib->cache_memory().appearances == 0);
+    }
+}
+
 TEST_CASE("standalone actor: a siren outside the zone manifest keeps shared animation tracks and held effects" *
           doctest::skip(!hailstone::test::game_dir())) {
     const auto& game = *hailstone::test::game_dir();

@@ -837,7 +837,10 @@ public:
     // Models, appearances and item models built from the global archives alone, kept between zones' libraries
     // (CharacterArchiveCache): this library takes one when the names it looked up (CharacterLookups) are none its
     // zone archives define, and gives it what it builds that way.
-    void set_shared_cache(std::shared_ptr<SharedCharacterCache> cache) { shared_ = std::move(cache); }
+    void set_shared_cache(std::shared_ptr<SharedCharacterCache> cache) {
+        shared_items_ = cache;
+        shared_ = std::move(cache);
+    }
     // Whether a result looked up `names` none of which this library's zone archives define (so it is the same here
     // as from the global archives alone).
     bool unaffected(const std::vector<std::string>& names) const;
@@ -971,6 +974,7 @@ private:
     // An extension may give an item another model by the pack (the m2 extension's eq_item_model_overrides.txt), so
     // another pack drops them here and in the shared cache (check_item_pack, at each dress, item and share lookup).
     mutable std::optional<std::uint64_t> item_pack_;
+    void clear_local_looks() const;
     void check_item_pack() const;
     // The 0x34 clouds' definitions by their WLD and name: a model built again (after its cache entry went) hands out
     // the same definition, so app::ActorEmitters, which registers each definition once by its address, does not
@@ -981,6 +985,9 @@ private:
     std::shared_ptr<EqgCharacterStore> eqg_;
     std::shared_ptr<ModelArchiveStore> own_;
     std::shared_ptr<const game::AppearanceData> appearance_;
+    // Standalone libraries participate only in the item pool. Their own actor and dress tables stay separate.
+    friend class ModelArchiveStore;
+    std::shared_ptr<SharedCharacterCache> shared_items_;
 
     CharacterMesh dress_wld(const CharacterModel& model, const game::Appearance& a) const;
     CharacterMesh dress_eqg(const CharacterModel& model, const game::Appearance& a) const;
@@ -1046,9 +1053,12 @@ public:
         std::shared_ptr<EqgCharacterStore> eqg;
         std::shared_ptr<const game::AppearanceData> appearance;
         std::shared_ptr<std::recursive_mutex> mutex;
+        std::shared_ptr<SharedCharacterCache> shared_items;
     };
     explicit ModelArchiveStore(GameDir game, Sources sources = {})
         : game_(std::move(game)), sources_(std::move(sources)) {}
+    // With the character cache's mutex held. Only the global item pool bridges zone boundaries.
+    void next_zone();
     // The library of <code>_chr.s3d when it exists and has the model; nullptr otherwise. Cached.
     std::shared_ptr<const CharacterLibrary> library(std::string_view code);
     // A library library() has already opened for the code, or nullptr.
