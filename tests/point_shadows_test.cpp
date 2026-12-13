@@ -152,6 +152,25 @@ TEST_CASE("point shadows: cutouts can animate color without changing the cached 
     CHECK_FALSE(same_shadow_alpha(a, b));
 }
 
+TEST_CASE("point shadows: BC1 cutouts distinguish transparent index three from four-color mode") {
+    assets::Image a{4, 4, assets::PixelFormat::BC1, {std::vector<std::byte>(8)}};
+    a.mips[0][4] = std::byte{3}; // equal endpoints, texel zero transparent
+    auto b = a;
+    b.mips[0][2] = std::byte{1}; // second endpoint higher, still transparent
+    CHECK(same_shadow_alpha(a, b));
+    b.mips[0][4] = std::byte{2};
+    CHECK_FALSE(same_shadow_alpha(a, b));
+    b.mips[0][4] = std::byte{3};
+    b.mips[0][0] = std::byte{2}; // first endpoint higher, index three now an opaque color
+    CHECK_FALSE(same_shadow_alpha(a, b));
+
+    a.mips[0].pop_back();
+    CHECK_FALSE(same_shadow_alpha(a, a));
+    a.width = a.height = 1024;
+    a.mips[0].resize(assets::mip_size(a.format, a.width, a.height));
+    CHECK_FALSE(same_shadow_alpha(a, a)); // a large replacement keeps the conservative refresh
+}
+
 TEST_CASE("point shadows: cutout frames refresh only affected cubes within the build budget") {
     const std::vector<assets::PointLight> lights = {light_at({5, 0, 10}, 60), light_at({30, 0, 10}, 60)};
     const ShadowCutout gears[] = {{200, 4}};

@@ -1659,7 +1659,8 @@ The zone's lights, the player's carried light and the spells cast shadows in the
   Ak'Anon use the same texture frame for color, depth, sun and point shadows. A frame change refreshes the sun
   cascades. Each cached cube tracks just the cutouts in its reach. After new lights have taken their turns, stale
   cubes refresh in rotation within the usual budget. A waiting cube keeps its previous silhouette and fade.
-  Moving lights already draw every frame.
+  Single-level RGBA8 and small BC1 animations keep their cache when every frame has the same alpha. Preparing
+  the zone decodes at most 512 × 512 texels per BC1 image for this check. Moving lights already draw every frame.
   - At most one a frame (`kPointShadowBuildsPerFrame`): a cube is six passes over the zone, the frame's longest part
     when lights come into range, so the last of a group of new lights shows its shadow a few frames late, under the
     fade-in.

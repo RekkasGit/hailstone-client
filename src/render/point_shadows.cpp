@@ -92,11 +92,19 @@ DynamicShadowSlots dynamic_shadow_slots(std::uint32_t slots) {
 }
 
 bool same_shadow_alpha(const assets::Image& a, const assets::Image& b) {
-    // WLD animations can change just the paint. Their RGBA mip alpha is derived entirely from level zero.
-    // Keep compressed textures and authored mip chains conservative, without decoding them here.
-    if (a.format != assets::PixelFormat::RGBA8 || b.format != assets::PixelFormat::RGBA8 ||
-        a.width != b.width || a.height != b.height || a.mips.size() != 1 || b.mips.size() != 1 ||
+    // WLD animations can change just the paint. Authored mip chains may differ even with identical level zero.
+    if (a.format != b.format || !a.width || !a.height || a.width != b.width || a.height != b.height ||
+        a.mips.size() != 1 || b.mips.size() != 1 ||
         a.mips.front().size() != b.mips.front().size()) return false;
+    if (a.format == assets::PixelFormat::BC1) {
+        // Qeynos has BC1 animations with identical punch-through masks. Let the decoder handle the two palette
+        // modes and partial blocks. Bound the temporary images to 1 MiB each while preparing the zone.
+        if (std::uint64_t{a.width} * a.height > 512 * 512 ||
+            a.mips.front().size() != assets::mip_size(a.format, a.width, a.height)) return false;
+        return same_shadow_alpha(assets::to_rgba8(a), assets::to_rgba8(b));
+    }
+    if (a.format != assets::PixelFormat::RGBA8 ||
+        a.mips.front().size() != assets::mip_size(a.format, a.width, a.height)) return false;
     for (std::size_t i = 3; i < a.mips.front().size(); i += 4)
         if (a.mips.front()[i] != b.mips.front()[i]) return false;
     return true;
