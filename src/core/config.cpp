@@ -23,20 +23,26 @@ std::string_view trim(std::string_view s) {
 
 struct Config::DiskState {
     std::mutex mutex;
-    std::filesystem::path path;
-    std::optional<std::string> text;
+    std::size_t pending = 0;
+    std::vector<std::pair<std::string, std::optional<std::string>>> retry;
     bool saved = true;
     std::optional<std::string> merged; // a save merged another program's keys: the text, for adopt_merged()
 };
 
-void Config::adopt_merged() {
-    if (!disk_state_) return;
+bool Config::adopt_merged() {
+    if (!disk_state_) return false;
     std::optional<std::string> merged_text;
     {
         std::lock_guard lock(disk_state_->mutex);
+        // An intermediate merge lacks the keys already handed to a later job and cleared from changed_.
+        if (disk_state_->pending) return false;
+        for (const auto& edit : disk_state_->retry)
+            if (std::find(changed_.begin(), changed_.end(), edit.first) == changed_.end())
+                changed_.push_back(edit.first);
+        disk_state_->retry.clear();
         merged_text = std::exchange(disk_state_->merged, std::nullopt);
     }
-    if (!merged_text) return;
+    if (!merged_text) return false;
     // The file's keys, with the ones set or erased here since the save over them.
     Config merged;
     merged.parse(*merged_text);
@@ -45,11 +51,8 @@ void Config::adopt_merged() {
         else merged.erase(key);
     }
     entries_ = std::move(merged.entries_);
-}
-
-Config::DiskState& Config::disk_state() {
-    if (!disk_state_) disk_state_ = std::make_shared<DiskState>();
-    return *disk_state_;
+    disk_text_ = std::move(merged_text);
+    return true;
 }
 
 bool Config::load(const std::filesystem::path& path) {
@@ -58,12 +61,7 @@ bool Config::load(const std::filesystem::path& path) {
     disk_path_ = path;
     core::file_writer().settle(path); // not the text from before a save still on its way
     disk_text_ = read_text_file(path);
-    {
-        DiskState& state = disk_state();
-        std::lock_guard lock(state.mutex);
-        state.path = path;
-        state.text = disk_text_;
-    }
+    disk_state_.reset();
     if (!disk_text_) return false;
     parse(*disk_text_);
     changed_.clear();
@@ -94,8 +92,9 @@ std::string Config::to_string() const {
 bool Config::refresh() {
     if (disk_path_.empty()) return false;
     core::file_writer().settle(disk_path_);
+    const bool adopted = adopt_merged(); // keep failed edits and retire any merge before reading newer keys
     auto now = read_text_file(disk_path_);
-    if (!now || now == disk_text_) return false;
+    if (!now || now == disk_text_) return adopted;
     Config merged;
     merged.parse(*now);
     for (const std::string& key : changed_) {
@@ -108,44 +107,55 @@ bool Config::refresh() {
 }
 
 bool Config::save(const std::filesystem::path& path) {
+    return save_on(core::file_writer(), path);
+}
+
+bool Config::save_on(core::FileWriter& writer, const std::filesystem::path& path) {
     adopt_merged(); // an earlier save's merge, done on the file thread since
     bool layer_ok = true;
-    if (layer_ && !layer_->changed_.empty()) layer_ok = layer_->save(layer_path_);
+    if (layer_) {
+        layer_->adopt_merged();
+        if (!layer_->changed_.empty()) layer_ok = layer_->save_on(writer, layer_path_);
+    }
     // With a character's layer, hailstone.ini is written only when one of its own keys changed.
     if (layer_ && changed_.empty() && path == disk_path_ && disk_text_) return layer_ok;
-    // The read-back and the write are the file thread's: the frame only copies the keys. The job compares the file
-    // with what the file thread last read or wrote there (not with what this config last handed over: a save before
-    // it may have failed, and then the whole text, which holds that save's changes too, still goes in).
+    // Compare against the text this snapshot started from. An earlier job may have merged someone else's keys
+    // after we handed it over, so even a file written by our own writer may be newer than this snapshot.
     std::vector<std::pair<std::string, std::optional<std::string>>> changes;
     changes.reserve(changed_.size());
     for (const std::string& key : changed_) changes.emplace_back(key, stored(key));
     std::string text = to_string();
-    disk_state();
-    core::file_writer().post(path, [state = disk_state_, path, text, changes = std::move(changes)] {
+    const bool same_file = path == disk_path_;
+    if (!disk_state_ || !same_file) disk_state_ = std::make_shared<DiskState>();
+    {
+        std::lock_guard lock(disk_state_->mutex);
+        ++disk_state_->pending;
+    }
+    writer.post(path, [state = disk_state_, &writer, path, text, same_file, base = std::move(disk_text_),
+                       changes = std::move(changes)]() mutable {
+        // Jobs run in order. While any are pending only the file thread touches retry. A newer edit of the
+        // same key supersedes the failed one, including an erase.
+        for (auto& edit : state->retry)
+            if (std::none_of(changes.begin(), changes.end(), [&](const auto& e) { return e.first == edit.first; }))
+                changes.push_back(std::move(edit));
+        state->retry.clear();
         std::string out = text;
-        auto now = read_text_file(path);
-        {
-            std::lock_guard lock(state->mutex);
-            if (now && state->path == path && now != state->text) {
-                // Another program wrote the file since: its keys, with this config's changes over them.
-                Config merged;
-                merged.parse(*now);
-                for (const auto& [key, value] : changes) {
-                    if (value) merged.set(key, *value);
-                    else merged.erase(key);
-                }
-                out = merged.to_string();
+        if (auto now = read_text_file(path); same_file && now && now != base) {
+            Config merged;
+            merged.parse(*now);
+            for (const auto& [key, value] : changes) {
+                if (value) merged.set(key, *value);
+                else merged.erase(key);
             }
+            out = merged.to_string();
         }
-        const bool merged = out != text;
-        const bool ok = core::file_writer().replace_now(path, out);
+        const bool ok = writer.replace_now(path, out);
         std::lock_guard lock(state->mutex);
+        --state->pending;
         state->saved = ok;
-        if (ok) {
-            if (merged) state->merged = out;
-            state->path = path;
-            state->text = std::move(out);
-        }
+        if (!ok) state->retry = std::move(changes);
+        if (ok && out != text) state->merged = std::move(out);
+        else state->merged.reset();
     });
     disk_path_ = path;
     disk_text_ = std::move(text);
@@ -158,8 +168,9 @@ bool Config::save_now(const std::filesystem::path& path) {
     const bool handed = save(path);
     core::file_writer().flush();
     bool ok = handed;
-    for (const Config* c : {static_cast<const Config*>(this), static_cast<const Config*>(layer_.get())}) {
+    for (Config* c : {this, layer_.get()}) {
         if (!c || !c->disk_state_) continue;
+        c->adopt_merged();
         std::lock_guard lock(c->disk_state_->mutex);
         ok = ok && c->disk_state_->saved;
     }

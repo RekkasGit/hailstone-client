@@ -211,8 +211,10 @@ second after the last change (three seconds at most while a slider keeps moving)
 character's settings take over (`app/config_save_debounce.h`).
 
 - A failed save is logged (on Windows, where an open file refuses the replace, after a few retries).
-- Two clients may share `hailstone.ini`: when the file changed since a client read it, that client writes only the
-  keys it changed (`core/config.h`).
+- Two clients may share `hailstone.ini`. Each queued save checks the file against the settings it started from,
+  so it keeps changes another client made even when an earlier queued save has already merged them. If a write
+  fails, the next save retries those edits, including erased keys. The same rules apply to character files
+  (`core/config.h`).
 
 Names from a server (a world's or character's name, kept as a `char:<name>@<world>` key in `server.ini`) cannot add
 lines (`core/ini_file.h`): in a key, a line break or `=` becomes `_` (also a leading `;`, `#` or `[`); in a section
