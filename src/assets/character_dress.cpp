@@ -250,15 +250,17 @@ std::optional<CharacterLibrary::ItemMesh> CharacterLibrary::actor_mesh(const std
     return out;
 }
 
+void CharacterLibrary::clear_local_looks() const {
+    item_cache_.clear();
+    dress_cache_.clear();
+    dress_sweep_at_ = kDressSweep;
+}
+
 void CharacterLibrary::check_item_pack() const {
     const std::uint64_t pack = texture_overrides().generation();
-    if (item_pack_ && *item_pack_ != pack) {
-        item_cache_.clear();
-        dress_cache_.clear();
-        dress_sweep_at_ = kDressSweep;
-    }
+    if (item_pack_ && *item_pack_ != pack) clear_local_looks();
     item_pack_ = pack;
-    if (shared_) shared_->item_pack(pack);
+    if (shared_items_) shared_items_->item_pack(pack);
 }
 
 CharacterLibrary::ItemPtr CharacterLibrary::item_mesh(std::uint32_t number) const {
@@ -269,9 +271,9 @@ CharacterLibrary::ItemPtr CharacterLibrary::item_mesh(std::uint32_t number) cons
         CharacterLookups::note(it->second.lookups);
         return it->second.value;
     }
-    if (shared_)
-        if (auto it = shared_->items.find(number); it != shared_->items.end() && unaffected(it->second.lookups)) {
-            it->second.used = shared_->generation();
+    if (shared_items_)
+        if (auto it = shared_items_->items.find(number); it != shared_items_->items.end() && unaffected(it->second.lookups)) {
+            it->second.used = shared_items_->generation();
             CharacterLookups::note(it->second.lookups);
             item_cache_.emplace(number, Cached<ItemPtr>{it->second.value, it->second.lookups});
             return it->second.value;
@@ -280,7 +282,7 @@ CharacterLibrary::ItemPtr CharacterLibrary::item_mesh(std::uint32_t number) cons
     CharacterLookups::Names names;
     {
         std::optional<CharacterLookups> rec;
-        if (shared_ || CharacterLookups::active()) rec.emplace();
+        if (shared_items_ || CharacterLookups::active()) rec.emplace();
         std::optional<ItemMesh> built;
         build_item_mesh(number, built);
         if (built) {
@@ -289,8 +291,8 @@ CharacterLibrary::ItemPtr CharacterLibrary::item_mesh(std::uint32_t number) cons
         }
         if (rec) names = rec->names();
     }
-    if (shared_ && names && unaffected(*names))
-        shared_->items.try_emplace(number, SharedCharacterCache::Entry<ItemPtr>{out, names, shared_->generation()});
+    if (shared_items_ && names && unaffected(*names))
+        shared_items_->items.try_emplace(number, SharedCharacterCache::Entry<ItemPtr>{out, names, shared_items_->generation()});
     item_cache_.emplace(number, Cached<ItemPtr>{out, std::move(names)});
     return out;
 }
@@ -830,9 +832,6 @@ void CharacterLibrary::attach_items(const CharacterModel& model, const game::App
     for (int slot : {game::kSlotHead, game::kSlotPrimary, game::kSlotSecondary}) {
         std::uint32_t number = slot == game::kSlotHead ? head_item : a.material[static_cast<std::size_t>(slot)];
         if (number == 0) continue;
-        auto held = item_mesh(number);
-        if (!held) continue;
-        const CharacterMesh* item = &held->mesh;
         // PlayerClient::SetHeldModel puts a secondary on the shield point when CDisplay::IsShield knows its model
         // number (ActorTagInfo.txt, else the fixed list), whatever its textures are called.
         const bool shield = slot == game::kSlotSecondary &&
@@ -855,6 +854,10 @@ void CharacterLibrary::attach_items(const CharacterModel& model, const game::App
             if (bone < 0) bone = model.find_bone_prefix(slot == game::kSlotSecondary ? "L_POINT" : "R_POINT");
         }
         if (bone < 0) continue;
+        // Some NPC skeletons have no corresponding attachment. Avoid loading a model they cannot display.
+        auto held = item_mesh(number);
+        if (!held) continue;
+        const CharacterMesh* item = &held->mesh;
         // The item sits in the bone's space with no extra matrix
         // (ChangeBoneAttachment @0x10042c60 gets matrix 0 for held items).
         // A simple-mesh item's world matrix is exactly the bone's world

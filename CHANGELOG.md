@@ -46,6 +46,7 @@
 - Window resizing keeps presentation resources alive until the display is done with them. A failed upscaler uses the current scene for that frame.
 - After two GPU resets in quick succession, Hailstone also reduces antialiasing and shadows for the session. Saved settings stay unchanged.
 - Resizing or minimizing the window during a resize no longer loses the previous display surface or queues unlimited replacements.
+- Standalone NPC models share matching equipment and release unused outfits when you change zones.
 - Ordinary screenshots can finish saving in the background.
 - Changing zones now reuses the graphics pipelines for objects and their shadows.
 - Zones with many copies of the same scenery use less graphics memory by sharing large models with matching lighting.
