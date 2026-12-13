@@ -35,7 +35,7 @@ std::optional<Body> body(const net::GameConnection& conn, std::uint32_t id) {
 
 void projectile_pieces(const game::SpellProjectiles& projectiles, double now, std::vector<render::SpellFxPiece>& out) {
     for (const Projectile& p : projectiles.projectiles()) {
-        if (p.hidden) continue;
+        if (p.hidden || p.awaiting_missile()) continue;
         auto element = static_cast<std::uint8_t>(p.style.element);
         bool bolt = p.style.form == ProjectileForm::Bolt;
         bool lightning = p.style.element == SpellElement::Lightning;
@@ -124,7 +124,7 @@ std::vector<game::LightSource> projectile_lights(const game::SpellProjectiles& p
                                                 std::optional<glm::vec3> camera) {
     std::vector<std::pair<float, game::LightSource>> all;
     for (const Projectile& p : projectiles.projectiles()) {
-        if (p.hidden) continue;
+        if (p.hidden || p.awaiting_missile()) continue;
         glm::vec3 color = game::element_light(p.style.element);
         float s = std::sqrt(p.size);
         switch (p.phase) {

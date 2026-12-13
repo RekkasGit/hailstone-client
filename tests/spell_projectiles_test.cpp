@@ -220,6 +220,69 @@ TEST_CASE("a comet falls onto its target's foot; a rain drops three") {
     CHECK(r.projectiles().size() == 3);
 }
 
+TEST_CASE("a followed missile that disappears before its first sample leaves no flash at the origin") {
+    SpellProjectiles p;
+    auto style = thrown(ProjectileForm::Bolt, SpellElement::Fire);
+    style.server_missile = true;
+    p.cast_begun(80, style, 1, 5000.0);
+    REQUIRE(p.follow_missile(5, 1, 2, 5000.0));
+    auto check_empty = [&] {
+        std::vector<hailstone::render::SpellFxPiece> pieces;
+        hailstone::app::projectile_pieces(p, 5000.0, pieces);
+        CHECK(pieces.empty());
+        CHECK(hailstone::app::projectile_lights(p, 5000.0, 8).empty());
+        CHECK(p.sparks().empty());
+    };
+    CHECK(p.follows(5));
+    check_empty();
+    auto w = world();
+    w.missile = [](std::uint32_t) -> std::optional<glm::vec3> { return std::nullopt; };
+    p.update(5000.0, w);
+    CHECK_FALSE(p.follows(5));
+    CHECK(p.projectiles().empty());
+    check_empty();
+}
+
+TEST_CASE("a followed bolt starts emitting at launch regardless of clock origin and can hit the origin") {
+    for (double start : {0.0, 5000.0}) {
+        SpellProjectiles p;
+        auto style = thrown(ProjectileForm::Bolt, SpellElement::Fire);
+        style.server_missile = true;
+        p.cast_begun(80, style, 1, start);
+        REQUIRE(p.follow_missile(5, 1, 2, start));
+        auto w = world();
+        w.missile = [](std::uint32_t) { return glm::vec3(0.0f); };
+        p.update(start, w);
+        CHECK(p.sparks().size() == 1);
+        CHECK(hailstone::app::projectile_lights(p, start, 8).size() == 1);
+        w.missile = {};
+        p.update(start + 0.1, w);
+        REQUIRE(p.projectiles().size() == 1);
+        CHECK(p.projectiles().front().phase == Projectile::Phase::Burst);
+        CHECK(p.projectiles().front().head == glm::vec3(0.0f));
+    }
+}
+
+TEST_CASE("a replacement resolved after the update takes away only its own projectile's sparks") {
+    SpellProjectiles p;
+    const auto style = thrown(ProjectileForm::Bolt, SpellElement::Fire);
+    p.landed(77, style, 1, 2, 0.0, 80.0f);
+    p.landed(78, style, 1, 2, 0.0, 80.0f);
+    p.update(0.0, world());
+    REQUIRE(p.projectiles().size() == 2);
+    REQUIRE(p.sparks().size() == 2);
+    p.hide(p.projectiles()[0].id);
+    REQUIRE(p.sparks().size() == 1);
+    CHECK(p.sparks().front().projectile == p.projectiles()[1].id);
+    CHECK(hailstone::app::projectile_lights(p, 0.0, 8).size() == 1);
+    p.hide(p.projectiles()[1].id);
+    p.update(0.1, world());
+    CHECK(p.sparks().empty());
+    std::vector<hailstone::render::SpellFxPiece> pieces;
+    hailstone::app::projectile_pieces(p, 0.1, pieces);
+    CHECK(pieces.empty());
+}
+
 TEST_CASE("a server-flown bolt follows its missile and bursts where it ends") {
     SpellProjectiles p;
     auto style = projectile_style(nuke("Bolt of Flame", kTargetOptional, 2));
