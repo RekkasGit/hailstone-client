@@ -229,16 +229,14 @@ public:
     // its sphere, in drawing order); then into face `face` of its shadow cube (render/point_shadows.h) those on the
     // face's side of it, between VkContext::begin_point_shadow and end_point_shadow; the plants at rest.
     struct PointReach {
-        glm::vec3 light{0.0f};
-        float radius = 0.0f;
-        struct Entry {
-            std::uint32_t chunk, faces;
-        };
-        std::vector<Entry> chunks; // chunk index and its projected face mask
+        std::vector<PointShadowChunk> chunks;
+        std::vector<PointShadowChunk> moving; // only for a cached lamp, drawn into the live copy instead
         std::vector<ShadowCutout> cutouts; // the clocks a cached cube has to follow
     };
     void point_reach(const glm::vec3& light, float radius, PointReach& out, bool cached = false) const;
-    void draw_point_shadow(const FrameInfo& frame, const PointReach& reach, std::uint32_t face);
+    static PointReach prepared_point_reach(const Prepared& p, const glm::vec3& light, float radius, bool cached);
+    void draw_point_shadow(const FrameInfo& frame, const glm::vec3& light, float radius,
+                           std::span<const PointShadowChunk> chunks, std::uint32_t face);
     // Whether the zone has water surfaces (the water map is worth drawing).
     bool has_water() const { return !water_draws_.empty(); }
     // Conservative test for the water pass's opaque-scene colour dependency. Use the same camera as draw().
@@ -333,6 +331,7 @@ private:
         // with no shadows and shown by set_distant, but from the shared index buffer.
         bool land_trees = false;
         bool static_prop = false; // instanced stock geometry, including the opaque cover-map casters
+        bool moving = false; // an instanced object's animated parts, with bounds spanning all its poses
         // The current zone's land splatted with rock and sand by its vertices' weights (uv2; zone.frag kLandSplat):
         // extra_slots[0] the rock's texture, [1] the sand's.
         bool land_splat = false;
@@ -432,6 +431,8 @@ private:
         std::uint32_t instance = 0; // in the instance buffer (0: the identity, the zone's own geometry)
         std::uint32_t instance_count = 1; // neighbouring identical static props may share a culling box
     };
+    static void collect_point_reach(const Draw& solid, std::span<const Draw> draws, std::span<const Chunk> chunks,
+                                    const glm::vec3& light, float radius, PointReach& out, bool cached);
     // Whether chunk `c` continues the run drawn from `first` (`count` indices) as instances `instance` on (`instances`
     // of them): the zone's own geometry end to end in the index buffer, or an instanced model's next placement. Grows
     // the run.
