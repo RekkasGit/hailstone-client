@@ -203,6 +203,28 @@ TEST_CASE("zone models: coverage maps stay with their own materials and water sk
     CHECK(bytes() == water);
 }
 
+TEST_CASE("terrain masks use data slots only when blending details") {
+    assets::Zone zone;
+    zone.terrain.push_back(quad_model(1));
+    auto& m = zone.terrain[0].materials[0];
+    m.eqg_shader = assets::EqgShader::TerrainTile;
+    m.effect.textures = {"missing.dds"};
+    for (int layers : {0, 1}) {
+        m.effect.detail_scale.w = static_cast<float>(layers);
+        const auto p = render::ZoneRenderer::prepare(zone, {}, 8);
+        REQUIRE(p);
+        CHECK(render::ZoneRenderer::prepared_counts(*p).absent == 1); // only the color map is requested
+    }
+    // A color map and a weight map with the same name still need different mip filtering.
+    m.effect.textures[0] = m.frames[0];
+    for (int layers : {2, 3}) {
+        m.effect.detail_scale.w = static_cast<float>(layers);
+        const auto p = render::ZoneRenderer::prepare(zone, {}, 8);
+        REQUIRE(p);
+        CHECK(render::ZoneRenderer::prepared_counts(*p).absent == 2);
+    }
+}
+
 TEST_CASE("zone models: a generated tree sways by its branches' heights, or stands still, and never flutters") {
     // The game's tree: one level. A generated one: levels of detail. Both 100 units high.
     const render::PlantSway game = render::plant_sway(quad_model(1), 100.0f);

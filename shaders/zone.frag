@@ -696,8 +696,8 @@ void main() {
     if (mode == 1u) {
         // Terrain_*Detail: rgb = 2 v0 v1 ColorMap (detail blend), a = ColorMap.a.
         vec4 cmap = tex(pc.tex.x, v_uv);
-        vec3 m = tex(pc.tex.y, v_uv).rgb;
         int n = int(pc.extra.w + 0.5);
+        vec3 m = n >= 2 ? tex(pc.tex.y, v_uv).rgb : vec3(0.0);
         vec3 detail = vec3(1.0);
         if (n == 1) {
             detail = tex(pc.tex.z, v_uv2 * pc.extra.x).rgb;
