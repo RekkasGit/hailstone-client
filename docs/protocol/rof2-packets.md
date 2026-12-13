@@ -687,7 +687,7 @@ EQEmu server; the GUI client and `playprobe` as the second player.
 | PetCommands | C→Z | 0x0159 | 12 B: u32 command, u32 target, u8 flag 0, 3 B (note 1) |
 | PetCommandState | Z→C | 0x1dc8 | 8 B: u32 button (EQEmu PET_BUTTON_*: 0 sit, 1 stop, 2 regroup, 3 follow, 4 guard, 5 taunt, 6 hold, 7 ghold, 8 focus, 9 spell hold), u32 state |
 | PetHoTT | Z→C | 0x794a | 4 B: the focused pet's target |
-| PetBuffWindow | Z→C | 0x5882 | the OP_BuffCreate layout (u32 pet, u32 0, u8 1, u16 count, entries, u8 0); slots from 97 on are ignored (0x7101b0 takes slots below 98 into 97 buttons, an off-by-one) |
+| PetBuffWindow | Z→C | 0x5882 | the OP_BuffCreate layout (u32 pet, u32 0, u8 1, u16 count, entries, u8 0); slots from 97 on are ignored (0x7101b0 takes slots below 98 into 97 buttons, an off-by-one). Hailstone's extension: with a server's pet list (several pets), a packet for a listed pet other than the window's is dropped |
 | SpawnAppearance type 25 | Z→C | 0x0971 | the spawn's owner (MasterID); 0 when a charm breaks |
 
 1. PetCommands:
