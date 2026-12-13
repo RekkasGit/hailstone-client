@@ -110,6 +110,7 @@ std::string appearance_key(const CharacterModel& m, const game::Appearance& a) {
     add(a.beard);
     add(a.show_helm);
     add(a.new_armor_bits);
+    add(a.held_models);
     for (std::size_t i = 0; i < 9; ++i) {
         add(a.material[i]);
         add(a.material_variation[i]);
@@ -832,6 +833,7 @@ CharacterMesh CharacterLibrary::dress_eqg(const CharacterModel& model, const gam
 }
 
 void CharacterLibrary::attach_items(const CharacterModel& model, const game::Appearance& a, CharacterMesh& mesh) const {
+    if (!a.held_models) return; // a race SetHeldModel turns away (game::drawn_appearance)
     // SetHeldModel(0, "IT<n>") from SwapHead: wear slot 0 is the actor's part
     // 1, the "<code>HE_DAG" point (CDisplay::UpdateDAGPointers).
     const std::uint32_t head_item = model.eqg || model.luclin ? 0u : head_of(model, a).item;
@@ -842,6 +844,13 @@ void CharacterLibrary::attach_items(const CharacterModel& model, const game::App
         // number (ActorTagInfo.txt, else the fixed list), whatever its textures are called.
         const bool shield = slot == game::kSlotSecondary &&
                             game::is_shield_model(number, appearance_ ? &appearance_->actor_tags : nullptr);
+        // The part setter (CHierarchicalActor vf77 @0x10042c60) leaves the point empty when the model's moddat.ini
+        // switches say so: a dragon holds nothing, nor does a model whose own mesh carries its weapon (SPT).
+        const game::HeldPoint point = slot == game::kSlotHead      ? game::HeldPoint::Head
+                                      : slot == game::kSlotPrimary ? game::HeldPoint::Primary
+                                      : shield                     ? game::HeldPoint::Shield
+                                                                   : game::HeldPoint::Secondary;
+        if (appearance_ && appearance_->held_item_switches.blocks(model.code, point)) continue;
         int bone = -1;
         if (model.eqg) {
             const char* names[] = {shield ? "ARML_SHLD" : (slot == game::kSlotSecondary ? "ARML_WEAP" : "ARMR_WEAP"),
