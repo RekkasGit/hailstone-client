@@ -1,0 +1,404 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Fit a retargeted clip's held arm to the game's own stance (exec'd after build_clips.py, which gives _curves and A).
+#
+#   eq_arm(base, out, native)      `base` copied as `out`, its right arm (clavicle to R_POINT, fingers, robe and
+#                                  deltoid bones) taken from the game's own clip `native` (P01B: the B idle, the stance
+#                                  after standing up), stretched over the clip's length.
+#                                  phase: a fraction of the native cycle to start at (lines a walk's arm swing up
+#                                  with the clip's steps).
+#   wrist_like(act, stand, native) the right hand turned at every key by the same local turn that `stand` (a clip
+#                                  made by hang_sword) gives `native`'s hand: a walk keeps its arm swing, its sword
+#                                  lowered as much as the stand's.
+#   hang_sword(act, aim=...)       the right hand turned at each key so R_POINT's +X (the weapon's head) points along
+#                                  `aim`, a world direction (DAM faces +X, its right side is -Y, +Z up).
+#   lower_swing(act, low, keep)    a walk's blade pitch squeezed: its lowest point put at `low` degrees, `keep` of
+#                                  its swing above that kept (the stand's angle with a little swing).
+
+import bpy, math
+from mathutils import Vector
+
+ARM_R = ["BICLAVR", "BIBICEPR", "FOFOREARMR", "FIHANDR", "FITHUMBR1", "FITHUMBR2", "FIFINGERR1", "FIFINGERR2",
+         "R_POINT", "FOROBEARMR1", "FOROBEARMR2", "FOROBEARMR3", "FOROBEARMR4", "GAUNTR_POINT", "BIDELTR01",
+         "BIDELTR02", "BIDELTR03", "SHOULDR_POINT"]
+
+
+def eq_arm(base, out, native, target="DAM", phase=0.0):
+    A = bpy.data.actions
+    bones = {f'pose.bones["{target}{b}_TRACK"]' for b in ARM_R}
+    if A.get(out):
+        A.remove(A[out])
+    N = A[native]
+    nat = _curves(N)
+    n0, n1 = N.frame_range
+    C = A[base].copy()
+    C.name = out
+    C.use_fake_user = True
+    cb = C.layers[0].strips[0].channelbags[0]
+    keys = sorted({kp.co[0] for fc in cb.fcurves for kp in fc.keyframe_points})
+    f0, f1 = keys[0], keys[-1]
+    for fc in [fc for fc in cb.fcurves if fc.data_path.rsplit(".", 1)[0] in bones]:
+        cb.fcurves.remove(fc)
+    for (dp, i), nf in nat.items():
+        if dp.rsplit(".", 1)[0] not in bones:
+            continue
+        fc = cb.fcurves.new(dp, index=i, group_name=dp.split('"')[1])
+        for f in keys:
+            u = ((f - f0) / (f1 - f0) + phase) % 1.0 if phase else (f - f0) / (f1 - f0)
+            fc.keyframe_points.insert(f, nf.evaluate(n0 + u * (n1 - n0)), options={'FAST'})
+        fc.update()
+    return C
+
+
+def hang_sword(act_name, target="DAM", aim=(0.12, -0.05, -1.0), scene="DAM", pitch=None):
+    """pitch: instead of `aim`, a function of the blade's pitch at a key (degrees, + up) giving the pitch wanted
+    there; the blade keeps its heading."""
+    A = bpy.data.actions
+    sc = bpy.data.scenes[scene]
+    D = bpy.data.objects[target]
+    ad = D.animation_data
+    tr = ad.nla_tracks.get("chain")
+    if tr:
+        tr.mute = True
+    act = A[act_name]
+    ad.action = act
+    ad.action_slot = act.slots[0]
+    hb = f"{target}FIHANDR_TRACK"
+    pb = D.pose.bones[hb]
+    cv = _curves(act)
+    dp = f'pose.bones["{hb}"].rotation_quaternion'
+    keys = sorted({kp.co[0] for i in range(4) for kp in cv[(dp, i)].keyframe_points})
+    W = D.matrix_world.to_3x3()
+    aimv = Vector(aim).normalized()
+    new = []
+    for f in keys:
+        sc.frame_set(int(f), subframe=f - int(f))
+        Mp = D.matrix_world @ D.pose.bones[f"{target}R_POINT_TRACK"].matrix
+        d = (Mp.to_3x3() @ Vector((1, 0, 0))).normalized()
+        if pitch is not None:
+            p = math.radians(pitch(math.degrees(math.asin(max(-1.0, min(1.0, d.z))))))
+            h = Vector((d.x, d.y, 0.0)).normalized()
+            aimv = (h * math.cos(p) + Vector((0, 0, math.sin(p)))).normalized()
+        Ra = W.inverted() @ d.rotation_difference(aimv).to_matrix() @ W
+        M = pb.matrix.to_3x3().normalized()
+        q = pb.rotation_quaternion.copy() @ (M.inverted() @ Ra @ M).to_quaternion()
+        q.normalize()
+        new.append((f, q))
+    for i in range(4):
+        fc = cv[(dp, i)]
+        fc.keyframe_points.clear()
+        for f, q in new:
+            fc.keyframe_points.insert(f, q[i], options={'FAST'})
+        fc.update()
+    if tr:
+        tr.mute = False
+    return len(new)
+
+
+def match_shoulder(act_name, base, target="DAM", scene="DAM"):
+    """The right clavicle of `act_name` taken back from `base` (the retargeted clip, whose shoulders mirror each
+    other), the upper arm turned so it keeps its world angle at every key: the shoulder moves, the arm hangs as
+    before; the joint is then put at the mirror of the left one. P01B rolls that clavicle forward, which looks warped beside the pack's shield shoulder."""
+    from mathutils import Matrix
+    A = bpy.data.actions
+    sc = bpy.data.scenes[scene]
+    D = bpy.data.objects[target]
+    ad = D.animation_data
+    tr = ad.nla_tracks.get("chain")
+    if tr:
+        tr.mute = True
+    act = A[act_name]
+    ad.action = act
+    ad.action_slot = act.slots[0]
+    cv = _curves(act)
+    clav = f'pose.bones["{target}BICLAVR_TRACK"]'
+    bicep = f"{target}BIBICEPR_TRACK"
+    pb = D.pose.bones[bicep]
+    bq = f'pose.bones["{bicep}"].rotation_quaternion'
+    keys = sorted({kp.co[0] for i in range(4) for kp in cv[(bq, i)].keyframe_points})
+    want = []
+    for f in keys:
+        sc.frame_set(int(f), subframe=f - int(f))
+        want.append(pb.matrix.to_quaternion())
+    bc = _curves(A[base])
+    for (dp, i), fc in cv.items():
+        if dp.rsplit(".", 1)[0] == clav:
+            src = bc[(dp, i)]
+            fc.keyframe_points.clear()
+            for kp in src.keyframe_points:
+                fc.keyframe_points.insert(kp.co[0], kp.co[1], options={'FAST'})
+            fc.update()
+    # The shoulder joint put at the mirror of the left one (across the chest's Y: DAM faces +X), at every key.
+    cpb = D.pose.bones[f"{target}BICLAVR_TRACK"]
+    cq = f"{clav}.rotation_quaternion"
+    ckeys = sorted({kp.co[0] for i in range(4) for kp in cv[(cq, i)].keyframe_points})
+    W = D.matrix_world
+    W3 = W.to_3x3()
+    cnew = []
+    for f in ckeys:
+        sc.frame_set(int(f), subframe=f - int(f))
+        w = lambda b: W @ D.pose.bones[f"{target}{b}_TRACK"].matrix.translation
+        c, b, lb, ch = w("BICLAVR"), w("BIBICEPR"), w("BIBICEPL"), w("CHCHEST2")
+        t = Vector((lb.x, 2 * ch.y - lb.y, lb.z))
+        Ra = W3.inverted() @ (b - c).rotation_difference(t - c).to_matrix() @ W3
+        M = cpb.matrix.to_3x3().normalized()
+        q = cpb.rotation_quaternion.copy() @ (M.inverted() @ Ra @ M).to_quaternion()
+        q.normalize()
+        cnew.append((f, q))
+    for i in range(4):
+        fc = cv[(cq, i)]
+        fc.keyframe_points.clear()
+        for f, q in cnew:
+            fc.keyframe_points.insert(f, q[i], options={'FAST'})
+        fc.update()
+    new = []
+    for f, q in zip(keys, want):
+        sc.frame_set(int(f), subframe=f - int(f))
+        pb.matrix = Matrix.LocRotScale(pb.matrix.translation, q, pb.matrix.to_scale())
+        new.append(pb.rotation_quaternion.copy())
+    for i in range(4):
+        fc = cv[(bq, i)]
+        fc.keyframe_points.clear()
+        for f, q in zip(keys, new):
+            fc.keyframe_points.insert(f, q[i], options={'FAST'})
+        fc.update()
+    if tr:
+        tr.mute = False
+    return len(new)
+
+
+def wrist_like(act_name, stand, native, target="DAM"):
+    A = bpy.data.actions
+    dp = f'pose.bones["{target}FIHANDR_TRACK"].rotation_quaternion'
+    from mathutils import Quaternion
+    def q_at(act, f):
+        cv = _curves(A[act])
+        return Quaternion([cv[(dp, i)].evaluate(f) for i in range(4)]).normalized()
+    f = A[stand].frame_range[0]
+    off = q_at(native, A[native].frame_range[0]).inverted() @ q_at(stand, f)
+    cv = _curves(A[act_name])
+    keys = sorted({kp.co[0] for i in range(4) for kp in cv[(dp, i)].keyframe_points})
+    new = []
+    for k in keys:
+        q = q_at(act_name, k) @ off
+        q.normalize()
+        new.append((k, q))
+    for i in range(4):
+        fc = cv[(dp, i)]
+        fc.keyframe_points.clear()
+        for k, q in new:
+            fc.keyframe_points.insert(k, q[i], options={'FAST'})
+        fc.update()
+    return off
+
+
+def lower_swing(act_name, low=-37.0, keep=0.35, target="DAM", scene="DAM"):
+    """Two passes: the pitches measured (by a no-op hang), then each key's pitch mapped onto low + keep * (p - min)."""
+    seen = []
+    hang_sword(act_name, target=target, scene=scene, pitch=lambda p: (seen.append(p), p)[1])
+    pmin = min(seen)
+    hang_sword(act_name, target=target, scene=scene, pitch=lambda p: low + keep * (p - pmin))
+    return pmin, max(seen)
+
+
+ARM_MIRROR = ["BICLAV{}", "BIBICEP{}", "FOFOREARM{}", "FIHAND{}", "FITHUMB{}1", "FITHUMB{}2", "FIFINGER{}1", "FIFINGER{}2"]
+
+
+def mirror_arm(act_name, target="DAM", scene="DAM"):
+    """The left arm of `act_name` made the mirror of its right arm, at every key: each pose reflected across the
+    chest's centre plane (DAM's lateral axis is armature Y, the chest's local Z), each bone keeping its own rest
+    axes. L_POINT takes R_POINT's mirror, so a left-hand item hangs as the right one does (a dual wielder's
+    stand). The robe and deltoid bones keep the clip's own."""
+    from mathutils import Matrix
+    A = bpy.data.actions
+    sc = bpy.data.scenes[scene]
+    D = bpy.data.objects[target]
+    ad = D.animation_data
+    tr = [(t, t.mute) for t in ad.nla_tracks]
+    for t, _ in tr:
+        t.mute = True
+    act = A[act_name]
+    ad.action = act
+    ad.action_slot = act.slots[0]
+    bone = lambda n, s: f"{target}{n.format(s)}_TRACK"
+    pairs = [(bone(n, "R"), bone(n, "L")) for n in ARM_MIRROR]
+    pairs.append((f"{target}R_POINT_TRACK", f"{target}L_POINT_TRACK"))
+    B = D.data.bones
+    Xa = Matrix.Diagonal((1.0, -1.0, 1.0))
+    corr = {l: (Xa @ B[r].matrix_local.to_3x3() @ Xa).inverted() @ B[l].matrix_local.to_3x3() for r, l in pairs}
+    cv = _curves(act)
+    keys = sorted({kp.co[0] for (dp, i), fc in cv.items() if any(f'"{r}"' in dp for r, _ in pairs)
+                   for kp in fc.keyframe_points})
+    chest = f"{target}CHCHEST2_TRACK"
+    want = []
+    for f in keys:
+        sc.frame_set(int(f), subframe=f - int(f))
+        C = D.pose.bones[chest].matrix
+        n = C.to_3x3().col[2].normalized()
+        c = C.translation
+        Rf = Matrix.Identity(3) - 2.0 * Matrix([[n.x * n.x, n.x * n.y, n.x * n.z],
+                                                 [n.y * n.x, n.y * n.y, n.y * n.z],
+                                                 [n.z * n.x, n.z * n.y, n.z * n.z]])
+        out = {}
+        for r, l in pairs:
+            M = D.pose.bones[r].matrix
+            rot = Rf @ M.to_3x3() @ Xa @ corr[l]
+            pos = c + Rf @ (M.translation - c)
+            out[l] = Matrix.Translation(pos) @ rot.to_4x4()
+        want.append(out)
+    names = [l for _, l in pairs]
+    new = {l: [] for l in names}
+    for f, out in zip(keys, want):
+        sc.frame_set(int(f), subframe=f - int(f))
+        for l in names:
+            b = B[l]
+            Pm = out[b.parent.name] if b.parent.name in out else D.pose.bones[b.parent.name].matrix
+            basis = (b.parent.matrix_local.inverted() @ b.matrix_local).inverted() @ Pm.inverted() @ out[l]
+            loc, q, _ = basis.decompose()
+            if new[l] and new[l][-1][2].dot(q) < 0:
+                q = -q
+            new[l].append((f, loc, q))
+    cb = act.layers[0].strips[0].channelbags[0]
+    for l in names:
+        dp = f'pose.bones["{l}"]'
+        for prop, n, k in (("location", 3, 1), ("rotation_quaternion", 4, 2)):
+            for i in range(n):
+                fc = cv.get((f"{dp}.{prop}", i)) or cb.fcurves.new(f"{dp}.{prop}", index=i, group_name=l)
+                fc.keyframe_points.clear()
+                for row in new[l]:
+                    fc.keyframe_points.insert(row[0], row[k][i], options={'FAST'})
+                fc.update()
+    for t, m in tr:
+        t.mute = m
+    return len(keys)
+
+
+def aim_point(act_name, point="L_POINT", aim=(0.0, -1.0, -0.2), target="DAM", scene="DAM", ramp=None,
+              item="_IT166_L"):
+    """The held item turned on its point bone (the hand left as it is) so its head points along `aim` (world), at
+    every key. The head is measured on the item (`target` + item: its farthest vertex from the point), since the
+    left-hand items are not laid along their point's +X as the right hand's are. ramp: (start, end) as fractions of the clip; the turn grows from none at `start` to all of it at
+    `end` (smoothstep), and holds after: a sit-down that ends with the item laid down. A dual wielder's seated
+    pose lays its left sword across the lap this way."""
+    A = bpy.data.actions
+    sc = bpy.data.scenes[scene]
+    D = bpy.data.objects[target]
+    ad = D.animation_data
+    tr = [(t, t.mute) for t in ad.nla_tracks]
+    for t in tr:
+        t[0].mute = True
+    act = A[act_name]
+    ad.action = act
+    ad.action_slot = act.slots[0]
+    pn = f"{target}{point}_TRACK"
+    pb = D.pose.bones[pn]
+    cv = _curves(act)
+    dp = f'pose.bones["{pn}"].rotation_quaternion'
+    keys = sorted({kp.co[0] for i in range(4) for kp in cv[(dp, i)].keyframe_points})
+    W = D.matrix_world.to_3x3()
+    aimv = Vector(aim).normalized()
+    k0, k1 = keys[0], keys[-1]
+    sc.frame_set(int(k0), subframe=k0 - int(k0))
+    it = bpy.data.objects[target + item]
+    # a hidden object is not evaluated (its mesh would be a stale pose): shown while measured
+    vis = (it.hide_get(), it.hide_viewport, it.animation_data.action if it.animation_data else None)
+    if it.animation_data:
+        it.animation_data.action = None
+    it.hide_viewport = False
+    it.hide_set(False)
+    bpy.context.view_layer.update()
+    ev = it.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    me = ev.to_mesh()
+    Pw = D.matrix_world @ pb.matrix
+    tip = max((ev.matrix_world @ v.co for v in me.vertices), key=lambda v: (v - Pw.translation).length)
+    ev.to_mesh_clear()
+    if it.animation_data:
+        it.animation_data.action = vis[2]
+    it.hide_viewport = vis[1]
+    it.hide_set(vis[0])
+    axis = (Pw.to_3x3().inverted() @ (tip - Pw.translation)).normalized()
+    new = []
+    for f in keys:
+        sc.frame_set(int(f), subframe=f - int(f))
+        d = ((D.matrix_world @ pb.matrix).to_3x3() @ axis).normalized()
+        Ra = W.inverted() @ d.rotation_difference(aimv).to_matrix() @ W
+        M = pb.matrix.to_3x3().normalized()
+        off = (M.inverted() @ Ra @ M).to_quaternion()
+        w = 1.0
+        if ramp:
+            u = (f - k0) / (k1 - k0) if k1 > k0 else 1.0
+            u = min(1.0, max(0.0, (u - ramp[0]) / (ramp[1] - ramp[0])))
+            w = u * u * (3 - 2 * u)
+        from mathutils import Quaternion
+        q = pb.rotation_quaternion.copy() @ Quaternion().slerp(off, w)
+        q.normalize()
+        new.append((f, q))
+    for i in range(4):
+        fc = cv[(dp, i)]
+        fc.keyframe_points.clear()
+        for f, q in new:
+            fc.keyframe_points.insert(f, q[i], options={'FAST'})
+        fc.update()
+    for t, m in tr:
+        t.mute = m
+    return len(new)
+
+
+def cancel_turn(act_name, target="DAM", scene="DAM", drift=True):
+    """A turn-in-place clip made to step in place: the hips' turn about the vertical (against the first key) is
+    taken back out at every key, so the body keeps facing ahead while the feet still step. The game turns the spawn
+    itself (P03); the planted foot, turned back against that, stays put on the ground. drift: the hips' sideways
+    drift from the first key taken out too (the up-down stays). Returns the largest turn removed, in degrees."""
+    from mathutils import Matrix
+    A = bpy.data.actions
+    sc = bpy.data.scenes[scene]
+    D = bpy.data.objects[target]
+    ad = D.animation_data
+    act = A[act_name]
+    ad.action = act
+    ad.action_slot = act.slots[0]
+    hb = f"{target}PEBIP01_TRACK"
+    pb = D.pose.bones[hb]
+    cv = _curves(act)
+    dq = f'pose.bones["{hb}"].rotation_quaternion'
+    dl = f'pose.bones["{hb}"].location'
+    keys = sorted({kp.co[0] for i in range(4) for kp in cv[(dq, i)].keyframe_points})
+    ref_axis = ref_pos = None
+    prev = 0.0
+    worst = 0.0
+    new = []
+    for f in keys:
+        sc.frame_set(int(f), subframe=f - int(f))
+        M = pb.matrix.copy()
+        if ref_axis is None:
+            # the hips' most level axis: its heading measures the turn
+            ref_axis = min(range(3), key=lambda i: abs(M.col[i].z))
+            ref_pos = M.translation.copy()
+        a = M.col[ref_axis].xyz
+        if ref_axis is not None and not new:
+            base = math.atan2(a.y, a.x)
+        yaw = math.atan2(a.y, a.x) - base
+        yaw = prev + ((yaw - prev + math.pi) % (2 * math.pi) - math.pi)  # unwrapped
+        prev = yaw
+        worst = max(worst, abs(math.degrees(yaw)))
+        R = Matrix.Rotation(-yaw, 4, "Z")
+        pos = M.translation.copy()
+        N = R @ M
+        N.translation = Vector((ref_pos.x, ref_pos.y, pos.z)) if drift else pos
+        pb.matrix = N
+        new.append((f, pb.location.copy(), pb.rotation_quaternion.copy()))
+    for i in range(4):
+        fc = cv[(dq, i)]
+        fc.keyframe_points.clear()
+        for f, l, q in new:
+            fc.keyframe_points.insert(f, q[i], options={'FAST'})
+        fc.update()
+    for i in range(3):
+        fc = cv.get((dl, i))
+        if fc is None:
+            continue
+        fc.keyframe_points.clear()
+        for f, l, q in new:
+            fc.keyframe_points.insert(f, l[i], options={'FAST'})
+        fc.update()
+    ad.action = None
+    return round(worst, 1)

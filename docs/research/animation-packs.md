@@ -188,6 +188,11 @@ defines a clip wins**; a clip no pack defines stays the model's own or borrowed 
   animates the wood elf and the Dark Elf male, whose clips are ELM's ("Why: the Dark Elf's missing clips"), since
   the two share their bone names; a `DAM.glb` in the stack still wins for the Dark Elf, clip by clip. One set
   made on the donor then covers every race that borrows it.
+  - Calibration then goes by the donor: the file's rest pose is compared with the rest pose of the model it was
+    made on (the donor, `ELM`), not the borrowing model's, and the resulting local rotations reach the borrower
+    as the game's own borrowed clips do. A borrower whose rest differs from the donor's in a bone (DAM's
+    `HEAD_POINT` rests 120 degrees from ELM's; HIM's and HAM's biceps about 21) would otherwise get that
+    difference added to every frame. The same is true of a file made on the borrower and given the donor's name.
 - A pack is per client, like any texture pack: what another player sees is their own stack's.
 - Character-level choice comes later (character settings already carry a texture pack choice,
   `src/app/client_app_options.cpp`); the first cut is the one list in hailstone.ini, with an Options row in both
@@ -352,6 +357,37 @@ smaller change, as it reaches models without a pack.
 `SH` fall back to `1H`, the two-handed kinds to `2H`, then every style to the held take (`L01B`) and the base
 code. A file with no styled clips plays exactly as it does without this section.
 
+### Which attack slot plays
+
+The server, not the client, picks an attack's slot. Each swing it sends `OP_Animation` (`net::Animation`: the
+attacker's spawn id, an action number and a speed), and the action number is the slot in the clip list's order
+(5 is C05, 6 is C06; `game::mechanics::old_anim_clip`). A manifest's rules then pick the animation within that
+slot. A stock EQEmu server chooses the action this way (`Mob::AttackAnimation` and `Mob::DoAnim`, zone/attack.cpp
+and zone/mob.cpp):
+
+| Swing | Action | Slot |
+|---|---|---|
+| Main hand, one-handed slashing or blunt | 5 | C05 |
+| Main hand, one-handed piercing | 2 | C02 |
+| Main hand, two-handed slashing | 3 | C03 |
+| Main hand, two-handed blunt or piercing | 4 | C04 |
+| Main hand, hand to hand (or no weapon) | 8 | C08 |
+| **Off hand, any weapon** | 6 | **C06** |
+
+- **C06 is the off-hand swing.** Every swing of the secondary hand is sent as 6, whatever the weapon, so a dagger
+  and a mace in the off hand play the same C06. A dual wielder's hands take turns as the swings arrive: C05 (or
+  the main weapon's slot) for the primary, C06 for the secondary. A pack gives a dual wielder a left-hand swing in
+  `[C06]`, and its main-hand slot a `style=DW` rule whose animation holds a weapon in the left hand too.
+- **The original chooses the same** for its own attack animation (`game::mechanics::attack_animation`, from
+  `PlayAttackAnimation`): the secondary hand (slot 14) turns any attack into C06 on a classic or Luclin model, and
+  into SLSC on an EQG one.
+- **With weapons of equal delay** both hands swing on one timer, and EQEmu sends 6 for a main-hand swing too: after
+  each off-hand swing, the next main-hand one has an even chance of being sent as 6 instead of its own number, so
+  that the arms seem to alternate. A C06 is then not always an off-hand hit; the left arm only swings more often.
+- **One attack animation per 100 ms** per attacker (`attack_anim_timer`): when both hands hit in the same round the
+  second one's animation is usually not sent, so a round often shows only the main-hand swing. The hits, damage
+  and messages are not affected.
+
 ### Example manifest
 
 `DAM.ini` beside a `DAM.glb` holding seven animations retargeted from a bought library, named as the library names
@@ -404,7 +440,7 @@ them. The header is the author's reference; the client reads only the sections a
 ##  | C03       | two-handed slashing or blunt                                           |
 ##  | C04       | two-handed piercing                                                    |
 ##  | C05       | one-handed slashing or blunt, frenzy, throwing                         |
-##  | C06       | off-hand attack                                                        |
+##  | C06       | off-hand attack (every secondary-hand swing, any weapon)               |
 ##  | C07       | bash                                                                   |
 ##  | C08       | hand to hand                                                           |
 ##  | C09       | shooting a bow                                                         |
@@ -560,9 +596,17 @@ pack is .glb whatever the source was.
    keeps its difference there as a fixed correction, as the client's reader does with the rest pose.
 4. **Transfer and bake:** each source clip drives the Dark Elf in model space through that correction. The hips
    carry the source's motion scaled by the two skeletons' heights; bones with no partner (fingers past the first,
-   the face, hair and robe bones, the points) stay at rest, following their parents. Each result is baked to keys
+   the face, hair and robe bones, the points) hold the model's own stand (the first frame of its P01), following
+   their parents: a Luclin rest pose is far from any pose the game shows in some of them (the Dark Elf's
+   `HEAD_POINT` 120 degrees, the deltoids up to 57, the knees), and its feet point down. The feet are calibrated
+   from that stand too. Each result is baked to keys
    on the Dark Elf armature as an action named by its clip code.
-5. **Check:** bones that flip, feet that sink or slide, clips of the wrong length and bones left at rest show in
+5. **Ground:** each clip is put on the floor by the lowest vertex of the bones the map drives, once for the clip
+   or, for clips that go down to the floor (sits, deaths, ducks, jumps, turns), on every frame. Vertices of
+   unmapped bones are left out: the Dark Elf's robe, held in the stand, hangs below a seated body and lifted it
+   0.85. Clips grounded per frame are baked on each model of a skeleton family, not copied: the grounding is the
+   body's. The scripts in [tools/animation/blender](../../tools/animation/blender/README.md) do all of this.
+6. **Check:** bones that flip, feet that sink or slide, clips of the wrong length and bones left at rest show in
    the numbers as well as on screen. The look is checked in game with the pack in the stack.
 
 The work can be done by hand with Blender's constraints and Bake Action, with a retargeting add-on (Rokoko,
