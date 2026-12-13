@@ -70,6 +70,38 @@ TEST_CASE("Both hands mark their own model effects for first person" * doctest::
     }
 }
 
+TEST_CASE("First person finishes new hand effects through changes to the body and other hand") {
+    using render::HandDress;
+    using Queue = render::ActorDressQueue<int>;
+    const auto model = std::make_shared<CharacterModel>();
+    for (auto held : {game::kSlotPrimary, game::kSlotSecondary}) {
+        const auto other = held == game::kSlotPrimary ? game::kSlotSecondary : game::kSlotPrimary;
+        Queue::Ready ready;
+        Queue queue(ready);
+        game::Appearance requested;
+        requested.material[held] = 42;
+        queue.submit(7, model, requested, [] { return 42; }, core::JobPriority::Highest);
+        auto current = requested;
+        for (int frame = 0; frame < 12; ++frame) {
+            current.tint[game::kSlotChest] = 0xff000001u + static_cast<unsigned>(frame);
+            current.material[other] = frame % 2 ? 41u : 0u;
+            CHECK(render::hand_dress(requested, current, false) == (frame % 2 ? HandDress::Finish : HandDress::Keep));
+            CHECK(queue.prioritize_pending(7, core::JobPriority::Highest));
+        }
+        queue.wait_idle();
+        queue.poll();
+        REQUIRE(ready.contains(7));
+        CHECK(*ready.at(7) == 42);
+        CHECK(render::hand_dress(requested, current, true) == HandDress::Replace);
+        current.material[other] = 0;
+        CHECK(render::hand_dress(requested, current, true) == HandDress::Keep);
+        current.material[held] = 0;
+        CHECK(render::hand_dress(requested, current, false) == HandDress::Replace);
+        current.material[other] = 42;
+        CHECK(render::hand_dress(requested, current, false) == HandDress::Replace);
+    }
+}
+
 TEST_CASE("A pending first-person swap keeps only effects on unchanged hands") {
     CharacterMesh mesh;
     for (bool secondary : {false, true}) {
