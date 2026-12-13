@@ -548,6 +548,7 @@ const assets::CharacterMesh& ActorRenderer::default_mesh(const assets::Character
 
 ActorRenderer::MeshPlan ActorRenderer::plan_mesh(const assets::CharacterMesh& model) {
     MeshPlan plan;
+    plan.equipment = equipment_boxes(model);
     std::vector<GpuVertex> vertices;
     vertices.reserve(model.vertices.size());
     for (const auto& v : model.vertices)
@@ -648,6 +649,7 @@ const ActorRenderer::GpuModel* ActorRenderer::install(const assets::CharacterMes
     // whose parts all have invisible materials is still installed (with no draws), so it stays cached.
     if (model.parts.empty()) return nullptr;
     GpuModel g;
+    g.equipment = std::move(plan.equipment);
     const auto resolve = [&](const TextureRef& ref) {
         const auto slot = slot_for(ref, plan, upload);
         g.capacity_blocked = g.capacity_blocked || texture_slots_.at(ref.key()).capacity_blocked;
@@ -1043,8 +1045,7 @@ bool ActorRenderer::casts_point_shadow(const glm::vec3& light, float light_radiu
     return gap < light_radius + radius && !(skip_around && gap < inside);
 }
 
-float ActorRenderer::draw_radius(const ActorDraw& a) {
-    if (!a.model) return 0.0f;
+static float draw_scale(const ActorDraw& a) {
     float scale = a.scale;
     if (a.attached) {
         // A rider is drawn in its mount's seat bone frame (instance_matrix), which may turn under a non-uniformly
@@ -1053,7 +1054,57 @@ float ActorRenderer::draw_radius(const ActorDraw& a) {
         const glm::mat3 frame(a.parent);
         scale = std::sqrt(glm::dot(frame[0], frame[0]) + glm::dot(frame[1], frame[1]) + glm::dot(frame[2], frame[2]));
     }
-    return bound_radius(*a.model, a.mesh) * scale;
+    return scale;
+}
+
+float ActorRenderer::draw_radius(const ActorDraw& a) {
+    return a.model ? bound_radius(*a.model, a.mesh) * draw_scale(a) : 0.0f;
+}
+
+std::vector<ActorRenderer::EquipmentBox> ActorRenderer::equipment_boxes(const assets::CharacterMesh& mesh) {
+    std::vector<EquipmentBox> boxes;
+    if (!(mesh.held_reach > 0.0f) || mesh.first_held_vertex >= mesh.vertices.size()) return boxes;
+    std::unordered_map<std::uint16_t, std::size_t> indices;
+    for (const auto& v : std::span(mesh.vertices).subspan(mesh.first_held_vertex)) {
+        // Positive weights in actor.vert put the result in the convex hull of the transformed boxes.
+        // Retain the full clip bound if a vertex cannot be bounded that way.
+        if (v.weights.x < 0.0f) return {};
+        bool influenced = false;
+        for (std::size_t k = 0; k < v.bones.size(); ++k) {
+            if (!(v.weights[static_cast<glm::length_t>(k)] > 0.0f)) continue;
+            influenced = true;
+            const auto bone = v.bones[k];
+            const auto [it, added] = indices.try_emplace(bone, boxes.size());
+            if (added) boxes.push_back({bone, v.position, v.position});
+            else {
+                auto& box = boxes[it->second];
+                box.lo = glm::min(box.lo, v.position);
+                box.hi = glm::max(box.hi, v.position);
+            }
+        }
+        if (!influenced) return {};
+    }
+    return boxes;
+}
+
+float ActorRenderer::posed_radius(std::span<const EquipmentBox> boxes, std::span<const glm::mat4> bones,
+                                  glm::vec3 center, float body, float broad) {
+    if (boxes.empty() || broad <= body) return broad;
+    float squared = body * body;
+    for (const auto& box : boxes) {
+        if (box.bone >= bones.size()) return broad;
+        // Use the final skin palette, including inverse binds, mounted frames and any moving item bones.
+        const auto& m = bones[box.bone];
+        const auto offset = glm::vec3(m * glm::vec4((box.hi + box.lo) * 0.5f, 1.0f)) - center;
+        const auto half = (box.hi - box.lo) * 0.5f;
+        const auto extent = glm::abs(glm::vec3(m[0])) * half.x + glm::abs(glm::vec3(m[1])) * half.y +
+                            glm::abs(glm::vec3(m[2])) * half.z;
+        const auto corner = glm::abs(offset) + extent;
+        const float d = glm::dot(corner, corner);
+        if (!std::isfinite(d)) return broad;
+        squared = std::max(squared, d);
+    }
+    return std::min(broad, std::sqrt(squared));
 }
 
 bool ActorRenderer::spawn_bounds(std::uint32_t id, glm::vec3& origin, float& radius) const {
@@ -1405,7 +1456,7 @@ std::uint32_t ActorRenderer::fit_poses(std::span<PoseJob> jobs, std::uint32_t ca
     for (auto& job : jobs) {
         if (job.count > capacity - used) {
             used = 0;
-            for (auto priority : {PosePriority::Focus, PosePriority::Visible, PosePriority::Shadow}) {
+            for (auto priority : {PosePriority::Focus, PosePriority::Visible, PosePriority::Equipment, PosePriority::Shadow}) {
                 for (auto& candidate : jobs) {
                     if (candidate.priority != priority) continue;
                     if (candidate.count > capacity - used) {
@@ -1475,6 +1526,7 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
         prepared_[i].center = a.position;
         prepared_[i].radius = draw_radius(a);
         prepared_[i].inside_radius = inside_radius(a);
+        prepared_[i].body_radius = a.attached ? bound_radius(m, nullptr) * draw_scale(a) : prepared_[i].inside_radius;
         // Posing (sampling, blending, composing every bone) was most of a busy zone's actor time; one that shows
         // nowhere is not posed, nor drawn.
         bool visible;
@@ -1493,7 +1545,10 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
         }
         const auto id = i < prepared_ids_.size() ? prepared_ids_[i] : 0u;
         const bool focus = id && (id == player_id_ || id == target_id_);
-        const auto priority = !visible ? PosePriority::Shadow : focus ? PosePriority::Focus : PosePriority::Visible;
+        auto priority = !visible ? PosePriority::Shadow : focus ? PosePriority::Focus : PosePriority::Visible;
+        if (priority == PosePriority::Visible && pose_view_ && prepared_[i].radius > prepared_[i].body_radius &&
+            !box_in_frustum(*pose_view_, sphere_box(a.position, prepared_[i].body_radius)))
+            priority = PosePriority::Equipment;
         pose_jobs_.push_back({i, &mesh, 0, static_cast<std::uint32_t>(count), false, priority});
     }
     const std::uint32_t used = fit_poses(pose_jobs_, kMaxBones);
@@ -1516,6 +1571,10 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
             prepared_[job.actor].fallback = job.priority != PosePriority::Shadow;
             continue;
         }
+        // The broad sphere admits an item in any animation. Draw and shadow passes now have the actual pose.
+        auto& p = prepared_[job.actor];
+        p.radius = posed_radius(p.gpu->equipment, std::span(staged_bones_).subspan(job.first, job.count),
+                                p.center, p.body_radius, p.radius);
         // A frame ago, beside them (the same bones, or this frame's for an instance new or changed since).
         if (motion) {
             const glm::mat4* now = staged_bones_.data() + job.first;

@@ -407,6 +407,7 @@ std::shared_ptr<const CharacterMesh> CharacterLibrary::dress(const CharacterMode
         const auto first_vertex = bare ? 0 : mesh.vertices.size();
         const auto first_emitter = bare ? 0 : mesh.emitters.size();
         attach_items(model, a, mesh);
+        mesh.first_held_vertex = static_cast<std::uint32_t>(first_vertex);
         mesh.held_reach = equipment_reach(model, mesh, first_vertex, first_emitter);
         add_character_tangents(model, mesh);
         result = std::make_shared<const CharacterMesh>(std::move(mesh));

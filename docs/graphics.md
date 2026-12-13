@@ -1323,7 +1323,10 @@ Other casters are culled by their bounding spheres (as boxes) with the same test
 - **Spawns** (`ActorRenderer::draw_shadow`): each cascade's clip volume, within the shadow reach; for the lights' cubes,
   the sphere round the model's origin. For both scene and shadow culling, held items can extend the body's
   radius. Dressing bounds the attached vertices and emitter points across the rig's clips, reusing the bone
-  limits for later outfits. Camera-inside tests still use the body's radius alone.
+  limits for later outfits. Under bone pressure, visible bodies take priority over actors whose equipment
+  alone might reach the view, ahead of shadow-only work. The scene and shadow passes refine the radius
+  with each held part's box transformed by its posed bones. The body radius is the floor, and a missing
+  palette keeps the full animation bound. The point light inside test still uses the body alone.
 - **Doors and ground objects** (`ObjectRenderer::draw_shadow`): each cascade's clip volume, the cover map's box.
 - **Spawns in the scene pass** are drawn only when the sphere can reach the frustum. One is posed at all only when it
   can show: in the view, or within the shadow reach while the sun's or a light's shadows can take it

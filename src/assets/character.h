@@ -423,6 +423,7 @@ struct CharacterMesh {
     std::vector<std::uint32_t> tints;
     // How far equipment can reach in the model's clips, found once when dressed. Zero without attachments.
     float held_reach = 0.0f;
+    std::uint32_t first_held_vertex = 0; // attached geometry follows the body vertices
     std::size_t retained_bytes(std::unordered_set<const EmitterDefinition*>* shared_clouds = nullptr,
                               std::unordered_set<const ObjectAnimation*>* shared_animations = nullptr) const;
 };

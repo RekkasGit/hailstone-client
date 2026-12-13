@@ -317,7 +317,7 @@ public:
     };
     bool spawn_pose(std::uint32_t id, SpawnPose& out) const;
     // The radius about the model origin, at the model's scale, used for the frustum, the shadows' reach and the
-    // picking pre-selection: the model's own, or for a body-less skeleton (race 127's IVM) its dressed items' reach
+    // picking pre-selection: the model's own or its dressed items' reach
     // (CharacterMesh::held_reach) when that is farther.
     static float bound_radius(const assets::CharacterModel& model, const assets::CharacterMesh* mesh);
     // An actor's bound_radius at the scale it is drawn at (a rider's is its mount's seat bone's), as prepare and
@@ -440,7 +440,15 @@ public:
                                   glm::mat4& world);
     // One instance of prepare's to pose: actors[actor] with `mesh`, into its slice [first, first + count) of the
     // frame's bones.
-    enum class PosePriority { Focus, Visible, Shadow };
+    enum class PosePriority { Focus, Visible, Equipment, Shadow };
+    // Equipment vertices in the input space of each bone they follow. Built once per GPU mesh.
+    struct EquipmentBox {
+        std::uint16_t bone;
+        glm::vec3 lo, hi;
+    };
+    static std::vector<EquipmentBox> equipment_boxes(const assets::CharacterMesh& mesh);
+    static float posed_radius(std::span<const EquipmentBox> boxes, std::span<const glm::mat4> bones,
+                              glm::vec3 center, float body, float broad);
     struct PoseJob {
         std::size_t actor = 0;
         const assets::CharacterMesh* mesh = nullptr;
@@ -515,6 +523,7 @@ private:
     struct GpuModel {
         Buffer vertices;
         Buffer indices;
+        std::vector<EquipmentBox> equipment;
         std::vector<Part> parts;
         std::array<std::size_t, 4> pass_offsets{}; // sorted part boundaries, including the final end
         bool used = false; // drawn since the renderer was made (release_kept keeps only these)
@@ -586,6 +595,7 @@ private:
             std::optional<TextureRef> native_normal, auxiliary_surface, coverage, secondary;
         };
         std::vector<std::byte> vertices;
+        std::vector<EquipmentBox> equipment;
         std::vector<PartPlan> parts;
         std::unordered_map<std::string, ReadTexture> textures;
     };
@@ -668,6 +678,7 @@ private:
         glm::vec3 center{0.0f}; // the model origin and its bounding radius at its scale
         float radius = 0.0f;
         float inside_radius = 0.0f; // inside_radius: whether a spell's light lies within it
+        float body_radius = 0.0f; // the body's draw radius including any stretch from the mount
         float alpha = 1.0f;
     };
     std::vector<Prepared> prepared_;
