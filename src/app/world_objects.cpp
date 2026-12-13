@@ -712,7 +712,7 @@ void WorldObjects::add_object_emitters(Placed& placed) {
         if (next_object_actor_ == kMissileActorBit - 1) return;
         placed.emitter_actor = ++next_object_actor_;
     }
-    const MissileActor actor{placed.emitter_actor, placed.model->emitters.get()};
+    const MissileActor actor{placed.emitter_actor, placed.model->emitters.get(), instances_.size() - 1};
     if (renderer_->drawable(placed.model->gpu)) object_actors_.push_back(actor);
     else pending_object_emitters_.push_back({placed.model->gpu, actor});
     object_transforms_.emplace_back(placed.emitter_actor, placed.transform);
@@ -767,7 +767,7 @@ void WorldObjects::set_missiles(const std::vector<game::Missile>& missiles,
                               render::ObjectRenderer::PlacementPreview::None, true});
         if (model->emitters) {
             const std::uint32_t id = kMissileActorBit | m.serial;
-            const MissileActor actor{id, model->emitters.get()};
+            const MissileActor actor{id, model->emitters.get(), instances_.size() - 1};
             if (renderer_->drawable(model->gpu)) missile_actors_.push_back(actor);
             else pending_missile_emitters_.push_back({model->gpu, actor});
             missile_transforms_[id] = t;

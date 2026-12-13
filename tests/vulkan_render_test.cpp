@@ -203,13 +203,13 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
             }
         }
 
-        net::GameConnection offline(game);
-        auto& doors = const_cast<std::vector<game::Door>&>(offline.doors());
+        auto offline = std::make_unique<net::GameConnection>(game);
+        auto& doors = const_cast<std::vector<game::Door>&>(offline->doors());
         auto& door = doors.emplace_back();
         door.id = 42;
         door.name = "IT10804";
         objects.set_zone(&zone, nullptr);
-        objects.update(offline, nullptr);
+        objects.update(*offline, nullptr);
         const glm::vec3 at(-15.0f, 0.0f, 0.0f);
         CHECK_FALSE(objects.nearest_door(at, 0.0f, 40.0f));
         CHECK(objects.object_actors().empty());

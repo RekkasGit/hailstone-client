@@ -73,6 +73,7 @@ public:
     struct MissileActor {
         std::uint32_t id = 0;
         const assets::CharacterMesh* emitters = nullptr;
+        std::size_t input = 0; // source instance before compaction
     };
     const std::vector<MissileActor>& missile_actors() const { return missile_actors_; }
     bool missile_transform(std::uint32_t id, glm::mat4& world) const;

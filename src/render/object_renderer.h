@@ -87,10 +87,6 @@ public:
     using ReloadMesh = std::function<assets::Mesh()>;
     int stream_model(assets::Mesh mesh, FileReader read, float radius, ReloadMesh reload = {});
     std::size_t waiting_bytes() const { return waiting_bytes_; }
-    bool drawable(int handle) const {
-        const auto index = static_cast<std::size_t>(handle);
-        return index < models_.size() && !models_[index].parts.empty();
-    }
     std::size_t pending_count() const { return waiting_.size() + pending_models_.size(); }
     std::size_t visible_pending() const { return visible_pending_; }
 
@@ -114,6 +110,10 @@ public:
     bool any_in_reach(const glm::vec3& light, float radius) const;
     void draw_point_shadow(const FrameInfo& frame, const glm::vec3& light, float radius, std::uint32_t face);
 
+    bool drawable(int handle) const {
+        const auto index = static_cast<std::size_t>(handle);
+        return index < models_.size() && !models_[index].parts.empty();
+    }
     void set_brightness(float b) { brightness_ = b; }
     // The clock the animated textures run on (the zone renderer's: seconds since the client started), so a
     // campfire's flame (FIRE1_SPRITE, four frames at 200 ms) flickers as the zone's own fires do. Set every frame,
