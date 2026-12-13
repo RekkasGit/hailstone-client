@@ -2021,13 +2021,15 @@ Two sliders (Options; Hailstone's own, percent, 100 by default and as above) dar
   crowd of torch carriers lit a spot as brightly as all their torches together; by default only the brightest counts. The carried lights go first in the
   scene's list (chosen apart from the other lights) and `SceneLighting::carried` says how many; each pixel takes the
   brightest of them plus this share of what the others add (`add_scene_light`, `carried_light_total` in
-  `shaders/lighting.glsl`; characters, objects, plants and the zone). Lamps and spells still add. Particles, lit on
-  the CPU (`ParticleLight`), add them all.
+  `shaders/lighting.glsl`). The same rule applies to smoke and dust lit on the CPU (`ParticleLight`). Lamps and spells
+  still add independently.
 - **Lamp Light Distance** (`display.lamp_light_distance`, 100 to 1500 units, default 600) measures the distance
   from the camera to each lamp's sphere. Characters and objects use the zone's light grid at the shaded pixel
   within that range, with the same shadow keys as the terrain. They take only dynamic lights from the scene list
-  when the grid is present. Plants and views without a grid retain the 128-light scene list. The zone's own
-  surfaces take lamps from their grid at any distance.
+  when the grid is present. Lit particles use the same cells at their centres, with no shadow sampling.
+  Plants and views without a grid retain the 128-light scene list. At zero Baked Lamp Light the list skips static
+  lamps, leaving room for effects and carriers. The zone's own surfaces still use the grid at any distance to
+  separate baked lamps from the rest of the vertex colour.
 
 At 0 both, only the sun, the moon and the sky it lights, the lamps' pools, carried lights, spells and the lightning
 light the scene (infravision and ultravision have strengths of their own, below); a moonless night without a light

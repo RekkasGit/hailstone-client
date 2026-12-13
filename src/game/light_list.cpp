@@ -21,7 +21,8 @@ namespace hailstone::game {
 
 std::vector<LightSource> select_lights(std::span<const assets::PointLight> zone_lights,
                                        std::span<const LightSource> dynamic, const glm::vec3& center, float range,
-                                       std::size_t max) {
+                                       std::size_t max, float lamp_strength) {
+    if (!(lamp_strength > 0.0f)) zone_lights = {};
     auto by_distance = [&](std::vector<std::pair<float, LightSource>>& v) {
         std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     };

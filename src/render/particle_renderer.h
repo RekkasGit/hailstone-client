@@ -46,7 +46,7 @@ glm::vec3 particle_light(const SceneLighting& l, const glm::vec3& p);
 // for drawing many particles or plants under one SceneLighting.
 class ParticleLight {
 public:
-    explicit ParticleLight(const SceneLighting& l);
+    explicit ParticleLight(const SceneLighting& l, const ParticleLampGrid* grid = nullptr);
     glm::vec3 at(const glm::vec3& p) const;
 
 private:
@@ -57,6 +57,10 @@ private:
     };
     glm::vec3 base_{0.0f};
     float floor_ = 0.0f;
+    glm::vec3 camera_{0.0f};
+    float range_ = 0.0f, stacking_ = 1.0f;
+    const ParticleLampGrid* grid_ = nullptr;
+    std::size_t carried_ = 0;
     std::vector<Light> lights_;
 };
 struct ParticleHaze {

@@ -42,6 +42,11 @@ TEST_CASE("light grid: stacked rooms keep their own lamps with a bounded pixel l
     REQUIRE(upper.y == 1);
     CHECK(g.indices.at(upper.x) == 25);
     CHECK(at(40).y == 0);
+    CHECK(g.at({0, 0, 0}).size() == 24);
+    REQUIRE(g.at({0, 0, 80}).size() == 1);
+    CHECK(g.at({0, 0, 80}).front() == 25);
+    CHECK(g.at({0, 0, 40}).empty());
+    CHECK(g.at({-1000, 0, 0}).empty());
     for (auto i = start + 1; i < g.cells.size(); ++i) CHECK(g.cells[i].y <= 24);
     lights.resize(1);
     CHECK(render::build_light_grid(lights).cells.size() == 1);

@@ -39,9 +39,10 @@ std::vector<LightSource> select_carried_lights(std::span<const LightSource> othe
 
 // The lights to draw with: `dynamic` first (nearest to `center` first), then the zone's lights whose sphere reaches
 // within `range` of `center`, nearest first; at most `max` in all. Lights with no radius are skipped.
+// When the zone's lamp strength is zero, omit those entries before sorting and reserving carried slots.
 std::vector<LightSource> select_lights(std::span<const assets::PointLight> zone_lights,
                                        std::span<const LightSource> dynamic, const glm::vec3& center, float range,
-                                       std::size_t max);
+                                       std::size_t max, float lamp_strength = 1.0f);
 
 // The player's inventory light type after EQEmu's slot eligibility and light level comparison. Zero means unlit.
 std::uint8_t carried_light_value(const Inventory& inventory);

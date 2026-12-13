@@ -66,6 +66,23 @@ bool refine(LightGrid& grid, std::size_t parent, std::span<const assets::PointLi
 
 } // namespace
 
+std::span<const std::uint32_t> LightGrid::at(const glm::vec3& point) const {
+    const auto xy = (glm::vec2(point) - origin) * (1.0f / cell);
+    if (!(xy.x >= 0.0f && xy.x < static_cast<float>(width) && xy.y >= 0.0f && xy.y < static_cast<float>(height)) ||
+        !std::isfinite(point.z))
+        return {};
+    const glm::uvec2 tile(xy);
+    auto list = cells[tile.y * width + tile.x];
+    if (list.y == kLightSubgrid) {
+        const auto header = cells[list.x];
+        const float z = (point.z - std::bit_cast<float>(header.x)) * std::bit_cast<float>(header.y);
+        const auto level = static_cast<std::uint32_t>(std::clamp(z, 0.0f, 7.0f));
+        const glm::uvec2 local(glm::clamp((xy - glm::vec2(tile)) * 4.0f, 0.0f, 3.0f));
+        list = cells[list.x + 1 + level * 16 + local.y * 4 + local.x];
+    }
+    return std::span(indices).subspan(list.x, list.y);
+}
+
 LightGrid build_light_grid(std::span<const assets::PointLight> lights, float cell, std::uint32_t max_per_cell,
                            bool subdivide) {
     LightGrid grid;

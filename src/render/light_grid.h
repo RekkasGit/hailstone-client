@@ -20,6 +20,20 @@ struct LightGrid {
     std::uint32_t width = 0, height = 0;
     std::vector<glm::uvec2> cells; // per cell, row by row: first index, count (into `indices`)
     std::vector<std::uint32_t> indices; // light numbers into the list given
+
+    // CPU counterpart of shaders/light_grid.glsl lamp_cell, including crowded cells' height slices.
+    std::span<const std::uint32_t> at(const glm::vec3& point) const;
+};
+
+// The same cells the zone uploads. Keep the lamp positions and preconvert the colours once per
+// change to Baked Lamp Light, before any particle draw is recorded on the workers.
+struct ParticleLampGrid {
+    LightGrid grid;
+    std::vector<assets::PointLight> lights;
+    std::vector<glm::vec3> linear;
+    float strength = 0.0f;
+
+    void set_strength(float value);
 };
 
 inline constexpr std::uint32_t kMaxGridCells = 512 * 512;

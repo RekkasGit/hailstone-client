@@ -21,6 +21,7 @@
 #include "render/culling.h"
 #include "render/gpu.h"
 #include "render/horizon.h"
+#include "render/light_grid.h"
 #include "render/lod_bands.h"
 #include "render/point_shadows.h"
 #include "render/scene_lighting.h"
@@ -474,6 +475,7 @@ private:
     // The zone's lights for the modern lighting's per-pixel pass (render/light_grid.h): the lights with the grid's
     // header, the cells, the cells' light numbers (zone.frag's set 1, bindings 1 to 3).
     std::array<Buffer, 3> light_grid_buffers_{};
+    ParticleLampGrid particle_lamps_;
     std::array<bool, VkContext::kFramesInFlight> light_grid_dirty_{};
     Buffer vertex_buffer_;
     Buffer instance_buffer_; // GpuInstance: the identity, then the instanced models' placements

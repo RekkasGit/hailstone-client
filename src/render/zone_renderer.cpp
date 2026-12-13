@@ -372,7 +372,8 @@ struct ZoneRenderer::Prepared {
     std::vector<Image> images; // by texture slot; slot 0 plain white
     std::size_t pack_map_lookups = 0;
     std::size_t absent = 0, undecodable = 0, out_of_slots = 0;
-    std::vector<std::byte> lights, grid_cells, grid_indices; // the light grid's three buffers
+    std::vector<std::byte> lights; // the light grid's header and GPU lights
+    ParticleLampGrid particle_lamps;
     HorizonLand horizon;                                      // the land round the zone
     std::shared_ptr<const HorizonBuild> horizon_build;        // ZoneRenderer::horizon_build_
 };
@@ -462,8 +463,10 @@ void ZoneRenderer::upload(Prepared& p) {
                   textures_.size() - static_cast<std::size_t>(shared));
     }
     light_grid_buffers_[0] = upload.buffer(p.lights, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    light_grid_buffers_[1] = upload.buffer(p.grid_cells, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    light_grid_buffers_[2] = upload.buffer(p.grid_indices, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    particle_lamps_ = std::move(p.particle_lamps);
+    const auto& grid = particle_lamps_.grid;
+    light_grid_buffers_[1] = upload.buffer(std::as_bytes(std::span(grid.cells)), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    light_grid_buffers_[2] = upload.buffer(std::as_bytes(std::span(grid.indices)), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     vertex_buffer_ = upload.buffer_pieces(std::as_bytes(std::span(p.vertices)), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
                                           kStagingBudget);
     vk_.check_device("ZoneRenderer vertex upload");
@@ -2013,7 +2016,9 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
 void ZoneRenderer::prepare_light_grid(Prepared& prep, const assets::Zone& zone, bool shadow_keys) {
     // The light grid: a header (origin, 1 / cell; width, height, light count) and the lights, then the cells and
     // their light numbers. Each buffer holds at least one element, for a zone without lights.
-    LightGrid grid = build_light_grid(zone.lights);
+    auto& grid = prep.particle_lamps.grid;
+    grid = build_light_grid(zone.lights);
+    prep.particle_lamps.lights = zone.lights;
     const std::vector<float> keys =
         shadow_keys ? point_shadow_keys(zone.lights) : std::vector<float>(zone.lights.size(), 0.0f);
     struct Header { glm::vec4 grid; glm::uvec4 dims; };
@@ -2030,10 +2035,6 @@ void ZoneRenderer::prepare_light_grid(Prepared& prep, const assets::Zone& zone, 
     }
     if (grid.cells.empty()) grid.cells.emplace_back(0u, 0u);
     if (grid.indices.empty()) grid.indices.push_back(0u);
-    auto cells = std::as_bytes(std::span(grid.cells));
-    prep.grid_cells.assign(cells.begin(), cells.end());
-    auto numbers = std::as_bytes(std::span(grid.indices));
-    prep.grid_indices.assign(numbers.begin(), numbers.end());
     if (grid.width) log::info("zone renderer: {} lights in a {}x{} grid of {:.0f}-unit cells", zone.lights.size(),
                               grid.width, grid.height, grid.cell);
 }
@@ -2045,8 +2046,9 @@ void ZoneRenderer::refresh_light_grid(const assets::Zone& zone) {
     try {
         UploadBatch upload(vk_);
         next[0] = upload.buffer(data.lights, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-        next[1] = upload.buffer(data.grid_cells, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-        next[2] = upload.buffer(data.grid_indices, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        const auto& grid = data.particle_lamps.grid;
+        next[1] = upload.buffer(std::as_bytes(std::span(grid.cells)), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        next[2] = upload.buffer(std::as_bytes(std::span(grid.indices)), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         upload.submit();
     } catch (...) {
         for (auto& buffer : next) buffer.destroy(vk_.allocator());
@@ -2057,6 +2059,7 @@ void ZoneRenderer::refresh_light_grid(const assets::Zone& zone) {
         for (auto& buffer : old) buffer.destroy(allocator);
     });
     light_grid_buffers_ = next;
+    particle_lamps_ = std::move(data.particle_lamps);
     light_grid_dirty_.fill(true);
     vk_.check_device("refresh fire lights");
 }
@@ -2566,6 +2569,8 @@ void ZoneRenderer::draw_depth(const FrameInfo& frame, const glm::mat4& view_proj
 void ZoneRenderer::share_light_grid(FrameInfo& frame) {
     update_light_grid(frame.frame_slot);
     frame.lamp_grid = scene_sets_[frame.frame_slot];
+    particle_lamps_.set_strength(scene_.lighting.vision.w);
+    frame.particle_lamps = particle_lamps_.grid.width ? &particle_lamps_ : nullptr;
 }
 
 void ZoneRenderer::update_light_grid(std::uint32_t frame_slot) {
