@@ -110,6 +110,7 @@ void WorldObjects::set_zone(const assets::Zone* zone, std::shared_ptr<const asse
     zone_assets_loaded_ = false;
     doors_.clear();
     objects_.clear();
+    dropped_keys_.clear();
     loose_coins_.clear();
     named_scene_.clear();
     placed_.clear();
@@ -705,6 +706,7 @@ std::function<bool(const glm::vec3&)> WorldObjects::flora_cover(glm::vec2 lo, gl
 }
 
 void WorldObjects::add_object_emitters(Placed& placed) {
+    placed.motion_key = instances_.back().motion_key;
     if (!placed.model || !placed.model->emitters) return;
     if (!placed.emitter_actor) {
         // Keep identities distinct from spawns and missiles. Exhausting this process's object namespace omits an
@@ -800,6 +802,18 @@ void WorldObjects::prepare(const render::FrameInfo& frame, const glm::mat4* view
     publish(pending_missile_emitters_, missile_actors_);
     publish(pending_object_emitters_, object_actors_);
     prepared_ = true;
+    // An uploaded model can have thousands of copies. Keep only the emitters of copies that
+    // got a matrix, including off-camera casters. The ordinary frame needs no extra pass.
+    dropped_keys_.clear();
+    if (renderer_->stats().dropped) {
+        // Input is handled before the next prepare, after update may have reordered the placements.
+        for (std::size_t i = 0; i < instances_.size(); ++i)
+            if (renderer_->dropped(i)) dropped_keys_.push_back(instances_[i].motion_key);
+        std::ranges::sort(dropped_keys_);
+        const auto dropped = [&](const MissileActor& a) { return renderer_->dropped(a.input); };
+        std::erase_if(object_actors_, dropped);
+        std::erase_if(missile_actors_, dropped);
+    }
 }
 
 void WorldObjects::draw_shadow(const render::FrameInfo& frame, std::uint32_t cascade) {
@@ -936,6 +950,7 @@ void WorldObjects::pick_actors(std::vector<game::PickActor>& actors, std::vector
         // docs/mechanics.md "The four passes"); here only for a door or ground object with no solid triangle
         // (docs/unknowns.md).
         const bool is_door = source == PickSource::Door;
+        if (include_passable && std::ranges::binary_search(dropped_keys_, p.motion_key)) return;
         const bool allow_proxy = include_passable && picks_passable(source);
         const auto triangles = p.model->shape.pick_triangles(allow_proxy);
         if (triangles.empty()) return;
@@ -989,7 +1004,7 @@ std::optional<std::uint8_t> WorldObjects::nearest_door(const glm::vec3& at, floa
         glm::vec3 c = p.transform * glm::vec4(p.model->door_center.value_or(glm::vec3(0.0f)), 1.0f);
         glm::vec2 to = glm::vec2(c) - glm::vec2(at);
         float d = glm::length(to);
-        if (d > best_d) continue;
+        if (d > best_d || std::ranges::binary_search(dropped_keys_, p.motion_key)) continue;
         if (d > 1e-3f && glm::dot(to / d, facing) < 0.5f) continue;
         best = id;
         best_d = d;

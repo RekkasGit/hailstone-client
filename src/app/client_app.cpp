@@ -577,6 +577,7 @@ int ClientApp::run() {
             PerfInputs perf;
             if (zone_renderer_) perf.zone = &zone_renderer_->stats();
             if (actor_renderer_) perf.actors = &actor_renderer_->stats();
+            if (world_objects_) perf.objects = &world_objects_->renderer()->stats();
             perf.conn = conn_.get();
             perf.gpu = &vk_;
             perf.shared_files = game_.shared_file_cache().get();

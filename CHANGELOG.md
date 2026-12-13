@@ -38,6 +38,7 @@
 - Grass in outdoor zones takes less work to draw. The client skips whole patches outside the view and prepares the ground around the zone during loading, avoiding a second setup on the first frame.
 - Smoke and dust now pick up nearby lamps in crowded zones and follow Carried Light Stacking. Turning off Baked Lamp Light frees room for other lights.
 - EQG terrain blends retain their weights at a distance. Tiles with a single detail layer use fewer textures.
+- Overlapping glass on doors and dropped items now blends from back to front. Crowded scenes prioritize visible objects and placement previews. Objects left out by the display limit no longer show attached effects or intercept clicks.
 - Ground effects and add-on placements follow the drawn heights of EQG terrain more closely. The client prepares their floor queries during zone loading alongside the graphics upload.
 - Fixed: M2 creatures from a CASC install showed every geoset variant of a model at once (a retail humanoid's four sets of shoulder pads overlapping). A row's choices are now read from `CreatureDisplayInfoGeosetData` (its WoWDBDefs definition now ships in `m2/db2/dbdef/`): the variants it names show, its other groups are hidden. `race_visuals.txt` lists them (`geosets 103 203`), and rows of other variants are told apart in the race pictures.
 - The M2 tools (`mpqdump`, `m2races`, `m2items`, `m2spells`, `m2cache`) are built into the client's `tools/` folder (`build/hailstone/tools/`), with the DLLs they need beside them on Windows, instead of the build folder's top or its `Release/`.

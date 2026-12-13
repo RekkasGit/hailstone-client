@@ -119,6 +119,17 @@ a foreground actor and inside/outside samples for each footprint. Repeat with `4
 
 Opaque world objects write depth before characters. The water copy contains the opaque world and sky.
 Glass and additive object glows blend after opaque actors and grass and before translucent actors and water.
+For ordinary alpha blending, the renderer sorts visible objects from far to near by the projected depth of each
+object's bounding centre. Its motion key breaks ties, then input order. Opaque parts, cutouts and additive glows
+keep their original order. Parts within a single mesh still draw in authored order within each pass.
+
+The object renderer has room for 8,192 instance transforms. If the list is longer, it gives priority to visible
+placement previews and projectiles, then other visible objects, then offscreen shadow casters and finally the
+remaining objects. An unloaded model consumes no transform. Input order decides within each group and the
+previous transform follows the object's motion key when its slot changes. The performance window's Objects
+row reports prepared instances and the total over the limit, including how many of those were in view.
+A copy that lost its slot is excluded from mouse picking, nearest-door selection and attached effects.
+Physical collision and camera sweeps still use the full set.
 
 `render::VkContext` (`src/render/vk_context.h`):
 

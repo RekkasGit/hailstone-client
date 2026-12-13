@@ -46,6 +46,12 @@ constexpr bool object_pass_in_phase(int pass, ObjectPhase phase) {
     return phase == ObjectPhase::All || (phase == ObjectPhase::Opaque ? pass == 0 : pass != 0);
 }
 
+struct ObjectRenderStats {
+    std::size_t prepared = 0;
+    std::size_t dropped = 0; // drawable instances over the matrix limit, excluding unloaded models
+    std::size_t dropped_visible = 0;
+};
+
 class ObjectRenderer {
 public:
     // Reads a texture file by name for one model (the zone's archives, or
@@ -123,6 +129,11 @@ public:
     // The scene light and point lights (render/scene_lighting.h); the shaders use it in the modern mode.
     void set_lighting(const SceneLighting& l) { lighting_ = l; }
     std::size_t model_count() const { return models_.size(); }
+    const ObjectRenderStats& stats() const { return stats_; }
+    // Original input index, before compaction into the matrix buffer. Valid until the next prepare.
+    bool dropped(std::size_t input) const {
+        return input < instance_ranks_.size() && instance_ranks_[input] == kDropped;
+    }
     // Leaves the flame meshes out of the scene (the modern lighting draws its own: render/fire_renderer.h); they
     // never cast shadows.
     void set_hide_flames(bool hide) { hide_flames_ = hide; }
@@ -156,6 +167,7 @@ private:
         std::vector<Part> parts;
         bool front_ccw = false; // assets::Mesh::front_ccw
         bool casts = false;     // has opaque or alpha-tested parts (the shadow casters)
+        bool blends = false;    // has parts needing back-to-front order
         BoundingSphere bounds;  // model space
         std::vector<assets::FlameBox> flames; // model space (assets::mesh_flames)
     };
@@ -166,6 +178,11 @@ private:
         BoundingSphere bounds; // world
         glm::mat4 transform{1.0f};
         PlacementPreview placement_preview = PlacementPreview::None;
+        std::uint64_t motion_key = 0;
+    };
+    struct Visible {
+        const Prepared* prepared;
+        float depth;
     };
 
     struct PendingModel;
@@ -219,7 +236,10 @@ private:
     VkPipeline pipelines_[3]{};
     VkPipeline shadow_pipeline_ = VK_NULL_HANDLE;       // draw_shadow (object_shadow.*)
     VkPipeline point_shadow_pipeline_ = VK_NULL_HANDLE; // draw_point_shadow (object_point_shadow.*)
-    std::vector<const Prepared*> visible_;
+    ObjectRenderStats stats_;
+    static constexpr std::uint8_t kDropped = 255;
+    std::vector<std::uint8_t> instance_ranks_; // only needed over kMaxInstances
+    std::vector<Visible> visible_, blended_;
     std::vector<Prepared> prepared_;
     PointCasterLists point_casters_;
 };
