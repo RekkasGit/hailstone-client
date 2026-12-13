@@ -1,11 +1,12 @@
 // chrdump [--game-dir DIR] [--zone ZONE] [--luclin]    list the archives and model codes
 //                                                      (--luclin: with the Luclin player models)
 // chrdump [--game-dir DIR] [--zone ZONE] CODE          skeleton, mesh and clips of one model
-// chrdump [--game-dir DIR] [--zone ZONE] [--luclin] --gltf FILE CODE
+// chrdump [--game-dir DIR] [--zone ZONE] [--luclin] [--primary N] [--secondary N] --gltf FILE CODE
 //                                                      the model as a skinned, animated .glb for Blender: its
 //                                                      skeleton, default look and every clip it plays (borrowed and
 //                                                      takes too), textures as PNGs beside FILE
-//                                                      (docs/research/animation-packs.md)
+//                                                      (docs/research/animation-packs.md); --primary / --secondary:
+//                                                      holding item model IT<N>, on the bone the game hangs it from
 // chrdump [--game-dir DIR] [--zone ZONE] --names TEXT  fragments whose name contains TEXT
 // chrdump [--game-dir DIR] [--zone ZONE] --sweep       build every model; report failures and
 //                                                      how many race ids have a classic model
@@ -137,7 +138,7 @@ std::string png_name(const std::string& material) {
 // `code` as a .glb at `file` (write_character_glb) in its default look, each textured material's image beside it as
 // a PNG. The game folder is read-only: a file inside it is refused.
 int export_gltf(const CharacterLibrary& lib, const std::string& code, const std::filesystem::path& file,
-                const std::filesystem::path& game_dir) {
+                const std::filesystem::path& game_dir, std::uint32_t primary, std::uint32_t secondary) {
     namespace fs = std::filesystem;
     std::error_code ec;
     const fs::path out_dir = fs::weakly_canonical(fs::absolute(file, ec), ec).parent_path();
@@ -155,7 +156,12 @@ int export_gltf(const CharacterLibrary& lib, const std::string& code, const std:
         (void)lib.build(code); // throws with the reason
         return 1;
     }
-    auto mesh = lib.dress(*model, game::Appearance{});
+    game::Appearance look{};
+    look.material[game::kSlotPrimary] = primary;
+    look.material[game::kSlotSecondary] = secondary;
+    for (std::uint32_t n : {primary, secondary})
+        if (n != 0 && !lib.has_item(n)) std::fprintf(stderr, "chrdump: no item model IT%u\n", n);
+    auto mesh = lib.dress(*model, look);
     if (!mesh) {
         std::fprintf(stderr, "chrdump: %s could not be dressed\n", code.c_str());
         return 1;
@@ -206,6 +212,7 @@ int main(int argc, char** argv) {
         std::string zone, code;
         bool sweep = false, luclin = false, textures = false;
         std::string names, gltf;
+        std::uint32_t primary = 0, secondary = 0;
         for (int i = 1; i < argc; ++i) {
             if (!std::strcmp(argv[i], "--game-dir") && i + 1 < argc) dir = argv[++i];
             else if (!std::strcmp(argv[i], "--zone") && i + 1 < argc) zone = argv[++i];
@@ -214,11 +221,15 @@ int main(int argc, char** argv) {
             else if (!std::strcmp(argv[i], "--textures")) textures = true;
             else if (!std::strcmp(argv[i], "--names") && i + 1 < argc) names = argv[++i];
             else if (!std::strcmp(argv[i], "--gltf") && i + 1 < argc) gltf = argv[++i];
+            else if (!std::strcmp(argv[i], "--primary") && i + 1 < argc)
+                primary = static_cast<std::uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+            else if (!std::strcmp(argv[i], "--secondary") && i + 1 < argc)
+                secondary = static_cast<std::uint32_t>(std::strtoul(argv[++i], nullptr, 10));
             else code = argv[i];
         }
         if (dir.empty()) {
             std::fprintf(stderr, "usage: chrdump [--game-dir DIR] [--zone ZONE] [--luclin] [CODE | --sweep | --textures | "
-                                 "--gltf FILE CODE]\n");
+                                 "[--primary N] [--secondary N] --gltf FILE CODE]\n");
             return 2;
         }
         GameDir game(dir);
@@ -231,7 +242,7 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "chrdump: --gltf needs a model code\n");
                 return 2;
             }
-            return export_gltf(lib, code, gltf, dir);
+            return export_gltf(lib, code, gltf, dir, primary, secondary);
         }
         if (!names.empty()) {
             // Fragment names containing the text, with their type and file.

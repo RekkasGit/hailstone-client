@@ -491,7 +491,9 @@ Built (`write_character_glb`, `src/assets/gltf_character.h`; `chrdump --gltf`, `
   - the body mesh in its default look (`CharacterLibrary::dress` with a default appearance), for reference. Each
     textured material's image is decoded as the client draws it (a Luclin model's layered materials composed) and
     written as a PNG beside the .glb, named by the material (`DAMCH0101_MDF.png`), so Blender shows it textured.
-    A held item's triangles are left out;
+    `--primary N` and `--secondary N` dress it holding item model `IT<N>`, skinned to the bone the game hangs it
+    from (R_POINT, L_POINT or SHIELD_POINT), so an author can see how a weapon faces through a new clip. Only an
+    extension item's own moving parts are left out;
   - the armature: every bone a node named with the model's exact track name (DAMPEBIP01_TRACK, ...), in the model's
     bone order, parented as the skeleton is, its rest pose (the "" clip) the node's transform;
   - every clip the model has (its own and its borrowed, takes included; an EQG model's classic codes too) as a
