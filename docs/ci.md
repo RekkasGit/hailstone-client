@@ -295,7 +295,8 @@ upload), `--publish`, `--ref REF`, `--vulkan`, `--gpu-assisted`.
   character stands once the zone has settled (after the live smoke tests, the zone their last script left). Its rows
   are named by the zone, so nights in different zones are not compared. Each run camps out to the desktop when done
   and the next starts once the recorded client exits cleanly. Each run needs a desktop camp confirmation
-  after the timing line. Reserve the account for this job to avoid a second login interrupting a sample.
+  after the timing line: the client's "camped out to the desktop", or, when the server drops the session at once as
+  EQEmu does for a GM, `--bench`'s "out of the game after /camp desktop". Reserve the account for this job to avoid a second login interrupting a sample.
 
 Each scene runs once uncounted (the first run after a build fills the pipeline and terrain caches and was a quarter
 slower), then three times at 1920x1080 with `--no-vsync`, 600 frames each in the viewer and 3000 in the client, and
