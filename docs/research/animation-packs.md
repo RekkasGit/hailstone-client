@@ -243,7 +243,7 @@ as they are ("Reading a clip from a .glb"), so a simple pack needs none.
   | Setting | Meaning |
   |---|---|
   | `single` | what a play normally is: one animation, `pick A, B, C` (one at random each play) or `sequence A, B, C` (in order, back to the first after the last) |
-  | `combo` | `A, B, C`, or one animation that holds the whole run: what plays once `combo_every` single plays have gone by |
+  | `combo` | `A, B, C`, or one animation that holds the whole run, or `pick A, B, C` (one of them at random each time, such as combos of different lengths): what plays once `combo_every` single plays have gone by |
   | `combo_play` | `run` (default): the whole combo on the one play that starts it, its animations back to back; `step`: one animation of it per play, in order |
   | `combo_every` | how many `single` plays come between combos: a number (`3`) or a range drawn at random after each combo (`3-5`) |
   | `reset_ms` | a pause longer than this between plays (default 3000) ends a sequence, or a `step` combo, part-way; the next play starts from the beginning |
@@ -262,7 +262,10 @@ as they are ("Reading a clip from a .glb"), so a simple pack needs none.
     sitting, a rider's own animations. A walk or run takes the legs, as under any attack, and the combo goes on over
     the upper body.
   - **A `run` combo may be one baked animation** that the author made to flow from swing to swing (the library's
-    `1Hand_Base_Attack_A_Combo_3`, three swings in 3.9 s), or a list played back to back.
+    `1Hand_Base_Attack_A_Combo_3`, three swings in 3.9 s), or a list played back to back. `combo = pick ...` draws
+    one of several each time a combo starts, so its length varies: the library's One Hand Up set has baked runs of
+    three, four and five swings (`1Hand_Up_Attack_A_Combo_123`, `_1234`, `_12345`). A name given twice in a pick
+    is drawn twice as often.
   - **A `step` combo's clips should start and end in the slot's stance**, as the library's standalone swings do
     (`1Hand_Base_Attack_A_1` to `_3`), since each waits for the server's next swing and a late one blends in from
     the stance. Clips made to cut into the previous swing part-way (the library's `_Combo` versions) only join well
@@ -449,11 +452,13 @@ default         -> RPG_Attack_A_1
 when style=1H,SH -> set:OneHandSwings
 default          -> game:C05
 
-## The one-handed swings: swing 1 most of the time, now and then the library's baked three-swing combo,
-## played through; swings that come while it plays are dropped.
+## The one-handed swings: swing 1 flowing into swing 2 most of the time (1Hand_Up_Attack_A_S12, joined in
+## Blender from swing 1's strike and the library's 1Hand_Up_Attack_A_2_Combo, which starts where that strike
+## ends); now and then a combo of three, four or five swings, chosen at random and played through. Swings that
+## come while it plays are dropped.
 [set OneHandSwings]
-single      = 1Hand_Base_Attack_A_1
-combo       = 1Hand_Base_Attack_A_Combo_3
+single      = 1Hand_Up_Attack_A_S12
+combo       = pick 1Hand_Up_Attack_A_Combo_123, 1Hand_Up_Attack_A_Combo_1234, 1Hand_Up_Attack_A_Combo_12345
 combo_play  = run
 combo_every = 3-5
 
@@ -612,6 +617,7 @@ authoring help, kept with the pack's sources: the client does not depend on it.
   two packs; a donor's file reaching a borrowing model and the model's own file winning.
 - Tests for sets: `pick` draws among its animations; `sequence` goes in order and wraps; a combo starts after
   `combo_every` single plays (a fixed number, and every count of a range reached), then a new count is drawn; a
+  `pick` combo draws among its animations each time (a repeated name twice as often); a
   `run` combo plays its list back to back on one play, drops the swings that come while it plays (no follow-up after
   it, and they do not count) and is still cut by death, a nuke cast and sitting; a `step` combo goes one part per
   play and a pause past `reset_ms` ends it part-way; a style change starts the count again; each spawn and slot keeps
