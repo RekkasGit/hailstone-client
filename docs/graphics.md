@@ -2536,8 +2536,12 @@ is not followed.
   (the zone's own triangles in the world, welded across its meshes; the instanced models in their own space), a placed
   object's (doors, ground items) in `ObjectRenderer::add_model`, a character's as it is dressed
   (`CharacterLibrary::dress`, off the render thread; a model's undressed mesh in `ActorRenderer::default_mesh`). No
-  mesh is drawn without them, so nothing changes as they arrive. M2 and glTF models come in as zone models or held
+  mesh waits for tangents after its first draw. M2 and glTF models come in as zone models or held
   items and take them there; a glTF file's own `TANGENT` attribute is not read.
+- **Zone preparation** skips tangents for geometry with no normal maps. Where only some materials name a
+  normal map, the renderer builds frames for the vertices those materials use. All matching corners still
+  contribute to the frame across material boundaries. An active texture pack with material maps keeps the
+  full calculation since its maps resolve later, while decoding the textures.
 - **Characters:** a WLD character's vertices are stored in their bones' spaces, so a triangle across two bones cannot be
   measured as stored. `assets::add_character_tangents` skins the mesh into the model's rest pose (as `dressed_bounds`
   does), works the tangents out there, and turns each back into its vertex's skin space with its handedness;

@@ -216,9 +216,9 @@ bool empty_tile_overlay(const assets::Zone& zone, const assets::Material& m) {
 }
 
 // Each vertex's tangent over the triangles of every list (assets/mesh_tangents.h).
-template <class Indices>
-void set_tangents(std::span<GpuVertex> vertices, const Indices& indices) {
-    if (vertices.empty()) return;
+void set_tangents(std::span<GpuVertex> vertices, std::span<const std::span<const std::uint32_t>> lists,
+                  std::span<const std::uint8_t> selected = {}) {
+    if (vertices.empty() || !assets::mesh_tangents_enabled()) return;
     std::vector<glm::vec3> positions(vertices.size()), normals(vertices.size());
     std::vector<glm::vec2> uvs(vertices.size());
     for (std::size_t i = 0; i < vertices.size(); ++i) {
@@ -226,16 +226,9 @@ void set_tangents(std::span<GpuVertex> vertices, const Indices& indices) {
         normals[i] = vertices[i].normal;
         uvs[i] = vertices[i].uv;
     }
-    const auto tangents = assets::mesh_tangents(positions, normals, uvs, indices);
-    for (std::size_t i = 0; i < vertices.size(); ++i) vertices[i].tangent = assets::pack_tangent(tangents[i]);
-}
-
-template <class Lists>
-void add_tangents(std::vector<GpuVertex>& vertices, const Lists& lists) {
-    std::vector<std::span<const std::uint32_t>> spans;
-    spans.reserve(lists.size());
-    for (const auto& [key, list] : lists) spans.emplace_back(list);
-    set_tangents(vertices, spans);
+    const auto tangents = assets::mesh_tangents(positions, normals, uvs, lists, selected);
+    for (std::size_t i = 0; i < vertices.size(); ++i)
+        if (selected.empty() || selected[i]) vertices[i].tangent = assets::pack_tangent(tangents[i]);
 }
 
 // A placed plant's sway (zone.vert, lighting.glsl wind_offset): the higher a vertex stands above the plant's foot, the
@@ -437,6 +430,8 @@ ZoneRenderer::PreparedCounts ZoneRenderer::prepared_counts(const Prepared& p) {
                           p.out_of_slots};
     for (std::size_t i = 1; i < p.images.size(); ++i)
         if (p.images[i].use == TextureUse::Data) ++counts.data_textures;
+    for (const auto& vertex : p.vertices)
+        if (vertex.tangent != 0) ++counts.tangents;
     for (const auto& draw : p.draws) {
         if (draw.liquid == Liquid::Water) ++counts.water_draws;
         if (blended_ground(draw)) ++counts.blended_ground_draws;
@@ -1654,6 +1649,24 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
 
     // The mesh tangents (assets/mesh_tangents.h): the zone's own geometry's in the world, welded across its meshes; the
     // instanced models' in their own space (zone.vert turns them with the placement).
+    // Pack maps resolve during texture decoding below, so an active pack keeps the full path. Otherwise only
+    // vertices used by a native normal map need a tangent, even in a zone with millions of other corners.
+    const auto& pack = assets::texture_overrides();
+    const bool pack_maps = options.material_maps && pack.material_maps() && pack.size() != 0;
+    const auto add_tangents = [&](std::span<GpuVertex> verts, const auto& lists) {
+        if (verts.empty() || !assets::mesh_tangents_enabled()) return;
+        std::vector<std::span<const std::uint32_t>> spans;
+        spans.reserve(lists.size());
+        std::vector<std::uint8_t> selected;
+        for (const auto& [key, list] : lists) {
+            spans.emplace_back(list);
+            if (pack_maps || looks.at(key).effect.normal_map.empty()) continue;
+            if (selected.empty()) selected.resize(verts.size());
+            for (const auto index : list)
+                if (index < selected.size()) selected[index] = 1;
+        }
+        if (pack_maps || !selected.empty()) set_tangents(verts, spans, selected);
+    };
     add_tangents(vertices, by_material);
     add_tangents(model_vertices, model_by_material);
     // Make tangents in each prop's own space. Welding unrelated models at their local origins mixes their UVs.
@@ -1666,7 +1679,11 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         const auto start = model_vertices.size();
         append(mesh, glm::mat4(1.0f), placements.front()->vertex_colors, false, false, nullptr,
                static_cast<std::uint32_t>(models.size()));
-        set_tangents(std::span(model_vertices).subspan(start), mesh.indices);
+        if (pack_maps || std::any_of(mesh.materials.begin(), mesh.materials.end(),
+                                     [](const auto& mat) { return !mat.effect.normal_map.empty(); })) {
+            const std::span<const std::uint32_t> lists[] = {mesh.indices};
+            set_tangents(std::span(model_vertices).subspan(start), lists);
+        }
         for (const auto* p : placements) {
             model.instances.push_back(make_instance(p->transform, glm::vec4(1.0f)));
             model.transforms.push_back(p->transform);
@@ -1720,8 +1737,6 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     }
     auto keep_image = [&](assets::Image image, TextureUse use) { prep.images.push_back({std::move(image), use}); };
     std::unordered_map<std::string, std::uint32_t> slots; // name + masked, data and reads-alpha flags -> slot
-    const auto& pack = assets::texture_overrides();
-    const bool pack_maps = options.material_maps && pack.material_maps() && pack.size() != 0;
     std::unordered_map<std::string, assets::TextureMapSource> map_sources;
     auto unavailable = [&](const std::string& name) {
         if (++prep.out_of_slots == 1)
