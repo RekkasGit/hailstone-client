@@ -243,19 +243,28 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         step();
         REQUIRE(reads.size() == 4);
         CHECK(reads.front() == "5.png");
+        CHECK(renderer.visible_pending() == 1);
         CHECK_FALSE(renderer.any_in_reach(glm::vec3(0.0f), 2.0f));
         for (std::size_t remaining : {4u, 2u, 0u}) {
             step();
             CHECK(renderer.pending_count() == remaining);
+            CHECK(renderer.visible_pending() == 0);
             CHECK(renderer.any_in_reach(glm::vec3(0.0f), 2.0f));
         }
         CHECK(reads.size() == 6);
         CHECK_FALSE(read_on_frame);
         renderer.clear_models();
-        for (int i = 0; i < 6; ++i) REQUIRE(renderer.stream_model(mesh, read, 1.0f) == i);
+        // A failed read of 5.png in one archive cannot reserve its name in the other. Share within each.
+        reads.clear();
+        for (int i = 0; i < 6; ++i) {
+            mesh.materials.front().item_archive = std::make_shared<const std::string>(i == 5 ? "a.eqg" : "b.eqg");
+            REQUIRE(renderer.stream_model(mesh, read, 1.0f) == i);
+        }
         step();
+        CHECK(reads.size() == 2);
         renderer.clear_models(); // finished jobs and undispatched models from a previous zone
         CHECK(renderer.pending_count() == 0);
+        CHECK(renderer.visible_pending() == 0);
         CHECK(renderer.model_count() == 0);
         CHECK_FALSE(renderer.any_in_reach(glm::vec3(0.0f), 2.0f));
     }

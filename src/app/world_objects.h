@@ -257,7 +257,11 @@ private:
     };
     std::unordered_map<std::string, ObjectFile> on_demand_;
     bool on_demand_loaded_ = false;
-    std::vector<std::shared_ptr<const assets::PfsArchive>> zone_assets_;
+    struct ZoneArchive {
+        std::string file;
+        std::shared_ptr<const assets::PfsArchive> archive;
+    };
+    std::vector<ZoneArchive> zone_assets_;
     bool zone_assets_loaded_ = false;
     std::unordered_map<std::string, std::shared_ptr<const assets::PfsArchive>> archives_;
     std::unique_ptr<render::ObjectRenderer> renderer_;

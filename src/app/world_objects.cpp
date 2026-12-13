@@ -142,6 +142,13 @@ const WorldObjects::Model* WorldObjects::model_for(const std::string& raw) {
     const assets::Mesh* mesh = nullptr;
     std::span<const glm::vec3> collision_hull;
     std::optional<assets::Mesh> owned;
+    // Different providers can have different images with the same member name. Visibility determines
+    // dispatch order, so an earlier missing file must not claim another archive's texture slot.
+    const auto qualify = [&](const std::string& provider) {
+        auto id = std::make_shared<const std::string>(provider);
+        for (auto& m : owned->materials)
+            if (!m.item_archive) m.item_archive = id;
+    };
     render::ObjectRenderer::FileReader read;
     std::vector<assets::ModelPoint> points;
     std::vector<assets::ModelEmitter> prt_emitters;
@@ -198,11 +205,15 @@ const WorldObjects::Model* WorldObjects::model_for(const std::string& raw) {
             auto files = std::make_shared<assets::Zone>();
             files->archives = zone_->archives;
             if (!zone_->generated_files.empty()) {
-                for (const auto& m : mesh->materials)
-                    for (const auto& frame : m.frames) {
-                        auto it = zone_->generated_files.find(lower(frame));
-                        if (it != zone_->generated_files.end()) files->generated_files.insert(*it);
-                    }
+                const auto keep = [&](const std::string& name) {
+                    auto it = zone_->generated_files.find(lower(name));
+                    if (it != zone_->generated_files.end()) files->generated_files.insert(*it);
+                };
+                for (const auto& m : mesh->materials) {
+                    for (const auto& frame : m.frames) keep(frame);
+                    keep(m.effect.normal_map);
+                    for (const auto& file : m.effect.textures) keep(file);
+                }
             }
             read = [files](std::string_view file) { return files->read_file(file); };
         }
@@ -210,10 +221,11 @@ const WorldObjects::Model* WorldObjects::model_for(const std::string& raw) {
     if (!mesh) {
         // Extra zone archives (the Bazaar's tradeskill_objects.eqg) precede the global actor table.
         load_zone_assets();
-        for (const auto& a : zone_assets_) {
-            read = [a](std::string_view file) { return a->read(file); };
+        for (const auto& entry : zone_assets_) {
+            read = [a = entry.archive](std::string_view file) { return a->read(file); };
             loose_model();
             if (mesh) {
+                qualify("object:" + entry.file);
                 attachments(stem);
                 break;
             }
@@ -234,6 +246,7 @@ const WorldObjects::Model* WorldObjects::model_for(const std::string& raw) {
             node_emitters = item->mesh.emitters;
             auto lib = items_;
             const auto source = owned->materials.empty() ? nullptr : owned->materials.front().item_archive;
+            qualify("characters");
             read = [lib, source](std::string_view file) {
                 return lib->read_file(file, source ? *source : std::string_view{});
             };
@@ -249,7 +262,10 @@ const WorldObjects::Model* WorldObjects::model_for(const std::string& raw) {
                 if (auto data = a->read(file.member)) {
                     decode(*data, file.skinned, base);
                     read = [a](std::string_view name) { return a->read(name); };
-                    if (mesh) attachments(file.member.substr(0, file.member.rfind('.')));
+                    if (mesh) {
+                        qualify("object:" + file.archive);
+                        attachments(file.member.substr(0, file.member.rfind('.')));
+                    }
                 }
             }
         }
@@ -311,7 +327,7 @@ void WorldObjects::load_zone_assets() {
     // StartWorldDisplay loads poknowledge_obj3.eqg by zone id (0xca, the Plane of Knowledge) when the zone is not
     // EQG, before the object archives: the Guild Lobby and Bazaar FACADE doors, PORTARENA and PORTBASE live there.
     if (lower(zone_->name) == "poknowledge" && !assets::is_eqg_zone(game_, zone_->name))
-        if (auto a = archive("poknowledge_obj3.eqg")) zone_assets_.push_back(std::move(a));
+        if (auto a = archive("poknowledge_obj3.eqg")) zone_assets_.push_back({"poknowledge_obj3.eqg", std::move(a)});
     // One archive per line (StartWorldDisplay's "%s_assets.txt"). The EQG ones hold models; the others
     // (potimeb_chr2, ...) are S3D character archives, which the character loader reads.
     auto data = game_.read(lower(zone_->name) + "_assets.txt");
@@ -327,7 +343,7 @@ void WorldObjects::load_zone_assets() {
         if (!file.ends_with(".eqg") || file.find('/') != std::string::npos || file.find('\\') != std::string::npos ||
             file.find("..") != std::string::npos)
             continue;
-        if (auto a = archive(file)) zone_assets_.push_back(std::move(a));
+        if (auto a = archive(file)) zone_assets_.push_back({file, std::move(a)});
     }
 }
 

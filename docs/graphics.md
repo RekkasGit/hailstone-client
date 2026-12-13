@@ -225,7 +225,9 @@ Collision, picking and grass cover use the mesh immediately. With frame workers 
 their visuals separately. Up to four workers can read textures from retained archives and prepare meshes,
 materials and mipmaps. Visible instances get priority over off-camera casters. Each frame collects at most
 two ready models or texture chunks in dispatch order, so a model sharing a texture sees the uploaded slot.
-Large animations resume on workers after each 16 MiB chunk (a single image can exceed it). The renderer
+Large animations resume on workers after each 16 MiB chunk (a single image can exceed it). Texture keys
+distinguish providers so a missing member cannot mask another archive's file. Zone-in waits for the visible
+models to finish, subject to the existing 15-second timeout. Off-camera work can continue in play. The renderer
 joins outstanding jobs on teardown. Tools without workers keep synchronous first use.
 The renderer builds a camera-visible list separately from the shadow casters. Point-light faces reuse
 the visibility masks. The sky can reuse cloud noise and pipelines while clearing the last view's history.

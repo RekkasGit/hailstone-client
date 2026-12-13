@@ -83,6 +83,7 @@ public:
     // its inputs and can run concurrently. Radius from the model origin is only a scheduling hint.
     int stream_model(assets::Mesh mesh, FileReader read, float radius);
     std::size_t pending_count() const { return waiting_.size() + pending_models_.size(); }
+    std::size_t visible_pending() const { return visible_pending_; }
 
     void draw(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
               const game::ViewDistance& view, std::span<const Instance> instances);
@@ -177,6 +178,7 @@ private:
     UploadBatch model_uploads_;
     std::deque<std::unique_ptr<PendingModel>> waiting_;
     std::vector<std::uint8_t> priority_;
+    std::size_t visible_pending_ = 0;
     std::deque<std::unique_ptr<PendingModel>> pending_models_;
     std::size_t pending_bytes_ = 0;
     SceneLighting lighting_{};

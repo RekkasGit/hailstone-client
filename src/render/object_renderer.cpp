@@ -232,6 +232,7 @@ void ObjectRenderer::clear_models() {
     for (auto& job : pending_models_) job->task = {}; // join before releasing any inputs, including on device loss
     if (models_.size() != pending_count() || textures_.size() > 1) vk_.wait_idle();
     waiting_.clear();
+    visible_pending_ = 0;
     pending_models_.clear();
     pending_bytes_ = 0;
     model_uploads_.discard();
@@ -400,7 +401,8 @@ void ObjectRenderer::advance_models(std::span<const Instance> instances, const g
         upload_next_model();
         ++uploads;
     }
-    if (waiting_.empty() || pending_models_.size() >= 4) return;
+    visible_pending_ = 0;
+    if (!pending_count()) return;
 
     priority_.assign(models_.size(), 0);
     const auto frustum = frustum_from(view_proj ? *view_proj : glm::mat4(1.0f));
@@ -410,6 +412,10 @@ void ObjectRenderer::advance_models(std::span<const Instance> instances, const g
         const auto bounds = transform_sphere(instance.transform, models_[id].bounds);
         priority_[id] = !view_proj || box_in_frustum(frustum, sphere_box(bounds.center, bounds.radius)) ? 2 : 1;
     }
+    // The zone-in cover waits for visible models only, including jobs still running or waiting to upload.
+    for (const auto* queue : {&waiting_, &pending_models_})
+        for (const auto& job : *queue)
+            if (priority_[job->index] == 2) ++visible_pending_;
     while (!waiting_.empty() && pending_models_.size() < 4) {
         // Visible instances first, off-screen shadow casters next, and finally no-longer-active models.
         auto next = std::max_element(waiting_.begin(), waiting_.end(), [&](const auto& a, const auto& b) {
