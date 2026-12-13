@@ -99,7 +99,6 @@ The steps are in `docs/plan.md` "Road to 1.0". This section maps items to steps;
 
 Not blocking 1.0:
 
-- `/gems`.
 - `/travel`, waypoints and the mesh editor.
 - Levitation paths.
 - Tactical queries for bots.
@@ -274,7 +273,7 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 - [x] Held buffs seen live (a SPA 436 buff freezes Courage's countdown). Melee checked by hand.
 - [ ] Distance-scaled spell effects live (needs a spell with a distance modifier cast at range). Buff caster ids are in unknowns.md.
 - [x] Commands: `/discipline`, `/doability`, `/stopdisc`, `/memspellset`, `/spellscribe`, `/targetgroupbuff` / `/tgb`, `/autofire`, `/melody`, `/dismount`, `/aggrometer`, `/buyer`, `/claim` (f3c5c5d).
-- [ ] `/gems`: the Gems mini-game (CGemsGameWnd, 0x6705f0 to 0x6734e0), a port of its own.
+- [x] Leave `/gems` to the optional Gemfall plugin.
 - [x] **`/discipline` after `/stopdisc`** (358bf04, checked live).
   - A second `/discipline` right after `/stopdisc` is not refused by the client (NMS disc timer map or a missing server timer packet).
   - The reuse list is empty after zone-in until the server sends timers.
