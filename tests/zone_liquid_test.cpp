@@ -139,6 +139,41 @@ assets::Mesh flat_terrain(float x0, float y0, float x1, float y1, float cell, fl
 
 } // namespace
 
+TEST_CASE("zone renderer: one part alternates water, lava and dry triangles without inheriting a liquid class") {
+    using render::ZoneRenderer;
+    assets::Zone zone;
+    zone.regions = assets::ZoneRegions::build(
+        {split({0, 0, -1}, 0, 2, 5), split({-1, 0, 0}, 10, 3, 4), leaf(1), leaf(2), leaf(3)}, 3,
+        {tag("WT_ZONE", {0}), tag("LA_ZONE", {1})});
+    auto mesh = flat_terrain(0, 0, 30, 10, 10, 0, "shore.bmp");
+    for (std::size_t i = 12; i < 18; ++i) mesh.vertices[i].position.z = 5;
+    // A part with only invalid triangles must not register a texture. The second part has a bad triangle
+    // between two water triangles and ends on dry land.
+    mesh.indices = {99, 1, 2, 0, 1, 2, 3, 4, 99, 3, 4, 5, 6, 7, 8, 12, 13, 14, 0, 1, 2, 9, 10, 11, 15, 16, 17};
+    mesh.materials.emplace_back().frames = {"unused.bmp"};
+    mesh.parts = {{0, 3, 1, false}, {3, 24, 0, false}};
+    auto& mat = mesh.materials.front();
+    SUBCASE("opaque") {}
+    SUBCASE("animated and blended") {
+        mat.frames.push_back("shore2.bmp");
+        mat.frame_delay_ms = 200;
+        mat.blend = assets::BlendMode::Transparent50;
+    }
+    zone.terrain.push_back(mesh);
+    const auto classes = render::classic_liquid_triangles(zone);
+    const std::vector<std::uint8_t> expected{0, render::kLiquidWater, 0, render::kLiquidWater, render::kLiquidLava,
+                                             0, render::kLiquidWater, render::kLiquidLava, 0};
+    REQUIRE(classes.front() == expected);
+    const auto prepared = ZoneRenderer::prepare(zone, {}, 16);
+    REQUIRE(prepared);
+    const auto counts = ZoneRenderer::prepared_counts(*prepared);
+    CHECK(counts.triangles == 7);
+    CHECK(counts.chunks == 3); // one chunk per class, all in the same cell
+    CHECK(counts.water_draws == 1);
+    CHECK(counts.absent == mat.frames.size());
+    CHECK(ZoneRenderer::prepared_cover_triangles(*prepared) == (mat.blend == assets::BlendMode::Opaque ? 4u : 0u));
+}
+
 TEST_CASE("zone renderer: tile overlays blend with the ground and water keeps each sheet's tint") {
     using render::ZoneRenderer;
     assets::Zone zone;

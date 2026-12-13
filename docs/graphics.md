@@ -1243,8 +1243,10 @@ The numbers are the log's only; nothing is kept of them.
 
 ## Culling
 
-`render::ZoneRenderer` merges the zone into one vertex and index buffer, one draw per material, and at build time cuts
-each draw into chunks with a bounding box:
+`render::ZoneRenderer` merges the zone into one vertex and index buffer, one draw per material. While preparing a
+mesh part it reuses the material batch until the liquid class changes. A single part can cross dry ground, water
+and lava. Only valid triangles enter a batch, in their original order. Each draw is then cut into chunks with a
+bounding box.
 
 - **Opaque draws:** triangles sorted by the 128-unit XY cell of their centre, one chunk a cell (the depth test settles
   order).
