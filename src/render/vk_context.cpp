@@ -3858,6 +3858,19 @@ void VkContext::create_shadow_resources() {
     }
     immediate_submit([&](VkCommandBuffer cmd) {
         vkCmdFillBuffer(cmd, empty_grid_buffer_, 0, VK_WHOLE_SIZE, 0);
+        // A fill runs in the clear stage. Publish the header before any fragment tests its width.
+        VkBufferMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+        barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+        barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.buffer = empty_grid_buffer_;
+        barrier.size = VK_WHOLE_SIZE;
+        VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        dep.bufferMemoryBarrierCount = 1;
+        dep.pBufferMemoryBarriers = &barrier;
+        vkCmdPipelineBarrier2(cmd, &dep);
         const TemporalBlock block;
         vkCmdUpdateBuffer(cmd, temporal_buffer_, 0, sizeof(block), &block);
     });
