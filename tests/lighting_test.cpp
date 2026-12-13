@@ -36,6 +36,56 @@
 
 using namespace hailstone;
 
+TEST_CASE("Dropped EQG equipment keeps archive-qualified native maps and the held surface channels") {
+    assets::Material m;
+    m.frames = {"metal.dds"};
+    m.item_archive = std::make_shared<const std::string>("one.eqg");
+    auto& e = m.effect;
+    e.normal_map = "metal_n.dds";
+    e.packed_normal = e.glow = e.reflective = true;
+    e.textures = {"pearl.dds"};
+    e.shininess = 53.0f;
+    e.gloss = 0.25f;
+    e.env_strength = 1.4f;
+    CHECK(render::object_normal_name(m) == "metal_n.dds");
+    CHECK(render::object_environment_name(m) == "pearl.dds");
+    CHECK(render::object_surface_key(m, false) == "one.eqg:metal_n.dds#data");
+    CHECK(render::object_surface_key(m, true) == "one.eqg:pearl.dds#env");
+    m.item_archive = std::make_shared<const std::string>("two.eqg");
+    CHECK(render::object_surface_key(m, true) == "two.eqg:pearl.dds#env");
+    for (const auto shader : {assets::EqgShader::None, assets::EqgShader::Alpha, assets::EqgShader::Chroma}) {
+        m.eqg_shader = shader;
+        const auto held = render::actor_surface(e, 7, 11);
+        const auto object = render::object_surface(m, 7, 11);
+        CHECK(object.normal == held.slots.x);
+        CHECK((object.flags >> 16) == held.slots.y);
+        CHECK(((object.flags >> 4) & 15u) == held.slots.z);
+        CHECK((object.flags & 15u) == 0); // placement, fog and unlit flags stay independent
+        CHECK(((object.flags >> 8) & 255u) == 255u); // the held shader clamps strength at one
+        CHECK(glm::unpackHalf2x16(std::bit_cast<std::uint32_t>(object.shine)) == glm::vec2(held.params));
+    }
+    const auto missing_normal = render::object_surface(m, 0, 11);
+    CHECK(missing_normal.normal == 0);
+    CHECK(((missing_normal.flags >> 4) & 15u) == render::kActorSurfaceReflective);
+    const auto missing_environment = render::object_surface(m, 7, 0);
+    CHECK((missing_environment.flags >> 8) == 0);
+    CHECK((missing_environment.flags & (render::kActorSurfaceGlow << 4)) != 0);
+    CHECK(render::object_surface(m, 0, 0).flags == 0);
+    CHECK(render::object_surface(m, 65536, 65536).flags == 0);
+    e.env_strength = std::numeric_limits<float>::infinity();
+    CHECK(render::object_environment_name(m).empty());
+    e.env_strength = 0.5f;
+    CHECK(((render::object_surface(m, 7, 11).flags >> 8) & 255u) == 128);
+    e.textures[0] = e.normal_map;
+    CHECK(render::object_surface_key(m, false) != render::object_surface_key(m, true));
+    for (auto shader : {assets::EqgShader::AddAlpha, assets::EqgShader::Water, assets::EqgShader::Lava2}) {
+        m.eqg_shader = shader;
+        CHECK(render::object_surface_key(m, false).empty());
+        CHECK(render::object_surface_key(m, true).empty());
+        CHECK(render::object_surface(m, 7, 11).flags == 0);
+    }
+}
+
 TEST_CASE("Object colour passes split depth writers from glass and glows without drawing a part twice") {
     using render::ObjectPhase;
     for (int pass = 0; pass < 3; ++pass) {

@@ -26,6 +26,7 @@
 - Nearby glows keep their light in busy scenes. Overlapping spell bursts share a shadow cube, and the client spends less time grouping particle lights.
 - Fixed: several Hailstones started at once (a box set, or eight copies drawing race images) could stop with "cannot write to" their own folder: each checked the folder with a test file of the same name, which on Windows another copy's removal briefly made impossible to create. Each check now uses a name of its own.
 - EQG terrain and scenery now show their authored MPL color detail. Water skips unused reflection textures.
+- Dropped EQG equipment now shows its glow and, in modern lighting, the same surface detail and reflections as held equipment.
 - Fixed hard-edged terrain patches over water in the Steppes and Buried Sea. Classic water no longer casts a solid shadow.
 - Classic and Smooth Classic use less graphics memory. Modern and Gamepad Options can set how many point lights cast shadows.
 - Held item effects and their light stay on when switching to first person. A new spawn no longer inherits another spawn's effects when it reuses the same id.

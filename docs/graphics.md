@@ -1823,9 +1823,13 @@ ecosystem of the nearest painted tile; the original leaves a hole there.
 
 ## EQG surface maps
 
-Held EQG equipment keeps its authored normal, specular and environment maps in modern lighting, through armour's
-actor surface path. `AddAlpha` actor and object materials keep their authored unlit, unfogged state in both lighting
-modes.
+Held and dropped EQG equipment share the normal, specular and environment calculations in
+`shaders/equipment_surface.glsl`. The object renderer reads ordinary opaque, Alpha and Chroma materials from the
+model's texture source. A missing native normal falls back to the texture pack or the mesh normal. A missing
+environment map removes only the reflection. Packed maps keep their blue glow in both lighting modes and use
+alpha for gloss in modern lighting. The object renderer packs shininess and gloss as half floats and the clamped
+reflection weight as eight bits. Classic objects retain their time-of-day brightness. `AddAlpha` actor and object
+materials keep their authored unlit, unfogged state in both lighting modes.
 
 #### EQG surface maps: zone materials
 
