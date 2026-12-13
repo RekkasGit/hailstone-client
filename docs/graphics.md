@@ -1632,13 +1632,20 @@ A zone bloom effect can grow the chain before drawing and keep it until the next
 Modern scene lighting keeps the player's light first. Other carriers must reach the lamp viewing distance. They
 take the nearest available slots after reserving space for effects and up to eight local lamps (`game::carrier_light_value`):
 
-- **The player's** comes from its own inventory (the brightest worn or general-slot item). Stock EQEmu sets a client's
+- **The player's** comes from inventory. EQEmu ranks equipped items through the power source by light level,
+  skipping ammo. The last top-level common item with light type 9 through 13 in the general slots replaces the
+  worn winner only if brighter. Equal levels keep the first worn item. Unknown types contribute nothing.
+  The light stays on the player's body when driving an Eye. Stock EQEmu sets a client's
   spawn light only when building the spawn packet, ignores the client's own SpawnAppearance type 5, and sends type 5
   only for NPCs, corpses, bots and mercenaries.
 - **Every other carrier** uses its spawn record's light, changed by SpawnAppearance type 5. It follows the displayed
   body position and joins the nearby point-light list.
+
 - The carried-light palette sets colour and radius; dynamic lights remain switchable. The local player's carried light
   keeps its dedicated shadow slot.
+
+For viewer comparisons, `--stand` sets the camera six units above the highest visible, upward-facing ground
+below the supplied position. A ceiling between floors can otherwise put the light inside solid geometry.
 
 The zone's lights, the player's carried light and the spells cast shadows in the modern lighting
 (`render/point_shadows.h`), so a torch does not light the far side of a wall. The classic renderer has no shadows.

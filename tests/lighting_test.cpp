@@ -559,7 +559,58 @@ TEST_CASE("carried light: the Carried Light and Carried Light Reach controls") {
     CHECK_FALSE(game::scaled_carried_light(torch, 0.0f, 1.0f));
 }
 
-TEST_CASE("carried light: the brightest worn or general-slot item, and its look") {
+TEST_CASE("carried light: equipment levels, eligible packs and ties match the server") {
+    game::Inventory inv;
+    auto put = [&](std::int16_t slot, std::uint8_t type, std::uint8_t kind = 0) {
+        net::Item item;
+        item.name = "Light";
+        item.light = type;
+        item.item_class = kind;
+        inv.put(net::ItemSlot::possessions(slot), item);
+    };
+    put(net::kSlotGeneral1, 2);
+    put(net::kSlotAmmo, 11);
+    put(net::kSlotCursor, 8);
+    put(net::kSlotSecondary, 255);
+    put(net::kSlotGeneral10, 11, 1);
+    CHECK(game::carried_light_value(inv) == 0);
+    put(net::kSlotPrimary, 2);
+    CHECK(game::carried_light_value(inv) == 2);
+    put(net::kSlotPowerSource, 5);
+    put(net::kSlotGeneral1, 10);
+    CHECK(game::carried_light_value(inv) == 5);
+    put(net::kSlotGeneral1, 11);
+    CHECK(game::carried_light_value(inv) == 11);
+    put(net::kSlotGeneral10, 9);
+    CHECK(game::carried_light_value(inv) == 5);
+    put(net::kSlotPrimary, 8);
+    put(net::kSlotSecondary, 12);
+    CHECK(game::carried_light_value(inv) == 8);
+    put(net::kSlotPrimary, 10);
+    CHECK(game::carried_light_value(inv) == 10);
+}
+
+TEST_CASE("carried light: the local body keeps its light while driving an Eye") {
+    game::Inventory inv;
+    game::Spawn player;
+    player.position = {3, 4, 5};
+    player.display_valid = true;
+    player.display_position = {7, 8, 9};
+    const glm::vec3 controlled{100, 300, 40};
+    CHECK_FALSE(game::player_carried_light(player, inv, controlled, true));
+    net::Item item;
+    item.name = "Torch";
+    item.light = 2;
+    inv.put(net::ItemSlot::possessions(net::kSlotPrimary), item);
+    auto riding = game::player_carried_light(player, inv, controlled, false);
+    auto remote = game::player_carried_light(player, inv, controlled, true);
+    REQUIRE(riding);
+    REQUIRE(remote);
+    CHECK(riding->position == glm::vec3(100, 300, 44));
+    CHECK(remote->position == glm::vec3(3, 4, 9));
+}
+
+TEST_CASE("carried light: the selected inventory item and its look") {
     game::Inventory inv;
     CHECK(game::carried_light_value(inv) == 0);
     net::Item torch;

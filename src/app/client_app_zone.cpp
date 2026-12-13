@@ -839,8 +839,8 @@ render::SceneLighting ClientApp::scene_lighting(const game::SceneLight& scene, c
                 if (market_hidden_.contains(id)) continue;
                 std::optional<game::LightSource> l;
                 if (id == player_id)
-                    l = game::carried_light(game::carrier_light_value(spawn, player_id, conn_->inventory()),
-                                            feet_ + glm::vec3(0.0f, 0.0f, floor_offset_ + 4.0f));
+                    l = game::player_carried_light(spawn, conn_->inventory(),
+                                                   feet_ + glm::vec3(0.0f, 0.0f, floor_offset_), driven_eye_ != 0);
                 else
                     l = game::spawn_carried_light(spawn);
                 // As strong and as far as Options > Carried Light and Carried Light Reach make it.

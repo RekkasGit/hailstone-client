@@ -1181,7 +1181,8 @@ int main(int argc, char** argv) {
             if (opts.stand && opts.position) {
                 // As a player stands there: eye height over the floor (the comparison surveys).
                 const auto collision = game::CollisionMesh::build(*zone);
-                if (auto floor = collision.floor_below(camera.position, 0.0f)) camera.position.z = *floor + 6.0f;
+                // A ceiling's underside can be the highest collision plane below the survey point.
+                if (auto floor = collision.ground_below(camera.position)) camera.position.z = *floor + 6.0f;
                 else log::warn("--stand: no floor under ({:.0f} {:.0f})", camera.position.x, camera.position.y);
             }
         }
