@@ -871,6 +871,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         float reach = 0.0f;
         bool land_trees = false; // the land's trees (Draw::land_trees)
         bool static_prop = false;
+        bool replacement_cover = false;
     };
     std::vector<InstancedModel> models;
     std::unordered_map<const assets::Mesh*, std::uint32_t> model_numbers; // mesh -> its number in models + 1
@@ -1091,8 +1092,9 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             if (fresh) {
                 models.emplace_back();
                 number->second = static_cast<std::uint32_t>(models.size());
-                append(r->second, glm::mat4(1.0f), kNoColors, false, is_plant(p.actor, r->second), nullptr,
-                       number->second);
+                const bool plant = is_plant(p.actor, r->second);
+                models.back().replacement_cover = !plant && !r->second.sway_heights;
+                append(r->second, glm::mat4(1.0f), kNoColors, false, plant, nullptr, number->second);
             }
             InstancedModel& model = models[number->second - 1];
             model.instances.push_back(make_instance(p.transform, tint));
@@ -1842,7 +1844,6 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         d.lod = key.lod;
         d.instanced = key.instanced;
         d.land_trees = key.instanced != 0 && models[key.instanced - 1].land_trees;
-        d.static_prop = key.instanced != 0 && models[key.instanced - 1].static_prop;
         d.land_splat = key.land_splat;
         MaterialState st = material_state(look);
         d.mode = mode_of(look.eqg_shader);
@@ -1970,6 +1971,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                 hi = glm::max(hi, v.position + r);
             }
             const InstancedModel& model = models[d.instanced - 1];
+            d.cover_prop = model.static_prop || (model.replacement_cover && !sways);
             // An animated part: anywhere its animation takes it (a cube round its object's origin).
             if (model.reach > 0.0f) {
                 d.moving = true;
@@ -1998,7 +2000,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                 d.box_max = i == 0 ? c.box_max : glm::max(d.box_max, c.box_max);
                 // Instances are contiguous in spatial order. Coalesce only static props, which have neither
                 // per-instance LOD selection nor moving bounds, and keep their combined box within a cell's span.
-                if (d.static_prop && i != 0) {
+                if (model.static_prop && i != 0) {
                     auto& last = prep.chunks.back();
                     const auto low = glm::min(last.box_min, c.box_min), high = glm::max(last.box_max, c.box_max);
                     if (glm::all(glm::lessThanEqual(high - low, glm::vec3(kChunk)))) {
@@ -2870,7 +2872,7 @@ void ZoneRenderer::draw_shadow(const FrameInfo& frame, std::uint32_t cascade) {
             if (casts_untextured(d)) continue;               // in solid_
             // The cover map keeps to solid things: leaves and grass are crossed cards, which from above would
             // shelter thin lines of ground.
-            // Instanced static props no longer live in solid_. Keep their opaque parts in the cover map.
+            // Instanced props and replacements have their own transforms outside solid_.
             if (cascade == kCoverLayer && !casts_instanced_cover(d)) continue;
         }
         draw_chunks(cmd, d, Counted::Shadow, seen, [&] {
@@ -2878,7 +2880,7 @@ void ZoneRenderer::draw_shadow(const FrameInfo& frame, std::uint32_t cascade) {
             pc.params = glm::vec4(d.alpha_ref, 1.0f, 0.0f, 0.0f);
             vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                                &pc);
-        }, LodPick{min_level, false});
+        }, LodPick{min_level, cascade == kCoverLayer});
     }
 }
 

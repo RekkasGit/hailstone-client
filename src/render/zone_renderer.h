@@ -332,7 +332,7 @@ private:
         // The land's trees (render::horizon_trees, render/tree_impostor.h): an instanced model drawn as the land is,
         // with no shadows and shown by set_distant, but from the shared index buffer.
         bool land_trees = false;
-        bool static_prop = false; // instanced stock geometry, including the opaque cover-map casters
+        bool cover_prop = false; // static instance or a stationary replacement
         bool moving = false; // an instanced object's animated parts, with bounds spanning all its poses
         // The current zone's land splatted with rock and sand by its vertices' weights (uv2; zone.frag kLandSplat):
         // extra_slots[0] the rock's texture, [1] the sand's.
@@ -360,7 +360,8 @@ private:
         return casts_shadow(d) && !(d.alpha_ref > 0.0f) && !d.lod.banded() && d.instanced == 0;
     }
     static bool casts_instanced_cover(const Draw& d) {
-        return d.static_prop && casts_shadow(d) && !(d.alpha_ref > 0.0f);
+        // The cached map outlives changes to the camera's scene LOD. Use the finest roof once.
+        return d.cover_prop && casts_shadow(d) && !(d.alpha_ref > 0.0f) && d.lod.level == 0;
     }
     float lod_scale_ = 1.0f; // set_lod_scale
     // The camera's position the levels of detail are chosen by: the last begin_draw's (the shadow passes, drawn
