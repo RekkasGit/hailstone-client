@@ -7,6 +7,7 @@
 #include <future>
 #include <memory>
 #include <span>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -813,6 +814,109 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         // Neither the sky pipelines nor the cloud generator can be rebuilt from the removed shader directory.
         sky.index = 2;
         draw(directory, true);
+    }
+    SUBCASE("Housing props follow spawn ownership and only scenery changes the visual floor") {
+        GameDir game_dir(data.path());
+        auto offline = std::make_unique<net::GameConnection>(game_dir);
+        assets::Zone zone;
+        zone.name = "housing";
+        auto& mesh = zone.objects["TABLE_ACTORDEF"];
+        mesh.vertices = {{{-2, -2, 0}}, {{0, 2, 0}}, {{2, -2, 0}}};
+        mesh.indices = {0, 1, 2};
+        mesh.parts.push_back({0, 3, 0});
+        mesh.materials.emplace_back().frames = {"table.png"};
+        app::WorldObjects world(vk, game_dir, shaders);
+        world.set_zone(&zone, nullptr);
+        auto& estate = const_cast<game::RealEstateManager&>(offline->real_estate());
+        net::RePlacedItem item;
+        item.re = 1;
+        item.item_id = 2;
+        item.tag = "TABLE";
+        const auto update = [&] { world.update(*offline, nullptr); };
+        const glm::vec3 above{0, 0, 2};
+        const auto check_owner = [&](bool npc) {
+            const auto visual = world.visual_generation(), floor = world.floor_generation();
+            item.npc_item = npc; // same key, tag and pose
+            estate.add_placed(item);
+            update();
+            CHECK(world.placed_bounds(1, 2).has_value() == !npc);
+            CHECK(world.take_flora_changes().size() == 1);
+            CHECK(world.visual_surface_below(above).has_value() == !npc);
+            CHECK(world.floor_below(above, 0).has_value() == !npc);
+            std::vector<game::PickActor> actors;
+            std::vector<app::WorldObjects::PickRef> refs;
+            world.pick_actors(actors, refs, false);
+            CHECK(refs.empty() == npc);
+            CHECK(world.visual_generation() != visual);
+            CHECK(world.floor_generation() != floor);
+        };
+        check_owner(false);
+        check_owner(true);
+        check_owner(false);
+        world.set_zone(&zone, nullptr);
+        item.npc_item = true;
+        estate.add_placed(item);
+        const auto empty_visual = world.visual_generation();
+        update();
+        CHECK_FALSE(world.placed_bounds(1, 2));
+        CHECK(world.take_flora_changes().empty());
+        CHECK(world.visual_generation() == empty_visual);
+        check_owner(false);
+
+        // A preview moves, but the placed surface at the server's position hasn't changed.
+        const auto visual = world.visual_generation(), floor = world.floor_generation();
+        auto& placement = const_cast<game::Placement&>(offline->placement());
+        net::RePlaceReply session;
+        session.item = item;
+        placement.begin(session);
+        auto& drops = const_cast<std::vector<game::GroundObject>&>(offline->ground_objects());
+        auto& coins = const_cast<std::unordered_map<std::uint32_t, game::GroundObject>&>(offline->loose_coins());
+        drops.emplace_back().name = item.tag;
+        coins[1].name = item.tag;
+        for (float x : {4.0f, 8.0f}) {
+            placement.move_to({x, 0, 0});
+            drops[0].position.x = coins[1].position.x = x;
+            update();
+            REQUIRE(world.ghost_bounds());
+            CHECK(world.ghost_bounds()->center.x == x);
+            CHECK(world.visual_surface_below(above));
+            CHECK_FALSE(world.visual_surface_below({x, 0, 2}));
+            CHECK(world.visual_generation() == visual);
+            CHECK(world.floor_generation() == floor);
+        }
+        drops.clear();
+        coins.clear();
+        placement.stop();
+        update();
+        CHECK(world.visual_generation() == visual);
+        CHECK(world.floor_generation() == floor);
+
+        // Passable scenery still contributes. Its movement invalidates effects but leaves collision alone.
+        item.no_collision = true;
+        estate.add_placed(item);
+        update();
+        CHECK(world.visual_generation() == visual);
+        CHECK(world.floor_generation() != floor);
+        const auto passable_floor = world.floor_generation();
+        item.server_pos.x = 8;
+        estate.add_placed(item);
+        update();
+        CHECK(world.visual_generation() != visual);
+        CHECK(world.floor_generation() == passable_floor);
+        CHECK_FALSE(world.visual_surface_below(above));
+        CHECK(world.visual_surface_below({8, 0, 2}));
+
+        auto& scenery = const_cast<std::vector<game::NamedSceneObject>&>(offline->named_scene_objects());
+        const auto before_scenery = world.visual_generation();
+        scenery.emplace_back().actor.name = item.tag;
+        update();
+        CHECK(world.visual_surface_below(above));
+        CHECK(world.visual_generation() != before_scenery);
+        const auto with_scenery = world.visual_generation();
+        scenery.clear();
+        update();
+        CHECK_FALSE(world.visual_surface_below(above));
+        CHECK(world.visual_generation() != with_scenery);
     }
     SUBCASE("Simulating device loss skips the driver fault query") {
         vk.simulate_device_lost();

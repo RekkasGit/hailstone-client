@@ -2467,6 +2467,9 @@ uses the wheel for height. Alt and vertical motion resize supported items. Ctrl 
 the item. Ctrl+Alt and vertical motion change height in free mode. Shift slows relative movement and adjustments.
 The preview and its status show whether the current position passes the area, surface, and player-overlap checks.
 
+A placed NPC appears through its spawn. If the server switches a placed item to an NPC, the old prop, its pick
+target and its collision disappear together. Switching back restores the prop even if its model tag never changed.
+
 `/outputfile realestate` lists the character's loaded plots and packed estates. `/outputfile guildhall` lists the
 current guild plot and its descendants when the player can edit that plot's items. Both use the housing state the
 server has sent in this session.

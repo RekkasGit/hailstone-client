@@ -424,11 +424,11 @@ std::shared_ptr<const assets::PfsArchive> WorldObjects::archive(const std::strin
     return a;
 }
 
-void WorldObjects::place(Placed& p, const glm::mat4& transform, float scale) {
+bool WorldObjects::place(Placed& p, const glm::mat4& transform, float scale) {
     // Doors and placed items are placed again each update; most have not moved.
-    if (!p.inverted || p.transform != transform) {
+    const bool moved = !p.inverted || p.transform != transform;
+    if (moved) {
         if (p.solid && p.model) floor_changed_ = true;
-        if (p.visible && p.model) ++visual_generation_;
         p.transform = transform;
         p.inverse = glm::inverse(transform);
         p.inverted = true;
@@ -436,6 +436,7 @@ void WorldObjects::place(Placed& p, const glm::mat4& transform, float scale) {
     p.scale = scale;
     p.center = glm::vec3(transform[3]);
     p.bound = p.model ? p.model->shape.radius * scale : 0.0f;
+    return moved;
 }
 
 void WorldObjects::update(const net::GameConnection& conn, const game::CollisionMesh* terrain,
@@ -457,7 +458,7 @@ void WorldObjects::update(const net::GameConnection& conn, const game::Collision
         const bool floor_switch = game::is_floor_switch(d, conn.zone_id());
         const bool update_visual = replace_model || p.visible != visible;
         const bool update_floor = replace_model || type_changed || p.floor_switch != floor_switch;
-        const bool had_visual = p.model && p.visible;
+        const bool had_visual = update_visual && p.has_visual_surface();
         const bool had_floor = p.model && (p.solid || p.floor_switch);
         if (update_visual && !fresh) note_flora(p);
         if (replace_model) {
@@ -475,18 +476,16 @@ void WorldObjects::update(const net::GameConnection& conn, const game::Collision
         // EQSwitch::PostInit: type 0x37 loses mask bit 2 while the byte at 0xddf654 is 0 (taken as 0).
         p.pick_mask = d.type == 0x37 ? 0u : 2u;
         glm::mat4 t = game::door_transform(d);
-        place(p, t, d.scale());
+        const bool moved = place(p, t, d.scale());
         if (update_floor && (had_floor || (p.model && (p.solid || p.floor_switch)))) floor_changed_ = true;
-        if (update_visual) {
-            if (had_visual || (p.model && p.visible)) ++visual_generation_;
-            note_flora(p);
-        }
+        if (had_visual || ((update_visual || moved) && p.has_visual_surface())) ++visual_generation_;
+        if (update_visual) note_flora(p);
     }
     std::erase_if(doors_, [&](const auto& kv) {
         const bool gone = kv.second.seen != serial;
         if (gone) note_flora(kv.second);
         if (gone && kv.second.model && (kv.second.solid || kv.second.floor_switch)) floor_changed_ = true;
-        if (gone && kv.second.model && kv.second.visible) ++visual_generation_;
+        if (gone && kv.second.has_visual_surface()) ++visual_generation_;
         return gone;
     });
 
@@ -510,10 +509,7 @@ void WorldObjects::update(const net::GameConnection& conn, const game::Collision
             const Model* model = def.ends_with("_ACTORDEF") ? model_for(def) : nullptr;
             for (const char* fallback : game::kCreateActorFallbacks)
                 if (!model) model = model_for(fallback);
-            if (!fresh && p.model != model) {
-                p.emitter_actor = 0;
-                if (p.model || model) ++visual_generation_;
-            }
+            if (!fresh && p.model != model) p.emitter_actor = 0;
             p.model = model;
             p.solid = false; // items and containers on the ground do not block (an assumption)
         }
@@ -536,11 +532,12 @@ void WorldObjects::update(const net::GameConnection& conn, const game::Collision
         const auto change = game::ground_object_change(p.source, source);
         if (!fresh && !change.model && !change.placement) return;
         if (!fresh) note_flora(p);
+        const Model* previous = p.model;
+        const bool had_visual = !coin && p.has_visual_surface();
         if (fresh || change.model) {
             const Model* model = coin ? placed_model(source.name) : model_for(upper(source.name) + "_ACTORDEF");
             if (p.model != model) {
                 p.emitter_actor = 0;
-                ++visual_generation_;
                 if (solid) floor_changed_ = true;
             }
             p.model = model;
@@ -551,7 +548,8 @@ void WorldObjects::update(const net::GameConnection& conn, const game::Collision
         if (coin && terrain) {
             if (auto floor = terrain->floor_below(pose.position, 1.0f)) pose.position.z = *floor + 0.5f;
         }
-        place(p, game::ground_object_transform(pose), pose.size);
+        const bool moved = place(p, game::ground_object_transform(pose), pose.size);
+        if (!coin && (moved || previous != p.model) && (had_visual || p.has_visual_surface())) ++visual_generation_;
         note_flora(p);
     };
     for (const auto& [id, actor] : conn.loose_coins()) update_scene(loose_coins_, id, actor, true, false);
@@ -561,49 +559,56 @@ void WorldObjects::update(const net::GameConnection& conn, const game::Collision
         const bool solid = !object.name.starts_with("GRASS_") && !game::is_ladder_actor(object.actor.name);
         update_scene(named_scene_, i, object.actor, false, solid);
     }
-    const auto remove_missing = [&](auto& actors) {
+    const auto remove_missing = [&](auto& actors, bool coin) {
         std::erase_if(actors, [&](const auto& entry) {
             const auto& p = entry.second;
             if (p.seen == serial) return false;
             note_flora(p);
-            if (p.model) ++visual_generation_;
+            if (!coin && p.has_visual_surface()) ++visual_generation_;
             if (p.model && p.solid) floor_changed_ = true;
             return true;
         });
     };
-    remove_missing(loose_coins_);
-    remove_missing(named_scene_);
+    remove_missing(loose_coins_, true);
+    remove_missing(named_scene_, false);
 
     // Placed real estate objects (0x1045 / 0x2a9e, game/placement.h): EQPlacedItem_CreateActor's model by
     // CreateActor's rules with its fallbacks, solid unless +0x98 (and never for NPC items, which are spawns: their
     // creature draws as one; the placed record only names it).
     for (const auto& o : conn.real_estate().placed_items()) {
+        // A server update can switch the same key and tag between a prop and a spawn. Retire any old prop
+        // through the usual removal path below so returning to a prop also rebuilds its model.
+        if (o.npc_item) continue;
         std::uint64_t key = (std::uint64_t{o.re} << 32) | o.item_id;
         auto [it, fresh] = placed_.try_emplace(key);
         Placed& p = it->second;
         p.seen = serial;
         const glm::mat4 placed_at = game::placed_transform(o);
-        const bool flora_changed = fresh || placed_tags_[key] != o.tag || p.transform != placed_at;
+        const bool replace = fresh || placed_tags_[key] != o.tag;
+        const bool flora_changed = replace || p.transform != placed_at;
         if (flora_changed && !fresh) note_flora(p); // where it stood
-        if (fresh || placed_tags_[key] != o.tag) {
+        const Model* previous = p.model;
+        const bool had_visual = replace && p.has_visual_surface();
+        const bool had_floor = p.model && p.solid;
+        if (replace) {
             placed_tags_[key] = o.tag;
-            p.model = o.npc_item ? nullptr : placed_model(o.tag);
-            floor_changed_ = true;
-            ++visual_generation_;
+            p.model = placed_model(o.tag);
+            if (previous != p.model) p.emitter_actor = 0;
         }
-        if (p.solid != game::placed_solid(o)) floor_changed_ = true;
         p.solid = game::placed_solid(o);
+        if (had_floor != (p.model && p.solid) || (had_floor && previous != p.model)) floor_changed_ = true;
         p.pick_mask = 2;
         // EQPlacedItem_CopyFrom takes a known key's new data without rebuilding the actor; the transform here
         // follows the data (whether the original's actor moves is not traced: docs/unknowns.md).
-        place(p, placed_at, std::isfinite(o.scale) && o.scale > 0.0f ? o.scale : 1.0f);
+        const bool moved = place(p, placed_at, std::isfinite(o.scale) && o.scale > 0.0f ? o.scale : 1.0f);
+        if ((previous != p.model || moved) && (had_visual || p.has_visual_surface())) ++visual_generation_;
         if (flora_changed) note_flora(p);
     }
     std::erase_if(placed_, [&](const auto& kv) {
         const bool gone = kv.second.seen != serial;
         if (gone) note_flora(kv.second);
         if (gone && kv.second.model && kv.second.solid) floor_changed_ = true;
-        if (gone && kv.second.model && kv.second.visible) ++visual_generation_;
+        if (gone && kv.second.has_visual_surface()) ++visual_generation_;
         return gone;
     });
     if (placed_tags_.size() != placed_.size())

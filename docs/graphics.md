@@ -69,7 +69,8 @@ missing surfaces stay missing. These are visual surfaces, separate from movement
 
 - **Included:** terrain, static props (passable parts included), animated scenery, doors, placed scenery.
 - **Excluded:** invisible collision, transparent materials, undersides, movement-only ladder slabs, NPC/player/pet
-  meshes, dropped items, missiles, placement ghosts.
+  meshes, dropped items, loose coins, missiles, placement ghosts. Moving a preview, drop or coin leaves the scene
+  revision unchanged. Moving a placed prop changes it even when the prop is passable.
 - **Visual mesh:** the renderer's (smoothed terrain, replacement objects), not movement's. Unavailable during a scene
   rebuild or failed upload.
 - **Masked surfaces** use their mesh footprint: texture alpha is not sampled.
