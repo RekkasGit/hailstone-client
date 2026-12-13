@@ -120,8 +120,9 @@ Python API from release to release, and only the script could write the format.
 The reader (`src/assets/animation_packs.{h,cpp}`, beside `gltf_mesh.cpp`):
 
 - **Clips:** each glTF animation whose name is a clip code (a letter and two digits, an optional take letter:
-  `L01`, `C01B`) is a clip. Blender may write an action as `Armature|L01`; the part after the last `|` is the
-  name. An animation with any other name is skipped and logged.
+  `L01`, `C01B`) is a clip, optionally followed by a weapon style (`L01_2H`, "Weapon styles" below). Blender may
+  write an action as `Armature|L01`; the part after the last `|` is the name. An animation with any other name is
+  skipped and logged.
 - **Bones:** a channel's target node is a joint, matched to the model's bone by the node's name: the exact track
   name (`DAMPEBIP01_TRACK`), else the name with `_TRACK` left off. Blender's importer and exporter keep node names,
   so the exporter's names come back exact; the shorter form is accepted for files named by hand or by other tools.
@@ -185,6 +186,76 @@ defines a clip wins**; a clip no pack defines stays the model's own or borrowed 
   `src/app/client_app_options.cpp`); the first cut is the one list in hailstone.ini, with an Options row in both
   UI packs.
 
+### Weapon styles
+
+A Hailstone extension within the pack extension: a pack may give a clip in versions by what the spawn holds, so
+an author can give a two-hander its own walk and stand, or a shield its own guard. The game varies less:
+
+- **Classic and Luclin models:** the attacks vary by weapon, because the server chooses the attack from the
+  weapon's skill (C03 and C04 two-handed, C06 the off hand, `game::mechanics::attack_animation`). Every other
+  clip has at most two takes on a Luclin model: A with empty hands, B holding anything
+  (`CharacterModel::held_aliases`). The original has eight take columns (A..H) for what is held, but no model
+  ships C..H, and they fall back to B ([formats/characters.md](../formats/characters.md) "Takes").
+- **EQG models:** every sequence has style columns (BA, 1H, 2H, DW, ST, MT; `game::new_style_track`). Outside the
+  attacks the original chooses only BA, 1H or DW from the primary and secondary flags: 2H and ST come only from
+  the two-handed attack sequences, so a spawn carrying a two-hander walks as a one-hander. There is no shield
+  column.
+
+**Naming.** A styled clip is the clip code, an underscore and a style: `L01_2H`, `P01_SH`. A take and a style
+may be combined (`P01B_SH`), though a styled clip already implies held hands.
+
+| Style | When |
+|---|---|
+| `1H` | a weapon in the primary hand, nothing in the secondary, one-handed |
+| `2H` | a two-handed weapon in the primary, its kind not known (or no pack clip for the kind) |
+| `2S` | two-handed slashing: a greatsword, a great axe |
+| `2B` | two-handed blunt: a staff, a maul |
+| `2P` | two-handed piercing: a spear, a halberd |
+| `DW` | a weapon in both hands |
+| `SH` | a shield in the secondary, with or without a primary weapon |
+
+The three two-handed kinds are the game's own weapon skills, so an author who wants one two-handed set gives
+`2H` only, and one who wants a caster's staff apart from a warrior's greatsword gives `2B` and `2S`.
+
+**Fallback.** A spawn's style picks the first clip the stack and the model have, from the most specific:
+`L01_2S`, `L01_2B` and `L01_2P` fall back to `L01_2H`; `L01_DW` and `L01_SH` to `L01_1H`; then, for every
+style, the held take (`L01B`, with the takes' rule in "Stacks and precedence"), then the base code (`L01`). A
+spawn with empty hands, or one playing an instrument (the instrument state, `game::holds_instrument`), has no
+style and plays the takes as today. A pack with no styled clips therefore plays exactly as it does without this
+section.
+
+**Deciding the style.** The server never sends another player's weapon type, only each hand's item model number
+(the wear change). In order:
+
+1. **The local player:** the item types in the primary and secondary slots, from the inventory. Exact, the
+   two-handed kind included.
+2. **A shield** in the secondary: `SH`. Exact for every spawn: the client already tells a shield from a weapon to
+   hang it on the arm (`game::is_shield_model`, from ActorTagInfo.txt).
+3. **Something in both hands**, the secondary not a shield: `DW`.
+4. **Only a primary**, for another spawn:
+   - the last attack the server sent for the spawn decides: C04 (EQG ST2H) is `2P`, C03 (EQG SL2H) two-handed
+     slashing or blunt, which the attack does not tell apart, and another primary-hand attack `1H`. It holds
+     until the spawn's primary model changes.
+   - before any attack: two-handed, a guess. Two-handers are the usual weapon carried with an empty secondary, and
+     casters carrying a dagger or wand are the common miss, which the first swing corrects. A wrong guess changes
+     only which version of a clip plays.
+5. **The class** narrows a two-handed style to its kind: of the three two-handed skills, the ones the spawn's
+   class can train (a cap above 0 in the skill caps the client already reads from the player's
+   Resources\SkillCaps.txt, `game::mechanics::SkillCapTable`). A class with one is that kind: the silk casters
+   (wizard, magician, necromancer, enchanter) train two-handed blunt and no other, so their two-hander is a staff,
+   `2B`, never a greatsword. A class with several stays `2H`, as does a spawn whose class is not a player class
+   (most NPCs). The table, not a list in the code, decides, so a server's own caps file is followed.
+
+The guesses (two-handed before the first attack, and the kind a class gives, since an item a class may equip need not
+match the skill it trains) are listed in [unknowns.md](../unknowns.md) once built, as AGENTS.md asks of a behaviour the
+client cannot confirm. A table of the two-handed item models, keyed by the model number, would settle most of them
+before the first swing (open points).
+
+The style is per spawn and recomputed on a wear change, an attack and an inventory change of the local player's
+hands. It applies to the classic and Luclin models' pack clips first. Whether an EQG model's own style columns
+should take the same decision for its non-attack sequences (a two-hander's walk from `WALK_2H`) is its own,
+smaller change, as it reaches models without a pack.
+
 ### Applying it
 
 - A new `assets::AnimationPacks` index: the ordered stack, each pack's files found once and read when a model they
@@ -194,6 +265,10 @@ defines a clip wins**; a clip no pack defines stays the model's own or borrowed 
   pass, overridden codes are replaced from the stack and `held_aliases` recomputed for them. The model caches drop
   and rebuild on a generation change, as the item models and dresses do at `check_item_pack`
   ([shared-asset-memory.md](shared-asset-memory.md)).
+- Styled clips join the model's clip map under their own names (`L01_2H`), which cannot meet an EQG track's
+  (`WALK_2H_1`). `CharacterModel::clip(code, holding)` gains the spawn's style and follows the fallback above; the
+  style itself is a small pure function in `game/` (the hands' models, the shield test, the last attack, the
+  local player's item types), beside `holds_item`.
 - Look-only: the spawn's collision, nameplate, sounds and every rule are untouched, as for the texture packs and
   M2.
 
@@ -307,6 +382,11 @@ authoring help, kept with the pack's sources: the client does not depend on it.
   replaces the walk; without the pack the model is unchanged; a partial pack leaves the borrowed clips; the held
   rule; two packs' precedence; the generation drop); the exporter's file read back through the reader, giving the
   model's own clips unchanged.
+- Tests for weapon styles: the reader's styled names (`L01_2H`, `P01B_SH`, a style it does not know refused); the
+  fallback chain (`2S`, `2B` and `2P` to `2H`; `DW` and `SH` to `1H`; then the held take, then the base); the
+  style from the hands (a shield, both hands, the local player's item types, a C03 or C04 attack then a primary
+  change, the guess before an attack); the class from a skill-caps table (one two-handed skill gives its kind,
+  several give `2H`, an NPC class `2H`); a pack without styled clips playing as before.
 - A live check: the Dark Elf walking, fighting and casting on the author's client with the pack in the stack.
 
 ## Open points
@@ -316,6 +396,12 @@ authoring help, kept with the pack's sources: the client does not depend on it.
 - **Triggered new codes:** a clip code the game's action mapping never requests plays on nothing; replacing or
   supplying a code the mapping reaches is what a pack does, and adding whole new animations wants a trigger (a
   server's action or an add-on), which is its own matter.
+- **Two-handed item models:** a table of the item model numbers that are two-handed weapons (staves,
+  greatswords, halberds), so another player's style is known before their first swing ("Weapon styles"). Not
+  ActorTagInfo.txt unless it proves to carry the kind; a hand-made table would need a source that is not the
+  game's data files.
+- **More styles:** mounted, a bow, or the one-handed kinds (`1S`, `1B`, `1P`), if authors ask for them. Each falls
+  back to an existing style, so adding one later changes no pack.
 - **Per-character stacks**, and whether an add-on may ship one ([addons.md](../addons.md)): the packs are the
   player's files today.
 - **Retargeting in the client:** the reader's calibration could take a clip from a file on another skeleton
