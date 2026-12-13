@@ -203,7 +203,7 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         }
     }
     SUBCASE("Streaming prioritizes visible objects and publishes at most two ready models per frame") {
-        core::WorkerPool worker(1);
+        core::WorkerPool worker(1), stalled(1);
         struct RestorePool {
             core::WorkerPool* previous = core::workers();
             ~RestorePool() { core::set_workers(previous); }
@@ -235,7 +235,7 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         CHECK(reads.empty());
         const glm::mat4 vp(1.0f);
         auto active = std::span<const render::ObjectRenderer::Instance>(instances);
-        const auto step = [&] {
+        const auto step = [&](bool drain = true) {
             REQUIRE(window.poll_events());
             auto frame = vk.begin_frame_commands();
             REQUIRE(frame);
@@ -243,6 +243,7 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
             vk.begin_scene(*frame, glm::vec4(0.0f));
             renderer.draw_prepared(*frame, vp, glm::vec3(0.0f), {});
             REQUIRE(vk.end_frame(*frame).submitted);
+            if (!drain) return;
             std::promise<void> marker;
             auto done = marker.get_future();
             auto task = worker.run([&] { marker.set_value(); });
@@ -324,7 +325,37 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         CHECK(reloads == 1);
         step();
         CHECK(renderer.drawable(0));
-        renderer.clear_models(); // finished jobs and undispatched models from a previous zone
+        renderer.clear_models();
+
+        // Hold the first reader on its own worker. The second model shares that reservation, the
+        // third can appear immediately. Neither worker pool needs sleeps or a timeout to order the test.
+        std::promise<void> release;
+        const auto slow = [gate = release.get_future().share()](std::string_view) {
+            gate.wait();
+            return std::optional<std::vector<std::byte>>{};
+        };
+        core::set_workers(&stalled);
+        REQUIRE(renderer.stream_model(mesh, slow, 1.0f) == 0);
+        step(false);
+        core::set_workers(&worker);
+        REQUIRE(renderer.stream_model(mesh, read, 1.0f) == 1);
+        mesh.materials.front().frames = {"independent.png"};
+        REQUIRE(renderer.stream_model(mesh, read, 1.0f) == 2);
+        active = std::span(instances).subspan(1, 2);
+        step();
+        step();
+        CHECK_FALSE(renderer.drawable(0));
+        CHECK_FALSE(renderer.drawable(1));
+        CHECK(renderer.drawable(2));
+        release.set_value();
+        std::promise<void> finished;
+        auto done = finished.get_future();
+        auto marker = stalled.run([&] { finished.set_value(); });
+        done.wait();
+        marker.wait();
+        step();
+        CHECK(renderer.drawable(1));
+        renderer.clear_models();
         CHECK(renderer.pending_count() == 0);
         CHECK(renderer.visible_pending() == 0);
         CHECK(renderer.model_count() == 0);
