@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Fixed a client reverting another window's settings when it saved twice in quick succession.
 - Fixed: dragons and some other creatures, such as the necromancer's Emissary of Thule pet, held a weapon the original never shows (the pet held two). Models that the game's `moddat.ini` marks as unable to hold items now show none, and neither do werewolves (an illusion's included), as in the original.
 - On a server with several pets, the pet window is calmer: it stays on its pet when the server sends another pet's buffs.
 
