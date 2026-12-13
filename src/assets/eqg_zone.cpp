@@ -1027,8 +1027,9 @@ void load_heightmap(Zone& zone, const Source& src, std::span<const std::byte> zo
             const auto level = shown++ < 4 ? log::Level::Warn : log::Level::Debug;
             if (!log::enabled(level)) continue;
             const auto& p = issue.first;
-            log::write(level, std::format("{}: {} {}: {} ({} placements, first at {:.2f}, {:.2f}, {:.2f})",
-                                          zone.name, kind, file, issue.reason, issue.placements, p.x, p.y, p.z));
+            log::write(level, std::format("{}: {} {}: {} ({} {}, first at {:.2f}, {:.2f}, {:.2f})",
+                                          zone.name, kind, file, issue.reason, issue.placements,
+                                          issue.placements == 1 ? "placement" : "placements", p.x, p.y, p.z));
         }
         log::warn("{}: unresolved {} files {}, placements {}", zone.name, kind, issues.size(), count);
     };

@@ -622,7 +622,7 @@ TEST_CASE("heightmap diagnostics count missing group and model placements withou
     hailstone::log::copy_recent_lines(recent, sizeof recent);
     const std::string lines(recent);
     CHECK(lines.find("camptog.tog: not found (2 placements, first at 1.00, 2.00, 3.00)") != std::string::npos);
-    CHECK(lines.find("empty.tog: no object records") != std::string::npos);
+    CHECK(lines.find("empty.tog: no object records (1 placement, first at 3.00") != std::string::npos);
     CHECK(lines.find("unresolved object group files 2, placements 3") != std::string::npos);
     CHECK(lines.find("object model bad.mod:") != std::string::npos);
     CHECK(lines.find("gone.mod: not found in the zone archive (2 placements, first at 4.00") != std::string::npos);
