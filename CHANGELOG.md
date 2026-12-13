@@ -55,6 +55,7 @@
 - Chat: busy tabs take less time to update and no longer push messages out of quiet tabs when all 32 histories are full.
 - Sell marks (what a merchant's Sell marked sells) are now kept by the client per character, as Keep marks are, so the Modern and Gamepad interfaces share them. Each interface's own marks from before are added the first time it opens with the character.
 - Destroy, Attune, stack and loot questions now ignore answers after the item or coin changes. Single-item destruction respects No Destroy. A second raid invite gets its own question, and a canceled purchase or sale no longer blocks the next try.
+- Updated Lua add-ons start correctly when the new script has the same size and file timestamp as the previous version.
 - Delayed item clicks and transformation mold confirmations no longer act on replacement items. Canceled item requests and combines can be retried.
 - Fixed texture indexing in object, character, weather and shadow shaders, and a graphics error when resizing 3D previews.
 - Changing zones reuses cloud resources and batches more object uploads. Point-light shadows and small previews use less GPU memory.
