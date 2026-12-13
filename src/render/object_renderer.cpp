@@ -686,6 +686,7 @@ void ObjectRenderer::upload_model(PendingModel& job) {
         });
         g.blends = std::any_of(parts.begin(), parts.end(), [](const Part& p) { return p.pass == Pass::Blended; });
         g.parts = std::move(parts);
+        g.covers = std::any_of(g.parts.begin(), g.parts.end(), [](const Part& p) { return p.casts(true); });
     }
     // All models needed this frame share a submission. Bound staging on a large zone load.
     if (upload.staging_bytes() >= 16u * 1024 * 1024) submit_models();
@@ -861,10 +862,9 @@ void ObjectRenderer::draw_prepared(const FrameInfo& frame, const glm::mat4& view
 // The opaque pass's parts (alpha-tested ones discard by their texture) are the casters; the blended and additive
 // ones (glass, glows) let the light through, as in the zone and the characters.
 template <class Push> void ObjectRenderer::draw_casters(VkCommandBuffer cmd, const Prepared& p, Push& pc, bool solid) {
-    if (p.placement_preview != PlacementPreview::None) return;
     bool bound = false;
     for (const auto& part : p.gpu->parts) {
-        if (part.pass != Pass::Opaque || part.flame || (solid && part.alpha_ref > 0.0f)) continue;
+        if (!part.casts(solid)) continue;
         if (!bound) {
             VkDeviceSize offset = 0;
             vkCmdBindVertexBuffers(cmd, 0, 1, &p.gpu->vertices.buffer, &offset);
@@ -894,7 +894,7 @@ void ObjectRenderer::draw_shadow(const FrameInfo& frame, std::uint32_t cascade) 
     const Frustum frustum = cover ? Frustum{} : frustum_from(pc.view_proj);
     const Box area = cover ? cover_box(lighting_.cover, lighting_.cover_params) : Box{};
     for (const Prepared& p : prepared_) {
-        if (!p.gpu->casts) continue;
+        if (!p.casts(cover)) continue;
         const Box b = sphere_box(p.bounds.center, p.bounds.radius);
         if (cover ? !boxes_overlap(b, area) : !box_in_frustum(frustum, b)) continue;
         draw_casters(cmd, p, pc, cover);
@@ -911,7 +911,7 @@ std::uint64_t ObjectRenderer::cover_signature() const {
         }
     };
     for (const Prepared& p : prepared_) {
-        if (!p.gpu->casts || !boxes_overlap(sphere_box(p.bounds.center, p.bounds.radius), area)) continue;
+        if (!p.casts(true) || !boxes_overlap(sphere_box(p.bounds.center, p.bounds.radius), area)) continue;
         mix(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(p.gpu)));
         for (int c = 0; c < 4; ++c)
             for (int r = 0; r < 4; ++r) {
@@ -930,7 +930,7 @@ void ObjectRenderer::prepared_fires(std::vector<assets::ZoneFire>& out) const {
 
 bool ObjectRenderer::any_in_reach(const glm::vec3& light, float radius) const {
     return std::any_of(prepared_.begin(), prepared_.end(),
-                       [&](const Prepared& p) { return p.gpu->casts && sphere_in_reach(p.bounds, light, radius); });
+                       [&](const Prepared& p) { return p.casts() && sphere_in_reach(p.bounds, light, radius); });
 }
 
 void ObjectRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& light, float radius,
@@ -940,7 +940,7 @@ void ObjectRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& 
         point_casters_.clear();
         for (std::size_t i = 0; i < prepared_.size(); ++i) {
             const auto& p = prepared_[i];
-            if (!p.gpu->casts || !sphere_in_reach(p.bounds, light, radius)) continue;
+            if (!p.casts() || !sphere_in_reach(p.bounds, light, radius)) continue;
             point_casters_.add(i, point_shadow_faces(light, p.bounds.center, p.bounds.radius));
         }
     }

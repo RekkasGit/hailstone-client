@@ -23,6 +23,7 @@
 #include "net/game_connection.h"
 #include "platform/paths.h"
 #include "platform/window.h"
+#include "render/cover_map.h"
 #include "render/sky_renderer.h"
 #include "render/target_ring_renderer.h"
 #include "render/zone_renderer.h"
@@ -132,6 +133,53 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         }
         draw();
         CHECK(called);
+    }
+    SUBCASE("Only real shadow casters wake lamps and only solid parts invalidate weather cover") {
+        using Object = render::ObjectRenderer;
+        Object renderer(vk, shaders);
+        render::SceneLighting lighting;
+        render::set_cover(lighting, render::fit_cover_map(glm::vec3(0), vk.shadow_size()), true, false);
+        renderer.set_lighting(lighting);
+        assets::Mesh mesh;
+        mesh.vertices = {{{-0.5f, -0.5f, 0}}, {{0.5f, -0.5f, 0}}, {{0, 0.5f, 0}}};
+        mesh.indices = {0, 1, 2};
+        mesh.parts.push_back({0, 3, 0});
+        mesh.materials.emplace_back().frames = {"panel.png"};
+        const int solid = renderer.add_model(mesh, {});
+        mesh.materials.front().blend = assets::BlendMode::Masked;
+        const int cutout = renderer.add_model(mesh, {});
+        mesh.materials.emplace_back().frames = {"solid.png"};
+        mesh.parts.push_back({0, 3, 1});
+        const int mixed = renderer.add_model(mesh, {});
+        const auto prepare = [&](int model, float x, Object::PlacementPreview preview = Object::PlacementPreview::None) {
+            REQUIRE(window.poll_events());
+            auto frame = vk.begin_frame_commands();
+            REQUIRE(frame);
+            Object::Instance item{model};
+            item.placement_preview = preview;
+            item.transform[3].x = x;
+            renderer.prepare(*frame, std::span(&item, 1));
+            vk.begin_scene(*frame, glm::vec4(0));
+            REQUIRE(vk.end_frame(*frame).submitted);
+            return renderer.cover_signature();
+        };
+        const auto empty = prepare(-1, 0);
+        for (auto preview : {Object::PlacementPreview::Allowed, Object::PlacementPreview::Blocked}) {
+            CHECK(prepare(solid, 0, preview) == empty);
+            CHECK(prepare(solid, 1, preview) == empty);
+            CHECK_FALSE(renderer.any_in_reach(glm::vec3(0), 10.0f));
+        }
+        CHECK(prepare(cutout, 0) == empty);
+        CHECK(prepare(cutout, 1) == empty);
+        CHECK(renderer.any_in_reach(glm::vec3(0), 10.0f));
+        for (int model : {solid, mixed}) {
+            const auto still = prepare(model, 0);
+            CHECK(still != empty);
+            CHECK(prepare(model, 0) == still);
+            CHECK(prepare(model, 1) != still);
+            CHECK(renderer.any_in_reach(glm::vec3(0), 10.0f));
+        }
+        REQUIRE(vk.wait_idle());
     }
     SUBCASE("ImGui retries an interrupted atlas, vertex or index upload before reusing the HUD") {
         auto layer = std::make_unique<ui::ImGuiLayer>(window, vk);

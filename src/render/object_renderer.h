@@ -160,11 +160,15 @@ private:
         bool fog = true;
         bool lit = true;
         bool flame = false; // a flame mesh (assets::flame_material_hue): set_hide_flames leaves it out
+        bool casts(bool cover) const {
+            return pass == Pass::Opaque && !flame && (!cover || alpha_ref <= 0.0f);
+        }
     };
     struct GpuModel {
         Buffer vertices;
         Buffer indices;
         std::vector<Part> parts;
+        bool covers = false;   // at least one solid part can keep the rain off
         bool front_ccw = false; // assets::Mesh::front_ccw
         bool casts = false;     // has opaque or alpha-tested parts (the shadow casters)
         bool blends = false;    // has parts needing back-to-front order
@@ -173,6 +177,9 @@ private:
     };
     // An instance as prepare left it: its model, its slot in the frame's matrices, its world bounding sphere.
     struct Prepared {
+        bool casts(bool cover = false) const {
+            return placement_preview == PlacementPreview::None && (cover ? gpu->covers : gpu->casts);
+        }
         const GpuModel* gpu = nullptr;
         std::uint32_t instance = 0;
         BoundingSphere bounds; // world
