@@ -2058,8 +2058,11 @@ Other (22), and keeps 99 user colours (User_1..99). Checked: `CChatWindowManager
 - Every colour up to 354 goes where the original sends it: `Chat::NonMelee` (283) to Non Melee Hits,
   `Chat::DotDamage` (325) and colours below 256 to Other (stock EQEmu's DoT ticks excepted, below), 348 to
   Emotes, 349 to Guild.
-- The client's own lines keep the original's colours (environmental hits 0x10a / 0x149 / 0x117, deaths 0x116, randoms
-  0x11f, interruptions 289, considers); none is extended.
+- The client's own lines use stock colours (environmental hits 0x10a / 0x149 / 0x117, deaths 0x116, randoms
+  0x11f, interruptions 289, considers).
+- For `OP_BeginCast`, Hailstone routes cast announcements by caster ID. Your casts use the default spell colour
+  (264, **Spells > Mine**). Other casters, including bards, use 288 (**Spells > Others**). Spell Awareness can
+  add a spell name without changing the destination.
 - The Filters menu is InitContextMenu's for channels 0..56; the extended channels are in an Extended (server) submenu
   after ALL (Direct Damage, Damage Over Time, Healing, Damage Shields, Environmental Damage, Random Rolls, Other
   Messages). Channels 82, 83, 86, 87, 90..94 and 96 are in no menu.
