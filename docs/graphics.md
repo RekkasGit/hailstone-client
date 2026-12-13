@@ -2185,7 +2185,9 @@ z at least 0.8, either way up) give:
 - its spread from the 10th to the 90th percentile, 40 to 1200 units (the relief, which makes rugged zones' land
   taller).
 
-A zone with less than 250,000 square units of level ground gets none.
+A zone with less than 250,000 square units of level ground gets none. The renderer also needs a plain,
+non-scrolling ground material to draw the hills. When none qualifies, as in zones made entirely of heightmap
+tiles, it retains the measurements and skips the grid, erosion, cache access and distant mesh.
 
 #### Horizon hills: the grid
 

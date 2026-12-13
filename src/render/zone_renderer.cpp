@@ -1508,7 +1508,11 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         prep.horizon = horizon_land(horizon_triangles, horizon_seed(zone.name));
         // A zone floating in the sky has open sky under it: no land round it (and so no fog past its edge).
         if (horizon_open_below(zone.name)) prep.horizon.valid = false;
-        HorizonField field = horizon_field(horizon_triangles, prep.horizon);
+        // Heightmap tiles can give a valid extent without any plain material for the distant ground.
+        // Keep the measurement, but build and cache hills only when the renderer can draw them.
+        const LandPick pick = pick_land();
+        HorizonField field = pick.ground ? horizon_field(horizon_triangles, prep.horizon) : HorizonField{};
+        HorizonMesh land;
         // Its hills worn (render::horizon_terrain): read back from the cache when worn from the same ground before.
         if (field.valid()) {
             const auto started = std::chrono::steady_clock::now();
@@ -1531,9 +1535,8 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                       cached ? "from the cache" : "worn",
                       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
             if (terrain->valid()) field.terrain = std::make_shared<const HorizonTerrain>(std::move(*terrain));
+            land = horizon_mesh(field);
         }
-        const HorizonMesh land = horizon_mesh(field);
-        const LandPick pick = pick_land();
         std::size_t land_triangles = 0;
         if (pick.ground && !land.empty()) {
             const std::uint32_t land_color = median_color(horizon_uses.at(*pick.ground).colors);

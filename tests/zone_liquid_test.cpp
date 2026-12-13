@@ -1,12 +1,15 @@
 #include <doctest/doctest.h>
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
 #include "assets/regions.h"
 #include "assets/wld.h"
 #include "assets/zone.h"
+#include "core/game_dir.h"
 #include "render/zone_renderer.h"
+#include "scratch_dir.h"
 
 using namespace hailstone;
 namespace wld = hailstone::assets::wld;
@@ -202,6 +205,45 @@ TEST_CASE("zone renderer: tile overlays blend with the ground and water keeps ea
     CHECK(counts.blended_ground_draws == 1);
     CHECK_FALSE(ZoneRenderer::prepared_blends_background(*p));
     CHECK(ZoneRenderer::prepared_cover_triangles(*p) == 2);
+}
+
+TEST_CASE("zone renderer: terrain without a plain ground material leaves the horizon cache alone") {
+    using render::ZoneRenderer;
+    hailstone::test::ScratchDir dir("horizon_ground");
+    render::ZoneRenderOptions options;
+    options.terrain_cache = dir.path() / "terrain.bin";
+    assets::Zone zone;
+    zone.name = "tiles";
+    zone.terrain.push_back(flat_terrain(0, 0, 2000, 1500, 100, 50, "grass.bmp"));
+    auto& material = zone.terrain.front().materials.front();
+    auto prepare_land = [&] {
+        const auto p = ZoneRenderer::prepare(zone, options, 64);
+        REQUIRE(p);
+        return ZoneRenderer::prepared_land(*p);
+    };
+    material.eqg_shader = assets::EqgShader::TerrainTile;
+    CHECK_FALSE(prepare_land().build);
+    CHECK_FALSE(std::filesystem::exists(options.terrain_cache));
+
+    // The same geometry with a plain material builds usable land, including on a warm cache.
+    material.eqg_shader = assets::EqgShader::None;
+    const auto cold = prepare_land();
+    REQUIRE(cold.build);
+    REQUIRE(cold.build->field.terrain);
+    REQUIRE(cold.triangles > 0);
+    const auto saved = read_file(options.terrain_cache);
+    REQUIRE(saved);
+    const auto warm = prepare_land();
+    REQUIRE(warm.build);
+    REQUIRE(warm.build->field.terrain);
+    CHECK(warm.triangles == cold.triangles);
+    CHECK(warm.build->field.terrain->delta == cold.build->field.terrain->delta);
+
+    // A different seed would replace the cached hills if the generator ran.
+    zone.name = "scrolling";
+    material.effect.slide.x = 1.0f;
+    CHECK_FALSE(prepare_land().build);
+    CHECK(read_file(options.terrain_cache) == saved);
 }
 
 TEST_CASE("zone renderer: the land round the zone takes the zone's ground, and its sea is drawn from both faces") {
