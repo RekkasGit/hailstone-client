@@ -411,9 +411,11 @@ vec3 modern_water(vec3 albedo, inout float alpha, uint flags, vec3 tint) {
         r = normalize(r);
         vec3 reflected = water_environment(r, flags);
         if (copies) {
-            vec3 sky;
-            float ws = (flags & kEnvMap) != 0u ? 0.0 : screen_sky(r, sky);
-            reflected = mix(reflected, sky, ws);
+            if ((flags & kEnvMap) == 0u) {
+                vec3 sky;
+                float ws = screen_sky(r, sky);
+                reflected = mix(reflected, sky, ws);
+            }
             vec3 hit;
             float w = trace_reflection(v_world + vec3(0.0, 0.0, 0.05), r, hit);
             reflected = mix(reflected, hit, w);
@@ -470,8 +472,11 @@ vec3 falling_water(vec3 albedo, vec3 surface, vec3 wn, vec3 tint, uint flags) {
     float streak = dot(surface, vec3(0.299, 0.587, 0.114)) / max(dot(albedo, vec3(0.299, 0.587, 0.114)), 1e-3);
     vec3 color = albedo * g_light * 0.6 * clamp(streak, 0.4, 1.8);
     if ((flags & kWaterCopies) != 0u) {
-        vec3 sky;
-        if ((flags & kEnvMap) == 0u) reflected = mix(reflected, sky, screen_sky(r, sky));
+        if ((flags & kEnvMap) == 0u) {
+            vec3 sky;
+            float ws = screen_sky(r, sky);
+            reflected = mix(reflected, sky, ws);
+        }
         vec2 uv = gl_FragCoord.xy * scene.screen.zw + n.xy * 0.01;
         color = mix(texture(scene_color, uv).rgb * albedo * 2.0, color, 0.75);
     }

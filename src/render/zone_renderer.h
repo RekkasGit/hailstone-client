@@ -185,6 +185,7 @@ public:
         std::size_t vertices = 0, indices = 0, instances = 0, triangles = 0, chunks = 0;
         std::size_t textures = 0, pack_map_lookups = 0;
         std::size_t absent = 0, undecodable = 0, out_of_slots = 0;
+        std::size_t water_draws = 0, blended_ground_draws = 0;
     };
     static PreparedCounts prepared_counts(const Prepared& prepared);
     static bool prepared_blends_background(const Prepared& prepared);
@@ -343,14 +344,16 @@ private:
         std::uint32_t instanced = 0;
     };
 
-    // Whether every shadow pass but the water map draws `d` without its texture: solid (opaque, not alpha-tested), not
-    // a flame. These go into solid_.
-    // (A level of detail is drawn on its own, so that its shadow changes level with it.)
+    // Classic water can have an opaque source material. Like the depth prepass, shadow casters exclude it.
+    static bool casts_shadow(const Draw& d) {
+        return in_depth_prepass(d) && !d.flame && !d.distant && !d.land_trees;
+    }
+    // These draws go into solid_. A level of detail is drawn on its own so its shadow changes level with it.
     static bool casts_untextured(const Draw& d) {
-        return d.pass == Pass::Opaque && !d.flame && !d.distant && !(d.alpha_ref > 0.0f) && !d.lod.banded() && d.instanced == 0;
+        return casts_shadow(d) && !(d.alpha_ref > 0.0f) && !d.lod.banded() && d.instanced == 0;
     }
     static bool casts_instanced_cover(const Draw& d) {
-        return d.static_prop && d.pass == Pass::Opaque && !d.flame && !(d.alpha_ref > 0.0f);
+        return d.static_prop && casts_shadow(d) && !(d.alpha_ref > 0.0f);
     }
     float lod_scale_ = 1.0f; // set_lod_scale
     // The camera's position the levels of detail are chosen by: the last begin_draw's (the shadow passes, drawn
@@ -362,6 +365,7 @@ private:
     // The modern lighting (set_lighting), not the classic.
     bool modern_lighting() const;
     static bool blends_background(const Draw& draw);
+    static bool blended_ground(const Draw& draw);
 
     void upload(Prepared& prepared);
     void create_descriptors();

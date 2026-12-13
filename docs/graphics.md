@@ -1734,6 +1734,11 @@ The modern water (`shaders/zone.frag` `modern_water`) draws on every water surfa
   zone line over the sea, as North Ro's to Oasis; the strip by a zone's edge; `render::classic_liquid_triangles`).
 - **EQG zones:** the Water effect.
 
+The renderer blends both EQG tile overlays and classic ground detail before copying the opaque scene for
+refraction. Water keeps its dedicated depth map and casts no sun, point or shelter shadow, even when a
+classic surface has an opaque source material. Lava keeps its authored shadow behavior. A custom water
+environment takes precedence over the screen sky on both sheets and falls.
+
 #### Water: the surface
 
 - **Colour:** the texture's average (with 30 % of the texture itself), or the EQG effect's two colours (both black:

@@ -19,6 +19,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "assets/eqg.h"
 #include "assets/ground_refine.h"
 #include "assets/mesh_tangents.h"
 #include "assets/texture.h"
@@ -379,8 +380,14 @@ struct ZoneRenderer::Prepared {
 void ZoneRenderer::PreparedDeleter::operator()(Prepared* p) const { delete p; }
 
 ZoneRenderer::PreparedCounts ZoneRenderer::prepared_counts(const Prepared& p) {
-    return {p.vertices.size(), p.indices.size(), p.instances.empty() ? 0 : p.instances.size() - 1, p.triangles,
-            p.draw_chunks, p.images.size(), p.pack_map_lookups, p.absent, p.undecodable, p.out_of_slots};
+    PreparedCounts counts{p.vertices.size(), p.indices.size(), p.instances.empty() ? 0 : p.instances.size() - 1,
+                          p.triangles, p.draw_chunks, p.images.size(), p.pack_map_lookups, p.absent, p.undecodable,
+                          p.out_of_slots};
+    for (const auto& draw : p.draws) {
+        if (draw.liquid == Liquid::Water) ++counts.water_draws;
+        if (blended_ground(draw)) ++counts.blended_ground_draws;
+    }
+    return counts;
 }
 
 bool ZoneRenderer::prepared_blends_background(const Prepared& p) {
@@ -883,7 +890,8 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             if (m.blend == assets::BlendMode::Invisible || m.frames.empty()) continue;
             if (!material_state(m).draw) continue; // no render effect: the original draws nothing
             MaterialKey key{m.frames, m.frame_delay_ms, m.blend, m.two_sided, mesh.front_ccw, m.eqg_shader,
-                            region && options.multipass_lighting && has_mpl_triple(mesh, m), effect_key(m.effect)};
+                            region && options.multipass_lighting && has_mpl_triple(mesh, m),
+                            mode_of(m.eqg_shader) == kWater ? assets::eqg::water_material_key(m.effect) : effect_key(m.effect)};
             if (m.eqg_shader == assets::EqgShader::Water) key.liquid = static_cast<std::uint8_t>(Liquid::Water);
             key.flame = !region && assets::flame_material_hue(m) != assets::FlameHue::None;
             key.instanced = instanced;
@@ -2402,6 +2410,11 @@ void ZoneRenderer::bind_geometry(VkCommandBuffer cmd) const {
 
 bool ZoneRenderer::modern_lighting() const { return scene_.lighting.params.x > 0.5f; }
 
+bool ZoneRenderer::blended_ground(const Draw& d) {
+    // Tile overlays repeat their opaque base's depth. If drawn after water they paint over its reflection.
+    return d.pass != Pass::Opaque && (d.mode == kWldDetail || d.mode == kTerrainTile);
+}
+
 bool ZoneRenderer::blends_background(const Draw& d) {
     return d.mode == kWldDetail && d.pass != Pass::Opaque;
 }
@@ -2471,7 +2484,7 @@ void ZoneRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, cons
     if (phase != ZonePhase::Translucent) depth_drawn_ = false;
     auto modern_water = [&](const Draw& d) { return modern && d.liquid == Liquid::Water; };
     auto late = [&](const Draw& d) {
-        return (d.pass != Pass::Opaque && d.mode != kWldDetail) || modern_water(d);
+        return (d.pass != Pass::Opaque && !blended_ground(d)) || modern_water(d);
     };
     std::vector<const Draw*>& order = draw_order_; // kept from call to call (two or three a frame)
     order.clear();
@@ -2716,7 +2729,7 @@ void ZoneRenderer::draw_shadow(const FrameInfo& frame, std::uint32_t cascade) {
         if (cascade == kWaterLayer) {
             if (d.liquid != Liquid::Water) continue;
         } else {
-            if (d.pass != Pass::Opaque || d.flame) continue; // water, glass, glows and flames cast nothing
+            if (!casts_shadow(d)) continue;
             if (casts_untextured(d)) continue;               // in solid_
             // The cover map keeps to solid things: leaves and grass are crossed cards, which from above would
             // shelter thin lines of ground.
@@ -2752,7 +2765,7 @@ void ZoneRenderer::point_reach(const glm::vec3& light, float radius, PointReach&
     };
     add(solid_);
     for (const Draw& d : draws_)
-        if (d.pass == Pass::Opaque && !d.flame && !d.distant && !d.land_trees && !casts_untextured(d)) add(d);
+        if (casts_shadow(d) && !casts_untextured(d)) add(d);
 }
 
 void ZoneRenderer::draw_point_shadow(const FrameInfo& frame, const PointReach& reach, std::uint32_t face) {

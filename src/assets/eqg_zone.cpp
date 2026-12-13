@@ -6,6 +6,7 @@
 // (crates/openeq-assets/src/loader.rs, terrain/bake.rs; MIT OR Apache-2.0).
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -276,6 +277,18 @@ Mesh build_mesh(const ModelFile& m, std::string name, MeshStats& stats) {
         out.parts.push_back(part);
     }
     return out;
+}
+
+std::string water_material_key(const EffectParams& e) {
+    std::string key;
+    for (const auto& name : e.textures) key += std::to_string(name.size()) + ":" + name;
+    // Decimal rounding can merge subtle variants. Keep every channel read by the water and fall shaders.
+    for (float f : {e.slide.x, e.slide.y, e.slide.z, e.slide.w, e.uv_scale, e.fresnel_bias, e.fresnel_power,
+                    e.water_color1.r, e.water_color1.g, e.water_color1.b, e.water_color2.r, e.water_color2.g,
+                    e.water_color2.b, e.reflection_color.r, e.reflection_color.g, e.reflection_color.b,
+                    e.reflection_amount})
+        key += "|" + std::to_string(std::bit_cast<std::uint32_t>(f));
+    return key;
 }
 
 glm::mat4 placement_transform(const ZonPlacement& p) {
@@ -949,8 +962,11 @@ void load_heightmap(Zone& zone, const Source& src, std::span<const std::byte> zo
     std::map<std::string, std::optional<std::vector<eqg::HeightmapObject>>> togs;
     for (const auto& g : map.groups) {
         auto [it, fresh] = togs.try_emplace(g.model);
-        if (fresh)
-            if (auto data = src.read(g.model + ".tog")) it->second = eqg::parse_tog(*data);
+        if (fresh) {
+            auto data = src.read(g.model + ".tog");
+            if (data) it->second = eqg::parse_tog(*data);
+            else log::debug("{}: object group {}.tog not found", zone.name, g.model);
+        }
         if (!it->second) {
             ++missing_groups;
             continue;
@@ -970,6 +986,7 @@ void load_heightmap(Zone& zone, const Source& src, std::span<const std::byte> zo
             if (missing_models.contains(key)) continue;
             auto data = src.archive->read(file);
             if (!data) {
+                log::debug("{}: object model {} not found in the zone archive", zone.name, file);
                 missing_models.insert(key);
                 continue;
             }
@@ -1025,10 +1042,7 @@ void load_heightmap(Zone& zone, const Source& src, std::span<const std::byte> zo
             mat.effect.fresnel_power = wm.fresnel_power;
             mat.effect.reflection_amount = wm.reflection_amount;
             mat.effect.uv_scale = wm.uv_scale;
-            std::string key = normal + "|" + mat.effect.textures[1] + "|" + std::to_string(wm.uv_scale) + "|" +
-                              std::to_string(wm.fresnel_bias) + "|" + std::to_string(wm.fresnel_power) + "|" +
-                              std::to_string(wm.water_color1.r) + std::to_string(wm.water_color2.r) +
-                              std::to_string(wm.water_color1.g) + std::to_string(wm.water_color2.b);
+            const auto key = eqg::water_material_key(mat.effect);
             auto [it, added] = materials.emplace(key, static_cast<std::uint32_t>(mesh.materials.size()));
             if (added) {
                 mesh.materials.push_back(std::move(mat));
