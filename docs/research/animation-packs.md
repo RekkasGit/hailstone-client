@@ -235,6 +235,28 @@ as they are ("Reading a clip from a .glb"), so a simple pack needs none.
   | `blend_ms` | the cross-fade into it, in milliseconds |
   | `stride` | walks and runs: EQ units per loop, so the rate follows the speed (`game::own_stride_rate`) |
 
+- **Variety: picks, sequences and combos.** A rule may name a set instead of one animation, `-> set:<name>`, and
+  a `[set <name>]` section says how successive plays of the slot vary. Each play is one time the game starts the
+  slot: an attack the server sends, a walk begun, a stand returned to. The original's EQG models already pick a
+  swing's variant at random (`game::new_style_track`); the rest is a Hailstone extension, look-only.
+
+  | Setting | Meaning |
+  |---|---|
+  | `single` | what a play normally is: one animation, `pick A, B, C` (one at random each play) or `sequence A, B, C` (in order, back to the first after the last) |
+  | `combo` | `A, B, C`: a run played in order over successive plays, once `combo_every` plays have gone by |
+  | `combo_every` | how many `single` plays come between combos: a number (`3`) or a range drawn at random after each combo (`3-5`) |
+  | `reset_ms` | a pause longer than this between plays (default 3000) ends a combo or a sequence part-way; the next play starts from the beginning |
+
+  - **Per spawn and slot:** each spawn keeps its own count and place for each slot. A change of weapon style
+    starts them again. An off-hand swing is its own slot (C06), so it has its own count.
+  - **Double attack** sends two swings, so it moves the count on twice, which reads as two hits of a combo.
+  - **Random draws** come from the client's own generator. What a spawn plays is each client's own: two players
+    may see another's combo start on different swings, as they may see a different texture pack.
+  - **A combo's clips should start and end in the slot's stance**, as the library's standalone swings do
+    (`1Hand_Base_Attack_A_1` to `_3`), so a swing that comes late blends in from the stance. Clips made to cut into
+    the previous swing part-way (the library's `_Combo` versions) only join well when swings come back to back,
+    which the server's timing does not promise.
+  - Animation names in a list are separated by commas, so a name holding a comma cannot be listed.
 - **Errors are logged, not fatal.** A rule naming an animation the file lacks, an unknown condition or setting, or
   a section that is not a clip code is logged and skipped; the rest of the manifest stands.
 - **Stacking stays per slot:** the top pack that defines `[L01]` owns the walk for that model, its rules whole;
@@ -330,6 +352,7 @@ them. The header is the author's reference; the client reads only the sections a
 ##  default -> <animation>              when no rule matched; without it the game's own clip plays
 ##  game:<code>       the model's own clip from the game files (not copied into this pack)
 ##  [clip <name>]     settings for one animation of DAM.glb: loop, hold_last, range, speed, blend_ms, stride
+##  set:<name>        a [set <name>] section: single (one, pick or sequence), combo, combo_every, reset_ms
 ##
 ##  Styles (style=)
 ##  +-------+------------------------------------------------------------------------+
@@ -407,6 +430,19 @@ default                                    -> game:P01
 [C03]
 when style=2B   -> Combat/Staff/Attack_A
 default         -> RPG_Attack_A_1
+
+## C05: one-handed slashing or blunt attack. A one-hander, with or without a shield, swings its first
+## swing, and after every three to five of those strings the three-swing combo.
+[C05]
+when style=1H,SH -> set:OneHandSwings
+default          -> game:C05
+
+## The one-handed swings: swing 1 most of the time, the combo 1, 2, 3 now and then.
+[set OneHandSwings]
+single      = 1Hand_Base_Attack_A_1
+combo       = 1Hand_Base_Attack_A_1, 1Hand_Base_Attack_A_2, 1Hand_Base_Attack_A_3
+combo_every = 3-5
+reset_ms    = 3000
 
 
 ## Clip settings
@@ -559,6 +595,10 @@ authoring help, kept with the pack's sources: the client does not depend on it.
   and a slot without one; `game:` references; each clip setting (`range` trimming, `stride` setting the rate,
   `hold_last`); a missing animation, an unknown condition or setting logged and skipped; precedence per slot across
   two packs; a donor's file reaching a borrowing model and the model's own file winning.
+- Tests for sets: `pick` draws among its animations; `sequence` goes in order and wraps; a combo starts after
+  `combo_every` single plays (a fixed number, and every count of a range reached), runs in order, then a new count
+  is drawn; a pause past `reset_ms` ends a combo part-way; a style change starts the count again; each spawn and
+  slot keeps its own (a test clock, `tests/manual_clock.h`, and a seeded generator).
 - Tests for weapon styles: the reader's styled names (`L01_2H`, `P01B_SH`, a style it does not know refused); the
   fallback chain (`2S`, `2B` and `2P` to `2H`; `DW` and `SH` to `1H`; then the held take, then the base); the
   style from the hands (a shield, both hands, the local player's item types, a C03 or C04 attack then a primary
