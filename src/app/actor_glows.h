@@ -76,6 +76,7 @@ private:
     };
     struct Live {
         std::uint64_t mesh_serial = 0;
+        std::uint64_t incarnation = 0;
         std::vector<Glow> glows;
         bool seen = false;
     };

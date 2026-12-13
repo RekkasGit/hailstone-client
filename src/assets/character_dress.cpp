@@ -941,11 +941,15 @@ void CharacterLibrary::attach_items(const CharacterModel& model, const game::App
         }
         // Its always-on actor emitters: on its points, whose bone is the item's own origin (ATTACH_TO_ORIGIN),
         // i.e. the frame of the bone it is held by.
+        const bool hand = slot != game::kSlotHead;
         for (const auto& e : held->emitters)
-            if (const ModelPoint* p = find_point(held->points, e.point))
+            if (const ModelPoint* p = find_point(held->points, e.point)) {
                 mesh.emitters.push_back({bone, sized * point_matrix(*p), e, "IT" + std::to_string(number)});
+                mesh.emitters.back().held_item = hand;
+            }
         for (auto e : item->emitters) {
             e.bone = bone;
+            e.held_item = hand;
             e.local = sized * e.local;
             mesh.emitters.push_back(std::move(e));
         }
@@ -953,7 +957,7 @@ void CharacterLibrary::attach_items(const CharacterModel& model, const game::App
         // emitters above.
         for (const ItemGlow& g : held->glows)
             mesh.glows.push_back({bone, glm::translate(glm::mat4(1.0f), g.position * held_scale) * glm::mat4(g.turn),
-                                  g.model, g.scale * held_scale, g.own});
+                                  g.model, g.scale * held_scale, g.own, false, hand});
     }
 }
 

@@ -35,8 +35,10 @@ void ActorGlows::update(float dt, std::span<const ActorEmitters::Actor> actors,
         Live& live = live_[a.id];
         live.seen = true;
         // Dressed again: its glows start afresh with the new mesh's.
-        if (live.mesh_serial != a.mesh->serial.value() || live.glows.size() != a.mesh->glows.size()) {
+        if (live.incarnation != a.incarnation || live.mesh_serial != a.mesh->serial.value() ||
+            live.glows.size() != a.mesh->glows.size()) {
             stop(live);
+            live.incarnation = a.incarnation;
             live.mesh_serial = a.mesh->serial.value();
             for (const assets::MeshGlow& mg : a.mesh->glows) {
                 Glow g;
@@ -51,6 +53,11 @@ void ActorGlows::update(float dt, std::span<const ActorEmitters::Actor> actors,
             Glow& g = live.glows[i];
             if (!g.run) continue;
             const assets::MeshGlow& mg = a.mesh->glows[i];
+            if (a.hands_only && !mg.held_item) {
+                game::EffectStills::stop(particles_, g.key, 0, g.layers);
+                g.layers = 0;
+                continue;
+            }
             glm::mat4 bone(1.0f);
             if (mg.spawn_bones) {
                 // On the spawn's own bones, its tracks on the M2 sequence its clip was made of.

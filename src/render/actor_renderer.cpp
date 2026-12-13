@@ -275,6 +275,7 @@ std::unique_ptr<ActorRenderer::Kept> ActorRenderer::release_kept() {
     prepared_.clear();
     prepared_ids_.clear();
     last_draws_.clear();
+    hand_pose_.reset();
     undrawn_transforms_.clear();
     current_render_frame_ = 0;
     bone_cache_.clear();
@@ -1147,6 +1148,12 @@ bool ActorRenderer::playing(const ActorDraw& a, std::string_view code, float& ti
     return false;
 }
 
+bool ActorRenderer::effect_bone(std::uint32_t id, int bone, glm::mat4& world) const {
+    if (auto* a = hand_pose(id))
+        return cached_bone_world(*a, bone, bone_cache_[id], bone_local_, bone_previous_, world);
+    return drawn_bone(id, bone, world);
+}
+
 bool ActorRenderer::drawn_bone(std::uint32_t id, int bone, glm::mat4& world) const {
     auto it = last_draws_.find(id);
     if (it == last_draws_.end()) return false;
@@ -1879,11 +1886,18 @@ void ActorRenderer::prepare_spawns(const FrameInfo& frame, const glm::vec3& came
     pose_spawns(frame, upload, defer_lighting);
 }
 
+bool ActorRenderer::keep_hand_pose(const game::WorldState& world, const game::Spawn& s, std::uint32_t hide_id,
+                                   bool first_person, bool otherwise_hidden) {
+    return first_person && hide_id && hide_id == s.id && s.id == world.player_id && s.id == world.view_spawn_id() &&
+           !otherwise_hidden && !s.invis_rank && !spawn_dead(s.is_corpse, s.stand_state) && game::holds_item(s.appearance);
+}
+
 void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_pos,
                                    const game::WorldState& world, std::uint32_t hide_id, float dt,
                                    const SpawnPreview* preview) {
     drawn_.clear();
     last_draws_.clear();
+    hand_pose_.reset();
     undrawn_transforms_.clear();
     pending_transforms_.clear();
     current_render_frame_ = vk_.frames_begun();
@@ -1922,7 +1936,8 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
         const bool previewing = preview && preview->id == id;
         const glm::vec3 pos = previewing ? preview->position : (s.display_valid ? s.display_position : s.position);
         const float distance = glm::distance(pos, camera_pos);
-        const bool hidden = id == hide_id || (hidden_ && hidden_->contains(id));
+        const bool otherwise_hidden = hidden_ && hidden_->contains(id);
+        const bool hidden = id == hide_id || otherwise_hidden;
         const auto urgency = ActorModelQueue::priority(world, id, hidden, distance, actor_clip_);
         const auto model_choice = request_model(s, urgency);
         if (!model_choice) pending_transforms_.insert(id);
@@ -1942,12 +1957,15 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
             if (dresser_) dresser_->cancel(id);
             ready_.erase(id);
         };
+        const bool hands_only = id == hide_id &&
+                                keep_hand_pose(world, s, hide_id, player_motion_.first_person, otherwise_hidden);
         if (id == hide_id) {
             remember_undrawn();
-            keep();
-            continue;
-        }
-        if (hidden) {
+            if (!hands_only) {
+                keep();
+                continue;
+            }
+        } else if (hidden) {
             remember_undrawn();
             keep();
             empty_ids_.push_back(id);
@@ -1990,7 +2008,7 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
         }
         st.seen = true;
         const bool dead = spawn_dead(s.is_corpse, s.stand_state);
-        st.drawn_alive = !dead;
+        st.drawn_alive = !dead && !hands_only;
         // Appearance: rebuilt when it changes (WearChange, Illusion), on the worker; until it is ready (and applied
         // within the frame's budget) the previous one stays. One applied before for the same model and look is
         // taken at once.
@@ -2052,7 +2070,12 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
             }
         }
         const auto dress_priority = urgency == core::JobPriority::Highest ? urgency : core::JobPriority::Normal;
-        if (ready_.contains(id) || (dresser_ && dresser_->prioritize_pending(id, dress_priority))) ++stats_.undressed;
+        if (ready_.contains(id) || (dresser_ && dresser_->prioritize_pending(id, dress_priority))) {
+            ++stats_.undressed;
+            // A hand swap may have started before this camera change. Don't emit from the previous item.
+            if (hands_only) continue;
+        }
+        if (!st.mesh && hands_only) continue; // the default body has no held effects
         // A spawn still waiting for its appearance is drawn in its model's default one: put up when it is new
         // whatever the budget (it is drawn this frame), and charged to it.
         if (!st.mesh) {
@@ -2277,10 +2300,14 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
         a.global_ms = static_cast<std::uint32_t>(texture_time_ms_);
         a.camera_view = camera_view_;
         a.motion_key = std::uint64_t{id} + 1;
+        if (auto cached = bone_cache_.find(id); cached != bone_cache_.end()) cached->second.valid = false;
+        if (hands_only) {
+            hand_pose_ = a;
+            continue;
+        }
         spawn_draws_.push_back(a);
         prepared_ids_.push_back(id);
         last_draws_[id] = a;
-        if (auto cached = bone_cache_.find(id); cached != bone_cache_.end()) cached->second.valid = false;
         last_spawn_poses_[id] = {pos, heading};
     }
     spawn_order_.clear();
@@ -2315,6 +2342,7 @@ void ActorRenderer::pose_spawns(const FrameInfo& frame, UploadBatch& upload, boo
 }
 
 std::optional<bool> ActorRenderer::jump_animation_playing(std::uint32_t id) const {
+    if (hand_pose(id)) return std::nullopt;
     auto it = spawns_.find(id);
     if (it == spawns_.end() || it->second.hidden || !it->second.anim.started) return std::nullopt;
     return game::mechanics::is_jump_animation(it->second.anim.anim, it->second.new_style);
