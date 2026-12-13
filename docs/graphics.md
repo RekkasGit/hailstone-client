@@ -765,6 +765,11 @@ Takish's red crystal torches (`TAKTORCH01`), `YKFLAME01` (black; its fireplace's
 #### Fire: merging and lights
 
 - Flames from the different forms are merged, keeping the bigger where one stands in another's flame.
+- Mesh fires on doors and ground objects use the current frame's transforms for the flame and its light.
+  Up to eight nearby fires within Lamp Light Distance can light the scene. They share lamps within 30 units
+  with the zone or each other. These lights follow Dynamic Lights and Baked Lamp Light. They use the moving
+  shadow budget and leave the zone's cached lamps alone. A removed object leaves no lamp behind.
+  Mesh fires stay lit with environment particles off. Red flames use the procedural fire's red tint.
 - Named environment fixtures keep their sprites on a server update. Their generated light moves with the fixture
   and ends when it stops emitting. Setting environment particle density to zero leaves mesh fires and authored
   lights. The client rebuilds the generated lamps together to preserve shared sources, updates the grid once

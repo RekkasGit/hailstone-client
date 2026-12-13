@@ -708,6 +708,33 @@ TEST_CASE("named fires keep shared lamps, move, expire and survive a device rebu
     CHECK(lamps(restored) == 1);
 }
 
+TEST_CASE("moving mesh lamps track named flames through density changes and device recovery") {
+    using namespace hailstone;
+    assets::Zone zone;
+    zone.particle_definitions = {{}, rising_flame(1.0f, 0.0f)};
+    zone.particle_fixtures = {{1, glm::mat4(1.0f), "Torch", 0}};
+    const std::vector<assets::ZoneFire> moving{{{0, 0, 0}}};
+    auto count = [&](const app::ZoneParticles& sim) {
+        assets::refresh_fire_lights(zone, 0, sim.light_sources({}));
+        return assets::moving_fire_lights(moving, zone.lights, {}, 600, 8).size();
+    };
+    app::ZoneParticles sim(zone);
+    CHECK(count(sim) == 0);
+    sim.set_density(0);
+    CHECK(count(sim) == 1);
+    sim.set_density(1);
+    CHECK(count(sim) == 0);
+    REQUIRE(sim.update_named_emitter("Torch", {70, 0, 0}, 0));
+    CHECK(count(sim) == 1);
+    app::ZoneParticles restored(zone);
+    restored.restore(sim.replacements());
+    CHECK(count(restored) == 1);
+    REQUIRE(restored.update_named_emitter("Torch", {}, 0));
+    CHECK(count(restored) == 0);
+    REQUIRE(restored.update_named_emitter("Torch", {}, -1));
+    CHECK(count(restored) == 1);
+}
+
 TEST_CASE("measure_flame_cloud: a long-lived cloud is measured once its oldest particles have risen") {
     using namespace hailstone;
     // Record 0 is the EDD's "None".
