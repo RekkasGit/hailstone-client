@@ -1236,7 +1236,9 @@ and distant actors still get models for geometry queries. After eight priority j
 gets a turn. The appearance worker and installation budget prioritize the player and target, then actors
 in the view or within reach of the sun's or point lights' shadows. The last view guides priority only.
 Spawns with the same model and effective look share one pending job and one installation, even when joining
-after preparation. An appearance change or despawn cancels only that spawn's interest.
+after preparation. An appearance change or despawn cancels only that spawn's interest. The renderer and
+character library drop unsupported hand slots from the visual key. The spawn keeps its equipment and
+the same holding animations.
 
 A replacement spawn with a reused id starts with fresh animation, appearance and motion history. A death on the
 same spawn still plays the fall even if its model changes.

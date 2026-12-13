@@ -2122,6 +2122,19 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
         // a group join does not rebuild a look the filter draws the same.
         const game::AppearanceData* data = library_->appearance_data();
         game::resolve_new_armor_filter(look, data ? data->new_armor_filter() : 0u);
+        if (game::holds_item(look)) {
+            // Resolve the rig once for the crowd, before either queue or resident-look comparisons.
+            auto& looks = looks_[model.get()];
+            if (!looks.hands) {
+                looks.model = model;
+                looks.hands = assets::HandPoints::for_model(*model);
+            }
+            looks.hands->resolve(look, data);
+        }
+        if (hands_only && !game::holds_item(look)) {
+            keep();
+            continue;
+        }
         const auto hands = hands_only && !fresh ? hand_dress(st.appearance, look, st.dressed) : HandDress::Replace;
         if (hands == HandDress::Keep) look = st.appearance;
         const auto resident = [&](const auto& mesh) {
