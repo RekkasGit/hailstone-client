@@ -1737,6 +1737,11 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         for (std::size_t i = 0; i < e.textures.size() && i < d.extra_slots.size(); ++i) {
             // Water's second texture is a cube. Only a noswap cube is used, via env_slot_for below.
             if (i == 1 && mode_of(look.eqg_shader) == kWater) continue;
+            // Terrain blend weights are linear data. Color mip generation would brighten intermediate weights.
+            if (i == 0 && look.eqg_shader == assets::EqgShader::TerrainTile) {
+                if (e.detail_scale.w >= 2.0f) d.extra_slots[i] = slot_for(e.textures[i], false, TextureUse::Data);
+                continue;
+            }
             d.extra_slots[i] = slot_for(e.textures[i], false);
         }
         d.mode = mode_of(look.eqg_shader);

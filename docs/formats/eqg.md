@@ -207,7 +207,7 @@ The parser must consume the file exactly.
 
 #### Terrain texture
 
-`assets/eqg_zone.cpp`. Each tile ecosystem (DAT layer) gets two generated S x S textures (S = 64).
+`assets/eqg_zone.cpp`. Each tile ecosystem (DAT layer) gets a generated S x S color map (normally S = 64).
 
 **Coverage** (`eqg::eco_layer_weight` / `eco_accumulate`). Per texel, h is the bilinear height and s the slope in whole
 degrees. Each `.eco` texture layer, from the last declared back to the second, gets a weight from:
@@ -224,8 +224,9 @@ Then `mask = trunc(w (255 - acc))`, `acc += mask`. The first layer takes `255 - 
 nothing, >= 0xfd the cover byte). Its alpha is 255 for the first ecosystem and the DAT layer mask for the others
 (drawn over the first).
 
-**DetailMaskMap.** Layers 0/1/2's masks in R/G/B. A border texel is averaged with the neighbouring tile's opposite
-edge.
+**DetailMaskMap.** Only ecosystems blending two or more details need this second texture. Layers 0/1/2's masks
+are in R/G/B. Base tiles of the same ecosystem average opposite border texels. The renderer filters the weights
+as linear data at every mip level. The color map and the DAT overlay alpha keep their own filtering.
 
 **Vertices.** z truncated to 1/8 unit.
 

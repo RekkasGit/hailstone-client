@@ -743,6 +743,13 @@ TEST_CASE("heightmap zones load: feerrott2 (feerrott.zon) and oldcommons (common
     CHECK(f.placements.size() == 10901); // OpenEQ's count for the same archive
     REQUIRE_FALSE(f.terrain.empty());
     CHECK(f.generated_files.size() >= f.terrain[0].materials.size());
+    for (const auto& m : f.terrain[0].materials) {
+        REQUIRE(m.eqg_shader == EqgShader::TerrainTile);
+        REQUIRE(m.effect.textures.size() == 4);
+        const bool blended = m.effect.detail_scale.w >= 2.0f;
+        CHECK(m.effect.textures[0].empty() == !blended);
+        CHECK(f.generated_files.contains(m.name + "_m.dds") == blended);
+    }
     CHECK(f.read_file(f.terrain[0].materials[0].frames[0]).has_value());
     auto o = load_zone(game, "oldcommons");
     CHECK_FALSE(o.terrain.empty());

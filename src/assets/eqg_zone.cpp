@@ -867,20 +867,23 @@ void load_heightmap(Zone& zone, const Source& src, std::span<const std::byte> zo
                                                (static_cast<float>(y) + 0.5f) / static_cast<float>(S));
                     color[(y * S + x) * 4 + 3] = static_cast<std::uint8_t>(std::lround(std::clamp(a, 0.0f, 1.0f) * 255.0f));
                 }
-            // DetailMaskMap: detail layer k's mask in byte 2 - k of the
-            // A8R8G8B8 texel, so k = 0 -> R, 1 -> G, 2 -> B
-            // (TerrainTileChunk_UploadDetailMask @0x100ac770).
-            std::vector<std::uint8_t> mask(S * S * 4, 0);
-            for (std::size_t i = 0; i < S * S; ++i) {
-                for (std::size_t k = 0; k < std::min<std::size_t>(n, 3); ++k) mask[i * 4 + k] = masks[k][i];
-                mask[i * 4 + 3] = 255;
-            }
             std::string stem = "__terrain_" + lower(options.name) + "_" + std::to_string(t) + "_" + std::to_string(e);
-            std::string color_name = stem + "_c.dds", mask_name = stem + "_m.dds";
+            std::string color_name = stem + "_c.dds", mask_name;
             zone.generated_files.emplace(color_name, make_dds(S, S, color));
-            if (e == 0) base_masks[{tile.lng, tile.lat}] = {mask_pixels.size(), lower(tile_layers[0].ecosystem)};
-            mask_pixels.push_back(std::move(mask));
-            mask_names.push_back(mask_name);
+            // Only a blend needs a DetailMaskMap. Neighbours sharing a base ecosystem have the same layer count,
+            // so skipping a single layer never removes a border sample needed by another tile.
+            if (n >= 2) {
+                // TerrainTileChunk_UploadDetailMask @0x100ac770: detail layers 0..2 in R, G, B.
+                mask_name = stem + "_m.dds";
+                std::vector<std::uint8_t> mask(S * S * 4, 0);
+                for (std::size_t i = 0; i < S * S; ++i) {
+                    for (std::size_t k = 0; k < std::min<std::size_t>(n, 3); ++k) mask[i * 4 + k] = masks[k][i];
+                    mask[i * 4 + 3] = 255;
+                }
+                if (e == 0) base_masks[{tile.lng, tile.lat}] = {mask_pixels.size(), lower(tile_layers[0].ecosystem)};
+                mask_pixels.push_back(std::move(mask));
+                mask_names.push_back(mask_name);
+            }
 
             Material mat;
             mat.name = stem;
