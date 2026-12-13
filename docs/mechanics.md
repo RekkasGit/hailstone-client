@@ -1015,6 +1015,14 @@ hides the book unless it was open before, mode 2 goes on, else the cast window r
 - `can_use_memorized_spell_slot`: gems < 8, then g - 8 < the SPA 326 total. No profile or profile +0x340c: all.
 - The click needs now > gem timer and now > recovery; the tint needs not casting, a valid spell, now >= both and the
   linked timer ready. The focus reuse mod only shortens the overlay's total.
+- Hailstone (option `cast_reply_timeout`, hailstone.ini `game.cast_reply_timeout`, Options > Gameplay "Unlock Gems
+  the Server Never Answers" in Modern or Options > Game in Gamepad, on by default): the client waits for the
+  server's OP_ManaChange until the cast time plus the spell's recovery, at least 1.5 s
+  (`GameConnection::kCastReplyGraceMs`), have passed since OP_CastSpell went out. A song is not timed. Past that the
+  cast and its pending request end, and the gem and recovery locks CastSpell set lift unless the server has replaced
+  them (`GameConnection::expire_cast_reply`, a warning in the log). The cast's own reply, if it still comes within
+  10 s, unlocks the gem it names but ends no later cast and answers no later request. Off: RoF2's wait, until the
+  next zone with every gem locked; the warning is logged either way. See [unknowns.md](unknowns.md).
 - Hailstone: hovering a memorized gem shows a countdown ("Recast in") while its recast overlay is active. Both
   shipped packs and the C++ spell bar read it from the same display timer as the overlay (`hs.UI.spells.GemInfo`'s
   `left` field, in milliseconds), so the global recovery alone shows none.
