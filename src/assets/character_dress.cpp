@@ -401,8 +401,13 @@ std::shared_ptr<const CharacterMesh> CharacterLibrary::dress(const CharacterMode
         apply_npc_tint(model, a, mesh);
         if (a.banner && model.eqg && eqg_) dress_banner(*eqg_, model.code, *a.banner, mesh);
         mesh.glows = model.glows; // an extension's on the model itself; the held items' join them
+        // The body keeps its authored radius. Bound only the attached geometry and points on an ordinary
+        // actor, and the entire dress on a skeleton with no body bounds of its own.
+        const bool bare = bodiless_skeleton(model);
+        const auto first_vertex = bare ? 0 : mesh.vertices.size();
+        const auto first_emitter = bare ? 0 : mesh.emitters.size();
         attach_items(model, a, mesh);
-        if (bodiless_skeleton(model)) mesh.held_reach = dressed_reach(model, mesh);
+        mesh.held_reach = equipment_reach(model, mesh, first_vertex, first_emitter);
         add_character_tangents(model, mesh);
         result = std::make_shared<const CharacterMesh>(std::move(mesh));
         log::debug("dressed {}: {} vertices, {} materials", key, result->vertices.size(), result->materials.size());

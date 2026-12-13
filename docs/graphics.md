@@ -1321,7 +1321,9 @@ and light cubes also draw alpha-tested materials. The water map is unchanged.
 Other casters are culled by their bounding spheres (as boxes) with the same tests.
 
 - **Spawns** (`ActorRenderer::draw_shadow`): each cascade's clip volume, within the shadow reach; for the lights' cubes,
-  the sphere round the model's origin.
+  the sphere round the model's origin. For both scene and shadow culling, held items can extend the body's
+  radius. Dressing bounds the attached vertices and emitter points across the rig's clips, reusing the bone
+  limits for later outfits. Camera-inside tests still use the body's radius alone.
 - **Doors and ground objects** (`ObjectRenderer::draw_shadow`): each cascade's clip volume, the cover map's box.
 - **Spawns in the scene pass** are drawn only when the sphere can reach the frustum. One is posed at all only when it
   can show: in the view, or within the shadow reach while the sun's or a light's shadows can take it
