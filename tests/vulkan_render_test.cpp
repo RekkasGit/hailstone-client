@@ -311,6 +311,8 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
     }
     SUBCASE("World objects blend back to front and reserve matrix space for visible instances") {
         using Object = render::ObjectRenderer;
+        options.dither = false; // Compare the same pixel across frames without the changing output noise.
+        vk.set_scene_options(options, shaders);
         Object renderer(vk, shaders);
         renderer.set_lighting(render::classic_full_bright());
         auto panel = [&](const char* name, std::size_t channel, assets::BlendMode mode) {
