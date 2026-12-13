@@ -67,7 +67,6 @@ public:
         std::uint64_t motion_key = 0;
         PlacementPreview placement_preview = PlacementPreview::None;
         bool transient = false;
-        std::uint32_t emitter_actor = 0;
     };
     // A motion key for item `id` of a kind of thing (`kind` 1..15, the caller's own numbering).
     static constexpr std::uint64_t make_motion_key(std::uint32_t kind, std::uint64_t id) {
@@ -107,6 +106,10 @@ public:
     bool any_in_reach(const glm::vec3& light, float radius) const;
     void draw_point_shadow(const FrameInfo& frame, const glm::vec3& light, float radius, std::uint32_t face);
 
+    bool drawable(int handle) const {
+        const auto index = static_cast<std::size_t>(handle);
+        return index < models_.size() && !models_[index].parts.empty();
+    }
     void set_brightness(float b) { brightness_ = b; }
     // The clock the animated textures run on (the zone renderer's: seconds since the client started), so a
     // campfire's flame (FIRE1_SPRITE, four frames at 200 ms) flickers as the zone's own fires do. Set every frame,

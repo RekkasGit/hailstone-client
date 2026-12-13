@@ -73,6 +73,7 @@ public:
     struct MissileActor {
         std::uint32_t id = 0;
         const assets::CharacterMesh* emitters = nullptr;
+        std::size_t input = 0; // source instance before compaction
     };
     const std::vector<MissileActor>& missile_actors() const { return missile_actors_; }
     bool missile_transform(std::uint32_t id, glm::mat4& world) const;
@@ -276,13 +277,17 @@ private:
     bool floor_changed_ = false; // within update(): floor_generation_ moves at its end
     const Model* placed_model(const std::string& tag);
     std::vector<render::ObjectRenderer::Instance> instances_;
+    struct PendingEmitter {
+        int handle;
+        MissileActor actor;
+    };
+    std::vector<PendingEmitter> pending_missile_emitters_, pending_object_emitters_;
     std::vector<MissileActor> missile_actors_;
     std::unordered_map<std::uint32_t, glm::mat4> missile_transforms_;
     std::vector<MissileActor> object_actors_;
     std::vector<std::pair<std::uint32_t, glm::mat4>> object_transforms_; // by id (update sorts it)
     std::uint32_t next_object_actor_ = kObjectActorBit;
     std::vector<std::uint64_t> dropped_keys_;
-    std::vector<std::uint32_t> dropped_emitters_;
     bool prepared_ = false; // prepare ran this frame (draw clears it)
 };
 

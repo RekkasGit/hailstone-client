@@ -104,6 +104,8 @@ void WorldObjects::set_zone(const assets::Zone* zone, std::shared_ptr<const asse
     // Models read the old zone's archives. The object and shadow pipelines stay valid across zones.
     renderer_->clear_models();
     models_.clear();
+    pending_missile_emitters_.clear();
+    pending_object_emitters_.clear();
     zone_assets_.clear();
     zone_assets_loaded_ = false;
     doors_.clear();
@@ -579,6 +581,7 @@ void WorldObjects::update(const net::GameConnection& conn, const game::Collision
 
     prepared_ = false; // an empty list can skip drawing and leave last frame's flag set
     instances_.clear();
+    pending_object_emitters_.clear();
     object_actors_.clear();
     object_transforms_.clear();
     // Each keyed for its motion under the temporal upscaler (a door swinging, the placement ghost following the cursor).
@@ -665,9 +668,10 @@ void WorldObjects::add_object_emitters(Placed& placed) {
         if (next_object_actor_ == kMissileActorBit - 1) return;
         placed.emitter_actor = ++next_object_actor_;
     }
-    object_actors_.push_back({placed.emitter_actor, placed.model->emitters.get()});
+    const MissileActor actor{placed.emitter_actor, placed.model->emitters.get(), instances_.size() - 1};
+    if (renderer_->drawable(placed.model->gpu)) object_actors_.push_back(actor);
+    else pending_object_emitters_.push_back({placed.model->gpu, actor});
     object_transforms_.emplace_back(placed.emitter_actor, placed.transform);
-    instances_.back().emitter_actor = placed.emitter_actor;
 }
 
 bool WorldObjects::object_transform(std::uint32_t id, glm::mat4& world) const {
@@ -704,6 +708,7 @@ void WorldObjects::set_missiles(const std::vector<game::Missile>& missiles,
     constexpr float kUnit = 2.0f * std::numbers::pi_v<float> / 512.0f;
     missile_actors_.clear();
     missile_transforms_.clear();
+    pending_missile_emitters_.clear();
     for (const game::Missile& m : missiles) {
         if (!m.has_actor || (hidden && hidden(m.serial))) continue;
         const Model* model = model_for(m.packet.model);
@@ -718,9 +723,10 @@ void WorldObjects::set_missiles(const std::vector<game::Missile>& missiles,
                               render::ObjectRenderer::PlacementPreview::None, true});
         if (model->emitters) {
             const std::uint32_t id = kMissileActorBit | m.serial;
-            missile_actors_.push_back({id, model->emitters.get()});
+            const MissileActor actor{id, model->emitters.get(), instances_.size() - 1};
+            if (renderer_->drawable(model->gpu)) missile_actors_.push_back(actor);
+            else pending_missile_emitters_.push_back({model->gpu, actor});
             missile_transforms_[id] = t;
-            instances_.back().emitter_actor = id;
         }
     }
 }
@@ -742,20 +748,23 @@ void WorldObjects::draw(const render::FrameInfo& frame, const glm::mat4& view_pr
 
 void WorldObjects::prepare(const render::FrameInfo& frame, const glm::mat4* view_proj) {
     renderer_->prepare(frame, instances_, view_proj);
+    const auto publish = [&](auto& pending, auto& actors) {
+        for (const auto& p : pending)
+            if (renderer_->drawable(p.handle)) actors.push_back(p.actor);
+        pending.clear();
+    };
+    publish(pending_missile_emitters_, missile_actors_);
+    publish(pending_object_emitters_, object_actors_);
     prepared_ = true;
     // An uploaded model can have thousands of copies. Keep only the emitters of copies that
     // got a matrix, including off-camera casters. The ordinary frame needs no extra pass.
     dropped_keys_.clear();
     if (renderer_->stats().dropped) {
-        dropped_emitters_.clear();
-        for (std::size_t i = 0; i < instances_.size(); ++i) {
-            if (!renderer_->dropped(i)) continue;
-            dropped_keys_.push_back(instances_[i].motion_key);
-            if (instances_[i].emitter_actor) dropped_emitters_.push_back(instances_[i].emitter_actor);
-        }
+        // Input is handled before the next prepare, after update may have reordered the placements.
+        for (std::size_t i = 0; i < instances_.size(); ++i)
+            if (renderer_->dropped(i)) dropped_keys_.push_back(instances_[i].motion_key);
         std::ranges::sort(dropped_keys_);
-        std::ranges::sort(dropped_emitters_);
-        const auto dropped = [&](const MissileActor& a) { return std::ranges::binary_search(dropped_emitters_, a.id); };
+        const auto dropped = [&](const MissileActor& a) { return renderer_->dropped(a.input); };
         std::erase_if(object_actors_, dropped);
         std::erase_if(missile_actors_, dropped);
     }

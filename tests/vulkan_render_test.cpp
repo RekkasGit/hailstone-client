@@ -430,8 +430,8 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         zone.name = "kurn";
         app::WorldObjects world(vk, game, shaders);
         world.set_zone(&zone, nullptr);
-        net::GameConnection offline(game);
-        auto& drops = const_cast<std::vector<game::GroundObject>&>(offline.ground_objects());
+        auto offline = std::make_unique<net::GameConnection>(game);
+        auto& drops = const_cast<std::vector<game::GroundObject>&>(offline->ground_objects());
         for (std::uint32_t i = 1; i <= 8193; ++i) {
             auto& drop = drops.emplace_back();
             drop.type = 1;
@@ -439,7 +439,7 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
             drop.drop_id = i;
         }
         const auto prepare = [&] {
-            world.update(offline, nullptr);
+            world.update(*offline, nullptr);
             REQUIRE(window.poll_events());
             auto frame = vk.begin_frame_commands();
             REQUIRE(frame);
