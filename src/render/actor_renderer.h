@@ -27,6 +27,7 @@
 #include "core/latest_jobs.h"
 #include "game/spawn_animation.h"
 #include "game/world_state.h"
+#include "render/actor_dress_queue.h"
 #include "render/actor_layers.h"
 #include "render/actor_surface.h"
 #include "render/bone_history.h"
@@ -132,8 +133,7 @@ struct ActorRenderStats {
     std::size_t models = 0;   // meshes (models and appearances) uploaded so far
     std::size_t dressed = 0;  // appearances applied this frame
     std::size_t undressed = 0; // in-range spawns still waiting for their model or appearance
-    double dress_ms = 0.0;    // main-thread time applying them (their meshes and textures put up for the GPU), and
-                              // making the default meshes of new models
+    double dress_ms = 0.0;    // main-thread time installing distinct appearances for the GPU
     double upload_ms = 0.0;   // the frame's one upload submission of new meshes and textures (its fence wait)
     std::size_t textures = 0;
     std::size_t missing_textures = 0; // textures that failed to load (drawn untextured)
@@ -605,6 +605,8 @@ private:
         std::optional<MeshPlan> plan;
         ClaimHold held;    // the textures this job claimed: given back if it is dropped before they are installed
         int deferred = 0;  // frames it waited for a texture another job is reading
+        bool applied = false; // the first subscriber already paid for this install
+        std::optional<std::uint64_t> deferred_frame; // a crowd waiting for a texture counts once per frame
     };
     // The worker's job: touches nothing of the renderer's but `claims`, and the library through its locked calls.
     static Dressing dress_off_thread(const assets::CharacterLibrary& library,
@@ -615,11 +617,11 @@ private:
     bool waits_for_claimed(const MeshPlan& plan) const;
     // Asks the worker (started on first use) for a spawn's appearance; supersedes the spawn's request before.
     void request_dress(std::uint32_t id, const std::shared_ptr<const assets::CharacterModel>& model,
-                       const game::Appearance& appearance);
+                       const game::Appearance& appearance, core::JobPriority priority);
     // Stops the worker (waiting for the appearance it is building) and forgets what it finished.
     void stop_dresser();
     std::shared_ptr<TextureClaims> claims_;
-    std::unordered_map<std::uint32_t, Dressing> ready_; // done, waiting for a frame's budget
+    ActorDressQueue<Dressing>::Ready ready_; // done, waiting for a frame's budget
     // The appearances applied so far by model and look: a spawn asking for one again (coming back past the actor
     // clip, a crowd in the same uniform) takes it at once. Holds the model, its key's object.
     struct Looks {
@@ -639,7 +641,7 @@ private:
     const std::shared_ptr<const assets::CharacterMesh>* applied_look(const assets::CharacterModel& model,
                                                                      const game::Appearance& a) const;
     // Stopped (stop_dresser) first thing in the destructor and release_kept. Its jobs hold their own references.
-    std::unique_ptr<core::LatestJobs<std::uint32_t, Dressing>> dresser_;
+    std::unique_ptr<ActorDressQueue<Dressing>> dresser_;
     // The mesh on the GPU; a new one's buffers and textures join `upload`, which the caller submits before the
     // frame's commands use them.
     const GpuModel* gpu_model(const assets::CharacterMesh& mesh, UploadBatch& upload);

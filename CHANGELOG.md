@@ -1,4 +1,5 @@
 # Changelog
+- Crowds sharing an appearance now load it once. New characters and NPCs prepare their first outfit in the background to reduce pauses while exploring.
 
 ## Unreleased
 - Gamepad interface: LB on a memorized spell gem in the spell book puts it on a hot button or a cross hotbar slot, so spells can be cast from the cross hotbar without a mouse.

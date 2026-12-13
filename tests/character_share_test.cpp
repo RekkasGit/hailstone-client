@@ -771,6 +771,51 @@ TEST_CASE("actor model queue: first sightings coalesce, then supply world update
     CHECK_FALSE(queue.lookup(library, tables, 2, 0, true)); // no retained choices in the next zone
 }
 
+TEST_CASE("actor appearance jobs: one preparation serves a crowd across cancellation and the upload wait") {
+    using Queue = render::ActorDressQueue<int>;
+    using core::JobPriority;
+    const auto model = std::make_shared<CharacterModel>();
+    const auto other = std::make_shared<CharacterModel>();
+    game::Appearance look, changed;
+    changed.material[game::kSlotPrimary] = 100;
+    int builds = 0;
+    Queue::Ready ready;
+    Queue queue(ready);
+    const auto submit = [&](std::uint32_t id, const auto& rig, const auto& appearance, int value) {
+        queue.submit(id, rig, appearance, [&, value] { ++builds; return value; }, JobPriority::Normal);
+    };
+    submit(1, model, look, 1);
+    for (std::uint32_t i = 2; i <= 240; ++i) submit(i, model, look, 2);
+    CHECK(queue.prioritize_pending(240, JobPriority::Highest));
+    queue.cancel(1); // first requester despawned, the others still want it
+    submit(2, model, changed, 3);
+    submit(3, other, look, 4);
+    queue.wait_idle();
+    queue.poll();
+    CHECK(builds == 3);
+    REQUIRE(ready.size() == 239);
+    CHECK(*ready.at(2) == 3);
+    CHECK(*ready.at(3) == 4);
+    CHECK(*ready.at(4) == 1);
+    CHECK(ready.at(4) == ready.at(240));
+    submit(1, model, look, 5); // replacement while the completed plan still waits for budget
+    CHECK(ready.at(1) == ready.at(4));
+    queue.cancel(4);
+    CHECK_FALSE(ready.contains(4));
+    submit(3, model, look, 6); // replace a completed, different model
+    CHECK(ready.at(3) == ready.at(1));
+    queue.wait_idle();
+    CHECK(builds == 3);
+    for (std::uint32_t i = 1; i <= 240; ++i) queue.cancel(i);
+    CHECK(ready.empty());
+    submit(1, model, look, 7);
+    queue.cancel(1);
+    queue.wait_idle();
+    queue.poll();
+    CHECK(ready.empty());
+    CHECK_FALSE(queue.prioritize_pending(1, JobPriority::Normal));
+}
+
 TEST_CASE("actor models: player and target first, then in-range actors, keeping hidden geometry requests") {
     using core::JobPriority;
     auto world = std::make_unique<game::WorldState>();

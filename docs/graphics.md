@@ -1184,14 +1184,19 @@ As the classic client, the loading screen stays until what it shows is built. Th
 are built before the zone-in ends (`load_zone`); some things only as the world is first drawn:
 
 - spawns' appearances, built on a worker thread and put up a few milliseconds' worth a frame
-  (`ActorRenderer::kBuildBudgetMs`), drawn undressed until then;
+  (`ActorRenderer::kBuildBudgetMs`). A new visible spawn can use the placeholder box until its first appearance
+  is installed. A change keeps the previous mesh while the replacement loads. Even a failed appearance's
+  default body is prepared off the frame thread and shares the same installation budget;
 - the light shadow cubes, one a frame;
 - the UI pack's in-game windows, and the zone-in's data (buffs, stats, chat).
 
 The model worker prioritizes the player and target, then spawns within the actor clip that are not hidden. An
 existing request moves up when it becomes important, even if a different spawn asked for the same model. Hidden
 and distant actors still get models for geometry queries. After eight priority jobs the oldest queued request
-gets a turn. The appearance worker also prioritizes the player and target.
+gets a turn. The appearance worker and installation budget prioritize the player and target, then actors
+in the view or within reach of the sun's or point lights' shadows. The last view guides priority only.
+Spawns with the same model and effective look share one pending job and one installation, even when joining
+after preparation. An appearance change or despawn cancels only that spawn's interest.
 
 A replacement spawn with a reused id starts with fresh animation, appearance and motion history. A death on the
 same spawn still plays the fall even if its model changes.
