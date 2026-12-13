@@ -108,6 +108,7 @@ void WorldObjects::set_zone(const assets::Zone* zone, std::shared_ptr<const asse
     zone_assets_loaded_ = false;
     doors_.clear();
     objects_.clear();
+    dropped_keys_.clear();
     loose_coins_.clear();
     named_scene_.clear();
     placed_.clear();
@@ -656,6 +657,7 @@ std::function<bool(const glm::vec3&)> WorldObjects::flora_cover(glm::vec2 lo, gl
 }
 
 void WorldObjects::add_object_emitters(Placed& placed) {
+    placed.motion_key = instances_.back().motion_key;
     if (!placed.model || !placed.model->emitters) return;
     if (!placed.emitter_actor) {
         // Keep identities distinct from spawns and missiles. Exhausting this process's object namespace omits an
@@ -665,6 +667,7 @@ void WorldObjects::add_object_emitters(Placed& placed) {
     }
     object_actors_.push_back({placed.emitter_actor, placed.model->emitters.get()});
     object_transforms_.emplace_back(placed.emitter_actor, placed.transform);
+    instances_.back().emitter_actor = placed.emitter_actor;
 }
 
 bool WorldObjects::object_transform(std::uint32_t id, glm::mat4& world) const {
@@ -717,6 +720,7 @@ void WorldObjects::set_missiles(const std::vector<game::Missile>& missiles,
             const std::uint32_t id = kMissileActorBit | m.serial;
             missile_actors_.push_back({id, model->emitters.get()});
             missile_transforms_[id] = t;
+            instances_.back().emitter_actor = id;
         }
     }
 }
@@ -739,6 +743,22 @@ void WorldObjects::draw(const render::FrameInfo& frame, const glm::mat4& view_pr
 void WorldObjects::prepare(const render::FrameInfo& frame, const glm::mat4* view_proj) {
     renderer_->prepare(frame, instances_, view_proj);
     prepared_ = true;
+    // An uploaded model can have thousands of copies. Keep only the emitters of copies that
+    // got a matrix, including off-camera casters. The ordinary frame needs no extra pass.
+    dropped_keys_.clear();
+    if (renderer_->stats().dropped) {
+        dropped_emitters_.clear();
+        for (std::size_t i = 0; i < instances_.size(); ++i) {
+            if (!renderer_->dropped(i)) continue;
+            dropped_keys_.push_back(instances_[i].motion_key);
+            if (instances_[i].emitter_actor) dropped_emitters_.push_back(instances_[i].emitter_actor);
+        }
+        std::ranges::sort(dropped_keys_);
+        std::ranges::sort(dropped_emitters_);
+        const auto dropped = [&](const MissileActor& a) { return std::ranges::binary_search(dropped_emitters_, a.id); };
+        std::erase_if(object_actors_, dropped);
+        std::erase_if(missile_actors_, dropped);
+    }
 }
 
 void WorldObjects::draw_shadow(const render::FrameInfo& frame, std::uint32_t cascade) {
@@ -873,6 +893,7 @@ void WorldObjects::pick_actors(std::vector<game::PickActor>& actors, std::vector
         // docs/mechanics.md "The four passes"); here only for a door or ground object with no solid triangle
         // (docs/unknowns.md).
         const bool is_door = source == PickSource::Door;
+        if (include_passable && std::ranges::binary_search(dropped_keys_, p.motion_key)) return;
         const bool allow_proxy = include_passable && picks_passable(source);
         const auto triangles = p.model->shape.pick_triangles(allow_proxy);
         if (triangles.empty()) return;
@@ -926,7 +947,7 @@ std::optional<std::uint8_t> WorldObjects::nearest_door(const glm::vec3& at, floa
         glm::vec3 c = p.transform * glm::vec4(p.model->door_center.value_or(glm::vec3(0.0f)), 1.0f);
         glm::vec2 to = glm::vec2(c) - glm::vec2(at);
         float d = glm::length(to);
-        if (d > best_d) continue;
+        if (d > best_d || std::ranges::binary_search(dropped_keys_, p.motion_key)) continue;
         if (d > 1e-3f && glm::dot(to / d, facing) < 0.5f) continue;
         best = id;
         best_d = d;

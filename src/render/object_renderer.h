@@ -67,6 +67,7 @@ public:
         std::uint64_t motion_key = 0;
         PlacementPreview placement_preview = PlacementPreview::None;
         bool transient = false;
+        std::uint32_t emitter_actor = 0;
     };
     // A motion key for item `id` of a kind of thing (`kind` 1..15, the caller's own numbering).
     static constexpr std::uint64_t make_motion_key(std::uint32_t kind, std::uint64_t id) {
@@ -115,6 +116,10 @@ public:
     void set_lighting(const SceneLighting& l) { lighting_ = l; }
     std::size_t model_count() const { return models_.size(); }
     const ObjectRenderStats& stats() const { return stats_; }
+    // Original input index, before compaction into the matrix buffer. Valid until the next prepare.
+    bool dropped(std::size_t input) const {
+        return input < instance_ranks_.size() && instance_ranks_[input] == kDropped;
+    }
     // Leaves the flame meshes out of the scene (the modern lighting draws its own: render/fire_renderer.h); they
     // never cast shadows.
     void set_hide_flames(bool hide) { hide_flames_ = hide; }
@@ -210,6 +215,7 @@ private:
     VkPipeline shadow_pipeline_ = VK_NULL_HANDLE;       // draw_shadow (object_shadow.*)
     VkPipeline point_shadow_pipeline_ = VK_NULL_HANDLE; // draw_point_shadow (object_point_shadow.*)
     ObjectRenderStats stats_;
+    static constexpr std::uint8_t kDropped = 255;
     std::vector<std::uint8_t> instance_ranks_; // only needed over kMaxInstances
     std::vector<Visible> visible_, blended_;
     std::vector<Prepared> prepared_;

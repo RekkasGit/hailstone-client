@@ -236,6 +236,7 @@ void ObjectRenderer::clear_models() {
     model_uploads_.discard();
     visible_.clear();
     blended_.clear();
+    instance_ranks_.clear();
     stats_ = {};
     prepared_.clear(); // points into models_
     transforms_now_.clear();
@@ -529,9 +530,9 @@ void ObjectRenderer::prepare(const FrameInfo& frame, std::span<const Instance> i
     enum Rank : std::uint8_t { Interactive, InView, Caster, Other, Unloaded };
     std::array<std::size_t, Unloaded> keep{};
     const bool crowded = instances.size() > kMaxInstances;
+    instance_ranks_.clear();
     if (crowded) {
         const auto frustum = view_proj ? frustum_from(*view_proj) : Frustum{};
-        instance_ranks_.clear();
         for (const Instance& instance : instances) {
             Rank rank = Unloaded;
             if (const auto* g = model_for(instance)) {
@@ -564,7 +565,11 @@ void ObjectRenderer::prepare(const FrameInfo& frame, std::span<const Instance> i
     for (std::size_t i = 0; i < instances.size(); ++i) {
         if (crowded) {
             const auto rank = instance_ranks_[i];
-            if (rank == Unloaded || keep[rank] == 0) continue;
+            if (rank == Unloaded) continue;
+            if (keep[rank] == 0) {
+                instance_ranks_[i] = kDropped;
+                continue;
+            }
             --keep[rank];
         }
         const auto& instance = instances[i];

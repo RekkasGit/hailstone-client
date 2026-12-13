@@ -214,6 +214,7 @@ private:
         float scale = 1.0f;
         glm::vec3 center{0.0f};       // world
         float bound = 0.0f;           // world bounding radius
+        std::uint64_t motion_key = 0; // matches the last prepared list even if update changed its order
         std::uint32_t pick_mask = 2;  // the actor's collision restriction mask
         std::uint32_t seen = 0;       // the update that last found it in the connection's lists
         bool inverted = false;        // `inverse` is transform's (computed again only when the transform changes)
@@ -280,6 +281,8 @@ private:
     std::vector<MissileActor> object_actors_;
     std::vector<std::pair<std::uint32_t, glm::mat4>> object_transforms_; // by id (update sorts it)
     std::uint32_t next_object_actor_ = kObjectActorBit;
+    std::vector<std::uint64_t> dropped_keys_;
+    std::vector<std::uint32_t> dropped_emitters_;
     bool prepared_ = false; // prepare ran this frame (draw clears it)
 };
 

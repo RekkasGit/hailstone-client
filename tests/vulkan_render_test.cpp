@@ -19,6 +19,7 @@
 #include "core/png_write.h"
 #include "core/worker_pool.h"
 #include "game/view_distance.h"
+#include "net/game_connection.h"
 #include "platform/paths.h"
 #include "platform/window.h"
 #include "render/sky_renderer.h"
@@ -392,6 +393,11 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         prepare(many);
         CHECK(renderer.stats().prepared == 8192);
         CHECK(renderer.stats().dropped == 2);
+        CHECK(renderer.dropped(8190));
+        CHECK(renderer.dropped(8191));
+        CHECK_FALSE(renderer.dropped(8192)); // unloaded
+        CHECK_FALSE(renderer.dropped(8193)); // off-camera caster
+        CHECK_FALSE(renderer.dropped(8194));
         CHECK(renderer.stats().dropped_visible == 0);
         CHECK(renderer.any_in_reach(glm::vec3(0), 1.0f));
         CHECK(renderer.any_in_reach({100, 0, 0}, 1.0f)); // off-camera caster ahead of glass
@@ -401,6 +407,8 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         many.push_back(solid);
         prepare(many);
         CHECK(renderer.stats().dropped_visible == 1);
+        CHECK(renderer.dropped(8191));
+        CHECK_FALSE(renderer.dropped(8192));
         CHECK(renderer.any_in_reach(glm::vec3(0), 1.0f));
         many[8191].model = solid.model;
         many.back() = red;
@@ -410,6 +418,51 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         prepare({});
         CHECK(renderer.stats().prepared == 0);
         CHECK(renderer.stats().dropped == 0);
+        CHECK_FALSE(renderer.dropped(8191));
+        REQUIRE(vk.wait_idle());
+    }
+    SUBCASE("An instance over the matrix limit loses its click target and emitter until it returns") {
+        const auto* dir = std::getenv("EQ_GAME_DIR");
+        if (!dir || !*dir) return;
+        GameDir game(dir);
+        if (!game.find("tradeskill_objects.eqg") || !game.find("Resources/OnDemandResources.txt")) return;
+        assets::Zone zone;
+        zone.name = "kurn";
+        app::WorldObjects world(vk, game, shaders);
+        world.set_zone(&zone, nullptr);
+        net::GameConnection offline(game);
+        auto& drops = const_cast<std::vector<game::GroundObject>&>(offline.ground_objects());
+        for (std::uint32_t i = 1; i <= 8193; ++i) {
+            auto& drop = drops.emplace_back();
+            drop.type = 1;
+            drop.name = "IT10804";
+            drop.drop_id = i;
+        }
+        const auto prepare = [&] {
+            world.update(offline, nullptr);
+            REQUIRE(window.poll_events());
+            auto frame = vk.begin_frame_commands();
+            REQUIRE(frame);
+            world.prepare(*frame);
+            vk.begin_scene(*frame, glm::vec4(0.0f));
+            REQUIRE(vk.end_frame(*frame).submitted);
+        };
+        const auto picks = [&](bool mouse) {
+            std::vector<game::PickActor> actors;
+            std::vector<app::WorldObjects::PickRef> refs;
+            world.pick_actors(actors, refs, mouse);
+            return refs.size();
+        };
+        prepare();
+        REQUIRE(world.renderer()->stats().dropped == 1);
+        CHECK(picks(true) == 8192);
+        CHECK(picks(false) == 8193);
+        CHECK(world.object_actors().size() == 8192);
+        drops.pop_back();
+        prepare();
+        CHECK(world.renderer()->stats().dropped == 0);
+        CHECK(picks(true) == 8192);
+        CHECK(world.object_actors().size() == 8192);
         REQUIRE(vk.wait_idle());
     }
     SUBCASE("Skies reuse cloud noise and compatible pipelines, recovering from partial construction") {
