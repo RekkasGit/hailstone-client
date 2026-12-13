@@ -297,13 +297,13 @@ TEST_CASE("point shadows: overlapping bursts keep separate light but share one c
 TEST_CASE("point shadows: disabled indoor lamps retire only static slots") {
     PointShadows shadows(8);
     const std::vector lamps{light_at({10, 0, 0}, 60)};
-    const auto builds = shadows.update(lamps, {}, 0.25f, daylight(12, false, 0, 0, 1, 1));
+    const auto builds = shadows.update(lamps, {}, 0.25f, render::daylight(12, false, 0, 0, 1, 1));
     REQUIRE(builds.size() == 1);
     shadows.mark_built(builds.front());
     DynamicShadowLights moving;
     moving.spells.push_back(source_at({50, 0, 0}, 70));
     shadows.set_dynamic(moving, {});
-    const auto dark = daylight(12, false, 0, 0, 1, 0);
+    const auto dark = render::daylight(12, false, 0, 0, 1, 0);
     CHECK(shadows.update(lamps, {}, 0.25f, dark).empty());
     CHECK(shadows.caster_reach(lamps).count == 1);
     SceneLighting lighting;
@@ -311,7 +311,7 @@ TEST_CASE("point shadows: disabled indoor lamps retire only static slots") {
     CHECK(lighting.point_shadow_params.x == 1.0f);
     CHECK(lighting.point_shadow_light[0].x == 50.0f);
     // In daylight the baked term can remain visible even at 0% lamp strength.
-    CHECK(shadows.update(lamps, {}, 0.25f, daylight(12, true, 0, 0, 1, 0)).size() == 1);
+    CHECK(shadows.update(lamps, {}, 0.25f, render::daylight(12, true, 0, 0, 1, 0)).size() == 1);
 }
 
 TEST_CASE("point shadows: few slots all go to the zone's lights") {
