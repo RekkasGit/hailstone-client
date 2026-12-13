@@ -1,3 +1,4 @@
+- Fixed item previews sometimes showing the previous item's shape after switching items or reopening the window.
 # Changelog
 
 ## Unreleased
