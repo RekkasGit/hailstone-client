@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -234,6 +235,8 @@ void ObjectRenderer::clear_models() {
     pending_bytes_ = 0;
     model_uploads_.discard();
     visible_.clear();
+    blended_.clear();
+    stats_ = {};
     prepared_.clear(); // points into models_
     transforms_now_.clear();
     transforms_before_.clear();
@@ -491,7 +494,10 @@ void ObjectRenderer::upload_model(PendingModel& job) {
         std::stable_sort(parts.begin(), parts.end(), [](const Part& a, const Part& b) { return a.pass < b.pass; });
         g.vertices = upload.buffer(std::as_bytes(std::span(job.vertices)), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
         g.indices = upload.buffer(std::as_bytes(std::span(mesh.indices)), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
-        g.casts = std::any_of(parts.begin(), parts.end(), [](const Part& p) { return p.pass == Pass::Opaque; });
+        g.casts = std::any_of(parts.begin(), parts.end(), [](const Part& p) {
+            return p.pass == Pass::Opaque && !p.flame;
+        });
+        g.blends = std::any_of(parts.begin(), parts.end(), [](const Part& p) { return p.pass == Pass::Blended; });
         g.parts = std::move(parts);
     }
     // All models needed this frame share a submission. Bound staging on a large zone load.
@@ -500,11 +506,11 @@ void ObjectRenderer::upload_model(PendingModel& job) {
 
 void ObjectRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                           const game::ViewDistance& view, std::span<const Instance> instances) {
-    prepare(frame, instances);
+    prepare(frame, instances, &view_proj);
     draw_prepared(frame, view_proj, camera_pos, view);
 }
 
-void ObjectRenderer::prepare(const FrameInfo& frame, std::span<const Instance> instances) {
+void ObjectRenderer::prepare(const FrameInfo& frame, std::span<const Instance> instances, const glm::mat4* view_proj) {
     visible_.clear();
     prepared_.clear();
     if (vk_.device_lost()) throw DeviceLost("prepare object models");
@@ -512,7 +518,42 @@ void ObjectRenderer::prepare(const FrameInfo& frame, std::span<const Instance> i
     submit_models();
     rebuild_descriptors(frame.frame_slot);
     auto* mats = static_cast<glm::mat4*>(instances_mapped_[frame.frame_slot]);
-    std::size_t count = std::min<std::size_t>(instances.size(), kMaxInstances);
+    stats_ = {};
+    const auto model_for = [&](const Instance& instance) -> const GpuModel* {
+        const auto index = static_cast<std::size_t>(instance.model);
+        if (index >= models_.size() || models_[index].parts.empty()) return nullptr;
+        return &models_[index];
+    };
+    // Only pay for the extra bounds pass under pressure. Count by priority first, then spend each
+    // class's share in input order so opaque and additive draws keep their order across the limit.
+    enum Rank : std::uint8_t { Interactive, InView, Caster, Other, Unloaded };
+    std::array<std::size_t, Unloaded> keep{};
+    const bool crowded = instances.size() > kMaxInstances;
+    if (crowded) {
+        const auto frustum = view_proj ? frustum_from(*view_proj) : Frustum{};
+        instance_ranks_.clear();
+        for (const Instance& instance : instances) {
+            Rank rank = Unloaded;
+            if (const auto* g = model_for(instance)) {
+                const auto bounds = transform_sphere(instance.transform, g->bounds);
+                const bool preview = instance.placement_preview != PlacementPreview::None;
+                if (!view_proj || box_in_frustum(frustum, sphere_box(bounds.center, bounds.radius)))
+                    rank = preview || instance.transient ? Interactive : InView;
+                else
+                    rank = g->casts && !preview ? Caster : Other;
+                ++keep[rank];
+            }
+            instance_ranks_.push_back(rank);
+        }
+        std::size_t left = kMaxInstances;
+        for (std::size_t rank = 0; rank < keep.size(); ++rank) {
+            const auto take = std::min(left, keep[rank]);
+            stats_.dropped += keep[rank] - take;
+            if (rank <= InView) stats_.dropped_visible += keep[rank] - take;
+            left -= take;
+            keep[rank] = take;
+        }
+    }
     // The temporal upscaler's motion: a new frame makes this frame's transforms the last frame's.
     const bool motion = vk_.scene_motion();
     if (motion && frame_transforms_ != vk_.frames_begun()) {
@@ -520,23 +561,30 @@ void ObjectRenderer::prepare(const FrameInfo& frame, std::span<const Instance> i
         std::swap(transforms_now_, transforms_before_);
         transforms_now_.clear();
     }
-    for (std::size_t i = 0; i < count; ++i) {
-        mats[i] = instances[i].transform;
-        if (motion) {
-            glm::mat4 before = instances[i].transform;
-            if (const std::uint64_t key = instances[i].motion_key) {
-                if (auto it = transforms_before_.find(key); it != transforms_before_.end()) before = it->second;
-                transforms_now_[key] = instances[i].transform;
-            }
-            mats[kMaxInstances + i] = before;
+    for (std::size_t i = 0; i < instances.size(); ++i) {
+        if (crowded) {
+            const auto rank = instance_ranks_[i];
+            if (rank == Unloaded || keep[rank] == 0) continue;
+            --keep[rank];
         }
-        int m = instances[i].model;
-        if (m < 0 || static_cast<std::size_t>(m) >= models_.size()) continue;
-        const GpuModel& g = models_[static_cast<std::size_t>(m)];
-        if (g.parts.empty()) continue;
-        prepared_.push_back({&g, static_cast<std::uint32_t>(i), transform_sphere(instances[i].transform, g.bounds),
-                             instances[i].transform, instances[i].placement_preview});
+        const auto& instance = instances[i];
+        const auto* gpu = model_for(instance);
+        if (!gpu) continue;
+        const auto slot = static_cast<std::uint32_t>(prepared_.size());
+        mats[slot] = instance.transform;
+        if (motion) {
+            glm::mat4 before = instance.transform;
+            if (const std::uint64_t key = instance.motion_key) {
+                if (auto it = transforms_before_.find(key); it != transforms_before_.end()) before = it->second;
+                transforms_now_[key] = instance.transform;
+            }
+            mats[kMaxInstances + slot] = before;
+        }
+        prepared_.push_back({gpu, slot, transform_sphere(instance.transform, gpu->bounds), instance.transform,
+                             instance.placement_preview, instance.motion_key});
     }
+    const std::size_t count = prepared_.size();
+    stats_.prepared = count;
     // VMA may place the buffer in host-visible memory that is not coherent; a no-op where it is.
     if (count) {
         const auto allocation = instances_[frame.frame_slot].allocation;
@@ -553,9 +601,26 @@ void ObjectRenderer::draw_prepared(const FrameInfo& frame, const glm::mat4& view
     // Leave prepared_ intact. Off-camera objects can still cast a visible shadow.
     const Frustum view_frustum = frustum_from(view_proj);
     visible_.clear();
-    for (const auto& p : prepared_)
-        if (box_in_frustum(view_frustum, sphere_box(p.bounds.center, p.bounds.radius))) visible_.push_back(&p);
+    blended_.clear();
+    for (const auto& p : prepared_) {
+        if (!box_in_frustum(view_frustum, sphere_box(p.bounds.center, p.bounds.radius))) continue;
+        visible_.push_back({&p, 0.0f});
+        if (phase != ObjectPhase::Opaque && p.gpu->blends) {
+            // Reversed Z: the smaller projected depth is farther away. A sphere overlapping the eye
+            // can have its centre behind it, in which case draw it at the near end.
+            const glm::vec4 clip = view_proj * glm::vec4(p.bounds.center, 1.0f);
+            const float depth = clip.w > 0.0f ? clip.z / clip.w : 1.0f;
+            blended_.push_back({&p, std::isfinite(depth) ? depth : 1.0f});
+        }
+    }
     if (visible_.empty()) return;
+    // Stable identities settle equal depths even when a container changes iteration order.
+    std::sort(blended_.begin(), blended_.end(), [](const Visible& a, const Visible& b) {
+        if (a.depth != b.depth) return a.depth < b.depth;
+        if (a.prepared->motion_key != b.prepared->motion_key)
+            return a.prepared->motion_key < b.prepared->motion_key;
+        return a.prepared->instance < b.prepared->instance;
+    });
     if (phase != ObjectPhase::Translucent) lighting_buffers_->write(frame.frame_slot, &lighting_, sizeof(lighting_));
     VkCommandBuffer cmd = frame.cmd;
     PushConstants pc{};
@@ -567,8 +632,9 @@ void ObjectRenderer::draw_prepared(const FrameInfo& frame, const glm::mat4& view
     for (int pass = 0; pass < 3; ++pass) {
         if (!object_pass_in_phase(pass, phase)) continue;
         bool bound = false;
-        for (const Prepared* instance : visible_) {
-            const Prepared& p = *instance;
+        const auto& order = pass == static_cast<int>(Pass::Blended) ? blended_ : visible_;
+        for (const auto& instance : order) {
+            const Prepared& p = *instance.prepared;
             const GpuModel& g = *p.gpu;
             bool buffers = false;
             for (const auto& part : g.parts) {

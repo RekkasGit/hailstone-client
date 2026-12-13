@@ -7,6 +7,7 @@
 #include <memory>
 #include <span>
 #include <utility>
+#include <vector>
 
 #include <imgui.h>
 
@@ -307,6 +308,107 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
             CHECK_FALSE(objects->renderer()->any_in_reach(glm::vec3(0.0f), 5.0f));
             REQUIRE_FALSE(vk.device_lost());
         }
+    }
+    SUBCASE("World objects blend back to front and reserve matrix space for visible instances") {
+        using Object = render::ObjectRenderer;
+        Object renderer(vk, shaders);
+        renderer.set_lighting(render::classic_full_bright());
+        auto panel = [&](const char* name, std::size_t channel, assets::BlendMode mode) {
+            assets::Mesh mesh;
+            mesh.vertices = {{{-0.5f, -0.5f, 0}}, {{0.5f, -0.5f, 0}}, {{0.5f, 0.5f, 0}}, {{-0.5f, 0.5f, 0}}};
+            mesh.indices = {0, 1, 2, 0, 2, 3};
+            mesh.parts.push_back({0, 6, 0});
+            auto& material = mesh.materials.emplace_back();
+            material.frames = {name};
+            material.two_sided = true;
+            material.blend = mode;
+            return renderer.add_model(std::move(mesh), [channel](std::string_view) {
+                std::array<std::byte, 4> pixel{};
+                pixel[channel] = pixel[3] = std::byte{255};
+                const auto png = encode_png_rgba(pixel, 1, 1);
+                const auto bytes = std::as_bytes(std::span(png));
+                return std::vector<std::byte>(bytes.begin(), bytes.end());
+            });
+        };
+        Object::Instance red{panel("red.png", 0, assets::BlendMode::Transparent50)};
+        Object::Instance blue{panel("blue.png", 2, assets::BlendMode::Transparent50)};
+        Object::Instance solid{panel("green.png", 1, assets::BlendMode::Opaque)};
+        red.motion_key = Object::make_motion_key(2, 1);
+        blue.motion_key = Object::make_motion_key(2, 2);
+        red.transform[3].z = 0.75f;
+        blue.transform[3].z = 0.25f;
+        const glm::mat4 vp(1.0f);
+        const auto capture = [&](std::array<Object::Instance, 2> instances, const glm::mat4& projection) {
+            REQUIRE(window.poll_events());
+            auto frame = vk.begin_frame_commands();
+            REQUIRE(frame);
+            renderer.prepare(*frame, instances, &projection);
+            vk.begin_scene(*frame, glm::vec4(0, 0, 0, 1));
+            const glm::vec3 eye(0, 0, 2);
+            game::ViewDistance view;
+            view.fog_start = 100.0f;
+            view.fog_end = 500.0f;
+            renderer.draw_prepared(*frame, projection, eye, view, render::ObjectPhase::Opaque);
+            vk.begin_translucent(*frame, false);
+            renderer.draw_prepared(*frame, projection, eye, view, render::ObjectPhase::Translucent);
+            std::array<unsigned, 2> rb{};
+            REQUIRE(vk.request_frame([&](std::vector<std::byte> pixels, std::uint32_t w, std::uint32_t h) {
+                const auto centre = (std::size_t{h / 2} * w + w / 2) * 4;
+                REQUIRE(pixels.size() > centre + 2);
+                rb = {std::to_integer<unsigned>(pixels[centre]), std::to_integer<unsigned>(pixels[centre + 2])};
+            }));
+            REQUIRE(vk.end_frame(*frame).submitted);
+            return rb;
+        };
+        const auto front = capture({red, blue}, vp);
+        CHECK(front[0] > front[1]);
+        CHECK(front[1] > 0);
+        CHECK(capture({blue, red}, vp) == front);
+        auto opposite = vp;
+        opposite[2][2] = -1;
+        opposite[3][2] = 1;
+        const auto back = capture({red, blue}, opposite);
+        CHECK(back[1] > back[0]);
+        red.transform[3].z = blue.transform[3].z;
+        const auto tied = capture({red, blue}, vp);
+        CHECK(capture({blue, red}, vp) == tied);
+
+        const auto prepare = [&](const std::vector<Object::Instance>& instances) {
+            REQUIRE(window.poll_events());
+            auto frame = vk.begin_frame_commands();
+            REQUIRE(frame);
+            renderer.prepare(*frame, instances, &vp);
+            vk.begin_scene(*frame, glm::vec4(0.0f));
+            REQUIRE(vk.end_frame(*frame).submitted);
+        };
+        std::vector<Object::Instance> many(8192, blue);
+        for (auto& item : many) item.transform[3].x = 500.0f;
+        many.push_back({}); // Unavailable handles take no slot.
+        many.push_back(solid);
+        many.back().transform[3].x = 100.0f;
+        many.push_back(solid);
+        prepare(many);
+        CHECK(renderer.stats().prepared == 8192);
+        CHECK(renderer.stats().dropped == 2);
+        CHECK(renderer.stats().dropped_visible == 0);
+        CHECK(renderer.any_in_reach(glm::vec3(0), 1.0f));
+        CHECK(renderer.any_in_reach({100, 0, 0}, 1.0f)); // off-camera caster ahead of glass
+
+        many.assign(8192, blue);
+        solid.transient = true;
+        many.push_back(solid);
+        prepare(many);
+        CHECK(renderer.stats().dropped_visible == 1);
+        CHECK(renderer.any_in_reach(glm::vec3(0), 1.0f));
+        many[8191].model = solid.model;
+        many.back() = red;
+        many.back().placement_preview = Object::PlacementPreview::Allowed;
+        prepare(many);
+        CHECK_FALSE(renderer.any_in_reach(glm::vec3(0), 1.0f)); // preview displaced the last ordinary object
+        prepare({});
+        CHECK(renderer.stats().prepared == 0);
+        CHECK(renderer.stats().dropped == 0);
+        REQUIRE(vk.wait_idle());
     }
     SUBCASE("Skies reuse cloud noise and compatible pipelines, recovering from partial construction") {
         assets::Sky sky;
