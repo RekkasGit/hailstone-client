@@ -415,6 +415,8 @@ void ObjectRenderer::advance_models(std::span<const Instance> instances, const g
         auto next = std::max_element(waiting_.begin(), waiting_.end(), [&](const auto& a, const auto& b) {
             return priority_[a->index] < priority_[b->index];
         });
+        // Check the budget before dispatch. A stream reads no files in start_model, so its input size
+        // cannot grow there and the synchronous API's backpressure loop is never needed.
         if (!pending_models_.empty() && pending_bytes_ + (*next)->bytes > 16u * 1024 * 1024) break;
         auto job = std::move(*next);
         waiting_.erase(next);
@@ -473,8 +475,7 @@ void ObjectRenderer::start_model(std::unique_ptr<PendingModel> job, const FileRe
                 }
             }
         }
-        if (!job->reader)
-            while (!pending_models_.empty() && pending_bytes_ + job->bytes > budget) upload_next_model();
+        while (!pending_models_.empty() && pending_bytes_ + job->bytes > budget) upload_next_model();
         pending_models_.emplace_back();
         run_build(*job);
     } catch (...) {
