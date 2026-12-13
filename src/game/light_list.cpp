@@ -79,16 +79,28 @@ std::optional<LightSource> scaled_carried_light(const LightSource& light, float 
 }
 
 std::uint8_t carried_light_value(const Inventory& inventory) {
-    std::uint8_t best = 0;
-    for (std::int16_t s = 0; s <= net::kSlotGeneral10; ++s)
-        if (const net::Item* it = inventory.at(net::ItemSlot::possessions(s))) best = std::max(best, it->light);
-    return best;
+    // EQEmu InventoryProfile::FindBrightestLightType and lightsource::TypeToLevel. IDs select a
+    // colour. Equal levels leave the earlier equipped item in place, including a tie with a pack.
+    constexpr auto level = [](std::uint8_t type) {
+        constexpr int levels[] = {0, 1, 2, 3, 6, 7, 8, 9, 10, 3, 7, 9, 4, 5, 4, 5};
+        return type < std::size(levels) ? levels[type] : 0;
+    };
+    std::uint8_t worn = 0;
+    for (std::int16_t slot = 0; slot <= net::kSlotPowerSource; ++slot) {
+        const auto* item = inventory.at(net::ItemSlot::possessions(slot));
+        if (item && level(item->light) > level(worn)) worn = item->light;
+    }
+    // The server compares only the last eligible general slot with the worn winner.
+    std::uint8_t general = 0;
+    for (std::int16_t slot = net::kSlotGeneral1; slot <= net::kSlotGeneral10; ++slot) {
+        const auto* item = inventory.at(net::ItemSlot::possessions(slot));
+        if (item && item->item_class == 0 && item->light >= 9 && item->light <= 13) general = item->light;
+    }
+    return level(general) > level(worn) ? general : worn;
 }
 
 std::optional<LightSource> carried_light(std::uint8_t light_value, const glm::vec3& position) {
-    // EQ's light values, dimmest to brightest: 1 candle, 2 torch, 3 tiny glowing skull, 4 small lantern, 5 stein of
-    // moggok, 6 large lantern, 7 flameless lantern, 8 globe of stars, 9 light globe, 10 lightstone, 11 greater
-    // lightstone, 12 fire beetle eye, 13 coldlight, 14/15 the brightest.
+    // Modern colours and radii by type, independent of the equipment selection levels above.
     struct Look {
         glm::vec3 color;
         float radius;
@@ -117,6 +129,12 @@ std::optional<LightSource> carried_light(std::uint8_t light_value, const glm::ve
 
 std::uint8_t carrier_light_value(const Spawn& spawn, std::uint32_t player_id, const Inventory& inventory) {
     return spawn.id == player_id ? carried_light_value(inventory) : spawn.light_type;
+}
+
+std::optional<LightSource> player_carried_light(const Spawn& player, const Inventory& inventory,
+                                                const glm::vec3& controlled_position, bool driving_eye) {
+    const auto& body = driving_eye ? player.position : controlled_position;
+    return carried_light(carried_light_value(inventory), body + glm::vec3(0.0f, 0.0f, 4.0f));
 }
 
 std::optional<LightSource> spawn_carried_light(const Spawn& spawn) {

@@ -43,8 +43,7 @@ std::vector<LightSource> select_lights(std::span<const assets::PointLight> zone_
                                        std::span<const LightSource> dynamic, const glm::vec3& center, float range,
                                        std::size_t max);
 
-// The brightest light value (the item record's "light", 1 candle .. 15) among the items the player wears or carries
-// in the general slots; 0 none.
+// The player's inventory light type after EQEmu's slot eligibility and light level comparison. Zero means unlit.
 std::uint8_t carried_light_value(const Inventory& inventory);
 
 // The light a carried light source gives off at `position` (a torch's warm orange, a lightstone's white ...); nullopt
@@ -56,6 +55,10 @@ std::optional<LightSource> carried_light(std::uint8_t light_value, const glm::ve
 // bots and mercenaries, so the record would not follow the player's equipment. Every other spawn uses its record's
 // light, changed by SpawnAppearance 5.
 std::uint8_t carrier_light_value(const Spawn& spawn, std::uint32_t player_id, const Inventory& inventory);
+// The controlled position includes the standing or mounted offset. While driving an Eye the
+// player's own motion continues to update its spawn separately.
+std::optional<LightSource> player_carried_light(const Spawn& player, const Inventory& inventory,
+                                                const glm::vec3& controlled_position, bool driving_eye);
 // Server-selected active light at the carrier's displayed position, using
 // the same modern palette and chest offset as the local player's light.
 std::optional<LightSource> spawn_carried_light(const Spawn& spawn);

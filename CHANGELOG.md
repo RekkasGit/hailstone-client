@@ -6,6 +6,7 @@
 - Tracked achievements show up to three unfinished objectives. Use **Show all** in the floating Objectives panel to see the full list with completed steps marked, then **Show fewer** to return to the preview.
 - Modern lighting separates crowded rooms and floors, and keeps nearby spells and lamps lit in crowds of torch carriers.
 - Reduced the work needed to fade overlapping names when many characters stand together.
+- Carried lights follow EQEmu's equipment and general-slot rules and stay with the player while controlling an Eye. The zone viewer's `--stand` skips ceiling undersides.
 - NPCs and illusions loaded outside their usual zones keep their shared animations, held items and effects. New races can use models named by a live game folder.
 - Nameplates and picking follow the displayed viewport during resizing. Dragging Render Scale waits until the slider settles.
 - Upscaler add-ons without sharpening now get native-resolution sharpening. Options shows when a different upscaler is running.
