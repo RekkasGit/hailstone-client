@@ -219,6 +219,7 @@ SceneBlends make_scene_blends(const VkPipelineColorBlendAttachmentState& color, 
 // shaders/temporal_prep.frag takes the camera's.
 inline constexpr float kMotionUnset = 30000.0f;
 
+struct ParticleLampGrid;
 struct FrameInfo {
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     // The scene target's size, in pixels: the 3D view's (VkContext::set_scene_rect) times SceneOptions::render_scale.
@@ -229,6 +230,8 @@ struct FrameInfo {
     std::uint32_t frame_slot = 0; // 0..kFramesInFlight-1, for per-frame resources
     // World draws share the zone grid. A new frame has no zone until share_light_grid.
     VkDescriptorSet lamp_grid = VK_NULL_HANDLE;
+    // Borrowed for command recording only. The zone outlives all workers recording this frame.
+    const ParticleLampGrid* particle_lamps = nullptr;
 };
 
 // Vulkan 1.3 device, swapchain, scene target and frame loop. Uses dynamic

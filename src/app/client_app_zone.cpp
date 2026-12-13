@@ -903,7 +903,8 @@ render::SceneLighting ClientApp::scene_lighting(const game::SceneLight& scene, c
         std::span<const assets::PointLight> zone_lights;
         if (zone_) zone_lights = zone_->lights;
         const auto range = static_cast<float>(lamp_light_distance_);
-        const auto rest = game::select_lights(zone_lights, dynamic, camera_.position, range, render::kMaxSceneLights);
+        const auto rest = game::select_lights(zone_lights, dynamic, camera_.position, range, render::kMaxSceneLights,
+                                              sky.lamp_light);
         const auto effects = std::min(rest.size(), dynamic.size());
         lights = game::select_carried_lights(carried, player_light, camera_.position, range, render::kMaxSceneLights,
                                               effects, rest.size() - effects);
