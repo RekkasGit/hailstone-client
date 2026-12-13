@@ -710,13 +710,22 @@ bool ActorRenderer::waits_for_claimed(const MeshPlan& plan) const {
 ActorRenderer::Dressing ActorRenderer::dress_off_thread(const assets::CharacterLibrary& library,
                                                         std::shared_ptr<const assets::CharacterModel> model,
                                                         const game::Appearance& appearance,
-                                                        std::shared_ptr<TextureClaims> claims) {
+                                                        std::shared_ptr<TextureClaims> claims,
+                                                        std::shared_ptr<const assets::CharacterMesh> cached) {
     Dressing d;
     d.held = ClaimHold(std::move(claims));
     d.model = std::move(model);
     d.appearance = appearance;
-    d.mesh = library.dress(*d.model, appearance);
-    if (!d.mesh) return d;
+    // Texture capacity recovery may have dropped only the GPU copy. Keep the exact mesh the look
+    // already owns, including a fallback body that the library's dress cache does not hold.
+    d.mesh = cached ? std::move(cached) : library.dress(*d.model, appearance);
+    if (!d.mesh) {
+        // A failed appearance still gets the model's default body. Preparing even that body can read a
+        // full set of textures, so do it here, never as a side effect of posing an actor on the frame.
+        auto body = d.model->default_mesh();
+        assets::add_character_tangents(*d.model, body);
+        d.mesh = std::make_shared<const assets::CharacterMesh>(std::move(body));
+    }
     d.plan = plan_mesh(*d.mesh);
     auto read = [&](const TextureRef& ref) {
         std::string key = ref.key();
@@ -736,22 +745,22 @@ ActorRenderer::Dressing ActorRenderer::dress_off_thread(const assets::CharacterL
 }
 
 void ActorRenderer::request_dress(std::uint32_t id, const std::shared_ptr<const assets::CharacterModel>& model,
-                                  const game::Appearance& appearance) {
+                                  const game::Appearance& appearance, core::JobPriority priority,
+                                  std::shared_ptr<const assets::CharacterMesh> cached) {
     if (!dresser_) {
         claims_ = std::make_shared<TextureClaims>();
         for (const auto& kv : texture_slots_) claims_->installed(kv.first); // the textures kept from the last zone
-        dresser_ = std::make_unique<core::LatestJobs<std::uint32_t, Dressing>>();
+        dresser_ = std::make_unique<ActorDressQueue<Dressing>>(ready_);
     }
     // The job holds its own references (the library, the model, the claims), never the renderer.
-    dresser_->submit(id, [library = library_, model, appearance, claims = claims_] {
-        return dress_off_thread(*library, model, appearance, claims);
-    }, id == player_id_ || id == target_id_ ? core::JobPriority::Highest : core::JobPriority::Normal);
+    dresser_->submit(id, model, appearance, [library = library_, model, appearance, claims = claims_, cached] {
+        return dress_off_thread(*library, model, appearance, claims, cached);
+    }, priority);
 }
 
 void ActorRenderer::stop_dresser() {
     model_queue_.stop();
-    if (dresser_) dresser_->stop();
-    dresser_.reset();
+    dresser_.reset(); // joins its worker
     ready_.clear();
 }
 
@@ -817,15 +826,8 @@ void ActorRenderer::evict_unused_textures(bool reclaim_first) {
         stats_.textures = textures_.size() - free_textures_.size();
         return;
     }
-    // The GPU models spawns wear (a default mesh included): rebuilt at once when discarded, so retried a few a sweep.
-    std::unordered_set<const assets::CharacterMesh*> worn;
-    for (const auto& kv : spawns_) {
-        const SpawnState& st = kv.second;
-        if (st.mesh) worn.insert(st.mesh.get());
-        else if (st.model)
-            if (auto d = default_meshes_.find(st.model.get()); d != default_meshes_.end() && d->second)
-                worn.insert(d->second.get());
-    }
+    // A worn model dropped here goes back through the worker and the install budget.
+    const auto worn = worn_meshes(spawns_);
     if (retry_capacity_blocked_textures(models_, worn, kMaxWornRetries, texture_slots_, !free_textures_.empty(),
             [this](GpuModel& model) { retire_model(model); },
             [this](const std::string& key) { if (claims_) claims_->evicted(key); })) {
@@ -1444,6 +1446,16 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
     for (std::size_t i = 0; i < actors.size(); ++i)
         if (actors[i].model && actors[i].clip && std::isfinite(actors[i].alpha) && actors[i].alpha > 0.0f) {
             prepared_[i].alpha = std::min(1.0f, actors[i].alpha);
+            // Explicit instances (the viewer) can ask for a default mesh. A world spawn may only use
+            // an installed mesh: even a new default would bypass both the worker and the frame budget.
+            const auto* mesh = actors[i].mesh;
+            if (!prepared_ids_.empty() && (!mesh || (!mesh->parts.empty() && !models_.contains(mesh)))) {
+                prepared_[i].fallback = !actors[i].model->parts.empty() &&
+                    actor_needs_pose(pose_view_ ? &*pose_view_ : nullptr, actors[i].position,
+                                     draw_radius(actors[i]), false, {}, 0.0f);
+                if (!prepared_[i].fallback) ++stats_.unposed;
+                continue;
+            }
             prepared_[i].gpu = gpu_model(actors[i].mesh ? *actors[i].mesh : default_mesh(*actors[i].model), upload);
             prepared_[i].eqg = actors[i].model->eqg;
         }
@@ -1924,8 +1936,7 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
     player_id_ = world.player_id;
     target_id_ = world.target_id;
     // The appearances the worker finished since the last frame (request_dress); applied below within the budget.
-    if (dresser_)
-        for (auto& [id, d] : dresser_->take()) ready_.insert_or_assign(id, std::move(d));
+    if (dresser_) dresser_->poll();
     core::WorkBudget budget(build_budget_ms_);
     using Ms = std::chrono::duration<double, std::milli>;
     spawn_draws_.clear();
@@ -1941,6 +1952,27 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
     for (const auto& entry : world.spawns) {
         auto& order = entry.second.mount_id ? rider_order_ : spawn_order_;
         order.push_back(&entry);
+    }
+    // Several looks can finish between frames. Give the budget to the player and target first, then
+    // appearances that can show in the view or a shadow pass. Preserve mount-before-rider ordering.
+    if (ready_.size() > 1) {
+        const auto prioritize = [&](auto& order) {
+            auto rest = std::stable_partition(order.begin(), order.end(), [&](const SpawnEntry* entry) {
+                return entry->first == player_id_ || entry->first == target_id_;
+            });
+            if (!pose_view_) return;
+            std::stable_partition(rest, order.end(), [&](const SpawnEntry* entry) {
+                auto it = ready_.find(entry->first);
+                if (it == ready_.end()) return false;
+                const auto& d = *it->second;
+                const auto& s = entry->second;
+                const auto pos = s.display_valid ? s.display_position : s.position;
+                const auto radius = bound_radius(*d.model, d.mesh.get()) * s.heights.model_scale;
+                return actor_needs_pose(&*pose_view_, pos, radius, pose_sun_, shadow_from_, shadow_reach_, pose_points_);
+            });
+        };
+        prioritize(spawn_order_);
+        prioritize(rider_order_);
     }
     spawn_order_.insert(spawn_order_.end(), rider_order_.begin(), rider_order_.end());
     for (const auto* entry : spawn_order_) {
@@ -1968,7 +2000,6 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
             auto it = spawns_.find(id);
             if (it == spawns_.end() || !hide_spawn_state(it->second, s.incarnation)) return;
             if (dresser_) dresser_->cancel(id);
-            ready_.erase(id);
         };
         const bool hands_only = id == hide_id &&
                                 keep_hand_pose(world, s, hide_id, player_motion_.first_person, otherwise_hidden);
@@ -2032,55 +2063,85 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
         // a group join does not rebuild a look the filter draws the same.
         const game::AppearanceData* data = library_->appearance_data();
         game::resolve_new_armor_filter(look, data ? data->new_armor_filter() : 0u);
-        if (!st.dressed || !(st.appearance == look)) {
-            st.appearance = look;
-            st.dressed = true;
-            ready_.erase(id);
-            if (const auto* known = applied_look(*model, look)) {
-                if (dresser_) dresser_->cancel(id); // a request for an earlier look
-                st.mesh = *known;
-                if (st.mesh) gpu_model(*st.mesh, upload);
-            } else {
-                request_dress(id, model, look);
+        const auto resident = [&](const auto& mesh) {
+            return mesh && (mesh->parts.empty() || models_.contains(mesh.get()));
+        };
+        const bool changed = fresh || !(st.appearance == look);
+        std::optional<game::Appearance> body;
+        auto priority = urgency;
+        if (changed || !st.dressed || !resident(st.mesh)) {
+            // The previous pose view is only a hint. Off-screen actors still finish loading, and a
+            // camera change, the sun or a light can promote an already queued look.
+            if (priority == core::JobPriority::High &&
+                !actor_needs_pose(pose_view_ ? &*pose_view_ : nullptr, pos, bound_radius(*model, st.mesh.get()) * scale,
+                                  pose_sun_, shadow_from_, shadow_reach_, pose_points_))
+                priority = core::JobPriority::Normal;
+            // A stream of changes can cancel even a completed first mesh before it is installed. Let
+            // an already resident outfit win immediately. Otherwise keep one body request through the
+            // changes, using the normal shared worker and frame budget. Never give first person a body.
+            if (!fresh && !hands_only && !st.mesh && st.initial.needs_body(st.appearance, look)) {
+                const auto* known = applied_look(*model, look);
+                if (!known || !resident(*known)) {
+                    body.emplace();
+                    game::resolve_new_armor_filter(*body, data ? data->new_armor_filter() : 0u);
+                }
+            }
+            const auto& request = body ? *body : look;
+            if (fresh || !(st.appearance == request) || !dresser_ || !dresser_->prioritize_pending(id, priority)) {
+                st.appearance = request;
+                const auto* known = applied_look(*model, request);
+                st.dressed = known && resident(*known);
+                if (st.dressed) {
+                    if (dresser_) dresser_->cancel(id);
+                    st.mesh = *known;
+                } else request_dress(id, model, request, priority, known ? *known : nullptr);
             }
         }
-        auto r = ready_.find(id);
-        // A texture of it that another job claimed is not decoded here: the appearance waits for that job's
-        // result to put the texture up (it is applied in spawn order, so possibly later this frame or the next), at
-        // most kMaxDressDefer frames.
-        if (r != ready_.end() && budget.may_start() && r->second.deferred < kMaxDressDefer && r->second.plan &&
-            waits_for_claimed(*r->second.plan)) {
-            ++r->second.deferred;
-            r = ready_.end();
-        }
-        if (r != ready_.end() && budget.may_start()) {
-            Dressing d = std::move(r->second);
-            ready_.erase(r);
-            // The jobs are superseded on every new request, so a result is always for the current one; checked anyway.
-            if (d.model == model && d.appearance == st.appearance) {
+        if (auto r = ready_.find(id); r != ready_.end()) {
+            const auto result = r->second;
+            auto& d = *result;
+            // All subscribers share the plan, including the wait for a texture another job claimed.
+            if (!d.applied && budget.may_start() && d.deferred_frame != current_render_frame_ &&
+                d.deferred < kMaxDressDefer && d.plan && waits_for_claimed(*d.plan)) {
+                ++d.deferred;
+                d.deferred_frame = current_render_frame_;
+            }
+            if (!d.applied && budget.may_start() && d.deferred_frame != current_render_frame_) {
                 ++stats_.dressed;
                 auto d0 = std::chrono::steady_clock::now();
-                st.mesh = d.mesh;
                 const auto& ap = s.appearance;
                 log::debug("appearance {} ({}): tex {} helm {} face {} hair {}/{} beard {}/{} materials {} {} {} {} {} {} {} items {} {}",
                            s.name, model->code, ap.texture, ap.helm, ap.face, ap.hair_style, ap.hair_color, ap.beard,
                            ap.beard_color, ap.material[0], ap.material[1], ap.material[2], ap.material[3],
                            ap.material[4], ap.material[5], ap.material[6], ap.material[7], ap.material[8]);
-                if (st.mesh) {
-                    mesh_refs_.try_emplace(st.mesh.get(), st.mesh);
-                    // Its buffers and new textures (decoded on the worker) count against the budget.
-                    if (d.plan) install(*st.mesh, *d.plan, upload);
-                    else gpu_model(*st.mesh, upload);
-                }
+                mesh_refs_.try_emplace(d.mesh.get(), d.mesh);
+                install(*d.mesh, *d.plan, upload);
                 if (!applied_look(*model, d.appearance)) {
                     auto& looks = looks_[model.get()];
                     looks.model = model;
                     looks.looks.emplace_back(d.appearance, d.mesh);
                 }
+                d.applied = true;
+                d.plan.reset();
+                d.held = {};
                 const double ms = Ms(std::chrono::steady_clock::now() - d0).count();
                 budget.done(ms);
                 stats_.dress_ms += ms;
             }
+            // Once installed, even a zero budget can give this mesh to every spawn wearing it this frame.
+            if (d.applied) {
+                st.mesh = d.mesh;
+                st.dressed = true;
+                dresser_->cancel(id);
+            }
+        }
+        // Keep this spawn in the loading count until the actual outfit arrives. Do not spend a
+        // second installation here, even if another subscriber already has the next plan ready.
+        if (body && st.dressed && !(look == st.appearance)) {
+            st.appearance = look;
+            st.dressed = false;
+            const auto* known = applied_look(*model, look);
+            request_dress(id, model, look, priority, known ? *known : nullptr);
         }
         const auto dress_priority = urgency == core::JobPriority::Highest ? urgency : core::JobPriority::Normal;
         const bool pending = ready_.contains(id) || (dresser_ && dresser_->prioritize_pending(id, dress_priority));
@@ -2088,19 +2149,6 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
             ++stats_.undressed;
         }
         if (!st.mesh && hands_only) continue; // the default body has no held effects
-        // A spawn still waiting for its appearance is drawn in its model's default one: put up when it is new
-        // whatever the budget (it is drawn this frame), and charged to it.
-        if (!st.mesh) {
-            model_refs_.try_emplace(model.get(), model);
-            const auto& fallback = default_mesh(*model);
-            if (!models_.contains(&fallback)) {
-                auto d0 = std::chrono::steady_clock::now();
-                gpu_model(fallback, upload);
-                const double ms = Ms(std::chrono::steady_clock::now() - d0).count();
-                budget.charge(ms);
-                stats_.dress_ms += ms;
-            }
-        }
         const auto* rm = game::find_race_model(s.race, s.gender);
         const bool new_style = model->eqg && rm && (rm->flags & game::kNewStyleModel);
         // A tunic-point model plays its holding variants while the spawn holds anything (CharacterModel::clip).
@@ -2338,7 +2386,6 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
         if (kv.second.seen) return false;
         // Gone (or past the actor clip, hidden): its appearance, if it comes back, is asked for again.
         if (dresser_) dresser_->cancel(kv.first);
-        ready_.erase(kv.first);
         return true;
     });
     evict_idle_looks();

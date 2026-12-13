@@ -11,6 +11,7 @@
 #include "app/item_preview_view.h"
 #include "core/game_dir.h"
 #include "game/particles.h"
+#include "game/view_distance.h"
 #include "platform/paths.h"
 #include "platform/window.h"
 #include "render/actor_capacity.h"
@@ -205,6 +206,49 @@ TEST_CASE("Vulkan renderer: descriptor errors, interrupted pipeline creation and
     }
     CHECK(allocated() == before);
 
+    {
+        // New world actors may use the placeholder, but neither a visible nor an offscreen body
+        // may upload its default mesh ahead of the worker. A meshless actor stays invisible.
+        auto library = std::make_shared<assets::CharacterLibrary>();
+        render::ActorRenderer actors(vk, library, shaders);
+        actors.set_build_budget_ms(0.0);
+        actors.set_pose_view(glm::mat4(1.0f), false);
+        auto world = std::make_unique<game::WorldState>();
+        for (std::uint32_t id : {1u, 2u, 3u}) {
+            auto& spawn = world->spawns[id];
+            spawn.id = id;
+            spawn.race = 1;
+            spawn.heights.model_scale = 1.0f;
+            if (id == 2) spawn.position.x = 50.0f;
+            auto model = std::make_shared<assets::CharacterModel>();
+            model->code = id == 3 ? "IVM" : "TST";
+            model->parents = {-1};
+            model->order = {0};
+            model->bone_names = {"root"};
+            model->clips[""].tracks = {{assets::BonePose{}}};
+            if (id != 3) {
+                model->vertices.resize(3);
+                model->indices = {0, 1, 2};
+                model->parts.resize(1);
+                model->parts[0].index_count = 3;
+                model->materials.resize(1);
+            }
+            actors.set_spawn_model(id, model);
+        }
+        auto frame = vk.begin_frame_commands();
+        REQUIRE(frame);
+        actors.prepare_spawns(*frame, {}, *world, 0, 0.0f);
+        CHECK(actors.stats().undressed == 3);
+        CHECK(actors.stats().dressed == 0);
+        CHECK(actors.stats().models == 0);
+        vk.begin_scene(*frame, glm::vec4(0.0f));
+        const auto& skip_boxes = actors.draw_prepared(*frame, glm::mat4(1.0f), {}, game::ViewDistance{});
+        CHECK_FALSE(skip_boxes.contains(1));
+        CHECK(skip_boxes.contains(2));
+        CHECK(skip_boxes.contains(3));
+        REQUIRE(vk.end_frame(*frame).submitted);
+        vk.wait_idle();
+    }
     GameDir game(data.path());
     {
         DescriptorProbe probe(vk.device());
