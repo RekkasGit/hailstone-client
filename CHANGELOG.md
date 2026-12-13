@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- EQG zones now pick up loose surface maps when the zone archive lacks them. Missing texture warnings identify the zone and material.
 - Solid replacement roofs keep rain and snow off the ground underneath them.
 
 ## 0.7.7-beta (2026-12-13)
