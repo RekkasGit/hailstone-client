@@ -716,10 +716,10 @@ TEST_CASE("make_scene_lighting: the shader block; classic carries no lights") {
     CHECK(bright.lights[1].color == glm::vec4(1.25f, 0.625f, 2.5f, 0));
     CHECK(bright.vision.w == 2.5f);
     // The carried lights: none by default, and they add as every light does.
-    CHECK(modern.carried == glm::vec4(0, 1, 0, 0));
+    CHECK(modern.carried == glm::vec4(0, 1, render::kLampLightDistance, 0));
     // The first `carried` of the dynamic lights, never more than the dynamic ones or the lights; the stacking 0..1.
     auto crowd = render::make_scene_lighting(scene, lights, 6, render::LightingMode::Modern, sky, 4, 0.25f);
-    CHECK(crowd.carried == glm::vec4(4, 0.25f, 0, 0));
+    CHECK(crowd.carried == glm::vec4(4, 0.25f, render::kLampLightDistance, 0));
     CHECK(render::make_scene_lighting(scene, lights, 2, render::LightingMode::Modern, sky, 4, 0.25f).carried.x == 2.0f);
     CHECK(render::make_scene_lighting(scene, std::span(lights).first(1), 6, render::LightingMode::Modern, sky, 4)
               .carried.x == 1.0f);

@@ -32,14 +32,9 @@ layout(set = 1, binding = 0) uniform Scene {
     SCENE_LIGHTING_FIELDS
 } scene;
 
-// The zone's lights for the modern lighting, per pixel (render/light_grid.h, ZoneRenderer::build).
-layout(std430, set = 1, binding = 1) readonly buffer ZoneLights {
-    vec4 grid;  // origin x, y, 1 / cell size
-    uvec4 dims; // cells across, cells down, light count
-    PointLightGpu lights[];
-} zone_lights;
-layout(std430, set = 1, binding = 2) readonly buffer LightCells { uvec2 cells[]; } light_cells; // first, count
-layout(std430, set = 1, binding = 3) readonly buffer LightIndices { uint indices[]; } light_indices;
+#define TERRAIN_LAMP_GRID
+#define LAMP_GRID_SET 1
+#include "light_grid.glsl"
 
 layout(push_constant) uniform Push {
     uvec4 tex;
@@ -134,18 +129,7 @@ void zone_point_lights(vec3 p, vec3 n, float wrap, out vec3 display, out vec3 po
     pools = vec3(0.0);
     counted = vec3(0.0);
     blocked = vec3(0.0);
-    uvec4 dims = zone_lights.dims;
-    if (dims.x == 0u) return;
-    ivec2 c = ivec2(floor((p.xy - zone_lights.grid.xy) * zone_lights.grid.z));
-    if (c.x < 0 || c.y < 0 || c.x >= int(dims.x) || c.y >= int(dims.y)) return;
-    uvec2 cell = light_cells.cells[uint(c.y) * dims.x + uint(c.x)];
-    if (cell.y == 0x80000000u) { // kLightSubgrid in light_grid.h
-        vec2 z = uintBitsToFloat(light_cells.cells[cell.x]);
-        vec2 local = (p.xy - zone_lights.grid.xy) * zone_lights.grid.z - vec2(c);
-        uvec2 xy = uvec2(clamp(local * 4.0, 0.0, 3.0));
-        uint layer = uint(clamp((p.z - z.x) * z.y, 0.0, 7.0));
-        cell = light_cells.cells[cell.x + 1u + layer * 16u + xy.y * 4u + xy.x];
-    }
+    uvec2 cell = lamp_cell(p);
     for (uint i = 0u; i < cell.y; ++i) {
         uint index = light_indices.indices[cell.x + i];
         PointLightGpu l = zone_lights.lights[index];

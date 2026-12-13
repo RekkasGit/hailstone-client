@@ -569,7 +569,7 @@ ZoneRenderer::~ZoneRenderer() {
     } o{{shadow_pipeline_, point_shadow_pipeline_, underwater_pipeline_, depth_pipeline_, opaque_equal_pipeline_},
         layout_,
         pool_,
-        {set_layout_, scene_layout_},
+        {set_layout_},
         {},
         sampler_,
         std::move(textures_)};
@@ -2096,17 +2096,7 @@ void ZoneRenderer::create_descriptors() {
     li.pBindings = &binding;
     check_created(vkCreateDescriptorSetLayout(d, &li, nullptr, &set_layout_), set_layout_, "vkCreateDescriptorSetLayout");
 
-    // Set 1: the scene lighting constants, one uniform buffer per frame in flight; the light grid's three buffers.
-    // Binding 4: the animated objects' motions now and a frame ago (zone.vert, the shadow shaders; animate_instances).
-    VkDescriptorSetLayoutBinding ub[5]{};
-    ub[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-    for (std::uint32_t i = 1; i < 4; ++i)
-        ub[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-    ub[4] = {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
-    VkDescriptorSetLayoutCreateInfo sli{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    sli.bindingCount = 5;
-    sli.pBindings = ub;
-    check_created(vkCreateDescriptorSetLayout(d, &sli, nullptr, &scene_layout_), scene_layout_, "vkCreateDescriptorSetLayout (scene)");
+    const auto scene_layout = vk_.zone_scene_layout();
     for (std::size_t i = 0; i < scene_buffers_.size(); ++i) {
         VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bi.size = sizeof(SceneUniforms);
@@ -2150,7 +2140,7 @@ void ZoneRenderer::create_descriptors() {
         VkDescriptorSetAllocateInfo sai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         sai.descriptorPool = pool_;
         sai.descriptorSetCount = 1;
-        sai.pSetLayouts = &scene_layout_;
+        sai.pSetLayouts = &scene_layout;
         vk_check(vkAllocateDescriptorSets(d, &sai, &scene_sets_[i]), "vkAllocateDescriptorSets (scene)");
         VkDescriptorBufferInfo bi[5] = {{scene_buffers_[i].buffer, 0, sizeof(SceneUniforms)}};
         for (std::uint32_t b = 0; b < 3; ++b) bi[b + 1] = {light_grid_buffers_[b].buffer, 0, VK_WHOLE_SIZE};
@@ -2191,7 +2181,7 @@ void ZoneRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
     VkDevice d = vk_.device();
     VkPushConstantRange pc{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PushConstants)};
     VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    VkDescriptorSetLayout set_layouts[3] = {set_layout_, scene_layout_, vk_.shadow_set_layout()};
+    VkDescriptorSetLayout set_layouts[3] = {set_layout_, vk_.zone_scene_layout(), vk_.shadow_set_layout()};
     li.setLayoutCount = 3;
     li.pSetLayouts = set_layouts;
     li.pushConstantRangeCount = 1;
@@ -2545,7 +2535,12 @@ void ZoneRenderer::draw_depth(const FrameInfo& frame, const glm::mat4& view_proj
     depth_drawn_ = true;
 }
 
-void ZoneRenderer::upload_scene(std::uint32_t frame_slot) {
+void ZoneRenderer::share_light_grid(FrameInfo& frame) {
+    update_light_grid(frame.frame_slot);
+    frame.lamp_grid = scene_sets_[frame.frame_slot];
+}
+
+void ZoneRenderer::update_light_grid(std::uint32_t frame_slot) {
     // This slot's fence has completed. Update once before its first draw, never a set still in use.
     if (light_grid_dirty_[frame_slot]) {
         std::array<VkDescriptorBufferInfo, 3> buffers{};
@@ -2562,6 +2557,10 @@ void ZoneRenderer::upload_scene(std::uint32_t frame_slot) {
         vkUpdateDescriptorSets(vk_.device(), 3, writes.data(), 0, nullptr);
         light_grid_dirty_[frame_slot] = false;
     }
+}
+
+void ZoneRenderer::upload_scene(std::uint32_t frame_slot) {
+    update_light_grid(frame_slot);
     std::memcpy(scene_mapped_[frame_slot], &scene_, sizeof(scene_));
     vk_check(vmaFlushAllocation(vk_.allocator(), scene_buffers_[frame_slot].allocation, 0, sizeof(scene_)),
              "flush zone uniforms");
