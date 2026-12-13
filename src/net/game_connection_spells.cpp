@@ -1654,7 +1654,8 @@ void GameConnection::handle_spell(Op op, const AppPacket& p) {
                                  (leadership_ability_active(8, 1) || leadership_ability_active(0x17, 1)))
                             text += " <" + sp->name + ">";
                     }
-                    if (!text.empty()) chat(ChatEvent::Kind::Spell, std::move(text));
+                    // Hailstone: an uncoloured spell line goes to Mine. Send other casters to Spells > Others.
+                    if (!text.empty()) chat(ChatEvent::Kind::Spell, std::move(text), 0, 288);
                 }
             }
         }
