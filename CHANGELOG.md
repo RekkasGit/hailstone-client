@@ -1,12 +1,10 @@
 # Changelog
 
-## 0.7.7-beta (2026-12-13)
 ## Unreleased
 - Fixed: dragons and some other creatures, such as the necromancer's Emissary of Thule pet, held a weapon the original never shows (the pet held two). Models that the game's `moddat.ini` marks as unable to hold items now show none, and neither do werewolves (an illusion's included), as in the original.
 - On a server with several pets, the pet window is calmer: it stays on its pet when the server sends another pet's buffs.
-- Chat windows now send other casters' spell announcements to **Spells > Others**, so **Spells > Mine** can show your own casts separately.
-- Crowds sharing an appearance now load it once. Rapid outfit changes no longer leave a new character or NPC stuck as a placeholder.
-- Gamepad interface: LB on a memorized spell gem in the spell book puts it on a hot button or a cross hotbar slot, so spells can be cast from the cross hotbar without a mouse.
+
+## 0.7.7-beta (2026-12-13)
 - Fixed: all spell gems could stay locked until the next zone when the server never answered a cast (EQEmu drops a cast without a word when the gem holds another spell on the server). The gems now unlock once the cast time and the spell's recovery (at least 1.5 seconds) have passed, and the log says which cast went unanswered. Options > Gameplay "Unlock Gems the Server Never Answers" (Gamepad: Options > Game) switches it off for the original's wait.
 - Modern Options has a category sidebar and searches editable settings across the entire window, including key bindings, chat filters, colours and add-on options. Graphics presets and frame-rate controls are up front. Use **Undo Preset** to reverse a preset change or open **Advanced rendering** to adjust individual settings.
 - **Options > Addons** groups settings by add-on and the sections its author supplies in both UI packs. Existing settings appear under **General**.
