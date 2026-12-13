@@ -882,7 +882,7 @@ int ClientApp::run() {
                 if (light_shadows) {
                     render::sync_point_shadows(point_shadows_, vk_);
                     point_shadows_.set_dynamic(moving_lights, camera_.position);
-                    point_builds = point_shadows_.update(zone_->lights, camera_.position, dt);
+                    point_builds = point_shadows_.update(zone_->lights, camera_.position, dt, sky);
                 }
                 if (actor_renderer_) {
                     const auto reach = light_shadows && !shadows ? point_shadows_.caster_reach(zone_->lights)

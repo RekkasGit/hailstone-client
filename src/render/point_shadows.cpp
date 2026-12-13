@@ -126,19 +126,25 @@ void PointShadows::set_dynamic(const DynamicShadowLights& lights, const glm::vec
     // The spells' brightest. They have no identity from frame to frame (an effect's emitters merge and part), and need
     // none: each cube is drawn anew. Who cast them is not known here, so the characters the light lies within (the
     // caster's hands, the target's body) are left out instead.
-    const std::size_t spell_slots = dynamic_.size() - carried_slots_;
-    if (spell_slots == 0) return;
-    std::vector<const game::LightSource*> spells;
-    for (const auto& l : lights.spells)
-        if (shadowable(l.position, l.radius, camera)) spells.push_back(&l);
-    std::size_t keep = std::min(spells.size(), spell_slots);
-    std::partial_sort(spells.begin(), spells.begin() + static_cast<std::ptrdiff_t>(keep), spells.end(),
-                      [&](const game::LightSource* a, const game::LightSource* b) {
-                          return light_score(*a, camera) > light_score(*b, camera);
-                      });
-    for (std::size_t i = 0; i < keep; ++i) {
-        DynamicSlot& s = dynamic_[carried_slots_ + i];
-        take(s, *spells[i]);
+    // At most two spell slots. Keep every light in the scene, but never draw a second cube
+    // that tag_shadowed_lights would skip in favour of the first.
+    for (std::size_t i = carried_slots_; i < dynamic_.size(); ++i) {
+        const game::LightSource* best = nullptr;
+        float score = 0.0f;
+        for (const auto& l : lights.spells) {
+            if (!shadowable(l.position, l.radius, camera)) continue;
+            const float value = game::effect_light_score(l, camera);
+            if (!(value > score)) continue;
+            if (std::any_of(dynamic_.begin(), dynamic_.end(), [&](const DynamicSlot& slot) {
+                    return slot.used && same_shadow_light(glm::vec4(slot.position, slot.radius),
+                                                          glm::vec4(l.position, l.radius));
+                })) continue;
+            best = &l;
+            score = value;
+        }
+        if (!best) break;
+        DynamicSlot& s = dynamic_[i];
+        take(s, *best);
         s.skip_around = true;
     }
 }
@@ -177,6 +183,14 @@ std::vector<float> point_shadow_keys(std::span<const assets::PointLight> lights)
         keys[i] = static_cast<float>(first + 1);
     }
     return keys;
+}
+
+std::vector<std::uint32_t> PointShadows::update(std::span<const assets::PointLight> lights, const glm::vec3& camera,
+                                                float dt, const Daylight& sky) {
+    // zone.frag still counts the baked contribution when the pools are off. Only when both
+    // multipliers vanish can the static cubes go away. Leave the grid and moving slots alone.
+    if (sky.lamp_light == 0.0f && sky.baked_lamps == 0.0f) lights = {};
+    return update(lights, camera, dt);
 }
 
 std::vector<std::uint32_t> PointShadows::update(std::span<const assets::PointLight> lights, const glm::vec3& camera,

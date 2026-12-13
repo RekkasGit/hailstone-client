@@ -673,6 +673,40 @@ TEST_CASE("particle lights: the glowing emitters, merged when close, by their ti
     CHECK(game::particle_lights(ps, tint, 0).empty());
 }
 
+TEST_CASE("particle lights: a merged centre can cross cells and still compete near the camera") {
+    assets::EmitterDefinition d;
+    d.texture = "sparkle.dds";
+    d.additive = 1;
+    d.duration = -5;
+    d.initial_count = 10;
+    d.width = d.height_start = 3;
+    auto near = d;
+    near.texture = "sparkle2.dds";
+    game::ParticleSystem ps({{}, d, near});
+    game::SpellEmitterRequest r;
+    r.emitter = 1;
+    for (int i = 0; i < 64; ++i) {
+        r.position = {300.0f + 30.0f * static_cast<float>(i), 0, 0};
+        ps.create(r);
+    }
+    // The third centre is over 12 from the first, but close to the new weighted centre.
+    r.emitter = 2;
+    for (float x : {-1.0f, 9.0f, 13.0f}) {
+        r.position = {x, 0, 0};
+        ps.create(r);
+    }
+    ps.update(0.01f, {});
+    auto tint = [](const std::string& name) { return glm::vec3(name == "sparkle2.dds" ? 0.6f : 1.0f); };
+    CHECK(game::particle_lights(ps, tint, 100).size() == 65);
+    const auto picked = game::particle_lights(ps, tint, 4, glm::vec3(0));
+    REQUIRE(picked.size() == 4);
+    CHECK(picked.front().position.x > 3.0f);
+    CHECK(picked.front().position.x < 13.0f);
+    const auto moved = game::particle_lights(ps, tint, 1, glm::vec3(300, 0, 0));
+    REQUIRE(moved.size() == 1);
+    CHECK(moved.front().position.x >= 300.0f);
+}
+
 TEST_CASE("make_scene_lighting: the shader block; classic carries no lights") {
     static_assert(sizeof(render::GpuPointLight) == 32);
     static_assert(sizeof(render::SceneLighting) ==

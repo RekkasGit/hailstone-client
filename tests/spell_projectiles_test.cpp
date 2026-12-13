@@ -249,6 +249,22 @@ TEST_CASE("a server-flown bolt follows its missile and bursts where it ends") {
     CHECK_FALSE(p.follow_missile(6, 9, 2, 2.2));
 }
 
+TEST_CASE("a bolt near the camera gets the last light ahead of an equally bright distant bolt") {
+    SpellProjectiles projectiles;
+    auto style = thrown(ProjectileForm::Bolt, SpellElement::Fire);
+    style.server_missile = true;
+    for (std::uint32_t id : {1u, 2u}) {
+        projectiles.cast_begun(80, style, id, 0);
+        REQUIRE(projectiles.follow_missile(id, id, 3, 2));
+    }
+    ProjectileWorld w;
+    w.missile = [](std::uint32_t id) { return glm::vec3(id == 1 ? 200 : 10, 0, 4); };
+    projectiles.update(2, w);
+    auto lights = hailstone::app::projectile_lights(projectiles, 2, 1, glm::vec3(0));
+    REQUIRE(lights.size() == 1);
+    CHECK(lights.front().position.x == 10.0f);
+}
+
 TEST_CASE("projectiles: a distance or time that is not a number gives the shortest flight, not a NaN") {
     ProjectileStyle style;
     CHECK(SpellProjectiles::bolt_flight(style, std::nanf("")) == SpellProjectiles::kMinFlight);
