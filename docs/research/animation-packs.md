@@ -86,6 +86,7 @@ animations/
   mypack/
     pack.ini            optional, written by the author: name, version, the models it covers
     DAM.glb             the Dark Elf male: animations "L01", "P01", "C01", "C01B", ...
+    DAM.ini             optional: which of DAM.glb's animations plays when ("The manifest")
     DAF.glb
 ```
 
@@ -120,8 +121,9 @@ Python API from release to release, and only the script could write the format.
 The reader (`src/assets/animation_packs.{h,cpp}`, beside `gltf_mesh.cpp`):
 
 - **Clips:** each glTF animation whose name is a clip code (a letter and two digits, an optional take letter:
-  `L01`, `C01B`) is a clip, optionally followed by a weapon style (`L01_2H`, "Weapon styles" below). Blender may
-  write an action as `Armature|L01`; the part after the last `|` is the name. An animation with any other name is
+  `L01`, `C01B`) is a clip, optionally followed by a weapon style (`L01_2H`, "Weapon styles" below). With a
+  manifest beside the file, an animation of any name its rules name is read too ("The manifest"). Blender may
+  write an action as `Armature|L01`; the part after the last `|` is the name. An animation neither names is
   skipped and logged.
 - **Bones:** a channel's target node is a joint, matched to the model's bone by the node's name: the exact track
   name (`DAMPEBIP01_TRACK`), else the name with `_TRACK` left off. Blender's importer and exporter keep node names,
@@ -180,49 +182,93 @@ defines a clip wins**; a clip no pack defines stays the model's own or borrowed 
   clip.
 - Takes: an animation named with a take (`C01B`) replaces only that take. One named with the base code (`C01`)
   replaces the base and covers the held variant too: the held alias is dropped for a base code a pack overrides,
-  unless the pack also gives the take. One walk is then enough for empty and armed hands.
+  unless the pack also gives the take. One walk is then enough for empty and armed hands. A manifest's slot
+  works the same way: `[L01]` covers both takes unless it also has an `[L01B]`.
+- Donors: a pack's file for a donor model reaches the models that borrow from it. An `ELM.glb` (the wood elf male)
+  animates the wood elf and the Dark Elf male, whose clips are ELM's ("Why: the Dark Elf's missing clips"), since
+  the two share their bone names; a `DAM.glb` in the stack still wins for the Dark Elf, clip by clip. One set
+  made on the donor then covers every race that borrows it.
 - A pack is per client, like any texture pack: what another player sees is their own stack's.
 - Character-level choice comes later (character settings already carry a texture pack choice,
   `src/app/client_app_options.cpp`); the first cut is the one list in hailstone.ini, with an Options row in both
   UI packs.
 
+### The manifest
+
+A Hailstone extension within the pack extension. A model's file may have a manifest beside it, `<code>.ini`
+(`DAM.ini` beside `DAM.glb`), written by hand. It says which of the file's animations fills each of the game's
+clips, in which situation, and how it plays. Without a manifest the file's animations named by clip code are used
+as they are ("Reading a clip from a .glb"), so a simple pack needs none.
+
+- **Names are the author's.** With a manifest, the file's animations keep any name, such as the library's own
+  (`Combat/Staff/Walk_F`, `RPG_Attack_A_1`), so a clip can be traced back to its source. The file holds only the
+  clips picked for the model, already retargeted onto its skeleton in Blender; the bone map is the author's tool
+  for that and is not part of the pack ("Retargeting bought animations").
+- **Slots are the game's clip codes.** A section `[L01]` fills the walk: the game still decides when a spawn walks,
+  attacks or casts (the server's actions, the movement choice), and the manifest only decides which animation
+  fills that moment. Every rule of the game, including when the next swing restarts an attack, is unchanged.
+- **Rules, top to bottom, first match wins.** `when <conditions> -> <animation>`; every condition a rule names
+  must hold. `default -> <animation>` closes a slot. A slot with no matching rule and no default stays the game's.
+- **Conditions are a fixed set** the client works out per spawn, not an expression language:
+
+  | Condition | Holds when |
+  |---|---|
+  | `style=<list>` | the spawn's weapon style is one of the list ("Weapon styles" below) |
+  | `class=<list>` | the spawn's class is one of the list, by its short name (`WAR`, `CLR`, ... `BER`) |
+  | `combat` | the spawn is aggressive (the player-state flags the EQG models' ready stance reads) |
+  | `swimming` | the spawn is in water deep enough to swim |
+  | `mounted` | the spawn rides a mount |
+  | `self` | the spawn is the local player |
+
+- **`game:<code>`** names the model's own (or borrowed) clip, so a rule can choose the game's animation in one
+  situation and the pack's in another, without copying the game's animation data into the pack. A pack is the
+  player's own; copying the game's clips in would also make it unshareable.
+- **Clip settings** go in a `[clip <name>]` section, each optional; an animation with none plays as the slot's
+  game clip would (its looping, its hold on the last frame, EQ's rate):
+
+  | Setting | Meaning |
+  |---|---|
+  | `loop` | `yes` or `no` |
+  | `hold_last` | `yes` keeps the last frame when it ends (the game's D05 corpse pose) |
+  | `range` | the part of the animation to use, in seconds (`0.20-1.45`), for a library clip longer than needed |
+  | `speed` | a rate multiplier (`1.25`) |
+  | `blend_ms` | the cross-fade into it, in milliseconds |
+  | `stride` | walks and runs: EQ units per loop, so the rate follows the speed (`game::own_stride_rate`) |
+
+- **Errors are logged, not fatal.** A rule naming an animation the file lacks, an unknown condition or setting, or
+  a section that is not a clip code is logged and skipped; the rest of the manifest stands.
+- **Stacking stays per slot:** the top pack that defines `[L01]` owns the walk for that model, its rules whole;
+  rules are not merged across packs.
+- **Comments:** lines starting `#` or `;`. The example below uses `##` for the author's notes.
+
 ### Weapon styles
 
-A Hailstone extension within the pack extension: a pack may give a clip in versions by what the spawn holds, so
-an author can give a two-hander its own walk and stand, or a shield its own guard. The game varies less:
+What a spawn holds, as the `style=` condition reads it. The game varies less:
 
 - **Classic and Luclin models:** the attacks vary by weapon, because the server chooses the attack from the
-  weapon's skill (C03 and C04 two-handed, C06 the off hand, `game::mechanics::attack_animation`). Every other
-  clip has at most two takes on a Luclin model: A with empty hands, B holding anything
-  (`CharacterModel::held_aliases`). The original has eight take columns (A..H) for what is held, but no model
-  ships C..H, and they fall back to B ([formats/characters.md](../formats/characters.md) "Takes").
+  weapon's skill (`game::mechanics::attack_animation`). Every other clip has at most two takes on a Luclin model:
+  A with empty hands, B holding anything (`CharacterModel::held_aliases`). The original has eight take columns
+  (A..H) for what is held, but no model ships C..H, and they fall back to B
+  ([formats/characters.md](../formats/characters.md) "Takes").
 - **EQG models:** every sequence has style columns (BA, 1H, 2H, DW, ST, MT; `game::new_style_track`). Outside the
   attacks the original chooses only BA, 1H or DW from the primary and secondary flags: 2H and ST come only from
   the two-handed attack sequences, so a spawn carrying a two-hander walks as a one-hander. There is no shield
   column.
 
-**Naming.** A styled clip is the clip code, an underscore and a style: `L01_2H`, `P01_SH`. A take and a style
-may be combined (`P01B_SH`), though a styled clip already implies held hands.
-
 | Style | When |
 |---|---|
+| `none` | empty hands, or playing an instrument (`game::holds_instrument`) |
 | `1H` | a weapon in the primary hand, nothing in the secondary, one-handed |
-| `2H` | a two-handed weapon in the primary, its kind not known (or no pack clip for the kind) |
+| `2H` | any two-handed weapon in the primary (matches `2S`, `2B` and `2P` too) |
 | `2S` | two-handed slashing: a greatsword, a great axe |
 | `2B` | two-handed blunt: a staff, a maul |
 | `2P` | two-handed piercing: a spear, a halberd |
 | `DW` | a weapon in both hands |
 | `SH` | a shield in the secondary, with or without a primary weapon |
 
-The three two-handed kinds are the game's own weapon skills, so an author who wants one two-handed set gives
-`2H` only, and one who wants a caster's staff apart from a warrior's greatsword gives `2B` and `2S`.
-
-**Fallback.** A spawn's style picks the first clip the stack and the model have, from the most specific:
-`L01_2S`, `L01_2B` and `L01_2P` fall back to `L01_2H`; `L01_DW` and `L01_SH` to `L01_1H`; then, for every
-style, the held take (`L01B`, with the takes' rule in "Stacks and precedence"), then the base code (`L01`). A
-spawn with empty hands, or one playing an instrument (the instrument state, `game::holds_instrument`), has no
-style and plays the takes as today. A pack with no styled clips therefore plays exactly as it does without this
-section.
+`style=2H` matches every two-handed kind, so an author who wants one two-handed set writes `2H`, and one who wants
+a caster's staff apart from a warrior's greatsword writes a `2B` rule above a `2H` one. A spawn whose kind is not
+known (below) has style `2H`, which only `2H` rules match.
 
 **Deciding the style.** The server never sends another player's weapon type, only each hand's item model number
 (the wear change). In order:
@@ -238,7 +284,7 @@ section.
      until the spawn's primary model changes.
    - before any attack: two-handed, a guess. Two-handers are the usual weapon carried with an empty secondary, and
      casters carrying a dagger or wand are the common miss, which the first swing corrects. A wrong guess changes
-     only which version of a clip plays.
+     only which animation plays.
 5. **The class** narrows a two-handed style to its kind: of the three two-handed skills, the ones the spawn's
    class can train (a cap above 0 in the skill caps the client already reads from the player's
    Resources\SkillCaps.txt, `game::mechanics::SkillCapTable`). A class with one is that kind: the silk casters
@@ -246,15 +292,131 @@ section.
    `2B`, never a greatsword. A class with several stays `2H`, as does a spawn whose class is not a player class
    (most NPCs). The table, not a list in the code, decides, so a server's own caps file is followed.
 
-The guesses (two-handed before the first attack, and the kind a class gives, since an item a class may equip need not
-match the skill it trains) are listed in [unknowns.md](../unknowns.md) once built, as AGENTS.md asks of a behaviour the
-client cannot confirm. A table of the two-handed item models, keyed by the model number, would settle most of them
-before the first swing (open points).
+The guesses (two-handed before the first attack, and the kind a class gives, since an item a class may equip need
+not match the skill it trains) are listed in [unknowns.md](../unknowns.md) once built, as AGENTS.md asks of a
+behaviour the client cannot confirm. A table of the two-handed item models, keyed by the model number, would
+settle most of them before the first swing (open points).
 
 The style is per spawn and recomputed on a wear change, an attack and an inventory change of the local player's
 hands. It applies to the classic and Luclin models' pack clips first. Whether an EQG model's own style columns
 should take the same decision for its non-attack sequences (a two-hander's walk from `WALK_2H`) is its own,
 smaller change, as it reaches models without a pack.
+
+**Without a manifest**, a file may still give styled clips by name: the clip code, an underscore and a style
+(`L01_2H`, `P01_SH`), read as if a manifest had `when style=<style> -> L01_2H` above the plain `L01`. `DW` and
+`SH` fall back to `1H`, the two-handed kinds to `2H`, then every style to the held take (`L01B`) and the base
+code. A file with no styled clips plays exactly as it does without this section.
+
+### Example manifest
+
+`DAM.ini` beside a `DAM.glb` holding seven animations retargeted from a bought library, named as the library names
+them. The header is the author's reference; the client reads only the sections and rules.
+
+```ini
+##  DAM.ini: animation rules for the Dark Elf male (DAM.glb beside this file)
+##
+##  [<code>]          a game clip ("slot") this file fills. The game decides WHEN it plays; the rules below
+##                    decide WHICH animation plays then.
+##  when <conditions> -> <animation>    tried top to bottom, the first whose conditions all hold wins
+##  default -> <animation>              when no rule matched; without it the game's own clip plays
+##  game:<code>       the model's own clip from the game files (not copied into this pack)
+##  [clip <name>]     settings for one animation of DAM.glb: loop, hold_last, range, speed, blend_ms, stride
+##
+##  Styles (style=)
+##  +-------+------------------------------------------------------------------------+
+##  | none  | empty hands, or playing an instrument                                  |
+##  | 1H    | one-handed weapon in the primary, nothing in the secondary             |
+##  | 2H    | any two-handed weapon (also matches 2S, 2B, 2P)                        |
+##  | 2S    | two-handed slashing: greatsword, great axe                             |
+##  | 2B    | two-handed blunt: staff, maul (the silk casters' two-hander)           |
+##  | 2P    | two-handed piercing: spear, halberd                                    |
+##  | DW    | a weapon in each hand                                                  |
+##  | SH    | a shield in the secondary, with or without a weapon                    |
+##  +-------+------------------------------------------------------------------------+
+##  Other conditions: class=WAR,CLR,...  combat  swimming  mounted  self (the local player)
+##
+##  Clip codes
+##  +-----------+------------------------------------------------------------------------+
+##  | L01 L02   | walk, run                                                              |
+##  | L03 L04   | running jump, standing jump                                            |
+##  | L05       | falling                                                                |
+##  | L06 L08   | crouched walk, crouch                                                  |
+##  | L07       | climbing                                                               |
+##  | L09       | treading water                                                         |
+##  | L10-L12   | riding a mount; P09 too                                                |
+##  | P01       | stand (the passive pose every other clip returns to)                   |
+##  | P02       | sit down (played backward to stand up)                                 |
+##  | P03       | turning in place                                                       |
+##  | P05       | kneel                                                                  |
+##  | P06       | swimming                                                               |
+##  | P07       | sitting (held)                                                         |
+##  | P08       | stand, after an action                                                 |
+##  | O01-O03   | idle fidgets: standing, after an action, sitting                       |
+##  | C01       | kick                                                                   |
+##  | C02       | one-handed piercing                                                    |
+##  | C03       | two-handed slashing or blunt                                           |
+##  | C04       | two-handed piercing                                                    |
+##  | C05       | one-handed slashing or blunt, frenzy, throwing                         |
+##  | C06       | off-hand attack                                                        |
+##  | C07       | bash                                                                   |
+##  | C08       | hand to hand                                                           |
+##  | C09       | shooting a bow                                                         |
+##  | C10       | swimming attack                                                        |
+##  | C11       | round kick                                                             |
+##  | D01-D04   | taking a hit                                                           |
+##  | D05       | death (the last frame is held as the corpse)                           |
+##  | T01-T03   | playing a drum, a lute, a horn                                         |
+##  | T04-T06   | casting: buffs, heals, nukes                                           |
+##  | T07-T09   | flying kick; tiger claw and dragon punch; eagle strike                 |
+##  | S01-S29   | socials and emotes: cheer, wave, bow, dance, laugh, salute ...         |
+##  +-----------+------------------------------------------------------------------------+
+##  Codes not listed here (P04) have no confirmed use.
+
+
+## L01: walk. Staff users lean on the staff, two-handers carry the weapon on the shoulder,
+## shield users keep the shield up; everyone else keeps the game's walk.
+[L01]
+when style=2B   -> Combat/Staff/Walk_F
+when style=2H   -> Combat/TwoHanded/Walk_F
+when style=SH   -> Combat/Shield/Walk_F
+default         -> game:L01
+
+## L02: run. One run for every armed spawn; empty hands keep the game's.
+[L02]
+when style=none -> game:L02
+default         -> Combat/Armed/Run_F
+
+## P01: stand. Casters with a staff get a calm idle out of combat and a ready stance in it.
+[P01]
+when class=WIZ,MAG,NEC,ENC style=2B combat -> Combat/Staff/Idle_Ready
+when class=WIZ,MAG,NEC,ENC style=2B        -> Combat/Staff/Idle_Relaxed
+when style=SH                              -> Combat/Shield/Idle
+default                                    -> game:P01
+
+## C03: two-handed slashing or blunt attack. The staff swing for staff users, the library's
+## heavy swing for everyone else.
+[C03]
+when style=2B   -> Combat/Staff/Attack_A
+default         -> RPG_Attack_A_1
+
+
+## Clip settings
+
+## The staff walk covers 6.5 EQ units per loop: its rate follows the spawn's speed.
+[clip Combat/Staff/Walk_F]
+loop = yes
+stride = 6.5
+
+[clip Combat/TwoHanded/Walk_F]
+loop = yes
+stride = 6.8
+
+## The library's swing is 2.4 s with a long recovery; keep the strike and the start of the
+## recovery, so the next swing does not cut the strike off.
+[clip RPG_Attack_A_1]
+range = 0.00-1.30
+blend_ms = 80
+```
 
 ### Applying it
 
@@ -265,10 +427,12 @@ smaller change, as it reaches models without a pack.
   pass, overridden codes are replaced from the stack and `held_aliases` recomputed for them. The model caches drop
   and rebuild on a generation change, as the item models and dresses do at `check_item_pack`
   ([shared-asset-memory.md](shared-asset-memory.md)).
-- Styled clips join the model's clip map under their own names (`L01_2H`), which cannot meet an EQG track's
-  (`WALK_2H_1`). `CharacterModel::clip(code, holding)` gains the spawn's style and follows the fallback above; the
-  style itself is a small pure function in `game/` (the hands' models, the shield test, the last attack, the
-  local player's item types), beside `holds_item`.
+- A manifest's animations join the model's clip map under their own names, and each slot keeps its rules beside
+  it. Styled clips without a manifest join under theirs (`L01_2H`), which cannot meet an EQG track's
+  (`WALK_2H_1`). `CharacterModel::clip(code, holding)` gains the spawn's situation (style, class, combat,
+  swimming, mounted, self) and runs the slot's rules; the style itself is a small pure function in `game/` (the
+  hands' models, the shield test, the last attack, the local player's item types, the class), beside
+  `holds_item`. The rules run when the situation or the slot changes, not every frame.
 - Look-only: the spawn's collision, nameplate, sounds and every rule are untouched, as for the texture packs and
   M2.
 
@@ -382,6 +546,10 @@ authoring help, kept with the pack's sources: the client does not depend on it.
   replaces the walk; without the pack the model is unchanged; a partial pack leaves the borrowed clips; the held
   rule; two packs' precedence; the generation drop); the exporter's file read back through the reader, giving the
   model's own clips unchanged.
+- Tests for the manifest: rules in order and the first match winning; every condition of a rule holding; `default`
+  and a slot without one; `game:` references; each clip setting (`range` trimming, `stride` setting the rate,
+  `hold_last`); a missing animation, an unknown condition or setting logged and skipped; precedence per slot across
+  two packs; a donor's file reaching a borrowing model and the model's own file winning.
 - Tests for weapon styles: the reader's styled names (`L01_2H`, `P01B_SH`, a style it does not know refused); the
   fallback chain (`2S`, `2B` and `2P` to `2H`; `DW` and `SH` to `1H`; then the held take, then the base); the
   style from the hands (a shield, both hands, the local player's item types, a C03 or C04 attack then a primary
