@@ -1704,8 +1704,12 @@ The zone's lights, the player's carried light and the spells cast shadows in the
     checked once against the six projected faces, including the overlap for filtering along an edge or corner.
   - The brightest score among lights sharing a shadow key competes for one slot. Each retains its own colour
     contribution. Keeping the slot preserves its original cube and fade when another member scores higher.
-  - With characters in a light's reach, the cache is copied into the slot's live cube each frame and they are drawn
-    over it; otherwise the shaders read the cache.
+  - With characters, placed objects or animated scenery in a light's reach, the cache is copied into the slot's
+    live cube each frame. Otherwise the shaders read the cache.
+  - For animated scenery such as Ssraeshza Temple's turning rings, the cache contains only still geometry. The
+    lamp keeps a list of moving chunks and their cube faces from the full motion bounds. They draw once over the
+    live copy at the current pose. Carried and spell lights draw both kinds together. All three paths use the same
+    motion rows as the scene and sun (`shaders/zone_motion.glsl`). Wind alone does not put plants in this list.
 - **Placed objects:** doors and ground objects swing and come and go, so they are drawn like characters: when one's
   bounding sphere (`render/caster_bounds.h`) reaches a shadowed light's sphere, the slot goes live and the opaque and
   alpha-tested parts in reach are drawn over the cache.

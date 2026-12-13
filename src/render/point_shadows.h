@@ -132,16 +132,22 @@ struct ShadowCutout {
     bool changed(std::uint64_t before_ms, std::uint64_t now_ms) const;
 };
 
+// A zone chunk and the faces of a lamp's cube its full motion bounds overlap.
+struct PointShadowChunk {
+    std::uint32_t chunk, faces;
+};
+
 // The slots of the point shadow map from frame to frame.
 class PointShadows {
 public:
     struct Slot {
         int light = -1;         // the zone light's number; -1 empty
         bool built = false;     // its cache cube holds the zone
-        bool live = false;      // this frame, characters were drawn into its live cube
+        bool live = false;      // this frame the lamp also needs moving casters
         float strength = 0.0f;  // fades in once built, out with the distance
         std::uint64_t texture_ms = 0;
         std::vector<ShadowCutout> cutouts;
+        std::vector<PointShadowChunk> moving; // omitted from the cache, redrawn at the current pose
     };
     // A slot for a light that moves: drawn whole into its live cube each frame it is used.
     struct DynamicSlot {
@@ -173,10 +179,13 @@ public:
     std::vector<std::uint32_t> update(std::span<const assets::PointLight> lights, const glm::vec3& camera, float dt,
                                       const Daylight& sky);
     std::vector<std::uint32_t> update(std::span<const assets::PointLight> lights, const glm::vec3& camera, float dt);
-    void mark_built(std::uint32_t slot, std::uint64_t texture_ms = 0, std::span<const ShadowCutout> cutouts = {});
+    void mark_built(std::uint32_t slot, std::uint64_t texture_ms = 0, std::span<const ShadowCutout> cutouts = {},
+                    std::span<const PointShadowChunk> moving = {});
     // Fill spare build capacity in turn. Keep the previous cube and its fade until its replacement is ready.
     std::optional<std::uint32_t> cutout_refresh(std::uint64_t texture_ms, std::size_t scheduled);
-    void set_live(std::uint32_t slot, bool live) { slots_[slot].live = live; }
+    void set_live(std::uint32_t slot, bool actors_or_objects) {
+        slots_[slot].live = actors_or_objects || !slots_[slot].moving.empty();
+    }
     PointShadowReach caster_reach(std::span<const assets::PointLight> lights) const;
 
     std::span<const Slot> slots() const { return slots_; }

@@ -55,10 +55,10 @@ void draw_point_shadows(VkContext& vk, const FrameInfo& frame, PointShadows& sha
         zone.point_reach(l.position, l.radius, reach, true);
         for (std::uint32_t face = 0; face < kPointShadowFaces; ++face) {
             vk.begin_point_shadow(frame, slot, face, true);
-            zone.draw_point_shadow(frame, reach, face);
+            zone.draw_point_shadow(frame, l.position, l.radius, reach.chunks, face);
             vk.end_point_shadow(frame);
         }
-        shadows.mark_built(slot, zone.shadow_texture_ms(), reach.cutouts);
+        shadows.mark_built(slot, zone.shadow_texture_ms(), reach.cutouts, reach.moving);
     };
     for (std::uint32_t slot : builds) build(slot);
     if (auto slot = shadows.cutout_refresh(zone.shadow_texture_ms(), builds.size())) build(*slot);
@@ -71,13 +71,13 @@ void draw_point_shadows(VkContext& vk, const FrameInfo& frame, PointShadows& sha
         zone.point_reach(d.position, d.radius, reach);
         for (std::uint32_t face = 0; face < kPointShadowFaces; ++face) {
             vk.begin_point_shadow(frame, cube, face, true);
-            zone.draw_point_shadow(frame, reach, face);
+            zone.draw_point_shadow(frame, d.position, d.radius, reach.chunks, face);
             if (objects) objects->draw_point_shadow(frame, d.position, d.radius, face);
             if (actors) actors->draw_point_shadow(frame, d.position, d.radius, face, d.skip_spawn, d.skip_around);
             vk.end_point_shadow(frame);
         }
     }
-    if (!actors && !objects) return;
+    // A zone can have moving scenery even in a viewer with no actors or placed objects.
     for (std::uint32_t slot = 0; slot < shadows.slot_count(); ++slot) {
         const PointShadows::Slot& s = shadows.slots()[slot];
         if (!s.live) continue;
@@ -86,6 +86,7 @@ void draw_point_shadows(VkContext& vk, const FrameInfo& frame, PointShadows& sha
         vk.copy_point_shadow(frame, slot, live);
         for (std::uint32_t face = 0; face < kPointShadowFaces; ++face) {
             vk.begin_point_shadow(frame, live, face, false);
+            zone.draw_point_shadow(frame, l.position, l.radius, s.moving, face);
             if (actors) actors->draw_point_shadow(frame, l.position, l.radius, face);
             if (objects) objects->draw_point_shadow(frame, l.position, l.radius, face);
             vk.end_point_shadow(frame);

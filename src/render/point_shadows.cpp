@@ -114,11 +114,13 @@ bool ShadowCutout::changed(std::uint64_t before_ms, std::uint64_t now_ms) const 
     return texture_frame(before_ms, delay_ms, frames) != texture_frame(now_ms, delay_ms, frames);
 }
 
-void PointShadows::mark_built(std::uint32_t slot, std::uint64_t texture_ms, std::span<const ShadowCutout> cutouts) {
+void PointShadows::mark_built(std::uint32_t slot, std::uint64_t texture_ms, std::span<const ShadowCutout> cutouts,
+                              std::span<const PointShadowChunk> moving) {
     auto& s = slots_[slot];
     s.built = true;
     s.texture_ms = texture_ms;
     s.cutouts.assign(cutouts.begin(), cutouts.end());
+    s.moving.assign(moving.begin(), moving.end());
 }
 
 std::optional<std::uint32_t> PointShadows::cutout_refresh(std::uint64_t texture_ms, std::size_t scheduled) {

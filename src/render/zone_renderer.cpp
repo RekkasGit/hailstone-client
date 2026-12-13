@@ -1906,6 +1906,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             const InstancedModel& model = models[d.instanced - 1];
             // An animated part: anywhere its animation takes it (a cube round its object's origin).
             if (model.reach > 0.0f) {
+                d.moving = true;
                 lo = glm::vec3(-model.reach);
                 hi = glm::vec3(model.reach);
             }
@@ -2816,9 +2817,20 @@ void ZoneRenderer::draw_shadow(const FrameInfo& frame, std::uint32_t cascade) {
 }
 
 void ZoneRenderer::point_reach(const glm::vec3& light, float radius, PointReach& out, bool cached) const {
-    out.light = light;
-    out.radius = radius;
+    collect_point_reach(solid_, draws_, chunks_, light, radius, out, cached);
+}
+
+ZoneRenderer::PointReach ZoneRenderer::prepared_point_reach(const Prepared& p, const glm::vec3& light,
+                                                             float radius, bool cached) {
+    PointReach out;
+    collect_point_reach(p.solid, p.draws, p.chunks, light, radius, out, cached);
+    return out;
+}
+
+void ZoneRenderer::collect_point_reach(const Draw& solid, std::span<const Draw> draws, std::span<const Chunk> chunks,
+                                       const glm::vec3& light, float radius, PointReach& out, bool cached) {
     out.chunks.clear();
+    out.moving.clear();
     out.cutouts.clear();
     auto in_reach = [&](const glm::vec3& lo, const glm::vec3& hi) {
         glm::vec3 nearest = glm::clamp(light, lo, hi);
@@ -2828,31 +2840,41 @@ void ZoneRenderer::point_reach(const glm::vec3& light, float radius, PointReach&
     // order.
     auto add = [&](const Draw& d) {
         if (d.chunk_count == 0 || !in_reach(d.box_min, d.box_max)) return;
-        bool track = cached && d.animated_cutout;
+        // Point shadows use an exact LOD independent of the eye. A fixed lamp can retain its moving
+        // chunks' face masks because the bounds include their whole animation.
+        if (!render::lod_shows(d.lod, 0.0f, kPointShadowLod)) return;
+        auto& list = cached && d.moving ? out.moving : out.chunks;
+        bool track = cached && !d.moving && d.animated_cutout;
         for (std::uint32_t i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i) {
-            const auto& c = chunks_[i];
+            const auto& c = chunks[i];
             if (!in_reach(c.box_min, c.box_max)) continue;
-            out.chunks.push_back({i, point_shadow_faces(light, c.box_min, c.box_max)});
-            if (track && lod_shows(d, c, kPointShadowLod)) {
+            list.push_back({i, point_shadow_faces(light, c.box_min, c.box_max)});
+            if (track) {
                 out.cutouts.push_back({d.frame_delay_ms, d.frame_slots.size()});
                 track = false;
             }
         }
     };
-    add(solid_);
-    for (const Draw& d : draws_)
+    add(solid);
+    for (const Draw& d : draws)
         if (casts_shadow(d) && !casts_untextured(d)) add(d);
 }
 
-void ZoneRenderer::draw_point_shadow(const FrameInfo& frame, const PointReach& reach, std::uint32_t face) {
-    if (reach.chunks.empty() || !point_shadow_pipeline_) return;
+void ZoneRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& light, float radius,
+                                      std::span<const PointShadowChunk> chunks, std::uint32_t face) {
+    if (chunks.empty() || !point_shadow_pipeline_) return;
+    // A cube can be the first shadow drawn, including indoors with the sun off. The pose is uploaded
+    // once per frame, shared with the other faces, sun and color passes.
+    update_light_grid(frame.frame_slot);
+    animate_instances(frame.frame_slot);
     VkCommandBuffer cmd = frame.cmd;
     bind_geometry(cmd);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, point_shadow_pipeline_);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set_, 0, nullptr);
+    const VkDescriptorSet sets[] = {set_, scene_sets_[frame.frame_slot]};
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
     PushConstants pc{};
     pc.tex2.w = face;
-    pc.slide = glm::vec4(reach.light, reach.radius);
+    pc.slide = glm::vec4(light, radius);
     pc.extra = glm::vec4(kPointShadowFaceScale, kPointShadowNear, 0.0f, 0.0f);
     // The chunks in the light's reach on this face's side of it; a run of neighbouring ones of one draw in one call
     // (as draw_chunks), its texture pushed when the draw changes.
@@ -2875,10 +2897,9 @@ void ZoneRenderer::draw_point_shadow(const FrameInfo& frame, const PointReach& r
         ++drawn_.shadow_calls;
         run_count = 0;
     };
-    for (const auto& entry : reach.chunks) {
+    for (const auto& entry : chunks) {
         if ((entry.faces & (1u << face)) == 0) continue;
         const Chunk& c = chunks_[entry.chunk];
-        if (c.draw < draws_.size() && !lod_shows(draws_[c.draw], c, kPointShadowLod)) continue;
         if (run_count > 0 && c.draw == run_draw && extends_run(c, run_first, run_count, run_instance, run_instances))
             continue;
         flush();
@@ -2905,23 +2926,23 @@ void ZoneRenderer::create_shadow_pipeline(const std::filesystem::path& shader_di
     stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr};
     const VkVertexInputBindingDescription vb[] = {{0, sizeof(GpuVertex), VK_VERTEX_INPUT_RATE_VERTEX},
                                                   {1, sizeof(GpuInstance), VK_VERTEX_INPUT_RATE_INSTANCE}};
-    // The lights' cubes are drawn once: no wind (the sway and its scale, the last two).
+    // The light cubes track authored motions but keep the plants at rest (the last two attributes).
     VkVertexInputAttributeDescription attrs[] = {
         {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(GpuVertex, position)},
         {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(GpuVertex, uv)},
         {8, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GpuInstance, row)},
         {9, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GpuInstance, row) + sizeof(glm::vec4)},
         {10, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GpuInstance, row) + 2 * sizeof(glm::vec4)},
-        {7, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GpuVertex, sway)},
-        {11, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GpuInstance, normal_row)},
-        // w: an animated part's first motion, and its vertex's node (zone_shadow.vert; the cubes keep the first pose).
+        // An animated part's first motion and its vertex's node (zone_motion.glsl).
         {12, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GpuInstance, normal_row) + sizeof(glm::vec4)},
         {6, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(GpuVertex, point_light)},
+        {7, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GpuVertex, sway)},
+        {11, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GpuInstance, normal_row)},
     };
     VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     vi.vertexBindingDescriptionCount = 2;
     vi.pVertexBindingDescriptions = vb;
-    vi.vertexAttributeDescriptionCount = point ? 5 : 9;
+    vi.vertexAttributeDescriptionCount = point ? 7 : 9;
     vi.pVertexAttributeDescriptions = attrs;
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
