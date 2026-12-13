@@ -694,6 +694,9 @@ EQEmu server; the GUI client and `playprobe` as the second player.
    - Command (EQEmu PET_*): 0 health, 1 leader, 2 attack, 3 qattack, 4 follow, 5 guard, 6 sit (7 on, 8 off), 9 stop, 12 taunt (13/14), 15 hold (16/17), 18 ghold, 21 spell hold, 24 focus, 27 feign, 28 back off, 29 get lost, 31 regroup.
    - Target: attack / qattack, the current target if not yourself; leader, the target if it is an NPC; else 0.
    - `/pet target` (30) targets the pet locally and sends nothing. An attack without a target sends nothing. EQEmu ignores a command whose target is the pet itself.
+   - With the optional server pet list, a change of focused ID clears the previous pet's target. When the list
+     names a new pet before its spawn arrives, the saved toggles wait for that spawn. A list refresh that keeps
+     the same ID leaves the target and the toggles alone.
 
 ### Skills and abilities (`net/ability_packets.h`, rules in `game/mechanics/abilities.{h,cpp}`, glue in `app/actions_ui.cpp`)
 
