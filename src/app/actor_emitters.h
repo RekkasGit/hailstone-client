@@ -57,7 +57,7 @@ public:
     // The loaded character/equipment archives supply WLD cloud sprites (outside the EDD effect folders).
     // `any_thread`: render::ParticleRenderer::set_texture_reader.
     void set_texture_reader(render::ParticleRenderer::TextureReader reader, bool any_thread = false);
-    glm::vec3 texture_color(const std::string& name, bool cloud = false) const;
+    std::optional<glm::vec3> texture_color(const std::string& name, bool cloud = false) const;
 
     // An actor drawn this frame and the mesh it was drawn with.
     struct Actor {

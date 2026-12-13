@@ -323,9 +323,11 @@ const std::string& ParticleRenderer::lowered(std::string_view name) const {
     return lower_scratch_;
 }
 
-glm::vec3 ParticleRenderer::texture_color(const std::string& name) const {
+std::optional<glm::vec3> ParticleRenderer::texture_color(const std::string& name) const {
+    // Only successful uploads enter colors_. Missing, over-limit and pending sprites have no light.
     auto it = colors_.find(lowered(name));
-    return it == colors_.end() ? glm::vec3(1.0f) : it->second;
+    if (it == colors_.end()) return std::nullopt;
+    return it->second;
 }
 
 void ParticleRenderer::prepare(const game::ParticleSystem& particles) {

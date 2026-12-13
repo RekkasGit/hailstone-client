@@ -139,8 +139,8 @@ public:
               const game::ParticleSystem& particles, float glow = 1.0f, std::span<const std::uint8_t> hidden = {},
               const SceneLighting* modern = nullptr);
     // A loaded texture's colour, its brightest channel 1 (what its additive particles add, on average): the hue of
-    // the light they give off (game::particle_lights). White for one not loaded.
-    glm::vec3 texture_color(const std::string& name) const;
+    // the light they give off (game::particle_lights). No colour until the sprite can draw.
+    std::optional<glm::vec3> texture_color(const std::string& name) const;
 
 private:
     // `name` lower-cased into lower_scratch_, valid until the next call: the per-frame lookups make no string.

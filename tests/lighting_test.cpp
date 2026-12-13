@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -772,6 +773,105 @@ TEST_CASE("particle lights: the glowing emitters, merged when close, by their ti
     CHECK(lights[0].color.r > lights[0].color.g); // the flame's orange in it
     CHECK(lights[0].color.b > 0.0f);              // and the sparkle's white
     CHECK(game::particle_lights(ps, tint, 0).empty());
+}
+
+TEST_CASE("particle lights: hidden and collapsed sprites contribute no tint, centre, spread or light slot") {
+    assets::EmitterDefinition d;
+    d.additive = 1;
+    d.texture = "spark.dds";
+    game::ParticleSystem ps({d});
+    game::Particle p;
+    p.width = p.height = 3.0f;
+    p.position.x = 8000.0f;
+    auto hidden = p;
+    hidden.position.x = 0.0f;
+    hidden.hidden = true;
+    auto flat = p;
+    flat.ramp_width = 0.0f;
+    auto faded = p;
+    faded.color.a = 0.0f;
+    ps.set_still(1, 0, {hidden, flat, faded});
+    CHECK(game::particle_lights(ps, {}, 1).empty());
+    auto other = p;
+    other.position.x += 4.0f;
+    ps.set_still(2, 0, {hidden, p, flat, other, faded});
+    // Even far from the camera, the two real sparks still illuminate their surroundings.
+    const auto lights = game::particle_lights(ps, {}, 1, glm::vec3(0));
+    REQUIRE(lights.size() == 1);
+    CHECK(lights[0].position.x == doctest::Approx(8002.0f));
+    CHECK(lights[0].radius == doctest::Approx(45.0f));
+    CHECK(lights[0].color.r == doctest::Approx(0.4f));
+
+    d.billboard = 1; // Streaks use the width ramp as a divisor with a floor, so this one can still draw.
+    game::ParticleSystem streaks({d});
+    streaks.set_still(1, 0, {flat});
+    CHECK(game::particle_lights(streaks, {}, 1).size() == 1);
+    flat.length = 0.0f;
+    streaks.set_still(1, 0, {flat});
+    CHECK(game::particle_lights(streaks, {}, 1).empty());
+}
+
+TEST_CASE("particle lights: an atlas contributes only while uploaded and is looked up once per emitter") {
+    assets::EmitterDefinition d;
+    d.texture = "spark.dds";
+    d.additive = 1;
+    game::ParticleSystem ps({d});
+    game::Particle a, b;
+    b.frame = 8;
+    ps.set_still(1, 0, {a, b});
+    std::optional<glm::vec3> uploaded;
+    int reads = 0;
+    auto tint = [&](const std::string& name) {
+        CHECK(name == d.texture);
+        ++reads;
+        return uploaded;
+    };
+    CHECK(game::particle_lights(ps, tint, 1).empty());
+    CHECK(reads == 1);
+    uploaded = glm::vec3(1, 0, 0);
+    const auto lit = game::particle_lights(ps, tint, 1);
+    REQUIRE(lit.size() == 1);
+    CHECK(lit.front().color.r > 0.0f);
+    CHECK(lit.front().color.b == 0.0f);
+    CHECK(reads == 2);
+    uploaded.reset(); // A replacement reader starts without the last zone's texture.
+    CHECK(game::particle_lights(ps, tint, 1).empty());
+    uploaded = glm::vec3(0);
+    CHECK(game::particle_lights(ps, tint, 1).empty());
+}
+
+TEST_CASE("particle lights: each WLD sprite uses its own current bitmap, ignoring missing frames") {
+    assets::EmitterDefinition d;
+    d.additive = 1;
+    d.texture = "first.bmp";
+    d.texture_frames = {d.texture, "second.bmp", "third.bmp"};
+    game::ParticleSystem ps({d});
+    game::Particle a;
+    a.width = a.height = 3.0f;
+    auto b = a, missing = a;
+    a.frame = 4;
+    b.frame = 2;
+    b.position.x = 4.0f;
+    missing.position.x = 200.0f;
+    ps.set_still(1, 0, {missing, a, b, missing});
+    int reads = 0;
+    auto tint = [&](const std::string& name) -> std::optional<glm::vec3> {
+        ++reads;
+        if (name == "second.bmp") return glm::vec3(1, 0, 0);
+        if (name == "third.bmp") return glm::vec3(0, 0, 1);
+        return std::nullopt;
+    };
+    const auto lights = game::particle_lights(ps, tint, 1);
+    REQUIRE(lights.size() == 1);
+    CHECK(reads == 3);
+    CHECK(lights[0].color.r == doctest::Approx(0.2f));
+    CHECK(lights[0].color.g == 0.0f);
+    CHECK(lights[0].color.b == doctest::Approx(0.2f));
+    CHECK(lights[0].position.x == doctest::Approx(2.0f));
+    CHECK(lights[0].radius == doctest::Approx(45.0f));
+    b.frame = 3;
+    ps.set_still(1, 0, {b});
+    CHECK(game::particle_lights(ps, tint, 1).empty());
 }
 
 TEST_CASE("particle lights: a merged centre can cross cells and still compete near the camera") {

@@ -30,6 +30,7 @@
 - EQG terrain and scenery now show their authored MPL color detail. Water skips unused reflection textures.
 - Dropped EQG equipment now shows its glow and, in modern lighting, the same surface detail and reflections as held equipment.
 - Fixed hard-edged terrain patches over water in the Steppes and Buried Sea. Classic water no longer casts a solid shadow.
+- Hidden particles and missing spell or item sprites no longer light their surroundings or take shadow slots. Animated sprites use the colour of their current bitmap.
 - Classic and Smooth Classic use less graphics memory. Modern and Gamepad Options can set how many point lights cast shadows.
 - Held item effects and their light stay on when switching to first person. A new spawn no longer inherits another spawn's effects when it reuses the same id.
 - Item previews keep enabled ornaments in both hands, respect your Hero's Forge display setting and update when your form, size or other hand changes. Held EQG items keep their own reflections when another equipment archive contains a texture with the same name.
