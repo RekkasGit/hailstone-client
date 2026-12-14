@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# Play a retargeted clip on DAM and ELM beside the source rig playing its source clip, in dam.blend's DAM scene.
+# Play a retargeted clip on two rigs of a skeleton family (DAM and ELM by default; rigs=("DAF", "ELF") for the
+# female elves) beside the source rig playing its source clip, in dam.blend's DAM scene. A rig's actions are
+# `<RIG>_<clip>` (DAM's the plain clip name).
 #
 # Run inside dam.blend:  exec(open(path).read(), {"__file__": path}); show("L01_RPG_2H_Base")
 #
@@ -76,7 +78,13 @@ try:  # clips.json names every built clip's source too
             SOURCES.setdefault(_n, _c["src_action"])
 except (OSError, ValueError):
     pass
-SHIELDS = ["DAM_IT10533", "ELM_IT10533", "SRC_Shield"]
+# The rigs in scene DAM, each beside the last (DAM at y 0, ELM +4, DAF +8, ELF +12; the source rig at -4).
+RIGS = ("DAM", "ELM", "DAF", "ELF")
+SHIELDS = [r + "_IT10533" for r in RIGS] + ["SRC_Shield"]
+
+
+def _act(rig, clip):
+    return clip if rig == "DAM" else f"{rig}_{clip}"
 
 
 def _mute_chain(objs):
@@ -97,14 +105,14 @@ def _play():
     return None
 
 
-SWORDS = ["DAM_IT166", "ELM_IT166"]
-BOWS = ["DAM_IT12324", "ELM_IT12324", "SRC_Bow"]
-SPEARS = ["DAM_IT10028", "ELM_IT10028"]
-CASTER = ["DAM_IT10750", "ELM_IT10750", "DAM_IT12431", "ELM_IT12431"]
-OFFHAND = ["DAM_IT166_L", "ELM_IT166_L", "SRC_Sword_L"]   # dual wield (_DW): a second sword in the left hand
+SWORDS = [r + "_IT166" for r in RIGS]
+BOWS = [r + "_IT12324" for r in RIGS] + ["SRC_Bow"]
+SPEARS = [r + "_IT10028" for r in RIGS]
+CASTER = [r + n for r in RIGS for n in ("_IT10750", "_IT12431")]
+OFFHAND = [r + "_IT166_L" for r in RIGS] + ["SRC_Sword_L"]   # dual wield (_DW): a second sword in the left hand
 
 
-def _set_items(clips):
+def _set_items(clips, rigs=("DAM", "ELM")):
     """What the clips hold, from their names:
     _BOW: the bow alone (the game empties the primary to shoot);
     _Magic: the caster's items (primary 10750, secondary 12431) instead of the sword and shield, but _Armed
@@ -112,7 +120,7 @@ def _set_items(clips):
     _SP: the spear instead of the sword (the source rig keeps the pack's sword: the pack has no spear), with the
          shield for _SPSH, without it for the two-handed _SP2;
     2H: the sword alone; anything else the sword and the shield."""
-    show, held = _items_for(clips)
+    show, held = _items_for(clips, rigs)
     _clear_item_keys()
     for n, s in show.items():
         o = bpy.data.objects.get(n)
@@ -123,7 +131,7 @@ def _set_items(clips):
     return held
 
 
-def _items_for(clips):
+def _items_for(clips, rigs=("DAM", "ELM")):
     bow = any("_BOW" in c for c in clips)
     cast = any("_Magic" in c and "_Armed" not in c for c in clips)
     dw = any("_DW" in c for c in clips)
@@ -140,6 +148,8 @@ def _items_for(clips):
     show.update({n: dw for n in OFFHAND})
     if bare:
         show = {n: False for n in show}
+    # the items of rigs not playing stay hidden
+    show.update({n: False for n in show if n[:3] in RIGS and n[:3] not in rigs})
     held = "nothing" if bare else "bow" if bow else ("spear" if spear else ("caster's items" if cast else ("two swords" if dw else "sword")))
     return show, held + (" and shield" if shield and not bare else "")
 
@@ -154,10 +164,10 @@ def _clear_item_keys():
             bpy.data.actions.remove(a)
 
 
-def _key_items(clips, starts):
+def _key_items(clips, starts, rigs=("DAM", "ELM")):
     """Per clip of a chain, what it holds: the items' visibility keyed (constant) at each clip's start."""
     _clear_item_keys()
-    per = [_items_for([c])[0] for c in clips]
+    per = [_items_for([c], rigs)[0] for c in clips]
     for n in per[0]:
         o = bpy.data.objects.get(n)
         if not o:
@@ -177,10 +187,11 @@ def _key_items(clips, starts):
                             kp.interpolation = 'CONSTANT'
 
 
-def _labels(clips, starts, end, scene="DAM", elm_clips=None):
+def _labels(clips, starts, end, scene="DAM", elm_clips=None, rigs=("DAM", "ELM")):
     """The clip's name in text above DAM's head (facing +X, as DAM does), one per clip of a chain, each shown only
     while its clip plays (visibility keyed, constant). Objects "_label_NN"; made again on every show.
-    elm_clips: ELM plays other clips (show_chain's compare): their names go above ELM's head too ("_label_eNN")."""
+    elm_clips: ELM plays other clips (show_chain's compare): their names go above ELM's head too ("_label_eNN").
+    rigs: the pair playing; the labels go above them."""
     import math
     sc = bpy.data.scenes[scene]
     for o in [o for o in bpy.data.objects if o.name.startswith("_label_")]:
@@ -191,9 +202,10 @@ def _labels(clips, starts, end, scene="DAM", elm_clips=None):
     for a in [a for a in bpy.data.actions if a.name.startswith("_labelvis_")]:
         bpy.data.actions.remove(a)
     bounds = list(starts) + [end]
-    sets = [("", clips, (0.0, 0.0, 3.5))]
+    d = bpy.data.objects[rigs[0]].matrix_world.translation
+    sets = [("", clips, (d.x, d.y, d.z + 3.5))]
     if elm_clips:
-        e = bpy.data.objects["ELM"].matrix_world.translation
+        e = bpy.data.objects[rigs[1]].matrix_world.translation
         # higher than DAM's: long names side by side run into each other seen from the front
         sets.append(("e", elm_clips, (e.x, e.y, e.z + 4.3)))
     for tag, names, where in sets:
@@ -229,7 +241,7 @@ def _label_set(sc, tag, clips, bounds, where):
             o.hide_viewport = o.hide_render = False
 
 
-def show_chain(clips, play=True, speeds=None, blend=False, reverse=(), elm_clips=None):
+def show_chain(clips, play=True, speeds=None, blend=False, reverse=(), elm_clips=None, rigs=("DAM", "ELM")):
     """DAM and ELM play `clips` one after another as NLA strips, the source rig its sources at the same times; the
     scene loops over the whole run. `speeds`: a playback rate per clip (1.5 plays it in two-thirds of the time).
     blend: cross-fade each change of clip as the game does (175 ms into a stand or idle fidget, else 100 ms); the
@@ -237,7 +249,8 @@ def show_chain(clips, play=True, speeds=None, blend=False, reverse=(), elm_clips
     A dict {clip: ms} sets the fade into those clips (a manifest's blend_ms); the others keep the game's.
     reverse: indexes into `clips` played backward (P02 played backward is the stand-up).
     elm_clips: a compare: ELM plays these instead (ELM_<name>, one per clip of `clips`, the same lengths, e.g. the
-    originals of DAM's variants), each name above its own rig's head."""
+    originals of DAM's variants), each name above its own rig's head.
+    rigs: the two rigs that play (("DAF", "ELF"): the female elves); the others stand at rest."""
     speeds = list(speeds) if speeds else [1.0] * len(clips)
     fps = bpy.data.scenes["DAM"].render.fps
     ms = blend if isinstance(blend, dict) else {}
@@ -246,18 +259,18 @@ def show_chain(clips, play=True, speeds=None, blend=False, reverse=(), elm_clips
     A = bpy.data.actions
     sc = bpy.data.scenes["DAM"]
     bpy.context.window.scene = sc
-    D, E, S = bpy.data.objects["DAM"], bpy.data.objects["ELM"], sc.objects["Skeleton"]
-    _mute_chain((D, E))
+    D, E, S = bpy.data.objects[rigs[0]], bpy.data.objects[rigs[1]], sc.objects["Skeleton"]
+    _mute_chain([bpy.data.objects[r] for r in RIGS if bpy.data.objects.get(r)])
     starts, at = [], 1.0
     for c, sp, fd in zip(clips, speeds, fades):
         at -= fd
         starts.append(at)
-        a = A[c]
+        a = A[_act(rigs[0], c)]
         # the next clip starts one key after this one's last
         nkeys = max(len(fc.keyframe_points) for fc in a.layers[0].strips[0].channelbags[0].fcurves)
         step = (a.frame_range[1] - a.frame_range[0]) / max(nkeys - 1, 1)
         at += (a.frame_range[1] - a.frame_range[0] + step) / sp
-    for o, prefix in ((D, ""), (E, "ELM_")):
+    for o, rig in ((D, rigs[0]), (E, rigs[1])):
         ad = o.animation_data or o.animation_data_create()
         ad.action = None
         ad.use_nla = True
@@ -272,7 +285,7 @@ def show_chain(clips, play=True, speeds=None, blend=False, reverse=(), elm_clips
         for i, (c, t, sp) in enumerate(zip(clips, starts, speeds)):
             if i and c != clips[i - 1] and len(tracks) > 1:
                 ti ^= 1
-            act = A[prefix + (elm_clips[i] if (elm_clips and prefix) else c)]
+            act = A[_act(rig, elm_clips[i] if (elm_clips and o is E) else c)]
             # made far along the track, scaled, then moved into place, so it never overlaps its neighbour
             st = tracks[ti].strips.new(c, 100000 + 1000 * i, act)
             st.scale = 1.0 / sp
@@ -302,11 +315,11 @@ def show_chain(clips, play=True, speeds=None, blend=False, reverse=(), elm_clips
             st.action_slot = src.slots[0]
         st.use_reverse = i in reverse
         st.extrapolation = 'HOLD_FORWARD'
-    if len({str(_items_for([c])[0]) for c in clips}) > 1:
-        _key_items(clips, starts)
+    if len({str(_items_for([c], rigs)[0]) for c in clips}) > 1:
+        _key_items(clips, starts, rigs)
     else:
-        _set_items(clips)
-    _labels(clips, starts, at, elm_clips=elm_clips)
+        _set_items(clips, rigs)
+    _labels(clips, starts, at, elm_clips=elm_clips, rigs=rigs)
     sc.frame_start, sc.frame_end = 1, int(at)
     sc.frame_set(1)
     bpy.ops.wm.save_mainfile()
@@ -315,13 +328,13 @@ def show_chain(clips, play=True, speeds=None, blend=False, reverse=(), elm_clips
             "playing": _play() if play else None}
 
 
-def show(clip, play=True):
+def show(clip, play=True, rigs=("DAM", "ELM")):
     A = bpy.data.actions
     sc = bpy.data.scenes["DAM"]
     bpy.context.window.scene = sc
-    D, E, S = bpy.data.objects["DAM"], bpy.data.objects["ELM"], sc.objects["Skeleton"]
-    _mute_chain((D, E))
-    for o, name in ((D, clip), (E, "ELM_" + clip)):
+    D, E, S = bpy.data.objects[rigs[0]], bpy.data.objects[rigs[1]], sc.objects["Skeleton"]
+    _mute_chain([bpy.data.objects[r] for r in RIGS if bpy.data.objects.get(r)])
+    for o, name in ((D, _act(rigs[0], clip)), (E, _act(rigs[1], clip))):
         ad = o.animation_data or o.animation_data_create()
         ad.action = A[name]
         if ad.action_slot is None and len(A[name].slots):
@@ -335,9 +348,10 @@ def show(clip, play=True):
     if st.action_slot is None and len(src.slots):
         st.action_slot = src.slots[0]
     st.extrapolation = 'HOLD'
-    held = _set_items([clip])
-    _labels([clip], [1.0], A[clip].frame_range[1])
-    sc.frame_start, sc.frame_end = 1, int(round(A[clip].frame_range[1]))
+    held = _set_items([clip], rigs)
+    end = A[_act(rigs[0], clip)].frame_range[1]
+    _labels([clip], [1.0], end, rigs=rigs)
+    sc.frame_start, sc.frame_end = 1, int(round(end))
     sc.frame_set(1)
     bpy.ops.wm.save_mainfile()
     playing = None
