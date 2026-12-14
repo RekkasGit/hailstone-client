@@ -231,6 +231,7 @@ struct AnimationClip {
     // and a rate multiplier. Unset for the game's own clips.
     std::optional<bool> pack_loop;
     float pack_speed = 1.0f;
+    bool from_pack = false; // read from an animation pack (assets/animation_packs.h)
     // The time of each frame in ms, when the frames are not evenly spaced: an EQG clip's last frame sits at the
     // .ani's last key time, not on the resampled grid. Empty: frame i is at i x frame_ms.
     std::vector<std::uint32_t> frame_times_ms;

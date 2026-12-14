@@ -174,6 +174,11 @@ namespace {
 
 } // namespace
 
+namespace {
+// The idle fidgets 0x4afe60 plays after 5 s still: O01 (standing), O02 (after an action), O03 (seated).
+bool idle_fidget(std::string_view code) { return code == "O01" || code == "O02" || code == "O03"; }
+} // namespace
+
 SpawnAnimChoice choose_spawn_animation(SpawnAnimState& st, const SpawnAnimInput& in,
                                        const std::function<const assets::AnimationClip*(std::string_view)>& find_clip,
                                        bool clip_done,
@@ -187,6 +192,12 @@ SpawnAnimChoice choose_spawn_animation(SpawnAnimState& st, const SpawnAnimInput&
         // The same animation asked again does not restart it (0x4b0900); a
         // one-shot clip then holds its last frame.
         bool same = st.started && clip == st.clip && reverse == st.reverse;
+        // Hailstone (animation packs): an idle fidget a pack fills with the clip already playing (its stand or seated
+        // loop standing in for a fidget it lacks), or the stand after it, goes on with that clip instead of starting
+        // it again from its first frame, which showed as a twitch. A game clip never resolves so (look-only).
+        if (!same && st.started && reverse == st.reverse && (idle_fidget(clip) || idle_fidget(st.clip)))
+            if (const assets::AnimationClip* a = find_clip(clip); a && a->from_pack && a == find_clip(st.clip))
+                same = true;
         // An animation pack's clip settings (assets::AnimationClip::pack_loop, pack_speed): a turn the manifest
         // loops keeps stepping while the spawn turns; a Hailstone extension, look-only.
         if (const assets::AnimationClip* a = find_clip(clip)) {

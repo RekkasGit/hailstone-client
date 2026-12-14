@@ -1103,3 +1103,57 @@ TEST_CASE("OP_Animation actions: a missing clip and replacement is a stand reque
     CHECK_FALSE(stand);
     CHECK(playing == static_cast<std::uint8_t>(AnimationType::ThrowOrOneHandSlash));
 }
+
+TEST_CASE("Animation packs: a fidget the pack fills with the stand playing goes on with it") {
+    // A pack's manifest maps O01 to the stand's clip: the fidget and the stand are one pack clip.
+    hailstone::assets::AnimationClip stand;
+    stand.frame_count = 2;
+    stand.from_pack = true;
+    Model m{{"L01", "L02"}};
+    auto find = [&](std::string_view c) -> const hailstone::assets::AnimationClip* {
+        return c == "P01" || c == "O01" ? &stand : m.clip(c);
+    };
+    auto step = [&](hailstone::game::SpawnAnimState& st, const hailstone::game::SpawnAnimInput& in, bool done,
+                    int roll) { return hailstone::game::choose_spawn_animation(st, in, find, done, [roll] { return roll; }); };
+    hailstone::game::SpawnAnimState st;
+    hailstone::game::SpawnAnimInput in;
+    in.race = 1;
+    in.walk_speed = 0.46f;
+    in.now_ms = 1000;
+    in.velocity = {0.3f, 0.4f, 0.0f};
+    in.speed_run = 0.4f;
+    CHECK(step(st, in, false, 50).clip == "L01");
+    in.velocity = {0, 0, 0};
+    in.speed_run = 0;
+    in.now_ms = 2000;
+    auto c = step(st, in, false, 50);
+    CHECK(c.clip == "P01");
+    CHECK(c.restart);
+    // The fidget: the stand goes on, not restarted (it plays once from where it is).
+    in.now_ms = 7100;
+    c = step(st, in, false, 90);
+    CHECK(c.clip == "O01");
+    CHECK_FALSE(c.restart);
+    CHECK_FALSE(c.loop);
+    // Its end: the stand again, still not restarted.
+    in.now_ms = 7200;
+    c = step(st, in, true, 50);
+    CHECK(c.clip == "P01");
+    CHECK_FALSE(c.restart);
+
+    // The same with a game clip standing in (not a pack's): the fidget starts as before.
+    stand.from_pack = false;
+    hailstone::game::SpawnAnimState st2;
+    in.now_ms = 1000;
+    in.velocity = {0.3f, 0.4f, 0.0f};
+    in.speed_run = 0.4f;
+    step(st2, in, false, 50);
+    in.velocity = {0, 0, 0};
+    in.speed_run = 0;
+    in.now_ms = 2000;
+    step(st2, in, false, 50);
+    in.now_ms = 7100;
+    c = step(st2, in, false, 90);
+    CHECK(c.clip == "O01");
+    CHECK(c.restart);
+}

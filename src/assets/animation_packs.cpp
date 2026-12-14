@@ -703,6 +703,7 @@ std::size_t apply_animation_packs(CharacterModel& model) {
                 if (!named.contains(name)) continue;
                 const auto [it, added] = model.clips.try_emplace(name, clip);
                 if (!added) continue;
+                it->second.from_pack = true;
                 if (const auto set = manifest.clip_settings.find(name); set != manifest.clip_settings.end()) {
                     it->second.pack_loop = set->second.loop;
                     it->second.pack_speed = set->second.speed;
@@ -721,6 +722,7 @@ std::size_t apply_animation_packs(CharacterModel& model) {
                         code, own != model.clips.end() ? std::optional<AnimationClip>(own->second) : std::nullopt);
                 }
                 model.clips[code] = clip;
+                model.clips[code].from_pack = true;
                 done.insert(code);
                 ++given;
                 if (const auto held = model.held_aliases.find(code); held != model.held_aliases.end())
