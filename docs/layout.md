@@ -242,6 +242,9 @@ other files' lines; the saves made while playing (hot buttons and their sets, ch
 the account notes at character select) are handed over and a failure is logged and tried again. `/debug_hudstats`
 shows the threads' counts and any save still made on the frame's thread.
 
+Modern saves **Full right-click menus** in the character's `UI.ini` under `[ChatManager]`. With
+`FullContextMenus=1`, chat tabs and output offer the full menu. A missing key or `0` gives the short menu.
+
 ### Shared archive memory
 
 Clients started from the same data folder can share the bytes of some immutable assets in RAM. It is off by default.
