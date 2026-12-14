@@ -8,7 +8,8 @@
 # The calibration pose is DAM's rest, except:
 #   - the legs (thigh, calf) and arms (clavicle, upper arm, forearm, hand): turned so they point as the source's do
 #     in its T-pose (DAM rests with its legs splayed and its arms about 17 degrees off);
-#   - the feet and toes: as DAM stands in its own P01 (its rest points the feet down; the source's are flat).
+#   - the feet and toes: as DAM stands in its own P01 (its rest points the feet down; the source's are flat), a
+#     foot FOOT_HEADING_FROM names turned to the mirror of the other's heading (a stand that turns one foot out).
 # The hips take the source's motion from its T-pose, scaled by the two rigs' hip heights. Bone lengths stay DAM's;
 # bones without a partner hold the pose of DAM's own P01 (first frame) under their parents, as the game's clips
 # pose them. Every DAM bone is keyed.
@@ -38,6 +39,10 @@ ALIGN_TO_SOURCE = [("Left_UpperLeg", "Left_LowerLeg"), ("Left_LowerLeg", "Left_F
                    ("Right_Shoulder", "Right_UpperArm"), ("Right_UpperArm", "Right_LowerArm"),
                    ("Right_LowerArm", "Right_Hand"), ("Right_Hand", "Right_MiddleProximal")]
 FLAT_FROM_P01 = ["DAMBOFOOTL_TRACK", "DAMTOTOEL_TRACK", "DAMBOFOOTR_TRACK", "DAMTOTOER_TRACK"]
+# Rigs whose stand turns one foot out on its own (a pose, not how the foot walks): (the foot, the other one). That
+# foot's calibration is turned about the vertical to the mirror of the other's heading; its tilt and roll stay the
+# stand's. The female elves' P01 turns the left foot 60 degrees out (the right 6), and every clip carried it.
+FOOT_HEADING_FROM = {"DAF": ("L", "R"), "ELF": ("L", "R")}
 
 
 def _rot(m):
@@ -334,6 +339,19 @@ def retarget(src_action, out_name, drop_repeated_last=True, scene="DAM", source=
     sc.frame_set(int(p01.frame_range[0]))
     for n in [target + b[3:] for b in FLAT_FROM_P01]:
         calib[n] = _rot(Tmw @ T.pose.bones[n].matrix)
+    if target in FOOT_HEADING_FROM:
+        from mathutils import Quaternion as _Q
+        fix, ref = FOOT_HEADING_FROM[target]
+
+        def _heading(side):  # ankle to toe, about the vertical
+            d = Tmw @ T.pose.bones[f"{target}TOTOE{side}_TRACK"].head - Tmw @ T.pose.bones[f"{target}BOFOOT{side}_TRACK"].head
+            return math.atan2(d.y, d.x)
+        face = math.atan2(t_face.y, t_face.x)
+        turn = (2.0 * face - _heading(ref)) - _heading(fix)
+        turn = (turn + math.pi) % (2.0 * math.pi) - math.pi
+        yaw = _Q((0.0, 0.0, 1.0), turn)
+        for b in ("BOFOOT", "TOTOE"):
+            calib[f"{target}{b}{fix}_TRACK"] = yaw @ calib[f"{target}{b}{fix}_TRACK"]
     # Bones without a partner hold the game's stand under their parents, not the rest pose: DAM's rest turns some
     # of them far from how every game clip poses them (HEAD_POINT 120 degrees, the deltoids up to 57, the robe
     # points, the knees).
