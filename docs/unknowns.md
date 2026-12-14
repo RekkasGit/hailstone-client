@@ -1304,6 +1304,13 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   traced (moving clears it to 0 here). Hailstone counts a crouched classic spawn that is still, not turning, while its
   duck walk (L06) plays as "still since now", so the crouch plays once and the legs stop (game::choose_spawn_animation).
   - Settle: tracing the writes of +0x360 (the still-since time) in the movement update.
+- **A piercing attack names the weapon** `player` (Hailstone's animation packs, docs/research/animation-packs.md "Weapon
+  kinds"). The server never sends another player's item types, so a pack's `weapon=` rules learn a spawn's primary
+  from its attacks: C02 is taken as a one-handed piercer, since the original's attack table (mech::attack_animation)
+  gives C02 to the skills without an animation of their own, the piercers' among them. Which other skills reach C02
+  on a stock server is not checked; a weapon of theirs would read as 1HP until its model changes.
+  - Settle: listing the skills that fall to C02 (EQEmu's attack animation per skill) and checking them against
+    1HP.
 - **Eye height** `player` of new-style models uses the classic rule.
 - **Height fix-up.** `player` The Half Elf, Troll, Ogre, Iksar and Froglok height fix-up is applied once per spawn when the model has a tunic point.
 - **Forged numbers in asset text** `trace` (zone-line region tags, `_environmentemitters.txt`, weather.ini cloud counts).

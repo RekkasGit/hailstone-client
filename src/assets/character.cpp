@@ -291,6 +291,7 @@ const AnimationClip* CharacterModel::clip(std::string_view c, bool holding, cons
             if (!(r.styles & state.style) || (r.combat_only && !state.combat)) continue;
             if (!r.classes.empty() && std::find(r.classes.begin(), r.classes.end(), state.class_id) == r.classes.end())
                 continue;
+            if (r.weapons && (!state.weapons_known || (state.weapons & ~r.weapons) != 0)) continue;
             if (r.clip.starts_with("game:")) return clip(std::string_view(r.clip).substr(5), holding);
             std::string_view name = r.clip;
             if (name.starts_with("set:")) {

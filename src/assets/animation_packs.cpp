@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <utility>
 
 #include <cgltf.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -536,6 +537,24 @@ PackManifest parse_pack_manifest(std::string_view text) {
                             if (name == kClasses[k]) rule.classes.push_back(static_cast<std::uint8_t>(k + 1));
                         list = comma == std::string_view::npos ? std::string_view{} : list.substr(comma + 1);
                     }
+                } else if (cond.starts_with("weapon=")) {
+                    std::string_view list = std::string_view(cond).substr(7);
+                    while (!list.empty()) {
+                        const std::size_t comma = list.find(',');
+                        const std::string_view name = trim(list.substr(0, comma));
+                        static constexpr std::pair<std::string_view, std::uint8_t> kWeapons[] = {
+                            {"1hs", kPackWeapon1HS}, {"2hs", kPackWeapon2HS}, {"1hp", kPackWeapon1HP},
+                            {"1hb", kPackWeapon1HB}, {"2hb", kPackWeapon2HB}, {"2hp", kPackWeapon2HP}};
+                        bool known = false;
+                        for (const auto& [n, bit] : kWeapons)
+                            if (name == n) {
+                                rule.weapons |= bit;
+                                known = true;
+                            }
+                        if (!known && !name.empty()) unread = true;
+                        list = comma == std::string_view::npos ? std::string_view{} : list.substr(comma + 1);
+                    }
+                    if (!rule.weapons) unread = true;
                 } else if (cond.starts_with("style=")) {
                     any_style = true;
                     std::string_view list = std::string_view(cond).substr(6);
@@ -570,6 +589,29 @@ PackManifest parse_pack_manifest(std::string_view text) {
         out.slots[section].push_back(std::move(rule));
     }
     return out;
+}
+
+void set_pack_weapons(PackState& state, std::uint8_t primary, std::uint8_t secondary) {
+    state.weapons = 0;
+    state.weapons_known = false;
+    bool unknown = false;
+    for (const std::uint8_t type : {primary, secondary}) {
+        if (type == kPackHandNothing) continue;
+        if (type == kPackHandUnknown) {
+            unknown = true;
+            continue;
+        }
+        switch (type) { // EQEmu ItemTypes
+        case 0: state.weapons |= kPackWeapon1HS; break;
+        case 1: state.weapons |= kPackWeapon2HS; break;
+        case 2: state.weapons |= kPackWeapon1HP; break;
+        case 3: state.weapons |= kPackWeapon1HB; break;
+        case 4: state.weapons |= kPackWeapon2HB; break;
+        case 35: state.weapons |= kPackWeapon2HP; break;
+        default: state.weapons |= kPackWeaponOther; break;
+        }
+    }
+    state.weapons_known = !unknown && state.weapons != 0;
 }
 
 namespace {

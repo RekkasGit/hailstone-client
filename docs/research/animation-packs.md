@@ -220,6 +220,7 @@ as they are ("Reading a clip from a .glb"), so a simple pack needs none.
   |---|---|
   | `style=<list>` | the spawn's weapon style is one of the list ("Weapon styles" below) |
   | `class=<list>` | the spawn's class is one of the list, by its short name (`WAR`, `CLR`, ... `BER`) |
+  | `weapon=<list>` | every weapon the spawn holds is known to be one of the list (`1HS`, `2HS`, `1HP`, `1HB`, `2HB`, `2HP`, the item types); a shield is not a weapon, and a weapon not known yet matches no list ("Weapon kinds" below) |
   | `combat` | the spawn is aggressive (the player-state flags the EQG models' ready stance reads) |
   | `swimming` | the spawn is in water deep enough to swim |
   | `mounted` | the spawn rides a mount |
@@ -347,6 +348,20 @@ not match the skill it trains) are listed in [unknowns.md](../unknowns.md) once 
 behaviour the client cannot confirm. A table of the two-handed item models, keyed by the model number, would
 settle most of them before the first swing (open points).
 
+**Weapon kinds** (`weapon=`, built). Where `style=` asks how the hands are filled, `weapon=` asks what the weapons
+are, for an animation that suits some kinds and not others: a stand that lowers a blade, which a mace held so
+would not. The client knows a hand's kind only:
+
+1. **for the local player,** from the inventory: the item type of the item that hand shows (the primary, the
+   secondary or the range item), exact;
+2. **for another spawn,** from its attacks: a primary piercing attack (C02) is a one-handed piercer. The slashing
+   and blunt one-handers share C05, the two-handed attacks are not one kind each, and the secondary's attack (C06)
+   is every kind's, so nothing else is learned. A spawn's dual-wielded secondary is never known.
+
+What is learned holds while the hand shows the same model. A rule matches only when every weapon held is known
+and of its kinds, so an unknown weapon falls through to the rule below: write the rule for the kinds that need
+their own animation above the one every weapon can play.
+
 The style is per spawn and recomputed on a wear change, an attack and an inventory change of the local player's
 hands. It applies to the classic and Luclin models' pack clips first. Whether an EQG model's own style columns
 should take the same decision for its non-attack sequences (a two-hander's walk from `WALK_2H`) is its own,
@@ -416,7 +431,7 @@ them. The header is the author's reference; the client reads only the sections a
 ##  | DW    | a weapon in each hand                                                  |
 ##  | SH    | a shield in the secondary, with or without a weapon                    |
 ##  +-------+------------------------------------------------------------------------+
-##  Other conditions: class=WAR,CLR,...  combat  swimming  mounted  self (the local player)
+##  Other conditions: class=WAR,CLR,...  weapon=1HS,1HP,...  combat  swimming  mounted  self (the local player)
 ##
 ##  Clip codes
 ##  +-----------+------------------------------------------------------------------------+

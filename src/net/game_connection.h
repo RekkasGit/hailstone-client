@@ -3710,6 +3710,10 @@ private:
     // PcClient_RefreshWornSlotVisual's instrument bit (0x5923f0): the local player's PlayerState bit 0x10, set when
     // the primary or secondary hand holds an instrument (item types 23..26).
     void refresh_instrument_state();
+    // Hailstone: the local player's hands' item types (Spawn::hand_item_type) from the inventory: each hand's model as it
+    // shows now, matched to the primary, secondary or range item that gives it. Run with refresh_instrument_state and
+    // after a held model changes.
+    void refresh_held_types();
     void init_spells_from_profile(bool zone_reentry = false);
     void update_spells();
     void update_spells_at(std::int64_t now); // one step of update_spells, at `now` (now_ms()'s clock)

@@ -60,6 +60,11 @@ assets::PackState pack_state(const game::Spawn& s) {
     else if (primary && secondary) st.style = assets::kPackStyleDW;
     else if (primary) st.style = assets::kPackStyle2H;
     else st.style = assets::kPackStyle1H;
+    // `weapon=`: the hands' item types as known (game::held_types): the local player's exact, another spawn's from
+    // its attacks; a weapon not known yet matches no weapon= rule.
+    static_assert(game::kHeldNothing == assets::kPackHandNothing && game::kHeldUnknown == assets::kPackHandUnknown);
+    const game::HeldTypes held = game::held_types(s, nullptr);
+    assets::set_pack_weapons(st, held.primary, held.secondary);
     return st;
 }
 

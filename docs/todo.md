@@ -292,6 +292,8 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 - [ ] Other spawns: bodies never block in the original (no per-bone meshes); only bone attachments such as held weapons could, and that test is not ported.
 - [ ] **Crouched stop**: a classic ducking spawn that stops plays the crouch now (its legs kept walking before), but
   the original's write of +0x360 that triggers it is not traced (docs/unknowns.md "Crouched stop").
+- [ ] **A piercing attack names the weapon**: an animation pack's `weapon=` rules take another spawn's C02 attack as a
+  one-handed piercer; the skills that reach C02 on a stock server are not checked (docs/unknowns.md).
 - [x] **NPC collision** (Hailstone's own, switchable by the server's hailstone.cfg `[movement] npc_collision`): live NPCs stop the player; players, pets, mercenaries, corpses and mounts do not. game/npc_collision.h.
 - [x] The jump's crouch window from the duck clip's length (453db92); the ceiling query and auto-duck match the original apart from the radius.
 - [x] **New-style models' duck clip and the jump animation.** Duck clip: CRCH_BA_1, 0x406740's row 0x7a - 0x4f. The jump animation comes from the playing animation (+0x10c0, vf24), not 500 ms after a jump.

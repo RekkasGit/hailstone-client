@@ -451,6 +451,20 @@ enum PackStyle : std::uint8_t {
     kPackStyleAll = 31,
 };
 
+// The kind of a held weapon, as an animation pack's `weapon=` condition reads it: one bit each (Other: a held item
+// of no listed kind, a bow or a hand-to-hand weapon say).
+enum PackWeapon : std::uint8_t {
+    kPackWeapon1HS = 1,
+    kPackWeapon2HS = 2,
+    kPackWeapon1HP = 4,
+    kPackWeapon1HB = 8,
+    kPackWeapon2HB = 16,
+    kPackWeapon2HP = 32,
+    kPackWeaponOther = 64,
+};
+// A hand's item type for pack_weapons: an EQEmu ItemType, or one of these (game::kHeldNothing / kHeldUnknown).
+inline constexpr std::uint8_t kPackHandNothing = 0xfe, kPackHandUnknown = 0xff;
+
 // A manifest's [set <name>]: how successive plays of a slot vary (docs/research/animation-packs.md "Variety").
 // What is read so far: `single` (one animation, `pick` or `sequence`), `combo` (one animation or `pick`, played
 // whole on the play that starts it) and `combo_every` (a number or a range).
@@ -477,13 +491,20 @@ struct PackState {
     bool combat = false;                 // aggressive (the player-state flags the EQG ready stance reads)
     std::uint8_t class_id = 0;           // the spawn's class (1 warrior .. 16 berserker)
     const PackChooser* chooser = nullptr; // for sets; none: a set plays its first single animation
+    std::uint8_t weapons = 0;            // PackWeapon bits of the weapons held (a shield is not one)
+    bool weapons_known = false;          // at least one weapon is held, and every held one's kind is known
 };
+// Sets `state`'s weapons from each hand's item type (an ItemType, kPackHandNothing or kPackHandUnknown).
+void set_pack_weapons(PackState& state, std::uint8_t primary, std::uint8_t secondary);
 
 // One `when ... -> clip` line of a pack's manifest (default: every style, either combat state, any class).
 struct PackRule {
     std::uint8_t styles = kPackStyleAll; // PackStyle bits it matches
     bool combat_only = false;            // `combat`
     std::vector<std::uint8_t> classes;   // `class=WAR,PAL`: class ids; empty: any
+    // `weapon=1HS,1HP`: PackWeapon bits; it matches only when every weapon held is known and of those kinds (an
+    // unknown one does not match, so a rule below it plays). 0: any.
+    std::uint8_t weapons = 0;
     std::string clip;                    // an animation name, "game:<code>" (the model's own clip) or "set:<name>"
 };
 

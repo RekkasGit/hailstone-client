@@ -4530,6 +4530,7 @@ void GameConnection::handle_combat(Op op, const AppPacket& p) {
                 s->action = a->action;
                 s->action_speed = a->speed;
                 ++s->action_seq;
+                game::learn_held_type_from_attack(*s, a->action); // what another player holds (packs' weapon=)
             }
         break;
     case Op::SpawnAppearance:

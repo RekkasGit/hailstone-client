@@ -376,3 +376,48 @@ TEST_CASE("Animation packs: switched off at run time, a model plays its own clip
     CHECK(debug_anipack_switch("", true) == false);          // no word: the other way
     CHECK_FALSE(debug_anipack_switch("maybe", true).has_value());
 }
+
+TEST_CASE("Animation packs: weapon rules match only weapons known to be of their kinds") {
+    const PackManifest m = parse_pack_manifest(
+        "[P01]\n"
+        "when style=1H,SH weapon=1HS,1HP -> P01_Lowered\n"
+        "when style=DW weapon=1hs,1hp    -> P01_DW_Lowered\n"
+        "when weapon=sword               -> P01_Never\n"
+        "default                         -> P01_Level\n");
+    REQUIRE(m.slots.at("P01").size() == 3); // `weapon=sword` names no kind: skipped and logged
+    CHECK_FALSE(m.log.empty());
+    CHECK(m.slots.at("P01")[0].weapons == (kPackWeapon1HS | kPackWeapon1HP));
+    CHECK(m.slots.at("P01")[2].weapons == 0);
+
+    CharacterModel mo = model(0.0f);
+    AnimationClip level, lowered, dw_lowered;
+    level.frame_count = 1;
+    lowered.frame_count = 2;
+    dw_lowered.frame_count = 3;
+    mo.clips["P01_Level"] = level;
+    mo.clips["P01_Lowered"] = lowered;
+    mo.clips["P01_DW_Lowered"] = dw_lowered;
+    mo.pack_rules["P01"] = m.slots.at("P01");
+    auto frames = [&](std::uint8_t style, std::uint8_t primary, std::uint8_t secondary) {
+        PackState st{style, false};
+        set_pack_weapons(st, primary, secondary);
+        return mo.clip("P01", false, st)->frame_count;
+    };
+    constexpr std::uint8_t k1HS = 0, k1HP = 2, k1HB = 3, kBow = 5;
+    CHECK(frames(kPackStyle1H, k1HS, kPackHandNothing) == 2);
+    CHECK(frames(kPackStyleSH, k1HP, kPackHandNothing) == 2);        // the shield is not a weapon
+    CHECK(frames(kPackStyle1H, k1HB, kPackHandNothing) == 1);        // a mace stands level
+    CHECK(frames(kPackStyle1H, kPackHandUnknown, kPackHandNothing) == 1); // not known: level
+    CHECK(frames(kPackStyleDW, k1HS, k1HP) == 3);
+    CHECK(frames(kPackStyleDW, k1HS, k1HB) == 1);              // lowered only when both are
+    CHECK(frames(kPackStyleDW, k1HS, kPackHandUnknown) == 1);  // another player's secondary is never known
+    CHECK(frames(kPackStyle1H, kBow, kPackHandNothing) == 1);
+
+    PackState st;
+    set_pack_weapons(st, kPackHandNothing, kPackHandNothing);
+    CHECK(st.weapons == 0);
+    CHECK_FALSE(st.weapons_known); // nothing held matches no weapon= rule
+    set_pack_weapons(st, 35, kPackHandNothing);
+    CHECK(st.weapons == kPackWeapon2HP);
+    CHECK(st.weapons_known);
+}
