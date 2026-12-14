@@ -695,3 +695,47 @@ TEST_CASE("Settings files: a shared key a character's file still holds moves to 
     REQUIRE(set_globally.attach_character(one));
     CHECK(set_globally.get_string("display.upscaler") == "taa");
 }
+
+TEST_CASE("Settings files: a key hailstone.ini gained since a character's first entry is copied into its file") {
+    test::ScratchDir tmp("new_key_copied");
+    const fs::path shared_file = tmp.path() / "hailstone.ini";
+    const fs::path one = tmp.path() / "One" / "hailstone.ini";
+    Config c;
+    c.set("display.render_scale", "100");
+    c.set("gamepad.bind.a", "jump");
+    REQUIRE(c.save(shared_file));
+    REQUIRE(c.attach_character(one)); // the first entry: a copy of hailstone.ini's keys as they are now
+    c.erase("gamepad.bind.a");        // cleared by the character: back to its default
+    REQUIRE(c.save(shared_file));
+    c.detach_character();
+
+    // Set in hailstone.ini after the character's file was made (the animation packs, say), and a key the file has.
+    c.set("display.animation_packs", "animation_test");
+    c.set("display.render_scale", "75");
+    REQUIRE(c.save(shared_file));
+
+    REQUIRE(c.attach_character(one));
+    CHECK(c.get_string("display.animation_packs") == "animation_test"); // new to the character: hailstone.ini's
+    CHECK(c.get_string("display.render_scale") == "100");               // its own value stays
+    CHECK_FALSE(c.get("gamepad.bind.a"));                               // cleared stays cleared
+    for (const auto& e : c.entries()) CHECK(e.first != Config::kCleared);
+    Config disk;
+    REQUIRE(disk.load(one));
+    CHECK(disk.get_string("display.animation_packs") == "animation_test"); // written into the file: its own now
+    CHECK_FALSE(disk.get("gamepad.bind.a"));
+
+    // Copied once: a later change in hailstone.ini does not reach it.
+    c.detach_character();
+    c.set("display.animation_packs", "");
+    REQUIRE(c.save(shared_file));
+    REQUIRE(c.attach_character(one));
+    CHECK(c.get_string("display.animation_packs") == "animation_test");
+
+    // Setting a cleared key again takes it off the list; cleared again, it stays cleared.
+    c.set("gamepad.bind.a", "duck");
+    c.erase("gamepad.bind.a");
+    REQUIRE(c.save(shared_file));
+    c.detach_character();
+    REQUIRE(c.attach_character(one));
+    CHECK_FALSE(c.get("gamepad.bind.a"));
+}

@@ -291,7 +291,10 @@ From entering the world until leaving it (camp, logout, a lost connection), a ch
 `servers/<profile>/characters/<world>/<character>/hailstone.ini` (`Config::attach_character`).
 
 - Its first entry makes that file from `hailstone.ini`'s keys as they are then.
-- After that it is the character's: changes to `hailstone.ini` do not reach it.
+- After that it is the character's: changes to `hailstone.ini` do not reach it. The exception is a key the file
+  does not have yet (one added to `hailstone.ini` since, such as `display.animation_packs`). It is copied in at the
+  character's next entry, as a new character would get it, and is the character's own from then on. A key the
+  character cleared (back to its default) is not copied back: the file lists those under `settings.cleared`.
 - Settings changed while it plays go to its file, so clients run at once can use different graphics, frame caps,
   sound, keys and so on.
 - On leaving, the client applies `hailstone.ini`'s settings again.

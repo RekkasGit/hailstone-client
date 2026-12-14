@@ -206,7 +206,7 @@ std::vector<std::pair<std::string, std::string>> Config::entries() const {
     for (const auto& e : entries_)
         if (is_shared_key(e.first)) out.push_back(e);
     for (const auto& e : layer_->entries_)
-        if (!is_shared_key(e.first)) out.push_back(e);
+        if (!is_shared_key(e.first) && e.first != kCleared) out.push_back(e); // the file's bookkeeping, not a setting
     return out;
 }
 
@@ -228,6 +228,19 @@ bool Config::attach_character(const std::filesystem::path& path) {
             // into hailstone.ini when it has none of its own, so the choice made then is not lost.
             for (const auto& [k, v] : layer->entries_)
                 if (is_shared_key(k) && !stored(k)) set(k, v);
+            // A key hailstone.ini gained since the file was made (display.animation_packs, set there after the
+            // character's first entry) is copied in, so the character starts with it as a new character would; a
+            // key the file has keeps the character's value. Missing, the character played with the key's default.
+            // A key the character cleared (back to its default) is not one it never had: kCleared lists them.
+            bool added = false;
+            const std::vector<std::string> cleared = layer->cleared_keys();
+            for (const auto& [k, v] : entries_)
+                if (!is_shared_key(k) && k != kCleared && !layer->stored(k) &&
+                    std::find(cleared.begin(), cleared.end(), k) == cleared.end()) {
+                    layer->set(k, v);
+                    added = true;
+                }
+            if (added) ok = layer->save(path);
         }
     } else {
         // The character's first entry: it starts with the shared settings as they are now.
@@ -347,7 +360,10 @@ void Config::store(std::string_view key, std::string_view value) {
         held_display_.emplace_back(std::string(key), std::string(value));
         return;
     }
-    if (Config* l = layer_for(key)) return l->store(key, value);
+    if (Config* l = layer_for(key)) {
+        l->note_cleared(key, false);
+        return l->store(key, value);
+    }
     // Newlines would break the file format.
     std::string v(value);
     std::replace(v.begin(), v.end(), '\n', ' ');
@@ -372,10 +388,38 @@ void Config::erase(std::string_view key) {
         std::erase_if(held_display_, [&](const auto& e) { return e.first == key; });
         return;
     }
-    if (Config* l = layer_for(key)) return l->erase(key);
+    if (Config* l = layer_for(key)) {
+        l->erase(key);
+        l->note_cleared(key, true);
+        return;
+    }
     if (std::erase_if(entries_, [&](const auto& e) { return e.first == key; }) > 0 &&
         std::find(changed_.begin(), changed_.end(), key) == changed_.end())
         changed_.emplace_back(key);
+}
+
+std::vector<std::string> Config::cleared_keys() const {
+    std::vector<std::string> out;
+    const std::string list = get_string(kCleared);
+    for (std::size_t at = 0; at < list.size();) {
+        const std::size_t end = std::min(list.find(',', at), list.size());
+        if (end > at) out.emplace_back(list.substr(at, end - at));
+        at = end + 1;
+    }
+    return out;
+}
+
+void Config::note_cleared(std::string_view key, bool cleared) {
+    if (key == kCleared) return;
+    std::vector<std::string> keys = cleared_keys();
+    const auto it = std::find(keys.begin(), keys.end(), key);
+    if (cleared == (it != keys.end())) return;
+    if (cleared) keys.emplace_back(key);
+    else keys.erase(it);
+    std::string list;
+    for (const auto& k : keys) list += (list.empty() ? "" : ",") + k;
+    if (list.empty()) erase(kCleared);
+    else store(kCleared, list);
 }
 
 std::filesystem::path default_config_path() { return platform::config_file(); }
