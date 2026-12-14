@@ -28,4 +28,6 @@ inside Blender (5.3), not as part of the build, and ship nothing: the model come
 - The rig's own game clips (NLA tracks) stay muted while baking; grounding measures the posed body.
 - Hidden objects are not evaluated: the retarget shows its reference items while it measures them.
 - Grounding uses only vertices of bones the map drives (a robe held in the game's stand would lift a seated body).
+- The library has no robe, so every built clip ends with `robe_follow` (eq_pose.py): the six ROBEPOINT chains turn
+  toward the knees. Held in the game's stand, a skirt or robe let the legs swing through it.
 - Clips grounded frame by frame (sits, deaths, jumps, ducks, turns) are baked per rig, never copied between rigs.

@@ -18,6 +18,8 @@
 #                                  `gain` times the thigh's swing.
 #   narrow_stance(act, keep)       a lunge's back foot drawn in under the body (`keep` of its distance behind the
 #                                  hips), the leg bending to reach it, the foot keeping its angle on the floor.
+#   robe_follow(act)               the robe's six chains (ROBEPOINT bones) turned with the thighs at every key, so a
+#                                  skirt or robe moves with the legs instead of hanging still while they pass through.
 
 import bpy, math
 from mathutils import Vector
@@ -561,4 +563,160 @@ def cancel_turn(act_name, target="DAM", scene="DAM", drift=True):
             fc.keyframe_points.insert(f, l[i], options={'FAST'})
         fc.update()
     ad.action = None
+    return round(worst, 1)
+
+
+# The robe's six chains, each three ROBEPOINT bones under PETUNIC (top, middle, end): whether it hangs at the front
+# or the back, its side (+1 left, -1 right, 0 the middle) and its bones. The same numbering on every Luclin rig of
+# the family.
+ROBE_CHAINS = {"ROBEPOINT06": ("front", 0, ("ROBEPOINT04", "ROBEPOINT05")),
+               "ROBEPOINT07": ("front", 1, ("ROBEPOINT08", "ROBEPOINT09")),
+               "ROBEPOINT16": ("front", -1, ("ROBEPOINT17", "ROBEPOINT18")),
+               "ROBEPOINT01": ("back", 0, ("ROBEPOINT02", "ROBEPOINT03")),
+               "ROBEPOINT10": ("back", 1, ("ROBEPOINT11", "ROBEPOINT12")),
+               "ROBEPOINT13": ("back", -1, ("ROBEPOINT14", "ROBEPOINT15"))}
+
+
+def robe_follow(act_name, target="DAM", scene="DAM", own=1.15, other=0.2, middle=1.0, trail=0.5, clear=0.4,
+                limit=math.radians(100.0), hang=math.radians(45.0), centre=0.5,
+                lap=math.radians(10.0)):
+    """The robe chains moved with the legs, as cloth hangs. The retarget has no source for the ROBEPOINT bones, so
+    they hold the game stand's pose under the hips and the legs swing through the robe.
+
+    At every key, under PETUNIC, each chain's top bone is set to its stand pose (the rig's game P01, first frame,
+    as the retarget's), turned about its head toward a point `clear` outside each knee (off the thigh, on the
+    chain's side of it). It takes `own` of its side's knee's turn and `other` of the other's; a middle chain takes
+    `middle` of each, its point drawn `centre` of the way to the body's middle line (fully centred, a middle panel
+    let the run's leading knee through its edge; not centred, it swung into the gap between a sit's knees), and
+    then no more than `lap` above level. The larger turn of the two is kept, no more than `limit`: adding both
+    turned a middle chain 170 degrees in a sit, where both knees come up together. A front chain takes only `trail` of a knee
+    swinging back (the leg leaves it), a back chain only `trail` of one swinging forward.
+
+    The chain's middle bone then hangs: once it points more than `hang` off straight down it is turned toward down,
+    all the way when level, so a lap's robe falls off the knees instead of jutting past them. Its end bone keeps
+    its keys. Overwrites the top and middle bones' rotations, so running it again gives the same clip. Returns the
+    largest top turn, in degrees. (The game's own robe keys are not a function of the legs: a fit of them on the
+    thighs over all 203 DAF clips misses by as much as they move, so this follows the legs instead of copying.)"""
+    from mathutils import Matrix, Quaternion, Vector
+    A = bpy.data.actions
+    sc = bpy.data.scenes[scene]
+    D = bpy.data.objects[target]
+    ad = D.animation_data
+    keep = (ad.action, ad.action_slot if ad.action else None, ad.use_nla, sc.frame_current)
+    pb = D.pose.bones
+    tunic = pb[f"{target}PETUNIC_TRACK"]
+    bone = lambda n: pb[f"{target}{n}_TRACK"]
+    chains = {c: v for c, v in ROBE_CHAINS.items() if f"{target}{c}_TRACK" in pb}
+    if not chains:
+        return None
+    down_arm = (D.matrix_world.to_3x3().inverted() @ Vector((0.0, 0.0, -1.0))).normalized()
+
+    def legs():  # hip and knee joints under PETUNIC (EQ bones' tails do not point along the limb)
+        inv = tunic.matrix.inverted()
+        return {s: (inv @ bone(f"THTHIGH{s}").head, inv @ bone(f"CACALF{s}").head) for s in "LR"}
+
+    def aim(c, s, lg, left):  # the point chain c's top bone turns toward for knee s
+        hip, knee = lg[s]
+        top = rest[c][0].translation
+        axis = (knee - hip).normalized()
+        off = (top - hip) - axis * (top - hip).dot(axis)
+        p = knee + (off.normalized() * clear if off.length > 1e-6 else Vector())
+        v = p - top
+        if chains[c][1] == 0:
+            v = v - left * (v.dot(left) * centre)
+        return v
+
+    ad.use_nla = False
+    try:
+        stand = A["P01"] if target == "DAM" else A[f"{target}_P01"]  # DAM's game clips have no prefix
+        ad.action = stand
+        ad.action_slot = stand.slots[0]
+        sc.frame_set(int(stand.frame_range[0]))
+        inv0 = tunic.matrix.inverted()
+        t3 = inv0.to_3x3()
+        fwd = (t3 @ Vector((1.0, 0.0, 0.0))).normalized()  # the rig faces +X, its left is +Y
+        left = (t3 @ Vector((0.0, 1.0, 0.0))).normalized()
+        rest = {}  # chain -> (top under PETUNIC, middle under top, end under middle)
+        for c, (_, _, (mid, end)) in chains.items():
+            pt, pm, pe = bone(c), bone(mid), bone(end)
+            rest[c] = (inv0 @ pt.matrix, pt.matrix.inverted() @ pm.matrix, pm.matrix.inverted() @ pe.matrix)
+        lg0 = legs()
+        rest_aim = {(c, s): aim(c, s, lg0, left) for c in chains for s in "LR"}
+
+        act = A[act_name]
+        ad.action = act
+        ad.action_slot = act.slots[0]
+        cv = _curves(act)
+        path = lambda n: f'pose.bones["{target}{n}_TRACK"].rotation_quaternion'
+        first = path(next(iter(chains)))
+        keys = sorted({kp.co[0] for i in range(4) if (first, i) in cv for kp in cv[(first, i)].keyframe_points})
+        new = {}
+        worst = 0.0
+        for f in keys:
+            sc.frame_set(int(f), subframe=f - int(f))
+            lg = legs()
+            T = tunic.matrix
+            down = (T.to_3x3().inverted() @ down_arm).normalized()
+            for c, (face, side, (mid, end)) in chains.items():
+                top_rest, m_loc, e_loc = rest[c]
+                h = top_rest.translation
+                q = Quaternion()
+                for s, sgn in (("L", 1), ("R", -1)):
+                    w = middle if side == 0 else (own if side == sgn else other)
+                    ahead = (lg[s][1] - lg0[s][1]).dot(fwd) > 0.0
+                    if ahead != (face == "front"):
+                        w *= trail
+                    ax, ang = rest_aim[(c, s)].rotation_difference(aim(c, s, lg, left)).to_axis_angle()
+                    if ang * w > q.angle:
+                        q = Quaternion(ax, min(ang * w, limit))
+                worst = max(worst, math.degrees(q.angle))
+                top = Matrix.Translation(h) @ q.to_matrix().to_4x4() @ Matrix.Translation(-h) @ top_rest
+                m = top @ m_loc
+                if side == 0:
+                    # a middle panel lies over the lap, no more than `lap` above level (in a cross-legged sit the
+                    # knees are level with its top: following them it stood out across the lap; 15 degrees below
+                    # level, the crossed shins came up through it; 10 above halves that)
+                    v = m.translation - h  # level is the world's: a seated pelvis leans back
+                    flat = v + down * v.dot(down)
+                    lift = math.atan2(-v.dot(down), flat.length) - lap
+                    if lift > 0.0 and flat.length > 1e-6:
+                        ax = flat.cross(-down).normalized()  # turning about it by -lift lowers v
+                        R = Quaternion(ax, -lift).to_matrix().to_4x4()
+                        top = Matrix.Translation(h) @ R @ Matrix.Translation(-h) @ top
+                        m = top @ m_loc
+                d = (m @ e_loc).translation - m.translation
+                off = d.angle(down) if d.length > 1e-6 else 0.0
+                g = min(max((off - hang) / (math.pi / 2 - hang), 0.0), 1.0)
+                if g > 0.0:
+                    ax, ang = d.rotation_difference(down).to_axis_angle()
+                    hp = m.translation.copy()
+                    m = Matrix.Translation(hp) @ Quaternion(ax, ang * g).to_matrix().to_4x4() @ \
+                        Matrix.Translation(-hp) @ m
+                for n, par, arm in ((c, None, T @ top), (mid, T @ top, T @ m)):
+                    b = bone(n).bone
+                    if par is None:
+                        par, pl = T, b.parent.matrix_local
+                    else:
+                        pl = b.parent.matrix_local
+                    rq = ((b.matrix_local.inverted() @ pl) @ par.inverted() @ arm).to_quaternion()
+                    seq = new.setdefault(n, [])
+                    if seq and seq[-1][1].dot(rq) < 0:
+                        rq.negate()
+                    seq.append((f, rq))
+        for n, seq in new.items():
+            for i in range(4):
+                fc = cv.get((path(n), i))
+                if fc is None:
+                    bag = act.layers[0].strips[0].channelbags[0]
+                    fc = bag.fcurves.new(path(n), index=i, group_name=f"{target}{n}_TRACK")
+                fc.keyframe_points.clear()
+                for f, q in seq:
+                    fc.keyframe_points.insert(f, q[i], options={'FAST'})
+                fc.update()
+    finally:
+        ad.action = keep[0]
+        if keep[0] is not None and keep[1] is not None:
+            ad.action_slot = keep[1]
+        ad.use_nla = keep[2]
+        sc.frame_set(keep[3])
     return round(worst, 1)

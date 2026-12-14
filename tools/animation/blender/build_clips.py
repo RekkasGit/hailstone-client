@@ -354,6 +354,7 @@ def build(names=None, copies=("ELM",), reimport=False, save=True):
             info = retarget(r["src_action"], n, **opts)
         if "pose" in r and "from" not in r:
             _lay_items(n, r["pose"])
+        robe_follow(n, target="DAM")  # last: it reads the legs as posed
         # Each other rig of the family is baked on its own body (build_family), not copied: per-frame grounding
         # depends on the body, so a copy of DAM's floats or sinks on another rig.
         for code in copies:
@@ -395,6 +396,7 @@ def build_family(code, names=None, prefix=None, save=False):
                 info = retarget(r["src_action"], o, target=code, rules_name=n, **opts)
             if "pose" in r and "from" not in r:
                 _lay_items(o, r["pose"], code)
+            robe_follow(o, target=code)
             out[n] = {"keys": info["keys"], "ground_lift": info["ground_lift"]}
     finally:
         for t, m in mutes:
