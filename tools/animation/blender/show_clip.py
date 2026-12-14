@@ -177,9 +177,10 @@ def _key_items(clips, starts):
                             kp.interpolation = 'CONSTANT'
 
 
-def _labels(clips, starts, end, scene="DAM"):
+def _labels(clips, starts, end, scene="DAM", elm_clips=None):
     """The clip's name in text above DAM's head (facing +X, as DAM does), one per clip of a chain, each shown only
-    while its clip plays (visibility keyed, constant). Objects "_label_NN"; made again on every show."""
+    while its clip plays (visibility keyed, constant). Objects "_label_NN"; made again on every show.
+    elm_clips: ELM plays other clips (show_chain's compare): their names go above ELM's head too ("_label_eNN")."""
     import math
     sc = bpy.data.scenes[scene]
     for o in [o for o in bpy.data.objects if o.name.startswith("_label_")]:
@@ -190,14 +191,25 @@ def _labels(clips, starts, end, scene="DAM"):
     for a in [a for a in bpy.data.actions if a.name.startswith("_labelvis_")]:
         bpy.data.actions.remove(a)
     bounds = list(starts) + [end]
+    sets = [("", clips, (0.0, 0.0, 3.5))]
+    if elm_clips:
+        e = bpy.data.objects["ELM"].matrix_world.translation
+        # higher than DAM's: long names side by side run into each other seen from the front
+        sets.append(("e", elm_clips, (e.x, e.y, e.z + 4.3)))
+    for tag, names, where in sets:
+        _label_set(sc, tag, names, bounds, where)
+
+
+def _label_set(sc, tag, clips, bounds, where):
+    import math
     for i, c in enumerate(clips):
-        cu = bpy.data.curves.new(f"_label_{i:02d}", 'FONT')
+        cu = bpy.data.curves.new(f"_label_{tag}{i:02d}", 'FONT')
         cu.body = c
         cu.align_x = 'CENTER'
         cu.size = 0.45
-        o = bpy.data.objects.new(f"_label_{i:02d}", cu)
+        o = bpy.data.objects.new(f"_label_{tag}{i:02d}", cu)
         sc.collection.objects.link(o)
-        o.location = (0.0, 0.0, 3.5)
+        o.location = where
         o.rotation_euler = (math.pi / 2, 0.0, math.pi / 2)
         if len(clips) > 1:
             for fr, hidden in ((0, True), (bounds[i], False), (bounds[i + 1], True)):
@@ -205,7 +217,7 @@ def _labels(clips, starts, end, scene="DAM"):
                 o.keyframe_insert("hide_viewport", frame=fr)
                 o.keyframe_insert("hide_render", frame=fr)
             a = o.animation_data.action
-            a.name = f"_labelvis_{i:02d}"
+            a.name = f"_labelvis_{tag}{i:02d}"
             for layer in a.layers:
                 for strip in layer.strips:
                     for cb in strip.channelbags:
@@ -217,13 +229,15 @@ def _labels(clips, starts, end, scene="DAM"):
             o.hide_viewport = o.hide_render = False
 
 
-def show_chain(clips, play=True, speeds=None, blend=False, reverse=()):
+def show_chain(clips, play=True, speeds=None, blend=False, reverse=(), elm_clips=None):
     """DAM and ELM play `clips` one after another as NLA strips, the source rig its sources at the same times; the
     scene loops over the whole run. `speeds`: a playback rate per clip (1.5 plays it in two-thirds of the time).
     blend: cross-fade each change of clip as the game does (175 ms into a stand or idle fidget, else 100 ms); the
     next clip then starts that much before the last one ends. A clip repeated back to back plays on without one.
     A dict {clip: ms} sets the fade into those clips (a manifest's blend_ms); the others keep the game's.
-    reverse: indexes into `clips` played backward (P02 played backward is the stand-up)."""
+    reverse: indexes into `clips` played backward (P02 played backward is the stand-up).
+    elm_clips: a compare: ELM plays these instead (ELM_<name>, one per clip of `clips`, the same lengths, e.g. the
+    originals of DAM's variants), each name above its own rig's head."""
     speeds = list(speeds) if speeds else [1.0] * len(clips)
     fps = bpy.data.scenes["DAM"].render.fps
     ms = blend if isinstance(blend, dict) else {}
@@ -258,7 +272,7 @@ def show_chain(clips, play=True, speeds=None, blend=False, reverse=()):
         for i, (c, t, sp) in enumerate(zip(clips, starts, speeds)):
             if i and c != clips[i - 1] and len(tracks) > 1:
                 ti ^= 1
-            act = A[prefix + c]
+            act = A[prefix + (elm_clips[i] if (elm_clips and prefix) else c)]
             # made far along the track, scaled, then moved into place, so it never overlaps its neighbour
             st = tracks[ti].strips.new(c, 100000 + 1000 * i, act)
             st.scale = 1.0 / sp
@@ -292,7 +306,7 @@ def show_chain(clips, play=True, speeds=None, blend=False, reverse=()):
         _key_items(clips, starts)
     else:
         _set_items(clips)
-    _labels(clips, starts, at)
+    _labels(clips, starts, at, elm_clips=elm_clips)
     sc.frame_start, sc.frame_end = 1, int(at)
     sc.frame_set(1)
     bpy.ops.wm.save_mainfile()

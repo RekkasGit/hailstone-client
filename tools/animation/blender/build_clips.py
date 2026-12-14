@@ -205,6 +205,8 @@ def _lay_items(name, pose, target="DAM"):
         cancel_turn(name, target=target)
     if "step_swing" in pose:
         step_swing(name, gain=pose["step_swing"], target=target)
+    if "narrow_stance" in pose:
+        narrow_stance(name, keep=pose["narrow_stance"], target=target)
     for a in pose.get("aim_point", []):
         aim_point(name, point=a.get("point", "L_POINT"), aim=tuple(a["aim"]), target=target,
                   ramp=tuple(a["ramp"]) if a.get("ramp") else None, item=a.get("item", "_IT166_L"))

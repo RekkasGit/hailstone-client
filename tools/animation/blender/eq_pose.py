@@ -16,6 +16,8 @@
 #   step_swing(act, gain)          a swing added to a right arm held still (a combat-guard walk or run): the
 #                                  upper arm turned at the shoulder, back as the right leg goes forward, by
 #                                  `gain` times the thigh's swing.
+#   narrow_stance(act, keep)       a lunge's back foot drawn in under the body (`keep` of its distance behind the
+#                                  hips), the leg bending to reach it, the foot keeping its angle on the floor.
 
 import bpy, math
 from mathutils import Vector
@@ -254,6 +256,96 @@ def step_swing(act_name, gain=0.25, target="DAM", scene="DAM", arm="BIBICEPR", l
         ad.use_nla = keep[2]
         sc.frame_set(keep[3])
     return round(worst, 1)
+
+
+def narrow_stance(act_name, keep=0.6, target="DAM", scene="DAM", ahead=False):
+    """A lunge's back foot drawn in under the body: at every key, an ankle behind the hips (the two hip joints'
+    middle) keeps only `keep` of its distance behind them, front to back; its height and its side-to-side place
+    stay. The leg reaches it by bending (thigh and calf solved as two bones in the plane they already bend in), and
+    the foot keeps its angle, so the toe stays on the floor where the ankle sets it. ahead=True draws a front foot in
+    the same way. Returns the largest distance an ankle was moved."""
+    from mathutils import Matrix
+    A = bpy.data.actions
+    sc = bpy.data.scenes[scene]
+    D = bpy.data.objects[target]
+    ad = D.animation_data
+    act = A[act_name]
+    keep_state = (ad.action, ad.action_slot if ad.action else None, ad.use_nla, sc.frame_current)
+    ad.use_nla = False
+    ad.action = act
+    ad.action_slot = act.slots[0]
+    B = D.data.bones
+    legs = [tuple(f"{target}{n}{s}_TRACK" for n in ("THTHIGH", "CACALF", "BOFOOT")) for s in ("L", "R")]
+    cv = _curves(act)
+    names = [n for leg in legs for n in leg]
+    keys = sorted({kp.co[0] for (dp, i), fc in cv.items() if any(f'"{n}"' in dp for n in names)
+                   for kp in fc.keyframe_points})
+
+    def basis(bone, Pm, M):  # a pose matrix (armature space) as the bone's own transform under parent pose Pm
+        b = B[bone]
+        return (b.parent.matrix_local.inverted() @ b.matrix_local).inverted() @ Pm.inverted() @ M
+
+    def swing(frm, to):  # the turn that takes direction frm onto direction to
+        return frm.normalized().rotation_difference(to.normalized()).to_matrix().to_4x4()
+
+    def about(p, R):  # R applied about point p
+        return Matrix.Translation(p) @ R @ Matrix.Translation(-p)
+
+    new = {n: [] for n in names}
+    worst = 0.0
+    try:
+        for f in keys:
+            sc.frame_set(int(f), subframe=f - int(f))
+            pb = D.pose.bones
+            mid_x = (pb[legs[0][0]].head.x + pb[legs[1][0]].head.x) / 2.0
+            for th, ca, fo in legs:
+                Th, Ca, Fo = pb[th].matrix.copy(), pb[ca].matrix.copy(), pb[fo].matrix.copy()
+                H, K, Ak = Th.translation, Ca.translation, Fo.translation
+                behind = Ak.x - mid_x
+                if behind < 0 or ahead:
+                    T = Ak.copy()
+                    T.x = mid_x + keep * behind
+                else:
+                    T = Ak.copy()
+                worst = max(worst, (T - Ak).length)
+                l1, l2 = (K - H).length, (Ak - K).length
+                d = min((T - H).length, l1 + l2 - 1e-4)
+                u = (T - H).normalized()
+                v = (K - H) - u * (K - H).dot(u)  # the knee's side of the hip-ankle line
+                if v.length < 1e-6:
+                    v = Vector((1.0, 0.0, 0.0)) - u * u.x
+                v.normalize()
+                a = (l1 * l1 - l2 * l2 + d * d) / (2.0 * d)
+                h = math.sqrt(max(l1 * l1 - a * a, 0.0))
+                K2 = H + u * a + v * h
+                R1 = about(H, swing(K - H, K2 - H))
+                Th2 = R1 @ Th
+                Ca1 = R1 @ Ca
+                A1 = (R1 @ Fo).translation
+                Ca2 = about(K2, swing(A1 - K2, T - K2)) @ Ca1
+                Fo2 = Matrix.Translation((Ca2 @ (Ca.inverted() @ Fo)).translation) @ Fo.to_3x3().to_4x4()
+                Ch = pb[th].parent.matrix
+                for n, Pm, M in ((th, Ch, Th2), (ca, Th2, Ca2), (fo, Ca2, Fo2)):
+                    loc, q, _ = basis(n, Pm, M).decompose()
+                    if new[n] and new[n][-1][2].dot(q) < 0:
+                        q = -q
+                    new[n].append((f, loc, q))
+        cb = act.layers[0].strips[0].channelbags[0]
+        for n in names:
+            dp = f'pose.bones["{n}"].rotation_quaternion'
+            for i in range(4):
+                fc = cv.get((dp, i)) or cb.fcurves.new(dp, index=i, group_name=n)
+                fc.keyframe_points.clear()
+                for row in new[n]:
+                    fc.keyframe_points.insert(row[0], row[2][i], options={'FAST'})
+                fc.update()
+    finally:
+        ad.action = keep_state[0]
+        if keep_state[0] is not None and keep_state[1] is not None:
+            ad.action_slot = keep_state[1]
+        ad.use_nla = keep_state[2]
+        sc.frame_set(keep_state[3])
+    return round(worst, 2)
 
 
 ARM_MIRROR = ["BICLAV{}", "BIBICEP{}", "FOFOREARM{}", "FIHAND{}", "FITHUMB{}1", "FITHUMB{}2", "FIFINGER{}1", "FIFINGER{}2"]
