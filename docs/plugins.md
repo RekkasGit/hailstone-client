@@ -930,6 +930,19 @@ Faces run only when `faces` is on, and always with `read` alone.
 
 ## Compiled plugins
 
+### Compatibility baseline
+
+Keep the published prefix of `PluginHostApi` and `HailstoneHooks` in order. Append new entries at the end and
+check the supplied table size before using them. Preserve each record's field types, offsets, packing and
+meaning. Introduce a separate record and access function for an incompatible layout. Preserve the numeric
+constants and callback signatures a compiled plugin uses. Check older binaries with the host before release.
+
+The baseline in `tools/data/public_api.json` covers the current ABI 4 declarations. An intentional break
+before 1.0 needs explicit review, a migration and a baseline update together. Keep existing `mq` names and
+value kinds when extending the script module. Entries starting with an underscore are implementation details.
+
+### Building a plugin
+
 A plugin is a `.dll`, `.so` or `.dylib` built against `sdk/hailstone_plugin.h`, a plain C interface that works with
 any compiler. It follows MacroQuest's plugin shape: export the callbacks you need and use the MQ-style helpers.
 
@@ -1220,7 +1233,9 @@ changes as a plugin. With the `extend` capability a plugin can:
     shown as "Vanguard", "VAN"); see "Class names" below;
   - `register_class(class_id, name, short_name, like_class)`: a class past RoF2's 16 (17-19) that plays by a stock
     class's rules; see "New classes" below;
-  - `set_pet_list`: several pets, with their gauges and the focused pet;
+  - `set_pet_list`: several pets, with their gauges and the focused pet. While a pet is listed, the pet window
+    stays on it when the server sends its spawn again or another listed pet's buffs (OP_PetBuffWindow), and its
+    toggles (taunt, hold ...) are sent once, not again with each new spawn;
   - `set_vitals`: the server's HP, mana and endurance in place of the client's formulas; the values also become the
     current points until the next update.
 
@@ -2127,8 +2142,8 @@ with the system's certificates. The client ships no TLS library for it. Added la
   half sent (a ping never cuts into one); pongs are ignored. So one large message delays the answer for as long as it
   takes to send: 16 MiB over a 1 Mbit/s uplink is two minutes, longer than many servers wait for a pong. Cut a long
   upload into smaller messages. A ping is read only while there is room to read
-  (below). On Windows WinHTTP answers pings itself; whether with the payload, and how its answer fits around a
-  message being sent, is not documented and not yet checked there (docs/unknowns.md).
+  (below). On Windows WinHTTP answers pings itself. Outgoing messages use fragments of at most 8 KiB so
+  that it can send a pong between fragments. One plugin send still delivers one binary message.
 - **Holding back.** At most 4 MiB that arrived and the plugin has not read waits per connection. Then the client stops
   reading from the network until `ws_recv` makes room, so a server that sends faster than the plugin reads is held
   back by TCP itself; nothing is dropped.
@@ -2137,16 +2152,15 @@ with the system's certificates. The client ships no TLS library for it. Added la
   system's libcurl, once, unless the updater or the add-on manager already did. Closing never waits, and the
   connection ends at once, also while it connects, except during a name lookup when the system's libcurl was built
   with a blocking resolver, and on Windows: there a close while connecting takes effect when the WinHTTP call it
-  lands in times out (the handshake's bounds above), and a message still being sent gets 1 s to finish before the
-  connection is cut (if WinHTTP ends the call when its handle is closed; docs/unknowns.md). `ws_close` returns at
+  lands in times out (the handshake's bounds above), and an open connection gets 1 s for the close exchange. An
+  unfinished upload can stop between fragments. After that second the worker cancels any remaining call (if WinHTTP ends the call when its handle is closed; docs/unknowns.md). `ws_close` returns at
   once all the same, and the handle is free. At exit the client waits at most 1.5 s for connections still ending,
   and leaves the rest behind.
 - **Where it is unavailable.** On Linux and macOS the system's libcurl must be 8.14.0 or later and list `ws` and
   `wss` among its protocols (`curl --version`): 8.11 corrupts a large message under load, and 8.14.0 is the first
   that lets the client answer pings itself. Without it `ws_open` returns 0 and the log says why. macOS's own libcurl
-  is older than that today. On Windows the connections use WinHTTP's WebSocket calls (Windows 8 and later). That
-  back end is built with MSVC and clang-cl and its tests run under Wine, but it has not yet run on Windows itself
-  (docs/unknowns.md lists what such a run must show). A build with the CMake option
+  is older than that today. On Windows the connections use WinHTTP's WebSocket calls (Windows 8 and later). The
+  loopback tests run on Windows and under Wine (docs/unknowns.md lists the remaining checks). A build with the CMake option
   `HAILSTONE_WINHTTP_WEBSOCKET=OFF` switches it off; `ws_open` then returns 0 on Windows.
 - **Rules.** As for TCP: `net` reaches any address, the server's `hailstone.cfg` grants it to the player's plugins only
   when it says so, and when the plugin loses `net` its connections close and later `ws_*` calls see -1.
@@ -3368,6 +3382,8 @@ SHA-256, and FNV-1a64 with bit 63 cleared.
 - The client supplies acquired scene frames, terrain queries and drawn actor anchors; an add-on converts its private
   protocol to these generic coordinates.
 - Query results tell unavailable/deferred from a completed query with no surface.
+- A known spawn whose model is still loading returns `DEFERRED` from `world_anchor`. Retry in a later frame.
+  A hidden or clipped spawn with a model still supplies its pose. An anchor does not imply visibility.
 - Frame and epoch tokens expire, query/vertex/batch budgets are bounded, and a complete submission is copied before
   admission. Owners come from the host, never the add-on.
 - Resubmit every batch each frame. Unloading, deactivation and permission loss retire owned geometry.
@@ -3463,6 +3479,7 @@ bounded ceiling for choosing a floor layer).
 - Included: terrain, static and passable props, current animated scenery, doors, placed objects.
 - Excluded: invisible collision, undersides, transparent surfaces, creatures, dropped items, ghosts, missiles.
 - Masked triangles use their geometric footprint; texture alpha is not sampled.
+- EQG heightmap floors and surface patches interpolate the drawn vertex heights, truncated toward zero to eighths of a unit.
 - These surfaces do not change movement collision.
 
 #### Surface patches

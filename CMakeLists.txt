@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 # The oldest macOS a build runs on (set before project()). 13.3 is the first whose libc++ formats floating-point
 # numbers (std::format of a float, std::to_chars), which the client uses; the bundled MoltenVK needs 12.0.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "13.3" CACHE STRING "The oldest macOS the build runs on")
-project(hailstone VERSION 0.7.6 LANGUAGES C CXX)
+project(hailstone VERSION 0.7.7 LANGUAGES C CXX)
 # The release's pre-release label (SemVer: "0.1.0-alpha"); empty for a final release. With the version it is what the
 # updater compares against a release's manifest (core/version.h, docs/updater.md), so change both with each release.
 set(HAILSTONE_VERSION_LABEL "beta")
@@ -248,6 +248,7 @@ add_library(hailstone_engine STATIC
   src/net/game_connection_path.cpp
   src/net/game_connection_guild_bank.cpp
   src/net/game_connection_real_estate.cpp
+  src/net/game_connection_housing.cpp
   src/net/ability_packets.cpp
   src/net/game_connection_doors.cpp
   src/net/game_connection_death.cpp
@@ -614,6 +615,7 @@ add_library(hailstone_engine STATIC
   src/game/guild_notes.cpp
   src/game/guild_ranks.cpp
   src/game/real_estate.cpp
+  src/game/housing_layout.cpp
   src/game/placement.cpp
   src/game/text_overlay.cpp
   src/game/tasks.cpp
@@ -858,7 +860,7 @@ if(CMAKE_C_COMPILER_ID STREQUAL "MSVC" AND CMAKE_CXX_COMPILER_ID STREQUAL "MSVC"
   get_filename_component(hailstone_lua_librarian "${CMAKE_AR}" NAME_WE)
   string(TOLOWER "${hailstone_lua_linker}" hailstone_lua_linker)
   string(TOLOWER "${hailstone_lua_librarian}" hailstone_lua_librarian)
-  if(hailstone_lua_linker STREQUAL "link" AND hailstone_lua_librarian STREQUAL "lib")
+  if(hailstone_lua_linker STREQUAL "link" AND hailstone_lua_librarian MATCHES "^(lib|msvc_lib)$")
     # Optimize the interpreter and instruction-count checks together in production builds.
     set_property(SOURCE third_party/lua/lvm.c third_party/lua/ldebug.c APPEND PROPERTY
       COMPILE_OPTIONS "$<$<CONFIG:Release>:/GL>")
@@ -915,9 +917,9 @@ option(HAILSTONE_ALLOW_IN_EQ_FOLDER "Allow Hailstone's folder to be a subfolder 
 set_property(SOURCE src/core/asset_folder_choice.cpp APPEND PROPERTY COMPILE_DEFINITIONS
              HAILSTONE_ALLOW_IN_EQ_FOLDER=$<BOOL:${HAILSTONE_ALLOW_IN_EQ_FOLDER}>)
 # The plugins' WebSocket connections on Windows (platform/websocket.cpp's WinHTTP back end). Built with MSVC and
-# clang-cl and its tests run under Wine, but not yet run on Windows itself (docs/unknowns.md). Off, ws_open returns 0
+# clang-cl, tested on Windows and under Wine (docs/unknowns.md). Off, ws_open returns 0
 # on Windows: a way out if it misbehaves there. Compiled either way.
-option(HAILSTONE_WINHTTP_WEBSOCKET "Plugins' WebSocket connections on Windows (WinHTTP back end; not yet run on Windows itself)" ON)
+option(HAILSTONE_WINHTTP_WEBSOCKET "Plugins' WebSocket connections on Windows (WinHTTP back end)" ON)
 set_property(SOURCE src/platform/websocket.cpp APPEND PROPERTY COMPILE_DEFINITIONS
              HAILSTONE_WINHTTP_WEBSOCKET=$<BOOL:${HAILSTONE_WINHTTP_WEBSOCKET}>)
 set(HAILSTONE_UPDATE_KEY_DEFAULT "")
@@ -1292,6 +1294,10 @@ if(HAILSTONE_BUILD_TESTS)
     tests/item_metadata_loot_test.cpp
     tests/world_geometry_host_test.cpp
     tests/world_geometry_render_test.cpp
+    tests/vulkan_render_test.cpp
+    tests/vulkan_swapchain_test.cpp
+    tests/vulkan_failure_test.cpp
+    tests/renderer_lifecycle_test.cpp
     tests/world_geometry_queries_test.cpp
     tests/visual_surface_patch_test.cpp
     tests/bag_move_test.cpp
@@ -1438,6 +1444,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/tcp_socket_test.cpp
     tests/plugin_tcp_test.cpp
     tests/websocket_test.cpp
+    tests/action_confirmation_test.cpp
     tests/merchant_buy_test.cpp
     tests/npc_interaction_distance_test.cpp
     tests/player_trade_distance_test.cpp
@@ -1852,6 +1859,13 @@ if(HAILSTONE_BUILD_TESTS)
     tests/addon_hosted_test.cpp
   )
   target_include_directories(hailstone_tests PRIVATE tests sdk)
+  if(WIN32)
+    # Run the real install and rollback from a disposable copy with its own loaded runtime libraries.
+    add_executable(hailstone_update_probe tests/update_probe.cpp ${HAILSTONE_WIN_MANIFEST})
+    target_compile_options(hailstone_update_probe PRIVATE ${HAILSTONE_WARNINGS})
+    target_link_libraries(hailstone_update_probe PRIVATE hailstone_engine)
+    add_dependencies(hailstone_tests hailstone_update_probe)
+  endif()
   add_dependencies(hailstone_tests hailstone_shared_cache_probe)
   target_compile_definitions(hailstone_tests PRIVATE HAILSTONE_SHARED_CACHE_PROBE="$<TARGET_FILE:hailstone_shared_cache_probe>")
   target_compile_options(hailstone_tests PRIVATE ${HAILSTONE_WARNINGS})
@@ -1889,7 +1903,7 @@ if(HAILSTONE_BUILD_TESTS)
   set_target_properties(hailstone_mock_web_helper PROPERTIES RUNTIME_OUTPUT_DIRECTORY $<TARGET_FILE_DIR:hailstone_tests>)
   # The example upscaler provider built as the tests' fixtures (tests/upscaler_provider_test.cpp), each in a folder of
   # its name under test_upscalers/ beside the tests: as it is, one that says no, one for a newer ABI, one that refuses
-  # every GPU, one that fails a frame (the last two for running the client with by hand).
+  # every GPU, one that fails a frame for the renderer fallback test.
   set(HAILSTONE_TEST_UPSCALERS_DIR $<TARGET_FILE_DIR:hailstone_tests>/test_upscalers)
   foreach(u example refuse newer nodevice failing)
     add_library(TestUpscaler_${u} MODULE plugins/example/upscaler/example.c)

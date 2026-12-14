@@ -847,6 +847,11 @@ ItemDbcTables ItemDbcTables::read(const MpqArchiveSet& archives, std::vector<std
         return out;
     };
     t.items_ = table("DBFilesClient\\Item.dbc");
+    if (!t.items_) {
+        // Cataclysm and Mists of Pandaria keep it as a WDB2 .db2 in the archives, its columns Item.dbc's.
+        dbc_problems.clear();
+        t.items_ = table("DBFilesClient\\Item.db2");
+    }
     t.displays_ = table("DBFilesClient\\ItemDisplayInfo.dbc");
     t.visuals_ = table("DBFilesClient\\ItemVisuals.dbc");
     t.effects_ = table("DBFilesClient\\ItemVisualEffects.dbc");
@@ -954,11 +959,12 @@ std::optional<ItemDbcEntry> ItemDbcTables::entry(std::int32_t itemdbc) const {
     if (!held_inventory_type(e.inventory_type)) return std::nullopt;
     const auto drow = displays_->row_of(e.display);
     if (!drow) return std::nullopt;
-    // ItemDisplayInfoRec: id, model names (2), model textures (2), ... item visual (23), particle colour (24).
+    // ItemDisplayInfoRec: id, model names (2), model textures (2), ..., item visual, particle colour: the last two
+    // (fields 23 and 24 of 25 to 4.3.4; 24 and 25 of 26 in Mists of Pandaria, a ninth texture before them).
     e.model_name = std::string(displays_->string(*drow, 1));
     if (e.model_name.empty()) return std::nullopt;
     const std::string texture(displays_->string(*drow, 3));
-    e.item_visual = displays_->i32(*drow, 23);
+    e.item_visual = displays_->fields() >= 25 ? displays_->i32(*drow, displays_->fields() - 2) : 0;
     const std::string folder =
         e.inventory_type == 14 ? "Item\\ObjectComponents\\Shield\\" : "Item\\ObjectComponents\\Weapon\\";
     e.look.m2model = m2_file_name(folder + e.model_name);

@@ -91,6 +91,7 @@ namespace {
 struct Options {
     bool validation = false;
     int frames = 0; // stop after this many frames; 0 runs until closed
+    bool soak = false;
     int bench_frames = 0;       // --bench: frames timed once the scene settles, then logged (app/frame_bench.h)
     double bench_settle = -1.0; // --bench-settle: seconds ready before timing (< 0: the viewer 2, the client 10)
     std::string game_dir;
@@ -388,6 +389,7 @@ void usage() {
         "  --no-audio         never open an audio device (sound settings: audio.* in hailstone.ini)\n"
         "  --validation       enable the Vulkan validation layer\n"
         "  --frames N         exit after N frames; the log then gives the mean frame time\n"
+        "  --soak             client: log frame times and memory every minute of play without camping\n"
         "  --bench N          once the zone has settled, time N frames, log one \"bench:\" line (frame time\n"
         "                     percentiles, hitches, memory) and quit; viewer and client (tools/perf_track.py)\n"
         "  --bench-settle S   seconds the zone must be ready before --bench times (viewer 2, client 10)\n"
@@ -430,6 +432,8 @@ Options parse_args(int argc, char** argv) {
         } else if (arg("--frames")) {
             need(1);
             o.frames = std::atoi(argv[++i]);
+        } else if (arg("--soak")) {
+            o.soak = true;
         } else if (arg("--bench")) {
             need(1);
             o.bench_frames = std::max(0, std::atoi(argv[++i]));
@@ -1034,6 +1038,7 @@ int main(int argc, char** argv) {
             c.classic_dir = opts.classic_dir;
             c.validation = opts.validation;
             c.frames = opts.frames;
+            c.soak = opts.soak;
             c.bench_frames = opts.bench_frames;
             c.bench_settle = opts.bench_settle < 0.0 ? 10.0 : opts.bench_settle;
             c.screenshot = opts.screenshot;
@@ -1096,10 +1101,6 @@ int main(int argc, char** argv) {
                 log::info("smoothed ground: {} triangles drawn as {}, {} curved edges, at most {:.2f} units off",
                           r.ground_triangles, r.triangles, r.curved_edges, r.max_offset);
             }
-            if (!opts.no_grass) {
-                const int tt = opts.time_type >= 0 ? opts.time_type : (opts.sky > 0 ? 1 : 0); // as the fog below
-                assets::add_zone_flora(game, *zone, platform::flora_dir(), tt == 1 || tt == 2 || tt == 5);
-            }
             auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0);
             log::info("loaded {}: {} terrain meshes, {} objects, {} placements, {} lights in {} ms; bounds {:.0f} {:.0f} "
                       "{:.0f} to {:.0f} {:.0f} {:.0f}",
@@ -1119,6 +1120,7 @@ int main(int argc, char** argv) {
                                                                                  platform::cache_dir() / "upscalers"));
         std::filesystem::path shader_dir = platform::shaders_dir();
         if (!opts.tonemap_given) opts.scene.tonemap = render::automatic_tonemap(lighting_mode(opts));
+        opts.scene.modern_lighting = opts.modern;
         vk.set_scene_options(opts.scene, shader_dir);
         if (opts.no_vsync) vk.set_vsync(render::VkContext::Vsync::Off);
 
@@ -1139,14 +1141,6 @@ int main(int argc, char** argv) {
 
         std::unique_ptr<render::FloraRenderer> flora_renderer;
         std::uint32_t flora_drawn = 0;
-        if (zone && opts.modern && !opts.no_grass && !zone->flora.empty())
-            flora_renderer = std::make_unique<render::FloraRenderer>(vk, *zone, shader_dir);
-        if (flora_renderer) flora_renderer->set_reach(opts.flora_distance);
-        if (flora_renderer) flora_renderer->set_density(opts.grass_density / 100.0f);
-        if (flora_renderer && opts.flora_push) {
-            const glm::vec4 push(*opts.flora_push, 6.0f);
-            flora_renderer->set_pushers(std::span<const glm::vec4>(&push, 1));
-        }
         std::unique_ptr<render::ZoneRenderer> zone_renderer;
         std::shared_ptr<const render::HorizonBuild> zone_fog_build; // the land its fog field was made from
         render::ZoneFogField zone_fog_field;                        // that field
@@ -1165,6 +1159,21 @@ int main(int argc, char** argv) {
             zone_renderer->set_hide_flames(opts.modern);
             zone_renderer->set_lod_scale(opts.tree_detail);
             zone_renderer->set_relief(!opts.no_relief);
+            if (opts.modern && !opts.no_grass) {
+                const int tt = opts.time_type >= 0 ? opts.time_type : (opts.sky > 0 ? 1 : 0); // as the fog below
+                const auto& land = zone_renderer->horizon_build();
+                assets::add_zone_flora(game, *zone, platform::flora_dir(), tt == 1 || tt == 2 || tt == 5,
+                                       land ? &land->lawn : nullptr);
+                if (!zone->flora.empty()) {
+                    flora_renderer = std::make_unique<render::FloraRenderer>(vk, *zone, shader_dir);
+                    flora_renderer->set_reach(opts.flora_distance);
+                    flora_renderer->set_density(opts.grass_density / 100.0f);
+                    if (opts.flora_push) {
+                        const glm::vec4 push(*opts.flora_push, 6.0f);
+                        flora_renderer->set_pushers(std::span<const glm::vec4>(&push, 1));
+                    }
+                }
+            }
             const auto& s = zone_renderer->stats();
             log::info("zone renderer: {} triangles, {} draws in {} chunks, {} textures ({} missing)", s.triangles,
                       s.draws, s.chunks, s.textures, s.missing_textures);
@@ -1172,7 +1181,8 @@ int main(int argc, char** argv) {
             if (opts.stand && opts.position) {
                 // As a player stands there: eye height over the floor (the comparison surveys).
                 const auto collision = game::CollisionMesh::build(*zone);
-                if (auto floor = collision.floor_below(camera.position, 0.0f)) camera.position.z = *floor + 6.0f;
+                // A ceiling's underside can be the highest collision plane below the survey point.
+                if (auto floor = collision.ground_below(camera.position)) camera.position.z = *floor + 6.0f;
                 else log::warn("--stand: no floor under ({:.0f} {:.0f})", camera.position.x, camera.position.y);
             }
         }
@@ -1575,15 +1585,17 @@ int main(int argc, char** argv) {
                 zone_renderer->set_scene_light(scene_light);
                 // The zone objects that play their own animation, on the viewer's clock (from its start).
                 zone_renderer->set_animation_time(static_cast<std::uint64_t>(std::max(t, 0.0) * 1000.0));
+                if (zone_renderer->set_shadow_time(t)) shadow_cache.invalidate();
                 if (opts.modern) {
                     std::uint8_t tt = viewer_fog.time_type;
                     // --spell-effect: its glow lights the zone (game::particle_lights).
                     std::vector<game::LightSource> glows;
                     if (fx_particles && fx_renderer)
                         glows = game::particle_lights(
-                            *fx_particles, [&](const std::string& texture) { return fx_renderer->texture_color(texture); }, 8);
+                            *fx_particles, [&](const std::string& texture) { return fx_renderer->texture_color(texture); },
+                            8, camera.position);
                     if (bolts)
-                        for (const auto& l : app::projectile_lights(*bolts, t, 6)) glows.push_back(l);
+                        for (const auto& l : app::projectile_lights(*bolts, t, 6, camera.position)) glows.push_back(l);
                     auto lights = game::select_lights(zone->lights, glows, camera.position, render::kLampLightDistance,
                                                       render::kMaxSceneLights);
                     render::Daylight sky = render::daylight(sky_hour, tt == 1 || tt == 2 || tt == 5, moon_phase, blood_moon);
@@ -1646,6 +1658,7 @@ int main(int argc, char** argv) {
                         point_builds = render::plan_point_shadows(point_shadows, vk, zone->lights, camera.position, dt,
                                                                   nullptr, lighting);
                     zone_renderer->set_lighting(lighting);
+                    zone_renderer->share_light_grid(*f);
                     frame_lighting = lighting;
                     vk.gpu_mark(*f, "frame start, uploads");
                     if (vk.point_shadow_slots() > 0)
@@ -1721,12 +1734,6 @@ int main(int argc, char** argv) {
                                   field.floor_lo + field.floor_range, field.distance_at(glm::vec2(camera.position)),
                                   field.floor_at(glm::vec2(camera.position)));
                     vk.set_zone_fog_field(field);
-                    if (zone_fog_build && !zone_fog_build->lawn.empty() &&
-                        assets::add_zone_flora_ground(zone_fx_game, *zone, platform::flora_dir(), outdoor,
-                                                      {zone_fog_build->lawn, zone_fog_build->ground.frames.front(),
-                                                       zone_fog_build->ground.density}) &&
-                        flora_renderer)
-                        flora_renderer->restart();
                 }
                 if (zone_fog) vk.set_zone_fog(*zone_fog);
                 const render::Daylight day = render::daylight(sky_hour, outdoor, moon_phase, blood_moon);
@@ -1757,8 +1764,10 @@ int main(int argc, char** argv) {
                 const bool background_first = !opts.modern || zone_renderer->opaque_blends_background();
                 if (background_first) draw_background();
                 // The land round an outdoor zone, under an open sky or none (not the planes' painted skies).
-                zone_renderer->set_distant(opts.modern && outdoor && !opts.no_horizon &&
-                                           (!sky_renderer || sky_renderer->has_atmosphere()));
+                const bool distant = opts.modern && outdoor && !opts.no_horizon &&
+                                     (!sky_renderer || sky_renderer->has_atmosphere());
+                zone_renderer->set_distant(distant);
+                if (flora_renderer) flora_renderer->set_distant(distant);
                 if (opts.modern) {
                     // The water reads the opaque world (VkContext::begin_translucent).
                     vk.gpu_mark(*f, "sky");
@@ -1835,8 +1844,8 @@ int main(int argc, char** argv) {
                 plate_ui->render(*f);
             }
             if (ui_layer) ui_layer->render(*f);
-            vk.end_frame(*f);
-            if (opts.frames && frame >= timed_from && vk.frame_generated()) ++generated_frames;
+            const auto outcome = vk.end_frame(*f);
+            if (opts.frames && frame >= timed_from && outcome.generated) ++generated_frames;
             // The frames read back since (a frame or two behind), from the timed ones on.
             if (vk.gpu_sections_serial() != gpu_serial) {
                 gpu_serial = vk.gpu_sections_serial();
