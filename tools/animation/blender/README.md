@@ -9,8 +9,10 @@ inside Blender (5.3), not as part of the build, and ship nothing: the model come
 |---|---|
 | `retarget_rpg.py` | `retarget(src_action, out_name, ...)`: one clip from the library's rig onto a target rig through a T-pose, grounded on the target's own body, held items following the library's weapon bones. |
 | `build_clips.py` | `build(names)` bakes recipes from `clips.json` on DAM and again on each rig of its skeleton family; `build_family(code, names, prefix)` bakes on one other rig. |
-| `eq_pose.py` | post-steps on a baked clip: the game's own arm pose, a held item turned, an arm mirrored, a turn taken out of the hips. |
+| `eq_pose.py` | post-steps on a baked clip: the game's own arm pose, a held item turned, an arm mirrored, a turn taken out of the hips, an arm swing added in step with the legs (`step_swing`). |
 | `show_clip.py` | `show(name)`, `show_chain(clips, blend=True)`: plays clips on the rigs beside their sources, labelled, with the game's cross-fades. |
+| `export_pack.py` | run headless on a copy of the `.blend`: writes one model's clips as `<MODEL>.glb` (the rig and its actions only, no mesh or game clip): `blender --background copy.blend --python export_pack.py -- CODE OUT_DIR clips.json`. |
+| `manifest_defaults.py` | gives every animation a manifest names a `[clip <name>]` section at its defaults (`speed = 1.0`, loop left to the slot), keeping existing ones: run it after adding clips to a manifest. |
 | `bone_map_rpg_pack.json` | the library rig's bones to the Luclin skeleton's. |
 
 ## Folders

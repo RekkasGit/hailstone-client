@@ -195,10 +195,13 @@ def _build_posed(r, recipes, target="DAM", prefix=None):
 def _lay_items(name, pose, target="DAM"):
     """pose "cancel_turn": true takes a turn-in-place clip's turn out of the hips (eq_pose.cancel_turn: the game
     turns the spawn itself). pose "aim_point": [{point, aim, ramp?, item?}, ...]: an item turned on its point
-    (eq_pose.aim_point), such as a dual wielder's left sword laid across the lap while seated. Any recipe may carry
-    them after its retarget."""
+    (eq_pose.aim_point), such as a dual wielder's left sword laid across the lap while seated. pose "step_swing":
+    a gain: a swing added to the right arm in step with the right leg (eq_pose.step_swing). Any recipe may carry them after its
+    retarget."""
     if pose.get("cancel_turn"):
         cancel_turn(name, target=target)
+    if "step_swing" in pose:
+        step_swing(name, gain=pose["step_swing"], target=target)
     for a in pose.get("aim_point", []):
         aim_point(name, point=a.get("point", "L_POINT"), aim=tuple(a["aim"]), target=target,
                   ramp=tuple(a["ramp"]) if a.get("ramp") else None, item=a.get("item", "_IT166_L"))

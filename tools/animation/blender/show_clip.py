@@ -65,9 +65,16 @@ SOURCES = {
 }
 try:  # clips.json names every built clip's source too
     import json as _json
-    for _c in _json.load(open(_os.path.join(WORK, "clips.json")))["clips"]:
-        SOURCES.setdefault(_c["name"], _c["src_action"])
-except (OSError, ValueError, KeyError):
+    _all = {_c["name"]: _c for _c in _json.load(open(_os.path.join(WORK, "clips.json")))["clips"]}
+    for _n, _c in _all.items():
+        # a clip made from another (`from`) shows that clip's source
+        for _ in range(8):
+            if "src_action" in _c or _c.get("from") not in _all:
+                break
+            _c = _all[_c["from"]]
+        if "src_action" in _c:
+            SOURCES.setdefault(_n, _c["src_action"])
+except (OSError, ValueError):
     pass
 SHIELDS = ["DAM_IT10533", "ELM_IT10533", "SRC_Shield"]
 

@@ -13,6 +13,9 @@
 #                                  `aim`, a world direction (DAM faces +X, its right side is -Y, +Z up).
 #   lower_swing(act, low, keep)    a walk's blade pitch squeezed: its lowest point put at `low` degrees, `keep` of
 #                                  its swing above that kept (the stand's angle with a little swing).
+#   step_swing(act, gain)          a swing added to a right arm held still (a combat-guard walk or run): the
+#                                  upper arm turned at the shoulder, back as the right leg goes forward, by
+#                                  `gain` times the thigh's swing.
 
 import bpy, math
 from mathutils import Vector
@@ -198,6 +201,59 @@ def lower_swing(act_name, low=-37.0, keep=0.35, target="DAM", scene="DAM"):
     pmin = min(seen)
     hang_sword(act_name, target=target, scene=scene, pitch=lambda p: low + keep * (p - pmin))
     return pmin, max(seen)
+
+
+def step_swing(act_name, gain=0.25, target="DAM", scene="DAM", arm="BIBICEPR", leg="THTHIGHR", knee="CACALFR"):
+    """A swing added to an arm held still (a combat-guard walk or run): at every key the upper arm is turned at the
+    shoulder about the body's side-to-side axis by `gain` times the same-side thigh's swing away from its average,
+    the other way round, so the arm goes back as that leg goes forward. 0.25 gives a +-27 degree leg swing a +-7
+    degree arm swing. Returns the largest arm turn added, in degrees."""
+    from mathutils import Matrix
+    A = bpy.data.actions
+    sc = bpy.data.scenes[scene]
+    D = bpy.data.objects[target]
+    ad = D.animation_data
+    act = A[act_name]
+    keep = (ad.action, ad.action_slot if ad.action else None, ad.use_nla, sc.frame_current)
+    ad.use_nla = False
+    ad.action = act
+    ad.action_slot = act.slots[0]
+    ab, lb = f"{target}{arm}_TRACK", f"{target}{leg}_TRACK"
+    pa, pl, pk = D.pose.bones[ab], D.pose.bones[lb], D.pose.bones[f"{target}{knee}_TRACK"]
+    cv = _curves(act)
+    dq = f'pose.bones["{ab}"].rotation_quaternion'
+    keys = sorted({kp.co[0] for i in range(4) for kp in cv[(dq, i)].keyframe_points})
+
+    def pitch(f):  # hip to knee, its forward lean (+X forward, down -Z), degrees; EQ bones' tails do not point
+        sc.frame_set(int(f), subframe=f - int(f))  # along the limb, so the knee joint gives the direction
+        d = (pk.head - pl.head).normalized()
+        return math.degrees(math.atan2(d.x, -d.z))
+
+    leg_p = [pitch(f) for f in keys]
+    mid = sum(leg_p) / len(leg_p)
+    new, worst = [], 0.0
+    try:
+        for f, lp in zip(keys, leg_p):
+            sc.frame_set(int(f), subframe=f - int(f))
+            th = math.radians(gain * (lp - mid))  # about +Y a hanging arm's hand goes back (-X)
+            worst = max(worst, abs(math.degrees(th)))
+            h = pa.head.copy()
+            M = Matrix.Translation(h) @ Matrix.Rotation(th, 4, "Y") @ Matrix.Translation(-h) @ pa.matrix
+            pa.matrix = M
+            new.append((f, pa.rotation_quaternion.copy()))
+        for i in range(4):
+            fc = cv[(dq, i)]
+            fc.keyframe_points.clear()
+            for f, q in new:
+                fc.keyframe_points.insert(f, q[i], options={'FAST'})
+            fc.update()
+    finally:
+        ad.action = keep[0]
+        if keep[0] is not None and keep[1] is not None:
+            ad.action_slot = keep[1]
+        ad.use_nla = keep[2]
+        sc.frame_set(keep[3])
+    return round(worst, 1)
 
 
 ARM_MIRROR = ["BICLAV{}", "BIBICEP{}", "FOFOREARM{}", "FIHAND{}", "FITHUMB{}1", "FITHUMB{}2", "FIFINGER{}1", "FIFINGER{}2"]

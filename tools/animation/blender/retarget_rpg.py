@@ -420,12 +420,12 @@ def retarget(src_action, out_name, drop_repeated_last=True, scene="DAM", source=
         ev.to_mesh_clear()
         return z
 
-    # The ground: the lowest vertex of DAM's mesh in its rest pose (where the source was stood beside it).
+    # The ground: the lowest vertex of the target's mesh in the game's own stand (its P01's first frame), where the
+    # game stands the model. Its rest pose points the feet down: grounding on the rest's toes sank every clip 0.7
+    # into the game's floor (DAM: rest -3.717, P01 -3.021).
     keep = T.animation_data.action
-    _set_action(T, None)
-    for pb in T.pose.bones:
-        pb.matrix_basis.identity()
-    sc.frame_set(1)
+    _set_action(T, p01)
+    sc.frame_set(int(p01.frame_range[0]))
     ground = lowest_vertex() if mesh else None
     _set_action(T, keep)
 
