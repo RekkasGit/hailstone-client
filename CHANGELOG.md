@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Modern unit frames held at a screen edge now move from that edge as soon as you drag them back.
 - Modern add-on unit frames can use the same movement, locking and design tools as built-in frames.
 - The optional Gemfall plugin can now register `/gems` directly with the `commands` and `ui` permissions. Hailstone no longer reserves the name.
 - Fixed a client reverting another window's settings when it saved twice in quick succession.
