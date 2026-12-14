@@ -13,6 +13,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <map>
 #include <random>
 #include <span>
 #include <string>
@@ -57,6 +58,8 @@ struct ActorDraw {
     float time = 0.0f;
     bool loop = true;
     bool holding = false; // game::holds_item: the clips are the model's holding variants (CharacterModel::clip)
+    assets::PackState pack; // what an animation pack's rules read (style, combat): CharacterModel::clip
+    std::shared_ptr<const assets::PackChooser> pack_plays; // keeps pack.chooser alive while the draw is kept
     const assets::AnimationClip* previous_clip = nullptr;
     float previous_time = 0.0f;
     bool previous_loop = true; // the previous clip's loop flag: a played-out one-shot holds its last frame
@@ -463,6 +466,24 @@ private:
         assets::CharacterLookups::Names lookups;
         bool capacity_blocked = false;
     };
+    // A spawn's plays of the slots an animation pack gives sets (docs/research/animation-packs.md "Variety"): one
+    // play per OP_Animation the spawn receives (Spawn::action_seq), the choice the same however often it is asked
+    // during that play. Each slot keeps its own count; a Hailstone extension, look-only.
+    class SpawnPackPlays final : public assets::PackChooser {
+    public:
+        explicit SpawnPackPlays(std::minstd_rand& rng) : rng_(&rng) {}
+        void set_play(std::uint32_t seq) { seq_ = seq; }
+        const std::string* choose(std::string_view slot, const assets::PackSet& set) const override;
+    private:
+        struct Slot {
+            bool started = false;
+            std::uint32_t seq = 0, singles = 0, next_combo = 0, sequence = 0;
+            std::string chosen;
+        };
+        std::minstd_rand* rng_;
+        std::uint32_t seq_ = 0;
+        mutable std::map<std::string, Slot, std::less<>> slots_;
+    };
     struct SpawnState {
         std::shared_ptr<const assets::CharacterModel> model;
         std::shared_ptr<const assets::CharacterMesh> mesh; // current appearance, or null
@@ -473,6 +494,7 @@ private:
         ActorLayers layers; // the two bone groups and the action playing (OP_Animation)
         bool new_style = false; // the new-style animation object drew it last
         bool seen = false;
+        std::shared_ptr<SpawnPackPlays> pack_plays; // made when the spawn first plays a pack's set
         // Drawn alive last frame (not a corpse, not lying down): a visible living -> dead transition plays the fall,
         // even when the model changes in the same frame.
         bool drawn_alive = false;

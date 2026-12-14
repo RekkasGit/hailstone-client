@@ -1,0 +1,330 @@
+// Animation packs: a model's clips read from a pack's binary glTF (assets/animation_packs.h,
+// docs/research/animation-packs.md). The files are made by chrdump's writer (assets/gltf_character.h), so a clip
+// written and read back must come out as it went in.
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+#include <cstddef>
+#include <filesystem>
+#include <fstream>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <glm/gtc/quaternion.hpp>
+
+#include "assets/animation_packs.h"
+#include "assets/gltf_character.h"
+#include "scratch_dir.h"
+
+using namespace hailstone;
+using namespace hailstone::assets;
+
+namespace {
+
+BonePose pose(glm::vec3 t, float degrees, glm::vec3 axis) {
+    BonePose p;
+    p.translation = t;
+    p.rotation = glm::angleAxis(glm::radians(degrees), glm::normalize(axis));
+    return p;
+}
+
+// A root, a hip and a hand point, resting as `hip_rest_degrees` turns the hip about X.
+CharacterModel model(float hip_rest_degrees) {
+    CharacterModel m;
+    m.code = "TST";
+    m.source = "test";
+    m.bone_names = {"TST_TRACK", "TSTPE_TRACK", "TSTR_POINT_TRACK"};
+    m.parents = {-1, 0, 1};
+    m.order = {0, 1, 2};
+    AnimationClip rest;
+    rest.tracks = {AnimationTrack{pose({0, 0, 1}, 90, {0, 0, 1})},
+                   AnimationTrack{pose({1, 0, 0}, hip_rest_degrees, {1, 0, 0})},
+                   AnimationTrack{pose({0, 0, 2}, 0, {0, 0, 1})}};
+    m.clips[""] = rest;
+    return m;
+}
+
+CharacterMesh mesh() {
+    CharacterMesh me;
+    auto vert = [](glm::vec3 p, std::uint16_t bone) {
+        SkinnedVertex v;
+        v.position = p;
+        v.normal = {0, 0, 1};
+        v.bones = {bone, 0, 0, 0};
+        return v;
+    };
+    me.vertices = {vert({0.5f, 0, 0}, 0), vert({0, 0.5f, 0}, 1), vert({0, 0, 0.5f}, 2)};
+    me.indices = {0, 1, 2};
+    MeshPart part;
+    part.index_count = 3;
+    me.parts = {part};
+    me.materials = {Material{}};
+    return me;
+}
+
+// The same rotation (q and -q are one turn).
+bool same(const glm::quat& a, const glm::quat& b) { return std::abs(glm::dot(a, b)) > 0.9999f; }
+bool same(const glm::vec3& a, const glm::vec3& b) { return glm::length(a - b) < 1e-4f; }
+
+std::span<const std::byte> bytes(const std::vector<std::byte>& v) { return {v.data(), v.size()}; }
+
+} // namespace
+
+TEST_CASE("Animation packs: clip code names") {
+    CHECK(pack_clip_code_name("L01"));
+    CHECK(pack_clip_code_name("C01B"));
+    CHECK(pack_clip_code_name("L01_2H"));
+    CHECK_FALSE(pack_clip_code_name("l01"));
+    CHECK_FALSE(pack_clip_code_name("L1"));
+    CHECK_FALSE(pack_clip_code_name("L01_"));
+    CHECK_FALSE(pack_clip_code_name("P01_RPG_1H_Up!"));
+    CHECK(pack_clip_code_name("P01_RPG"));
+}
+
+TEST_CASE("Animation packs: a written clip reads back as it was") {
+    CharacterModel m = model(30.0f);
+    AnimationClip walk;
+    walk.frame_ms = 50;
+    walk.frame_count = 3;
+    walk.tracks = {AnimationTrack{pose({0, 0, 1}, 90, {0, 0, 1}), pose({0, 0.5f, 1}, 90, {0, 0, 1}),
+                                  pose({0, 1, 1.5f}, 90, {0, 0, 1})},
+                   AnimationTrack{pose({1, 0, 0}, 0, {0, 1, 0}), pose({1, 0, 0}, 40, {0, 1, 0}),
+                                  pose({1, 0, 0}, 80, {0, 1, 0})},
+                   AnimationTrack{pose({0, 0, 2}, 0, {0, 0, 1})}};
+    m.clips["L01"] = walk;
+    const std::vector<std::byte> glb = write_character_glb(m, mesh(), {});
+
+    const CharacterModel target = model(30.0f);
+    const PackClips read = read_pack_clips(bytes(glb), target);
+    REQUIRE_FALSE(read.refused);
+    REQUIRE(read.clips.count("L01") == 1);
+    const AnimationClip& c = read.clips.at("L01");
+    CHECK(c.frame_ms == 50);
+    CHECK(c.frame_count == 3);
+    REQUIRE(c.tracks.size() == 3);
+    for (std::size_t f = 0; f < 3; ++f) {
+        const std::size_t key = f % walk.tracks[1].size();
+        CHECK(same(c.tracks[1][f].rotation, walk.tracks[1][key].rotation));
+        CHECK(same(c.tracks[0][f].translation, walk.tracks[0][f].translation)); // the root moves
+        CHECK(same(c.tracks[2][f].translation, glm::vec3(0, 0, 2)));             // other bones keep their length
+    }
+    // The model's "" clip is the rest pose; it is a clip code's name neither, so only L01 is read.
+    CHECK(read.clips.size() == 1);
+}
+
+TEST_CASE("Animation packs: calibration maps the file's rest onto the model's") {
+    // The file's model rests its hip 30 degrees about X; the target model rests it at 75. A clip that holds the
+    // file's rest must play the target's rest.
+    CharacterModel m = model(30.0f);
+    AnimationClip still;
+    still.frame_ms = 100;
+    still.frame_count = 2;
+    still.tracks = {AnimationTrack{pose({0, 0, 1}, 90, {0, 0, 1})},
+                    AnimationTrack{pose({1, 0, 0}, 30, {1, 0, 0}), pose({1, 0, 0}, 30, {1, 0, 0})},
+                    AnimationTrack{pose({0, 0, 2}, 0, {0, 0, 1})}};
+    m.clips["P01"] = still;
+    const CharacterModel target = model(75.0f);
+    const PackClips read = read_pack_clips(bytes(write_character_glb(m, mesh(), {})), target);
+    REQUIRE(read.clips.count("P01") == 1);
+    const AnimationClip& c = read.clips.at("P01");
+    for (std::size_t f = 0; f < c.frame_count; ++f)
+        CHECK(same(c.tracks[1][f].rotation, glm::angleAxis(glm::radians(75.0f), glm::vec3(1, 0, 0))));
+}
+
+TEST_CASE("Animation packs: names the manifest asks for, and refusals") {
+    CharacterModel m = model(0.0f);
+    AnimationClip still;
+    still.tracks = {AnimationTrack{pose({0, 0, 1}, 0, {0, 0, 1})}};
+    m.clips["P01"] = still;
+    const std::vector<std::byte> glb = write_character_glb(m, mesh(), {});
+    const CharacterModel target = model(0.0f);
+
+    // One key everywhere: a one-frame pose at the classic 100 ms.
+    const PackClips plain = read_pack_clips(bytes(glb), target);
+    REQUIRE(plain.clips.count("P01") == 1);
+    CHECK(plain.clips.at("P01").frame_count == 1);
+    CHECK(plain.clips.at("P01").frame_ms == 100);
+
+    // Garbage is refused whole.
+    const std::vector<std::byte> junk(64, std::byte{7});
+    const PackClips bad = read_pack_clips(bytes(junk), target);
+    CHECK(bad.refused);
+    CHECK(bad.clips.empty());
+
+    // A model with none of the file's joints refuses it.
+    CharacterModel other = model(0.0f);
+    other.bone_names = {"XYZ_TRACK", "XYZPE_TRACK", "XYZR_POINT_TRACK"};
+    CHECK(read_pack_clips(bytes(glb), other).refused);
+}
+
+TEST_CASE("Animation packs: the setting and the manifest's slot defaults") {
+    const std::filesystem::path packs = "/data/animations";
+    auto list = animation_pack_setting(" animation_test , other ", packs);
+    REQUIRE(list.size() == 2);
+    CHECK(list[0] == packs / "animation_test");
+    CHECK(list[1] == packs / "other");
+    CHECK(animation_pack_setting("", packs).empty());
+    CHECK(animation_pack_setting("Off", packs).empty());
+
+    const PackManifest m = parse_pack_manifest(
+        "## a comment\n"
+        "[L01]\n"
+        "when style=1H,SH        -> L01_RPG_1H_Up\n"
+        "default                 -> L01_RPG_None\n"
+        "\n"
+        "[p01]\n"
+        "default -> game:P01\n"
+        "[C05]\n"
+        "default -> set:OneHandBase\n"
+        "[set OneHandBase]\n"
+        "single = pick C05_A, C05_B\n"
+        "[clip L01_RPG_None]\n"
+        "loop = yes\n");
+    // L01's two rules in order; P01's game clip; C05's set plays the game's for now.
+    REQUIRE(m.slots.count("L01") == 1);
+    const auto& l01 = m.slots.at("L01");
+    REQUIRE(l01.size() == 2);
+    CHECK(l01[0].styles == (kPackStyle1H | kPackStyleSH));
+    CHECK(l01[0].clip == "L01_RPG_1H_Up");
+    CHECK(l01[1].styles == kPackStyleAll);
+    CHECK(l01[1].clip == "L01_RPG_None");
+    CHECK(m.slots.at("P01").at(0).clip == "game:P01");
+    CHECK(m.slots.at("C05").at(0).clip == "set:OneHandBase");
+    REQUIRE(m.sets.count("OneHandBase") == 1);
+    CHECK(m.sets.at("OneHandBase").single_mode == PackSet::Mode::Pick);
+    CHECK(m.sets.at("OneHandBase").single == std::vector<std::string>{"C05_A", "C05_B"});
+    REQUIRE(m.clip_settings.count("L01_RPG_None") == 1);
+    CHECK(m.clip_settings.at("L01_RPG_None").loop == true);
+}
+
+TEST_CASE("Animation packs: a slot's rules choose by style and combat, and clip settings parse") {
+    const PackManifest m = parse_pack_manifest(
+        "[P02]\n"
+        "when style=2H combat    -> P02_2H_Base\n"
+        "when style=2H           -> P02_2H_Up\n"
+        "when style=SH           -> game:P02\n"
+        "when swimming           -> P02_Swim\n"
+        "default                 -> P02_None\n"
+        "[clip P02_2H_Up]\n"
+        "speed = 1.48\n"
+        "loop = no\n");
+    REQUIRE(m.slots.at("P02").size() == 4); // the swimming rule is not read yet: skipped and logged
+    CHECK_FALSE(m.log.empty());
+    CHECK(std::abs(m.clip_settings.at("P02_2H_Up").speed - 1.48f) < 1e-6f);
+    CHECK(m.clip_settings.at("P02_2H_Up").loop == false);
+
+    CharacterModel mo = model(0.0f);
+    AnimationClip game, none, up, base;
+    game.frame_count = 1;
+    none.frame_count = 2;
+    up.frame_count = 3;
+    base.frame_count = 4;
+    mo.clips["P02"] = game;
+    mo.clips["P02_None"] = none;
+    mo.clips["P02_2H_Up"] = up;
+    mo.clips["P02_2H_Base"] = base;
+    mo.pack_rules["P02"] = m.slots.at("P02");
+    auto frames = [&](std::uint8_t style, bool combat) {
+        return mo.clip("P02", false, PackState{style, combat})->frame_count;
+    };
+    CHECK(frames(kPackStyle2H, true) == 4);
+    CHECK(frames(kPackStyle2H, false) == 3);
+    CHECK(frames(kPackStyleSH, false) == 1);   // game:P02
+    CHECK(frames(kPackStyleNone, false) == 2); // the default
+    CHECK(frames(kPackStyleDW, true) == 2);
+    CHECK(mo.clip("P02", false)->frame_count == 1); // without a state: the model's own
+}
+
+TEST_CASE("Animation packs: a pack's clip covers the held take, and a donor's file reaches its borrower") {
+    test::ScratchDir dir("animation_packs");
+    const std::filesystem::path pack = dir.path() / "test";
+    std::filesystem::create_directories(pack);
+    auto write = [](const std::filesystem::path& file, const std::vector<std::byte>& bytes) {
+        std::ofstream out(file, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    // The donor's file: made on a model coded ELM, its joints named ELM..., one clip L03.
+    CharacterModel donor = model(0.0f);
+    donor.code = "ELM";
+    donor.bone_names = {"ELM_TRACK", "ELMPE_TRACK", "ELMR_POINT_TRACK"};
+    AnimationClip jump;
+    jump.frame_ms = 50;
+    jump.frame_count = 2;
+    jump.tracks = {AnimationTrack{pose({0, 0, 1}, 90, {0, 0, 1})},
+                   AnimationTrack{pose({1, 0, 0}, 10, {0, 1, 0}), pose({1, 0, 0}, 50, {0, 1, 0})},
+                   AnimationTrack{pose({0, 0, 2}, 0, {0, 0, 1})}};
+    donor.clips["L03"] = jump;
+    write(pack / "ELM.glb", write_character_glb(donor, mesh(), {}));
+
+    // The borrower: coded DAM, borrowing ELM's clips, with a held take of L03.
+    CharacterModel dam = model(0.0f);
+    dam.code = "DAM";
+    dam.bone_names = {"DAM_TRACK", "DAMPE_TRACK", "DAMR_POINT_TRACK"};
+    dam.animation_donor = "ELM";
+    AnimationClip game_jump;
+    game_jump.tracks = {AnimationTrack{pose({0, 0, 1}, 0, {0, 0, 1})}};
+    dam.clips["L03"] = game_jump;
+    dam.clips["L03B"] = game_jump;
+    dam.held_aliases["L03"] = "L03B";
+
+    set_animation_packs({pack});
+    const std::size_t given = apply_animation_packs(dam);
+    set_animation_packs({});
+    CHECK(given == 2);
+    REQUIRE(dam.clips.at("L03").frame_count == 2);
+    CHECK(dam.clips.at("L03B").frame_count == 2); // armed, the same jump
+    CHECK(same(dam.clips.at("L03B").tracks[1][1].rotation, glm::angleAxis(glm::radians(50.0f), glm::vec3(0, 1, 0))));
+}
+
+namespace {
+// Always the n-th single, as a chooser would on some play.
+struct FixedChooser : PackChooser {
+    std::size_t n = 0;
+    mutable std::string out;
+    const std::string* choose(std::string_view, const PackSet& set) const override {
+        out = set.single[n % set.single.size()];
+        return &out;
+    }
+};
+} // namespace
+
+TEST_CASE("Animation packs: sets and class rules") {
+    const PackManifest m = parse_pack_manifest(
+        "[T04]\n"
+        "when class=WAR,PAL -> set:BuffArmed\n"
+        "default            -> game:T04\n"
+        "[set BuffArmed]\n"
+        "single      = pick T04_A, T04_B\n"
+        "combo       = pick T04_C1, T04_C2\n"
+        "combo_every = 3-5\n");
+    const auto& rules = m.slots.at("T04");
+    REQUIRE(rules.size() == 2);
+    CHECK(rules[0].classes == std::vector<std::uint8_t>{1, 3});
+    const PackSet& set = m.sets.at("BuffArmed");
+    CHECK(set.combo_pick);
+    CHECK(set.combo.size() == 2);
+    CHECK(set.combo_every_min == 3);
+    CHECK(set.combo_every_max == 5);
+
+    CharacterModel mo = model(0.0f);
+    AnimationClip game, a, b;
+    game.frame_count = 1;
+    a.frame_count = 2;
+    b.frame_count = 3;
+    mo.clips["T04"] = game;
+    mo.clips["T04_A"] = a;
+    mo.clips["T04_B"] = b;
+    mo.pack_rules["T04"] = rules;
+    mo.pack_sets = m.sets;
+    FixedChooser second;
+    second.n = 1;
+    PackState warrior{kPackStyle1H, false, 1, &second};
+    CHECK(mo.clip("T04", false, warrior)->frame_count == 3);
+    warrior.chooser = nullptr; // no chooser: the first single
+    CHECK(mo.clip("T04", false, warrior)->frame_count == 2);
+    const PackState wizard{kPackStyle2H, false, 12, &second};
+    CHECK(mo.clip("T04", false, wizard)->frame_count == 1); // not a warrior or paladin: the game's
+}

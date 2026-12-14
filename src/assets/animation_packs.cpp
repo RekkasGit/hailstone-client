@@ -1,0 +1,664 @@
+#include "assets/animation_packs.h"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <set>
+
+#include <cgltf.h>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/type_ptr.hpp>
+
+#include "core/float_chars.h"
+#include "core/game_dir.h"
+#include "core/log.h"
+#include "core/path_utf8.h"
+
+namespace hailstone::assets {
+namespace {
+
+// EQ is Z up, glTF Y up: glTF (x, y, z) is EQ (x, -z, y) (assets/gltf_character.cpp's kToGltf, inverted).
+const glm::mat3 kFromGltf = glm::transpose(
+    glm::mat3(glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+
+struct CgltfFree {
+    void operator()(cgltf_data* d) const { cgltf_free(d); }
+};
+
+bool finite(const glm::mat4& m) {
+    for (int c = 0; c < 4; ++c)
+        for (int r = 0; r < 4; ++r)
+            if (!std::isfinite(m[c][r])) return false;
+    return true;
+}
+
+// The rotation of a matrix whose columns may carry a scale.
+glm::quat rotation_of(const glm::mat3& m) {
+    glm::mat3 n = m;
+    for (int c = 0; c < 3; ++c) {
+        const float len = glm::length(n[c]);
+        if (len > 0.0f) n[c] /= len;
+    }
+    return glm::normalize(glm::quat_cast(n));
+}
+
+glm::mat4 trs(const glm::vec3& t, const glm::quat& r, const glm::vec3& s) {
+    return glm::translate(glm::mat4(1.0f), t) * glm::mat4_cast(r) * glm::scale(glm::mat4(1.0f), s);
+}
+
+// A node's own pose: its TRS, or its matrix split into one.
+struct NodePose {
+    glm::vec3 t{0.0f};
+    glm::quat r{1.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec3 s{1.0f};
+};
+
+NodePose node_rest(const cgltf_node& n) {
+    NodePose p;
+    if (n.has_matrix) {
+        const glm::mat4 m = glm::make_mat4(n.matrix);
+        p.t = glm::vec3(m[3]);
+        for (int c = 0; c < 3; ++c) p.s[c] = glm::length(glm::vec3(m[c]));
+        p.r = rotation_of(glm::mat3(m));
+        return p;
+    }
+    if (n.has_translation) p.t = glm::vec3(n.translation[0], n.translation[1], n.translation[2]);
+    if (n.has_rotation) p.r = glm::normalize(glm::quat(n.rotation[3], n.rotation[0], n.rotation[1], n.rotation[2]));
+    if (n.has_scale) p.s = glm::vec3(n.scale[0], n.scale[1], n.scale[2]);
+    return p;
+}
+
+// One channel's keys, read once.
+struct Channel {
+    std::vector<float> times; // seconds
+    std::vector<float> values; // 3 or 4 per key (x3 for a cubic spline: in tangent, value, out tangent)
+    int width = 3;
+    cgltf_interpolation_type interpolation = cgltf_interpolation_type_linear;
+};
+
+bool read_channel(const cgltf_animation_sampler& s, int width, Channel& out) {
+    if (!s.input || !s.output) return false;
+    out.width = width;
+    out.interpolation = s.interpolation;
+    out.times.resize(s.input->count);
+    for (cgltf_size i = 0; i < s.input->count; ++i)
+        if (!cgltf_accessor_read_float(s.input, i, &out.times[i], 1)) return false;
+    const cgltf_size per = s.interpolation == cgltf_interpolation_type_cubic_spline ? 3 : 1;
+    if (out.times.empty() || s.output->count != out.times.size() * per) return false;
+    out.values.resize(s.output->count * static_cast<std::size_t>(width));
+    for (cgltf_size i = 0; i < s.output->count; ++i)
+        if (!cgltf_accessor_read_float(s.output, i, &out.values[i * static_cast<std::size_t>(width)],
+                                       static_cast<cgltf_size>(width)))
+            return false;
+    for (float v : out.values)
+        if (!std::isfinite(v)) return false;
+    for (float v : out.times)
+        if (!std::isfinite(v)) return false;
+    return true;
+}
+
+// The channel's value at `t` seconds: held before the first key and after the last.
+std::array<float, 4> sample(const Channel& c, float t) {
+    std::array<float, 4> out{0.0f, 0.0f, 0.0f, 0.0f};
+    const std::size_t w = static_cast<std::size_t>(c.width);
+    const bool cubic = c.interpolation == cgltf_interpolation_type_cubic_spline;
+    auto value = [&](std::size_t k, std::size_t i) { return c.values[(cubic ? k * 3 + 1 : k) * w + i]; };
+    const std::size_t n = c.times.size();
+    if (n == 1 || t <= c.times.front()) {
+        for (std::size_t i = 0; i < w; ++i) out[i] = value(0, i);
+        return out;
+    }
+    if (t >= c.times.back()) {
+        for (std::size_t i = 0; i < w; ++i) out[i] = value(n - 1, i);
+        return out;
+    }
+    const std::size_t k1 = static_cast<std::size_t>(std::upper_bound(c.times.begin(), c.times.end(), t) - c.times.begin());
+    const std::size_t k0 = k1 - 1;
+    const float span = c.times[k1] - c.times[k0];
+    const float u = span > 0.0f ? (t - c.times[k0]) / span : 0.0f;
+    if (c.interpolation == cgltf_interpolation_type_step) {
+        for (std::size_t i = 0; i < w; ++i) out[i] = value(k0, i);
+        return out;
+    }
+    if (cubic) {
+        const float u2 = u * u, u3 = u2 * u;
+        for (std::size_t i = 0; i < w; ++i) {
+            const float p0 = value(k0, i), p1 = value(k1, i);
+            const float m0 = c.values[(k0 * 3 + 2) * w + i] * span, m1 = c.values[(k1 * 3) * w + i] * span;
+            out[i] = (2 * u3 - 3 * u2 + 1) * p0 + (u3 - 2 * u2 + u) * m0 + (-2 * u3 + 3 * u2) * p1 + (u3 - u2) * m1;
+        }
+        return out;
+    }
+    if (w == 4) { // rotations: the shorter way round
+        glm::quat a(value(k0, 3), value(k0, 0), value(k0, 1), value(k0, 2));
+        glm::quat b(value(k1, 3), value(k1, 0), value(k1, 1), value(k1, 2));
+        const glm::quat q = glm::slerp(glm::normalize(a), glm::normalize(b), u);
+        return {q.x, q.y, q.z, q.w};
+    }
+    for (std::size_t i = 0; i < w; ++i) out[i] = value(k0, i) + (value(k1, i) - value(k0, i)) * u;
+    return out;
+}
+
+} // namespace
+
+bool pack_clip_code_name(std::string_view name) {
+    auto upper = [](char c) { return c >= 'A' && c <= 'Z'; };
+    auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    if (name.size() < 3 || !upper(name[0]) || !digit(name[1]) || !digit(name[2])) return false;
+    std::size_t i = 3;
+    if (i < name.size() && upper(name[i])) ++i;
+    if (i == name.size()) return true;
+    if (name[i] != '_' || i + 1 == name.size()) return false;
+    for (++i; i < name.size(); ++i)
+        if (!std::isalnum(static_cast<unsigned char>(name[i]))) return false;
+    return true;
+}
+
+PackClips read_pack_clips(std::span<const std::byte> glb, const CharacterModel& model,
+                          const std::function<bool(std::string_view)>& wanted, std::string_view file_code) {
+    PackClips out;
+    auto refuse = [&](std::string why) {
+        out.clips.clear();
+        out.refused = true;
+        out.log.push_back(std::move(why));
+        return std::move(out);
+    };
+    cgltf_options options{};
+    cgltf_data* raw = nullptr;
+    if (cgltf_parse(&options, glb.data(), glb.size(), &raw) != cgltf_result_success) return refuse("not a glTF file");
+    std::unique_ptr<cgltf_data, CgltfFree> data(raw);
+    if (cgltf_load_buffers(&options, data.get(), nullptr) != cgltf_result_success ||
+        cgltf_validate(data.get()) != cgltf_result_success)
+        return refuse("the glTF file's buffers do not load");
+
+    const std::size_t bones = model.bone_names.size();
+    const std::size_t nodes = data->nodes_count;
+    // Joints: nodes named as a bone, exactly or without "_TRACK".
+    std::vector<int> bone_of(nodes, -1);
+    std::vector<int> node_of(bones, -1);
+    for (std::size_t n = 0; n < nodes; ++n) {
+        const char* nm = data->nodes[n].name;
+        if (!nm) continue;
+        std::string_view name(nm);
+        // A donor's file names its joints by the donor's code (ELMPEBIP01_TRACK for the Dark Elf's DAMPEBIP01_TRACK).
+        std::string renamed;
+        if (!file_code.empty() && file_code != model.code && name.starts_with(file_code)) {
+            renamed = model.code + std::string(name.substr(file_code.size()));
+            name = renamed;
+        }
+        for (std::size_t b = 0; b < bones; ++b) {
+            const std::string& bn = model.bone_names[b];
+            const bool short_form = bn.size() > 6 && bn.ends_with("_TRACK") && name == std::string_view(bn).substr(0, bn.size() - 6);
+            if ((name == bn || short_form) && node_of[b] < 0) {
+                bone_of[n] = static_cast<int>(b);
+                node_of[b] = static_cast<int>(n);
+                break;
+            }
+        }
+    }
+    if (std::none_of(node_of.begin(), node_of.end(), [](int n) { return n >= 0; }))
+        return refuse("no joint matches the model's bones");
+
+    // The file's rest pose in its model space: the skin's bind pose, else the nodes' own transforms.
+    std::vector<NodePose> rest_pose(nodes);
+    for (std::size_t n = 0; n < nodes; ++n) rest_pose[n] = node_rest(data->nodes[n]);
+    auto parent_of = [&](std::size_t n) -> int {
+        const cgltf_node* p = data->nodes[n].parent;
+        return p ? static_cast<int>(p - data->nodes) : -1;
+    };
+    auto world_of = [&](const std::vector<glm::mat4>& local) {
+        std::vector<glm::mat4> world(nodes);
+        std::vector<char> done(nodes, 0);
+        std::function<const glm::mat4&(std::size_t)> get = [&](std::size_t n) -> const glm::mat4& {
+            if (!done[n]) {
+                const int p = parent_of(n);
+                world[n] = p >= 0 ? get(static_cast<std::size_t>(p)) * local[n] : local[n];
+                done[n] = 1;
+            }
+            return world[n];
+        };
+        for (std::size_t n = 0; n < nodes; ++n) get(n);
+        return world;
+    };
+    std::vector<glm::mat4> rest_local(nodes);
+    for (std::size_t n = 0; n < nodes; ++n) rest_local[n] = trs(rest_pose[n].t, rest_pose[n].r, rest_pose[n].s);
+    std::vector<glm::mat4> file_rest = world_of(rest_local);
+    if (data->skins_count > 0 && data->skins[0].inverse_bind_matrices) {
+        const cgltf_skin& skin = data->skins[0];
+        for (cgltf_size j = 0; j < skin.joints_count; ++j) {
+            float m[16];
+            if (!cgltf_accessor_read_float(skin.inverse_bind_matrices, j, m, 16)) continue;
+            const glm::mat4 bind = glm::inverse(glm::make_mat4(m));
+            if (finite(bind)) file_rest[static_cast<std::size_t>(skin.joints[j] - data->nodes)] = bind;
+        }
+    }
+    for (const auto& m : file_rest)
+        if (!finite(m)) return refuse("the file's rest pose is not finite");
+
+    // The model's rest pose: the "" clip's first frame.
+    std::vector<BonePose> eq_rest(bones);
+    if (const auto it = model.clips.find(""); it != model.clips.end())
+        for (std::size_t b = 0; b < bones && b < it->second.tracks.size(); ++b)
+            if (!it->second.tracks[b].empty()) eq_rest[b] = it->second.tracks[b].front();
+    std::vector<glm::mat4> eq_rest_model;
+    model.compose(eq_rest, eq_rest_model);
+    eq_rest_model.resize(bones, glm::mat4(1.0f));
+
+    // The fixed offset per joint, from the file's rest to the model's, in model space.
+    std::vector<glm::quat> offset(bones, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+    for (std::size_t b = 0; b < bones; ++b)
+        if (node_of[b] >= 0)
+            offset[b] = glm::normalize(glm::inverse(rotation_of(kFromGltf * glm::mat3(file_rest[static_cast<std::size_t>(node_of[b])]))) *
+                                       rotation_of(glm::mat3(eq_rest_model[b])));
+
+    // The bones that move in model space: each root and its hip (the root's child with the most bones under it).
+    std::vector<char> moves(bones, 0);
+    {
+        std::vector<int> below(bones, 0);
+        for (auto it = model.order.rbegin(); it != model.order.rend(); ++it) {
+            const int p = model.parents[*it];
+            if (p >= 0) below[static_cast<std::size_t>(p)] += below[*it] + 1;
+        }
+        for (std::size_t b = 0; b < bones; ++b) {
+            if (model.parents[b] >= 0) continue;
+            moves[b] = 1;
+            int hip = -1;
+            for (std::size_t c = 0; c < bones; ++c)
+                if (model.parents[c] == static_cast<int>(b) && (hip < 0 || below[c] > below[static_cast<std::size_t>(hip)]))
+                    hip = static_cast<int>(c);
+            if (hip >= 0) moves[static_cast<std::size_t>(hip)] = 1;
+        }
+    }
+
+    std::set<std::string> unknown_joints;
+    bool logged_scale = false;
+    for (cgltf_size a = 0; a < data->animations_count; ++a) {
+        const cgltf_animation& anim = data->animations[a];
+        std::string name = anim.name ? anim.name : "";
+        if (const auto bar = name.rfind('|'); bar != std::string::npos) name = name.substr(bar + 1);
+        if (!pack_clip_code_name(name) && !(wanted && wanted(name))) {
+            out.log.push_back("animation \"" + name + "\" skipped: neither a clip code nor named by the manifest");
+            continue;
+        }
+        // Each node's rotation and translation channels.
+        std::vector<Channel> rot(nodes), tra(nodes);
+        std::vector<char> has_rot(nodes, 0), has_tra(nodes, 0);
+        bool bad = false;
+        for (cgltf_size c = 0; c < anim.channels_count && !bad; ++c) {
+            const cgltf_animation_channel& ch = anim.channels[c];
+            if (!ch.target_node || !ch.sampler) continue;
+            const std::size_t n = static_cast<std::size_t>(ch.target_node - data->nodes);
+            if (bone_of[n] < 0) {
+                if (ch.target_node->name) unknown_joints.insert(ch.target_node->name);
+                continue;
+            }
+            if (ch.target_path == cgltf_animation_path_type_rotation) {
+                bad = !read_channel(*ch.sampler, 4, rot[n]);
+                has_rot[n] = 1;
+            } else if (ch.target_path == cgltf_animation_path_type_translation) {
+                bad = !read_channel(*ch.sampler, 3, tra[n]);
+                has_tra[n] = 1;
+            } else if (ch.target_path == cgltf_animation_path_type_scale && !logged_scale) {
+                out.log.push_back("scale channels are ignored: a pack moves bones, it does not resize them");
+                logged_scale = true;
+            }
+        }
+        if (bad) {
+            out.log.push_back("animation \"" + name + "\" skipped: a channel is unreadable or not finite");
+            continue;
+        }
+        // The grid: the smallest key interval in whole ms (at least 1); one key everywhere is a 100 ms pose.
+        float end = 0.0f, step = std::numeric_limits<float>::max();
+        for (std::size_t n = 0; n < nodes; ++n)
+            for (const Channel* ch : {&rot[n], &tra[n]}) {
+                for (std::size_t k = 0; k < ch->times.size(); ++k) {
+                    end = std::max(end, ch->times[k]);
+                    if (k && ch->times[k] > ch->times[k - 1]) step = std::min(step, ch->times[k] - ch->times[k - 1]);
+                }
+            }
+        AnimationClip clip;
+        if (step == std::numeric_limits<float>::max()) {
+            clip.frame_ms = 100;
+            clip.frame_count = 1;
+        } else {
+            clip.frame_ms = std::max<std::uint32_t>(1, static_cast<std::uint32_t>(std::lround(step * 1000.0f)));
+            clip.frame_count = static_cast<std::uint32_t>(std::lround(end * 1000.0f / static_cast<float>(clip.frame_ms))) + 1;
+        }
+        std::vector<std::vector<BonePose>> keys(bones, std::vector<BonePose>(clip.frame_count));
+        std::vector<glm::mat4> local(nodes);
+        std::vector<glm::mat4> full(bones);
+        std::vector<glm::quat> model_rot(bones);
+        for (std::uint32_t f = 0; f < clip.frame_count && !bad; ++f) {
+            const float t = std::min(end, static_cast<float>(f * clip.frame_ms) / 1000.0f);
+            for (std::size_t n = 0; n < nodes; ++n) {
+                NodePose p = rest_pose[n];
+                if (has_rot[n]) {
+                    const auto v = sample(rot[n], t);
+                    p.r = glm::normalize(glm::quat(v[3], v[0], v[1], v[2]));
+                }
+                if (has_tra[n]) {
+                    const auto v = sample(tra[n], t);
+                    p.t = glm::vec3(v[0], v[1], v[2]);
+                }
+                local[n] = trs(p.t, p.r, p.s);
+            }
+            const std::vector<glm::mat4> world = world_of(local);
+            for (const std::uint32_t b : model.order) {
+                const int parent = model.parents[b];
+                const int n = node_of[b];
+                BonePose pose = eq_rest[b];
+                const glm::quat parent_rot = parent >= 0 ? model_rot[static_cast<std::size_t>(parent)] : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+                if (n >= 0) {
+                    const glm::quat wanted_rot = glm::normalize(rotation_of(kFromGltf * glm::mat3(world[static_cast<std::size_t>(n)])) * offset[b]);
+                    pose.rotation = glm::normalize(glm::inverse(parent_rot) * wanted_rot);
+                    if (moves[b]) {
+                        const glm::vec3 moved = kFromGltf * (glm::vec3(world[static_cast<std::size_t>(n)][3]) -
+                                                             glm::vec3(file_rest[static_cast<std::size_t>(n)][3]));
+                        const glm::vec3 at = glm::vec3(eq_rest_model[b][3]) + moved;
+                        const glm::mat4 parent_full = parent >= 0 ? full[static_cast<std::size_t>(parent)] : glm::mat4(1.0f);
+                        pose.translation = glm::vec3(glm::inverse(parent_full) * glm::vec4(at, 1.0f));
+                    }
+                }
+                model_rot[b] = glm::normalize(parent_rot * pose.rotation);
+                const glm::mat4 parent_full = parent >= 0 ? full[static_cast<std::size_t>(parent)] : glm::mat4(1.0f);
+                full[b] = parent_full * trs(pose.translation, pose.rotation, pose.scale);
+                if (!finite(full[b])) bad = true;
+                keys[b][f] = pose;
+            }
+        }
+        if (bad) {
+            out.log.push_back("animation \"" + name + "\" skipped: its poses are not finite");
+            continue;
+        }
+        clip.tracks.reserve(bones);
+        for (auto& k : keys) clip.tracks.emplace_back(BoneFrames(std::move(k)));
+        out.clips[name] = std::move(clip);
+    }
+    for (const auto& j : unknown_joints) out.log.push_back("joint \"" + j + "\" is not one of the model's bones: ignored");
+    return out;
+}
+
+std::vector<std::filesystem::path> animation_pack_setting(std::string_view value, const std::filesystem::path& packs) {
+    std::vector<std::filesystem::path> out;
+    auto trim = [](std::string_view v) {
+        while (!v.empty() && std::isspace(static_cast<unsigned char>(v.front()))) v.remove_prefix(1);
+        while (!v.empty() && std::isspace(static_cast<unsigned char>(v.back()))) v.remove_suffix(1);
+        return v;
+    };
+    while (!value.empty()) {
+        const std::size_t comma = value.find(',');
+        const std::string_view item = trim(value.substr(0, comma));
+        value = comma == std::string_view::npos ? std::string_view{} : value.substr(comma + 1);
+        if (item.empty()) continue;
+        std::string low(item);
+        for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (low == "off") return {};
+        const std::filesystem::path p(std::u8string(item.begin(), item.end()));
+        out.push_back(p.is_absolute() ? p : packs / p);
+    }
+    return out;
+}
+
+PackManifest parse_pack_manifest(std::string_view text) {
+    PackManifest out;
+    std::string section, clip_section, set_section;
+    auto trim = [](std::string_view v) {
+        while (!v.empty() && std::isspace(static_cast<unsigned char>(v.front()))) v.remove_prefix(1);
+        while (!v.empty() && std::isspace(static_cast<unsigned char>(v.back()))) v.remove_suffix(1);
+        return v;
+    };
+    auto lower = [](std::string_view v) {
+        std::string l(v);
+        for (char& c : l) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return l;
+    };
+    auto style_bit = [](const std::string& name) -> std::uint8_t {
+        if (name == "none") return kPackStyleNone;
+        if (name == "1h") return kPackStyle1H;
+        if (name == "2h" || name == "2s" || name == "2b" || name == "2p") return kPackStyle2H;
+        if (name == "dw") return kPackStyleDW;
+        if (name == "sh") return kPackStyleSH;
+        return 0;
+    };
+    int line_no = 0;
+    while (!text.empty()) {
+        ++line_no;
+        const std::size_t nl = text.find('\n');
+        std::string_view line = trim(text.substr(0, nl));
+        text = nl == std::string_view::npos ? std::string_view{} : text.substr(nl + 1);
+        if (line.empty() || line.front() == '#' || line.front() == ';') continue;
+        if (line.front() == '[') {
+            const std::size_t close = line.find(']');
+            section = close == std::string_view::npos ? std::string() : std::string(trim(line.substr(1, close - 1)));
+            clip_section = lower(std::string_view(section).substr(0, 5)) == "clip "
+                               ? std::string(trim(std::string_view(section).substr(5)))
+                               : std::string();
+            set_section = lower(std::string_view(section).substr(0, 4)) == "set "
+                              ? std::string(trim(std::string_view(section).substr(4)))
+                              : std::string();
+            for (char& c : section) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            continue;
+        }
+        if (lower(std::string_view(section).substr(0, 5)) == "clip ") {
+            // [clip <name>]: the settings of one animation (the section name keeps its case: names are exact).
+            const std::size_t eq = line.find('=');
+            if (eq == std::string_view::npos) continue;
+            const std::string key = lower(trim(line.substr(0, eq)));
+            const std::string_view value = trim(line.substr(eq + 1));
+            PackClipSettings& set = out.clip_settings[clip_section];
+            if (key == "loop") {
+                const std::string v = lower(value);
+                if (v == "yes" || v == "no") set.loop = v == "yes";
+            } else if (key == "speed") {
+                float f = 0.0f;
+                const auto r = float_from_chars(value.data(), value.data() + value.size(), f);
+                if (r.ec == std::errc() && std::isfinite(f) && f > 0.0f) set.speed = f;
+            }
+            continue;
+        }
+        if (!set_section.empty()) {
+            // [set <name>]: single, combo, combo_every (combo_play is `run`; reset_ms is not read yet).
+            const std::size_t eq = line.find('=');
+            if (eq == std::string_view::npos) continue;
+            const std::string key = lower(trim(line.substr(0, eq)));
+            std::string_view value = trim(line.substr(eq + 1));
+            PackSet& set = out.sets[set_section];
+            auto words = [&](std::string_view v) {
+                std::vector<std::string> names;
+                while (!v.empty()) {
+                    const std::size_t comma = v.find(',');
+                    if (const std::string_view n = trim(v.substr(0, comma)); !n.empty()) names.emplace_back(n);
+                    v = comma == std::string_view::npos ? std::string_view{} : v.substr(comma + 1);
+                }
+                return names;
+            };
+            auto mode = [&](std::string_view& v) {
+                const std::string first = lower(v.substr(0, v.find_first_of(" \t")));
+                if (first == "pick" || first == "sequence") {
+                    v = trim(v.substr(first.size()));
+                    return first == "pick" ? PackSet::Mode::Pick : PackSet::Mode::Sequence;
+                }
+                return PackSet::Mode::One;
+            };
+            if (key == "single") {
+                set.single_mode = mode(value);
+                set.single = words(value);
+            } else if (key == "combo") {
+                set.combo_pick = mode(value) == PackSet::Mode::Pick;
+                set.combo = words(value);
+            } else if (key == "combo_every") {
+                const std::size_t dash = value.find('-');
+                auto number = [](std::string_view v) {
+                    std::uint32_t n = 0;
+                    for (char c : v)
+                        if (c >= '0' && c <= '9') n = n * 10 + static_cast<std::uint32_t>(c - '0');
+                    return n;
+                };
+                set.combo_every_min = number(value.substr(0, dash));
+                set.combo_every_max = dash == std::string_view::npos ? set.combo_every_min : number(value.substr(dash + 1));
+                if (set.combo_every_max < set.combo_every_min) set.combo_every_max = set.combo_every_min;
+            }
+            continue;
+        }
+        if (!pack_clip_code_name(section)) continue;
+        const std::size_t arrow = line.find("->");
+        if (arrow == std::string_view::npos) continue;
+        std::string_view head = trim(line.substr(0, arrow));
+        const std::string_view target = trim(line.substr(arrow + 2));
+        if (target.empty()) continue;
+        PackRule rule;
+        const std::string first = lower(head.substr(0, head.find_first_of(" \t")));
+        if (first == "when") {
+            head.remove_prefix(4);
+            rule.styles = 0;
+            bool any_style = false, unread = false;
+            while (!(head = trim(head)).empty()) {
+                const std::size_t end = head.find_first_of(" \t");
+                const std::string cond = lower(head.substr(0, end));
+                head = end == std::string_view::npos ? std::string_view{} : head.substr(end);
+                if (cond == "combat") {
+                    rule.combat_only = true;
+                } else if (cond.starts_with("class=")) {
+                    static constexpr std::string_view kClasses[] = {"war", "clr", "pal", "rng", "shd", "dru",
+                                                                    "mnk", "brd", "rog", "shm", "nec", "wiz",
+                                                                    "mag", "enc", "bst", "ber"};
+                    std::string_view list = std::string_view(cond).substr(6);
+                    while (!list.empty()) {
+                        const std::size_t comma = list.find(',');
+                        const std::string_view name = trim(list.substr(0, comma));
+                        for (std::size_t k = 0; k < std::size(kClasses); ++k)
+                            if (name == kClasses[k]) rule.classes.push_back(static_cast<std::uint8_t>(k + 1));
+                        list = comma == std::string_view::npos ? std::string_view{} : list.substr(comma + 1);
+                    }
+                } else if (cond.starts_with("style=")) {
+                    any_style = true;
+                    std::string_view list = std::string_view(cond).substr(6);
+                    while (!list.empty()) {
+                        const std::size_t comma = list.find(',');
+                        rule.styles |= style_bit(std::string(trim(list.substr(0, comma))));
+                        list = comma == std::string_view::npos ? std::string_view{} : list.substr(comma + 1);
+                    }
+                } else {
+                    unread = true;
+                }
+            }
+            if (!any_style) rule.styles = kPackStyleAll;
+            if (unread) {
+                out.log.push_back("[" + section + "] line " + std::to_string(line_no) +
+                                  ": a condition not read yet; the rule is skipped");
+                continue;
+            }
+        } else if (first != "default") {
+            continue;
+        }
+        const std::string low = lower(target.substr(0, 5));
+        if (low.starts_with("set:")) {
+            rule.clip = "set:" + std::string(trim(target.substr(4)));
+        } else if (low.starts_with("game:")) {
+            std::string code(trim(target.substr(5)));
+            for (char& c : code) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            rule.clip = "game:" + code;
+        } else {
+            rule.clip = std::string(target);
+        }
+        out.slots[section].push_back(std::move(rule));
+    }
+    return out;
+}
+
+namespace {
+std::mutex g_packs_mutex;
+std::vector<std::filesystem::path> g_packs;
+} // namespace
+
+void set_animation_packs(std::vector<std::filesystem::path> folders) {
+    std::lock_guard lock(g_packs_mutex);
+    g_packs = std::move(folders);
+}
+
+std::vector<std::filesystem::path> animation_packs() {
+    std::lock_guard lock(g_packs_mutex);
+    return g_packs;
+}
+
+std::size_t apply_animation_packs(CharacterModel& model) {
+    const std::vector<std::filesystem::path> packs = animation_packs();
+    if (packs.empty()) return 0;
+    std::set<std::string, std::less<>> done; // clip codes a pack has already given
+    std::vector<std::string> files{model.code};
+    if (!model.animation_donor.empty() && model.animation_donor != model.code) files.push_back(model.animation_donor);
+    for (const auto& pack : packs) {
+        for (const std::string& file : files) {
+            const std::filesystem::path glb = pack / (file + ".glb");
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(glb, ec)) continue;
+            PackManifest manifest;
+            if (auto ini = read_file(pack / (file + ".ini"), std::uint64_t{1} << 20)) {
+                manifest = parse_pack_manifest(
+                    std::string_view(reinterpret_cast<const char*>(ini->data()), ini->size()));
+            }
+            for (const auto& line : manifest.log) log::info("animation pack {}: {}", path_utf8(pack / (file + ".ini")), line);
+            std::set<std::string, std::less<>> named;
+            for (const auto& [slot, rules] : manifest.slots)
+                for (const PackRule& r : rules)
+                    if (!r.clip.starts_with("game:") && !r.clip.starts_with("set:")) named.insert(r.clip);
+            for (const auto& [set_name, set] : manifest.sets) {
+                for (const auto& n : set.single) named.insert(n);
+                for (const auto& n : set.combo) named.insert(n);
+            }
+            const auto bytes = read_file(glb);
+            if (!bytes) {
+                log::warn("animation pack {}: cannot read", path_utf8(glb));
+                continue;
+            }
+            PackClips read =
+                read_pack_clips(*bytes, model, [&](std::string_view n) { return named.contains(n); }, file);
+            for (const auto& line : read.log) log::info("animation pack {} for {}: {}", path_utf8(glb), model.code, line);
+            if (read.refused) continue;
+            std::size_t given = 0;
+            // The manifest's slots: their rules, chosen as the slot plays (CharacterModel::clip with a PackState),
+            // and the animations they name, kept under their names.
+            for (const auto& [set_name, set] : manifest.sets) model.pack_sets.try_emplace(set_name, set);
+            for (const auto& [slot, rules] : manifest.slots) {
+                if (done.contains(slot)) continue;
+                model.pack_rules[slot] = rules;
+                done.insert(slot);
+                ++given;
+            }
+            for (const auto& [name, clip] : read.clips) {
+                if (!named.contains(name)) continue;
+                const auto [it, added] = model.clips.try_emplace(name, clip);
+                if (!added) continue;
+                if (const auto set = manifest.clip_settings.find(name); set != manifest.clip_settings.end()) {
+                    it->second.pack_loop = set->second.loop;
+                    it->second.pack_speed = set->second.speed;
+                }
+            }
+            // Animations named by a clip code replace the model's clip of that code, and its held take (P01 for
+            // P01B: a Luclin model holding anything plays its B tracks, CharacterModel::held_aliases) unless the
+            // pack gives that take itself.
+            std::vector<std::pair<std::string, const AnimationClip*>> takes;
+            auto give = [&](const std::string& code, const AnimationClip& clip) {
+                if (done.contains(code)) return;
+                model.clips[code] = clip;
+                done.insert(code);
+                ++given;
+                if (const auto held = model.held_aliases.find(code); held != model.held_aliases.end())
+                    takes.emplace_back(held->second, &clip);
+            };
+            for (const auto& [name, clip] : read.clips)
+                if (pack_clip_code_name(name) && name.find('_') == std::string::npos) give(name, clip);
+            for (const auto& [take, clip] : takes)
+                if (!read.clips.contains(take) && !manifest.slots.contains(take)) give(take, *clip);
+            log::info("animation pack {}: {} clips for {}", path_utf8(glb), given, model.code);
+        }
+    }
+    return done.size();
+}
+
+} // namespace hailstone::assets

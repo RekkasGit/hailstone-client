@@ -8,6 +8,7 @@
 #include "app/qol_policy.h"
 #include "app/frame_pace.h"
 #include "app/ui_refresh_option.h"
+#include "assets/animation_packs.h"
 #include "assets/mesh_tangents.h"
 #include "audio/individual_sounds.h"
 #include "core/ascii_case.h"
@@ -984,6 +985,10 @@ void ClientApp::apply_settings() {
         assets::texture_folder_setting(config_.get_string("display.texture_folder", ""), platform::textures_dir());
     if (textures != assets::texture_overrides().folder() || !settings_applied_) assets::texture_overrides().set_folder(textures);
     assets::texture_overrides().set_material_maps(config_.get_bool("display.material_maps", true));
+    // display.animation_packs: the player's animation packs (assets/animation_packs.h), first wins; models built
+    // from now on take their clips (a zone's models are built as it loads).
+    assets::set_animation_packs(
+        assets::animation_pack_setting(config_.get_string("display.animation_packs", ""), platform::animations_dir()));
     // display.mesh_tangents: the normal maps on the meshes' own tangents (assets/mesh_tangents.h), or off the per-pixel
     // frame as before; zones loaded after the change.
     assets::set_mesh_tangents_enabled(config_.get_bool("display.mesh_tangents", true));

@@ -227,6 +227,10 @@ struct AnimationClip {
     // The clip's own period in ms, when the file gives one (an EQG clip's last key time). nullopt: frame_count x
     // frame_ms. An explicit 0 is a real (single-key) period, not "no duration".
     std::optional<std::uint32_t> duration_ms;
+    // An animation pack's clip settings (its manifest's [clip <name>]): loop or play once whatever the slot does,
+    // and a rate multiplier. Unset for the game's own clips.
+    std::optional<bool> pack_loop;
+    float pack_speed = 1.0f;
     // The time of each frame in ms, when the frames are not evenly spaced: an EQG clip's last frame sits at the
     // .ani's last key time, not on the resampled grid. Empty: frame i is at i x frame_ms.
     std::vector<std::uint32_t> frame_times_ms;
@@ -426,6 +430,53 @@ struct CharacterMesh {
                               std::unordered_set<const ObjectAnimation*>* shared_animations = nullptr) const;
 };
 
+// What a spawn holds, as an animation pack's `style=` condition reads it (docs/research/animation-packs.md "Weapon
+// styles"): one bit each; the two-handed kinds (2S, 2B, 2P) are not told apart yet and read as 2H.
+enum PackStyle : std::uint8_t {
+    kPackStyleNone = 1,
+    kPackStyle1H = 2,
+    kPackStyle2H = 4,
+    kPackStyleDW = 8,
+    kPackStyleSH = 16,
+    kPackStyleAll = 31,
+};
+
+// A manifest's [set <name>]: how successive plays of a slot vary (docs/research/animation-packs.md "Variety").
+// What is read so far: `single` (one animation, `pick` or `sequence`), `combo` (one animation or `pick`, played
+// whole on the play that starts it) and `combo_every` (a number or a range).
+struct PackSet {
+    enum class Mode : std::uint8_t { One, Pick, Sequence };
+    Mode single_mode = Mode::One;
+    std::vector<std::string> single;
+    bool combo_pick = false;
+    std::vector<std::string> combo;
+    std::uint32_t combo_every_min = 0, combo_every_max = 0; // single plays between combos; 0: no combo
+};
+
+// Chooses which animation of a set a spawn's current play of a slot is: one per play, the same however often it
+// is asked during that play (render/actor_renderer.cpp keeps each spawn's counts).
+class PackChooser {
+public:
+    virtual ~PackChooser() = default;
+    virtual const std::string* choose(std::string_view slot, const PackSet& set) const = 0;
+};
+
+// A spawn's state as a pack's rules read it.
+struct PackState {
+    std::uint8_t style = kPackStyleNone; // one PackStyle bit
+    bool combat = false;                 // aggressive (the player-state flags the EQG ready stance reads)
+    std::uint8_t class_id = 0;           // the spawn's class (1 warrior .. 16 berserker)
+    const PackChooser* chooser = nullptr; // for sets; none: a set plays its first single animation
+};
+
+// One `when ... -> clip` line of a pack's manifest (default: every style, either combat state, any class).
+struct PackRule {
+    std::uint8_t styles = kPackStyleAll; // PackStyle bits it matches
+    bool combat_only = false;            // `combat`
+    std::vector<std::uint8_t> classes;   // `class=WAR,PAL`: class ids; empty: any
+    std::string clip;                    // an animation name, "game:<code>" (the model's own clip) or "set:<name>"
+};
+
 struct CharacterModel {
     std::string code;   // "HUM"
     std::string source; // archive and WLD the actor came from
@@ -449,6 +500,10 @@ struct CharacterModel {
     // C..H); with nothing held it plays column 0, `clips` as they are. clip(code, true) follows these.
     std::map<std::string, std::string, std::less<>> held_aliases;
     std::string animation_donor; // model whose clips fill in missing ones, or empty
+    // Animation packs (assets/animation_packs.h): each slot's manifest rules, tried in order when the slot plays
+    // (clip(code, holding, PackState)). The clips they name are in `clips` under their own names.
+    std::map<std::string, std::vector<PackRule>, std::less<>> pack_rules;
+    std::map<std::string, PackSet, std::less<>> pack_sets; // the sets the rules name, by name
     // EQG models: the bind pose's inverse per bone (vertices are in bind
     // space). Empty for WLD models, whose vertices are in bone space.
     std::vector<glm::mat4> inverse_bind;
@@ -505,6 +560,9 @@ struct CharacterModel {
     // The clip a spawn plays for `code`, `holding` when PlayerClient_UpdateHoldingAnimation gives it a column other
     // than 0: its variant B when the model has one (held_aliases), else clip(code), as 0x4b1210 falls back.
     const AnimationClip* clip(std::string_view code, bool holding) const;
+    // The same for a spawn in `state`: a slot a pack's manifest gives rules plays the first rule's clip that
+    // matches (its `game:` target: the model's own clip of that code); else clip(code, holding).
+    const AnimationClip* clip(std::string_view code, bool holding, const PackState& state) const;
     // First of the codes that exists, else the rest pose.
     const AnimationClip& first_clip(std::initializer_list<std::string_view> codes, bool holding = false) const;
     // The WLD rider's authored run or idle animation, with a seated pose for classic player models that lack it.

@@ -187,6 +187,12 @@ SpawnAnimChoice choose_spawn_animation(SpawnAnimState& st, const SpawnAnimInput&
         // The same animation asked again does not restart it (0x4b0900); a
         // one-shot clip then holds its last frame.
         bool same = st.started && clip == st.clip && reverse == st.reverse;
+        // An animation pack's clip settings (assets::AnimationClip::pack_loop, pack_speed): a turn the manifest
+        // loops keeps stepping while the spawn turns; a Hailstone extension, look-only.
+        if (const assets::AnimationClip* a = find_clip(clip)) {
+            if (a->pack_loop) loop = *a->pack_loop;
+            rate *= a->pack_speed;
+        }
         SpawnAnimChoice c{clip, reverse, rate, loop, !same, blend_ms, anim, in.follow_up};
         st.started = true;
         st.track.clear();

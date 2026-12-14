@@ -57,6 +57,8 @@ hailstone/
   textures/<pack>/           texture packs; display.texture_folder names one (empty: textures/default/). A pack built
                              by Hailstone Texture Studio or tools/texpack holds by-hash/<hash>[.m|.k|.n|.r].dds and
                              pack.ini (what it was built with)
+  animations/<pack>/         animation packs (docs/research/animation-packs.md): <MODEL>.glb, the model's clips, and an
+                             optional <MODEL>.ini manifest; display.animation_packs lists the packs in order
   plugins/<host>/<slot>/<name>/  hosted add-ons, in a folder their host plugin offers (docs/addons.md "Hosted
                              add-ons"), the add-on manager's; what the host writes there (HSMono's per-character
                              copies) is the player's

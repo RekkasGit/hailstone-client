@@ -9,6 +9,8 @@
 // start-up loads.
 
 #include "assets/character.h"
+
+#include "assets/animation_packs.h"
 #include "platform/process.h"
 
 #include <algorithm>
@@ -261,6 +263,26 @@ const AnimationClip* CharacterModel::clip(std::string_view c, bool holding) cons
         if (auto a = held_aliases.find(c); a != held_aliases.end())
             if (auto it = clips.find(a->second); it != clips.end()) return &it->second;
     return clip(c);
+}
+
+const AnimationClip* CharacterModel::clip(std::string_view c, bool holding, const PackState& state) const {
+    if (const auto rules = pack_rules.find(c); rules != pack_rules.end())
+        for (const PackRule& r : rules->second) {
+            if (!(r.styles & state.style) || (r.combat_only && !state.combat)) continue;
+            if (!r.classes.empty() && std::find(r.classes.begin(), r.classes.end(), state.class_id) == r.classes.end())
+                continue;
+            if (r.clip.starts_with("game:")) return clip(std::string_view(r.clip).substr(5), holding);
+            std::string_view name = r.clip;
+            if (name.starts_with("set:")) {
+                const auto set = pack_sets.find(name.substr(4));
+                if (set == pack_sets.end() || set->second.single.empty()) break;
+                const std::string* chosen = state.chooser ? state.chooser->choose(c, set->second) : nullptr;
+                name = chosen ? std::string_view(*chosen) : std::string_view(set->second.single.front());
+            }
+            if (const auto it = clips.find(name); it != clips.end()) return &it->second;
+            break; // a rule naming an animation the pack lacks: the model's own
+        }
+    return clip(c, holding);
 }
 
 const AnimationClip& CharacterModel::first_clip(std::initializer_list<std::string_view> codes, bool holding) const {
@@ -1330,6 +1352,8 @@ CharacterModel CharacterLibrary::build(std::string_view code_view) const {
     const FragmentLoc* actor = actors().find(code);
     if (!actor) throw std::runtime_error("no actor " + code + "_ACTORDEF");
     auto model = build_actor(code, *actor->first, *actor->fragment());
+    // The player's animation packs (display.animation_packs) lay their clips over the model's own and borrowed ones.
+    apply_animation_packs(model);
     model.compact_animations();
     return model;
 }
