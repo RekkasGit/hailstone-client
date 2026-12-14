@@ -61,7 +61,8 @@ def _item_frames(points, kind):
     axis, the face normal), one per way the item's symmetry leaves them open.
     blade: the main axis runs from the grip to the tip; the face normal (the thinnest axis) goes either way.
     shield: the face normal is the thinnest axis, toward the plate from the grip; the main axis is the longest
-    across the face, either way round."""
+    across the face, either way round.
+    bow: the main axis along the limbs, either way round; the cross axis the bow's back (string to grip)."""
     import numpy as np
     pts = np.array([tuple(p) for p in points])
     cen = pts.mean(axis=0)
@@ -76,6 +77,21 @@ def _item_frames(points, kind):
         N = N - (N @ L) * L
         N /= np.linalg.norm(N)
         mains, normals = [L], [N, -N]
+    elif kind == "bow":
+        # The main axis runs along the limbs (either way: which limb is up). The cross axis is the bow's back: from
+        # the line between the two limb tips (where the string runs) to the grip, the item's origin, so the string
+        # always faces the archer. As a shield (the thinnest axis alone), the string side was left open and a fit
+        # could hold the bow backwards, string toward the target (the Dark Elf's C09, 2026-12-13).
+        U = v[:, 2]
+        t = (pts - cen) @ U
+        tip_mid = (pts[np.argmax(t)] + pts[np.argmin(t)]) / 2.0
+        B = -tip_mid - (-tip_mid @ U) * U
+        B /= np.linalg.norm(B)
+        out = []
+        for M in (U, -U):
+            N = np.cross(M, B)
+            out.append(Matrix([list(M), list(B), list(N)]).transposed())
+        return out
     else:
         N = v[:, 0]
         if N @ cen < 0:
