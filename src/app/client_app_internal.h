@@ -10,6 +10,7 @@
 #include "app/frame_pace.h"
 #include "app/config_save_debounce.h"
 #include "app/debug_hide.h"
+#include "assets/animation_packs.h"
 #include "app/debug_m2_creature.h"
 #include "app/debug_m2_item.h"
 #include "app/debug_m2_spell.h"
@@ -785,6 +786,21 @@ public:
             if (lines.empty()) return conn_->ui_message("[debug_animinfo] " + who + " is not drawn as a character model");
             conn_->ui_message("[debug_animinfo] " + who + ":");
             for (const auto& line : lines) conn_->ui_message("  " + line);
+        });
+        // /debug_anipack [enable|disable]: the animation packs' clips switched off and on again at run time
+        // (assets::set_animation_packs_enabled), to compare a pack's clip with the game's own; no word flips them.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_anipack", [this](std::string_view args) {
+            if (!conn_) return;
+            const auto on = assets::debug_anipack_switch(args, assets::animation_packs_enabled());
+            if (!on) return conn_->ui_message("[debug_anipack] Usage: /debug_anipack [enable|disable]");
+            assets::set_animation_packs_enabled(*on);
+            const auto packs = assets::animation_packs();
+            std::string names;
+            for (const auto& p : packs) names += (names.empty() ? "" : ", ") + path_utf8(p.filename());
+            log::info("/debug_anipack: animation packs {}", *on ? "on" : "off");
+            conn_->ui_message(std::format("[debug_anipack] Animation packs {} ({}); each animation changes as it next "
+                                          "starts.", *on ? "on" : "off",
+                                          names.empty() ? "none set: display.animation_packs" : names));
         });
         // /debug_gpulost: the GPU device taken as lost at the next frame (the device really idle first), so recovery
         // (recover_device, docs/research/device-loss.md) can be tried without a GPU reset. The player's alone.

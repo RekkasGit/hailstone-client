@@ -328,3 +328,51 @@ TEST_CASE("Animation packs: sets and class rules") {
     const PackState wizard{kPackStyle2H, false, 12, &second};
     CHECK(mo.clip("T04", false, wizard)->frame_count == 1); // not a warrior or paladin: the game's
 }
+
+TEST_CASE("Animation packs: switched off at run time, a model plays its own clips") {
+    // A pack that replaced L03 outright and gives P01 a rule.
+    test::ScratchDir dir("animation_packs_switch");
+    const std::filesystem::path pack = dir.path() / "test";
+    std::filesystem::create_directories(pack);
+    CharacterModel file = model(0.0f);
+    AnimationClip jump;
+    jump.frame_ms = 50;
+    jump.frame_count = 2;
+    jump.tracks = {AnimationTrack{pose({0, 0, 1}, 90, {0, 0, 1})},
+                   AnimationTrack{pose({1, 0, 0}, 10, {0, 1, 0}), pose({1, 0, 0}, 50, {0, 1, 0})},
+                   AnimationTrack{pose({0, 0, 2}, 0, {0, 0, 1})}};
+    file.clips["L03"] = jump;
+    file.clips["P01_X"] = jump;
+    {
+        const auto glb = write_character_glb(file, mesh(), {});
+        std::ofstream out(pack / (file.code + ".glb"), std::ios::binary);
+        out.write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
+        std::ofstream ini(pack / (file.code + ".ini"));
+        ini << "[P01]\ndefault -> P01_X\n";
+    }
+    CharacterModel mo = model(0.0f);
+    AnimationClip own_jump, own_stand;
+    own_jump.frame_count = 7;
+    own_stand.frame_count = 9;
+    mo.clips["L03"] = own_jump;
+    mo.clips["P01"] = own_stand;
+    set_animation_packs({pack});
+    apply_animation_packs(mo);
+    set_animation_packs({});
+    const PackState none{kPackStyleNone, false, 0, nullptr};
+    REQUIRE(mo.clip("L03")->frame_count == 2);
+    REQUIRE(mo.clip("P01", false, none)->frame_count == 2);
+
+    set_animation_packs_enabled(false);
+    CHECK(mo.clip("L03")->frame_count == 7);                 // the replaced code: the model's own
+    CHECK(mo.clip("L03", true, none)->frame_count == 7);
+    CHECK(mo.clip("P01", false, none)->frame_count == 9);    // the slot's rule passed over
+    set_animation_packs_enabled(true);
+    CHECK(mo.clip("L03")->frame_count == 2);                 // on again: the pack's, with no rebuild
+    CHECK(mo.clip("P01", false, none)->frame_count == 2);
+
+    CHECK(debug_anipack_switch("disable", true) == false);
+    CHECK(debug_anipack_switch(" ON ", false) == true);
+    CHECK(debug_anipack_switch("", true) == false);          // no word: the other way
+    CHECK_FALSE(debug_anipack_switch("maybe", true).has_value());
+}

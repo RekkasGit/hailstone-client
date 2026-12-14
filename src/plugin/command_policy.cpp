@@ -28,6 +28,7 @@ constexpr ExtendedCommand kExtended[] = {
     {"/click", "Left- or right-click your target as the mouse would."},
     {"/ctrlkey", "Run a command with Ctrl held for its clicks.", kHelpers},
     {"/debug_animinfo", "Inspect model and animation state."},
+    {"/debug_anipack", "Switch the animation packs off or on, to compare with the game's own."},
     {"/debug_gpulost", "Take the GPU device as lost, to test recovery."},
     {"/debug_hide", "Hide or show doors and ground objects by type."},
     {"/debug_hudstats", "Show how often the HUD redraws and which windows it keeps."},

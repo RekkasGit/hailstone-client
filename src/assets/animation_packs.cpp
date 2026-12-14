@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <limits>
@@ -586,6 +587,25 @@ std::vector<std::filesystem::path> animation_packs() {
     return g_packs;
 }
 
+namespace {
+std::atomic<bool> g_packs_enabled{true};
+} // namespace
+
+void set_animation_packs_enabled(bool on) { g_packs_enabled.store(on, std::memory_order_relaxed); }
+
+bool animation_packs_enabled() { return g_packs_enabled.load(std::memory_order_relaxed); }
+
+std::optional<bool> debug_anipack_switch(std::string_view args, bool now) {
+    std::string word;
+    for (char ch : args)
+        if (!std::isspace(static_cast<unsigned char>(ch)))
+            word.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+    if (word.empty()) return !now;
+    if (word == "enable" || word == "on") return true;
+    if (word == "disable" || word == "off") return false;
+    return std::nullopt;
+}
+
 std::size_t apply_animation_packs(CharacterModel& model) {
     const std::vector<std::filesystem::path> packs = animation_packs();
     if (packs.empty()) return 0;
@@ -645,6 +665,12 @@ std::size_t apply_animation_packs(CharacterModel& model) {
             std::vector<std::pair<std::string, const AnimationClip*>> takes;
             auto give = [&](const std::string& code, const AnimationClip& clip) {
                 if (done.contains(code)) return;
+                // the model's own, for when the packs are switched off (/debug_anipack); none when it had none
+                if (!model.pack_originals.contains(code)) {
+                    const auto own = model.clips.find(code);
+                    model.pack_originals.emplace(
+                        code, own != model.clips.end() ? std::optional<AnimationClip>(own->second) : std::nullopt);
+                }
                 model.clips[code] = clip;
                 done.insert(code);
                 ++given;

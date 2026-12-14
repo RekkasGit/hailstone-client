@@ -514,6 +514,10 @@ struct CharacterModel {
     // (clip(code, holding, PackState)). The clips they name are in `clips` under their own names.
     std::map<std::string, std::vector<PackRule>, std::less<>> pack_rules;
     std::map<std::string, PackSet, std::less<>> pack_sets; // the sets the rules name, by name
+    // The model's own clip of each code a pack replaced outright (an animation named by a clip code, and the held
+    // take it covers), or none where the model had none: what clip() gives while the packs are switched off
+    // (assets::animation_packs_enabled, /debug_anipack).
+    std::map<std::string, std::optional<AnimationClip>, std::less<>> pack_originals;
     // EQG models: the bind pose's inverse per bone (vertices are in bind
     // space). Empty for WLD models, whose vertices are in bone space.
     std::vector<glm::mat4> inverse_bind;
@@ -571,7 +575,8 @@ struct CharacterModel {
     // than 0: its variant B when the model has one (held_aliases), else clip(code), as 0x4b1210 falls back.
     const AnimationClip* clip(std::string_view code, bool holding) const;
     // The same for a spawn in `state`: a slot a pack's manifest gives rules plays the first rule's clip that
-    // matches (its `game:` target: the model's own clip of that code); else clip(code, holding).
+    // matches (its `game:` target: the model's own clip of that code); else clip(code, holding). With the packs
+    // switched off (assets::animation_packs_enabled) the rules are passed over and clip() gives pack_originals.
     const AnimationClip* clip(std::string_view code, bool holding, const PackState& state) const;
     // First of the codes that exists, else the rest pose.
     const AnimationClip& first_clip(std::initializer_list<std::string_view> codes, bool holding = false) const;

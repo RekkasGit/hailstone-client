@@ -63,6 +63,15 @@ PackManifest parse_pack_manifest(std::string_view text);
 void set_animation_packs(std::vector<std::filesystem::path> folders);
 std::vector<std::filesystem::path> animation_packs();
 
+// Whether the clips the packs laid over models play (/debug_anipack, for comparing a pack's clip with the game's):
+// off, every model plays its own clips as if no pack were set, until switched on again. Models keep what the packs
+// gave them (CharacterModel::pack_rules, pack_originals), so no model is rebuilt. Thread safe; on at start.
+void set_animation_packs_enabled(bool on);
+bool animation_packs_enabled();
+// /debug_anipack's word: "enable" or "on" -> true, "disable" or "off" -> false (any case), nothing -> the other of
+// `now`; anything else -> none.
+std::optional<bool> debug_anipack_switch(std::string_view args, bool now);
+
 // Lays the packs' clips over `model`'s. For each pack in order, the model's own file and manifest
 // (<code>.glb/.ini), then its donor's (a donor's file reaches the models that borrow from it); a slot the manifest
 // gives an animation, or an animation named by a clip code, replaces the model's clip of that code, unless an

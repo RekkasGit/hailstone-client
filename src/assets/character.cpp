@@ -251,21 +251,41 @@ void make_classic_riding_clip(CharacterModel& model) {
 // ---------------------------------------------------------------------------
 // CharacterModel
 
+namespace {
+// `name` in the model's clips, or, while the packs are switched off, the model's own clip a pack replaced (null
+// when it had none). `found`: whether the name is the model's at all.
+const AnimationClip* stored_clip(const CharacterModel& m, std::string_view name, bool& found) {
+    if (!m.pack_originals.empty() && !animation_packs_enabled())
+        if (const auto o = m.pack_originals.find(name); o != m.pack_originals.end()) {
+            found = o->second.has_value();
+            return found ? &*o->second : nullptr;
+        }
+    const auto it = m.clips.find(name);
+    found = it != m.clips.end();
+    return found ? &it->second : nullptr;
+}
+} // namespace
+
 const AnimationClip* CharacterModel::clip(std::string_view c) const {
-    auto it = clips.find(c);
-    if (it == clips.end())
-        if (auto a = clip_aliases.find(c); a != clip_aliases.end()) it = clips.find(a->second);
-    return it == clips.end() ? nullptr : &it->second;
+    bool found = false;
+    const AnimationClip* a = stored_clip(*this, c, found);
+    if (!found)
+        if (auto alias = clip_aliases.find(c); alias != clip_aliases.end()) a = stored_clip(*this, alias->second, found);
+    return a;
 }
 
 const AnimationClip* CharacterModel::clip(std::string_view c, bool holding) const {
     if (holding)
-        if (auto a = held_aliases.find(c); a != held_aliases.end())
-            if (auto it = clips.find(a->second); it != clips.end()) return &it->second;
+        if (auto a = held_aliases.find(c); a != held_aliases.end()) {
+            bool found = false;
+            if (const AnimationClip* held = stored_clip(*this, a->second, found)) return held;
+        }
     return clip(c);
 }
 
 const AnimationClip* CharacterModel::clip(std::string_view c, bool holding, const PackState& state) const {
+    // /debug_anipack off: the slots play the model's own clips, as without a pack
+    if (!pack_rules.empty() && !animation_packs_enabled()) return clip(c, holding);
     if (const auto rules = pack_rules.find(c); rules != pack_rules.end())
         for (const PackRule& r : rules->second) {
             if (!(r.styles & state.style) || (r.combat_only && !state.combat)) continue;
