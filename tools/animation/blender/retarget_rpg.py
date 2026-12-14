@@ -41,8 +41,9 @@ ALIGN_TO_SOURCE = [("Left_UpperLeg", "Left_LowerLeg"), ("Left_LowerLeg", "Left_F
 FLAT_FROM_P01 = ["DAMBOFOOTL_TRACK", "DAMTOTOEL_TRACK", "DAMBOFOOTR_TRACK", "DAMTOTOER_TRACK"]
 # Rigs whose stand turns one foot out on its own (a pose, not how the foot walks): (the foot, the other one). That
 # foot's calibration is turned about the vertical to the mirror of the other's heading; its tilt and roll stay the
-# stand's. The female elves' P01 turns the left foot 60 degrees out (the right 6), and every clip carried it.
-FOOT_HEADING_FROM = {"DAF": ("L", "R"), "ELF": ("L", "R")}
+# stand's. The female elves' P01 (dark, wood, high and half elf) turns the left foot 60 degrees out (the right 6), and
+# every clip carried it.
+FOOT_HEADING_FROM = {"DAF": ("L", "R"), "ELF": ("L", "R"), "HIF": ("L", "R"), "HAF": ("L", "R")}
 
 
 def _rot(m):
