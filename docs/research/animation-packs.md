@@ -281,7 +281,8 @@ as they are ("Reading a clip from a .glb"), so a simple pack needs none.
   a section that is not a clip code is logged and skipped; the rest of the manifest stands.
 - **Stacking stays per slot:** the top pack that defines `[L01]` owns the walk for that model, its rules whole;
   rules are not merged across packs.
-- **Comments:** lines starting `#` or `;`. The example below uses `##` for the author's notes.
+- **Comments:** lines starting `#` or `;`, and the rest of a line from a `#` after a space or tab
+  (`when style=DW -> game:L01   ## a note`). The example below uses `##` for the author's notes.
 - **Spacing:** the amount of space never matters; the example's columns are only for reading.
   - Around `->`, any space or none: `default -> game:P01`, `default->game:P01` and an aligned form are the same.
   - The animation is everything after `->`, trimmed at both ends, so a library name with spaces inside it

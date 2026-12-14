@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Animation packs: a manifest line may end with a comment (`-> game:L01   ## a note`); the comment was read as part of the clip's name, and the slot played nothing.
 - Animation packs: a manifest rule can now ask what the held weapons are (`weapon=1HS,1HP`), so a stand can lower a sword but not a mace. Your own character's weapons are known from your inventory; another player's main hand is learned from its piercing attacks, and an unknown weapon matches no `weapon=` rule.
 - A setting added to hailstone.ini after a character first entered the world (such as `display.animation_packs`) now reaches that character at its next entry; until now its own settings file never got it, so with several characters an animation pack showed only on each client's own character. A value the character already has, or one it cleared, stays its own.
 - Fixed: a ducking character (classic and Luclin models) kept walking its legs in place after it stopped; it now settles into the crouch.

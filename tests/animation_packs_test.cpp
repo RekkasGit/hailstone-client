@@ -421,3 +421,21 @@ TEST_CASE("Animation packs: weapon rules match only weapons known to be of their
     CHECK(st.weapons == kPackWeapon2HP);
     CHECK(st.weapons_known);
 }
+
+TEST_CASE("Animation packs: a comment after a line's content is not part of it") {
+    const PackManifest m = parse_pack_manifest(
+        "[L01]\n"
+        "when class=WIZ,MAG  -> game:L01   ## a caster: the game's own\n"
+        "when style=DW weapon=1HS,1HP\t# lowered -> never read\n"
+        "default             -> L01_Pack #note\n"
+        "[set Casts]\n"
+        "single = pick T04_A, T04_B   ## and the game's\n"
+        "[clip L01_Pack]\n"
+        "speed = 0.5   # half\n");
+    const auto& rules = m.slots.at("L01");
+    REQUIRE(rules.size() == 2); // the second line has no `->` once its comment goes
+    CHECK(rules[0].clip == "game:L01");
+    CHECK(rules[1].clip == "L01_Pack");
+    CHECK(m.sets.at("Casts").single == std::vector<std::string>{"T04_A", "T04_B"});
+    CHECK(std::abs(m.clip_settings.at("L01_Pack").speed - 0.5f) < 1e-6f);
+}

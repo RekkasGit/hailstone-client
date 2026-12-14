@@ -434,6 +434,13 @@ PackManifest parse_pack_manifest(std::string_view text) {
         std::string_view line = trim(text.substr(0, nl));
         text = nl == std::string_view::npos ? std::string_view{} : text.substr(nl + 1);
         if (line.empty() || line.front() == '#' || line.front() == ';') continue;
+        // A comment after a line's content (`-> game:L01   ## a note`): a `#` after a space or tab ends the line,
+        // as no animation name or condition holds one. Kept, it was read as part of the clip's name.
+        for (std::size_t k = 1; k < line.size(); ++k)
+            if (line[k] == '#' && (line[k - 1] == ' ' || line[k - 1] == '\t')) {
+                line = trim(line.substr(0, k));
+                break;
+            }
         if (line.front() == '[') {
             const std::size_t close = line.find(']');
             section = close == std::string_view::npos ? std::string() : std::string(trim(line.substr(1, close - 1)));
