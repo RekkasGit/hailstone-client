@@ -259,11 +259,14 @@ def step_swing(act_name, gain=0.25, target="DAM", scene="DAM", arm="BIBICEPR", l
 ARM_MIRROR = ["BICLAV{}", "BIBICEP{}", "FOFOREARM{}", "FIHAND{}", "FITHUMB{}1", "FITHUMB{}2", "FIFINGER{}1", "FIFINGER{}2"]
 
 
-def mirror_arm(act_name, target="DAM", scene="DAM"):
+def mirror_arm(act_name, target="DAM", scene="DAM", to="L", phase=0.0, points=True):
     """The left arm of `act_name` made the mirror of its right arm, at every key: each pose reflected across the
     chest's centre plane (DAM's lateral axis is armature Y, the chest's local Z), each bone keeping its own rest
     axes. L_POINT takes R_POINT's mirror, so a left-hand item hangs as the right one does (a dual wielder's
-    stand). The robe and deltoid bones keep the clip's own."""
+    stand). The robe and deltoid bones keep the clip's own.
+    to="R": the right arm made the mirror of the left instead. phase: the mirrored side read that fraction of the
+    clip later (wrapping round; 0.5 in a walk or run puts the arms in opposition), placed against the chest as it is
+    at the key being written. points=False: the hand's point (R_POINT / L_POINT) keeps its own place on the hand."""
     from mathutils import Matrix
     A = bpy.data.actions
     sc = bpy.data.scenes[scene]
@@ -276,8 +279,11 @@ def mirror_arm(act_name, target="DAM", scene="DAM"):
     ad.action = act
     ad.action_slot = act.slots[0]
     bone = lambda n, s: f"{target}{n.format(s)}_TRACK"
-    pairs = [(bone(n, "R"), bone(n, "L")) for n in ARM_MIRROR]
-    pairs.append((f"{target}R_POINT_TRACK", f"{target}L_POINT_TRACK"))
+    src_side = "L" if to == "R" else "R"
+    # (the side read, the side written)
+    pairs = [(bone(n, src_side), bone(n, to)) for n in ARM_MIRROR]
+    if points:
+        pairs.append((f"{target}{src_side}_POINT_TRACK", f"{target}{to}_POINT_TRACK"))
     B = D.data.bones
     Xa = Matrix.Diagonal((1.0, -1.0, 1.0))
     corr = {l: (Xa @ B[r].matrix_local.to_3x3() @ Xa).inverted() @ B[l].matrix_local.to_3x3() for r, l in pairs}
@@ -285,9 +291,12 @@ def mirror_arm(act_name, target="DAM", scene="DAM"):
     keys = sorted({kp.co[0] for (dp, i), fc in cv.items() if any(f'"{r}"' in dp for r, _ in pairs)
                    for kp in fc.keyframe_points})
     chest = f"{target}CHCHEST2_TRACK"
+    f0, f1 = act.frame_range
+    span = f1 - f0
     want = []
     for f in keys:
-        sc.frame_set(int(f), subframe=f - int(f))
+        fs = f0 + ((f - f0 + phase * span) % span) if phase and span > 0 else f
+        sc.frame_set(int(fs), subframe=fs - int(fs))
         C = D.pose.bones[chest].matrix
         n = C.to_3x3().col[2].normalized()
         c = C.translation
@@ -299,12 +308,15 @@ def mirror_arm(act_name, target="DAM", scene="DAM"):
             M = D.pose.bones[r].matrix
             rot = Rf @ M.to_3x3() @ Xa @ corr[l]
             pos = c + Rf @ (M.translation - c)
-            out[l] = Matrix.Translation(pos) @ rot.to_4x4()
+            # kept against the chest, so a phase-shifted read lands on the chest of the key written
+            out[l] = C.inverted() @ (Matrix.Translation(pos) @ rot.to_4x4())
         want.append(out)
     names = [l for _, l in pairs]
     new = {l: [] for l in names}
-    for f, out in zip(keys, want):
+    for f, rel in zip(keys, want):
         sc.frame_set(int(f), subframe=f - int(f))
+        C = D.pose.bones[chest].matrix.copy()
+        out = {l: C @ m for l, m in rel.items()}
         for l in names:
             b = B[l]
             Pm = out[b.parent.name] if b.parent.name in out else D.pose.bones[b.parent.name].matrix

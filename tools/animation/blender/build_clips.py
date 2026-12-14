@@ -188,6 +188,9 @@ def _build_posed(r, recipes, target="DAM", prefix=None):
         hang_sword(name, target=target, aim=tuple(pose["sword_aim"]))
     if pose.get("mirror_left"):
         mirror_arm(name, target=target)
+    if "mirror_right" in pose:
+        m = pose["mirror_right"]
+        mirror_arm(name, target=target, to="R", phase=m.get("phase", 0.0), points=m.get("points", False))
     _lay_items(name, pose, target)
     return {"keys": None, "ground_lift": None}
 
