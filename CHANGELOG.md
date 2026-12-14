@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Modern add-on unit frames can use the same movement, locking and design tools as built-in frames.
 - The optional Gemfall plugin can now register `/gems` directly with the `commands` and `ui` permissions. Hailstone no longer reserves the name.
 - Fixed a client reverting another window's settings when it saved twice in quick succession.
 - Fixed: dragons and some other creatures, such as the necromancer's Emissary of Thule pet, held a weapon the original never shows (the pet held two). Models that the game's `moddat.ini` marks as unable to hold items now show none, and neither do werewolves (an illusion's included), as in the original.
