@@ -327,6 +327,15 @@ SpawnAnimChoice choose_spawn_animation(SpawnAnimState& st, const SpawnAnimInput&
     }
 
     // Old-style (classic) models.
+    // A crouched spawn that has just stopped: 0x4afe60 plays the crouch (L08, at 10000, held at its last frame)
+    // when the display time equals +0x360, but nothing here sets +0x360 to the display time as a spawn stops
+    // (moving clears it to 0), so the crouched walk (L06, looping) went on after a ducking spawn stopped. Safest
+    // behaviour until the original's write of +0x360 is traced (docs/unknowns.md "Crouched stop"): a crouched
+    // spawn still (and not turning) while its duck walk plays counts as "still since now", which plays the crouch
+    // once; a duck-down still playing, standing spawns and turning in a crouch keep the paths they had.
+    if (in.stand_state == 111 && st.anim == num(AnimationType::DuckWalk) && !in.turning && !in.mounted &&
+        mech::movement_still(vy, vx, vz, fpu))
+        st.still_since = in.now_ms;
     mech::OldStyleAnimInput o;
     o.speed_y = vy;
     o.speed_x = vx;

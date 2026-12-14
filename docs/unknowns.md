@@ -1299,6 +1299,11 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - +0x1198 (1: the ship / zone 84 branch; left 0);
   - the jump and fall fields (+0x10 the jump strength, left at 1.35; +0x163; +0x180).
   - Settle: tracing those fields' readers.
+- **Crouched stop** `player` (`docs/mechanics.md` "Animations"). 0x4afe60 plays the crouch (L08 at 10000, held) for a
+  crouched spawn when the display time equals +0x360, but where the original writes +0x360 as a spawn stops is not
+  traced (moving clears it to 0 here). Hailstone counts a crouched classic spawn that is still, not turning, while its
+  duck walk (L06) plays as "still since now", so the crouch plays once and the legs stop (game::choose_spawn_animation).
+  - Settle: tracing the writes of +0x360 (the still-since time) in the movement update.
 - **Eye height** `player` of new-style models uses the classic rule.
 - **Height fix-up.** `player` The Half Elf, Troll, Ogre, Iksar and Froglok height fix-up is applied once per spawn when the model has a tunic point.
 - **Forged numbers in asset text** `trace` (zone-line region tags, `_environmentemitters.txt`, weather.ini cloud counts).

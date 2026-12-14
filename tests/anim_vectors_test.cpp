@@ -453,6 +453,44 @@ TEST_CASE("Classic models: moving in deep water swims P06 (0x25), not the C10 ac
     CHECK(r.start.anim == 0x25);
 }
 
+TEST_CASE("Classic models: a crouched walk stops when the spawn does") {
+    // 0x4afe60 plays the crouch (L08) at 10000 for a crouched spawn the moment it is still; the duck walk (L06)
+    // loops while it moves. Before, a ducking spawn that stopped kept walking its legs in place.
+    Model m{{"P01", "L01", "L06", "L08"}};
+    hailstone::game::SpawnAnimState st;
+    hailstone::game::SpawnAnimInput in;
+    in.race = 1;
+    in.walk_speed = 0.46f;
+    in.now_ms = 900;
+    CHECK(frame(st, in, m).clip == "P01"); // standing
+    in.now_ms = 1000;
+    in.stand_state = 111;
+    CHECK(frame(st, in, m).clip == "L08"); // ducking down
+    in.now_ms = 1100;
+    CHECK(frame(st, in, m, true).clip == "L08"); // done and still: nothing new asked
+    in.velocity = {0.1f, 0.1f, 0.0f};
+    in.speed_run = 0.1f;
+    in.now_ms = 1200;
+    auto c = frame(st, in, m, true);
+    CHECK(c.clip == "L06");
+    CHECK(c.loop);
+    in.velocity = {0.0f, 0.0f, 0.0f};
+    in.speed_run = 0.0f;
+    in.now_ms = 1300;
+    c = frame(st, in, m);
+    CHECK(c.clip == "L08"); // stopped: the crouch, at once and held
+    CHECK_FALSE(c.loop);
+    CHECK(c.rate > 1000.0f);
+    in.now_ms = 1400;
+    CHECK(frame(st, in, m, true).clip == "L08");
+    in.now_ms = 9000; // long after: still crouched, nothing new
+    CHECK(frame(st, in, m, true).clip == "L08");
+    in.turning = true; // turning in a crouch steps the duck walk, as before
+    in.speed_heading = 1.0f;
+    in.now_ms = 9100;
+    CHECK(frame(st, in, m, true).clip == "L06");
+}
+
 TEST_CASE("Classic models: sitting down and standing up") {
     Model m{{"P01", "O01", "L01", "L02", "P02", "P07", "O03"}};
     hailstone::game::SpawnAnimState st;
