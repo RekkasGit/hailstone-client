@@ -1,4 +1,5 @@
 #include "render/zone_renderer.h"
+#include "render/zone_geometry.h"
 #include "render/zone_surface.h"
 
 #include <algorithm>
@@ -89,18 +90,6 @@ float mesh_height(const assets::Mesh& mesh) {
 
 namespace {
 
-struct GpuVertex {
-    glm::vec3 position;
-    glm::vec3 normal;
-    glm::vec2 uv;
-    std::uint32_t color;
-    glm::vec2 uv2;
-    std::uint32_t color2;
-    glm::vec3 point_light; // sum of the saturated point-light terms (MPL path)
-    glm::vec4 sway;        // a plant's: its foot (xy), how far the vertex bends (z) and flutters (w); zone.vert
-    std::uint32_t tangent = 0; // assets/mesh_tangents.h, packed (R8G8B8A8_SNORM); 0: none, the per-pixel frame
-};
-
 // Where an instanced replacement model stands (zone.vert's per-instance inputs, lighting.glsl instance_point): its
 // placement's transform, model to world, as the rows of a 3 x 4 matrix; the normal matrix's rows, the first's w how
 // much the sway's distances scale, the second's w an animated object's motion (ZoneRenderer::motions_, 0: none); and
@@ -165,7 +154,10 @@ std::unordered_set<const assets::Placement*> duplicate_props(const assets::Zone&
 bool share_static_prop(const std::string& actor, const assets::Mesh& mesh,
                        std::span<const assets::Placement* const> placements) {
     if (placements.size() < 4 || mesh.parts.empty() || mesh.heightmap_terrain || mesh.sway_heights) return false;
-    const std::uint64_t bytes = mesh.vertices.size() * sizeof(GpuVertex) + mesh.indices.size() * sizeof(std::uint32_t);
+    // Keep the original batching threshold. Using the packed stride expands previously shared
+    // meshes (notably in Plane of Knowledge), increasing both index storage and shadow work.
+    constexpr std::size_t kVertexWeight = 80;
+    const std::uint64_t bytes = mesh.vertices.size() * kVertexWeight + mesh.indices.size() * sizeof(std::uint32_t);
     const auto cost = placements.size() * sizeof(GpuInstance);
     const auto saved = bytes * (placements.size() - 1);
     if (saved < cost + 128 * 1024 || (saved - cost) / placements.size() / mesh.parts.size() < 8192) return false;
@@ -216,14 +208,14 @@ bool empty_tile_overlay(const assets::Zone& zone, const assets::Material& m) {
 }
 
 // Each vertex's tangent over the triangles of every list (assets/mesh_tangents.h).
-void set_tangents(std::span<GpuVertex> vertices, std::span<const std::span<const std::uint32_t>> lists,
+void set_tangents(std::span<ZoneGpuVertex> vertices, std::span<const std::span<const std::uint32_t>> lists,
                   std::span<const std::uint8_t> selected = {}) {
     if (vertices.empty() || !assets::mesh_tangents_enabled()) return;
     std::vector<glm::vec3> positions(vertices.size()), normals(vertices.size());
     std::vector<glm::vec2> uvs(vertices.size());
     for (std::size_t i = 0; i < vertices.size(); ++i) {
         positions[i] = vertices[i].position;
-        normals[i] = vertices[i].normal;
+        normals[i] = vertices[i].unpack_normal();
         uvs[i] = vertices[i].uv;
     }
     const auto tangents = assets::mesh_tangents(positions, normals, uvs, lists, selected);
@@ -234,7 +226,7 @@ void set_tangents(std::span<GpuVertex> vertices, std::span<const std::span<const
 // A placed plant's sway (zone.vert, lighting.glsl wind_offset): the higher a vertex stands above the plant's foot, the
 // further it bends, as the square of its height (a stiff trunk, supple tips), up to plant_sway's bend at full wind;
 // the vertices of its leaves (the masked parts) also flutter.
-void sway_plant(const assets::Mesh& mesh, const glm::mat4& transform, std::span<GpuVertex> out) {
+void sway_plant(const assets::Mesh& mesh, const glm::mat4& transform, std::span<ZoneGpuVertex> out) {
     if (out.empty()) return;
     float low = out[0].position.z, high = low;
     for (const auto& v : out) {
@@ -267,7 +259,7 @@ void sway_plant(const assets::Mesh& mesh, const glm::mat4& transform, std::span<
     for (std::size_t i = 0; i < out.size(); ++i) {
         float h = own ? std::clamp((mesh.vertices[i].uv2.x - model_low) / model_height, 0.0f, 1.0f)
                       : (out[i].position.z - low) / height;
-        out[i].sway = glm::vec4(foot, bend * h * h, leaf[i] ? flutter * std::min(h * 2.0f, 1.0f) : 0.0f);
+        out[i].light_or_sway = glm::vec4(foot, bend * h * h, leaf[i] ? flutter * std::min(h * 2.0f, 1.0f) : 0.0f);
     }
 }
 
@@ -398,7 +390,7 @@ bool has_mpl_triple(const assets::Mesh& mesh, const assets::Material& m) {
 
 struct ZoneRenderer::Prepared {
     std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now(); // for the build's log lines
-    std::vector<GpuVertex> vertices;
+    std::vector<ZoneGpuVertex> vertices;
     std::vector<std::uint32_t> indices;
     std::vector<Draw> draws;
     std::vector<GpuInstance> instances; // the identity, then the instanced models' placements
@@ -476,7 +468,7 @@ std::size_t ZoneRenderer::prepared_cover_triangles(const Prepared& p) {
 }
 
 std::size_t ZoneRenderer::prepared_bytes(const Prepared& p) {
-    std::size_t n = p.vertices.size() * sizeof(GpuVertex) + p.indices.size() * sizeof(std::uint32_t) +
+    std::size_t n = p.vertices.size() * sizeof(ZoneGpuVertex) + p.indices.size() * sizeof(std::uint32_t) +
                     p.instances.size() * sizeof(GpuInstance);
     for (const auto& i : p.images)
         for (const auto& level : i.image.mips) n += level.size();
@@ -556,7 +548,7 @@ void ZoneRenderer::upload(Prepared& p) {
     mark("submitted", p.started);
     log::info("zone renderer prepared: {} textures ({} MB), {} vertices ({} MB), {} indices ({} MB), {} instances",
               textures_.size(), texture_bytes / (1024 * 1024), p.vertices.size(),
-              p.vertices.size() * sizeof(GpuVertex) / (1024 * 1024), p.indices.size(),
+              p.vertices.size() * sizeof(ZoneGpuVertex) / (1024 * 1024), p.indices.size(),
               p.indices.size() * sizeof(std::uint32_t) / (1024 * 1024), p.instances.size() - 1);
     draws_ = std::move(p.draws);
     water_draws_.clear();
@@ -742,7 +734,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     PreparedPtr prepared(new Prepared);
     Prepared& prep = *prepared;
     mark("prepare start", prep.started);
-    std::vector<GpuVertex>& vertices = prep.vertices;
+    auto& vertices = prep.vertices;
     std::map<MaterialKey, std::vector<std::uint32_t>> by_material;
     std::map<MaterialKey, assets::Material> looks;
 
@@ -771,7 +763,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
 
     // A classic region's detail passes (assets/wld_detail.h), as the region builder 0x10019780 adds them: each
     // batch's triangles once more, over the base, with vertices of their own: the UVs x the layer's scale, the pass's
-    // vertex alpha in color2's alpha and the batch's box in uv2 (min x, min y) and point_light (max x, max y), for
+    // vertex alpha in color2's alpha and the batch's box in uv2 (min x, min y) and light_or_sway (max x, max y), for
     // zone.vert / zone.frag mode 6 (the WLD colour stays for the light). A single detail's alpha is the vertex
     // colour's; a palette layer's 0xff where the map gives the vertex the layer and 0 where it does not.
     std::map<std::string, std::optional<assets::wld::PaletteMap>> palette_maps;
@@ -801,7 +793,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                 for (std::uint32_t v : batch.indices) {
                     auto [it, fresh] = copy.try_emplace(v, static_cast<std::uint32_t>(vertices.size()));
                     if (fresh) {
-                        GpuVertex g = vertices[base + v];
+                        ZoneGpuVertex g = vertices[base + v];
                         g.uv = mesh.vertices[v].uv * l.uv_scale;
                         std::uint32_t alpha =
                             map ? (assets::wld::palette_entry(*map, mesh.vertices[v].uv, m.detail_layers.size()) ==
@@ -811,7 +803,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                                 : g.color >> 24;
                         g.color2 = (g.color2 & 0x00ffffffu) | alpha << 24;
                         g.uv2 = glm::vec2(batch.box.x, batch.box.z);
-                        g.point_light = glm::vec3(batch.box.y, batch.box.w, 0.0f); // no MPL triple: no point lights
+                        g.light_or_sway = glm::vec4(batch.box.y, batch.box.w, 0.0f, -1.0f);
                         vertices.push_back(g);
                     }
                     tris.push_back(it->second);
@@ -870,7 +862,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     };
     std::vector<InstancedModel> models;
     std::unordered_map<const assets::Mesh*, std::uint32_t> model_numbers; // mesh -> its number in models + 1
-    std::vector<GpuVertex> model_vertices;
+    std::vector<ZoneGpuVertex> model_vertices;
     std::map<MaterialKey, std::vector<std::uint32_t>> model_by_material;
     // The objects that play their own animation (assets/object_animation.h): each definition's still triangles are
     // drawn with every placement as any object's; its moving triangles are one instanced model with an instance per
@@ -895,7 +887,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     auto append = [&](const assets::Mesh& mesh, const glm::mat4& transform, const std::vector<std::uint32_t>& colors,
                       bool region, bool plant, const std::vector<std::uint8_t>* liquid = nullptr,
                       std::uint32_t instanced = 0) {
-        std::vector<GpuVertex>& out = instanced ? model_vertices : vertices;
+        std::vector<ZoneGpuVertex>& out = instanced ? model_vertices : vertices;
         auto& out_by_material = instanced ? model_by_material : by_material;
         auto base = static_cast<std::uint32_t>(out.size());
         glm::mat3 normal_matrix = glm::transpose(glm::inverse(glm::mat3(transform)));
@@ -906,32 +898,33 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             for (const auto& m : mesh.materials) any_mpl |= has_mpl_triple(mesh, m);
         for (std::size_t i = 0; i < mesh.vertices.size(); ++i) {
             const auto& v = mesh.vertices[i];
-            GpuVertex g;
+            ZoneGpuVertex g;
             g.position = glm::vec3(transform * glm::vec4(v.position, 1.0f));
             g.position.z = assets::drawn_height(mesh, g.position.z);
             glm::vec3 n = normal_matrix * v.normal;
-            g.normal = glm::dot(n, n) > 0.0f ? glm::normalize(n) : glm::vec3(0, 0, 1);
+            n = glm::dot(n, n) > 0.0f ? glm::normalize(n) : glm::vec3(0, 0, 1);
+            g.set_normal(n);
             g.uv = v.uv;
             g.color = i < colors.size() ? colors[i] : v.color;
             g.uv2 = v.uv2;
             g.color2 = v.color2;
-            g.point_light = glm::vec3(0.0f);
             if (any_mpl) {
                 auto it = light_grid.find(cell_key(static_cast<std::int64_t>(std::floor(g.position.x / kCell)),
                                                    static_cast<std::int64_t>(std::floor(g.position.y / kCell))));
                 if (it != light_grid.end()) {
+                    glm::vec3 light(0.0f);
                     for (std::uint32_t li : it->second) {
                         const auto& l = zone.lights[li];
                         // One additive pass per light with its colour x 0.5
                         // (0x10099fc0); each pass saturates on its own.
-                        g.point_light += glm::min(game::point_light_term(l.position, l.color * kMplLightScale, l.radius,
-                                                                         g.position, g.normal),
-                                                  glm::vec3(1.0f));
+                        light += glm::min(game::point_light_term(l.position, l.color * kMplLightScale, l.radius,
+                                                                 g.position, n),
+                                          glm::vec3(1.0f));
                     }
-                    if (g.point_light != glm::vec3(0.0f)) ++lit_vertices;
+                    g.light_or_sway = glm::vec4(light, -1.0f);
+                    if (light != glm::vec3(0.0f)) ++lit_vertices;
                 }
             }
-            g.sway = glm::vec4(0.0f);
             out.push_back(g);
         }
         if (plant) sway_plant(mesh, transform, std::span(out).subspan(base));
@@ -994,7 +987,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                                    ? &horizon_uses[key] : nullptr;
                 }
                 if (land_use) {
-                    const GpuVertex &va = vertices[base + t[0]], &vb = vertices[base + t[1]], &vc = vertices[base + t[2]];
+                    const ZoneGpuVertex &va = vertices[base + t[0]], &vb = vertices[base + t[1]], &vc = vertices[base + t[2]];
                     horizon_triangles.push_back({va.position, vb.position, vc.position, kind != 0});
                     HorizonUse& use = *land_use;
                     const glm::vec3 n = glm::cross(vb.position - va.position, vc.position - va.position);
@@ -1143,7 +1136,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                     if (n != assets::kStillVertex && std::find(def.nodes.begin(), def.nodes.end(), n) == def.nodes.end())
                         def.nodes.push_back(n);
                 }
-                // One instanced model of all the moving triangles; each vertex names its node in point_light.x (its
+                // One instanced model of all the moving triangles; each vertex names its node in light_or_sway.x (its
                 // offset among def.nodes + 1; 0: still), which no placed object uses otherwise (point lights reach
                 // only regions), and the instance names the definition's first motion (zone.vert adds them).
                 assets::Mesh moving;
@@ -1190,8 +1183,8 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                 for (std::size_t i = 0; i < mesh.vertices.size() && base + i < model_vertices.size(); ++i) {
                     const std::uint16_t n = i < anim.vertex_node.size() ? anim.vertex_node[i] : assets::kStillVertex;
                     const auto at = std::find(def.nodes.begin(), def.nodes.end(), n);
-                    model_vertices[base + i].point_light =
-                        glm::vec3(at == def.nodes.end() ? 0.0f : static_cast<float>(at - def.nodes.begin() + 1), 0.0f, 0.0f);
+                    model_vertices[base + i].light_or_sway.x =
+                        at == def.nodes.end() ? 0.0f : static_cast<float>(at - def.nodes.begin() + 1);
                 }
             }
             append(def.still, p.transform, p.vertex_colors, false, false);
@@ -1399,9 +1392,9 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             for (std::uint32_t v : t) {
                 auto [it, fresh] = made.try_emplace(v, static_cast<std::uint32_t>(vertices.size()));
                 if (fresh) {
-                    GpuVertex g{};
+                    ZoneGpuVertex g{};
                     g.position = mesh.positions[v];
-                    g.normal = mesh.normals[v];
+                    g.set_normal(mesh.normals[v]);
                     g.uv = glm::vec2(g.position) * look.density;
                     std::uint32_t c = look.color & 0xff000000u;
                     for (std::uint32_t k = 0; k < 3; ++k)
@@ -1661,7 +1654,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     // vertices used by a native normal map need a tangent, even in a zone with millions of other corners.
     const auto& pack = assets::texture_overrides();
     const bool pack_maps = options.material_maps && pack.material_maps() && pack.size() != 0;
-    const auto add_tangents = [&](std::span<GpuVertex> verts, const auto& lists) {
+    const auto add_tangents = [&](std::span<ZoneGpuVertex> verts, const auto& lists) {
         if (verts.empty() || !assets::mesh_tangents_enabled()) return;
         std::vector<std::span<const std::uint32_t>> spans;
         spans.reserve(lists.size());
@@ -1708,6 +1701,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     {
         const auto vbase = static_cast<std::uint32_t>(vertices.size());
         vertices.insert(vertices.end(), model_vertices.begin(), model_vertices.end());
+        std::vector<ZoneGpuVertex>().swap(model_vertices);
         for (auto& [key, list] : model_by_material) {
             for (std::uint32_t& i : list) i += vbase;
             by_material.emplace(key, std::move(list));
@@ -1967,6 +1961,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         indices.insert(indices.end(), list.begin(), list.end());
         prep.draws.push_back(std::move(d));
     }
+    by_material.clear(); // release the source index lists before allocating the fetch remap
     std::stable_sort(prep.draws.begin(), prep.draws.end(), [](const Draw& a, const Draw& b) { return a.pass < b.pass; });
     // The draws' triangles in chunks, the culling's unit (render/culling.h; draw, draw_shadow, draw_point_shadow). An
     // opaque draw's triangles, whose order shows nowhere (the depth test settles what is in front), are sorted by the
@@ -1976,17 +1971,20 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     // also stop between placements. Each vertex counts with the room its sway can take it (sway_reach).
     constexpr float kChunk = 128.0f;
     std::vector<std::int64_t> chunk_cells; // an opaque draw's chunks' cells, by chunk
+    if (cancelled()) return nullptr;
+    ZoneVertexOrder order(vertices.size());
     for (std::uint32_t di = 0; di < prep.draws.size(); ++di) {
         Draw& d = prep.draws[di];
         const std::uint32_t count = d.index_count / 3;
         if (d.instanced) {
+            if (d.pass == Pass::Opaque) order.optimize_opaque(std::span(indices).subspan(d.first_index, d.index_count));
             // Each placement starts with the model's box in the placement's transform. Nearby static copies
             // can share a chunk below.
             glm::vec3 lo(std::numeric_limits<float>::max()), hi(-std::numeric_limits<float>::max());
             bool sways = false;
             for (std::uint32_t i = 0; i < d.index_count; ++i) {
-                const GpuVertex& v = vertices[indices[d.first_index + i]];
-                const float r = sway_reach(v.sway);
+                const ZoneGpuVertex& v = vertices[indices[d.first_index + i]];
+                const float r = sway_reach(v.sway());
                 sways |= r > 0.0f;
                 lo = glm::min(lo, v.position - r);
                 hi = glm::max(hi, v.position + r);
@@ -2070,8 +2068,8 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             glm::vec3 lo(std::numeric_limits<float>::max()), hi(-std::numeric_limits<float>::max());
             bool sways = false;
             for (int k = 0; k < 3; ++k) {
-                const GpuVertex& v = vertices[idx[k]];
-                float r = sway_reach(v.sway);
+                const ZoneGpuVertex& v = vertices[idx[k]];
+                float r = sway_reach(v.sway());
                 sways |= r > 0.0f;
                 lo = glm::min(lo, v.position - r);
                 hi = glm::max(hi, v.position + r);
@@ -2106,6 +2104,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         d.chunk_count = static_cast<std::uint32_t>(prep.chunks.size()) - d.first_chunk;
         for (std::uint32_t i = 0; i < d.chunk_count; ++i) {
             const Chunk& c = prep.chunks[d.first_chunk + i];
+            if (sorted) order.optimize_opaque(std::span(indices).subspan(c.first_index, c.index_count));
             d.box_min = i == 0 ? c.box_min : glm::min(d.box_min, c.box_min);
             d.box_max = i == 0 ? c.box_max : glm::max(d.box_max, c.box_max);
         }
@@ -2145,6 +2144,9 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         log::info("zone renderer: {} textures replaced from {}", replaced, assets::texture_overrides().folder().string());
 
     prepare_light_grid(prep, zone, options.light_shadow_keys);
+    // Remap once, including the copied indices of the merged shadow casters.
+    if (cancelled()) return nullptr;
+    order.optimize_fetch(vertices, indices);
     prep.indices = std::move(indices);
     if (prep.absent || prep.undecodable || prep.out_of_slots)
         log::info("zone textures: {} absent, {} decode failures, {} out of slots",
@@ -2360,18 +2362,17 @@ void ZoneRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
     stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr};
     stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr};
 
-    const VkVertexInputBindingDescription vb[] = {{0, sizeof(GpuVertex), VK_VERTEX_INPUT_RATE_VERTEX},
+    const VkVertexInputBindingDescription vb[] = {{0, sizeof(ZoneGpuVertex), VK_VERTEX_INPUT_RATE_VERTEX},
                                                   {1, sizeof(GpuInstance), VK_VERTEX_INPUT_RATE_INSTANCE}};
     VkVertexInputAttributeDescription attrs[] = {
-        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(GpuVertex, position)},
-        {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(GpuVertex, normal)},
-        {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(GpuVertex, uv)},
-        {3, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(GpuVertex, color)},
-        {4, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(GpuVertex, uv2)},
-        {5, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(GpuVertex, color2)},
-        {6, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(GpuVertex, point_light)},
-        {7, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GpuVertex, sway)},
-        {15, 0, VK_FORMAT_R8G8B8A8_SNORM, offsetof(GpuVertex, tangent)},
+        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(ZoneGpuVertex, position)},
+        {1, 0, VK_FORMAT_R16G16_SNORM, offsetof(ZoneGpuVertex, normal)},
+        {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(ZoneGpuVertex, uv)},
+        {3, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(ZoneGpuVertex, color)},
+        {4, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(ZoneGpuVertex, uv2)},
+        {5, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(ZoneGpuVertex, color2)},
+        {6, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ZoneGpuVertex, light_or_sway)},
+        {15, 0, VK_FORMAT_R8G8B8A8_SNORM, offsetof(ZoneGpuVertex, tangent)},
         {8, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GpuInstance, row)},
         {9, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GpuInstance, row) + sizeof(glm::vec4)},
         {10, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GpuInstance, row) + 2 * sizeof(glm::vec4)},
@@ -3066,25 +3067,24 @@ void ZoneRenderer::create_shadow_pipeline(const std::filesystem::path& shader_di
     VkPipelineShaderStageCreateInfo stages[2]{};
     stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr};
     stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr};
-    const VkVertexInputBindingDescription vb[] = {{0, sizeof(GpuVertex), VK_VERTEX_INPUT_RATE_VERTEX},
+    const VkVertexInputBindingDescription vb[] = {{0, sizeof(ZoneGpuVertex), VK_VERTEX_INPUT_RATE_VERTEX},
                                                   {1, sizeof(GpuInstance), VK_VERTEX_INPUT_RATE_INSTANCE}};
-    // The light cubes track authored motions but keep the plants at rest (the last two attributes).
+    // The light cubes track authored motions but keep the plants at rest (omit the last attribute).
     VkVertexInputAttributeDescription attrs[] = {
-        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(GpuVertex, position)},
-        {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(GpuVertex, uv)},
+        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(ZoneGpuVertex, position)},
+        {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(ZoneGpuVertex, uv)},
         {8, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GpuInstance, row)},
         {9, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GpuInstance, row) + sizeof(glm::vec4)},
         {10, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GpuInstance, row) + 2 * sizeof(glm::vec4)},
         // An animated part's first motion and its vertex's node (zone_motion.glsl).
         {12, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GpuInstance, normal_row) + sizeof(glm::vec4)},
-        {6, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(GpuVertex, point_light)},
-        {7, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GpuVertex, sway)},
+        {6, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ZoneGpuVertex, light_or_sway)},
         {11, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GpuInstance, normal_row)},
     };
     VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     vi.vertexBindingDescriptionCount = 2;
     vi.pVertexBindingDescriptions = vb;
-    vi.vertexAttributeDescriptionCount = point ? 7 : 9;
+    vi.vertexAttributeDescriptionCount = point ? 7 : 8;
     vi.pVertexAttributeDescriptions = attrs;
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;

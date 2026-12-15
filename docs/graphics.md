@@ -1313,7 +1313,19 @@ bounding box.
   reflections of the model across an axis and uneven scaling keep their existing paths. Collision and picking
   still read the original zone.
 
-Sharing adds draws per material. To keep small props in the merged batches, a model needs at least four copies
+The renderer builds a single packed vertex array for the scene and shadow passes
+(`render/zone_geometry.cpp`). Each vertex takes 60 bytes. Normals use two signed 16-bit octahedral coordinates.
+Plants keep the foot, bend and flutter in the same four floats that other vertices use for point lighting, a
+detail batch's bounds or an animation node. Negative w marks the latter uses. Positions, both UVs and these
+shared values stay full precision.
+
+Meshoptimizer reorders triangles for vertex cache reuse within each opaque chunk of at least 32 triangles, or
+once per opaque instanced draw. It leaves blended and additive triangles in order. After the merged shadow
+indices are appended, one remap puts vertices in first-use order and drops unused vertices. The zone's source
+meshes, collision and picking are unchanged.
+
+Sharing adds draws per material. The batching estimate keeps the original 80-byte vertex weight so the smaller
+GPU layout does not expand previously shared meshes. To keep small props in the merged batches, a model needs at least four copies
 and an estimated saving of at least 128 KiB overall and 8 KiB per placement and part. This estimate counts the
 vertices, triangle indices and placement transforms before any savings in the shadow indices. The zone log names
 the number of placements and models shared. `ZoneRenderOptions::instance_static_props` disables it for comparisons.
@@ -1667,7 +1679,7 @@ A placed object whose skeleton plays its own animation (docs/formats/wld.md, "Pl
 the animation has it. `ZoneRenderer::build` draws its still triangles per placement like any object's, and keeps its
 moving triangles as one instanced model per definition (the instancing of "Model overrides"):
 
-- Each vertex names its node in `GpuVertex::point_light.x` (its index among the definition's moving nodes + 1; 0
+- Each vertex names its node in `ZoneGpuVertex::light_or_sway.x` (its index among the definition's moving nodes + 1; 0
   still), unused otherwise on a placed object.
 - Each placement's instance names the definition's first motion in `GpuInstance::normal_row[1].w`.
 
