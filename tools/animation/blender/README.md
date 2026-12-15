@@ -60,3 +60,14 @@ kept as the master, with the same recipes and these per-rig settings:
   ROBEPOINT bones: their skirt is part of the body mesh, on the pelvis and chest bones, and the robe settings cannot
   move it. The halfling female's hangs from the robe chains; `ROBE_TUNING` follows her knees further (`own`,
   `middle`) and flares it 15 degrees.
+
+## The humans and Erudites
+
+The human and Erudite males and females (HUM, ERM, HUF, ERF; the Erudites borrow the humans' skeletons) are built
+in `~/blender/human/human.blend`, DAM kept as the master:
+
+- The males take DAM's two-handed grip (`GRIP_RIGS`); the females' hands reach the hilt as built.
+- The females' stand turns the left foot in, so their left foot is corrected (`FOOT_HEADING_FROM`).
+- The Erudites' skirts hang from the robe chains. Both take `back_trail` 0, as the other males (the hips came
+  through the back panels), and a 15-degree flare; the female also follows her knees further (`own`, `middle`),
+  as the halfling female does.
