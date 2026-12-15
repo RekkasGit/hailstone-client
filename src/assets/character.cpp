@@ -1387,7 +1387,11 @@ std::shared_ptr<const CharacterModel> CharacterLibrary::model(std::string_view c
     std::shared_ptr<const CharacterModel> m;
     if (actors().contains(code)) {
         try {
-            m = std::make_shared<const CharacterModel>(build(code));
+            // Not made const, so /debug_anipack reload may lay the packs' files into it again in place
+            // (assets::merge_pack_reload); it is handed out as const.
+            auto built = std::make_shared<CharacterModel>(build(code));
+            note_pack_model(built, mutex_);
+            m = std::move(built);
         } catch (const std::exception& e) {
             log::warn("character model {}: {}", code, e.what());
         }

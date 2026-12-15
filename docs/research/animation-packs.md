@@ -558,6 +558,15 @@ blend_ms = 80
   `holds_item`. The rules run when the situation or the slot changes, not every frame.
 - Look-only: the spawn's collision, nameplate, sounds and every rule are untouched, as for the texture packs and
   M2.
+- Trying and reloading without a restart (`docs/commands.md`): `/debug_anipack_play <animation>` reads one
+  animation of the model's file in the packs (`assets::read_pack_animation`, on the file thread's reader, from a
+  copy of the skeleton) and the renderer plays it on the whole body, looping (`ActorRenderer::set_debug_clip`).
+  `/debug_anipack reload` reads the files again for every model a library built (each noted with its library's
+  mutex, `assets::note_pack_model`): a copy of each model the packs reach is stripped of what they gave and given
+  it again on the reader (`reapply_animation_packs`), then laid into the model in place on the frame's thread,
+  under that mutex (`merge_pack_reload`). No clip is erased or moved, since the layers hold pointers to the clips
+  they play; a clip code a pack gave a model with none of its own, and gives no more, stays until a restart. Such
+  models are built non-const for that.
 
 ## Export: the model into Blender
 

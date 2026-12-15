@@ -8,6 +8,8 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -478,4 +480,132 @@ TEST_CASE("Animation packs: a comment after a line's content is not part of it")
     CHECK(rules[1].clip == "L01_Pack");
     CHECK(m.sets.at("Casts").single == std::vector<std::string>{"T04_A", "T04_B"});
     CHECK(std::abs(m.clip_settings.at("L01_Pack").speed - 0.5f) < 1e-6f);
+}
+
+namespace {
+void write_bytes(const std::filesystem::path& file, const std::vector<std::byte>& bytes) {
+    std::ofstream out(file, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+}
+AnimationClip two_frames(float degrees) {
+    AnimationClip c;
+    c.frame_ms = 50;
+    c.frame_count = 2;
+    c.tracks = {AnimationTrack{pose({0, 0, 1}, 90, {0, 0, 1})},
+                AnimationTrack{pose({1, 0, 0}, 10, {0, 1, 0}), pose({1, 0, 0}, degrees, {0, 1, 0})},
+                AnimationTrack{pose({0, 0, 2}, 0, {0, 0, 1})}};
+    return c;
+}
+} // namespace
+
+TEST_CASE("Animation packs: /debug_anipack_play reads an animation no manifest names") {
+    test::ScratchDir dir("animation_packs_play");
+    const std::filesystem::path pack = dir.path() / "test";
+    std::filesystem::create_directories(pack);
+    CharacterModel file = model(0.0f);
+    file.clips["C05_RPG_Swing_A"] = two_frames(40);
+    file.clips["C05_RPG_Swing_B"] = two_frames(60);
+    file.clips["C03_RPG_Swing_B"] = two_frames(70);
+    write_bytes(pack / "TST.glb", write_character_glb(file, mesh(), {}));
+    {
+        std::ofstream ini(pack / "TST.ini");
+        ini << "[clip C05_RPG_Swing_A]\nspeed = 1.5\n";
+    }
+    const CharacterModel mo = model(0.0f);
+    set_animation_packs({pack});
+    const auto whole = read_pack_animation(pack_skeleton(mo), "c05_rpg_swing_a"); // any case
+    const auto short_name = read_pack_animation(mo, "RPG_Swing_A");            // the slot code left off
+    const auto two = read_pack_animation(mo, "rpg_swing_b");                   // fits two: neither
+    const auto part = read_pack_animation(mo, "swing");
+    const auto missing = read_pack_animation(mo, "RPG_Nothing");
+    const auto all = list_pack_animations(mo);
+    const auto bs = list_pack_animations(mo, "swing_b");
+    set_animation_packs({});
+    REQUIRE(all.size() == 1);
+    CHECK(all[0].names.size() == 3);
+    REQUIRE(bs.size() == 1);
+    CHECK(bs[0].names == std::vector<std::string>{"C03_RPG_Swing_B", "C05_RPG_Swing_B"});
+    REQUIRE(whole.found.has_value());
+    CHECK(whole.found->name == "C05_RPG_Swing_A");
+    CHECK(whole.found->file.filename() == "TST.glb");
+    CHECK(whole.found->clip.frame_count == 2);
+    CHECK(whole.found->clip.from_pack);
+    CHECK(whole.found->clip.pack_speed == doctest::Approx(1.5f)); // the manifest's [clip] settings, no slot names it
+    REQUIRE(short_name.found.has_value());
+    CHECK(short_name.found->name == "C05_RPG_Swing_A");
+    CHECK_FALSE(two.found.has_value());
+    CHECK(two.near.size() == 2);
+    CHECK_FALSE(part.found.has_value());
+    CHECK(part.near.size() == 3);
+    CHECK_FALSE(missing.found.has_value());
+    CHECK(missing.near.empty());
+    CHECK(missing.files == 1);
+}
+
+TEST_CASE("Animation packs: /debug_anipack reload lays the files in again, the clips where they were") {
+    test::ScratchDir dir("animation_packs_reload");
+    const std::filesystem::path pack = dir.path() / "test";
+    std::filesystem::create_directories(pack);
+    auto write_pack = [&](float jump_degrees, std::string_view ini_text) {
+        CharacterModel file = model(0.0f);
+        file.clips["L03"] = two_frames(jump_degrees);
+        file.clips["P01_X"] = two_frames(20);
+        file.clips["P01_Y"] = two_frames(30);
+        write_bytes(pack / "TST.glb", write_character_glb(file, mesh(), {}));
+        std::ofstream ini(pack / "TST.ini");
+        ini << ini_text;
+    };
+    write_pack(50, "[P01]\ndefault -> P01_X\n");
+
+    auto built = std::make_shared<CharacterModel>(model(0.0f));
+    AnimationClip own_jump, own_stand;
+    own_jump.frame_count = 7;
+    own_stand.frame_count = 9;
+    built->clips["L03"] = own_jump;
+    built->clips["P01"] = own_stand;
+    set_animation_packs({pack});
+    apply_animation_packs(*built);
+    const AnimationClip* jump = &built->clips.at("L03"); // a layer playing it holds this
+    REQUIRE(built->pack_rules.at("P01").front().clip == "P01_X");
+
+    SUBCASE("in place") {
+        write_pack(80, "[P01]\ndefault -> P01_Y\n");
+        CharacterModel fresh = *built;
+        CHECK(reapply_animation_packs(fresh) == 2);
+        CHECK_FALSE(fresh.clips.contains("P01_X")); // no longer named: not read
+        merge_pack_reload(*built, std::move(fresh));
+        CHECK(&built->clips.at("L03") == jump); // the same clip, its new frames
+        CHECK(same(jump->tracks[1][1].rotation, glm::angleAxis(glm::radians(80.0f), glm::vec3(0, 1, 0))));
+        CHECK(built->pack_rules.at("P01").front().clip == "P01_Y");
+        CHECK(built->clips.contains("P01_Y"));
+        CHECK(built->pack_originals.at("L03")->frame_count == 7); // the model's own, still known
+    }
+    SUBCASE("a code the pack no longer gives is the model's own again") {
+        {
+            CharacterModel file = model(0.0f);
+            file.clips["P01_X"] = two_frames(20);
+            write_bytes(pack / "TST.glb", write_character_glb(file, mesh(), {}));
+        }
+        CharacterModel fresh = *built;
+        reapply_animation_packs(fresh);
+        merge_pack_reload(*built, std::move(fresh));
+        CHECK(&built->clips.at("L03") == jump);
+        CHECK(jump->frame_count == 7);
+        CHECK_FALSE(jump->from_pack);
+        CHECK(built->pack_originals.empty());
+    }
+    SUBCASE("on the reader thread, for the models noted") {
+        write_pack(80, "[P01]\ndefault -> P01_Y\n");
+        auto mutex = std::make_shared<std::recursive_mutex>();
+        note_pack_model(built, mutex);
+        REQUIRE(start_animation_pack_reload());
+        CHECK_FALSE(start_animation_pack_reload()); // one at a time
+        const auto result = finish_animation_pack_reload(true);
+        REQUIRE(result.has_value());
+        CHECK(result->models >= 1);
+        CHECK(built->pack_rules.at("P01").front().clip == "P01_Y");
+        CHECK(&built->clips.at("L03") == jump);
+        CHECK_FALSE(finish_animation_pack_reload(true).has_value()); // nothing running
+    }
+    set_animation_packs({});
 }

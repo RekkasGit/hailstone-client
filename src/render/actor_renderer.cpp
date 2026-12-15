@@ -1153,6 +1153,16 @@ float ActorRenderer::drawn_alpha(std::uint32_t id) const {
     return std::clamp(it->second.alpha, 0.0f, 1.0f);
 }
 
+void ActorRenderer::set_debug_clip(std::uint32_t id, std::shared_ptr<const assets::AnimationClip> clip,
+                                   const assets::CharacterModel* model) {
+    if (!clip) {
+        debug_clips_.erase(id);
+        return;
+    }
+    debug_clips_kept_.push_back(clip);
+    debug_clips_[id] = DebugClip{std::move(clip), model, true};
+}
+
 const assets::CharacterModel* ActorRenderer::spawn_model(std::uint32_t id) const {
     if (const assets::CharacterModel* m = drawn_model(id)) return m;
     auto it = spawns_.find(id);
@@ -2373,6 +2383,22 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
             req.restart = choice.restart && lower.clip == motion;
         }
 
+        // /debug_anipack_play: the clip asked for on the whole body, looping, and no action over it.
+        DebugClip* debug = nullptr;
+        if (auto dc = debug_clips_.find(id); dc != debug_clips_.end() && dc->second.model == model.get() && !dead) {
+            debug = &dc->second;
+            req.base = debug->clip.get();
+            req.rate = debug->clip->pack_speed;
+            req.loop = true;
+            req.reverse = false;
+            req.stand_request = false;
+            req.restart = debug->fresh && lower.clip == req.base;
+            debug->fresh = false;
+            layers.action = nullptr;
+            layers.action_on_legs = false;
+            layers.follow_clip = nullptr;
+        }
+
         // A new OP_Animation action starts its one-shot clip (game/spawn_animation.h action_clip: a classic model's
         // replacement for a clip it lacks, a new-style model's sequence track), at the packet's speed / 10
         // (HandleWorldMessage's case 0x7177); it becomes the animation playing (+0x10c0), on the upper body alone
@@ -2380,6 +2406,8 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
         if (!st.action_seq_known) {
             st.action_seq = s.action_seq; // an action from before we drew it is not replayed
             st.action_seq_known = true;
+        } else if (debug) {
+            st.action_seq = s.action_seq; // not played over the debug clip, nor afterwards
         } else if (s.action_seq != st.action_seq) {
             st.action_seq = s.action_seq;
             game::ActionGate gate{static_cast<std::uint8_t>(game::rules_class(s.class_id)), in.stand_state, game::holds_instrument(s)};

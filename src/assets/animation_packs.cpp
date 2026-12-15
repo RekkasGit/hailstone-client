@@ -4,7 +4,9 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cmath>
+#include <future>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -16,6 +18,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
+#include "core/file_writer.h"
 #include "core/float_chars.h"
 #include "core/game_dir.h"
 #include "core/log.h"
@@ -743,6 +746,231 @@ std::size_t apply_animation_packs(CharacterModel& model) {
         }
     }
     return done.size();
+}
+
+std::vector<std::string> pack_animation_names(std::span<const std::byte> glb) {
+    std::vector<std::string> out;
+    cgltf_options options{};
+    cgltf_data* raw = nullptr;
+    if (cgltf_parse(&options, glb.data(), glb.size(), &raw) != cgltf_result_success) return out;
+    std::unique_ptr<cgltf_data, CgltfFree> data(raw);
+    for (cgltf_size i = 0; i < data->animations_count; ++i) {
+        std::string name = data->animations[i].name ? data->animations[i].name : "";
+        if (const auto bar = name.rfind('|'); bar != std::string::npos) name = name.substr(bar + 1);
+        if (!name.empty()) out.push_back(std::move(name));
+    }
+    return out;
+}
+
+PackAnimationLookup read_pack_animation(const CharacterModel& model, std::string_view name) {
+    constexpr std::size_t kNear = 8;
+    auto low = [](std::string_view v) {
+        std::string l(v);
+        for (char& c : l) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return l;
+    };
+    const std::string want = low(name);
+    PackAnimationLookup out;
+    std::vector<std::string> files{model.code};
+    if (!model.animation_donor.empty() && model.animation_donor != model.code) files.push_back(model.animation_donor);
+    for (const auto& pack : animation_packs()) {
+        for (const std::string& file : files) {
+            const std::filesystem::path glb = pack / (file + ".glb");
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(glb, ec)) continue;
+            const auto bytes = read_file(glb);
+            if (!bytes) continue;
+            ++out.files;
+            // The whole name first; else the one name ending in "_<name>" (the slot code left off).
+            std::string chosen;
+            std::vector<std::string> ends;
+            for (const std::string& n : pack_animation_names(*bytes)) {
+                const std::string l = low(n);
+                if (l == want) {
+                    chosen = n;
+                    break;
+                }
+                if (l.size() > want.size() && l.ends_with(want) && l[l.size() - want.size() - 1] == '_')
+                    ends.push_back(n);
+                else if (!want.empty() && l.find(want) != std::string::npos && out.near.size() < kNear &&
+                         std::find(out.near.begin(), out.near.end(), n) == out.near.end())
+                    out.near.push_back(n);
+            }
+            if (chosen.empty() && ends.size() == 1) chosen = ends.front();
+            if (chosen.empty()) {
+                for (const auto& n : ends)
+                    if (out.near.size() < kNear) out.near.insert(out.near.begin(), n);
+                continue;
+            }
+            PackClips read =
+                read_pack_clips(*bytes, model, [&](std::string_view n) { return n == chosen; }, file);
+            if (read.refused) continue;
+            const auto it = read.clips.find(chosen);
+            if (it == read.clips.end()) continue;
+            PackAnimation found{std::move(it->second), chosen, glb};
+            found.clip.from_pack = true;
+            if (auto ini = read_file(pack / (file + ".ini"), std::uint64_t{1} << 20)) {
+                const PackManifest manifest =
+                    parse_pack_manifest(std::string_view(reinterpret_cast<const char*>(ini->data()), ini->size()));
+                if (const auto set = manifest.clip_settings.find(found.name); set != manifest.clip_settings.end()) {
+                    found.clip.pack_loop = set->second.loop;
+                    found.clip.pack_speed = set->second.speed;
+                }
+            }
+            out.found = std::move(found);
+            out.near.clear();
+            return out;
+        }
+    }
+    return out;
+}
+
+std::vector<PackAnimationList> list_pack_animations(const CharacterModel& model, std::string_view filter) {
+    auto low = [](std::string_view v) {
+        std::string l(v);
+        for (char& c : l) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return l;
+    };
+    const std::string want = low(filter);
+    std::vector<PackAnimationList> out;
+    std::vector<std::string> files{model.code};
+    if (!model.animation_donor.empty() && model.animation_donor != model.code) files.push_back(model.animation_donor);
+    for (const auto& pack : animation_packs()) {
+        for (const std::string& file : files) {
+            const std::filesystem::path glb = pack / (file + ".glb");
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(glb, ec)) continue;
+            const auto bytes = read_file(glb);
+            if (!bytes) continue;
+            PackAnimationList list{glb, {}};
+            for (auto& n : pack_animation_names(*bytes))
+                if (want.empty() || low(n).find(want) != std::string::npos) list.names.push_back(std::move(n));
+            out.push_back(std::move(list));
+        }
+    }
+    return out;
+}
+
+CharacterModel pack_skeleton(const CharacterModel& model) {
+    CharacterModel out;
+    out.code = model.code;
+    out.animation_donor = model.animation_donor;
+    out.bone_names = model.bone_names;
+    out.parents = model.parents;
+    out.order = model.order;
+    out.inverse_bind = model.inverse_bind;
+    if (const auto rest = model.clips.find(""); rest != model.clips.end()) out.clips.emplace("", rest->second);
+    return out;
+}
+
+std::size_t reapply_animation_packs(CharacterModel& model) {
+    for (auto& [code, own] : model.pack_originals) {
+        if (own) model.clips[code] = std::move(*own);
+        else model.clips.erase(code);
+    }
+    std::erase_if(model.clips, [](const auto& kv) { return kv.second.from_pack; });
+    model.pack_rules.clear();
+    model.pack_sets.clear();
+    model.pack_originals.clear();
+    return apply_animation_packs(model);
+}
+
+void merge_pack_reload(CharacterModel& target, CharacterModel&& fresh) {
+    for (auto& [name, clip] : fresh.clips) {
+        const auto it = target.clips.find(name);
+        if (it == target.clips.end()) {
+            target.clips.emplace(name, std::move(clip));
+        } else if (clip.from_pack || it->second.from_pack) {
+            it->second = std::move(clip); // a pack's clip, or the model's own back where a pack's was
+        }
+    }
+    target.pack_rules = std::move(fresh.pack_rules);
+    target.pack_sets = std::move(fresh.pack_sets);
+    target.pack_originals = std::move(fresh.pack_originals);
+}
+
+namespace {
+struct NotedModel {
+    std::weak_ptr<const CharacterModel> model;
+    std::weak_ptr<std::recursive_mutex> mutex;
+};
+std::mutex g_noted_mutex;
+std::vector<NotedModel> g_noted;
+
+struct ReloadedModel {
+    std::shared_ptr<const CharacterModel> target;
+    std::shared_ptr<std::recursive_mutex> mutex;
+    CharacterModel fresh;
+    std::size_t clips = 0;
+};
+// The reload running, if any (the frame's thread alone touches it).
+std::future<std::vector<ReloadedModel>> g_reload;
+
+// Whether a pack has a file for `model` (its own or its donor's), or the packs gave it something before.
+bool reload_reaches(const CharacterModel& model, const std::vector<std::filesystem::path>& packs) {
+    if (!model.pack_rules.empty() || !model.pack_originals.empty()) return true;
+    if (std::any_of(model.clips.begin(), model.clips.end(), [](const auto& kv) { return kv.second.from_pack; }))
+        return true;
+    for (const auto& pack : packs) {
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(pack / (model.code + ".glb"), ec)) return true;
+        if (!model.animation_donor.empty() &&
+            std::filesystem::is_regular_file(pack / (model.animation_donor + ".glb"), ec))
+            return true;
+    }
+    return false;
+}
+} // namespace
+
+void note_pack_model(const std::shared_ptr<const CharacterModel>& model, std::shared_ptr<std::recursive_mutex> mutex) {
+    if (!model) return;
+    std::lock_guard lock(g_noted_mutex);
+    std::erase_if(g_noted, [](const NotedModel& n) { return n.model.expired(); });
+    g_noted.push_back({model, mutex});
+}
+
+bool start_animation_pack_reload() {
+    if (g_reload.valid()) return false;
+    std::vector<std::pair<std::shared_ptr<const CharacterModel>, std::shared_ptr<std::recursive_mutex>>> models;
+    {
+        std::lock_guard lock(g_noted_mutex);
+        std::erase_if(g_noted, [](const NotedModel& n) { return n.model.expired(); });
+        for (const auto& n : g_noted)
+            if (auto m = n.model.lock()) models.emplace_back(std::move(m), n.mutex.lock());
+    }
+    g_reload = core::file_writer().read([models = std::move(models)] {
+        const auto packs = animation_packs();
+        std::vector<ReloadedModel> out;
+        for (const auto& [model, mutex] : models) {
+            if (!mutex || !reload_reaches(*model, packs)) continue;
+            ReloadedModel r{model, mutex, {}, 0};
+            {
+                // The copy under the model's library lock, as its dressing reads it; the files outside it.
+                std::lock_guard lock(*mutex);
+                r.fresh = *model;
+            }
+            r.clips = reapply_animation_packs(r.fresh);
+            out.push_back(std::move(r));
+        }
+        return out;
+    });
+    return true;
+}
+
+std::optional<PackReloadResult> finish_animation_pack_reload(bool wait) {
+    if (!g_reload.valid()) return std::nullopt;
+    if (!wait && g_reload.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return std::nullopt;
+    std::vector<ReloadedModel> done = g_reload.get();
+    PackReloadResult result;
+    for (auto& r : done) {
+        // The only change to a built model: the frame's thread, between frames, with the library's dressing held off.
+        std::lock_guard lock(*r.mutex);
+        merge_pack_reload(const_cast<CharacterModel&>(*r.target), std::move(r.fresh));
+        ++result.models;
+        result.clips += r.clips;
+    }
+    log::info("animation packs: read again for {} models, {} clips", result.models, result.clips);
+    return result;
 }
 
 } // namespace hailstone::assets

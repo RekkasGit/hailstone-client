@@ -13,6 +13,8 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -82,5 +84,56 @@ std::optional<bool> debug_anipack_switch(std::string_view args, bool now);
 // gives an animation, or an animation named by a clip code, replaces the model's clip of that code, unless an
 // earlier pack or file already did. Files that cannot be read are logged and skipped. Returns how many clips.
 std::size_t apply_animation_packs(CharacterModel& model);
+
+// The animations a pack's file holds, by the names read_pack_clips keeps (the part after Blender's last '|').
+std::vector<std::string> pack_animation_names(std::span<const std::byte> glb);
+
+// /debug_anipack_play: the animation `name` of the packs' files for `model` (its own, then its donor's, in pack
+// order), whether or not a manifest names it, with its [clip] settings if the manifest has them. The name matches
+// in any case, whole or without the slot code in front ("RPG_2H_Base_CCombo12" for "C03_RPG_2H_Base_CCombo12")
+// when one animation alone ends with it. Reads the disk: call it off the frame's thread.
+struct PackAnimation {
+    AnimationClip clip;
+    std::string name;           // as the file spells it
+    std::filesystem::path file; // the .glb it came from
+};
+struct PackAnimationLookup {
+    std::optional<PackAnimation> found;
+    // Not found: the files' names that contain `name` (any case), or that it would fit several of; first few.
+    std::vector<std::string> near;
+    std::size_t files = 0; // the files looked in
+};
+PackAnimationLookup read_pack_animation(const CharacterModel& model, std::string_view name);
+// /debug_anipack_list: each of the packs' files for `model` (its own, then its donor's, in pack order) with the
+// animations it holds, in the file's order; `filter` (any case) keeps the names that contain it. Reads the disk.
+struct PackAnimationList {
+    std::filesystem::path file;
+    std::vector<std::string> names;
+};
+std::vector<PackAnimationList> list_pack_animations(const CharacterModel& model, std::string_view filter = {});
+// What read_pack_clips reads of a model (its code, donor, skeleton and rest pose), copied, so a read off the frame's
+// thread does not touch a built model a reload may change meanwhile.
+CharacterModel pack_skeleton(const CharacterModel& model);
+
+// /debug_anipack reload: the packs' files read again for models already built, without a restart.
+//
+// `model` stripped of what the packs gave it (each replaced code back to the model's own, the named animations,
+// rules and sets gone), then the packs applied again from the disk. Returns how many clips they gave.
+std::size_t reapply_animation_packs(CharacterModel& model);
+// `fresh` (a copy of `target` that reapply_animation_packs ran on) laid into `target` in place: no clip of `target`
+// is erased or moved, so pointers to its clips stay valid while they play. A clip code a pack gave a model that had
+// none, and gives no more, keeps the pack's clip until the client restarts.
+void merge_pack_reload(CharacterModel& target, CharacterModel&& fresh);
+// Every model a library builds is noted (with the mutex its library's dressing reads it under), so a reload can
+// reach it. Only weak references are kept.
+void note_pack_model(const std::shared_ptr<const CharacterModel>& model, std::shared_ptr<std::recursive_mutex> mutex);
+// Starts a reload on the file thread's reader: false when one is still running. finish_animation_pack_reload,
+// polled from the frame (or waiting, `wait`), lays the results in once it is done, under each model's mutex.
+struct PackReloadResult {
+    std::size_t models = 0; // models read again (those a pack has a file for, or had given clips)
+    std::size_t clips = 0;  // clips the packs give them now
+};
+bool start_animation_pack_reload();
+std::optional<PackReloadResult> finish_animation_pack_reload(bool wait = false);
 
 } // namespace hailstone::assets
