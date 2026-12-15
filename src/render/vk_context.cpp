@@ -17,6 +17,7 @@
 #include "core/log.h"
 #include "core/jpeg_write.h"
 #include "core/file_writer.h"
+#include "render/lighting_plus.h"
 #include "core/png_write.h"
 #include "core/path_utf8.h"
 #include "platform/paths.h"
@@ -242,6 +243,7 @@ VkPipeline fullscreen_pipeline(VkDevice device, VkPipelineCache cache, VkPipelin
 constexpr std::uint32_t kPostEncodeOutput = 2; // the swapchain is UNORM: encode sRGB in the shader
 constexpr std::uint32_t kPostDither = 4;
 constexpr std::uint32_t kPostAo = 8;    // apply the AO image
+constexpr std::uint32_t kPostLightingPlus = 32;
 constexpr std::uint32_t kPostBlur = 16; // the distance blur
 
 } // namespace
@@ -2793,7 +2795,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         AoPush push;
         push.projection = glm::vec4(taken->tan_half_x, taken->tan_half_y, depth_x, depth_y);
         push.params = glm::vec4(taken->radius, taken->intensity, 0.1f * static_cast<float>(scene_extent_.height),
-                                static_cast<float>(post_frame_ % 64u));
+                                lighting_plus() ? 1.0f : 0.0f);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ao_pipeline_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ao_layout_, 0, 1, &ao_set_, 0, nullptr);
         vkCmdPushConstants(cmd, ao_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
@@ -2844,6 +2846,11 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
                            bloom ? std::max(std::min(scene_bloom, 1.0f) * 0.08f, weather_bloom * 0.25f) : 0.0f);
     push.zone_effects = zone_effects;
     push.offset = glm::vec4(static_cast<float>(area.offset.x), static_cast<float>(area.offset.y), 0.0f, 0.0f);
+    if (taken && lighting_plus()) {
+        push.flags |= kPostLightingPlus;
+        push.offset.z = taken->tan_half_x;
+        push.offset.w = taken->tan_half_y;
+    }
     if (taken && mood && scene_options_.color_grade) push.mood = *mood;
     if (taken && shafts && shafts->strength > 0.0f) {
         push.sun = glm::vec4(shafts->uv, shafts->strength, 0.0f);
@@ -2953,7 +2960,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
     if (temporal_output && sharpen) {
         PostPush source = push;
         source.flags = (push.flags & ~kPostDither) | kPostEncodeOutput;
-        source.offset = glm::vec4(0.0f);
+        source.offset.x = source.offset.y = 0.0f;
         draw_into(cmd, upscaled_, view_extent_, post_upscale_pipeline_, post_layout_, post_set, &source, sizeof(source));
     }
     if (sharpen) {
@@ -2965,7 +2972,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
     if (fsr) {
         PostPush source = push;
         source.flags = (push.flags & ~kPostDither) | kPostEncodeOutput;
-        source.offset = glm::vec4(0.0f);
+        source.offset.x = source.offset.y = 0.0f;
         draw_into(cmd, upscale_source_, scene_extent_, post_upscale_pipeline_, post_layout_, post_set_, &source,
                   sizeof(source));
         up.sizes = glm::vec4(static_cast<float>(scene_extent_.width), static_cast<float>(scene_extent_.height),
@@ -2985,7 +2992,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         } else {
             PostPush into = push;
             into.flags |= kPostEncodeOutput;
-            into.offset = glm::vec4(0.0f);
+            into.offset.x = into.offset.y = 0.0f;
             draw_into(cmd, picture, view_extent_, post_upscale_pipeline_, post_layout_, post_set, &into, sizeof(into));
         }
         gpu_mark(frame, "upscale and post");

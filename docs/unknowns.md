@@ -189,6 +189,14 @@ Short entries stay on one line.
   - A cache file is checked once per client, then trusted: damage on disk while a client runs is not noticed by that
     client (the parsers still bound what they read).
 
+## Experimental rendering
+
+- **GPU visibility, character streaming and enhanced lighting** `player`
+  - The options in docs/graphics.md are off by default. Compare the same moving view with each option independently
+    across indoor and outdoor zones. Check thin occluders, TAA jitter, water at multiple levels, foliage in motion,
+    crowded character changes and GPU memory under pressure. The cloud shadow approximation needs a comparison
+    with the actual sky cover. Repeat on integrated and discrete devices before choosing defaults.
+
 ## Shared GPU textures
 
 The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/research/shared-gpu-memory.md):

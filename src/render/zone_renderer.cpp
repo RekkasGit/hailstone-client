@@ -1,6 +1,7 @@
 #include "render/zone_renderer.h"
 #include "render/zone_geometry.h"
 #include "render/zone_visibility.h"
+#include "render/lighting_plus.h"
 #include "render/zone_texture_stream.h"
 #include "render/zone_surface.h"
 
@@ -644,6 +645,7 @@ ZoneRenderer::ZoneRenderer(VkContext& vk, PreparedPtr prepared, const std::files
     vk_.check_device("ZoneRenderer geometry upload");
     prepared.reset();
     stats_.upload_ms = lap();
+    if (lighting_plus() && vk_.scene_options().modern_lighting && has_water() && textures_.size() < vk_.caps().max_sampled_images) create_mirror();
     create_descriptors();
     stats_.descriptors_ms = lap();
     create_pipelines(shader_dir);
@@ -708,6 +710,8 @@ ZoneRenderer::~ZoneRenderer() {
         log::debug("zone texture streaming: {} promotions, {} evictions, {} bytes detail",
                    streaming_->promoted, streaming_->evicted, streaming_->resident);
     }
+    if (mirror_depth_.image) o.textures.push_back(std::move(mirror_depth_));
+    if (mirror_pipeline_) o.pipelines.push_back(mirror_pipeline_);
     for (VkPipeline p : pipelines_) o.pipelines.push_back(p);
     for (const auto& b : scene_buffers_) o.buffers.push_back(b);
     for (const auto& b : light_grid_buffers_) o.buffers.push_back(b);
@@ -2485,6 +2489,43 @@ void ZoneRenderer::write_texture_set(VkDescriptorSet set) {
     vkUpdateDescriptorSets(vk_.device(), 1, &w, 0, nullptr);
 }
 
+namespace {
+constexpr unsigned kMirrorSize = 512;
+constexpr VkFormat kMirrorFormat = VK_FORMAT_R8G8B8A8_UNORM;
+}
+
+void ZoneRenderer::create_mirror() {
+    auto make = [&](Texture& t, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect) {
+        VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ci.imageType = VK_IMAGE_TYPE_2D;
+        ci.format = format;
+        ci.extent = {kMirrorSize, kMirrorSize, 1};
+        ci.mipLevels = ci.arrayLayers = 1;
+        ci.samples = VK_SAMPLE_COUNT_1_BIT;
+        ci.usage = usage;
+        VmaAllocationCreateInfo ai{};
+        ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        vk_check(vmaCreateImage(vk_.allocator(), &ci, &ai, &t.image, &t.allocation, nullptr), "water mirror image");
+        t.width = t.height = kMirrorSize;
+        t.view = create_image_view(vk_.device(), t.image, format, aspect, 1);
+    };
+    Texture color;
+    try {
+        make(mirror_depth_, vk_.depth_format(), VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
+        make(color, kMirrorFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+        mirror_slot_ = static_cast<unsigned>(textures_.size());
+        textures_.push_back(std::move(color));
+    } catch (const DeviceLost&) {
+        color.destroy(vk_.device(), vk_.allocator());
+        throw;
+    } catch (const std::exception& e) {
+        color.destroy(vk_.device(), vk_.allocator());
+        mirror_depth_.destroy(vk_.device(), vk_.allocator());
+        mirror_slot_ = 0;
+        log::warn("water mirror unavailable: {}", e.what());
+    }
+}
+
 void ZoneRenderer::create_descriptors() {
     VkDevice d = vk_.device();
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -2543,13 +2584,14 @@ void ZoneRenderer::create_descriptors() {
     }
 
     const std::uint32_t copies = streaming_ ? VkContext::kFramesInFlight : 1;
-    VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * copies},
+    const auto sets = copies + (mirror_slot_ ? 1u : 0u);
+    VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * sets},
                                      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VkContext::kFramesInFlight},
                                      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 * VkContext::kFramesInFlight}};
     VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     // The texture set's flags; the scene sets (set 1) come from it too, as a plain layout may.
     pi.flags = vk_.texture_array_pool_flags();
-    pi.maxSets = copies + VkContext::kFramesInFlight;
+    pi.maxSets = sets + VkContext::kFramesInFlight;
     pi.poolSizeCount = 3;
     pi.pPoolSizes = sizes;
     check_created(vkCreateDescriptorPool(d, &pi, nullptr, &pool_), pool_, "vkCreateDescriptorPool");
@@ -2568,6 +2610,19 @@ void ZoneRenderer::create_descriptors() {
         write_texture_set(texture_sets_[i]);
     }
     if (!streaming_) texture_sets_.fill(texture_sets_[0]);
+    if (mirror_slot_) {
+        // The capture reads the permanent mip tails. Its set excludes the active attachment.
+        vk_check(vkAllocateDescriptorSets(d, &ai, &mirror_set_), "water mirror set");
+        std::vector<VkDescriptorImageInfo> images;
+        for (unsigned i = 0; i < mirror_slot_; ++i)
+            images.push_back({sampler_, textures_[i].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = mirror_set_;
+        write.descriptorCount = mirror_slot_;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.pImageInfo = images.data();
+        vkUpdateDescriptorSets(d, 1, &write, 0, nullptr);
+    }
 
     for (std::size_t i = 0; i < scene_sets_.size(); ++i) {
         VkDescriptorSetAllocateInfo sai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
@@ -2773,6 +2828,32 @@ void ZoneRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
         vk_check(make_pipeline(d, vk_.pipeline_cache(), info, &opaque_equal_pipeline_, "zone opaque"),
                  "vkCreateGraphicsPipelines (equal)");
     }
+    if (mirror_slot_) {
+        PipelineShader mirror_vs(d, shader_dir / "zone_mirror.vert.spv");
+        PipelineShader mirror_fs(d, shader_dir / "zone_mirror.frag.spv");
+        stages[0].module = mirror_vs;
+        stages[1].module = mirror_fs;
+        stages[1].pSpecializationInfo = nullptr;
+        const VkVertexInputAttributeDescription inputs[] = {attrs[0], attrs[2], attrs[3], attrs[8], attrs[9], attrs[10]};
+        vi.vertexAttributeDescriptionCount = 6;
+        vi.pVertexAttributeDescriptions = inputs;
+        ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        ri.colorAttachmentCount = 1;
+        ri.pColorAttachmentFormats = &kMirrorFormat;
+        ri.depthAttachmentFormat = vk_.depth_format();
+        ri.stencilAttachmentFormat = VK_FORMAT_UNDEFINED;
+        VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+        depth.depthTestEnable = depth.depthWriteEnable = VK_TRUE;
+        depth.depthCompareOp = VK_COMPARE_OP_GREATER_OR_EQUAL;
+        VkPipelineColorBlendAttachmentState ba{};
+        ba.colorWriteMask = kAllChannels;
+        VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+        blend.attachmentCount = 1;
+        blend.pAttachments = &ba;
+        info.pDepthStencilState = &depth;
+        info.pColorBlendState = &blend;
+        vk_check(make_pipeline(d, vk_.pipeline_cache(), info, &mirror_pipeline_, "water mirror"), "water mirror");
+    }
 }
 
 template <class Keep, class First>
@@ -2816,6 +2897,87 @@ void ZoneRenderer::draw_chunks(VkCommandBuffer cmd, const Draw& d, Counted count
         run_instances = c.instance_count;
     }
     flush();
+}
+
+void ZoneRenderer::prepare_reflection(const FrameInfo& frame, const glm::mat4& vp, glm::vec3 eye, bool clouds) {
+    cloud_shadows_ = clouds;
+    if (!mirror_pipeline_) return;
+    const auto visible = frustum_from(vp);
+    float best = 0.0f;
+    for (const auto* water : water_draws_) {
+        if (water->distant && !show_distant_) continue;
+        for (unsigned i = water->first_chunk; i < water->first_chunk + water->chunk_count; ++i) {
+            const auto& c = chunks_[i];
+            const auto size = c.box_max - c.box_min;
+            if (size.z > 0.3f || c.box_max.z > eye.z || !box_in_frustum(visible, {c.box_min, c.box_max})) continue;
+            const glm::vec3 delta = eye - glm::clamp(eye, c.box_min, c.box_max);
+            const float weight = size.x * size.y / (glm::dot(delta, delta) + 1.0f);
+            if (weight > best) {
+                best = weight;
+                mirror_z_ = (c.box_min.z + c.box_max.z) * 0.5f;
+            }
+        }
+    }
+    if (best == 0.0f) return;
+    if (!mirror_frame_) log::debug("water mirror: capturing at height {}", mirror_z_);
+    mirror_frame_ = vk_.frames_begun();
+    const auto cmd = frame.cmd;
+    auto& target = textures_[mirror_slot_];
+    constexpr auto output = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    constexpr auto tests = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+    image_barrier(cmd, target.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | output,
+                  VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                  output, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    image_barrier(cmd, mirror_depth_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                  VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, tests, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                  tests, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT);
+    VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    color.imageView = target.view;
+    color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingAttachmentInfo depth{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    depth.imageView = mirror_depth_.view;
+    depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    VkRenderingInfo render{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    render.renderArea.extent = {kMirrorSize, kMirrorSize};
+    render.layerCount = render.colorAttachmentCount = 1;
+    render.pColorAttachments = &color;
+    render.pDepthAttachment = &depth;
+    vkCmdBeginRendering(cmd, &render);
+    constexpr float side = static_cast<float>(kMirrorSize);
+    const VkViewport viewport{0, side, side, -side, 0, 1};
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdSetScissor(cmd, 0, 1, &render.renderArea);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, mirror_pipeline_);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &mirror_set_, 0, nullptr);
+    bind_geometry(cmd);
+    const auto reflected = vp * water_reflection(mirror_z_);
+    const auto frustum = frustum_from(reflected);
+    const auto keep = [&](const Chunk& c) {
+        return c.box_max.z >= mirror_z_ && box_in_frustum(frustum, {c.box_min, c.box_max});
+    };
+    struct MirrorPush { glm::mat4 vp; glm::vec4 plane_slot, daylight; };
+    lod_eye_ = eye;
+    for (const Draw& d : draws_) {
+        if (d.pass != Pass::Opaque || d.mode != kClassic || d.liquid != Liquid::None || d.moving || d.flame ||
+            d.alpha_ref > 0 || d.frame_slots.size() != 1 || d.land_trees || (d.distant && !show_distant_)) continue;
+        draw_chunks(cmd, d, Counted::None, keep, [&] {
+            vkCmdSetCullMode(cmd, d.two_sided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT);
+            vkCmdSetFrontFace(cmd, d.front_ccw ? kEqFrontFace : opposite(kEqFrontFace));
+            const MirrorPush push{reflected, {mirror_z_, static_cast<float>(d.frame_slots.front()), 0, 0},
+                                  scene_.lighting.sky + scene_.lighting.light * 0.4f};
+            vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                               0, sizeof(push), &push);
+        }, kSceneLod);
+    }
+    vkCmdEndRendering(cmd);
+    image_barrier(cmd, target.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, output, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                  VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
 
 bool ZoneRenderer::lod_shows(const Draw& d, const Chunk& c, LodPick pick) const {
@@ -2866,6 +3028,12 @@ std::uint64_t ZoneRenderer::begin_draw(const FrameInfo& frame, const glm::mat4& 
         wind_frame_ = vk_.frames_begun();
     }
     scene_.lighting.time.y = wind_time_before_;
+    // The classic light vectors only consume rgb. Keep the zone-only options out of other renderers.
+    const bool plus = lighting_plus() && modern_lighting();
+    scene_.lighting.bounce.w = plus ? 1.0f : 0.0f;
+    scene_.lighting.directional.w = plus && cloud_shadows_ ? 1.0f : 0.0f;
+    scene_.lighting.special_ambient.w = plus && mirror_frame_ == vk_.frames_begun() ? static_cast<float>(mirror_slot_) : 0.0f;
+    scene_.lighting.direction.w = mirror_z_;
     upload_scene(frame.frame_slot);
     const VkDescriptorSet sets[] = {texture_sets_[frame.frame_slot], scene_sets_[frame.frame_slot], vk_.shadow_set()};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, static_cast<std::uint32_t>(std::size(sets)),

@@ -1717,6 +1717,12 @@ int main(int argc, char** argv) {
             vk.gpu_mark(*f, "sky prepare (clouds)");
             // The plain camera first: begin_scene hands it to the scene's shaders for their own motion.
             if (zone_renderer) vk.set_temporal_view(camera.view(), camera.projection(width, height, draw_view.far_plane));
+            if (zone_renderer && opts.modern) {
+                const auto projection = camera.projection(width, height, draw_view.far_plane);
+                zone_renderer->prepare_reflection(*f, render::jittered(projection, vk.projection_jitter()) * camera.view(),
+                                                  camera.position, sky_renderer && fog_frame.sky && sky_frame.atmosphere &&
+                                                                       sky_frame.volumetric_clouds);
+            }
             vk.begin_scene(*f, glm::vec4(water_color                                               ? *water_color
                                          : opts.modern && render::horizon_open_below(zone->name) ? render::open_sky_below(render::daylight(sky_hour, true, moon_phase, blood_moon).to_sun)
                                                                                                  : view.fog_color,

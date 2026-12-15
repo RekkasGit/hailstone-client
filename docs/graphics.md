@@ -9,6 +9,15 @@ multi-pass light details are not planned unless a feature needs them. The classi
 
 ## Experimental rendering options
 
+These environment variables are independent and off by default. Set them before starting the client or viewer.
+For a comparison on Linux with a local game folder, use the same camera and time for each run.
+
+```sh
+HAILSTONE_GPU_CULL=1 HAILSTONE_LIGHTING_PLUS=1 HAILSTONE_ACTOR_STREAM=1 \
+  build/hailstone/hailstone --zone qeytoqrg --pos 0 0 300 --stand --look 35 -8 \
+  --time 12 --lighting modern --msaa 1 --depth-prepass --verbose
+```
+
 ### GPU visibility
 
 `HAILSTONE_GPU_CULL=1` moves opaque zone colour draw selection to compute. It needs modern lighting, the depth
@@ -35,9 +44,45 @@ The animation workers reuse the preceding model-space pose for synchronized copi
 Layered actions, live bones and posed attachments retain independent poses. Each instance keeps its transform
 and motion history. Previous matrices go directly into the current frame slot's mapped motion buffer.
 
+### Enhanced modern lighting
+
+`HAILSTONE_LIGHTING_PLUS=1` enables the following effects together in modern lighting.
+
+- Ambient occlusion integrates the visible horizons in three slices with four depth samples on each side.
+  The existing AO switch, close fade and bilateral filter still apply.
+- One screen-space diffuse bounce gathers nearby scene colour. Short contact shadows trace towards the projected
+  sun when sun shafts are active. Both have limited range and lack geometry outside the image.
+- Water rejects screen-space hits across depth discontinuities. One visible, nearly horizontal water height
+  also gets a 512 by 512 mirrored view of static opaque classic-material scenery, including scenery outside the
+  main view. The capture uses simplified lighting and resident textures. Other heights use screen and sky reflections.
+- Six samples of shadowed air along the view ray add light shafts behind gaps in scenery. Drifting cloud shadows
+  approximate the cover when the volumetric sky is enabled. Their pattern is independent of the sky's density field.
+- Terrain blends rotated detail at a second scale. Cutout vegetation gets backlighting and a more stable distant
+  normal, and grass uses fractional sample coverage with MSAA. Mapped surfaces broaden highlights when normals
+  vary within a pixel and reflect the sky and ground according to viewing angle and roughness.
+
+### Viewer measurements
+
+Linux, Radeon RX 9060 XT (RADV), HD pack, 1920 by 1080, modern lighting, single-sample depth prepass,
+offscreen, VSync off. The same camera as above in each zone, with `--bench 900 --bench-settle 1`.
+Each entry is the median of three runs' mean frame times in milliseconds, rotating the order of the three
+configurations. Lower is faster. These are fixed views, including near walls in the last three zones.
+
+| Zone | CPU selection | GPU selection | GPU selection and enhanced lighting |
+| --- | ---: | ---: | ---: |
+| Qeynos Hills | 1.936 | 2.055 | 2.254 |
+| Plane of Knowledge | 2.848 | 2.857 | 3.065 |
+| Greater Faydark | 2.972 | 2.928 | 3.135 |
+| East Freeport | 1.765 | 1.811 | 2.003 |
+
+Despite fewer draw calls in all four ground-level comparisons, only Greater Faydark ran faster with
+GPU selection here. Its extra buffers cost 1.1 to 6.5 MiB across these zones. Enhanced lighting added
+0.19 to 0.21 ms and up to 2 MiB for the mirror. These scenes do not measure crowds or multiple clients.
+
 ## Shared GPU textures (experimental, Windows)
 
-Clients on one machine can share immutable textures for zones, characters, objects, flora, sky, weather and particles. Only texture payloads are shared: each client keeps its own Vulkan device, renderer, UI and window. Off unless a
+Clients on one machine can share immutable textures for zones, characters, objects, flora, sky, weather and
+particles. Each client keeps its own Vulkan device, renderer, UI and window. Sharing stays off unless a
 separately started broker is configured; not in the release package. Design and limits:
 [Shared GPU memory](research/shared-gpu-memory.md).
 

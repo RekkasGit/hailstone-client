@@ -13,6 +13,7 @@
 #include "assets/zone.h"
 #include "assets/zone_flora.h"
 #include "core/log.h"
+#include "render/lighting_plus.h"
 #include "render/scene_lighting.h"
 #include "render/vk_util.h"
 #include "render/scene_shader.h"
@@ -50,7 +51,7 @@ namespace {
 // flora.vert / flora.frag's Frame buffer.
 struct FloraFrame {
     glm::vec4 classic{0.0f}; // rgb the classic lighting's one light (linear), w 1 modern
-    glm::vec4 params{0.0f};  // x the pushers
+    glm::vec4 params{0.0f};  // x the pushers, y the enhanced cutout sample count
     std::array<glm::vec4, FloraRenderer::kMaxPushers> pushers{};
 };
 
@@ -475,6 +476,7 @@ std::uint32_t FloraRenderer::draw(const FrameInfo& frame, const glm::mat4& view_
         to_linear(glm::min(glm::vec3(lighting.ambient) + glm::vec3(lighting.directional) * 0.5f, glm::vec3(1.0f))),
         modern ? 1.0f : 0.0f);
     ff.params.x = static_cast<float>(pushers_.size());
+    if (modern && lighting_plus()) ff.params.y = static_cast<float>(vk_.scene_samples());
     std::copy(pushers_.begin(), pushers_.end(), ff.pushers.begin());
     frame_buffers_->write(frame.frame_slot, &ff, sizeof(ff));
     VkCommandBuffer cmd = frame.cmd;

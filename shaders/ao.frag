@@ -11,7 +11,7 @@ layout(set = 0, binding = 0) uniform sampler2D depth_map;
 
 layout(push_constant) uniform Push {
     vec4 projection; // tan_half_x, tan_half_y, depth terms (view depth = w / (d + z))
-    vec4 params;     // radius (world units), intensity, max radius in pixels, frame
+    vec4 params;     // radius (world units), intensity, max radius in pixels, horizon mode
 } pc;
 
 layout(location = 0) out float o_ao;
@@ -31,6 +31,40 @@ vec3 view_pos(ivec2 p) {
 }
 
 vec3 view_pos_clamped(ivec2 p) { return view_pos(clamp(p, ivec2(0), g_size - 1)); }
+
+float horizon(ivec2 p, vec2 step_dir, float radius, vec3 P, vec3 V, vec3 n, float bias) {
+    float highest = -1.0;
+    for (int i = 1; i <= 4; ++i) {
+        ivec2 q = p + ivec2(round(step_dir * (float(i * i) / 16.0)));
+        if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, g_size)) || all(equal(q,p))) continue;
+        if (texelFetch(depth_map, q, 0).r <= 0.0) continue;
+        vec3 delta = view_pos(q) - P;
+        float d2 = dot(delta, delta);
+        if (dot(n, delta) <= bias || d2 >= radius * radius) continue;
+        float falloff = 1.0 - smoothstep(0.2, 1.0, d2 / (radius * radius));
+        highest = max(highest, mix(-1.0, dot(delta, V) * inversesqrt(max(d2, 1e-8)), falloff));
+    }
+    return acos(clamp(highest, -1.0, 1.0));
+}
+
+float gtao(ivec2 p, vec3 P, vec3 n, float radius, float pixels, float angle, float bias) {
+    vec3 V = normalize(-P);
+    float open = 0.0;
+    for (int i = 0; i < 3; ++i) {
+        float a = (angle + kTau * float(i)) / 6.0;
+        vec2 axis = vec2(cos(a), sin(a));
+        vec3 S = vec3(axis.x, -axis.y, 0.0);
+        vec3 T = normalize(S - V * dot(S,V));
+        vec2 projected = vec2(dot(n,V), dot(n,T));
+        float weight = length(projected);
+        if (weight < 1e-5) continue;
+        float tilt = atan(projected.y, projected.x);
+        float left = horizon(p, -axis * pixels, radius, P, V, n, bias);
+        float right = horizon(p, axis * pixels, radius, P, V, n, bias);
+        open += weight * (ao_arc(-left, tilt) + ao_arc(right, tilt));
+    }
+    return clamp(open / 3.0, 0.0, 1.0);
+}
 
 void main() {
     g_size = textureSize(depth_map, 0);
@@ -59,6 +93,11 @@ void main() {
     // Match the world-space kernel to the pixel-radius cap at close range.
     radius = ao_kernel_radius(radius, r_px, -P.z, pc.projection.y, float(g_size.y));
     float bias = 0.002 * -P.z;
+    if (pc.params.w > 0.5) {
+        float visible = gtao(p, P, n, radius, r_px, angle0, bias);
+        o_ao = 1.0 - clamp((1.0 - visible) * pc.params.y * 0.25, 0.0, 1.0) * fade;
+        return;
+    }
     float sum = 0.0;
     for (int i = 0; i < kSamples; ++i) {
         float a = (float(i) + 0.5) / float(kSamples);

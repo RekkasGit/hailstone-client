@@ -964,6 +964,8 @@ endif()
 
 hailstone_add_shaders(hailstone_shaders
   shaders/zone.vert
+  shaders/zone_mirror.vert
+  shaders/zone_mirror.frag
   shaders/zone.frag
   shaders/zone_fog.frag
   shaders/zone_fog_up.frag

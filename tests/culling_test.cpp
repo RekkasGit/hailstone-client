@@ -8,6 +8,7 @@
 #include "render/cover_map.h"
 #include "render/culling.h"
 #include "render/zone_visibility.h"
+#include "render/lighting_plus.h"
 #include "render/shadows.h"
 
 #include "app/item_preview_view.h"
@@ -466,4 +467,13 @@ TEST_CASE("GPU visibility requires indirect draws, a bounded workload and all de
     CHECK_FALSE(zone_visibility_supported(caps, VK_SAMPLE_COUNT_4_BIT, 64));
     CHECK_FALSE(zone_visibility_supported(caps, VK_SAMPLE_COUNT_1_BIT, 0));
     CHECK_FALSE(zone_visibility_supported(caps, VK_SAMPLE_COUNT_1_BIT, (1u << 20) + 1));
+}
+
+TEST_CASE("the water reflection fixes the surface and reverses height about it") {
+    const auto mirror = water_reflection(-12.0f);
+    const glm::vec4 point(1, 3, 5, 1);
+    const glm::vec4 surface(1, 3, -12, 1);
+    CHECK(mirror * surface == surface);
+    CHECK(mirror * point == glm::vec4(1, 3, -29, 1));
+    CHECK(mirror * mirror * point == point);
 }

@@ -250,6 +250,7 @@ public:
     void draw_point_shadow(const FrameInfo& frame, const glm::vec3& light, float radius,
                            std::span<const PointShadowChunk> chunks, std::uint32_t face);
     // Whether the zone has water surfaces (the water map is worth drawing).
+    void prepare_reflection(const FrameInfo& frame, const glm::mat4& vp, glm::vec3 eye, bool clouds);
     bool has_water() const { return !water_draws_.empty(); }
     // Conservative test for the water pass's opaque-scene colour dependency. Use the same camera as draw().
     bool water_in_view(const glm::mat4& view_proj) const;
@@ -526,6 +527,14 @@ private:
     std::unique_ptr<Streaming> streaming_;
     std::array<VkDescriptorSet, VkContext::kFramesInFlight> texture_sets_{};
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
+    void create_mirror();
+    Texture mirror_depth_;
+    VkPipeline mirror_pipeline_{};
+    VkDescriptorSet mirror_set_{};
+    std::uint32_t mirror_slot_ = 0;
+    float mirror_z_ = 0.0f;
+    std::uint64_t mirror_frame_ = 0;
+    bool cloud_shadows_ = false;
     VkPipeline pipelines_[3]{};
     // SceneOptions::depth_prepass: the depth-only pipeline, and the opaque colour pipeline that tests equal and writes
     // no depth (the pre-pass wrote it). Built with the zone whether the pre-pass is on or not, so

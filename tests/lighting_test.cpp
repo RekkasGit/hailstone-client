@@ -203,6 +203,8 @@ TEST_CASE("actor armor surfaces: malformed scalars and a full frame cannot produ
 
 // The shader's own kernel, compiled as C++ with GLM's float operations (shaders/ao_kernel.glsl).
 namespace ao_kernel_test {
+using glm::cos;
+using glm::sin;
 using glm::vec3;
 using glm::dot;
 using glm::min;
@@ -1717,4 +1719,12 @@ TEST_CASE("a zone floating in the sky: its haze and what is under its dome are t
     const glm::vec3 below = render::open_sky_below(noon_sun);
     CHECK(below.b > below.r);
     CHECK(below.b > 0.0f);
+}
+
+TEST_CASE("GTAO integrates both sides of a horizon and clips at the normal's hemisphere") {
+    using ao_kernel_test::ao_arc;
+    CHECK(ao_arc(3.0f, 0.0f) + ao_arc(-3.0f, 0.0f) == doctest::Approx(1.0f));
+    CHECK(ao_arc(0.0f, 0.0f) + ao_arc(-3.0f, 0.0f) == doctest::Approx(0.5f));
+    CHECK(ao_arc(0.0f, 0.0f) == 0.0f);
+    CHECK(ao_arc(1.0f, 0.4f) == doctest::Approx(ao_arc(-1.0f, -0.4f)));
 }
