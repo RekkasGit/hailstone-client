@@ -3,7 +3,7 @@
 ## Unreleased
 - Added opt-in GPU culling for opaque zone scenery and HD character texture streaming. Synchronized characters can reuse animation work.
 - Added an experimental modern lighting option with horizon ambient occlusion, indirect light, improved water reflections, cloud and contact shadows, sun shafts, terrain blending and smoother vegetation edges.
-- The experimental Windows GPU broker can also share object, vegetation, sky, weather and particle textures.
+- The experimental GPU texture broker now works on Linux as well as Windows and can share object, vegetation, sky, weather and particle textures.
 - Loading a zone with an HD pack uses less system memory and reads less data by skipping large texture levels until needed.
 - HD texture packs now load full detail for nearby opaque scenery as graphics memory allows. Distant surfaces keep smaller mip levels.
 - Zone scenery uses less graphics memory. Each vertex now takes 60 bytes instead of 80, and unused vertices stay off the GPU.

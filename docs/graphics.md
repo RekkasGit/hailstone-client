@@ -79,7 +79,7 @@ Despite fewer draw calls in all four ground-level comparisons, only Greater Fayd
 GPU selection here. Its extra buffers cost 1.1 to 6.5 MiB across these zones. Enhanced lighting added
 0.19 to 0.21 ms and up to 2 MiB for the mirror. These scenes do not measure crowds or multiple clients.
 
-## Shared GPU textures (experimental, Windows)
+## Shared GPU textures (experimental, Windows and Linux)
 
 Clients on one machine can share immutable textures for zones, characters, objects, flora, sky, weather and
 particles. Each client keeps its own Vulkan device, renderer, UI and window. Sharing stays off unless a
@@ -87,7 +87,8 @@ separately started broker is configured; not in the release package. Design and 
 [Shared GPU memory](research/shared-gpu-memory.md).
 
 - **The broker** (`hailstone_gpu_cache_broker`, `tools/gpu_lab/`) owns one copy of each texture and hands clients an
-  opaque Win32 handle over a local named pipe (`platform/gpu_ipc.h`: current user and local peers only). A random
+  Win32 handle over a local named pipe or an opaque file descriptor over a Linux abstract Unix socket.
+  Both transports require local peers with the same user account. A random
   endpoint and 256-bit token go in `HAILSTONE_GPU_IPC_ENDPOINT` and `HAILSTONE_GPU_IPC_TOKEN`, never in arguments or
   logs.
 - **Same GPU:** clients and broker must use the same GPU model, driver and memory layout (checked in the handshake).

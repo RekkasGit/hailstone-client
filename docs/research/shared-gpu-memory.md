@@ -47,8 +47,11 @@ stay private.
 - The broker uploads each texture once into a dedicated exportable allocation on its own device, finishes the mips
   and releases it to the external queue family before handing it out. Budget: at most 2 GiB, 2,048 textures,
   128 MiB per texture.
-- Handles go over a Windows named pipe: current user and local peers only, the first instance owns the name, a
-  128-bit random name and a 256-bit token compared in constant time, at most 16 connections.
+- Both transports use a random 128-bit endpoint, a 256-bit token and up to 16 connections.
+  Windows uses a current-user local named pipe with first-instance ownership.
+  Linux uses an abstract Unix socket with peer credentials checked on both ends. The broker passes the
+  opaque file descriptor by SCM_RIGHTS. The client duplicates it for import. Vulkan takes ownership on
+  success and the client closes the duplicate on failure.
 - The client duplicates an NT handle from the broker (transport version 2), imports it and closes its copy. The broker
   sends its own handle's number and keeps it open until the client's next request; the client opens the broker's
   process with `PROCESS_DUP_HANDLE` and never adopts a number as a handle, so a broker cannot make it close a handle it
@@ -60,8 +63,9 @@ stay private.
 - Lifetime follows the private path: `VkContext::retire` waits for frames and uploads before a texture's last owner
   goes, then the client tells the broker.
 
-Linux (Unix socket, `SCM_RIGHTS`, opaque FDs) and macOS (MoltenVK has no matching route) are not implemented and
-keep private textures.
+macOS and Android keep private textures. Two simultaneous Linux Qeynos Hills viewers under validation
+shared 124 of 248 texture requests. The two 100-iteration proof consumers and two 140-frame viewers
+returned all 480 leases. Live sessions, crash recovery and performance under contention remain open.
 
 ### When something fails
 

@@ -1113,10 +1113,11 @@ The lists below name only what is still missing (checked against the registered 
   - Sustained play with zoning and more than two clients.
   - Whether static collision or geometry are worth sharing too.
 - [ ] **Shared GPU textures** (docs/graphics.md "Shared GPU textures", docs/research/shared-gpu-memory.md). Until these are done it stays a build-tree experiment with no client setting.
-  - A live Windows test of the failure paths, every client playing on with private textures: broker killed, a client killed while holding the lease, a lease not free in time, a hung frame.
+  - A live Windows and Linux test of the failure paths, every client playing on with private textures: broker killed, a client killed while holding the lease, a lease not free in time, a hung frame.
   - Frame-time measurements beside the memory ones.
   - Sustained play with zoning; Intel hardware.
-- [ ] Shared GPU textures on Linux (a Unix socket passing opaque FDs) and more than 16 clients (docs/research/shared-gpu-memory.md).
+- [x] Shared GPU textures on Linux with a Unix socket passing opaque file descriptors.
+- [ ] Shared GPU textures with more than 16 clients (docs/research/shared-gpu-memory.md).
 - [x] **Device loss recovery** (docs/research/device-loss.md). A lost GPU device (Windows TDR, Linux GPU recovery) rebuilds the renderer and loads the zone again while the game keeps running; `/debug_gpulost` simulates one.
   - A reset during a zone load stops further renderer construction. A second reset during recovery retries in safe mode. The stage guards and retry policy have CPU tests. Hardware acceptance of this path remains open.
 - [x] On a GPU that offers `VK_EXT_device_fault`, log its report on a real device loss (docs/research/device-loss.md).

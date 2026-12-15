@@ -204,7 +204,7 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 - **Failure paths** `player`
   - A client denied a lease skips the imported work and rebuilds privately from the original assets. A slow
     frame keeps its lease until GPU completion. A real device loss triggers renderer recovery.
-  - Verify on Windows with two or more active clients and Vulkan validation. End the broker, end a client
+  - Verify on Windows and Linux with two or more active clients and Vulkan validation. End the broker, end a client
     holding a lease, delay a lease beyond five seconds and stall a frame. Check the remaining clients, private
     reload, texture contents and lifetime during recovery. A peer disconnect during a stalled GPU submission
     still needs testing at the broker's idle limit.
