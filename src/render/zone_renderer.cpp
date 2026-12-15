@@ -1,10 +1,13 @@
 #include "render/zone_renderer.h"
 #include "render/zone_geometry.h"
+#include "render/zone_texture_stream.h"
 #include "render/zone_surface.h"
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <chrono>
+#include <future>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -32,6 +35,8 @@
 #include "assets/zone.h"
 #include "assets/zone_fires.h"
 #include "core/atomic_file.h"
+#include "core/env.h"
+#include "core/file_writer.h"
 #include "core/game_dir.h"
 #include "core/ini_file.h"
 #include "core/log.h"
@@ -404,6 +409,7 @@ struct ZoneRenderer::Prepared {
     struct Image {
         assets::Image image;
         TextureUse use = TextureUse::Data;
+        assets::PackMipSource source;
     };
     std::vector<Image> images; // by texture slot; slot 0 plain white
     std::size_t pack_map_lookups = 0;
@@ -413,6 +419,78 @@ struct ZoneRenderer::Prepared {
     HorizonLand horizon;                                      // the land round the zone
     std::shared_ptr<const HorizonBuild> horizon_build;        // ZoneRenderer::horizon_build_
 };
+
+struct ZoneRenderer::Streaming {
+    struct Entry {
+        std::uint32_t slot;
+        assets::PackMipSource source;
+        unsigned coarse;
+        unsigned fade; // minimum LOD in quarter levels on the full image
+        Texture detail;
+        std::array<bool, VkContext::kFramesInFlight> dirty{};
+    };
+    std::vector<Entry> entries;
+    std::vector<zone_stream::Demand> demand;
+    std::vector<std::size_t> order;
+    std::vector<std::size_t> by_slot;
+    std::array<VkSampler, zone_stream::kMaxDrop * zone_stream::kFadeSteps> samplers{};
+    std::future<std::optional<assets::Image>> read;
+    std::size_t pending = 0;
+    std::uint64_t resident = 0, budget = 0, limit = 0;
+    std::uint64_t next_plan = 0;
+    unsigned promoted = 0, evicted = 0;
+    bool busy = false;
+    std::array<bool, VkContext::kFramesInFlight> refresh{};
+};
+
+void ZoneRenderer::prepare_streaming(Prepared& p) {
+    // Externally shared images have broker-owned lifetimes and may already serve several clients.
+    if (!vk_.caps().bc_textures || vk_.gpu_shared_cache()) return;
+    std::uint64_t limit = std::numeric_limits<std::uint64_t>::max();
+    if (const char* value = core::env("TEXTURE_STREAM_MIB")) {
+        std::uint32_t mib = 0;
+        const auto end = value + std::strlen(value);
+        auto result = std::from_chars(value, end, mib);
+        if (result.ec == std::errc{} && result.ptr == end) limit = std::uint64_t{mib} << 20;
+    }
+    if (!limit || std::none_of(p.images.begin(), p.images.end(), [](const auto& i) { return !i.source.file.empty(); }))
+        return;
+
+    // A slot may serve several draws. One alpha test, animation, liquid or special shader pins it
+    // at full resolution (including the cached shadow passes that would otherwise need invalidation).
+    std::vector<bool> pinned(p.images.size());
+    for (const auto& d : p.draws) {
+        if (d.pass != Pass::Opaque || d.alpha_ref > 0.0f || d.opacity != 1.0f || d.frame_slots.size() != 1 ||
+            d.mode != kClassic || d.liquid != Liquid::None || d.flame) {
+            for (auto slot : d.frame_slots) pinned[slot] = true;
+            pinned[d.maps & 0xffffu] = pinned[d.maps >> 16] = pinned[d.height_slot] = true;
+        }
+        for (auto slot : d.extra_slots) pinned[slot] = true;
+    }
+    auto stream = std::make_unique<Streaming>();
+    stream->limit = limit;
+    stream->by_slot.resize(p.images.size(), SIZE_MAX);
+    std::uint64_t full = 0, tails = 0;
+    for (std::uint32_t slot = 1; slot < p.images.size(); ++slot) {
+        auto& i = p.images[slot];
+        if (pinned[slot] || i.source.file.empty() || std::max(i.image.width, i.image.height) > vk_.caps().max_image_2d)
+            continue;
+        const unsigned coarse = zone_stream::coarse_level(i.image);
+        if (!coarse) continue;
+        std::uint64_t bytes = 0;
+        for (const auto& level : i.image.mips) bytes += level.size();
+        stream->by_slot[slot] = stream->entries.size();
+        stream->order.push_back(stream->entries.size());
+        stream->entries.push_back({slot, std::move(i.source), coarse, coarse * zone_stream::kFadeSteps, {}});
+        stream->demand.push_back({bytes});
+        zone_stream::keep_tail(i.image, coarse);
+        full += bytes;
+        for (const auto& level : i.image.mips) tails += level.size();
+    }
+    if (stream->entries.empty()) return;
+    log::info("zone texture streaming: {} slots, {} bytes full, {} bytes initially", stream->entries.size(), full, tails);
+    streaming_ = std::move(stream);
+}
 
 void ZoneRenderer::PreparedDeleter::operator()(Prepared* p) const { delete p; }
 
@@ -477,6 +555,7 @@ std::size_t ZoneRenderer::prepared_bytes(const Prepared& p) {
 
 void ZoneRenderer::upload(Prepared& p) {
     UploadBatch upload(vk_);
+    prepare_streaming(p);
     textures_.reserve(p.images.size());
     // What the zone's textures and geometry cost, so a load that holds much more than this can be read (the
     // textures are held twice on the way up: decoded on the CPU, then in the staging buffers).
@@ -618,6 +697,7 @@ ZoneRenderer::~ZoneRenderer() {
         std::vector<VkDescriptorSetLayout> set_layouts;
         std::vector<Buffer> buffers;
         VkSampler sampler;
+        std::vector<VkSampler> mip_samplers;
         std::vector<Texture> textures;
     } o{{shadow_pipeline_, point_shadow_pipeline_, underwater_pipeline_, depth_pipeline_, opaque_equal_pipeline_},
         layout_,
@@ -625,7 +705,15 @@ ZoneRenderer::~ZoneRenderer() {
         {set_layout_},
         {},
         sampler_,
+        {},
         std::move(textures_)};
+    if (streaming_) {
+        o.mip_samplers.assign(streaming_->samplers.begin(), streaming_->samplers.end());
+        for (auto& entry : streaming_->entries)
+            if (entry.detail.image) o.textures.push_back(std::move(entry.detail));
+        log::debug("zone texture streaming: {} promotions, {} evictions, {} bytes detail",
+                   streaming_->promoted, streaming_->evicted, streaming_->resident);
+    }
     for (VkPipeline p : pipelines_) o.pipelines.push_back(p);
     for (const auto& b : scene_buffers_) o.buffers.push_back(b);
     for (const auto& b : light_grid_buffers_) o.buffers.push_back(b);
@@ -642,6 +730,8 @@ ZoneRenderer::~ZoneRenderer() {
             if (l) vkDestroyDescriptorSetLayout(d, l, nullptr);
         for (Buffer& b : o.buffers) b.destroy(allocator);
         if (o.sampler) vkDestroySampler(d, o.sampler, nullptr);
+        for (auto sampler : o.mip_samplers)
+            if (sampler) vkDestroySampler(d, sampler, nullptr);
         for (Texture& t : o.textures) t.destroy(d, allocator);
     });
 }
@@ -1735,9 +1825,11 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         assets::Image white;
         white.width = white.height = 1;
         white.mips.push_back(std::vector<std::byte>(4, std::byte{0xff}));
-        prep.images.push_back({std::move(white), TextureUse::Data});
+        prep.images.push_back({std::move(white), TextureUse::Data, {}});
     }
-    auto keep_image = [&](assets::Image image, TextureUse use) { prep.images.push_back({std::move(image), use}); };
+    auto keep_image = [&](assets::Image image, TextureUse use, assets::PackMipSource source = {}) {
+        prep.images.push_back({std::move(image), use, std::move(source)});
+    };
     std::unordered_map<std::string, std::uint32_t> slots; // name + masked, data and reads-alpha flags -> slot
     std::unordered_map<std::string, assets::TextureMapSource> map_sources;
     auto unavailable = [&](const std::string& name) {
@@ -1777,9 +1869,10 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         } else {
             auto data = zone.read_file(name);
             std::string error;
+            assets::PackMipSource mips;
             auto image = assets::decode_game_texture(
                 name, data, {.palette_index0_transparent = masked, .wld_bmp_rows = true, .reads_alpha = reads_alpha},
-                &error, zone.name, pack_maps ? &map_sources[name] : nullptr);
+                &error, zone.name, pack_maps ? &map_sources[name] : nullptr, &mips);
             if (image) {
                 // A single compressed normal needs expanding for the upload's linear UNORM blit.
                 if (wave && image->mips.size() == 1 && image->format != assets::PixelFormat::RGBA8)
@@ -1788,7 +1881,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                 slot = tile ? tile_slot(*image, use, next) : next;
                 if (slot == next) {
                     if (next < max_images) {
-                        keep_image(std::move(*image), use);
+                        keep_image(std::move(*image), use, std::move(mips));
                     } else {
                         unavailable(name);
                         slot = 0;
@@ -1817,10 +1910,11 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         // The diffuse upload read this file already. Generated impostors have no pack source.
         if (const auto source = map_sources.find(name); source != map_sources.end()) {
             ++prep.pack_map_lookups;
-            if (auto image = assets::decode_texture_map_from_source(name, source->second, map, true, zone.name)) {
+            assets::PackMipSource mips;
+            if (auto image = assets::decode_texture_map_from_source(name, source->second, map, true, zone.name, &mips)) {
                 if (prep.images.size() < max_images && prep.images.size() <= 0xffff) {
                     slot = static_cast<std::uint32_t>(prep.images.size());
-                    keep_image(std::move(*image), TextureUse::Data);
+                    keep_image(std::move(*image), TextureUse::Data, std::move(mips));
                 } else {
                     unavailable(name);
                 }
@@ -2218,11 +2312,122 @@ ZoneRenderOptions zone_render_options(const GameDir& game) {
     return o;
 }
 
-void ZoneRenderer::write_texture_set() {
+void ZoneRenderer::stream_textures(const FrameInfo& frame, glm::vec3 eye) {
+    if (!streaming_ || vk_.device_lost()) return;
+    auto& s = *streaming_;
+    if (vk_.frames_begun() >= s.next_plan) {
+        s.next_plan = vk_.frames_begun() + 12;
+        s.budget = 0;
+        std::uint64_t largest = 0;
+        for (const auto& heap : vk_.heap_use()) {
+            if (!heap.device_local || heap.budget <= largest) continue;
+            largest = heap.budget;
+            s.budget = std::min(s.limit, zone_stream::detail_budget(heap.budget, heap.usage, s.resident));
+        }
+        for (auto& demand : s.demand) demand.distance = std::numeric_limits<float>::max();
+        // A material can cover the whole zone. Measure its nearest chunk, not the union of their boxes.
+        for (const auto& d : draws_) {
+            if (d.distant || d.frame_slots.empty()) continue;
+            const std::size_t ids[] = {s.by_slot[d.frame_slots.front()], s.by_slot[d.maps & 0xffffu],
+                                       s.by_slot[d.maps >> 16], s.by_slot[d.height_slot]};
+            if (std::all_of(std::begin(ids), std::end(ids), [](auto i) { return i == SIZE_MAX; })) continue;
+            float distance = std::numeric_limits<float>::max();
+            for (std::size_t i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i) {
+                const auto& c = chunks_[i];
+                distance = std::min(distance, glm::distance(eye, glm::clamp(eye, c.box_min, c.box_max)));
+                if (distance == 0.0f) break;
+            }
+            for (auto i : ids)
+                if (i != SIZE_MAX) s.demand[i].distance = std::min(s.demand[i].distance, distance);
+        }
+        const float range = std::clamp(static_cast<float>(frame.extent.height) / 4.5f, 160.0f, 480.0f);
+        zone_stream::select(s.demand, s.order, s.budget, range);
+        s.busy = true;
+    }
+    // A loading screen can skip this zone for one slot. Refresh that slot on its next use even
+    // if the transition finished in another slot and the read queue has since gone idle.
+    if (!s.busy && !s.refresh[frame.frame_slot]) return;
+    s.busy = false;
+    // One job and at most one upload per frame. A read captures no renderer, Vulkan object or zone.
+    // The old zone can retire while the reader is still working.
+    if (s.read.valid() && s.read.wait_for(std::chrono::seconds(0)) == std::future_status::ready &&
+        vk_.upload_staging_in_flight() < VkContext::kMaxStagingInFlight / 2) {
+        auto& item = s.demand[s.pending];
+        auto& entry = s.entries[s.pending];
+        try {
+            auto image = s.read.get();
+            if (!image) {
+                item.failed = true;
+                log::warn("zone texture slot {} changed or unreadable, keeping its smaller mips", entry.slot);
+            } else if (item.wanted && s.resident + item.bytes <= s.budget) {
+                UploadBatch batch(vk_);
+                entry.detail = batch.texture(*image);
+                batch.submit();
+                vk_.check_device("zone texture promotion");
+                item.resident = true;
+                s.resident += item.bytes;
+                ++s.promoted;
+            }
+        } catch (const DeviceLost& e) {
+            vk_.note_device_lost(e.what());
+            return;
+        } catch (const std::exception& e) {
+            // A failed read or allocation must leave the resident tail usable.
+            entry.detail.destroy(vk_.device(), vk_.allocator());
+            item.failed = true;
+            log::warn("zone texture slot {} kept its smaller mips: {}", entry.slot, e.what());
+        }
+    }
+    for (auto i : s.order) {
+        auto& item = s.demand[i];
+        auto& entry = s.entries[i];
+        if (item.resident) {
+            const auto before = entry.fade;
+            if (item.wanted) {
+                if (entry.fade) --entry.fade;
+            } else if (++entry.fade >= entry.coarse * zone_stream::kFadeSteps) {
+                // The other frame slot can still reference this view. Its descriptor is refreshed
+                // after its own fence, before it can be bound again.
+                vk_.retire([old = std::move(entry.detail), d = vk_.device(), a = vk_.allocator()]() mutable {
+                    old.destroy(d, a);
+                });
+                item.resident = false;
+                s.resident -= item.bytes;
+                ++s.evicted;
+            }
+            if (before != entry.fade) {
+                entry.dirty.fill(true);
+                s.refresh.fill(true);
+                s.busy = true;
+            }
+        }
+        if (entry.dirty[frame.frame_slot]) {
+            const auto sampler = item.resident && entry.fade ? s.samplers[entry.fade - 1] : sampler_;
+            const auto view = item.resident ? entry.detail.view : textures_[entry.slot].view;
+            VkDescriptorImageInfo info{sampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            write.dstSet = texture_sets_[frame.frame_slot];
+            write.dstArrayElement = entry.slot;
+            write.descriptorCount = 1;
+            write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            write.pImageInfo = &info;
+            vkUpdateDescriptorSets(vk_.device(), 1, &write, 0, nullptr);
+            entry.dirty[frame.frame_slot] = false;
+        }
+        if (!s.read.valid() && item.wanted && !item.resident && !item.failed && s.resident + item.bytes <= s.budget) {
+            s.pending = i;
+            s.read = core::file_writer().read([source = entry.source] { return source.reload(); });
+        }
+    }
+    s.refresh[frame.frame_slot] = false;
+    s.busy |= s.read.valid();
+}
+
+void ZoneRenderer::write_texture_set(VkDescriptorSet set) {
     std::vector<VkDescriptorImageInfo> infos;
     for (const auto& t : textures_) infos.push_back({sampler_, t.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
     VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-    w.dstSet = set_;
+    w.dstSet = set;
     w.dstBinding = 0;
     w.descriptorCount = static_cast<std::uint32_t>(infos.size());
     w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -2244,6 +2449,13 @@ void ZoneRenderer::create_descriptors() {
     }
     check_created(vkCreateSampler(d, &si, nullptr, &sampler_), sampler_, "vkCreateSampler");
 
+    if (streaming_) {
+        for (unsigned i = 0; i < streaming_->samplers.size(); ++i) {
+            si.minLod = static_cast<float>(i + 1) / zone_stream::kFadeSteps;
+            auto& sampler = streaming_->samplers[i];
+            check_created(vkCreateSampler(d, &si, nullptr, &sampler), sampler, "zone mip sampler");
+        }
+    }
     auto count = static_cast<std::uint32_t>(textures_.size());
     VkDescriptorSetLayoutBinding binding{};
     binding.binding = 0;
@@ -2280,13 +2492,14 @@ void ZoneRenderer::create_descriptors() {
         scene_mapped_[i] = out.pMappedData;
     }
 
-    VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count},
+    const std::uint32_t copies = streaming_ ? VkContext::kFramesInFlight : 1;
+    VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * copies},
                                      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VkContext::kFramesInFlight},
                                      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 * VkContext::kFramesInFlight}};
     VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     // The texture set's flags; the scene sets (set 1) come from it too, as a plain layout may.
     pi.flags = vk_.texture_array_pool_flags();
-    pi.maxSets = 1 + VkContext::kFramesInFlight;
+    pi.maxSets = copies + VkContext::kFramesInFlight;
     pi.poolSizeCount = 3;
     pi.pPoolSizes = sizes;
     check_created(vkCreateDescriptorPool(d, &pi, nullptr, &pool_), pool_, "vkCreateDescriptorPool");
@@ -2300,9 +2513,11 @@ void ZoneRenderer::create_descriptors() {
     ai.descriptorPool = pool_;
     ai.descriptorSetCount = 1;
     ai.pSetLayouts = &set_layout_;
-    vk_check(vkAllocateDescriptorSets(d, &ai, &set_), "vkAllocateDescriptorSets");
-
-    write_texture_set();
+    for (std::uint32_t i = 0; i < copies; ++i) {
+        vk_check(vkAllocateDescriptorSets(d, &ai, &texture_sets_[i]), "vkAllocateDescriptorSets");
+        write_texture_set(texture_sets_[i]);
+    }
+    if (!streaming_) texture_sets_.fill(texture_sets_[0]);
 
     for (std::size_t i = 0; i < scene_sets_.size(); ++i) {
         VkDescriptorSetAllocateInfo sai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
@@ -2602,7 +2817,7 @@ std::uint64_t ZoneRenderer::begin_draw(const FrameInfo& frame, const glm::mat4& 
     }
     scene_.lighting.time.y = wind_time_before_;
     upload_scene(frame.frame_slot);
-    const VkDescriptorSet sets[] = {set_, scene_sets_[frame.frame_slot], vk_.shadow_set()};
+    const VkDescriptorSet sets[] = {texture_sets_[frame.frame_slot], scene_sets_[frame.frame_slot], vk_.shadow_set()};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, static_cast<std::uint32_t>(std::size(sets)),
                             sets, 0, nullptr);
     return time_ms;
@@ -2815,7 +3030,7 @@ void ZoneRenderer::draw_backdrop(const FrameInfo& frame, const glm::mat4& view_p
     scene_.view_proj = view_proj;
     upload_scene(frame.frame_slot);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, underwater_pipeline_);
-    VkDescriptorSet sets[3] = {set_, scene_sets_[frame.frame_slot], vk_.shadow_set()};
+    VkDescriptorSet sets[3] = {texture_sets_[frame.frame_slot], scene_sets_[frame.frame_slot], vk_.shadow_set()};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 3, sets, 0, nullptr);
     vkCmdDraw(cmd, 3, 1, 0, 0);
 }
@@ -2914,7 +3129,7 @@ void ZoneRenderer::draw_shadow(const FrameInfo& frame, std::uint32_t cascade) {
     upload_scene(frame.frame_slot);
     bind_geometry(cmd);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadow_pipeline_);
-    VkDescriptorSet sets[3] = {set_, scene_sets_[frame.frame_slot], vk_.shadow_set()};
+    VkDescriptorSet sets[3] = {texture_sets_[frame.frame_slot], scene_sets_[frame.frame_slot], vk_.shadow_set()};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 3, sets, 0, nullptr);
     // Only the chunks in the layer's view. A cascade's box (render/shadows.h) already reaches kShadowCasterReach
     // towards the light past its slice, for the casters out there, and the pipeline clips at its ends (no depth
@@ -3013,7 +3228,7 @@ void ZoneRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& li
     VkCommandBuffer cmd = frame.cmd;
     bind_geometry(cmd);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, point_shadow_pipeline_);
-    const VkDescriptorSet sets[] = {set_, scene_sets_[frame.frame_slot]};
+    const VkDescriptorSet sets[] = {texture_sets_[frame.frame_slot], scene_sets_[frame.frame_slot]};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
     PushConstants pc{};
     pc.tex2.w = face;

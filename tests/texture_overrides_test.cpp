@@ -18,6 +18,7 @@
 #include "core/png_write.h"
 #include "fuzz_support.h"
 #include "render/zone_renderer.h"
+#include "render/zone_texture_stream.h"
 #include "scratch_dir.h"
 
 using namespace hailstone;
@@ -121,16 +122,17 @@ void write(const std::filesystem::path& p, const std::vector<std::byte>& data) {
 
 const Px kRed{255, 0, 0, 255}, kBlue{0, 0, 255, 255}, kGreen{0, 255, 0, 255};
 
-// A built pack's file: a 4x4 BC4 DDS (ATI1) with its 2x2 and 1x1 mips, every texel `value`.
-std::vector<std::byte> bc4_dds(std::uint8_t value) {
+// A square BC4 DDS (ATI1) with its full chain, every texel `value`.
+std::vector<std::byte> bc4_dds(std::uint8_t value, unsigned levels = 3) {
+    const auto side = 1u << (levels - 1);
     ByteWriter w;
     for (char c : std::string_view("DDS ")) w.le(static_cast<std::uint8_t>(c));
     w.le<std::uint32_t>(124);
     w.le<std::uint32_t>(0x21007);
-    w.le<std::uint32_t>(4);
-    w.le<std::uint32_t>(4);
+    w.le<std::uint32_t>(side);
+    w.le<std::uint32_t>(side);
     w.zeros(8);
-    w.le<std::uint32_t>(3);
+    w.le<std::uint32_t>(levels);
     w.zeros(44);
     w.le<std::uint32_t>(32);
     w.le<std::uint32_t>(0x4);
@@ -138,10 +140,13 @@ std::vector<std::byte> bc4_dds(std::uint8_t value) {
     w.zeros(20);
     w.le<std::uint32_t>(0x1000);
     w.zeros(16);
-    for (int level = 0; level < 3; ++level) {
-        w.le(value);
-        w.le(value);
-        w.zeros(6);
+    for (unsigned level = 0; level < levels; ++level) {
+        const unsigned blocks = ((side >> level) + 3) / 4;
+        for (unsigned i = 0; i < blocks * blocks; ++i) {
+            w.le(value);
+            w.le(value);
+            w.zeros(6);
+        }
     }
     return w.take();
 }
@@ -685,4 +690,96 @@ TEST_CASE("texture overrides: the folder changes while other threads look textur
     o.set_folder({});
     CHECK(found > 0);
     CHECK(wrong == 0);
+}
+
+TEST_CASE("zone streaming: the tail and the reread keep the resolved colour variant and data map") {
+    test::ScratchDir dir("zone_stream");
+    auto& pack = texture_overrides();
+    struct Restore {
+        std::filesystem::path folder;
+        bool maps;
+        ~Restore() {
+            texture_overrides().set_folder(folder);
+            texture_overrides().set_material_maps(maps);
+        }
+    } restore{pack.folder(), pack.material_maps()};
+    write(dir.path() / "stone.dds", bc4_dds(10, 10));
+    write(dir.path() / "stone.k.dds", bc4_dds(30, 10));
+    write(dir.path() / "stone.r.dds", bc4_dds(60, 10));
+    pack.set_folder(dir.path());
+    pack.set_material_maps(true);
+    PackMipSource colour, rough;
+    TextureMapSource source;
+    auto full = decode_game_texture("stone.bmp", std::optional<std::vector<std::byte>>{},
+                                    {.wld_bmp_rows = true, .reads_alpha = true}, nullptr, {}, &source, &colour);
+    REQUIRE(full);
+    REQUIRE(colour.file == dir.path() / "stone.k.dds");
+    REQUIRE(red_of(*full, 0, 0) == 30);
+    auto map = decode_texture_map_from_source("stone.bmp", source, TextureMap::Roughness, true, {}, &rough);
+    REQUIRE(map);
+    pack.set_folder({});
+    const auto reread = colour.reload();
+    REQUIRE(reread);
+    CHECK(reread->mips == full->mips);
+    auto saved = rough.reload();
+    REQUIRE(saved);
+    CHECK(saved->mips == map->mips);
+    REQUIRE(render::zone_stream::coarse_level(*full) == 1);
+    render::zone_stream::keep_tail(*full, 1);
+    CHECK(full->width == 256);
+    CHECK(full->height == 256);
+    CHECK(full->mips.size() == 9);
+    CHECK(full->mips.front() == reread->mips[1]);
+    CHECK(full->mips.back() == reread->mips.back());
+    CHECK(render::zone_stream::coarse_level(*full) == 0);
+    write(rough.file, bc4_dds(61, 10));
+    CHECK_FALSE(rough.reload());
+    std::filesystem::remove(colour.file);
+    CHECK_FALSE(colour.reload());
+}
+
+TEST_CASE("zone streaming: keep supported pack tails and leave other uploads alone") {
+    using namespace render::zone_stream;
+    Image image;
+    image.width = 4096;
+    image.height = 4;
+    image.mips.resize(13);
+    CHECK(coarse_level(image) == 0);
+    image.format = PixelFormat::BC3;
+    CHECK(coarse_level(image) == 0);
+    image.format = PixelFormat::BC5;
+    CHECK(coarse_level(image) == 4);
+    image.width = 8192;
+    CHECK(coarse_level(image) == 0);
+    image.width = 1024;
+    image.format = PixelFormat::BC7;
+    REQUIRE(coarse_level(image) == 2);
+    keep_tail(image, 2);
+    CHECK(image.width == 256);
+    CHECK(image.height == 1);
+    image.width = 1024;
+    image.mips.resize(2);
+    CHECK(coarse_level(image) == 0);
+}
+
+TEST_CASE("zone streaming: memory pressure, camera movement and a failed reload preserve the budget") {
+    using namespace render::zone_stream;
+    CHECK(detail_budget(800, 100, 0) == 100);
+    CHECK(detail_budget(800, 750, 80) == 50);
+    CHECK(detail_budget(800, 820, 80) == 0);
+    CHECK(detail_budget(0, 0, 0) == 0);
+    std::array<Demand, 4> demand{{{80, 120, true}, {70, 105}, {20, 105}, {10, 10, false, false, true}}};
+    std::array<std::size_t, 4> order{3, 2, 1, 0};
+    select(demand, order, 100, 110);
+    CHECK(demand[0].wanted); // within the wider exit distance
+    CHECK_FALSE(demand[1].wanted);
+    CHECK(demand[2].wanted);
+    CHECK_FALSE(demand[3].wanted);
+    demand[0].distance = 140;
+    select(demand, order, 100, 110);
+    CHECK_FALSE(demand[0].wanted);
+    CHECK(demand[1].wanted);
+    CHECK(demand[2].wanted);
+    select(demand, order, 0, 110);
+    for (const auto& d : demand) CHECK_FALSE(d.wanted);
 }

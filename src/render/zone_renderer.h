@@ -285,6 +285,8 @@ public:
     void set_lighting(const SceneLighting& lighting);
     // Call before recording any world passes, including secondary buffers.
     void share_light_grid(FrameInfo& frame);
+    // On the frame thread after its slot is free, before any shadow or scene recording (including workers).
+    void stream_textures(const FrameInfo& frame, glm::vec3 eye);
     // Between frames, after a change to the game's named environmental fires.
     void refresh_light_grid(const assets::Zone& zone);
     // The smooth classic lighting (LightingMode::SmoothClassic, Hailstone's own): the classic region light per pixel
@@ -379,7 +381,8 @@ private:
 
     void upload(Prepared& prepared);
     void create_descriptors();
-    void write_texture_set();
+    void write_texture_set(VkDescriptorSet set);
+    void prepare_streaming(Prepared& prepared);
     void create_pipelines(const std::filesystem::path& shader_dir);
     void create_shadow_pipeline(const std::filesystem::path& shader_dir);
     void create_shadow_pipeline(const std::filesystem::path& shader_dir, bool point);
@@ -511,7 +514,9 @@ private:
     VkSampler sampler_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
-    VkDescriptorSet set_ = VK_NULL_HANDLE;
+    struct Streaming;
+    std::unique_ptr<Streaming> streaming_;
+    std::array<VkDescriptorSet, VkContext::kFramesInFlight> texture_sets_{};
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkPipeline pipelines_[3]{};
     // SceneOptions::depth_prepass: the depth-only pipeline, and the opaque colour pipeline that tests equal and writes

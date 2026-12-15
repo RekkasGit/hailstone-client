@@ -835,6 +835,7 @@ int ClientApp::run() {
                     scene_light.special_ambient *= static_cast<float>(ambient_light_) / 100.0f;
                 if (zone_renderer_) {
                     zone_renderer_->set_scene_light(scene_light);
+                    zone_renderer_->stream_textures(*f, camera_.position);
                     zone_renderer_->set_classic_smooth(lighting_mode_ == render::LightingMode::SmoothClassic);
                 }
                 // The zone objects that play their own animation, drawn where the zone's animation clock has them now.

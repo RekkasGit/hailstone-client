@@ -506,6 +506,7 @@ int run_model_viewer(const ModelViewerOptions& opts) {
 
         auto f = vk.begin_frame_commands();
         if (!f) continue;
+        if (zone_renderer) zone_renderer->stream_textures(*f, camera.position);
         int width = static_cast<int>(f->extent.width), height = static_cast<int>(f->extent.height);
         if (opts.modern) {
             // The models and the zone in the modern lighting, with the sun's shadows.

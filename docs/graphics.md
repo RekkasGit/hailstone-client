@@ -2627,6 +2627,32 @@ Any size works (the UVs are fractions of the texture).
 An upscale costs video memory by its area: 4x on each side is 16 times the texels, uncompressed. The zone renderer
 logs how many textures it replaced.
 
+### Adaptive texture streaming
+
+On a device with BC textures and no shared GPU texture broker, the zone renderer streams built packs for
+opaque scenery. The regular upload path stays in use for the game's own files, animated and cut-out
+textures, water, special effects, single-level overrides and characters. A slot used by both a cut-out
+and an opaque material stays full size.
+
+- **At zone load** the file is still read and decoded in full. Eligible BC7 colour, BC5 normal and BC4
+  roughness or height maps over 256 and up to 4096 texels on the longest side start with the mip chain
+  from 256 or smaller. This chain stays on the GPU. A missing or changed pack file leaves it usable.
+- **Every 12 frames** the nearest chunk using each image sets its priority. At 1080p the renderer requests
+  full detail within 240 world units and keeps it out to 300. The request distance scales with scene
+  height, clamped to 160–480 units. The horizon alone does not request full detail.
+- **Budget** for extra full chains is at most one eighth of the largest device-local heap's reported budget,
+  leaving 10% free for other work. VMA estimates usage when driver budgets are unavailable. Nearer images
+  win when space runs low. The estimate counts compressed payloads, excluding allocation padding and
+  images awaiting GPU retirement. Nearby textures cost the full chain plus their permanent small chain.
+- **Transitions** use one outstanding file-thread read per zone and at most one new upload per frame.
+  The reader checks the resolved file against the original fingerprint. A sampler changes the finest
+  available mip by a quarter level per frame. Each frame slot has its own descriptors, updated before
+  recording the shadows and scene. Old views retire through `VkContext`.
+- **Comparison** set `HAILSTONE_TEXTURE_STREAM_MIB=0` before launching to load everything at full size.
+  A positive whole number caps the extra detail in MiB. Unset uses the automatic budget. The viewer
+  logs the initial and full payload sizes. With `--verbose` it also logs promotions, evictions and
+  remaining detail bytes when the zone is released.
+
 ### Built packs (tools/texpack)
 
 `texpack` and `tools/texpack/upscale.py` build an HD pack of every texture in the player's own asset folder. The
