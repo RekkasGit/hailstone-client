@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- `/debug_model <code>` draws your own character as another model (`DAF`, `BAM`, any race's code) on your screen only, for trying an animation pack on another race; `/debug_model off` or a zone change puts your own back.
 - Animation packs: a classic model that borrows the wood elf's animations (the classic human, barbarian and Erudite, and many NPC models) no longer plays the pack's Luclin wood elf clips on its own skeleton, which broke its body. A pack's file now animates only a model whose every bone it names.
 - Animation packs: an idle fidget that a pack fills with the stand's own animation no longer restarts it; the character used to twitch every few seconds while standing or sitting still.
 - Animation packs: a manifest line may end with a comment (`-> game:L01   ## a note`); the comment was read as part of the clip's name, and the slot played nothing.

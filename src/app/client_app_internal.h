@@ -802,6 +802,27 @@ public:
                                           "starts.", *on ? "on" : "off",
                                           names.empty() ? "none set: display.animation_packs" : names));
         });
+        // /debug_model <code> | off: your own model swapped on this client alone (GameConnection::debug_model), to try
+        // an animation pack on another race without making a character of it.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_model", [this](std::string_view args) {
+            if (!conn_) return;
+            using M = net::GameConnection::DebugModel;
+            switch (conn_->debug_model(args)) {
+            case M::Changed: {
+                const auto& w = conn_->world();
+                const auto& sp = w.spawns.at(w.player_id);
+                const auto* rm = game::find_race_model(sp.race, sp.gender);
+                conn_->ui_message(std::format("[debug_model] You are drawn as {} (race {}, gender {}) on this client "
+                                              "only; /debug_model off or a zone change ends it.",
+                                              rm ? rm->code : std::string_view("?"), sp.race, sp.gender));
+                break;
+            }
+            case M::Restored: conn_->ui_message("[debug_model] Your own model again."); break;
+            case M::NotChanged: conn_->ui_message("[debug_model] Usage: /debug_model <model code, e.g. DAF> | off"); break;
+            case M::UnknownCode: conn_->ui_message("[debug_model] No model has that code (DAF, HIM, BAM, OGF ...)."); break;
+            case M::NoPlayer: conn_->ui_message("[debug_model] Not in a zone."); break;
+            }
+        });
         // /debug_gpulost: the GPU device taken as lost at the next frame (the device really idle first), so recovery
         // (recover_device, docs/research/device-loss.md) can be tried without a GPU reset. The player's alone.
         automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_gpulost", [this](std::string_view) {
