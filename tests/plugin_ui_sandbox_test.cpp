@@ -141,6 +141,31 @@ TEST_CASE("Plugin UI: a menu entry's command runs as its owner") {
     CHECK(plugin::caller_name().empty());
 }
 
+TEST_CASE("Plugin UI: observed menu entries survive reordering and expire on replacement and reload") {
+    SandboxUi s;
+    std::vector<std::string> sent;
+    s.host.submit_chat = [&](const std::string& line) { sent.push_back(line); };
+    s.host.plugin_caps = [](std::string_view) { return plugin::kCapAll; };
+    s.bridge.add_menu({"A", "First", "/first"});
+    s.bridge.add_menu({"B", "Second", "/second"});
+    s.add_folder("plugin:A");
+    s.frame();
+    const auto token = s.run("", "return hs.UI.plugins.Menu()[2].token");
+    REQUIRE_FALSE(token.empty());
+    const auto activate = "return hs.UI.plugins.MenuActivate(" + token + ")";
+    CHECK(s.run("plugin:A", activate) == "false");
+    s.bridge.remove("A");
+    CHECK(s.run("", activate) == "true");
+    s.bridge.add_menu({"B", "Second", "/changed"});
+    CHECK(s.run("", activate) == "false");
+    const auto next = s.run("", "return hs.UI.plugins.Menu()[1].token");
+    s.bridge.remove("B");
+    s.bridge.add_menu({"B", "Second", "/changed"});
+    CHECK(s.run("", "return hs.UI.plugins.MenuActivate(" + next + ")") == "false");
+    REQUIRE(sent.size() == 1);
+    CHECK(sent.front() == "/second");
+}
+
 // A plugin's code reaches only its own exported functions, options and menu entries; the pack reaches all of them.
 TEST_CASE("Plugin UI: a plugin cannot drive another's functions, options or menu entries") {
     SandboxUi s;
@@ -163,6 +188,11 @@ TEST_CASE("Plugin UI: a plugin cannot drive another's functions, options or menu
     s.frame();
 
     // The pack: everyone's.
+    CHECK(s.run("", "return hs.UI.plugins.HasFunction('B','f')") == "true");
+    CHECK(s.run("", "return hs.UI.plugins.HasFunction('B','unknown')") == "false");
+    CHECK(s.run("plugin:A", "return hs.UI.plugins.HasFunction('B','f')") == "false");
+    CHECK(s.run("plugin:A", "return hs.UI.plugins.HasFunction('A','f')") == "true");
+    CHECK(calls.empty());
     CHECK(s.run("", "PB = hs.Plugin('B') return PB.f() .. hs.Plugin('A').f()") == "BA");
     CHECK(s.run("", "hs.SetPluginOption('B', 'o', 4) return #hs.PluginOptions()") == "2");
     CHECK(b_value == 4);

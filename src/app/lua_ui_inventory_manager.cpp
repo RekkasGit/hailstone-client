@@ -178,6 +178,8 @@ void push_full_item(lua_State* L, const net::GameConnection& c, const net::Item&
     lua_setfield(L, -2, "stats");
 }
 
+// hs.AllItems() returns worn, carried and bank rows with item, place, where, slot, sub, optional bag and kept.
+// Bank rows from the last snapshot have stale=true. The array is empty outside a game.
 int AllItems(lua_State* L) {
     auto& h = host(L);
     lua_newtable(L);
@@ -241,6 +243,7 @@ int AllItems(lua_State* L) {
     return 1;
 }
 
+// hs.ItemsRevision() returns three revisions for inventory (including the bank view), Keep marks and Sell marks.
 int ItemsRevision(lua_State* L) {
     auto& h = host(L);
     // (the bank's view counts too: the copy as last seen is listed in the bank's place until the bank is known)
@@ -265,6 +268,7 @@ int BankSeen(lua_State* L) {
     return 2;
 }
 
+// hs.ItemStats() returns an array of {key, label} pairs in display order.
 int ItemStats(lua_State* L) {
     lua_createtable(L, static_cast<int>(std::size(kStats)), 0);
     lua_Integer n = 0;
@@ -351,6 +355,9 @@ std::string ask_bulk_destroy(UiHost& h, net::GameConnection& c, const std::vecto
     return {};
 }
 
+// hs.BulkItems(mode, places [, dryRun]) takes an array of hs.AllItems place strings and "sell", "destroy",
+// "tribute" or "withdraw". Returns the planned count, plus an error string on failure or nil, true when awaiting
+// confirmation. A dry run checks the plan without starting it.
 int BulkItems(lua_State* L) {
     auto& h = host(L);
     using M = net::GameConnection::ItemJobMode;
@@ -405,6 +412,7 @@ int BulkItems(lua_State* L) {
     return 2;
 }
 
+// hs.TakeItemSearch() consumes and returns the pending search text, or returns nothing if there is none.
 int TakeItemSearch(lua_State* L) {
     auto& h = host(L);
     if (!h.item_search) return 0;
@@ -413,6 +421,7 @@ int TakeItemSearch(lua_State* L) {
     return 1;
 }
 
+// hs.ItemKept(id) returns whether the item id is marked Keep.
 int ItemKept(lua_State* L) {
     auto& h = host(L);
     auto id = static_cast<std::uint32_t>(luaL_checkinteger(L, 1));
@@ -420,6 +429,7 @@ int ItemKept(lua_State* L) {
     return 1;
 }
 
+// hs.SetItemKept(id, name, on) sets or clears Keep. Setting Keep removes Sell. Returns nothing.
 int SetItemKept(lua_State* L) {
     auto& h = host(L);
     auto id = static_cast<std::uint32_t>(luaL_checkinteger(L, 1));
@@ -470,6 +480,7 @@ std::vector<std::pair<std::uint32_t, std::string>>& read_item_list(lua_State* L,
     return items;
 }
 
+// hs.SetItemsKept(items, on) sets or clears Keep for up to 4096 records with id and optional name. Returns nothing.
 int SetItemsKept(lua_State* L) {
     auto& h = host(L);
     auto& items = read_item_list(L, 1);

@@ -1429,6 +1429,7 @@ void emit_server_select(Out& o, const UiHost& h, const ui::ServerSelectView& v) 
     o.str("addonHint", v.addon_hint);
 }
 
+// view = hs.ServerSelect([into]) returns the server selection view or nil when unavailable.
 int ServerSelect(lua_State* L) {
     UiHost& h = host_of(L);
     if (!h.server_select || plugin_window()) {
@@ -1514,6 +1515,7 @@ void emit_char_select(Out& o, const UiHost& h, const ui::CharacterSelectView& v)
     o.close("characters");
 }
 
+// view = hs.CharacterSelect([into]) returns the character selection view or nil when unavailable.
 int CharacterSelect(lua_State* L) {
     UiHost& h = host_of(L);
     if (!h.char_select || plugin_window()) {
