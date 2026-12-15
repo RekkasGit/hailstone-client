@@ -460,9 +460,20 @@ For custom widget art:
 The API aliases the client's existing functions: arguments, returns, nil/false results, caching, list invalidation and
 action checks keep their meanings. Flat `hs.*` bindings stay for low-level integrations; packs use `hs.UI`.
 
-`eq`, the name up to 0.7, is a permanent alias of the same guarded `hs` view everywhere (built-in packs, add-on
-interfaces, plugin and script UI folders, the player's files). It grants no extra permissions, mutable host tables or
-callback identity; source-bound callbacks and saved functions keep their reload and owner checks. New code uses `hs`.
+**Breaking change for older UI files.** The client no longer defines the `eq` global. This reverses the
+earlier promise to keep that name. Update interface packs, plugin and script UI folders, and player
+overrides before switching clients. A file that indexes the missing global can fail to load or draw.
+
+| Former client call | Compatible replacement |
+| --- | --- |
+| `local API = eq.UI` | `local API = hs.UI` |
+| `eq.InGame()` | `hs.InGame()` or `hs.UI.session.InGame()` |
+| `eq.Plugin("example")` | `hs.Plugin("example")` or `hs.UI.plugins.Get("example")` |
+
+Check saved references such as `local client = eq` and lookups such as `_G["eq"]` too. Change only
+references to the client global. EQEmu server quest scripts still use their own `eq` API.
+The `hs` spelling works on clients that offered both names. The versioned `hs.UI` catalog, flat `hs`
+calls, permissions, callback ownership and reload rules are unchanged.
 
 Examples inside a window's draw callback:
 
