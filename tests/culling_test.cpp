@@ -7,6 +7,7 @@
 #include "render/camera.h"
 #include "render/cover_map.h"
 #include "render/culling.h"
+#include "render/zone_visibility.h"
 #include "render/shadows.h"
 
 #include "app/item_preview_view.h"
@@ -455,4 +456,14 @@ TEST_CASE("actor_phase_passes splits the actors' passes round the grass") {
     CHECK(actor_phase_passes(ActorPhase::Translucent).end == 3);
     CHECK(actor_phase_passes(ActorPhase::All).first == 0);
     CHECK(actor_phase_passes(ActorPhase::All).end == 3);
+}
+
+TEST_CASE("GPU visibility requires indirect draws, a bounded workload and all depth samples") {
+    DeviceCaps caps;
+    CHECK_FALSE(zone_visibility_supported(caps, VK_SAMPLE_COUNT_1_BIT, 64));
+    caps.indirect_count = 32;
+    CHECK(zone_visibility_supported(caps, VK_SAMPLE_COUNT_1_BIT, 64));
+    CHECK_FALSE(zone_visibility_supported(caps, VK_SAMPLE_COUNT_4_BIT, 64));
+    CHECK_FALSE(zone_visibility_supported(caps, VK_SAMPLE_COUNT_1_BIT, 0));
+    CHECK_FALSE(zone_visibility_supported(caps, VK_SAMPLE_COUNT_1_BIT, (1u << 20) + 1));
 }

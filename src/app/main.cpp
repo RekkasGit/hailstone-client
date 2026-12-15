@@ -1774,6 +1774,7 @@ int main(int argc, char** argv) {
                     vk.gpu_mark(*f, "sky");
                     zone_renderer->draw_depth(*f, vp, camera.position, draw_view, t);
                     vk.gpu_mark(*f, "zone depth prepass");
+                    zone_renderer->cull_opaque(*f);
                     zone_renderer->draw(*f, vp, camera.position, draw_view, t, render::ZonePhase::Opaque);
                     vk.gpu_mark(*f, "zone");
                     if (flora_renderer) flora_drawn = flora_renderer->draw(*f, vp, camera.position, t, frame_lighting, true);

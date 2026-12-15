@@ -7,6 +7,21 @@ This client keeps the game's assets and world data (zones, models, the day clock
 hints) and draws them with a modern renderer. The procedural sky's colour maps, the EQG material classes and the
 multi-pass light details are not planned unless a feature needs them. The classic path stays as the `classic` look.
 
+## Experimental rendering options
+
+### GPU visibility
+
+`HAILSTONE_GPU_CULL=1` moves opaque zone colour draw selection to compute. It needs modern lighting, the depth
+prepass, single-sample depth, multi-draw indirect and indirect first instances. Other configurations keep CPU draws.
+The prepass, transparent surfaces, water and shadows still use the CPU path.
+
+The prepass supplies this frame's depth, including cutouts. The two reductions store the minimum reverse depth in
+8 by 8 and 64 by 64 pixel tiles. A clear pixel prevents that tile from hiding geometry. Each chunk tests the view
+planes, its placement's distance band including the fade, and the tiles under its projected bounds. Near-plane
+intersections and very large rectangles skip occlusion. Invisible draws have zero instances. One indirect call
+can submit many chunks of one material, split at the device's limit. The CPU still binds each visible material.
+The triangle counter comes from the previous use of the same frame slot, so it lags a moving camera.
+
 ## Shared GPU textures (experimental, Windows)
 
 Clients on one machine can share the GPU memory of their immutable zone and actor textures instead of each uploading a

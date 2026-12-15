@@ -547,6 +547,7 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] Avoid reloading the diffuse file for each pack map. Distinguish missing, invalid and capacity-limited textures.
 - [ ] Compare the 21 recovered Dranik's Catacombs A banner placements and their lighting with a reference.
   - Open: heightmap lighting colour, glow maps in the classic look, planar reflections, TAA.
+- [x] Experimental GPU zone colour draws, hierarchical depth culling and distance bands on single-sample prepass depth.
 - [x] Seek directly to the small mip levels of streamed zone DDS packs and defer full reads until needed.
 - [x] Release streamed texture detail during zone preparation so CPU memory need only hold one full chain at a time for streamed images.
 - [x] Stream HD pack mip levels for opaque zone scenery within the GPU budget (docs/graphics.md "Adaptive texture streaming").

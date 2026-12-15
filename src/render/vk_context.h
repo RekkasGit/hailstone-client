@@ -43,6 +43,7 @@ class GpuSharedCache;
 
 // Optional device capabilities the renderers adapt to.
 struct DeviceCaps {
+    std::uint32_t indirect_count = 0; // multi-draw with nonzero firstInstance
     bool bc_textures = false;  // BC1-3 sampled images (absent on some arm64 GPUs)
     // R8G8B8A8_SRGB images can be blitted with linear filtering: UploadBatch::texture builds an opaque texture's mips
     // on the GPU in linear light only then (render::gpu_builds_mips), and on the CPU otherwise.
@@ -289,6 +290,11 @@ public:
     // Copies opaque depth for translucent effects, plus colour when visible water needs it, then resumes rendering.
     // At most once per frame, inside the scene.
     void begin_translucent(const FrameInfo& frame, bool copy_color = true);
+    // Read single-sample scene depth in a compute pass between dynamic renderings.
+    using DepthPass = std::function<void(VkDescriptorImageInfo)>;
+    bool after_zone_depth(const FrameInfo& frame, const DepthPass& pass) {
+        return copy_opaque_scene(frame, false, "zone visibility", false, pass);
+    }
     // Snapshot opaque-world depth for projectors before actors are drawn. The
     // later translucent split can refresh both opaque color and depth.
     bool begin_depth_projectors(const FrameInfo& frame);
@@ -626,7 +632,8 @@ private:
     // `last`: the scene's last rendering (begin_translucent's): its multisampled colour and depth are resolved and not
     // stored, nothing reading them after it.
     void begin_scene_rendering(VkCommandBuffer cmd, bool load, const glm::vec4& clear_color, bool last = false);
-    bool copy_opaque_scene(const FrameInfo& frame, bool copy_color, const char* timing_section, bool last);
+    bool copy_opaque_scene(const FrameInfo& frame, bool copy_color, const char* timing_section, bool last,
+                           const DepthPass& pass = {});
     bool scene_last_ = false; // the open scene rendering is the last (begin_scene_rendering's `last`)
     bool scene_secondary_ = false; // set_scene_secondary
 

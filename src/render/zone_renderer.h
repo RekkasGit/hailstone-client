@@ -225,6 +225,8 @@ public:
               const game::ViewDistance& view, double time_seconds, ZonePhase phase = ZonePhase::All);
     // The opaque and alpha-tested geometry into the scene's depth buffer, before draw's opaque phase
     // (SceneOptions::depth_prepass): the colour pass then tests equal and writes no depth.
+    bool gpu_visibility() const { return visibility_ != nullptr; }
+    void cull_opaque(const FrameInfo& frame);
     void draw_depth(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                     const game::ViewDistance& view, double time_seconds);
     // The opaque and alpha-tested geometry into shadow cascade `cascade`, between VkContext::begin_shadow_cascade and
@@ -530,6 +532,9 @@ private:
     // set_depth_prepass switches it from one frame to the next.
     bool depth_prepass_built_ = false;
     bool depth_prepass_on_ = false; // set_depth_prepass
+    std::unique_ptr<class ZoneVisibility> visibility_;
+    bool visibility_frame_reported_ = false;
+    std::uint64_t visibility_frame_ = 0;
     bool depth_drawn_ = false; // draw_depth wrote this frame's depth: the next opaque draw may test equal
     VkPipeline depth_pipeline_ = VK_NULL_HANDLE;
     VkPipeline opaque_equal_pipeline_ = VK_NULL_HANDLE;

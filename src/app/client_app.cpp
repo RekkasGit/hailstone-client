@@ -1250,6 +1250,10 @@ int ClientApp::run() {
                         zone_renderer_->draw_depth(fr, vp, camera_.position, lit, t);
                     });
                 scene_mark(*f, "zone depth prepass");
+                if (modern && vk_.scene_options().depth_prepass && zone_renderer_->gpu_visibility()) {
+                    rec.flush(*f);
+                    zone_renderer_->cull_opaque(*f);
+                }
                 rec.add(*f, zone_renderer_.get(), [&](const render::FrameInfo& fr) {
                     zone_renderer_->draw(fr, vp, camera_.position, lit, t, first);
                 });

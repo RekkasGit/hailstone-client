@@ -520,6 +520,7 @@ add_library(hailstone_engine STATIC
   src/render/gpu_timer.cpp
   src/render/zone_geometry.cpp
   src/render/zone_renderer.cpp
+  src/render/zone_visibility.cpp
   src/render/zone_fog.cpp
   src/render/sky_renderer.cpp
   src/render/cloud_renderer.cpp
@@ -1024,6 +1025,7 @@ hailstone_add_shaders(hailstone_shaders
   shaders/taa_resolve.frag
   shaders/fg_scatter.comp
   shaders/fg_fill.comp
+  shaders/zone_visibility.comp
   shaders/cloud_noise.comp
   shaders/clouds.comp
   shaders/fg_synth.frag

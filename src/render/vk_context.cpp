@@ -697,6 +697,8 @@ void VkContext::pick_physical_device() {
     VkPhysicalDeviceFeatures features;
     vkGetPhysicalDeviceFeatures(physical_, &features);
     // A forced fallback (fallbacks_) turns a capability off as a GPU without it reports it, before anything reads it.
+    if (features.multiDrawIndirect && features.drawIndirectFirstInstance)
+        caps_.indirect_count = props.limits.maxDrawIndirectCount;
     caps_.bc_textures = features.textureCompressionBC == VK_TRUE && !fallbacks_.no_bc;
     caps_.independent_blend = features.independentBlend == VK_TRUE && !fallbacks_.no_independent_blend;
     {
@@ -813,6 +815,7 @@ void VkContext::create_device() {
     f12.separateDepthStencilLayouts = VK_TRUE;
     VkPhysicalDeviceFeatures2& f2 = features.f2;
     f2.features.shaderSampledImageArrayDynamicIndexing = VK_TRUE; // texture_indexing.glsl
+    f2.features.multiDrawIndirect = f2.features.drawIndirectFirstInstance = caps_.indirect_count ? VK_TRUE : VK_FALSE;
     f2.features.textureCompressionBC = caps_.bc_textures ? VK_TRUE : VK_FALSE;
     f2.features.samplerAnisotropy = caps_.max_anisotropy > 0.0f ? VK_TRUE : VK_FALSE;
     f2.features.independentBlend = caps_.independent_blend ? VK_TRUE : VK_FALSE;
@@ -2617,7 +2620,8 @@ bool VkContext::begin_depth_projectors(const FrameInfo& frame) {
     return copy_opaque_scene(frame, false, "world before projectors", false);
 }
 
-bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const char* timing_section, bool last) {
+bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const char* timing_section, bool last,
+                                  const DepthPass& pass) {
     if (!scene_open_ || !frame.cmd) return false;
     // The last rendering's multisampled targets are not stored: nothing may split the scene after it.
     if (scene_last_) {
@@ -2645,6 +2649,15 @@ bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const
     };
     for (const Copy& c : copies) {
         if (!copy_color && c.aspect == VK_IMAGE_ASPECT_COLOR_BIT) continue;
+        if (pass) {
+            // Single-sample prepass depth can be read in place between dynamic renderings.
+            image_barrier(cmd, c.from, c.aspect, c.layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                          c.stages, c.access, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            pass({water_depth_sampler_, depth.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+            image_barrier(cmd, c.from, c.aspect, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, c.layout,
+                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, c.stages, c.access);
+            continue;
+        }
         image_barrier(cmd, c.from, c.aspect, c.layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, c.stages, c.access,
                       VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
         image_barrier(cmd, c.to, c.aspect, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -2686,7 +2699,7 @@ bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const
                       VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, depth_sync.attachment.stages,
                       depth_sync.attachment.access, depth_sync.attachment.stages, depth_sync.attachment.access);
     begin_scene_rendering(cmd, true, glm::vec4(0.0f), last);
-    opaque_depth_snapshot_ready_ = true;
+    if (!pass) opaque_depth_snapshot_ready_ = true;
     return true;
 }
 

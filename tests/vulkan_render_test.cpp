@@ -29,6 +29,7 @@
 #include "render/sky_renderer.h"
 #include "render/target_ring_renderer.h"
 #include "render/zone_renderer.h"
+#include "render/zone_visibility.h"
 #include "scratch_dir.h"
 #include "ui/imgui_layer.h"
 #include "ui/lua/lua_host.h"
@@ -646,6 +647,46 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
             CHECK_FALSE(objects->renderer()->any_in_reach(glm::vec3(0.0f), 5.0f));
             REQUIRE_FALSE(vk.device_lost());
         }
+    }
+    SUBCASE("GPU visibility rejects occluded, out-of-view, disabled and out-of-band chunks") {
+        options.msaa = 1;
+        options.modern_lighting = true;
+        vk.set_scene_options(options, shaders);
+        if (!render::zone_visibility_supported(vk.caps(), vk.scene_samples(), 5)) return;
+        std::array<render::VisibilityChunk, 5> chunks{};
+        for (auto& c : chunks) {
+            c.lo = {-0.1f, -0.1f, 0.7f, 0};
+            c.hi = {0.1f, 0.1f, 0.8f, 0};
+            c.draw = {3, 2, 0, 1};
+        }
+        chunks[1].lo.z = 0.1f;
+        chunks[1].hi.z = 0.2f;
+        chunks[2].lo.x = 2.0f;
+        chunks[2].hi.x = 3.0f;
+        chunks[3].origin.w = 1.0f;
+        chunks[4].hi.w = 3.0f;
+        chunks[4].origin.x = 4.0f;
+        render::ZoneVisibility visibility(vk);
+        visibility.create(chunks, shaders);
+        render::VisibilityCounts counts{};
+        for (unsigned i = 0; i <= render::VkContext::kFramesInFlight; ++i) {
+            REQUIRE(window.poll_events());
+            auto frame = vk.begin_frame_commands();
+            REQUIRE(frame);
+            vk.begin_scene(*frame, glm::vec4(0));
+            VkClearAttachment attachment{};
+            attachment.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+            attachment.clearValue.depthStencil.depth = 0.6f;
+            const VkClearRect rect{{{0, 0}, frame->extent}, 0, 1};
+            vkCmdClearAttachments(frame->cmd, 1, &attachment, 1, &rect);
+            REQUIRE(vk.after_zone_depth(*frame, [&](VkDescriptorImageInfo depth) {
+                counts = visibility.dispatch(*frame, depth, glm::mat4(1), glm::vec3(0), 1.0f, 1);
+            }));
+            REQUIRE(vk.end_frame(*frame).submitted);
+        }
+        CHECK(counts.visible == 1);
+        CHECK(counts.hidden == 1);
+        CHECK(counts.triangles == 2);
     }
     SUBCASE("Zone glass follows the camera across materials and repeated placements") {
         options.dither = false;

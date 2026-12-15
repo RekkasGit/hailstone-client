@@ -1,5 +1,6 @@
 #include "render/zone_renderer.h"
 #include "render/zone_geometry.h"
+#include "render/zone_visibility.h"
 #include "render/zone_texture_stream.h"
 #include "render/zone_surface.h"
 
@@ -649,6 +650,33 @@ ZoneRenderer::ZoneRenderer(VkContext& vk, PreparedPtr prepared, const std::files
     create_shadow_pipeline(shader_dir);
     create_underwater_pipeline(shader_dir);
     stats_.pipelines_ms = lap();
+    const char* gpu = core::env("GPU_CULL");
+    if (gpu && std::string_view(gpu) == "1" && depth_prepass_built_ &&
+        zone_visibility_supported(vk_.caps(), vk_.scene_samples(), stats_.chunks)) {
+        std::vector<VisibilityChunk> bounds(stats_.chunks);
+        for (const Draw& d : draws_) {
+            if (!in_depth_prepass(d)) continue;
+            const unsigned flags = ((d.distant || d.land_trees) ? 1u : 0u) | (d.flame ? 2u : 0u);
+            for (unsigned i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i) {
+                const auto& c = chunks_[i];
+                const auto origin = c.instance < instance_origins_.size() ? instance_origins_[c.instance]
+                                                                          : (c.box_min + c.box_max) * 0.5f;
+                bounds[i] = {{c.box_min, d.lod.near * (1.0f - 0.5f * kLodFade)},
+                             {c.box_max, d.lod.far * (1.0f + 0.5f * kLodFade)},
+                             {origin, static_cast<float>(flags)},
+                             {c.index_count, c.instance_count, c.first_index, c.instance}};
+            }
+        }
+        try {
+            visibility_ = std::make_unique<ZoneVisibility>(vk_);
+            visibility_->create(bounds, shader_dir);
+        } catch (const DeviceLost&) {
+            throw;
+        } catch (const std::exception& e) {
+            visibility_.reset();
+            log::warn("GPU visibility unavailable: {}", e.what());
+        }
+    }
 }
 
 ZoneRenderer::ZoneRenderer(VkContext& vk) : vk_(vk) {}
@@ -2921,6 +2949,13 @@ void ZoneRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, cons
     const auto seen = [&](const Chunk& c) { return box_in_frustum(frustum, Box{c.box_min, c.box_max}); };
     const auto ordinary_draw = [&](const Draw& d) {
         if ((d.distant || d.land_trees) && !show_distant_) return;
+        if (prepassed && visibility_ && visibility_frame_ == vk_.frames_begun() && in_depth_prepass(d)) {
+            if (d.chunk_count && box_in_frustum(frustum, {d.box_min, d.box_max})) {
+                bind(d);
+                drawn_.calls += visibility_->draw(frame, d.first_chunk, d.chunk_count);
+            }
+            return;
+        }
         draw_chunks(cmd, d, Counted::Scene, seen, [&] { bind(d); }, kSceneLod);
     };
 
@@ -2965,6 +3000,20 @@ void ZoneRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, cons
         ++drawn_.calls;
     }
     for (; it != order.end(); ++it) ordinary_draw(**it);
+}
+
+void ZoneRenderer::cull_opaque(const FrameInfo& frame) {
+    if (!visibility_ || !depth_drawn_ || vk_.scene_samples() != VK_SAMPLE_COUNT_1_BIT) return;
+    vk_.after_zone_depth(frame, [&](VkDescriptorImageInfo depth) {
+        const unsigned flags = (show_distant_ ? 0u : 1u) | (hide_flames_ ? 2u : 0u);
+        auto last = visibility_->dispatch(frame, depth, scene_.view_proj, lod_eye_, lod_scale_, flags);
+        drawn_.triangles += last.triangles;
+        if (last.visible && !visibility_frame_reported_) {
+            log::debug("GPU visibility: {} visible chunks, {} hidden by depth", last.visible, last.hidden);
+            visibility_frame_reported_ = true;
+        }
+        visibility_frame_ = vk_.frames_begun();
+    });
 }
 
 void ZoneRenderer::draw_depth(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
