@@ -1338,7 +1338,10 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 - **Borrowed tracks for a bone named with another model's code** `player` (South Karana's HLF: `HUFBI_L_TRACK`,
   `HUFL_POINT_TRACK`, `HLMHEAD_POINT_TRACK`).
   - Now: Hailstone replaces the bone name's first letters by position, as many as the model's code has, so HLF's left
-    arm takes ELF's `<clip>ELFBI_L_TRACK` and hangs as the right one does (docs/formats/characters.md).
+    arm takes ELF's `<clip>ELFBI_L_TRACK` and hangs as the right one does (docs/formats/characters.md). Her own
+    clips take such a bone's track only from her own WLD: with the Luclin models on, the Luclin human female's
+    `<clip>HUFL_POINT_TRACK` gave her one-frame P08, P04 and A and B takes of that bone alone, and she idled in a
+    T-pose.
   - Unknown: whether the original builds the borrowed name by position or by the model's code (which would leave that
     arm at its rest angle there too).
   - Settle: InitAnimationTracks @0x407800's track-name build, or watching a Halas citizen female idle in South Karana

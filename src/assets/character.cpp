@@ -1554,6 +1554,7 @@ CharacterModel CharacterLibrary::build_actor(const std::string& code, const wld:
     auto bone_suffix = [&](const std::string& bone) {
         return bone.size() > code.size() ? bone.substr(code.size()) : std::string();
     };
+    auto owner_code = [&](const std::string& bone) { return std::string_view(bone).substr(0, code.size()); };
     std::vector<std::string> donor_names(n);
     if (!m.animation_donor.empty())
         for (std::size_t i = 0; i < n; ++i)
@@ -1563,12 +1564,18 @@ CharacterModel CharacterLibrary::build_actor(const std::string& code, const wld:
     // "WOLHEAD_POINT_TRACK"): live's wol_v2_chr WOL has an L01 for them, which gave a zone's classic WOL (no L01)
     // a one-frame walk and froze it. A track in another WLD whose own <code>_ACTORDEF has different bones belongs
     // to that model, not this one; a WLD defining the same skeleton (a zone copy of a global model) still lends.
-    std::map<const wld::WldFile*, bool> rivals;
-    auto rival = [&](const TrackLoc* loc) {
+    // The model whose actor is looked for is the one the bone is named by (`owner`): HLF's HUFL_POINT_TRACK is the
+    // human female's name, and with the Luclin models on, the Luclin HUF's one-frame tracks for that point (P08, P04,
+    // every A and B take) gave HLF clips of its own with that bone alone, and a vendor idled in a T-pose. Such a
+    // track outside the model's own WLD is the other model's even where no actor says so (globalhuf_chr2's takes).
+    // Only a bone named by another model's code: IKM's TAIL_TRACK names no model, and stays IKM's own.
+    std::map<std::pair<const wld::WldFile*, std::string>, bool> rivals;
+    auto rival = [&](const TrackLoc* loc, std::string_view owner) {
         if (!loc || loc->wld == &w) return false;
-        auto [it, added] = rivals.try_emplace(loc->wld, false);
+        if (owner != code && game::find_model_code(owner)) return true;
+        auto [it, added] = rivals.try_emplace({loc->wld, std::string(owner)}, false);
         if (added)
-            if (auto a = actor_wlds().find({loc->wld, code})) {
+            if (auto a = actor_wlds().find({loc->wld, std::string(owner)})) {
                 const auto* other = actor_skeleton(*loc->wld, a->fragment()->as<wld::ActorDef>());
                 std::vector<std::string> names;
                 if (other)
@@ -1614,7 +1621,7 @@ CharacterModel CharacterLibrary::build_actor(const std::string& code, const wld:
     for (std::size_t i = 0; i < n; ++i) {
         if (const auto* codes = clips_by_bone().find(m.bone_names[i]))
             for (const auto& c : *codes)
-                if (!rival(track(c + m.bone_names[i]))) own_codes.insert(c);
+                if (!rival(track(c + m.bone_names[i]), owner_code(m.bone_names[i]))) own_codes.insert(c);
         if (donor_names[i].empty()) continue;
         if (const auto* codes = clips_by_bone().find(donor_names[i])) donor_codes.insert(codes->begin(), codes->end());
     }
@@ -1632,7 +1639,7 @@ CharacterModel CharacterLibrary::build_actor(const std::string& code, const wld:
         for (std::size_t i = 0; i < n; ++i) {
             const std::string& name = own ? m.bone_names[i] : donor_names[i];
             const TrackLoc* loc = name.empty() ? nullptr : track(clip_code + name);
-            if (own && rival(loc)) loc = nullptr;
+            if (own && rival(loc, owner_code(m.bone_names[i]))) loc = nullptr;
             const auto* def = loc ? loc->wld->get<wld::TrackDef>(loc->ref.track) : nullptr;
             if (!def || def->frames.empty()) {
                 a.tracks[i] = rest.tracks[i];
