@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <future>
 #include <mutex>
 #include <optional>
 #include <random>
@@ -540,6 +541,7 @@ private:
         std::uint32_t slot = 0;
         assets::CharacterLookups::Names lookups;
         bool capacity_blocked = false;
+        std::shared_ptr<const assets::PackMipSource> source{};
     };
     struct SpawnState {
         std::shared_ptr<const assets::CharacterModel> model;
@@ -582,6 +584,7 @@ private:
     // A texture read for the GPU: the image as it goes up as `use` (a colour texture's mips built already), or
     // nullopt with the reason; and the names reading it looked up in the library.
     struct ReadTexture {
+        std::shared_ptr<const assets::PackMipSource> source;
         std::optional<assets::Image> image;
         TextureUse use = TextureUse::Data;
         std::string error;
@@ -605,7 +608,7 @@ private:
     };
     static MeshPlan plan_mesh(const assets::CharacterMesh& mesh);
     // Reads a texture through the library's thread-safe calls (any thread).
-    static ReadTexture read_texture(const assets::CharacterLibrary& library, const TextureRef& ref);
+    static ReadTexture read_texture(const assets::CharacterLibrary& library, const TextureRef& ref, bool stream);
     // The other half, on the main thread: the mesh's buffers and new textures join `upload`.
     const GpuModel* install(const assets::CharacterMesh& mesh, MeshPlan& plan, UploadBatch& upload);
     // A texture's slot: the one it has, else one for the plan's image, else read here.
@@ -626,7 +629,7 @@ private:
     static Dressing dress_off_thread(const assets::CharacterLibrary& library,
                                      std::shared_ptr<const assets::CharacterModel> model,
                                      const game::Appearance& appearance, std::shared_ptr<TextureClaims> claims,
-                                     std::shared_ptr<const assets::CharacterMesh> cached);
+                                     std::shared_ptr<const assets::CharacterMesh> cached, bool stream);
     // A texture the plan needs that has no slot, is not in the plan and is pending with another job (TextureClaims):
     // installing now would decode it here, on the main thread.
     bool waits_for_claimed(const MeshPlan& plan) const;
@@ -763,6 +766,21 @@ private:
     float skipped_seconds_ = 0.0f;
     std::minstd_rand rng_{0x5eed};
 
+    struct Detail {
+        std::shared_ptr<const assets::PackMipSource> source;
+        Texture image{};
+        float distance = 0;
+        bool wanted = false, failed = false;
+    };
+    bool stream_actors_ = false;
+    glm::vec3 stream_eye_{};
+    std::unordered_map<std::uint32_t, Detail> detail_;
+    std::future<std::optional<assets::Image>> detail_read_;
+    std::shared_ptr<const assets::PackMipSource> pending_source_;
+    std::uint32_t pending_slot_ = 0;
+    std::uint64_t next_detail_plan_ = 0;
+    void stream_detail(std::span<const ActorDraw> actors, UploadBatch& upload);
+    void drop_detail(std::uint32_t slot, Detail& detail);
     std::vector<Texture> textures_; // a freed slot holds no image (drawn white) until it is used again
     std::vector<std::uint32_t> free_textures_;
     std::unordered_map<std::string, TextureSlot> texture_slots_;
@@ -785,7 +803,7 @@ private:
     // The bones drawn per motion_key, this frame's and the last frame's, and the frame's two halves of the buffer
     // built on the CPU before they are copied in (kept from frame to frame, so they are not reallocated).
     BoneHistory bone_history_;
-    std::vector<glm::mat4> staged_bones_, staged_bones_before_;
+    std::vector<glm::mat4> staged_bones_;
     // prepare's instances to pose, each with its slice of staged_bones_ (kept for its memory).
     std::vector<PoseJob> pose_jobs_;
     std::uint32_t player_id_ = 0, target_id_ = 0;

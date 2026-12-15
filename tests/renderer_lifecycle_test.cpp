@@ -25,6 +25,15 @@
 
 using namespace hailstone;
 
+TEST_CASE("Character detail keeps a wider exit band but always obeys the remaining heap budget") {
+    using namespace render;
+    CHECK(actor_detail_fits(actor_detail_priority(120.0f, false), 12, 12));
+    CHECK_FALSE(actor_detail_fits(actor_detail_priority(121.0f, false), 12, 12));
+    CHECK(actor_detail_fits(actor_detail_priority(150.0f, true), 12, 12));
+    CHECK_FALSE(actor_detail_fits(actor_detail_priority(151.0f, true), 12, 12));
+    CHECK_FALSE(actor_detail_fits(actor_detail_priority(1.0f, true), 12, 11));
+}
+
 TEST_CASE("Actor resources leave room for other pools and grow previews only on demand") {
     using namespace render;
     constexpr std::uint32_t budget = 500000;

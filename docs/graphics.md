@@ -22,6 +22,19 @@ intersections and very large rectangles skip occlusion. Invisible draws have zer
 can submit many chunks of one material, split at the device's limit. The CPU still binds each visible material.
 The triangle counter comes from the previous use of the same frame slot, so it lags a moving camera.
 
+### Character detail
+
+`HAILSTONE_ACTOR_STREAM=1` streams eligible opaque HD character colours on BC-capable devices using private textures.
+The small mip chain remains available while one full chain at a time is read on the file thread. Every 12 frames
+the nearest wearer determines priority. A texture can enter at 120 units and stay through 150, within 64 MiB
+and the available heap budget. A result for a recycled slot is ignored. Masked and layered textures, normal and
+roughness maps and previews keep their usual paths. The model viewer can exercise this with `--model HUM --luclin`.
+Without an eligible pack image there is nothing to stream.
+
+The animation workers reuse the preceding model-space pose for synchronized copies of the same mesh and clip.
+Layered actions, live bones and posed attachments retain independent poses. Each instance keeps its transform
+and motion history. Previous matrices go directly into the current frame slot's mapped motion buffer.
+
 ## Shared GPU textures (experimental, Windows)
 
 Clients on one machine can share the GPU memory of their immutable zone and actor textures instead of each uploading a

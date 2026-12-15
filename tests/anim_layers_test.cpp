@@ -1066,7 +1066,7 @@ TEST_CASE("Actor posing on the workers writes each instance's bones into its own
         jobs.clear();
         std::uint32_t used = 0;
         for (std::size_t i = 0; i < actors.size(); ++i) {
-            const assets::CharacterMesh* mesh = i == 8 ? &broken : i % 3 == 1 ? &skinned : &plain;
+            const assets::CharacterMesh* mesh = i == 8 ? &broken : (i == 1 || i == 2 || i == 7) ? &skinned : &plain;
             auto count = static_cast<std::uint32_t>(3 + mesh->skin_bindings.size());
             if (i == 4) ++count; // planned for more bones than it makes: not posed
             jobs.push_back({i, mesh, used, count, true});

@@ -17,6 +17,9 @@
 #include "assets/mesh_tangents.h"
 #include "assets/texture.h"
 #include "core/frame_sections.h"
+#include "core/file_writer.h"
+#include "core/env.h"
+#include "render/zone_texture_stream.h"
 #include "core/log.h"
 #include "core/worker_pool.h"
 #include "core/work_budget.h"
@@ -93,6 +96,9 @@ ActorRenderer::ActorRenderer(VkContext& vk, std::shared_ptr<const assets::Charac
                              const std::filesystem::path& shader_dir, std::unique_ptr<Kept> kept, bool scene)
     : ActorRenderer(vk, std::move(library), scene) {
     vk_.check_device("ActorRenderer construction");
+    const char* stream = core::env("ACTOR_STREAM");
+    stream_actors_ = scene_ && stream && std::string_view(stream) == "1" && vk_.caps().bc_textures &&
+                     !vk_.gpu_shared_cache();
     VkDevice d = vk_.device();
     // A texture pack gives a material up to three slots (its colour, normal and roughness maps), and a busy zone (the
     // bazaar) has well over a thousand character materials; the slots go to the shaders in 16 bits (0xffff: none).
@@ -172,6 +178,13 @@ ActorRenderer::~ActorRenderer() {
         if (pool) vkDestroyDescriptorPool(d, pool, nullptr);
     if (set_layout_) vkDestroyDescriptorSetLayout(d, set_layout_, nullptr);
     if (sampler_) vkDestroySampler(d, sampler_, nullptr);
+    if (!detail_.empty()) {
+        const auto full = std::count_if(detail_.begin(), detail_.end(), [](const auto& pair) {
+            return pair.second.image.image != VK_NULL_HANDLE;
+        });
+        log::debug("character texture streaming: {} of {} slots at full detail", full, detail_.size());
+    }
+    for (auto& kv : detail_) kv.second.image.destroy(d, vk_.allocator());
     for (auto& t : textures_) t.destroy(d, vk_.allocator());
     for (auto& [m, g] : models_) free_model(g);
     for (auto& b : bones_) b.destroy(vk_.allocator());
@@ -224,6 +237,8 @@ void for_each_slot(const Parts& parts, Fn&& fn) {
 std::unique_ptr<ActorRenderer::Kept> ActorRenderer::release_kept() {
     stop_dresser(); // before the next zone's library is made (CharacterArchiveCache::library_for_zone)
     vk_.wait_idle();
+    for (auto& kv : detail_) kv.second.image.destroy(vk_.device(), vk_.allocator());
+    detail_.clear();
     auto kept = std::make_unique<Kept>();
     kept->vk = &vk_;
     // Only what the libraries' shared cache holds can be handed out the same in another zone (a zone archive's model
@@ -333,6 +348,8 @@ void ActorRenderer::adopt(Kept& kept) {
         if (!textures_[i].image) free_textures_.push_back(i);
     }
     std::erase_if(texture_slots_, [&](const auto& kv) { return !slots.contains(kv.second.slot); });
+    for (const auto& [key, entry] : texture_slots_)
+        if (entry.source) detail_[entry.slot].source = entry.source;
     // Lowest first: the array's end stays free for the descriptor writes.
     std::sort(free_textures_.rbegin(), free_textures_.rend());
     stats_.models = models_.size();
@@ -412,6 +429,94 @@ void ActorRenderer::ensure_descriptors(std::size_t slot) {
     write_buffer(slot, 1, lighting_buffers_->buffer(slot));
 }
 
+void ActorRenderer::drop_detail(std::uint32_t slot, Detail& detail) {
+    if (!detail.image.image) return;
+    auto old = std::exchange(detail.image, Texture{});
+    vk_.retire([d = vk_.device(), a = vk_.allocator(), old]() mutable { old.destroy(d, a); });
+    for (auto& written : descriptor_textures_) written = std::min(written, slot);
+}
+
+void ActorRenderer::stream_detail(std::span<const ActorDraw> actors, UploadBatch& upload) {
+    // Shared appearances request the nearest wearer's detail. Keep the small texture
+    // in textures_ so a failed read or a newly distant crowd always has a valid view.
+    if (vk_.frames_begun() >= next_detail_plan_) {
+        next_detail_plan_ = vk_.frames_begun() + 12;
+        std::vector<std::uint32_t> order;
+        order.reserve(detail_.size());
+        std::uint64_t resident = 0;
+        for (auto& [slot, item] : detail_) {
+            item.distance = std::numeric_limits<float>::max();
+            if (item.image.image) resident += item.source->file_bytes;
+            order.push_back(slot);
+        }
+        for (std::size_t i = 0; i < actors.size(); ++i) {
+            const auto* g = prepared_[i].gpu;
+            if (!g) continue;
+            const float distance = glm::distance(stream_eye_, actors[i].position);
+            for_each_slot(g->parts, [&](std::uint32_t slot) {
+                if (auto it = detail_.find(slot); it != detail_.end())
+                    it->second.distance = std::min(it->second.distance, distance);
+            });
+        }
+        std::uint64_t budget = 0;
+        for (const auto& heap : vk_.heap_use())
+            if (heap.device_local)
+                budget = std::max(budget, zone_stream::detail_budget(heap.budget, heap.usage, resident));
+        budget = std::min<std::uint64_t>(budget, 64u << 20);
+        auto priority = [&](unsigned slot) {
+            const auto& item = detail_.at(slot);
+            return actor_detail_priority(item.distance, item.image.image != VK_NULL_HANDLE);
+        };
+        std::sort(order.begin(), order.end(), [&](auto a, auto b) {
+            return priority(a) == priority(b) ? a < b : priority(a) < priority(b);
+        });
+        for (auto slot : order) {
+            auto& item = detail_.at(slot);
+            item.wanted = !item.failed && actor_detail_fits(priority(slot), item.source->file_bytes, budget);
+            if (item.wanted) budget -= item.source->file_bytes;
+            else drop_detail(slot, item);
+        }
+    }
+    if (detail_read_.valid()) {
+        if (detail_read_.wait_for(std::chrono::seconds(0)) != std::future_status::ready ||
+            vk_.upload_staging_in_flight() >= VkContext::kMaxStagingInFlight / 2) return;
+        // A freed appearance slot may have been reassigned while the read was queued.
+        auto found = detail_.find(pending_slot_);
+        auto source = std::move(pending_source_);
+        std::optional<assets::Image> image;
+        try {
+            image = detail_read_.get();
+        } catch (const std::exception& e) {
+            log::warn("character texture read: {}", e.what());
+        }
+        if (found != detail_.end() && found->second.source == source && found->second.wanted) {
+            auto& item = found->second;
+            if (!image) {
+                item.failed = true;
+            } else {
+                try {
+                    item.image = upload.texture(*image);
+                    for (auto& written : descriptor_textures_) written = std::min(written, pending_slot_);
+                } catch (const DeviceLost&) {
+                    throw;
+                } catch (const std::exception& e) {
+                    item.failed = true;
+                    log::warn("character texture slot {} kept its smaller mips: {}", pending_slot_, e.what());
+                }
+            }
+        }
+    }
+    float nearest = std::numeric_limits<float>::max();
+    for (const auto& [slot, item] : detail_) {
+        if (!item.wanted || item.image.image || item.failed || item.distance >= nearest) continue;
+        nearest = item.distance;
+        pending_slot_ = slot;
+        pending_source_ = item.source;
+    }
+    if (pending_source_)
+        detail_read_ = core::file_writer().read([source = pending_source_] { return source->reload(); });
+}
+
 void ActorRenderer::rebuild_descriptors(std::uint32_t slot) {
     ensure_descriptors(slot);
     // Only the slot's own set: its last frame's fence has passed (VkContext::begin_frame), while the other slot's
@@ -420,9 +525,11 @@ void ActorRenderer::rebuild_descriptors(std::uint32_t slot) {
     auto& written = descriptor_textures_[slot];
     if (written == textures_.size()) return;
     std::vector<VkDescriptorImageInfo> infos;
-    for (std::size_t i = written; i < textures_.size(); ++i) // a freed slot: plain white
-        infos.push_back({sampler_, textures_[i].view ? textures_[i].view : textures_[0].view,
-                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+    for (std::uint32_t i = written; i < textures_.size(); ++i) {
+        auto view = textures_[i].view;
+        if (auto it = detail_.find(i); it != detail_.end() && it->second.image.view) view = it->second.image.view;
+        infos.push_back({sampler_, view ? view : textures_[0].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+    }
     VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     w.dstSet = sets_[slot];
     w.dstBinding = 2;
@@ -468,7 +575,7 @@ std::string ActorRenderer::TextureRef::key() const {
     return id;
 }
 
-ActorRenderer::ReadTexture ActorRenderer::read_texture(const assets::CharacterLibrary& library, const TextureRef& ref) {
+ActorRenderer::ReadTexture ActorRenderer::read_texture(const assets::CharacterLibrary& library, const TextureRef& ref, bool stream) {
     ReadTexture t;
     {
         assets::CharacterLookups rec; // what the image depends on, for the next zone (adopt)
@@ -476,6 +583,12 @@ ActorRenderer::ReadTexture ActorRenderer::read_texture(const assets::CharacterLi
         if (ref.environment) {
             if (auto data = library.read_file(ref.name, archive)) t.image = assets::decode_environment_as_octahedral(*data);
             if (!t.image) t.error = "missing or invalid environment map";
+        } else if (stream && !ref.map && ref.use == TextureUse::OpaqueColor && !ref.masked &&
+                   !ref.name.starts_with("layers:")) {
+            auto data = library.read_file(ref.name, archive);
+            assets::PackMipSource source;
+            t.image = assets::decode_game_texture(ref.name, data, {.wld_bmp_rows = true}, &t.error, {}, nullptr, &source);
+            if (source.drop) t.source = std::make_shared<assets::PackMipSource>(std::move(source));
         } else {
             t.image = ref.map ? library.texture_map(ref.name, *ref.map, archive)
                               : library.texture(ref.name, ref.masked, &t.error, archive);
@@ -511,7 +624,7 @@ std::uint32_t ActorRenderer::slot_for(const TextureRef& ref, MeshPlan& plan, Upl
     } else {
         // Read here: a default mesh, the model viewer's draws, or (after prepare_spawns waited its frames for it) a
         // texture another job claimed.
-        t = read_texture(*library_, ref);
+        t = read_texture(*library_, ref, stream_actors_);
     }
     if (claims_) claims_->installed(key); // has its slot from here on: no job reads it again
     std::uint32_t slot = 0;
@@ -532,7 +645,11 @@ std::uint32_t ActorRenderer::slot_for(const TextureRef& ref, MeshPlan& plan, Upl
             log::warn("character texture {}: {}", key, t.image ? "texture array full" : t.error);
         }
     }
-    texture_slots_.emplace(std::move(key), TextureSlot{slot, std::move(t.lookups), capacity_blocked});
+    if (slot && t.source) {
+        detail_[slot].source = t.source;
+        next_detail_plan_ = 0;
+    }
+    texture_slots_.emplace(std::move(key), TextureSlot{slot, std::move(t.lookups), capacity_blocked, std::move(t.source)});
     return slot;
 }
 
@@ -713,7 +830,7 @@ ActorRenderer::Dressing ActorRenderer::dress_off_thread(const assets::CharacterL
                                                         std::shared_ptr<const assets::CharacterModel> model,
                                                         const game::Appearance& appearance,
                                                         std::shared_ptr<TextureClaims> claims,
-                                                        std::shared_ptr<const assets::CharacterMesh> cached) {
+                                                        std::shared_ptr<const assets::CharacterMesh> cached, bool stream) {
     Dressing d;
     d.held = ClaimHold(std::move(claims));
     d.model = std::move(model);
@@ -731,7 +848,7 @@ ActorRenderer::Dressing ActorRenderer::dress_off_thread(const assets::CharacterL
     d.plan = plan_mesh(*d.mesh);
     auto read = [&](const TextureRef& ref) {
         std::string key = ref.key();
-        if (!d.plan->textures.contains(key) && d.held.claim(key)) d.plan->textures.emplace(key, read_texture(library, ref));
+        if (!d.plan->textures.contains(key) && d.held.claim(key)) d.plan->textures.emplace(key, read_texture(library, ref, stream));
     };
     for (const auto& pp : d.plan->parts) {
         for (const auto& frame : pp.frames) read(frame);
@@ -755,8 +872,8 @@ void ActorRenderer::request_dress(std::uint32_t id, const std::shared_ptr<const 
         dresser_ = std::make_unique<ActorDressQueue<Dressing>>(ready_);
     }
     // The job holds its own references (the library, the model, the claims), never the renderer.
-    dresser_->submit(id, model, appearance, [library = library_, model, appearance, claims = claims_, cached] {
-        return dress_off_thread(*library, model, appearance, claims, cached);
+    dresser_->submit(id, model, appearance, [library = library_, model, appearance, claims = claims_, cached, stream = stream_actors_] {
+        return dress_off_thread(*library, model, appearance, claims, cached, stream);
     }, priority);
 }
 
@@ -812,6 +929,10 @@ void ActorRenderer::evict_unused_textures(bool reclaim_first) {
         }
         for (std::uint32_t slot = 1; slot < textures_.size(); ++slot) {
             if (!textures_[slot].image || used.contains(slot)) continue;
+            if (auto at = detail_.find(slot); at != detail_.end()) {
+                drop_detail(slot, at->second);
+                detail_.erase(at);
+            }
             Texture old = std::exchange(textures_[slot], Texture{});
             // Each descriptor set is rewritten only after its frame fence. Older
             // frames keep the old image alive through this completion point, even
@@ -1235,21 +1356,34 @@ void ActorRenderer::pose_instances(std::span<const ActorDraw> actors, std::span<
     core::parallel_for(jobs.size(), kPoseGrain, [&](std::size_t begin, std::size_t end) {
         thread_local std::vector<assets::BonePose> local, previous;
         thread_local std::vector<glm::mat4> world;
+        const ActorDraw* cached = nullptr;
+        const assets::CharacterMesh* cached_mesh = nullptr;
         for (std::size_t j = begin; j < end; ++j) {
             PoseJob& job = jobs[j];
             job.posed = false;
             const ActorDraw& a = actors[job.actor];
-            pose_bones(a, local, previous, world);
-            a.model->skin(world);
             const glm::mat4 instance = instance_matrix(a);
-            // A held item's own moving parts on the scene clock, its billboards facing the camera.
-            assets::CharacterMesh::PoseClock clock;
-            clock.time_ms = a.global_ms;
-            clock.camera_view = a.camera_view ? &*a.camera_view : nullptr;
-            clock.instance = instance;
-            if (!job.mesh->append_skin_bones(world, job.mesh->posed.empty() ? nullptr : &clock) ||
-                world.size() != job.count || std::size_t{job.first} + job.count > bones.size())
-                continue;
+            // The worker's immediately preceding model-space skin is reusable for synchronised
+            // copies. Never share camera-driven bones, layered actions or moving equipment.
+            const bool simple = !a.upper_clip && !a.upper_previous_clip && !a.previous_clip &&
+                                a.model->live_bones.empty() && job.mesh->posed.empty();
+            if (!(simple && cached && cached_mesh == job.mesh && cached->model == a.model &&
+                  cached->clip == a.clip && cached->time == a.time && cached->loop == a.loop &&
+                  cached->global_ms == a.global_ms)) {
+                cached = nullptr;
+                pose_bones(a, local, previous, world);
+                a.model->skin(world);
+                assets::CharacterMesh::PoseClock clock;
+                clock.time_ms = a.global_ms;
+                clock.camera_view = a.camera_view ? &*a.camera_view : nullptr;
+                clock.instance = instance;
+                if (!job.mesh->append_skin_bones(world, job.mesh->posed.empty() ? nullptr : &clock)) continue;
+                if (simple) {
+                    cached = &a;
+                    cached_mesh = job.mesh;
+                }
+            }
+            if (world.size() != job.count || std::size_t{job.first} + job.count > bones.size()) continue;
             glm::mat4* out = bones.data() + job.first;
             for (std::size_t b = 0; b < world.size(); ++b) out[b] = instance * world[b];
             job.posed = true;
@@ -1447,6 +1581,7 @@ bool actor_needs_pose(const Frustum* view, const glm::vec3& center, float radius
 
 void ActorRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                          const game::ViewDistance& view, std::span<const ActorDraw> actors) {
+    stream_eye_ = camera_pos;
     prepare(frame, actors);
     record(frame, view_proj, camera_pos, view);
 }
@@ -1512,6 +1647,7 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
         }
     // One submission (and one fence wait) for all of the frame's new meshes and textures, done before any of this
     // frame's commands that draw them are submitted.
+    if (!detail_.empty()) stream_detail(actors, upload);
     auto u0 = std::chrono::steady_clock::now();
     upload.submit();
     stats_.upload_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - u0).count();
@@ -1520,7 +1656,6 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
     // The frame's bones are built on the CPU and copied into the mapped buffer at once: it is write-only memory to the
     // CPU, and reading it back (the last frame's bones for the motion) is slow.
     staged_bones_.clear();
-    staged_bones_before_.clear();
     // The temporal upscaler's motion: a new frame makes this frame's bones the last frame's.
     const bool motion = scene_ && vk_.scene_motion();
     if (motion)
@@ -1576,7 +1711,8 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
     });
     staged_bones_.resize(used);
     pose_instances(actors, pose_jobs_, staged_bones_);
-    if (motion) staged_bones_before_.resize(used);
+    if (used) ensure_bones(frame.frame_slot, used);
+    auto* bones = static_cast<glm::mat4*>(bones_mapped_[frame.frame_slot]);
     for (const PoseJob& job : pose_jobs_) {
         if (!job.posed) {
             prepared_[job.actor].gpu = nullptr;
@@ -1592,17 +1728,14 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
             const glm::mat4* now = staged_bones_.data() + job.first;
             const auto key = actors[job.actor].motion_key;
             const std::vector<glm::mat4>* before = key ? bone_history_.keep(key, now, job.count) : nullptr;
-            glm::mat4* out = staged_bones_before_.data() + job.first;
+            glm::mat4* out = bones + kMaxBones + job.first;
             if (before && before->size() == job.count) std::copy(before->begin(), before->end(), out);
             else std::copy(now, now + job.count, out);
         }
         ++stats_.instances;
     }
     if (used) {
-        ensure_bones(frame.frame_slot, used);
-        auto* bones = static_cast<glm::mat4*>(bones_mapped_[frame.frame_slot]);
         std::memcpy(bones, staged_bones_.data(), sizeof(glm::mat4) * used);
-        if (motion) std::memcpy(bones + kMaxBones, staged_bones_before_.data(), sizeof(glm::mat4) * used);
         vk_check(vmaFlushAllocation(vk_.allocator(), bones_[frame.frame_slot].allocation, 0, sizeof(glm::mat4) * used),
                  "flush actor bones");
         if (motion)
@@ -1979,6 +2112,7 @@ bool ActorRenderer::keep_hand_pose(const game::WorldState& world, const game::Sp
 void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_pos,
                                    const game::WorldState& world, std::uint32_t hide_id, float dt,
                                    const SpawnPreview* preview) {
+    stream_eye_ = camera_pos;
     drawn_.clear();
     last_draws_.clear();
     hand_pose_.reset();
