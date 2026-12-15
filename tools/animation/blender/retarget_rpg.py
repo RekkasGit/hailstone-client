@@ -50,7 +50,8 @@ FLAT_FROM_P01 = ["DAMBOFOOTL_TRACK", "DAMTOTOEL_TRACK", "DAMBOFOOTR_TRACK", "DAM
 # and under a held first joint they bent 77 degrees against it.
 HOLD_FROM_STAND = {"OGM": tuple(f"{b}{s}{k}" for b in ("FITHUMB", "FIFINGER") for s in "LR" for k in "12")}
 FOOT_HEADING_FROM = {"DAF": ("L", "R"), "ELF": ("L", "R"), "HIF": ("L", "R"), "HAF": ("L", "R"),
-                     "OGM": ("L", "R"), "TRF": ("L", "R")}
+                     "OGM": ("L", "R"), "TRF": ("L", "R"), "DWF": ("L", "R"),
+                     "DWM": ("R", "L"), "HOF": ("L", "R"), "GNF": ("L", "R"), "GNM": ("R", "L")}
 
 
 def _rot(m):

@@ -366,9 +366,9 @@ def build(names=None, copies=("ELM",), reimport=False, save=True):
 
 
 # Rigs whose two-handed clips take DAM's left-hand grip (eq_pose.grip_from): built as DAM is, their left hand closed
-# on air short of the hilt (the ogre female's shoulders are 1.64 apart, DAM's 1.15). The elves' builds match DAM's
-# and keep their own.
-GRIP_RIGS = ("OGF", "OGM", "TRF", "TRM")
+# on air short of the hilt (the ogre female's shoulders are 1.64 apart, DAM's 1.15), and the short races' arms
+# fall short of it. The elves' builds match DAM's and keep their own.
+GRIP_RIGS = ("OGF", "OGM", "TRF", "TRM", "DWF", "DWM", "HOF", "HOM", "GNF", "GNM")
 
 
 def two_handed(name):

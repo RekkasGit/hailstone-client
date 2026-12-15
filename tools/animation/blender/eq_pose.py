@@ -493,7 +493,8 @@ def grip_from(act_name, target, ref_act, ref="DAM", scene="DAM", near=0.8, far=1
 # (C05B). Turned 20 degrees about X, 6 and 0.08; clips where the hand stays clear are unchanged. The trolls' hands
 # came through less, and the same turn suits them best (over the combos, block and bash: the troll female 57
 # vertices where untilted was over 175, the male 23).
-SHIELD_TILT = {"OGM": ("X", 20.0), "TRF": ("X", 20.0), "TRM": ("X", 20.0)}
+SHIELD_TILT = {"OGM": ("X", 20.0), "TRF": ("X", 20.0), "TRM": ("X", 20.0),
+               **{c: ("X", 20.0) for c in ("DWF", "DWM", "HOF", "HOM", "GNF", "GNM")}}
 
 
 def tilt_point(act_name, target, point="SHIELD_POINT", axis="X", degrees=0.0):
@@ -831,18 +832,26 @@ def robe_roles(target, scene="DAM", middle=0.35):
 #   calf came out through the back panels' lower half (ROBEPOINT12, 15).
 # - flare 10 (the ogre male): his skirt is six stiff flaps on thick thighs; flared 10 degrees out, the legs' clipping
 #   through it in a walk, run, stand and two combos fell from 100 vertices to 4 (5 degrees: 37).
+# - flare, shin, own and middle (the halfling female): her outfit's skirt hangs from the robe chains over short legs
+#   that lunge far; following the knees further (own 1.7, middle 1.4, from 1.15 and 1.0), the legs through it in a
+#   2H lunge fell from 361 to 24 (own 2.0 worse again; a larger clear or shin made it worse); flare 15 then took
+#   four clips from 95 to 68 (20: the lunge rose to 120, a leg under the hem). A tuck (the hem brought back in) let
+#   more through at every size tried (5 degrees: 68 to 111), so no rig uses one. The dwarf and gnome females'
+#   outfits have no skirt on them (nothing skinned to a ROBEPOINT bone).
 # - back_trail 0 (the males): the pack's stances keep the knees bent forward of the game's stand, so a back panel
 #   taking half of that (`trail`) hung under the body, its hem at the hips or in front of them where the game's hangs
 #   0.4 to 0.6 behind, and the back was open in every clip.
 ROBE_TUNING = {"HIF": {"shin": 0.6},
                "DAM": {"back_trail": 0.0}, "ELM": {"back_trail": 0.0},
                "HIM": {"back_trail": 0.0}, "HAM": {"back_trail": 0.0},
-               "OGM": {"back_trail": 0.0, "hips_facing": True, "flare": 10.0}, "TRM": {"back_trail": 0.0}}
+               "OGM": {"back_trail": 0.0, "hips_facing": True, "flare": 10.0}, "TRM": {"back_trail": 0.0},
+               "DWM": {"back_trail": 0.0}, "HOM": {"back_trail": 0.0}, "GNM": {"back_trail": 0.0},
+               "HOF": {"flare": 15.0, "shin": 0.6, "own": 1.7, "middle": 1.4}}
 
 
-def robe_follow(act_name, target="DAM", scene="DAM", own=1.15, other=0.2, middle=1.0, trail=0.5, clear=0.4,
+def robe_follow(act_name, target="DAM", scene="DAM", own=None, other=0.2, middle=None, trail=0.5, clear=0.4,
                 limit=math.radians(100.0), hang=math.radians(45.0), centre=0.5,
-                lap=math.radians(10.0), shin=None, back_trail=None, flare=None):
+                lap=math.radians(10.0), shin=None, back_trail=None, flare=None, tuck=None):
     """The robe chains moved with the legs, as cloth hangs. The retarget has no source for the ROBEPOINT bones, so
     they hold the game stand's pose under the hips and the legs swing through the robe.
 
@@ -860,7 +869,9 @@ def robe_follow(act_name, target="DAM", scene="DAM", own=1.15, other=0.2, middle
     its keys. Overwrites the top and middle bones' rotations, so running it again gives the same clip. Returns the
     largest top turn, in degrees. `back_trail`: a back chain's share of a knee swinging forward instead of `trail`.
     Both default to the rig's ROBE_TUNING, else no shin and `trail`. `flare` (radians; ROBE_TUNING's in degrees):
-    every panel turned that far out from the body about its top, after it follows the knees. `shin` also turns the middle bone, before it hangs,
+    every panel turned that far out from the body about its top, after it follows the knees; `tuck` (radians;
+    ROBE_TUNING's in degrees) turns its middle bone back in by that much, so the flare is at the hips more than the
+    hem. `shin` also turns the middle bone, before it hangs,
     toward a point `clear` outside each ankle, as the top toward the knee and with the same weights (a long robe
     whose lower half the shins pass through). (The game's own robe keys are not a function of the legs: a fit of them on the
     thighs over all 203 DAF clips misses by as much as they move, so this follows the legs instead of copying.)"""
@@ -884,8 +895,11 @@ def robe_follow(act_name, target="DAM", scene="DAM", own=1.15, other=0.2, middle
 
     tuning = ROBE_TUNING.get(target, {})
     shin = tuning.get("shin", 0.0) if shin is None else shin
+    own = tuning.get("own", 1.15) if own is None else own
+    middle = tuning.get("middle", 1.0) if middle is None else middle
     back_trail = tuning.get("back_trail", trail) if back_trail is None else back_trail
     flare = math.radians(tuning.get("flare", 0.0)) if flare is None else flare
+    tuck = math.radians(tuning.get("tuck", 0.0)) if tuck is None else tuck
 
     def legs():  # hip, knee and ankle joints under PETUNIC (EQ bones' tails do not point along the limb)
         inv = tunic.matrix.inverted()
@@ -973,6 +987,12 @@ def robe_follow(act_name, target="DAM", scene="DAM", own=1.15, other=0.2, middle
                         R = Quaternion(ax.normalized(), flare).to_matrix().to_4x4()
                         top = Matrix.Translation(h) @ R @ Matrix.Translation(-h) @ top
                         m = top @ m_loc
+                        if tuck > 0.0:
+                            # tucked: the panel's lower half turned back in about the middle bone's head, so the
+                            # flare stands out at the hips and less at the hem
+                            mh = m.translation.copy()
+                            R = Quaternion(ax.normalized(), -tuck).to_matrix().to_4x4()
+                            m = Matrix.Translation(mh) @ R @ Matrix.Translation(-mh) @ m
                 if side == 0:
                     # a middle panel lies over the lap, no more than `lap` above level (in a cross-legged sit the
                     # knees are level with its top: following them it stood out across the lap; 15 degrees below

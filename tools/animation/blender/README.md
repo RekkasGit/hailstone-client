@@ -48,3 +48,15 @@ recipes. A rig whose build differs from DAM's gets a per-rig setting rather than
 - `FOOT_HEADING_FROM` (retarget_rpg.py): measure each new rig's stand feet; one turned well out is corrected.
 - A rebuild leaves no clip as the rig's active action (it would override show_chain's loop), but it does empty the
   loop's NLA strips for the rebuilt clips: show the chain again.
+
+## The short races
+
+The dwarves, halflings and gnomes (DWF, DWM, HOF, HOM, GNF, GNM) are built in `~/blender/short/short.blend`, DAM
+kept as the master, with the same recipes and these per-rig settings:
+
+- All six take DAM's two-handed grip (`GRIP_RIGS`) and the 20-degree shield tilt (`SHIELD_TILT`).
+- The stand turns one foot out on DWF, DWM, HOF, GNF and GNM (`FOOT_HEADING_FROM`); HOM's feet are as DAM's.
+- Before tuning a skirt, check what it is skinned to. The dwarf and gnome females' outfits have nothing on the
+  ROBEPOINT bones: their skirt is part of the body mesh, on the pelvis and chest bones, and the robe settings cannot
+  move it. The halfling female's hangs from the robe chains; `ROBE_TUNING` follows her knees further (`own`,
+  `middle`) and flares it 15 degrees.
