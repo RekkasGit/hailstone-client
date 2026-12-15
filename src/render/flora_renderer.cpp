@@ -163,7 +163,7 @@ FloraRenderer::FloraRenderer(VkContext& vk, const assets::Zone& zone, const std:
         assets::Image white;
         white.width = white.height = 1;
         white.mips.push_back(std::vector<std::byte>(4, std::byte{0xff}));
-        textures_.push_back(upload.texture(white));
+        textures_.push_back(upload.immutable_texture(white));
         // Each definition's texture, once per name.
         std::vector<std::pair<std::string, std::uint32_t>> loaded;
         for (const auto& def : zone_.flora.definitions) {
@@ -180,7 +180,7 @@ FloraRenderer::FloraRenderer(VkContext& vk, const assets::Zone& zone, const std:
                 if (data) bytes = std::span<const std::byte>(*data);
                 if (auto image = assets::decode_game_texture(def.texture, bytes, {.reads_alpha = true})) {
                     slot = static_cast<std::uint32_t>(textures_.size());
-                    textures_.push_back(upload.texture(*image, TextureUse::Color));
+                    textures_.push_back(upload.immutable_texture(*image, TextureUse::Color));
                 } else {
                     log::debug("flora texture {} not found", def.texture);
                     // Hailstone's zone flora leaves out a donor's plant without its picture (elddar.eqg's flowers

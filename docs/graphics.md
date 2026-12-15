@@ -37,8 +37,7 @@ and motion history. Previous matrices go directly into the current frame slot's 
 
 ## Shared GPU textures (experimental, Windows)
 
-Clients on one machine can share the GPU memory of their immutable zone and actor textures instead of each uploading a
-copy. Only texture payloads are shared: each client keeps its own Vulkan device, renderer, UI and window. Off unless a
+Clients on one machine can share immutable textures for zones, characters, objects, flora, sky, weather and particles. Only texture payloads are shared: each client keeps its own Vulkan device, renderer, UI and window. Off unless a
 separately started broker is configured; not in the release package. Design and limits:
 [Shared GPU memory](research/shared-gpu-memory.md).
 

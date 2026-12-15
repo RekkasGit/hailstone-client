@@ -39,9 +39,10 @@ Two designs follow:
 
 ## The experiment
 
-Shared: textures the zone and actor renderers upload through `UploadBatch::immutable_texture`, keyed by a versioned
-hash of payload and recipe (format, extent, mips, generated-mip policy). Everything else stays private: geometry,
-other renderers' textures, per-frame buffers, render targets, shadows, swapchains.
+The zone, actor, object, flora, sky, weather and particle renderers offer immutable textures through
+`UploadBatch::immutable_texture`. A versioned hash covers the payload and recipe (format, extent, mips and
+generated-mip policy). Geometry, mutable textures, per-frame buffers, render targets, shadows and swapchains
+stay private.
 
 - The broker uploads each texture once into a dedicated exportable allocation on its own device, finishes the mips
   and releases it to the external queue family before handing it out. Budget: at most 2 GiB, 2,048 textures,

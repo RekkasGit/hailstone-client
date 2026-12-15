@@ -206,7 +206,7 @@ ObjectRenderer::ObjectRenderer(VkContext& vk, const std::filesystem::path& shade
     white.width = white.height = 1;
     white.mips.push_back(std::vector<std::byte>(4, std::byte{0xff}));
     textures_.reserve(1);
-    textures_.push_back(upload.texture(white));
+    textures_.push_back(upload.immutable_texture(white));
     upload.submit();
     vk_.check_device("ObjectRenderer upload");
     for (std::uint32_t slot = 0; slot < VkContext::kFramesInFlight; ++slot) rebuild_descriptors(slot); // none in flight yet
@@ -606,7 +606,7 @@ void ObjectRenderer::upload_model(PendingModel& job) {
         if (textures_.size() >= max_textures_) return false;
         const auto slot = static_cast<std::uint32_t>(textures_.size());
         if (textures_.size() == textures_.capacity()) textures_.reserve(textures_.size() * 2);
-        textures_.push_back(upload.texture(image, use));
+        textures_.push_back(upload.immutable_texture(image, use));
         texture_slots_.at(key) = slot;
         if (upload.staging_bytes() >= 16u * 1024 * 1024) submit_models();
         return true;

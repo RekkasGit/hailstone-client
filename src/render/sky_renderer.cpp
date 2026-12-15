@@ -103,7 +103,7 @@ SkyRenderer::SkyRenderer(VkContext& vk, const assets::Sky& sky, const std::files
         assets::Image white;
         white.width = white.height = 1;
         white.mips.push_back(std::vector<std::byte>(4, std::byte{0xff}));
-        textures_.push_back(upload.texture(white));
+        textures_.push_back(upload.immutable_texture(white));
         // No volumetric clouds: nothing of their light, all of the sky behind (shaders/atmosphere.frag).
         assets::Image clear;
         clear.width = clear.height = 1;
@@ -126,7 +126,7 @@ SkyRenderer::SkyRenderer(VkContext& vk, const assets::Sky& sky, const std::files
                                             &error);
         if (image && textures_.size() < kMaxTextures) {
             slot = static_cast<std::uint32_t>(textures_.size());
-            textures_.push_back(upload.texture(*image, TextureUse::Color));
+            textures_.push_back(upload.immutable_texture(*image, TextureUse::Color));
         } else {
             log::warn("sky texture {}: {}", name, image ? "too many textures" : error);
         }
@@ -200,7 +200,7 @@ SkyRenderer::SkyRenderer(VkContext& vk, const assets::Sky& sky, const std::files
             if (auto data = game->read(file))
                 if (auto image = assets::decode_texture(*data); image && textures_.size() < kMaxTextures) {
                     slot = static_cast<std::uint32_t>(textures_.size());
-                    textures_.push_back(upload.texture(*image, TextureUse::Color));
+                    textures_.push_back(upload.immutable_texture(*image, TextureUse::Color));
                 }
             if (slot == 0) {
                 log::warn("sky cloud texture {} not loaded", file);
