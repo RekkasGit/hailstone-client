@@ -1,6 +1,7 @@
 // assets/png_read.h and assets/texture_overrides.h: replacement textures.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <string_view>
@@ -11,6 +12,7 @@
 
 #include <zlib.h>
 
+#include "assets/dds_mips.h"
 #include "assets/png_read.h"
 #include "assets/texture_overrides.h"
 #include "assets/zone.h"
@@ -751,56 +753,96 @@ TEST_CASE("zone streaming: the tail and the reread keep the resolved colour vari
     pack.set_material_maps(true);
     PackMipSource colour, rough;
     TextureMapSource source;
-    auto full = decode_game_texture("stone.bmp", std::optional<std::vector<std::byte>>{},
+    auto tail = decode_game_texture("stone.bmp", std::optional<std::vector<std::byte>>{},
                                     {.wld_bmp_rows = true, .reads_alpha = true}, nullptr, {}, &source, &colour);
-    REQUIRE(full);
+    REQUIRE(tail);
     REQUIRE(colour.file == dir.path() / "stone.k.dds");
-    REQUIRE(red_of(*full, 0, 0) == 30);
+    CHECK(colour.drop == 1);
+    CHECK(colour.header_bytes == 128);
+    CHECK(colour.offset == 128 + 128 * 128 * 8);
+    CHECK(tail->width == 256);
+    CHECK(tail->height == 256);
+    CHECK(tail->mips.size() == 9);
+    CHECK(red_of(*tail, 0, 0) == 30);
     auto map = decode_texture_map_from_source("stone.bmp", source, TextureMap::Roughness, true, {}, &rough);
     REQUIRE(map);
+    // A caller without a streaming source still gets the original full image.
+    auto ordinary = decode_texture_map_from_source("stone.bmp", source, TextureMap::Roughness, true);
+    REQUIRE(ordinary);
+    CHECK(ordinary->width == 512);
+    CHECK(ordinary->mips.size() == 10);
     pack.set_folder({});
     const auto reread = colour.reload();
     REQUIRE(reread);
-    CHECK(reread->mips == full->mips);
+    REQUIRE(reread->width == 512);
+    REQUIRE(reread->mips.size() == 10);
+    CHECK(std::equal(tail->mips.begin(), tail->mips.end(), reread->mips.begin() + 1, reread->mips.end()));
     auto saved = rough.reload();
     REQUIRE(saved);
-    CHECK(saved->mips == map->mips);
-    REQUIRE(render::zone_stream::coarse_level(*full) == 1);
-    render::zone_stream::keep_tail(*full, 1);
-    CHECK(full->width == 256);
-    CHECK(full->height == 256);
-    CHECK(full->mips.size() == 9);
-    CHECK(full->mips.front() == reread->mips[1]);
-    CHECK(full->mips.back() == reread->mips.back());
-    CHECK(render::zone_stream::coarse_level(*full) == 0);
+    REQUIRE(saved->mips.size() == 10);
+    CHECK(std::equal(map->mips.begin(), map->mips.end(), saved->mips.begin() + 1, saved->mips.end()));
+    CHECK(saved->mips == ordinary->mips);
+    auto changed = rough;
+    changed.modified += std::filesystem::file_time_type::duration{1};
+    CHECK_FALSE(changed.reload());
+    // Simulate a replacement with an unchanged timestamp and size.
     write(rough.file, bc4_dds(61, 10));
+    rough.modified = std::filesystem::last_write_time(rough.file);
     CHECK_FALSE(rough.reload());
+    auto updated = bc4_dds(30, 10);
+    updated[32] = std::byte{1}; // reserved header field, leaving the mip data unchanged
+    write(colour.file, updated);
+    colour.modified = std::filesystem::last_write_time(colour.file);
+    CHECK_FALSE(colour.reload());
     std::filesystem::remove(colour.file);
     CHECK_FALSE(colour.reload());
 }
 
-TEST_CASE("zone streaming: keep supported pack tails and leave other uploads alone") {
-    using namespace render::zone_stream;
-    Image image;
-    image.width = 4096;
-    image.height = 4;
-    image.mips.resize(13);
-    CHECK(coarse_level(image) == 0);
-    image.format = PixelFormat::BC3;
-    CHECK(coarse_level(image) == 0);
-    image.format = PixelFormat::BC5;
-    CHECK(coarse_level(image) == 4);
-    image.width = 8192;
-    CHECK(coarse_level(image) == 0);
-    image.width = 1024;
-    image.format = PixelFormat::BC7;
-    REQUIRE(coarse_level(image) == 2);
-    keep_tail(image, 2);
-    CHECK(image.width == 256);
-    CHECK(image.height == 1);
-    image.width = 1024;
-    image.mips.resize(2);
-    CHECK(coarse_level(image) == 0);
+TEST_CASE("zone streaming: DX10 ranges use whole blocks and refuse ambiguous or incomplete chains") {
+    auto header = [](unsigned format, unsigned width, unsigned levels, unsigned count = 1) {
+        ByteWriter w;
+        w.bytes(std::as_bytes(std::span("DDS ", 4)));
+        w.le<std::uint32_t>(124);
+        w.zeros(4);
+        w.le<std::uint32_t>(3);
+        w.le(width);
+        w.zeros(8);
+        w.le(levels);
+        w.zeros(44);
+        w.le<std::uint32_t>(32);
+        w.le<std::uint32_t>(0x4);
+        w.bytes(std::as_bytes(std::span("DX10", 4)));
+        w.zeros(40);
+        w.le(format);
+        w.le<std::uint32_t>(3);
+        w.zeros(4);
+        w.le(count);
+        w.zeros(4);
+        return w.take();
+    };
+    for (unsigned format : {83u, 98u, 99u}) {
+        const auto bytes = header(format, 4096, 6);
+        REQUIRE(bytes.size() == 148);
+        // 4096 x 3 through 128 x 1. Each mip occupies exactly one block row.
+        constexpr auto size = 148 + (1024 + 512 + 256 + 128 + 64 + 32) * 16;
+        auto plan = dds_mip_tail(bytes, size, 4096);
+        REQUIRE(plan);
+        CHECK(plan->format == (format == 83 ? PixelFormat::BC5 : PixelFormat::BC7));
+        CHECK(plan->width == 256);
+        CHECK(plan->height == 1);
+        CHECK(plan->levels == 2);
+        CHECK(plan->drop == 4);
+        CHECK(plan->offset == size - (64 + 32) * 16);
+        CHECK_FALSE(dds_mip_tail(bytes, size, 2048));
+        CHECK_FALSE(dds_mip_tail(bytes, size - 1, 4096));
+        CHECK_FALSE(dds_mip_tail(bytes, size + 1, 4096));
+        CHECK_FALSE(dds_mip_tail(header(format, 4096, 6, 2), size, 4096));
+        CHECK_FALSE(dds_mip_tail(header(format, 4096, 5), size - 32 * 16, 4096));
+        CHECK_FALSE(dds_mip_tail(header(format, 8192, 7), size + 2048 * 16, 8192));
+        CHECK_FALSE(dds_mip_tail(header(77, 4096, 6), size, 4096)); // BC3
+        for (std::size_t n = 0; n < bytes.size(); ++n)
+            CHECK_FALSE(dds_mip_tail(std::span(bytes).first(n), size, 4096));
+    }
 }
 
 TEST_CASE("zone streaming: memory pressure, camera movement and a failed reload preserve the budget") {

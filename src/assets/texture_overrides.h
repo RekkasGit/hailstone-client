@@ -101,7 +101,13 @@ std::optional<std::string> texture_pack_value(int choice, const std::vector<std:
 // or its archive, for a later read on the file thread.
 struct PackMipSource {
     std::filesystem::path file;
-    std::size_t fingerprint = 0;
+    // The caller supplies the device limit. A nonempty file on return means the image
+    // starts at level drop and reload() can request the complete chain.
+    std::uint32_t max_side = 4096;
+    unsigned drop = 0;
+    std::size_t file_bytes = 0, header_bytes = 0, offset = 0;
+    std::size_t header_hash = 0, tail_hash = 0;
+    std::filesystem::file_time_type modified{};
     std::optional<Image> reload() const;
 };
 

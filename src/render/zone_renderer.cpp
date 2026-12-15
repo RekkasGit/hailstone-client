@@ -26,6 +26,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "assets/dds_mips.h"
 #include "assets/eqg.h"
 #include "assets/ground_refine.h"
 #include "assets/mesh_tangents.h"
@@ -433,7 +434,7 @@ struct ZoneRenderer::Streaming {
     std::vector<zone_stream::Demand> demand;
     std::vector<std::size_t> order;
     std::vector<std::size_t> by_slot;
-    std::array<VkSampler, zone_stream::kMaxDrop * zone_stream::kFadeSteps> samplers{};
+    std::array<VkSampler, assets::kMaxPackDrop * zone_stream::kFadeSteps> samplers{};
     std::future<std::optional<assets::Image>> read;
     std::size_t pending = 0;
     std::uint64_t resident = 0, budget = 0, limit = 0;
@@ -1825,22 +1826,20 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             pinned.insert(e.coverage_map);
         }
     }
-    std::uint64_t full = 0, tails = 0;
+    std::uint64_t full = 0, tails = 0, skipped = 0;
     auto keep_image = [&](assets::Image image, TextureUse use, assets::PackMipSource source = {}) {
-        if (!source.file.empty() && std::max(image.width, image.height) <= limits.max_side) {
-            if (const unsigned coarse = zone_stream::coarse_level(image)) {
-                if (!prep.streaming) prep.streaming = std::make_unique<Streaming>();
-                auto& stream = *prep.streaming;
-                std::uint64_t bytes = 0;
-                for (const auto& level : image.mips) bytes += level.size();
-                const auto slot = static_cast<std::uint32_t>(prep.images.size());
-                stream.order.push_back(stream.entries.size());
-                stream.entries.push_back({slot, std::move(source), coarse, coarse * zone_stream::kFadeSteps, {}});
-                stream.demand.push_back({bytes});
-                zone_stream::keep_tail(image, coarse);
-                full += bytes;
-                for (const auto& level : image.mips) tails += level.size();
-            }
+        if (source.drop) {
+            if (!prep.streaming) prep.streaming = std::make_unique<Streaming>();
+            auto& stream = *prep.streaming;
+            const auto slot = static_cast<std::uint32_t>(prep.images.size());
+            const auto coarse = source.drop;
+            const auto bytes = source.file_bytes - source.header_bytes;
+            full += bytes;
+            tails += source.file_bytes - source.offset;
+            skipped += source.offset - assets::kMaxDdsHeader;
+            stream.order.push_back(stream.entries.size());
+            stream.entries.push_back({slot, std::move(source), coarse, coarse * zone_stream::kFadeSteps, {}});
+            stream.demand.push_back({bytes});
         }
         prep.images.push_back({std::move(image), use});
     };
@@ -1882,7 +1881,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         } else {
             auto data = zone.read_file(name);
             std::string error;
-            assets::PackMipSource mips;
+            assets::PackMipSource mips{{}, limits.max_side};
             auto image = assets::decode_game_texture(
                 name, data, {.palette_index0_transparent = masked, .wld_bmp_rows = true, .reads_alpha = reads_alpha},
                 &error, zone.name, pack_maps ? &map_sources[name] : nullptr,
@@ -1924,7 +1923,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         // The diffuse upload read this file already. Generated impostors have no pack source.
         if (const auto source = map_sources.find(name); source != map_sources.end()) {
             ++prep.pack_map_lookups;
-            assets::PackMipSource mips;
+            assets::PackMipSource mips{{}, limits.max_side};
             if (auto image = assets::decode_texture_map_from_source(
                     name, source->second, map, true, zone.name, limit && !pinned.contains(key) ? &mips : nullptr)) {
                 if (prep.images.size() < max_images && prep.images.size() <= 0xffff) {
@@ -2075,7 +2074,8 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         stream.limit = limit;
         stream.by_slot.resize(prep.images.size(), SIZE_MAX);
         for (auto i : stream.order) stream.by_slot[stream.entries[i].slot] = i;
-        log::info("zone texture streaming: {} slots, {} bytes full, {} bytes initially", stream.entries.size(), full, tails);
+        log::info("zone texture streaming: {} slots, {} bytes full, {} bytes initially, {} file bytes skipped",
+                  stream.entries.size(), full, tails, skipped);
     }
     by_material.clear(); // release the source index lists before allocating the fetch remap
     std::stable_sort(prep.draws.begin(), prep.draws.end(), [](const Draw& a, const Draw& b) { return a.pass < b.pass; });

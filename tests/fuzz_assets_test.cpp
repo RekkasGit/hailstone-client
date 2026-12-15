@@ -26,6 +26,7 @@
 #include "assets/regions.h"
 #include "assets/sound_files.h"
 #include "assets/spell_effects.h"
+#include "assets/dds_mips.h"
 #include "assets/texture.h"
 #include "assets/wld.h"
 #include "assets/wld_detail.h"
@@ -650,6 +651,7 @@ TEST_CASE("fuzz: textures (DDS, BMP, TGA, PNG)") {
             auto img = decode_texture(d, opt, &err);
             if (img) (void)to_rgba8(*img);
         }
+        (void)dds_mip_tail(d, d.size(), 4096);
         (void)describe_texture(d);
     });
     // A cube map made octahedral (DDSCAPS2 0xfe00: all six faces), the WLD detail palette map (an 8-bit BMP), and

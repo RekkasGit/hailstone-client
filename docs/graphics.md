@@ -2635,8 +2635,9 @@ textures, water, special effects, single-level overrides and characters. A slot 
 and an opaque material stays full size.
 
 - **At zone load** the renderer checks which materials share each texture variant before decoding.
-  It still reads and decodes each pack file in full, then releases the larger levels of eligible images
-  immediately. Only the mip chain from 256 texels or smaller stays in RAM until upload. This applies to
+  For eligible DDS files it reads a 148-byte prefix, checks the mip sizes against the length of the file
+  and seeks to the first level at most 256 texels across. Only that level and the smaller ones are
+  loaded for the initial upload. This applies to
   BC7 colour, BC5 normal and BC4 roughness or height maps over 256 and up to 4096 texels on the longest
   side. Generated terrain tiles keep their full images for comparison when sharing slots.
   The small chain stays on the GPU. A missing or changed pack file leaves it usable.
@@ -2648,12 +2649,15 @@ and an opaque material stays full size.
   win when space runs low. The estimate counts compressed payloads, excluding allocation padding and
   images awaiting GPU retirement. Nearby textures cost the full chain plus their permanent small chain.
 - **Transitions** use one outstanding file-thread read per zone and at most one new upload per frame.
-  The reader checks the resolved file against the original fingerprint. A sampler changes the finest
-  available mip by a quarter level per frame. Each frame slot has its own descriptors, updated before
+  When detail is needed the reader loads the complete chain from the original path. It checks the
+  file size, modification time and fingerprints of the header and small levels. An edit confined to
+  skipped blocks that preserves the timestamp and file size can go undetected. A sampler changes the
+  finest available mip by a quarter level per frame. Each frame slot has its own descriptors, updated before
   recording the shadows and scene. Old views retire through `VkContext`.
 - **Comparison** set `HAILSTONE_TEXTURE_STREAM_MIB=0` before launching to load everything at full size.
   A positive whole number caps the extra detail in MiB. Unset uses the automatic budget. The viewer
-  logs the initial and full payload sizes. With `--verbose` it also logs promotions, evictions and
+  logs the initial and full payload sizes and the number of bytes skipped by seeking. Filesystem
+  buffering and read-ahead can affect physical I/O. With `--verbose` it also logs promotions, evictions and
   remaining detail bytes when the zone is released.
 
 ### Built packs (tools/texpack)
