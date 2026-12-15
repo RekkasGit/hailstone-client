@@ -9,7 +9,7 @@ inside Blender (5.3), not as part of the build, and ship nothing: the model come
 |---|---|
 | `retarget_rpg.py` | `retarget(src_action, out_name, ...)`: one clip from the library's rig onto a target rig through a T-pose, grounded on the target's own body, held items following the library's weapon bones. |
 | `build_clips.py` | `build(names)` bakes recipes from `clips.json` on DAM and again on each rig of its skeleton family; `build_family(code, names, prefix)` bakes on one other rig. |
-| `eq_pose.py` | post-steps on a baked clip: the game's own arm pose, a held item turned, an arm mirrored, a turn taken out of the hips, an arm swing added in step with the legs (`step_swing`). |
+| `eq_pose.py` | post-steps on a baked clip: the game's own arm pose, a held item turned, an arm mirrored, a turn taken out of the hips, an arm swing added in step with the legs (`step_swing`), DAM's two-handed grip copied onto another body (`grip_from`), a held item tilted (`tilt_point`), and the robe following the legs (`robe_follow`). |
 | `show_clip.py` | `show(name)`, `show_chain(clips, blend=True)`: plays clips on the rigs beside their sources, labelled, with the game's cross-fades. |
 | `export_pack.py` | run headless on a copy of the `.blend`: writes one model's clips as `<MODEL>.glb` (the rig and its actions only, no mesh or game clip): `blender --background copy.blend --python export_pack.py -- CODE OUT_DIR clips.json`. |
 | `manifest_defaults.py` | gives every animation a manifest names a `[clip <name>]` section at its defaults (`speed = 1.0`, loop left to the slot), keeping existing ones: run it after adding clips to a manifest. |
@@ -31,3 +31,20 @@ inside Blender (5.3), not as part of the build, and ship nothing: the model come
 - The library has no robe, so every built clip ends with `robe_follow` (eq_pose.py): the six ROBEPOINT chains turn
   toward the knees. Held in the game's stand, a skirt or robe let the legs swing through it.
 - Clips grounded frame by frame (sits, deaths, jumps, ducks, turns) are baked per rig, never copied between rigs.
+
+## Rules learned building the ogres and trolls
+
+They are built in a `.blend` of their own (`~/blender/ogre/ogre.blend`, DAM kept as the master), with the same
+recipes. A rig whose build differs from DAM's gets a per-rig setting rather than a rule for every rig:
+
+- `GRIP_RIGS` (build_clips.py): two-handed clips copy DAM's left-hand grip, read from where the hands' bones are, not
+  their rest axes; the clavicle turns when a wide-shouldered arm cannot reach.
+- `HOLD_FROM_STAND` (retarget_rpg.py): bones kept in the rig's holding stand (P01B) instead of the library's, for a
+  hand whose bones rest so far from DAM's that the calibration rolls them (the ogre male's thumbs and fingers).
+- `SHIELD_TILT` (eq_pose.py): the shield turned away from a bulky hand.
+- `ROBE_FROM_STAND`, `ROBE_ROLE_FIX` and `ROBE_TUNING` (eq_pose.py): a robe's chains placed from the rig's own stand,
+  its forward taken from the hips where the stand faces off to one side, the back panels kept off forward knees,
+  and stiff panels flared out from thick legs.
+- `FOOT_HEADING_FROM` (retarget_rpg.py): measure each new rig's stand feet; one turned well out is corrected.
+- A rebuild leaves no clip as the rig's active action (it would override show_chain's loop), but it does empty the
+  loop's NLA strips for the rebuilt clips: show the chain again.

@@ -365,6 +365,17 @@ def build(names=None, copies=("ELM",), reimport=False, save=True):
     return out
 
 
+# Rigs whose two-handed clips take DAM's left-hand grip (eq_pose.grip_from): built as DAM is, their left hand closed
+# on air short of the hilt (the ogre female's shoulders are 1.64 apart, DAM's 1.15). The elves' builds match DAM's
+# and keep their own.
+GRIP_RIGS = ("OGF", "OGM", "TRF", "TRM")
+
+
+def two_handed(name):
+    """A clip holding one item in both hands: the two-handed sword's and the two-handed spear's."""
+    return "_2H_" in name or "_SP2_" in name
+
+
 def build_family(code, names=None, prefix=None, save=False):
     """The recipes baked straight onto another rig of DAM's family (`code`: ELM), named `<prefix>_<clip>` (prefix
     defaults to the code). The per-clip rules go by the plain clip name. The rig's game-clip NLA tracks keep their
@@ -374,6 +385,8 @@ def build_family(code, names=None, prefix=None, save=False):
     names = list(recipes) if names is None else names
     O = bpy.data.objects[code]
     mutes = [(t, t.mute) for t in O.animation_data.nla_tracks] if O.animation_data else []
+    # the active action put back too: a baked clip left active overrides the rig's NLA (show_chain's loop)
+    active = O.animation_data.action if O.animation_data else None
     out = {}
     try:
         for n in names:
@@ -396,11 +409,17 @@ def build_family(code, names=None, prefix=None, save=False):
                 info = retarget(r["src_action"], o, target=code, rules_name=n, **opts)
             if "pose" in r and "from" not in r:
                 _lay_items(o, r["pose"], code)
+            if code in SHIELD_TILT:
+                tilt_point(o, code, "SHIELD_POINT", *SHIELD_TILT[code])
+            if code in GRIP_RIGS and two_handed(n) and n in bpy.data.actions:
+                grip_from(o, code, n)  # DAM's left hand on the hilt, reached on this body
             robe_follow(o, target=code)
             out[n] = {"keys": info["keys"], "ground_lift": info["ground_lift"]}
     finally:
         for t, m in mutes:
             t.mute = m
+        if O.animation_data:
+            O.animation_data.action = active
     if save:
         bpy.ops.wm.save_mainfile()
     return out

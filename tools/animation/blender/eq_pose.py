@@ -350,6 +350,173 @@ def narrow_stance(act_name, keep=0.6, target="DAM", scene="DAM", ahead=False):
     return round(worst, 2)
 
 
+def grip_from(act_name, target, ref_act, ref="DAM", scene="DAM", near=0.8, far=1.1, reach=0.95,
+              clav_max=math.radians(30.0)):
+    """A two-handed grip copied from `ref`'s clip: at every key, where `ref`'s left wrist is near its sword point
+    (R_POINT, the right hand's item), `target`'s left wrist is moved to the same place on its own right hand, and its
+    hand turned as `ref`'s is to its right hand (hand_frame: read from the bones' places, not their rest axes). The upper arm and forearm reach it by bending in the plane they already bend in
+    (as narrow_stance's legs). Fully where `ref`'s wrist is within `near` of R_POINT, not at all
+    past `far`, blended between, so a free left hand keeps the clip's own swing.
+    Why: the arms copy the library rig's rotations, and the left hand lands on the hilt only on a body of DAM's
+    build. The ogre female's shoulders are 1.64 apart (DAM's 1.15) and her forearm longer: her left hand closed on
+    air in front of and below the grip; with the arm alone her elbow locked straight short of it, so the clavicle
+    turns too (no more than `clav_max`) until the arm needs only `reach` of its length. Returns the largest distance a
+    wrist was moved and the largest clavicle turn, in degrees."""
+    from mathutils import Matrix
+    A = bpy.data.actions
+    sc = bpy.data.scenes[scene]
+    O, R = bpy.data.objects[target], bpy.data.objects[ref]
+    act, ract = A[act_name], A[ref_act]
+    arm = [f"{target}{n}L_TRACK" for n in ("BICLAV", "BIBICEP", "FOFOREARM", "FIHAND")]
+    keep_state = []
+    for o, a in ((O, act), (R, ract)):
+        ad = o.animation_data
+        keep_state.append((ad, ad.action, ad.action_slot if ad.action else None, ad.use_nla))
+        ad.use_nla = False
+        ad.action = a
+        ad.action_slot = a.slots[0]
+    frame0 = sc.frame_current
+    B = O.data.bones
+
+    def hand_frame(pbs, code, side, xf=None):
+        """A hand as the body has it, whatever its bone's rest axes: the wrist, and the axes wrist-to-fingers, the
+        thumb's side and their cross. (The ogre male's arm bones rest 89 degrees from DAM's, and a turn copied
+        through the rest axes put his left thumb on the back of the hand.)"""
+        pts = [pbs[f"{code}{n}{side}{k}_TRACK"].head for n, k in (("FIHAND", ""), ("FIFINGER", "1"), ("FITHUMB", "1"))]
+        if xf is not None:
+            pts = [xf @ p for p in pts]
+        h, fi, th = pts
+        a = (fi - h).normalized()
+        t = th - h
+        t = (t - a * t.dot(a)).normalized()
+        return h, Matrix((a, t, a.cross(t))).transposed()
+    cv = _curves(act)
+    keys = sorted({kp.co[0] for (dp, i), fc in cv.items() if any(f'"{n}"' in dp for n in arm) for kp in fc.keyframe_points})
+
+    def basis(bone, Pm, M):  # a pose matrix (armature space) as the bone's own transform under parent pose Pm
+        b = B[bone]
+        return (b.parent.matrix_local.inverted() @ b.matrix_local).inverted() @ Pm.inverted() @ M
+
+    def swing(frm, to):
+        return frm.normalized().rotation_difference(to.normalized()).to_matrix().to_4x4()
+
+    def about(p, Rm):
+        return Matrix.Translation(p) @ Rm @ Matrix.Translation(-p)
+
+    new = {n: [] for n in arm}
+    worst = clav = 0.0
+    to_o = O.matrix_world.inverted() @ R.matrix_world  # ref's armature space into target's
+    try:
+        for f in keys:
+            sc.frame_set(int(f), subframe=f - int(f))
+            pr, po = R.pose.bones, O.pose.bones
+            Rr, Hr = to_o @ pr[f"{ref}R_POINT_TRACK"].matrix, to_o @ pr[f"{ref}FIHANDL_TRACK"].matrix
+            Ro = po[f"{target}R_POINT_TRACK"].matrix
+            Cl, Bi, Fo, Hd = (po[n].matrix.copy() for n in arm)
+            d_ref = (Hr.translation - Rr.translation).length
+            w = min(max((far - d_ref) / (far - near), 0.0), 1.0)
+            if w > 0.0:
+                # ref's left hand as it sits on its right (the hand holding the item), onto target's right hand
+                hr_r, Fr_r = hand_frame(pr, ref, "R", to_o)
+                hl_r, Fl_r = hand_frame(pr, ref, "L", to_o)
+                hr_o, Fr_o = hand_frame(po, target, "R")
+                _, Fl_o = hand_frame(po, target, "L")
+                T = hr_o + Fr_o @ (Fr_r.transposed() @ (hl_r - hr_r))
+                F_t = Fr_o @ (Fr_r.transposed() @ Fl_r)
+                Hd0 = Hd.copy()
+                T = Hd.translation.lerp(T, w)
+                worst = max(worst, (T - Hd.translation).length)
+                l1, l2 = (Fo.translation - Bi.translation).length, (Hd.translation - Fo.translation).length
+                # Out of reach (a wide-shouldered body's left shoulder is far from a grip on its right): the clavicle
+                # brings the shoulder forward and in, a few degrees at a time, until the arm is at `reach` of its
+                # length, and no more than `clav_max`.
+                C = Cl.translation
+                turned = 0.0
+                while (T - Bi.translation).length > reach * (l1 + l2) and turned < clav_max:
+                    ax = (Bi.translation - C).cross(T - C)
+                    if ax.length < 1e-6:
+                        break
+                    Rc = about(C, Matrix.Rotation(math.radians(1.0), 4, ax.normalized()))
+                    Cl, Bi, Fo, Hd = Rc @ Cl, Rc @ Bi, Rc @ Fo, Rc @ Hd
+                    turned += math.radians(1.0)
+                clav = max(clav, math.degrees(turned))
+                S, E, W = Bi.translation, Fo.translation, Hd.translation
+                d = min((T - S).length, l1 + l2 - 1e-4)
+                u = (T - S).normalized()
+                v = (E - S) - u * (E - S).dot(u)  # the elbow's side of the shoulder-wrist line
+                if v.length < 1e-6:
+                    v = Vector((0.0, 0.0, -1.0)) - u * -u.z
+                v.normalize()
+                a = (l1 * l1 - l2 * l2 + d * d) / (2.0 * d)
+                h = math.sqrt(max(l1 * l1 - a * a, 0.0))
+                E2 = S + u * a + v * h
+                R1 = about(S, swing(E - S, E2 - S))
+                Bi2, Fo1 = R1 @ Bi, R1 @ Fo
+                W1 = (R1 @ Hd).translation
+                Fo2 = about(E2, swing(W1 - E2, T - E2)) @ Fo1
+                carried = Fo2 @ (Fo.inverted() @ Hd)  # the hand as the clavicle and arm turns took it
+                q_c = carried.to_quaternion()
+                F_c = (q_c @ Hd0.to_quaternion().inverted()).to_matrix() @ Fl_o
+                q_t = (F_t @ F_c.transposed()).to_quaternion() @ q_c
+                q_h = q_c.slerp(q_t, w)
+                Hd2 = Matrix.Translation(carried.translation) @ q_h.to_matrix().to_4x4()
+            else:
+                Bi2, Fo2, Hd2 = Bi, Fo, Hd
+            Pc = po[arm[0]].parent.matrix
+            for n, Pm, M in ((arm[0], Pc, Cl), (arm[1], Cl, Bi2), (arm[2], Bi2, Fo2), (arm[3], Fo2, Hd2)):
+                _, q, _ = basis(n, Pm, M).decompose()
+                if new[n] and new[n][-1][1].dot(q) < 0:
+                    q = -q
+                new[n].append((f, q))
+        cb = act.layers[0].strips[0].channelbags[0]
+        for n in arm:
+            dp = f'pose.bones["{n}"].rotation_quaternion'
+            for i in range(4):
+                fc = cv.get((dp, i)) or cb.fcurves.new(dp, index=i, group_name=n)
+                fc.keyframe_points.clear()
+                for row in new[n]:
+                    fc.keyframe_points.insert(row[0], row[1][i], options={'FAST'})
+                fc.update()
+    finally:
+        for ad, a, slot, nla in keep_state:
+            ad.action = a
+            if a is not None and slot is not None:
+                ad.action_slot = slot
+            ad.use_nla = nla
+        sc.frame_set(frame0)
+    return round(worst, 2), round(clav, 1)
+
+
+# A turn added to a rig's shield in every clip, about SHIELD_POINT's own axis, degrees. The ogre male's hand and
+# forearm are bulky for where the game hangs the shield: in the spear-and-shield combos, the block and the bash his
+# hand came through the plate (up to 29 vertices, 0.25 deep; DAM's 12, 0.06), as it does in his own game attack
+# (C05B). Turned 20 degrees about X, 6 and 0.08; clips where the hand stays clear are unchanged. The trolls' hands
+# came through less, and the same turn suits them best (over the combos, block and bash: the troll female 57
+# vertices where untilted was over 175, the male 23).
+SHIELD_TILT = {"OGM": ("X", 20.0), "TRF": ("X", 20.0), "TRM": ("X", 20.0)}
+
+
+def tilt_point(act_name, target, point="SHIELD_POINT", axis="X", degrees=0.0):
+    """Every key of `point`'s rotation in `act_name` turned by `degrees` about the bone's own `axis`."""
+    from mathutils import Quaternion
+    act = bpy.data.actions[act_name]
+    cv = _curves(act)
+    dp = f'pose.bones["{target}{point}_TRACK"].rotation_quaternion'
+    fcs = [cv.get((dp, i)) for i in range(4)]
+    if not all(fcs):
+        return 0
+    R = Quaternion(Vector({"X": (1, 0, 0), "Y": (0, 1, 0), "Z": (0, 0, 1)}[axis]), math.radians(degrees))
+    n = len(fcs[0].keyframe_points)
+    for k in range(n):
+        q = Quaternion([fcs[i].keyframe_points[k].co[1] for i in range(4)]) @ R
+        for i in range(4):
+            kp = fcs[i].keyframe_points[k]
+            kp.co[1] = kp.handle_left[1] = kp.handle_right[1] = q[i]
+    for fc in fcs:
+        fc.update()
+    return n
+
+
 ARM_MIRROR = ["BICLAV{}", "BIBICEP{}", "FOFOREARM{}", "FIHAND{}", "FITHUMB{}1", "FITHUMB{}2", "FIFINGER{}1", "FIFINGER{}2"]
 
 
@@ -587,20 +754,95 @@ ROBE_CHAINS_MALE = {"ROBEPOINT04": ("front", 1, ("ROBEPOINT05", "ROBEPOINT06")),
                     "ROBEPOINT13": ("back", -1, ("ROBEPOINT14", "ROBEPOINT15")),
                     "ROBEPOINT16": ("back", 0, ("ROBEPOINT17", "ROBEPOINT18"))}
 
+# Rigs whose chains' places are read from their own stand (robe_roles) instead of a table: the ogre and troll males
+# name their bones as the elf males do but hang them elsewhere (the ogre male's front-middle chain is at his front
+# left), and the troll female has three chains down each side and none in the middle, so the females' table sent her
+# right-side chains after the left knee.
+ROBE_FROM_STAND = ("OGM", "TRF", "TRM")
+# Places the stand reads wrong, set by hand: the ogre male's ROBEPOINT1 has its top near his middle but hangs to the
+# front right; read as the middle panel it was drawn in toward his middle line, and his right thigh came through it.
+ROBE_ROLE_FIX = {}
+
+
+def _stand_axes(D, target):
+    """Forward and left, in armature space, for the rig posed in its stand: +X and +Y (the rigs face +X), or for a
+    rig whose ROBE_TUNING says hips_facing, square to the line between its hip joints. The ogre male's stand turns
+    his hips 34 degrees off +X (the others 11 to 14): taken as +X, his robe's front, back and sides were misread, and
+    the knee-ahead test that decides which panels follow a knee went wrong as he bent."""
+    from mathutils import Vector
+    if ROBE_TUNING.get(target, {}).get("hips_facing"):
+        pb = D.pose.bones
+        left = pb[f"{target}THTHIGHL_TRACK"].head - pb[f"{target}THTHIGHR_TRACK"].head
+        left.z = 0.0
+        left.normalize()
+        return left.cross(Vector((0.0, 0.0, 1.0))).normalized(), left
+    return Vector((1.0, 0.0, 0.0)), Vector((0.0, 1.0, 0.0))
+
+
+def robe_roles(target, scene="DAM", middle=0.35):
+    """Each robe chain's place, from where its top bone sits around the others in the rig's game stand (P01, first
+    frame): front or back of their middle, and left (+1), right (-1) or the middle (0) when within `middle` of the
+    widest one's distance to the side. Returns {top: (face, side, (middle bone, end bone))}, as ROBE_CHAINS; the
+    middle and end bones are the top's chain of ROBEPOINT children."""
+    from mathutils import Vector
+    sc = bpy.data.scenes[scene]
+    D = bpy.data.objects[target]
+    ad = D.animation_data
+    keep = (ad.action, ad.action_slot if ad.action else None, ad.use_nla, sc.frame_current)
+    tops = [b for b in D.data.bones if "ROBEPOINT" in b.name and b.parent and b.parent.name == f"{target}PETUNIC_TRACK"]
+    try:
+        ad.use_nla = False
+        stand = bpy.data.actions["P01" if target == "DAM" else f"{target}_P01"]
+        ad.action = stand
+        ad.action_slot = stand.slots[0]
+        sc.frame_set(int(stand.frame_range[0]))
+        W = D.matrix_world
+        fwd, left = (W.to_3x3() @ v for v in _stand_axes(D, target))
+        pos = {b.name: W @ D.pose.bones[b.name].head for b in tops}
+    finally:
+        ad.action = keep[0]
+        if keep[0] is not None and keep[1] is not None:
+            ad.action_slot = keep[1]
+        ad.use_nla = keep[2]
+        sc.frame_set(keep[3])
+    centre = sum(pos.values(), Vector()) / max(len(pos), 1)
+    wide = max((abs((p - centre).dot(left)) for p in pos.values()), default=1.0) or 1.0
+    roles = {}
+    for b in tops:
+        rel = pos[b.name] - centre
+        face = "front" if rel.dot(fwd) >= 0.0 else "back"
+        y = rel.dot(left) / wide
+        side = 1 if y > middle else (-1 if y < -middle else 0)
+        chain, c = [], b
+        while c.children and len(chain) < 2:
+            c = next((k for k in c.children if "ROBEPOINT" in k.name), None)
+            if c is None:
+                break
+            chain.append(c.name[len(target):-len("_TRACK")])
+        if len(chain) == 2:
+            top = b.name[len(target):-len("_TRACK")]
+            face, side = ROBE_ROLE_FIX.get(target, {}).get(top, (face, side))
+            roles[top] = (face, side, tuple(chain))
+    return roles
+
+
 # robe_follow's settings per rig, over its defaults.
 # - shin (HIF): its robe hangs far below the knee. With the top bones alone following the knees, a lunge's trailing
 #   calf came out through the back panels' lower half (ROBEPOINT12, 15).
+# - flare 10 (the ogre male): his skirt is six stiff flaps on thick thighs; flared 10 degrees out, the legs' clipping
+#   through it in a walk, run, stand and two combos fell from 100 vertices to 4 (5 degrees: 37).
 # - back_trail 0 (the males): the pack's stances keep the knees bent forward of the game's stand, so a back panel
 #   taking half of that (`trail`) hung under the body, its hem at the hips or in front of them where the game's hangs
 #   0.4 to 0.6 behind, and the back was open in every clip.
 ROBE_TUNING = {"HIF": {"shin": 0.6},
                "DAM": {"back_trail": 0.0}, "ELM": {"back_trail": 0.0},
-               "HIM": {"back_trail": 0.0}, "HAM": {"back_trail": 0.0}}
+               "HIM": {"back_trail": 0.0}, "HAM": {"back_trail": 0.0},
+               "OGM": {"back_trail": 0.0, "hips_facing": True, "flare": 10.0}, "TRM": {"back_trail": 0.0}}
 
 
 def robe_follow(act_name, target="DAM", scene="DAM", own=1.15, other=0.2, middle=1.0, trail=0.5, clear=0.4,
                 limit=math.radians(100.0), hang=math.radians(45.0), centre=0.5,
-                lap=math.radians(10.0), shin=None, back_trail=None):
+                lap=math.radians(10.0), shin=None, back_trail=None, flare=None):
     """The robe chains moved with the legs, as cloth hangs. The retarget has no source for the ROBEPOINT bones, so
     they hold the game stand's pose under the hips and the legs swing through the robe.
 
@@ -617,7 +859,8 @@ def robe_follow(act_name, target="DAM", scene="DAM", own=1.15, other=0.2, middle
     all the way when level, so a lap's robe falls off the knees instead of jutting past them. Its end bone keeps
     its keys. Overwrites the top and middle bones' rotations, so running it again gives the same clip. Returns the
     largest top turn, in degrees. `back_trail`: a back chain's share of a knee swinging forward instead of `trail`.
-    Both default to the rig's ROBE_TUNING, else no shin and `trail`. `shin` also turns the middle bone, before it hangs,
+    Both default to the rig's ROBE_TUNING, else no shin and `trail`. `flare` (radians; ROBE_TUNING's in degrees):
+    every panel turned that far out from the body about its top, after it follows the knees. `shin` also turns the middle bone, before it hangs,
     toward a point `clear` outside each ankle, as the top toward the knee and with the same weights (a long robe
     whose lower half the shins pass through). (The game's own robe keys are not a function of the legs: a fit of them on the
     thighs over all 203 DAF clips misses by as much as they move, so this follows the legs instead of copying.)"""
@@ -630,8 +873,11 @@ def robe_follow(act_name, target="DAM", scene="DAM", own=1.15, other=0.2, middle
     pb = D.pose.bones
     tunic = pb[f"{target}PETUNIC_TRACK"]
     bone = lambda n: pb[f"{target}{n}_TRACK"]
-    table = ROBE_CHAINS_MALE if f"{target}ROBEPOINT1_TRACK" in pb else ROBE_CHAINS
-    chains = {c: v for c, v in table.items() if f"{target}{c}_TRACK" in pb}
+    if target in ROBE_FROM_STAND:
+        chains = robe_roles(target, scene)
+    else:
+        table = ROBE_CHAINS_MALE if f"{target}ROBEPOINT1_TRACK" in pb else ROBE_CHAINS
+        chains = {c: v for c, v in table.items() if f"{target}{c}_TRACK" in pb}
     if not chains:
         return None
     down_arm = (D.matrix_world.to_3x3().inverted() @ Vector((0.0, 0.0, -1.0))).normalized()
@@ -639,6 +885,7 @@ def robe_follow(act_name, target="DAM", scene="DAM", own=1.15, other=0.2, middle
     tuning = ROBE_TUNING.get(target, {})
     shin = tuning.get("shin", 0.0) if shin is None else shin
     back_trail = tuning.get("back_trail", trail) if back_trail is None else back_trail
+    flare = math.radians(tuning.get("flare", 0.0)) if flare is None else flare
 
     def legs():  # hip, knee and ankle joints under PETUNIC (EQ bones' tails do not point along the limb)
         inv = tunic.matrix.inverted()
@@ -673,8 +920,9 @@ def robe_follow(act_name, target="DAM", scene="DAM", own=1.15, other=0.2, middle
         sc.frame_set(int(stand.frame_range[0]))
         inv0 = tunic.matrix.inverted()
         t3 = inv0.to_3x3()
-        fwd = (t3 @ Vector((1.0, 0.0, 0.0))).normalized()  # the rig faces +X, its left is +Y
-        left = (t3 @ Vector((0.0, 1.0, 0.0))).normalized()
+        f_arm, l_arm = _stand_axes(D, target)  # the rig faces +X, its left is +Y (or as its hips face)
+        fwd = (t3 @ f_arm).normalized()
+        left = (t3 @ l_arm).normalized()
         rest = {}  # chain -> (top under PETUNIC, middle under top, end under middle)
         for c, (_, _, (mid, end)) in chains.items():
             pt, pm, pe = bone(c), bone(mid), bone(end)
@@ -713,6 +961,18 @@ def robe_follow(act_name, target="DAM", scene="DAM", own=1.15, other=0.2, middle
                 worst = max(worst, math.degrees(q.angle))
                 top = Matrix.Translation(h) @ q.to_matrix().to_4x4() @ Matrix.Translation(-h) @ top_rest
                 m = top @ m_loc
+                if flare > 0.0:
+                    # flared: the panel turned about its top, its lower edge out from the body's middle (between the
+                    # hip joints), so a leg has room before it reaches it
+                    hips = (lg["L"][0] + lg["R"][0]) / 2.0
+                    out = h - hips
+                    out = out + down * out.dot(down)  # level
+                    v = m.translation - h
+                    ax = v.cross(out)
+                    if ax.length > 1e-6:
+                        R = Quaternion(ax.normalized(), flare).to_matrix().to_4x4()
+                        top = Matrix.Translation(h) @ R @ Matrix.Translation(-h) @ top
+                        m = top @ m_loc
                 if side == 0:
                     # a middle panel lies over the lap, no more than `lap` above level (in a cross-legged sit the
                     # knees are level with its top: following them it stood out across the lap; 15 degrees below

@@ -79,7 +79,7 @@ try:  # clips.json names every built clip's source too
 except (OSError, ValueError):
     pass
 # The rigs in scene DAM, each beside the last (DAM at y 0, ELM +4, DAF +8, ELF +12; the source rig at -4).
-RIGS = ("DAM", "ELM", "DAF", "ELF", "HIM", "HAM", "HIF", "HAF")
+RIGS = ("DAM", "ELM", "DAF", "ELF", "HIM", "HAM", "HIF", "HAF", "OGF", "OGM", "TRF", "TRM")
 SHIELDS = [r + "_IT10533" for r in RIGS] + ["SRC_Shield"]
 
 

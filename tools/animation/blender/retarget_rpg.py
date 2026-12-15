@@ -42,8 +42,15 @@ FLAT_FROM_P01 = ["DAMBOFOOTL_TRACK", "DAMTOTOEL_TRACK", "DAMBOFOOTR_TRACK", "DAM
 # Rigs whose stand turns one foot out on its own (a pose, not how the foot walks): (the foot, the other one). That
 # foot's calibration is turned about the vertical to the mirror of the other's heading; its tilt and roll stay the
 # stand's. The female elves' P01 (dark, wood, high and half elf) turns the left foot 60 degrees out (the right 6), and
-# every clip carried it.
-FOOT_HEADING_FROM = {"DAF": ("L", "R"), "ELF": ("L", "R"), "HIF": ("L", "R"), "HAF": ("L", "R")}
+# every clip carried it. The ogre male's turns the left 38 degrees out (the right 2 in), the troll female's 28.
+# Bones a rig keeps in its own game stand (under their parents) instead of taking the library's: the ogre male's hand
+# bones rest 89 degrees from DAM's, and through the T-pose calibration (by direction, so the roll comes from the
+# rest) his first thumb and finger joints came out a quarter turn rolled from where every other rig's sit, the thumb
+# turned backwards. The whole thumb and finger are held: the second joints take the library's turn in the world,
+# and under a held first joint they bent 77 degrees against it.
+HOLD_FROM_STAND = {"OGM": tuple(f"{b}{s}{k}" for b in ("FITHUMB", "FIFINGER") for s in "LR" for k in "12")}
+FOOT_HEADING_FROM = {"DAF": ("L", "R"), "ELF": ("L", "R"), "HIF": ("L", "R"), "HAF": ("L", "R"),
+                     "OGM": ("L", "R"), "TRF": ("L", "R")}
 
 
 def _rot(m):
@@ -215,6 +222,8 @@ def retarget(src_action, out_name, drop_repeated_last=True, scene="DAM", source=
     MAP = json.load(open(MAP_FILE))["map"]
     # The map names DAM's bones; another rig of the same family names them with its own code (ELM's for DAM's).
     MAP = {k: target + v[3:] if v.startswith("DAM") else v for k, v in MAP.items()}
+    # kept in the map for the hand's calibration (it aims at the middle finger), held in the stand when baked
+    hold_bones = {target + b + "_TRACK" for b in HOLD_FROM_STAND.get(target, ())}
     # rules_name: the clip name the per-clip rules (straightening, CLIP_WEAPON_ADJUST) go by, when out_name carries
     # another rig's prefix (build_family's <code>_<clip>).
     rules_name = rules_name or out_name
@@ -360,6 +369,15 @@ def retarget(src_action, out_name, drop_repeated_last=True, scene="DAM", source=
     for pb in T.pose.bones:
         if pb.parent is not None:
             p01_local[pb.name] = (pb.parent.matrix.inverted() @ pb.matrix).copy()
+    # HOLD_FROM_STAND's bones take the game's holding stand (P01B, the take a Luclin model plays holding anything),
+    # its hands closed on a grip: in P01's open hand the ogre male's fingers went through his shield.
+    take = A.get(f"{target}_P01B")
+    if hold_bones and take:
+        _set_action(T, take)
+        sc.frame_set(int(take.frame_range[0]))
+        for n in hold_bones:
+            pb = T.pose.bones[n]
+            p01_local[n] = (pb.parent.matrix.inverted() @ pb.matrix).copy()
     _set_action(T, keep)
 
     src_hip = s0["Hips"].translation.z - min(s0["Left_Foot"].translation.z, s0["Right_Foot"].translation.z)
@@ -392,7 +410,7 @@ def retarget(src_action, out_name, drop_repeated_last=True, scene="DAM", source=
         for n in order:
             b = bones[n]
             base = t0[n].copy() if b.parent is None else world[b.parent.name] @ (t0[b.parent.name].inverted() @ t0[n])
-            src = inv_map.get(n)
+            src = None if n in hold_bones else inv_map.get(n)
             if n in weapon_q:
                 sbone, m = weapon_q[n]
                 loc, _, scl = (world[b.parent.name] @ p01_local[n]).decompose()
