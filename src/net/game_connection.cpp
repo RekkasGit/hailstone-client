@@ -4766,12 +4766,13 @@ GameConnection::DebugModel GameConnection::debug_model(std::string_view args) {
     if (!rm) return DebugModel::UnknownCode;
     if (!debug_model_saved_)
         debug_model_saved_ = DebugModelSaved{sp.race, sp.gender, sp.size, sp.heights.height, sp.appearance};
-    // An illusion that changes race and gender alone: the other fields kept (0xff / -1), the size too (0), so the
-    // race's own height applies.
+    // An illusion that changes race and gender: the look's other fields kept (0xff / -1), and a size of -1, which
+    // change_form stores as the height so SetHeights takes the new race's default (0 would keep the old race's).
     Illusion ill;
     ill.spawn_id = world_.player_id;
     ill.race = rm->race;
     ill.gender = rm->gender;
+    ill.size = -1.0f;
     ill.helm = 0xff;
     ill.face = 0xffffffffu;
     ill.hair_style = ill.hair_color = ill.beard = ill.beard_color = 0xff;

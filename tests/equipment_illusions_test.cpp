@@ -499,6 +499,7 @@ TEST_CASE("/debug_model: your own model changes on this client alone and comes b
     auto& world = rig.conn.world_for_test();
     REQUIRE(world.spawns.contains(world.player_id));
     auto& me = world.spawns.at(world.player_id);
+    me.heights.height = 2.5f; // a height of the player's own, which the new race's must replace
     const auto race = me.race;
     const auto gender = me.gender;
     const auto height = me.heights.height;
@@ -517,6 +518,9 @@ TEST_CASE("/debug_model: your own model changes on this client alone and comes b
     CHECK(rig.conn.debug_model("OGM") == M::Changed);
     CHECK(me.race == 10);
     CHECK(me.gender == 0);
+    // the new race's own height, not the player's (a size of 0 kept the Dark Elf's for the Ogre)
+    CHECK(me.heights.height > 0.0f);
+    CHECK(me.heights.height != doctest::Approx(2.5f));
 
     // Off: the race, gender, height and look from before the first change, whatever came between.
     me.actor_made = true;
