@@ -158,6 +158,46 @@ TEST_CASE("Animation packs: names the manifest asks for, and refusals") {
     CharacterModel other = model(0.0f);
     other.bone_names = {"XYZ_TRACK", "XYZPE_TRACK", "XYZR_POINT_TRACK"};
     CHECK(read_pack_clips(bytes(glb), other).refused);
+    CHECK(read_pack_clips(bytes(glb), other).other_skeleton);
+}
+
+TEST_CASE("Animation packs: a file is refused, unlogged, for a skeleton it does not name whole") {
+    // The donor's file (ELM.glb, the Luclin wood elf) met by a classic model that borrows ELM's clips: its joint
+    // names, renamed to the model's code, match only some of its bones. It played a broken body; it is not this
+    // model's file.
+    CharacterModel donor = model(0.0f);
+    donor.code = "ELM";
+    donor.bone_names = {"ELM_TRACK", "ELMPE_TRACK", "ELMR_POINT_TRACK"};
+    AnimationClip walk;
+    walk.tracks = {AnimationTrack{pose({0, 0, 1}, 0, {0, 0, 1})}};
+    donor.clips["L01"] = walk;
+    const std::vector<std::byte> glb = write_character_glb(donor, mesh(), {});
+
+    CharacterModel classic = model(0.0f);
+    classic.code = "HLM";
+    classic.bone_names = {"HLM_TRACK", "HLMPE_TRACK", "HLMCH_TRACK"}; // its own chest, no R_POINT the file has
+    const PackClips read = read_pack_clips(bytes(glb), classic, {}, "ELM");
+    CHECK(read.refused);
+    CHECK(read.other_skeleton);
+    CHECK(read.clips.empty());
+    CHECK(read.log.empty());
+
+    // One more bone than the file names is enough to refuse it.
+    CharacterModel more = model(0.0f);
+    more.code = "HLM";
+    more.bone_names = {"HLM_TRACK", "HLMPE_TRACK", "HLMR_POINT_TRACK", "HLMHE_TRACK"};
+    more.parents = {-1, 0, 1, 1};
+    more.order = {0, 1, 2, 3};
+    more.clips[""].tracks.push_back(AnimationTrack{pose({0, 0, 1}, 0, {0, 0, 1})});
+    CHECK(read_pack_clips(bytes(glb), more, {}, "ELM").other_skeleton);
+
+    // The Luclin borrower names every bone the donor's file does: read, as before.
+    CharacterModel luclin = model(0.0f);
+    luclin.code = "DAM";
+    luclin.bone_names = {"DAM_TRACK", "DAMPE_TRACK", "DAMR_POINT_TRACK"};
+    const PackClips lent = read_pack_clips(bytes(glb), luclin, {}, "ELM");
+    CHECK_FALSE(lent.refused);
+    CHECK(lent.clips.count("L01") == 1);
 }
 
 TEST_CASE("Animation packs: the setting and the manifest's slot defaults") {

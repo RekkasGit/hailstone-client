@@ -27,7 +27,11 @@ struct PackClips {
     // Animation name (the part after Blender's last '|') -> clip, its tracks in `model`'s bone order.
     std::map<std::string, AnimationClip, std::less<>> clips;
     std::vector<std::string> log; // what was skipped and why (an unknown joint, an animation no rule names, ...)
-    bool refused = false;         // the whole file: it does not parse, shares no joint with the model, or is not finite
+    bool refused = false;         // the whole file: it does not parse, is for another skeleton, or is not finite
+    // Refused because a bone of the model has no joint in the file: it was made for another skeleton (the Luclin wood
+    // elf's ELM.glb met by a classic model that borrows ELM's clips). Normal while Luclin models are switched off
+    // per race, so nothing is logged.
+    bool other_skeleton = false;
 };
 
 // A clip code as an animation name: a letter, two digits, an optional take letter, then optionally a weapon style
@@ -37,6 +41,7 @@ bool pack_clip_code_name(std::string_view name);
 // Reads `glb` for `model`. An animation is read when its name is a clip code or `wanted` says so (a manifest's
 // rules name it); any other is skipped and logged. `file_code`: the model the file was made for, when it is another
 // (a donor's file, ELM.glb, read for the Dark Elf): joint names starting with it are read with `model`'s code.
+// The file must name every bone of `model`, or it is refused (other_skeleton).
 PackClips read_pack_clips(std::span<const std::byte> glb, const CharacterModel& model,
                           const std::function<bool(std::string_view)>& wanted = {}, std::string_view file_code = {});
 

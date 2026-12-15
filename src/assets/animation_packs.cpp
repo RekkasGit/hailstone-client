@@ -203,8 +203,14 @@ PackClips read_pack_clips(std::span<const std::byte> glb, const CharacterModel& 
             }
         }
     }
-    if (std::none_of(node_of.begin(), node_of.end(), [](int n) { return n >= 0; }))
-        return refuse("no joint matches the model's bones");
+    // Every bone, or the file is another skeleton's: a classic model that borrows the wood elf's clips meets the
+    // Luclin ELM.glb, renamed into a few of its bone names, and a partial match played a broken body.
+    if (std::any_of(node_of.begin(), node_of.end(), [](int n) { return n < 0; })) {
+        out.clips.clear();
+        out.refused = true;
+        out.other_skeleton = true;
+        return out;
+    }
 
     // The file's rest pose in its model space: the skin's bind pose, else the nodes' own transforms.
     std::vector<NodePose> rest_pose(nodes);
@@ -671,7 +677,6 @@ std::size_t apply_animation_packs(CharacterModel& model) {
                 manifest = parse_pack_manifest(
                     std::string_view(reinterpret_cast<const char*>(ini->data()), ini->size()));
             }
-            for (const auto& line : manifest.log) log::info("animation pack {}: {}", path_utf8(pack / (file + ".ini")), line);
             std::set<std::string, std::less<>> named;
             for (const auto& [slot, rules] : manifest.slots)
                 for (const PackRule& r : rules)
@@ -687,6 +692,8 @@ std::size_t apply_animation_packs(CharacterModel& model) {
             }
             PackClips read =
                 read_pack_clips(*bytes, model, [&](std::string_view n) { return named.contains(n); }, file);
+            if (read.other_skeleton) continue; // a classic model meeting a Luclin file: not this model's, said nowhere
+            for (const auto& line : manifest.log) log::info("animation pack {}: {}", path_utf8(pack / (file + ".ini")), line);
             for (const auto& line : read.log) log::info("animation pack {} for {}: {}", path_utf8(glb), model.code, line);
             if (read.refused) continue;
             std::size_t given = 0;

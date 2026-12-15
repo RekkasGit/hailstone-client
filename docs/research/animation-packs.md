@@ -150,10 +150,15 @@ The reader (`src/assets/animation_packs.{h,cpp}`, beside `gltf_mesh.cpp`):
   is at least 1 ms: keys closer than that are merged onto the 1 ms grid, so a rounding to 0 never divides by zero
   or inflates the frame count. A clip whose channels have one key each is a one-frame pose with the classic
   100 ms. EQ's per-track halving rule does not apply to a pack clip.
-- **Refusals:** a file that does not parse, has no joint in common with the model, or whose numbers are not
-  finite is refused whole and logged, and the model keeps its clips, as a bad model override or M2 file is
+- **Refusals:** a file that does not parse, or whose numbers are not finite, is refused whole and logged, and the
+  model keeps its clips, as a bad model override or M2 file is
   ([m2-models.md](../m2-models.md)). One bad animation in a good file is skipped alone. The reader joins the asset
   fuzz set (`tests/fuzz_assets_test.cpp`), seeded with files from the exporter.
+- **Another skeleton:** a file must name every bone of the model, or it is not that model's and is skipped without
+  a log line. A classic model that borrows the wood elf's clips (the classic human, barbarian, Erudite, and the
+  NPC models under the wood elf's prefixes, such as South Karana's `HLM`) otherwise met the Luclin `ELM.glb`, a
+  few of whose joint names, renamed to the model's code, matched its own bones, and played a broken body. With
+  Luclin models switched on for some races and off for others this is the normal case, so it is not logged.
 
 ### Blender export settings
 
@@ -186,7 +191,7 @@ defines a clip wins**; a clip no pack defines stays the model's own or borrowed 
   works the same way: `[L01]` covers both takes unless it also has an `[L01B]`.
 - Donors: a pack's file for a donor model reaches the models that borrow from it. An `ELM.glb` (the wood elf male)
   animates the wood elf and the Dark Elf male, whose clips are ELM's ("Why: the Dark Elf's missing clips"), since
-  the two share their bone names; a `DAM.glb` in the stack still wins for the Dark Elf, clip by clip. One set
+  the two share their bone names (a classic model borrowing ELM's clips does not: "Another skeleton" above); a `DAM.glb` in the stack still wins for the Dark Elf, clip by clip. One set
   made on the donor then covers every race that borrows it.
   - Calibration then goes by the donor: the file's rest pose is compared with the rest pose of the model it was
     made on (the donor, `ELM`), not the borrowing model's, and the resulting local rotations reach the borrower

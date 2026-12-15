@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Animation packs: a classic model that borrows the wood elf's animations (the classic human, barbarian and Erudite, and many NPC models) no longer plays the pack's Luclin wood elf clips on its own skeleton, which broke its body. A pack's file now animates only a model whose every bone it names.
 - Animation packs: an idle fidget that a pack fills with the stand's own animation no longer restarts it; the character used to twitch every few seconds while standing or sitting still.
 - Animation packs: a manifest line may end with a comment (`-> game:L01   ## a note`); the comment was read as part of the clip's name, and the slot played nothing.
 - Animation packs: a manifest rule can now ask what the held weapons are (`weapon=1HS,1HP`), so a stand can lower a sword but not a mace. Your own character's weapons are known from your inventory; another player's main hand is learned from its piercing attacks, and an unknown weapon matches no `weapon=` rule.
