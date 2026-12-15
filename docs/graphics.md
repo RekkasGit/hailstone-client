@@ -94,23 +94,28 @@ and motion history. Previous matrices go directly into the current frame slot's 
   normal, and grass uses fractional sample coverage with MSAA. Mapped surfaces broaden highlights when normals
   vary within a pixel and reflect the sky and ground according to viewing angle and roughness.
 
-### Viewer measurements before draw compaction and temporal lighting
+### Viewer measurements
 
 Linux, Radeon RX 9060 XT (RADV), HD pack, 1920 by 1080, modern lighting, single-sample depth prepass,
 offscreen, VSync off. The same camera as above in each zone, with `--bench 900 --bench-settle 1`.
 Each entry is the median of three runs' mean frame times in milliseconds, rotating the order of the three
 configurations. Lower is faster. These are fixed views, including near walls in the last three zones.
 
-| Zone | CPU selection | GPU selection | GPU selection and enhanced lighting |
-| --- | ---: | ---: | ---: |
-| Qeynos Hills | 1.936 | 2.055 | 2.254 |
-| Plane of Knowledge | 2.848 | 2.857 | 3.065 |
-| Greater Faydark | 2.972 | 2.928 | 3.135 |
-| East Freeport | 1.765 | 1.811 | 2.003 |
+The GPU columns force compute culling. Enhanced lighting uses the single-frame path with temporal upscaling off.
+The benchmark repeats any run that overlaps compilation or the test suite.
 
-Despite fewer draw calls in all four ground-level comparisons, only Greater Faydark ran faster with
-GPU selection here. Its extra buffers cost 1.1 to 6.5 MiB across these zones. Enhanced lighting added
-0.19 to 0.21 ms and up to 2 MiB for the mirror. These scenes do not measure crowds or multiple clients.
+| Zone | CPU (ms) | GPU (ms) | GPU and enhanced lighting (ms) | GPU culling buffers (MiB added) | Lighting (MiB added) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Qeynos Hills | 1.941 | 2.049 | 2.262 | 2.6 | 2.2 |
+| Plane of Knowledge | 2.854 | 2.888 | 3.083 | 2.1 | 2.1 |
+| Greater Faydark | 2.972 | 3.080 | 3.276 | 6.5 | 0.1 |
+| East Freeport | 1.742 | 1.848 | 2.011 | 1.2 | 2.1 |
+
+GPU culling reduced draw calls and took longer in all four views. The default stays on CPU. Adaptive
+selection can also return to CPU, though it retains the GPU buffers for the next trial. In Greater Faydark
+the previous fixed-command GPU path measured 2.928 ms in a separate run. The compacted path needs
+profiling there, particularly for materials with many chunks. These views do not measure crowds, multiple
+clients or temporal upscaling. Memory figures are differences in median reported GPU usage.
 
 ## Shared GPU textures (experimental, Windows and Linux)
 
