@@ -13,6 +13,7 @@
 - `chrdump --gltf <file.glb> CODE` (docs/research/animation-packs.md "Export: the model into Blender") writes a character model as a skinned, animated glTF for Blender: its skeleton with the game's bone names, its body in the default look with the textures as PNGs beside it, and every clip it plays (borrowed ones and takes too) as a named animation. It is the first step toward animation packs; `--luclin` exports the Luclin player models.
 - The optional Gemfall plugin can now register `/gems` directly with the `commands` and `ui` permissions. Hailstone no longer reserves the name.
 - Fixed a client reverting another window's settings when it saved twice in quick succession.
+- Fixed: a script's bard (E3's melody twist) stopped after one song. `${Window[CastingWindow].Open}` stayed TRUE for as long as the song pulsed; it now closes when the cast bar does, at the end of the song's cast time.
 - Fixed: dragons and some other creatures, such as the necromancer's Emissary of Thule pet, held a weapon the original never shows (the pet held two). Models that the game's `moddat.ini` marks as unable to hold items now show none, and neither do werewolves (an illusion's included), as in the original.
 - In first person, a newly equipped item's glow can start even while armor colors or the other hand keep changing.
 - NPCs with identical outfits now share a mesh when their different held items have no attachment point or are hidden by the model's attachment rules.
