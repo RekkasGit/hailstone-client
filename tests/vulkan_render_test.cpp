@@ -664,12 +664,14 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         options.modern_lighting = true;
         vk.set_scene_options(options, shaders);
         if (!render::zone_visibility_supported(vk.caps(), vk.scene_samples(), 5)) return;
-        std::array<render::VisibilityChunk, 5> chunks{};
+        std::array<render::VisibilityChunk, 1030> chunks{};
         for (auto& c : chunks) {
             c.lo = {-0.1f, -0.1f, 0.7f, 0};
             c.hi = {0.1f, 0.1f, 0.8f, 0};
             c.draw = {3, 2, 0, 1};
         }
+        // Force multiple workgroups for one material. Keep just the first and last chunks visible.
+        for (std::size_t i = 5; i + 1 < chunks.size(); ++i) chunks[i].origin.w = 1.0f;
         chunks[1].lo.z = 0.1f;
         chunks[1].hi.z = 0.2f;
         chunks[2].lo.x = 2.0f;
@@ -678,7 +680,7 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         chunks[4].hi.w = 3.0f;
         chunks[4].origin.x = 4.0f;
         render::ZoneVisibility visibility(vk);
-        const std::array ranges{glm::uvec2{0, 3}, glm::uvec2{3, 2}};
+        const std::array ranges{glm::uvec2{0, 3}, glm::uvec2{3, 1027}};
         visibility.create(chunks, shaders, ranges);
         render::VisibilityCounts counts{};
         for (unsigned i = 0; i <= render::VkContext::kFramesInFlight; ++i) {
@@ -696,9 +698,9 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
             }));
             REQUIRE(vk.end_frame(*frame).submitted);
         }
-        CHECK(counts.visible == 1);
+        CHECK(counts.visible == 2);
         CHECK(counts.hidden == 1);
-        CHECK(counts.triangles == 2);
+        CHECK(counts.triangles == 4);
     }
     SUBCASE("Zone glass follows the camera across materials and repeated placements") {
         options.dither = false;

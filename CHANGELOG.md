@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Optional GPU culling now splits large groups of scenery that share a material, reducing the time spent selecting draws in Greater Faydark.
 - Both UI packs now offer optional graphics presets and individual controls for adaptive GPU culling, distant character animation, texture streaming and enhanced lighting. Restart to apply them.
 - Enhanced lighting now filters indirect light and horizon shadows with temporal upscaling, projects the sky's clouds onto scenery and includes characters and moving objects in water reflections.
 - HD character maps and scenery now share a graphics memory budget.

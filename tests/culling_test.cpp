@@ -459,6 +459,17 @@ TEST_CASE("actor_phase_passes splits the actors' passes round the grass") {
     CHECK(actor_phase_passes(ActorPhase::All).end == 3);
 }
 
+TEST_CASE("GPU visibility splits a long material without crossing a gap or the device limits") {
+    const std::array ranges{glm::uvec2{0, 21645}, glm::uvec2{22000, 1024}};
+    CHECK(visibility_batches(ranges, 23024, visibility_batch_limit(65535)) == 23);
+    CHECK(visibility_batches(ranges, 23024, visibility_batch_limit(512)) == 45);
+    CHECK(visibility_batches(ranges, 23023, 1024) == 0);
+    CHECK(visibility_batches(ranges, 23024, 0) == 0);
+    CHECK(visibility_batches(std::array{glm::uvec2{0, 65536}}, 65536, 1) == 0);
+    CHECK(visibility_batches(std::array{glm::uvec2{0, 65535}}, 65535, 1) == 65535);
+    CHECK(visibility_batches(std::array{glm::uvec2{0, 2}, glm::uvec2{1, 3}}, 4, 2) == 0);
+}
+
 TEST_CASE("GPU visibility requires indirect draws, a bounded workload and all depth samples") {
     DeviceCaps caps;
     CHECK_FALSE(zone_visibility_supported(caps, VK_SAMPLE_COUNT_1_BIT, 64));

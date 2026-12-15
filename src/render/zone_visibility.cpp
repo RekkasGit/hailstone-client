@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "core/log.h"
 #include "render/pipeline_objects.h"
 
 namespace hailstone::render {
@@ -65,20 +66,28 @@ void ZoneVisibility::create(std::span<const VisibilityChunk> chunks, const std::
                             std::span<const glm::uvec2> ranges) {
     count_ = static_cast<unsigned>(chunks.size());
     std::vector<VisibilityChunk> packed;
-    if (vk_.caps().compact_indirect && !ranges.empty() && ranges.size() <= 65535 &&
-        std::all_of(ranges.begin(), ranges.end(), [&](glm::uvec2 r) {
-            return r.x < count_ && r.y && r.y <= count_ - r.x && r.y <= vk_.caps().indirect_count;
-        })) {
-        // One workgroup per material. The tail of the input holds its ranges, and
-        // the corresponding output tail holds indirect counts, one per group.
+    const auto limit = visibility_batch_limit(vk_.caps().indirect_count);
+    const auto batches = visibility_batches(ranges, count_, limit);
+    if (vk_.caps().compact_indirect && batches) {
+        // Split long material runs across workgroups. Each range writes only its own
+        // commands and count. Submit in the same order to preserve depth ties.
+        packed.reserve(chunks.size() + batches);
         packed.assign(chunks.begin(), chunks.end());
         group_for_first_.resize(count_);
+        unsigned largest = 0;
         for (auto range : ranges) {
-            group_for_first_[range.x] = groups_++;
-            VisibilityChunk header{};
-            header.draw = {range.x, range.y, 0, 0};
-            packed.push_back(header);
+            largest = std::max(largest, range.y);
+            while (range.y) {
+                const unsigned size = std::min(range.y, limit);
+                group_for_first_[range.x] = groups_++;
+                VisibilityChunk header{};
+                header.draw = {range.x, size, 0, 0};
+                packed.push_back(header);
+                range.x += size;
+                range.y -= size;
+            }
         }
+        log::debug("zone dispatch: {} materials, {} max chunks, {} batches", ranges.size(), largest, groups_);
         chunks = packed;
     }
     VkDevice d = vk_.device();
@@ -168,28 +177,32 @@ VisibilityCounts ZoneVisibility::dispatch(const FrameInfo& frame, VkDescriptorIm
         vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
         vkCmdDispatch(cmd, gx, gy, 1);
     };
+    vk_.gpu_mark(frame, "visibility setup");
     run(0, x, y);
     dependency(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
     run(1, cx, cy);
     dependency(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+    vk_.gpu_mark(frame, "visibility reduction");
     run(2, groups_ ? groups_ : (count_ + 63) / 64, 1);
     dependency(cmd, VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_HOST_BIT,
                VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_HOST_READ_BIT);
+    vk_.gpu_mark(frame, "visibility selection");
     return last;
 }
 
 unsigned ZoneVisibility::draw(const FrameInfo& frame, unsigned first, unsigned count) const {
     unsigned calls = 0;
     constexpr unsigned stride = sizeof(VkDrawIndexedIndirectCommand);
-    if (groups_) {
-        const auto buffer = slots_[frame.frame_slot].commands.buffer;
-        const auto offset = VkDeviceSize{count_ + group_for_first_[first]} * stride;
-        vkCmdDrawIndexedIndirectCount(frame.cmd, buffer, VkDeviceSize{first} * stride, buffer, offset, count, stride);
-        return 1;
-    }
+    const auto buffer = slots_[frame.frame_slot].commands.buffer;
+    const unsigned limit = groups_ ? visibility_batch_limit(vk_.caps().indirect_count) : vk_.caps().indirect_count;
     while (count) {
-        const unsigned n = std::min(count, vk_.caps().indirect_count);
-        vkCmdDrawIndexedIndirect(frame.cmd, slots_[frame.frame_slot].commands.buffer, VkDeviceSize{first} * stride, n, stride);
+        const unsigned n = std::min(count, limit);
+        if (groups_) {
+            const auto offset = VkDeviceSize{count_ + group_for_first_[first]} * stride;
+            vkCmdDrawIndexedIndirectCount(frame.cmd, buffer, VkDeviceSize{first} * stride, buffer, offset, n, stride);
+        } else {
+            vkCmdDrawIndexedIndirect(frame.cmd, buffer, VkDeviceSize{first} * stride, n, stride);
+        }
         first += n;
         count -= n;
         ++calls;

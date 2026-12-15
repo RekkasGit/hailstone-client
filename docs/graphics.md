@@ -44,9 +44,10 @@ The prepass, transparent surfaces, water and shadows still use the CPU path.
 The prepass supplies this frame's depth, including cutouts. The two reductions store the minimum reverse depth in
 8 by 8 and 64 by 64 pixel tiles. A clear pixel prevents that tile from hiding geometry. Each chunk tests the view
 planes, its placement's distance band including the fade, and the tiles under its projected bounds. Near-plane
-intersections and very large rectangles skip occlusion. With indirect draw counts, one compute group per material
-packs surviving commands in order, preserving depth ties. Otherwise rejected draws have zero instances and the
-renderer splits calls at the device's limit. The CPU skips materials that drew nothing in the prepass.
+intersections and very large rectangles skip occlusion. With indirect draw counts, the renderer splits each material into
+consecutive runs of at most 1,024 chunks or the device's indirect draw limit, whichever is smaller. One workgroup
+packs each run in order. Submitting the runs in that order preserves depth ties. Without indirect counts or with
+more than 65,535 runs, rejected draws have zero instances and calls split at the device's limit. The CPU skips materials that drew nothing in the prepass.
 
 With `HAILSTONE_GPU_CULL=auto`, four alternating 60-frame CPU and GPU windows skip the first 12 frames each.
 GPU selection must beat CPU selection by over 3% in mean frame time with at least 80 valid samples per path.
@@ -94,7 +95,7 @@ and motion history. Previous matrices go directly into the current frame slot's 
   normal, and grass uses fractional sample coverage with MSAA. Mapped surfaces broaden highlights when normals
   vary within a pixel and reflect the sky and ground according to viewing angle and roughness.
 
-### Viewer measurements
+### Viewer measurements before splitting long material runs
 
 Linux, Radeon RX 9060 XT (RADV), HD pack, 1920 by 1080, modern lighting, single-sample depth prepass,
 offscreen, VSync off. The same camera as above in each zone, with `--bench 900 --bench-settle 1`.
@@ -111,11 +112,36 @@ The benchmark repeats any run that overlaps compilation or the test suite.
 | Greater Faydark | 2.972 | 3.080 | 3.276 | 6.5 | 0.1 |
 | East Freeport | 1.742 | 1.848 | 2.011 | 1.2 | 2.1 |
 
-GPU culling reduced draw calls and took longer in all four views. The default stays on CPU. Adaptive
-selection can also return to CPU, though it retains the GPU buffers for the next trial. In Greater Faydark
-the previous fixed-command GPU path measured 2.928 ms in a separate run. The compacted path needs
-profiling there, particularly for materials with many chunks. These views do not measure crowds, multiple
-clients or temporal upscaling. Memory figures are differences in median reported GPU usage.
+GPU culling reduced draw calls and took longer in all four views. Adaptive selection can return to CPU,
+though it retains the GPU buffers for the next trial. Memory figures are differences in median reported GPU usage.
+
+### Profiling long material runs
+
+In Greater Faydark one material had 21,645 chunks. A single 64-lane workgroup needed 339 iterations.
+The 1,024-chunk limit brings the longest loop down to 16 iterations and raises the workgroup count from
+169 to 225. With `--gpu-timing --frames 750`, visibility selection fell from 0.240 to 0.033 ms. Depth
+reduction stayed at 0.022 ms. Limits of 128, 256 and 512 added draw calls without improving frame time.
+
+Repeating the viewer benchmark above with three runs per path gave 2.963 ms for CPU and 2.892 ms for
+the split GPU path. The 2.4% gain falls below the adaptive threshold. With enhanced lighting on, CPU
+and split GPU screenshots matched byte for byte in all four views at frame 120 with a fixed time step.
+
+### Live Plane of Knowledge
+
+One run per configuration on a test server with the same GPU, HD pack, resolution and depth settings,
+`--bench 3000 --bench-settle 10 --no-vsync`. Each averaged 401 zone spawns, 22 actor instances supplied
+to the renderer and 346 actor draw calls. There were no hitches. This view covered a fraction of the zone
+population and did not exercise a dense group of players.
+
+| Selection | Mean (ms) | p95 (ms) | p99 (ms) | GPU allocations (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| CPU | 3.298 | 3.721 | 5.310 | 751.0 |
+| GPU, one group per material | 3.398 | 3.766 | 5.529 | 753.1 |
+| GPU, split runs | 3.375 | 3.746 | 5.560 | 753.1 |
+| GPU, split runs with animation LOD and character streaming | 3.383 | 3.762 | 5.615 | 757.3 |
+
+Splitting the work cut the selection pass from 0.080 to 0.033 ms. CPU culling still gave the lowest
+mean frame time and GPU allocation here, so it remains the default.
 
 ## Shared GPU textures (experimental, Windows and Linux)
 
