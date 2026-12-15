@@ -409,8 +409,8 @@ struct ZoneRenderer::Prepared {
     struct Image {
         assets::Image image;
         TextureUse use = TextureUse::Data;
-        assets::PackMipSource source;
     };
+    std::unique_ptr<Streaming> streaming;
     std::vector<Image> images; // by texture slot; slot 0 plain white
     std::size_t pack_map_lookups = 0;
     std::size_t absent = 0, undecodable = 0, out_of_slots = 0;
@@ -443,9 +443,9 @@ struct ZoneRenderer::Streaming {
     std::array<bool, VkContext::kFramesInFlight> refresh{};
 };
 
-void ZoneRenderer::prepare_streaming(Prepared& p) {
-    // Externally shared images have broker-owned lifetimes and may already serve several clients.
-    if (!vk_.caps().bc_textures || vk_.gpu_shared_cache()) return;
+static ZoneStreamLimits texture_stream_limits(VkContext& vk) {
+    // Broker-owned images may serve several clients and always need their complete chains.
+    if (!vk.caps().bc_textures || vk.gpu_shared_cache()) return {};
     std::uint64_t limit = std::numeric_limits<std::uint64_t>::max();
     if (const char* value = core::env("TEXTURE_STREAM_MIB")) {
         std::uint32_t mib = 0;
@@ -453,43 +453,7 @@ void ZoneRenderer::prepare_streaming(Prepared& p) {
         auto result = std::from_chars(value, end, mib);
         if (result.ec == std::errc{} && result.ptr == end) limit = std::uint64_t{mib} << 20;
     }
-    if (!limit || std::none_of(p.images.begin(), p.images.end(), [](const auto& i) { return !i.source.file.empty(); }))
-        return;
-
-    // A slot may serve several draws. One alpha test, animation, liquid or special shader pins it
-    // at full resolution (including the cached shadow passes that would otherwise need invalidation).
-    std::vector<bool> pinned(p.images.size());
-    for (const auto& d : p.draws) {
-        if (d.pass != Pass::Opaque || d.alpha_ref > 0.0f || d.opacity != 1.0f || d.frame_slots.size() != 1 ||
-            d.mode != kClassic || d.liquid != Liquid::None || d.flame) {
-            for (auto slot : d.frame_slots) pinned[slot] = true;
-            pinned[d.maps & 0xffffu] = pinned[d.maps >> 16] = pinned[d.height_slot] = true;
-        }
-        for (auto slot : d.extra_slots) pinned[slot] = true;
-    }
-    auto stream = std::make_unique<Streaming>();
-    stream->limit = limit;
-    stream->by_slot.resize(p.images.size(), SIZE_MAX);
-    std::uint64_t full = 0, tails = 0;
-    for (std::uint32_t slot = 1; slot < p.images.size(); ++slot) {
-        auto& i = p.images[slot];
-        if (pinned[slot] || i.source.file.empty() || std::max(i.image.width, i.image.height) > vk_.caps().max_image_2d)
-            continue;
-        const unsigned coarse = zone_stream::coarse_level(i.image);
-        if (!coarse) continue;
-        std::uint64_t bytes = 0;
-        for (const auto& level : i.image.mips) bytes += level.size();
-        stream->by_slot[slot] = stream->entries.size();
-        stream->order.push_back(stream->entries.size());
-        stream->entries.push_back({slot, std::move(i.source), coarse, coarse * zone_stream::kFadeSteps, {}});
-        stream->demand.push_back({bytes});
-        zone_stream::keep_tail(i.image, coarse);
-        full += bytes;
-        for (const auto& level : i.image.mips) tails += level.size();
-    }
-    if (stream->entries.empty()) return;
-    log::info("zone texture streaming: {} slots, {} bytes full, {} bytes initially", stream->entries.size(), full, tails);
-    streaming_ = std::move(stream);
+    return {vk.caps().max_image_2d, limit};
 }
 
 void ZoneRenderer::PreparedDeleter::operator()(Prepared* p) const { delete p; }
@@ -555,7 +519,7 @@ std::size_t ZoneRenderer::prepared_bytes(const Prepared& p) {
 
 void ZoneRenderer::upload(Prepared& p) {
     UploadBatch upload(vk_);
-    prepare_streaming(p);
+    streaming_ = std::move(p.streaming);
     textures_.reserve(p.images.size());
     // What the zone's textures and geometry cost, so a load that holds much more than this can be read (the
     // textures are held twice on the way up: decoded on the CPU, then in the staging buffers).
@@ -654,7 +618,8 @@ std::uint32_t zone_texture_layout_count(std::uint32_t textures, std::uint32_t ma
 
 ZoneRenderer::ZoneRenderer(VkContext& vk, const assets::Zone& zone, const std::filesystem::path& shader_dir,
                            const ZoneRenderOptions& options)
-    : ZoneRenderer(vk, prepare(zone, options, vk.caps().max_sampled_images), shader_dir) {}
+    : ZoneRenderer(vk, prepare(zone, options, vk.caps().max_sampled_images, texture_stream_limits(vk)),
+                   shader_dir) {}
 
 ZoneRenderer::ZoneRenderer(VkContext& vk, PreparedPtr prepared, const std::filesystem::path& shader_dir)
     : ZoneRenderer(vk) {
@@ -820,7 +785,7 @@ std::vector<std::vector<std::uint8_t>> classic_liquid_triangles(const assets::Zo
 }
 
 ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const ZoneRenderOptions& options,
-                                                std::uint32_t max_images) {
+                                                std::uint32_t max_images, ZoneStreamLimits limits) {
     PreparedPtr prepared(new Prepared);
     Prepared& prep = *prepared;
     mark("prepare start", prep.started);
@@ -1825,10 +1790,59 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         assets::Image white;
         white.width = white.height = 1;
         white.mips.push_back(std::vector<std::byte>(4, std::byte{0xff}));
-        prep.images.push_back({std::move(white), TextureUse::Data, {}});
+        prep.images.push_back({std::move(white), TextureUse::Data});
     }
+    // Find shared uses before decoding the first material. A later animation, cut-out or special
+    // pass must still see full detail. Terrain tiles need level zero for the deduplication index.
+    const auto limit = limits.max_side && pack.size() ? limits.detail_bytes : 0;
+    auto slot_key = [](const std::string& name, bool masked, TextureUse use, bool reads_alpha, bool wave) {
+        return name + (masked ? "#m" : "") + (use == TextureUse::Data ? "#d" : "") +
+               (reads_alpha ? "#a" : "") + (wave ? "#w" : "");
+    };
+    std::unordered_set<std::string> pinned;
+    if (limit) {
+        pinned.insert(splat_rock);
+        pinned.insert(splat_sand);
+        for (const auto& [key, look] : looks) {
+            const auto st = material_state(look);
+            const auto mode = mode_of(look.eqg_shader);
+            const auto& e = look.effect;
+            if (static_cast<Pass>(st.pass) != Pass::Opaque || st.alpha_ref > 0.0f || st.opacity != 1.0f ||
+                key.frames.size() != 1 || mode != kClassic || static_cast<Liquid>(key.liquid) != Liquid::None ||
+                key.flame) {
+                for (const auto& name : key.frames)
+                    pinned.insert(slot_key(name, st.masked_texture, TextureUse::Color, !st.alpha_unused(), false));
+                if (pack_maps && mode == kClassic && !key.frames.empty() && !e.specular) {
+                    const auto& name = key.frames.front();
+                    pinned.insert(name + "#n");
+                    pinned.insert(name + "#r");
+                    if (st.alpha_unused()) pinned.insert(name + "#h");
+                }
+            }
+            // Only extra colour slots can alias a diffuse slot. Wave and linear data slots
+            // have their own keys and never request a streaming source.
+            pinned.insert(e.textures.begin(), e.textures.end());
+            pinned.insert(e.coverage_map);
+        }
+    }
+    std::uint64_t full = 0, tails = 0;
     auto keep_image = [&](assets::Image image, TextureUse use, assets::PackMipSource source = {}) {
-        prep.images.push_back({std::move(image), use, std::move(source)});
+        if (!source.file.empty() && std::max(image.width, image.height) <= limits.max_side) {
+            if (const unsigned coarse = zone_stream::coarse_level(image)) {
+                if (!prep.streaming) prep.streaming = std::make_unique<Streaming>();
+                auto& stream = *prep.streaming;
+                std::uint64_t bytes = 0;
+                for (const auto& level : image.mips) bytes += level.size();
+                const auto slot = static_cast<std::uint32_t>(prep.images.size());
+                stream.order.push_back(stream.entries.size());
+                stream.entries.push_back({slot, std::move(source), coarse, coarse * zone_stream::kFadeSteps, {}});
+                stream.demand.push_back({bytes});
+                zone_stream::keep_tail(image, coarse);
+                full += bytes;
+                for (const auto& level : image.mips) tails += level.size();
+            }
+        }
+        prep.images.push_back({std::move(image), use});
     };
     std::unordered_map<std::string, std::uint32_t> slots; // name + masked, data and reads-alpha flags -> slot
     std::unordered_map<std::string, assets::TextureMapSource> map_sources;
@@ -1856,8 +1870,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     auto slot_for = [&](const assets::Material& material, const std::string& name, bool masked, TextureUse use = TextureUse::Color,
                         bool reads_alpha = false, bool wave = false) -> std::uint32_t {
         if (name.empty()) return 0;
-        std::string key = name + (masked ? "#m" : "") + (use == TextureUse::Data ? "#d" : "") +
-                          (reads_alpha ? "#a" : "") + (wave ? "#w" : "");
+        std::string key = slot_key(name, masked, use, reads_alpha, wave);
         if (auto it = slots.find(key); it != slots.end()) return it->second;
         std::uint32_t slot = 0;
         const bool tile = name.starts_with("__terrain_") && zone.generated_files.contains(name);
@@ -1872,7 +1885,8 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             assets::PackMipSource mips;
             auto image = assets::decode_game_texture(
                 name, data, {.palette_index0_transparent = masked, .wld_bmp_rows = true, .reads_alpha = reads_alpha},
-                &error, zone.name, pack_maps ? &map_sources[name] : nullptr, &mips);
+                &error, zone.name, pack_maps ? &map_sources[name] : nullptr,
+                limit && use == TextureUse::Color && !tile && !pinned.contains(key) ? &mips : nullptr);
             if (image) {
                 // A single compressed normal needs expanding for the upload's linear UNORM blit.
                 if (wave && image->mips.size() == 1 && image->format != assets::PixelFormat::RGBA8)
@@ -1911,7 +1925,8 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         if (const auto source = map_sources.find(name); source != map_sources.end()) {
             ++prep.pack_map_lookups;
             assets::PackMipSource mips;
-            if (auto image = assets::decode_texture_map_from_source(name, source->second, map, true, zone.name, &mips)) {
+            if (auto image = assets::decode_texture_map_from_source(
+                    name, source->second, map, true, zone.name, limit && !pinned.contains(key) ? &mips : nullptr)) {
                 if (prep.images.size() < max_images && prep.images.size() <= 0xffff) {
                     slot = static_cast<std::uint32_t>(prep.images.size());
                     keep_image(std::move(*image), TextureUse::Data, std::move(mips));
@@ -2054,6 +2069,13 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         }
         indices.insert(indices.end(), list.begin(), list.end());
         prep.draws.push_back(std::move(d));
+    }
+    if (prep.streaming) {
+        auto& stream = *prep.streaming;
+        stream.limit = limit;
+        stream.by_slot.resize(prep.images.size(), SIZE_MAX);
+        for (auto i : stream.order) stream.by_slot[stream.entries[i].slot] = i;
+        log::info("zone texture streaming: {} slots, {} bytes full, {} bytes initially", stream.entries.size(), full, tails);
     }
     by_material.clear(); // release the source index lists before allocating the fetch remap
     std::stable_sort(prep.draws.begin(), prep.draws.end(), [](const Draw& a, const Draw& b) { return a.pass < b.pass; });

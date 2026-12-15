@@ -692,6 +692,47 @@ TEST_CASE("texture overrides: the folder changes while other threads look textur
     CHECK(wrong == 0);
 }
 
+TEST_CASE("zone streaming: prepare keeps only the small chain unless another draw needs the full image") {
+    test::ScratchDir dir("zone_cpu_mips");
+    auto& pack = texture_overrides();
+    struct Restore {
+        std::filesystem::path folder;
+        bool maps;
+        ~Restore() {
+            texture_overrides().set_folder(folder);
+            texture_overrides().set_material_maps(maps);
+        }
+    } restore{pack.folder(), pack.material_maps()};
+    write(dir.path() / "stone.dds", bc4_dds(10, 10));
+    write(dir.path() / "stone.r.dds", bc4_dds(20, 10));
+    pack.set_folder(dir.path());
+    pack.set_material_maps(true);
+    Zone zone;
+    auto& mesh = zone.terrain.emplace_back();
+    mesh.vertices.resize(3);
+    mesh.vertices[1].position = {0, 1, 0};
+    mesh.vertices[2].position = {1, 0, 0};
+    mesh.indices = {0, 1, 2};
+    mesh.parts.push_back({0, 3, 0, true});
+    mesh.materials.emplace_back().frames = {"stone.bmp"};
+    auto bytes = [&](std::uint32_t max_side, std::size_t textures = 3) {
+        const auto p = render::ZoneRenderer::prepare(zone, {}, 8, {max_side, 8u << 20});
+        REQUIRE(p);
+        CHECK(render::ZoneRenderer::prepared_counts(*p).textures == textures);
+        return render::ZoneRenderer::prepared_bytes(*p);
+    };
+    // Each 512-square BC4 top level has 128 x 128 eight-byte blocks.
+    CHECK(bytes(0) == bytes(4096) + 2 * 128 * 128 * 8);
+    CHECK(bytes(256) == bytes(0));
+    mesh.parts.push_back({0, 3, 1, true});
+    mesh.materials.emplace_back().frames = {"stone.bmp", "stone.bmp"};
+    CHECK(bytes(4096) == bytes(0));
+    // A masked variant has its own colour slot, but both draws share the roughness map.
+    mesh.materials.back().frames = {"stone.bmp"};
+    mesh.materials.back().blend = BlendMode::Masked;
+    CHECK(bytes(0, 4) == bytes(4096, 4) + 128 * 128 * 8);
+}
+
 TEST_CASE("zone streaming: the tail and the reread keep the resolved colour variant and data map") {
     test::ScratchDir dir("zone_stream");
     auto& pack = texture_overrides();

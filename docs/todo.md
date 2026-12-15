@@ -547,6 +547,7 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] Avoid reloading the diffuse file for each pack map. Distinguish missing, invalid and capacity-limited textures.
 - [ ] Compare the 21 recovered Dranik's Catacombs A banner placements and their lighting with a reference.
   - Open: heightmap lighting colour, glow maps in the classic look, planar reflections, TAA.
+- [x] Release streamed texture detail during zone preparation so CPU memory need only hold one full chain at a time for streamed images.
 - [x] Stream HD pack mip levels for opaque zone scenery within the GPU budget (docs/graphics.md "Adaptive texture streaming").
 - [x] Pack zone vertices and optimize opaque triangle and vertex fetch order with meshoptimizer (docs/graphics.md "Culling").
 - [x] **Upscaling: a render scale** (`display.render_scale`, 50 .. 100 %) with AMD FSR 1 (EASU + RCAS, `display.sharpness`). Not seen in game or with /viewport.

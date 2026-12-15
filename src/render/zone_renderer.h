@@ -157,6 +157,12 @@ struct ZoneDrawn {
     std::size_t shadow_calls = 0;
 };
 
+// Supply the device limits when preparing a zone with private BC textures. Zero keeps complete images.
+struct ZoneStreamLimits {
+    std::uint32_t max_side = 0;
+    std::uint64_t detail_bytes = 0;
+};
+
 // Which of the zone's draws a draw() call makes. The modern lighting splits the scene around
 // VkContext::begin_translucent: Opaque before it (without the water), Translucent after (the water first, reading
 // the copies, then the blended and additive draws). All draws everything in one go, the water without the copies.
@@ -178,7 +184,8 @@ public:
     struct PreparedDeleter { void operator()(Prepared* p) const; };
     using PreparedPtr = std::unique_ptr<Prepared, PreparedDeleter>;
     // `max_images`: the device's sampled image limit (VkContext::caps().max_sampled_images).
-    static PreparedPtr prepare(const assets::Zone& zone, const ZoneRenderOptions& options, std::uint32_t max_images);
+    static PreparedPtr prepare(const assets::Zone& zone, const ZoneRenderOptions& options, std::uint32_t max_images,
+                               ZoneStreamLimits limits = {});
     // The prepared data's size in bytes (vertices, indices, textures as uploaded), for the logs.
     static std::size_t prepared_bytes(const Prepared& prepared);
     // What a prepare built: the vertices and indices in the buffers, the instances (the identity not counted), the
@@ -382,7 +389,6 @@ private:
     void upload(Prepared& prepared);
     void create_descriptors();
     void write_texture_set(VkDescriptorSet set);
-    void prepare_streaming(Prepared& prepared);
     void create_pipelines(const std::filesystem::path& shader_dir);
     void create_shadow_pipeline(const std::filesystem::path& shader_dir);
     void create_shadow_pipeline(const std::filesystem::path& shader_dir, bool point);

@@ -2634,9 +2634,12 @@ opaque scenery. The regular upload path stays in use for the game's own files, a
 textures, water, special effects, single-level overrides and characters. A slot used by both a cut-out
 and an opaque material stays full size.
 
-- **At zone load** the file is still read and decoded in full. Eligible BC7 colour, BC5 normal and BC4
-  roughness or height maps over 256 and up to 4096 texels on the longest side start with the mip chain
-  from 256 or smaller. This chain stays on the GPU. A missing or changed pack file leaves it usable.
+- **At zone load** the renderer checks which materials share each texture variant before decoding.
+  It still reads and decodes each pack file in full, then releases the larger levels of eligible images
+  immediately. Only the mip chain from 256 texels or smaller stays in RAM until upload. This applies to
+  BC7 colour, BC5 normal and BC4 roughness or height maps over 256 and up to 4096 texels on the longest
+  side. Generated terrain tiles keep their full images for comparison when sharing slots.
+  The small chain stays on the GPU. A missing or changed pack file leaves it usable.
 - **Every 12 frames** the nearest chunk using each image sets its priority. At 1080p the renderer requests
   full detail within 240 world units and keeps it out to 300. The request distance scales with scene
   height, clamped to 160–480 units. The horizon alone does not request full detail.

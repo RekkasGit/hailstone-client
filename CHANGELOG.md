@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Loading a zone with an HD pack uses less system memory by releasing distant texture detail during preparation.
 - HD texture packs now load full detail for nearby opaque scenery as graphics memory allows. Distant surfaces keep smaller mip levels.
 - Zone scenery uses less graphics memory. Each vertex now takes 60 bytes instead of 80, and unused vertices stay off the GPU.
 - In Modern, dragging or refreshing an add-on window no longer makes the rest of the HUD jump to another add-on's scale.
