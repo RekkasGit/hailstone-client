@@ -18,7 +18,7 @@ layout(push_constant) uniform Push {
     vec4 grade;     // brightness, contrast, gamma (render/vk_context.h SceneOptions); w: the bloom's share
     vec4 sun;       // the shafts (render/vk_context.h SunShafts): the sun's UV, strength (0 none)
     vec4 sun_color; // their light, linear
-    vec4 offset;    // the scene's place on the image (xy, pixels; /viewport)
+    vec4 offset;    // the scene's place on the image (xy, pixels; /viewport), tan half field of view (zw)
     vec4 mood;      // the colour grade (render/atmosphere.h ColorGrade): rgb a tint before the tonemap, w saturation
     uvec4 zone_effects;
 } pc;
@@ -28,6 +28,7 @@ layout(location = 0) out vec4 o_color;
 const uint kEncodeOutput = 2u;
 const uint kDither = 4u;
 const uint kAo = 8u;
+const uint kLightingPlus = 32u;
 const uint kBlur = 16u;
 
 #include "ao_blur.glsl"
@@ -127,6 +128,8 @@ vec3 zone_color_effects(vec3 color) {
     return color;
 }
 
+#include "indirect.glsl"
+
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy - pc.offset.xy);
     vec3 c = texelFetch(scene, p, 0).rgb;
@@ -150,6 +153,8 @@ void main() {
     // (Under the temporal upscaler temporal_prep.frag applied it, at the scene's size, and kAo is not set.)
     if ((pc.flags & kAo) != 0u && texelFetch(depth_map, p, 0).r > 0.0)
         c *= mix(1.0, blurred_ao(ao_map, depth_map, p, pc.depth.xy), pc.depth.z);
+    if ((pc.flags & kLightingPlus) != 0u && texelFetch(depth_map, depth_texel(p), 0).r > 0.0)
+        c = indirect_light(p, c, pc.depth.w, 0.0, 10);
     if (pc.grade.w > 0.0) {
         vec2 uv = (vec2(p) + 0.5) / vec2(textureSize(scene, 0));
         c = mix(c, texture(bloom_map, uv).rgb / 6.0, pc.grade.w);

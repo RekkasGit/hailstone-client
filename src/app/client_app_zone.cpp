@@ -1024,6 +1024,8 @@ void ClientApp::apply_particle_densities() {
 }
 
 std::optional<int> ClientApp::display_option(std::string_view name) const {
+    if (const int limit = render::quality_limit(name); limit >= 0)
+        return std::clamp(config_.get_int("display." + std::string(name), 0), 0, limit);
     // The advanced display window's shadow clip plane slider (0..100) and Radial Flora box (ShowGrass).
     if (name == "shadow_clip_plane") return shadow_clip_plane_;
     if (name == "grass") return grass_ ? 1 : 0;
@@ -1126,6 +1128,11 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
 }
 
 bool ClientApp::set_display_option(std::string_view name, int value) {
+    if (const int limit = render::quality_limit(name); limit >= 0) {
+        config_.set_int("display." + std::string(name), std::clamp(value, 0, limit));
+        save_config_soon();
+        return true;
+    }
     if (name == "detect_graphics") {
         // The first start's settings for this computer again (render/graphics_tier.h), over the ones there; the
         // sample count shows at the next start, as the Options window says.

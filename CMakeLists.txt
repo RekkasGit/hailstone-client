@@ -518,7 +518,9 @@ add_library(hailstone_engine STATIC
   src/render/pipeline_cache.cpp
   src/render/gpu.cpp
   src/render/gpu_timer.cpp
+  src/render/zone_geometry.cpp
   src/render/zone_renderer.cpp
+  src/render/zone_visibility.cpp
   src/render/zone_fog.cpp
   src/render/sky_renderer.cpp
   src/render/cloud_renderer.cpp
@@ -894,6 +896,7 @@ if(HAILSTONE_CLANG_TIDY)
   set_target_properties(hailstone_engine PROPERTIES CXX_CLANG_TIDY "${HAILSTONE_TIDY_COMMAND}")
 endif()
 target_compile_definitions(hailstone_engine PUBLIC VK_NO_PROTOTYPES GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
+target_link_libraries(hailstone_engine PRIVATE meshoptimizer)
 target_link_libraries(hailstone_engine PUBLIC imgui hailstone_audio_headers hailstone_bcdec hailstone_stb hailstone_vorbis hailstone_cgltf hailstone_recast hailstone_monocypher)
 # The updater (app/updater.h, docs/updater.md): the address of the release feed's manifest, and the release key's
 # public half (64 hex digits) its signature is checked with: update-key.pub at the top of the tree, or this option.
@@ -961,6 +964,11 @@ endif()
 
 hailstone_add_shaders(hailstone_shaders
   shaders/zone.vert
+  shaders/actor_mirror.vert
+  shaders/object_mirror.vert
+  shaders/dynamic_mirror.frag
+  shaders/zone_mirror.vert
+  shaders/zone_mirror.frag
   shaders/zone.frag
   shaders/zone_fog.frag
   shaders/zone_fog_up.frag
@@ -1022,6 +1030,7 @@ hailstone_add_shaders(hailstone_shaders
   shaders/taa_resolve.frag
   shaders/fg_scatter.comp
   shaders/fg_fill.comp
+  shaders/zone_visibility.comp
   shaders/cloud_noise.comp
   shaders/clouds.comp
   shaders/fg_synth.frag
@@ -1156,7 +1165,8 @@ install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/CHANGELOG.md DESTINATION .) # the logi
 # The licence (GPL-2.0-only, NOTICE.md) and the third-party notices travel with the binary.
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/LICENSE DESTINATION . RENAME LICENSE.txt)
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/NOTICE.md ${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY.md DESTINATION .)
-install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/licenses/nameplate-manager.txt DESTINATION licenses)
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/licenses/nameplate-manager.txt
+              ${CMAKE_CURRENT_SOURCE_DIR}/licenses/meshoptimizer.txt DESTINATION licenses)
 if(HAILSTONE_MOLTENVK_DYLIB)
   # macOS: Vulkan itself, beside the binary (platform/paths.h bundled_vulkan_library), with its licence.
   install(FILES ${HAILSTONE_MOLTENVK_DYLIB} DESTINATION .)

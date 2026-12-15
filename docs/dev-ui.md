@@ -1665,6 +1665,10 @@ requests show as timed requests, about two a second. **Update every refresh** dr
 - The client also logs `bench-ui:` for HUD work, `bench-hud:` for repaint reasons (with `skip_unchanged=`, the
   `ui.skip_unchanged_refreshes` it ran with), and `bench-gpu:` for mean GPU pass times. The GPU timings are read
   when a frame slot can be reused, so they arrive a couple of frames behind the CPU timings.
+  With GPU culling enabled, `visibility setup`, `visibility reduction` and `visibility selection` separate
+  preparation, depth tile construction and draw command generation.
+- The client's `bench-crowd:` line averages zone spawns, actor instances supplied to the renderer before pose
+  culling and actor draw calls over the same settled frames. None of these counts measures visible players.
 
 #### Lua garbage collection
 

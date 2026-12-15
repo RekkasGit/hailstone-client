@@ -985,6 +985,7 @@ int main(int argc, char** argv) {
             b.heading = opts.model.heading;
             return app::run_model_batch(b);
         }
+        opts.scene.quality = render::quality_from_environment();
         if (!opts.model.codes.empty()) {
             auto m = opts.model;
             m.game_dir = opts.game_dir;
@@ -993,6 +994,7 @@ int main(int argc, char** argv) {
             m.frames = opts.frames;
             m.screenshot = opts.screenshot;
             m.scene = opts.scene;
+            m.scene.modern_lighting = opts.modern;
             m.frame_dt = opts.frame_dt;
             m.screenshot_generated = opts.screenshot_generated;
             m.modern = opts.modern;
@@ -1583,6 +1585,7 @@ int main(int argc, char** argv) {
                 light.vision_lift = fog_frame.vision_lift;
                 game::SceneLight scene_light = game::compute_scene_light(light);
                 zone_renderer->set_scene_light(scene_light);
+                zone_renderer->stream_textures(*f, camera.position);
                 // The zone objects that play their own animation, on the viewer's clock (from its start).
                 zone_renderer->set_animation_time(static_cast<std::uint64_t>(std::max(t, 0.0) * 1000.0));
                 if (zone_renderer->set_shadow_time(t)) shadow_cache.invalidate();
@@ -1716,6 +1719,12 @@ int main(int argc, char** argv) {
             vk.gpu_mark(*f, "sky prepare (clouds)");
             // The plain camera first: begin_scene hands it to the scene's shaders for their own motion.
             if (zone_renderer) vk.set_temporal_view(camera.view(), camera.projection(width, height, draw_view.far_plane));
+            if (zone_renderer && opts.modern) {
+                const auto projection = camera.projection(width, height, draw_view.far_plane);
+                zone_renderer->prepare_reflection(*f, render::jittered(projection, vk.projection_jitter()) * camera.view(),
+                                                  camera.position, sky_renderer && fog_frame.sky
+                                                                       ? sky_renderer->cloud_shade() : VkDescriptorImageInfo{});
+            }
             vk.begin_scene(*f, glm::vec4(water_color                                               ? *water_color
                                          : opts.modern && render::horizon_open_below(zone->name) ? render::open_sky_below(render::daylight(sky_hour, true, moon_phase, blood_moon).to_sun)
                                                                                                  : view.fog_color,
@@ -1773,6 +1782,7 @@ int main(int argc, char** argv) {
                     vk.gpu_mark(*f, "sky");
                     zone_renderer->draw_depth(*f, vp, camera.position, draw_view, t);
                     vk.gpu_mark(*f, "zone depth prepass");
+                    if (zone_renderer->gpu_visibility()) zone_renderer->cull_opaque(*f);
                     zone_renderer->draw(*f, vp, camera.position, draw_view, t, render::ZonePhase::Opaque);
                     vk.gpu_mark(*f, "zone");
                     if (flora_renderer) flora_drawn = flora_renderer->draw(*f, vp, camera.position, t, frame_lighting, true);

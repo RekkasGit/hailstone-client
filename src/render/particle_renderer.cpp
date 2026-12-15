@@ -220,7 +220,7 @@ ParticleRenderer::ParticleRenderer(VkContext& vk, const GameDir& game, const std
         assets::Image white;
         white.width = white.height = 1;
         white.mips.push_back(std::vector<std::byte>(4, std::byte{0xff}));
-        textures_.push_back(upload.texture(white));
+        textures_.push_back(upload.immutable_texture(white));
         upload.submit();
         vk_.check_device("ParticleRenderer upload");
     }
@@ -391,7 +391,7 @@ void ParticleRenderer::upload_textures() {
         const std::uint32_t slot = particle_upload_slot(t.image.has_value(), textures_.size(), max_textures_);
         if (slot != kMissingParticleTexture) {
             colors_[name] = t.color;
-            textures_.push_back(upload.texture(*t.image, TextureUse::Color));
+            textures_.push_back(upload.immutable_texture(*t.image, TextureUse::Color));
         } else if (!t.image) {
             log::debug("particle texture {} not found", name);
         } else {

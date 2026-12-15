@@ -219,6 +219,14 @@ void main() {
         vec3 view_delta = lighting.camera.xyz - v_world;
         float view_length = length(view_delta);
         vec3 armor_view = view_length > 1e-6 ? view_delta / view_length : sn;
+        if (lighting.bounce.w > 0.5 && !lava && !lava2 && !kAdditive) {
+            float rough = rough_slot != 0u ? texture(textures[rough_slot], v_uv).r : 0.8;
+            if ((surface.slots.z & 1u) != 0u)
+                rough = clamp(1.0 - zone_surface_gloss(native_surface, packed_channels, surface.params.y), 0.16, 1.0);
+            float grazing = pow(1.0 - clamp(dot(sn, armor_view), 0.0, 1.0), 5.0);
+            vec3 environment = hemisphere(reflect(-armor_view, sn), lighting.sky.rgb, lighting.ground.rgb);
+            shaded = mix(shaded, environment * water_sun, (0.04 + 0.70 * grazing) * (1.0 - rough));
+        }
         shaded += equipment_shine(surface.params, surface.slots, sn, armor_view, sun * water_sun,
                               zone_surface_gloss(native_surface, packed_channels, surface.params.y));
         // The rain's sheen on whoever stands out in it (shaders/weather.glsl), lighter than the ground's; no snow:

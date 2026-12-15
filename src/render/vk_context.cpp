@@ -17,6 +17,7 @@
 #include "core/log.h"
 #include "core/jpeg_write.h"
 #include "core/file_writer.h"
+#include "render/zone_texture_stream.h"
 #include "core/png_write.h"
 #include "core/path_utf8.h"
 #include "platform/paths.h"
@@ -144,6 +145,7 @@ struct PrepPush {
     glm::mat4 reproject{1.0f}; // this frame's clip space (unjittered) to the last frame's (render/temporal.h)
     glm::vec4 depth{0.0f};     // view depth terms x, y (as PostPush::depth); z: the AO's strength; w: 1 to apply it
     glm::vec4 jitter{0.0f};    // xy: this frame's jitter in NDC
+    glm::vec4 offset{0.0f}, sun{0.0f};
 };
 static_assert(sizeof(PrepPush) <= 128);
 
@@ -242,6 +244,7 @@ VkPipeline fullscreen_pipeline(VkDevice device, VkPipelineCache cache, VkPipelin
 constexpr std::uint32_t kPostEncodeOutput = 2; // the swapchain is UNORM: encode sRGB in the shader
 constexpr std::uint32_t kPostDither = 4;
 constexpr std::uint32_t kPostAo = 8;    // apply the AO image
+constexpr std::uint32_t kPostLightingPlus = 32;
 constexpr std::uint32_t kPostBlur = 16; // the distance blur
 
 } // namespace
@@ -697,6 +700,8 @@ void VkContext::pick_physical_device() {
     VkPhysicalDeviceFeatures features;
     vkGetPhysicalDeviceFeatures(physical_, &features);
     // A forced fallback (fallbacks_) turns a capability off as a GPU without it reports it, before anything reads it.
+    if (features.multiDrawIndirect && features.drawIndirectFirstInstance)
+        caps_.indirect_count = props.limits.maxDrawIndirectCount;
     caps_.bc_textures = features.textureCompressionBC == VK_TRUE && !fallbacks_.no_bc;
     caps_.independent_blend = features.independentBlend == VK_TRUE && !fallbacks_.no_independent_blend;
     {
@@ -730,6 +735,7 @@ void VkContext::pick_physical_device() {
     VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     f2.pNext = &f12;
     vkGetPhysicalDeviceFeatures2(physical_, &f2);
+    caps_.compact_indirect = f12.drawIndirectCount == VK_TRUE;
     // The texture arrays (render/descriptor_limits.h): update-after-bind where the device has it, for its limits.
     caps_.update_after_bind =
         f12.descriptorBindingSampledImageUpdateAfterBind == VK_TRUE && !fallbacks_.no_update_after_bind;
@@ -803,6 +809,7 @@ void VkContext::create_device() {
     f13.synchronization2 = VK_TRUE;
     f13.shaderDemoteToHelperInvocation = VK_TRUE; // required in 1.3; glslc emits it for discard
     VkPhysicalDeviceVulkan12Features& f12 = features.f12;
+    f12.drawIndirectCount = caps_.compact_indirect ? VK_TRUE : VK_FALSE;
     f12.runtimeDescriptorArray = VK_TRUE;
     f12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE; // nonuniformEXT in zone.frag and particle.frag
     f12.descriptorBindingPartiallyBound = VK_TRUE;
@@ -813,6 +820,7 @@ void VkContext::create_device() {
     f12.separateDepthStencilLayouts = VK_TRUE;
     VkPhysicalDeviceFeatures2& f2 = features.f2;
     f2.features.shaderSampledImageArrayDynamicIndexing = VK_TRUE; // texture_indexing.glsl
+    f2.features.multiDrawIndirect = f2.features.drawIndirectFirstInstance = caps_.indirect_count ? VK_TRUE : VK_FALSE;
     f2.features.textureCompressionBC = caps_.bc_textures ? VK_TRUE : VK_FALSE;
     f2.features.samplerAnisotropy = caps_.max_anisotropy > 0.0f ? VK_TRUE : VK_FALSE;
     f2.features.independentBlend = caps_.independent_blend ? VK_TRUE : VK_FALSE;
@@ -2176,6 +2184,20 @@ std::uint32_t VkContext::texture_limit(VkFormat format, VkImageUsageFlags usage,
     return size;
 }
 
+std::uint64_t VkContext::texture_allowance(bool actors, std::uint64_t resident) {
+    detail_pools_[actors ? 1 : 0] = {frames_begun_, resident};
+    auto other = detail_pools_[actors ? 0 : 1];
+    const bool active = other.frame && frames_begun_ - other.frame <= 24;
+    std::uint64_t largest = 0, budget = 0;
+    for (const auto& heap : heap_use()) {
+        if (!heap.device_local || heap.budget <= largest) continue;
+        largest = heap.budget;
+        // All other allocations (including render targets and shadow maps) remain charged.
+        budget = zone_stream::detail_budget(heap.budget, heap.usage, resident + (active ? other.bytes : 0));
+    }
+    return zone_stream::pool_share(budget, actors, active, other.bytes);
+}
+
 std::vector<VkContext::HeapUse> VkContext::heap_use() const {
     std::vector<HeapUse> out;
     if (!allocator_) return out;
@@ -2617,7 +2639,8 @@ bool VkContext::begin_depth_projectors(const FrameInfo& frame) {
     return copy_opaque_scene(frame, false, "world before projectors", false);
 }
 
-bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const char* timing_section, bool last) {
+bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const char* timing_section, bool last,
+                                  const DepthPass& pass) {
     if (!scene_open_ || !frame.cmd) return false;
     // The last rendering's multisampled targets are not stored: nothing may split the scene after it.
     if (scene_last_) {
@@ -2645,6 +2668,15 @@ bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const
     };
     for (const Copy& c : copies) {
         if (!copy_color && c.aspect == VK_IMAGE_ASPECT_COLOR_BIT) continue;
+        if (pass) {
+            // Single-sample prepass depth can be read in place between dynamic renderings.
+            image_barrier(cmd, c.from, c.aspect, c.layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                          c.stages, c.access, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            pass({water_depth_sampler_, depth.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+            image_barrier(cmd, c.from, c.aspect, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, c.layout,
+                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, c.stages, c.access);
+            continue;
+        }
         image_barrier(cmd, c.from, c.aspect, c.layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, c.stages, c.access,
                       VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
         image_barrier(cmd, c.to, c.aspect, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -2686,7 +2718,7 @@ bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const
                       VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, depth_sync.attachment.stages,
                       depth_sync.attachment.access, depth_sync.attachment.stages, depth_sync.attachment.access);
     begin_scene_rendering(cmd, true, glm::vec4(0.0f), last);
-    opaque_depth_snapshot_ready_ = true;
+    if (!pass) opaque_depth_snapshot_ready_ = true;
     return true;
 }
 
@@ -2780,7 +2812,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         AoPush push;
         push.projection = glm::vec4(taken->tan_half_x, taken->tan_half_y, depth_x, depth_y);
         push.params = glm::vec4(taken->radius, taken->intensity, 0.1f * static_cast<float>(scene_extent_.height),
-                                static_cast<float>(post_frame_ % 64u));
+                                scene_options_.quality.horizons ? 1.0f + static_cast<float>(taa ? post_frame_ % 8 : 0) : 0.0f);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ao_pipeline_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ao_layout_, 0, 1, &ao_set_, 0, nullptr);
         vkCmdPushConstants(cmd, ao_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
@@ -2831,6 +2863,11 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
                            bloom ? std::max(std::min(scene_bloom, 1.0f) * 0.08f, weather_bloom * 0.25f) : 0.0f);
     push.zone_effects = zone_effects;
     push.offset = glm::vec4(static_cast<float>(area.offset.x), static_cast<float>(area.offset.y), 0.0f, 0.0f);
+    if (taken && scene_options_.quality.indirect) {
+        if (!taa) push.flags |= kPostLightingPlus;
+        push.offset.z = taken->tan_half_x;
+        push.offset.w = taken->tan_half_y;
+    }
     if (taken && mood && scene_options_.color_grade) push.mood = *mood;
     if (taken && shafts && shafts->strength > 0.0f) {
         push.sun = glm::vec4(shafts->uv, shafts->strength, 0.0f);
@@ -2854,6 +2891,10 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         if (history_valid_) prep.reproject = reprojection(prev_view_.view, prev_view_.proj, view->view, view->proj);
         prep.depth = glm::vec4(depth_x, depth_y, scene_options_.ao_strength, ao ? 1.0f : 0.0f);
         // z: the draws' own motion and the reactive mask were drawn (scene_motion()); else those bindings hold the AO.
+        if (taken && scene_options_.quality.indirect) {
+            prep.offset = glm::vec4(taken->far_plane, static_cast<float>(push.frame % 8), push.offset.z, push.offset.w);
+            prep.sun = push.sun;
+        }
         prep.jitter = glm::vec4(jitter_ndc_, object_motion_.image ? 1.0f : 0.0f, 0.0f);
         const Image* prep_targets[2] = {&lit_, &motion_};
         draw_into(cmd, prep_targets, scene_extent_, prep_pipeline_, prep_layout_, post_set_, &prep, sizeof(prep));
@@ -2901,6 +2942,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
                 kept_history = false;
                 fg_camera_steady_ = false;
                 if (ao) push.flags |= kPostAo;
+                if (taken && scene_options_.quality.indirect) push.flags |= kPostLightingPlus;
             } else {
                 post_set = post_fsr3_set_;
             }
@@ -2940,7 +2982,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
     if (temporal_output && sharpen) {
         PostPush source = push;
         source.flags = (push.flags & ~kPostDither) | kPostEncodeOutput;
-        source.offset = glm::vec4(0.0f);
+        source.offset.x = source.offset.y = 0.0f;
         draw_into(cmd, upscaled_, view_extent_, post_upscale_pipeline_, post_layout_, post_set, &source, sizeof(source));
     }
     if (sharpen) {
@@ -2952,7 +2994,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
     if (fsr) {
         PostPush source = push;
         source.flags = (push.flags & ~kPostDither) | kPostEncodeOutput;
-        source.offset = glm::vec4(0.0f);
+        source.offset.x = source.offset.y = 0.0f;
         draw_into(cmd, upscale_source_, scene_extent_, post_upscale_pipeline_, post_layout_, post_set_, &source,
                   sizeof(source));
         up.sizes = glm::vec4(static_cast<float>(scene_extent_.width), static_cast<float>(scene_extent_.height),
@@ -2972,7 +3014,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         } else {
             PostPush into = push;
             into.flags |= kPostEncodeOutput;
-            into.offset = glm::vec4(0.0f);
+            into.offset.x = into.offset.y = 0.0f;
             draw_into(cmd, picture, view_extent_, post_upscale_pipeline_, post_layout_, post_set, &into, sizeof(into));
         }
         gpu_mark(frame, "upscale and post");

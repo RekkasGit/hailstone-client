@@ -115,6 +115,7 @@ int ClientApp::run() {
     std::optional<double> bench_left_at; // when the bench asked to leave
     UiBenchSample bench_ui_frame;
     UiBenchTotals bench_ui;
+    BenchCrowd crowd;
     std::uint64_t bench_gpu_serial = 0;
     std::vector<render::GpuSection> bench_gpu_frame;
     std::vector<BenchGpuPass> bench_gpu_passes;
@@ -197,9 +198,15 @@ int ClientApp::run() {
         const auto bench_count = bench.times().size();
         if (bench_count < before_bench) {
             bench_ui = {};
+            crowd = {};
             bench_gpu_passes.clear();
         }
         if (bench_count > before_bench) {
+            if (conn_) crowd.spawns += conn_->world().spawns.size();
+            if (actor_renderer_) {
+                crowd.instances += actor_renderer_->stats().instances;
+                crowd.draws += actor_renderer_->stats().draws;
+            }
             bench_ui.add(bench_ui_frame);
             add_bench_gpu_passes(bench_gpu_passes, bench_gpu_frame);
         }
@@ -209,6 +216,7 @@ int ClientApp::run() {
             const std::string zone = conn_ ? conn_->world().zone_short_name : std::string();
             log::info("{}", bench_line(zone, bench_stats(bench.times()), bench_memory(vk_)));
             const double count = static_cast<double>(bench_count);
+            log::info("{}", crowd.line(bench_count));
             log::info("bench-ui: fps_cap={} repaint_frames={} reused_frames={} lua_mean_ms={:.5f} "
                       "record_mean_ms={:.5f} lua_mean_bytes={:.2f} gpu_ui_mean_ms={:.5f} gpu_samples={}",
                       ui_refresh_fps_, bench_ui.paints, bench_ui.reuses, bench_ui.lua_ms / count,
@@ -835,6 +843,7 @@ int ClientApp::run() {
                     scene_light.special_ambient *= static_cast<float>(ambient_light_) / 100.0f;
                 if (zone_renderer_) {
                     zone_renderer_->set_scene_light(scene_light);
+                    zone_renderer_->stream_textures(*f, camera_.position);
                     zone_renderer_->set_classic_smooth(lighting_mode_ == render::LightingMode::SmoothClassic);
                 }
                 // The zone objects that play their own animation, drawn where the zone's animation clock has them now.
@@ -1161,6 +1170,10 @@ int ClientApp::run() {
         render::SceneRecorder& rec = *scene_recorder_;
         // While it records in parallel, the laps below (frame_sections) time only the queuing ("... queued"); the
         // recording itself is in "scene record (opaque)" and "scene record".
+        if (scene && modern && zone_renderer_)
+            zone_renderer_->prepare_reflection(*f, render::jittered(plain_proj, vk_.projection_jitter()) * camera_.view(),
+                                               camera_.position, sky_drawn ? sky_renderer_->cloud_shade() : VkDescriptorImageInfo{},
+                                               actor_renderer_.get(), world_objects_ ? world_objects_->renderer() : nullptr);
         rec.begin_frame(*f, scene && parallel_record_);
         // The loading screen's backdrop is black (ui::loading_overlay's too, while the zone settles behind it).
         vk_.begin_scene(*f, screen_ == Screen::Loading ? glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)
@@ -1249,6 +1262,10 @@ int ClientApp::run() {
                         zone_renderer_->draw_depth(fr, vp, camera_.position, lit, t);
                     });
                 scene_mark(*f, "zone depth prepass");
+                if (modern && vk_.scene_options().depth_prepass && zone_renderer_->gpu_visibility()) {
+                    rec.flush(*f);
+                    zone_renderer_->cull_opaque(*f);
+                }
                 rec.add(*f, zone_renderer_.get(), [&](const render::FrameInfo& fr) {
                     zone_renderer_->draw(fr, vp, camera_.position, lit, t, first);
                 });

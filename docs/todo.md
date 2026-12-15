@@ -542,11 +542,22 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] Visual floor and patch queries use the EQG heightmap renderer's packed heights. The visual index builds alongside zone upload.
 - [x] **Sky: a tilted sun path, ozone, ambient from the sky model, a colour grade** (09624d4). Rough: dense forest shade, red dusk haze in lopingplains/commons, everfrost flat, befallen blue.
 - [x] **Volumetric clouds over the atmosphere** (`display.volumetric_clouds`). Marched at half size, a quarter a frame; the weather's storm closes them over. Seen live 2026-11-18.
-  - Open: cloud shadows on the ground, god rays through the clouds, the cost on an integrated GPU.
+  - Open: matching ground shadows to the sky density field and measuring the cost on an integrated GPU.
 - [x] **EQG surfaces** (look-surfaces): water reflects the drawn sky and noswap environment maps; modern lava (crust, LavaH walls), blood/coloured falls, foam only on rising floors; animated texture sidecars; the one unpainted heightmap tile (scorchedwoods).
 - [x] Avoid reloading the diffuse file for each pack map. Distinguish missing, invalid and capacity-limited textures.
 - [ ] Compare the 21 recovered Dranik's Catacombs A banner placements and their lighting with a reference.
-  - Open: heightmap lighting colour, glow maps in the classic look, planar reflections, TAA.
+  - Open: heightmap lighting colour, glow maps in the classic look, moving-camera reflections with TAA.
+- [x] Experimental GPU zone colour draws, hierarchical depth culling and distance bands on single-sample prepass depth.
+- [x] Reuse synchronized character poses and stream nearby opaque HD character colours on demand.
+- [x] Offer immutable object, flora, sky, weather and particle textures to the Windows GPU broker.
+- [x] Experimental horizon AO, diffuse bounce, contact shadows, sun shafts, cloud shade, water reflections,
+  terrain detail, foliage edges and mapped surface highlights (docs/graphics.md "Experimental rendering options").
+- [ ] Check moving cameras, dense crowds, recycled character slots and multiple water heights in a live session.
+  Compare frame times, memory pressure and image stability on integrated and discrete GPUs.
+- [x] Seek directly to the small mip levels of streamed zone DDS packs and defer full reads until needed.
+- [x] Release streamed texture detail during zone preparation so CPU memory need only hold one full chain at a time for streamed images.
+- [x] Stream HD pack mip levels for opaque zone scenery within the GPU budget (docs/graphics.md "Adaptive texture streaming").
+- [x] Pack zone vertices and optimize opaque triangle and vertex fetch order with meshoptimizer (docs/graphics.md "Culling").
 - [x] **Upscaling: a render scale** (`display.render_scale`, 50 .. 100 %) with AMD FSR 1 (EASU + RCAS, `display.sharpness`). Not seen in game or with /viewport.
 - [x] **Hailstone Texture Studio: HD texture packs built from the player's files on their GPU** (ncnn Vulkan, the PBRify models).
   - A tool add-on in its own repository (projecthailstone/hailstone-texstudio), built on `src/texpack`; the add-on manager's tool kind (docs/addons.md "Tools") installs and starts it.
@@ -1102,10 +1113,15 @@ The lists below name only what is still missing (checked against the registered 
   - Sustained play with zoning and more than two clients.
   - Whether static collision or geometry are worth sharing too.
 - [ ] **Shared GPU textures** (docs/graphics.md "Shared GPU textures", docs/research/shared-gpu-memory.md). Until these are done it stays a build-tree experiment with no client setting.
-  - A live Windows test of the failure paths, every client playing on with private textures: broker killed, a client killed while holding the lease, a lease not free in time, a hung frame.
+  - A live Windows and Linux test of the failure paths, every client playing on with private textures: broker killed, a client killed while holding the lease, a lease not free in time, a hung frame.
   - Frame-time measurements beside the memory ones.
   - Sustained play with zoning; Intel hardware.
-- [ ] Shared GPU textures on Linux (a Unix socket passing opaque FDs) and more than 16 clients (docs/research/shared-gpu-memory.md).
+- [x] Shared GPU textures on Linux with a Unix socket passing opaque file descriptors.
+- [ ] Shared GPU textures with more than 16 clients (docs/research/shared-gpu-memory.md).
+- [x] Graphics presets for adaptive indirect draws, distant animation, shared detail budgets, streamed character maps,
+  temporal lighting, cloud shadows, moving reflections and smoother foliage and materials (docs/graphics.md).
+- [x] Profile GPU visibility, split long material runs and measure a populated live zone (docs/graphics.md).
+- [ ] Check the experimental presets during live zoning, player crowds, disocclusion and device recovery (docs/unknowns.md).
 - [x] **Device loss recovery** (docs/research/device-loss.md). A lost GPU device (Windows TDR, Linux GPU recovery) rebuilds the renderer and loads the zone again while the game keeps running; `/debug_gpulost` simulates one.
   - A reset during a zone load stops further renderer construction. A second reset during recovery retries in safe mode. The stage guards and retry policy have CPU tests. Hardware acceptance of this path remains open.
 - [x] On a GPU that offers `VK_EXT_device_fault`, log its report on a real device loss (docs/research/device-loss.md).

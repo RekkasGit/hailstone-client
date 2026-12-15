@@ -31,6 +31,7 @@ definitions data files it reads from `m2/db2/dbdef/` at run time, each unchanged
 | Lua 5.5.1 (`third_party/lua`; two changes, see note) | MIT | the Lua UI's scripting (`src/ui/lua`) and the MQ-style scripts (`src/mq`) |
 | SQLite 3.54.1 (sqlite.org, the amalgamation `sqlite-amalgamation-3540100.zip`) | public domain | the MQ-style scripts' databases (`require('lsqlite3')`, `src/mq/lua_mq_sqlite.cpp`) |
 | lsqlite3 0.9.6 (`third_party/lsqlite3`, from lua.sqlite.org, check-in fc2c936; changed, see note), copyright 2002-2016 Tiago Dionizio, Doug Currie | MIT | the MQ-style scripts' `require('lsqlite3')` |
+| meshoptimizer (github.com/zeux/meshoptimizer, tag v1.3) | MIT ([license](licenses/meshoptimizer.txt)) | vertex cache and fetch ordering for zone geometry |
 | Recast Navigation (github.com/recastnavigation/recastnavigation, tag v1.6.0) | zlib | navigation meshes and path queries (`src/nav`) |
 | cgltf (github.com/jkuhlmann/cgltf, v1.15) | MIT | binary glTF reading for replacement models (`src/assets/gltf_mesh.cpp`) |
 | bzip2 (sourceware.org/bzip2, 1.0.8) | bzip2 licence (BSD-style) | bzip2-compressed MPQ sectors (`src/assets/mpq/mpq.cpp`), with the M2 models extension only (`cmake/extensions/m2.cmake`) |

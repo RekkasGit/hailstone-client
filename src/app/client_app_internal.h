@@ -1818,6 +1818,15 @@ private:
         if (msaa_at_start_ == 0)
             msaa_at_start_ = static_cast<std::uint32_t>(std::clamp(config_.get_int("display.msaa", 4), 1, static_cast<int>(render::kMaxMsaa)));
         scene.msaa = msaa_at_start_;
+        if (!quality_at_start_) {
+            std::array<int, render::quality_keys.size()> values{};
+            for (std::size_t i = 0; i < values.size(); ++i) {
+                const auto key = render::quality_keys[i];
+                values[i] = std::clamp(config_.get_int("display." + std::string(key), 0), 0, render::quality_limit(key));
+            }
+            quality_at_start_ = render::quality_from_environment(render::render_quality(values));
+        }
+        scene.quality = *quality_at_start_;
         scene.modern_lighting = lighting_mode_ == render::LightingMode::Modern;
         // Taken at start-up too: the temporal upscaler draws with one sample, so it changes the pipelines' count.
         if (!upscaler_at_start_)
@@ -1864,6 +1873,7 @@ private:
     }
     ConfigSaveDebounce config_save_;
     render::RenderScaleEdit scale_edit_;
+    std::optional<render::RenderQuality> quality_at_start_;
     std::uint32_t msaa_at_start_ = 0; // apply_scene_options: display.msaa as the client started, 0 before
     DeviceLossPolicy renderer_restarts_;
     bool disable_gpu_sharing_ = false;

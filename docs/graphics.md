@@ -7,15 +7,152 @@ This client keeps the game's assets and world data (zones, models, the day clock
 hints) and draws them with a modern renderer. The procedural sky's colour maps, the EQG material classes and the
 multi-pass light details are not planned unless a feature needs them. The classic path stays as the `classic` look.
 
-## Shared GPU textures (experimental, Windows)
+## Experimental rendering options
 
-Clients on one machine can share the GPU memory of their immutable zone and actor textures instead of each uploading a
-copy. Only texture payloads are shared: each client keeps its own Vulkan device, renderer, UI and window. Off unless a
+Both UI packs offer a rendering preset and individual overrides in Display. Restart to apply changes.
+The original preset keeps the experiments off. Presets leave the existing lighting mode, MSAA, depth prepass,
+ambient occlusion, clouds and upscaler choices alone.
+
+| Preset | Culling | Character detail | Modern lighting additions |
+| --- | --- | --- | --- |
+| Original | CPU | Full | None |
+| Economy | Adaptive | Stream textures, reduce distant animation rate | None |
+| Balanced | Adaptive | As Economy | Horizon AO and surface detail |
+| Cinematic | CPU | Stream textures, full animation rate | All |
+
+In the configuration, `display.render_preset` accepts 0 through 3 in that order. `display.gpu_culling` takes
+0 for preset, 1 for CPU, 2 for adaptive and 3 for GPU. The other `display.` keys take 0 for preset, 1 for off
+and 2 for on. They are `actor_stream`, `animation_lod`, `horizon_ao`, `indirect_light`, `planar_water`,
+`light_shafts` (including cloud shadows) and `surface_detail` (including plants and characters).
+The broker requires a separate process and session credentials. No preset starts it.
+
+Environment settings override those choices. The standalone viewer uses just the environment settings.
+For a comparison on Linux with a local game folder, use the same camera and time for each run.
+
+```sh
+HAILSTONE_GPU_CULL=1 HAILSTONE_LIGHTING_PLUS=1 HAILSTONE_ACTOR_STREAM=1 \
+  build/hailstone/hailstone --zone qeytoqrg --pos 0 0 300 --stand --look 35 -8 \
+  --time 12 --lighting modern --msaa 1 --depth-prepass --verbose
+```
+
+### GPU visibility
+
+`HAILSTONE_GPU_CULL=1` moves opaque zone colour draw selection to compute. It needs modern lighting, the depth
+prepass, single-sample depth, multi-draw indirect and indirect first instances. Other configurations keep CPU draws.
+The prepass, transparent surfaces, water and shadows still use the CPU path.
+
+The prepass supplies this frame's depth, including cutouts. The two reductions store the minimum reverse depth in
+8 by 8 and 64 by 64 pixel tiles. A clear pixel prevents that tile from hiding geometry. Each chunk tests the view
+planes, its placement's distance band including the fade, and the tiles under its projected bounds. Near-plane
+intersections and very large rectangles skip occlusion. With indirect draw counts, the renderer splits each material into
+consecutive runs of at most 1,024 chunks or the device's indirect draw limit, whichever is smaller. One workgroup
+packs each run in order. Submitting the runs in that order preserves depth ties. Without indirect counts or with
+more than 65,535 runs, rejected draws have zero instances and calls split at the device's limit. The CPU skips materials that drew nothing in the prepass.
+
+With `HAILSTONE_GPU_CULL=auto`, four alternating 60-frame CPU and GPU windows skip the first 12 frames each.
+GPU selection must beat CPU selection by over 3% in mean frame time with at least 80 valid samples per path.
+The renderer holds the result for 1,800 frames before sampling again. VSync and frame caps can mask a speedup.
+The triangle counter comes from the previous use of the same frame slot, so it lags a moving camera.
+
+### Character detail
+
+`HAILSTONE_ACTOR_STREAM=1` streams eligible HD character colours and matching normal and roughness maps on BC-capable devices using private textures.
+The small mip chain remains available while one full chain at a time is read on the file thread. Every 12 frames
+the nearest wearer determines priority. A texture can enter at 120 units and stay through 150, within 64 MiB
+and the available heap budget. The zone and character renderers plan against the same local heap allowance,
+reserving up to a quarter for characters while both are active. Render targets and other allocations count
+against headroom. A result for a recycled slot is ignored. Masked and layered colours and previews keep
+their usual paths. The model viewer can exercise this with `--model HUM --luclin`.
+Without an eligible pack image there is nothing to stream.
+
+`HAILSTONE_ANIMATION_LOD=1` lets small, distant characters reuse a local pose for 33 ms from 90 units and
+66 ms from 220. Their positions and orientations still update every frame. Focus characters, non-looping actions,
+transitions and newly visible models get a fresh pose.
+
+The animation workers reuse the preceding model-space pose for synchronized copies of the same mesh and clip.
+Layered actions, live bones and posed attachments retain independent poses. Each instance keeps its transform
+and motion history. Previous matrices go directly into the current frame slot's mapped motion buffer.
+
+### Enhanced modern lighting
+
+`HAILSTONE_LIGHTING_PLUS=1` enables the following effects together in modern lighting.
+
+- Ambient occlusion integrates the visible horizons in three slices with four depth samples on each side.
+  The existing AO switch, close fade and bilateral filter still apply. With temporal upscaling, horizon sampling
+  and indirect light rotate through eight phases at scene resolution. The resolve filters the lit colour using
+  motion and history rejection. Without a temporal resolve the patterns stay fixed.
+- One screen-space diffuse bounce gathers nearby scene colour. Short contact shadows trace towards the projected
+  sun when sun shafts are active. Both have limited range and lack geometry outside the image.
+- Water rejects screen-space hits across depth discontinuities. One visible, nearly horizontal water height
+  also gets a 512 by 512 mirrored view of static opaque classic-material scenery, including scenery outside the
+  main view. Prepared characters and moving objects contribute opaque and cutout parts above the water.
+  The capture uses simplified lighting and resident textures. Other heights use screen and sky reflections.
+- Six samples of shadowed air along the view ray add light shafts behind gaps in scenery. The cloud pass projects
+  its density and wind along the sun into a 128 by 128 shadow map for nearby scenery. It omits fine cloud detail.
+- Terrain blends rotated detail at a second scale and softens distant mips. Distant plants shrink before removal.
+  Character and equipment reflections respond to roughness and viewing angle.
+  Cutout vegetation gets backlighting and a more stable distant
+  normal, and grass uses fractional sample coverage with MSAA. Mapped surfaces broaden highlights when normals
+  vary within a pixel and reflect the sky and ground according to viewing angle and roughness.
+
+### Viewer measurements before splitting long material runs
+
+Linux, Radeon RX 9060 XT (RADV), HD pack, 1920 by 1080, modern lighting, single-sample depth prepass,
+offscreen, VSync off. The same camera as above in each zone, with `--bench 900 --bench-settle 1`.
+Each entry is the median of three runs' mean frame times in milliseconds, rotating the order of the three
+configurations. Lower is faster. These are fixed views, including near walls in the last three zones.
+
+The GPU columns force compute culling. Enhanced lighting uses the single-frame path with temporal upscaling off.
+The benchmark repeats any run that overlaps compilation or the test suite.
+
+| Zone | CPU (ms) | GPU (ms) | GPU and enhanced lighting (ms) | GPU culling buffers (MiB added) | Lighting (MiB added) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Qeynos Hills | 1.941 | 2.049 | 2.262 | 2.6 | 2.2 |
+| Plane of Knowledge | 2.854 | 2.888 | 3.083 | 2.1 | 2.1 |
+| Greater Faydark | 2.972 | 3.080 | 3.276 | 6.5 | 0.1 |
+| East Freeport | 1.742 | 1.848 | 2.011 | 1.2 | 2.1 |
+
+GPU culling reduced draw calls and took longer in all four views. Adaptive selection can return to CPU,
+though it retains the GPU buffers for the next trial. Memory figures are differences in median reported GPU usage.
+
+### Profiling long material runs
+
+In Greater Faydark one material had 21,645 chunks. A single 64-lane workgroup needed 339 iterations.
+The 1,024-chunk limit brings the longest loop down to 16 iterations and raises the workgroup count from
+169 to 225. With `--gpu-timing --frames 750`, visibility selection fell from 0.240 to 0.033 ms. Depth
+reduction stayed at 0.022 ms. Limits of 128, 256 and 512 added draw calls without improving frame time.
+
+Repeating the viewer benchmark above with three runs per path gave 2.963 ms for CPU and 2.892 ms for
+the split GPU path. The 2.4% gain falls below the adaptive threshold. With enhanced lighting on, CPU
+and split GPU screenshots matched byte for byte in all four views at frame 120 with a fixed time step.
+
+### Live Plane of Knowledge
+
+One run per configuration on a test server with the same GPU, HD pack, resolution and depth settings,
+`--bench 3000 --bench-settle 10 --no-vsync`. Each averaged 401 zone spawns, 22 actor instances supplied
+to the renderer and 346 actor draw calls. There were no hitches. This view covered a fraction of the zone
+population and did not exercise a dense group of players.
+
+| Selection | Mean (ms) | p95 (ms) | p99 (ms) | GPU allocations (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| CPU | 3.298 | 3.721 | 5.310 | 751.0 |
+| GPU, one group per material | 3.398 | 3.766 | 5.529 | 753.1 |
+| GPU, split runs | 3.375 | 3.746 | 5.560 | 753.1 |
+| GPU, split runs with animation LOD and character streaming | 3.383 | 3.762 | 5.615 | 757.3 |
+
+Splitting the work cut the selection pass from 0.080 to 0.033 ms. CPU culling still gave the lowest
+mean frame time and GPU allocation here, so it remains the default.
+
+## Shared GPU textures (experimental, Windows and Linux)
+
+Clients on one machine can share immutable textures for zones, characters, objects, flora, sky, weather and
+particles. Each client keeps its own Vulkan device, renderer, UI and window. Sharing stays off unless a
 separately started broker is configured; not in the release package. Design and limits:
 [Shared GPU memory](research/shared-gpu-memory.md).
 
 - **The broker** (`hailstone_gpu_cache_broker`, `tools/gpu_lab/`) owns one copy of each texture and hands clients an
-  opaque Win32 handle over a local named pipe (`platform/gpu_ipc.h`: current user and local peers only). A random
+  Win32 handle over a local named pipe or an opaque file descriptor over a Linux abstract Unix socket.
+  Both transports require local peers with the same user account. A random
   endpoint and 256-bit token go in `HAILSTONE_GPU_IPC_ENDPOINT` and `HAILSTONE_GPU_IPC_TOKEN`, never in arguments or
   logs.
 - **Same GPU:** clients and broker must use the same GPU model, driver and memory layout (checked in the handshake).
@@ -1313,7 +1450,19 @@ bounding box.
   reflections of the model across an axis and uneven scaling keep their existing paths. Collision and picking
   still read the original zone.
 
-Sharing adds draws per material. To keep small props in the merged batches, a model needs at least four copies
+The renderer builds a single packed vertex array for the scene and shadow passes
+(`render/zone_geometry.cpp`). Each vertex takes 60 bytes. Normals use two signed 16-bit octahedral coordinates.
+Plants keep the foot, bend and flutter in the same four floats that other vertices use for point lighting, a
+detail batch's bounds or an animation node. Negative w marks the latter uses. Positions, both UVs and these
+shared values stay full precision.
+
+Meshoptimizer reorders triangles for vertex cache reuse within each opaque chunk of at least 32 triangles, or
+once per opaque instanced draw. It leaves blended and additive triangles in order. After the merged shadow
+indices are appended, one remap puts vertices in first-use order and drops unused vertices. The zone's source
+meshes, collision and picking are unchanged.
+
+Sharing adds draws per material. The batching estimate keeps the original 80-byte vertex weight so the smaller
+GPU layout does not expand previously shared meshes. To keep small props in the merged batches, a model needs at least four copies
 and an estimated saving of at least 128 KiB overall and 8 KiB per placement and part. This estimate counts the
 vertices, triangle indices and placement transforms before any savings in the shadow indices. The zone log names
 the number of placements and models shared. `ZoneRenderOptions::instance_static_props` disables it for comparisons.
@@ -1667,7 +1816,7 @@ A placed object whose skeleton plays its own animation (docs/formats/wld.md, "Pl
 the animation has it. `ZoneRenderer::build` draws its still triangles per placement like any object's, and keeps its
 moving triangles as one instanced model per definition (the instancing of "Model overrides"):
 
-- Each vertex names its node in `GpuVertex::point_light.x` (its index among the definition's moving nodes + 1; 0
+- Each vertex names its node in `ZoneGpuVertex::light_or_sway.x` (its index among the definition's moving nodes + 1; 0
   still), unused otherwise on a placed object.
 - Each placement's instance names the definition's first motion in `GpuInstance::normal_row[1].w`.
 
@@ -2614,6 +2763,39 @@ Any size works (the UVs are fractions of the texture).
 
 An upscale costs video memory by its area: 4x on each side is 16 times the texels, uncompressed. The zone renderer
 logs how many textures it replaced.
+
+### Adaptive texture streaming
+
+On a device with BC textures and no shared GPU texture broker, the zone renderer streams built packs for
+opaque scenery. The regular upload path stays in use for the game's own files, animated and cut-out
+textures, water, special effects, single-level overrides and characters. A slot used by both a cut-out
+and an opaque material stays full size.
+
+- **At zone load** the renderer checks which materials share each texture variant before decoding.
+  For eligible DDS files it reads a 148-byte prefix, checks the mip sizes against the length of the file
+  and seeks to the first level at most 256 texels across. Only that level and the smaller ones are
+  loaded for the initial upload. This applies to
+  BC7 colour, BC5 normal and BC4 roughness or height maps over 256 and up to 4096 texels on the longest
+  side. Generated terrain tiles keep their full images for comparison when sharing slots.
+  The small chain stays on the GPU. A missing or changed pack file leaves it usable.
+- **Every 12 frames** the nearest chunk using each image sets its priority. At 1080p the renderer requests
+  full detail within 240 world units and keeps it out to 300. The request distance scales with scene
+  height, clamped to 160–480 units. The horizon alone does not request full detail.
+- **Budget** for extra full chains is at most one eighth of the largest device-local heap's reported budget,
+  leaving 10% free for other work. VMA estimates usage when driver budgets are unavailable. Nearer images
+  win when space runs low. The estimate counts compressed payloads, excluding allocation padding and
+  images awaiting GPU retirement. Nearby textures cost the full chain plus their permanent small chain.
+- **Transitions** use one outstanding file-thread read per zone and at most one new upload per frame.
+  When detail is needed the reader loads the complete chain from the original path. It checks the
+  file size, modification time and fingerprints of the header and small levels. An edit confined to
+  skipped blocks that preserves the timestamp and file size can go undetected. A sampler changes the
+  finest available mip by a quarter level per frame. Each frame slot has its own descriptors, updated before
+  recording the shadows and scene. Old views retire through `VkContext`.
+- **Comparison** set `HAILSTONE_TEXTURE_STREAM_MIB=0` before launching to load everything at full size.
+  A positive whole number caps the extra detail in MiB. Unset uses the automatic budget. The viewer
+  logs the initial and full payload sizes and the number of bytes skipped by seeking. Filesystem
+  buffering and read-ahead can affect physical I/O. With `--verbose` it also logs promotions, evictions and
+  remaining detail bytes when the zone is released.
 
 ### Built packs (tools/texpack)
 

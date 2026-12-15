@@ -156,6 +156,47 @@ void zone_point_lights(vec3 p, vec3 n, float wrap, out vec3 display, out vec3 po
 // sums them (per pixel from the light grid; per vertex, v_point, without one), the sun or moon, and the dynamic
 // point lights (the light the player carries, the spells') per pixel, shadowed. Characters and objects take the zone's lights per pixel.
 // `n` is the surface's, for the shadows; `sn` the one it is shaded with (a texture pack's normal map, else n).
+float value_noise(vec2 p);
+
+bool enhanced() { return scene.bounce.w > 0.5; }
+
+layout(set = 3, binding = 0) uniform sampler2D cloud_shade;
+
+float cloud_light_at(vec3 p) {
+    if (scene.directional.w < 1.5 || scene.to_light.z <= 0.02) return 1.0;
+    vec3 relative = p - scene.camera_pos.xyz;
+    vec2 uv = 0.5 + (relative.xy - relative.z * scene.to_light.xy / max(scene.to_light.z, 0.1)) / 6000.0;
+    float edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
+    float weight = (1.0 - smoothstep(0.4, 0.5, edge)) * smoothstep(0.02, 0.18, scene.to_light.z);
+    return mix(1.0, textureLod(cloud_shade, uv, 0.0).r, 0.35 * weight);
+}
+
+// Integrate sunlit air along the view ray. The same cascades as direct light
+// stop scattering behind trees and walls, even when the sun is off screen.
+vec3 scattered_sun(vec3 p) {
+    vec3 ray = p - scene.camera_pos.xyz;
+    float dist = length(ray);
+    if (dist < 1.0 || scene.shadow_params.x < 0.5 || scene.to_light.z <= 0.0) return vec3(0);
+    ray /= dist;
+    float phase = pow(max(dot(ray, scene.to_light.xyz), 0.0), 5.0);
+    if (phase < 0.02) return vec3(0);
+    float span = min(dist, scene.shadow_splits.w);
+    float jitter = caustic_hash(gl_FragCoord.xy);
+    float lit_air = 0.0;
+    for (int i = 0; i < 6; ++i) {
+        vec3 q = scene.camera_pos.xyz + ray * ((float(i) + jitter) * span / 6.0);
+        // Air already integrates six samples. One hardware comparison per step suffices.
+        float z = dot(q - scene.shadow_origin.xyz, scene.shadow_forward.xyz);
+        vec4 splits = scene.shadow_splits;
+        int layer = z < splits.x ? 0 : z < splits.y ? 1 : z < splits.z ? 2 : 3;
+        vec4 s = scene.shadow_view_proj[layer] * vec4(q, 1.0);
+        vec3 ndc = s.xyz / s.w;
+        float lit = texture(shadow_map, vec4(ndc.xy * 0.5 + 0.5, float(layer), ndc.z));
+        lit_air += cloud_light_at(q) * mix(lit, 1.0, smoothstep(splits.w * 0.85, splits.w, z));
+    }
+    return scene.light.rgb * (0.025 * phase * (1.0 - exp(-span * 0.009)) * lit_air / 6.0);
+}
+
 vec3 modern_light(vec3 n, vec3 sn, bool foliage) {
     float a = v_color.a;
     float ndl = dot(sn, scene.to_light.xyz);
@@ -164,6 +205,15 @@ vec3 modern_light(vec3 n, vec3 sn, bool foliage) {
     g_shadow = shadow_visibility(shadow_map, scene.shadow_view_proj, scene.shadow_splits, scene.shadow_texel,
                                  scene.shadow_params, scene.shadow_origin, scene.shadow_forward, v_world, n) *
                g_relief_shadow;
+    if (enhanced()) {
+
+        if (foliage) {
+            vec3 eye = scene.camera_pos.xyz - v_world;
+            float through = max(dot(-eye, scene.to_light.xyz) / max(length(eye), 0.01), 0.0);
+            ndl += 0.18 * through * through * max(-dot(sn, scene.to_light.xyz), 0.0);
+        }
+    }
+    g_shadow *= cloud_light_at(v_world);
     ndl *= g_shadow;
     // The baked colour, the special ambient and the zone's lights add as the classic shader adds them, in display
     // values: converted after the sum, dim interiors keep the brightness their builders gave them. The zone's lights
@@ -339,6 +389,12 @@ float trace_reflection(vec3 p, vec3 r, out vec3 color) {
                     if (md > 0.0 && w > view_depth(md)) hi = mid; else lo = mid;
                 }
                 uv = screen_uv(p + r * hi, w);
+                if (enhanced()) {
+                    // Reject a ray that crossed a silhouette rather than the surface.
+                    float hit = textureLod(scene_depth, uv, 0.0).r;
+                    float thickness = 0.2 + 0.006 * w;
+                    if (hit <= 0.0 || abs(w - view_depth(hit)) > thickness) return 0.0;
+                }
                 color = textureLod(scene_color, uv, 0.0).rgb;
                 vec2 edge = min(uv, 1.0 - uv);
                 return smoothstep(0.0, 0.08, min(edge.x, edge.y));
@@ -415,6 +471,14 @@ vec3 modern_water(vec3 albedo, inout float alpha, uint flags, vec3 tint) {
                 vec3 sky;
                 float ws = screen_sky(r, sky);
                 reflected = mix(reflected, sky, ws);
+            }
+            if (scene.special_ambient.w > 0.0 && abs(v_world.z - scene.direction.w) < 0.5) {
+                float clip_w;
+                vec2 uv = screen_uv(v_world, clip_w) + n.xy * 0.02;
+                vec4 mirror = textureLod(textures[nonuniformEXT(uint(scene.special_ambient.w))],
+                                         clamp(uv, 0.002, 0.998), 0.0);
+                // Premultiplied against transparent black. Leave the sky in uncovered pixels.
+                reflected = reflected * (1.0 - mirror.a) + mirror.rgb * 4.0;
             }
             vec3 hit;
             float w = trace_reflection(v_world + vec3(0.0, 0.0, 0.05), r, hit);
@@ -648,6 +712,16 @@ vec3 surface_shine(vec3 n, uint flags, float gloss) {
     return shine * v_color.a;
 }
 
+vec3 terrain_detail(uint slot, vec2 uv) {
+    if (!enhanced()) return tex(slot, uv).rgb;
+    // Ease towards broader mips before the far field shimmers. Keep cutout coverage unchanged.
+    float far_mix = smoothstep(90.0, 420.0, distance(v_world, scene.camera_pos.xyz));
+    vec3 base = texture(textures[nonuniformEXT(slot)], uv, far_mix).rgb;
+    vec2 rotated = mat2(0.6, 0.8, -0.8, 0.6) * uv * 0.72;
+    float w = smoothstep(0.25, 0.75, value_noise(v_world.xy * 0.026));
+    return mix(base, texture(textures[nonuniformEXT(slot)], rotated, far_mix).rgb, w * mix(0.65, 0.32, far_mix));
+}
+
 void main() {
     // The isometric camera's cut (game/iso_occlusion.h). The depth pre-pass (zone_depth.frag) must discard every pixel
     // this shader discards, here and at the alpha test below: the colour pass over it tests depth equal and writes
@@ -680,6 +754,8 @@ void main() {
     uint normal_slot = pc.tex2.w & 0xffffu, rough_slot = pc.tex2.w >> 16;
     bool mapped = g_modern && !unlit && mode == 0u && (flags & (kWaterSurface | kLavaSurface)) == 0u;
     vec3 sn = mapped && normal_slot != 0u ? PACK_NORMAL_T(n, v_tangent, v_world, v_uv_in, tex(normal_slot, v_uv).rg * 2.0 - 1.0) : n;
+    if (enhanced() && pc.params.x > 0.0 && normal_slot != 0u)
+        sn = normalize(mix(sn, n, smoothstep(35.0, 150.0, distance(scene.camera_pos.xyz, v_world)) * 0.85));
     if (unlit) g_light = vec3(1.0);
     else if (g_modern) g_light = modern_light(n, sn, pc.params.x > 0.0);
     else if (scene.ambient.w > 0.5) {
@@ -700,12 +776,12 @@ void main() {
         vec3 m = n >= 2 ? tex(pc.tex.y, v_uv).rgb : vec3(0.0);
         vec3 detail = vec3(1.0);
         if (n == 1) {
-            detail = tex(pc.tex.z, v_uv2 * pc.extra.x).rgb;
+            detail = terrain_detail(pc.tex.z, v_uv2 * pc.extra.x);
         } else if (n == 2) {
-            detail = tex(pc.tex.z, v_uv2 * pc.extra.x).rgb * (1.0 - m.g) + tex(pc.tex.w, v_uv2 * pc.extra.y).rgb * m.g;
+            detail = terrain_detail(pc.tex.z, v_uv2 * pc.extra.x) * (1.0 - m.g) + terrain_detail(pc.tex.w, v_uv2 * pc.extra.y) * m.g;
         } else if (n >= 3) {
-            detail = tex(pc.tex.z, v_uv2 * pc.extra.x).rgb * m.r + tex(pc.tex.w, v_uv2 * pc.extra.y).rgb * m.g +
-                     tex(pc.tex2.x, v_uv2 * pc.extra.z).rgb * m.b;
+            detail = terrain_detail(pc.tex.z, v_uv2 * pc.extra.x) * m.r + terrain_detail(pc.tex.w, v_uv2 * pc.extra.y) * m.g +
+                     terrain_detail(pc.tex2.x, v_uv2 * pc.extra.z) * m.b;
         }
         // NoDetail is a fixed-function technique (DX6, no pixel shader): ColorMap x v0.
         color = n == 0 ? lit(cmap.rgb) : lit(2.0 * v_color2.rgb * cmap.rgb * detail);
@@ -809,6 +885,7 @@ void main() {
         // The land's generated terrain (render/horizon.h): rock on the steep and the high, sand by the water, the edges
         // between broken up by the textures' own light and dark so they do not follow the triangles.
         if ((flags & kLandSplat) != 0u) {
+            if (enhanced()) t.rgb = terrain_detail(pc.tex.x, v_uv);
             // The ground's repeat broken up: the texture over itself at a fifteenth of its scale, as a light and dark.
             vec3 ground_average = max(textureLod(textures[nonuniformEXT(pc.tex.x)], v_uv, 14.0).rgb, vec3(0.02));
             t.rgb *= mix(vec3(1.0), clamp(tex(pc.tex.x, v_uv * 0.067).rgb / ground_average, 0.6, 1.5), 0.55);
@@ -856,10 +933,19 @@ void main() {
         color = lit(t.rgb);
         alpha = t.a;
         // The sun's or moon's highlight, shadowed, by the sky's share of the light (v_color.a).
-        if (mapped && pc.tex2.w != 0u)
-            color += pack_specular(sn, normalize(scene.camera_pos.xyz - v_world), scene.to_light.xyz,
-                                   scene.light.rgb * (g_shadow * v_color.a),
-                                   rough_slot != 0u ? mix(0.5, 1.0, tex(rough_slot, v_uv).r) : 0.85);
+        if (mapped && pc.tex2.w != 0u) {
+            vec3 V = normalize(scene.camera_pos.xyz - v_world);
+            float roughness = rough_slot != 0u ? mix(0.5, 1.0, tex(rough_slot, v_uv).r) : 0.85;
+            if (enhanced()) {
+                // Broaden highlights when the normals vary within a pixel.
+                vec3 dx = dFdx(sn), dy = dFdy(sn);
+                roughness = min(1.0, sqrt(roughness * roughness + 0.25 * (dot(dx,dx) + dot(dy,dy))));
+                float fresnel = 0.04 + 0.96 * pow(1.0 - clamp(dot(V,sn), 0.0, 1.0), 5.0);
+                vec3 environment = hemisphere(reflect(-V,sn), scene.sky.rgb, scene.ground.rgb) * v_color.a;
+                color = mix(color, environment, fresnel * (1.0 - roughness));
+            }
+            color += pack_specular(sn, V, scene.to_light.xyz, scene.light.rgb * (g_shadow * v_color.a), roughness);
+        }
         if (g_modern && (flags & kWaterSurface) != 0u) {
             // The texture's average (its last mip) is the water's colour, a little of the texture itself kept.
             vec3 average = textureLod(textures[nonuniformEXT(pc.tex.x)], v_uv, 14.0).rgb;
@@ -888,6 +974,8 @@ void main() {
     // The modern water over the copies is the whole result (it blends the floor itself).
     if (g_modern && (flags & kWaterCopies) != 0u) out_alpha = 1.0;
     if (g_modern) {
+        if (scene.directional.w > 0.5 && !unlit && (flags & kNoFog) == 0u)
+            color += scattered_sun(v_world);
         if ((flags & kNoFog) == 0u)
             color = apply_haze(color, v_world, scene.camera, scene.haze, scene.haze_color, scene.to_light, scene.light);
         color += underwater_shafts(water_map, scene.cover, scene.cover_params, scene.camera.xyz, v_world, scene.to_light,

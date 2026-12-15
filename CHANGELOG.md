@@ -1,6 +1,16 @@
 # Changelog
 
 ## Unreleased
+- Optional GPU culling now splits large groups of scenery that share a material, reducing the time spent selecting draws in Greater Faydark.
+- Both UI packs now offer optional graphics presets and individual controls for adaptive GPU culling, distant character animation, texture streaming and enhanced lighting. Restart to apply them.
+- Enhanced lighting now filters indirect light and horizon shadows with temporal upscaling, projects the sky's clouds onto scenery and includes characters and moving objects in water reflections.
+- HD character maps and scenery now share a graphics memory budget.
+- Added opt-in GPU culling for opaque zone scenery and HD character texture streaming. Synchronized characters can reuse animation work.
+- Added an experimental modern lighting option with horizon ambient occlusion, indirect light, improved water reflections, cloud and contact shadows, sun shafts, terrain blending and smoother vegetation edges.
+- The experimental GPU texture broker now works on Linux as well as Windows and can share object, vegetation, sky, weather and particle textures.
+- Loading a zone with an HD pack uses less system memory and reads less data by skipping large texture levels until needed.
+- HD texture packs now load full detail for nearby opaque scenery as graphics memory allows. Distant surfaces keep smaller mip levels.
+- Zone scenery uses less graphics memory. Each vertex now takes 60 bytes instead of 80, and unused vertices stay off the GPU.
 - When charm breaks, the pet window no longer shows the freed NPC, its old target or its buffs.
 - In Modern, dragging or refreshing an add-on window no longer makes the rest of the HUD jump to another add-on's scale.
 - Modern's **Chat Window Manager** now lets you drag filters between tabs, click a filter to choose its destination, compare routes in a grid, or move several filters together. You can undo moves, search the visibility settings and manage text filters. Look for the bright blue **Chat Window Manager** link on chat right-click menus. Turn on **Full right-click menus** to bring back the older controls. It starts off.

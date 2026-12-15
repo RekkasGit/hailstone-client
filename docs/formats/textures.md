@@ -60,6 +60,11 @@ premultiplied variants; none occur).
   texture packs.
 - A level holds `ceil(w/4)·ceil(h/4)` blocks, each 8 bytes (BC1, BC4) or 16 bytes.
 
+For [streamed zone packs](../graphics.md#adaptive-texture-streaming), `dds_mip_tail` uses the same header
+and format checks as the full decoder. It sums the block rows from byte 128 (148 for DX10), with each
+dimension clamped to at least one texel. Direct reads require a single 2D image, at least two retained
+levels and an exact file size for the declared levels. Other layouts use the regular decoder.
+
 **Mip count.** `max(1, dwMipMapCount)`, clamped to the length of the full chain (`bit_width(max(w,h))`). Levels the
 data does not completely hold are dropped. A truncated level 0 is an error.
 
