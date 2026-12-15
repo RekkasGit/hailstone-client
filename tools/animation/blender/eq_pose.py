@@ -567,8 +567,8 @@ def cancel_turn(act_name, target="DAM", scene="DAM", drift=True):
 
 
 # The robe's six chains, each three ROBEPOINT bones under PETUNIC (top, middle, end): whether it hangs at the front
-# or the back, its side (+1 left, -1 right, 0 the middle) and its bones. The same numbering on every Luclin rig of
-# the family.
+# or the back, its side (+1 left, -1 right, 0 the middle) and its bones. The females' (DAF, ELF, HIF, HAF) numbering;
+# the males have their own (ROBE_CHAINS_MALE).
 ROBE_CHAINS = {"ROBEPOINT06": ("front", 0, ("ROBEPOINT04", "ROBEPOINT05")),
                "ROBEPOINT07": ("front", 1, ("ROBEPOINT08", "ROBEPOINT09")),
                "ROBEPOINT16": ("front", -1, ("ROBEPOINT17", "ROBEPOINT18")),
@@ -577,9 +577,30 @@ ROBE_CHAINS = {"ROBEPOINT06": ("front", 0, ("ROBEPOINT04", "ROBEPOINT05")),
                "ROBEPOINT13": ("back", -1, ("ROBEPOINT14", "ROBEPOINT15"))}
 
 
+# The males (DAM, ELM, HIM, HAM) number theirs otherwise, read from their hierarchy and stand: 04 is a top (06 an end),
+# the front-right chain is ROBEPOINT1, 2, 03 (no zero on the first two) and the back's middle is 16. Read through the
+# females' table, the males' end bone 06 was turned as a top and their front-right panel swung through the right leg.
+ROBE_CHAINS_MALE = {"ROBEPOINT04": ("front", 1, ("ROBEPOINT05", "ROBEPOINT06")),
+                    "ROBEPOINT07": ("front", 0, ("ROBEPOINT08", "ROBEPOINT09")),
+                    "ROBEPOINT1": ("front", -1, ("ROBEPOINT2", "ROBEPOINT03")),
+                    "ROBEPOINT10": ("back", 1, ("ROBEPOINT11", "ROBEPOINT12")),
+                    "ROBEPOINT13": ("back", -1, ("ROBEPOINT14", "ROBEPOINT15")),
+                    "ROBEPOINT16": ("back", 0, ("ROBEPOINT17", "ROBEPOINT18"))}
+
+# robe_follow's settings per rig, over its defaults.
+# - shin (HIF): its robe hangs far below the knee. With the top bones alone following the knees, a lunge's trailing
+#   calf came out through the back panels' lower half (ROBEPOINT12, 15).
+# - back_trail 0 (the males): the pack's stances keep the knees bent forward of the game's stand, so a back panel
+#   taking half of that (`trail`) hung under the body, its hem at the hips or in front of them where the game's hangs
+#   0.4 to 0.6 behind, and the back was open in every clip.
+ROBE_TUNING = {"HIF": {"shin": 0.6},
+               "DAM": {"back_trail": 0.0}, "ELM": {"back_trail": 0.0},
+               "HIM": {"back_trail": 0.0}, "HAM": {"back_trail": 0.0}}
+
+
 def robe_follow(act_name, target="DAM", scene="DAM", own=1.15, other=0.2, middle=1.0, trail=0.5, clear=0.4,
                 limit=math.radians(100.0), hang=math.radians(45.0), centre=0.5,
-                lap=math.radians(10.0)):
+                lap=math.radians(10.0), shin=None, back_trail=None):
     """The robe chains moved with the legs, as cloth hangs. The retarget has no source for the ROBEPOINT bones, so
     they hold the game stand's pose under the hips and the legs swing through the robe.
 
@@ -595,7 +616,10 @@ def robe_follow(act_name, target="DAM", scene="DAM", own=1.15, other=0.2, middle
     The chain's middle bone then hangs: once it points more than `hang` off straight down it is turned toward down,
     all the way when level, so a lap's robe falls off the knees instead of jutting past them. Its end bone keeps
     its keys. Overwrites the top and middle bones' rotations, so running it again gives the same clip. Returns the
-    largest top turn, in degrees. (The game's own robe keys are not a function of the legs: a fit of them on the
+    largest top turn, in degrees. `back_trail`: a back chain's share of a knee swinging forward instead of `trail`.
+    Both default to the rig's ROBE_TUNING, else no shin and `trail`. `shin` also turns the middle bone, before it hangs,
+    toward a point `clear` outside each ankle, as the top toward the knee and with the same weights (a long robe
+    whose lower half the shins pass through). (The game's own robe keys are not a function of the legs: a fit of them on the
     thighs over all 203 DAF clips misses by as much as they move, so this follows the legs instead of copying.)"""
     from mathutils import Matrix, Quaternion, Vector
     A = bpy.data.actions
@@ -606,22 +630,37 @@ def robe_follow(act_name, target="DAM", scene="DAM", own=1.15, other=0.2, middle
     pb = D.pose.bones
     tunic = pb[f"{target}PETUNIC_TRACK"]
     bone = lambda n: pb[f"{target}{n}_TRACK"]
-    chains = {c: v for c, v in ROBE_CHAINS.items() if f"{target}{c}_TRACK" in pb}
+    table = ROBE_CHAINS_MALE if f"{target}ROBEPOINT1_TRACK" in pb else ROBE_CHAINS
+    chains = {c: v for c, v in table.items() if f"{target}{c}_TRACK" in pb}
     if not chains:
         return None
     down_arm = (D.matrix_world.to_3x3().inverted() @ Vector((0.0, 0.0, -1.0))).normalized()
 
-    def legs():  # hip and knee joints under PETUNIC (EQ bones' tails do not point along the limb)
+    tuning = ROBE_TUNING.get(target, {})
+    shin = tuning.get("shin", 0.0) if shin is None else shin
+    back_trail = tuning.get("back_trail", trail) if back_trail is None else back_trail
+
+    def legs():  # hip, knee and ankle joints under PETUNIC (EQ bones' tails do not point along the limb)
         inv = tunic.matrix.inverted()
-        return {s: (inv @ bone(f"THTHIGH{s}").head, inv @ bone(f"CACALF{s}").head) for s in "LR"}
+        return {s: (inv @ bone(f"THTHIGH{s}").head, inv @ bone(f"CACALF{s}").head, inv @ bone(f"BOFOOT{s}").head)
+                for s in "LR"}
 
     def aim(c, s, lg, left):  # the point chain c's top bone turns toward for knee s
-        hip, knee = lg[s]
+        hip, knee = lg[s][0], lg[s][1]
         top = rest[c][0].translation
         axis = (knee - hip).normalized()
         off = (top - hip) - axis * (top - hip).dot(axis)
         p = knee + (off.normalized() * clear if off.length > 1e-6 else Vector())
         v = p - top
+        if chains[c][1] == 0:
+            v = v - left * (v.dot(left) * centre)
+        return v
+
+    def aim_shin(c, s, lg, mh, left):  # the point chain c's middle bone (its head at mh) turns toward for ankle s
+        knee, ankle = lg[s][1], lg[s][2]
+        axis = (ankle - knee).normalized()
+        off = (mh - knee) - axis * (mh - knee).dot(axis)
+        v = ankle + (off.normalized() * clear if off.length > 1e-6 else Vector()) - mh
         if chains[c][1] == 0:
             v = v - left * (v.dot(left) * centre)
         return v
@@ -642,6 +681,8 @@ def robe_follow(act_name, target="DAM", scene="DAM", own=1.15, other=0.2, middle
             rest[c] = (inv0 @ pt.matrix, pt.matrix.inverted() @ pm.matrix, pm.matrix.inverted() @ pe.matrix)
         lg0 = legs()
         rest_aim = {(c, s): aim(c, s, lg0, left) for c in chains for s in "LR"}
+        rest_shin = {(c, s): aim_shin(c, s, lg0, (rest[c][0] @ rest[c][1]).translation, left)
+                     for c in chains for s in "LR"}
 
         act = A[act_name]
         ad.action = act
@@ -665,7 +706,7 @@ def robe_follow(act_name, target="DAM", scene="DAM", own=1.15, other=0.2, middle
                     w = middle if side == 0 else (own if side == sgn else other)
                     ahead = (lg[s][1] - lg0[s][1]).dot(fwd) > 0.0
                     if ahead != (face == "front"):
-                        w *= trail
+                        w *= trail if face == "front" else back_trail
                     ax, ang = rest_aim[(c, s)].rotation_difference(aim(c, s, lg, left)).to_axis_angle()
                     if ang * w > q.angle:
                         q = Quaternion(ax, min(ang * w, limit))
@@ -684,6 +725,19 @@ def robe_follow(act_name, target="DAM", scene="DAM", own=1.15, other=0.2, middle
                         R = Quaternion(ax, -lift).to_matrix().to_4x4()
                         top = Matrix.Translation(h) @ R @ Matrix.Translation(-h) @ top
                         m = top @ m_loc
+                if shin > 0.0:
+                    mh = m.translation.copy()
+                    turned = (top @ top_rest.inverted()).to_3x3()  # the top's turn, carried to the middle's aim
+                    q2 = Quaternion()
+                    for s, sgn in (("L", 1), ("R", -1)):
+                        w = middle if side == 0 else (own if side == sgn else other)
+                        if ((lg[s][2] - lg0[s][2]).dot(fwd) > 0.0) != (face == "front"):
+                            w *= trail if face == "front" else back_trail
+                        ax, ang = (turned @ rest_shin[(c, s)]).rotation_difference(
+                            aim_shin(c, s, lg, mh, left)).to_axis_angle()
+                        if ang * w * shin > q2.angle:
+                            q2 = Quaternion(ax, min(ang * w * shin, limit))
+                    m = Matrix.Translation(mh) @ q2.to_matrix().to_4x4() @ Matrix.Translation(-mh) @ m
                 d = (m @ e_loc).translation - m.translation
                 off = d.angle(down) if d.length > 1e-6 else 0.0
                 g = min(max((off - hang) / (math.pi / 2 - hang), 0.0), 1.0)
