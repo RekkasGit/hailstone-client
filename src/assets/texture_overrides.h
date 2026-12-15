@@ -138,7 +138,7 @@ std::optional<Image> decode_texture_map_from_source(std::string_view name, Textu
 // A pack's normal (".n"), roughness (".r") or height (".h") map for the game texture `name`, found as its colour is; nullopt when the
 // pack has none. Oriented as decode_game_texture's colour with the same `wld_bmp_rows`.
 std::optional<Image> decode_texture_map(std::string_view name, const std::optional<std::span<const std::byte>>& original,
-                                        TextureMap map, bool wld_bmp_rows, std::string_view zone = {});
+                                        TextureMap map, bool wld_bmp_rows, std::string_view zone = {}, PackMipSource* mips = nullptr);
 inline std::optional<Image> decode_texture_map(std::string_view name, const std::optional<std::vector<std::byte>>& original,
                                                TextureMap map, bool wld_bmp_rows, std::string_view zone = {}) {
     std::optional<std::span<const std::byte>> bytes;

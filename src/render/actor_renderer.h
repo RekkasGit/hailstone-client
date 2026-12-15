@@ -258,6 +258,8 @@ public:
     // The prepared instances' opaque and alpha-tested parts into shadow cascade `cascade` (the cascades from the
     // last set_lighting), between VkContext::begin_shadow_cascade and end_shadow_cascade.
     void draw_shadow(const FrameInfo& frame, std::uint32_t cascade);
+    void draw_reflection(const FrameInfo& frame, const glm::mat4& vp, float height);
+    void draw_layer(const FrameInfo& frame, std::uint32_t cascade, const glm::mat4* mirror, float height);
     // Whether a prepared instance stands within `radius` of `light`; and those that do into face `face` of the
     // light's shadow cube (render/point_shadows.h), between VkContext::begin_point_shadow and end_point_shadow, but
     // spawn `skip_spawn` (prepare_spawns' ids; 0 none) and, with `skip_around`, those whose bounds hold the light: a
@@ -459,6 +461,8 @@ public:
         std::uint32_t first = 0, count = 0;
         bool posed = false;
         PosePriority priority = PosePriority::Visible;
+        glm::mat4* local_cache = nullptr;
+        bool reuse = false;
     };
     // Assign slices within capacity. A rejected job gets first == capacity and no slice.
     static std::uint32_t fit_poses(std::span<PoseJob> jobs, std::uint32_t capacity);
@@ -803,6 +807,15 @@ private:
     // The bones drawn per motion_key, this frame's and the last frame's, and the frame's two halves of the buffer
     // built on the CPU before they are copied in (kept from frame to frame, so they are not reallocated).
     BoneHistory bone_history_;
+    struct DistantPose {
+        const assets::CharacterModel* model = nullptr;
+        const assets::CharacterMesh* mesh = nullptr;
+        const assets::AnimationClip* clip = nullptr;
+        std::uint64_t frame = 0;
+        std::uint32_t sampled = 0;
+        std::vector<glm::mat4> bones;
+    };
+    std::unordered_map<std::uint64_t, DistantPose> distant_poses_;
     std::vector<glm::mat4> staged_bones_;
     // prepare's instances to pose, each with its slice of staged_bones_ (kept for its memory).
     std::vector<PoseJob> pose_jobs_;
@@ -817,6 +830,7 @@ private:
     std::array<VkDescriptorSet, VkContext::kFramesInFlight> sets_{};
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkPipeline pipelines_[3]{};
+    VkPipeline mirror_pipeline_ = VK_NULL_HANDLE;
     VkPipeline shadow_pipeline_ = VK_NULL_HANDLE;
     VkPipeline silhouette_pipeline_ = VK_NULL_HANDLE; // draw_silhouette
     glm::vec3 shadow_from_{0.0f};

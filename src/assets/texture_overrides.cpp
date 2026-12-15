@@ -302,9 +302,9 @@ std::optional<Image> decode_game_texture(std::string_view name, const std::optio
 }
 
 std::optional<Image> decode_texture_map(std::string_view name, const std::optional<std::span<const std::byte>>& original,
-                                        TextureMap map, bool wld_bmp_rows, std::string_view zone) {
+                                        TextureMap map, bool wld_bmp_rows, std::string_view zone, PackMipSource* mips) {
     if (!texture_overrides().material_maps()) return std::nullopt;
-    return decode_texture_map_from_source(name, {hash_of(original), bmp_rows(name, original)}, map, wld_bmp_rows, zone);
+    return decode_texture_map_from_source(name, {hash_of(original), bmp_rows(name, original)}, map, wld_bmp_rows, zone, mips);
 }
 
 std::optional<Image> decode_texture_map_from_source(std::string_view name, TextureMapSource source,

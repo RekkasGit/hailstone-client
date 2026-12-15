@@ -88,6 +88,7 @@ public:
     // takes them. Without it draw shows no volumetric clouds that frame.
     void prepare(const FrameInfo& frame, const glm::mat4& projection, const glm::mat4& view, const SkyFrame& sky);
     // Whether the volumetric clouds were prepared for the frame being drawn.
+    VkDescriptorImageInfo cloud_shade() const;
     bool volumetric_ready() const { return volumetric_ready_; }
 
     // `view` is the camera's view matrix; its translation is ignored.

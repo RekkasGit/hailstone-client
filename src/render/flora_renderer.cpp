@@ -77,6 +77,12 @@ float flora_keep(float d) {
     return r * r;
 }
 
+float flora_coverage(float keep, float rank) {
+    // Spread each plant's removal over the final fifth of its own retention band.
+    const float t = std::clamp((keep - rank) / std::max(0.00001f, 0.2f * (1.0f - rank)), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
 namespace {
 float smooth(float a, float b, float x) {
     const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f);
@@ -434,9 +440,14 @@ std::uint32_t FloraRenderer::draw(const FrameInfo& frame, const glm::mat4& view_
                 continue;
             }
             // Past kFloraReach, a share of the plants by distance, the same ones from frame to frame (by index).
-            if (dist2 > kFloraReach * kFloraReach &&
-                static_cast<float>((i * 2654435761u) >> 8 & 0xffffu) / 65536.0f >= flora_keep(std::sqrt(dist2)))
-                continue;
+            float coverage = 1.0f;
+            if (dist2 > kFloraReach * kFloraReach) {
+                const float rank = static_cast<float>((i * 2654435761u) >> 8 & 0xffffu) / 65536.0f;
+                const float keep = flora_keep(std::sqrt(dist2));
+                if (rank >= keep) continue;
+                if (modern && vk_.scene_options().quality.materials)
+                    coverage = flora_coverage(keep, rank);
+            }
             // Behind the camera, out of reach of the view.
             glm::vec4 clip = view_proj * glm::vec4(p.position + glm::vec3(0.0f, 0.0f, p.height * 0.5f), 1.0f);
             if (clip.w < -std::max(p.width, p.height)) continue;
@@ -448,6 +459,7 @@ std::uint32_t FloraRenderer::draw(const FrameInfo& frame, const glm::mat4& view_
             if (def.quad_texture) quarter = static_cast<std::uint32_t>(std::clamp(def.texture_index, 0, 3));
             GpuPlant g;
             g.position_turn = glm::vec4(p.position, glm::radians(p.rotation));
+            fade *= coverage;
             g.size = glm::vec4(p.width * fade, p.height * fade, def.sway ? def.sway_displacement : 0.0f,
                                def.sway ? std::max(def.sway_period, 0.1f) : 0.0f);
             if (def.inherit_vertex_color) g.color = p.color; // the terrain's colour (RGBA bytes), 0x80 the neutral grey
@@ -476,7 +488,7 @@ std::uint32_t FloraRenderer::draw(const FrameInfo& frame, const glm::mat4& view_
         to_linear(glm::min(glm::vec3(lighting.ambient) + glm::vec3(lighting.directional) * 0.5f, glm::vec3(1.0f))),
         modern ? 1.0f : 0.0f);
     ff.params.x = static_cast<float>(pushers_.size());
-    if (modern && lighting_plus()) ff.params.y = static_cast<float>(vk_.scene_samples());
+    if (modern && vk_.scene_options().quality.materials) ff.params.y = static_cast<float>(vk_.scene_samples());
     std::copy(pushers_.begin(), pushers_.end(), ff.pushers.begin());
     frame_buffers_->write(frame.frame_slot, &ff, sizeof(ff));
     VkCommandBuffer cmd = frame.cmd;

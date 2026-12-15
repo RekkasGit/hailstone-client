@@ -17,6 +17,15 @@ inline std::uint64_t detail_budget(std::uint64_t budget, std::uint64_t usage, st
     return other >= ceiling ? 0 : std::min(budget / 8, ceiling - other);
 }
 
+// Two active pools divide one allowance. The smaller character pool gives unused capacity
+// above its hard cap back to scenery. With no characters the zone has the entire allowance.
+inline std::uint64_t pool_share(std::uint64_t total, bool actors, bool other_active, std::uint64_t other_bytes = 0) {
+    const auto character = std::min<std::uint64_t>(other_active ? total / 4 : total, 64u << 20);
+    const auto share = actors ? character : other_active ? total - character : total;
+    // A new pool can appear while its sibling still holds last plan's larger allowance.
+    return other_active ? std::min(share, total - std::min(total, other_bytes)) : share;
+}
+
 struct Demand {
     std::uint64_t bytes = 0;
     float distance = std::numeric_limits<float>::max();

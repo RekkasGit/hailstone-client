@@ -766,6 +766,13 @@ TEST_CASE("zone streaming: the tail and the reread keep the resolved colour vari
     CHECK(red_of(*tail, 0, 0) == 30);
     auto map = decode_texture_map_from_source("stone.bmp", source, TextureMap::Roughness, true, {}, &rough);
     REQUIRE(map);
+    PackMipSource actor;
+    auto actor_map = decode_texture_map("stone.bmp", std::nullopt, TextureMap::Roughness, true, {}, &actor);
+    REQUIRE(actor_map);
+    CHECK(actor_map->width == 256);
+    CHECK(actor.file == rough.file);
+    CHECK(actor.offset == rough.offset);
+    CHECK(actor.drop == rough.drop);
     // A caller without a streaming source still gets the original full image.
     auto ordinary = decode_texture_map_from_source("stone.bmp", source, TextureMap::Roughness, true);
     REQUIRE(ordinary);

@@ -96,8 +96,7 @@ ActorRenderer::ActorRenderer(VkContext& vk, std::shared_ptr<const assets::Charac
                              const std::filesystem::path& shader_dir, std::unique_ptr<Kept> kept, bool scene)
     : ActorRenderer(vk, std::move(library), scene) {
     vk_.check_device("ActorRenderer construction");
-    const char* stream = core::env("ACTOR_STREAM");
-    stream_actors_ = scene_ && stream && std::string_view(stream) == "1" && vk_.caps().bc_textures &&
+    stream_actors_ = scene_ && vk_.scene_options().quality.streaming && vk_.caps().bc_textures &&
                      !vk_.gpu_shared_cache();
     VkDevice d = vk_.device();
     // A texture pack gives a material up to three slots (its colour, normal and roughness maps), and a busy zone (the
@@ -170,6 +169,7 @@ ActorRenderer::~ActorRenderer() {
     vk_.wait_idle();
     for (VkPipeline p : pipelines_)
         if (p) vkDestroyPipeline(d, p, nullptr);
+    if (mirror_pipeline_) vkDestroyPipeline(d, mirror_pipeline_, nullptr);
     if (shadow_pipeline_) vkDestroyPipeline(d, shadow_pipeline_, nullptr);
     if (silhouette_pipeline_) vkDestroyPipeline(d, silhouette_pipeline_, nullptr);
     if (point_shadow_pipeline_) vkDestroyPipeline(d, point_shadow_pipeline_, nullptr);
@@ -458,11 +458,7 @@ void ActorRenderer::stream_detail(std::span<const ActorDraw> actors, UploadBatch
                     it->second.distance = std::min(it->second.distance, distance);
             });
         }
-        std::uint64_t budget = 0;
-        for (const auto& heap : vk_.heap_use())
-            if (heap.device_local)
-                budget = std::max(budget, zone_stream::detail_budget(heap.budget, heap.usage, resident));
-        budget = std::min<std::uint64_t>(budget, 64u << 20);
+        auto budget = vk_.texture_allowance(true, resident);
         auto priority = [&](unsigned slot) {
             const auto& item = detail_.at(slot);
             return actor_detail_priority(item.distance, item.image.image != VK_NULL_HANDLE);
@@ -583,6 +579,10 @@ ActorRenderer::ReadTexture ActorRenderer::read_texture(const assets::CharacterLi
         if (ref.environment) {
             if (auto data = library.read_file(ref.name, archive)) t.image = assets::decode_environment_as_octahedral(*data);
             if (!t.image) t.error = "missing or invalid environment map";
+        } else if (stream && ref.map && !ref.name.starts_with("layers:")) {
+            assets::PackMipSource source;
+            t.image = assets::decode_texture_map(ref.name, library.read_file(ref.name, archive), *ref.map, true, {}, &source);
+            if (source.drop) t.source = std::make_shared<assets::PackMipSource>(std::move(source));
         } else if (stream && !ref.map && ref.use == TextureUse::OpaqueColor && !ref.masked &&
                    !ref.name.starts_with("layers:")) {
             auto data = library.read_file(ref.name, archive);
@@ -1363,6 +1363,12 @@ void ActorRenderer::pose_instances(std::span<const ActorDraw> actors, std::span<
             job.posed = false;
             const ActorDraw& a = actors[job.actor];
             const glm::mat4 instance = instance_matrix(a);
+            if (job.reuse && job.local_cache && std::size_t{job.first} + job.count <= bones.size()) {
+                for (std::size_t b = 0; b < job.count; ++b)
+                    bones[job.first + b] = instance * job.local_cache[b];
+                job.posed = true;
+                continue;
+            }
             // The worker's immediately preceding model-space skin is reusable for synchronised
             // copies. Never share camera-driven bones, layered actions or moving equipment.
             const bool simple = !a.upper_clip && !a.upper_previous_clip && !a.previous_clip &&
@@ -1384,6 +1390,7 @@ void ActorRenderer::pose_instances(std::span<const ActorDraw> actors, std::span<
                 }
             }
             if (world.size() != job.count || std::size_t{job.first} + job.count > bones.size()) continue;
+            if (job.local_cache) std::copy(world.begin(), world.end(), job.local_cache);
             glm::mat4* out = bones.data() + job.first;
             for (std::size_t b = 0; b < world.size(); ++b) out[b] = instance * world[b];
             job.posed = true;
@@ -1613,6 +1620,8 @@ std::uint32_t ActorRenderer::fit_poses(std::span<PoseJob> jobs, std::uint32_t ca
 }
 
 void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> actors) {
+    // The modern model viewer prepares shadow casters before draw_prepared receives the camera.
+    if (lighting_.camera.w > 0.0f) stream_eye_ = glm::vec3(lighting_.camera);
     prepared_ids_.clear();
     UploadBatch upload(vk_);
     prepare(frame, actors, upload);
@@ -1709,12 +1718,41 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
         p.fallback = job.priority != PosePriority::Shadow;
         return true;
     });
+    if (scene_ && vk_.scene_options().quality.animation_lod) {
+        const auto serial = vk_.frames_begun();
+        // A cache is valid only for a continuously visible looping action with unchanged bindings.
+        std::erase_if(distant_poses_, [&](const auto& kv) { return kv.second.frame + 1 < serial; });
+        for (auto& job : pose_jobs_) {
+            const auto& a = actors[job.actor];
+            if (!a.motion_key || !a.loop || a.attached || a.upper_clip || a.previous_clip || a.upper_previous_clip ||
+                !a.model->live_bones.empty() || !job.mesh->posed.empty()) continue;
+            const auto& p = prepared_[job.actor];
+            const auto id = job.actor < prepared_ids_.size() ? prepared_ids_[job.actor] : 0u;
+            const bool focus = id && (id == player_id_ || id == target_id_);
+            const auto interval = pose_interval_ms(glm::distance(a.position, stream_eye_), p.radius, focus);
+            if (!interval) continue;
+            auto& cache = distant_poses_[a.motion_key];
+            if (cache.frame == serial) continue; // a duplicate key never shares writable storage
+            job.reuse = cache.frame + 1 == serial && cache.model == a.model && cache.mesh == job.mesh &&
+                        cache.clip == a.clip && cache.bones.size() == job.count && a.global_ms - cache.sampled < interval;
+            cache.frame = serial;
+            if (!job.reuse) {
+                cache.model = a.model;
+                cache.mesh = job.mesh;
+                cache.clip = a.clip;
+                cache.sampled = a.global_ms;
+                cache.bones.resize(job.count);
+            }
+            job.local_cache = cache.bones.data();
+        }
+    }
     staged_bones_.resize(used);
     pose_instances(actors, pose_jobs_, staged_bones_);
     if (used) ensure_bones(frame.frame_slot, used);
     auto* bones = static_cast<glm::mat4*>(bones_mapped_[frame.frame_slot]);
     for (const PoseJob& job : pose_jobs_) {
         if (!job.posed) {
+            if (job.local_cache) distant_poses_.erase(actors[job.actor].motion_key);
             prepared_[job.actor].gpu = nullptr;
             prepared_[job.actor].fallback = job.priority != PosePriority::Shadow;
             continue;
@@ -1826,19 +1864,33 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
 void ActorRenderer::upload_lighting(const FrameInfo& frame) {
     if (lighting_data_.empty()) return;
     SceneLighting material_lighting = lighting_;
+    material_lighting.bounce.w = vk_.scene_options().quality.materials ? 1.0f : 0.0f;
     material_lighting.time.w = static_cast<float>(texture_time_ms_ % 100000ull) * 0.001f;
     std::memcpy(lighting_data_.data(), &material_lighting, sizeof(material_lighting));
     lighting_buffers_->write(frame.frame_slot, lighting_data_.data(), lighting_data_.size());
 }
 
 void ActorRenderer::draw_shadow(const FrameInfo& frame, std::uint32_t cascade) {
+    draw_layer(frame, cascade, nullptr, 0);
+}
+
+void ActorRenderer::draw_reflection(const FrameInfo& frame, const glm::mat4& vp, float height) {
+    if (mirror_pipeline_) draw_layer(frame, 0, &vp, height);
+}
+
+void ActorRenderer::draw_layer(const FrameInfo& frame, std::uint32_t cascade, const glm::mat4* mirror, float height) {
     if (!shadow_pipeline_ || prepared_.empty()) return;
     VkCommandBuffer cmd = frame.cmd;
     VkDescriptorSet sets[2] = {frame_set(frame), vk_.shadow_set()};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadow_pipeline_);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, mirror ? mirror_pipeline_ : shadow_pipeline_);
     PushConstants pc{};
-    pc.view_proj = lighting_.shadow_view_proj[cascade];
+    if (mirror) {
+        pc.view_proj = *mirror;
+        pc.fog_color = glm::vec4(glm::vec3(lighting_.sky + lighting_.light * 0.4f), height);
+    } else {
+        pc.view_proj = lighting_.shadow_view_proj[cascade];
+    }
     pc.fog = glm::vec4(kNoFogStart, kNoFogEnd, 0.0f, 1.0f);
     // Only the spawns that can reach the cascade (its clip volume, as the zone's chunks), with the sphere the lights'
     // cubes test them by.
@@ -2859,6 +2911,23 @@ void ActorRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
     sds.dynamicStateCount = 2;
     vk_check(make_pipeline(d, vk_.pipeline_cache(), sinfo, &point_shadow_pipeline_, "actor point shadow"),
              "vkCreateGraphicsPipelines (actor point shadows)");
+    if (vk_.scene_options().quality.reflections) {
+        PipelineShader mirror_vs(d, shader_dir / "actor_mirror.vert.spv");
+        PipelineShader mirror_fs(d, shader_dir / "dynamic_mirror.frag.spv");
+        shadow_stages[0].module = mirror_vs;
+        shadow_stages[1].module = mirror_fs;
+        const VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
+        sri.depthAttachmentFormat = vk_.depth_format();
+        sri.colorAttachmentCount = 1;
+        sri.pColorAttachmentFormats = &format;
+        sdss.depthCompareOp = VK_COMPARE_OP_GREATER_OR_EQUAL;
+        VkPipelineColorBlendAttachmentState attachment{};
+        attachment.colorWriteMask = 0xf;
+        scb.attachmentCount = 1;
+        scb.pAttachments = &attachment;
+        vk_check(make_pipeline(d, vk_.pipeline_cache(), sinfo, &mirror_pipeline_, "actor mirror"),
+                 "vkCreateGraphicsPipelines (actor mirror)");
+    }
 }
 
 } // namespace hailstone::render

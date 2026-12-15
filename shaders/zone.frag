@@ -160,16 +160,15 @@ float value_noise(vec2 p);
 
 bool enhanced() { return scene.bounce.w > 0.5; }
 
-// A low-frequency approximation of the drifting cover, projected along the sun.
-// A periodic path keeps the 1024-second wind clock wrap invisible.
+layout(set = 3, binding = 0) uniform sampler2D cloud_shade;
+
 float cloud_light_at(vec3 p) {
-    if (scene.directional.w <= 0.0 || scene.to_light.z <= 0.0) return 1.0;
-    vec2 ground = p.xy + scene.to_light.xy * ((2000.0 - p.z) / max(scene.to_light.z, 0.12));
-    float a = scene.time.x * 0.006135923;
-    vec2 drift = vec2(cos(a), sin(a)) * 4.0;
-    float cover = value_noise(ground * 0.002 - drift) * 0.75 +
-                  value_noise(ground * 0.005 - drift * 2.5) * 0.25;
-    return 1.0 - 0.30 * smoothstep(0.4, 0.75, cover) * smoothstep(0.0, 0.18, scene.to_light.z);
+    if (scene.directional.w < 1.5 || scene.to_light.z <= 0.02) return 1.0;
+    vec3 relative = p - scene.camera_pos.xyz;
+    vec2 uv = 0.5 + (relative.xy - relative.z * scene.to_light.xy / max(scene.to_light.z, 0.1)) / 6000.0;
+    float edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
+    float weight = (1.0 - smoothstep(0.4, 0.5, edge)) * smoothstep(0.02, 0.18, scene.to_light.z);
+    return mix(1.0, textureLod(cloud_shade, uv, 0.0).r, 0.35 * weight);
 }
 
 // Integrate sunlit air along the view ray. The same cascades as direct light
@@ -186,8 +185,14 @@ vec3 scattered_sun(vec3 p) {
     float lit_air = 0.0;
     for (int i = 0; i < 6; ++i) {
         vec3 q = scene.camera_pos.xyz + ray * ((float(i) + jitter) * span / 6.0);
-        lit_air += cloud_light_at(q) * shadow_visibility(shadow_map, scene.shadow_view_proj, scene.shadow_splits,
-                    scene.shadow_texel, scene.shadow_params, scene.shadow_origin, scene.shadow_forward, q, vec3(0));
+        // Air already integrates six samples. One hardware comparison per step suffices.
+        float z = dot(q - scene.shadow_origin.xyz, scene.shadow_forward.xyz);
+        vec4 splits = scene.shadow_splits;
+        int layer = z < splits.x ? 0 : z < splits.y ? 1 : z < splits.z ? 2 : 3;
+        vec4 s = scene.shadow_view_proj[layer] * vec4(q, 1.0);
+        vec3 ndc = s.xyz / s.w;
+        float lit = texture(shadow_map, vec4(ndc.xy * 0.5 + 0.5, float(layer), ndc.z));
+        lit_air += cloud_light_at(q) * mix(lit, 1.0, smoothstep(splits.w * 0.85, splits.w, z));
     }
     return scene.light.rgb * (0.025 * phase * (1.0 - exp(-span * 0.009)) * lit_air / 6.0);
 }
@@ -201,13 +206,14 @@ vec3 modern_light(vec3 n, vec3 sn, bool foliage) {
                                  scene.shadow_params, scene.shadow_origin, scene.shadow_forward, v_world, n) *
                g_relief_shadow;
     if (enhanced()) {
-        g_shadow *= cloud_light_at(v_world);
+
         if (foliage) {
             vec3 eye = scene.camera_pos.xyz - v_world;
             float through = max(dot(-eye, scene.to_light.xyz) / max(length(eye), 0.01), 0.0);
             ndl += 0.18 * through * through * max(-dot(sn, scene.to_light.xyz), 0.0);
         }
     }
+    g_shadow *= cloud_light_at(v_world);
     ndl *= g_shadow;
     // The baked colour, the special ambient and the zone's lights add as the classic shader adds them, in display
     // values: converted after the sum, dim interiors keep the brightness their builders gave them. The zone's lights
@@ -707,11 +713,13 @@ vec3 surface_shine(vec3 n, uint flags, float gloss) {
 }
 
 vec3 terrain_detail(uint slot, vec2 uv) {
-    vec3 base = tex(slot, uv).rgb;
-    if (!enhanced()) return base;
+    if (!enhanced()) return tex(slot, uv).rgb;
+    // Ease towards broader mips before the far field shimmers. Keep cutout coverage unchanged.
+    float far_mix = smoothstep(90.0, 420.0, distance(v_world, scene.camera_pos.xyz));
+    vec3 base = texture(textures[nonuniformEXT(slot)], uv, far_mix).rgb;
     vec2 rotated = mat2(0.6, 0.8, -0.8, 0.6) * uv * 0.72;
     float w = smoothstep(0.25, 0.75, value_noise(v_world.xy * 0.026));
-    return mix(base, tex(slot, rotated).rgb, w * 0.65);
+    return mix(base, texture(textures[nonuniformEXT(slot)], rotated, far_mix).rgb, w * mix(0.65, 0.32, far_mix));
 }
 
 void main() {
@@ -966,7 +974,7 @@ void main() {
     // The modern water over the copies is the whole result (it blends the floor itself).
     if (g_modern && (flags & kWaterCopies) != 0u) out_alpha = 1.0;
     if (g_modern) {
-        if (enhanced() && !unlit && (flags & kNoFog) == 0u)
+        if (scene.directional.w > 0.5 && !unlit && (flags & kNoFog) == 0u)
             color += scattered_sun(v_world);
         if ((flags & kNoFog) == 0u)
             color = apply_haze(color, v_world, scene.camera, scene.haze, scene.haze_color, scene.to_light, scene.light);

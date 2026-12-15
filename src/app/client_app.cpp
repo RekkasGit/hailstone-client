@@ -1164,7 +1164,8 @@ int ClientApp::run() {
         // recording itself is in "scene record (opaque)" and "scene record".
         if (scene && modern && zone_renderer_)
             zone_renderer_->prepare_reflection(*f, render::jittered(plain_proj, vk_.projection_jitter()) * camera_.view(),
-                                               camera_.position, sky_drawn && sky_frame.volumetric_clouds && sky_frame.atmosphere);
+                                               camera_.position, sky_drawn ? sky_renderer_->cloud_shade() : VkDescriptorImageInfo{},
+                                               actor_renderer_.get(), world_objects_ ? world_objects_->renderer() : nullptr);
         rec.begin_frame(*f, scene && parallel_record_);
         // The loading screen's backdrop is black (ui::loading_overlay's too, while the zone settles behind it).
         vk_.begin_scene(*f, screen_ == Screen::Loading ? glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)

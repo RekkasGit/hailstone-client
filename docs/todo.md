@@ -1118,6 +1118,9 @@ The lists below name only what is still missing (checked against the registered 
   - Sustained play with zoning; Intel hardware.
 - [x] Shared GPU textures on Linux with a Unix socket passing opaque file descriptors.
 - [ ] Shared GPU textures with more than 16 clients (docs/research/shared-gpu-memory.md).
+- [x] Graphics presets for adaptive indirect draws, distant animation, shared detail budgets, streamed character maps,
+  temporal lighting, cloud shadows, moving reflections and smoother foliage and materials (docs/graphics.md).
+- [ ] Check the experimental presets during live zoning, crowds, disocclusion and device recovery (docs/unknowns.md).
 - [x] **Device loss recovery** (docs/research/device-loss.md). A lost GPU device (Windows TDR, Linux GPU recovery) rebuilds the renderer and loads the zone again while the game keeps running; `/debug_gpulost` simulates one.
   - A reset during a zone load stops further renderer construction. A second reset during recovery retries in safe mode. The stage guards and retry policy have CPU tests. Hardware acceptance of this path remains open.
 - [x] On a GPU that offers `VK_EXT_device_fault`, log its report on a real device loss (docs/research/device-loss.md).

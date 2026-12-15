@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -225,7 +226,7 @@ public:
               const game::ViewDistance& view, double time_seconds, ZonePhase phase = ZonePhase::All);
     // The opaque and alpha-tested geometry into the scene's depth buffer, before draw's opaque phase
     // (SceneOptions::depth_prepass): the colour pass then tests equal and writes no depth.
-    bool gpu_visibility() const { return visibility_ != nullptr; }
+    bool gpu_visibility();
     void cull_opaque(const FrameInfo& frame);
     void draw_depth(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                     const game::ViewDistance& view, double time_seconds);
@@ -249,8 +250,11 @@ public:
     static PointReach prepared_point_reach(const Prepared& p, const glm::vec3& light, float radius, bool cached);
     void draw_point_shadow(const FrameInfo& frame, const glm::vec3& light, float radius,
                            std::span<const PointShadowChunk> chunks, std::uint32_t face);
+    // After sky and actor preparation, before recording the zone's drawing commands.
+    void prepare_reflection(const FrameInfo& frame, const glm::mat4& vp, glm::vec3 eye,
+                            VkDescriptorImageInfo clouds, class ActorRenderer* actors = nullptr,
+                            class ObjectRenderer* objects = nullptr);
     // Whether the zone has water surfaces (the water map is worth drawing).
-    void prepare_reflection(const FrameInfo& frame, const glm::mat4& vp, glm::vec3 eye, bool clouds);
     bool has_water() const { return !water_draws_.empty(); }
     // Conservative test for the water pass's opaque-scene colour dependency. Use the same camera as draw().
     bool water_in_view(const glm::mat4& view_proj) const;
@@ -355,6 +359,7 @@ private:
         std::uint32_t surface = 0; // the modern lighting's surface maps (kNormalMap, kSpecular, kReflective)
         std::uint32_t first_chunk = 0; // its chunks in chunks_
         std::uint32_t chunk_count = 0;
+        bool wrote_depth = false; // the material had at least one run in this frame's depth prepass
         glm::vec3 box_min{0.0f}, box_max{0.0f}; // round all of them: a draw wholly out of view tests no chunk
         // A replacement model's level of detail (render/lod_bands.h): its chunks show only within its band
         // (lod_shows).
@@ -535,6 +540,9 @@ private:
     float mirror_z_ = 0.0f;
     std::uint64_t mirror_frame_ = 0;
     bool cloud_shadows_ = false;
+    VkDescriptorSetLayout shade_layout_{};
+    std::array<VkDescriptorSet, VkContext::kFramesInFlight> shade_sets_{};
+    void update_shade(std::uint32_t slot, VkDescriptorImageInfo clouds);
     VkPipeline pipelines_[3]{};
     // SceneOptions::depth_prepass: the depth-only pipeline, and the opaque colour pipeline that tests equal and writes
     // no depth (the pre-pass wrote it). Built with the zone whether the pre-pass is on or not, so
@@ -542,6 +550,8 @@ private:
     bool depth_prepass_built_ = false;
     bool depth_prepass_on_ = false; // set_depth_prepass
     std::unique_ptr<class ZoneVisibility> visibility_;
+    CullTrial trial_;
+    std::chrono::steady_clock::time_point last_trial_{};
     bool visibility_frame_reported_ = false;
     std::uint64_t visibility_frame_ = 0;
     bool depth_drawn_ = false; // draw_depth wrote this frame's depth: the next opaque draw may test equal

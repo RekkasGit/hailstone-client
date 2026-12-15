@@ -17,7 +17,7 @@
 #include "core/log.h"
 #include "core/jpeg_write.h"
 #include "core/file_writer.h"
-#include "render/lighting_plus.h"
+#include "render/zone_texture_stream.h"
 #include "core/png_write.h"
 #include "core/path_utf8.h"
 #include "platform/paths.h"
@@ -145,6 +145,7 @@ struct PrepPush {
     glm::mat4 reproject{1.0f}; // this frame's clip space (unjittered) to the last frame's (render/temporal.h)
     glm::vec4 depth{0.0f};     // view depth terms x, y (as PostPush::depth); z: the AO's strength; w: 1 to apply it
     glm::vec4 jitter{0.0f};    // xy: this frame's jitter in NDC
+    glm::vec4 offset{0.0f}, sun{0.0f};
 };
 static_assert(sizeof(PrepPush) <= 128);
 
@@ -734,6 +735,7 @@ void VkContext::pick_physical_device() {
     VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     f2.pNext = &f12;
     vkGetPhysicalDeviceFeatures2(physical_, &f2);
+    caps_.compact_indirect = f12.drawIndirectCount == VK_TRUE;
     // The texture arrays (render/descriptor_limits.h): update-after-bind where the device has it, for its limits.
     caps_.update_after_bind =
         f12.descriptorBindingSampledImageUpdateAfterBind == VK_TRUE && !fallbacks_.no_update_after_bind;
@@ -807,6 +809,7 @@ void VkContext::create_device() {
     f13.synchronization2 = VK_TRUE;
     f13.shaderDemoteToHelperInvocation = VK_TRUE; // required in 1.3; glslc emits it for discard
     VkPhysicalDeviceVulkan12Features& f12 = features.f12;
+    f12.drawIndirectCount = caps_.compact_indirect ? VK_TRUE : VK_FALSE;
     f12.runtimeDescriptorArray = VK_TRUE;
     f12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE; // nonuniformEXT in zone.frag and particle.frag
     f12.descriptorBindingPartiallyBound = VK_TRUE;
@@ -2181,6 +2184,20 @@ std::uint32_t VkContext::texture_limit(VkFormat format, VkImageUsageFlags usage,
     return size;
 }
 
+std::uint64_t VkContext::texture_allowance(bool actors, std::uint64_t resident) {
+    detail_pools_[actors ? 1 : 0] = {frames_begun_, resident};
+    auto other = detail_pools_[actors ? 0 : 1];
+    const bool active = other.frame && frames_begun_ - other.frame <= 24;
+    std::uint64_t largest = 0, budget = 0;
+    for (const auto& heap : heap_use()) {
+        if (!heap.device_local || heap.budget <= largest) continue;
+        largest = heap.budget;
+        // All other allocations (including render targets and shadow maps) remain charged.
+        budget = zone_stream::detail_budget(heap.budget, heap.usage, resident + (active ? other.bytes : 0));
+    }
+    return zone_stream::pool_share(budget, actors, active, other.bytes);
+}
+
 std::vector<VkContext::HeapUse> VkContext::heap_use() const {
     std::vector<HeapUse> out;
     if (!allocator_) return out;
@@ -2795,7 +2812,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         AoPush push;
         push.projection = glm::vec4(taken->tan_half_x, taken->tan_half_y, depth_x, depth_y);
         push.params = glm::vec4(taken->radius, taken->intensity, 0.1f * static_cast<float>(scene_extent_.height),
-                                lighting_plus() ? 1.0f : 0.0f);
+                                scene_options_.quality.horizons ? 1.0f + static_cast<float>(taa ? post_frame_ % 8 : 0) : 0.0f);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ao_pipeline_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ao_layout_, 0, 1, &ao_set_, 0, nullptr);
         vkCmdPushConstants(cmd, ao_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
@@ -2846,8 +2863,8 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
                            bloom ? std::max(std::min(scene_bloom, 1.0f) * 0.08f, weather_bloom * 0.25f) : 0.0f);
     push.zone_effects = zone_effects;
     push.offset = glm::vec4(static_cast<float>(area.offset.x), static_cast<float>(area.offset.y), 0.0f, 0.0f);
-    if (taken && lighting_plus()) {
-        push.flags |= kPostLightingPlus;
+    if (taken && scene_options_.quality.indirect) {
+        if (!taa) push.flags |= kPostLightingPlus;
         push.offset.z = taken->tan_half_x;
         push.offset.w = taken->tan_half_y;
     }
@@ -2874,6 +2891,10 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         if (history_valid_) prep.reproject = reprojection(prev_view_.view, prev_view_.proj, view->view, view->proj);
         prep.depth = glm::vec4(depth_x, depth_y, scene_options_.ao_strength, ao ? 1.0f : 0.0f);
         // z: the draws' own motion and the reactive mask were drawn (scene_motion()); else those bindings hold the AO.
+        if (taken && scene_options_.quality.indirect) {
+            prep.offset = glm::vec4(taken->far_plane, static_cast<float>(push.frame % 8), push.offset.z, push.offset.w);
+            prep.sun = push.sun;
+        }
         prep.jitter = glm::vec4(jitter_ndc_, object_motion_.image ? 1.0f : 0.0f, 0.0f);
         const Image* prep_targets[2] = {&lit_, &motion_};
         draw_into(cmd, prep_targets, scene_extent_, prep_pipeline_, prep_layout_, post_set_, &prep, sizeof(prep));
@@ -2921,6 +2942,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
                 kept_history = false;
                 fg_camera_steady_ = false;
                 if (ao) push.flags |= kPostAo;
+                if (taken && scene_options_.quality.indirect) push.flags |= kPostLightingPlus;
             } else {
                 post_set = post_fsr3_set_;
             }

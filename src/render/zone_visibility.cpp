@@ -61,7 +61,26 @@ ZoneVisibility::~ZoneVisibility() {
     });
 }
 
-void ZoneVisibility::create(std::span<const VisibilityChunk> chunks, const std::filesystem::path& shaders) {
+void ZoneVisibility::create(std::span<const VisibilityChunk> chunks, const std::filesystem::path& shaders,
+                            std::span<const glm::uvec2> ranges) {
+    count_ = static_cast<unsigned>(chunks.size());
+    std::vector<VisibilityChunk> packed;
+    if (vk_.caps().compact_indirect && !ranges.empty() && ranges.size() <= 65535 &&
+        std::all_of(ranges.begin(), ranges.end(), [&](glm::uvec2 r) {
+            return r.x < count_ && r.y && r.y <= count_ - r.x && r.y <= vk_.caps().indirect_count;
+        })) {
+        // One workgroup per material. The tail of the input holds its ranges, and
+        // the corresponding output tail holds indirect counts, one per group.
+        packed.assign(chunks.begin(), chunks.end());
+        group_for_first_.resize(count_);
+        for (auto range : ranges) {
+            group_for_first_[range.x] = groups_++;
+            VisibilityChunk header{};
+            header.draw = {range.x, range.y, 0, 0};
+            packed.push_back(header);
+        }
+        chunks = packed;
+    }
     VkDevice d = vk_.device();
     constexpr unsigned frames = VkContext::kFramesInFlight;
     VkDescriptorSetLayoutBinding bindings[5]{};
@@ -143,8 +162,7 @@ VisibilityCounts ZoneVisibility::dispatch(const FrameInfo& frame, VkDescriptorIm
     const auto cmd = frame.cmd;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &s.set, 0, nullptr);
-    const auto count = static_cast<unsigned>(chunks_.size / sizeof(VisibilityChunk));
-    Push pc{vp, glm::vec4(eye, scale), {w, h, x, y}, {0, count, flags, 0}};
+    Push pc{vp, glm::vec4(eye, scale), {w, h, x, y}, {0, count_, flags, groups_}};
     auto run = [&](unsigned pass, unsigned gx, unsigned gy) {
         pc.pass.x = pass;
         vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
@@ -154,7 +172,7 @@ VisibilityCounts ZoneVisibility::dispatch(const FrameInfo& frame, VkDescriptorIm
     dependency(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
     run(1, cx, cy);
     dependency(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-    run(2, (count + 63) / 64, 1);
+    run(2, groups_ ? groups_ : (count_ + 63) / 64, 1);
     dependency(cmd, VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_HOST_BIT,
                VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_HOST_READ_BIT);
     return last;
@@ -163,6 +181,12 @@ VisibilityCounts ZoneVisibility::dispatch(const FrameInfo& frame, VkDescriptorIm
 unsigned ZoneVisibility::draw(const FrameInfo& frame, unsigned first, unsigned count) const {
     unsigned calls = 0;
     constexpr unsigned stride = sizeof(VkDrawIndexedIndirectCommand);
+    if (groups_) {
+        const auto buffer = slots_[frame.frame_slot].commands.buffer;
+        const auto offset = VkDeviceSize{count_ + group_for_first_[first]} * stride;
+        vkCmdDrawIndexedIndirectCount(frame.cmd, buffer, VkDeviceSize{first} * stride, buffer, offset, count, stride);
+        return 1;
+    }
     while (count) {
         const unsigned n = std::min(count, vk_.caps().indirect_count);
         vkCmdDrawIndexedIndirect(frame.cmd, slots_[frame.frame_slot].commands.buffer, VkDeviceSize{first} * stride, n, stride);

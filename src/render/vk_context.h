@@ -18,6 +18,7 @@
 #include <volk.h>
 #include <vk_mem_alloc.h>
 
+#include "render/render_quality.h"
 #include "render/frame_gen.h"
 #include "render/frame_gen_logic.h"
 #include "render/gpu_timer.h"
@@ -43,6 +44,7 @@ class GpuSharedCache;
 
 // Optional device capabilities the renderers adapt to.
 struct DeviceCaps {
+    bool compact_indirect = false;
     std::uint32_t indirect_count = 0; // multi-draw with nonzero firstInstance
     bool bc_textures = false;  // BC1-3 sampled images (absent on some arm64 GPUs)
     // R8G8B8A8_SRGB images can be blitted with linear filtering: UploadBatch::texture builds an opaque texture's mips
@@ -122,9 +124,11 @@ struct SceneOptions {
     bool frame_gen = false;
     // Classic and Smooth Classic still use depth, including rings and particles.
     bool modern_lighting = true;
+    RenderQuality quality{};
 
     // Applied only to the session's copy, before the replacement pipelines choose a sample count.
     void limit_after_device_loss() {
+        quality = {};
         frame_gen = false;
         upscaler = Upscaler::Fsr1;
         msaa = 1;
@@ -506,6 +510,7 @@ public:
         std::uint32_t allocations = 0;
     };
     std::vector<HeapUse> heap_use() const;
+    std::uint64_t texture_allowance(bool actors, std::uint64_t resident);
 
     // The pipeline cache every pipeline is made with: read from cache/pipelines.bin when the device is made and
     // written back when the context goes (render/pipeline_cache.h).
@@ -720,6 +725,8 @@ private:
 
     VkFormat depth_format_ = VK_FORMAT_UNDEFINED;
     GpuFallbacks fallbacks_;
+    struct DetailPool { std::uint64_t frame = 0, bytes = 0; };
+    std::array<DetailPool, 2> detail_pools_{};
     SceneOptions scene_options_;
     VkSampleCountFlagBits scene_samples_ = VK_SAMPLE_COUNT_1_BIT;
     Image scene_msaa_;     // the multisampled colour target (msaa > 1 only)

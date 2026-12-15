@@ -28,7 +28,8 @@ class ZoneVisibility {
 public:
     explicit ZoneVisibility(VkContext& vk) : vk_(vk) {}
     ~ZoneVisibility();
-    void create(std::span<const VisibilityChunk> chunks, const std::filesystem::path& shaders);
+    void create(std::span<const VisibilityChunk> chunks, const std::filesystem::path& shaders,
+                std::span<const glm::uvec2> ranges = {});
     VisibilityCounts dispatch(const FrameInfo& frame, VkDescriptorImageInfo depth, const glm::mat4& vp,
                               glm::vec3 eye, float scale, unsigned flags);
     unsigned draw(const FrameInfo& frame, unsigned first, unsigned count) const;
@@ -36,6 +37,9 @@ public:
 private:
     VkContext& vk_;
     Buffer chunks_;
+    unsigned count_ = 0;
+    unsigned groups_ = 0;
+    std::vector<unsigned> group_for_first_;
     struct Slot {
         Buffer tiles, commands, counts;
         VkDescriptorSet set{};

@@ -75,8 +75,47 @@ bool shows(Chunk c) {
     return false;
 }
 
+shared uint masks[2];
+shared uint written;
+
+// Stable order matters when two polygons in the depth-equal pass meet at a tie.
+// Count preceding live lanes without relying on the device's subgroup width.
+void compact() {
+    uint lane = gl_LocalInvocationIndex;
+    uint group = gl_WorkGroupID.x;
+    uvec2 range = chunks[pc.control.y + group].draw.xy;
+    if (lane == 0) written = 0;
+    for (uint base = 0; base < range.y; base += 64) {
+        if (lane < 2) masks[lane] = 0;
+        barrier();
+        Chunk c;
+        bool keep = false;
+        if (base + lane < range.y) {
+            c = chunks[range.x + base + lane];
+            keep = shows(c);
+        }
+        uint bit = 1u << (lane & 31u);
+        if (keep) atomicOr(masks[lane / 32], bit);
+        barrier();
+        if (keep) {
+            uint before = bitCount(masks[lane / 32] & (bit - 1u));
+            if (lane >= 32) before += bitCount(masks[0]);
+            commands[range.x + written + before] = Command(c.draw.x, c.draw.y, c.draw.z, 0, c.draw.w);
+            atomicAdd(triangles, (c.draw.x / 3) * c.draw.y);
+        }
+        barrier();
+        if (lane == 0) written += bitCount(masks[0]) + bitCount(masks[1]);
+        barrier();
+    }
+    if (lane == 0) {
+        commands[pc.control.y + group].indices = written;
+        atomicAdd(visible, written);
+    }
+}
+
 void main() {
     if (pc.control.x < 2) { reduce_depth(); return; }
+    if (pc.control.w != 0) { compact(); return; }
     uint id = gl_WorkGroupID.x * 64 + gl_LocalInvocationIndex;
     if (id >= pc.control.y) return;
     Chunk c = chunks[id];

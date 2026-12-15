@@ -197,6 +197,15 @@ Short entries stay on one line.
     crowded character changes and GPU memory under pressure. The cloud shadow approximation needs a comparison
     with the actual sky cover. Repeat on integrated and discrete devices before choosing defaults.
 
+## Experimental rendering presets
+
+- **Adaptive culling and texture budgets** `player`
+  - The culling trial compares whole frames and can be affected by movement or frame caps. Compare fixed and adaptive
+    selection on more drivers and in crowds. Check the combined texture budget and distant poses while zoning.
+- **Temporal lighting and reflections** `player`
+  - Temporal lighting relies on the selected resolve. Check disocclusion, ghosting and reflected moving characters
+    during play, including a renderer restart. The water view covers one height and only draws prepared actors.
+
 ## Shared GPU textures
 
 The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/research/shared-gpu-memory.md):

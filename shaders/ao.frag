@@ -94,6 +94,7 @@ void main() {
     radius = ao_kernel_radius(radius, r_px, -P.z, pc.projection.y, float(g_size.y));
     float bias = 0.002 * -P.z;
     if (pc.params.w > 0.5) {
+        angle0 += (pc.params.w - 1.0) * 2.39996;
         float visible = gtao(p, P, n, radius, r_px, angle0, bias);
         o_ao = 1.0 - clamp((1.0 - visible) * pc.params.y * 0.25, 0.0, 1.0) * fade;
         return;

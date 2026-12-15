@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Both UI packs now offer optional graphics presets and individual controls for adaptive GPU culling, distant character animation, texture streaming and enhanced lighting. Restart to apply them.
+- Enhanced lighting now filters indirect light and horizon shadows with temporal upscaling, projects the sky's clouds onto scenery and includes characters and moving objects in water reflections.
+- HD character maps and scenery now share a graphics memory budget.
 - Added opt-in GPU culling for opaque zone scenery and HD character texture streaming. Synchronized characters can reuse animation work.
 - Added an experimental modern lighting option with horizon ambient occlusion, indirect light, improved water reflections, cloud and contact shadows, sun shafts, terrain blending and smoother vegetation edges.
 - The experimental GPU texture broker now works on Linux as well as Windows and can share object, vegetation, sky, weather and particle textures.

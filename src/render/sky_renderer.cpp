@@ -463,6 +463,11 @@ void SkyRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
     }
 }
 
+VkDescriptorImageInfo SkyRenderer::cloud_shade() const {
+    if (!volumetric_ready_ || !vk_.scene_options().quality.atmosphere) return {};
+    return resources_->clouds->shade();
+}
+
 void SkyRenderer::prepare(const FrameInfo& frame, const glm::mat4& projection, const glm::mat4& view,
                           const SkyFrame& sky) {
     volumetric_ready_ = false;

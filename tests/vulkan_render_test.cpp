@@ -509,6 +509,8 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         }
         SUBCASE("Cutouts with temporal rendering, both motion keys and all point shadow faces") {
             options.upscaler = render::Upscaler::Taa;
+            options.quality = render::render_quality({3});
+            options.modern_lighting = true;
             options.light_shadows = 8;
             options.light_shadow_size = 128;
             vk.set_scene_options(options, shaders);
@@ -527,7 +529,8 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
             test::ScratchDir startup("object_shaders");
             for (const char* name : {"object.vert.spv", "object.frag.spv", "motion_object.vert.spv",
                                      "motion_object.frag.spv", "object_shadow.vert.spv",
-                                     "object_shadow.frag.spv", "object_point_shadow.vert.spv", "object_point_shadow.frag.spv"})
+                                     "object_shadow.frag.spv", "object_mirror.vert.spv", "dynamic_mirror.frag.spv",
+                                     "object_point_shadow.vert.spv", "object_point_shadow.frag.spv"})
                 std::filesystem::copy_file(shaders / name, startup.path() / name);
             objects = std::make_unique<app::WorldObjects>(vk, game, startup.path());
         }
@@ -543,7 +546,13 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         assets::Zone zone;
         zone.terrain.push_back(mesh);
         zone.lights.push_back({{0, 0, 2}, {1, 1, 1}, 5});
+        if (options.quality.reflections) {
+            auto water = mesh;
+            water.materials.front().eqg_shader = assets::EqgShader::Water;
+            zone.terrain.push_back(std::move(water));
+        }
         render::ZoneRenderer lamps(vk, zone, shaders);
+        if (options.quality.reflections) REQUIRE(lamps.has_water());
         const auto empty_grid = vk.lamp_grid({});
         REQUIRE(empty_grid != VK_NULL_HANDLE);
         std::array<VkDescriptorSet, render::VkContext::kFramesInFlight> grids{};
@@ -635,6 +644,8 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
                 vk.begin_shadow_cascade(*frame, 0);
                 renderer->draw_shadow(*frame, 0);
                 vk.end_shadow_cascade(*frame);
+                if (options.quality.reflections)
+                    lamps.prepare_reflection(*frame, glm::mat4(1.0f), glm::vec3(0, 0, 1), {}, nullptr, renderer);
                 vk.begin_scene(*frame, glm::vec4(0.0f));
                 renderer->draw_prepared(*frame, glm::mat4(1.0f), glm::vec3(0.0f), {});
                 REQUIRE(vk.end_frame(*frame).submitted);
@@ -667,7 +678,8 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         chunks[4].hi.w = 3.0f;
         chunks[4].origin.x = 4.0f;
         render::ZoneVisibility visibility(vk);
-        visibility.create(chunks, shaders);
+        const std::array ranges{glm::uvec2{0, 3}, glm::uvec2{3, 2}};
+        visibility.create(chunks, shaders, ranges);
         render::VisibilityCounts counts{};
         for (unsigned i = 0; i <= render::VkContext::kFramesInFlight; ++i) {
             REQUIRE(window.poll_events());
@@ -914,6 +926,8 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         REQUIRE(vk.wait_idle());
     }
     SUBCASE("Skies reuse cloud noise and compatible pipelines, recovering from partial construction") {
+        options.quality.atmosphere = true;
+        vk.set_scene_options(options, shaders);
         assets::Sky sky;
         sky.index = 1;
         auto& mesh = sky.dome.emplace().mesh;
@@ -941,6 +955,7 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
                 REQUIRE(frame);
                 renderer.prepare(*frame, identity, identity, state);
                 CHECK(renderer.volumetric_ready() == expect_clouds);
+                CHECK((renderer.cloud_shade().imageView != VK_NULL_HANDLE) == expect_clouds);
                 vk.begin_scene(*frame, glm::vec4(0.0f));
                 renderer.draw(*frame, identity, identity, state);
                 vk.begin_translucent(*frame, false);

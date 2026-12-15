@@ -1,5 +1,7 @@
 #include "render/zone_renderer.h"
 #include "render/zone_geometry.h"
+#include "render/actor_renderer.h"
+#include "render/object_renderer.h"
 #include "render/zone_visibility.h"
 #include "render/lighting_plus.h"
 #include "render/zone_texture_stream.h"
@@ -645,19 +647,20 @@ ZoneRenderer::ZoneRenderer(VkContext& vk, PreparedPtr prepared, const std::files
     vk_.check_device("ZoneRenderer geometry upload");
     prepared.reset();
     stats_.upload_ms = lap();
-    if (lighting_plus() && vk_.scene_options().modern_lighting && has_water() && textures_.size() < vk_.caps().max_sampled_images) create_mirror();
+    if (vk_.scene_options().quality.reflections && vk_.scene_options().modern_lighting && has_water() && textures_.size() < vk_.caps().max_sampled_images) create_mirror();
     create_descriptors();
     stats_.descriptors_ms = lap();
     create_pipelines(shader_dir);
     create_shadow_pipeline(shader_dir);
     create_underwater_pipeline(shader_dir);
     stats_.pipelines_ms = lap();
-    const char* gpu = core::env("GPU_CULL");
-    if (gpu && std::string_view(gpu) == "1" && depth_prepass_built_ &&
+    if (vk_.scene_options().quality.culling != CullMode::Cpu && depth_prepass_built_ &&
         zone_visibility_supported(vk_.caps(), vk_.scene_samples(), stats_.chunks)) {
         std::vector<VisibilityChunk> bounds(stats_.chunks);
+        std::vector<glm::uvec2> ranges;
         for (const Draw& d : draws_) {
             if (!in_depth_prepass(d)) continue;
+            if (d.chunk_count) ranges.emplace_back(d.first_chunk, d.chunk_count);
             const unsigned flags = ((d.distant || d.land_trees) ? 1u : 0u) | (d.flame ? 2u : 0u);
             for (unsigned i = d.first_chunk; i < d.first_chunk + d.chunk_count; ++i) {
                 const auto& c = chunks_[i];
@@ -671,7 +674,7 @@ ZoneRenderer::ZoneRenderer(VkContext& vk, PreparedPtr prepared, const std::files
         }
         try {
             visibility_ = std::make_unique<ZoneVisibility>(vk_);
-            visibility_->create(bounds, shader_dir);
+            visibility_->create(bounds, shader_dir, ranges);
         } catch (const DeviceLost&) {
             throw;
         } catch (const std::exception& e) {
@@ -698,7 +701,7 @@ ZoneRenderer::~ZoneRenderer() {
     } o{{shadow_pipeline_, point_shadow_pipeline_, underwater_pipeline_, depth_pipeline_, opaque_equal_pipeline_},
         layout_,
         pool_,
-        {set_layout_},
+        {set_layout_, shade_layout_},
         {},
         sampler_,
         {},
@@ -2371,13 +2374,7 @@ void ZoneRenderer::stream_textures(const FrameInfo& frame, glm::vec3 eye) {
     auto& s = *streaming_;
     if (vk_.frames_begun() >= s.next_plan) {
         s.next_plan = vk_.frames_begun() + 12;
-        s.budget = 0;
-        std::uint64_t largest = 0;
-        for (const auto& heap : vk_.heap_use()) {
-            if (!heap.device_local || heap.budget <= largest) continue;
-            largest = heap.budget;
-            s.budget = std::min(s.limit, zone_stream::detail_budget(heap.budget, heap.usage, s.resident));
-        }
+        s.budget = std::min(s.limit, vk_.texture_allowance(false, s.resident));
         for (auto& demand : s.demand) demand.distance = std::numeric_limits<float>::max();
         // A material can cover the whole zone. Measure its nearest chunk, not the union of their boxes.
         for (const auto& d : draws_) {
@@ -2526,6 +2523,16 @@ void ZoneRenderer::create_mirror() {
     }
 }
 
+void ZoneRenderer::update_shade(std::uint32_t slot, VkDescriptorImageInfo clouds) {
+    if (!clouds.imageView) clouds = {sampler_, textures_.front().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    w.dstSet = shade_sets_[slot];
+    w.descriptorCount = 1;
+    w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    w.pImageInfo = &clouds;
+    vkUpdateDescriptorSets(vk_.device(), 1, &w, 0, nullptr);
+}
+
 void ZoneRenderer::create_descriptors() {
     VkDevice d = vk_.device();
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -2567,6 +2574,12 @@ void ZoneRenderer::create_descriptors() {
     li.pBindings = &binding;
     check_created(vkCreateDescriptorSetLayout(d, &li, nullptr, &set_layout_), set_layout_, "vkCreateDescriptorSetLayout");
 
+    VkDescriptorSetLayoutBinding shade_binding{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1,
+                                               VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    VkDescriptorSetLayoutCreateInfo shade{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    shade.bindingCount = 1;
+    shade.pBindings = &shade_binding;
+    check_created(vkCreateDescriptorSetLayout(d, &shade, nullptr, &shade_layout_), shade_layout_, "cloud shade layout");
     const auto scene_layout = vk_.zone_scene_layout();
     for (std::size_t i = 0; i < scene_buffers_.size(); ++i) {
         VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -2585,13 +2598,13 @@ void ZoneRenderer::create_descriptors() {
 
     const std::uint32_t copies = streaming_ ? VkContext::kFramesInFlight : 1;
     const auto sets = copies + (mirror_slot_ ? 1u : 0u);
-    VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * sets},
+    VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * sets + VkContext::kFramesInFlight},
                                      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VkContext::kFramesInFlight},
                                      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 * VkContext::kFramesInFlight}};
     VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     // The texture set's flags; the scene sets (set 1) come from it too, as a plain layout may.
     pi.flags = vk_.texture_array_pool_flags();
-    pi.maxSets = sets + VkContext::kFramesInFlight;
+    pi.maxSets = sets + 2 * VkContext::kFramesInFlight;
     pi.poolSizeCount = 3;
     pi.pPoolSizes = sizes;
     check_created(vkCreateDescriptorPool(d, &pi, nullptr, &pool_), pool_, "vkCreateDescriptorPool");
@@ -2610,6 +2623,14 @@ void ZoneRenderer::create_descriptors() {
         write_texture_set(texture_sets_[i]);
     }
     if (!streaming_) texture_sets_.fill(texture_sets_[0]);
+    VkDescriptorSetAllocateInfo sai_shade{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    sai_shade.descriptorPool = pool_;
+    sai_shade.descriptorSetCount = 1;
+    sai_shade.pSetLayouts = &shade_layout_;
+    for (unsigned i = 0; i < shade_sets_.size(); ++i) {
+        vk_check(vkAllocateDescriptorSets(d, &sai_shade, &shade_sets_[i]), "cloud shade descriptors");
+        update_shade(i, {});
+    }
     if (mirror_slot_) {
         // The capture reads the permanent mip tails. Its set excludes the active attachment.
         vk_check(vkAllocateDescriptorSets(d, &ai, &mirror_set_), "water mirror set");
@@ -2669,8 +2690,8 @@ void ZoneRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
     VkDevice d = vk_.device();
     VkPushConstantRange pc{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PushConstants)};
     VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    VkDescriptorSetLayout set_layouts[3] = {set_layout_, vk_.zone_scene_layout(), vk_.shadow_set_layout()};
-    li.setLayoutCount = 3;
+    VkDescriptorSetLayout set_layouts[4] = {set_layout_, vk_.zone_scene_layout(), vk_.shadow_set_layout(), shade_layout_};
+    li.setLayoutCount = 4;
     li.pSetLayouts = set_layouts;
     li.pushConstantRangeCount = 1;
     li.pPushConstantRanges = &pc;
@@ -2899,8 +2920,10 @@ void ZoneRenderer::draw_chunks(VkCommandBuffer cmd, const Draw& d, Counted count
     flush();
 }
 
-void ZoneRenderer::prepare_reflection(const FrameInfo& frame, const glm::mat4& vp, glm::vec3 eye, bool clouds) {
-    cloud_shadows_ = clouds;
+void ZoneRenderer::prepare_reflection(const FrameInfo& frame, const glm::mat4& vp, glm::vec3 eye,
+                                      VkDescriptorImageInfo clouds, ActorRenderer* actors, ObjectRenderer* objects) {
+    update_shade(frame.frame_slot, clouds);
+    cloud_shadows_ = clouds.imageView != VK_NULL_HANDLE;
     if (!mirror_pipeline_) return;
     const auto visible = frustum_from(vp);
     float best = 0.0f;
@@ -2974,6 +2997,8 @@ void ZoneRenderer::prepare_reflection(const FrameInfo& frame, const glm::mat4& v
                                0, sizeof(push), &push);
         }, kSceneLod);
     }
+    if (actors) actors->draw_reflection(frame, reflected, mirror_z_);
+    if (objects) objects->draw_reflection(frame, reflected, mirror_z_);
     vkCmdEndRendering(cmd);
     image_barrier(cmd, target.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, output, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
@@ -3029,13 +3054,15 @@ std::uint64_t ZoneRenderer::begin_draw(const FrameInfo& frame, const glm::mat4& 
     }
     scene_.lighting.time.y = wind_time_before_;
     // The classic light vectors only consume rgb. Keep the zone-only options out of other renderers.
-    const bool plus = lighting_plus() && modern_lighting();
+    const auto& quality = vk_.scene_options().quality;
+    const bool plus = quality.materials && modern_lighting();
     scene_.lighting.bounce.w = plus ? 1.0f : 0.0f;
-    scene_.lighting.directional.w = plus && cloud_shadows_ ? 1.0f : 0.0f;
-    scene_.lighting.special_ambient.w = plus && mirror_frame_ == vk_.frames_begun() ? static_cast<float>(mirror_slot_) : 0.0f;
+    scene_.lighting.directional.w = quality.atmosphere && modern_lighting() ? (cloud_shadows_ ? 2.0f : 1.0f) : 0.0f;
+    scene_.lighting.special_ambient.w = quality.reflections && modern_lighting() && mirror_frame_ == vk_.frames_begun() ? static_cast<float>(mirror_slot_) : 0.0f;
     scene_.lighting.direction.w = mirror_z_;
     upload_scene(frame.frame_slot);
-    const VkDescriptorSet sets[] = {texture_sets_[frame.frame_slot], scene_sets_[frame.frame_slot], vk_.shadow_set()};
+    const VkDescriptorSet sets[] = {texture_sets_[frame.frame_slot], scene_sets_[frame.frame_slot], vk_.shadow_set(),
+                                    shade_sets_[frame.frame_slot]};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, static_cast<std::uint32_t>(std::size(sets)),
                             sets, 0, nullptr);
     return time_ms;
@@ -3118,7 +3145,7 @@ void ZoneRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, cons
     const auto ordinary_draw = [&](const Draw& d) {
         if ((d.distant || d.land_trees) && !show_distant_) return;
         if (prepassed && visibility_ && visibility_frame_ == vk_.frames_begun() && in_depth_prepass(d)) {
-            if (d.chunk_count && box_in_frustum(frustum, {d.box_min, d.box_max})) {
+            if (d.wrote_depth) {
                 bind(d);
                 drawn_.calls += visibility_->draw(frame, d.first_chunk, d.chunk_count);
             }
@@ -3170,6 +3197,17 @@ void ZoneRenderer::draw(const FrameInfo& frame, const glm::mat4& view_proj, cons
     for (; it != order.end(); ++it) ordinary_draw(**it);
 }
 
+bool ZoneRenderer::gpu_visibility() {
+    if (!visibility_ || !depth_prepass_on_) return false;
+    if (vk_.scene_options().quality.culling == CullMode::Gpu) return true;
+    const auto now = std::chrono::steady_clock::now();
+    const auto elapsed = std::chrono::duration<double, std::milli>(now - last_trial_).count();
+    last_trial_ = now;
+    const bool gpu = trial_.sample(elapsed);
+    if (trial_.decided()) log::debug("adaptive zone visibility chose {}", gpu ? "GPU" : "CPU");
+    return gpu;
+}
+
 void ZoneRenderer::cull_opaque(const FrameInfo& frame) {
     if (!visibility_ || !depth_drawn_ || vk_.scene_samples() != VK_SAMPLE_COUNT_1_BIT) return;
     vk_.after_zone_depth(frame, [&](VkDescriptorImageInfo depth) {
@@ -3192,7 +3230,8 @@ void ZoneRenderer::draw_depth(const FrameInfo& frame, const glm::mat4& view_proj
     const std::uint64_t time_ms = begin_draw(frame, view_proj, camera_pos, view, time_seconds);
     const Frustum frustum = frustum_from(view_proj);
     bool bound = false;
-    for (const auto& d : draws_) {
+    for (auto& d : draws_) {
+        d.wrote_depth = false;
         if (d.flame && hide_flames_) continue;
         if (!in_depth_prepass(d)) continue;
         // The colour pass tests equal: it must draw the same.
@@ -3201,6 +3240,7 @@ void ZoneRenderer::draw_depth(const FrameInfo& frame, const glm::mat4& view_proj
         draw_chunks(cmd, d, Counted::None, seen, [&] {
             if (!bound) vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, depth_pipeline_);
             bound = true;
+            d.wrote_depth = true;
             bind_draw(cmd, d, kDepthOnlyFlags, time_ms);
         }, kSceneLod);
     }

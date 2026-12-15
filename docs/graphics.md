@@ -9,7 +9,24 @@ multi-pass light details are not planned unless a feature needs them. The classi
 
 ## Experimental rendering options
 
-These environment variables are independent and off by default. Set them before starting the client or viewer.
+Both UI packs offer a rendering preset and individual overrides in Display. Restart to apply changes.
+The original preset keeps the experiments off. Presets leave the existing lighting mode, MSAA, depth prepass,
+ambient occlusion, clouds and upscaler choices alone.
+
+| Preset | Culling | Character detail | Modern lighting additions |
+| --- | --- | --- | --- |
+| Original | CPU | Full | None |
+| Economy | Adaptive | Stream textures, reduce distant animation rate | None |
+| Balanced | Adaptive | As Economy | Horizon AO and surface detail |
+| Cinematic | CPU | Stream textures, full animation rate | All |
+
+In the configuration, `display.render_preset` accepts 0 through 3 in that order. `display.gpu_culling` takes
+0 for preset, 1 for CPU, 2 for adaptive and 3 for GPU. The other `display.` keys take 0 for preset, 1 for off
+and 2 for on. They are `actor_stream`, `animation_lod`, `horizon_ao`, `indirect_light`, `planar_water`,
+`light_shafts` (including cloud shadows) and `surface_detail` (including plants and characters).
+The broker requires a separate process and session credentials. No preset starts it.
+
+Environment settings override those choices. The standalone viewer uses just the environment settings.
 For a comparison on Linux with a local game folder, use the same camera and time for each run.
 
 ```sh
@@ -27,18 +44,29 @@ The prepass, transparent surfaces, water and shadows still use the CPU path.
 The prepass supplies this frame's depth, including cutouts. The two reductions store the minimum reverse depth in
 8 by 8 and 64 by 64 pixel tiles. A clear pixel prevents that tile from hiding geometry. Each chunk tests the view
 planes, its placement's distance band including the fade, and the tiles under its projected bounds. Near-plane
-intersections and very large rectangles skip occlusion. Invisible draws have zero instances. One indirect call
-can submit many chunks of one material, split at the device's limit. The CPU still binds each visible material.
+intersections and very large rectangles skip occlusion. With indirect draw counts, one compute group per material
+packs surviving commands in order, preserving depth ties. Otherwise rejected draws have zero instances and the
+renderer splits calls at the device's limit. The CPU skips materials that drew nothing in the prepass.
+
+With `HAILSTONE_GPU_CULL=auto`, four alternating 60-frame CPU and GPU windows skip the first 12 frames each.
+GPU selection must beat CPU selection by over 3% in mean frame time with at least 80 valid samples per path.
+The renderer holds the result for 1,800 frames before sampling again. VSync and frame caps can mask a speedup.
 The triangle counter comes from the previous use of the same frame slot, so it lags a moving camera.
 
 ### Character detail
 
-`HAILSTONE_ACTOR_STREAM=1` streams eligible opaque HD character colours on BC-capable devices using private textures.
+`HAILSTONE_ACTOR_STREAM=1` streams eligible HD character colours and matching normal and roughness maps on BC-capable devices using private textures.
 The small mip chain remains available while one full chain at a time is read on the file thread. Every 12 frames
 the nearest wearer determines priority. A texture can enter at 120 units and stay through 150, within 64 MiB
-and the available heap budget. A result for a recycled slot is ignored. Masked and layered textures, normal and
-roughness maps and previews keep their usual paths. The model viewer can exercise this with `--model HUM --luclin`.
+and the available heap budget. The zone and character renderers plan against the same local heap allowance,
+reserving up to a quarter for characters while both are active. Render targets and other allocations count
+against headroom. A result for a recycled slot is ignored. Masked and layered colours and previews keep
+their usual paths. The model viewer can exercise this with `--model HUM --luclin`.
 Without an eligible pack image there is nothing to stream.
+
+`HAILSTONE_ANIMATION_LOD=1` lets small, distant characters reuse a local pose for 33 ms from 90 units and
+66 ms from 220. Their positions and orientations still update every frame. Focus characters, non-looping actions,
+transitions and newly visible models get a fresh pose.
 
 The animation workers reuse the preceding model-space pose for synchronized copies of the same mesh and clip.
 Layered actions, live bones and posed attachments retain independent poses. Each instance keeps its transform
@@ -49,19 +77,24 @@ and motion history. Previous matrices go directly into the current frame slot's 
 `HAILSTONE_LIGHTING_PLUS=1` enables the following effects together in modern lighting.
 
 - Ambient occlusion integrates the visible horizons in three slices with four depth samples on each side.
-  The existing AO switch, close fade and bilateral filter still apply.
+  The existing AO switch, close fade and bilateral filter still apply. With temporal upscaling, horizon sampling
+  and indirect light rotate through eight phases at scene resolution. The resolve filters the lit colour using
+  motion and history rejection. Without a temporal resolve the patterns stay fixed.
 - One screen-space diffuse bounce gathers nearby scene colour. Short contact shadows trace towards the projected
   sun when sun shafts are active. Both have limited range and lack geometry outside the image.
 - Water rejects screen-space hits across depth discontinuities. One visible, nearly horizontal water height
   also gets a 512 by 512 mirrored view of static opaque classic-material scenery, including scenery outside the
-  main view. The capture uses simplified lighting and resident textures. Other heights use screen and sky reflections.
-- Six samples of shadowed air along the view ray add light shafts behind gaps in scenery. Drifting cloud shadows
-  approximate the cover when the volumetric sky is enabled. Their pattern is independent of the sky's density field.
-- Terrain blends rotated detail at a second scale. Cutout vegetation gets backlighting and a more stable distant
+  main view. Prepared characters and moving objects contribute opaque and cutout parts above the water.
+  The capture uses simplified lighting and resident textures. Other heights use screen and sky reflections.
+- Six samples of shadowed air along the view ray add light shafts behind gaps in scenery. The cloud pass projects
+  its density and wind along the sun into a 128 by 128 shadow map for nearby scenery. It omits fine cloud detail.
+- Terrain blends rotated detail at a second scale and softens distant mips. Distant plants shrink before removal.
+  Character and equipment reflections respond to roughness and viewing angle.
+  Cutout vegetation gets backlighting and a more stable distant
   normal, and grass uses fractional sample coverage with MSAA. Mapped surfaces broaden highlights when normals
   vary within a pixel and reflect the sky and ground according to viewing angle and roughness.
 
-### Viewer measurements
+### Viewer measurements before draw compaction and temporal lighting
 
 Linux, Radeon RX 9060 XT (RADV), HD pack, 1920 by 1080, modern lighting, single-sample depth prepass,
 offscreen, VSync off. The same camera as above in each zone, with `--bench 900 --bench-settle 1`.
