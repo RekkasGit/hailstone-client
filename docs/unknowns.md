@@ -202,6 +202,13 @@ Short entries stay on one line.
 - **Local light and environmental marks** `player`
   - Baked probe samples can mix adjacent floors. Marks follow estimated foot positions and the impact cue's
     target position. Check stairs, overlapping rooms, swimming, crowded raids and moving targets in live play.
+- **Ray queries, meshlets and HDR output** `player`
+  - Only the synthetic compute experiment uses these probes, cluster bounds and HDR encodings. Measure
+    real zone updates and drawing, verify colour and UI on HDR displays and test SDR fallback before rollout.
+- **Neural texture decoding** `player`
+  - The test-only Vulkan decoder agrees closely with Intel's CPU kernels on one 4K bundle. Full RGBA8
+    reconstruction costs more memory than directly sampled BC7. Measure a bounded cache or direct inference
+    with actual Hailstone materials, including frame time, resident memory and quality on other drivers.
 - **Adaptive culling and texture budgets** `player`
   - The live Plane of Knowledge measurement averaged 22 actor instances despite 401 zone spawns. Compare fixed
     and adaptive selection in dense player crowds and on more drivers. Movement and frame caps affect the trial.

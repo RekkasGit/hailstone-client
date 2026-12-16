@@ -858,6 +858,35 @@ void VkContext::create_device() {
             return std::strcmp(e.extensionName, ext) == 0;
         });
     };
+#ifdef HAILSTONE_RENDER_PROBES
+    // Only the opt-in Vulkan test builds an acceleration structure. Do not
+    // negotiate extra features in the client or with an upscaler provider.
+    VkPhysicalDeviceRayQueryFeaturesKHR rays{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR structures{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+    if (!provider_ && core::env("TEST_SHADER_DIR") && core::env("TEST_RAY_QUERY")) {
+        if (!offers(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) || !offers(VK_KHR_RAY_QUERY_EXTENSION_NAME) ||
+            !offers(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME))
+            throw std::runtime_error("Ray query probe needs KHR ray query extensions");
+        VkPhysicalDeviceVulkan12Features address{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+        VkPhysicalDeviceFeatures2 available_features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        available_features.pNext = &address;
+        address.pNext = &structures;
+        structures.pNext = &rays;
+        vkGetPhysicalDeviceFeatures2(physical_, &available_features);
+        if (!address.bufferDeviceAddress || !structures.accelerationStructure || !rays.rayQuery)
+            throw std::runtime_error("Ray query probe missing GPU features");
+        extensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+        extensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+        extensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+        structures = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+        structures.accelerationStructure = VK_TRUE;
+        structures.pNext = &rays;
+        rays.pNext = f13.pNext;
+        f13.pNext = &structures;
+        f12.bufferDeviceAddress = VK_TRUE;
+    }
+#endif
     const char* maintenance = nullptr;
     if (surface_maintenance_khr_ && offers(VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME))
         maintenance = VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME;
@@ -932,6 +961,9 @@ void VkContext::create_device() {
     }
     VmaAllocatorCreateInfo ai{};
     ai.vulkanApiVersion = VK_API_VERSION_1_3;
+#ifdef HAILSTONE_RENDER_PROBES
+    if (rays.rayQuery) ai.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
+#endif
     if (caps_.memory_budget) ai.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
     ai.physicalDevice = physical_;
     ai.device = device_;

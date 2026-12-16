@@ -142,6 +142,29 @@ precision. The fixed views include nearby walls and exclude crowds, movement and
 | Lavastorm | 3.030 | 3.173 | 347.3 |
 | Unrest | 3.663 | 3.850 | 380.7 |
 
+In a separate Qeynos Hills run with the FSR 4 provider at native 1440p, 4096 shadows and rain at
+intensity 6, the same comparison went from 8.65 to 8.80 ms. Reported GPU memory stayed at 840.7 MiB.
+All six original fixed views matched the baseline pixel for pixel when both new switches were disabled.
+
+### GPU experiments
+
+The renderer tests include an optional compute experiment. Use a Vulkan device supporting buffer
+device addresses, ray queries and acceleration structures. From the repository root on Linux run
+
+```sh
+SDL_VIDEO_DRIVER=offscreen HAILSTONE_TEST_SHADER_DIR=build/shaders HAILSTONE_TEST_RAY_QUERY=1 \
+  build/hailstone_tests -tc='*ray query lighting*'
+```
+
+Two probes fire 64 rays apiece for two updates, recording diffuse light and two distance moments above
+and below a synthetic ceiling. The same dispatch checks HDR10 and linear scRGB encodings for a 203 nit
+reference white, plus sphere culling on meshoptimizer clusters. The test grid has 8192 triangles in 87
+clusters. The GPU retained 53 against the test plane and agreed with the CPU for every cluster.
+The client still draws indexed geometry, uses baked probes and presents SDR. The X11 surface tested
+here advertised neither HDR10 nor linear scRGB. Wayland had no display available to the probe. Larger probe volumes,
+dynamic geometry, GPU draw submission from meshlets and an HDR display path need separate evaluation.
+For the test-only tiled neural texture decoder see [Texture formats](formats/textures.md#intel-tsnc-experiment).
+
 ### Viewer measurements before splitting long material runs
 
 Linux, Radeon RX 9060 XT (RADV), HD pack, 1920 by 1080, modern lighting, single-sample depth prepass,

@@ -553,7 +553,9 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] Experimental horizon AO, diffuse bounce, contact shadows, sun shafts, cloud shade, water reflections,
   terrain detail, foliage edges and mapped surface highlights (docs/graphics.md "Experimental rendering options").
 - [x] Offer local lighting, contact-dependent shadow softness, terrain variation and world effects in both Display menus.
-- [ ] Check room transitions, wet tracks, grass recovery and spell impacts in live play.
+- [x] Check ray query lighting, meshlet culling and HDR encodings on a synthetic Vulkan scene.
+- [ ] Check room transitions, wet tracks, grass recovery and spell impacts in live play. Evaluate dynamic probe
+  updates, meshlet draw cost and HDR presentation on suitable displays before enabling further options.
 - [ ] Check moving cameras, dense crowds, recycled character slots and multiple water heights in a live session.
   Compare frame times, memory pressure and image stability on integrated and discrete GPUs.
 - [x] Seek directly to the small mip levels of streamed zone DDS packs and defer full reads until needed.
@@ -1122,6 +1124,12 @@ The lists below name only what is still missing (checked against the registered 
 - [ ] Shared GPU textures with more than 16 clients (docs/research/shared-gpu-memory.md).
 - [x] Graphics presets for adaptive indirect draws, distant animation, shared detail budgets, streamed character maps,
   temporal lighting, cloud shadows, moving reflections and smoother foliage and materials (docs/graphics.md).
+- [x] Check TSNC v2 network arithmetic on Linux with Vulkan and a real Intel test bundle (docs/formats/textures.md).
+- [x] Compare all TSNC mips with Intel's CPU kernels and measure source quality, input allocations and GPU
+  conversion time against three BC7 maps (docs/formats/textures.md).
+- [x] Verify bounded TSNC page dispatches and one-texel borders on two mips against the full decode.
+- [ ] Before runtime TSNC support, measure quality and frame time with a bounded decode cache or direct sampling
+  on representative Hailstone materials, including the normal and roughness channels actually used.
 - [x] Profile GPU visibility, split long material runs and measure a populated live zone (docs/graphics.md).
 - [ ] Check the experimental presets during live zoning, player crowds, disocclusion and device recovery (docs/unknowns.md).
 - [x] **Device loss recovery** (docs/research/device-loss.md). A lost GPU device (Windows TDR, Linux GPU recovery) rebuilds the renderer and loads the zone again while the game keeps running; `/debug_gpulost` simulates one.
