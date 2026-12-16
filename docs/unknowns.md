@@ -1489,6 +1489,9 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 - **The land round a zone past a known shore** `player` (docs/graphics.md "Horizon hills").
   - Where the zone's edge is a shore, the land goes on as open sea with no coast, to the land's reach. Elsewhere it is
     made-up land: a generated terrain worn by water (with coasts, headlands and islands where a shore ends).
+  - The two distant silhouettes use exit bearings as scenery hints where available. Their heights, towers and lights
+    are invented and supply no travel distances or shore locations. The shared peaks in the Commonlands and Karanas
+    are visual landmarks drawn from different angles. Streams, settlements and ship courses are local scenery.
   - Neither is the world's real shape: nothing in the client's files or a RoF2 server's packets says what lies between
     zones no zone line joins (Qeynos's harbour and Erudin are joined only by boat; the stock PEQ server gives South
     Qeynos no zone point to Erud's Crossing).

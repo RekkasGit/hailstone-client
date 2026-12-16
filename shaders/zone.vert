@@ -100,6 +100,21 @@ vec3 zone_normal(vec2 p) {
     return n;
 }
 
+// HorizonFace motion. The depth pass uses this same vertex path with different material flags.
+// Whole cycles in SceneLighting's 1024 seconds avoid a jump in the motion vectors at the wrap.
+vec3 scenery_position(vec3 p, float seconds) {
+    float phase = seconds * (6.28318530718 / 1024.0);
+    if (in_light_or_sway.w == -2.0) {
+        p.xy += in_light_or_sway.xy * sin(phase * 6.0 + in_light_or_sway.z);
+        p.z += 0.65 * sin(phase * 220.0 + in_light_or_sway.z);
+    } else if (in_light_or_sway.w == -3.0) {
+        vec2 hub = in_light_or_sway.xz;
+        float a = phase * 80.0;
+        p.xz = hub + mat2(cos(a), sin(a), -sin(a), cos(a)) * (p.xz - hub);
+    }
+    return p;
+}
+
 void main() {
     const int motion = vertex_motion(in_normal_row1.w);
     vec3 position = instance_point(motion_point(in_position, motion, 0), in_row0, in_row1, in_row2);
@@ -121,7 +136,7 @@ void main() {
     rgb += v_point;
     v_light = vec4(rgb, 1.0);
     vec4 sway = instance_sway(zone_sway(), in_row0, in_row1, in_normal_row0.w);
-    vec3 p = position + wind_offset(position, sway, scene.wind, scene.time.x);
+    vec3 p = scenery_position(position, scene.time.x) + wind_offset(position, sway, scene.wind, scene.time.x);
     if (pc.tex2.y == kModeWldDetail) {
         // The batch's TEXTUREFACTOR alpha (the region draw, 0x10018e2e): d = how far the camera is outside the
         // batch's box along x plus along y (box: in_uv2 min x, min y; in_point_light max x, max y); drawn while
@@ -143,7 +158,8 @@ void main() {
     if (temporal.info.x > 0.0) {
         // An animated part was where its motion had it a frame ago (render/zone_renderer.cpp animate_instances).
         vec3 before = motion > 0 ? instance_point(motion_point(in_position, motion, 1), in_row0, in_row1, in_row2) : position;
-        motion_clips(p, before + wind_offset(before, sway, scene.wind, scene.time.y), v_now, v_then);
+        motion_clips(p, scenery_position(before, scene.time.y) + wind_offset(before, sway, scene.wind, scene.time.y),
+                     v_now, v_then);
     } else {
         v_now = v_then = vec4(0.0, 0.0, 0.0, 1.0);
     }

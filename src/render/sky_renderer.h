@@ -25,6 +25,7 @@ namespace hailstone::assets { struct Sky; }
 namespace hailstone::render {
 
 struct SkyResources;
+struct HorizonSkyline;
 
 // The sky state for one frame, from the game clock (see SkyClock in game/).
 struct SkyFrame {
@@ -54,6 +55,9 @@ struct SkyFrame {
     glm::vec3 to_light{0.0f, 0.0f, 1.0f}; // render::Daylight::to_light
     glm::vec3 light{0.0f};                // render::Daylight::light
     glm::vec3 sky_light{0.0f};            // render::Daylight::sky
+    const HorizonSkyline* skyline = nullptr;
+    glm::vec3 eye{0.0f};
+    float haze_length = 0.0f;
 };
 
 // The light multiplier for an outdoor zone at a sky hour: the sky light level

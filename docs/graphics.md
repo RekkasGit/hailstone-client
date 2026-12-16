@@ -2546,9 +2546,10 @@ In the modern lighting, outdoors, land stands round the zone out to about the vi
 end in a blank haze; not round a zone floating in the sky (Sky zones, below). Hailstone's own: the classic client drew
 nothing past a zone's geometry.
 
-It is real geometry (`render::horizon_mesh`, `render/horizon.h`), built with the zone and drawn with its materials,
-light, sun and haze through `zone.frag`. Scenery only: nothing collides with it. It is made from the current zone
-alone: the zones past its lines are neither drawn nor shape it (drawing them showed seams no general rule fixed).
+The hills are real geometry (`render::horizon_mesh`, `render/horizon.h`), built from the current zone and drawn
+with its materials, light, sun and haze through `zone.frag`. The sky draws two more ranges behind them. All of it
+is scenery. Nothing collides with it. Adjacent zones supply only a direction and a destination for the skyline
+where known. Drawing their geometry showed seams no general rule fixed.
 
 #### Horizon hills: what the zone says
 
@@ -2604,7 +2605,9 @@ pushed by a noise 700 units across).
 
 The surface is drawn at the water level with the zone's water material over every land square the sea reaches at a
 corner, so the coast follows the land, not the squares. Not over the zone's own terrain or water, nor a square whose
-corners' seas stand at different levels.
+corners' seas stand at different levels. Where straight water edges stop part way through the last wet
+square, `render::join_horizon_water` moves vertices on the generated sea to meet the original water. This only
+runs beside open sea, within half a grid cell and within one unit of the sea level. It leaves the bed alone.
 
 #### Horizon hills: wear
 
@@ -2658,6 +2661,50 @@ Outdoors (time types 1, 2, 5), under an open sky (1, 2, 4) or none (gfaydark, ev
 Luclin's painted skies. A thick fog, lava, a thick-fog region, a storm and the night hide it by the same haze that
 hides the zone.
 
+#### Horizon hills: distant ranges
+
+Under the modern atmosphere (sky 1, 2 or 4), `render::horizon_skyline` samples two independent ridges at 768
+bearings around the terrain grid. Their centre is at the median ground height. The first radius is the grid's
+half diagonal plus 13,000 units, the second twice that. Both taper away over shores. The zone seed fixes their
+shapes. Selected zones have landscape profiles, including lower ridges on the plains, flat-topped mesas in the
+desert and snow on high peaks in cold regions. Other zones use the measured relief.
+
+Once the map has grouped zone exits, `render::horizon_destination` uses the bearing from the grid centre to
+each group's midpoint. It changes the silhouette near known destinations, for example raising mountains toward
+Butcherblock or adding a wall and towers toward Freeport. Smoke drifts above a few rooftops and windows
+flicker at night. The shapes are Hailstone scenery. They do not locate buildings in another zone. Unknown
+destinations and exits within 256 units of the centre leave the local skyline alone. The offline viewer has
+no server zone points and shows the local profiles.
+
+`shaders/atmosphere.frag` intersects the view ray with each cylinder so the nearer range shifts faster as the
+player moves. The silhouettes fade into the haze at their feet, with the existing drifting fog bank in front.
+The further range has less contrast. Visibility fades out with storms, thick haze and a camera approaching the
+inner ring. The sky's per-frame uniform buffer carries 12 KiB of samples when visible. No extra draws, change
+to the far plane or neighbouring zone loads. Horizon Hills controls both ranges. Zone Edge Fog still controls
+the fog bank independently.
+
+#### Scenery beyond the zone
+
+Two regions share landmarks across zone transitions. The Commonlands and Karanas each have a pair of northern
+peaks. The direction and apparent height change with the zone. These viewpoints are artistic choices. The
+ranges also take moving patches of shade. A small flock crosses the daylight sky. Storms bring a distant
+cloud bank and rain shafts, with a bolt timed to the existing weather flash. The atmosphere shader draws
+these effects with the ranges, using the same 1024-second clock as the clouds.
+
+At zone load, `render::horizon_scenery` works on the generated mesh after erosion. It follows the steepest
+downhill triangle edges and counts how many vertices drain through each one. Up to 24 separated valleys
+keep their longest channel. The terrain shader blends the streams into the ground and animates white water
+and drifting spray on steep drops. These cascades follow the slope. They have no separate water surface.
+Deserts and volcanic zones stay dry. Snow gathers above the local snowline on gentler slopes. Loose rock
+colours steep banks near the edge. All four weights share a spare vertex colour.
+
+Clusters of up to 360 rocks in total break up the edge. Selected plains, forests and cities get up to six
+clearings on level ground. Towers alternate with windmills on the plains, where cottages can stand nearby.
+Up to three ships sail offshore. Placement samples the depth along each course, including the ends where
+the hull turns back. The sails on the mills rotate and the ships move in the zone vertex shader, with the
+same animation in the depth pass, previous positions for motion vectors and expanded bounds for culling.
+These small meshes share the land's rendering switch. They have no collision, picking or effect on zoning.
+
 #### Horizon hills: cost
 
 - About 100,000 triangles for a large zone, in 256-unit chunks culled with the zone's.
@@ -2681,6 +2728,7 @@ the land's light; drawn instanced, tinted by the zone's median light on that tre
 - from 256 units past the zone's edge out to 7000;
 - as far apart as the zone's own trees stand over its level ground: a third of that in the land's woods (the darker
   patches its shade paints), one and a half times it elsewhere;
+- smaller trees fill gaps within 520 units of the edge. Streams and the 185 units around each tower or mill stay clear
 - fewer past 2500 (as 2500 over the distance);
 - on the land's surface as its mesh draws it, 2 units sunk;
 - not on the sea, the mountains' rock, slopes steeper than 0.85 or in the zone's pockets;
@@ -2729,7 +2777,8 @@ Hailstone's own: the original drew nothing past a zone's geometry and hid that i
 
 Not the edge's highest terrain, which would lift the bank over walls and cliffs into the sky; walls and cliff tops
 stand out of it. None on the zone's own squares or in a pocket its terrain closes round. Packed into an RGBA8 texture
-(distance in steps of 16 units, floor over the zone's range of floors); past the grid the distance goes on growing.
+with distance in steps of 16 units, floor over the zone's range of floors and sea fraction in blue.
+Past the grid the distance goes on growing.
 
 #### Zone edge fog: thickness
 
@@ -2738,7 +2787,9 @@ Density 0.0025 a unit (1000 units leave 8 % of the light), times:
 - a smooth ramp from 0 at the zone's terrain to 1 at 1400 units past it;
 - a top 250 units over its floor, thinning out over 100 either side of it.
 
-Across a zone line it thickens until nothing shows; the sky stays clear (30 degrees up, under 10 % hidden).
+Across a land boundary it thickens until nothing shows. The sky stays clear (30 degrees up, under 10 % hidden).
+The bank thins with the sea fraction, down to 2% of its usual density over open water. Transparent water
+can leave the sky in the depth buffer, so a full land bank would hide the sea all the way to the horizon.
 
 #### Zone edge fog: never round the player
 

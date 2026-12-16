@@ -953,7 +953,7 @@ void main() {
             vec3 rock = t.rgb;
             vec3 sand = t.rgb;
             const vec3 dwx = dFdx(v_world), dwy = dFdy(v_world);
-            if (v_uv2.x > 0.1) {
+            if (v_uv2.x > 0.1 || v_color2.w > 0.1) {
                 float scale = pc.params.z > 0.0 ? pc.params.z : 0.01;
                 vec3 an = abs(normalize(v_normal));
                 vec3 tw = pow(an, vec3(4.0));
@@ -984,6 +984,31 @@ void main() {
                 t.rgb = mix(t.rgb, rock, smoothstep(0.35, 0.65, clamp(v_uv2.x + grain * 0.6, 0.0, 1.0)) *
                                              smoothstep(0.1, 0.25, v_uv2.x));
             if (v_uv2.y > 0.05) t.rgb = mix(t.rgb, sand, smoothstep(0.2, 0.8, clamp(v_uv2.y + grain * 0.4, 0.0, 1.0)));
+            // The land's spare vertex colour holds runoff, spray, snow and scree. Negative rock
+            // weight marks the flat colours of the little buildings and ships instead.
+            if (v_uv2.x < 0.0) {
+                t = vec4(v_color2.rgb, 1.0);
+            } else if (v_uv2.x > 1.5) {
+                t.rgb = mix(rock, vec3(dot(rock, vec3(0.3, 0.6, 0.1))), 0.82) * vec3(0.88, 0.83, 0.78);
+            } else if (any(greaterThan(v_color2, vec4(0.0)))) {
+                float grain_land = fbm2(v_world.xy * 0.057);
+                float rubble = smoothstep(0.2, 0.85, v_color2.w + 0.35 * (grain_land - 0.5));
+                t.rgb = mix(t.rgb, rock * (0.64 + grain_land * 0.55), rubble);
+                float snow = smoothstep(0.15, 0.82, v_color2.z + 0.22 * (grain_land - 0.5));
+                t.rgb = mix(t.rgb, vec3(0.81, 0.87, 0.94) * (0.9 + 0.16 * grain_land), snow);
+                if (v_color2.r > 0.0 || v_color2.g > 0.0) {
+                    float cycle = scene.time.x * (6.28318530718 / 1024.0);
+                    float bank = v_color2.r + (grain_land - 0.5) * 0.18;
+                    float crest = sin(v_world.z * 0.48 + cycle * 870.0 + grain_land * 6.0);
+                    float fall = v_color2.g;
+                    vec3 stream = mix(vec3(0.16, 0.36, 0.42), vec3(0.78, 0.9, 0.96),
+                                      0.12 + 0.075 * crest + fall * (0.6 + 0.18 * crest));
+                    t.rgb = mix(t.rgb, stream, smoothstep(0.45, 0.54, bank));
+                    vec2 drift = vec2(cos(cycle * 37.0), sin(cycle * 37.0));
+                    float mist = fbm2(v_world.xy * 0.048 + 1.3 * drift);
+                    t.rgb = mix(t.rgb, vec3(0.88, 0.95, 1.0), fall * mist * 0.72);
+                }
+            }
         }
         if (ground_fx && (flags & kNaturalGround) != 0u) {
             float cover = smoothstep(0.55, 0.9, n.z);

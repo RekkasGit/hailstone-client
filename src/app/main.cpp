@@ -1711,12 +1711,18 @@ int main(int argc, char** argv) {
                 render::apply_storm(day, weather_look.storm);
                 sky_frame.atmosphere = !render::horizon_open_below(zone->name);
                 sky_frame.mirror_below = !sky_frame.atmosphere;
+                if (outdoor && !opts.no_horizon && !water_color && zone_renderer->horizon_build()) {
+                    sky_frame.skyline = &zone_renderer->horizon_build()->skyline;
+                    sky_frame.eye = camera.position;
+                    sky_frame.haze_length = haze.length;
+                }
                 sky_frame.to_sun = day.to_sun;
                 sky_frame.to_moon = day.to_moon;
                 sky_frame.blood_moon = day.blood_moon;
                 sky_frame.aurora = std::max(opts.aurora, 0.0f);
                 sky_frame.cloud_light = render::cloud_light(day);
                 sky_frame.storm = weather_look.storm;
+                sky_frame.flash = weather_look.flash;
                 sky_frame.volumetric_clouds = !opts.no_clouds;
                 sky_frame.to_light = day.to_light;
                 sky_frame.light = day.light;

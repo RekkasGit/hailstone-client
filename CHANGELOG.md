@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Horizon Hills now adds winding streams and cascades, snowy slopes, farms, turning windmills, watchtowers and ships where the terrain allows. Look up for birds, passing cloud shadows and lightning in distant storms.
+- In modern lighting, Horizon Hills adds two layers of distant mountains under open skies. Some zone exits now look toward snowy peaks or city silhouettes with lights at night.
 - Cinematic grass now grows in uneven tufts, with warmer light through the tips. Ground textures blend more naturally and labelled clothing, skin, fur and metal respond differently to sunlight. These effects follow **Mist and world interactions** in modern lighting.
 - Both UI packs now offer **Ray-traced indirect lighting** on supported Vulkan GPUs. It defaults to off even on Cinematic. Restart the client after changing the switch.
 - Fixed pale rims on hair, fur and clothing under enhanced and Cinematic lighting. Glossy equipment keeps its reflections.
