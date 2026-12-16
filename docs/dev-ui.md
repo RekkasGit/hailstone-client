@@ -437,6 +437,8 @@ it is kept.
   scripts, `local revision, owner = ui.StateRevision(true)` also gives the current settings owner. Modern's
   `lib/theme.lua` keeps a cache in each folder and reads directly when a covered window runs as another owner.
   `lib/hud.lua` shares frame dimensions across the screen but keeps each owner's layout at its own HUD scale.
+  Gamepad shares screen and palette reads in `lib/theme.lua` and service window test settings in `lib/markets.lua`
+  this way. A closed service window need not redraw on each frame to check the same settings.
 - Whether another window is up: `ui.WindowUp(name or id)`, not a frame number it stamps as it draws (a kept window
   is still up and stamps nothing).
 - Lua state other windows read (a shared layout, a selection) that changes without an `hs` action: call
@@ -457,7 +459,7 @@ it is kept.
 - Every registered method needs a paint class. Add separately registered reads and actions to
   `hs_read_classes` (`app/lua_ui.cpp`). Local functions in `register_functions` default to Effect unless
   included in its list of reads. Registration checks the whole catalog. Game state is `kGame` with
-  the areas it reads: `kAreaChat` for the chat alone, `kAreaOther` for state no hit point update changes (windows,
+  the areas it reads: `kAreaChat` for the chat alone, `kAreaOther` for state no hit point update changes (windows, UI settings,
   inventory, money, options), none for the default (other, vitals, spawn hit points). Positions add `kMotion` (the player's or its target's); a read that shows other spawns' positions (a map, a list of spawns with distances) adds `kSpawnMotion` too.
 - An answer that moves with the clock some of the time says so as it is read: `paint::note(paint::kVolatile, "what")`
   while it moves every frame (a cooldown's sweep, a fade), or `paint::note_redraw_in(delay)` when it next changes at a

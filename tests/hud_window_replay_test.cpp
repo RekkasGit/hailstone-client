@@ -192,8 +192,8 @@ TEST_CASE("Paint tracking: the ImGui bindings, os and math.random") {
     CHECK(paint::classify_ui_binding("Seconds") == paint::kPure); // (it asks for the next second's redraw itself)
     CHECK(paint::classify_ui_binding("IsKeyPressed") == paint::kKeys); // (drawn on a key's repaint)
     CHECK(paint::classify_ui_binding("IsMouseDown") == paint::kPure);  // (a click repaints every window)
-    CHECK(paint::classify_ui_binding("GetSetting") == paint::kGame);
-    CHECK(paint::classify_ui_binding("SetSetting") == paint::kGame); // (a changed value bumps the Ui revision itself)
+    CHECK(paint::classify_ui_binding("GetSetting") == (paint::kGame | paint::kAreaOther));
+    CHECK(paint::classify_ui_binding("SetSetting") == (paint::kGame | paint::kAreaOther)); // (a changed value bumps the Ui revision itself)
     CHECK(paint::classify_ui_binding("GetFrameCount") == paint::kFrame);
     CHECK(paint::classify_ui_binding("DisableWindow") == paint::kEffect);
     CHECK(paint::classify_ui_binding("SomethingNew") == paint::kVolatile); // not classified: every refresh
@@ -1084,7 +1084,12 @@ TEST_CASE("Kept windows: the shipped packs' kept windows match a live draw of th
             ++reasons[window + ": " + call];
             CHECK_MESSAGE(!window.starts_with("Hotbuttons"), window << " drawn every time for " << call);
         }
-        for (const auto& [window, call] : lua.volatile_windows(true)) ++reasons["(frame) " + window + ": " + call];
+        for (const auto& [window, call] : lua.volatile_windows(true)) {
+            ++reasons["(frame) " + window + ": " + call];
+            if (std::string_view(pack) == "gamepad" && (window == "Training" || window == "Barter Buyer" ||
+                window == "HUD Compass" || window == "Hot Bar 1"))
+                CHECK_MESSAGE(call != "GetFrameCount", window << " must not redraw just to refresh shared settings");
+        }
         std::string why;
         for (const auto& [call, count] : reasons) why += " " + call + " x" + std::to_string(count);
         MESSAGE(std::string(pack) << ": " << stats.kept << " Lua windows kept, " << stats.live << " drawn; "
@@ -1119,6 +1124,7 @@ TEST_CASE("Kept windows: the shipped packs' kept windows match a live draw of th
             for (const auto& n : v) s += " " + n;
             return s;
         };
+        MESSAGE(std::string(pack) << ": windows reading vitals:" << names(lua.windows_reading(paint::kAreaVitals)));
         const auto keys = lua.windows_reading(paint::kKeys), right = lua.windows_reading(paint::kMouseRight),
                    left = lua.windows_reading(paint::kMouseLeft);
         MESSAGE(std::string(pack) << ": read the keys:" << names(keys) << "; the right button:" << names(right)
