@@ -1,7 +1,7 @@
 // The gamepad pack's Advanced Inventory (ui/gamepad/inventorymanager.lua), item marks (lib/itemmarks.lua) and the
 // inventory, bank and merchant pages that use them, against the mock server: the window draws and follows /finditem;
 // RT steps an item's mark; A selects a row and the bulk Destroy asks first and destroys only the selected item; the
-// inventory's Stats page, the bank's search, Stack and Sort, and the merchant's Recover page and Sell marked.
+// inventory's Stats page, the bank's search, Stack and Sort, and merchant tabs and Sell marked.
 #include <doctest/doctest.h>
 
 #include <filesystem>
@@ -327,7 +327,7 @@ TEST_CASE("UI packs (gamepad): the bank searches, stacks and sorts its bags and 
     CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
 }
 
-TEST_CASE("UI packs (gamepad): the merchant's Recover page, and Sell marked sells the carried items marked Sell") {
+TEST_CASE("UI packs (gamepad): ordinary merchants skip unavailable tabs and Sell marked sells the carried items marked Sell") {
     ImGuiScope imgui;
     MockConfig config = MockConfig::standard();
     config.characters[0].inventory.push_back(make_item(2012, "Spider Silk", 24));
@@ -355,13 +355,12 @@ TEST_CASE("UI packs (gamepad): the merchant's Recover page, and Sell marked sell
     p.run("sold = {} local sell = hs.UI.inventory.SellJunk hs.UI.inventory.SellJunk = function(ids) "
           "sold[#sold + 1] = table.concat(ids, ',') return sell(ids) end");
 
-    // RB steps Buy, Sell, Recover: the stock tab box shows its Recover page, whose button stays disabled
+    // RB stops on Sell. This merchant offers neither parcels nor a buy back list.
+    CHECK(p.run("return tostring(hs.ChildShown('MerchantWnd', 'MW_ParcelPage'))") == "false");
     p.press("rb");
     p.press("rb");
-    CHECK(p.run("return hs.TabPage('MerchantWnd', 'MW_MerchantSubwindows')") == "1");
     CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
-    // back to Sell: X sells the items marked Sell
-    p.press("lb");
+    // Still on Sell, X sells the items marked Sell.
     CHECK(p.run("return hs.TabPage('MerchantWnd', 'MW_MerchantSubwindows')") == "0");
     p.run("local M = dofile('lib/itemmarks.lua') M.SetSell(hs.Item(24), true)");
     p.press("x");
