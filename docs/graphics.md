@@ -987,6 +987,12 @@ pixel is shaded once.
 - The pre-pass uses the colour pass's alpha test and discards every pixel `zone.frag` does (the isometric cut-away
   included); `zone.vert`'s position is `invariant`. Otherwise depths and edges would disagree between passes.
 - Zone geometry only: water stays out; objects, flora and characters keep their single pass.
+- The colour pass comes after the opaque objects, characters and spawn boxes (`ZoneRenderer::colour_after_opaque`):
+  where they cover the zone, its equal test fails and the zone is not shaded there. Not where WLD details blend over
+  the background, nor with the world decals or the isometric silhouette, which draw on the zone's colour before the
+  characters; then the zone is coloured first, as without the pre-pass. One difference remains: a sample where an
+  object's or character's depth equals the zone's exactly (coplanar surfaces) went to the object, drawn later with
+  greater-or-equal; it now goes to the zone, whose equal test passes there too, and to a blended overlay on it.
 - A zone builds both pipelines either way, so the switch needs no reload. Without the optional shader the zone draws
   the single pass, with a log warning.
 

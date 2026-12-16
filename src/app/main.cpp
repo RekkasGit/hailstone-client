@@ -2079,13 +2079,20 @@ int main(int argc, char** argv) {
                     zone_renderer->draw_depth(*f, vp, camera.position, draw_view, t);
                     vk.gpu_mark(*f, "zone depth prepass");
                     if (zone_renderer->gpu_visibility()) zone_renderer->cull_opaque(*f);
-                    zone_renderer->draw(*f, vp, camera.position, draw_view, t, render::ZonePhase::Opaque);
-                    vk.gpu_mark(*f, "zone");
+                    // As the client: over the pre-pass the zone is coloured after the characters
+                    // (ZoneRenderer::colour_after_opaque).
+                    const bool zone_late = zone_renderer->colour_after_opaque();
+                    const auto draw_zone = [&] {
+                        zone_renderer->draw(*f, vp, camera.position, draw_view, t, render::ZonePhase::Opaque);
+                        vk.gpu_mark(*f, "zone");
+                    };
+                    if (!zone_late) draw_zone();
                     if (crowd) {
                         // Their blended and additive parts wait for the flora (ActorPhase), as in the client.
                         crowd->actors->draw_prepared(*f, vp, camera.position, draw_view, render::ActorPhase::Opaque);
                         vk.gpu_mark(*f, "actors");
                     }
+                    if (zone_late) draw_zone();
                     if (flora_renderer) flora_drawn = flora_renderer->draw(*f, vp, camera.position, t, frame_lighting, true);
                     vk.gpu_mark(*f, "flora");
                     // Before the colour copy (water reflects the sky) and every translucent draw.

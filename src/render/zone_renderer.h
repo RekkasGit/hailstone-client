@@ -314,6 +314,15 @@ public:
     void set_depth_prepass(bool on) { depth_prepass_on_ = on; }
     // Whether a frame draws the pre-pass (draw_depth): switched on, its pipelines built, in the modern lighting.
     static bool prepass_draws(bool on, bool built, bool modern) { return on && built && modern; }
+    // Whether draw's opaque phase may come after the opaque objects and characters: over the pre-pass it tests equal
+    // and writes no depth, so what covers the zone fails the test and is not shaded. Not where the details blend over
+    // the background (opaque_blends_background): they write no depth, and an object behind one would gain its blend.
+    static bool colour_after_opaque(bool prepass, bool blends_background) { return prepass && !blends_background; }
+    bool colour_after_opaque() const {
+        return !draws_.empty() &&
+               colour_after_opaque(prepass_draws(depth_prepass_on_, depth_prepass_built_, modern_lighting()),
+                                   opaque_blends_background_);
+    }
     // How far the replacement models' levels of detail reach (render/lod_bands.h), times their own distances: the
     // tree detail setting (display.tree_detail). 0.25 to 4.
     void set_lod_scale(float scale) { lod_scale_ = std::clamp(scale, 0.25f, 4.0f); }
