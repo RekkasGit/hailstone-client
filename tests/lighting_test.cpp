@@ -13,6 +13,9 @@
 #include <glm/common.hpp>
 #include <glm/trigonometric.hpp>
 #include <glm/geometric.hpp>
+#include <glm/integer.hpp>
+#include <glm/packing.hpp>
+#include <glm/vec2.hpp>
 
 #include "app/light_tweaks.h"
 #include "assets/model.h"
@@ -210,6 +213,16 @@ using glm::max;
 using glm::clamp;
 using glm::inversesqrt;
 #include "../shaders/ao_kernel.glsl"
+}
+
+// The AO depth mips' layout, compiled as C++ with GLM's integer operations (shaders/ao_depth_mips.glsl).
+namespace ao_depth_mips_test {
+using glm::clamp;
+using glm::findMSB;
+using glm::ivec2;
+using glm::min;
+using glm::vec2;
+#include "../shaders/ao_depth_mips.glsl"
 }
 
 namespace shadow_filter_test {
@@ -1670,6 +1683,164 @@ TEST_CASE("ao close fade: none within reach of a face, full from 12 units, risin
         CHECK(f >= last);
         last = f;
     }
+}
+
+TEST_CASE("ao depth mips: a sample's level rises by one each time its distance doubles") {
+    using namespace ao_depth_mips_test;
+    CHECK(kAoMipBias == 7);
+    CHECK(kAoDepthMipLevels == 2);
+    const int all = kAoDepthMipLevels;
+    CHECK(ao_mip_level(0.0f, kAoMipBias, all) == 0);
+    CHECK(ao_mip_level(127.9f, kAoMipBias, all) == 0);
+    CHECK(ao_mip_level(128.0f, kAoMipBias, all) == 1);
+    CHECK(ao_mip_level(205.0f, kAoMipBias, all) == 1); // the kernel's reach at 2053 lines
+    CHECK(ao_mip_level(255.9f, kAoMipBias, all) == 1);
+    CHECK(ao_mip_level(256.0f, kAoMipBias, all) == 2);
+    CHECK(ao_mip_level(432.0f, kAoMipBias, all) == kAoDepthMipLevels); // and at 4320
+    CHECK(ao_mip_level(1.0e6f, kAoMipBias, all) == kAoDepthMipLevels);
+    for (int bias = 0; bias < kAoMipBiasOff; ++bias)
+        for (int level = 1; level <= kAoDepthMipLevels; ++level) {
+            const float from = std::ldexp(1.0f, bias + level - 1); // 2^(bias + level - 1) pixels
+            CAPTURE(bias);
+            CAPTURE(level);
+            CHECK(ao_mip_level(from - 0.5f, bias, all) == level - 1);
+            CHECK(ao_mip_level(from, bias, all) == level);
+            CHECK(ao_mip_level(2.0f * from - 0.5f, bias, all) == level);
+        }
+    // A lower bias stops at the last level.
+    CHECK(ao_mip_level(1.0e6f, 0, all) == kAoDepthMipLevels);
+    // The cap (the viewer's --ao-mip-levels): never above it, 0 for none, and at most the last level.
+    for (int cap = -1; cap <= kAoDepthMipLevels + 2; ++cap)
+        for (float d : {0.0f, 1.0f, 3.0f, 8.0f, 205.0f, 1.0e6f}) {
+            CAPTURE(cap);
+            CAPTURE(d);
+            const int uncapped = ao_mip_level(d, 1, all);
+            CHECK(ao_mip_level(d, 1, cap) == std::min(uncapped, std::clamp(cap, 0, kAoDepthMipLevels)));
+        }
+    // A bias of 16 or more: no mips, however far.
+    for (int bias : {kAoMipBiasOff, kAoMipBiasOff + 1, 40})
+        for (float d : {0.0f, 8.0f, 205.0f, 1.0e6f}) CHECK(ao_mip_level(d, bias, all) == 0);
+}
+
+TEST_CASE("ao depth mips: each texel holds a pixel of the block it covers, on the rotated grid") {
+    using namespace ao_depth_mips_test;
+    // Level 1 straight from the formula: (2x + ((y & 1) ^ 1), 2y + ((x & 1) ^ 1)).
+    const ivec2 big(64, 64);
+    CHECK(ao_mip_source_pixel(ivec2(0, 0), 1, big) == ivec2(1, 1));
+    CHECK(ao_mip_source_pixel(ivec2(1, 0), 1, big) == ivec2(3, 0));
+    CHECK(ao_mip_source_pixel(ivec2(0, 1), 1, big) == ivec2(0, 3));
+    CHECK(ao_mip_source_pixel(ivec2(1, 1), 1, big) == ivec2(2, 2));
+    // Level 2 takes level 1's texel the same way: (0, 0) -> (1, 1) -> (2, 2).
+    CHECK(ao_mip_source_pixel(ivec2(0, 0), 2, big) == ivec2(2, 2));
+    // The grid holds at any level, deeper than the levels made too.
+    constexpr int kGridLevels = 6;
+    for (const ivec2 full : {ivec2(1, 1), ivec2(2, 3), ivec2(5, 4), ivec2(7, 9), ivec2(16, 16), ivec2(33, 17),
+                             ivec2(100, 61)})
+        for (int level = 0; level <= kGridLevels; ++level) {
+            CAPTURE(full.x);
+            CAPTURE(full.y);
+            CAPTURE(level);
+            const ivec2 size = ao_mip_size(level, full);
+            int wrong = 0;
+            for (int y = 0; y < size.y; ++y)
+                for (int x = 0; x < size.x; ++x) {
+                    const ivec2 t(x, y), s = ao_mip_source_pixel(t, level, full);
+                    const bool inside = s.x >= 0 && s.y >= 0 && s.x < full.x && s.y < full.y;
+                    // The block texel t covers, cut off by the image's last row or column.
+                    const ivec2 lo(x << level, y << level), hi((x + 1) << level, (y + 1) << level);
+                    const bool in_x = s.x >= lo.x && (s.x < hi.x || (hi.x > full.x && s.x == full.x - 1));
+                    const bool in_y = s.y >= lo.y && (s.y < hi.y || (hi.y > full.y && s.y == full.y - 1));
+                    if (!inside || !in_x || !in_y || ao_mip_texel(s, level) != t || (level == 0 && s != t)) ++wrong;
+                }
+            CHECK(wrong == 0);
+            // Every pixel has a texel over it.
+            CHECK(ao_mip_texel(full - 1, level).x < size.x);
+            CHECK(ao_mip_texel(full - 1, level).y < size.y);
+        }
+}
+
+TEST_CASE("ao depth mips: the levels' sizes and places in one image") {
+    using namespace ao_depth_mips_test;
+    struct Level { ivec2 size; int offset; };
+    auto check = [](ivec2 full, std::initializer_list<Level> levels, ivec2 image) {
+        CAPTURE(full.x);
+        CAPTURE(full.y);
+        CHECK(ao_mip_size(0, full) == full);
+        int level = 1;
+        for (const Level& l : levels) {
+            CAPTURE(level);
+            CHECK(ao_mip_size(level, full) == l.size);
+            CHECK(ao_mip_offset(level, full) == l.offset);
+            ++level;
+        }
+        CHECK(level == kAoDepthMipLevels + 1);
+        CHECK(ao_mip_image_size(full) == image);
+    };
+    check(ivec2(3840, 2053), {{ivec2(1920, 1027), 0}, {ivec2(960, 514), 1920}}, ivec2(2880, 1027));
+    check(ivec2(1920, 1026), {{ivec2(960, 513), 0}, {ivec2(480, 257), 960}}, ivec2(1440, 513));
+    check(ivec2(7, 5), {{ivec2(4, 3), 0}, {ivec2(2, 2), 4}}, ivec2(6, 3));
+    // The placeholder made where the AO is off.
+    check(ivec2(1, 1), {{ivec2(1, 1), 0}, {ivec2(1, 1), 1}}, ivec2(2, 1));
+    // Side by side, no level overlaps the next, and each fits in the image.
+    for (const ivec2 full : {ivec2(3840, 2053), ivec2(1281, 683), ivec2(2, 2)})
+        for (int level = 1; level <= kAoDepthMipLevels; ++level) {
+            const ivec2 size = ao_mip_size(level, full), image = ao_mip_image_size(full);
+            CHECK(ao_mip_offset(level, full) + size.x <= image.x);
+            CHECK(size.y <= image.y);
+            if (level < kAoDepthMipLevels) CHECK(ao_mip_offset(level + 1, full) == ao_mip_offset(level, full) + size.x);
+        }
+}
+
+TEST_CASE("ao depth mips: a texel stores the view depth ao.frag rebuilds, 0 for no surface") {
+    using namespace ao_depth_mips_test;
+    auto terms = [](float n, float f) { return vec2(n / (f - n), f * n / (f - n)); };
+    const vec2 usual = terms(1.0f, render::kMaxViewDistance);
+    for (float d : {1.0f, 0.5f, 0.01f, 1.0e-4f}) {
+        CAPTURE(d);
+        CHECK(ao_mip_stored_depth(d, usual) == usual.y / (d + usual.x));
+    }
+    CHECK(ao_mip_stored_depth(1.0f, usual) == doctest::Approx(1.0f)); // the near plane
+    CHECK(ao_mip_stored_depth(0.0f, usual) == 0.0f);
+}
+
+TEST_CASE("ao depth mips: half floats hold a view depth within a quarter of the kernel's bias, and never infinity") {
+    using namespace ao_depth_mips_test;
+    auto half = [](float v) { return glm::unpackHalf1x16(glm::packHalf1x16(v)); };
+    constexpr float kBias = 0.002f; // ao.frag: the kernel's bias, 0.002 x the view depth
+    // Rounded to nearest, a half float (11 bits of precision) is off by at most 2^-11 of the value; the hair covers
+    // the float arithmetic.
+    const float step = std::ldexp(1.0f, -11), hair = std::ldexp(1.0f, -20);
+    int count = 0;
+    for (float z = 1.0f; z <= render::kMaxViewDistance; z *= 1.03f, ++count) {
+        const float err = std::abs(half(z) - z);
+        CAPTURE(z);
+        CHECK(err <= z * (step + hair));
+        CHECK(err <= 0.25f * kBias * z);
+    }
+    CHECK(count > 300);
+    // Half a step above a power of two, the worst case (a tie, rounded to even: off by 2^-11 of it).
+    for (float z : {1.0f + step, 1024.0f * (1.0f + step), render::kMaxViewDistance}) {
+        CAPTURE(z);
+        CHECK(std::abs(half(z) - z) <= 0.25f * kBias * z);
+    }
+    // The largest depth stored and "no surface" survive exactly; real depths stay under the largest.
+    CHECK(half(kAoMipMaxDepth) == kAoMipMaxDepth);
+    CHECK(std::isfinite(half(kAoMipMaxDepth)));
+    CHECK(half(0.0f) == 0.0f);
+    CHECK(render::kMaxViewDistance < kAoMipMaxDepth);
+    // The stored depth: the view depth as ao.frag rebuilds it, 0 for no surface, and never past kAoMipMaxDepth, even
+    // for a far plane a half float cannot hold.
+    auto terms = [](float n, float f) { return vec2(n / (f - n), f * n / (f - n)); };
+    const vec2 usual = terms(1.0f, render::kMaxViewDistance);
+    for (float d : {1.0f, 0.5f, 0.01f, 1.0e-4f}) {
+        CAPTURE(d);
+        CHECK(ao_mip_stored_depth(d, usual) == usual.y / (d + usual.x));
+        CHECK(ao_mip_stored_depth(d, usual) <= render::kMaxViewDistance);
+    }
+    CHECK(ao_mip_stored_depth(0.0f, usual) == 0.0f);
+    const vec2 deep = terms(1.0f, 1.0e6f);
+    CHECK(ao_mip_stored_depth(1.0e-7f, deep) == kAoMipMaxDepth);
+    CHECK(std::isfinite(half(ao_mip_stored_depth(1.0e-7f, deep))));
 }
 
 TEST_CASE("ao visibility: open, shaded and closed stay within [0, 1]") {

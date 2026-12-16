@@ -2,16 +2,22 @@
 #extension GL_GOOGLE_include_directive : require
 
 #include "ao_kernel.glsl"
+#include "ao_depth_mips.glsl"
 
 // Screen-space ambient occlusion (render/vk_context.h AoView): view positions rebuilt from depth, the normal from
 // the nearer neighbour on each axis, and bounded angular occlusion over a spiral of samples within `radius`.
 // The spiral follows McGuire et al.'s scalable AO; a 4 x 4 ordered pattern turns it (the post pass averages it away).
+// A sample far from its pixel reads the depth mips (shaders/ao_depth_mips.glsl); the pixel and its neighbours for
+// the normal always read the full-size depth.
 
 layout(set = 0, binding = 0) uniform sampler2D depth_map;
+layout(set = 0, binding = 1) uniform sampler2D mip_map; // shaders/ao_depth_mips.frag: view depth, 0 the sky
 
 layout(push_constant) uniform Push {
     vec4 projection; // tan_half_x, tan_half_y, depth terms (view depth = w / (d + z))
     vec4 params;     // radius (world units), intensity, max radius in pixels, frame
+    vec4 options;    // x: the mips' bias (kAoMipBiasOff or more: none); y: 1 for the reference (every turn);
+                     // z: the highest mip level a sample reads (0 none)
 } pc;
 
 layout(location = 0) out float o_ao;
@@ -19,18 +25,48 @@ layout(location = 0) out float o_ao;
 const int kSamples = 12;
 const float kTurns = 7.0;
 const float kTau = 6.2831853;
+const int kPatternTurns = 16; // the 4 x 4 pattern's turns of the spiral
 
 ivec2 g_size;
 
-vec3 view_pos(ivec2 p) {
-    float d = texelFetch(depth_map, p, 0).r;
-    float z = pc.projection.w / (d + pc.projection.z);
+vec3 view_pos_at(ivec2 p, float z) {
     vec2 ndc = (vec2(p) + 0.5) / vec2(g_size) * 2.0 - 1.0;
     // The viewport is flipped: row 0 is the top of the view.
     return vec3(ndc.x * pc.projection.x * z, -ndc.y * pc.projection.y * z, -z);
 }
 
+vec3 view_pos(ivec2 p) {
+    float d = texelFetch(depth_map, p, 0).r;
+    return view_pos_at(p, pc.projection.w / (d + pc.projection.z));
+}
+
 vec3 view_pos_clamped(ivec2 p) { return view_pos(clamp(p, ivec2(0), g_size - 1)); }
+
+// The occlusion summed over the spiral turned by `angle0`. A sample at least 2^mip_bias pixels out reads the mip
+// texel over the pixel it asked for, and is placed at the pixel that texel holds: a real point a few pixels aside.
+float spiral(ivec2 p, vec3 P, vec3 n, float r_px, float radius, float bias, float angle0, int mip_bias,
+             int mip_levels) {
+    float sum = 0.0;
+    for (int i = 0; i < kSamples; ++i) {
+        float a = (float(i) + 0.5) / float(kSamples);
+        float theta = a * kTurns * kTau + angle0;
+        ivec2 q = p + ivec2(round(vec2(cos(theta), sin(theta)) * (r_px * a)));
+        if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, g_size))) continue;
+        int level = ao_mip_level(r_px * a, mip_bias, mip_levels);
+        vec3 s;
+        if (level == 0) {
+            if (texelFetch(depth_map, q, 0).r <= 0.0) continue;
+            s = view_pos(q);
+        } else {
+            ivec2 t = ao_mip_texel(q, level);
+            float z = texelFetch(mip_map, ivec2(ao_mip_offset(level, g_size) + t.x, t.y), 0).r;
+            if (z <= 0.0) continue;
+            s = view_pos_at(ao_mip_source_pixel(t, level, g_size), z);
+        }
+        sum += ao_sample(s - P, n, radius, bias);
+    }
+    return sum;
+}
 
 void main() {
     g_size = textureSize(depth_map, 0);
@@ -59,15 +95,20 @@ void main() {
     // Match the world-space kernel to the pixel-radius cap at close range.
     radius = ao_kernel_radius(radius, r_px, -P.z, pc.projection.y, float(g_size.y));
     float bias = 0.002 * -P.z;
-    float sum = 0.0;
-    for (int i = 0; i < kSamples; ++i) {
-        float a = (float(i) + 0.5) / float(kSamples);
-        float theta = a * kTurns * kTau + angle0;
-        ivec2 q = p + ivec2(round(vec2(cos(theta), sin(theta)) * (r_px * a)));
-        if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, g_size))) continue;
-        if (texelFetch(depth_map, q, 0).r <= 0.0) continue;
-        vec3 v = view_pos(q) - P;
-        sum += ao_sample(v, n, radius, bias);
+    float visibility;
+    if (pc.options.y > 0.0) {
+        // The reference (the viewer's --ao-reference): every turn of the pattern at every pixel, from the full-size
+        // depth alone; what the pattern and the post pass's 4 x 4 filter approximate.
+        visibility = 0.0;
+        for (int k = 0; k < kPatternTurns; ++k) {
+            float turn = float(k) / float(kPatternTurns) * kTau;
+            visibility += ao_visibility(spiral(p, P, n, r_px, radius, bias, turn, kAoMipBiasOff, 0), pc.params.y,
+                                        float(kSamples));
+        }
+        visibility /= float(kPatternTurns);
+    } else {
+        float sum = spiral(p, P, n, r_px, radius, bias, angle0, int(pc.options.x), int(pc.options.z));
+        visibility = ao_visibility(sum, pc.params.y, float(kSamples));
     }
-    o_ao = mix(1.0, ao_visibility(sum, pc.params.y, float(kSamples)), fade);
+    o_ao = mix(1.0, visibility, fade);
 }

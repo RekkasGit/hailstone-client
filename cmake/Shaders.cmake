@@ -20,6 +20,7 @@ set(HAILSTONE_SHADER_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lighting.glsl
                           ${CMAKE_CURRENT_SOURCE_DIR}/shaders/actor_surface.glsl
                           ${CMAKE_CURRENT_SOURCE_DIR}/shaders/equipment_surface.glsl
                           ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ao_kernel.glsl
+                          ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ao_depth_mips.glsl
                           ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shadow_filter.glsl
                           ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ao_blur.glsl
                           ${CMAKE_CURRENT_SOURCE_DIR}/shaders/motion.glsl

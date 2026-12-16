@@ -75,6 +75,23 @@ enum class Tonemap : std::uint8_t { None, AgX, Aces, Soft };
 // The most MSAA samples the scene is drawn with: a request for more (display.msaa 8, --msaa 8) is drawn at this.
 inline constexpr std::uint32_t kMaxMsaa = 4;
 
+// The zone viewer's AO test switches (src/app/main.cpp --ao-mip-bias, --ao-mip-levels, --ao-reference, --ao-term);
+// never set by the client.
+struct AoTestOptions {
+    // The depth mips' bias (shaders/ao_depth_mips.glsl ao_mip_level); below 0 its default (kAoMipBias), 16 or more
+    // no mips.
+    int mip_bias = -1;
+    // The AO takes every turn of the 4 x 4 pattern at every pixel from the full-size depth: the converged kernel the
+    // pattern and its filter approximate. Slow; for comparisons.
+    bool reference = false;
+    // The highest depth mip level a sample may read (ao_mip_level's max_level); below 0 all of them
+    // (kAoDepthMipLevels), 0 none.
+    int mip_levels = -1;
+    // The picture is the filtered AO term alone (white where nothing occludes), stored as round(255 x term) in an
+    // 8-bit screenshot. Without a temporal upscaler only.
+    bool term = false;
+};
+
 struct SceneOptions {
     std::uint32_t msaa = 4;         // samples per pixel; cut to kMaxMsaa and to what the device supports
     Tonemap tonemap = Tonemap::None;
@@ -121,6 +138,7 @@ struct SceneOptions {
     bool frame_gen = false;
     // Classic and Smooth Classic still use depth, including rings and particles.
     bool modern_lighting = true;
+    AoTestOptions ao_test;
 
     // Applied only to the session's copy, before the replacement pipelines choose a sample count.
     void limit_after_device_loss() {
@@ -545,6 +563,16 @@ public:
 private:
     static constexpr VkFormat kSceneFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
     static constexpr VkFormat kAoFormat = VK_FORMAT_R8_UNORM;
+    // The AO's depth mips (shaders/ao_depth_mips.glsl): view depth, 0 where there is no surface. Half floats keep 11
+    // bits of precision (10 stored and the leading one), so a depth rounded to nearest is off by at most half a step,
+    // 2^-11 of itself: a quarter of the allowance ao.frag's angular bias gives a sample (0.002 x the depth). Only the
+    // samples read the mips; the pixel and the four neighbours its normal is rebuilt from read the full-size depth, as
+    // a normal from differences of half floats one pixel apart would be mostly rounding. The mip pass clamps to
+    // kAoMipMaxDepth (shaders/ao_depth_mips.glsl), a half float's largest finite value, so it never stores infinity.
+    // Measured at 3840 x 2053 (RX 7900 GRE), the AO pass took 0.76 to 0.80 ms at the default bias with these against
+    // 0.87 to 0.91 with 32-bit mips; at bias 6 their rounding shows (block means up to 1.6 times the old error, 1.3
+    // with 32-bit), so whoever lowers the bias should measure both formats.
+    static constexpr VkFormat kAoDepthFormat = VK_FORMAT_R16_SFLOAT;
     // FSR 1's pictures: tonemapped and sRGB-encoded, in 10 bits so the steps do not band before the dither.
     static constexpr VkFormat kUpscaleFormat = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
     // The temporal upscaler's motion vectors: UV to last frame's place (shaders/temporal_prep.frag), and in blue the
@@ -720,6 +748,10 @@ private:
     Image depth_;          // scene_samples_ samples
     Image depth_resolved_; // its sample 0, for the AO and the post pass (msaa > 1 only)
     Image ao_;             // the ambient occlusion, R8
+    // The AO's depth mips, every level side by side (shaders/ao_depth_mips.glsl ao_mip_image_size), kAoDepthFormat;
+    // 1 x 1 where the AO is off.
+    Image ao_depth_;
+    VkExtent2D ao_depth_extent_{1, 1};
     Image fog_half_;       // the zone's fog at half the scene's size (shaders/zone_fog.frag), RGBA16F
     VkExtent2D fog_half_extent_{};
     std::optional<AoView> ao_view_;
@@ -836,10 +868,18 @@ private:
     VkSampler post_linear_sampler_ = VK_NULL_HANDLE;
     VkPipelineLayout post_layout_ = VK_NULL_HANDLE;
     VkPipeline post_pipeline_ = VK_NULL_HANDLE;
+    // One sampler (also the bloom's, FSR 1's and the HUD cache's layout); ao_set_ holds the depth, which the depth
+    // mips read (ao_mips_layout_, ao_mips_pipeline_).
     VkDescriptorSetLayout ao_set_layout_ = VK_NULL_HANDLE;
     VkDescriptorSet ao_set_ = VK_NULL_HANDLE;
+    VkPipelineLayout ao_mips_layout_ = VK_NULL_HANDLE;
+    VkPipeline ao_mips_pipeline_ = VK_NULL_HANDLE; // none without shaders/ao_depth_mips.frag: no mips
+    // The AO pass's: 0 the depth, 1 the depth mips (ao_depth_).
+    VkDescriptorSetLayout ao_pass_set_layout_ = VK_NULL_HANDLE;
+    VkDescriptorSet ao_pass_set_ = VK_NULL_HANDLE;
     VkPipelineLayout ao_layout_ = VK_NULL_HANDLE;
     VkPipeline ao_pipeline_ = VK_NULL_HANDLE;
+    bool ao_term_logged_ = false; // the warning that --ao-term needs the plain path
     // The zone's fog (set_zone_fog_field): its own pool, a set per field (0 the depth, 1 the field), retired with it.
     VkDescriptorSetLayout zone_fog_set_layout_ = VK_NULL_HANDLE;
     VkDescriptorPool zone_fog_pool_ = VK_NULL_HANDLE;

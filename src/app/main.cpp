@@ -308,6 +308,13 @@ void usage() {
         "  --shadows N        shadow map size per cascade (0 off; default 2048), with --lighting modern\n"
         "  --light-shadows N  how many lights cast shadows (0 off; default 8, at most 8), modern\n"
         "  --no-ao            no screen-space ambient occlusion (--lighting modern)\n"
+        "  --ao-mip-bias N    viewer: an AO sample 2^N pixels or more from its pixel reads the depth mips\n"
+        "                     (default 7; 16 or more: none, every sample reads the full-size depth)\n"
+        "  --ao-mip-levels N  viewer: the highest depth mip level an AO sample may read (default: all, 2; 0: none)\n"
+        "  --ao-reference     viewer: the AO takes every turn of its 4 x 4 pattern at every pixel, from the\n"
+        "                     full-size depth (slow; the picture the pattern and its filter approximate)\n"
+        "  --ao-term          viewer: the picture is the filtered AO term alone, white where nothing occludes\n"
+        "                     (an 8-bit screenshot holds 255 x the term); not with a temporal upscaler\n"
         "  --depth-prepass    draw the opaque geometry depth-only first, then colour it (--lighting modern)\n"
         "  --no-shadow-keep   draw every sun cascade every frame (default: the far ones every few frames)\n"
         "  --no-relief        a texture pack's height maps not drawn in relief (--lighting modern)\n"
@@ -740,6 +747,16 @@ Options parse_args(int argc, char** argv) {
             } else if (arg("--frame-dt")) {
                 need(1);
                 o.frame_dt = std::strtof(argv[++i], nullptr);
+            } else if (arg("--ao-mip-bias")) {
+                need(1);
+                o.scene.ao_test.mip_bias = std::max(0, std::atoi(argv[++i]));
+            } else if (arg("--ao-mip-levels")) {
+                need(1);
+                o.scene.ao_test.mip_levels = std::max(0, std::atoi(argv[++i]));
+            } else if (arg("--ao-reference")) {
+                o.scene.ao_test.reference = true;
+            } else if (arg("--ao-term")) {
+                o.scene.ao_test.term = true;
             } else if (arg("--record")) {
                 need(1);
                 o.model.record = argv[++i];

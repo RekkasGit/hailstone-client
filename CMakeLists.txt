@@ -1012,6 +1012,7 @@ hailstone_add_shaders(hailstone_shaders
   shaders/post.frag
   shaders/item_preview.frag
   shaders/ao.frag
+  shaders/ao_depth_mips.frag
   shaders/plate_depth.vert
   shaders/plate_depth.frag
   shaders/bloom_down.frag

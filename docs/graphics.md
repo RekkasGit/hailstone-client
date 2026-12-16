@@ -144,7 +144,8 @@ Physical collision and camera sweeps still use the full set.
    `display.msaa` > 1. Depth has the same sample count: D32_SFLOAT, else D32_SFLOAT_S8_UINT or D24_UNORM_S8_UINT
    (`separateDepthStencilLayouts` is required; "Forcing the GPU fallbacks" below). `begin_frame` is the two together, for callers without shadows.
 2. `begin_overlay` resolves the scene (colour, and depth's sample 0), then draws:
-   - the ambient occlusion (`shaders/ao.frag`, R8) when the frame gave `set_ao_view`;
+   - the ambient occlusion (`shaders/ao.frag`, R8) when the frame gave `set_ao_view`, after its depth mips
+     (`shaders/ao_depth_mips.frag`, R16F);
    - the bloom (`draw_bloom`): six half-size RGBA16F levels, 13-tap `shaders/bloom_down.frag` down (Karis-weighted on
      the first), `shaders/bloom_up.frag`'s 3 x 3 tent back up;
    - `shaders/post.frag` over the swapchain image: AO, bloom (at `display.bloom` x 8 %), exposure, tonemap, sRGB
@@ -2192,6 +2193,56 @@ resolved depth.
 - Intensity 12 over the 12 samples.
 - The post pass averages the 4 x 4 block weighted by depth and darkens the scene by it (strength 0.85) before the
   exposure. As it darkens every lighting term, it is kept to contact shadows.
+
+**Depth mips** (`shaders/ao_depth_mips.glsl`, after McGuire, Mara and Luebke, "Scalable Ambient Obscurance", HPG
+2012): at high resolutions the samples of neighbouring pixels land far apart in the full-size depth and nearly every
+fetch misses the texture cache, so a far sample reads a smaller copy of the depth instead.
+
+- Two levels below the full size (1/2 and 1/4; at the default bias the kernel's reach, a tenth of the height, needs
+  level 2 from 2560 lines and no more up to 4320), side by side in one R16F image as wide as the levels together and
+  as tall as level 1. One pass (`shaders/ao_depth_mips.frag`, `VkContext::begin_overlay`) writes every level straight
+  from the resolved depth, one fetch per texel, in frames that draw the AO, right before it.
+- A texel holds the view depth (the distance along the view axis, as `ao.frag`'s `view_pos` works it out) of one
+  full-size pixel, never an average: McGuire's rotated grid, texel (x, y) of level L taking texel (2x + ((y & 1) ^ 1),
+  2y + ((x & 1) ^ 1)) of level L - 1, down to the full size, kept inside the image. No surface (the sky) is stored as
+  0.
+- The mips hold half floats: off by at most 2^-11 of the depth, a quarter of what the kernel's bias (0.002 x the
+  depth) allows. Only samples read them; a normal from half floats one pixel apart would be mostly rounding, so the
+  pixel and its neighbours stay on the full-size depth. At bias 7 the AO pass takes 0.76 to 0.80 ms with them and 0.87
+  to 0.91 with 32-bit mips, looking the same; at bias 6 their rounding shows (block means up to 1.6 times the old
+  error, 1.3 with 32-bit), so a lower bias needs both formats measured. A depth past 65504 (a half float's largest) is
+  stored as 65504, never as infinity; the modern view reaches no further than 12000 units (`render::kMaxViewDistance`)
+  unless the zone's own far plane is further.
+- The pixel and its four neighbours for the normal read the full-size depth. A sample `r` pixels out (`r_px x a` on
+  the spiral) reads level 0 below 2^bias pixels and one level up each time `r` doubles, up to the last level (bias 7:
+  level 1 from 128 pixels, level 2 from 256). From a mip it takes the texel over the pixel the spiral asked for and is
+  placed at the pixel that texel holds, at its stored depth: a real point of the surface a few pixels aside, never a
+  made-up one. A sample off the screen (the pixel asked for) or on the sky is skipped, as before.
+- **Why bias 7** (3840 x 2053, Radeon RX 7900 GRE, zone viewer, indoors with walls near, 16-bit mips): the AO pass
+  took 1.13 to 1.18 ms without mips, 0.76 to 0.80 at bias 7, 0.57 at 6, 0.62 at 5, 0.68 at 4 and 0.75 at 3; the mip
+  pass adds 0.03 to 0.04. Below 6 the mip path's own work per sample outweighs what the cache gains. Against the
+  converged kernel (`--ao-reference`) bias 7 keeps the error as it was (RMSE within 0.2 %, 8 to 32 pixel block means
+  within 8 %); at 6 the block means are up to 60 % worse (30 % with 32-bit mips), at 5 nearly three times, and at 3
+  flat surfaces near a crease show dark blotches a mip texel wide: neighbouring pixels share their far samples, which
+  the 4 x 4 filter cannot average away. With the mips off the picture is the old one but for a few dozen pixels of 7.9
+  million, one 8-bit step apart (the compiler orders the float maths differently).
+- The performance window (and `--gpu-timing`) shows the pass as "ambient occlusion depth", before "ambient occlusion".
+- An install without `ao_depth_mips.frag.spv` logs one warning and reads every sample from the full-size depth.
+- Where the AO is off or the lighting is classic the image is a 1 x 1 placeholder.
+
+**The zone viewer's AO test switches** (`render::AoTestOptions`; not display settings, the client never sets them):
+
+- `--ao-mip-bias N`: the bias above (default 7). 16 or more: no mips, every sample at full size, the AO as it was
+  before them.
+- `--ao-mip-levels N`: the highest level a sample may read (default all, 2; 0 none, as no mips), so a lower bias
+  can be measured with the first level alone.
+- `--ao-reference`: every pixel takes all 16 turns of the 4 x 4 pattern (16 x 12 samples) from the full-size depth
+  and averages their visibility: the converged kernel the pattern and its filter approximate. Slow; for comparisons.
+  The post pass's 4 x 4 filter still runs over it.
+- `--ao-term`: the picture is the filtered AO term alone (`blurred_ao`, before the strength), white where nothing
+  occludes and over the sky, with no exposure, tonemap, grade, dither, bloom, distance blur or shafts; written so
+  that an 8-bit screenshot holds round(255 x term) on a UNORM or an SRGB swapchain. Without a temporal upscaler
+  only: under one it logs a warning and shows the normal picture.
 
 Hidden zero-height lawn blades stay collapsed at their root with finite motion positions (`shaders/lawn.vert`), so no
 NaN reaches the AO's depth reads. AO, distance blur and shafts use the final depth.

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Modern lighting's ambient occlusion costs about a third less GPU time at high resolutions indoors and looks the same: its farthest samples read smaller copies of the depth. The performance window shows the new pass as "ambient occlusion depth".
 - When charm breaks, the pet window no longer shows the freed NPC, its old target or its buffs.
 - In Modern, dragging or refreshing an add-on window no longer makes the rest of the HUD jump to another add-on's scale.
 - Modern's **Chat Window Manager** now lets you drag filters between tabs, click a filter to choose its destination, compare routes in a grid, or move several filters together. You can undo moves, search the visibility settings and manage text filters. Look for the bright blue **Chat Window Manager** link on chat right-click menus. Turn on **Full right-click menus** to bring back the older controls. It starts off.

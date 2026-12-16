@@ -29,6 +29,7 @@ const uint kEncodeOutput = 2u;
 const uint kDither = 4u;
 const uint kAo = 8u;
 const uint kBlur = 16u;
+const uint kAoTerm = 32u; // the viewer's --ao-term: the filtered AO term alone
 
 #include "ao_blur.glsl"
 #include "classic_light.glsl"
@@ -45,6 +46,11 @@ ivec2 depth_texel(ivec2 p) {
 vec3 linear_to_srgb(vec3 c) {
     c = clamp(c, 0.0, 1.0);
     return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, greaterThan(c, vec3(0.0031308)));
+}
+
+// For an SRGB swapchain, which encodes what is written again.
+vec3 srgb_to_linear(vec3 c) {
+    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), greaterThan(c, vec3(0.04045)));
 }
 
 // AgX (Troy Sobotka), the minimal fit by Benjamin Wrensch: linear Rec.709 in, linear Rec.709 out.
@@ -129,6 +135,15 @@ vec3 zone_color_effects(vec3 color) {
 
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy - pc.offset.xy);
+    if ((pc.flags & kAoTerm) != 0u) {
+        // White where nothing is occluded and over the sky; stored as the term itself, whatever the swapchain's
+        // format: no exposure, tonemap, grade, dither, bloom, blur or shafts.
+        float term = (pc.flags & kAo) != 0u && texelFetch(depth_map, p, 0).r > 0.0
+                         ? blurred_ao(ao_map, depth_map, p, pc.depth.xy) : 1.0;
+        vec3 t = vec3(term);
+        o_color = vec4((pc.flags & kEncodeOutput) == 0u ? srgb_to_linear(t) : t, 1.0);
+        return;
+    }
     vec3 c = texelFetch(scene, p, 0).rgb;
     if ((pc.flags & kBlur) != 0u) {
         // The distance softens: up to 1.75 pixels at the far plane, from a quarter of the way out. Not the sky: its
@@ -181,6 +196,6 @@ void main() {
         c += (hash(p) + hash(p + 71.3) - 1.0) / 255.0;
     }
     // An SRGB swapchain encodes it again.
-    if ((pc.flags & kEncodeOutput) == 0u) c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), greaterThan(c, vec3(0.04045)));
+    if ((pc.flags & kEncodeOutput) == 0u) c = srgb_to_linear(c);
     o_color = vec4(c, 1.0);
 }
