@@ -451,7 +451,7 @@ it is kept.
 **In C++ (an `hs` read or the view behind it):**
 
 - A new read gets a class in `hs_read_classes` (`app/lua_ui.cpp`), or it stays Volatile. Game state is `kGame` with
-  the areas it reads: `kAreaChat` for the chat alone, `kAreaOther` for state no hit point update changes (windows,
+  the areas it reads: `kAreaChat` for the chat alone, `kAreaOther` for state no hit point update changes (windows, UI settings,
   inventory, money, options), none for the default (other, vitals, spawn hit points). Positions add `kMotion` (the player's or its target's); a read that shows other spawns' positions (a map, a list of spawns with distances) adds `kSpawnMotion` too.
 - An answer that moves with the clock some of the time says so as it is read: `paint::note(paint::kVolatile, "what")`
   while it moves every frame (a cooldown's sweep, a fade), or `paint::note_redraw_in(delay)` when it next changes at a
