@@ -1073,6 +1073,13 @@ int TableNextRow(lua_State *) {
 	return 0;
 }
 int TableNextColumn(lua_State *L) { return Ret(L, GImGui->CurrentTable && ImGui::TableNextColumn()); }
+// visible = TableSetColumnIndex(column)   -- 0-based, as MQ's ImGui.TableSetColumnIndex: moves to that cell of the
+// current row. A column out of range, or no current table, is false (ImGui asserts on the first).
+int TableSetColumnIndex(lua_State *L) {
+	const lua_Integer column = luaL_checkinteger(L, 1);
+	ImGuiTable *table = GImGui->CurrentTable;
+	return Ret(L, table && column >= 0 && column < table->ColumnsCount && ImGui::TableSetColumnIndex(static_cast<int>(column)));
+}
 // BeginDisabled(disabled) / EndDisabled(): greys out and blocks the items between; ends without a begin this frame
 // are ignored (ImGui asserts on them).
 int g_disabledFrame = -1, g_disabledDepth = 0;
@@ -1905,7 +1912,7 @@ void register_ui_api(lua_State *L) {
 		{"IsWindowAppearing", IsWindowAppearing}, {"GetWindowId", GetWindowId}, {"WindowUp", WindowUp},
 		{"Invalidate", Invalidate}, {"StateRevision", StateRevision}, {"MemoFrame", MemoFrame}, {"FrameShared", FrameShared}, {"SetWindowFocus", SetWindowFocus}, {"IsItemFocused", IsItemFocused},
 		{"BeginTable", BeginTable}, {"EndTable", EndTable}, {"TableNextRow", TableNextRow},
-		{"TableNextColumn", TableNextColumn}, {"TableGetHoveredColumn", TableGetHoveredColumn}, {"BeginDisabled", BeginDisabled}, {"EndDisabled", EndDisabled}, {"TableSetupColumn", TableSetupColumn}, {"TableHeadersRow", TableHeadersRow}, {"TableHeadersRowClicked", TableHeadersRowClicked},
+		{"TableNextColumn", TableNextColumn}, {"TableSetColumnIndex", TableSetColumnIndex}, {"TableGetHoveredColumn", TableGetHoveredColumn}, {"BeginDisabled", BeginDisabled}, {"EndDisabled", EndDisabled}, {"TableSetupColumn", TableSetupColumn}, {"TableHeadersRow", TableHeadersRow}, {"TableHeadersRowClicked", TableHeadersRowClicked},
 		{"TableSetupScrollFreeze", TableSetupScrollFreeze}, {"TableGetSortSpecs", TableGetSortSpecs},
 		{"TableSortSpecs", TableSortSpecs}, {"TableSetSortSpecsDirty", TableSetSortSpecsDirty},
 		{"BeginTabBar", BeginTabBar}, {"EndTabBar", EndTabBar}, {"BeginTabItem", BeginTabItem}, {"EndTabItem", EndTabItem},

@@ -1135,6 +1135,7 @@ rectangle (`u0, v0, u1, v1`).
 | EndTable | () → — | |
 | TableNextRow | () → — | |
 | TableNextColumn | () → bool | |
+| TableSetColumnIndex | (column) → bool | 0-based; false outside a table or past its last column |
 | TableSetupColumn | (label [, flags [, width [, user_id]]]) → — | `user_id` comes back in `TableSortSpecs` |
 | TableSetupScrollFreeze | (cols, rows) → — | |
 | TableHeadersRow | () → — | |

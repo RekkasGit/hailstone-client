@@ -137,7 +137,7 @@ constexpr std::string_view kPureUi[] = {
     "PushID", "PopID", "SetNextItemWidth", "GetContentRegionAvail", "GetCursorPos", "SetCursorPos",
     "SetCursorScreenPos", "GetScrollY", "SetScrollY", "GetScrollMaxY", "GetWindowPos", "GetWindowSize",
     "PushClipRect", "PopClipRect", "SetScrollHereY", "IsWindowFocused", "IsWindowAppearing", "IsItemFocused",
-    "BeginTable", "EndTable", "TableNextRow", "TableNextColumn", "TableGetHoveredColumn", "BeginDisabled",
+    "BeginTable", "EndTable", "TableNextRow", "TableNextColumn", "TableSetColumnIndex", "TableGetHoveredColumn", "BeginDisabled",
     "EndDisabled", "TableSetupColumn", "TableHeadersRow", "TableHeadersRowClicked", "TableSetupScrollFreeze",
     "TableGetSortSpecs", "BeginTabBar", "EndTabBar", "BeginTabItem", "EndTabItem", "BeginTooltip", "EndTooltip",
     "SetTooltip", "OpenPopup", "BeginPopup", "BeginPopupContextItem", "BeginPopupContextWindow", "EndPopup",

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Lua scripts can call `ImGui.TableSetColumnIndex` (`ui.TableSetColumnIndex`); lazbis's BIS Check window stopped with "attempt to call a nil value (field 'TableSetColumnIndex')".
 - Animation packs: Options › Graphics › Advanced rendering has an **Animation Pack** list (Display in the gamepad interface), and the login screen's settings have one beside Texture Pack: Off, or one folder of Hailstone's `animations` folder. A choice applies at once, without a restart or a zone change; a list of several packs set in hailstone.ini shows as such and is kept until you pick another.
 - Animation packs: a female character's piercing and two-handed blunt or piercing swings (and the barbarian woman's one-handed ones) no longer play twice as fast as the same swing does in other slots. The game speeds up its own clips for those attacks; a pack's clip no longer takes that speed-up.
 - Fixed: with the Luclin models on, South Karana's Halas women (the vendors among them) stood in a T-pose. Two of their bones carry the human female's name, and the Luclin human female's animations for those bones were taken as theirs.
