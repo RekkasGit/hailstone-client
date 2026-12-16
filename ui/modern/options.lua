@@ -971,6 +971,8 @@ local function graphicsTab()
     slider("grass_density", "Grass Density", 25, 300, pct,
       "How thick Hailstone's grass on the classic zones grows. Lower is sparser and faster; higher is thicker and slower.")
     check("ao", "Ambient Occlusion", "Soft contact shadows where surfaces meet (modern lighting).")
+    check("ao_half", "Half-Size Ambient Occlusion",
+      "Works out the contact shadows at half size: faster at high resolutions, and a little softer (modern lighting).")
     check("distance_blur", "Distance Blur", "Softens the far distance a little (modern lighting).")
     check("depth_prepass", "Depth Pre-pass",
       "Draws the zone's shapes once without lighting first, then lights only what is in front, so surfaces hidden behind others are not lit (modern lighting). Applies at once, so you can compare.")

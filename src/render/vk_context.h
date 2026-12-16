@@ -104,6 +104,9 @@ struct SceneOptions {
     std::uint32_t light_shadow_size = 512;
     bool ambient_occlusion = true;    // screen-space AO (shaders/ao.frag) in frames that give set_ao_view
     float ao_strength = 0.85f;        // how far the AO darkens the scene (0..1)
+    // Half-size AO (display.ao_half; the modern lighting, with ambient_occlusion on): the AO is worked out for one
+    // pixel of every 2 x 2 block and brought up to the scene's size by depth.
+    bool ao_half = false;
     bool distance_blur = true;        // soften the far distance a little, with the AO's frames
     // Draw the opaque geometry depth-only first, then colour it with the depth test equal and no depth write
     // (render/zone_renderer.cpp draw_depth): a pixel covered by several surfaces is shaded once.
@@ -151,14 +154,16 @@ struct SceneOptions {
     }
 };
 
+// ao_half: the AO target is half the scene's size, so switching it changes the targets; set only with the AO in use.
 struct SceneTargetUse {
-    bool modern, ao, bloom;
+    bool modern, ao, bloom, ao_half;
     bool operator==(const SceneTargetUse&) const = default;
 };
 
 inline SceneTargetUse scene_target_use(const SceneOptions& options) {
     const bool modern = options.modern_lighting;
-    return {modern, modern && options.ambient_occlusion, modern && options.bloom > 0.0f};
+    const bool ao = modern && options.ambient_occlusion;
+    return {modern, ao, modern && options.bloom > 0.0f, ao && options.ao_half};
 }
 
 // Keep the saved budgets in the caller. Only the effective device settings

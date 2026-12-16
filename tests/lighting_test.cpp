@@ -120,15 +120,42 @@ TEST_CASE("Classic lighting releases shadow budgets and restores the player's Mo
     const auto classic = render::lighting_budgets(saved);
     CHECK(classic.light_shadows == 0);
     CHECK(classic.shadow_size == 0);
-    CHECK(render::scene_target_use(classic) == render::SceneTargetUse{false, false, false});
+    CHECK(render::scene_target_use(classic) == render::SceneTargetUse{false, false, false, false});
     saved.modern_lighting = true;
     const auto modern = render::lighting_budgets(saved);
     CHECK(modern.light_shadows == 5);
     CHECK(modern.shadow_size == 1024);
-    CHECK(render::scene_target_use(modern) == render::SceneTargetUse{true, true, true});
+    CHECK(render::scene_target_use(modern) == render::SceneTargetUse{true, true, true, false});
     saved.ambient_occlusion = false;
     saved.bloom = 0.0f;
-    CHECK(render::scene_target_use(saved) == render::SceneTargetUse{true, false, false});
+    CHECK(render::scene_target_use(saved) == render::SceneTargetUse{true, false, false, false});
+}
+
+TEST_CASE("Half-size AO counts as a change of targets only while the AO is in use") {
+    render::SceneOptions options;
+    options.ao_half = true;
+    options.ambient_occlusion = false;
+    CHECK_FALSE(render::scene_target_use(options).ao_half);
+    options.ambient_occlusion = true;
+    options.modern_lighting = false;
+    CHECK_FALSE(render::scene_target_use(options).ao_half);
+    options.modern_lighting = true;
+    CHECK(render::scene_target_use(options).ao_half);
+
+    render::SceneOptions full = options;
+    full.ao_half = false;
+    CHECK_FALSE(render::scene_target_use(full).ao_half);
+    CHECK(render::scene_target_use(full) != render::scene_target_use(options));
+}
+
+TEST_CASE("Half-size AO: both UI packs' Options windows offer the switch") {
+    for (const char* pack : {"modern", "gamepad"}) {
+        std::ifstream in(std::string(HAILSTONE_SOURCE_DIR "/ui/") + pack + "/options.lua", std::ios::binary);
+        REQUIRE(in);
+        const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        INFO(pack);
+        CHECK(text.find("\"ao_half\"") != std::string::npos);
+    }
 }
 
 TEST_CASE("actor armor surfaces: defaults keep the old path; optional maps and material highlights stay distinct") {

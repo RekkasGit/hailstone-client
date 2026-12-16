@@ -904,6 +904,7 @@ local PAGES = {
       upscalerRow(),
       optionRow("Frame generation (Temporal, FSR 3.1)", "frame_gen", "bool"),
       optionRow("Ambient occlusion", "ao", "bool"),
+      optionRow("Half-size ambient occlusion", "ao_half", "bool"),
       optionRow("Depth pre-pass", "depth_prepass", "bool"),
       optionRow("Ground relief", "relief", "bool"),
       optionRow("Distance blur", "distance_blur", "bool"),

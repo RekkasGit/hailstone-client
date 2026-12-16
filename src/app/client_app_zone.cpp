@@ -1045,6 +1045,8 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
     // 0 Classic, 1 Smooth Classic, 2 Modern (render::LightingMode, low to high).
     if (name == "lighting") return static_cast<int>(lighting_mode_);
     if (name == "ao") return config_.get_bool("display.ao", true) ? 1 : 0;
+    // The AO worked out at half size (render::SceneOptions::ao_half), off by default.
+    if (name == "ao_half") return config_.get_bool("display.ao_half", false) ? 1 : 0;
     if (name == "render_scale")
         return std::clamp(config_.get_int("display.render_scale", 100), render::kMinRenderScalePercent, 100);
     // Frame generation (render/frame_gen.h): a frame made between each two real ones, with a temporal upscaler.
@@ -1276,8 +1278,8 @@ bool ClientApp::set_display_option(std::string_view name, int value) {
         lighting_command(render::lighting_mode_name(static_cast<render::LightingMode>(std::clamp(value, 0, 2))));
         // (saves and applies)
         return true;
-    } else if (name == "ao" || name == "distance_blur" || name == "color_grade" || name == "depth_prepass" ||
-               name == "shadow_keep") {
+    } else if (name == "ao" || name == "ao_half" || name == "distance_blur" || name == "color_grade" ||
+               name == "depth_prepass" || name == "shadow_keep") {
         config_.set_bool("display." + std::string(name), value != 0);
     } else if (name == "render_scale") {
         config_.set_int("display.render_scale", std::clamp(value, render::kMinRenderScalePercent, 100));
