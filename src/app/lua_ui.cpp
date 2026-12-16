@@ -2532,7 +2532,7 @@ int SendParcel(lua_State* L) {
     return 1;
 }
 
-// hs.SendParcelMoney(to [, note, pp, gp, sp, cp]) returns an error string on failure, nothing on success or offline.
+// hs.SendParcelMoney(to [, note, pp, gp, sp, cp]) returns an error string on failure, nothing on success. An offline request fails.
 int SendParcelMoney(lua_State* L) {
     auto& h = Impl::of(L).host;
     if (!h.conn) {

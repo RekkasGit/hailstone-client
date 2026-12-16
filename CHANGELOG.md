@@ -52,6 +52,7 @@
 - **Breaking change for UI authors and players with custom files.** The client no longer supplies `eq`.
   [Change client calls to `hs`](docs/ui-api.md#data-and-actions), including `eq.UI` to `hs.UI`.
   Existing `hs.*` calls and EQEmu server quest scripts continue to work.
+- UI API 1.28 adds an optional list of eligible places to the BulkItems dry run.
 - Advanced Inventory now lists the items each bulk action will affect and separates skipped items. On Gamepad, LB always asks before destroying an item and ignores answers for an item that left the cursor.
 - Guild Bank shows the selected item even when a filter hides it and cancels pending questions when its slot changes.
 - Empty Trash asks before permanently deleting mail. The question names the mailbox and counts messages hidden by search.

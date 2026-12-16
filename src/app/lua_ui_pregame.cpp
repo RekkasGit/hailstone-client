@@ -1539,6 +1539,7 @@ int CharacterSelect(lua_State* L) {
 // shipped packs' own code asks first and this deletes; for any other caller this asks the client's confirmation
 // naming the character, and only its Yes deletes); "home" (Return Home: the picked one enters the world in its home
 // city, when its canGoHome allows; ask first with its homeQuestion); "back" / "logout" (to the login screen).
+// For delete and home, pass the optional roster revision from the confirmation to reject a changed selection.
 int CharacterSelectDo(lua_State* L) {
     UiHost& h = host_of(L);
     bool ok = false;

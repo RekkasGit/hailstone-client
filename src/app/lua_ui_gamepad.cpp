@@ -84,6 +84,7 @@ int Down(lua_State* L) {
     return 1;
 }
 // hs.gamepad.pressed(button) -> boolean. True on a press this frame if the window can receive pad input.
+// "menu" and "chat" follow the mapped action after chord resolution. Physical button names read the button.
 int Pressed(lua_State* L) {
     const std::string_view name = luaL_optstring(L, 1, "");
     if (name == "menu" || name == "chat") {

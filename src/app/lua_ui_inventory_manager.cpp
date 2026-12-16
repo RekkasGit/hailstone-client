@@ -360,8 +360,9 @@ std::string ask_bulk_destroy(UiHost& h, net::GameConnection& c, const std::vecto
     return {};
 }
 
-// count, err, plan = hs.BulkItems(mode, places, true, true) previews eligible places in job order (UI API 1.28).
-// Omit the fourth argument for a count alone. Omit both flags to start the job or request confirmation.
+// hs.BulkItems(mode, places [, dryRun [, details]]) takes hs.AllItems place keys for sell, destroy, tribute or
+// withdraw. Returns a count, an error or nil, and true when awaiting confirmation. A dry run starts no job.
+// With dryRun and details both true, the third result lists eligible places in job order (UI API 1.28).
 int BulkItems(lua_State* L) {
     auto& h = host(L);
     using M = net::GameConnection::ItemJobMode;
