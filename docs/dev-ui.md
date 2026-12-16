@@ -893,6 +893,7 @@ The other progress windows:
 - **TrainWindow**: search, sort, value bars, prices.
 - **TradeskillWnd**: recipe search, favourites, container, components with what you carry (green or red) and how many you can make, Combine / Combine N / Combine All / Stop (Hailstone's `Combine*`, `ComponentList` and `MakeableLabel` children), Auto-Inventory / Experiment.
 - **TrackingWnd**: con toggles, search. Toggles and sort are a ranger's only. They run `/trackfilter`, `/tracksort`, `/trackplayers`, `/trackpets` and `/trackmercs` as CTrackingWnd::WndNotification does, so they print and save. Auto update is the option `track_auto_update` (`[Defaults] TrackAutoUpdate` in options.ini).
+  Both packs enable `TRW_StopButton` while tracking a spawn, even before the list arrives. It runs `/stoptracking` and closes the window. `DoneButton` only closes it.
 - **SkillsSelectWindow**, **CombatSkillSelectWnd** and **SpellDisplayWindow**..#6.
 - **AchievementsWnd** and **AchievementWnd**: `achievements.lua` in both packs (see `lua_ui_achievements.cpp` below).
 

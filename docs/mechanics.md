@@ -2336,6 +2336,10 @@ pages go to HB_<fileNum>.ini [Hotbuttons] Page<p>.Slot<b>.
 
 #### Tracking
 
+Tracking a spawn closes the window. Reopen it to stop tracking without selecting a row. The Stop button and
+`/stoptrack` use the same handler (`Cmd_stoptracking` @0x4e5770). While tracking, it sends two OP_TrackTarget
+packets with a zero u32 target, clears the tracked spawn and closes the window. Closing the window alone keeps tracking.
+
 The Tracking window, list and auto update work during the camp countdown. Standing to cancel the camp keeps the
 same list and pending reply. Sending OP_Logout closes the window and retires any pending list.
 RoF2 does the same: `Send_OP_Camp` (@0x5317a0) sits, saves, sends OP_Camp and starts the camp timer without
