@@ -24,6 +24,7 @@
 #include "app/terrain_cache.h"
 #include "app/update_install.h"
 #include "app/updater.h"
+#include "app/viewer_crowd.h"
 #include "mq/lua_mq.h"
 #include "core/build_info.h"
 #include "app/model_batch.h"
@@ -50,7 +51,10 @@
 #include "core/wipe.h"
 #include "game/scene_fog.h"
 #include "game/light_list.h"
+#include "game/option_commands.h"
 #include "game/scene_light.h"
+#include "render/actor_renderer.h"
+#include "render/ambient_probe.h"
 #include "render/cover_map.h"
 #include "render/fire_renderer.h"
 #include "render/spell_fx_renderer.h"
@@ -186,6 +190,7 @@ struct Options {
     float frame_dt = 0.0f; // > 0: the clock moves this many seconds a frame, not with the wall clock
     glm::vec3 fly{0.0f};   // viewer: the camera moves this many units a second (--fly)
     float pan = 0.0f;      // viewer: the camera turns this many degrees a second to its left (--pan)
+    int crowd = 0;         // viewer: --crowd N, N NPCs drawn by the client's spawn path (app/viewer_crowd.h); 0 none
     hailstone::app::ModelViewerOptions model; // --model viewer; active when model.codes is not empty
     hailstone::app::ModelBatchOptions batch;  // --model-batch; active when batch.jobs is not empty
 };
@@ -416,6 +421,9 @@ void usage() {
         "                     and N+1 of another are two frames of the flight: flicker in motion)\n"
         "  --pan D            viewer: the camera turns D degrees a second (positive to the left; with --frame-dt,\n"
         "                     the sky's clouds carried over from frame to frame as the view turns)\n"
+        "  --crowd N          viewer, --lighting modern: N NPCs (at most 1000) in rows in front of the camera, drawn\n"
+        "                     as the client draws its spawns (animation, shadows); --frames and --bench count\n"
+        "                     from when they are dressed, and the log gives their CPU time (\"crowd cpu:\")\n"
         "  --verbose          debug logging\n"
         "viewer controls: hold right mouse to look, WASD move, Space/Ctrl up/down, Shift faster, Esc quit\n");
 }
@@ -789,6 +797,9 @@ Options parse_args(int argc, char** argv) {
             } else if (arg("--pan")) {
                 need(1);
                 o.pan = std::strtof(argv[++i], nullptr);
+            } else if (arg("--crowd")) {
+                need(1);
+                o.crowd = std::clamp(std::atoi(argv[++i]), 0, hailstone::app::kMaxCrowd);
             } else if (arg("--auto-accept")) {
                 o.auto_accept_invite = true;
             } else if (arg("--max-fps")) {
@@ -919,6 +930,176 @@ void update_camera(hailstone::render::FlyCamera& cam, hailstone::platform::Windo
     if (in.is_down(Key::Space)) move.z += 1.0f;
     if (in.is_down(Key::LeftCtrl)) move.z -= 1.0f;
     if (glm::dot(move, move) > 0.0f) cam.position += glm::normalize(move) * speed * dt;
+}
+
+// --crowd: how long the timing waits for the crowd to be dressed before it starts anyway (wall clock).
+constexpr double kCrowdDressSeconds = 60.0;
+// How far above the camera a crowd place's floor may be (a slope or a step up ahead): its floor is the highest ground
+// below this.
+constexpr float kCrowdFloorRise = 8.0f;
+
+// --crowd N's NPCs (app/viewer_crowd.h), drawn as the client draws its spawns: a WorldState built as character select
+// builds one, and an ActorRenderer fed from it with the client's calls in the client's order (ClientApp's frame).
+// Made after the VkContext and gone before it.
+struct CrowdScene {
+    using Clock = std::chrono::steady_clock;
+    using Ms = std::chrono::duration<double, std::milli>;
+
+    hailstone::assets::CharacterArchiveCache characters{true}; // the Luclin models on, as the client's
+    std::unique_ptr<hailstone::render::ActorRenderer> actors;
+    hailstone::game::WorldState world;
+    hailstone::render::AmbientProbe probe; // the zone's baked light for the characters, as the client's
+    hailstone::render::ProbeBlend probe_blend;
+    std::optional<hailstone::render::UploadBatch> upload; // a frame's, from animate to pose
+    // Until dressed (app::crowd_dressed, or kCrowdDressSeconds), the viewer holds its frame count at 0: --frames,
+    // --bench and the timing start once the crowd is drawn as it will be.
+    bool dressing = true;
+    Clock::time_point dress_start = Clock::now();
+    int dress_frames = 0;
+    // This frame's CPU time in the actor work, and the sums over the timed frames.
+    double animate_ms = 0.0, pose_ms = 0.0, light_ms = 0.0;
+    double animate_sum = 0.0, pose_sum = 0.0, total_sum = 0.0;
+    int timed_frames = 0;
+
+    // The client's calls before the lighting: the actor clip, the shadows' reach, the camera, then animate_spawns.
+    void animate(hailstone::render::VkContext& vk, const hailstone::render::FlyCamera& camera,
+                 const hailstone::game::ViewDistance& view, float dt) {
+        using namespace hailstone;
+        const auto t0 = Clock::now();
+        upload.emplace(vk);
+        // The original's Yon and the default clip planes (no eqclient.ini here), as the client's defaults.
+        actors->set_actor_clip(game::actor_clip_distance(game::kDefaultActorClipPlane, view.far_plane));
+        actors->set_shadow_reach(camera.position, game::shadow_clip_distance(game::kDefaultShadowClipPlane));
+        actors->set_camera_view(camera.view());
+        actors->animate_spawns(*upload, camera.position, world, 0, dt, nullptr);
+        animate_ms = Ms(Clock::now() - t0).count();
+    }
+    // Posed once the point shadows' reach is known (`sun`: the sun casts shadows this frame); the frame's uploads go.
+    void pose(const hailstone::render::FrameInfo& f, const glm::mat4& plain_vp, bool sun,
+              const hailstone::render::PointShadowReach& reach) {
+        const auto t0 = Clock::now();
+        actors->set_pose_view(plain_vp, sun, reach);
+        actors->pose_spawns(f, *upload, /*defer_lighting=*/true);
+        upload.reset();
+        pose_ms = Ms(Clock::now() - t0).count();
+    }
+    // The frame's lighting with the zone's baked light at `probe_at`, as the client lights its characters.
+    void light(const hailstone::render::FrameInfo& f, hailstone::render::SceneLighting lighting,
+               const glm::vec3& probe_at, float dt, double t) {
+        const auto t0 = Clock::now();
+        lighting.probe = probe_blend.update(probe.sample(probe_at), dt);
+        actors->set_lighting(lighting);
+        actors->set_time(t);
+        actors->upload_lighting(f);
+        light_ms = Ms(Clock::now() - t0).count();
+    }
+    // After the frame's actor work: whether the crowd is dressed now, and its time when the frame is `timed`.
+    void end_frame(bool timed) {
+        using namespace hailstone;
+        if (dressing) {
+            ++dress_frames;
+            const auto& s = actors->stats();
+            const double waited = std::chrono::duration<double>(Clock::now() - dress_start).count();
+            if (app::crowd_dressed(s.instances, s.undressed, s.model_lookups.pending)) {
+                dressing = false;
+                log::info("crowd: dressed after {} frames ({:.1f} s)", dress_frames, waited);
+            } else if (waited > kCrowdDressSeconds) {
+                dressing = false;
+                log::warn("crowd: after {:.0f} s, {} spawns still wait for their look and {} model lookups are pending; "
+                          "timing starts anyway",
+                          waited, s.undressed, s.model_lookups.pending);
+            }
+            return; // the frame that ends the wait is not timed
+        }
+        if (!timed) return;
+        animate_sum += animate_ms;
+        pose_sum += pose_ms;
+        total_sum += animate_ms + pose_ms + light_ms;
+        ++timed_frames;
+    }
+    void log_time() const {
+        using namespace hailstone;
+        if (timed_frames == 0) return;
+        const double n = static_cast<double>(timed_frames);
+        log::info("crowd cpu: {:.3f} ms mean (animate {:.3f}, pose {:.3f}) over {} frames", total_sum / n,
+                  animate_sum / n, pose_sum / n, timed_frames);
+        const auto& s = actors->stats();
+        log::info("crowd: the last frame prepared {} instances ({} not posed) in {} draws, {} meshes on the GPU",
+                  s.instances, s.unposed, s.draws, s.models);
+    }
+};
+
+// The crowd for `zone` in front of `camera`: the races whose models load, the NPCs on the floor (a place without one
+// is left out), their heights and actors made as character select makes them (ClientApp::switch_model_player).
+std::unique_ptr<CrowdScene> make_crowd(hailstone::render::VkContext& vk, const Options& o,
+                                       const hailstone::assets::Zone& zone, const hailstone::render::FlyCamera& camera,
+                                       const std::filesystem::path& shader_dir) {
+    using namespace hailstone;
+    auto crowd = std::make_unique<CrowdScene>();
+    GameDir game_dir = open_game_dir(o.game_dir, o.classic_dir);
+    crowd->actors = std::make_unique<render::ActorRenderer>(vk, crowd->characters.library_for_zone(game_dir, o.zone),
+                                                            shader_dir);
+    // SetHeights' data as the connection reads it (net/game_connection.cpp): racedata.txt and moddat.ini.
+    auto text = [&](std::string_view file) {
+        auto bytes = game_dir.read(file);
+        return bytes ? std::string(reinterpret_cast<const char*>(bytes->data()), bytes->size()) : std::string();
+    };
+    const std::string racedata = text("racedata.txt");
+    if (racedata.empty()) log::warn("crowd: racedata.txt not found; spawn heights use the defaults");
+    game::WorldState& world = crowd->world;
+    world.height_tables =
+        std::make_shared<const game::HeightTables>(game::parse_height_tables(racedata, text("Resources/moddat.ini")));
+    world.old_model_scale = true; // 0xddfba4 stays 1 until an OP_NewZone, as at character select
+    world.player_id = 0;          // no player: every spawn is another's
+    IniFile ini;
+    if (auto path = game_dir.find("eqclient.ini")) ini.load(*path);
+    world.luclin_elementals = game::eqclient_ini_bool(ini.get("Defaults", "UseLuclinElementals"), true);
+
+    // A race whose model is missing would be drawn as a human: left out, so each race drawn is its own.
+    std::vector<app::CrowdRace> races;
+    std::size_t skipped = 0;
+    for (const app::CrowdRace& r : app::crowd_races()) {
+        game::Spawn probe;
+        probe.race = r.race;
+        probe.gender = r.gender;
+        probe.is_npc = true;
+        const auto choice = crowd->actors->choose_model(probe);
+        if (choice.model && !choice.human_fallback) races.push_back(r);
+        else ++skipped;
+    }
+
+    const auto collision = game::CollisionMesh::build(zone);
+    std::size_t no_floor = 0;
+    const auto members = app::plan_crowd(o.crowd, glm::vec2(camera.position), camera.yaw, races);
+    for (const app::CrowdMember& m : members) {
+        const auto floor = collision.ground_below(glm::vec3(m.place, camera.position.z + kCrowdFloorRise));
+        if (!floor) {
+            ++no_floor;
+            continue;
+        }
+        game::Spawn s = app::crowd_spawn(m, *floor);
+        world.set_heights(s);
+        world.spawns.emplace(s.id, std::move(s));
+    }
+    ++world.spawn_set_serial;
+    render::ActorRenderer& actors = *crowd->actors;
+    world.make_actors([&actors](const game::Spawn& s) -> std::optional<game::WorldState::ActorModel> {
+        const auto choice = actors.choose_model(s);
+        return game::WorldState::ActorModel{choice.model && choice.model->find_bone("TUNIC_POINT_TRACK") >= 0,
+                                            choice.human_fallback};
+    });
+    // On the floor once the actor's height fix-up has run: the spawn's z is its feet plus AvatarHeight.
+    for (auto& entry : world.spawns) {
+        game::Spawn& s = entry.second;
+        s.position.z += s.heights.avatar_height;
+        s.display_position = s.position;
+    }
+    crowd->probe = render::AmbientProbe(zone);
+    log::info("crowd: {} NPCs placed of {} ({} places without a floor), {} of {} races skipped (no model)",
+              world.spawns.size(), o.crowd, no_floor, skipped, app::crowd_races().size());
+    crowd->dress_start = CrowdScene::Clock::now();
+    crowd->dressing = !world.spawns.empty(); // nobody to dress: nothing to wait for
+    return crowd;
 }
 
 } // namespace
@@ -1220,6 +1401,13 @@ int main(int argc, char** argv) {
         }
         if (opts.yaw_deg) camera.yaw = glm::radians(*opts.yaw_deg);
         if (opts.pitch_deg) camera.pitch = glm::radians(*opts.pitch_deg);
+        // --crowd: NPCs in front of the camera, drawn as the client draws its spawns. The modern lighting's frame
+        // alone has the client's shadows and lighting calls to draw them with.
+        std::unique_ptr<CrowdScene> crowd;
+        if (zone && opts.crowd > 0) {
+            if (opts.modern) crowd = make_crowd(vk, opts, *zone, camera, shader_dir);
+            else log::warn("--crowd needs --lighting modern; no crowd is drawn");
+        }
 
         // Without a server: --zone-fog's OP_NewZone values, else the client's no-fog fallback (no fog clips:
         // 500/600 grey, density 0, so nothing fogs). The fog then runs per frame as in game (game::SceneFog).
@@ -1423,7 +1611,20 @@ int main(int argc, char** argv) {
         std::vector<std::pair<const char*, double>> gpu_totals;
         std::uint64_t gpu_serial = vk.gpu_sections_serial(), gpu_frames = 0;
         app::FrameBench bench(opts.bench_frames, opts.bench_settle < 0.0 ? 2.0 : opts.bench_settle);
+        bool crowd_waited = false; // the last frame was one of --crowd's wait
         for (int frame = 0; window.poll_events(); ++frame) {
+            // --crowd: the frames count from when it is dressed, so --frames, --bench and the timing see it whole.
+            if (crowd && crowd->dressing) frame = 0;
+            // While it dresses, the scene stands still too (the clock and dt held at 0, below), so the first timed
+            // frame is the same moment in every run however long the wait took. What counts its own frames starts
+            // over once the wait is done: the kept sun cascades, the clouds' history, the temporal upscaler's.
+            const bool crowd_waiting = crowd && crowd->dressing;
+            if (crowd_waited && !crowd_waiting) {
+                shadow_cache = render::ShadowCascadeCache{};
+                if (sky_renderer) sky_renderer->reset_cloud_history();
+                vk.reset_history();
+            }
+            crowd_waited = crowd_waiting;
             if (opts.frames && frame == timed_from) timed_start = std::chrono::steady_clock::now();
             if (opts.frames && frame >= opts.frames) {
                 double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - timed_start).count();
@@ -1448,6 +1649,7 @@ int main(int argc, char** argv) {
                     log::info("frame generation: {} in-between frames presented in frames {}..{}", generated_frames,
                               timed_from, frame - 1);
                 if (flora_renderer) log::info("flora: the last frame drew {} plants", flora_drawn);
+                if (crowd) crowd->log_time();
                 break;
             }
             if (opts.screenshot_generated && !opts.screenshot.empty() && opts.frames && frame == opts.frames - 2) {
@@ -1467,16 +1669,19 @@ int main(int argc, char** argv) {
             auto now = std::chrono::steady_clock::now();
             float dt = std::chrono::duration<float>(now - last).count();
             last = now;
+            if (crowd_waiting) start = now; // the viewer's clock starts when the wait ends
             double t = std::chrono::duration<double>(now - start).count();
             // The viewer's zone is loaded before the loop: ready from the first frame (whose time is the load's).
             if (bench.add(frame > 0, t, dt * 1000.0f)) {
                 log::info("{}", app::bench_line(opts.zone, app::bench_stats(bench.times()), app::bench_memory(vk)));
+                if (crowd) crowd->log_time();
                 break;
             }
             if (opts.frame_dt > 0.0f) {
                 dt = opts.frame_dt;
                 t = frame * static_cast<double>(opts.frame_dt);
             }
+            if (crowd_waiting) dt = 0.0f; // nothing animates, moves, fades or flies while the crowd dresses
             // While the camera is being dragged the UI must not take the mouse.
             // A timed run (--frames: a test, a screenshot) takes no input: what the person at the computer types or
             // moves while the window has the focus would move the camera.
@@ -1548,7 +1753,8 @@ int main(int argc, char** argv) {
                 app::projectile_pieces(*bolts, t, bolt_pieces);
             }
             float sky_hour = sky_clock.hour(t);
-            if (weather_renderer) {
+            // The precipitation draws its random numbers each frame, whatever dt: held while the crowd dresses.
+            if (weather_renderer && !crowd_waiting) {
                 weather.update(weather_clock + t, true, [] { return std::int32_t{0x4000}; });
                 weather_look.update(weather, dt);
                 weather_sky.set_time_of_day(std::clamp(sky_hour / 24.0f, 0.0f, 1.0f));
@@ -1620,6 +1826,9 @@ int main(int argc, char** argv) {
                 zone_renderer->set_animation_time(static_cast<std::uint64_t>(std::max(t, 0.0) * 1000.0));
                 if (zone_renderer->set_shadow_time(t)) shadow_cache.invalidate();
                 if (opts.modern) {
+                    // --crowd, in the client's order: animated before the lighting, posed once the point shadows'
+                    // reach is known, then lit.
+                    if (crowd) crowd->animate(vk, camera, view, dt);
                     std::uint8_t tt = viewer_fog.time_type;
                     // --spell-effect: its glow lights the zone (game::particle_lights).
                     std::vector<game::LightSource> glows;
@@ -1691,16 +1900,33 @@ int main(int argc, char** argv) {
                         point_shadows.set_dynamic(moving, camera.position);
                     }
                     if (vk.point_shadow_slots() > 0)
-                        point_builds = render::plan_point_shadows(point_shadows, vk, zone->lights, camera.position, dt,
-                                                                  nullptr, lighting);
+                        point_builds = crowd ? point_shadows.update(zone->lights, camera.position, dt)
+                                             : render::plan_point_shadows(point_shadows, vk, zone->lights,
+                                                                          camera.position, dt, nullptr, lighting);
+                    if (crowd) {
+                        // plan_point_shadows in the client's two halves: the crowd is posed between them, so the
+                        // lights with characters in reach take live cubes (render/point_shadow_pass.h).
+                        const auto reach = vk.point_shadow_slots() > 0 && !shadows
+                                               ? point_shadows.caster_reach(zone->lights)
+                                               : render::PointShadowReach{};
+                        crowd->pose(*f, camera.projection(width, height, draw_view.far_plane) * camera.view(), shadows,
+                                    reach);
+                        if (vk.point_shadow_slots() > 0)
+                            render::apply_point_shadows(point_shadows, vk, zone->lights, camera.position,
+                                                        crowd->actors.get(), lighting);
+                    }
                     zone_renderer->update_ray_light(*f, lighting);
                     zone_renderer->set_lighting(lighting);
                     zone_renderer->share_light_grid(*f);
                     frame_lighting = lighting;
+                    if (crowd) {
+                        crowd->light(*f, lighting, camera.position, dt, t);
+                        crowd->end_frame(!opts.frames || frame >= timed_from);
+                    }
                     vk.gpu_mark(*f, "frame start, uploads");
                     if (vk.point_shadow_slots() > 0)
                         render::draw_point_shadows(vk, *f, point_shadows, zone->lights, point_builds, *zone_renderer,
-                                                   nullptr);
+                                                   crowd ? crowd->actors.get() : nullptr);
                     vk.gpu_mark(*f, "light shadows");
                     if (!shadows) shadow_cache.invalidate();
                     if (shadows)
@@ -1708,6 +1934,7 @@ int main(int argc, char** argv) {
                             if (!(shadow_cascades_drawn & (1u << c))) continue;
                             vk.begin_shadow_cascade(*f, c);
                             zone_renderer->draw_shadow(*f, c);
+                            if (crowd) crowd->actors->draw_shadow(*f, c);
                             vk.end_shadow_cascade(*f);
                         }
                     vk.gpu_mark(*f, "sun shadows");
@@ -1826,12 +2053,22 @@ int main(int argc, char** argv) {
                     if (zone_renderer->gpu_visibility()) zone_renderer->cull_opaque(*f);
                     zone_renderer->draw(*f, vp, camera.position, draw_view, t, render::ZonePhase::Opaque);
                     vk.gpu_mark(*f, "zone");
+                    if (crowd) {
+                        // Their blended and additive parts wait for the flora (ActorPhase), as in the client.
+                        crowd->actors->draw_prepared(*f, vp, camera.position, draw_view, render::ActorPhase::Opaque);
+                        vk.gpu_mark(*f, "actors");
+                    }
                     if (flora_renderer) flora_drawn = flora_renderer->draw(*f, vp, camera.position, t, frame_lighting, true);
                     vk.gpu_mark(*f, "flora");
                     // Before the colour copy (water reflects the sky) and every translucent draw.
                     if (!background_first) draw_background();
                     vk.gpu_mark(*f, "sky");
                     vk.begin_translucent(*f, zone_renderer->water_in_view(vp));
+                    if (crowd) {
+                        crowd->actors->draw_prepared(*f, vp, camera.position, draw_view,
+                                                     render::ActorPhase::Translucent);
+                        vk.gpu_mark(*f, "depth copy, actors translucent");
+                    }
                     zone_renderer->draw(*f, vp, camera.position, draw_view, t, render::ZonePhase::Translucent);
                     vk.gpu_mark(*f, "depth copy, translucent");
                 } else {

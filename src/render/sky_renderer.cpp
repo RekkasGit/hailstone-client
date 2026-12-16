@@ -474,6 +474,10 @@ VkDescriptorImageInfo SkyRenderer::cloud_shade() const {
     return resources_->clouds->shade();
 }
 
+void SkyRenderer::reset_cloud_history() {
+    if (resources_->clouds) resources_->clouds->reset_history();
+}
+
 void SkyRenderer::prepare(const FrameInfo& frame, const glm::mat4& projection, const glm::mat4& view,
                           const SkyFrame& sky) {
     volumetric_ready_ = false;

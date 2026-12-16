@@ -504,6 +504,33 @@ Set `HAILSTONE_PIPELINE_TIMING=1` to log creation time by pipeline family. Drive
 cache hits are reported only with valid Vulkan creation feedback. These are pipeline creation costs, separate
 from the GPU pass timestamps recorded by `--gpu-timing`.
 
+### Zone viewer: a crowd
+
+`--crowd N` (with `--lighting modern`; at most 1000) stands N NPCs in front of the zone viewer's camera, to measure
+what a busy zone costs, for example 125 in the Bazaar:
+
+```sh
+build/hailstone/hailstone --zone bazaar --pos X Y Z --stand --look YAW 0 --lighting modern --shadows 4096 --msaa 4 \
+  --view-distance 4 --no-vsync --frame-dt 0.0166667 --frames 600 --gpu-timing --crowd 125
+```
+
+- **What it draws** (`app/viewer_crowd.h`): rows 4 units apart, the first 12 units ahead, widening across the view, each
+  NPC on the ground under its place. The races come from a fixed list (the player races, male and female, then some
+  NPC races), each in turn; a race whose model does not load is left out. Most stand, a third walk in place (moving,
+  but not stepped), a few sit. The same N gives the same scene on every run.
+- **How:** through the client's own spawn path, so its CPU and GPU cost is the client's. A `game::WorldState` is built
+  as character select builds one (racedata.txt and moddat.ini heights, `make_actors`), and an `render::ActorRenderer`
+  draws it with the client's calls in its order: `animate_spawns`, the pose once the point shadows' reach is known,
+  the lighting with the ambient probe, the sun cascades and the light cubes, the opaque parts after the zone, the
+  blended ones after the flora.
+- **Waiting:** `--frames` and `--bench` count from when the crowd is dressed (every model and look in), at most 60
+  seconds.
+- **Log lines:** `crowd: N NPCs placed of M (...), K of L races skipped (no model)` at the start, `crowd: dressed after
+  F frames`, and at the end `crowd cpu: X ms mean (animate A, pose P)` (the lighting upload is in X) with the last
+  frame's instances and draws. `--gpu-timing` adds the rows `actors` (the opaque parts) and `depth copy, actors
+  translucent`; then `depth copy, translucent` holds the zone's translucent parts alone. The actors' shadows are in
+  `sun shadows` and `light shadows`.
+
 ### Object pipelines across zones
 
 Doors, ground objects and missiles use the same three scene pipelines and two shadow pipelines across zones.

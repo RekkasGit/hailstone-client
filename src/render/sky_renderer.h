@@ -91,6 +91,9 @@ public:
     // otherwise): outside rendering, before VkContext::begin_scene, with the frame's projection and view as draw
     // takes them. Without it draw shows no volumetric clouds that frame.
     void prepare(const FrameInfo& frame, const glm::mat4& projection, const glm::mat4& view, const SkyFrame& sky);
+    // Forgets the volumetric clouds' history (their accumulated frames and wind), as a new sky does: the next prepare
+    // starts them afresh. The zone viewer's --crowd, after its wait, so every run's clouds start alike.
+    void reset_cloud_history();
     // Whether the volumetric clouds were prepared for the frame being drawn.
     VkDescriptorImageInfo cloud_shade() const;
     bool volumetric_ready() const { return volumetric_ready_; }
