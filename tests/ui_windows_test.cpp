@@ -2037,6 +2037,52 @@ TEST_CASE("Unit Frame Manager: class tiles, combat strip, and gilded frames appl
     )lua") == "true");
 }
 
+TEST_CASE("Unit Frame Manager: Compact Vitals fits all available resources in narrow cards") {
+    RolePackRig r("modern", {"unit_frame_manager.lua"});
+    CHECK(r.run(R"lua(
+      local uf = dofile('lib/unit_frames.lua')
+      uf.BeginDraft()
+      assert(uf.EditDraft('Party', 'x', 53))
+      assert(uf.StagePreset('Party', 'Compact Vitals', true))
+      for _, frame in ipairs(uf.Frames()) do
+        local c = uf.DraftPreview(frame)
+        assert(uf.IsStock(frame) and c.width <= 244, frame)
+        local entries = {}
+        for _, id in ipairs(uf.resources[frame]) do
+          entries[#entries+1] = {id=id, current=8000, maximum=10000, fraction=0.8, value='137%'}
+        end
+        local layout = uf.Layout(c, entries)
+        assert(#layout.rows == #entries, frame)
+        for i, row in ipairs(layout.rows) do
+          local a = row.rect
+          assert(row.caption and a.x >= 0 and a.x+a.w <= layout.width+0.5 and a.y+a.h <= layout.height, frame)
+          for j = 1, i-1 do
+            local b = layout.rows[j].rect
+            assert(a.x >= b.x+b.w or b.x >= a.x+a.w or a.y >= b.y+b.h or b.y >= a.y+a.h, frame)
+          end
+          if row.entry.id == 'aggro' then assert(row.caption == '137%') end
+        end
+        if frame == 'Party' then
+          assert(c.width == 160 and layout.height <= 32 and c.showRoles and c.showPet and c.petClick)
+          assert(layout.rects.pet.y == layout.rects.mana.y and layout.rects.mana.y == layout.rects.endurance.y)
+        elseif frame == 'Player' then
+          assert(c.showLevel and c.showClass and c.showXp and c.showAA)
+          assert(uf.Readout(c, entries[1]) == '8,000 / 10,000 (80%)')
+          assert(uf.Readout(c, entries[2]) == '8,000 / 10,000')
+          assert(uf.Readout(c, {id='health',fraction=0.8}) == '80%')
+        elseif frame == 'Target' then
+          assert(c.showTotName and c.showAggroTop and c.showAuras and c.showAuraTimes)
+        elseif frame == 'Cast' then
+          local cast = dofile('lib/player_cast.lua').Layout(c, {name='Spell', remaining=2420, fraction=0.3}, 180)
+          assert(cast.name == 'Spell' and cast.readout == '2.5s')
+        end
+      end
+      assert(uf.ApplyDraft() and uf.Value('Party','x') == 53)
+      for _, frame in ipairs(uf.Frames()) do assert(uf.Preset(frame) == 'Compact Vitals') end
+      return true
+    )lua") == "true");
+}
+
 TEST_CASE("Unit Frame Manager: value columns and adjacent bars use bounded positions") {
     RolePackRig r("modern", {"unit_frame_manager.lua"});
     CHECK(r.run(R"lua(
@@ -2475,7 +2521,7 @@ TEST_CASE("Unit Frame Manager: the stock Target restores con, HP, Target of Targ
     )lua") == "true");
 
     for (const std::string_view preset : {"Class Blocks", "Aura Rail", "Dark Plates", "Compact Rows", "Focus Outline",
-                                        "Value Ledger", "Twin Rails", "Glass", "Class Tiles", "Combat Strip", "Gilded Frames"}) {
+                                        "Value Ledger", "Twin Rails", "Glass", "Class Tiles", "Combat Strip", "Gilded Frames", "Compact Vitals"}) {
         CAPTURE(preset);
         REQUIRE(r.run("assert(dofile('lib/unit_frames.lua').Apply('Target', '" + std::string(preset) +
                       "')); targetTrace = {}; return true") == "true");

@@ -83,6 +83,7 @@ local presetNotes = {
   ["Aura Rail"] = "Resource rails and a dedicated effect dock where supported.",
   ["Dark Plates"] = "Dark tracks and thin, high-contrast resource bars.",
   ["Compact Rows"] = "Wide, shallow frames and condensed labels.",
+  ["Compact Vitals"] = "Narrow cards with paired resources, pet health, threat, effects and cast time. Keeps exact player values.",
   ["Focus Outline"] = "A distinct selected-target outline and health warnings.",
   ["Value Ledger"] = "Aligned readouts show current / maximum values where available and percentages where supplied.",
   ["Twin Rails"] = "Health stays in the center between two textured resource rails.",
