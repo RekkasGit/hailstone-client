@@ -4,7 +4,10 @@ packages it, signs the manifest and checks the signature, and optionally install
 Run from this folder (tools/):
 
   python make_animation_addon.py --pack <pack folder> --name mypack --version 1.0.0 \
+      --author "Your Name" --description "Combat and travel animations for the Luclin models." \
       --out ~/hailstone-release/mypack [--install <Hailstone folder>]
+
+--author and --description are optional; the Add-ons screen shows them, and the install records them.
 
 On Windows (PowerShell): --out $env:USERPROFILE\hailstone-release\mypack.
 
@@ -79,8 +82,8 @@ def main():
     ap.add_argument("--plain", action="store_true", help="do not seal: ship the .glb files as they are")
     ap.add_argument("--unsigned", action="store_true", help="do not sign the manifest")
     ap.add_argument("--bin", help="the folder with hailstone_sign and hailstone_addon_install_local")
-    ap.add_argument("--author", default="")
-    ap.add_argument("--description", default="")
+    ap.add_argument("--author", default="", help="who made it, as the Add-ons screen shows it (one line)")
+    ap.add_argument("--description", default="", help="what it is, one line, as the Add-ons screen shows it")
     ap.add_argument("--notes", default="", help="the release's page")
     a = ap.parse_args()
 

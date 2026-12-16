@@ -642,7 +642,8 @@ Windows (PowerShell, `C:\projects\EQ\hailstone-client`, a Visual Studio build):
 
 ```powershell
 python .\make_animation_addon.py --pack C:\projects\EQ\hailstone-client\build\x64\hailstone\animations\mypack `
-    --name mypack --version 1.0.0 --out $env:USERPROFILE\hailstone-release\mypack `
+    --name mypack --version 1.0.0 --author "Your Name" --description "Combat and travel animations." `
+    --out $env:USERPROFILE\hailstone-release\mypack `
     --install C:\projects\EQ\hailstone-client\build\x64\hailstone
 ```
 
@@ -650,10 +651,12 @@ On Linux:
 
 ```sh
 python3 make_animation_addon.py --pack <Hailstone folder>/animations/mypack --name mypack --version 1.0.0 \
+    --author "Your Name" --description "Combat and travel animations." \
     --out ~/hailstone-release/mypack --install <Hailstone folder>
 ```
 
-`--out` gets `release/`, the zip and the manifest: upload both to the add-on's GitHub release. The sealed files are
+`--author` and `--description` are optional (one line each, at most 200 bytes): the Add-ons screen shows them and
+the install records them in `installed.txt`. `--out` gets `release/`, the zip and the manifest: upload both to the add-on's GitHub release. The sealed files are
 made in a temporary folder and deleted once they are in the zip. Leave out
 `--install` to make the release files alone.
 
