@@ -3,7 +3,7 @@
 ## Unreleased
 - Animation packs can be installed from Add-ons (`kind animation`) and then picked as the **Animation pack** in Options. A creator may seal a pack's clips (`hailstone_sign seal-pack`) so they cannot simply be copied out of its folder; the manifests stay editable.
 - Lua scripts can call `ImGui.TableSetColumnIndex` (`ui.TableSetColumnIndex`); lazbis's BIS Check window stopped with "attempt to call a nil value (field 'TableSetColumnIndex')".
-- Crowds of characters take less GPU time: the nearest are drawn first, so those behind them are not shaded where they are hidden. The picture is the same.
+- Crowds of characters take less GPU time: the nearest are drawn first, so those behind them are not shaded where they are hidden. Exactly overlapping surfaces can break depth ties differently.
 - Character shadows take less CPU time: most of a character casts its shadow in one draw instead of one per part. The shadows are the same.
 - Each character draw sends less data to the graphics card, so crowds take less CPU time. The picture is the same.
 - You can change **Item Links** and **Achievement Links** separately in Modern’s **Options → Chat & Social → Colors** or Gamepad’s **Options → Chat Colors**. The colors apply while typing and in chat history. Backspace or Delete removes a whole link in one press.
