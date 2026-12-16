@@ -977,6 +977,7 @@ TEST_CASE("Kept windows: the shipped packs' kept windows match a live draw of th
             for (const auto& n : v) s += " " + n;
             return s;
         };
+        MESSAGE(std::string(pack) << ": windows reading vitals:" << names(lua.windows_reading(paint::kAreaVitals)));
         const auto keys = lua.windows_reading(paint::kKeys), right = lua.windows_reading(paint::kMouseRight),
                    left = lua.windows_reading(paint::kMouseLeft);
         MESSAGE(std::string(pack) << ": read the keys:" << names(keys) << "; the right button:" << names(right)
