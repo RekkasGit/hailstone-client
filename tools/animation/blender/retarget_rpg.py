@@ -52,7 +52,8 @@ HOLD_FROM_STAND = {"OGM": tuple(f"{b}{s}{k}" for b in ("FITHUMB", "FIFINGER") fo
 FOOT_HEADING_FROM = {"DAF": ("L", "R"), "ELF": ("L", "R"), "HIF": ("L", "R"), "HAF": ("L", "R"),
                      "OGM": ("L", "R"), "TRF": ("L", "R"), "DWF": ("L", "R"),
                      "DWM": ("R", "L"), "HOF": ("L", "R"), "GNF": ("L", "R"), "GNM": ("R", "L"),
-                     "HUF": ("L", "R"), "ERF": ("L", "R"), "BAM": ("L", "R")}
+                     "HUF": ("L", "R"), "ERF": ("L", "R"), "BAM": ("L", "R"),
+                     "IKM": ("R", "L"), "KEM": ("L", "R"), "KEF": ("L", "R")}
 
 
 def _rot(m):

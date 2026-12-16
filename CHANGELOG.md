@@ -12,6 +12,9 @@
 - Fixed: a ducking character (classic and Luclin models) kept walking its legs in place after it stopped; it now settles into the crouch.
 - Animation packs, a first step (docs/research/animation-packs.md): `display.animation_packs = <pack>[, <pack> ...]` in hailstone.ini lays the clips of `animations/<pack>/<MODEL>.glb` (a binary glTF made in Blender) over a classic or Luclin model's own, first pack first; a donor's file (`ELM.glb`) also reaches the models that borrow from it (the Dark Elf male). Clips are matched to the model's bones by name and calibrated against its rest pose. The model's manifest (`<MODEL>.ini`) picks each slot's animation by the held weapons' style, combat and class (`when` rules), varies attacks with sets (one, pick or sequence singles, and combos every few swings), and sets each clip's `speed` and `loop`. Swimming, mounted and self rules, `hold_last`, `blend_ms` and `range` are not read yet. Models built after the setting changes (the next zone) take the packs. `/debug_anipack disable` / `enable` switches the packs off and on while playing, to compare a pack's clip with the game's. `tools/animation/blender/` holds the Blender scripts that make a pack.
 - `chrdump --gltf <file.glb> CODE` (docs/research/animation-packs.md "Export: the model into Blender") writes a character model as a skinned, animated glTF for Blender: its skeleton with the game's bone names, its body in the default look with the textures as PNGs beside it, and every clip it plays (borrowed ones and takes too) as a named animation. It is the first step toward animation packs; `--luclin` exports the Luclin player models.
+- When charm breaks, the pet window no longer shows the freed NPC, its old target or its buffs.
+- In Modern, dragging or refreshing an add-on window no longer makes the rest of the HUD jump to another add-on's scale.
+- Modern's **Chat Window Manager** now lets you drag filters between tabs, click a filter to choose its destination, compare routes in a grid, or move several filters together. You can undo moves, search the visibility settings and manage text filters. Look for the bright blue **Chat Window Manager** link on chat right-click menus. Turn on **Full right-click menus** to bring back the older controls. It starts off.
 - The optional Gemfall plugin can now register `/gems` directly with the `commands` and `ui` permissions. Hailstone no longer reserves the name.
 - Fixed a client reverting another window's settings when it saved twice in quick succession.
 - Fixed: a script's bard (E3's melody twist) stopped after one song. `${Window[CastingWindow].Open}` stayed TRUE for as long as the song pulsed; it now closes when the cast bar does, at the end of the song's cast time.
@@ -26,6 +29,8 @@
 - EQG zones now pick up loose surface maps when the zone archive lacks them. Missing texture warnings identify the zone and material.
 - Solid replacement roofs keep rain and snow off the ground underneath them.
 - On servers with multiple pets, a replacement pet starts with its own target and receives saved commands when it arrives.
+- Modern unit frames held at a screen edge now move from that edge as soon as you drag them back.
+- Modern add-on unit frames can use the same movement, locking and design tools as built-in frames.
 
 ## 0.7.7-beta (2026-12-13)
 - Fixed: all spell gems could stay locked until the next zone when the server never answered a cast (EQEmu drops a cast without a word when the gem holds another spell on the server). The gems now unlock once the cast time and the spell's recovery (at least 1.5 seconds) have passed, and the log says which cast went unanswered. Options > Gameplay "Unlock Gems the Server Never Answers" (Gamepad: Options > Game) switches it off for the original's wait.

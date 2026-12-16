@@ -368,8 +368,10 @@ def build(names=None, copies=("ELM",), reimport=False, save=True):
 # Rigs whose two-handed clips take DAM's left-hand grip (eq_pose.grip_from): built as DAM is, their left hand closed
 # on air short of the hilt (the ogre female's shoulders are 1.64 apart, DAM's 1.15), and the short races' arms
 # fall short of it; the human and Erudite males' left hand sat 0.87 from the right on the hilt, the barbarian male's
-# 0.93, DAM's 0.58. The elves' and the human, Erudite and barbarian females' builds match DAM's and keep their own.
-GRIP_RIGS = ("OGF", "OGM", "TRF", "TRM", "DWF", "DWM", "HOF", "HOM", "GNF", "GNM", "HUM", "ERM", "BAM")
+# 0.93, the Iksar male's 0.85, the Vah Shir male's 0.90, DAM's 0.58; the Vah Shir female's 0.69, her hand 0.38 to
+# 0.49 off the hilt's line where DAM's is 0.31 to 0.36. The elves' and the human, Erudite, barbarian and Iksar
+# females' builds match DAM's and keep their own.
+GRIP_RIGS = ("OGF", "OGM", "TRF", "TRM", "DWF", "DWM", "HOF", "HOM", "GNF", "GNM", "HUM", "ERM", "BAM", "IKM", "KEM", "KEF")
 
 
 def two_handed(name):
@@ -415,6 +417,8 @@ def build_family(code, names=None, prefix=None, save=False):
             if code in GRIP_RIGS and two_handed(n) and n in bpy.data.actions:
                 grip_from(o, code, n)  # DAM's left hand on the hilt, reached on this body
             robe_follow(o, target=code)
+            if tail_from_game(o, code):  # the game's own tail motion for this slot (Iksar, Vah Shir)
+                tail_floor(o, code)  # and its tip kept out of the floor
             out[n] = {"keys": info["keys"], "ground_lift": info["ground_lift"]}
     finally:
         for t, m in mutes:

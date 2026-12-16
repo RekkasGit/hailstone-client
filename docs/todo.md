@@ -221,6 +221,7 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 - [ ] **Mixed counter types and unpaired cures.** See "Combat, abilities and spells" in docs/unknowns.md.
 - [x] **Directional shadow step (SPA 379).** Zone collision, IsValidTeleport, floor snap and final position update.
   - Tests in `tests/hit_by_spell_vectors_test.cpp` and `tests/feign_death_spell_test.cpp`. Check moving actors and zone boundaries live (docs/unknowns.md).
+- [x] **Modern Chat Window Manager** with drag and drop, click-to-choose, routing grid, batch assignment, visibility, Undo and optional full right-click menus ([Modern chat tabs](dev-ui.md#modern-chat-tabs)).
 - [x] **Spell Hit Modes: Normal, Abbreviated and Number Only** for direct damage, DoTs, heals and HoTs; full log lines and incoming-chat hooks kept (docs/mechanics.md "Spell hit modes"). Seen live 2026-11-18 with direct damage and heals; DoTs and HoTs not tried.
 - [x] **Personal and guild tribute.**
   - Received bonus items feed local stats/effects; they retire on deactivation, selection changes, opt-out and context changes.
@@ -798,6 +799,7 @@ The lists below name only what is still missing (checked against the registered 
   from `uifiles/default` only; the Lua packs' (`UiTextures::spell_icon`) take as many sheets as the UI's
   `A_SpellIcons` lists, so a server UI with more sheets shows its later icons in the packs only.
 - [ ] Map legacy window placement to matching pack-specific windows where the Modern and Gamepad layouts can use it.
+- [x] Keep Modern's cached settings and default HUD layout separate for the pack and each add-on, including covered windows.
 - [ ] **Kept windows in the shipped packs** (docs/dev-ui.md "Kept windows"). Modern's HUD lib (`lib/hud.lua`,
   `lib/escape.lua`, `lib/theme.lua`) no longer stamps frames or reads the clock while settled. Left: the windows'
   own frame stamps (`chat.lua`, `target.lua`, `hotbuttons.lua`, `raid.lua`, `spellbook.lua`, `lib/bufftray.lua`,

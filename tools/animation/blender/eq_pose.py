@@ -18,6 +18,9 @@
 #                                  `gain` times the thigh's swing.
 #   narrow_stance(act, keep)       a lunge's back foot drawn in under the body (`keep` of its distance behind the
 #                                  hips), the leg bending to reach it, the foot keeping its angle on the floor.
+#   tail_from_game(act, target)    a tail (the Iksar's, the Vah Shir's) moved as in the game's own clip for the same
+#                                  slot, its root keeping the game's angle to the hips.
+#   tail_floor(act, target)        the tail's root turned up where its tip would go into the floor.
 #   robe_follow(act)               the robe's six chains (ROBEPOINT bones) turned with the thighs at every key, so a
 #                                  skirt or robe moves with the legs instead of hanging still while they pass through.
 
@@ -54,6 +57,185 @@ def eq_arm(base, out, native, target="DAM", phase=0.0):
             fc.keyframe_points.insert(f, nf.evaluate(n0 + u * (n1 - n0)), options={'FAST'})
         fc.update()
     return C
+
+
+def tail_bones(target):
+    """The rig's tail chain (the Iksar's and Vah Shir's), root first; empty for a rig without one."""
+    o = bpy.data.objects[target]
+    return [b.name for b in o.data.bones if "TAIL" in b.name]
+
+
+def tail_from_game(act_name, target, native=None, hips="PEPELVIS", scene="DAM"):
+    """The tail's turns in `act_name` taken from the game's own clip for the same slot (`<target>_<slot>`, the slot
+    being the clip name's first part, C05 for C05_RPG_1H_Base_CCombo3), stretched over the clip's length; the stand
+    (P01) where the rig has no clip for that slot. The tail's root keeps the angle to `hips` it has in the game's
+    clip; the bones after it take the game's own turns. Returns the game clip used, or None for a rig without a tail.
+    Why: the library rig has no tail, and a tail held still hangs from the chest through every lean, its tip in the
+    floor in a lunge (the Iksar male's 0.45 below it). The root hangs from the chest too, and the library's clips bend
+    the chest otherwise than the game's: with the game's turns alone, the walk's tip went 0.25 into the floor and a
+    two-handed swing's 0.52."""
+    A = bpy.data.actions
+    tail = tail_bones(target)
+    if not tail:
+        return None
+    if native is None:
+        import re
+        parts = act_name.split("_")  # "<prefix>_<slot>_RPG_...", or "<slot>_RPG_..." unprefixed
+        slot = parts[0] if re.fullmatch(r"[A-Z]\d\d", parts[0]) else parts[1]
+        native = f"{target}_{slot}"
+        if native not in A:
+            native = f"{target}_P01"
+    N = A[native]
+    nat = _curves(N)
+    n0, n1 = N.frame_range
+    act = A[act_name]
+    cb = act.layers[0].strips[0].channelbags[0]
+    keys = sorted({kp.co[0] for fc in cb.fcurves for kp in fc.keyframe_points})
+    f0, f1 = keys[0], keys[-1]
+    frames = [f0 + k for k in range(int(f1 - f0) + 1)] if f1 > f0 else [f0]
+    paths = {f'pose.bones["{b}"].rotation_quaternion' for b in tail}
+    for fc in [fc for fc in cb.fcurves if fc.data_path in paths]:
+        cb.fcurves.remove(fc)
+    def game_frame(f):
+        return n0 + ((f - f0) / (f1 - f0) if f1 > f0 else 0.0) * (n1 - n0)
+
+    for (dp, i), nf in nat.items():
+        if dp not in paths:
+            continue
+        fc = cb.fcurves.new(dp, index=i, group_name=dp.split('"')[1])
+        for f in frames:
+            fc.keyframe_points.insert(f, nf.evaluate(game_frame(f)), options={'FAST'})
+        fc.update()
+    # the root against the hips: its pose in the game's clip at that moment, carried onto this clip's hips
+    o = bpy.data.objects[target]
+    hb = f"{target}{hips}_TRACK"
+    if hb not in o.pose.bones:
+        return native
+    sc = bpy.data.scenes[scene]
+    ad = o.animation_data
+    keep = (ad.action, ad.action_slot, ad.use_nla, sc.frame_current)
+    pb, hp = o.pose.bones[tail[0]], o.pose.bones[hb]
+    rel = {}
+    try:
+        ad.use_nla = False
+        ad.action = N
+        ad.action_slot = N.slots[0]
+        for f in frames:
+            sc.frame_float = game_frame(f)
+            rel[f] = hp.matrix.inverted() @ pb.matrix
+        ad.action = act
+        ad.action_slot = act.slots[0]
+        root = f'pose.bones["{tail[0]}"].rotation_quaternion'
+        fcs = [next(fc for fc in cb.fcurves if fc.data_path == root and fc.array_index == i) for i in range(4)]
+        for k, f in enumerate(frames):
+            sc.frame_set(int(f))
+            m = o.convert_space(pose_bone=pb, matrix=hp.matrix @ rel[f], from_space='POSE', to_space='LOCAL')
+            q = m.to_quaternion()
+            if k and q.dot(prev) < 0:
+                q.negate()
+            prev = q
+            for i in range(4):
+                kp = fcs[i].keyframe_points[k]
+                kp.co[1] = kp.handle_left[1] = kp.handle_right[1] = q[i]
+        for fc in fcs:
+            fc.update()
+    finally:
+        ad.action = keep[0]
+        if keep[0] is not None and keep[1] is not None:
+            ad.action_slot = keep[1]
+        ad.use_nla = keep[2]
+        sc.frame_set(keep[3])
+    return native
+
+
+def tail_floor(act_name, target, floor=None, margin=0.02, passes=3, scene="DAM"):
+    """The tail lifted out of the floor: at each key where a tail vertex is below `floor` + `margin`, the tail's root
+    turned up about its own head, in the vertical plane through the lowest vertex, until that vertex is on it; other
+    keys are untouched (the tail slides along the floor). floor: the lowest body vertex in the rig's own stand
+    (`<target>_P01`, first frame). Run after tail_from_game; returns the largest lift, in degrees.
+    Why: the library's sit puts the hips on the floor and its casts and swings lean further than the game's; the
+    tail, carried from the game's clips, went up to 2 into the floor in a sit and 0.6 in a cast."""
+    from mathutils import Matrix
+    tail = tail_bones(target)
+    if not tail:
+        return 0.0
+    A = bpy.data.actions
+    sc = bpy.data.scenes[scene]
+    o = bpy.data.objects[target]
+    me = bpy.data.objects[f"{target}_mesh"]
+    gn = {g.index: g.name for g in me.vertex_groups}
+
+    def top(v):
+        return gn[max(v.groups, key=lambda g: g.weight).group] if v.groups else ""
+    tv = [v.index for v in me.data.vertices if "TAIL" in top(v)]
+    bv = [v.index for v in me.data.vertices if v.groups and "TAIL" not in top(v)]
+    ad = o.animation_data
+    keep = (ad.action, ad.action_slot, ad.use_nla, sc.frame_current)
+
+    def verts(idx):
+        dg = bpy.context.evaluated_depsgraph_get()
+        e = me.evaluated_get(dg)
+        m = e.to_mesh()
+        W = me.matrix_world
+        out = [W @ m.vertices[i].co for i in idx]
+        e.to_mesh_clear()
+        return out
+    worst = 0.0
+    try:
+        ad.use_nla = False
+        if floor is None:
+            P = A[f"{target}_P01"]
+            ad.action = P
+            ad.action_slot = P.slots[0]
+            sc.frame_set(int(P.frame_range[0]))
+            floor = min(p.z for p in verts(bv))
+        act = A[act_name]
+        ad.action = act
+        ad.action_slot = act.slots[0]
+        cb = act.layers[0].strips[0].channelbags[0]
+        root = f'pose.bones["{tail[0]}"].rotation_quaternion'
+        fcs = [next(fc for fc in cb.fcurves if fc.data_path == root and fc.array_index == i) for i in range(4)]
+        pb = o.pose.bones[tail[0]]
+        W = o.matrix_world
+        frames = [kp.co[0] for kp in fcs[0].keyframe_points]  # read first: fc.update() leaves the iterator stale
+        for k, f in enumerate(frames):
+            lift = 0.0
+            for _ in range(passes):
+                sc.frame_set(int(f))
+                pts = verts(tv)
+                low = min(pts, key=lambda p: p.z)
+                if low.z >= floor + margin - 1e-4:
+                    break
+                r = W @ pb.head
+                v = low - r
+                h = Vector((v.x, v.y, 0.0))
+                if h.length < 1e-4:
+                    break
+                R = v.length
+                zt = floor + margin - r.z
+                if zt / R >= 1.0:
+                    zt = R * 0.999
+                th = math.asin(zt / R) - math.atan2(v.z, h.length)
+                axis = h.normalized().cross(Vector((0.0, 0.0, 1.0)))  # turning about it raises the far end
+                Mw = Matrix.Translation(r) @ Matrix.Rotation(th, 4, axis) @ Matrix.Translation(-r)
+                pose = W.inverted() @ Mw @ W @ pb.matrix
+                q = o.convert_space(pose_bone=pb, matrix=pose, from_space='POSE', to_space='LOCAL').to_quaternion()
+                if q.dot(pb.rotation_quaternion) < 0:
+                    q.negate()
+                for i in range(4):
+                    kp = fcs[i].keyframe_points[k]
+                    kp.co[1] = kp.handle_left[1] = kp.handle_right[1] = q[i]
+                for fc in fcs:
+                    fc.update()
+                lift += abs(math.degrees(th))
+            worst = max(worst, lift)
+    finally:
+        ad.action = keep[0]
+        if keep[0] is not None and keep[1] is not None:
+            ad.action_slot = keep[1]
+        ad.use_nla = keep[2]
+        sc.frame_set(keep[3])
+    return round(worst, 1)
 
 
 def hang_sword(act_name, target="DAM", aim=(0.12, -0.05, -1.0), scene="DAM", pitch=None):
@@ -898,6 +1080,8 @@ def robe_follow(act_name, target="DAM", scene="DAM", own=None, other=0.2, middle
     ad = D.animation_data
     keep = (ad.action, ad.action_slot if ad.action else None, ad.use_nla, sc.frame_current)
     pb = D.pose.bones
+    if f"{target}PETUNIC_TRACK" not in pb:  # no robe chains at all (the Vah Shir male)
+        return None
     tunic = pb[f"{target}PETUNIC_TRACK"]
     bone = lambda n: pb[f"{target}{n}_TRACK"]
     if target in ROBE_FROM_STAND:

@@ -107,7 +107,7 @@ end
 local function gameShown(screen) return API.windows.Shown(screen) end
 
 -- The default layout (lib/layout.lua) over the frames up in the last frames: window -> { w, h, name, fit, rolled }
--- in shared.frames, the solve kept in shared.solved for as long as nothing it was worked out from changes: a frame
+-- in shared.frames, the solve kept for as long as nothing it was worked out from changes: a frame
 -- shows or changes size (noteFrame), one it placed is not up for more than 2 frames (its room is given back), the
 -- screen's size or the HUD's scale changes.
 -- Whether a frame is up is ImGui's (ui.WindowUp), not a stamp the frame sets as it draws: a cached HUD keeps a frame
@@ -115,18 +115,22 @@ local function gameShown(screen) return API.windows.Shown(screen) end
 -- A solve that moves the frames tells every window (ui.Invalidate), so kept frames draw at their new places.
 local defaults = dofile("lib/layout.lua")
 shared.frames = shared.frames or {}
+-- Frames share screen space, but each owner can have a different HUD scale. Comparing one owner's
+-- rectangles with another's would invalidate the HUD every time the two draw in turn.
+shared.layouts = shared.layouts or {}
+shared.geometry = shared.geometry or 0
 -- (An entry noted before its window's name was, by an older copy of this file in the same Lua state: not up.)
 local function up(name, frames) return type(name) == "string" and ui.WindowUp(name, frames) end
 
 local function noteFrame(key, w, h, fit, rolled, name)
   local f = shared.frames[key]
   local seen = f ~= nil and up(f.name, 2)
+  if not seen or f.w ~= w or f.h ~= h or f.fit ~= fit or f.rolled ~= rolled then
+    shared.geometry = shared.geometry + 1
+  end
   if not f then
     f = {}
     shared.frames[key] = f
-    shared.solved = nil
-  elseif not seen or f.w ~= w or f.h ~= h or f.fit ~= fit or f.rolled ~= rolled then
-    shared.solved = nil
   end
   if not seen then f.showing = true end -- (up from now: its Begin comes after this, frameUp)
   f.w, f.h, f.name, f.fit, f.rolled = w, h, name, fit, rolled
@@ -159,8 +163,9 @@ end
 function hud.Layout()
   local io = ui.GetIO()
   local s = (io.uiScale or 1) * hud.Scale()
-  local c = shared.solved
-  if c and c.W == io.width and c.H == io.height and c.s == s then
+  local _, owner = ui.StateRevision(true)
+  local c = shared.layouts[owner or ""]
+  if c and c.geometry == shared.geometry and c.W == io.width and c.H == io.height and c.s == s then
     local live = true
     for _, f in pairs(c.frames) do -- (the frames' own tables, kept up to date by noteFrame)
       if not frameUp(f) then
@@ -175,8 +180,11 @@ function hud.Layout()
     if frameUp(f) then frames[k] = f end
   end
   local rects = defaults.Solve(io.width, io.height, s, frames)
-  if shared.solvedRects and not sameRects(rects, shared.solvedRects) then ui.Invalidate() end
-  shared.solved = { W = io.width, H = io.height, s = s, frames = frames, rects = rects }
+  -- An owner's first frame can move windows already placed by the pack earlier in this paint.
+  local previous = c and c.rects or shared.solvedRects
+  if previous and not sameRects(rects, previous) then ui.Invalidate() end
+  shared.layouts[owner or ""] = { geometry = shared.geometry, W = io.width, H = io.height, s = s,
+                                  frames = frames, rects = rects }
   shared.solvedRects = rects
   return rects
 end
@@ -212,7 +220,7 @@ end
 local drags = {}
 local managedReference, managedFallback = {}, { anchor = "Default layout" }
 
-local function managedPlace(id, x, y, w, h, s, W, H)
+local function managedPlace(id, x, y, w, h, s, W, H, retained)
   local manager = shared.unitFrames
   local pose = id and manager and manager.Position(id)
   if not pose then return x, y end
@@ -226,6 +234,9 @@ local function managedPlace(id, x, y, w, h, s, W, H)
       r.x, r.y, r.w, r.h, r.screen = rx, ry, rw, rh, false
       attached = true
     end
+  end
+  if not attached and retained and retained.x and retained.y and retained.w and retained.h then
+    r, attached = retained, true
   end
   if pose.attach == "Screen" then
     local default = pose.anchor == "Default layout"
@@ -262,10 +273,19 @@ local function moveGrid(st)
   return snap.Grid()
 end
 
+local function onScreen(pos, size, screen)
+  return math.max(0, math.min(pos, screen - size))
+end
+
 local function writePosition(st, x, y)
   if st.moveOpts.onMove and st.moveOpts.onMove(x, y, st.W, st.H, st.w, st.h) then return end
   if st.pose then
-    shared.unitFrames.Move(st.managed, st.pose.x + (x - st.x) / st.scale, st.pose.y + (y - st.y) / st.scale)
+    -- The anchor can put a frame beyond the screen. Convert the visible drag target back to an
+    -- offset from that anchor, leaving a saved offset alone on an axis the player did not move.
+    local ox, oy = st.pose.x, st.pose.y
+    if x ~= st.x then ox = ox + (x - st.placedX) / st.scale end
+    if y ~= st.y then oy = oy + (y - st.placedY) / st.scale end
+    shared.unitFrames.Move(st.managed, ox, oy)
     return
   end
   ui.SetSetting(st.keys.pos, string.format("%d,%d", math.floor(x + 0.5), math.floor(y + 0.5)))
@@ -286,11 +306,19 @@ local function moveBy(st, dx, dy)
   local d = drags[key] or { x = st.x, y = st.y }
   d.x, d.y = d.x + dx, d.y + dy
   drags[key] = d
-  if not g then
-    writePosition(st, d.x, d.y)
-    return
+  if st.pose then
+    -- A reversal at an edge should move immediately, even on the same press.
+    d.x, d.y = onScreen(d.x, st.w, st.W), onScreen(d.y, st.h, st.H)
   end
-  writePosition(st, snap.Axis(d.x, st.w, st.W, g), snap.Axis(d.y, st.h, st.H, g))
+  local x, y = d.x, d.y
+  if g then
+    x, y = snap.Axis(x, st.w, st.W, g), snap.Axis(y, st.h, st.H, g)
+  end
+  if st.pose then
+    if dx == 0 then x = st.x end
+    if dy == 0 then y = st.y end
+  end
+  writePosition(st, x, y)
 end
 
 -- After a piece's hit box (T.Hit) on a frame whose pieces cover it (group cards, the menu button): dragging the
@@ -601,7 +629,7 @@ end
 --   body(x, y, w, h, s)          draws into the frame's screen rectangle
 function hud.Window(screen, title, opts, body)
   opts.screen = screen
-  local key = screen or title
+  local key = opts.hudKey or screen or title
   local shown
   if screen then shown = gameShown(screen) else shown = (opts.shown == nil) or opts.shown() end
   local layout = hud.Unlocked()
@@ -675,9 +703,9 @@ function hud.Window(screen, title, opts, body)
   if not x then x, y = W / 2 - w / 2, H / 2 - h / 2 end
   if opts.position then x, y = opts.position(x, y, W, H, w, h, s) end
   local pose
-  x, y, pose = managedPlace(opts.managed, x, y, w, h, s, W, H)
-  x = math.max(0, math.min(x, W - math.min(w, W)))
-  y = math.max(0, math.min(y, H - math.min(h, H)))
+  x, y, pose = managedPlace(opts.managed, x, y, w, h, s, W, H, opts.retained)
+  local placedX, placedY = x, y
+  x, y = onScreen(x, w, W), onScreen(y, h, H)
   local testPos = Setting(k.test)
   if testPos then
     local tx, ty = testPos:match("(-?%d+),(-?%d+)")
@@ -720,6 +748,7 @@ function hud.Window(screen, title, opts, body)
     end
     st.x, st.y, st.w, st.h, st.W, st.H, st.wx, st.wy = x, y, w, h, W, H, wx, wy
     st.pose, st.managed = pose, opts.managed
+    st.placedX, st.placedY = placedX, placedY
     st.savedPosition = savedPosition
     st.scale = s
     st.moveOpts = opts
@@ -834,6 +863,7 @@ function hud.Window(screen, title, opts, body)
     if opts.onClose then opts.onClose() else API.windows.Show(screen, false) end
   end
   if failure then error(failure, 0) end
+  return visible, windowName(k, title)
 end
 
 -- ---------------------------------------------------------------- dialogs

@@ -1032,8 +1032,17 @@ int Invalidate(lua_State *) {
 }
 // rev = ui.StateRevision(): a number that changes whenever a setting, an option or another script action may have
 // changed what the windows read: a cache key that, unlike ui.GetFrameCount, does not make a window drawn every time.
+// rev, owner = ui.StateRevision(true) also identifies whose settings ui.GetSetting reads (nil for the pack).
+// A covered window can run the pack's code as an add-on, so its environment alone cannot tell.
 int StateRevision(lua_State *L) {
+	const bool with_owner = lua_isboolean(L, 1) && lua_toboolean(L, 1);
 	lua_pushinteger(L, static_cast<lua_Integer>(core::ui_revision::get(core::ui_revision::Source::Ui) & 0x7fffffffffffffffull));
+	if (with_owner) {
+		const auto owner = LuaUi::caller_tag();
+		if (owner.empty()) lua_pushnil(L);
+		else lua_pushstring(L, owner.data()); // caller_tag views a terminated string. Lua can cache even long tags.
+		return 2;
+	}
 	return 1;
 }
 // ui.SetWindowFocus(name): that window focused and on top; nil takes the focus from every window.
@@ -1996,7 +2005,7 @@ void register_ui_api(lua_State *L) {
 		{"TableHeaderBg", ImGuiCol_TableHeaderBg}, {"TableBorderStrong", ImGuiCol_TableBorderStrong},
 		{"TableBorderLight", ImGuiCol_TableBorderLight}, {"TableRowBg", ImGuiCol_TableRowBg}, {"TableRowBgAlt", ImGuiCol_TableRowBgAlt},
 		{"TextSelectedBg", ImGuiCol_TextSelectedBg}, {"NavCursor", ImGuiCol_NavCursor},
-		{"ModalWindowDimBg", ImGuiCol_ModalWindowDimBg}});
+		{"DragDropTarget", ImGuiCol_DragDropTarget}, {"ModalWindowDimBg", ImGuiCol_ModalWindowDimBg}});
 	SetInts(L, "StyleVar", {{"Alpha", ImGuiStyleVar_Alpha}, {"DisabledAlpha", ImGuiStyleVar_DisabledAlpha},
 		{"WindowPadding", ImGuiStyleVar_WindowPadding},
 		{"FramePadding", ImGuiStyleVar_FramePadding}, {"ItemSpacing", ImGuiStyleVar_ItemSpacing},

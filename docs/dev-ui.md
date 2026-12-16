@@ -71,13 +71,22 @@ while (window.poll_events()) {
 Open **EQ → UI Managers → Chat Window Manager**, choose it by right-clicking a chat tab or the chat output, or enter
 `/chatmanager`. In the Gamepad pack `/chatmanager` opens its Chat Settings window, which edits the same settings
 ([gamepad.md, Gamepad windows](gamepad.md#gamepad-windows)).
-The cards show the open frames and the tabs in each frame. Select a frame to manage its name, tab-label size,
-position lock, and tabs. Select a tab to edit its incoming filters, formatting, appearance, and placement.
-**Filters** shows what the selected tab receives and what is available to move into it. Adding a message type
-moves that route to the selected tab. Removing it sends the route back to Main Chat. **Chat-wide settings** holds
-**Use Tell Windows** and the `/filter name` list shared by all characters. Set melee or spell hit reports in bulk,
-or expand **Individual hit modes…** to set each report type. **Options → Chat & Social → Chat Filters** sets which game messages are shown,
-such as hiding a category or showing only your group's messages.
+**Filters** opens with a card for each tab, grouped by chat window. The **Filter library** shows the current
+destination of each message type, including joined channels. Search by name or phrase such as “too far away”.
+Drag a filter from the library or another card onto a tab, or click it and choose a destination. **+ Add filter**
+starts with the destination. **+ more** lists the other filters in that tab. The × on a filter returns it to the
+main tab. Each route has one destination. Changes take effect immediately. **Undo** can reverse moves while the
+manager stays open.
+
+Use the arrow beside **Filters** to switch between **Drag & drop**, **Routing grid** and **Batch assign**.
+The grid lets you pick a tab for each row. In Batch assign, check filters or choose a quick pick, select a
+destination and review the moves before confirming. A batch is one edit and one Undo.
+
+Select a window name to manage its name, tab-label size, position lock and tabs. Select a tab name to see
+all its filters. Choose **Tab settings** there for formatting, appearance and placement. **Visibility** controls which messages you see
+and shares the settings in **Options → Chat & Social → Chat Filters**. **Text filters** edits the `/filter name`
+list shared by all characters. **Chat-wide settings** includes **Use Tell Windows**, **Chat bubbles** and hit
+reports. Set melee or spell reports in bulk, or expand **Individual hit modes…** to set each report type.
 
 **Formatting** offers an opt-in player level, abbreviated or full class label, class-colored names, local name
 mentions, channel labels, and timestamp formats and color. It starts with the existing chat format. The preview
@@ -98,7 +107,10 @@ Right-click any tab or the chat output for the shortcut menu when the interface 
 offers the manager, the **Window** layout menu, **Always Chat Here**, reply and tell shortcuts, **Channel**,
 **Language**, unread highlight and color, **Use Tell Windows**, and actions to clear or close chat. Use the manager
 to create, rename, detach, move, reorder, and combine tabs and windows or change routing, hit modes, and appearance.
-An overflow button lists all tabs when the strip fills.
+An overflow button lists all tabs when the strip fills. For the older menu with **Filters**, **Hit Modes** and
+tab management, turn on **Full right-click menus** in the manager. It starts off for each character. Both menus
+put **Chat Window Manager** in bright blue at the top. **Preview** opens the main tab's working menu. The …
+on a card opens that tab's menu without selecting it.
 
 Moving a tab keeps its filters, output and scroll position. Background tabs flash in their colour every half second
 for five seconds, then stay highlighted until selected. Later messages to a tab that is already highlighted do
@@ -384,7 +396,7 @@ on `ui.StateRevision()`, not the frame count. Lua state other windows read that 
 layout solved again) calls `ui.Invalidate()` so kept windows draw again. Modern's HUD frames do this
 (`lib/hud.lua`: the default layout's `noteFrame` and the managed frames' anchors use `ui.WindowUp`, a solve or an
 anchor that moved calls `ui.Invalidate`; fades read the clock only while a window fades or eases; `lib/theme.lua`'s
-settings cache is keyed on `ui.StateRevision` and its bars read the clock only while they ease; `lib/escape.lua`
+settings cache uses the caller and UI revision, and its bars read the clock only while they ease; `lib/escape.lua`
 orders windows by a counter). The input reads are classified by what reaches them: the mouse buttons by button
 (MouseLeft, MouseRight), the keys (Keys); hover and the item queries are pure (the hovered window draws);
 `ui.GetMousePos` is Volatile. `LuaUi::volatile_windows` names each window drawn every time and the call that made it so. To see how well it works:
@@ -419,7 +431,10 @@ it is kept.
   filled it alone; the others look as if they read nothing and are kept after the data changes. Use a key of the
   module's own (a local table), so another import of the module has its own value. A cache one window keeps for
   itself may key on `ui.MemoFrame()`, not `ui.GetFrameCount()` (which makes the window frame-stamped: never kept
-  while others draw). Caches of settings or options key on `ui.StateRevision()`.
+  while others draw). Caches of settings or options key on `ui.StateRevision()`. For settings shared across
+  scripts, `local revision, owner = ui.StateRevision(true)` also gives the current settings owner. Modern's
+  `lib/theme.lua` keeps a cache in each folder and reads directly when a covered window runs as another owner.
+  `lib/hud.lua` shares frame dimensions across the screen but keeps each owner's layout at its own HUD scale.
 - Whether another window is up: `ui.WindowUp(name or id)`, not a frame number it stamps as it draws (a kept window
   is still up and stamps nothing).
 - Lua state other windows read (a shared layout, a selection) that changes without an `hs` action: call
@@ -584,7 +599,13 @@ The saved layout renders in both packs. The editor is in Modern. Use `--ui-demo 
 
 In Modern, open **Unit Frame Manager** from **EQ → UI Managers** or a managed frame's right-click menu. Select a frame or click a bar in the preview to open its settings. Use **Arrange** to drag frames or set anchors and offsets. **Presets & Copy** can stage a preset for all eligible frames or the selected frame, and copy selected settings between frames. **Show saved layout** compares your edits with the current HUD. Use **Apply draft** to save or **Discard draft** to restore the saved settings. The draft is kept in memory only: changes not applied are lost when the manager is closed (it opens on a fresh draft of the saved layout), and a change of character starts a fresh draft from that character's frames.
 
-An add-on frame can provide an **Add-on Settings** view. Its controls and save actions belong to the add-on. Returning to **Design**, **Arrange**, or **Presets & Copy** restores the current layout draft.
+When a managed HUD frame would extend past the screen, Modern keeps it on screen without changing its saved position.
+Dragging it back starts at the visible edge. The frame keeps its anchor and the offset on any axis you leave alone,
+even with grid snapping on. This applies to built-in frames and add-ons using the Modern HUD.
+
+An add-on frame can provide controls inside **Design** or in a dedicated **Add-on Settings** view. Inline controls
+appear under the component and tab selectors, with the selected frame in the preview. The layout draft remains
+available in **Design**, **Arrange**, and **Presets & Copy**. The add-on owns its controls and when they save.
 
 **Hailstone Default** restores the built-in appearance. Arrange offsets are saved separately from presets. The stock Player retains its level, class, XP, AA, and attached cast row. The stock Target retains its con, HP, Target of Target, available aggro, and effects. Under **Target → Aggro → Text slots**, **Top other threat** controls whether the customized Target shows that name when the server supplies it.
 
