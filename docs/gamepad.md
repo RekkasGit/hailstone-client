@@ -217,7 +217,8 @@ ls rs up down left right touchpad`. Axis names are `lx ly rx ry lt rt` (-1..1 af
 | `hs.gamepad.setting(name)` / `set_setting(name, value)` | the `gamepad.*` numbers above, by name (note 2) |
 | `hs.gamepad.rumble(low, high, ms)` | bool (note 3) |
 | `hs.gamepad.request_focus(window)` | puts the pad in menu mode with ImGui's focus on that Lua window (note 4) |
-| `hs.gamepad.drop_cursor()` | bool: drops the cursor item on the ground (note 5) |
+| `hs.gamepad.drop_cursor()` | True for a prompt or a sent request (note 5) |
+| `hs.UI.gamepad.RequestDropCursor()` | UI API 1.27. Returns `empty`, `refused`, `confirm` or `sent` (note 5) |
 | `hs.gamepad.takes_b()` | a UI window will close itself on B this frame (game mode) (note 6) |
 
 Notes:
@@ -231,7 +232,9 @@ Notes:
    `gamepad.rumble = 0`, or for a NaN or infinite strength.
 4. Named by its `ui.Begin` title; focus moves from the next frame once the window exists. As with `set_mode`, a
    plugin needs `commands` (docs/plugins.md "What plugin windows may do"), else its window does not take the focus.
-5. As a click on the world with it (`request_drop_cursor`, with the game's confirmation); false when nothing is held.
+5. As for a world click, an empty cursor or a refused drop (such as a Keep item) returns false from
+   `DropCursor`. A confirmation can still be cancelled. A sent request awaits the server. An outer
+   permission check can return nil before either call runs.
 6. The client's B then leaves the target alone, as Escape closes only the top window.
 
 Glyphs:
@@ -250,6 +253,10 @@ Navigation calls the gamepad windows use: `ui.IsItemFocused()`,
 `ui.SetWindowFocus(name)`, `ui.IsWindowAppearing()`, `ui.GetIO().nav_active` and `ui.GetIO().nav_visible`.
 
 ## 6. The gamepad UI pack (`ui/gamepad`)
+
+The **More** menu scrolls to reveal the focused row. Use the D-pad and A to reach a plugin entry even
+when the menu is taller than the display. Activation uses its current registration token, so a removed
+entry cannot hand the press to another plugin.
 
 `ui.ini`: `name=Gamepad`, `input=gamepad,mouse`, `game_art=icons` (only the item, spell and gem icon sheets). It is
 built for 10-foot viewing: a base font of at least 20 px at 1080p, targets of at least 48 px, every action reachable

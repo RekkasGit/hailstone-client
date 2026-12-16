@@ -665,6 +665,10 @@ public:
         }
         return &list_;
     }
+    RowIdentity list_identity(UiHost& host, const ListData&, std::size_t row) const override {
+        if (!host.conn || row >= host.conn->auras().size()) return {};
+        return {host.conn->auras()[row].spawn_id};
+    }
     bool list_click(UiHost& host, std::string_view id, int row, bool right, int) override {
         if (id != "AuraList" || !host.conn) return false;
         const auto& a = host.conn->auras();
@@ -887,6 +891,9 @@ public:
             ids_.push_back(l.spawn_id);
         }
         return &list_;
+    }
+    RowIdentity list_identity(UiHost&, const ListData&, std::size_t row) const override {
+        return {static_cast<std::uint32_t>(ids_[row]), revision_};
     }
     bool list_click(UiHost& host, std::string_view id, int row, bool, int) override {
         if (id != "TRW_TrackingList" || row < 0 || row >= static_cast<int>(ids_.size())) return false;

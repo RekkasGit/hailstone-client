@@ -427,7 +427,9 @@ it is kept.
   something actually moves.
 - A value several windows share within a frame (a list read once for all of them) goes through
   `ui.FrameShared(key, build)` (Modern: `lib/frame_shared.lua`): the reads `build` made are carried with the value
-  to every window given it. A cache filled by hand keyed on `ui.MemoFrame()` records the reads for the window that
+  to every window given it. The first successful build wins. Each new UI frame drops the previous results,
+  recycling entries for one frame and then dropping unused keys, including numbers and strings. Source reload
+  clears the cache. A cache filled by hand keyed on `ui.MemoFrame()` records the reads for the window that
   filled it alone; the others look as if they read nothing and are kept after the data changes. Use a key of the
   module's own (a local table), so another import of the module has its own value. A cache one window keeps for
   itself may key on `ui.MemoFrame()`, not `ui.GetFrameCount()` (which makes the window frame-stamped: never kept
@@ -439,6 +441,10 @@ it is kept.
   is still up and stamps nothing).
 - Lua state other windows read (a shared layout, a selection) that changes without an `hs` action: call
   `ui.Invalidate()` after changing it.
+- A hook normally wakes the registering folder's windows. A `before` or `after` observer that only inspects
+  data can register with `{passive=true}` to let the folder sleep. If it publishes shared Lua state, it must
+  call `ui.Invalidate()`. The host still records the reads and actions made during the callback. A protected
+  native getter alone leaves its caller's other windows eligible for replay.
 - Input: ask about a mouse button or a key only where it matters (a hovered frame, a drag or a resize in progress, an
   open menu or dialog). A window whose draw reads the right button draws again whenever the player turns the camera;
   one that reads the keys, on every key the game takes. `lib/hud.lua` checks `ui.IsWindowHovered` before
@@ -448,16 +454,22 @@ it is kept.
 
 **In C++ (an `hs` read or the view behind it):**
 
-- A new read gets a class in `hs_read_classes` (`app/lua_ui.cpp`), or it stays Volatile. Game state is `kGame` with
+- Every registered method needs a paint class. Add separately registered reads and actions to
+  `hs_read_classes` (`app/lua_ui.cpp`). Local functions in `register_functions` default to Effect unless
+  included in its list of reads. Registration checks the whole catalog. Game state is `kGame` with
   the areas it reads: `kAreaChat` for the chat alone, `kAreaOther` for state no hit point update changes (windows,
   inventory, money, options), none for the default (other, vitals, spawn hit points). Positions add `kMotion` (the player's or its target's); a read that shows other spawns' positions (a map, a list of spawns with distances) adds `kSpawnMotion` too.
 - An answer that moves with the clock some of the time says so as it is read: `paint::note(paint::kVolatile, "what")`
   while it moves every frame (a cooldown's sweep, a fade), or `paint::note_redraw_in(delay)` when it next changes at a
   known time (a countdown's next second, a blink's next toggle).
+  Exact group readings wake for the next permitted poll or the current reading's expiry, whichever is earlier.
+  A passive reader waits for expiry alone. Stock servers without the extension require neither timer.
 - A read that takes a one-time request (a menu asked for, an editor to open) notes `paint::kEffect` when it takes one.
 - Client state a window reads that changes without a packet, a command or an `hs` action bumps a revision
   (`core::ui_revision::bump`: `Source::Ui`, or the game area it belongs to). A command bumps Ui itself
   (`plugin::Hooks::command`); so do the key commands but movement.
+  Keep and Sell mark changes notify readers where the client applies the marks. The air window's visibility
+  signals a change on both edges, including the first local tick below full air while the window is hidden.
 
 **In a packet handler:** every packet bumps every game area unless the receive loop in `GameConnection` lists it
 with the areas its handler changes. Add one there only when it is frequent, and only after checking what its
@@ -468,7 +480,8 @@ handler changes.
 - `/debug_hudstats` with the window open: it should not be in "drawn every refresh" unless it animates, and
   "per paint" should show it kept.
 - The shipped-pack test (`tests/hud_window_replay_test.cpp`, "the shipped packs' kept windows match a live draw")
-  draws both packs live and kept and compares every kept window's vertices with a live draw of the same state, prints
+  requires a visible kept hotbar in Modern and a kept player panel in Gamepad. It compares every kept window's
+  vertices and indices with a live draw of the same state, prints
   the windows drawn every time and why, and what each game area, the keys and each mouse button draw again. A window
   of a new kind (shown only in some state) can be opened there with `api.show`. It also checks that every Modern chat
   slot reads the chat, not only the one that filled the shared list.
@@ -1203,7 +1216,10 @@ Also:
 
 - Windows are models keyed by XML screen name (`app/lua_ui_windows.h`).
 - `hs.ReplaceWindow(name)` answers whether the game shows a window and where; `hs.WindowShown(name)` only the first (still counting as replaced). Use the latter for checks; a window the script draws calls `hs.ReplaceWindow`, which places it.
-- A list (`hs.ListInfo`, `hs.ListRow`, `hs.WindowList`) is built once a frame per window and list, kept until an `hs` call that can change it.
+- A list (`hs.ListInfo`, `hs.ListRow`, `hs.ListRange`, `hs.WindowList`) is built once a frame per window and list, kept until an `hs` call that can change it.
+- When a row acts on a specific object, implement `StockWindow::list_identity` with the same row mapping as the
+  click handler. `hs.ListActivate` checks this identity again, along with the visible texts. An aura can be
+  replaced under the same name. A barter line can keep the same displayed price while its compensation changes.
 - Each child answers by its ScreenID with what the game's window class sets on it; a click runs the client action the game's handler does.
 
 The models are split over the files below. `hs.CursorAttachment` (`cursor.lua`) is in `lua_ui.cpp`.
@@ -1216,6 +1232,12 @@ One entry per file: the windows it models and what is not obvious from the [func
 
 Labels and gauges by EQType (`hs.Label`, `hs.Gauge`): the combat timer (label 137 "mm:ss", gauge 29 for the last 30 s, initialized by OP_PlayerProfile and updated by OP_RestState); title (74), ATK (23), combat regeneration (212..214); target of target (135); group and extended target mana and endurance (139..148, 171..210); pet buffs (86..115); blocked buffs (550..579, 650..679); aggro names and percents (302..333).
 
+- `hs.UI.session.TargetIdentity()` gives `token, meterMatches, context, incarnation` or nil without an in-zone
+  actor. Compare the opaque strings directly. Reset a target's visual history when its token changes, including
+  when the target is reselected or replaced under the same name or numeric ID. Both packs show the current
+  target's aggro only when `meterMatches` is true. This requires aggro access and a player percentage for that
+  actor, including a server-supplied zero. The server sends changed percentages only, so a lock on the same
+  actor keeps the reading across target changes. These values are for display and confer no action authority.
 - A second argument `true` to `hs.Label` (1, 28) or `hs.Gauge` (1, 6, 27) adds the name plate's invisibility marks to the name: Hailstone's, the original's captions are plain.
 - `hs.Gauge` and `hs.ChildGauge` return a special value's fill tint as CGaugeWnd::Draw gives it (`gauge_fill`: -2 full in dark red, -110..-10 purple, -2000..-1000 pink); the group frames use it for a member out of zone.
 - `hs.BuffSlot`'s fifth answer is the fade under 19 s (`game::buff_fade`, CBuffWindow::OnProcessFrame).

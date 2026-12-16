@@ -328,6 +328,13 @@ public:
     virtual const ListData* list(UiHost&, std::string_view id) { (void)id; return nullptr; }
     // Allow long lists to format only the rows a caller actually reads, including through bulk reads.
     virtual const ListRow& list_row(UiHost&, const ListData& data, std::size_t index) { return data.rows[index]; }
+    // Extra identity for a list whose displayed texts cannot distinguish the subject of an action.
+    // Used only by ListRange and ListActivate. Any serial is borrowed for this lookup.
+    struct RowIdentity {
+        std::uint64_t id = 0, generation = 0;
+        std::string_view serial{};
+    };
+    virtual RowIdentity list_identity(UiHost&, const ListData&, std::size_t) const { return {}; }
     virtual bool list_click(UiHost&, std::string_view id, int row, bool right, int column) {
         (void)id, (void)row, (void)right, (void)column;
         return false;

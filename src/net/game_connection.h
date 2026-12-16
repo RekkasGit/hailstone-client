@@ -781,6 +781,7 @@ public:
     // Also sets the player's own spawn's HP percent again (SetSpawnHP's, from own_hp()) when the items' HP changed.
     void set_own_hp_items(std::int64_t cur, std::int64_t max);
     std::uint32_t target() const { return world_.target_id; }
+    std::uint64_t target_revision() const { return target_revision_; }
     // The distance to the target as the client's range checks measure it (distance_to: CDisplay::PlayerDistance from
     // the player's own position), nullopt with no target or before the player's spawn exists.
     std::optional<float> target_distance() const;
@@ -1324,6 +1325,7 @@ public:
         std::array<std::uint16_t, kAggroTypes> pct{};
         std::array<bool, kAggroTypes> received{}; // a default zero is not a server-supplied reading
         bool window_open = false; // AggroMeterWnd (shown once the server sends the meter)
+        std::uint32_t meter_id() const { return lock_id ? lock_id : target_id; }
     };
     const Aggro& aggro() const { return aggro_; }
     void set_aggro_window_open(bool open) { aggro_.window_open = open; }
@@ -2459,6 +2461,8 @@ public:
     // The exact readings from the optional server encounter expire between refreshes.
     const GroupVital* group_vital(std::uint32_t spawn_id) const;
     void request_group_vitals();
+    // How long a view can keep an exact reading or sleep before polling again. None on a stock server.
+    std::optional<std::chrono::milliseconds> group_vital_refresh(bool poll, bool exact) const;
     // Hailstone's support for several pets: the server's list of the player's pets, from its extension (NMS:
     // OP_PetList). The focused pet stays when it is still listed, else the first one becomes it.
     void set_pet_list(std::vector<game::PetInfo> list);
@@ -2559,10 +2563,12 @@ public:
     void combine_world_container();
     // CEverQuest::LMouseUp on the ground with an item on the cursor
     // (game/cursor_drop.h): a NoGround item says 7697; NoSafeDrop 1 drops at
-    // once (announced, 9058), -1 says 12320, anything else returns true: the
+    // once (announced, 9058), -1 says 12320, anything else asks for confirmation. The
     // UI asks "ARE YOU SURE you wish to drop your %1 on the ground?" (9057,
     // drop_confirm_text()) and a yes calls drop_cursor_on_ground().
-    bool request_drop_cursor();
+    enum class CursorDrop { Empty, Refused, Confirm, Sent };
+    CursorDrop request_cursor_drop();
+    bool request_drop_cursor() { return request_cursor_drop() == CursorDrop::Confirm; }
     std::string drop_confirm_text() const;
     // CEverQuest::DropHeldItemOnGround(announce): the cursor item leaves and
     // an empty OP_GroundSpawn (0x6fca) goes out; announced says 9058.
@@ -4209,6 +4215,7 @@ private:
     std::uint32_t announced_boat_ = 0;
     std::string vehicle_transfer_name_;
     bool vehicle_transfer_pending_ = false;
+    std::uint64_t target_revision_ = 0; // a different selection even after A -> B -> A between HUD draws
     std::int32_t group_member_targeted_ = -1; // PlayerClient +0x1214 GroupMemberTargeted
     bool book_was_sitting_ = false; // CSpellBookWnd +0x248
     game::SpellLoadouts spell_loadouts_;
