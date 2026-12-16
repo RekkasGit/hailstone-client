@@ -79,6 +79,56 @@ local function clamp(pos, extent, screen)
   return math.max(0, math.min(math.floor(pos + 0.5), math.floor(screen - extent)))
 end
 
+-- If anchors and individual gaps leave a sliver of overlap, try entire columns together.
+-- Keep chat above group and the map above auras in the left pair, with the player and
+-- buffs side by side above the bars on the right. No extra work when a previous pass fits.
+local function fitColumns(W, H, visible)
+  local area = 0
+  for _, p in ipairs(visible) do
+    area = area + p.w * p.h
+    if p.w > W or p.h > H or area > W * H then return false end
+  end
+  local frames = {}
+  for _, p in ipairs(visible) do
+    frames[p.rect.key] = p
+    p.x = nil
+  end
+  -- Build upwards from y. The next column starts on the far side of this frame.
+  local function above(key, x, y, right)
+    local p = frames[key]
+    if not p then return x, y end
+    p.x, p.y = right and x - p.w or x, y - p.h
+    return right and p.x or x + p.w, p.y
+  end
+
+  local menuX, menuY = above("EQMainWnd", 0, H)
+  local _, compassY = above("CompassWindow", menuX, H)
+  local groupX, groupY = above("GroupWindow", 0, menuY)
+  local chatX, chatY = above("Chat1", 0, groupY)
+  above("PotionBeltWnd", 0, chatY)
+  local _, auraY = above("AuraWindow", groupX, compassY)
+  local y = H
+  for _, key in ipairs(HOTBARS) do _, y = above(key, W, y, true) end
+  local _, mapY = above("Minimap", groupX, math.min(auraY, y))
+  local extendedX = above("ExtendedTargetWnd", chatX, mapY)
+
+  _, y = above("CastSpellWnd", W, y, true)
+  local buffX, buffY = above("BuffWindow", W, y, true)
+  local _, playerY = above("PlayerWindow", buffX, y, true)
+  local _, songY = above("ShortDurationBuffWindow", extendedX, playerY)
+  above("TargetWindow", extendedX, songY)
+  local _, breathY = above("BreathWindow", W, buffY, true)
+  above("PetInfoWindow", W, breathY, true)
+
+  for i, p in ipairs(visible) do
+    if not p.x or p.x < 0 or p.y < 0 or p.x + p.w > W or p.y + p.h > H then return false end
+    for j = 1, i - 1 do
+      if overlap(p, visible[j]) > 0 then return false end
+    end
+  end
+  return true
+end
+
 -- Only on a collision, give up hidden reserves and gaps. Try the closest corners of free rectangles
 -- first, long frames first. Then try tighter fits (large frames first, then wide frames first).
 -- This is a bounded search on geometry changes, never a search per pixel or per paint.
@@ -107,6 +157,13 @@ local function compact(W, H, s, placed, frames)
       if r.key == "Chat1" and f.fit then chat = p end
       visible[#visible + 1] = p
     end
+  end
+
+  local function apply()
+    for _, p in ipairs(visible) do
+      p.rect.x, p.rect.y = p.x, p.y
+    end
+    if chat then chat.rect.w, chat.rect.h = chat.w, chat.h end
   end
 
   local function pack(order, fit)
@@ -152,10 +209,7 @@ local function compact(W, H, s, placed, frames)
       if i < #visible then free = occupy(free, p) end
     end
     cost = sum
-    for _, p in ipairs(visible) do
-      p.rect.x, p.rect.y = p.x, p.y
-    end
-    if chat then chat.rect.w, chat.rect.h = chat.w, chat.h end
+    apply()
   end
 
   local function tryOrders()
@@ -171,6 +225,7 @@ local function compact(W, H, s, placed, frames)
     tryOrders()
     -- Filling the short side first can split the space needed by a smaller frame.
     if cost > 0 then pack("area", "nearest") end
+    if cost > 0 and fitColumns(W, H, visible) then apply() end
   end
 end
 

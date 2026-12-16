@@ -440,7 +440,7 @@ local function check(name, scene, W, H, s, rounded)
   -- by area. An oversize frame or more than one screen of windows cannot fit at this scale.
   local mustFit = (name ~= "busy" and W >= 1000 * s and H >= 600 * s) or (W >= 1280 * s and H >= 720 * s)
     or (W == 1280 and H == 800 and s == 1.25) or (W == 1600 and H == 900 and s == 1.5)
-    or (W == 1080 and H == 1920 and s == 1.75)
+    or (W == 1080 and H == 1920 and s == 1.75) or (W == 1024 * s and H == 576 * s)
   -- Count every pair even when windows cannot fit. The number of pairs grows quadratically with
   -- the number of screenfuls of HUD, so allow for that excess only when the area exceeds the screen.
   local fill = area / (W * H)
@@ -469,7 +469,9 @@ end
 check("busy", SCENES.busy, 1280, 800, 1.25, true)
 check("busy", SCENES.busy, 1600, 900, 1.5, true)
 check("busy", SCENES.busy, 1080, 1920, 1.75, true)
-if clear < 263 then fails[#fails + 1] = clear .. " layouts have no overlap, expected at least 263" end
+check("busy", SCENES.busy, 1280, 720, 1.25, true)
+check("busy", SCENES.busy, 2560, 1440, 2.5, true)
+if clear < 265 then fails[#fails + 1] = clear .. " layouts have no overlap, expected at least 265" end
 return fails, solves
 )lua";
     rc = luaL_loadstring(L, check);
