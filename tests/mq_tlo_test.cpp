@@ -1564,10 +1564,10 @@ TEST_CASE("TLO: Me's Invulnerable, Mount, favour, tribute, spell bonuses, PetBuf
     tribute.points = 1500;
     tribute.career = 9000;
     CHECK(f.p("${Me.CurrentFavor} ${Me.CareerFavor} ${Me.TributeActive}") == "1500 9000 FALSE");
-    // Off: no active cost; the timer is the full period the server sent (ten minutes, 100 ticks).
+    // Off: no benefits chosen, no cost; the timer is the full period the server sent (ten minutes, 100 ticks).
     tribute.timer_ms = 600000;
     tribute.timer_at = net::GameConnection::now_ms();
-    CHECK(f.p("${Me.ActiveFavorCost}") == "NULL");
+    CHECK(f.p("${Me.ActiveFavorCost}") == "0");
     CHECK(f.p("${Me.TributeTimer} ${Me.TributeTimer.TotalSeconds}") == "100 600");
     // A chosen benefit's tier gives the active cost.
     net::TributeAbility clarity;
@@ -1577,6 +1577,8 @@ TEST_CASE("TLO: Me's Invulnerable, Mount, favour, tribute, spell bonuses, PetBuf
     tribute.abilities[23] = clarity;
     tribute.settings.tributes[0] = 23;
     tribute.settings.tiers[0] = 1;
+    // The cost shows while off too (a deliberate difference: MQ gives NULL then).
+    CHECK(f.p("${Me.ActiveFavorCost}") == "75");
     tribute.settings.active = true;
     CHECK(f.p("${Me.TributeActive}") == "TRUE");
     CHECK(f.p("${Me.ActiveFavorCost}") == "75");

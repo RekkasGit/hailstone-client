@@ -2522,10 +2522,10 @@ void register_e3_members2() {
         const std::int64_t ticks = c.tribute().time_left(GameConnection::now_ms()) / 6000;
         return V::object(g.ticks, ticks * 6000);
     });
-    // MQ's ActiveFavorCost: the chosen benefits' cost (GetActiveFavorCost, the benefit window's Active Cost), NULL
-    // while tribute is off.
-    me_member("ActiveFavorCost", [](const Context&, const GameConnection& c, std::string_view) -> V {
-        if (!c.tribute().settings.active) return V::nil();
+    // MQ's ActiveFavorCost: the chosen benefits' cost (GetActiveFavorCost, the benefit window's Active Cost). A
+    // deliberate difference: MQ gives NULL while tribute is off; Hailstone gives the cost then too, as the benefit
+    // window shows it, so a script can show what turning tribute on would cost.
+    me_member("ActiveFavorCost", [](const Context&, const GameConnection& c, std::string_view) {
         return V::integer(c.tribute().active_cost());
     });
     me_member("SpellShieldBonus", [](const Context&, const GameConnection& c, std::string_view) { return V::integer(c.spell_shield_bonus()); });
