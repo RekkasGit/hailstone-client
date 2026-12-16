@@ -973,7 +973,11 @@ TEST_CASE("Kept windows: a second draw function cannot replay its predecessor") 
 }
 
 TEST_CASE("Kept windows: air and item marks wake hidden readers without input") {
-    test::Rig rig;
+    // The Keep and Sell marks are saved; a scratch folder keeps one run's marks out of the next.
+    test::ScratchDir files("hud_window_replay_marks");
+    auto options = test::quick_options();
+    options.servers_dir = files.path() / "servers";
+    test::Rig rig(test::MockConfig::standard(), std::move(options));
     REQUIRE(rig.to_zone());
     app::UiHost host;
     host.conn = &rig.conn;
