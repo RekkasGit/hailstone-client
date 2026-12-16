@@ -828,10 +828,10 @@ The lists below name only what is still missing (checked against the registered 
     the packs' health, good and bad colours. Con Labels for the target.
   - [x] A minimum text size: the UI and plate fonts, the Lua bridge's font calls and `ui.DrawText`.
   - [x] Screen Effects: the lightning flash, OP_CameraEffect's shake, the drunken field-of-view warp.
-  - [ ] The map's labels under the minimum text size (`app/lua_ui_map.cpp` draws them at a zoom-scaled size).
+  - [x] Apply minimum text size to map labels and their on-screen measurements.
   - [ ] Chat channel colours: they are the player's user colours (Options > Colors); a colour-blind-safe preset for
     them, and the target ring's con colours (its own colour pickers).
-  - [ ] Con Labels on the name plates and the extended target rows, not only the target windows.
+  - [x] Con Labels on nameplates and extended target rows in both packs.
   - [ ] The drunkenness first-person switch and the knockout overhead view under Screen Effects (left as the game has
     them: camera changes, not flashes).
   - [ ] Seen with a colour-blind player, and in a live session (checked with unit tests and login-screen screenshots
