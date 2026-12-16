@@ -777,8 +777,12 @@ ui.window("HUD Menu Button", function()
     local hov = ui.IsItemHovered()
     T.panel(x0, y0, x1, y1, hov and 1 or 0.75, T.px(26))
     T.font(18)
-    local gw = T.glyph(pad, "start", x0 + T.px(14) + T.px(30), (y0 + y1) / 2, T.px(30))
-    T.textIn(x0 + T.px(14) + T.px(30) + gw / 2 + T.px(10), y0, x1 - T.px(10), y1, "Menu", C.text, 0)
+    if pad.binding("start") == "menu" then
+      local gw = T.glyph(pad, "start", x0 + T.px(14) + T.px(30), (y0 + y1) / 2, T.px(30))
+      T.textIn(x0 + T.px(14) + T.px(30) + gw / 2 + T.px(10), y0, x1 - T.px(10), y1, "Menu", C.text, 0)
+    else
+      T.textIn(x0, y0, x1, y1, "Menu", C.text, 0.5)
+    end
     T.unfont()
     if clicked then GPSTATE.menuOpen = true end
   end)

@@ -30,7 +30,8 @@ The pad is in one of three modes (`hs.gamepad.mode()`).
 **menu**: a gamepad window has the focus. The pad drives ImGui navigation (D-pad or left stick moves, A activates,
 B goes back or closes, LB / RB switch tabs); the game gets nothing.
 
-- Start (the main menu), or any gamepad window that asks for the focus, enters it; closing the last one leaves it.
+- The Main menu action (Start by default) or any gamepad window that asks for focus enters it. Closing the last
+  window leaves it.
 - A mouse click elsewhere takes ImGui's focus but not the pad: the pad's next button gives the newest window its
   focus back.
 - Windows asking in the same frame all count, the last on top; when the top one closes (a Tip over the merchant),
@@ -207,6 +208,7 @@ ls rs up down left right touchpad`. Axis names are `lx ly rx ry lt rt` (-1..1 af
 | `hs.gamepad.connected()` | bool, plus the pad's name |
 | `hs.gamepad.type()` | `"xbox"`, `"playstation"`, `"nintendo"` or `"generic"` |
 | `hs.gamepad.down(b)` / `pressed(b)` / `released(b)` | bool: held / went down this frame / went up this frame |
+| `hs.gamepad.pressed("menu")` / `pressed("chat")` | the resolved Main menu or Chat keyboard action fired in game mode this frame, after bindings and chords |
 | `hs.gamepad.axis(a)` | number |
 | `hs.gamepad.mode()` / `set_mode(m)` | `"game"`, `"menu"` or `"cursor"` |
 | `hs.gamepad.cross_set()` | 0 none, 1 LT, 2 RT, 3 LT+RT: the set being held |
@@ -328,7 +330,9 @@ for the roles the server confirmed.
 
 ### Main menu
 
-Start opens `mainmenu.lua`, a tiled menu. Each tile opens the gamepad window, or the C++ window in cursor mode where
+The Main menu binding opens `mainmenu.lua` (by default on releasing Start). B closes the menu. Start can also
+close it while assigned to Main menu. Back + Start opens the keyboard only while bound to Chat keyboard.
+Each tile opens the gamepad window, or the C++ window in cursor mode where
 there is none:
 
 - Inventory, Find Items (the Advanced Inventory), Spells, Buffs, Abilities, AA, Skills, Map, Group, Targets, Pet,
@@ -632,6 +636,10 @@ help.lua, journal.lua, navigation.lua, trophy.lua.
 - **The tribute trophies**: LB / RB Personal / Guild, X / Y upgrade / downgrade, Opted in for the guild's trophies.
 
 ### Display, layout
+
+The **Modern and native UI scale** setting applies after restart. Gamepad windows fit their controls and text to
+the display. Inventory reduces its slot sizes on narrow displays to keep the equipment, bags and focus ring clear
+of the item details.
 
 system.lua: Video Modes, Load Skin and Copy Layout, over the stock windows' children through `lib/model.lua` (a combo
 box's choices as a list A picks from).

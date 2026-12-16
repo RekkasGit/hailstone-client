@@ -19,6 +19,8 @@
 - On servers with multiple pets, a replacement pet starts with its own target and receives saved commands when it arrives.
 - Modern unit frames held at a screen edge now move from that edge as soon as you drag them back.
 - Modern add-on unit frames can use the same movement, locking and design tools as built-in frames.
+- Modern keeps character selection, creation and inventory actions on screen at larger UI scales. On narrow screens, Advanced Inventory puts filters in a popup and Gamepad keeps bag slots clear of item details.
+- A controller can browse asset folders on first launch. Gamepad respects Main menu and Chat keyboard bindings and explains which windows the UI scale setting affects.
 
 ## 0.7.7-beta (2026-12-13)
 - Fixed: all spell gems could stay locked until the next zone when the server never answered a cast (EQEmu drops a cast without a word when the gem holds another spell on the server). The gems now unlock once the cast time and the spell's recovery (at least 1.5 seconds) have passed, and the log says which cast went unanswered. Options > Gameplay "Unlock Gems the Server Never Answers" (Gamepad: Options > Game) switches it off for the original's wait.

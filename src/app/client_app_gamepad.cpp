@@ -31,6 +31,7 @@ void ClientApp::update_gamepad(float dt) {
     pad_events_.clear();
     if (!gamepad_) return;
     Gamepad& gp = *gamepad_;
+    gp.begin_frame();
     const platform::GamepadState& pad = window_.input().pad;
     const game::GamepadSettings& s = gp.settings();
     window_.set_gamepad_tuning(s.deadzone, s.trigger_threshold);
@@ -146,7 +147,7 @@ void ClientApp::pad_action(const game::PadEvent& e) {
             actions_ui_->hot_button(*conn_, stats_ui_ ? stats_ui_->character() : nullptr, ability_view(), a.bar - 1,
                                     a.button - 1);
         break;
-    case K::Menu: gamepad_->set_mode(PadMode::Menu); break;
+    case K::Menu: gamepad_->open_menu(); break;
     case K::Cursor: gamepad_->set_mode(PadMode::Cursor); break;
     case K::CameraToggle:
         // First person, or the camera behind the player at its last distance (the mouse wheel's camera_distance_).
@@ -176,6 +177,7 @@ void ClientApp::pad_action(const game::PadEvent& e) {
     }
     case K::Chat:
         if (int slot = toggle_chat_slot()) {
+            gamepad_->open_chat();
             pad_events_.push_back({slot, true});
             pad_events_.push_back({slot, false});
         }
