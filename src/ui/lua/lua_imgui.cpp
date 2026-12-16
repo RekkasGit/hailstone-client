@@ -1176,11 +1176,12 @@ int TableNextRow(lua_State *) {
 }
 int TableNextColumn(lua_State *L) { return Ret(L, GImGui->CurrentTable && ImGui::TableNextColumn()); }
 // visible = TableSetColumnIndex(column)   -- 0-based, as MQ's ImGui.TableSetColumnIndex: moves to that cell of the
-// current row. A column out of range, or no current table, is false (ImGui asserts on the first).
+// current row. The draw channels are not ready until the first row starts.
 int TableSetColumnIndex(lua_State *L) {
 	const lua_Integer column = luaL_checkinteger(L, 1);
 	ImGuiTable *table = GImGui->CurrentTable;
-	return Ret(L, table && column >= 0 && column < table->ColumnsCount && ImGui::TableSetColumnIndex(static_cast<int>(column)));
+	return Ret(L, table && table->IsInsideRow && column >= 0 && column < table->ColumnsCount &&
+	              ImGui::TableSetColumnIndex(static_cast<int>(column)));
 }
 // BeginDisabled(disabled) / EndDisabled(): greys out and blocks the items between; ends without a begin this frame
 // are ignored (ImGui asserts on them).

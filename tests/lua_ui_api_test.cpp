@@ -1217,6 +1217,7 @@ TEST_CASE("Lua UI: table calls outside a table, or set up after the first row, a
                                     "    ui.TableSetupColumn('A')\n"
                                     "    ui.TableSetupColumn('B')\n"
                                     "    ui.TableSetupScrollFreeze(-5, 100000)\n"
+                                    "    beforeRow = ui.TableSetColumnIndex(1)\n"
                                     "    inside = ui.TableHeadersRowClicked()\n"
                                     "    ui.TableSetupColumn('late')\n"
                                     "    ui.TableSetupScrollFreeze(1, 1)\n"
@@ -1251,13 +1252,16 @@ TEST_CASE("Lua UI: table calls outside a table, or set up after the first row, a
         CHECK(lua_tointeger(L, -1) == -1);
         lua_getglobal(L, "inside");
         CHECK(lua_tointeger(L, -1) == -1);
+        lua_getglobal(L, "beforeRow");
+        CHECK(lua_isboolean(L, -1));
+        CHECK_FALSE(lua_toboolean(L, -1));
         lua_getglobal(L, "picked");
         CHECK(lua_toboolean(L, -1));
         lua_getglobal(L, "past");
         CHECK_FALSE(lua_toboolean(L, -1));
         lua_getglobal(L, "nocolumn");
         CHECK_FALSE(lua_toboolean(L, -1));
-        lua_pop(L, 6);
+        lua_pop(L, 7);
         CHECK_FALSE(ImGui::FindWindowByName("UI errors"));
     }
     ImGui::DestroyContext(ctx);
