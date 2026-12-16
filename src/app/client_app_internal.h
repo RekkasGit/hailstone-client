@@ -1804,7 +1804,7 @@ private:
     // display.msaa (samples, read at start-up), display.tonemap (auto | none | agx | aces; auto is AgX with the modern
     // lighting and none with the classic), display.exposure (EV), display.shadows (the shadow map's size per cascade,
     // 0 off; the modern lighting only), display.ao (screen-space ambient occlusion, the modern lighting only),
-    // display.ao_half (that AO worked out at half size), display.distance_blur,
+    // display.ao_half (that AO worked out at half size; on by default), display.distance_blur,
     // display.depth_prepass (the zone's depth pre-pass, the modern lighting only; switched from the next frame),
     // display.shadow_keep (the far sun cascades kept between frames: render/shadows.h ShadowCascadeCache),
     // display.bloom (0 off .. 1), display.brightness / contrast / gamma (the grade after the
@@ -1836,7 +1836,7 @@ private:
         scene.light_shadow_size =
             static_cast<std::uint32_t>(std::clamp(config_.get_int("display.light_shadow_size", 512), 128, 1024));
         scene.ambient_occlusion = config_.get_bool("display.ao", true);
-        scene.ao_half = config_.get_bool("display.ao_half", false);
+        scene.ao_half = config_.get_bool("display.ao_half", true);
         scene.distance_blur = config_.get_bool("display.distance_blur", true);
         scene.depth_prepass = config_.get_bool("display.depth_prepass", false);
         scene.shadow_keep = config_.get_bool("display.shadow_keep", true);

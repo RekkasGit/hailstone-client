@@ -1065,6 +1065,7 @@ local function graphicsTab()
     setOption("view_distance", 6)
     setOption("exposure", 10)
     setOption("ao", 1)
+    if API.settings.Option("ao_half") ~= nil then setOption("ao_half", 1) end
     setOption("distance_blur", 1)
     if API.settings.Option("color_grade") ~= nil then setOption("color_grade", 1) end
     setOption("shadows", 2)

@@ -298,7 +298,8 @@ void usage() {
         "  --lighting MODE    classic (the original's vertex lighting, default), smooth (the classic, per pixel),\n"
         "                     modern (docs/graphics.md) or none (full-bright; the viewer only)\n"
         "                     The client takes --lighting, --msaa, --tonemap, --exposure, --shadows, --light-shadows,\n"
-        "                     --no-ao, --ao-half, --depth-prepass, --no-shadow-keep, --no-relief, --bloom, --render-scale,\n"
+        "                     --no-ao, --ao-half, --no-ao-half, --depth-prepass, --no-shadow-keep, --no-relief, --bloom,\n"
+        "                     --render-scale,\n"
         "                     --sharpness, --upscaler,\n"
         "                     --frame-gen and --view-distance over its saved settings for that run, unsaved (display.*; a change\n"
         "                     in the Options window takes over and is saved); their defaults are the viewer's\n"
@@ -309,7 +310,8 @@ void usage() {
         "  --shadows N        shadow map size per cascade (0 off; default 2048), with --lighting modern\n"
         "  --light-shadows N  how many lights cast shadows (0 off; default 8, at most 8), modern\n"
         "  --no-ao            no screen-space ambient occlusion (--lighting modern)\n"
-        "  --ao-half          work out the ambient occlusion at half size (--lighting modern)\n"
+        "  --ao-half          work out the ambient occlusion at half size (the default; --lighting modern)\n"
+        "  --no-ao-half       work out the ambient occlusion at full size: sharper, slower (--lighting modern)\n"
         "  --ao-mip-bias N    viewer: an AO sample 2^N pixels or more from its pixel reads the depth mips\n"
         "                     (default 7; 16 or more: none, every sample reads the full-size depth)\n"
         "  --ao-mip-levels N  viewer: the highest depth mip level an AO sample may read (default: all, 2; 0: none)\n"
@@ -558,6 +560,8 @@ Options parse_args(int argc, char** argv) {
             o.scene.ambient_occlusion = false;
         } else if (arg("--ao-half")) {
             o.scene.ao_half = true;
+        } else if (arg("--no-ao-half")) {
+            o.scene.ao_half = false;
         } else if (arg("--no-relief")) {
             o.no_relief = true;
         } else if (arg("--gpu-timing")) {

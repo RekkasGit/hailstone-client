@@ -117,6 +117,7 @@ TEST_CASE("Classic lighting releases shadow budgets and restores the player's Mo
     saved.light_shadows = 5;
     saved.shadow_size = 1024;
     saved.modern_lighting = false;
+    saved.ao_half = false; // the full-size AO: the targets below are the AO's at the scene's size
     const auto classic = render::lighting_budgets(saved);
     CHECK(classic.light_shadows == 0);
     CHECK(classic.shadow_size == 0);
@@ -129,6 +130,16 @@ TEST_CASE("Classic lighting releases shadow budgets and restores the player's Mo
     saved.ambient_occlusion = false;
     saved.bloom = 0.0f;
     CHECK(render::scene_target_use(saved) == render::SceneTargetUse{true, false, false, false});
+}
+
+TEST_CASE("Half-size AO is on by default, in the modern lighting with the AO") {
+    const render::SceneOptions defaults;
+    CHECK(defaults.ao_half);
+    CHECK(render::scene_target_use(defaults).ao_half == (defaults.modern_lighting && defaults.ambient_occlusion));
+    render::SceneOptions modern;
+    modern.modern_lighting = true;
+    modern.ambient_occlusion = true;
+    CHECK(render::scene_target_use(modern) == render::SceneTargetUse{true, true, modern.bloom > 0.0f, true});
 }
 
 TEST_CASE("Half-size AO counts as a change of targets only while the AO is in use") {

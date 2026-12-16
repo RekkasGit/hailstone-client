@@ -2237,8 +2237,10 @@ fetch misses the texture cache, so a far sample reads a smaller copy of the dept
 - An install without `ao_depth_mips.frag.spv` logs one warning and reads every sample from the full-size depth.
 - Where the AO is off or the lighting is classic the image is a 1 x 1 placeholder.
 
-**Half size** (`display.ao_half`, off by default; `shaders/ao_half.glsl`, tested in `tests/ao_half_test.cpp`): the
-AO image is `(w + 1) / 2` by `(h + 1) / 2`, a texel per 2 x 2 block of scene pixels.
+**Half size** (`display.ao_half`, on by default; `shaders/ao_half.glsl`, tested in `tests/ao_half_test.cpp`): the
+AO image is `(w + 1) / 2` by `(h + 1) / 2`, a texel per 2 x 2 block of scene pixels. Switched off (Options >
+Graphics > Half-Size Ambient Occlusion, the gamepad pack's Options > Display, or `--no-ao-half`), the AO is the
+sharper full-size one. A `display.ao_half = 0` already in hailstone.ini keeps it off.
 
 - Texel `t` stands for scene pixel `2t`, the top-left pixel of its block, which is always inside the scene.
   `ao.frag` works out that pixel's AO as at full size: the full-size depth, its normal, the mips, the pixel cap in
@@ -3140,7 +3142,7 @@ options by name are in `app/client_app_options.cpp`, the graphics ones in `displ
 - **Viewer flags** (`--zone`, `--model`): `--msaa`, `--tonemap`, `--exposure`, `--render-scale`, `--sharpness`,
   `--upscaler`, `--frame-gen`, `--screenshot-generated`.
 - **Client flags:** `--lighting` (`classic`, `smooth`, `modern`; `none` is the viewer's alone), `--msaa`, `--tonemap`,
-  `--exposure`, `--shadows`, `--light-shadows`, `--no-ao`, `--ao-half`, `--depth-prepass`, `--bloom`,
+  `--exposure`, `--shadows`, `--light-shadows`, `--no-ao`, `--ao-half`, `--no-ao-half`, `--depth-prepass`, `--bloom`,
   `--render-scale`, `--sharpness`, `--upscaler`, `--frame-gen`, `--view-distance`. Each sets its `display.*` key (`app/display_flags.h`)
   for that run only, over hailstone.ini's and the character's values, never saved (`Config::set_run_override`). A
   change in the Options window takes over and is saved as usual.
@@ -3167,7 +3169,7 @@ labels.
 | `display.spell_effects` | 0, 1 | 1 | spell particles (`/showspelleffects`) |
 | `display.dynamic_lights` | 0, 1 | 1 | spawns' own lights (`/dynamiclights`); zone load |
 | `display.ao` | 0, 1 | 1 | screen-space ambient occlusion; modern only; viewer `--no-ao` |
-| `display.ao_half` | 0, 1 | 0 | that AO worked out for one pixel of every 2 x 2 block and brought up to the scene's size by depth (Half-Size Ambient Occlusion): faster at high resolutions, a little softer; with `display.ao` on; modern only; viewer `--ao-half` |
+| `display.ao_half` | 0, 1 | 1 | that AO worked out for one pixel of every 2 x 2 block and brought up to the scene's size by depth (Half-Size Ambient Occlusion): faster at high resolutions, a little softer; 0 the sharper full-size AO; with `display.ao` on; modern only; viewer `--no-ao-half` (`--ao-half` sets it on) |
 | `display.depth_prepass` | 0, 1 | 0 | zone's opaque geometry depth-only first, then coloured with depth test equal (Depth Pre-pass); from the next frame; modern only; viewer `--depth-prepass` |
 | `display.shadow_keep` | 0, 1 | 1 | the far sun cascades kept between frames, drawn every second and fourth frame ("Culling: kept sun cascades"; Keep Far Shadows); from the next frame; viewer `--no-shadow-keep` |
 | `display.distance_blur` | 0, 1 | 1 | far distance's slight blur; modern only |

@@ -105,8 +105,9 @@ struct SceneOptions {
     bool ambient_occlusion = true;    // screen-space AO (shaders/ao.frag) in frames that give set_ao_view
     float ao_strength = 0.85f;        // how far the AO darkens the scene (0..1)
     // Half-size AO (display.ao_half; the modern lighting, with ambient_occlusion on): the AO is worked out for one
-    // pixel of every 2 x 2 block and brought up to the scene's size by depth.
-    bool ao_half = false;
+    // pixel of every 2 x 2 block and brought up to the scene's size by depth. On by default; off draws the sharper
+    // full-size AO.
+    bool ao_half = true;
     bool distance_blur = true;        // soften the far distance a little, with the AO's frames
     // Draw the opaque geometry depth-only first, then colour it with the depth test equal and no depth write
     // (render/zone_renderer.cpp draw_depth): a pixel covered by several surfaces is shaded once.
