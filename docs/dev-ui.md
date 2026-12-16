@@ -435,6 +435,8 @@ it is kept.
   scripts, `local revision, owner = ui.StateRevision(true)` also gives the current settings owner. Modern's
   `lib/theme.lua` keeps a cache in each folder and reads directly when a covered window runs as another owner.
   `lib/hud.lua` shares frame dimensions across the screen but keeps each owner's layout at its own HUD scale.
+  Gamepad shares screen and palette reads in `lib/theme.lua` and service window test settings in `lib/markets.lua`
+  this way. A closed service window need not redraw on each frame to check the same settings.
 - Whether another window is up: `ui.WindowUp(name or id)`, not a frame number it stamps as it draws (a kept window
   is still up and stamps nothing).
 - Lua state other windows read (a shared layout, a selection) that changes without an `hs` action: call
