@@ -3,11 +3,11 @@
 ## Unreleased
 - When charm breaks, the pet window no longer shows the freed NPC, its old target or its buffs.
 - In Modern, dragging or refreshing an add-on window no longer makes the rest of the HUD jump to another add-on's scale.
+- Gamepad reuses more of the HUD between frames. Closed vendor windows and hidden hotbars no longer need to redraw when health changes.
 - Modern's **Chat Window Manager** now lets you drag filters between tabs, click a filter to choose its destination, compare routes in a grid, or move several filters together. You can undo moves, search the visibility settings and manage text filters. Look for the bright blue **Chat Window Manager** link on chat right-click menus. Turn on **Full right-click menus** to bring back the older controls. It starts off.
 - The optional Gemfall plugin can now register `/gems` directly with the `commands` and `ui` permissions. Hailstone no longer reserves the name.
 - Fixed a client reverting another window's settings when it saved twice in quick succession.
 - Fixed: dragons and some other creatures, such as the necromancer's Emissary of Thule pet, held a weapon the original never shows (the pet held two). Models that the game's `moddat.ini` marks as unable to hold items now show none, and neither do werewolves (an illusion's included), as in the original.
-- Gamepad reuses more of the HUD between frames. Closed vendor windows and hidden hotbars no longer need to redraw when health changes.
 - In first person, a newly equipped item's glow can start even while armor colors or the other hand keep changing.
 - NPCs with identical outfits now share a mesh when their different held items have no attachment point or are hidden by the model's attachment rules.
 - On a server with several pets, the pet window is calmer: it stays on its pet when the server sends another pet's buffs.
