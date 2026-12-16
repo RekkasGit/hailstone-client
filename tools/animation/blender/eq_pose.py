@@ -844,6 +844,12 @@ def robe_roles(target, scene="DAM", middle=0.35):
 # - back_trail 0, flare 15, own 1.7 and middle 1.4 (the Erudite female): the same clips, back, front and legs through
 #   her skirt 60, 17 and 1,011 as built; back_trail 0 alone 13, 17, 284; with flare 10 or 15, 0 back and 217 or 239
 #   in all; with the halfling female's own and middle too, 186 (flare 10) or 173 (flare 15, kept).
+# - back_trail 0 and flare 5 (the barbarian male): his kilt the same way; over the same clips, back, front and legs
+#   through it 351, 131 and 78 as built; back_trail 0 alone 76, 162, 38; with flare 10, 15 or 20, 11, 3 or 0 in all.
+#   15 flared the kilt far too wide to the eye; at 9 the clips let 5, 3 and 6 through, at 5 (kept) 20, 26 and 17, no
+#   frame more than 6.
+# - back_trail 0 and flare 5 (the barbarian female): her kilt to match his; back, front and legs through it 0, 15
+#   and 23 as built, 0, 24 and 11 with these.
 # - back_trail 0 (the males): the pack's stances keep the knees bent forward of the game's stand, so a back panel
 #   taking half of that (`trail`) hung under the body, its hem at the hips or in front of them where the game's hangs
 #   0.4 to 0.6 behind, and the back was open in every clip.
@@ -854,7 +860,9 @@ ROBE_TUNING = {"HIF": {"shin": 0.6},
                "DWM": {"back_trail": 0.0}, "HOM": {"back_trail": 0.0}, "GNM": {"back_trail": 0.0},
                "HOF": {"flare": 15.0, "shin": 0.6, "own": 1.7, "middle": 1.4},
                "ERM": {"back_trail": 0.0, "flare": 15.0},
-               "ERF": {"back_trail": 0.0, "flare": 15.0, "own": 1.7, "middle": 1.4}}
+               "ERF": {"back_trail": 0.0, "flare": 15.0, "own": 1.7, "middle": 1.4},
+               "BAM": {"back_trail": 0.0, "flare": 5.0},
+               "BAF": {"back_trail": 0.0, "flare": 5.0}}
 
 
 def robe_follow(act_name, target="DAM", scene="DAM", own=None, other=0.2, middle=None, trail=0.5, clear=0.4,

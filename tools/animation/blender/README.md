@@ -71,3 +71,12 @@ in `~/blender/human/human.blend`, DAM kept as the master:
 - The Erudites' skirts hang from the robe chains. Both take `back_trail` 0, as the other males (the hips came
   through the back panels), and a 15-degree flare; the female also follows her knees further (`own`, `middle`),
   as the halfling female does.
+
+## The barbarians
+
+The barbarian male and female (BAM, BAF; each has its own skeleton) are built in `~/blender/human/human.blend` too:
+
+- The male takes DAM's two-handed grip (`GRIP_RIGS`); the female's hands reach the hilt as built.
+- The male's stand turns the left foot in, so his left foot is corrected (`FOOT_HEADING_FROM`).
+- Both kilts take `back_trail` 0 and a 5-degree flare (`ROBE_TUNING`). Wider flares clipped less but looked far too
+  wide.
