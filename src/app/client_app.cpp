@@ -442,6 +442,7 @@ int ClientApp::run() {
             // CreatePlayerActor once a spawn's actor can be made (the zone is in): whether its model is the
             // Human fallback, and whether it has a tunic point (InitAnimationTracks' +0x34) for the height fix-up.
             game::WorldState::ActorModelFn actor_model;
+            poll_debug_anipack();
             if (actor_renderer_ && screen_ == Screen::InGame) {
                 actor_renderer_->poll_models(conn_->world().height_tables);
                 const float clip = game::actor_clip_distance(actor_clip_plane_, view_.far_plane);
@@ -1577,6 +1578,73 @@ int ClientApp::run() {
     audio_.reset();
     core::file_writer().flush(); // the last saves are on the disk before the window goes
     return 0;
+}
+
+void ClientApp::poll_debug_anipack() {
+    if (const auto reloaded = assets::finish_animation_pack_reload()) {
+        if (anipack_reload_quiet_)
+            log::info("animation pack: {} models read again, {} clips", reloaded->models, reloaded->clips);
+        else if (conn_)
+            conn_->ui_message(std::format("[debug_anipack] Animation packs read again: {} models, {} clips; each "
+                                          "animation changes as it next starts.", reloaded->models, reloaded->clips));
+        anipack_reload_quiet_ = false;
+    }
+    // The Options window's animation pack: read again once no reload is running (a running one read the old list).
+    if (anipack_reload_wanted_ && assets::start_animation_pack_reload()) {
+        anipack_reload_wanted_ = false;
+        anipack_reload_quiet_ = true;
+    }
+    if (debug_anipack_list_ &&
+        debug_anipack_list_->reading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        DebugAnipackListing listing = std::move(*debug_anipack_list_);
+        debug_anipack_list_.reset();
+        const auto files = listing.reading.get();
+        if (!conn_) return;
+        const std::string what = listing.filter.empty() ? "" : std::format(" containing \"{}\"", listing.filter);
+        if (files.empty())
+            conn_->ui_message(std::format("[debug_anipack_list] No pack has a file for {} (or its donor).", listing.code));
+        for (const auto& f : files) {
+            conn_->ui_message(std::format("[debug_anipack_list] {}: {} animations{}", path_utf8(f.file), f.names.size(),
+                                          what));
+            // Several to a line: a file holds a couple of hundred.
+            std::string line;
+            for (const auto& n : f.names) {
+                if (!line.empty() && line.size() + n.size() > 120) {
+                    conn_->ui_message("  " + line);
+                    line.clear();
+                }
+                line += (line.empty() ? "" : ", ") + n;
+            }
+            if (!line.empty()) conn_->ui_message("  " + line);
+        }
+    }
+    if (!debug_anipack_read_ || debug_anipack_read_->reading.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        return;
+    DebugAnipackRead read = std::move(*debug_anipack_read_);
+    debug_anipack_read_.reset();
+    auto lookup = read.reading.get();
+    if (!conn_) return;
+    const bool same_model = actor_renderer_ && actor_renderer_->spawn_model(read.id) == read.model;
+    auto& found = lookup.found;
+    if (!found) {
+        if (lookup.files == 0)
+            return conn_->ui_message(std::format("[debug_anipack_play] No pack has a file for {} (or its donor).",
+                                                 read.model->code));
+        if (lookup.near.empty())
+            return conn_->ui_message(std::format("[debug_anipack_play] No animation named {} in {}'s pack files.",
+                                                 read.name, read.model->code));
+        std::string names;
+        for (const auto& n : lookup.near) names += (names.empty() ? "" : ", ") + n;
+        return conn_->ui_message(std::format("[debug_anipack_play] No animation named {}; did you mean: {}", read.name,
+                                             names));
+    }
+    if (!same_model) return conn_->ui_message("[debug_anipack_play] Your model changed while it was read; ask again.");
+    const float seconds = found->clip.duration_seconds();
+    actor_renderer_->set_debug_clip(read.id, std::make_shared<const assets::AnimationClip>(std::move(found->clip)),
+                                    read.model);
+    conn_->ui_message(std::format("[debug_anipack_play] {} plays {} from {} ({:.2f} s), looping; /debug_anipack_play "
+                                  "off ends it.", read.model->code, found->name, path_utf8(found->file.filename()),
+                                  seconds));
 }
 
 void ClientApp::retire_world_geometry() {

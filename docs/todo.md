@@ -292,6 +292,10 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
   - The static reading gives the model's bounding radius (6.2 for a human); the stand-in stays until settled.
   - Settle with a run-time read of the actor's vf44 in the real client: rof2re's radius_log, which needs a new rof2re.dll in the game folder and a user-run session.
 - [ ] Other spawns: bodies never block in the original (no per-bone meshes); only bone attachments such as held weapons could, and that test is not ported.
+- [ ] **Crouched stop**: a classic ducking spawn that stops plays the crouch now (its legs kept walking before), but
+  the original's write of +0x360 that triggers it is not traced (docs/unknowns.md "Crouched stop").
+- [ ] **A piercing attack names the weapon**: an animation pack's `weapon=` rules take another spawn's C02 attack as a
+  one-handed piercer; the skills that reach C02 on a stock server are not checked (docs/unknowns.md).
 - [x] **NPC collision** (Hailstone's own, switchable by the server's hailstone.cfg `[movement] npc_collision`): live NPCs stop the player; players, pets, mercenaries, corpses and mounts do not. game/npc_collision.h.
 - [x] The jump's crouch window from the duck clip's length (453db92); the ceiling query and auto-duck match the original apart from the radius.
 - [x] **New-style models' duck clip and the jump animation.** Duck clip: CRCH_BA_1, 0x406740's row 0x7a - 0x4f. The jump animation comes from the playing animation (+0x10c0, vf24), not 500 ms after a jump.
@@ -537,7 +541,7 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 - [ ] UseLuclinElementals off: whether the original also skips those archives when `GlobalLoad.txt` names them (docs/unknowns.md); they still load here.
 - [ ] **Hero's forge pieces without bones on Luclin models.** Bracers' UVs land on the mail fill; gloves beside the hands. Needs the DLL's rigid attach traced (ChangeBoneAttachment @0x10042c60).
 - [x] Head items: the head's armour colour on helms (110650f); "keep head" has no effect in the original; the Velious helms beyond the table don't exist in the RoF2 files.
-- [ ] **Animation packs** (docs/research/animation-packs.md): pack-supplied clips replacing a model's own or borrowed ones, stacked with precedence; the Luclin Dark Elf's model-only archives (globaldam/globaldaf_chr hold no clips; their whole set is borrowed from the wood-elf donor, and gating that donor off leaves a T-pose) are the first case. Not built.
+- [ ] **Animation packs** (docs/research/animation-packs.md): pack-supplied clips replacing a model's own or borrowed ones, stacked with precedence; the Luclin Dark Elf's model-only archives (globaldam/globaldaf_chr hold no clips; their whole set is borrowed from the wood-elf donor, and gating that donor off leaves a T-pose) are the first case. The export side is built (`chrdump --gltf`: a model, its skeleton and every clip as a skinned, animated .glb for Blender); the pack reader, the stack and the weapon styles (a pack clip per held style, `L01_2H`) are not.
 Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-feel pass, not ports (user, 2026-10-29: "make it look good"). Branches: `look-atmosphere` and `look-surfaces`.
 
 - [x] Fog and haze: eased between places, the sky's colour, a storm band, lightning (e069ae2). The original's area fog has no data in either install.

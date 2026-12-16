@@ -1321,7 +1321,15 @@ std::optional<bool> game_window_open(const Context& c, std::string_view name) {
     if (!c.conn) return std::nullopt;
     const GameConnection& k = *c.conn;
     auto is = [&](std::string_view w) { return iequals(name, w); };
-    if (is("CastingWindow")) return k.spell_state().casting.casting();
+    if (is("CastingWindow")) {
+        // Shown while the casting gauge has a value (GetCastingGaugeValue, app/lua_ui_values.cpp case 7): until the
+        // cast's ETA. A bard's song stays the spell being cast while it pulses, but the bar is gone by then; scripts
+        // (E3's Bard twist) wait on this window to start the next song.
+        const auto& cast = k.spell_state().casting;
+        if (!cast.casting() || cast.eta_ms == 0 || cast.eta_ms < GameConnection::now_ms()) return false;
+        const game::SpellData* s = k.spell_table().get(cast.spell);
+        return s && (s->cast_time > 0 || cast.cast_time > 0);
+    }
     if (is("SpellBookWnd")) return k.spell_book_open();
     if (is("LootWnd")) return k.loot_session() && k.loot_session()->open;
     if (is("MerchantWnd")) return k.merchant() && k.merchant()->open;

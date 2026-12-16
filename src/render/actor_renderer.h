@@ -14,6 +14,7 @@
 #include <future>
 #include <mutex>
 #include <optional>
+#include <map>
 #include <random>
 #include <span>
 #include <string>
@@ -61,6 +62,8 @@ struct ActorDraw {
     float time = 0.0f;
     bool loop = true;
     bool holding = false; // game::holds_item: the clips are the model's holding variants (CharacterModel::clip)
+    assets::PackState pack; // what an animation pack's rules read (style, combat): CharacterModel::clip
+    std::shared_ptr<const assets::PackChooser> pack_plays; // keeps pack.chooser alive while the draw is kept
     const assets::AnimationClip* previous_clip = nullptr;
     float previous_time = 0.0f;
     bool previous_loop = true; // the previous clip's loop flag: a played-out one-shot holds its last frame
@@ -348,6 +351,16 @@ public:
     // The model a spawn wears whether or not it was drawn (drawn_model's, else the one kept for a spawn hidden on
     // purpose, such as the player in first person); nullptr when it has none yet.
     const assets::CharacterModel* spawn_model(std::uint32_t id) const;
+    // The model spawn `id`'s state holds (built, perhaps not drawn yet), or null.
+    std::shared_ptr<const assets::CharacterModel> spawn_model_ptr(std::uint32_t id) const {
+        auto it = spawns_.find(id);
+        return it == spawns_.end() ? nullptr : it->second.model;
+    }
+    // /debug_anipack_play (Hailstone's debugging aid): spawn `id` plays `clip` on its whole body, looping, in place of
+    // what it would play, while it is drawn with `model` and alive; a new action does not start meanwhile. A null clip
+    // ends it. Every clip given is kept until the renderer goes: a layer may still be fading out of it.
+    void set_debug_clip(std::uint32_t id, std::shared_ptr<const assets::AnimationClip> clip,
+                        const assets::CharacterModel* model);
     // The dressed mesh it was drawn with (nullptr: none, or the model's default geometry).
     const assets::CharacterMesh* drawn_mesh(std::uint32_t id) const;
     // A bone's world matrix as last drawn. The skeleton is posed once per spawn per frame and kept (bone_cache_):
@@ -547,6 +560,31 @@ private:
         bool capacity_blocked = false;
         std::shared_ptr<const assets::PackMipSource> source{};
     };
+    // A spawn's plays of the slots an animation pack gives sets (docs/research/animation-packs.md "Variety"): one
+    // play per OP_Animation the spawn receives (Spawn::action_seq), the choice the same however often it is asked
+    // during that play. Each slot keeps its own count; a Hailstone extension, look-only.
+    class SpawnPackPlays final : public assets::PackChooser {
+    public:
+        explicit SpawnPackPlays(std::minstd_rand& rng) : rng_(&rng) {}
+        void set_play(std::uint32_t seq) { seq_ = seq; }
+        const std::string* choose(std::string_view slot, const assets::PackSet& set) const override;
+    private:
+        struct Slot {
+            bool started = false;
+            std::uint32_t seq = 0, singles = 0, next_combo = 0, sequence = 0;
+            std::string chosen;
+        };
+        std::minstd_rand* rng_;
+        std::uint32_t seq_ = 0;
+        mutable std::map<std::string, Slot, std::less<>> slots_;
+    };
+    struct DebugClip {
+        std::shared_ptr<const assets::AnimationClip> clip;
+        const assets::CharacterModel* model = nullptr;
+        bool fresh = true; // not started yet: asked again, it plays from its start
+    };
+    std::unordered_map<std::uint32_t, DebugClip> debug_clips_;
+    std::vector<std::shared_ptr<const assets::AnimationClip>> debug_clips_kept_;
     struct SpawnState {
         std::shared_ptr<const assets::CharacterModel> model;
         std::uint64_t incarnation = 0;
@@ -559,6 +597,7 @@ private:
         ActorLayers layers; // the two bone groups and the action playing (OP_Animation)
         bool new_style = false; // the new-style animation object drew it last
         bool seen = false;
+        std::shared_ptr<SpawnPackPlays> pack_plays; // made when the spawn first plays a pack's set
         // Drawn alive last frame (not a corpse, not lying down): a visible living -> dead transition plays the fall,
         // even when the model changes in the same frame.
         bool drawn_alive = false;

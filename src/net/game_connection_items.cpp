@@ -505,6 +505,7 @@ void GameConnection::set_held_model(int held, int item_slot) {
     game::Appearance& a = it->second.appearance;
     const auto slot = static_cast<std::uint8_t>(held);
     game::apply_wear_change(a, slot, look.material, 0, look.tint);
+    refresh_held_types();
     // SetHeldModel's last step (quiet 0, online): {spawn id, the model number, tint, slot}. Stock EQEmu relays it to
     // the other clients in the zone (Client::Handle_OP_WearChange) and keeps no state of it, so a later zone-in shows
     // the worn primary and secondary again. The model is the IT number (0 for "0"); the four dwords after it stay 0
@@ -518,7 +519,32 @@ void GameConnection::set_held_model(int held, int item_slot) {
     send_zone(encode(w));
 }
 
+void GameConnection::refresh_held_types() {
+    auto it = world_.spawns.find(world_.player_id);
+    if (it == world_.spawns.end()) return;
+    game::Spawn& me = it->second;
+    for (std::size_t hand = 0; hand < 2; ++hand) {
+        const int held = hand == 0 ? game::kSlotPrimary : game::kSlotSecondary;
+        const std::uint32_t model = me.appearance.material[held];
+        std::uint8_t type = game::kHeldUnknown;
+        // The items that hand shows (do_item_slot): the primary's, or the secondary's or the range item's.
+        const std::int16_t slots[2] = {hand == 0 ? kSlotPrimary : kSlotSecondary,
+                                       hand == 0 ? static_cast<std::int16_t>(-1) : kSlotRange};
+        for (const std::int16_t slot : slots) {
+            const Item* item = model && slot >= 0 ? inventory_.at(ItemSlot::possessions(slot)) : nullptr;
+            if (item && game::worn_look(*item, slot == kSlotSecondary ? game::kSlotSecondary : game::kSlotPrimary)
+                                .material == model) {
+                type = item->item_type;
+                break;
+            }
+        }
+        me.hand_item_type[hand] = type;
+        me.hand_item_model[hand] = model;
+    }
+}
+
 void GameConnection::refresh_instrument_state() {
+    refresh_held_types(); // the same moments: the hands' items or the own spawn record changed
     // PcClient_RefreshWornSlotVisual's instrument bit (0x5923f0): the local player's PlayerState bit 0x10 is set
     // when the primary or secondary hand holds an instrument (item types 23..26), and the transition is sent as
     // OP_PlayerStateAdd / OP_PlayerStateRemove. The server relays it for other players; it does not echo our own

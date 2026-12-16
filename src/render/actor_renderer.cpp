@@ -46,6 +46,31 @@ namespace hailstone::render {
 
 namespace {
 
+// What an animation pack's `style=` and `combat` conditions read for a spawn (docs/research/animation-packs.md
+// "Weapon styles"): a shield in the secondary is SH, something in both hands DW, an instrument or empty hands none.
+// A primary alone is taken as two-handed, the proposal's guess before an attack tells; the attack that would correct
+// it, the local player's own item types and the two-handed kinds are not read yet. Shields are the stock list's
+// (game::is_shield_model without ActorTagInfo.txt's table, which the renderer does not hold).
+assets::PackState pack_state(const game::Spawn& s) {
+    assets::PackState st;
+    st.class_id = s.class_id;
+    // +0x14c's 0x4 / 0x8: aggressive, the flags the EQG ready stance reads (game/spawn_animation.h).
+    st.combat = (s.player_state & 0xcu) != 0;
+    const std::uint32_t primary = s.appearance.material[game::kSlotPrimary];
+    const std::uint32_t secondary = s.appearance.material[game::kSlotSecondary];
+    if (game::holds_instrument(s) || (!primary && !secondary)) st.style = assets::kPackStyleNone;
+    else if (secondary && game::is_shield_model(secondary, nullptr)) st.style = assets::kPackStyleSH;
+    else if (primary && secondary) st.style = assets::kPackStyleDW;
+    else if (primary) st.style = assets::kPackStyle2H;
+    else st.style = assets::kPackStyle1H;
+    // `weapon=`: the hands' item types as known (game::held_types): the local player's exact, another spawn's from
+    // its attacks; a weapon not known yet matches no weapon= rule.
+    static_assert(game::kHeldNothing == assets::kPackHandNothing && game::kHeldUnknown == assets::kPackHandUnknown);
+    const game::HeldTypes held = game::held_types(s, nullptr);
+    assets::set_pack_weapons(st, held.primary, held.secondary);
+    return st;
+}
+
 // Frames an appearance may wait for a texture another appearance job is reading (prepare_spawns), about half a second.
 constexpr int kMaxDressDefer = 30;
 
@@ -1256,6 +1281,16 @@ float ActorRenderer::drawn_alpha(std::uint32_t id) const {
     return std::clamp(it->second.alpha, 0.0f, 1.0f);
 }
 
+void ActorRenderer::set_debug_clip(std::uint32_t id, std::shared_ptr<const assets::AnimationClip> clip,
+                                   const assets::CharacterModel* model) {
+    if (!clip) {
+        debug_clips_.erase(id);
+        return;
+    }
+    debug_clips_kept_.push_back(clip);
+    debug_clips_[id] = DebugClip{std::move(clip), model, true};
+}
+
 const assets::CharacterModel* ActorRenderer::spawn_model(std::uint32_t id) const {
     if (const assets::CharacterModel* m = drawn_model(id)) return m;
     auto it = spawns_.find(id);
@@ -1269,7 +1304,7 @@ const assets::CharacterMesh* ActorRenderer::drawn_mesh(std::uint32_t id) const {
 
 bool ActorRenderer::standing(const ActorDraw& a) {
     if (!a.model || !a.clip) return a.model != nullptr;
-    return a.clip == a.model->clip("P01", a.holding) || a.clip == a.model->clip("O01", a.holding) ||
+    return a.clip == a.model->clip("P01", a.holding, a.pack) || a.clip == a.model->clip("O01", a.holding, a.pack) ||
            a.clip == a.model->clip("");
 }
 
@@ -1311,7 +1346,7 @@ bool ActorRenderer::drawn_clip(std::uint32_t id, const assets::AnimationClip*& c
 
 bool ActorRenderer::playing(const ActorDraw& a, std::string_view code, float& time) {
     if (!a.model) return false;
-    const assets::AnimationClip* clip = a.model->clip(code, a.holding);
+    const assets::AnimationClip* clip = a.model->clip(code, a.holding, a.pack);
     if (!clip) return false;
     // The time into the clip's current play (a looping clip's time runs on past its length).
     auto into = [&](float t, bool loop) {
@@ -2427,7 +2462,14 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
         const bool new_style = model->eqg && rm && (rm->flags & game::kNewStyleModel);
         // A tunic-point model plays its holding variants while the spawn holds anything (CharacterModel::clip).
         const bool holding = game::holds_item(s.appearance);
-        auto find_clip = [&](std::string_view c) { return model->clip(c, holding); };
+        // An animation pack's rules choose a slot's clip by what the spawn holds and whether it is aggressive.
+        assets::PackState pack = pack_state(s);
+        if (!model->pack_sets.empty()) {
+            if (!st.pack_plays) st.pack_plays = std::make_shared<SpawnPackPlays>(rng_);
+            st.pack_plays->set_play(s.action_seq);
+            pack.chooser = st.pack_plays.get();
+        }
+        auto find_clip = [&](std::string_view c) { return model->clip(c, holding, pack); };
         auto has_clip = [&](std::string_view c) { return find_clip(c) != nullptr; };
         auto rand_int = [this] { return static_cast<int>(rng_() & 0x7fff); }; // the C rand()'s range
         const game::Spawn* mount = nullptr;
@@ -2537,6 +2579,22 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
             req.restart = choice.restart && lower.clip == motion;
         }
 
+        // /debug_anipack_play: the clip asked for on the whole body, looping, and no action over it.
+        DebugClip* debug = nullptr;
+        if (auto dc = debug_clips_.find(id); dc != debug_clips_.end() && dc->second.model == model.get() && !dead) {
+            debug = &dc->second;
+            req.base = debug->clip.get();
+            req.rate = debug->clip->pack_speed;
+            req.loop = true;
+            req.reverse = false;
+            req.stand_request = false;
+            req.restart = debug->fresh && lower.clip == req.base;
+            debug->fresh = false;
+            layers.action = nullptr;
+            layers.action_on_legs = false;
+            layers.follow_clip = nullptr;
+        }
+
         // A new OP_Animation action starts its one-shot clip (game/spawn_animation.h action_clip: a classic model's
         // replacement for a clip it lacks, a new-style model's sequence track), at the packet's speed / 10
         // (HandleWorldMessage's case 0x7177); it becomes the animation playing (+0x10c0), on the upper body alone
@@ -2544,6 +2602,8 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
         if (!st.action_seq_known) {
             st.action_seq = s.action_seq; // an action from before we drew it is not replayed
             st.action_seq_known = true;
+        } else if (debug) {
+            st.action_seq = s.action_seq; // not played over the debug clip, nor afterwards
         } else if (s.action_seq != st.action_seq) {
             st.action_seq = s.action_seq;
             game::ActionGate gate{static_cast<std::uint8_t>(game::rules_class(s.class_id)), in.stand_state, game::holds_instrument(s)};
@@ -2554,14 +2614,19 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
             std::string code = game::action_clip(s.action, has_clip, new_style, track_in, rand_int, &playing,
                                                  &stand_request, &normalized, &gate);
             req.action_column = game::new_style_clip_column(code);
-            const assets::AnimationClip* c = code.empty() ? nullptr : model->clip(code, holding);
+            const assets::AnimationClip* c = code.empty() ? nullptr : model->clip(code, holding, pack);
             // 0x4b15b0 runs the action's rate through 0x4afc90 too (the packet's speed / 10 is its input), so a
             // Luclin elemental's action and a styled model's D05 play at twice the rate. New-style models do not
             // (0x58afa0 has no such call).
+            // An animation pack's clip setting (AnimationClip::pack_speed) scales the action's rate too, as it does
+            // a movement's (game::choose_spawn_animation), and a pack's clip skips the styled female's doubled
+            // attacks (game::pack_action_rate); a Hailstone extension, look-only.
+            const auto classic_rate = (c && c->from_pack) ? game::pack_action_rate : game::classic_action_rate;
             const float rate =
-                new_style ? s.action_speed / kActionSpeedTenths
-                          : game::classic_action_rate(playing, s.action_speed / kActionSpeedTenths, s.race, s.gender,
-                                                      in.tunic_point, in.luclin_elementals);
+                (new_style ? s.action_speed / kActionSpeedTenths
+                           : classic_rate(playing, s.action_speed / kActionSpeedTenths, s.race, s.gender,
+                                          in.tunic_point, in.luclin_elementals)) *
+                (c ? c->pack_speed : 1.0f);
             const bool started = c && layers.start_action(c, s.action, playing, rate, req);
             log::debug("animation: {} ({}) action {} speed {} -> {}{}", s.name, id, s.action, s.action_speed,
                        code.empty() ? "nothing" : code,
@@ -2575,11 +2640,12 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
                     game::classic_stand_request(normalized, playing_before, in.stand_state, has_clip,
                                                 {s.action, s.race, in.local_player && in.first_person});
                 if (!stand.clip.empty()) {
-                    const assets::AnimationClip* stand_clip = model->clip(stand.clip, holding);
+                    const assets::AnimationClip* stand_clip = model->clip(stand.clip, holding, pack);
                     // The sit clip keeps the packet's speed; the stand fallback is 1.0 (0x4b1a70).
                     const float speed = stand.sit ? s.action_speed / kActionSpeedTenths : 1.0f;
                     const float stand_rate = game::classic_action_rate(stand.anim, speed, s.race, s.gender,
-                                                                      in.tunic_point, in.luclin_elementals);
+                                                                      in.tunic_point, in.luclin_elementals) *
+                                             (stand_clip ? stand_clip->pack_speed : 1.0f);
                     // 0x4b1a6a: the chosen P07 goes past the stand fallback as the packet's action (one-shot,
                     // packet speed), without consuming the stand queue.
                     const bool played = stand.sit
@@ -2608,6 +2674,8 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
         a.scale = scale;
         a.clip = lower.clip;
         a.holding = holding;
+        a.pack = pack;
+        a.pack_plays = st.pack_plays;
         a.time = lower.shown_time();
         a.loop = lower.loop;
         a.previous_clip = lower.blend < 1.0f ? lower.previous : nullptr;
@@ -2938,6 +3006,35 @@ void ActorRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
         vk_check(make_pipeline(d, vk_.pipeline_cache(), sinfo, &mirror_pipeline_, "actor mirror"),
                  "vkCreateGraphicsPipelines (actor mirror)");
     }
+}
+
+const std::string* ActorRenderer::SpawnPackPlays::choose(std::string_view slot, const assets::PackSet& set) const {
+    if (set.single.empty()) return nullptr;
+    auto it = slots_.find(slot);
+    if (it == slots_.end()) it = slots_.emplace(std::string(slot), Slot{}).first;
+    Slot& p = it->second;
+    if (p.started && p.seq == seq_) return &p.chosen;
+    p.started = true;
+    p.seq = seq_;
+    auto draw = [this](std::size_t n) { return n ? static_cast<std::size_t>((*rng_)() % n) : 0; };
+    const bool combos = !set.combo.empty() && set.combo_every_min > 0;
+    if (combos && p.next_combo == 0)
+        p.next_combo = set.combo_every_min +
+                       static_cast<std::uint32_t>(draw(set.combo_every_max - set.combo_every_min + 1));
+    if (combos && p.singles >= p.next_combo) {
+        // The combo plays whole on this play (combo_play = run).
+        p.chosen = set.combo[set.combo_pick ? draw(set.combo.size()) : 0];
+        p.singles = 0;
+        p.next_combo = 0;
+        return &p.chosen;
+    }
+    ++p.singles;
+    switch (set.single_mode) {
+    case assets::PackSet::Mode::Pick: p.chosen = set.single[draw(set.single.size())]; break;
+    case assets::PackSet::Mode::Sequence: p.chosen = set.single[p.sequence++ % set.single.size()]; break;
+    default: p.chosen = set.single.front(); break;
+    }
+    return &p.chosen;
 }
 
 } // namespace hailstone::render

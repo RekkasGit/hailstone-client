@@ -474,7 +474,9 @@ add_library(hailstone_engine STATIC
   src/assets/look_jobs.cpp
   src/assets/item_stand_in.cpp
   src/assets/texture_overrides.cpp
+  src/assets/gltf_character.cpp
   src/assets/gltf_mesh.cpp
+  src/assets/animation_packs.cpp
   src/assets/ground_refine.cpp
   src/assets/mesh_tangents.cpp
   src/assets/model_overrides.cpp
@@ -1869,6 +1871,8 @@ if(HAILSTONE_BUILD_TESTS)
     tests/neighborhood_polls_test.cpp
     tests/texpack_test.cpp
     tests/texpack_materials_test.cpp
+    tests/gltf_character_test.cpp
+    tests/animation_packs_test.cpp
     tests/gltf_mesh_test.cpp
     tests/actor_glows_test.cpp
     tests/extension_hooks_test.cpp

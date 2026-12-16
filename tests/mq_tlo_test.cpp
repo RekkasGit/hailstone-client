@@ -1764,6 +1764,27 @@ TEST_CASE("TLO: Window.Open from the connection's state, with no UI") {
     CHECK(f.p("${Window[InventoryWindow].Open} ${Window[FriendsWindow].Open}") == "TRUE FALSE");
 }
 
+TEST_CASE("TLO: Window[CastingWindow] closes when a bard song's cast time ends, while the song pulses") {
+    Fixture f;
+    auto& c = *f.world.conn;
+    auto table = std::make_shared<game::SpellTable>();
+    REQUIRE(table->parse(mq_test::spell_line({{0, "717"}, {1, "Fixture Song"}, {13, "3000"}})) == 1);
+    c.set_spell_table_for_test(table);
+    auto& cast = net::GameConnectionTestAccess::spells(c).casting;
+    cast.spell = 717;
+    cast.cast_time = 3000;
+    cast.eta_ms = net::GameConnection::now_ms() + 2000;
+    CHECK(f.p("${Window[CastingWindow].Open}") == "TRUE");
+    // Past its ETA the song is still the spell being cast (it pulses), but the cast bar is gone: E3's twist waits
+    // on this window before it sings the next song.
+    cast.eta_ms = net::GameConnection::now_ms() - 1000;
+    cast.song_pulse_start_ms = cast.eta_ms;
+    CHECK(cast.casting());
+    CHECK(f.p("${Window[CastingWindow].Open}") == "FALSE");
+    cast = {};
+    CHECK(f.p("${Window[CastingWindow].Open}") == "FALSE");
+}
+
 TEST_CASE("TLO: /doortarget and DoorTarget") {
     Fixture f;
     using A = net::GameConnectionTestAccess;

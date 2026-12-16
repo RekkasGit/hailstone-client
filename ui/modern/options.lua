@@ -1073,6 +1073,24 @@ local function graphicsTab()
       end
     end)
   end
+  -- Animation packs (display.animation_packs, one pack here): a folder of the Hailstone folder's animations/, used at
+  -- once (the models already built read it again; each animation changes as it next starts). Several packs, a path
+  -- or a folder that is gone show as hailstone.ini's own and stay until another choice is made.
+  local anim = API.settings.Option("animation_pack")
+  if anim ~= nil then
+    section("Animations", function()
+      row("Animation Pack", "Replacement animations from a folder of Hailstone's animations folder. Off: the game's own.",
+        function()
+          local choices = API.settings.OptionChoices("animation_pack")
+          if ui.BeginCombo("##animation_pack", choices[anim + 1] or "Set in hailstone.ini") then
+            for i, name in ipairs(choices) do
+              if ui.Selectable(name, i == anim + 1) then setOption("animation_pack", i - 1) end
+            end
+            ui.EndCombo()
+          end
+        end, "animation_pack")
+    end)
+  end
   if search == "" and ui.Button("Restore Default Graphics", 0, 0) then
     -- (anti-aliasing and the lighting mode stay as they are)
     setOption("view_distance", 6)

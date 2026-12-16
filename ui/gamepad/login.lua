@@ -1798,6 +1798,24 @@ local function morePage(v, x0, y, x1, w)
     end
     y = y + px(76) + gap
   end
+
+  -- the animation pack (hs.Option "animation_pack", display.animation_packs; the Options page's row too): Off, then
+  -- each folder of Hailstone's animations/, used as the characters load. Several packs set in hailstone.ini show so.
+  local anim = API.settings.Option("animation_pack")
+  if anim ~= nil then
+    local choices = API.settings.OptionChoices("animation_pack")
+    P.at(x0, y)
+    if P.field(F, "##animpack", "Animation pack", choices[anim + 1] or "Set in hailstone.ini", w, px(76),
+          { chevron = true, note = "Replacement animations for the characters", disabled = busy }) then
+      local items = {}
+      for i, name in ipairs(choices) do
+        items[#items + 1] = { label = name, sub = i == 1 and "The game's own animations" or nil, current = i == anim + 1,
+          fn = function() if i ~= anim + 1 then API.settings.SetOption("animation_pack", i - 1) end end }
+      end
+      openPick("Animation pack", items, "##animpack", "Chosen")
+    end
+    y = y + px(76) + gap
+  end
   y = y + px(22) - gap
 
   -- the add-ons (docs/addons.md): a page of their own

@@ -1331,6 +1331,18 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
   - +0x1198 (1: the ship / zone 84 branch; left 0);
   - the jump and fall fields (+0x10 the jump strength, left at 1.35; +0x163; +0x180).
   - Settle: tracing those fields' readers.
+- **Crouched stop** `player` (`docs/mechanics.md` "Animations"). 0x4afe60 plays the crouch (L08 at 10000, held) for a
+  crouched spawn when the display time equals +0x360, but where the original writes +0x360 as a spawn stops is not
+  traced (moving clears it to 0 here). Hailstone counts a crouched classic spawn that is still, not turning, while its
+  duck walk (L06) plays as "still since now", so the crouch plays once and the legs stop (game::choose_spawn_animation).
+  - Settle: tracing the writes of +0x360 (the still-since time) in the movement update.
+- **A piercing attack names the weapon** `player` (Hailstone's animation packs, docs/research/animation-packs.md "Weapon
+  kinds"). The server never sends another player's item types, so a pack's `weapon=` rules learn a spawn's primary
+  from its attacks: C02 is taken as a one-handed piercer, since the original's attack table (mech::attack_animation)
+  gives C02 to the skills without an animation of their own, the piercers' among them. Which other skills reach C02
+  on a stock server is not checked; a weapon of theirs would read as 1HP until its model changes.
+  - Settle: listing the skills that fall to C02 (EQEmu's attack animation per skill) and checking them against
+    1HP.
 - **Eye height** `player` of new-style models uses the classic rule.
 - **Height fix-up.** `player` The Half Elf, Troll, Ogre, Iksar and Froglok height fix-up is applied once per spawn when the model has a tunic point.
 - **Forged numbers in asset text** `trace` (zone-line region tags, `_environmentemitters.txt`, weather.ini cloud counts).
@@ -1358,7 +1370,10 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 - **Borrowed tracks for a bone named with another model's code** `player` (South Karana's HLF: `HUFBI_L_TRACK`,
   `HUFL_POINT_TRACK`, `HLMHEAD_POINT_TRACK`).
   - Now: Hailstone replaces the bone name's first letters by position, as many as the model's code has, so HLF's left
-    arm takes ELF's `<clip>ELFBI_L_TRACK` and hangs as the right one does (docs/formats/characters.md).
+    arm takes ELF's `<clip>ELFBI_L_TRACK` and hangs as the right one does (docs/formats/characters.md). Her own
+    clips take such a bone's track only from her own WLD: with the Luclin models on, the Luclin human female's
+    `<clip>HUFL_POINT_TRACK` gave her one-frame P08, P04 and A and B takes of that bone alone, and she idled in a
+    T-pose.
   - Unknown: whether the original builds the borrowed name by position or by the model's code (which would leave that
     arm at its rest angle there too).
   - Settle: InitAnimationTracks @0x407800's track-name build, or watching a Halas citizen female idle in South Karana

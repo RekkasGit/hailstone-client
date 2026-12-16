@@ -4,12 +4,14 @@
 // and its collision world. Only those files include it.
 
 #include <format>
+#include <future>
 #include <exception>
 
 #include "app/updater.h"
 #include "app/frame_pace.h"
 #include "app/config_save_debounce.h"
 #include "app/debug_hide.h"
+#include "assets/animation_packs.h"
 #include "app/debug_m2_creature.h"
 #include "app/debug_m2_item.h"
 #include "app/debug_m2_spell.h"
@@ -781,6 +783,113 @@ public:
             if (lines.empty()) return conn_->ui_message("[debug_animinfo] " + who + " is not drawn as a character model");
             conn_->ui_message("[debug_animinfo] " + who + ":");
             for (const auto& line : lines) conn_->ui_message("  " + line);
+        });
+        // /debug_anipack [enable|disable]: the animation packs' clips switched off and on again at run time
+        // (assets::set_animation_packs_enabled), to compare a pack's clip with the game's own; no word flips them.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_anipack", [this](std::string_view args) {
+            if (!conn_) return;
+            std::string word;
+            for (char ch : args)
+                if (!std::isspace(static_cast<unsigned char>(ch)))
+                    word.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+            if (word == "reload") {
+                // The packs' files read again on the file thread; poll_debug_anipack lays them into the models.
+                if (!assets::start_animation_pack_reload())
+                    return conn_->ui_message("[debug_anipack] Still reading the packs again.");
+                return conn_->ui_message("[debug_anipack] Reading the animation packs' files again ...");
+            }
+            const auto on = assets::debug_anipack_switch(args, assets::animation_packs_enabled());
+            if (!on) return conn_->ui_message("[debug_anipack] Usage: /debug_anipack [enable|disable|reload]");
+            assets::set_animation_packs_enabled(*on);
+            const auto packs = assets::animation_packs();
+            std::string names;
+            for (const auto& p : packs) names += (names.empty() ? "" : ", ") + path_utf8(p.filename());
+            log::info("/debug_anipack: animation packs {}", *on ? "on" : "off");
+            conn_->ui_message(std::format("[debug_anipack] Animation packs {} ({}); each animation changes as it next "
+                                          "starts.", *on ? "on" : "off",
+                                          names.empty() ? "none set: display.animation_packs" : names));
+        });
+        // /debug_anipack_play <animation> | off: your model plays an animation of the packs' files (or a clip of its
+        // own) on its whole body, looping, without a manifest naming it or a restart (ActorRenderer::set_debug_clip).
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_anipack_play", [this](std::string_view args) {
+            if (!conn_) return;
+            while (!args.empty() && std::isspace(static_cast<unsigned char>(args.front()))) args.remove_prefix(1);
+            while (!args.empty() && std::isspace(static_cast<unsigned char>(args.back()))) args.remove_suffix(1);
+            const std::string name(args);
+            auto same = [](std::string_view a, std::string_view b) {
+                return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+                           return std::tolower(static_cast<unsigned char>(x)) ==
+                                  std::tolower(static_cast<unsigned char>(y));
+                       });
+            };
+            if (name.empty())
+                return conn_->ui_message("[debug_anipack_play] Usage: /debug_anipack_play <animation name or clip code> | off");
+            const auto& w = conn_->world();
+            if (!actor_renderer_ || !w.spawns.contains(w.player_id))
+                return conn_->ui_message("[debug_anipack_play] Not in a zone.");
+            if (same(name, "off") || same(name, "stop")) {
+                actor_renderer_->set_debug_clip(w.player_id, nullptr, nullptr);
+                debug_anipack_read_.reset();
+                return conn_->ui_message("[debug_anipack_play] Your own animations again.");
+            }
+            const auto model = actor_renderer_->spawn_model_ptr(w.player_id);
+            if (!model) return conn_->ui_message("[debug_anipack_play] Your model is not built yet.");
+            // A clip the model holds already: a clip code, or an animation a manifest named.
+            for (const auto& [n, clip] : model->clips) {
+                if (n.empty() || !same(n, name)) continue;
+                debug_anipack_read_.reset();
+                actor_renderer_->set_debug_clip(w.player_id, std::make_shared<const assets::AnimationClip>(clip),
+                                                model.get());
+                return conn_->ui_message(std::format("[debug_anipack_play] {} plays {} ({}, {:.2f} s), looping; "
+                                                     "/debug_anipack_play off ends it.",
+                                                     model->code, n, clip.from_pack ? "a pack's" : "its own",
+                                                     clip.duration_seconds()));
+            }
+            debug_anipack_read_ = DebugAnipackRead{
+                w.player_id, model.get(),
+                core::file_writer().read([skeleton = assets::pack_skeleton(*model), name] {
+                    return assets::read_pack_animation(skeleton, name);
+                }),
+                name};
+            conn_->ui_message(std::format("[debug_anipack_play] Reading {} from the packs' files for {} ...", name,
+                                          model->code));
+        });
+        // /debug_anipack_list [filter]: the animations the packs' files hold for your model, for /debug_anipack_play.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_anipack_list", [this](std::string_view args) {
+            if (!conn_) return;
+            while (!args.empty() && std::isspace(static_cast<unsigned char>(args.front()))) args.remove_prefix(1);
+            while (!args.empty() && std::isspace(static_cast<unsigned char>(args.back()))) args.remove_suffix(1);
+            const auto& w = conn_->world();
+            if (!actor_renderer_ || !w.spawns.contains(w.player_id))
+                return conn_->ui_message("[debug_anipack_list] Not in a zone.");
+            const auto model = actor_renderer_->spawn_model_ptr(w.player_id);
+            if (!model) return conn_->ui_message("[debug_anipack_list] Your model is not built yet.");
+            debug_anipack_list_ = DebugAnipackListing{
+                model->code, std::string(args),
+                core::file_writer().read([skeleton = assets::pack_skeleton(*model), filter = std::string(args)] {
+                    return assets::list_pack_animations(skeleton, filter);
+                })};
+        });
+        // /debug_model <code> | off: your own model swapped on this client alone (GameConnection::debug_model), to try
+        // an animation pack on another race without making a character of it.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_model", [this](std::string_view args) {
+            if (!conn_) return;
+            using M = net::GameConnection::DebugModel;
+            switch (conn_->debug_model(args)) {
+            case M::Changed: {
+                const auto& w = conn_->world();
+                const auto& sp = w.spawns.at(w.player_id);
+                const auto* rm = game::find_race_model(sp.race, sp.gender);
+                conn_->ui_message(std::format("[debug_model] You are drawn as {} (race {}, gender {}) on this client "
+                                              "only; /debug_model off or a zone change ends it.",
+                                              rm ? rm->code : std::string_view("?"), sp.race, sp.gender));
+                break;
+            }
+            case M::Restored: conn_->ui_message("[debug_model] Your own model again."); break;
+            case M::NotChanged: conn_->ui_message("[debug_model] Usage: /debug_model <model code, e.g. DAF> | off"); break;
+            case M::UnknownCode: conn_->ui_message("[debug_model] No model has that code (DAF, HIM, BAM, OGF ...)."); break;
+            case M::NoPlayer: conn_->ui_message("[debug_model] Not in a zone."); break;
+            }
         });
         // /debug_gpulost: the GPU device taken as lost at the next frame (the device really idle first), so recovery
         // (recover_device, docs/research/device-loss.md) can be tried without a GPU reset. The player's alone.
@@ -2313,6 +2422,26 @@ private:
     // models load as eqclient.ini [Defaults] UseLuclin* enables them.
     assets::CharacterArchiveCache characters_{true};
     std::unique_ptr<render::ActorRenderer> actor_renderer_; // character models; boxes for the rest
+    // /debug_anipack_play: an animation being read from the packs for your model (assets::read_pack_animation),
+    // played once read if you are still drawn with that model.
+    struct DebugAnipackRead {
+        std::uint32_t id = 0;
+        const assets::CharacterModel* model = nullptr;
+        std::future<assets::PackAnimationLookup> reading;
+        std::string name;
+    };
+    std::optional<DebugAnipackRead> debug_anipack_read_;
+    // /debug_anipack_list: the packs' files for your model being listed (assets::list_pack_animations).
+    struct DebugAnipackListing {
+        std::string code, filter;
+        std::future<std::vector<assets::PackAnimationList>> reading;
+    };
+    std::optional<DebugAnipackListing> debug_anipack_list_;
+    // The Options window's animation pack changed: the packs are read again as soon as no reload is running
+    // (poll_debug_anipack), and that reload says nothing in chat.
+    bool anipack_reload_wanted_ = false;
+    bool anipack_reload_quiet_ = false;
+    void poll_debug_anipack();
     std::unique_ptr<render::WorldGeometryRenderer> world_geometry_renderer_;
     std::unique_ptr<render::WorldDecalRenderer> world_decal_renderer_;
     std::vector<std::size_t> world_decals_recorded_;
