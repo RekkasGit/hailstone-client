@@ -1645,6 +1645,8 @@ function offerCard(o, s, bh)
   elseif o.kind == "plugin" or o.kind == "tool" or o.kind == "upscaler" or o.kind == "hosted" then
     ui.TextColored(C.gold[1], C.gold[2], C.gold[3], 1, o.kind == "tool" and TOOL_WARNING
       or o.kind == "upscaler" and UPSCALER_WARNING or o.kind == "hosted" and HOSTED_WARNING or PLUGIN_WARNING)
+  elseif o.kind == "animation" then
+    ui.TextWrapped("An animation pack is clips, not code. Pick it in Options, as the animation pack.")
   end
   if (o.bundled or "") ~= "" then ui.TextWrapped(o.bundled) end
   if o.older then
@@ -1795,7 +1797,7 @@ local function storeItem(a, it, s, lh)
   ui.TextColored(C.text[1], C.text[2], C.text[3], 1, it.name)
   ui.PopFont()
   local kind = (it.kind == "plugin" or it.kind == "script" or it.kind == "tool" or it.kind == "upscaler"
-    or it.kind == "ui" or it.kind == "hosted") and it.kind or nil
+    or it.kind == "ui" or it.kind == "hosted" or it.kind == "animation") and it.kind or nil
   if kind or it.worlds ~= "" then
     ui.SameLine()
     local px, py = ui.GetCursorScreenPos()

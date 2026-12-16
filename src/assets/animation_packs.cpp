@@ -22,6 +22,7 @@
 #include "core/float_chars.h"
 #include "core/game_dir.h"
 #include "core/log.h"
+#include "core/pack_seal.h"
 #include "core/path_utf8.h"
 
 namespace hailstone::assets {
@@ -659,6 +660,38 @@ void set_pack_weapons(PackState& state, std::uint8_t primary, std::uint8_t secon
 namespace {
 std::mutex g_packs_mutex;
 std::vector<std::filesystem::path> g_packs;
+std::vector<std::pair<std::filesystem::path, PackKey>> g_pack_keys;
+
+// The pack's file for the model `file` (its code): <file>.glb, else the sealed <file>.hsglb; empty when neither. A
+// plain file wins, so a creator can lay a .glb being worked on over an installed pack's sealed one.
+std::filesystem::path pack_model_file(const std::filesystem::path& pack, const std::string& file) {
+    std::error_code ec;
+    std::filesystem::path glb = pack / (file + ".glb");
+    if (std::filesystem::is_regular_file(glb, ec)) return glb;
+    std::filesystem::path sealed = pack / (file + std::string(kSealedPackExtension));
+    if (std::filesystem::is_regular_file(sealed, ec)) return sealed;
+    return {};
+}
+
+// The .glb's bytes of pack_model_file's `path`: a sealed one opened with the pack's key. nullopt with *why.
+std::optional<std::vector<std::byte>> read_pack_model_file(const std::filesystem::path& pack,
+                                                           const std::filesystem::path& path, const std::string& file,
+                                                           std::string* why) {
+    auto bytes = read_file(path);
+    if (!bytes) {
+        *why = "cannot read";
+        return std::nullopt;
+    }
+    if (path.extension() != kSealedPackExtension) return bytes;
+    const auto key = animation_pack_key(pack);
+    if (!key) {
+        *why = "sealed, and the pack has no key (a sealed pack plays only as installed from Add-ons)";
+        return std::nullopt;
+    }
+    auto open = open_pack_file(*bytes, *key, file, kMaxReadFileSize, why);
+    if (!open) *why = "sealed, and it " + *why;
+    return open;
+}
 } // namespace
 
 void set_animation_packs(std::vector<std::filesystem::path> folders) {
@@ -669,6 +702,29 @@ void set_animation_packs(std::vector<std::filesystem::path> folders) {
 std::vector<std::filesystem::path> animation_packs() {
     std::lock_guard lock(g_packs_mutex);
     return g_packs;
+}
+
+namespace {
+// A folder as keys are matched: normalised, without a trailing separator ("pack/." and "pack/" are "pack").
+std::filesystem::path folder_key(const std::filesystem::path& folder) {
+    std::filesystem::path n = folder.lexically_normal();
+    if (!n.has_filename() && n.has_parent_path()) n = n.parent_path();
+    return n;
+}
+} // namespace
+
+void set_animation_pack_keys(std::vector<std::pair<std::filesystem::path, PackKey>> keys) {
+    for (auto& [folder, key] : keys) folder = folder_key(folder);
+    std::lock_guard lock(g_packs_mutex);
+    g_pack_keys = std::move(keys);
+}
+
+std::optional<PackKey> animation_pack_key(const std::filesystem::path& folder) {
+    const std::filesystem::path want = folder_key(folder);
+    std::lock_guard lock(g_packs_mutex);
+    for (const auto& [f, key] : g_pack_keys)
+        if (f == want) return key;
+    return std::nullopt;
 }
 
 namespace {
@@ -698,9 +754,8 @@ std::size_t apply_animation_packs(CharacterModel& model) {
     if (!model.animation_donor.empty() && model.animation_donor != model.code) files.push_back(model.animation_donor);
     for (const auto& pack : packs) {
         for (const std::string& file : files) {
-            const std::filesystem::path glb = pack / (file + ".glb");
-            std::error_code ec;
-            if (!std::filesystem::is_regular_file(glb, ec)) continue;
+            const std::filesystem::path glb = pack_model_file(pack, file);
+            if (glb.empty()) continue;
             PackManifest manifest;
             if (auto ini = read_file(pack / (file + ".ini"), std::uint64_t{1} << 20)) {
                 manifest = parse_pack_manifest(
@@ -714,9 +769,10 @@ std::size_t apply_animation_packs(CharacterModel& model) {
                 for (const auto& n : set.single) named.insert(n);
                 for (const auto& n : set.combo) named.insert(n);
             }
-            const auto bytes = read_file(glb);
+            std::string why;
+            const auto bytes = read_pack_model_file(pack, glb, file, &why);
             if (!bytes) {
-                log::warn("animation pack {}: cannot read", path_utf8(glb));
+                log::warn("animation pack {}: {}", path_utf8(glb), why);
                 continue;
             }
             PackClips read =
@@ -801,10 +857,10 @@ PackAnimationLookup read_pack_animation(const CharacterModel& model, std::string
     if (!model.animation_donor.empty() && model.animation_donor != model.code) files.push_back(model.animation_donor);
     for (const auto& pack : animation_packs()) {
         for (const std::string& file : files) {
-            const std::filesystem::path glb = pack / (file + ".glb");
-            std::error_code ec;
-            if (!std::filesystem::is_regular_file(glb, ec)) continue;
-            const auto bytes = read_file(glb);
+            const std::filesystem::path glb = pack_model_file(pack, file);
+            if (glb.empty()) continue;
+            std::string why;
+            const auto bytes = read_pack_model_file(pack, glb, file, &why);
             if (!bytes) continue;
             ++out.files;
             // The whole name first; else the one name ending in "_<name>" (the slot code left off).
@@ -863,10 +919,10 @@ std::vector<PackAnimationList> list_pack_animations(const CharacterModel& model,
     if (!model.animation_donor.empty() && model.animation_donor != model.code) files.push_back(model.animation_donor);
     for (const auto& pack : animation_packs()) {
         for (const std::string& file : files) {
-            const std::filesystem::path glb = pack / (file + ".glb");
-            std::error_code ec;
-            if (!std::filesystem::is_regular_file(glb, ec)) continue;
-            const auto bytes = read_file(glb);
+            const std::filesystem::path glb = pack_model_file(pack, file);
+            if (glb.empty()) continue;
+            std::string why;
+            const auto bytes = read_pack_model_file(pack, glb, file, &why);
             if (!bytes) continue;
             PackAnimationList list{glb, {}};
             for (auto& n : pack_animation_names(*bytes))
@@ -938,11 +994,8 @@ bool reload_reaches(const CharacterModel& model, const std::vector<std::filesyst
     if (std::any_of(model.clips.begin(), model.clips.end(), [](const auto& kv) { return kv.second.from_pack; }))
         return true;
     for (const auto& pack : packs) {
-        std::error_code ec;
-        if (std::filesystem::is_regular_file(pack / (model.code + ".glb"), ec)) return true;
-        if (!model.animation_donor.empty() &&
-            std::filesystem::is_regular_file(pack / (model.animation_donor + ".glb"), ec))
-            return true;
+        if (!pack_model_file(pack, model.code).empty()) return true;
+        if (!model.animation_donor.empty() && !pack_model_file(pack, model.animation_donor).empty()) return true;
     }
     return false;
 }

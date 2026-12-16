@@ -2,6 +2,8 @@
 
 // Animation packs: a model's clips read from a binary glTF 2.0 file of the player's own
 // (docs/research/animation-packs.md). One file per model, named by its code (`DAM.glb`), each glTF animation a clip.
+// An installed add-on's may be sealed instead (`DAM.hsglb`, core/pack_seal.h): read the same, once opened with the
+// pack's key. A plain file beside a sealed one wins.
 //
 // The file's joints are matched to the model's bones by name and calibrated against the model's rest pose in model
 // space, so the file's axes (Y up), bone rolls and rest pose need not be EQ's: each frame, a bone's model-space
@@ -19,9 +21,11 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "assets/character.h"
+#include "core/pack_seal.h"
 
 namespace hailstone::assets {
 
@@ -78,6 +82,10 @@ PackManifest parse_pack_manifest(std::string_view text);
 // The packs every model built from now on takes its clips from (thread safe; set from the settings).
 void set_animation_packs(std::vector<std::filesystem::path> folders);
 std::vector<std::filesystem::path> animation_packs();
+// The keys of the sealed packs (<CODE>.hsglb, core/pack_seal.h) by folder: an installed animation add-on's, from its
+// record in addons/installed.txt (the app reads it; thread safe). A folder with none plays only its plain .glb files.
+void set_animation_pack_keys(std::vector<std::pair<std::filesystem::path, PackKey>> keys);
+std::optional<PackKey> animation_pack_key(const std::filesystem::path& folder);
 
 // Whether the clips the packs laid over models play (/debug_anipack, for comparing a pack's clip with the game's):
 // off, every model plays its own clips as if no pack were set, until switched on again. Models keep what the packs
