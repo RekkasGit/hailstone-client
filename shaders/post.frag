@@ -5,7 +5,7 @@
 // (render/vk_context.h SceneOptions).
 
 layout(set = 0, binding = 0) uniform sampler2D scene;
-layout(set = 0, binding = 1) uniform sampler2D ao_map;    // shaders/ao.frag
+layout(set = 0, binding = 1) uniform usampler2D ao_map;   // shaders/ao.frag: the term and its depth (ao_pack.glsl)
 layout(set = 0, binding = 2) uniform sampler2D depth_map; // the scene's depth (sample 0)
 layout(set = 0, binding = 3) uniform sampler2D bloom_map; // shaders/bloom_up.frag: the sum of 6 levels, half size
 
@@ -139,7 +139,7 @@ void main() {
         // White where nothing is occluded and over the sky; stored as the term itself, whatever the swapchain's
         // format: no exposure, tonemap, grade, dither, bloom, blur or shafts.
         float term = (pc.flags & kAo) != 0u && texelFetch(depth_map, p, 0).r > 0.0
-                         ? blurred_ao(ao_map, depth_map, p, pc.depth.xy) : 1.0;
+                         ? blurred_ao(ao_map, p, pc.depth.xy) : 1.0;
         vec3 t = vec3(term);
         o_color = vec4((pc.flags & kEncodeOutput) == 0u ? srgb_to_linear(t) : t, 1.0);
         return;
@@ -164,7 +164,7 @@ void main() {
     }
     // (Under the temporal upscaler temporal_prep.frag applied it, at the scene's size, and kAo is not set.)
     if ((pc.flags & kAo) != 0u && texelFetch(depth_map, p, 0).r > 0.0)
-        c *= mix(1.0, blurred_ao(ao_map, depth_map, p, pc.depth.xy), pc.depth.z);
+        c *= mix(1.0, blurred_ao(ao_map, p, pc.depth.xy), pc.depth.z);
     if (pc.grade.w > 0.0) {
         vec2 uv = (vec2(p) + 0.5) / vec2(textureSize(scene, 0));
         c = mix(c, texture(bloom_map, uv).rgb / 6.0, pc.grade.w);

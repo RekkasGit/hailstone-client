@@ -1272,6 +1272,8 @@ void VkContext::create_scene_targets() {
                               : placeholder;
     ao_depth_ = create_target(kAoDepthFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                               VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT, ao_depth_extent_);
+    float_stand_in_ = create_target(kReactiveFormat, VK_IMAGE_USAGE_SAMPLED_BIT, VK_SAMPLE_COUNT_1_BIT,
+                                    VK_IMAGE_ASPECT_COLOR_BIT, placeholder);
     const glm::uvec2 fog_half = zone_fog_half_size({scene_extent_.width, scene_extent_.height});
     fog_half_extent_ = use.modern ? VkExtent2D{fog_half.x, fog_half.y} : placeholder;
     fog_half_ = create_target(kSceneFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
@@ -1340,6 +1342,7 @@ void VkContext::destroy_scene_targets() {
     destroy_target(ao_);
     destroy_target(ao_depth_);
     ao_depth_extent_ = {1, 1};
+    destroy_target(float_stand_in_);
     destroy_target(fog_half_);
     for (Image& level : bloom_) destroy_target(level);
     destroy_target(water_color_);
@@ -1459,10 +1462,11 @@ void VkContext::create_post_pipeline(const std::filesystem::path& shader_dir) {
     si.minFilter = VK_FILTER_LINEAR;
     check_created(vkCreateSampler(device_, &si, nullptr, &post_linear_sampler_), post_linear_sampler_, "vkCreateSampler (post, linear)");
 
-    // The post set: 0 the scene, 1 the AO, 2 the depth, 3 the bloom, 4 the object motion and 5 the reactive mask
-    // (temporal_prep.frag's; the AO image where they are not made); the AO set: 0 the depth; the bloom sets (the AO's
-    // layout): 0 the level read; then FSR 1's two (the AO's layout): EASU's source, RCAS's; then the temporal
-    // upscaler's four (the post set's layout): the two resolve sets, the two post sets; then FSR 3.1's post set.
+    // The post set: 0 the scene, 1 the AO (packed, kAoFormat), 2 the depth, 3 the bloom, 4 the object motion and 5
+    // the reactive mask (temporal_prep.frag's; float_stand_in_ where they are not made); the AO set: 0 the depth; the
+    // bloom sets (the AO's layout): 0 the level read; then FSR 1's two (the AO's layout): EASU's source, RCAS's; then
+    // the temporal upscaler's four (the post set's layout): the two resolve sets, the two post sets; then FSR 3.1's
+    // post set.
     constexpr std::uint32_t kPostBindings = 6;
     VkDescriptorSetLayoutBinding b[kPostBindings];
     for (std::uint32_t i = 0; i < kPostBindings; ++i)
@@ -1671,9 +1675,10 @@ void VkContext::write_post_descriptors() {
         writes.push_back({zone_fog_up_set_, 0, {post_sampler_, depth.view, kRead}});
         writes.push_back({zone_fog_up_set_, 1, {post_sampler_, fog_half_.view, kRead}});
     }
-    // Every set of the post set's layout: the object motion and the reactive mask (the AO image without them).
-    const VkImageView object_motion = object_motion_.view ? object_motion_.view : ao_.view;
-    const VkImageView reactive = reactive_.view ? reactive_.view : ao_.view;
+    // Every set of the post set's layout: the object motion and the reactive mask (a float stand-in without them:
+    // the AO image is an integer one).
+    const VkImageView object_motion = object_motion_.view ? object_motion_.view : float_stand_in_.view;
+    const VkImageView reactive = reactive_.view ? reactive_.view : float_stand_in_.view;
     for (VkDescriptorSet set :
          {post_set_, resolve_sets_[0], resolve_sets_[1], post_taa_sets_[0], post_taa_sets_[1], post_fsr3_set_}) {
         writes.push_back({set, 4, {post_sampler_, object_motion, kRead}});
@@ -2532,8 +2537,9 @@ void VkContext::begin_scene(const FrameInfo& frame, const glm::vec4& clear_color
     if (depth_resolved_.image) prepare_depth(depth_resolved_.image, depth_sync.sampled);
 
     if (!opaque_copies_initialized_) {
-        // The snapshot copies restore this layout after writing. Set it once, while the targets are new.
-        for (VkImage copy : {water_color_.image, water_depth_.image})
+        // The snapshot copies restore this layout after writing, and the float stand-in is only ever read. Set it
+        // once, while the targets are new.
+        for (VkImage copy : {water_color_.image, water_depth_.image, float_stand_in_.image})
             image_barrier(cmd, copy, copy == water_depth_.image ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT,
                           VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                           VK_PIPELINE_STAGE_2_NONE, 0, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
@@ -2932,7 +2938,8 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         PrepPush prep;
         if (history_valid_) prep.reproject = reprojection(prev_view_.view, prev_view_.proj, view->view, view->proj);
         prep.depth = glm::vec4(depth_x, depth_y, scene_options_.ao_strength, ao ? 1.0f : 0.0f);
-        // z: the draws' own motion and the reactive mask were drawn (scene_motion()); else those bindings hold the AO.
+        // z: the draws' own motion and the reactive mask were drawn (scene_motion()); else those bindings hold
+        // float_stand_in_.
         prep.jitter = glm::vec4(jitter_ndc_, object_motion_.image ? 1.0f : 0.0f, 0.0f);
         const Image* prep_targets[2] = {&lit_, &motion_};
         draw_into(cmd, prep_targets, scene_extent_, prep_pipeline_, prep_layout_, post_set_, &prep, sizeof(prep));
@@ -3381,7 +3388,7 @@ void VkContext::bind_frame_gen() {
     v.depth = (depth_resolved_.image ? depth_resolved_ : depth_).view;
     v.motion = motion_.view;
     v.reactive = reactive_.view;
-    v.placeholder = ao_.view;
+    v.placeholder = float_stand_in_.view;
     v.pictures = {pictures_[0].view, pictures_[1].view};
     v.generated = generated_.view;
     v.overlay = overlay_.view;

@@ -11,7 +11,7 @@
 // history give way where it is high.
 
 layout(set = 0, binding = 0) uniform sampler2D scene;
-layout(set = 0, binding = 1) uniform sampler2D ao_map;
+layout(set = 0, binding = 1) uniform usampler2D ao_map; // shaders/ao.frag: the term and its depth (ao_pack.glsl)
 layout(set = 0, binding = 2) uniform sampler2D depth_map;
 layout(set = 0, binding = 4) uniform sampler2D object_motion; // kMotionUnset where no draw wrote one
 layout(set = 0, binding = 5) uniform sampler2D reactive_map;
@@ -31,7 +31,7 @@ void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec3 c = texelFetch(scene, p, 0).rgb;
     float d = texelFetch(depth_map, p, 0).r;
-    if (pc.depth.w > 0.0 && d > 0.0) c *= mix(1.0, blurred_ao(ao_map, depth_map, p, pc.depth.xy), pc.depth.z);
+    if (pc.depth.w > 0.0 && d > 0.0) c *= mix(1.0, blurred_ao(ao_map, p, pc.depth.xy), pc.depth.z);
     bool drawn = pc.jitter.z > 0.5;
     o_color = vec4(c, drawn ? texelFetch(reactive_map, p, 0).r : 0.0);
     vec4 own = drawn ? texelFetch(object_motion, p, 0) : vec4(30000.0, 30000.0, 0.0, 0.0);

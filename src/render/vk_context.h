@@ -562,7 +562,9 @@ public:
 
 private:
     static constexpr VkFormat kSceneFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-    static constexpr VkFormat kAoFormat = VK_FORMAT_R8_UNORM;
+    // The AO term and the depth under it in one texel (shaders/ao_pack.glsl). Integer: read with post_sampler_
+    // (nearest, clamped), and never a stand-in for a float texture (float_stand_in_ is).
+    static constexpr VkFormat kAoFormat = VK_FORMAT_R32_UINT;
     // The AO's depth mips (shaders/ao_depth_mips.glsl): view depth, 0 where there is no surface. Half floats keep 11
     // bits of precision (10 stored and the leading one), so a depth rounded to nearest is off by at most half a step,
     // 2^-11 of itself: a quarter of the allowance ao.frag's angular bias gives a sample (0.002 x the depth). Only the
@@ -747,11 +749,15 @@ private:
     Image scene_resolved_; // the single-sampled scene the post pass reads
     Image depth_;          // scene_samples_ samples
     Image depth_resolved_; // its sample 0, for the AO and the post pass (msaa > 1 only)
-    Image ao_;             // the ambient occlusion, R8
+    Image ao_;             // the ambient occlusion and its depth, packed (kAoFormat)
     // The AO's depth mips, every level side by side (shaders/ao_depth_mips.glsl ao_mip_image_size), kAoDepthFormat;
     // 1 x 1 where the AO is off.
     Image ao_depth_;
     VkExtent2D ao_depth_extent_{1, 1};
+    // 1 x 1, kReactiveFormat: bound where a float texture the post set's layout or frame generation declares is not
+    // made (the object motion, the reactive mask); the shaders do not read it. Made SHADER_READ_ONLY_OPTIMAL once
+    // in begin_scene (opaque_copies_initialized_).
+    Image float_stand_in_;
     Image fog_half_;       // the zone's fog at half the scene's size (shaders/zone_fog.frag), RGBA16F
     VkExtent2D fog_half_extent_{};
     std::optional<AoView> ao_view_;
@@ -854,7 +860,7 @@ private:
     glm::vec2 jitter_ndc_{0.0f}; // the same in NDC (projection_jitter)
     Image water_color_; // begin_translucent's copies: the scene's colour,
     Image water_depth_; // and its depth (sample 0)
-    bool opaque_copies_initialized_ = false;
+    bool opaque_copies_initialized_ = false; // and float_stand_in_'s layout
     bool bloom_full_ = false;
     std::array<Image, kBloomLevels> bloom_{};
     std::array<VkExtent2D, kBloomLevels> bloom_extent_{};

@@ -3,12 +3,14 @@
 
 #include "ao_kernel.glsl"
 #include "ao_depth_mips.glsl"
+#include "ao_pack.glsl"
 
 // Screen-space ambient occlusion (render/vk_context.h AoView): view positions rebuilt from depth, the normal from
 // the nearer neighbour on each axis, and bounded angular occlusion over a spiral of samples within `radius`.
 // The spiral follows McGuire et al.'s scalable AO; a 4 x 4 ordered pattern turns it (the post pass averages it away).
 // A sample far from its pixel reads the depth mips (shaders/ao_depth_mips.glsl); the pixel and its neighbours for
 // the normal always read the full-size depth.
+// Each texel holds the term with the pixel's depth (shaders/ao_pack.glsl), for that average.
 
 layout(set = 0, binding = 0) uniform sampler2D depth_map;
 layout(set = 0, binding = 1) uniform sampler2D mip_map; // shaders/ao_depth_mips.frag: view depth, 0 the sky
@@ -20,7 +22,7 @@ layout(push_constant) uniform Push {
                      // z: the highest mip level a sample reads (0 none)
 } pc;
 
-layout(location = 0) out float o_ao;
+layout(location = 0) out uint o_ao;
 
 const int kSamples = 12;
 const float kTurns = 7.0;
@@ -71,8 +73,9 @@ float spiral(ivec2 p, vec3 P, vec3 n, float r_px, float radius, float bias, floa
 void main() {
     g_size = textureSize(depth_map, 0);
     ivec2 p = ivec2(gl_FragCoord.xy);
-    if (texelFetch(depth_map, p, 0).r <= 0.0) { // the sky (reverse Z: cleared to 0)
-        o_ao = 1.0;
+    float depth = texelFetch(depth_map, p, 0).r;
+    if (depth <= 0.0) { // the sky (reverse Z: cleared to 0)
+        o_ao = ao_pack(1.0, 0.0);
         return;
     }
     vec3 P = view_pos(p);
@@ -87,7 +90,7 @@ void main() {
     float r_px = min(radius / (-P.z * pc.projection.y) * 0.5 * float(g_size.y), pc.params.z);
     float fade = ao_close_fade(-P.z);
     if (r_px < 1.0 || fade <= 0.0) {
-        o_ao = 1.0;
+        o_ao = ao_pack(1.0, depth);
         return;
     }
     const float bayer[16] = float[](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
@@ -110,5 +113,5 @@ void main() {
         float sum = spiral(p, P, n, r_px, radius, bias, angle0, int(pc.options.x), int(pc.options.z));
         visibility = ao_visibility(sum, pc.params.y, float(kSamples));
     }
-    o_ao = mix(1.0, visibility, fade);
+    o_ao = ao_pack(mix(1.0, visibility, fade), depth);
 }

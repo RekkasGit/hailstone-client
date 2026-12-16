@@ -144,8 +144,8 @@ Physical collision and camera sweeps still use the full set.
    `display.msaa` > 1. Depth has the same sample count: D32_SFLOAT, else D32_SFLOAT_S8_UINT or D24_UNORM_S8_UINT
    (`separateDepthStencilLayouts` is required; "Forcing the GPU fallbacks" below). `begin_frame` is the two together, for callers without shadows.
 2. `begin_overlay` resolves the scene (colour, and depth's sample 0), then draws:
-   - the ambient occlusion (`shaders/ao.frag`, R8) when the frame gave `set_ao_view`, after its depth mips
-     (`shaders/ao_depth_mips.frag`, R16F);
+   - the ambient occlusion (`shaders/ao.frag`, R32_UINT: the term and its depth, `shaders/ao_pack.glsl`) when the
+     frame gave `set_ao_view`, after its depth mips (`shaders/ao_depth_mips.frag`, R16F);
    - the bloom (`draw_bloom`): six half-size RGBA16F levels, 13-tap `shaders/bloom_down.frag` down (Karis-weighted on
      the first), `shaders/bloom_up.frag`'s 3 x 3 tent back up;
    - `shaders/post.frag` over the swapchain image: AO, bloom (at `display.bloom` x 8 %), exposure, tonemap, sRGB
@@ -2193,6 +2193,12 @@ resolved depth.
 - Intensity 12 over the 12 samples.
 - The post pass averages the 4 x 4 block weighted by depth and darkens the scene by it (strength 0.85) before the
   exposure. As it darkens every lighting term, it is kept to contact shadows.
+- Each AO texel is one 32-bit word (`shaders/ao_pack.glsl`): the term in the low 8 bits, as an R8 target would hold
+  it, and the depth under it in the upper 24 (the float's exponent and 16 mantissa bits, rounded; 0 no surface). The
+  4 x 4 average (`shaders/ao_blur.glsl`) reads the block with four `textureGather` calls from that one image, aimed
+  at the corners the 2 x 2 texels share; clamp-to-edge addressing repeats the border texels. The depth keeps its
+  value to 0.0008 %, far inside the weight's 2 % falloff. The image is an integer one, so a 1 x 1 float target stands
+  in where the post set or frame generation binds a float texture that is not made.
 
 **Depth mips** (`shaders/ao_depth_mips.glsl`, after McGuire, Mara and Luebke, "Scalable Ambient Obscurance", HPG
 2012): at high resolutions the samples of neighbouring pixels land far apart in the full-size depth and nearly every
