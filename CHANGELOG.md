@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- In modern lighting, Horizon Hills adds two layers of distant mountains under open skies. Some zone exits now look toward snowy peaks or city silhouettes with lights at night.
 - Optional GPU culling now splits large groups of scenery that share a material, reducing the time spent selecting draws in Greater Faydark.
 - Both UI packs now offer optional graphics presets and individual controls for adaptive GPU culling, distant character animation, texture streaming and enhanced lighting. Restart to apply them.
 - Enhanced lighting now filters indirect light and horizon shadows with temporal upscaling, projects the sky's clouds onto scenery and includes characters and moving objects in water reflections.

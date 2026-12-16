@@ -463,6 +463,7 @@ void ClientApp::unload_zone(bool gpu_reload) {
     if (zone_renderer_ || world_geometry_renderer_ || world_decal_renderer_) vk_.wait_idle();
     world_geometry_renderer_.reset();
     world_decal_renderer_.reset();
+    exit_skyline_.reset();
     ui_host_.zone_exits.clear();
     ui_host_.zone_exits_zone = 0;
     zone_renderer_.reset();

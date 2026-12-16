@@ -61,6 +61,7 @@ struct HorizonLook {
 // each square lies past the zone's edge), its ground and rock materials.
 struct HorizonBuild {
     HorizonField field;
+    HorizonSkyline skyline;
     // Its ground near the zone's edge that grows the zone's grass (render::horizon_lawn_ground), drawn with `ground`.
     assets::FloraExtraGround lawn;
     HorizonLook ground, rock;

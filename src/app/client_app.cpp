@@ -1024,8 +1024,13 @@ int ClientApp::run() {
                     for (const auto& p : conn_->zone_points()) points.push_back({p.number, p.zone_id, p.x, p.y, p.z});
                     const auto zid = static_cast<std::uint32_t>(conn_->zone_id());
                     ui_host_.zone_exits.clear();
+                    if (zone_renderer_ && zone_renderer_->horizon_build())
+                        exit_skyline_ = std::make_unique<render::HorizonSkyline>(zone_renderer_->horizon_build()->skyline);
                     for (const auto& g :
                          game::collect_zone_exits(zone_->regions, zone_->bounds_min, zone_->bounds_max, points, zid)) {
+                        if (exit_skyline_)
+                            render::horizon_destination(*exit_skyline_, glm::vec2((g.lo + g.hi) * 0.5f),
+                                                        game::zone_short_name(g.zone_id));
                         UiHost::ZoneExit e;
                         e.zone_id = g.zone_id;
                         for (int i = 0; i < 3; ++i) {
@@ -1148,6 +1153,11 @@ int ClientApp::run() {
             // Not over a zone floating in the sky: its painted dome has its clouds below (render::horizon_open_below).
             sky_frame.atmosphere = !(zone_ && render::horizon_open_below(zone_->name));
             sky_frame.mirror_below = !sky_frame.atmosphere;
+            if (in_game && outdoor && horizon_hills_ && !under_water && zone_renderer_ && zone_renderer_->horizon_build()) {
+                sky_frame.skyline = exit_skyline_ ? exit_skyline_.get() : &zone_renderer_->horizon_build()->skyline;
+                sky_frame.eye = camera_.position;
+                sky_frame.haze_length = haze.length;
+            }
             sky_frame.to_sun = sky_day.to_sun;
             sky_frame.to_moon = sky_day.to_moon;
             sky_frame.blood_moon = sky_day.blood_moon;

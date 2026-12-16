@@ -454,3 +454,59 @@ TEST_CASE("horizon: the land's ground that grows the zone's grass lies just past
     CHECK(near_only);
     CHECK(farthest > 0.5f * render::kHorizonLawnReach); // it does reach out
 }
+
+TEST_CASE("horizon: the skyline repeats around the zone, with peaks above the mist and open water clear") {
+    std::vector<HorizonTriangle> tris;
+    add_grid(tris, 0.0f, 0.0f, 2000.0f, 2000.0f, 100.0f, [](float, float) { return 20.0f; });
+    add_grid(tris, -1000.0f, 0.0f, 0.0f, 2000.0f, 100.0f, [](float, float) { return 0.0f; }, true);
+    const auto field = render::horizon_field(tris, render::horizon_land(tris, render::horizon_seed("everfrost")));
+    const auto sky = render::horizon_skyline(field, "everfrost");
+    REQUIRE(sky.radius > render::kHorizonReach);
+    CHECK(sky.center.z == doctest::Approx(20.0f));
+    CHECK(sky.samples == render::horizon_skyline(field, "EverFrost").samples);
+    CHECK(sky.samples[sky.samples.size() / 2] == glm::vec4(0.0f));
+    CHECK(sky.samples[0].z == 1.0f);
+    CHECK(render::horizon_skyline(field, "airplane").radius == 0.0f);
+    CHECK(render::horizon_skyline({}, "everfrost").radius == 0.0f);
+    const auto plains = render::horizon_skyline(field, "commons");
+    bool near_peak = false, far_peak = false;
+    for (std::size_t i = 0; i < sky.samples.size(); ++i) {
+        const auto& r = sky.samples[i];
+        near_peak |= r.x > r.y && r.x > 0.1f;
+        far_peak |= r.y > r.x && r.y > 0.1f;
+        CHECK(r.x >= plains.samples[i].x);
+        CHECK(r.y >= plains.samples[i].y);
+        CHECK(r.w == 0.0f);
+    }
+    CHECK(near_peak);
+    CHECK(far_peak);
+    CHECK(render::horizon_visibility(sky, sky.center, 2000.0f, 0.0f) == 1.0f);
+    CHECK(render::horizon_visibility(sky, sky.center, 2000.0f, 1.0f) == 0.0f);
+    CHECK(render::horizon_visibility(sky, sky.center, 300.0f, 0.0f) == 0.0f);
+    CHECK(render::horizon_visibility(sky, sky.center + glm::vec3(sky.radius, 0, 0), 2000.0f, 0.0f) == 0.0f);
+}
+
+TEST_CASE("horizon: only the skyline facing a known exit takes its landscape") {
+    std::vector<HorizonTriangle> tris;
+    add_grid(tris, 0.0f, 0.0f, 2000.0f, 2000.0f, 100.0f, [](float, float) { return 20.0f; });
+    const auto field = render::horizon_field(tris, render::horizon_land(tris, render::horizon_seed("ecommons")));
+    const auto local = render::horizon_skyline(field, "ecommons");
+    auto sky = local;
+    const glm::vec2 center(sky.center), north = center + glm::vec2(1000, 0);
+    render::horizon_destination(sky, center, "freportw");
+    render::horizon_destination(sky, north, "unknown");
+    CHECK(sky.samples == local.samples);
+    render::horizon_destination(sky, north, "permafrost");
+    CHECK(sky.samples.front().z == 1.0f);
+    CHECK(sky.samples.back().z == 1.0f);
+    CHECK(sky.samples.front().y > local.samples.front().y);
+    const auto east = 3 * sky.samples.size() / 4;
+    CHECK(sky.samples[east] == local.samples[east]);
+    render::horizon_destination(sky, center - glm::vec2(0, 1000), "freportw");
+    CHECK(sky.samples[east].w > sky.samples[east].x);
+    CHECK(sky.samples[sky.samples.size() / 2] == local.samples[sky.samples.size() / 2]);
+    auto sea = local;
+    sea.samples.fill(glm::vec4(0.0f));
+    render::horizon_destination(sea, north, "freportw");
+    CHECK(sea.samples.front() == glm::vec4(0.0f));
+}

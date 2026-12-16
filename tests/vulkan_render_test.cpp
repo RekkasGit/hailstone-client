@@ -25,6 +25,7 @@
 #include "net/game_connection.h"
 #include "platform/paths.h"
 #include "platform/window.h"
+#include "render/camera.h"
 #include "render/cover_map.h"
 #include "render/sky_renderer.h"
 #include "render/target_ring_renderer.h"
@@ -925,6 +926,48 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         CHECK(world.renderer()->stats().dropped == 0);
         CHECK(picks(true) == 8192);
         CHECK(world.object_actors().size() == 8192);
+        REQUIRE(vk.wait_idle());
+    }
+    SUBCASE("Distant ranges change the horizon and disappear again in thick fog") {
+        options.quality.atmosphere = true;
+        options.dither = false;
+        vk.set_scene_options(options, shaders);
+        assets::Sky sky;
+        sky.index = 1;
+        auto& mesh = sky.dome.emplace().mesh;
+        mesh.vertices = {{{-0.5f, -0.5f, 0.5f}}, {{0.5f, -0.5f, 0.5f}}, {{0.0f, 0.5f, 0.5f}}};
+        mesh.indices = {0, 1, 2};
+        mesh.parts.push_back({0, 3, 0});
+        mesh.materials.emplace_back();
+        render::SkyRenderer renderer(vk, sky, shaders);
+        render::HorizonSkyline rings;
+        rings.radius = 15000.0f;
+        rings.samples.fill(glm::vec4(0.16f, 0.24f, 0.0f, 0.0f));
+        render::FlyCamera camera;
+        camera.pitch = 0.12f;
+        render::SkyFrame state;
+        state.atmosphere = true;
+        state.horizon_haze = glm::vec4(0.05f, 0.07f, 0.1f, 1.0f);
+        state.haze_length = 2000.0f;
+        auto capture = [&] {
+            REQUIRE(window.poll_events());
+            const auto frame = vk.begin_frame_commands();
+            REQUIRE(frame);
+            vk.begin_scene(*frame, glm::vec4(0.0f));
+            renderer.draw(*frame, camera.projection(320, 240, 1000.0f), camera.view(), state);
+            vk.begin_translucent(*frame, false);
+            unsigned red = 0;
+            REQUIRE(vk.request_frame([&](std::vector<std::byte> pixels, std::uint32_t w, std::uint32_t h) {
+                red = std::to_integer<unsigned>(pixels.at((std::size_t{h / 2} * w + w / 2) * 4));
+            }));
+            REQUIRE(vk.end_frame(*frame).submitted);
+            return red;
+        };
+        const auto clear = capture();
+        state.skyline = &rings;
+        CHECK(capture() < clear);
+        state.haze_length = 300.0f;
+        CHECK(capture() == clear);
         REQUIRE(vk.wait_idle());
     }
     SUBCASE("Skies reuse cloud noise and compatible pipelines, recovering from partial construction") {

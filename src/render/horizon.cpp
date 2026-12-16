@@ -3,12 +3,15 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <initializer_list>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#include "core/ascii_case.h"
 #include "core/byte_io.h"
 
 namespace hailstone::render {
@@ -283,6 +286,119 @@ std::vector<glm::vec3> horizon_lawn_ground(const HorizonField& field, const Hori
         out.push_back(mesh.positions[c]);
     }
     return out;
+}
+
+namespace {
+
+// Art direction for the distant silhouettes only. Unknown zones use their measured relief.
+enum class Landscape { Local, Plains, Alpine, Snow, Desert, Forest, City };
+
+Landscape landscape(std::string_view name) {
+    auto one_of = [&](std::initializer_list<std::string_view> names) {
+        return std::any_of(names.begin(), names.end(), [&](std::string_view n) { return iequals(name, n); });
+    };
+    if (one_of({"everfrost", "permafrost", "eastwastes", "westwastes", "iceclad", "greatdivide", "kael"}))
+        return Landscape::Snow;
+    if (one_of({"butcher", "highpass", "highpasshold", "steamfont", "steamfontmts", "rathemtn",
+                "frontiermtns", "lavastorm", "blackburrow"}))
+        return Landscape::Alpine;
+    if (one_of({"nro", "sro", "northro", "southro", "oasis", "overthere"})) return Landscape::Desert;
+    if (one_of({"gfaydark", "lfaydark", "kithicor", "nektulos", "toxxulia", "misty", "mistythicket"}))
+        return Landscape::Forest;
+    if (one_of({"commons", "ecommons", "commonlands", "qeytoqrg", "northkarana", "southkarana", "eastkarana",
+                "qey2hh1"})) return Landscape::Plains;
+    if (one_of({"freportw", "freporte", "freportn", "freeportwest", "freeporteast", "qeynos", "qeynos2",
+                "kaladima", "felwithea", "rivervale", "akanon"})) return Landscape::City;
+    return Landscape::Local;
+}
+
+float sample_angle(std::size_t index, std::size_t count) {
+    return 2.0f * std::numbers::pi_v<float> * static_cast<float>(index) / static_cast<float>(count);
+}
+
+} // namespace
+
+HorizonSkyline horizon_skyline(const HorizonField& field, std::string_view zone) {
+    HorizonSkyline sky;
+    if (!field.valid() || field.ny <= 0 || field.sea.size() != field.at(0, field.ny) || horizon_open_below(zone))
+        return sky;
+    const glm::vec2 half = 0.5f * field.cell * glm::vec2(field.nx, field.ny);
+    sky.center = glm::vec3(field.lo + half, field.land.ground);
+    sky.radius = glm::length(half) + 13000.0f;
+    const Landscape style = landscape(zone);
+    const auto seed = shape_of(field.land).seed;
+    const float rugged = std::clamp(field.land.relief / 800.0f, 0.0f, 1.0f);
+    float scale = 0.9f + 0.4f * rugged;
+    if (style == Landscape::Snow || style == Landscape::Alpine) scale = 1.45f;
+    if (style == Landscape::Plains || style == Landscape::City) scale = 0.78f;
+    if (style == Landscape::Forest) scale = 0.95f;
+    for (std::size_t i = 0; i < sky.samples.size(); ++i) {
+        const float a = sample_angle(i, sky.samples.size());
+        const glm::vec2 dir(std::cos(a), std::sin(a));
+        // Project onto the field boundary along this bearing. Clamping x and y independently would smear
+        // the nearest corner's shore across most of the horizon.
+        const glm::vec2 travel = half / glm::max(glm::abs(dir), glm::vec2(0.0001f));
+        float extra = 0.0f;
+        const auto cell = field.square(glm::vec2(sky.center) + dir * std::min(travel.x, travel.y), extra);
+        const float land = 1.0f - smooth(0.1f, 0.65f, field.sea[cell]);
+        auto ridge = [&](float frequency, std::uint32_t salt) {
+            const float mass = smooth(0.23f, 0.77f, fbm(dir * 2.8f, 3, seed + salt, false));
+            const float crags = fbm(dir * frequency, 5, seed + salt + 1u, true);
+            const float height = 0.022f + mass * (0.052f + 0.19f * crags * crags);
+            if (style == Landscape::Desert)
+                return 0.035f + 0.08f * smooth(0.058f, 0.105f, height) + crags * 0.01f;
+            return height * scale;
+        };
+        sky.samples[i] = {land * ridge(8.0f, 51u), land * (0.04f + ridge(13.0f, 63u)),
+                          style == Landscape::Snow ? land : 0.0f, 0.0f};
+    }
+    // Knock down isolated needles before the shader adds its finer outcrops. A shore may only lose height.
+    const auto raw = sky.samples;
+    const auto n = raw.size();
+    for (std::size_t i = 0; i < n; ++i) {
+        const glm::vec4 mean = (raw[(i + n - 2) % n] + 2.0f * raw[(i + n - 1) % n] + 3.0f * raw[i] +
+                                2.0f * raw[(i + 1) % n] + raw[(i + 2) % n]) / 9.0f;
+        sky.samples[i] = glm::min(raw[i], mean);
+    }
+    return sky;
+}
+
+void horizon_destination(HorizonSkyline& sky, glm::vec2 exit, std::string_view destination) {
+    const Landscape style = landscape(destination);
+    const glm::vec2 delta = exit - glm::vec2(sky.center);
+    if (style == Landscape::Local || sky.radius <= 0.0f || glm::length(delta) < 256.0f) return;
+    const float bearing = std::atan2(delta.y, delta.x);
+    if (!std::isfinite(bearing)) return;
+    for (std::size_t i = 0; i < sky.samples.size(); ++i) {
+        auto& s = sky.samples[i];
+        if (s.x <= 0.0f) continue; // keep open water clear
+        const float cosine = std::cos(sample_angle(i, sky.samples.size()) - bearing);
+        const float blend = smooth(0.89f, 0.995f, cosine);
+        if (blend <= 0.0f) continue;
+        if (style == Landscape::Alpine || style == Landscape::Snow) {
+            s.y = glm::mix(s.y, std::min(0.36f, s.y * 1.6f), blend);
+            if (style == Landscape::Snow) s.z = std::max(s.z, blend);
+        } else if (style == Landscape::City) {
+            // A broken wall with towers on the ridge. Its feet always meet the silhouette.
+            if (cosine > 0.994f && s.x > 0.025f) {
+                const float tower = lattice(static_cast<int>(i), 0, 71u);
+                s.w = s.x + 0.014f + 0.043f * tower * tower;
+            }
+        } else if (style == Landscape::Forest) {
+            s.x *= 1.0f + blend * (0.15f + 0.12f * lattice(static_cast<int>(i), 0, 99u));
+        } else {
+            const float target = style == Landscape::Desert ? std::min(0.095f, s.x * 1.2f) : s.x * 0.55f;
+            s.x = glm::mix(s.x, target, blend);
+        }
+        if (s.w > 0.0f) s.w = std::max(s.w, s.x);
+    }
+}
+
+float horizon_visibility(const HorizonSkyline& sky, glm::vec3 eye, float haze_length, float storm) {
+    if (!(sky.radius > 0.0f)) return 0.0f;
+    const float distance = glm::length(eye - sky.center) / sky.radius;
+    return smooth(450.0f, 1750.0f, haze_length) * (1.0f - smooth(0.7f, 0.95f, distance)) *
+           (1.0f - smooth(0.15f, 0.95f, storm));
 }
 
 bool horizon_open_below(std::string_view zone) {

@@ -2412,9 +2412,10 @@ In the modern lighting, outdoors, land stands round the zone out to about the vi
 end in a blank haze; not round a zone floating in the sky (Sky zones, below). Hailstone's own: the classic client drew
 nothing past a zone's geometry.
 
-It is real geometry (`render::horizon_mesh`, `render/horizon.h`), built with the zone and drawn with its materials,
-light, sun and haze through `zone.frag`. Scenery only: nothing collides with it. It is made from the current zone
-alone: the zones past its lines are neither drawn nor shape it (drawing them showed seams no general rule fixed).
+The hills are real geometry (`render::horizon_mesh`, `render/horizon.h`), built from the current zone and drawn
+with its materials, light, sun and haze through `zone.frag`. The sky draws two more ranges behind them. All of it
+is scenery. Nothing collides with it. Adjacent zones supply only a direction and a destination for the skyline
+where known. Drawing their geometry showed seams no general rule fixed.
 
 #### Horizon hills: what the zone says
 
@@ -2523,6 +2524,28 @@ texture's repeat. The log says which textures it used.
 Outdoors (time types 1, 2, 5), under an open sky (1, 2, 4) or none (gfaydark, everfrost); not under the planes' and
 Luclin's painted skies. A thick fog, lava, a thick-fog region, a storm and the night hide it by the same haze that
 hides the zone.
+
+#### Horizon hills: distant ranges
+
+Under the modern atmosphere (sky 1, 2 or 4), `render::horizon_skyline` samples two independent ridges at 768
+bearings around the terrain grid. Their centre is at the median ground height. The first radius is the grid's
+half diagonal plus 13,000 units, the second twice that. Both taper away over shores. The zone seed fixes their
+shapes. Selected zones have landscape profiles, including lower ridges on the plains, flat-topped mesas in the
+desert and snow on high peaks in cold regions. Other zones use the measured relief.
+
+Once the map has grouped zone exits, `render::horizon_destination` uses the bearing from the grid centre to
+each group's midpoint. It changes the silhouette near known destinations, for example raising mountains toward
+Butcherblock or adding a wall and towers toward Freeport. Smoke drifts above a few rooftops and windows
+flicker at night. The shapes are Hailstone scenery. They do not locate buildings in another zone. Unknown
+destinations and exits within 256 units of the centre leave the local skyline alone. The offline viewer has
+no server zone points and shows the local profiles.
+
+`shaders/atmosphere.frag` intersects the view ray with each cylinder so the nearer range shifts faster as the
+player moves. The silhouettes fade into the haze at their feet, with the existing drifting fog bank in front.
+The further range has less contrast. Visibility fades out with storms, thick haze and a camera approaching the
+inner ring. The sky's per-frame uniform buffer carries 12 KiB of samples when visible. No extra draws, change
+to the far plane or neighbouring zone loads. Horizon Hills controls both ranges. Zone Edge Fog still controls
+the fog bank independently.
 
 #### Horizon hills: cost
 
