@@ -47,6 +47,7 @@
 - Con Labels now shows difficulty in words on nameplates and extended targets. Minimum Text Size also covers map labels.
 - Zones can load faster by skipping unused mesh tangents while preserving shading across material boundaries.
 - Overlapping transparent scenery now blends back to front as the camera moves.
+- Modern's default HUD fits more windows on smaller screens at your chosen scale. At 125%, the group and extended targets can now sit clear of each other even at 1280 by 720. On narrow portrait displays, automatic buff trays wrap sooner.
 - EQG zones now pick up loose surface maps when the zone archive lacks them. Missing texture warnings identify the zone and material.
 - Solid replacement roofs keep rain and snow off the ground underneath them.
 - On servers with multiple pets, a replacement pet starts with its own target and receives saved commands when it arrives.
