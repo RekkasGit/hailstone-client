@@ -523,6 +523,11 @@ build/hailstone/hailstone --zone bazaar --pos X Y Z --stand --look YAW 0 --light
   draws it with the client's calls in its order: `animate_spawns`, the pose once the point shadows' reach is known,
   the lighting with the ambient probe, the sun cascades and the light cubes, the opaque parts after the zone, the
   blended ones after the flora.
+- **Carried lights:** `--crowd-lights N` gives the first N NPCs (the nearest rows) a light, the carried light types
+  1 to 15 (`game::carried_light`) in turn, so the dynamic-light loops have work as in a busy zone (about 40 in a live
+  Bazaar frame). They are made and ordered as the client makes another carrier's light
+  (`game::spawn_carried_light`, then `game::select_carried_lights` ahead of the effects and the zone's lights, the
+  default Carried Light Stacking), without a player's light. The log adds `crowd: K carry a light`.
 - **Waiting:** `--frames` and `--bench` count from when the crowd is dressed (every model and look in), at most 60
   seconds.
 - **Exact comparisons:** give `--no-dither` too. The dither pattern moves with a frame counter the dressing wait also
@@ -982,6 +987,12 @@ pixel is shaded once.
 - The pre-pass uses the colour pass's alpha test and discards every pixel `zone.frag` does (the isometric cut-away
   included); `zone.vert`'s position is `invariant`. Otherwise depths and edges would disagree between passes.
 - Zone geometry only: water stays out; objects, flora and characters keep their single pass.
+- The colour pass comes after the opaque objects, characters and spawn boxes (`ZoneRenderer::colour_after_opaque`):
+  where they cover the zone, its equal test fails and the zone is not shaded there. Not where WLD details blend over
+  the background, nor with the world decals or the isometric silhouette, which draw on the zone's colour before the
+  characters; then the zone is coloured first, as without the pre-pass. One difference remains: a sample where an
+  object's or character's depth equals the zone's exactly (coplanar surfaces) went to the object, drawn later with
+  greater-or-equal; it now goes to the zone, whose equal test passes there too, and to a blended overlay on it.
 - A zone builds both pipelines either way, so the switch needs no reload. Without the optional shader the zone draws
   the single pass, with a log warning.
 
@@ -2033,6 +2044,10 @@ cell keeps the nearest lights. Each light gives two terms:
 Characters and objects take the zone's lights with the same falloff, and the nearest from the scene's light list. Warm
 lights (torches, fires) flicker by up to 12 %.
 
+What depends only on the light and the frame is worked out once a frame per light on the GPU, with the same shader
+expressions so the picture stays the same to the bit: `shaders/zone_lamps.comp` writes each light's linear colour
+(`baked_to_linear`) and flicker (`lamp_flicker`) before the zone passes (`ZoneRenderer::share_light_grid`).
+
 ## Light shadows
 
 **Point Light Shadows** in both Options interfaces controls `display.light_shadows` independently of the sun
@@ -2092,6 +2107,13 @@ The zone's lights, the player's carried light and the spells cast shadows in the
     contribution. Keeping the slot preserves its original cube and fade when another member scores higher.
   - With characters, placed objects or animated scenery in a light's reach, the cache is copied into the slot's
     live cube each frame. Otherwise the shaders read the cache.
+  - **The cache as an occluder.** Once a cache is drawn it is read back to the host, one cube a frame, and cut
+    into 32 x 32 cells a face, each keeping its farthest depth (`render::point_shadow_occluder`). A character
+    whose padded bounding sphere lies behind that depth in every cell its box can reach, one cell more each way,
+    would fail the depth test on every texel: it is left out of the live cube, and a slot left with no character
+    (nor object or animated scenery) reads its cache, which is what the live cube would hold. The picture is the
+    same to the bit. Until its read arrives, and while a cutout in its reach waits to be redrawn, a cache hides
+    nothing. Placed objects are not tested.
   - For animated scenery such as Ssraeshza Temple's turning rings, the cache contains only still geometry. The
     lamp keeps a list of moving chunks and their cube faces from the full motion bounds. They draw once over the
     live copy at the current pose. Carried and spell lights draw both kinds together. All three paths use the same
@@ -2112,6 +2134,8 @@ The shaders find a light's shadow without searching (`point_shadow_at` in `shade
   position and reach).
 - Each zone light carries a shadow key (`render::point_shadow_keys`: 1 + the first light in the same place, so stacked
   lights share a cube). Only the current zone's renderer stores keys.
+- Each frame the CPU writes every zone light's entry, the first whose key is the light's (`render::LampShadowEntries`,
+  a buffer per frame in flight beside the light grid), so no pixel searches the entries.
 - The shadow is looked up only where the light reaches and faces the pixel.
 - The lookup uses a slope-scaled normal offset and 3 x 3 filtered comparisons (see Shadows under Modern lighting).
 - In the zone a blocked light loses its pool and MPL share. The baked vertex colour counts every light as unblocked,

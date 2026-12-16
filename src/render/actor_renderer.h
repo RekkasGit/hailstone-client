@@ -267,10 +267,12 @@ public:
     // Whether a prepared instance stands within `radius` of `light`; and those that do into face `face` of the
     // light's shadow cube (render/point_shadows.h), between VkContext::begin_point_shadow and end_point_shadow, but
     // spawn `skip_spawn` (prepare_spawns' ids; 0 none) and, with `skip_around`, those whose bounds hold the light: a
-    // body round the light it carries, or a spell's on it, would only black out the world.
-    bool any_in_reach(const glm::vec3& light, float radius) const;
+    // body round the light it carries, or a spell's on it, would only black out the world. Both leave out those
+    // `occluder` hides (render::point_shadow_hidden: the cached cube they are drawn over already holds nearer depths).
+    bool any_in_reach(const glm::vec3& light, float radius, std::span<const float> occluder = {}) const;
     void draw_point_shadow(const FrameInfo& frame, const glm::vec3& light, float radius, std::uint32_t face,
-                           std::uint32_t skip_spawn = 0, bool skip_around = false);
+                           std::uint32_t skip_spawn = 0, bool skip_around = false,
+                           std::span<const float> occluder = {});
     // The shadow clip plane (CDisplay_SetShadowClipPlane: ShadowClipPlane x 5 + 10 units): only actors within `reach`
     // of `from` (the camera) cast shadows, into the cascades and the light cubes; 0 or less, all of them.
     void set_shadow_reach(const glm::vec3& from, float reach) {

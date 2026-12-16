@@ -1020,7 +1020,8 @@ int ClientApp::run() {
                 }
                 if (light_shadows)
                     render::apply_point_shadows(point_shadows_, vk_, zone_->lights, camera_.position,
-                                                actor_renderer_.get(), lighting, objects);
+                                                actor_renderer_.get(), lighting, objects,
+                                                zone_renderer_->shadow_texture_ms());
                 lap.mark("plan point shadows");
                 settle_frame_.shadow_builds = point_builds.size();
                 if (zone_renderer_) {
@@ -1280,23 +1281,35 @@ int ClientApp::run() {
             if (background_first) draw_background();
             // The modern water reads the opaque world: the zone's other draws wait for VkContext::begin_translucent.
             const render::ZonePhase first = modern ? render::ZonePhase::Opaque : render::ZonePhase::All;
+            const bool prepass = modern && vk_.scene_options().depth_prepass;
+            const bool world_decals = world_decal_renderer_ && automation_ && !automation_->world_decals().empty();
+            const bool silhouette = actor_renderer_ && in_game && iso() && iso_silhouette_;
+            // Over the depth pre-pass the zone is coloured after the opaque objects, characters and spawn boxes:
+            // where they cover it, its equal test fails and it is not shaded (ZoneRenderer::colour_after_opaque). Not
+            // with the world decals or the isometric silhouette, which draw on the zone's colour before the characters.
+            const bool zone_late = prepass && zone_renderer_ && zone_renderer_->colour_after_opaque() &&
+                                   !world_decals && !silhouette;
+            const auto draw_zone_colour = [&] {
+                if (zone_renderer_)
+                    rec.add(*f, zone_renderer_.get(), [&](const render::FrameInfo& fr) {
+                        zone_renderer_->draw(fr, vp, camera_.position, lit, t, first);
+                    });
+                lap.mark(rec.active() ? "zone queued" : "zone draw");
+                scene_mark(*f, "zone");
+            };
             if (zone_renderer_)
             {
-                if (modern && vk_.scene_options().depth_prepass)
+                if (prepass)
                     rec.add(*f, zone_renderer_.get(), [&](const render::FrameInfo& fr) {
                         zone_renderer_->draw_depth(fr, vp, camera_.position, lit, t);
                     });
                 scene_mark(*f, "zone depth prepass");
-                if (modern && vk_.scene_options().depth_prepass && zone_renderer_->gpu_visibility()) {
+                if (prepass && zone_renderer_->gpu_visibility()) {
                     rec.flush(*f);
                     zone_renderer_->cull_opaque(*f);
                 }
-                rec.add(*f, zone_renderer_.get(), [&](const render::FrameInfo& fr) {
-                    zone_renderer_->draw(fr, vp, camera_.position, lit, t, first);
-                });
             }
-            lap.mark(rec.active() ? "zone queued" : "zone draw");
-            scene_mark(*f, "zone");
+            if (!zone_late) draw_zone_colour();
             // Keep the sky in the opaque water copy. The objects' glass and glows
             // wait for the opaque actors and grass, like translucent actor parts.
             if (!background_first) draw_background();
@@ -1310,7 +1323,7 @@ int ClientApp::run() {
             scene_mark(*f, "objects");
             const bool world_triangles = in_game && record_world_geometry(vp);
             // Copy opaque world depth before characters or particles can become decal receivers.
-            if (world_decal_renderer_ && automation_ && !automation_->world_decals().empty()) {
+            if (world_decals) {
                 rec.flush(*f);
                 if (vk_.begin_depth_projectors(*f))
                     rec.add(*f, world_decal_renderer_.get(), [&](const render::FrameInfo& fr) {
@@ -1373,6 +1386,7 @@ int ClientApp::run() {
             }
             lap.mark(rec.active() ? "spawns queued" : "spawns draw");
             scene_mark(*f, "spawns");
+            if (zone_late) draw_zone_colour();
             // The depth copy is taken before the grass: the target ring lies on the ground under it, not on the
             // blades (a ring traced over them twists into a coil). The water, drawn after the grass, still meets it
             // in the depth buffer.

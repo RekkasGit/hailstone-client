@@ -108,14 +108,6 @@ vec3 lit(vec3 albedo) { return g_modern ? to_linear(albedo) * g_light : albedo *
 // A colour the surface gives off itself (lava): in the modern mode brighter than lit white, so it blooms.
 vec3 emit(vec3 c) { return g_modern ? to_linear(c) * 2.5 : c; }
 
-// A torch's flicker: warm lights waver by up to 12 %, each on its own (by its number); others hold steady.
-float flicker(uint index, vec3 color) {
-    if (color.r < color.b * 1.3 || color.r < 0.2) return 1.0;
-    float t = scene.time.x * 7.0 + float(index) * 17.31;
-    float f = sin(t) * 0.5 + sin(t * 2.37 + 1.3) * 0.3 + sin(t * 5.11 + 2.1) * 0.2;
-    return 1.0 - 0.06 * (f + 1.0);
-}
-
 // The zone's lights at a pixel, in two parts: `display`, half the MPL passes' sum (game::point_light_term, colour x
 // 0.5, each saturating on its own) as the base the zone's builders balanced their interiors with, and `pools`, the
 // modern lights' bright centres (light_pool, linear), so a torch lights a round pool around it. Both stop
@@ -141,14 +133,16 @@ void zone_point_lights(vec3 p, vec3 n, float wrap, out vec3 display, out vec3 po
         if (falloff <= 0.0) continue;
         float facing = clamp((dot(n, d * inversesqrt(max(d2, 1e-6))) + wrap) / (1.0 + wrap), 0.0, 1.0);
         if (facing <= 0.0) continue; // every term below is x facing: its shadow need not be looked up
-        int entry = point_shadow_keyed(scene.point_shadow_slot, scene.point_shadow_params, l.color.w);
+        int entry = lamp_shadows.entries[index];
         float shadow = point_shadow_at(point_map, scene.point_shadow_light, scene.point_shadow_slot,
                                        scene.point_shadow_params, entry, l.position_radius, v_rest, n);
-        float f = flicker(index, l.color.rgb) * shadow;
+        // This frame's linear colour and flicker (zone_lamps.comp).
+        vec4 lamp = lamp_constants.values[index];
+        float f = lamp.a * shadow;
         counted += l.color.rgb * facing * falloff;
         blocked += l.color.rgb * facing * falloff * (1.0 - shadow);
         display += min(l.color.rgb * 0.25 * facing * falloff * f, vec3(0.5));
-        pools += baked_to_linear(l.color.rgb) * 3.0 * facing * light_pool(d2, r) * f;
+        pools += lamp.rgb * 3.0 * facing * light_pool(d2, r) * f;
     }
 }
 

@@ -4009,18 +4009,26 @@ void VkContext::create_shadow_resources() {
     li.bindingCount = 6;
     li.pBindings = b;
     check_created(vkCreateDescriptorSetLayout(device_, &li, nullptr, &shadow_set_layout_), shadow_set_layout_, "vkCreateDescriptorSetLayout (shadow)");
-    // Terrain's set 1 doubles as set 2 for actors and objects. They read only bindings 1..3.
-    VkDescriptorSetLayoutBinding zone[5]{};
-    zone[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    // Terrain's set 1 doubles as set 2 for actors and objects. They read only bindings 1..3 and 5. The zone's lamp
+    // constants (shaders/zone_lamps.comp) read the scene block and the lights, and write binding 6.
+    constexpr VkShaderStageFlags kLampConstants = VK_SHADER_STAGE_COMPUTE_BIT;
+    VkDescriptorSetLayoutBinding zone[7]{};
+    zone[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
+               VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | kLampConstants, nullptr};
     for (std::uint32_t i = 1; i < 4; ++i)
         zone[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    zone[1].stageFlags |= kLampConstants;
     zone[4] = {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr}; // animated instances
-    li.bindingCount = 5;
+    // The lamps' shadow entries this frame (render::LampShadowEntries).
+    zone[5] = {5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    // The lamps' linear colours and flicker this frame (ZoneRenderer::share_light_grid).
+    zone[6] = {6, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT | kLampConstants, nullptr};
+    li.bindingCount = 7;
     li.pBindings = zone;
     check_created(vkCreateDescriptorSetLayout(device_, &li, nullptr, &zone_scene_layout_), zone_scene_layout_,
                   "vkCreateDescriptorSetLayout (zone scene)");
     VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 5},
-                                     {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4}};
+                                     {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 6}};
     VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pi.maxSets = 2;
     pi.poolSizeCount = 3;
@@ -4058,7 +4066,8 @@ void VkContext::create_shadow_resources() {
     tw.dstSet = empty_grid_;
     tw.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     tw.pBufferInfo = &grid_info;
-    for (std::uint32_t i = 1; i <= 3; ++i) {
+    // Bindings 1 to 3 the grid, 5 the lamps' shadow entries: never read with no lamps in the grid.
+    for (std::uint32_t i : {1u, 2u, 3u, 5u}) {
         tw.dstBinding = i;
         vkUpdateDescriptorSets(device_, 1, &tw, 0, nullptr);
     }
@@ -4323,6 +4332,13 @@ void VkContext::destroy_point_shadow_map() {
     point_layer_views_.clear();
     if (point_array_view_) vkDestroyImageView(device_, point_array_view_, nullptr);
     if (point_image_) vmaDestroyImage(allocator_, point_image_, point_alloc_);
+    if (point_read_buffer_) vmaDestroyBuffer(allocator_, point_read_buffer_, point_read_alloc_);
+    point_read_buffer_ = VK_NULL_HANDLE;
+    point_read_alloc_ = VK_NULL_HANDLE;
+    point_read_data_ = nullptr;
+    point_read_bytes_ = 0;
+    point_read_frame_ = 0;
+    point_read_failed_ = false;
     point_array_view_ = VK_NULL_HANDLE;
     point_image_ = VK_NULL_HANDLE;
     point_size_ = 0;
@@ -4383,6 +4399,76 @@ void VkContext::copy_point_shadow(const FrameInfo& frame, std::uint32_t from, st
                    VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | kDepthStages,
                    VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
                        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+}
+
+bool VkContext::read_point_shadow(const FrameInfo& frame, std::uint32_t cube, std::uint64_t tag) {
+    if (point_read_frame_ != 0 || point_read_failed_ || !point_image_ || point_slots_ == 0) return false;
+    const VkDeviceSize texel = shadow_format_ == VK_FORMAT_D16_UNORM ? sizeof(std::uint16_t) : sizeof(float);
+    const VkDeviceSize bytes = VkDeviceSize{point_size_} * point_size_ * kPointShadowFaces * texel;
+    if (point_read_bytes_ != bytes) {
+        // The command buffer is open: a failure is logged and the read left undone (a throw would leave it half
+        // recorded). The buffer in use was waited for: no read is in flight.
+        if (point_read_buffer_) vmaDestroyBuffer(allocator_, point_read_buffer_, point_read_alloc_);
+        point_read_buffer_ = VK_NULL_HANDLE;
+        point_read_alloc_ = VK_NULL_HANDLE;
+        point_read_data_ = nullptr;
+        point_read_bytes_ = 0;
+        VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bi.size = bytes;
+        bi.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        VmaAllocationCreateInfo ai{};
+        ai.usage = VMA_MEMORY_USAGE_AUTO;
+        ai.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+        VmaAllocationInfo out{};
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VmaAllocation allocation = VK_NULL_HANDLE;
+        if (VkResult made = vmaCreateBuffer(allocator_, &bi, &ai, &buffer, &allocation, &out); made != VK_SUCCESS) {
+            log::warn("light shadow occluders off: no readback buffer (VkResult {})", static_cast<int>(made));
+            if (made == VK_ERROR_DEVICE_LOST) vk_check(made, "light shadow readback");
+            point_read_failed_ = true; // not asked again until a new map
+            return false;
+        }
+        point_read_buffer_ = buffer;
+        point_read_alloc_ = allocation;
+        point_read_data_ = static_cast<const std::byte*>(out.pMappedData);
+        point_read_bytes_ = bytes;
+    }
+    VkCommandBuffer cmd = frame.cmd;
+    const std::uint32_t first = cube * kPointShadowFaces;
+    shadow_barrier(cmd, point_image_, first, kPointShadowFaces, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                   VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+    VkBufferImageCopy region{};
+    region.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, first, kPointShadowFaces};
+    region.imageExtent = {point_size_, point_size_, 1};
+    vkCmdCopyImageToBuffer(cmd, point_image_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, point_read_buffer_, 1, &region);
+    shadow_barrier(cmd, point_image_, first, kPointShadowFaces, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT, 0,
+                   VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    // The copy's writes made available to the host, which reads the buffer after the frame's fence.
+    VkBufferMemoryBarrier2 host{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+    host.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    host.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    host.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+    host.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    host.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    host.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    host.buffer = point_read_buffer_;
+    host.size = VK_WHOLE_SIZE;
+    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.bufferMemoryBarrierCount = 1;
+    dep.pBufferMemoryBarriers = &host;
+    vkCmdPipelineBarrier2(cmd, &dep);
+    point_read_frame_ = frames_begun_;
+    point_read_tag_ = tag;
+    return true;
+}
+
+std::optional<VkContext::PointShadowTexels> VkContext::take_point_shadow_read() {
+    if (point_read_frame_ == 0 || frames_done_ < point_read_frame_ || !point_read_data_) return std::nullopt;
+    point_read_frame_ = 0;
+    if (vmaInvalidateAllocation(allocator_, point_read_alloc_, 0, VK_WHOLE_SIZE) != VK_SUCCESS) return std::nullopt;
+    return PointShadowTexels{point_read_tag_, std::span(point_read_data_, point_read_bytes_)};
 }
 
 } // namespace hailstone::render

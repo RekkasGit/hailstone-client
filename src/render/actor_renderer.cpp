@@ -2051,15 +2051,17 @@ void ActorRenderer::draw_layer(const FrameInfo& frame, std::uint32_t cascade, co
     }
 }
 
-bool ActorRenderer::any_in_reach(const glm::vec3& light, float radius) const {
+bool ActorRenderer::any_in_reach(const glm::vec3& light, float radius, std::span<const float> occluder) const {
     return std::any_of(prepared_.begin(), prepared_.end(), [&](const Prepared& p) {
         return p.gpu && glm::length(p.center - light) < radius + p.radius &&
-               (shadow_reach_ <= 0.0f || glm::length(p.center - shadow_from_) - p.radius <= shadow_reach_);
+               (shadow_reach_ <= 0.0f || glm::length(p.center - shadow_from_) - p.radius <= shadow_reach_) &&
+               !point_shadow_hidden(occluder, light, radius, p.center, p.radius);
     });
 }
 
 void ActorRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& light, float radius,
-                                      std::uint32_t face, std::uint32_t skip_spawn, bool skip_around) {
+                                      std::uint32_t face, std::uint32_t skip_spawn, bool skip_around,
+                                      std::span<const float> occluder) {
     if (!point_shadow_pipeline_ || prepared_.empty()) return;
     if (face == 0) {
         point_casters_.clear();
@@ -2070,6 +2072,7 @@ void ActorRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& l
             if (!p.gpu || (skip_spawn != 0 && ids && prepared_ids_[i] == skip_spawn)) continue;
             if (!casts_point_shadow(light, radius, p.center, p.radius, p.inside_radius, skip_around)) continue;
             if (shadow_reach_ > 0.0f && glm::length(p.center - shadow_from_) - p.radius > shadow_reach_) continue;
+            if (point_shadow_hidden(occluder, light, radius, p.center, p.radius)) continue;
             point_casters_.add(i, point_shadow_faces(light, p.center, p.radius));
         }
     }

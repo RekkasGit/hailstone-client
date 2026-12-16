@@ -21,6 +21,7 @@
 #include "app/display_flags.h"
 #include "app/frame_bench.h"
 #include "app/frame_pace.h"
+#include "app/light_tweaks.h"
 #include "app/terrain_cache.h"
 #include "app/update_install.h"
 #include "app/updater.h"
@@ -191,6 +192,7 @@ struct Options {
     glm::vec3 fly{0.0f};   // viewer: the camera moves this many units a second (--fly)
     float pan = 0.0f;      // viewer: the camera turns this many degrees a second to its left (--pan)
     int crowd = 0;         // viewer: --crowd N, N NPCs drawn by the client's spawn path (app/viewer_crowd.h); 0 none
+    int crowd_lights = 0;  // viewer: --crowd-lights N, the first N of them carry a light; 0 none
     hailstone::app::ModelViewerOptions model; // --model viewer; active when model.codes is not empty
     hailstone::app::ModelBatchOptions batch;  // --model-batch; active when batch.jobs is not empty
 };
@@ -426,6 +428,8 @@ void usage() {
         "  --crowd N          viewer, --lighting modern: N NPCs (at most 1000) in rows in front of the camera, drawn\n"
         "                     as the client draws its spawns (animation, shadows); --frames and --bench count\n"
         "                     from when they are dressed, and the log gives their CPU time (\"crowd cpu:\")\n"
+        "  --crowd-lights N   viewer, with --crowd: its first N NPCs (the nearest rows) carry a light, the carried\n"
+        "                     light types 1 to 15 in turn, lit as the client lights other carriers' lights\n"
         "  --verbose          debug logging\n"
         "viewer controls: hold right mouse to look, WASD move, Space/Ctrl up/down, Shift faster, Esc quit\n");
 }
@@ -804,6 +808,9 @@ Options parse_args(int argc, char** argv) {
             } else if (arg("--crowd")) {
                 need(1);
                 o.crowd = std::clamp(std::atoi(argv[++i]), 0, hailstone::app::kMaxCrowd);
+            } else if (arg("--crowd-lights")) {
+                need(1);
+                o.crowd_lights = std::clamp(std::atoi(argv[++i]), 0, hailstone::app::kMaxCrowd);
             } else if (arg("--auto-accept")) {
                 o.auto_accept_invite = true;
             } else if (arg("--max-fps")) {
@@ -954,6 +961,7 @@ struct CrowdScene {
     hailstone::game::WorldState world;
     hailstone::render::AmbientProbe probe; // the zone's baked light for the characters, as the client's
     hailstone::render::ProbeBlend probe_blend;
+    std::vector<hailstone::game::LightSource> carried; // --crowd-lights (app::crowd_carried_lights)
     std::optional<hailstone::render::UploadBatch> upload; // a frame's, from animate to pose
     // Until dressed (app::crowd_dressed, or kCrowdDressSeconds), the viewer holds its frame count at 0: --frames,
     // --bench and the timing start once the crowd is drawn as it will be.
@@ -1074,7 +1082,7 @@ std::unique_ptr<CrowdScene> make_crowd(hailstone::render::VkContext& vk, const O
 
     const auto collision = game::CollisionMesh::build(zone);
     std::size_t no_floor = 0;
-    const auto members = app::plan_crowd(o.crowd, glm::vec2(camera.position), camera.yaw, races);
+    const auto members = app::plan_crowd(o.crowd, glm::vec2(camera.position), camera.yaw, races, o.crowd_lights);
     for (const app::CrowdMember& m : members) {
         const auto floor = collision.ground_below(glm::vec3(m.place, camera.position.z + kCrowdFloorRise));
         if (!floor) {
@@ -1099,8 +1107,10 @@ std::unique_ptr<CrowdScene> make_crowd(hailstone::render::VkContext& vk, const O
         s.display_position = s.position;
     }
     crowd->probe = render::AmbientProbe(zone);
+    crowd->carried = app::crowd_carried_lights(world); // they stand still: their lights stay where they are
     log::info("crowd: {} NPCs placed of {} ({} places without a floor), {} of {} races skipped (no model)",
               world.spawns.size(), o.crowd, no_floor, skipped, app::crowd_races().size());
+    if (o.crowd_lights > 0) log::info("crowd: {} carry a light", crowd->carried.size());
     crowd->dress_start = CrowdScene::Clock::now();
     crowd->dressing = !world.spawns.empty(); // nobody to dress: nothing to wait for
     return crowd;
@@ -1846,7 +1856,21 @@ int main(int argc, char** argv) {
                                                       render::kMaxSceneLights);
                     render::Daylight sky = render::daylight(sky_hour, tt == 1 || tt == 2 || tt == 5, moon_phase, blood_moon);
                     render::apply_storm(sky, weather_look.storm);
-                    auto lighting = render::make_scene_lighting(scene_light, lights, glows.size(), render::LightingMode::Modern, sky);
+                    // --crowd-lights: the carried lights lead, as the client's (ClientApp::scene_lighting), stacked
+                    // as its default Carried Light Stacking stacks them.
+                    const std::size_t carried_count =
+                        crowd && !crowd->carried.empty()
+                            ? app::put_carried_first(lights, crowd->carried, glows.size(), camera.position,
+                                                     render::kLampLightDistance, render::kMaxSceneLights)
+                            : 0;
+                    constexpr float kPercent = 100.0f;
+                    const float stacking = static_cast<float>(app::LightTweaks{}.carried_light_stacking) / kPercent;
+                    auto lighting = carried_count == 0
+                                        ? render::make_scene_lighting(scene_light, lights, glows.size(),
+                                                                      render::LightingMode::Modern, sky)
+                                        : render::make_scene_lighting(scene_light, lights, carried_count + glows.size(),
+                                                                      render::LightingMode::Modern, sky, carried_count,
+                                                                      stacking);
                     bool shadows = vk.shadows_enabled() && sky.light != glm::vec3(0.0f);
                     if (shadows) {
                         shadow_cache.set_enabled(vk.scene_options().shadow_keep);
@@ -1917,7 +1941,8 @@ int main(int argc, char** argv) {
                                     reach);
                         if (vk.point_shadow_slots() > 0)
                             render::apply_point_shadows(point_shadows, vk, zone->lights, camera.position,
-                                                        crowd->actors.get(), lighting);
+                                                        crowd->actors.get(), lighting, nullptr,
+                                                        zone_renderer->shadow_texture_ms());
                     }
                     zone_renderer->update_ray_light(*f, lighting);
                     zone_renderer->set_lighting(lighting);
@@ -2055,13 +2080,20 @@ int main(int argc, char** argv) {
                     zone_renderer->draw_depth(*f, vp, camera.position, draw_view, t);
                     vk.gpu_mark(*f, "zone depth prepass");
                     if (zone_renderer->gpu_visibility()) zone_renderer->cull_opaque(*f);
-                    zone_renderer->draw(*f, vp, camera.position, draw_view, t, render::ZonePhase::Opaque);
-                    vk.gpu_mark(*f, "zone");
+                    // As the client: over the pre-pass the zone is coloured after the characters
+                    // (ZoneRenderer::colour_after_opaque).
+                    const bool zone_late = zone_renderer->colour_after_opaque();
+                    const auto draw_zone = [&] {
+                        zone_renderer->draw(*f, vp, camera.position, draw_view, t, render::ZonePhase::Opaque);
+                        vk.gpu_mark(*f, "zone");
+                    };
+                    if (!zone_late) draw_zone();
                     if (crowd) {
                         // Their blended and additive parts wait for the flora (ActorPhase), as in the client.
                         crowd->actors->draw_prepared(*f, vp, camera.position, draw_view, render::ActorPhase::Opaque);
                         vk.gpu_mark(*f, "actors");
                     }
+                    if (zone_late) draw_zone();
                     if (flora_renderer) flora_drawn = flora_renderer->draw(*f, vp, camera.position, t, frame_lighting, true);
                     vk.gpu_mark(*f, "flora");
                     // Before the colour copy (water reflects the sky) and every translucent draw.
