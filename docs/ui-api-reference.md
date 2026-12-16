@@ -10,7 +10,7 @@ does not bypass a function's own caller, screen or server-state checks.
 `API.version`, `API.Supports(module[, member])` and `API.Describe([module[, member]])`
 provide contract version and structural discovery. They confer no permissions.
 
-Coverage: **429/429 method implementation links**, **429/429 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
+Coverage: **430/430 method implementation links**, **430/430 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
 
 Unresolved method implementations: none.
 Unresolved constant implementations: none.
@@ -107,6 +107,7 @@ Unresolved constant implementations: none.
 | `API.chat.Info` | `font, active, default, scrollbar, here = hs.ChatInfo(slot)   -- the font of the tab that is up (CChatWindow::`<br>`SetChatFont's index), whether it is the active window, its default channel's name, whether its output has a`<br>`scrollbar, and whether it is the Always Chat Here window` | `hs.ChatInfo` · [source](../src/app/lua_ui_chat.cpp) | none (outer gate) | closed |
 | `API.chat.JoinTab` | `moved = hs.ChatJoinTab(windowSlot, tab, targetWindowSlot)   -- appends and selects the tab in the target window.` | `hs.ChatJoinTab` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |
 | `API.chat.Link` | `hs.ChatLink(slot, message, data)   -- a link clicked in the output: 27 an item link (asks the server for it), 1001`<br>`a name link (open_tell), 1002 a validated achievement snapshot, 1003 a message group in this tab.` | `hs.ChatLink` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |
+| `API.chat.LinkColors` | `item, achievement = hs.ChatLinkColors()   -- the character's link colours as 0xRRGGBB, or the stock defaults`<br>`when no game folder is loaded. Say links use the item colour.` | `hs.ChatLinkColors` · [source](../src/app/lua_ui_chat.cpp) | none (outer gate) | closed |
 | `API.chat.ManagerAction` | `ok[, tab, serial] = hs.ChatManagerAction(action, slot, serial[, value[, extra]]).`<br>`The slot and serial identify a live group or logical tab, or zero on both for chat-wide actions.` | `hs.ChatManagerAction` · [source](../src/app/lua_ui_chat.cpp) | commands | closed |
 | `API.chat.ManagerFilters` | `received, available = hs.ChatManagerFilters(tab, serial, category, query[, receivedInto[, availableInto]]).`<br>`Category -1 or a query searches the complete catalog. Each row includes its own category and display order.` | `hs.ChatManagerFilters` · [source](../src/app/lua_ui_chat.cpp) | none (outer gate) | closed |
 | `API.chat.ManagerPreview` | `rows = hs.ChatManagerPreview(tab, serial[, into]); each row is a list of {text, color, background} runs.` | `hs.ChatManagerPreview` · [source](../src/app/lua_ui_chat.cpp) | none (outer gate) | closed |

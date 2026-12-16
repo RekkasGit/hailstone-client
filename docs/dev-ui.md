@@ -348,7 +348,7 @@ wrapped when they are registered, and each call adds its class to the drawing wi
 
 - The revisions (`core/ui_revision.h`): the game's state is split into areas, so that the packets a fight brings
   many times a second draw again only the windows that read their area:
-  - **Chat**: a chat line. Read by `hs.ChatText`, `hs.ChatWindows`, `hs.ChatTimestamps`, `hs.ChatInfo` and the chat settings (`hs.ChatFontFace`, `hs.ChatFilters`, `hs.ChatFilterGroups`, `hs.ChatTextFilters`, `hs.ChatDefaultChannels`, `hs.ChatTellWindows`, `hs.ChatHitModes`) alone. `hs.ChatReplyNames` reads the chat and the other area (a tell's
+  - **Chat**: a chat line. Read by `hs.ChatText`, `hs.ChatWindows`, `hs.ChatTimestamps`, `hs.ChatInfo`, `hs.ChatLinkColors` and the chat settings (`hs.ChatFontFace`, `hs.ChatFilters`, `hs.ChatFilterGroups`, `hs.ChatTextFilters`, `hs.ChatDefaultChannels`, `hs.ChatTellWindows`, `hs.ChatHitModes`) alone. `hs.ChatReplyNames` reads the chat and the other area (a tell's
     line, or another packet that changes the social state).
   - **Animation**: `OP_Animation`, and `OP_Damage` between two other spawns (the flinch). No read shows it.
   - **Vitals**: the player's own points (`OP_HPUpdate`, `OP_ManaUpdate`, `OP_EnduranceUpdate`).
@@ -1063,6 +1063,14 @@ section appear under **General**. The category remains available when there are 
 Gamepad Options uses its controller pages. On **Addons**, each editable row shows its add-on and section above the
 option. Tests: `tests/lua_scripts_test.cpp`, `tests/ui_pack_windows4_test.cpp`.
 
+#### Chat link colors
+
+Choose **Options → Chat & Social → Colors** in Modern or **Options → Chat Colors** in Gamepad.
+Select **Item Links** or **Achievement Links**, then **Change Selected Color** (A on Gamepad).
+Item and say links share the stock **Item Tags** color (`User_71`, magenta). Achievement links use
+**Achievement Tags** (`User_92`, orange). Existing settings apply to both packs, including unsent links and
+earlier chat lines. **Reset Default Colors** resets the whole chat palette.
+
 #### Class Colors
 
 In Modern, open **Options → Chat & Social → Colors → Class Colors**. In Gamepad, open **Options → Colors → Class Colors**.
@@ -1210,6 +1218,9 @@ The bindings (`lua_imgui.cpp`) take only ImGui's public window flags, refuse cal
 
 - `ui.CodeEditor` (`lua_code_editor.cpp`): a Lua editor with colours from `src/ui/code_syntax.h`, an error line and completion. An editor not drawn for about a minute, or any not drawn last frame once more than 256 exist, is forgotten.
 - A hidden-label, single-line `ui.InputText` can take `options.colorSpans(editedText)` to color parts of the edited text. Return a sorted list of disjoint `{firstByte, lastByte, {r, g, b, a}}` ranges with inclusive, 1-based UTF-8 byte offsets. The field retains its native selection, cursor, and scrolling.
+  With `options.atomicSpans(firstByte, removedBytes, insertedBytes)`, Backspace and Delete extend the deletion to
+  include each touched range. The callback receives the edit's 1-based start and byte counts before the field
+  requests the updated colors. History and Tab callbacks supply their own replacement text and ranges.
 - `ui.SetClipboardText` / `GetClipboardText`; MQ scripts get them only with every capability (docs/plugins.md).
 - `ui.EdgeButton(id, x0, y0, x1, y1)`: an invisible button reaching the window's outer edge.
 - `ui.FindWindowRect(name)`: a window's place and size by name (nothing for one never drawn).
@@ -1425,7 +1436,11 @@ See [Achievement tracking](ui-api.md#achievement-tracking).
 
 **Closing and ownership.** Close with `hs.ShowWindow("AchievementsWnd", false)` / `hs.ShowWindow("AchievementWnd", false)`. Only an explicit main-window open may request a refresh; drawing or reading never does. A reopened detail keeps its source. Catalog or connection replacement invalidates indices and detail ownership. Comparisons and linked snapshots never replace own state, and linked details have no reward/share buttons. Acceptance means local selection or request admission, not a server grant.
 
-**Chat composition** (`lib/chatlinks.lua`, both packs) stores item, say, and achievement tags intact while the editor shows their labels in the current chat link color. The draft and chat history use the same palette color. The editor expands the highlighted spans for `hs.ChatTakeFocus` and Send. Malformed achievement envelopes show a generic label. A tagged line expanding past ten tags or 512 raw bytes (the gamepad channel prefix included) is rejected intact with a visible error, so the network never truncates through a tag. Untagged chat keeps its longer limit. The gamepad edit field holds the same 2048-byte buffer as Modern.
+**Chat composition** (`lib/chatlinks.lua`, both packs) stores item, say, and achievement tags intact while the
+editor shows their labels. The [chat link colors](#chat-link-colors) apply to drafts and history.
+Backspace and Delete remove a whole link,
+including when a selection covers only part of it. Gamepad's on-screen Delete also removes a trailing link in one press.
+Typing inside a label turns it into plain text. The editor expands the highlighted spans for `hs.ChatTakeFocus` and Send. Malformed achievement envelopes show a generic label. A tagged line expanding past ten tags or 512 raw bytes (the gamepad channel prefix included) is rejected intact with a visible error, so the network never truncates through a tag. Untagged chat keeps its longer limit. The gamepad edit field holds the same 2048-byte buffer as Modern.
 
 #### `lua_ui_map.cpp`
 

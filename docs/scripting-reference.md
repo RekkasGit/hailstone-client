@@ -1615,6 +1615,7 @@ achievement and reward-selection APIs.
 | ChatReplyNames | () → {names} | The players to reply to, newest first (the Reply to... menu's); the reply index stays | — |
 | ChatPage | (slot) → -1\|1\|nil | PageUp / PageDown for this window, once. Nil to plugin code | — |
 | ChatLink | (slot, message, data) → — | A link clicked in the output (27 item, 1001 name, 1002 achievement). An item link's data in ChatText's STML is `x` and the tag as hex, so the sender's text cannot add markup; a raw tag is taken too | commands |
+| ChatLinkColors | () → item, achievement | The two chat link colors as `0xRRGGBB`. Say links use the item color. | — |
 | ChatActivate | (slot) → — | Make it the active window | commands |
 | ChatMenu | (slot[, modern]) → — | Opens the window's full menu at the mouse. With true, uses the Modern menu for a logical tab slot. | — |
 | ChatSetAlwaysHere | (slot, on) → — | Always Chat Here | commands |

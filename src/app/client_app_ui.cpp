@@ -412,6 +412,7 @@ void ClientApp::draw_ui(float fps, const AbilityView& ability) {
                 game_view_.respawn.ready = conn_->respawn_ready();
             }
         game_view_.spawns.selected_id = world.target_id;
+        game_view_.chat.link_colors = chat_link_colors();
         auto actions = ui::in_game_overlay(game_view_, [this](std::uint32_t id) { return ui_host_.class_colors.color(id); });
         draw_items();
         draw_world_container();

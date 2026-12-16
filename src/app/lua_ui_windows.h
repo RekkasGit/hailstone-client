@@ -25,7 +25,7 @@
 #include "ui/ui_textures.h"
 
 namespace hailstone::net { struct Item; struct ItemSlot; struct ReMenu; class GameConnection; }
-namespace hailstone::ui { class UiIni; }
+namespace hailstone::ui { class UiIni; struct ChatLinkColors; }
 
 namespace hailstone::app {
 
@@ -484,6 +484,7 @@ std::uint32_t chat_index_rgb(int index);
 // indices read colour 0 (GetUserDefinedColor). Hailstone adds 54 (indices 99..152, the extended colours 355..408;
 // game/chat_windows.h), with defaults of its own.
 std::uint32_t user_color_rgb(int index);
+ui::ChatLinkColors chat_link_colors();
 std::uint32_t default_user_color_rgb(int index);
 std::string_view extended_chat_color_name(int index); // index 99..152; empty outside the extended palette
 // COptionsWnd::SaveColors: CDisplay::SetUserDefinedColor and the three keys the original writes to eqclient.ini,
