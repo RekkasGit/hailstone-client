@@ -1579,14 +1579,20 @@ TEST_CASE("TLO: Me's Invulnerable, Mount, favour, tribute, spell bonuses, PetBuf
     tribute.settings.tiers[0] = 1;
     // The cost shows while off too (a deliberate difference: MQ gives NULL then).
     CHECK(f.p("${Me.ActiveFavorCost}") == "75");
+    // Freeze the timer while checking the whole-tick boundary.
+    tribute.timer_ms = 5999;
+    CHECK(f.p("${Me.TributeTimer} ${Me.TributeTimer.TotalSeconds}") == "0 0");
+    tribute.timer_ms = 6000;
+    CHECK(f.p("${Me.TributeTimer} ${Me.TributeTimer.TotalSeconds}") == "1 6");
+    tribute.timer_ms = 6001;
+    CHECK(f.p("${Me.TributeTimer} ${Me.TributeTimer.TotalSeconds}") == "1 6");
     tribute.settings.active = true;
     CHECK(f.p("${Me.TributeActive}") == "TRUE");
     CHECK(f.p("${Me.ActiveFavorCost}") == "75");
-    // On: the timer counts down from when it came, in whole ticks (a part of a tick is dropped, as MQ's). About
-    // 125000 ms are left, so a run up to 5 s slow still reads 20 ticks.
     tribute.timer_ms = 130000;
-    tribute.timer_at = net::GameConnection::now_ms() - 5000;
-    CHECK(f.p("${Me.TributeTimer} ${Me.TributeTimer.TotalSeconds}") == "20 120");
+    tribute.timer_at = 1000;
+    CHECK(tribute.time_left(6000) == 125000);
+    CHECK(tribute.time_left(131000) == 0);
     tribute.timer_at = net::GameConnection::now_ms() - 200000;
     CHECK(f.p("${Me.TributeTimer}") == "0");
     // The items' spell shielding and spell damage.
