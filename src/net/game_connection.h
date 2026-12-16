@@ -3641,7 +3641,7 @@ private:
         std::uint16_t race = 0;
         std::uint8_t gender = 0;
         float size = 0.0f, height = 0.0f;
-        game::Appearance appearance;
+        std::uint8_t texture = 0xff;
     };
     std::optional<DebugModelSaved> debug_model_saved_;
     void remove_mount_affect();
