@@ -215,6 +215,12 @@ class InventoryWindow : public StockWindow {
 public:
     explicit InventoryWindow(ParcelPage* merchant) : StockWindow("InventoryWindow", false), merchant_(merchant) {}
 
+    void set_shown(UiHost& host, bool show) override {
+        if (!show && open_ && host.conn && host.conn->confirmation() && host.conn->confirmation()->id == net::kConfirmDestroy)
+            host.conn->answer_confirmation(false);
+        open_ = show;
+    }
+
     void child(UiHost& host, std::string_view id, Child& out) override {
         if (!host.conn) return;
         const auto& c = *host.conn;
@@ -295,6 +301,11 @@ public:
         if (!host.conn || button != "left") return false;
         auto& c = *host.conn;
         if (id == "IW_Destroy") c.destroy_held(); // CInventoryWnd::DestroyHeld (Fast Item Destroy)
+        else if (id == "Hailstone_ConfirmDestroy") {
+            // LB doubles as a page key. Keep the game's cursor identity and timeout even with Fast Item Destroy.
+            if (!open_ || !c.inventory().cursor()) return false;
+            c.destroy_held(true);
+        }
         else if (id == "IW_Tinting") {
             if (!c.shrouded() && host.show_window) host.show_window("BodyTintWnd");
         }
@@ -310,7 +321,7 @@ public:
         else if (id == "ShroudProgressButton") {
             if (c.shroud_progress_available() && host.show_window) host.show_window("ShroudProgressWnd");
         }
-        else if (id == "DoneButton" || id == "IW_DoneButton") open_ = false;
+        else if (id == "DoneButton" || id == "IW_DoneButton") set_shown(host, false);
         else if (id == "AltCurr_DisplayMissingButton") c.set_alt_currency_show_missing(!c.alt_currency_show_missing());
         else if (id == "AltCurr_ReclaimButton") return alt_currency_reclaim_button(host); // false: refused, not sent
         else if (id == "AltCurr_CreateItemButton") alt_currency_create_button(host);

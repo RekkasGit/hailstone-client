@@ -204,8 +204,12 @@ return st[1][1], st[1][2], #st, type(l[1].item.stats), l[2].item.tribute, nd, ed
         CHECK_FALSE(lua_toboolean(L, 10));
         lua_settop(L, 0);
         REQUIRE(luaL_dostring(L, "local t = dofile('lib/itemtools.lua') t.SetKeep(hs.Item(23), false) "
-                                 "return hs.BulkItems('destroy', { 'i:23', 'i:23' }, true)") == LUA_OK);
+                                 "local n, err, plan = hs.BulkItems('destroy', { 'i:13', 'i:23', 'i:23' }, true, true) "
+                                 "return n, err, table.concat(plan, ',')") == LUA_OK);
         CHECK(lua_tointeger(L, 1) == 1); // once, chosen twice
+        CHECK(lua_isnil(L, 2));
+        REQUIRE(lua_isstring(L, 3));
+        CHECK(std::string(lua_tostring(L, 3)) == "i:23"); // the worn sword must not appear in the question
         lua_settop(L, 0);
 
         // the list with a stat's column and sort, and a selection: the selection's bar draws; a search from
@@ -285,6 +289,15 @@ TEST_CASE("Advanced Inventory selection and confirmation retain item instance an
 ui.SetSetting("advinv.view", "grid")
 test_started, test_confirm_drawn = 0, 0
 local invisible, button, bulk = ui.InvisibleButton, ui.Button, hs.BulkItems
+local text, disabled = ui.Text, ui.TextDisabled
+ui.Text = function(label, ...)
+  if type(label) == "string" and label:find("Rations (General 1)", 1, true) then test_eligible = 1 end
+  return text(label, ...)
+end
+ui.TextDisabled = function(label, ...)
+  if type(label) == "string" and label:find("Skipped: Short Sword", 1, true) then test_skipped = 1 end
+  return disabled(label, ...)
+end
 ui.InvisibleButton = function(id, ...)
   local clicked = invisible(id, ...)
   if test_hit == id then test_hit = nil return true end
@@ -300,9 +313,9 @@ ui.Button = function(label, ...)
   end
   return clicked
 end
-hs.BulkItems = function(mode, places, dry)
+hs.BulkItems = function(mode, places, dry, ...)
   if not dry then test_started = test_started + 1 end
-  return bulk(mode, places, dry)
+  return bulk(mode, places, dry, ...)
 end
 test_all_items = 0
 local all_items = hs.AllItems
@@ -363,7 +376,14 @@ return selected.id, selected.serial, selected.quantity
         when = ChangeAt::Confirm;
         mutation.replacement.serial = "0000000000002002";
     }
-    SUBCASE("an unchanged selection starts the existing bulk job") { when = ChangeAt::Unchanged; }
+    SUBCASE("only carried items from the mixed selection appear in the destroy list") {
+        when = ChangeAt::Unchanged;
+        REQUIRE(luaL_dostring(state, R"lua(
+local s, worn = ADVANCED_INVENTORY.sel, hs.AllItems()[1]
+s.places[worn.place] = { id = worn.item.id, serial = worn.item.serial, quantity = 1 }
+s.n = 2
+)lua") == LUA_OK);
+    }
     auto replace = [&] {
         conn.receive_zone_packet_for_test(net::encode_item_packet(false, {net::kItemPacketCharInventory, mutation.replacement}));
     };
@@ -378,6 +398,8 @@ return selected.id, selected.serial, selected.quantity
         one_frame();
         REQUIRE(value("return test_confirm_drawn") > 0);
         if (when == ChangeAt::Unchanged) {
+            CHECK(value("return test_eligible") == 1);
+            CHECK(value("return test_skipped") == 1);
             // The open dialog checks the snapshot each frame, but reads the items again only when they change.
             const auto before = value("return test_all_items");
             for (int i = 0; i < 5; ++i) one_frame();

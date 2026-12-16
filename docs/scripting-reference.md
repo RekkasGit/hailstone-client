@@ -1524,7 +1524,7 @@ send a request. `OpenTask` changes the journal selection and visibility, not tas
 | SetItemSellMarked | (id, name, on) → stored | Mark or unmark every copy as Sell; a kept item is not marked. stored: kept for the character (false before one is in the world) | actions |
 | SetItemsSellMarked | ({{id, name}…}, on) → stored | SetItemSellMarked for many items at once, with one write (up to 4096; name optional) | actions |
 | ItemStats | () → {{key, label}} (array pairs) | Stats the window filters and sorts by | — |
-| BulkItems | (mode, {place…} [, dry]) → count, err\|nil [, asked] | Bulk "sell", "destroy", "tribute" or "withdraw" (bank to your packs, never equipped) of the chosen items; Keep-marked items are refused. A destroy asks the client's confirmation first (count, nil, true) unless Fast Item Destroy is on, in a window of the client's own that no script can answer | actions |
+| BulkItems | (mode, {place…} [, dry [, details]]) → count, err\|nil [, asked\|plan] | Bulk "sell", "destroy", "tribute" or "withdraw" (bank to your packs, never equipped). Keep excludes items except for withdrawal. With dry and details both true, the third result lists eligible places in job order. A destroy asks the client's confirmation first (count, nil, true) unless Fast Item Destroy is on, in a window of the client's own that no script can answer | actions |
 | TakeItemSearch | () → text\|nil | /finditem's search, once | — |
 
 #### Abilities (lua_ui_abilities.cpp)

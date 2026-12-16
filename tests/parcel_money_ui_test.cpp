@@ -10,6 +10,7 @@
 
 #include "app/lua_ui.h"
 #include "mock_server/harness.h"
+#include "net/guild_bank_packets.h"
 #include "net/item_packets.h"
 #include "net/merchant_packets.h"
 #include "net/packet_io.h"
@@ -564,5 +565,36 @@ TEST_CASE("barter and guild bank questions cannot survive a new service session"
     api.begin_frame();
     CHECK_FALSE(host.text_entry);
     CHECK_FALSE(lua.flag("return hs.WindowShown('TextEntryWnd')"));
+
+    // Another member updates a slot while the quantity or member prompt is open. Reselecting the
+    // very same key must not let the old answer through, even for another copy of the same item.
+    net::GuildBankMessage update;
+    update.kind = net::GuildBankMessage::Update;
+    update.area = net::GuildBankArea::Deposit;
+    update.item = bank.deposit[0];
+    REQUIRE(lua.flag("return hs.ClickChild('GuildBankWnd', 'SplitButton', 'left')"));
+    REQUIRE(host.quantity);
+    auto stale_split = host.quantity->done;
+    update.slot = 1;
+    conn.receive_zone_packet_for_test(net::encode(update));
+    api.begin_frame();
+    REQUIRE(host.quantity);
+    update.slot = 0;
+    conn.receive_zone_packet_for_test(net::encode(update));
+    CHECK(bank.selected == -1);
+    conn.guild_bank_select(0);
+    api.begin_frame();
+    CHECK_FALSE(host.quantity);
+    stale_split(1);
+    CHECK(bank.pending == 0);
+
+    REQUIRE(lua.flag("return hs.ClickChild('GuildBankWnd', 'ChangeTargetButton', 'left')"));
+    REQUIRE(host.text_entry);
+    update.item->item_id = 1003;
+    conn.receive_zone_packet_for_test(net::encode(update));
+    api.begin_frame();
+    CHECK_FALSE(host.text_entry);
+    CHECK(bank.selected == -1);
+    CHECK(lua.integer("local _, index = hs.ComboInfo('GuildBankWnd', 'PermissionCombo') return index") == 0);
     ImGui::DestroyContext(ctx);
 }

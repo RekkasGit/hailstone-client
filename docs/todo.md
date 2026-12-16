@@ -394,6 +394,8 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 - [x] Bazaar: Find Trader, Hide Traders, the result row's Buy button, the stall check, the price load of a selected slot (f7401f3; Hide Traders by unit tests only).
 - [x] Barter: the feature check, offline mode, Hide Buyers (f7401f3; Hide Buyers and the feature check by unit tests only).
 - [x] Mail: the ignore list (kept and edited only, as in the original); the composition window's From (351d492).
+- [x] Empty Trash confirms the mailbox and all trash IDs, including messages hidden by search.
+- [x] Guild Bank keeps the selected item visible across filters and invalidates questions on slot replacement.
 - [x] **UCS authentication gates chat/mail commands and login-time events:** bounded queues, denial (an explicit refusal or the stock UCS closing the link before replying), timeout and backed-off reconnect.
 - [x] **UCS: a silent chat link ends and is retried.** It ends after 60 s with nothing received; a socket closed under it ends it at once.
 - [ ] UCS: check reconnection after a lost chat link, and a wrong chat key, against a live stock EQEmu server (the 60 s silence limit not yet seen live).
@@ -892,6 +894,7 @@ The lists below name only what is still missing (checked against the registered 
   - Everything worn, carried, banked and in the shared bank in one list or grid.
   - Search; place / kind / mark / flag / stat filters with counts (a stat filter adds its column); Clear filters. Column-heading sort (place grouped by bag, name, level, the stat, quantity, value, weight), a second click reverses; the grid has a Sort menu.
   - Multi-select in the list and the grid (click, Ctrl, Shift, Ctrl+A).
+  - [x] Both packs show the exact bulk plan and skipped rows. Gamepad's LB uses the cursor-bound destroy question even with Fast Item Destroy.
   - Bulk actions (`GameConnection::start_bulk_job`, docs/mechanics.md "The Advanced Inventory's bulk actions"): Sell; Tribute (personal or guild master); Destroy (carried, or banked while the bank is open); Withdraw (from the open bank into the packs, never equipped). Each checked against the item's serial and quantity at confirmation and while the job runs.
   - `/finditem [text]` and `/advi`.
   - Each icon is the item's slot (pick up, drop, use, inspect, hot button); banked ones while the bank is open.

@@ -35,6 +35,9 @@
 - **Breaking change for UI authors and players with custom files.** The client no longer supplies `eq`.
   [Change client calls to `hs`](docs/ui-api.md#data-and-actions), including `eq.UI` to `hs.UI`.
   Existing `hs.*` calls and EQEmu server quest scripts continue to work.
+- Advanced Inventory now lists the items each bulk action will affect and separates skipped items. On Gamepad, LB always asks before destroying an item and ignores answers for an item that left the cursor.
+- Guild Bank shows the selected item even when a filter hides it and cancels pending questions when its slot changes.
+- Empty Trash asks before permanently deleting mail. The question names the mailbox and counts messages hidden by search.
 - Fixed: dragons and some other creatures, such as the necromancer's Emissary of Thule pet, held a weapon the original never shows (the pet held two). Models that the game's `moddat.ini` marks as unable to hold items now show none, and neither do werewolves (an illusion's included), as in the original.
 - Merchants show Parcels only where available and omit the unsupported Recover tab. Both packs report item refusals and reject oversized amounts. Gamepad distinguishes submitting money from delivery.
 - In first person, a newly equipped item's glow can start even while armor colors or the other hand keep changing.
