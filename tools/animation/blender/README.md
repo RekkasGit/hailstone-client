@@ -14,6 +14,7 @@ inside Blender (5.3), not as part of the build, and ship nothing: the model come
 | `export_pack.py` | run headless on a copy of the `.blend`: writes one model's clips as `<MODEL>.glb` (the rig and its actions only, no mesh or game clip): `blender --background copy.blend --python export_pack.py -- CODE OUT_DIR clips.json`. |
 | `import_rig.py` | `import_rig(code, y)`: a rig's `chrdump` export and its held items into a family's `.blend`, its game clips muted (see "A new family's `.blend`"). |
 | `manifest_defaults.py` | gives every animation a manifest names a `[clip <name>]` section at its defaults (`speed = 1.0`, loop left to the slot), keeping existing ones: run it after adding clips to a manifest. |
+| `clips.example.json` | the recipe list's format, with made-up names (see "clips.json"). |
 | `bone_map_rpg_pack.json` | the library rig's bones to the Luclin skeleton's. |
 
 ## Folders
@@ -23,6 +24,30 @@ inside Blender (5.3), not as part of the build, and ship nothing: the model come
 - The work folder (`HAILSTONE_ANIM_WORK`, default `~/blender/dam`) holds the `.blend`, `clips.json` (the recipes:
   source file, options, poses; its `library` key is the library's folder) and the pack's manifest. Those hold the
   game's model and the library's names and stay out of the repository.
+
+## clips.json
+
+The recipe list `build_clips.py` bakes from, in the work folder. The real one names the bought library's files and
+stays out of the repository; [clips.example.json](clips.example.json) shows the format with made-up names. Its keys:
+
+- `library`: the library's folder; each `src` is a file under it.
+- A recipe's `name` is the clip's name in the pack. Its first part is the game slot it was made for (`C05`, `P01`).
+  The scripts read more of it: `_Up` in a walk or stand straightens the back (`STRAIGHTEN_CODES`), `_2H_` and `_SP2_`
+  mark a two-handed clip (the grip copy), `_DW` and `_None` decide what `show_clip.py` shows held, and a `D05` clip
+  ends with the tail laid down.
+- `src` and `src_action`: the library file, and the name its imported action gets (shown beside the result).
+- `options`: retarget() arguments. `ground_mode` `"each"` grounds every key on its own (sits, deaths, jumps, ducks,
+  turns), `drop_repeated_last`, `no_follow` (a point that keeps still), `items` (a point's reference item and the
+  library item it follows: `"L_POINT_TRACK": ["_IT166_L", "SRC_Sword_L", "blade"]` for a left-hand sword),
+  `weapon_adjust`.
+- `join`: pieces baked on one ground and played back to back; each piece's `frames` are the source frames it keeps.
+- `mirror`: the source mirrored left for right first (the off hand's clips, which the library lacks).
+- `from` + `pose`: a built clip copied and reposed by `eq_pose.py` (`arm`, the game clip whose right arm it takes;
+  `match_shoulder`; `sword_aim`, the world direction the sword is turned to; `mirror_left`, `mirror_right`).
+- `pose` on any recipe: steps after the retarget, such as `cancel_turn` (a turn taken out of the hips: the game
+  turns the spawn), `aim_point` (an item turned on its point, eased in over `ramp`), `step_swing`, `narrow_stance`.
+
+The real file keeps one recipe per line, so a diff shows a recipe's whole change.
 
 ## A new family's `.blend`
 
