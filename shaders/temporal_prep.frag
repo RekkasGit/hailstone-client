@@ -11,14 +11,14 @@
 // history give way where it is high.
 
 layout(set = 0, binding = 0) uniform sampler2D scene;
-layout(set = 0, binding = 1) uniform sampler2D ao_map;
+layout(set = 0, binding = 1) uniform usampler2D ao_map; // shaders/ao.frag: the term and its depth (ao_pack.glsl)
 layout(set = 0, binding = 2) uniform sampler2D depth_map;
 layout(set = 0, binding = 4) uniform sampler2D object_motion; // kMotionUnset where no draw wrote one
 layout(set = 0, binding = 5) uniform sampler2D reactive_map;
 
 layout(push_constant) uniform Push {
     mat4 reproject; // this frame's clip space (unjittered) to the last frame's
-    vec4 depth;     // view depth = y / (d + x); z: the AO's strength; w: 1 to apply the AO
+    vec4 depth;     // view depth = y / (d + x); z: the AO's strength; w: 0 off, 1 full, 2 half-size AO
     vec4 jitter;    // xy: this frame's jitter in NDC (render/temporal.h jitter_ndc); z: motion, w: dilate reactive edges
     vec4 offset;    // far plane (0 disables indirect), phase, tan half field of view
     vec4 sun;
@@ -36,7 +36,11 @@ void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec3 c = texelFetch(scene, p, 0).rgb;
     float d = texelFetch(depth_map, p, 0).r;
-    if (pc.depth.w > 0.0 && d > 0.0) c *= mix(1.0, blurred_ao(ao_map, depth_map, p, pc.depth.xy), pc.depth.z);
+    if (pc.depth.w > 0.0 && d > 0.0) {
+        float term = pc.depth.w > 1.5 ? blurred_ao_half(ao_map, p, ao_view_depth(d, pc.depth.xy), pc.depth.xy)
+                                       : blurred_ao(ao_map, p, pc.depth.xy);
+        c *= mix(1.0, term, pc.depth.z);
+    }
     // Rotate a shorter kernel. The resolve filters it with the same motion, rejection and clamp as AO.
     if (pc.offset.x > 0.0 && d > 0.0) c = indirect_light(p, c, pc.offset.x, pc.offset.y * 2.39996, 5);
     bool drawn = pc.jitter.z > 0.5;

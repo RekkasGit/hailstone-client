@@ -927,6 +927,7 @@ local PAGES = {
       optionRow("Water reflections (restart)", "planar_water", { "Preset", "Off", "On" }),
       optionRow("Cloud shadows and shafts (restart)", "light_shafts", { "Preset", "Off", "On" }),
       optionRow("Material and foliage detail (restart)", "surface_detail", { "Preset", "Off", "On" }),
+      optionRow("Half-size ambient occlusion", "ao_half", "bool"),
       optionRow("Depth pre-pass", "depth_prepass", "bool"),
       optionRow("Ground relief", "relief", "bool"),
       optionRow("Distance blur", "distance_blur", "bool"),

@@ -973,6 +973,8 @@ local function graphicsTab()
     slider("grass_density", "Grass Density", 25, 300, pct,
       "How thick Hailstone's grass on the classic zones grows. Lower is sparser and faster; higher is thicker and slower.")
     check("ao", "Ambient Occlusion", "Soft contact shadows where surfaces meet (modern lighting).")
+    check("ao_half", "Half-Size Ambient Occlusion",
+      "Works out the contact shadows at half size: faster at high resolutions, and a little softer (modern lighting).")
     check("distance_blur", "Distance Blur", "Softens the far distance a little (modern lighting).")
     combo("render_preset", "Rendering preset", { "Original", "Economy", "Balanced", "Cinematic" }, "Requires restart. Individual choices override the preset.")
     combo("gpu_culling", "GPU culling", { "Preset", "CPU", "Adaptive", "GPU" }, "Requires restart. GPU culling needs modern lighting, the depth pre-pass and single-sample depth.")
@@ -1096,6 +1098,7 @@ local function graphicsTab()
     setOption("view_distance", 6)
     setOption("exposure", 10)
     setOption("ao", 1)
+    if API.settings.Option("ao_half") ~= nil then setOption("ao_half", 1) end
     setOption("distance_blur", 1)
     if API.settings.Option("ray_light") ~= nil then setOption("ray_light", 0) end
     if API.settings.Option("color_grade") ~= nil then setOption("color_grade", 1) end

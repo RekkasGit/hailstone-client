@@ -1025,6 +1025,7 @@ hailstone_add_shaders(hailstone_shaders
   shaders/post.frag
   shaders/item_preview.frag
   shaders/ao.frag
+  shaders/ao_depth_mips.frag
   shaders/plate_depth.vert
   shaders/plate_depth.frag
   shaders/bloom_down.frag
@@ -1396,6 +1397,8 @@ if(HAILSTONE_BUILD_TESTS)
     tests/plugin_consent_test.cpp
     tests/plugin_ui_sandbox_test.cpp
     tests/lighting_test.cpp
+    tests/ao_pack_test.cpp
+    tests/ao_half_test.cpp
     tests/shadows_test.cpp
     tests/bone_history_test.cpp
     tests/culling_test.cpp
