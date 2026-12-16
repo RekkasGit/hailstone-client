@@ -971,6 +971,7 @@ endif()
 hailstone_add_shaders(hailstone_shaders
   shaders/zone.vert
   shaders/actor_mirror.vert
+  shaders/actor_mirror.frag
   shaders/object_mirror.vert
   shaders/dynamic_mirror.frag
   shaders/zone_mirror.vert
@@ -1832,6 +1833,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/zoning_vectors_test.cpp
     tests/zone_liquid_test.cpp
     tests/depth_prepass_test.cpp
+    tests/actor_constants_test.cpp
     tests/gpu_limits_test.cpp
     tests/player_placement_test.cpp
     tests/step_landing_test.cpp

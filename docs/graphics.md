@@ -965,6 +965,13 @@ parts, the blended and additive passes, the poses and the shadows keep their ord
 opaque pass writes depth without blending, and only two characters' surfaces at exactly the same depth in one sample
 could tell the orders apart.
 
+A character draw pushes 32 bytes (`render::ActorPush`: texture slots, bone offset, tint, alpha reference, opacity,
+surface token, whether the part takes the fog), which AMD keeps in registers. What a whole view shares (its
+view-projection, fog colour and range, camera; a light's place and radius; the mirror's daylight) is a record
+(`render::ActorView`) in a per-frame table, set 3, bound at the record's offset once per view (`bind_view`); the same
+view twice in a row (opaque then translucent, a light's six faces) reuses its record. The shaders read both through
+`shaders/actor_view.glsl`. The values are the ones pushed before, so the picture is the same.
+
 #### Depth pre-pass
 
 `display.depth_prepass` is off by default. The Options window's Depth Pre-pass (either UI pack) switches it from the

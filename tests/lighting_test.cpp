@@ -563,7 +563,7 @@ TEST_CASE("additive actors attenuate their texture without adding atmospheric li
     // An entirely black additive card (one of the faerie dragon's wing layers) must add zero colour.
     CHECK(code.find("kAdditive ? vec4(0.0) : lighting.haze_color") != std::string::npos);
     CHECK(code.find("kAdditive ? vec4(0.0) : lighting.light") != std::string::npos);
-    CHECK(code.find("kAdditive ? vec3(0.0) : pc.fog_color.rgb") != std::string::npos);
+    CHECK(code.find("kAdditive ? vec3(0.0) : actor_view.fog_color.rgb") != std::string::npos);
     CHECK(code.find("color = fogged ? actor_haze(shaded) : shaded") != std::string::npos);
     CHECK(code.find("color = actor_classic_fog(color)") != std::string::npos);
     CHECK(code.find("if (!kAdditive && lighting.weather.x > 0.0)") != std::string::npos);

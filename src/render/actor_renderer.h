@@ -30,6 +30,7 @@
 #include "core/latest_jobs.h"
 #include "game/spawn_animation.h"
 #include "game/world_state.h"
+#include "render/actor_constants.h"
 #include "render/actor_dress_queue.h"
 #include "render/actor_layers.h"
 #include "render/actor_surface.h"
@@ -747,6 +748,12 @@ private:
     void rebuild_descriptors(std::uint32_t slot);
     VkDescriptorSet frame_set(const FrameInfo& frame); // the frame's set, brought up to date first
     void create_pipelines(const std::filesystem::path& shader_dir);
+    // The view records' table, its set layout, pool and a set per frame slot (render/actor_constants.h).
+    void create_view_sets();
+    // `view` as the record the draws after it read (set 3 at its offset): a new record of this frame's table, or the
+    // last one when it holds the same view. False, logged once, when the table is full: the caller draws nothing.
+    // Draws are recorded on one thread at a time (the actors' lane), as the bone and surface tables assume.
+    bool bind_view(const FrameInfo& frame, const ActorView& view);
     // Passes [first_pass, end_pass) of Pass.
     void record(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                 const game::ViewDistance& view, int first_pass = 0, int end_pass = 3);
@@ -898,6 +905,14 @@ private:
     std::array<VkDescriptorPool, VkContext::kFramesInFlight> pools_{};
     std::array<VkDescriptorSet, VkContext::kFramesInFlight> sets_{};
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
+    std::unique_ptr<FrameBuffers> view_buffers_; // kMaxActorViews records of kActorViewStride bytes per frame slot
+    VkDescriptorSetLayout view_set_layout_ = VK_NULL_HANDLE;
+    VkDescriptorPool view_pool_ = VK_NULL_HANDLE;
+    std::array<VkDescriptorSet, VkContext::kFramesInFlight> view_sets_{};
+    std::uint64_t views_frame_ = 0; // VkContext::frames_begun() the table's records are of
+    std::uint32_t views_used_ = 0;
+    ActorView last_view_;
+    bool views_full_reported_ = false;
     VkPipeline pipelines_[3]{};
     VkPipeline mirror_pipeline_ = VK_NULL_HANDLE;
     VkPipeline shadow_pipeline_ = VK_NULL_HANDLE;
