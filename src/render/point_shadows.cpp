@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <limits>
 #include <numeric>
 
 #include "assets/model.h"
@@ -121,6 +123,133 @@ void PointShadows::mark_built(std::uint32_t slot, std::uint64_t texture_ms, std:
     s.texture_ms = texture_ms;
     s.cutouts.assign(cutouts.begin(), cutouts.end());
     s.moving.assign(moving.begin(), moving.end());
+    s.build = ++builds_;
+    s.occluder.clear(); // the cache it described is gone
+}
+
+std::span<const float> PointShadows::occluder(std::uint32_t slot, std::uint64_t texture_ms) const {
+    const Slot& s = slots_[slot];
+    if (!s.built) return {};
+    for (const auto& cutout : s.cutouts)
+        if (cutout.changed(s.texture_ms, texture_ms)) return {};
+    return s.occluder;
+}
+
+std::optional<std::uint32_t> PointShadows::unread_slot() const {
+    for (std::uint32_t i = 0; i < slot_count(); ++i)
+        if (slots_[i].built && slots_[i].occluder.empty()) return i;
+    return std::nullopt;
+}
+
+void PointShadows::set_occluder(std::uint64_t build, std::vector<float> occluder) {
+    for (Slot& s : slots_)
+        if (s.built && s.build == build) {
+            s.occluder = std::move(occluder);
+            return;
+        }
+}
+
+namespace {
+
+// point_shadow_clip's near distance (shaders/lighting.glsl): nearer the light along a face, geometry is clipped.
+constexpr float kPointShadowClipNear = 0.25f;
+// Where a point on a face (ndc, -1..1) is sampled, 0..1: point_shadow_at's ndc * 0.5 + 0.5 (shaders/lighting.glsl).
+float face_uv(float ndc) {
+    return ndc * 0.5f + 0.5f;
+}
+// A face coordinate is clamped to a face's width beyond either edge before its cell is taken: a box near the light's
+// plane can project far off the face, past what an int holds; the cells clamp it to the edge anyway.
+constexpr float kFaceUvLowest = -1.0f;
+constexpr float kFaceUvHighest = 2.0f;
+
+// The cells of face `face` that a point in the box `lo`..`hi` (from the light) can be drawn on, padded by
+// kPointShadowOccluderCellPad: the first and last column, then row. A box reaching the face's own plane (nearer than
+// the clip) takes the whole face.
+struct OccluderCells {
+    int x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+};
+OccluderCells occluder_cells(std::uint32_t face, const glm::vec3& lo, const glm::vec3& hi) {
+    constexpr int kLast = static_cast<int>(kPointShadowOccluderCells) - 1;
+    OccluderCells out{0, kLast, 0, kLast};
+    const int axis = static_cast<int>(face / 2);
+    const bool positive = face % 2 == 0;
+    const float closest = positive ? lo[axis] : -hi[axis];
+    const float farthest = positive ? hi[axis] : -lo[axis];
+    if (!(closest > kPointShadowClipNear)) return out;
+    // point_shadow_face: the x faces take y and z, the y faces x and z, the z faces x and y.
+    const int u = axis == 0 ? 1 : 0, v = axis == 2 ? 1 : 2;
+    // The column or row range of the transverse extent t0..t1 over the distance along the face (closest..farthest).
+    auto range = [&](float t0, float t1, int& first, int& last) {
+        const float least = std::min(t0 / closest, t0 / farthest), most = std::max(t1 / closest, t1 / farthest);
+        auto cell = [](float ratio) {
+            const float uv = std::clamp(face_uv(ratio * kPointShadowFaceScale), kFaceUvLowest, kFaceUvHighest);
+            return static_cast<int>(std::floor(uv * static_cast<float>(kPointShadowOccluderCells)));
+        };
+        first = std::clamp(cell(least) - kPointShadowOccluderCellPad, 0, kLast);
+        last = std::clamp(cell(most) + kPointShadowOccluderCellPad, 0, kLast);
+    };
+    range(lo[u], hi[u], out.x0, out.x1);
+    range(lo[v], hi[v], out.y0, out.y1);
+    return out;
+}
+
+} // namespace
+
+std::vector<float> point_shadow_occluder(std::span<const std::byte> texels, std::uint32_t size, bool d16) {
+    const std::size_t texel_bytes = d16 ? sizeof(std::uint16_t) : sizeof(float);
+    const std::size_t face_texels = std::size_t{size} * size;
+    if (size == 0 || size % kPointShadowOccluderCells != 0 ||
+        texels.size() < face_texels * kPointShadowFaces * texel_bytes)
+        return {};
+    constexpr float kUnorm16 = 65535.0f;
+    const std::uint32_t per_cell = size / kPointShadowOccluderCells;
+    std::vector<float> out(kPointShadowOccluderSize, 0.0f);
+    for (std::size_t face = 0; face < kPointShadowFaces; ++face) {
+        for (std::uint32_t y = 0; y < size; ++y) {
+            float* row = out.data() + (face * kPointShadowOccluderCells + y / per_cell) * kPointShadowOccluderCells;
+            const std::byte* src = texels.data() + (face * face_texels + std::size_t{y} * size) * texel_bytes;
+            for (std::uint32_t x = 0; x < size; ++x) {
+                float depth = 0.0f;
+                if (d16) {
+                    std::uint16_t value = 0;
+                    std::memcpy(&value, src + std::size_t{x} * texel_bytes, sizeof(value));
+                    depth = static_cast<float>(value) / kUnorm16;
+                } else {
+                    std::memcpy(&depth, src + std::size_t{x} * texel_bytes, sizeof(depth));
+                }
+                // A texel that is not a number hides nothing.
+                if (std::isnan(depth)) depth = std::numeric_limits<float>::infinity();
+                float& cell = row[x / per_cell];
+                cell = std::max(cell, depth);
+            }
+        }
+    }
+    return out;
+}
+
+bool point_shadow_hidden(std::span<const float> occluder, const glm::vec3& light, float light_radius,
+                         const glm::vec3& center, float radius) {
+    if (occluder.size() != kPointShadowOccluderSize || !(light_radius > 0.0f)) return false;
+    const float padded = radius + kPointShadowOccluderPad;
+    const glm::vec3 d = center - light;
+    const float nearest = glm::length(d) - padded;
+    if (!(nearest > 0.0f)) return false;
+    // The caster's nearest depth (its distance over the light's radius, as the shaders write it), less the margin.
+    const float depth = nearest / light_radius - kPointShadowOccluderDepthMargin;
+    const glm::vec3 lo = d - padded, hi = d + padded;
+    const std::uint32_t faces = point_shadow_faces(light, center, padded);
+    for (std::uint32_t face = 0; face < kPointShadowFaces; ++face) {
+        if (!(faces & (1u << face))) continue;
+        const OccluderCells cells = occluder_cells(face, lo, hi);
+        for (int y = cells.y0; y <= cells.y1; ++y)
+            for (int x = cells.x0; x <= cells.x1; ++x) {
+                const std::size_t i = (std::size_t{face} * kPointShadowOccluderCells + static_cast<std::size_t>(y)) *
+                                          kPointShadowOccluderCells +
+                                      static_cast<std::size_t>(x);
+                if (!(occluder[i] < depth)) return false;
+            }
+    }
+    return true;
 }
 
 std::optional<std::uint32_t> PointShadows::cutout_refresh(std::uint64_t texture_ms, std::size_t scheduled) {

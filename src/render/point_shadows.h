@@ -18,6 +18,7 @@
 // the distance along its own, scaled by kPointShadowFaceScale, are its x and y.
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -156,6 +157,32 @@ struct PointShadowChunk {
     std::uint32_t chunk, faces;
 };
 
+// A cached cube as an occluder for the casters drawn over it (docs/graphics.md, "Light shadows"): each face cut
+// into kPointShadowOccluderCells x kPointShadowOccluderCells cells, each holding the farthest depth any of its texels
+// holds (the face's rows and columns as drawn: a texel at (x, y) lies in cell (x, y) * cells / size). A caster
+// whose nearest point lies past that in every cell it can touch fails the depth test (LESS_OR_EQUAL) on every texel,
+// so drawing it changes nothing in the live cube.
+inline constexpr std::uint32_t kPointShadowOccluderCells = 32;
+inline constexpr std::size_t kPointShadowOccluderSize =
+    std::size_t{kPointShadowFaces} * kPointShadowOccluderCells * kPointShadowOccluderCells;
+// The test's margins: the caster's sphere grows by this many units (the shaders' rounding of the distance), its depth
+// must lie this far past the cells' (two steps of a 16-bit map, which rounds both sides), and it touches the cells
+// one further each way than its projection (the rasteriser's texel centres).
+inline constexpr float kPointShadowOccluderPad = 0.5f;
+inline constexpr float kPointShadowOccluderDepthMargin = 2.0f / 65535.0f;
+inline constexpr int kPointShadowOccluderCellPad = 1;
+
+// The occluder of a cube read back from the map (VkContext::read_point_shadow): `texels` the six faces in order,
+// rows of `size` 32-bit floats, or 16-bit unorm with `d16`. Empty when `size` is not a whole number of cells or the
+// texels are short.
+std::vector<float> point_shadow_occluder(std::span<const std::byte> texels, std::uint32_t size, bool d16);
+
+// Whether the caster at `center` (bounding `radius`) is hidden from the light at `light` (reaching `light_radius`)
+// by `occluder` (point_shadow_occluder): behind its farthest depth in every cell of every face its padded box can
+// reach. An empty occluder hides nothing.
+bool point_shadow_hidden(std::span<const float> occluder, const glm::vec3& light, float light_radius,
+                         const glm::vec3& center, float radius);
+
 // The slots of the point shadow map from frame to frame.
 class PointShadows {
 public:
@@ -167,6 +194,8 @@ public:
         std::uint64_t texture_ms = 0;
         std::vector<ShadowCutout> cutouts;
         std::vector<PointShadowChunk> moving; // omitted from the cache, redrawn at the current pose
+        std::uint64_t build = 0;              // which drawing of the cache (mark_built), 0 none
+        std::vector<float> occluder;          // that cache's point_shadow_occluder once read back; empty until then
     };
     // A slot for a light that moves: drawn whole into its live cube each frame it is used.
     struct DynamicSlot {
@@ -207,6 +236,15 @@ public:
     }
     PointShadowReach caster_reach(std::span<const assets::PointLight> lights) const;
 
+    // The occluder casters may be tested against (point_shadow_hidden) for a slot's cube this frame, `texture_ms` the
+    // zone's shadow clock: none until read back, and none while a cutout in reach has changed since the cache was
+    // drawn (cutout_refresh may redraw it after the casters were chosen).
+    std::span<const float> occluder(std::uint32_t slot, std::uint64_t texture_ms) const;
+    // A built slot whose cache has no occluder yet, to read back; and the occluder read from drawing `build` of a
+    // cache, dropped when that slot has been redrawn or emptied since.
+    std::optional<std::uint32_t> unread_slot() const;
+    void set_occluder(std::uint64_t build, std::vector<float> occluder);
+
     std::span<const Slot> slots() const { return slots_; }
     std::span<const DynamicSlot> dynamic_slots() const { return dynamic_; }
     // The point shadow map the cubes were drawn into (VkContext::point_shadow_generation); a new one starts empty.
@@ -231,6 +269,7 @@ private:
     std::vector<Slot> slots_;
     std::vector<DynamicSlot> dynamic_; // DynamicShadowSlots::carried first, then the spells'
     std::uint32_t refresh_from_ = 0;
+    std::uint64_t builds_ = 0; // the caches drawn so far (Slot::build)
     std::uint32_t carried_slots_ = 0;
     std::uint32_t total_ = 0;
 };

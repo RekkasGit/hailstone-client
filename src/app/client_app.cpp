@@ -1020,7 +1020,8 @@ int ClientApp::run() {
                 }
                 if (light_shadows)
                     render::apply_point_shadows(point_shadows_, vk_, zone_->lights, camera_.position,
-                                                actor_renderer_.get(), lighting, objects);
+                                                actor_renderer_.get(), lighting, objects,
+                                                zone_renderer_->shadow_texture_ms());
                 lap.mark("plan point shadows");
                 settle_frame_.shadow_builds = point_builds.size();
                 if (zone_renderer_) {

@@ -1941,7 +1941,8 @@ int main(int argc, char** argv) {
                                     reach);
                         if (vk.point_shadow_slots() > 0)
                             render::apply_point_shadows(point_shadows, vk, zone->lights, camera.position,
-                                                        crowd->actors.get(), lighting);
+                                                        crowd->actors.get(), lighting, nullptr,
+                                                        zone_renderer->shadow_texture_ms());
                     }
                     zone_renderer->update_ray_light(*f, lighting);
                     zone_renderer->set_lighting(lighting);

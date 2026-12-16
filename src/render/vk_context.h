@@ -432,6 +432,18 @@ public:
     void end_point_shadow(const FrameInfo& frame);
     // Copies cube `from`'s six faces into cube `to` (a slot's cache into its live cube), outside rendering.
     void copy_point_shadow(const FrameInfo& frame, std::uint32_t from, std::uint32_t to);
+    // Copies cube `cube`'s six faces to the host, outside rendering (a cache's occluder, render/point_shadows.h);
+    // `tag` comes back with them. One at a time: false while one is in flight, or when no buffer could be had (then
+    // until the map is made again).
+    bool read_point_shadow(const FrameInfo& frame, std::uint32_t cube, std::uint64_t tag);
+    // The faces read_point_shadow copied, the six in order, rows of point_shadow_size() texels of shadow_format();
+    // valid until the next read_point_shadow.
+    struct PointShadowTexels {
+        std::uint64_t tag = 0;
+        std::span<const std::byte> texels;
+    };
+    // Once the frame that copied them is done on the GPU, the read's texels, and the next read may start; else none.
+    std::optional<PointShadowTexels> take_point_shadow_read();
     // The shadow map as the scene shaders sample it: binding 0, a sampler2DArrayShadow (fragment stage); binding 1
     // the scene's colour and binding 2 its depth as begin_translucent copied them (sampler2D, read in this frame
     // only after begin_translucent); binding 3 the shadow map's depths themselves (sampler2DArray, nearest: the water
@@ -974,6 +986,14 @@ private:
     std::uint32_t point_slots_ = 0;
     std::uint32_t point_open_ = 0; // the layer begin_point_shadow began
     std::uint32_t point_generation_ = 0;
+    // read_point_shadow's host copy of one cube, made when first needed and freed with the map.
+    VkBuffer point_read_buffer_ = VK_NULL_HANDLE;
+    VmaAllocation point_read_alloc_ = VK_NULL_HANDLE;
+    const std::byte* point_read_data_ = nullptr;
+    VkDeviceSize point_read_bytes_ = 0;
+    std::uint64_t point_read_frame_ = 0; // the frame (frames_begun_) that copied the read in flight; 0 none
+    std::uint64_t point_read_tag_ = 0;
+    bool point_read_failed_ = false;     // no buffer could be had: no reads until the next map
     VkSampler shadow_sampler_ = VK_NULL_HANDLE;
     VkSampler water_sampler_ = VK_NULL_HANDLE;       // linear, clamped: the colour copy
     VkSampler water_depth_sampler_ = VK_NULL_HANDLE; // nearest, clamped: the depth copy

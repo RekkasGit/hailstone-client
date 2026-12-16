@@ -2107,6 +2107,13 @@ The zone's lights, the player's carried light and the spells cast shadows in the
     contribution. Keeping the slot preserves its original cube and fade when another member scores higher.
   - With characters, placed objects or animated scenery in a light's reach, the cache is copied into the slot's
     live cube each frame. Otherwise the shaders read the cache.
+  - **The cache as an occluder.** Once a cache is drawn it is read back to the host, one cube a frame, and cut
+    into 32 x 32 cells a face, each keeping its farthest depth (`render::point_shadow_occluder`). A character
+    whose padded bounding sphere lies behind that depth in every cell its box can reach, one cell more each way,
+    would fail the depth test on every texel: it is left out of the live cube, and a slot left with no character
+    (nor object or animated scenery) reads its cache, which is what the live cube would hold. The picture is the
+    same to the bit. Until its read arrives, and while a cutout in its reach waits to be redrawn, a cache hides
+    nothing. Placed objects are not tested.
   - For animated scenery such as Ssraeshza Temple's turning rings, the cache contains only still geometry. The
     lamp keeps a list of moving chunks and their cube faces from the full motion bounds. They draw once over the
     live copy at the current pose. Carried and spell lights draw both kinds together. All three paths use the same
