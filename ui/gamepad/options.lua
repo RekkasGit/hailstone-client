@@ -148,6 +148,14 @@ local function rangeRow(label, name, lo, hi, step, text)
 end
 local function pctText(v) return v .. " %" end
 
+-- The animation pack (display.animation_packs, one pack here): Off, then each folder of animations/, used at once.
+-- Several packs, a path or a folder that is gone (hailstone.ini's own) show so; a press moves to a choice of the list.
+local function animationPackRow()
+  local x = optionRow("Animation pack", "animation_pack", API.settings.OptionChoices("animation_pack"))
+  if x and API.settings.Option("animation_pack") == -1 then x[2] = "Set in hailstone.ini" end
+  return x
+end
+
 -- A switch shown inverted: On while the option is 0 (SyncGeneralPage's TradeskillWnd CtrlBypass box, as Modern's).
 local function invertedRow(label, name)
   local v = API.settings.Option(name)
@@ -950,7 +958,8 @@ local PAGES = {
       pictureResetRow(),
       -- the texture pack (display.texture_folder, from the next start): Off, then each folder of textures/
       optionRow("Texture pack (next start)", "texture_pack", API.settings.OptionChoices("texture_pack")),
-      textureStudioRow()
+      textureStudioRow(),
+      animationPackRow()
     )
     -- table.pack counts the nil rows (options this client lacks) too, so none past them is dropped.
     for i = 1, list.n do if list[i] then rows[#rows + 1] = list[i] end end

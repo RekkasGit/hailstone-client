@@ -51,6 +51,15 @@ PackClips read_pack_clips(std::span<const std::byte> glb, const CharacterModel& 
 // paths, comma-separated, first first; "off" or empty: none.
 std::vector<std::filesystem::path> animation_pack_setting(std::string_view value, const std::filesystem::path& packs);
 
+// The Options window's animation pack choice, one pack (as its texture pack choice): "Off", then the folders of
+// `packs` (animation_pack_names, sorted). animation_pack_choice reads display.animation_packs as an index of that
+// list: 0 for none, -1 for what one entry cannot show (several packs, a path, a folder that is gone), which the
+// window leaves as it is until another choice is made. animation_pack_value is the setting for a choice ("off", or
+// the folder's name), nullopt out of range.
+std::vector<std::string> animation_pack_names(const std::filesystem::path& packs);
+int animation_pack_choice(std::string_view value, const std::vector<std::string>& names);
+std::optional<std::string> animation_pack_value(int choice, const std::vector<std::string>& names);
+
 // A model's manifest (<MODEL>.ini, docs/research/animation-packs.md "The manifest"), as far as it is read yet: each
 // slot's rules in order (`when style=... class=... combat -> clip` and `default -> clip`), its sets and clip
 // settings. A rule with a condition not read yet (swimming, mounted, self) is skipped and logged. Of the clip settings, `loop` and `speed` are read.

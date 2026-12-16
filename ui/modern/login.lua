@@ -869,6 +869,24 @@ local function texturePack(s)
   end)
 end
 
+-- The animation pack (hs.Option "animation_pack", display.animation_packs; the Options window's Animations row too):
+-- Off, then each folder of Hailstone's animations/. Used as the characters load; several packs set in hailstone.ini
+-- show as such and stay until another choice is made.
+local function animationPack(s)
+  local pack = API.settings.Option("animation_pack")
+  if pack == nil then return end
+  detail("Animations", s, function()
+    local choices = API.settings.OptionChoices("animation_pack")
+    if ui.BeginCombo("##animation_pack", choices[pack + 1] or "Set in hailstone.ini") then
+      for i, name in ipairs(choices) do
+        if ui.Selectable(name, i == pack + 1) and i ~= pack + 1 then API.settings.SetOption("animation_pack", i - 1) end
+      end
+      ui.EndCombo()
+    end
+    P.Tip("Replacement animations from a folder of Hailstone's animations folder. Off: the game's own.")
+  end)
+end
+
 local function settingsCard(view, s, bh)
   P.Title("Settings", "This computer's, for every server", s)
   ui.BeginDisabled(view.busy)
@@ -910,6 +928,7 @@ local function settingsCard(view, s, bh)
       end)
     end
     texturePack(s)
+    animationPack(s)
     ui.EndTable()
   end
   ui.EndDisabled()

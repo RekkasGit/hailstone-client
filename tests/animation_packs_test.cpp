@@ -202,6 +202,37 @@ TEST_CASE("Animation packs: a file is refused, unlogged, for a skeleton it does 
     CHECK(lent.clips.count("L01") == 1);
 }
 
+TEST_CASE("Animation packs: the Options window's one-pack choice") {
+    hailstone::test::ScratchDir dir("animation_pack_choice");
+    const std::filesystem::path packs = dir.path() / "animations";
+    std::filesystem::create_directories(packs / "mine");
+    std::filesystem::create_directories(packs / "animation_test");
+    std::ofstream(packs / "notes.txt") << "not a pack";
+    const auto names = animation_pack_names(packs);
+    CHECK(names == std::vector<std::string>{"animation_test", "mine"});
+    CHECK(animation_pack_names(dir.path() / "missing").empty());
+    // the list is "Off", then the names
+    CHECK(animation_pack_choice("", names) == 0);
+    CHECK(animation_pack_choice("off", names) == 0);
+    CHECK(animation_pack_choice(" Off ", names) == 0);
+    CHECK(animation_pack_choice("animation_test", names) == 1);
+    CHECK(animation_pack_choice(" mine ", names) == 2);
+    // what one entry cannot show: several packs, a path, a folder that is gone
+    CHECK(animation_pack_choice("mine, animation_test", names) == -1);
+    CHECK(animation_pack_choice("/somewhere/else", names) == -1);
+    CHECK(animation_pack_choice("gone", names) == -1);
+    CHECK(animation_pack_value(0, names) == "off");
+    CHECK(animation_pack_value(2, names) == "mine");
+    CHECK_FALSE(animation_pack_value(3, names));
+    CHECK_FALSE(animation_pack_value(-1, names));
+    // each choice stores what reads back as itself, and what the packs' setting reads as that pack
+    for (int c = 0; c <= 2; ++c) {
+        const std::string v = *animation_pack_value(c, names);
+        CHECK(animation_pack_choice(v, names) == c);
+        CHECK(animation_pack_setting(v, packs).size() == (c == 0 ? 0u : 1u));
+    }
+}
+
 TEST_CASE("Animation packs: the setting and the manifest's slot defaults") {
     const std::filesystem::path packs = "/data/animations";
     auto list = animation_pack_setting(" animation_test , other ", packs);

@@ -2431,6 +2431,10 @@ private:
         std::future<std::vector<assets::PackAnimationList>> reading;
     };
     std::optional<DebugAnipackListing> debug_anipack_list_;
+    // The Options window's animation pack changed: the packs are read again as soon as no reload is running
+    // (poll_debug_anipack), and that reload says nothing in chat.
+    bool anipack_reload_wanted_ = false;
+    bool anipack_reload_quiet_ = false;
     void poll_debug_anipack();
     std::unique_ptr<render::WorldGeometryRenderer> world_geometry_renderer_;
     std::unique_ptr<render::WorldDecalRenderer> world_decal_renderer_;

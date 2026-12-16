@@ -415,6 +415,32 @@ std::vector<std::filesystem::path> animation_pack_setting(std::string_view value
     return out;
 }
 
+std::vector<std::string> animation_pack_names(const std::filesystem::path& packs) {
+    std::vector<std::string> out;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(packs, ec), end; !ec && it != end; it.increment(ec))
+        if (it->is_directory(ec)) out.push_back(path_utf8(it->path().filename()));
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+int animation_pack_choice(std::string_view value, const std::vector<std::string>& names) {
+    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front()))) value.remove_prefix(1);
+    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back()))) value.remove_suffix(1);
+    std::string low(value);
+    for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (low.empty() || low == "off") return 0;
+    for (std::size_t i = 0; i < names.size(); ++i)
+        if (names[i] == value) return static_cast<int>(i + 1);
+    return -1; // several packs, a path, or a folder no longer there
+}
+
+std::optional<std::string> animation_pack_value(int choice, const std::vector<std::string>& names) {
+    if (choice < 0 || choice > static_cast<int>(names.size())) return std::nullopt;
+    if (choice == 0) return std::string("off");
+    return names[static_cast<std::size_t>(choice - 1)];
+}
+
 PackManifest parse_pack_manifest(std::string_view text) {
     PackManifest out;
     std::string section, clip_section, set_section;

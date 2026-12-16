@@ -1540,9 +1540,19 @@ int ClientApp::run() {
 }
 
 void ClientApp::poll_debug_anipack() {
-    if (const auto reloaded = assets::finish_animation_pack_reload(); reloaded && conn_)
-        conn_->ui_message(std::format("[debug_anipack] Animation packs read again: {} models, {} clips; each "
-                                      "animation changes as it next starts.", reloaded->models, reloaded->clips));
+    if (const auto reloaded = assets::finish_animation_pack_reload()) {
+        if (anipack_reload_quiet_)
+            log::info("animation pack: {} models read again, {} clips", reloaded->models, reloaded->clips);
+        else if (conn_)
+            conn_->ui_message(std::format("[debug_anipack] Animation packs read again: {} models, {} clips; each "
+                                          "animation changes as it next starts.", reloaded->models, reloaded->clips));
+        anipack_reload_quiet_ = false;
+    }
+    // The Options window's animation pack: read again once no reload is running (a running one read the old list).
+    if (anipack_reload_wanted_ && assets::start_animation_pack_reload()) {
+        anipack_reload_wanted_ = false;
+        anipack_reload_quiet_ = true;
+    }
     if (debug_anipack_list_ &&
         debug_anipack_list_->reading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         DebugAnipackListing listing = std::move(*debug_anipack_list_);

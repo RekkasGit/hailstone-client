@@ -426,6 +426,11 @@ std::vector<std::string> ClientApp::option_choices(std::string_view name) const 
         out.push_back("Off");
         for (auto& p : assets::texture_pack_names(platform::textures_dir())) out.push_back(std::move(p));
     }
+    // The animation pack (display.animation_packs, one pack): "Off", then each folder of animations/.
+    if (name == "animation_pack") {
+        out.push_back("Off");
+        for (auto& p : assets::animation_pack_names(platform::animations_dir())) out.push_back(std::move(p));
+    }
     // The Options window's font list (EnumerateSystemFonts): "Default" (the Arial-class font), then every family.
     if (name == "font_face") {
         out.push_back("Default");
@@ -626,6 +631,11 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
         return assets::texture_pack_choice(config_.get_string("display.texture_folder", ""),
                                            assets::texture_pack_names(platform::textures_dir()));
     if (o == "texture_studio") return texture_studio_installed() ? 1 : 0;
+    // The animation pack: its index in option_choices("animation_pack") (0 off; -1 several packs, a path or a missing
+    // folder, which only hailstone.ini can name).
+    if (o == "animation_pack")
+        return assets::animation_pack_choice(config_.get_string("display.animation_packs", ""),
+                                             assets::animation_pack_names(platform::animations_dir()));
     if (o == "asset_folder_override") return asset_source_ == AssetFolderSource::Override ? 1 : 0;
     audio::AudioSettings s = audio_ ? audio_->settings() : audio::load_audio_settings(config_);
     if (o == "master") return s.master;
@@ -921,6 +931,18 @@ void ClientApp::set_option_value(std::string_view o, int v) {
         config_.set("display.texture_folder", *value);
         save_config_soon();
         log::info("texture pack: {} (from the next start)", value->empty() ? "default" : *value);
+        return;
+    }
+    if (o == "animation_pack") {
+        // At once: the models already built read the packs again on the file thread (as /debug_anipack reload),
+        // and each animation changes as it next starts; models built later take the new pack as they load.
+        auto value = assets::animation_pack_value(v, assets::animation_pack_names(platform::animations_dir()));
+        if (!value) return;
+        config_.set("display.animation_packs", *value);
+        save_config_soon();
+        assets::set_animation_packs(assets::animation_pack_setting(*value, platform::animations_dir()));
+        anipack_reload_wanted_ = true;
+        log::info("animation pack: {}", *value);
         return;
     }
     if (o == "texture_studio") {
