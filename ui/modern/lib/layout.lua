@@ -32,6 +32,7 @@ L.reserve = {
 }
 
 L.CHAT_W, L.CHAT_H, L.CHAT_MIN_W = 470, 250, 300
+local CHAT_COMPACT_W, CHAT_MIN_H = 240, 120 -- chat.lua RESIZABLE
 
 local HOTBARS = { "HotButtonWnd" }
 for n = 2, 10 do HOTBARS[n] = "HotButtonWnd" .. n end
@@ -44,6 +45,131 @@ local function overlap(a, b)
 end
 
 function L.Overlap(a, b) return overlap(a, b) end
+
+-- When the normal anchors clash, pack just the visible frames into the remaining screen rectangles.
+-- Subtracting a frame can leave up to four strips. Keep only maximal rectangles.
+local function occupy(free, p)
+  local nextFree = {}
+  local function add(x, y, w, h, existing)
+    if w <= 0 or h <= 0 then return end
+    for i = #nextFree, 1, -1 do
+      local r = nextFree[i]
+      if x >= r.x and y >= r.y and x + w <= r.x + r.w and y + h <= r.y + r.h then return end
+      if r.x >= x and r.y >= y and r.x + r.w <= x + w and r.y + r.h <= y + h then table.remove(nextFree, i) end
+    end
+    nextFree[#nextFree + 1] = existing or { x = x, y = y, w = w, h = h }
+  end
+  for _, r in ipairs(free) do
+    if overlap(p, r) == 0 then
+      add(r.x, r.y, r.w, r.h, r)
+    else
+      add(r.x, r.y, p.x - r.x, r.h)
+      add(p.x + p.w, r.y, r.x + r.w - p.x - p.w, r.h)
+      add(r.x, r.y, r.w, p.y - r.y)
+      add(r.x, p.y + p.h, r.w, r.y + r.h - p.y - p.h)
+    end
+  end
+  return nextFree
+end
+
+-- The stack and the menu have fixed anchors, even when the stack is taller or wider than the screen.
+-- A frame larger than the screen starts at zero on that axis so as much of it as possible stays visible.
+local function clamp(pos, extent, screen)
+  return math.max(0, math.min(math.floor(pos + 0.5), math.floor(screen - extent)))
+end
+
+-- Only on a collision, give up hidden reserves and gaps. Try the closest corners of free rectangles
+-- first, long frames first. Then try tighter fits (large frames first, then wide frames first).
+-- This is a bounded search on geometry changes, never a search per pixel or per paint.
+local function compact(W, H, s, placed, frames)
+  local cost = 0
+  for i, r in ipairs(placed) do
+    r.x, r.y = clamp(r.x, r.w, W), clamp(r.y, r.h, H)
+    if frames[r.key] then
+      for j = 1, i - 1 do
+        local p = placed[j]
+        if frames[p.key] then cost = cost + overlap(r, p) end
+      end
+    end
+  end
+  if cost == 0 then return end
+
+  local visible, chat = {}, nil
+  for i, r in ipairs(placed) do
+    local f = frames[r.key]
+    if f then
+      if not f.fit then r.w, r.h = f.w, f.h end
+      local p = { rect = r, order = i, ox = r.x, oy = r.y, w = math.ceil(r.w), h = math.ceil(r.h) }
+      if r.key == "Minimap" or r.key == "BuffWindow" or r.key == "ShortDurationBuffWindow" then
+        p.ox, p.oy = W - p.w, 0
+      end
+      if r.key == "Chat1" and f.fit then chat = p end
+      visible[#visible + 1] = p
+    end
+  end
+
+  local function pack(mode)
+    local free = { { x = 0, y = 0, w = W, h = H } }
+    local sum = 0
+    for _, p in ipairs(visible) do
+      p.priority = mode == 1 and p.w + p.h or mode == 2 and p.w * p.h or p.w
+    end
+    table.sort(visible, function(a, b)
+      if a.priority == b.priority then return a.order < b.order end
+      return a.priority > b.priority
+    end)
+    for i, p in ipairs(visible) do
+      local best = math.huge
+      for _, space in ipairs(free) do
+        local dx, dy = space.w - p.w, space.h - p.h
+        if dx >= 0 and dy >= 0 then
+          local x = space.x + (p.ox > space.x + dx / 2 and dx or 0)
+          local y = space.y + (p.oy > space.y + dy / 2 and dy or 0)
+          local slack = mode == 1 and 0 or mode == 2 and math.min(dx, dy) or math.max(dx, dy)
+          local score = slack + ((x - p.ox) ^ 2 + (y - p.oy) ^ 2) / (W * W + H * H)
+          if score < best then best, p.x, p.y = score, x, y end
+        end
+      end
+      if best == math.huge then
+        -- No clear place. Compare the anchor with the remaining gaps, even those too small.
+        local bx, by
+        local function consider(x, y)
+          p.x, p.y = clamp(x, p.w, W), clamp(y, p.h, H)
+          local covered = 0
+          for j = 1, i - 1 do covered = covered + overlap(p, visible[j]) end
+          if covered < best then best, bx, by = covered, p.x, p.y end
+        end
+        consider(p.ox, p.oy)
+        for _, space in ipairs(free) do
+          consider(space.x, space.y)
+          consider(space.x + space.w - p.w, space.y + space.h - p.h)
+        end
+        p.x, p.y = bx, by
+        sum = sum + best
+        if sum >= cost then return end
+      end
+      if i < #visible then free = occupy(free, p) end
+    end
+    cost = sum
+    for _, p in ipairs(visible) do
+      p.rect.x, p.rect.y = p.x, p.y
+    end
+    if chat then chat.rect.w, chat.rect.h = chat.w, chat.h end
+  end
+
+  for mode = 1, 3 do
+    pack(mode)
+    if cost == 0 then return end
+  end
+  -- Only the auto-sized chat can shrink, down to chat.lua's resize limits. Keep a rolled-up strip rolled up.
+  if chat then
+    chat.w, chat.h = math.min(chat.w, math.ceil(CHAT_COMPACT_W * s)), math.min(chat.h, math.ceil(CHAT_MIN_H * s))
+    for mode = 1, 3 do
+      pack(mode)
+      if cost == 0 then return end
+    end
+  end
+end
 
 function L.Solve(W, H, s, frames)
   local m, g = L.MARGIN * s, L.GAP * s
@@ -59,7 +185,7 @@ function L.Solve(W, H, s, frames)
   end
 
   local function put(key, x, y, w, h)
-    local r = { x = x, y = y, w = w, h = h }
+    local r = { key = key, x = x, y = y, w = w, h = h }
     out[key] = r
     placed[#placed + 1] = r
     return r
@@ -164,7 +290,7 @@ function L.Solve(W, H, s, frames)
   if frames.Chat1 then
     local w, h = frames.Chat1.w, frames.Chat1.h
     if frames.Chat1.fit then
-      h = math.min(L.CHAT_H * s, H * 0.36)
+      h = math.max(CHAT_MIN_H * s, math.min(L.CHAT_H * s, H * 0.36))
       -- a chat rolled up (its tab strip only) keeps just that room; the rest of its height is the screen's again
       if frames.Chat1.rolled then h = frames.Chat1.h end
       w = math.max(L.CHAT_MIN_W * s, math.min(L.CHAT_W * s, stackLeft - g - m))
@@ -258,9 +384,8 @@ function L.Solve(W, H, s, frames)
     choose("PotionBeltWnd", fw, fh, c)
   end
 
-  for _, p in pairs(out) do
-    if type(p) == "table" then p.x, p.y = math.floor(p.x + 0.5), math.floor(p.y + 0.5) end
-  end
+  compact(W, H, s, placed, frames)
+  for _, p in ipairs(placed) do p.key = nil end
   return out
 end
 

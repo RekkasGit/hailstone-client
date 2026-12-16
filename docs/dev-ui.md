@@ -640,7 +640,11 @@ Until moved, a frame sits on the modern UI's default layout (`lib/layout.lua`), 
 - group at the left, pet beside the player;
 - menu button bottom right.
 
-Each frame takes the first of its places clear of those before it, else the clear place beside the nearest frame. The casting bar, a target, the first buff and a full group keep their room while hidden, so one appearing moves nothing. A frame the layout does not know (a plugin's) keeps its `opts.place`. `tests/lua_scripts_test.cpp` checks 17 screen sizes at 7 scales: nothing off screen, nothing overlapping from 1000 x 600 design pixels (new character) and 1280 x 720 (every frame up).
+Each frame tries its preferred positions, then the nearest clear space beside another frame. A target, the first buff and a full group normally keep their room while hidden. A frame the layout does not know (a plugin's) keeps its `opts.place`.
+
+If visible frames collide, the layout tries packing them without gaps or hidden reserves. As a last resort it can reduce an automatically sized chat to its resize limits (240 by 120 design pixels). This preserves the chosen scale, manually sized frames and rolled-up chat strips. On a very small screen the layout keeps the arrangement with the least overlap it found. A frame wider or taller than the screen starts at zero on that axis.
+
+`tests/lua_scripts_test.cpp` checks all 357 combinations of 17 screens, seven scales and three sets of frames. The full HUD at 1280 by 800 and 125% must fit without overlap, including when frame sizes round to whole pixels.
 
 #### Moving and sizing frames
 
