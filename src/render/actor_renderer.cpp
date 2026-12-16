@@ -834,6 +834,15 @@ const ActorRenderer::GpuModel* ActorRenderer::install(const assets::CharacterMes
     }
     std::stable_sort(g.parts.begin(), g.parts.end(), [](const Part& a, const Part& b) { return a.pass < b.pass; });
     g.pass_offsets = pass_offsets_of(g.parts);
+    {
+        std::vector<ShadowPart> shadow_parts;
+        shadow_parts.reserve(g.parts.size());
+        for (const Part& part : g.parts)
+            shadow_parts.push_back({part.first_index, part.index_count, part.pass == Pass::Opaque, part.alpha_ref});
+        g.shadow_draws = shadow_draws_of(shadow_parts);
+        g.hides_parts =
+            std::any_of(g.parts.begin(), g.parts.end(), [](const Part& part) { return part.animation != nullptr; });
+    }
     g.used = true;
     g.last_frame = vk_.frames_begun();
     g.last_ms = now_ms_;
@@ -1945,9 +1954,9 @@ void ActorRenderer::draw_layer(const FrameInfo& frame, std::uint32_t cascade, co
         if (!p.gpu || (shadow_reach_ > 0.0f && glm::length(p.center - shadow_from_) - p.radius > shadow_reach_)) continue;
         if (!box_in_frustum(frustum, sphere_box(p.center, p.radius))) continue;
         bool bound = false;
-        for (std::size_t part_index = 0; part_index < p.gpu->parts.size(); ++part_index) {
+        // A part's index range [first, first + count), pushed with its texture and alpha test.
+        const auto draw_range = [&](std::size_t part_index, std::uint32_t first, std::uint32_t count) {
             const Part& part = p.gpu->parts[part_index];
-            if (part.pass != Pass::Opaque || part_hidden(p, part_index)) continue;
             if (!bound) {
                 VkDeviceSize offset = 0;
                 vkCmdBindVertexBuffers(cmd, 0, 1, &p.gpu->vertices.buffer, &offset);
@@ -1960,7 +1969,19 @@ void ActorRenderer::draw_layer(const FrameInfo& frame, std::uint32_t cascade, co
             pc.fog.z = part.alpha_ref;
             vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                                &pc);
-            vkCmdDrawIndexed(cmd, part.index_count, 1, part.first_index, 0, 0);
+            vkCmdDrawIndexed(cmd, count, 1, first, 0, 0);
+        };
+        // The cascades take the mesh's shadow_draws (its untextured parts joined). The mirror's shader reads every
+        // part's texture, and a part with an animated material can be hidden this frame (part_hidden, only with a
+        // surface table): part by part.
+        if (!mirror && !(p.surface_offset != 0 && p.gpu->hides_parts)) {
+            for (const ShadowDraw& d : p.gpu->shadow_draws) draw_range(d.part, d.first_index, d.index_count);
+            continue;
+        }
+        for (std::size_t part_index = 0; part_index < p.gpu->parts.size(); ++part_index) {
+            const Part& part = p.gpu->parts[part_index];
+            if (part.pass != Pass::Opaque || part_hidden(p, part_index)) continue;
+            draw_range(part_index, part.first_index, part.index_count);
         }
     }
 }
@@ -1999,9 +2020,9 @@ void ActorRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& l
     for (const std::size_t i : point_casters_[face]) {
         const Prepared& p = prepared_[i];
         bool bound = false;
-        for (std::size_t part_index = 0; part_index < p.gpu->parts.size(); ++part_index) {
+        // A part's index range [first, first + count), pushed with its texture and alpha test.
+        const auto draw_range = [&](std::size_t part_index, std::uint32_t first, std::uint32_t count) {
             const Part& part = p.gpu->parts[part_index];
-            if (part.pass != Pass::Opaque || part_hidden(p, part_index)) continue;
             if (!bound) {
                 VkDeviceSize offset = 0;
                 vkCmdBindVertexBuffers(cmd, 0, 1, &p.gpu->vertices.buffer, &offset);
@@ -2014,9 +2035,41 @@ void ActorRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& l
             pc.fog.z = part.alpha_ref;
             vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                                &pc);
-            vkCmdDrawIndexed(cmd, part.index_count, 1, part.first_index, 0, 0);
+            vkCmdDrawIndexed(cmd, count, 1, first, 0, 0);
+        };
+        // The mesh's shadow_draws (its untextured parts joined), but part by part when a part with an animated
+        // material can be hidden this frame (part_hidden, only with a surface table).
+        if (!(p.surface_offset != 0 && p.gpu->hides_parts)) {
+            for (const ShadowDraw& d : p.gpu->shadow_draws) draw_range(d.part, d.first_index, d.index_count);
+            continue;
+        }
+        for (std::size_t part_index = 0; part_index < p.gpu->parts.size(); ++part_index) {
+            const Part& part = p.gpu->parts[part_index];
+            if (part.pass != Pass::Opaque || part_hidden(p, part_index)) continue;
+            draw_range(part_index, part.first_index, part.index_count);
         }
     }
+}
+
+std::vector<ActorRenderer::ShadowDraw> ActorRenderer::shadow_draws_of(std::span<const ShadowPart> parts) {
+    std::vector<ShadowDraw> out;
+    bool joinable = false; // the last draw is untextured and may take the next part
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        const ShadowPart& part = parts[i];
+        if (!part.opaque) {
+            joinable = false;
+            continue;
+        }
+        // The shaders' own test (pc.fog.z > 0.0): a negative or NaN alpha_ref reads no texture either.
+        const bool textured = part.alpha_ref > 0.0f;
+        if (joinable && !textured && out.back().first_index + out.back().index_count == part.first_index) {
+            out.back().index_count += part.index_count;
+            continue;
+        }
+        out.push_back({part.first_index, part.index_count, static_cast<std::uint32_t>(i)});
+        joinable = !textured;
+    }
+    return out;
 }
 
 void ActorRenderer::opaque_order(std::span<const glm::vec3> centers, std::span<const std::uint32_t> ids,

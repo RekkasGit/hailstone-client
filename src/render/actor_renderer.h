@@ -411,6 +411,21 @@ public:
         if ((faded || fading_parts) && pass == 1) first = 0;
         return {first, end};
     }
+    // A shadow pass's draws for a mesh (draw_shadow, draw_point_shadow): one per opaque part, but consecutive parts
+    // that read no texture there and whose index ranges join are one draw. The shadow shaders read the texture only
+    // for alpha_ref above 0 (actor_shadow.frag, actor_point_shadow.frag); nothing else they read differs between
+    // parts (the bone offset is the instance's, the pipeline has no culling), so a joined draw rasterises the same
+    // triangles in the same order. Made once per mesh, in its parts' order.
+    struct ShadowPart {
+        std::uint32_t first_index = 0, index_count = 0;
+        bool opaque = false; // in the opaque pass: the shadows draw no other
+        float alpha_ref = 0.0f;
+    };
+    struct ShadowDraw {
+        std::uint32_t first_index = 0, index_count = 0;
+        std::uint32_t part = 0; // its first part: the texture and alpha test it is pushed with
+    };
+    static std::vector<ShadowDraw> shadow_draws_of(std::span<const ShadowPart> parts);
     // The order record draws the opaque pass in: the instances' indexes by their centres' distance from `camera`,
     // nearest first, so a character in front fills the depth first and the ones behind it are not shaded where it
     // covers them. Ties go by spawn id (`ids`, one per centre; empty: none), then by index: the same every frame and
@@ -554,6 +569,11 @@ private:
         std::vector<EquipmentBox> equipment;
         std::vector<Part> parts;
         std::array<std::size_t, 4> pass_offsets{}; // sorted part boundaries, including the final end
+        // shadow_draws_of(parts): the shadow passes' draws, for an instance none of whose parts can be hidden.
+        std::vector<ShadowDraw> shadow_draws;
+        // A part has an animated material (an M2 batch's), whose alpha can hide it in a frame (part_hidden): the
+        // shadows then go part by part.
+        bool hides_parts = false;
         bool used = false; // drawn since the renderer was made (release_kept keeps only these)
         std::uint64_t last_frame = 0; // VkContext::frames_begun() when last drawn or put up
         std::uint32_t last_ms = 0;    // now_ms_ then

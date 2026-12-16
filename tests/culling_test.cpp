@@ -485,6 +485,37 @@ TEST_CASE("the opaque actors are drawn nearest first, ties by spawn id, then by 
     CHECK(order.empty());
 }
 
+TEST_CASE("the shadow passes join a mesh's untextured parts whose index ranges follow on") {
+    using Part = ActorRenderer::ShadowPart;
+    const auto draws = [](const std::vector<Part>& parts) { return ActorRenderer::shadow_draws_of(parts); };
+    // Three untextured parts in a row are one draw, pushed with the first.
+    auto d = draws({{0, 30, true, 0.0f}, {30, 60, true, 0.0f}, {90, 9, true, 0.0f}});
+    REQUIRE(d.size() == 1);
+    CHECK(d[0].first_index == 0);
+    CHECK(d[0].index_count == 99);
+    CHECK(d[0].part == 0);
+    // An alpha-tested part keeps its own draw and ends the run; the next untextured part starts another.
+    d = draws({{0, 30, true, 0.0f}, {30, 6, true, 0.5f}, {36, 12, true, 0.0f}, {48, 3, true, 0.0f}});
+    REQUIRE(d.size() == 3);
+    CHECK((d[0].first_index == 0 && d[0].index_count == 30 && d[0].part == 0));
+    CHECK((d[1].first_index == 30 && d[1].index_count == 6 && d[1].part == 1));
+    CHECK((d[2].first_index == 36 && d[2].index_count == 15 && d[2].part == 2));
+    // An alpha-tested part takes nothing after it either.
+    d = draws({{0, 6, true, 0.5f}, {6, 6, true, 0.0f}});
+    REQUIRE(d.size() == 2);
+    CHECK(d[1].part == 1);
+    // A gap between ranges, or a part of another pass, ends the run; the other pass's parts are not drawn.
+    d = draws({{0, 30, true, 0.0f}, {33, 3, true, 0.0f}, {36, 6, false, 0.0f}, {42, 3, true, 0.0f}});
+    REQUIRE(d.size() == 3);
+    CHECK((d[0].part == 0 && d[1].part == 1 && d[2].part == 3));
+    CHECK(d[1].index_count == 3);
+    // As the shaders test it: an alpha_ref that is not above 0 (negative, NaN) reads no texture and joins.
+    d = draws({{0, 3, true, -1.0f}, {3, 3, true, std::numeric_limits<float>::quiet_NaN()}});
+    REQUIRE(d.size() == 1);
+    CHECK(d[0].index_count == 6);
+    CHECK(draws({}).empty());
+}
+
 TEST_CASE("GPU visibility splits a long material without crossing a gap or the device limits") {
     const std::array ranges{glm::uvec2{0, 21645}, glm::uvec2{22000, 1024}};
     CHECK(visibility_batches(ranges, 23024, visibility_batch_limit(65535)) == 23);

@@ -959,10 +959,11 @@ In the modern lighting the scene is split for the water:
 Being after the copies, a character's blended parts are missing from what the water shows through it.
 
 The characters' opaque and alpha-tested parts are drawn nearest character first (`ActorRenderer::opaque_order`: by
-the distance from the camera to each instance's place, the model origin its view culling tests, ties by spawn id), in every lighting and in the viewers, so a
-character behind another is not shaded where it is covered. A character's own parts, the blended and additive passes,
-the poses and the shadows keep their order. The picture is the same: the opaque pass writes depth without blending,
-and only two characters' surfaces at exactly the same depth in one sample could tell the orders apart.
+the distance from the camera to each instance's place, the model origin its view culling tests, ties by spawn id), in
+every lighting and in the viewers, so a character behind another is not shaded where it is covered. A character's own
+parts, the blended and additive passes, the poses and the shadows keep their order. The picture is the same: the
+opaque pass writes depth without blending, and only two characters' surfaces at exactly the same depth in one sample
+could tell the orders apart.
 
 #### Depth pre-pass
 
@@ -1713,6 +1714,11 @@ Other casters are culled by their bounding spheres (as boxes) with the same test
   alone might reach the view, ahead of shadow-only work. The scene and shadow passes refine the radius
   with each held part's box transformed by its posed bones. The body radius is the floor, and a missing
   palette keeps the full animation bound. The point light inside test still uses the body alone.
+- **Spawn draws:** in the cascades and the lights' cubes a character's opaque parts that read no texture there
+  (no alpha test) and follow on in its index buffer are one draw (`ActorRenderer::shadow_draws_of`, made once per
+  mesh): about one draw a character instead of one a part. Alpha-tested parts keep their own, and so does every
+  part of a mesh with an animated material (an M2 creature's), whose surface table can hide a part in a frame. Same
+  triangles in the same order: the maps are the same.
 - **Doors and ground objects** (`ObjectRenderer::draw_shadow`): each cascade's clip volume, the cover map's box.
 - **Spawns in the scene pass** are drawn only when the sphere can reach the frustum. One is posed at all only when it
   can show: in the view, or within the shadow reach while the sun's or a light's shadows can take it
