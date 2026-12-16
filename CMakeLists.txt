@@ -1882,6 +1882,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/gltf_character_test.cpp
     tests/animation_packs_test.cpp
     tests/pack_seal_test.cpp
+    tests/animation_pack_install_test.cpp
     tests/gltf_mesh_test.cpp
     tests/actor_glows_test.cpp
     tests/extension_hooks_test.cpp
