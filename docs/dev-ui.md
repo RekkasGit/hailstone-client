@@ -620,6 +620,8 @@ An add-on frame can provide controls inside **Design** or in a dedicated **Add-o
 appear under the component and tab selectors, with the selected frame in the preview. The layout draft remains
 available in **Design**, **Arrange**, and **Presets & Copy**. The add-on owns its controls and when they save.
 
+**Compact Vitals** shares a row between secondary resources and puts party, pet and extended target names inside health bars. Player keeps exact values when available, level, class, XP and AA. The Target keeps effects, Target of Target and threat, including values over 100%. The party keeps pet health and role markers. Cast reserves space for the remaining time alongside the spell name.
+
 **Hailstone Default** restores the built-in appearance. Arrange offsets are saved separately from presets. The stock Player retains its level, class, XP, AA, and attached cast row. The stock Target retains its con, HP, Target of Target, available aggro, and effects. Under **Target → Aggro → Text slots**, **Top other threat** controls whether the customized Target shows that name when the server supplies it.
 
 Player and Party can show exact values when available. Cast can stay attached to Player or use its own movable window. When a spell is interrupted, an always-visible cast bar returns to its empty state immediately. Extended Targets retains its server slot actions and add-on row hooks. Add-ons can [register their own managed windows](plugins.md#unit-frame-manager), including raid rosters. Use `--ui-demo unit-frames` to try the manager with sample data offline.

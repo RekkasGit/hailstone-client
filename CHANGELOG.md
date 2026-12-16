@@ -46,6 +46,7 @@
 - Solid replacement roofs keep rain and snow off the ground underneath them.
 - On servers with multiple pets, a replacement pet starts with its own target and receives saved commands when it arrives.
 - Modern unit frames held at a screen edge now move from that edge as soon as you drag them back.
+- In Modern, choose **Compact Vitals** in Unit Frame Manager for narrower frames with side-by-side resources, exact player values, pet health, threat and effects.
 - Modern add-on unit frames can use the same movement, locking and design tools as built-in frames.
 
 ## 0.7.7-beta (2026-12-13)
