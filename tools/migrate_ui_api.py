@@ -89,14 +89,47 @@ def tokens(text: str) -> list[Token]:
     return result
 
 
+def removed_alias_end(code: list[Token], index: int) -> int | None:
+    """Last token of the former client global, including explicit global lookups."""
+    if index and code[index - 1].text in (".", ":"):
+        return None
+    name = code[index].text
+    if name == "eq":
+        return index
+    if name in ("_G", "_ENV"):
+        tail = [token.text for token in code[index + 1:index + 4]]
+        if tail[:2] == [".", "eq"]:
+            return index + 2
+        if tail in (["[", "'eq'", "]"], ["[", '"eq"', "]"]):
+            return index + 3
+    if name == "rawget":
+        args = [token.text for token in code[index + 1:index + 6]]
+        if (len(args) == 5 and args[0] == "(" and args[1] in ("_G", "_ENV") and args[2] == ","
+                and args[3] in ("'eq'", '"eq"') and args[4] == ")"):
+            return index + 5
+    return None
+
+
 def migrate(text: str, mapping: dict[str, tuple[str, str]]) -> str:
     code = tokens(text)
     replacements = []
     unknown = []
     for index, token in enumerate(code):
-        if token.text == "eq" and not (index > 0 and code[index - 1].text in (".", ":")):
+        alias = removed_alias_end(code, index)
+        if alias is not None:
             line = text.count("\n", 0, token.start) + 1
-            raise ValueError(f"Deprecated UI namespace at line {line}; use hs.UI")
+            reference = text[token.start:code[alias].end]
+            guidance = f"Replace {reference} with hs, then migrate flat hs calls to hs.UI."
+            if alias + 2 < len(code) and code[alias + 1].text == ".":
+                binding = code[alias + 2].text
+                if binding == "gamepad" and alias + 4 < len(code) and code[alias + 3].text == ".":
+                    binding += "." + code[alias + 4].text
+                if binding == "UI":
+                    guidance = f"Replace {reference}.UI with hs.UI."
+                elif binding in mapping:
+                    module, member = mapping[binding]
+                    guidance = f"Replace {reference}.{binding} with hs.UI.{module}.{member}."
+            raise ValueError(f"The client UI alias 'eq' used on line {line} was removed. {guidance}")
         if token.text != "hs" or index > 0 and code[index - 1].text in (".", ":"):
             continue
         if index + 2 >= len(code) or code[index + 1].text != ".":

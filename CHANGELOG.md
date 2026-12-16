@@ -15,6 +15,9 @@
 - Modern's **Chat Window Manager** now lets you drag filters between tabs, click a filter to choose its destination, compare routes in a grid, or move several filters together. You can undo moves, search the visibility settings and manage text filters. Look for the bright blue **Chat Window Manager** link on chat right-click menus. Turn on **Full right-click menus** to bring back the older controls. It starts off.
 - The optional Gemfall plugin can now register `/gems` directly with the `commands` and `ui` permissions. Hailstone no longer reserves the name.
 - Fixed a client reverting another window's settings when it saved twice in quick succession.
+- **Breaking change for UI authors and players with custom files.** The client no longer supplies `eq`.
+  [Change client calls to `hs`](docs/ui-api.md#data-and-actions), including `eq.UI` to `hs.UI`.
+  Existing `hs.*` calls and EQEmu server quest scripts continue to work.
 - Fixed: dragons and some other creatures, such as the necromancer's Emissary of Thule pet, held a weapon the original never shows (the pet held two). Models that the game's `moddat.ini` marks as unable to hold items now show none, and neither do werewolves (an illusion's included), as in the original.
 - In first person, a newly equipped item's glow can start even while armor colors or the other hand keep changing.
 - NPCs with identical outfits now share a mesh when their different held items have no attachment point or are hidden by the model's attachment rules.

@@ -2275,10 +2275,6 @@ void LuaUi::Impl::make_env(const std::string& tag) {
     const int cache = lua_gettop(L);
     lua_rawgeti(L, LUA_REGISTRYINDEX, host_api_ref);
     push_wrapping(L, -1, cache, tag_at);
-    // `eq`, the name up to 0.7, is kept for good: add-on windows and player files written against it keep working.
-    // Both names are the same owner-guarded view.
-    lua_pushvalue(L, -1);
-    lua_setfield(L, layer, "eq");
     lua_setfield(L, layer, "hs");
     lua_pop(L, 1);
 
@@ -2498,8 +2494,6 @@ LuaUi::LuaUi(fs::path scripts, fs::path settings, std::vector<fs::path> approved
     lua_newtable(L);
     lua_pushvalue(L, -1);
     m.host_api_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    lua_pushvalue(L, -1);
-    lua_setglobal(L, "eq"); // the name up to 0.7, kept for good for every interface's own files (hs is the name)
     lua_setglobal(L, "hs");
     m.load_settings();
     log::info("ui: Lua started, scripts in {}", m.dir.string());

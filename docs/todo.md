@@ -26,6 +26,7 @@ The steps are in `docs/plan.md` "Road to 1.0". This section maps items to steps;
   - The `NMSC_*` environment variables (`core/env.h`) and CMake settings.
   - The saved window names renamed at start (`core/old_ui_settings`).
   - The rule about them in AGENTS.md.
+- [x] Remove the client UI's old `eq` global. [Migrate existing files to `hs`](ui-api.md#data-and-actions).
 - [ ] **Remove the older builds' fallbacks.**
   - Chat filters and colours read from the asset folder's `eqclient.ini` under `chat.ini`.
   - Unsorted character folders adopted per world (docs/layout.md).
