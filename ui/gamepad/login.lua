@@ -301,7 +301,6 @@ local function playTile(v, i)
   end
   -- (no saved password: the account goes in the fields, and the password typed now plays the character)
   API.pregame.LoginSet("quick", i)
-  API.pregame.LoginDo("account", q.account)
   openEdit({ title = "Password for " .. q.account, password = true, back = "##tile" .. i,
     byPad = P.padDrives(), done = function(text)
       API.pregame.LoginSet("password", text)

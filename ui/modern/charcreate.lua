@@ -7,7 +7,7 @@
 -- Cancel and Create. Without the scene the two cards stand side by side in the middle.
 --
 -- The rules are the client's (a race, class or deity resets the stats; a stat goes from its base up to base + 25, at
--- most 150; Create once every point is spent and the name has 4 letters or more). Escape is the client's key bind
+-- most 150; Create once every point is spent and the name has 4 to 15 letters). Escape is the client's key bind
 -- here (CreationEscape), so the cards leave it alone.
 local API = hs.UI
 local P = dofile("lib/pregame.lua")
@@ -191,8 +191,8 @@ local function detailsCard(view, s, bh)
   P.Status(view.status, view.busy, s)
   if view.pointsLeft > 0 and not view.busy then
     P.Faint(string.format("Spend the %d points left to create.", view.pointsLeft))
-  elseif #view.name < 4 and not view.busy then
-    P.Faint("Give the character a name to create.")
+  elseif (#view.name < 4 or #view.name > 15) and not view.busy then
+    P.Faint("Choose a name of 4 to 15 letters to create.")
   end
   if ui.Button("Cancel", 0, bh) then API.pregame.CharacterCreateDo("cancel") end
   P.Tip("Back to the character select")

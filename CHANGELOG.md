@@ -38,6 +38,9 @@
 - In first person, a newly equipped item's glow can start even while armor colors or the other hand keep changing.
 - NPCs with identical outfits now share a mesh when their different held items have no attachment point or are hidden by the model's attachment rules.
 - On a server with several pets, the pet window is calmer: it stays on its pet when the server sends another pet's buffs.
+- Delete and Return Home now cancel if the character or roster changes during confirmation. Gamepad starts both questions on Cancel.
+- Quick Play asks you to choose when a saved world is missing or ambiguous. Modern's arrow keys switch the account with the character. Gamepad's Last Played tile now selects the same world for Play and Favorite.
+- Character creation fills in late server options without reopening the window. Create requires a name of 4 to 15 letters.
 - Previewing a campfire keeps the flames visible without lighting the room. Unchanged roofs reuse their weather cover as other objects load.
 - Missiles and placement previews keep their loading priority when they share a texture with an object that has left the scene.
 - Zones can load faster by skipping unused mesh tangents while preserving shading across material boundaries.

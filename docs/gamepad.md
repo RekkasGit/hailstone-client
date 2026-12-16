@@ -184,15 +184,17 @@ The Gamepad UI draws its own pre-game screens (`ui/gamepad/login.lua`, `serverse
     character, those with a tag, or those picked on Several at once; seven toggles pick the parts (Window and frame
     rate is on and greyed while Client settings and keys is on). Those playing now or with no character are left out
     (counted). Copy (or Start) asks first; Undo the last copy shows once a copy left a backup. B goes back.
-- **Server select**: A plays the focused world, Y marks it a favourite (or unmarks it), B goes back.
+- **Server select** starts on Last Played when available. A or Start plays the focused world, Y marks it a favourite
+  (or unmarks it), and B goes back.
 - **Character select**: the focused character is the one the scene shows. A or Start enters the world, X creates,
-  Y deletes (asked first), B goes back.
+  Y asks before deleting and B goes back. Delete and Return Home start on Cancel. If the selection or roster
+  changes, the question closes and the player must confirm again.
 - **Character creation**:
   - the rows are stepped in place (gender, race, class, deity, start city: D-pad left / right, or A);
   - A on the name opens the keys, and X asks the server for a random name;
   - A on Stats opens a row per stat: left / right returns or spends a point, X spends all it can, LB resets;
   - Y opens Appearance;
-  - Start creates once every point is spent and the name has 4 letters or more; B cancels;
+  - Start creates once every point is spent and the name has 4 to 15 letters. B cancels.
   - the box under the rows describes the focused race, class, deity, city or stat.
 
 Testing: `test.login = server | more | notes | addons | keys | servers` in `ui/settings/gamepad.txt` opens that page once.
