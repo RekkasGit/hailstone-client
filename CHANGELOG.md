@@ -26,6 +26,7 @@
   good file. Paused scripts suspend callbacks, and coloured text keeps literal percent signs.
 - Add-ons can request smaller nameplate frames and read the second caption line. Optional ABI 4 services
   expose nested Lua arguments and paged spawn positions. Native drawing can check ImGui compatibility.
+- Reopen the Tracking window and choose **Stop** in Modern or **Stop tracking** in Gamepad to end tracking without typing `/stoptrack`. Closing the window still keeps the current target.
 - When charm breaks, the pet window no longer shows the freed NPC, its old target or its buffs.
 - In Modern, dragging or refreshing an add-on window no longer makes the rest of the HUD jump to another add-on's scale.
 - Modern's **Chat Window Manager** now lets you drag filters between tabs, click a filter to choose its destination, compare routes in a grid, or move several filters together. You can undo moves, search the visibility settings and manage text filters. Look for the bright blue **Chat Window Manager** link on chat right-click menus. Turn on **Full right-click menus** to bring back the older controls. It starts off.

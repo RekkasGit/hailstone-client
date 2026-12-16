@@ -841,8 +841,8 @@ int CompassMarkers(lua_State* L) {
 // ---------------------------------------------------------------- TrackingWnd (CTrackingWnd)
 
 // The tracking window over the connection's list (game/tracking.h): the names in window order with GetTrackColor's
-// chat colours, Track (OP_TrackTarget), Cancel, the ranger's con filters and sort, the player / pet / mercenary
-// filters and the auto update check box (OP_Track every 6 s).
+// chat colours, Track (OP_TrackTarget), Stop (/stoptracking), Close, the ranger's con filters and sort, the
+// player / pet / mercenary filters and the auto update check box (OP_Track every 6 s).
 class TrackingWindow : public StockWindow {
 public:
     TrackingWindow() : StockWindow("TrackingWnd", false) {}
@@ -855,6 +855,10 @@ public:
     }
 
     void child(UiHost& host, std::string_view id, Child& out) override {
+        if (id == "TRW_StopButton") {
+            out.enabled = can_stop_(host);
+            return;
+        }
         if (!host.conn) return;
         const auto& t = host.conn->tracking();
         // CTrackingWnd::sub_00779ed0: the con filters and the sort are a ranger's (disabled, and shown as 0, for
@@ -943,6 +947,9 @@ public:
         if (id == "TRW_TrackButton") {
             if (selected_id_ != 0 && &c == connection_ && c.zone_action_context() == context_)
                 c.track_spawn(selected_id_, revision_);
+        } else if (id == "TRW_StopButton") {
+            if (!can_stop_(host)) return false;
+            c.track_window_command("Cmd_stoptracking", {});
         } else if (id == "DoneButton") {
             c.close_tracking();
         } else if (id == "TRW_AutoUpdateButton") {
@@ -958,6 +965,10 @@ public:
     }
 
 private:
+    static bool can_stop_(const UiHost& host) {
+        // Track can close the window earlier in the same frame (the gamepad's X shortcut).
+        return host.conn && host.conn->tracking().open && host.conn->tracking().tracked != 0;
+    }
     static bool ranger_(const UiHost& host) { return host.conn->profile() && host.conn->rules_class() == 4; }
     // The con filter buttons, their colour bit and the letters the window passes to /trackfilter.
     struct Filter {

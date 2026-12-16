@@ -730,7 +730,7 @@ Scripts window, the zone guide, the expedition's lockouts and the adventure and 
 - **The marketplace**: categories, the shelf with its search and sort, the selected item and its purchase pages; the
   landing shows the item of the week (Show me goes to it) over the new and featured items.
 - **A guildmaster's training**: X trains, Y changes the order.
-- **Tracking**: con filters, options; A tracks.
+- **Tracking** has con filters and options. Press A on a name or X to track it. Reopen Tracking and select **Stop tracking** to stop. Done or B closes the window and keeps tracking.
 
 Testing: `test.show=<screen>,...` shows those stock windows ten seconds in. `test.draw=<screen>,...` draws the pack's
 window for windows only an NPC opens (empty), one at a time with `test.draw.every=<seconds>`.

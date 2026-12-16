@@ -67,6 +67,16 @@ struct TrackingRig {
     }
     TrackingRig() : rig(test::MockConfig::standard(), options(policy, &hooks)) { REQUIRE(rig.to_zone()); }
     void publish() { rig.conn.receive_zone_packet_for_test(list_reply()); }
+    void check_track_and_stop() {
+        REQUIRE(rig.until([&] { return test::MockEqServer::count(rig.server.zone_log, net::Op::TrackTarget) == 3; }));
+        std::vector<std::uint32_t> targets;
+        for (const auto& packet : rig.server.zone_log) if (net::is_op(packet, net::Op::TrackTarget)) {
+            REQUIRE(packet.data.size() == 4);
+            ByteReader reader(packet.data);
+            targets.push_back(reader.le<std::uint32_t>());
+        }
+        CHECK(targets == std::vector<std::uint32_t>{101, 0, 0});
+    }
 };
 }
 
@@ -103,6 +113,47 @@ TEST_CASE("Tracking admission: stock eligibility uses real skill caps rather tha
     profile.class_ = 1; CHECK_FALSE(connection.tracking_admitted()); // this fixture supplies no Warrior skill cap
     profile.class_ = 4; profile.skills[53] = 0; CHECK(connection.tracking_admitted()); // MinLevel 1 grants adjusted rank 1
     profile.skills[53] = 200; CHECK(connection.tracking_admitted());
+}
+
+TEST_CASE("Tracking window: Stop matches /stoptrack even before the list arrives") {
+    TrackingRig test;
+    auto& connection = test.rig.conn;
+    app::UiHost host;
+    host.in_game = host.ui_ready = true;
+    host.conn = &connection;
+    app::UiApi api(host);
+    constexpr auto window = "TrackingWnd";
+    constexpr auto stop = "TRW_StopButton";
+
+    REQUIRE(api.show_window(window, true));
+    test.publish();
+    REQUIRE(api.list_rows(window, "TRW_TrackingList").size() == 1);
+    REQUIRE(api.click_list(window, "TRW_TrackingList", 0, 0));
+    CHECK(api.child_state(window, stop) == false);
+    CHECK_FALSE(api.click_child(window, stop));
+    REQUIRE(api.window_shown(window));
+    REQUIRE(api.click_child(window, "TRW_TrackButton"));
+    REQUIRE(connection.tracking().tracked == 101);
+    CHECK_FALSE(api.click_child(window, stop)); // Track closed the window, ignore a second input in the same frame.
+
+    REQUIRE(api.show_window(window, true));
+    REQUIRE(api.click_child(window, "DoneButton"));
+    CHECK_FALSE(api.window_shown(window));
+    CHECK(connection.tracking().tracked == 101);
+    test.publish(); // Drain the dismissed window's request.
+
+    REQUIRE(api.show_window(window, true));
+    REQUIRE(api.list_rows(window, "TRW_TrackingList").empty());
+    REQUIRE(api.child_state(window, stop) == true);
+    CHECK_FALSE(api.click_child(window, stop, "right"));
+    SUBCASE("Stop button") { REQUIRE(api.click_child(window, stop)); }
+    SUBCASE("Slash command") { connection.send_command("/stoptrack"); }
+    CHECK(connection.tracking().tracked == 0);
+    CHECK_FALSE(api.window_shown(window));
+    CHECK(api.child_state(window, stop) == false);
+    test.publish();
+    CHECK(connection.tracking_lines().empty());
+    test.check_track_and_stop();
 }
 
 TEST_CASE("Tracking: a list action cannot use a previous reply with the same displayed name") {
@@ -185,13 +236,7 @@ TEST_CASE("Tracking stays usable through the camp countdown and cancellation") {
 
     connection.send_command("/stoptracking");
     CHECK(connection.tracking().tracked == 0);
-    REQUIRE(test.rig.until([&] { return packet_count(net::Op::TrackTarget) == 3; }));
-    std::vector<std::uint32_t> targets;
-    for (const auto& packet : test.rig.server.zone_log) if (net::is_op(packet, net::Op::TrackTarget)) {
-        ByteReader reader(packet.data);
-        targets.push_back(reader.le<std::uint32_t>());
-    }
-    CHECK(targets == std::vector<std::uint32_t>{101, 0, 0});
+    test.check_track_and_stop();
 
     Config config;
     app::ActionsUi actions(config, test.rig.dir.path() / "hailstone.ini");
