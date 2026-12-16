@@ -764,15 +764,20 @@ int TargetIdentity(lua_State* L) {
     const auto encode = [&](std::uint64_t value) {
         end = std::to_chars(end, token.data() + token.size(), value).ptr;
     };
+    // 83 bytes at most, so there is always room; the check keeps GCC's -Wstringop-overflow quiet, since a failed
+    // to_chars would leave end at the buffer's end.
+    const auto separator = [&] {
+        if (end != token.data() + token.size()) *end++ = ':';
+    };
     encode(actor->context);
     const auto* context_end = end;
-    *end++ = ':';
+    separator();
     const auto* incarnation = end;
     encode(actor->incarnation);
     const auto* incarnation_end = end;
-    *end++ = ':';
+    separator();
     encode(actor->id);
-    *end++ = ':';
+    separator();
     encode(h.conn->target_revision());
     lua_pushlstring(L, token.data(), static_cast<std::size_t>(end - token.data()));
     // Keep Label(302)'s expansion gate and wait for a reading after a meter switch. Gauge(149) alone may
