@@ -222,12 +222,18 @@ end
 -- A confirmation popup (opened with ui.OpenPopup(id)): a question, a muted note and the action's button in the
 -- danger colour beside Cancel. Returns true the frame the action is clicked. (A popup, not a modal one: the
 -- bindings have no BeginPopupModal; a click outside it cancels.)
-function P.Confirm(id, question, note, action, s)
+function P.Confirm(id, question, note, action, s, valid)
   local confirmed = false
   ui.PushStyleVar(ui.StyleVar.WindowPadding, 14 * s, 12 * s)
   local open = ui.BeginPopup(id)
   ui.PopStyleVar()
+  if open and valid == false then
+    ui.CloseCurrentPopup()
+    ui.EndPopup()
+    return false
+  end
   if open then
+    if valid then ui.CaptureKeyboard() end
     ui.Text(question)
     if note then
       ui.PushTextWrapPos(ui.GetCursorPos() + 320 * s)

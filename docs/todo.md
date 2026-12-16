@@ -846,6 +846,8 @@ The lists below name only what is still missing (checked against the registered 
   - Open, played live from these screens: a world played, a character entered, created and deleted, a box login, a server saved, deleted and its interface switched.
 - [x] **Return Home on the character select** (CLW_Home_Button), in the ImGui screen and both packs. Enabled by the list's go-home flag, asked first with eqstr 6137, then OP_EnterWorld with the home flag (`hs.CharacterSelectDo("home")`, `canGoHome`, `homeQuestion`).
   - Open: tried live against a server with `World:EnableReturnHomeButton` on; the tutorial button (CLW_Tutorial_Button, the same packet's tutorial flag).
+- [x] **Pregame choices**. Bind Delete and Return Home to the confirmed roster and character, require a unique world for
+  Quick Play, keep focus and selection together, and fill in creation options when they arrive.
 - [x] **The character creation screen drawn by the modern and gamepad packs** (`hs.CharacterCreate`, `ui/<pack>/charcreate.lua`): name with a random one, gender, race, class, deity, start city, stats, the game's descriptions, Appearance. Open: played through live in both packs.
 - [x] The spell book: memorize only into an empty gem; Mem. This Page does nothing in RoF2 either.
 - [x] The compass's heading error below Sense Heading 200, reset by a successful Sense Heading (checked live); sense heading's raw heading and the South band match the original.

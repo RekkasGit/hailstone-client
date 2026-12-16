@@ -709,8 +709,14 @@ int LoginSet(lua_State* L) {
     } else if (field == "addonsOpen") {
         v.addons.open = lua_toboolean(L, 2) != 0;
     } else if (field == "quick") {
-        const std::size_t n = ui::quick_characters(v).size(); // (gone before the argument is checked)
-        v.quick_selected = index_arg(L, 2, n);
+        const auto row = luaL_optinteger(L, 2, 0);
+        core::cxx_guard(L, [&] {
+            const auto quick = ui::quick_characters(v);
+            v.quick_selected = row >= 1 && row <= static_cast<lua_Integer>(quick.size()) ? static_cast<int>(row - 1) : -1;
+            if (v.quick_selected < 0) return;
+            const auto& account = quick[static_cast<std::size_t>(v.quick_selected)].username;
+            if (v.username != account) ui::pick_account(v, account);
+        });
     } else {
         return luaL_error(L, "hs.LoginSet: no field %s", lua_tostring(L, 1));
     }
@@ -1488,6 +1494,7 @@ template <class Out>
 void emit_char_select(Out& o, const UiHost& h, const ui::CharacterSelectView& v) {
     o.boolean("busy", v.busy);
     o.boolean("canCreate", v.can_create);
+    o.integer("roster", v.roster);
     emit_status(o, v.status);
     o.str("world", v.server_name);
     o.str("server", h.login_server);
@@ -1539,6 +1546,17 @@ int CharacterSelectDo(lua_State* L) {
         using A = ui::CharacterSelectAction;
         std::optional<A> action;
         const bool picked = v.selected >= 0 && v.selected < static_cast<int>(v.characters.size());
+        // A shipped pack sends the revision that opened its question. A second caller can have changed the
+        // selection in this same frame. Keep the one-argument form for existing interfaces.
+        if ((what == "delete" || what == "home") && !lua_isnoneornil(L, 2)) {
+            const lua_Integer asked = luaL_checkinteger(L, 2);
+            Fingerprint current;
+            core::cxx_guard(L, [&] { emit_char_select(current, h, v); });
+            if (asked != static_cast<lua_Integer>(current.h)) {
+                lua_pushboolean(L, 0);
+                return 1;
+            }
+        }
         if (what == "back") action = A::Back;
         else if (what == "logout") action = A::Logout;
         else if (v.busy) {
@@ -1558,15 +1576,12 @@ int CharacterSelectDo(lua_State* L) {
             if (picked && h.trusted_ui && ui::lua::pack_code(L)) action = A::Delete;
             else if (picked && !confirm_open(h)) {
                 core::cxx_guard(L, [&h, &v] {
-                    std::string name = v.characters[static_cast<std::size_t>(v.selected)].name;
+                    auto choice = v.choice();
                     UiHost::Confirm c;
-                    c.text = "Delete " + name + " permanently? This cannot be undone.";
-                    c.done = [&h, name = std::move(name)](bool yes) {
-                        const ui::CharacterSelectView* now = h.char_select;
-                        if (!yes || !now || now->busy || now->selected < 0 ||
-                            now->selected >= static_cast<int>(now->characters.size()) ||
-                            now->characters[static_cast<std::size_t>(now->selected)].name != name)
-                            return;
+                    c.text = "Delete " + choice.name + " permanently? This cannot be undone.";
+                    c.done = [&h, choice = std::move(choice)](bool yes) {
+                        if (!yes || !h.char_select || !choice.matches(*h.char_select)) return;
+                        h.char_select->confirmed = choice;
                         h.char_select_action = static_cast<int>(A::Delete);
                     };
                     ask_client_confirm(h, std::move(c));
@@ -1579,6 +1594,8 @@ int CharacterSelectDo(lua_State* L) {
             return luaL_error(L, "hs.CharacterSelectDo: no action %s", lua_tostring(L, 1));
         }
         if (action) {
+            if (*action == A::Delete || *action == A::ReturnHome)
+                core::cxx_guard(L, [&] { v.confirmed = v.choice(); });
             h.char_select_action = static_cast<int>(*action);
             ok = true;
         }

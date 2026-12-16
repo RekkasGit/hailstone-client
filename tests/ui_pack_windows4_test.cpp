@@ -3112,6 +3112,45 @@ end
     ImGui::DestroyContext(ctx);
 }
 
+TEST_CASE("UI packs (gamepad): Last played is the focused world for Favorite and Start") {
+    test::ScratchDir scratch("ui_gamepad_last_played");
+    const auto dir = scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(fs::path(__FILE__).parent_path().parent_path() / "ui" / "gamepad", dir / "gamepad",
+             fs::copy_options::recursive);
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> context(ImGui::CreateContext(), ImGui::DestroyContext);
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_HasGamepad;
+    Config config;
+    app::Gamepad gamepad(config, {});
+    platform::GamepadState pad;
+    pad.connected = true;
+    gamepad.set_state(&pad);
+    gamepad.set_mode(app::PadMode::Menu);
+    ui::ServerSelectView worlds;
+    worlds.servers = {{"Alpha", "Up", true, false}, {"Zulu", "Up", true, false}};
+    worlds.selected = 0;
+    Session s(dir, "gamepad", {}, false);
+    s.host.gamepad = &gamepad;
+    s.host.server_select = &worlds;
+    s.host.last_server = "Zulu";
+    s.lua.set_entry_scripts({"serverselect.lua"});
+    s.frames(30);
+    CHECK(worlds.selected == 1);
+    pad.pressed[static_cast<std::size_t>(platform::PadButton::Y)] = true;
+    s.frames(1);
+    CHECK(s.host.server_select_action == static_cast<int>(ui::ServerSelectAction::Favorite));
+    CHECK(worlds.favorite_row == 1);
+    pad.pressed.fill(false);
+    pad.pressed[static_cast<std::size_t>(platform::PadButton::Start)] = true;
+    s.frames(1);
+    CHECK(s.host.server_select_action == static_cast<int>(ui::ServerSelectAction::Play));
+    CHECK(worlds.selected == 1);
+    CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}
+
 // The gamepad pack's question before a character is deleted starts on Cancel (its rule for every question): an A
 // carried over from the Delete press must not answer it.
 TEST_CASE("UI packs (gamepad): the delete question starts on Cancel") {
@@ -3149,6 +3188,27 @@ end
         s.frames(6);
         CHECK(s.lua.run_for_test("", "return tostring(focused['##delno'] == true and focused['##delyes'] == false)") ==
               "true");
+        CHECK(ImGui::GetIO().WantCaptureKeyboard);
+        auto press_yes = [&] {
+            REQUIRE(luaL_dostring(L, "forced['##delyes'] = true") == LUA_OK);
+            s.frames(1);
+            REQUIRE(luaL_dostring(L, "forced['##delyes'] = nil") == LUA_OK);
+        };
+        chars.selected = 1;
+        press_yes();
+        CHECK_FALSE(s.host.char_select_action);
+        REQUIRE(luaL_dostring(L, "forced['##delete'] = true") == LUA_OK);
+        s.frames(5);
+        ++chars.roster;
+        press_yes();
+        CHECK_FALSE(s.host.char_select_action);
+        REQUIRE(luaL_dostring(L, "forced['##delete'] = true") == LUA_OK);
+        s.frames(5);
+        press_yes();
+        REQUIRE(s.host.char_select_action == static_cast<int>(ui::CharacterSelectAction::Delete));
+        CHECK(chars.confirmed.matches(chars));
+        chars.selected = chars.selected == 0 ? 1 : 0;
+        CHECK_FALSE(chars.confirmed.matches(chars));
         CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
         s.host.char_select = nullptr;
     }

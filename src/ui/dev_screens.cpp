@@ -1944,6 +1944,17 @@ ServerSelectAction server_select_screen(ServerSelectView& view) {
 
 // ---- Character select -----------------------------------------------------
 
+CharacterChoice CharacterSelectView::choice() const {
+    if (busy || selected < 0 || selected >= static_cast<int>(characters.size())) return {};
+    return {server_name, characters[static_cast<std::size_t>(selected)].name, roster, selected};
+}
+
+bool CharacterChoice::matches(const CharacterSelectView& view) const {
+    return !view.busy && row >= 0 && row == view.selected && roster == view.roster && world == view.server_name &&
+           row < static_cast<int>(view.characters.size()) && !name.empty() &&
+           name == view.characters[static_cast<std::size_t>(row)].name;
+}
+
 CharacterSelectAction character_select_screen(CharacterSelectView& view, const ClassColorLookup& class_color) {
     CharacterSelectAction action = CharacterSelectAction::None;
     if (view.scene) left_next_window(34.0f, 28.0f);
@@ -2032,12 +2043,16 @@ CharacterSelectAction character_select_screen(CharacterSelectView& view, const C
     ImGui::SameLine();
     ImGui::EndDisabled();
     ImGui::BeginDisabled(!can_enter);
-    if (ImGui::Button("Delete")) ImGui::OpenPopup("Delete character?");
+    if (ImGui::Button("Delete")) {
+        view.confirmed = view.choice();
+        ImGui::OpenPopup("Delete character?");
+    }
     ImGui::EndDisabled();
     if (ImGui::BeginPopupModal("Delete character?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        if (view.selected >= 0 && view.selected < static_cast<int>(view.characters.size()))
-            ImGui::Text("Delete %s permanently?", view.characters[static_cast<std::size_t>(view.selected)].name.c_str());
-        if (ImGui::Button("Delete")) {
+        const bool valid = view.confirmed.matches(view);
+        if (!valid) ImGui::CloseCurrentPopup();
+        ImGui::Text("Delete %s permanently?", view.confirmed.name.c_str());
+        if (valid && ImGui::Button("Delete")) {
             action = CharacterSelectAction::Delete;
             ImGui::CloseCurrentPopup();
         }
@@ -2053,11 +2068,16 @@ CharacterSelectAction character_select_screen(CharacterSelectView& view, const C
             : nullptr;
     ImGui::SameLine();
     ImGui::BeginDisabled(home == nullptr);
-    if (ImGui::Button("Return Home")) ImGui::OpenPopup("Return home?");
+    if (ImGui::Button("Return Home")) {
+        view.confirmed = view.choice();
+        ImGui::OpenPopup("Return home?");
+    }
     ImGui::EndDisabled();
     if (ImGui::BeginPopupModal("Return home?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        const bool valid = home && view.confirmed.matches(view);
+        if (!valid) ImGui::CloseCurrentPopup();
         if (home) ImGui::TextUnformatted(home->home_question.c_str());
-        ImGui::BeginDisabled(home == nullptr);
+        ImGui::BeginDisabled(!valid);
         if (ImGui::Button("Yes")) {
             action = CharacterSelectAction::ReturnHome;
             ImGui::CloseCurrentPopup();
@@ -2304,7 +2324,8 @@ bool create_set_city(CharacterCreateView& view, std::uint32_t zone) {
 
 bool create_ready(const CharacterCreateView& view) {
     return !view.busy && view.option >= 0 && view.option < static_cast<int>(view.options.size()) &&
-           view.stats_for == view.option && view.points_left == 0 && view.name.size() >= 4;
+           view.stats_for == view.option && view.points_left == 0 && view.name.size() >= 4 && view.name.size() <= 15 &&
+           std::ranges::all_of(view.name, [](unsigned char c) { return std::isalpha(c) != 0; });
 }
 
 bool create_stat_max(CharacterCreateView& view, int stat) {

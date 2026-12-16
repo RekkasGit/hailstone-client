@@ -11,6 +11,7 @@ local API = hs.UI
 local P = dofile("lib/pregame.lua")
 local T = P.T
 local C = T.color
+local asked
 
 local function drawCharacterDetails(c, x, y, right)
   local ids = c.classes
@@ -82,10 +83,16 @@ local function card(view, s, bh)
     if ui.Button("Create Character", half, 0) then API.pregame.CharacterSelectDo("create") end
     ui.EndDisabled()
     ui.SameLine()
-    if P.Danger("Delete", half, 0, picked ~= nil) then ui.OpenPopup("##deletecharacter") end
+    if P.Danger("Delete", half, 0, picked ~= nil) then
+      asked = view.revision
+      ui.OpenPopup("##deletecharacter")
+    end
     -- Return Home: only when the server lets this character go home (asked first)
     ui.BeginDisabled(not (picked and picked.canGoHome))
-    if ui.Button("Return Home", -1, 0) then ui.OpenPopup("##returnhome") end
+    if ui.Button("Return Home", -1, 0) then
+      asked = view.revision
+      ui.OpenPopup("##returnhome")
+    end
     ui.EndDisabled()
     P.Tip("Enter the world in the character's home city")
   end
@@ -98,12 +105,13 @@ local function card(view, s, bh)
   if ui.Button("Back") then API.pregame.CharacterSelectDo("back") end
   P.Tip("Log out, back to the login screen")
 
-  if picked and P.Confirm("##deletecharacter", string.format("Delete %s permanently?", picked.name),
-      "The server removes the character; this cannot be undone.", "Delete", s) then
-    API.pregame.CharacterSelectDo("delete")
+  local valid = picked ~= nil and asked == view.revision
+  if P.Confirm("##deletecharacter", valid and string.format("Delete %s permanently?", picked.name),
+      "The server removes the character; this cannot be undone.", "Delete", s, valid) then
+    API.pregame.CharacterSelectDo("delete", asked)
   end
-  if picked and picked.canGoHome and P.Confirm("##returnhome", picked.homeQuestion, nil, "Return Home", s) then
-    API.pregame.CharacterSelectDo("home")
+  if P.Confirm("##returnhome", valid and picked.homeQuestion, nil, "Return Home", s, valid and picked.canGoHome) then
+    API.pregame.CharacterSelectDo("home", asked)
   end
 end
 
