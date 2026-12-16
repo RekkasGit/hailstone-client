@@ -526,6 +526,18 @@ float classic_action_rate(std::uint8_t anim, float speed, std::uint16_t race, st
     return static_cast<float>(mech::old_model_anim_speed(anim, pre, race, gender, tunic_point, luclin_elementals));
 }
 
+float pack_action_rate(std::uint8_t anim, float speed, std::uint16_t race, std::uint8_t gender, bool tunic_point,
+                       bool luclin_elementals) {
+    constexpr std::uint8_t kFemale = 1, kMale = 0;
+    constexpr std::uint16_t kRaceBarbarian = 2;
+    const bool attack = anim == num(AnimationType::Piercing) || anim == num(AnimationType::TwoHandBluntPiercing) ||
+                        (race == kRaceBarbarian && anim == num(AnimationType::ThrowOrOneHandSlash));
+    const bool female_attack = tunic_point && gender == kFemale && attack;
+    // Read as the male's: 0x4afc90's only test of gender 1 is that doubling, and 0x4b15b0's pre-processing tests
+    // gender 2 alone, so nothing else changes.
+    return classic_action_rate(anim, speed, race, female_attack ? kMale : gender, tunic_point, luclin_elementals);
+}
+
 bool classic_idle_request(std::uint8_t requested) {
     // 0x4b1ba0: P01, P03, P08, O01, O02 and 0xc..0xf.
     return requested == num(AnimationType::Stand) || requested == num(AnimationType::Turn) ||

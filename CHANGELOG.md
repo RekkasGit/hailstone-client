@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Animation packs: a female character's piercing and two-handed blunt or piercing swings (and the barbarian woman's one-handed ones) no longer play twice as fast as the same swing does in other slots. The game speeds up its own clips for those attacks; a pack's clip no longer takes that speed-up.
 - Fixed: with the Luclin models on, South Karana's Halas women (the vendors among them) stood in a T-pose. Two of their bones carry the human female's name, and the Luclin human female's animations for those bones were taken as theirs.
 - `/debug_anipack_play <animation>` plays any animation of an animation pack's file on your own model, looping, without a manifest naming it (`/debug_anipack_list [filter]` lists them); `/debug_anipack reload` reads the packs' files and manifests again without a restart.
 - `/debug_model <code>` draws your own character as another model (`DAF`, `BAM`, any race's code) on your screen only, for trying an animation pack on another race; `/debug_model off` or a zone change puts your own back.

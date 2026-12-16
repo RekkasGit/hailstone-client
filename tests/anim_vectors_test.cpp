@@ -950,6 +950,35 @@ TEST_CASE("Classic models: an action's rate goes through 0x4b15b0's pre-processi
           doctest::Approx(kSocial));
 }
 
+TEST_CASE("Animation packs: a pack's clip plays a styled female's attacks at the action's rate") {
+    using hailstone::AnimationType;
+    using hailstone::game::pack_action_rate;
+    constexpr float kRate = 1.0f;
+    constexpr std::uint8_t kMale = 0, kFemale = 1;
+    const auto anim = [](AnimationType a) { return static_cast<std::uint8_t>(a); };
+    // The original doubles them (classic_action_rate above); a pack's clip, made at its own pace, keeps the rate.
+    CHECK(pack_action_rate(anim(AnimationType::Piercing), kRate, Race::Human, kFemale, true, true) ==
+          doctest::Approx(kUnchanged));
+    CHECK(pack_action_rate(anim(AnimationType::TwoHandBluntPiercing), kRate, Race::DarkElf, kFemale, true, true) ==
+          doctest::Approx(kUnchanged));
+    CHECK(pack_action_rate(anim(AnimationType::ThrowOrOneHandSlash), kRate, Race::Barbarian, kFemale, true, true) ==
+          doctest::Approx(kUnchanged));
+    // The same clip in C03 and C04 now swings alike.
+    CHECK(pack_action_rate(anim(AnimationType::TwoHandBluntPiercing), kRate, Race::Iksar, kFemale, true, true) ==
+          doctest::Approx(pack_action_rate(anim(AnimationType::TwoHandSlash), kRate, Race::Iksar, kFemale, true,
+                                           true)));
+    // Every other rule stands: a styled D05 still doubles, a male is as before, a styled stand still halves.
+    CHECK(pack_action_rate(anim(AnimationType::Death), kRate, Race::Human, kFemale, true, true) ==
+          doctest::Approx(kDoubled));
+    CHECK(pack_action_rate(anim(AnimationType::Piercing), kRate, Race::Human, kMale, true, true) ==
+          doctest::Approx(kUnchanged));
+    CHECK(pack_action_rate(anim(AnimationType::Stand), kRate, Race::Human, kFemale, true, false) ==
+          doctest::Approx(kHalfRate));
+    // An unstyled (classic) female model is not doubled in the first place.
+    CHECK(pack_action_rate(anim(AnimationType::Piercing), kRate, Race::Human, kFemale, false, true) ==
+          doctest::Approx(kUnchanged));
+}
+
 TEST_CASE("Classic models: a pet's idle needs a roll above 99 (+0x38c)") {
     // 0x4afe60's fidget thresholds: 75, or 99 for a spawn with an owner (+0x38c).
     constexpr int kIdleRoll = 75, kPetIdleRoll = 99;

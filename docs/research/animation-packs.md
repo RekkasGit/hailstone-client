@@ -238,7 +238,10 @@ as they are ("Reading a clip from a .glb"), so a simple pack needs none.
   pack has no fidgets of its own. When the fidget comes, the animation already playing goes on from where it is,
   and so does the stand after it; started again from its first frame, it twitched.
 - **Clip settings** go in a `[clip <name>]` section, each optional; an animation with none plays as the slot's
-  game clip would (its looping, its hold on the last frame, EQ's rate):
+  game clip would (its looping, its hold on the last frame, EQ's rate). One rate rule is left out for a pack's
+  clip: the original doubles a Luclin female's piercing and two-handed blunt or piercing attacks (actions 2 and 4,
+  and the barbarian female's 5), its own clips for them being made slow, and the same pack swing played in C03
+  and C04 went twice as fast in C04 (`game::pack_action_rate`, look-only):
 
   | Setting | Meaning |
   |---|---|
