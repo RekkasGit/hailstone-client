@@ -1371,6 +1371,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/plugin_ui_sandbox_test.cpp
     tests/lighting_test.cpp
     tests/ao_pack_test.cpp
+    tests/ao_half_test.cpp
     tests/shadows_test.cpp
     tests/bone_history_test.cpp
     tests/culling_test.cpp
