@@ -525,6 +525,8 @@ build/hailstone/hailstone --zone bazaar --pos X Y Z --stand --look YAW 0 --light
   blended ones after the flora.
 - **Waiting:** `--frames` and `--bench` count from when the crowd is dressed (every model and look in), at most 60
   seconds.
+- **Exact comparisons:** give `--no-dither` too. The dither pattern moves with a frame counter the dressing wait also
+  advances, so without it two runs differ by the pattern alone.
 - **Log lines:** `crowd: N NPCs placed of M (...), K of L races skipped (no model)` at the start, `crowd: dressed after
   F frames`, and at the end `crowd cpu: X ms mean (animate A, pose P)` (the lighting upload is in X) with the last
   frame's instances and draws. `--gpu-timing` adds the rows `actors` (the opaque parts) and `depth copy, actors

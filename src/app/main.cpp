@@ -358,6 +358,8 @@ void usage() {
         "  --weather-age S    viewer: S seconds after --weather began (its transition; default 600, settled)\n"
         "  --weather-stopped S  viewer: --weather stopped S seconds ago (the clearing)\n"
         "  --no-grade         viewer: no colour grade (--lighting modern; display.color_grade)\n"
+        "  --no-dither        viewer: no dither in the final image (its pattern moves from frame to frame; for\n"
+        "                     screenshots compared exactly)\n"
         "  --no-horizon       viewer: no land round the zone (--lighting modern; display.horizon_hills)\n"
         "  --no-land-trees    viewer: the land round the zone without its trees\n"
         "  --stand            viewer: the camera at eye height on the highest floor under --pos's x y\n"
@@ -587,6 +589,8 @@ Options parse_args(int argc, char** argv) {
             o.weather_stopped = std::strtof(argv[++i], nullptr);
         } else if (arg("--no-grade")) {
             o.scene.color_grade = false;
+        } else if (arg("--no-dither")) {
+            o.scene.dither = false;
         } else if (arg("--no-horizon")) {
             o.no_horizon = true;
         } else if (arg("--no-land-trees")) {
