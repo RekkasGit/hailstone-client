@@ -32,7 +32,7 @@ local function rgba(c) return c[1], c[2], c[3], c[4] or 1 end
 -- A card: a window with no title bar at x, y (screen pixels, kept there every frame), `width` wide, its height its
 -- contents', with scrolling when it reaches an optional height limit. Call P.End() whatever Begin returned.
 -- opts (optional): padX, padY (design pixels; else 18 and 16), alpha (the background's, else the palette's),
--- noFocusOnAppearing (leave focus where it is when a notice opens).
+-- noFocusOnAppearing (leave focus where it is when a notice opens), height (fixed, in screen pixels).
 function P.Begin(key, x, y, width, s, maxHeight, opts)
   style.Push()
   local bg = C.window
@@ -40,7 +40,7 @@ function P.Begin(key, x, y, width, s, maxHeight, opts)
   ui.PushStyleVar(ui.StyleVar.WindowPadding, (opts and opts.padX or 18) * s, (opts and opts.padY or 16) * s)
   ui.PushStyleVar(ui.StyleVar.WindowRounding, 10 * s)
   ui.SetNextWindowPos(math.floor(x), math.floor(y), ui.Cond.Always)
-  ui.SetNextWindowSize(width, 0, ui.Cond.Always)
+  ui.SetNextWindowSize(width, opts and opts.height or 0, ui.Cond.Always)
   -- (a size of 0 fits that axis to the contents each frame: the width stays the card's, the height follows)
   local flags = ui.WindowFlags.NoTitleBar | ui.WindowFlags.NoResize | ui.WindowFlags.NoCollapse
       | ui.WindowFlags.NoSavedSettings | ui.WindowFlags.NoMove

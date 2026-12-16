@@ -437,6 +437,9 @@ with **Change Asset Folder** under Options > Files & Cache in Modern.
 
 - It has a folder field, "Choose folder..." (`SDL_ShowOpenFolderDialog`) and the folders used before
   (`assets.recent`, newest first, at most 8).
+- With an enabled controller connected, **Browse folders with controller** opens an in-client directory list.
+  Choose a starting folder, move with the D-pad and open folders with A. **Use this folder** checks the
+  current folder. B or **Cancel** returns to the picker and keeps its previous choice.
 - Continue needs the check to pass. The choice is saved as `assets.path`, absolute, so a typed relative folder means
   the same from any start directory.
 - Closing the window in the picker keeps the request for the next start.

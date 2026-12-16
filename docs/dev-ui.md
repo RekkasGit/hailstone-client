@@ -670,6 +670,12 @@ Places, sizes and scales (`hud.pos.<window>`, `hud.size.<window>`, `hud.scale.<w
 
 Dialogs (`hud.Dialog`) have a title bar and close box and are always movable. Their background is opaque; Opacity fades the whole window.
 
+For resizable dialogs, `opts.fitContent` gives the body the actual content area when the display is smaller
+than the resize limits. Inventory keeps its actions at the bottom and scrolls the pages and balances above.
+Advanced Inventory folds the sidebar into **Filters** when space is tight and reserves room for its commands.
+The pregame character list also scrolls above its actions. Character creation stacks the two cards into one
+scrolling pane if they cannot sit side by side.
+
 - **Scale** (`hud.scale.<window>`): the right-click menu's Scale slider or Ctrl+mouse wheel.
 - **Resize**: a dialog with `opts.resizable` resizes from its right and bottom edges and corner, through its own handles (`ui.EdgeButton`); ImGui's resize is off, since its grip would take the corner. The size is kept in `hud.size.<window>` in design pixels, so Scale zooms the whole window. A dialog sized to its contents has no grip.
 - **Roll up**: a closable dialog has a roll-up button beside the close box (`ui.Begin`'s `collapseRight`); a title-bar double click or the menu's Roll up does the same. Kept in `hud.rolled.<window>`, across closing and reopening.

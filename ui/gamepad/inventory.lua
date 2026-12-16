@@ -471,10 +471,15 @@ ui.window("Inventory", function()
         end
       end
       if held and W.pressed("rb") and API.gamepad and API.gamepad.DropCursor then API.gamepad.DropCursor() end
-      local size, gap = T.px(84), T.px(10)
+      -- Leave room for the focus ring before the item details, even at the theme's minimum scale.
+      local gridW = x1 - rightW - T.px(24) - midX
+      local gap = T.px(10)
+      local size = math.min(T.px(84), math.max(1, math.floor((gridW - 7 * gap) / 8)))
       local bagName -- (a slot in the open bag is named "<bag>, slot <n>" only when it has the focus)
       local function slotAt(id, slot, bag, item, where, sz)
-        local clicked, focused, sx0, sy0, sx1, sy1 = T.slot(id, item, sz or size, { label = bag == nil and where or nil }, pad)
+        local tag = bag == nil and where or nil
+        if tag and slot >= 23 and slot <= 32 and sz < T.px(76) then tag = tostring(slot - 22) end
+        local clicked, focused, sx0, sy0, sx1, sy1 = T.slot(id, item, sz or size, { label = tag }, pad)
         M.Draw(sx0, sy0, sx1, sy1, item)
         if focused then
           focusedItem, focusedWhere = item, where or (bagName .. ", slot " .. (bag + 1))
@@ -516,7 +521,7 @@ ui.window("Inventory", function()
         ui.SetCursorPos(midX - wx, select(2, ui.GetCursorScreenPos()) + T.px(10) - wy)
         T.heading("Bags")
         ui.SetCursorPos(midX - wx, select(2, ui.GetCursorScreenPos()) - wy)
-        local bsize = T.px(76)
+        local bsize = math.min(T.px(76), math.max(1, math.floor((gridW - 9 * T.px(8)) / 10)))
         for slot = 23, 32 do
           if slot > 23 then ui.SameLine(0, T.px(8)) end
           slotAt(SLOT_IDS[slot], slot, nil, API.inventory.Item(slot), slotName(slot), bsize)

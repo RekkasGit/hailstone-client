@@ -722,9 +722,12 @@ local PAGES = {
         API.windows.ComboSelect("MapViewWnd", "MVW_MapsDirCombobox", (pack + dir) % #packs)
       end }
     end
-    local r = optionRow("UI scale", "ui_scale", { "Automatic", "75 %", "100 %", "125 %", "150 %", "175 %", "200 %", "250 %" },
+    local r = optionRow("Modern and native UI scale", "ui_scale", { "Automatic", "75 %", "100 %", "125 %", "150 %", "175 %", "200 %", "250 %" },
       { 0, 75, 100, 125, 150, 175, 200, 250 })
-    if r then rows[#rows + 1] = r end
+    if r then
+      rows[#rows + 1] = r
+      rows[#rows + 1] = { note = "Applies on restart. Gamepad windows size themselves to the screen." }
+    end
     local refresh = API.settings.Option("ui_refresh_fps")
     if refresh ~= nil then
       rows[#rows + 1] = { "UI Refresh Rate", refresh == 0 and "Uncapped" or (refresh .. " FPS"), function(dir)

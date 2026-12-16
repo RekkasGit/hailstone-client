@@ -237,6 +237,7 @@ bool ClientApp::choose_asset_folder() {
         if (r.reason.empty()) log::info("asset folder: none chosen yet, asking");
         else log::info("asset folder: {} {}", r.reason, r.check.is_directory ? describe(r.check) : "");
         ui::AssetPickerView view;
+        view.gamepad_enabled = config_.get_bool("gamepad.enabled", true);
         view.reason = r.reason;
         view.data_folder = platform::data_dir();
         view.recent = recent_asset_folders(config_);
@@ -269,6 +270,7 @@ void ClientApp::change_asset_folder_at_login() {
         return;
     log::info("asset folder: changing it ({} now)", game_.root().string());
     ui::AssetPickerView view;
+    view.gamepad_enabled = gamepad_ && gamepad_->settings().enabled;
     view.reason = "Choose the asset folder to play with.";
     view.data_folder = platform::data_dir();
     view.recent = recent_asset_folders(config_);
