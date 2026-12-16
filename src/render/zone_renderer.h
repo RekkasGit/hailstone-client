@@ -40,6 +40,33 @@ struct SceneLight;
 
 namespace hailstone::render {
 
+// Descriptor bindings 1..3, 5 and 6 must change together. The mapped spans follow their shadow buffers.
+struct ZoneLightBuffers {
+    std::array<Buffer, 3> grid{};
+    std::array<Buffer, VkContext::kFramesInFlight> shadows{};
+    std::array<Buffer, VkContext::kFramesInFlight> constants{};
+    std::array<std::span<std::int32_t>, VkContext::kFramesInFlight> mapped{};
+
+    void destroy(VmaAllocator allocator) {
+        for (auto& b : grid) b.destroy(allocator);
+        for (auto& b : shadows) b.destroy(allocator);
+        for (auto& b : constants) b.destroy(allocator);
+    }
+
+    // Until every allocation and the upload succeed, the renderer still owns the complete old set.
+    template<class Build, class Release, class Retire>
+    void replace(Build build, Release release, Retire retire) {
+        ZoneLightBuffers next;
+        try {
+            build(next);
+        } catch (...) {
+            release(next);
+            throw;
+        }
+        retire(std::exchange(*this, next));
+    }
+};
+
 // How zone geometry is lit: the original's region vertex shader
 // (game/scene_light.h) or full-bright (a debugging view).
 enum class VertexLighting : std::uint32_t { Classic = 0, None = 1 };
@@ -416,11 +443,11 @@ private:
     static void prepare_light_grid(Prepared& prep, const assets::Zone& zone, bool shadow_keys);
     // The lamp shadow entries' buffers for lights with shadow keys `keys`, all none; and this frame's into them, from
     // the scene's point shadow fields.
-    void create_lamp_shadows(std::span<const float> keys);
+    void create_lamp_shadows(ZoneLightBuffers& buffers, std::size_t lights);
     void write_lamp_shadows(std::uint32_t frame_slot);
     // The lamp constants' buffers for `count` lights, and the pipeline that fills them; and this frame's into them
     // (shaders/zone_lamps.comp), before any pass that reads them.
-    void create_lamp_constants(std::size_t count);
+    void create_lamp_constants(ZoneLightBuffers& buffers, std::size_t count);
     void create_lamp_pipeline(const std::filesystem::path& shader_dir);
     void compute_lamp_constants(const FrameInfo& frame);
     void upload_scene(std::uint32_t frame_slot);
@@ -522,7 +549,7 @@ private:
     ZoneDrawn drawn_;
     // The zone's lights for the modern lighting's per-pixel pass (render/light_grid.h): the lights with the grid's
     // header, the cells, the cells' light numbers (zone.frag's set 1, bindings 1 to 3).
-    std::array<Buffer, 3> light_grid_buffers_{};
+    ZoneLightBuffers light_buffers_;
     ParticleLampGrid particle_lamps_;
     std::array<bool, VkContext::kFramesInFlight> light_grid_dirty_{};
     // Each zone light's shadowed entry this frame (LampShadowEntries; zone.frag's set 1 binding 5), one buffer per
@@ -534,13 +561,10 @@ private:
     static constexpr std::uint32_t kLampConstantsGroup = 64; // zone_lamps.comp's local_size_x
     // The scene set's bindings (VkContext::zone_scene_layout).
     static constexpr std::uint32_t kSceneBindings = kLampConstantsBinding + 1;
-    std::array<Buffer, VkContext::kFramesInFlight> lamp_constant_buffers_{};
     std::uint32_t lamp_count_ = 0;
     VkPipelineLayout lamp_layout_ = VK_NULL_HANDLE;
     VkPipeline lamp_pipeline_ = VK_NULL_HANDLE;
     LampShadowEntries lamp_shadows_;
-    std::array<Buffer, VkContext::kFramesInFlight> lamp_shadow_buffers_{};
-    std::array<std::span<std::int32_t>, VkContext::kFramesInFlight> lamp_shadow_mapped_{};
     std::array<std::vector<std::uint32_t>, VkContext::kFramesInFlight> lamp_shadow_written_{};
     Buffer vertex_buffer_;
     Buffer instance_buffer_; // GpuInstance: the identity, then the instanced models' placements
