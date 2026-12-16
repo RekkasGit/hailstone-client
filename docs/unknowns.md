@@ -199,6 +199,9 @@ Short entries stay on one line.
 
 ## Experimental rendering presets
 
+- **Local light and environmental marks** `player`
+  - Baked probe samples can mix adjacent floors. Marks follow estimated foot positions and the impact cue's
+    target position. Check stairs, overlapping rooms, swimming, crowded raids and moving targets in live play.
 - **Adaptive culling and texture budgets** `player`
   - The live Plane of Knowledge measurement averaged 22 actor instances despite 401 zone spawns. Compare fixed
     and adaptive selection in dense player crowds and on more drivers. Movement and frame caps affect the trial.

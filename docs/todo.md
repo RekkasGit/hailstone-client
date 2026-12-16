@@ -552,6 +552,8 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] Offer immutable object, flora, sky, weather and particle textures to the Windows GPU broker.
 - [x] Experimental horizon AO, diffuse bounce, contact shadows, sun shafts, cloud shade, water reflections,
   terrain detail, foliage edges and mapped surface highlights (docs/graphics.md "Experimental rendering options").
+- [x] Offer local lighting, contact-dependent shadow softness, terrain variation and world effects in both Display menus.
+- [ ] Check room transitions, wet tracks, grass recovery and spell impacts in live play.
 - [ ] Check moving cameras, dense crowds, recycled character slots and multiple water heights in a live session.
   Compare frame times, memory pressure and image stability on integrated and discrete GPUs.
 - [x] Seek directly to the small mip levels of streamed zone DDS packs and defer full reads until needed.

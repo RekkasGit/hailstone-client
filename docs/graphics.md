@@ -23,7 +23,8 @@ ambient occlusion, clouds and upscaler choices alone.
 In the configuration, `display.render_preset` accepts 0 through 3 in that order. `display.gpu_culling` takes
 0 for preset, 1 for CPU, 2 for adaptive and 3 for GPU. The other `display.` keys take 0 for preset, 1 for off
 and 2 for on. They are `actor_stream`, `animation_lod`, `horizon_ao`, `indirect_light`, `planar_water`,
-`light_shafts` (including cloud shadows) and `surface_detail` (including plants and characters).
+`light_shafts` (including cloud shadows), `surface_detail` (including plants and characters), `world_light`
+and `world_fx`. Only Cinematic enables the last two by default.
 The broker requires a separate process and session credentials. No preset starts it.
 
 Environment settings override those choices. The standalone viewer uses just the environment settings.
@@ -94,6 +95,52 @@ and motion history. Previous matrices go directly into the current frame slot's 
   Cutout vegetation gets backlighting and a more stable distant
   normal, and grass uses fractional sample coverage with MSAA. Mapped surfaces broaden highlights when normals
   vary within a pixel and reflect the sky and ground according to viewing angle and roughness.
+
+### Local lighting and soft shadows
+
+Set `HAILSTONE_WORLD_LIGHT=1` or choose **Local lighting and soft shadows**. This works independently
+of `HAILSTONE_LIGHTING_PLUS`. The following effects require modern lighting.
+
+- Nearby characters and doors sample a 7 by 7 by 3 grid built from the zone's baked colours and sky
+  visibility. Each cell spans 24 world units. Moving one cell sideways replaces 21 samples. At the edges
+  and in gaps the shaders fall back to the player's eased ambient probe. Floors and walls can leak light
+  between nearby rooms. Glossy equipment uses the authored specular mask with a GGX highlight. Rough
+  surfaces pick up the local colour where no environment map is available.
+- The first two sunlight cascades estimate how far the casting surface is from the receiver with four
+  depth samples. The filter radius ranges from 0.72 to 2.3 texels. The far cascades keep their old filter.
+- Repeating terrain detail uses three offset samples with continuous weights and the original texture
+  gradients. Mapped scenery reduces normal contrast in the distance. Cutout coverage stays unchanged.
+- With colour grading enabled, the grade picks up more of the zone's fog tint. Dark interiors can gain
+  up to 25% before tone mapping. The exposure follows the local probe, so a spell flash cannot drive it.
+- Water glints and transparent edges adjust the temporal history weight. When indirect light is enabled,
+  a midpoint depth check reduces colour bleeding through foreground objects.
+
+### Mist and world interactions
+
+Set `HAILSTONE_WORLD_FX=1` or choose **Mist and world interactions**. The client adds drifting
+mist to outdoor haze, dust motes to the zone particle pass and a softer depth fade to smoke. Sunlit
+patches dry sooner after rain. The client keeps up to 32 nearby tracks and eight recent marks for up
+to four seconds. Alternating steps press down grass, make ripples and leave temporary impressions on
+snow or wet ground. Spell impact cues can produce a brief ring near the target's feet. These effects
+use movement and proximity to a surface, so they can miss a contact or appear on an adjacent surface.
+They have no collision or gameplay effect. The standalone zone viewer has no live character tracks.
+
+### Fixed camera comparison
+
+Linux, Radeon RX 9060 XT, RADV, HD pack, 2560 by 1440, offscreen. The viewer used `--pos 0 0 300
+--stand --look 35 -8 --time 16 --lighting modern --msaa 1 --depth-prepass --no-vsync --bench 600
+--bench-settle 1`. Both runs used CPU culling and `HAILSTONE_LIGHTING_PLUS=1`. Each number averages
+two runs in alternating order, in milliseconds per frame. Reported GPU memory was unchanged at 0.1 MiB
+precision. The fixed views include nearby walls and exclude crowds, movement and the player's upscaler.
+
+| Zone | Both off | Both on | GPU MiB |
+| --- | ---: | ---: | ---: |
+| Qeynos Hills | 3.635 | 3.863 | 411.2 |
+| Plane of Knowledge | 4.905 | 5.115 | 483.6 |
+| Greater Faydark | 4.800 | 4.996 | 457.9 |
+| East Freeport | 3.327 | 3.468 | 455.1 |
+| Lavastorm | 3.030 | 3.173 | 347.3 |
+| Unrest | 3.663 | 3.850 | 380.7 |
 
 ### Viewer measurements before splitting long material runs
 

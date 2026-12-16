@@ -913,7 +913,7 @@ TEST_CASE("particle lights: a merged centre can cross cells and still compete ne
 TEST_CASE("make_scene_lighting: the shader block; classic carries no lights") {
     static_assert(sizeof(render::GpuPointLight) == 32);
     static_assert(sizeof(render::SceneLighting) ==
-                  31 * 16 + 4 * 64 + (2 * render::kMaxPointShadows + 1) * 16 + render::kMaxSceneLights * 32);
+                  (31 + 2 + 147 + 16) * 16 + 4 * 64 + (2 * render::kMaxPointShadows + 1) * 16 + render::kMaxSceneLights * 32);
     game::SceneLight scene;
     scene.ambient = {0.1f, 0.2f, 0.3f};
     scene.directional = {0.5f, 0.5f, 0.5f};
@@ -1546,6 +1546,69 @@ TEST_CASE("colour grade: warm at sunset, cool and paler at night, greyer in a st
     // The zone's fog hue shows a little: unrest's purple.
     auto purple = render::color_grade(render::daylight(12.0f, false), false, glm::vec3(0.02f, 0.003f, 0.045f), 0.0f);
     CHECK(purple.tint.b > purple.tint.g);
+}
+
+TEST_CASE("Local light holds world samples across cell shifts and adapts inside only") {
+    render::WorldDetail detail;
+    render::SceneLighting scene;
+    render::AmbientProbe probe;
+    probe.add(glm::vec3(12), 0x00201040u);
+    probe.add(glm::vec3(60, 12, 12), 0xffc0c0c0u);
+    const auto quality = render::render_quality({3});
+    const glm::vec4 base(1.0f);
+    scene.probe = glm::vec4(0.1f, 0.1f, 0.1f, 1.0f);
+    detail.update(scene, probe, glm::vec3(12), quality, false, 0.25f);
+    CHECK(scene.local_origin.w == doctest::Approx(1.0f / 24.0f));
+    CHECK(scene.shadow_params.z == 1.0f);
+    const auto centre = scene.local_light[73];
+    CHECK(centre.r > centre.g);
+    CHECK(centre.a < scene.local_light[75].a);
+    CHECK(scene.local_light[0].w == 0.0f);
+    float adapted = detail.grade(base, glm::vec3(0.5f)).r;
+    CHECK(adapted > 1.0f);
+    CHECK(adapted < 1.25f);
+    scene.probe.w = 2.0f;
+    detail.update(scene, probe, glm::vec3(25, 12, 12), quality, true, 0.25f);
+    CHECK(centre == scene.local_light[72]);
+    CHECK(detail.grade(base, glm::vec3(0.5f)).r < adapted);
+    detail.update(scene, probe, glm::vec3(0), {}, true, 1.0f);
+    CHECK(detail.grade(base, glm::vec3(0.1f, 0.2f, 0.3f)) == base);
+    CHECK(scene.local_origin.w == 0.0f);
+    CHECK(scene.shadow_params.z == 0.0f);
+}
+
+TEST_CASE("Environmental marks alternate, ignore warps and expire with a bounded history") {
+    render::WorldDetail detail;
+    render::SceneLighting scene;
+    const auto quality = render::render_quality({3});
+    auto advance = [&](float dt) {
+        detail.update(scene, {}, glm::vec3(0), quality, true, dt);
+        detail.write_marks(scene);
+        return scene.detail.w;
+    };
+    detail.track(0, glm::vec3(0), 6);
+    detail.track(0, glm::vec3(0.1f), 6);
+    detail.track(1, glm::vec3(8), 6);
+    CHECK(advance(0) == 0);
+    detail.track(0, glm::vec3(2, 0, 0), 6);
+    detail.track(0, glm::vec3(4, 0, 0), 6);
+    detail.track(0, glm::vec3(20, 0, 0), 6);
+    detail.track(1, glm::vec3(10, 8, 13), 6);
+    CHECK(advance(0) == 2);
+    CHECK(scene.marks[0].y * scene.marks[1].y < 0);
+    detail.impact(glm::vec3(1), 100.0f, 0.5f);
+    CHECK(advance(0.25f) == 2);
+    CHECK(advance(0.25f) == 3);
+    CHECK(scene.mark_axes[2].z == 2.5f);
+    CHECK(scene.mark_axes[2].w == 1);
+    CHECK(advance(1) == 3);
+    detail.track(0, glm::vec3(22, 0, 0), 6);
+    CHECK(advance(0) == 3);
+    for (int i = 0; i < 20; ++i) detail.impact(glm::vec3(static_cast<float>(i)), 1.0f);
+    CHECK(advance(1) == 8);
+    CHECK(advance(1) == 8);
+    CHECK(advance(1) == 8);
+    CHECK(advance(1) == 0);
 }
 
 TEST_CASE("ambient probe: the baked light of the place, nearest surfaces first; eased between places") {

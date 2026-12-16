@@ -904,6 +904,8 @@ local PAGES = {
       upscalerRow(),
       optionRow("Frame generation (Temporal, FSR 3.1)", "frame_gen", "bool"),
       optionRow("Ambient occlusion", "ao", "bool"),
+      optionRow("Local lighting and soft shadows (restart)", "world_light", { "Preset", "Off", "On" }),
+      optionRow("Mist and world interactions (restart)", "world_fx", { "Preset", "Off", "On" }),
       optionRow("Rendering preset (restart)", "render_preset", { "Original", "Economy", "Balanced", "Cinematic" }),
       optionRow("GPU culling (restart)", "gpu_culling", { "Preset", "CPU", "Adaptive", "GPU" }),
       optionRow("Character streaming (restart)", "actor_stream", { "Preset", "Off", "On" }),

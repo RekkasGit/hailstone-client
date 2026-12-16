@@ -85,6 +85,6 @@ void main() {
     vec3 light = (v_light + lighting.light.rgb * sun) * roots;
     vec3 surface = albedo * max(light, vec3(lighting.params.w));
     o_color = vec4(apply_haze(surface, v_world, lighting.camera, lighting.haze, lighting.haze_color, lighting.to_light,
-                              lighting.light),
+                              lighting.light, lighting.detail, lighting.time.x),
                    1.0);
 }

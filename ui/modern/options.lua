@@ -980,6 +980,8 @@ local function graphicsTab()
     combo("indirect_light", "Indirect light", { "Preset", "Off", "On" }, "Requires restart. Individual choices override the preset.")
     combo("planar_water", "Water reflections", { "Preset", "Off", "On" }, "Requires restart. Individual choices override the preset.")
     combo("light_shafts", "Cloud shadows and shafts", { "Preset", "Off", "On" }, "Requires restart. Individual choices override the preset.")
+    combo("world_light", "Local lighting and soft shadows", { "Preset", "Off", "On" }, "Requires restart. Includes local character light, materials, exposure and terrain.")
+    combo("world_fx", "Mist and world interactions", { "Preset", "Off", "On" }, "Requires restart. Includes footprints, ripples and weather detail.")
     combo("surface_detail", "Material and foliage detail", { "Preset", "Off", "On" }, "Requires restart. Individual choices override the preset.")
     check("depth_prepass", "Depth Pre-pass",
       "Draws the zone's shapes once without lighting first, then lights only what is in front, so surfaces hidden behind others are not lit (modern lighting). Applies at once, so you can compare.")

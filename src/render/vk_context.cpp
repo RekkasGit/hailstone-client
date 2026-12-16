@@ -2873,6 +2873,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         push.sun = glm::vec4(shafts->uv, shafts->strength, 0.0f);
         push.sun_color = glm::vec4(shafts->color, 0.0f);
     }
+    if (taken && scene_options_.quality.world_light) push.sun.w = 1.0f;
     // The temporal upscaler: temporal_prep.frag applies the AO and writes the motion at the scene's size,
     // taa_resolve.frag accumulates that into this frame's history at the view's, and the post pass below reads the
     // history in the scene's place (post_taa_sets_), at the view's size.
@@ -2895,7 +2896,8 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
             prep.offset = glm::vec4(taken->far_plane, static_cast<float>(push.frame % 8), push.offset.z, push.offset.w);
             prep.sun = push.sun;
         }
-        prep.jitter = glm::vec4(jitter_ndc_, object_motion_.image ? 1.0f : 0.0f, 0.0f);
+        prep.jitter = glm::vec4(jitter_ndc_, object_motion_.image ? 1.0f : 0.0f,
+                                taken && scene_options_.quality.world_light ? 1.0f : 0.0f);
         const Image* prep_targets[2] = {&lit_, &motion_};
         draw_into(cmd, prep_targets, scene_extent_, prep_pipeline_, prep_layout_, post_set_, &prep, sizeof(prep));
         if (fsr3 || external) {

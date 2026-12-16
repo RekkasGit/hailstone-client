@@ -101,6 +101,14 @@ vec3 blade_at(float sec, vec3 root, float height, float lean_turn, float lean, f
         press = max(press, b);
     }
     // Curving over: the tip's offset grows with the square of the way up. Bent, it dips so the blade keeps its length.
+    if (lighting.detail.w > 0.0 && distance(root, lighting.camera.xyz) < 70.0) {
+        for (int i = 0; i < int(lighting.detail.w); ++i) {
+            vec4 m = lighting.marks[i];
+            float weight = (1.0 - smoothstep(0.0, 1.8, m.w)) * (1.0 - smoothstep(0.3, 2.1, distance(root, m.xyz)));
+            bend += lighting.mark_axes[i].xy * (height * weight * 0.45);
+            press = max(press, weight);
+        }
+    }
     float reach = length(bend);
     float limit = height * 0.9;
     if (reach > limit) {

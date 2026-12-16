@@ -189,9 +189,12 @@ int run_model_viewer(const ModelViewerOptions& opts) {
     render::ActorRenderer actors(vk, library, shader_dir);
     render::Daylight sky = render::daylight(opts.hour, true);
     // The zone's baked light where the models stand (render/ambient_probe.h), as the client lights its characters.
+    render::WorldDetail world_detail;
+    render::AmbientProbe ambient;
     glm::vec4 probe(0.0f);
     if (zone) {
-        glm::vec4 at = render::AmbientProbe(*zone).sample(opts.at.value_or(glm::vec3(0.0f)) + glm::vec3(0.0f, 0.0f, 3.0f));
+        ambient = render::AmbientProbe(*zone);
+        glm::vec4 at = ambient.sample(opts.at.value_or(glm::vec3(0.0f)) + glm::vec3(0.0f, 0.0f, 3.0f));
         probe = render::ProbeBlend().update(at, 0.0f);
     }
 
@@ -534,6 +537,7 @@ int run_model_viewer(const ModelViewerOptions& opts) {
                                                                 render::kShadowCasterReach, vk.shadow_size()),
                                     vk.shadow_size(), camera.position, camera.forward());
             render::set_haze(lighting, camera.position, std::min(view.fog_end, view.far_plane), view.fog_color);
+            world_detail.update(lighting, ambient, camera.position, opts.scene.quality, true, dt);
             actors.set_lighting(lighting);
             if (zone_renderer) {
                 zone_renderer->set_lighting(lighting);

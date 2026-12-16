@@ -202,6 +202,7 @@ void ClientApp::load_zone(const std::string& short_name, bool gpu_reload) {
         ambient_probe_ = std::move(*built_probe);
         mark("ambient probe");
         probe_blend_.reset();
+        world_detail_ = {};
         // The workers have finished reading the zone. Bin its ground and the land built by the renderer
         // together, so the first frame needn't read the rules and donors and set up the whole zone again.
         if (config_.get_bool("display.zone_flora", true)) {

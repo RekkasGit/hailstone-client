@@ -2452,6 +2452,7 @@ private:
     render::HazeBlend haze_blend_;                          // the modern haze, eased between places (zone-in resets)
     render::AmbientProbe ambient_probe_;                    // the zone's baked light round a point (characters, doors)
     render::ProbeBlend probe_blend_;
+    render::WorldDetail world_detail_;
     std::unique_ptr<render::WeatherRenderer> weather_renderer_;
     std::minstd_rand weather_random_{0x5eed};               // the lightning's timing and thunder, the drops' rand()
     bool precipitation_loaded_ = false;                     // Resources/Precipitation/default.ini read (load_precipitation)

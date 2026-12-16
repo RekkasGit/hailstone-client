@@ -35,6 +35,7 @@ layout(set = 1, binding = 4) uniform sampler2DArrayShadow point_map;  // the zon
 
 #include "actor_surface.glsl"
 #include "light_grid.glsl"
+#include "local_light.glsl"
 
 layout(location = 0) in vec2 v_uv;
 layout(location = 1) in vec3 v_world;
@@ -80,7 +81,7 @@ vec3 actor_haze(vec3 color) {
     // from the actor, so a black texel on a wing or glow card still adds zero.
     vec4 haze_color = kAdditive ? vec4(0.0) : lighting.haze_color;
     vec4 haze_light = kAdditive ? vec4(0.0) : lighting.light;
-    return apply_haze(color, v_world, lighting.camera, lighting.haze, haze_color, lighting.to_light, haze_light);
+    return apply_haze(color, v_world, lighting.camera, lighting.haze, haze_color, lighting.to_light, haze_light, lighting.detail, lighting.time.x);
 }
 
 vec3 actor_classic_fog(vec3 color) {
@@ -181,7 +182,7 @@ void main() {
             sn = moving_length > 1e-6 ? moving_normal / moving_length : n;
         }
         float ndl = clamp((dot(sn, lighting.to_light.xyz) + 0.3) / 1.3, 0.0, 1.0);
-        float sun = shadow_visibility(shadow_map, lighting.shadow_view_proj, lighting.shadow_splits, lighting.shadow_texel,
+        float sun = shadow_visibility(shadow_map, water_map, lighting.shadow_view_proj, lighting.shadow_splits, lighting.shadow_texel,
                                  lighting.shadow_params, lighting.shadow_origin, lighting.shadow_forward, v_world, n);
         ndl *= sun;
         float water_sun, water_sky;
@@ -189,7 +190,8 @@ void main() {
                          water_sun, water_sky);
         // The baked light of the place it stands in, and how much of the sky reaches it there.
         float sky_share;
-        vec3 placed = probe_light(lighting.probe, lighting.sky.w, sky_share);
+        vec3 placed = probe_light(local_probe(v_world), lighting.sky.w, sky_share);
+        if (lighting.detail.x > 0.5) water_sun *= sky_share;
         vec3 light = hemisphere(sn, lighting.sky.rgb, lighting.ground.rgb) * (water_sky * sky_share) + placed +
                      lighting.light.rgb * ndl * water_sun + to_linear(lighting.special_ambient.rgb) + lighting.vision.rgb;
         bool grid = zone_lights.dims.x != 0u;
@@ -219,13 +221,21 @@ void main() {
         vec3 view_delta = lighting.camera.xyz - v_world;
         float view_length = length(view_delta);
         vec3 armor_view = view_length > 1e-6 ? view_delta / view_length : sn;
-        if (lighting.bounce.w > 0.5 && !lava && !lava2 && !kAdditive) {
+        if ((lighting.bounce.w > 0.5 || lighting.detail.x > 0.5) && !lava && !lava2 && !kAdditive) {
             float rough = rough_slot != 0u ? texture(textures[rough_slot], v_uv).r : 0.8;
             if ((surface.slots.z & 1u) != 0u)
                 rough = clamp(1.0 - zone_surface_gloss(native_surface, packed_channels, surface.params.y), 0.16, 1.0);
             float grazing = pow(1.0 - clamp(dot(sn, armor_view), 0.0, 1.0), 5.0);
             vec3 environment = hemisphere(reflect(-armor_view, sn), lighting.sky.rgb, lighting.ground.rgb);
-            shaded = mix(shaded, environment * water_sun, (0.04 + 0.70 * grazing) * (1.0 - rough));
+            if (lighting.detail.x > 0.5) {
+                // Prefer an authored environment map. Diffuse irradiance is a
+                // low-frequency approximation for the rough reflection indoors.
+                if ((surface.slots.z & 2u) == 0u) {
+                    vec3 reflected = environment * water_sun + placed * 0.65;
+                    float fresnel = 0.04 + 0.96 * grazing;
+                    shaded = mix(shaded, reflected, fresnel * (1.0 - rough * rough));
+                }
+            } else shaded = mix(shaded, environment * water_sun, (0.04 + 0.70 * grazing) * (1.0 - rough));
         }
         shaded += equipment_shine(surface.params, surface.slots, sn, armor_view, sun * water_sun,
                               zone_surface_gloss(native_surface, packed_channels, surface.params.y));
