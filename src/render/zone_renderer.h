@@ -405,6 +405,10 @@ private:
     void create_shadow_pipeline(const std::filesystem::path& shader_dir, bool point);
     void create_underwater_pipeline(const std::filesystem::path& shader_dir);
     static void prepare_light_grid(Prepared& prep, const assets::Zone& zone, bool shadow_keys);
+    // The lamp shadow entries' buffers for lights with shadow keys `keys`, all none; and this frame's into them, from
+    // the scene's point shadow fields.
+    void create_lamp_shadows(std::span<const float> keys);
+    void write_lamp_shadows(std::uint32_t frame_slot);
     void upload_scene(std::uint32_t frame_slot);
     void update_light_grid(std::uint32_t frame_slot);
     // What draw and draw_depth share: the geometry and the sets bound, the frame's scene uploaded. Returns the time
@@ -507,6 +511,15 @@ private:
     std::array<Buffer, 3> light_grid_buffers_{};
     ParticleLampGrid particle_lamps_;
     std::array<bool, VkContext::kFramesInFlight> light_grid_dirty_{};
+    // Each zone light's shadowed entry this frame (LampShadowEntries; zone.frag's set 1 binding 5), one buffer per
+    // frame in flight, with the lights each last gave an entry.
+    static constexpr std::uint32_t kLampShadowBinding = 5;
+    // The scene set's bindings (VkContext::zone_scene_layout).
+    static constexpr std::uint32_t kSceneBindings = kLampShadowBinding + 1;
+    LampShadowEntries lamp_shadows_;
+    std::array<Buffer, VkContext::kFramesInFlight> lamp_shadow_buffers_{};
+    std::array<std::span<std::int32_t>, VkContext::kFramesInFlight> lamp_shadow_mapped_{};
+    std::array<std::vector<std::uint32_t>, VkContext::kFramesInFlight> lamp_shadow_written_{};
     Buffer vertex_buffer_;
     Buffer instance_buffer_; // GpuInstance: the identity, then the instanced models' placements
     // The animated objects' moving nodes (assets/object_animation.h). Motion k (>= 1) is node motions_[k - 1].node of

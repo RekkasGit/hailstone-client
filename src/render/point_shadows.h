@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -60,6 +61,24 @@ bool same_shadow_light(const glm::vec4& a, const glm::vec4& b);
 // (same_shadow_light), so lights stacked in one spot share their cube as they did.
 std::vector<float> point_shadow_keys(std::span<const assets::PointLight> lights);
 float point_shadow_key(std::span<const assets::PointLight> lights, std::size_t light);
+
+// A zone light without a shadowed entry this frame (shaders/light_grid.glsl lamp_shadows).
+inline constexpr std::int32_t kNoLampShadow = -1;
+
+// Each zone light's shadowed entry this frame, worked out on the CPU so no pixel searches the entries for it: the
+// first of SceneLighting's point shadow entries (point_shadow_params.x of them) whose slot.z holds the light's shadow
+// key (point_shadow_keys), so lights in one spot share a cube; kNoLampShadow for none, or for a key of 0.
+class LampShadowEntries {
+public:
+    // `keys`: each light's shadow key, as the zone renderer stores it in the light (0 none).
+    explicit LampShadowEntries(std::span<const float> keys = {});
+    // Writes this frame's entries into `out` (one per light, kNoLampShadow where none), which holds the last fill's
+    // with `written` naming the lights that had one: those are cleared first, then `written` names this fill's.
+    void fill(const SceneLighting& lighting, std::span<std::int32_t> out, std::vector<std::uint32_t>& written) const;
+
+private:
+    std::vector<std::pair<float, std::uint32_t>> by_key_; // the lights with a key, sorted by it: key, light
+};
 
 // The face a direction from the light falls on, and the point on the face (-1..1 each way).
 struct PointShadowTexel {

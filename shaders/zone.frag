@@ -141,7 +141,7 @@ void zone_point_lights(vec3 p, vec3 n, float wrap, out vec3 display, out vec3 po
         if (falloff <= 0.0) continue;
         float facing = clamp((dot(n, d * inversesqrt(max(d2, 1e-6))) + wrap) / (1.0 + wrap), 0.0, 1.0);
         if (facing <= 0.0) continue; // every term below is x facing: its shadow need not be looked up
-        int entry = point_shadow_keyed(scene.point_shadow_slot, scene.point_shadow_params, l.color.w);
+        int entry = lamp_shadows.entries[index];
         float shadow = point_shadow_at(point_map, scene.point_shadow_light, scene.point_shadow_slot,
                                        scene.point_shadow_params, entry, l.position_radius, v_rest, n);
         float f = flicker(index, l.color.rgb) * shadow;

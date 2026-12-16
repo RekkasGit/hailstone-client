@@ -2117,6 +2117,8 @@ The shaders find a light's shadow without searching (`point_shadow_at` in `shade
   position and reach).
 - Each zone light carries a shadow key (`render::point_shadow_keys`: 1 + the first light in the same place, so stacked
   lights share a cube). Only the current zone's renderer stores keys.
+- Each frame the CPU writes every zone light's entry, the first whose key is the light's (`render::LampShadowEntries`,
+  a buffer per frame in flight beside the light grid), so no pixel searches the entries.
 - The shadow is looked up only where the light reaches and faces the pixel.
 - The lookup uses a slope-scaled normal offset and 3 x 3 filtered comparisons (see Shadows under Modern lighting).
 - In the zone a blocked light loses its pool and MPL share. The baked vertex colour counts every light as unblocked,

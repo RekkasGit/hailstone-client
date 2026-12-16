@@ -331,17 +331,6 @@ vec4 point_shadow_clip(vec3 d, uint face, float scale, float radius) {
     return vec4(xy * scale, (along - kNear) * radius / max(radius - kNear, 1e-3), along);
 }
 
-// A zone light's shadowed entry (the SceneLighting point shadow fields): the one whose slot.z holds its shadow key
-// (color.w, render::point_shadow_keys; 0 none), -1 for none. Two lights in one spot share a key and so a cube; a
-// moving light's entry has none.
-int point_shadow_keyed(vec4 slots[8], vec4 params, float key) {
-    if (key <= 0.0) return -1;
-    int count = int(params.x + 0.5);
-    for (int i = 0; i < count; ++i)
-        if (slots[i].z == key) return i;
-    return -1;
-}
-
 // How much of the light at `light` (its position and radius), shadowed entry `i` (-1 none: 1), reaches world point
 // `p` (normal `n`) past what stands between: 1 lit, 0 in shadow. The point moves 1.5 texels along the normal, towards
 // the light's side, first; a 3 x 3 grid of hardware-filtered comparisons softens the edge (shadow_pcf). The slot's

@@ -488,3 +488,34 @@ TEST_CASE("point shadows: a zone light's entry holds its key; the scene's lights
     tag_shadowed_lights(lighting);
     CHECK(lighting.lights[3].color.w == 5.0f);
 }
+
+TEST_CASE("lamp shadow entries: each light's first entry holding its key, none for the rest") {
+    // Lights 0 and 2 share key 1 (one spot), light 1 has key 2, light 3 none, light 4 key 5.
+    const std::vector<float> keys{1.0f, 2.0f, 1.0f, 0.0f, 5.0f};
+    const LampShadowEntries entries(keys);
+    SceneLighting lighting;
+    // Entry 0 a moving light (key 0), 1 key 2, 2 key 1, 3 key 1 again (only the first counts), 4 past the count.
+    lighting.point_shadow_slot[1].z = 2.0f;
+    lighting.point_shadow_slot[2].z = 1.0f;
+    lighting.point_shadow_slot[3].z = 1.0f;
+    lighting.point_shadow_slot[4].z = 5.0f;
+    lighting.point_shadow_params.x = 4.0f;
+    std::vector<std::int32_t> out(keys.size(), kNoLampShadow);
+    std::vector<std::uint32_t> written;
+    entries.fill(lighting, out, written);
+    CHECK(out == std::vector<std::int32_t>{2, 1, 2, kNoLampShadow, kNoLampShadow});
+    CHECK(written.size() == 3);
+
+    // The next fill clears what the last one wrote.
+    lighting.point_shadow_slot[0].z = 5.0f;
+    lighting.point_shadow_params.x = 1.0f;
+    entries.fill(lighting, out, written);
+    CHECK(out == std::vector<std::int32_t>{kNoLampShadow, kNoLampShadow, kNoLampShadow, kNoLampShadow, 0});
+    REQUIRE(written.size() == 1);
+    CHECK(written[0] == 4);
+
+    lighting.point_shadow_params.x = 0.0f;
+    entries.fill(lighting, out, written);
+    CHECK(std::all_of(out.begin(), out.end(), [](std::int32_t e) { return e == kNoLampShadow; }));
+    CHECK(written.empty());
+}

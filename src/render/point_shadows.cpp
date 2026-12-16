@@ -212,6 +212,36 @@ float point_shadow_key(std::span<const assets::PointLight> lights, std::size_t l
     return static_cast<float>(light + 1);
 }
 
+LampShadowEntries::LampShadowEntries(std::span<const float> keys) {
+    for (std::size_t i = 0; i < keys.size(); ++i)
+        if (keys[i] > 0.0f) by_key_.emplace_back(keys[i], static_cast<std::uint32_t>(i));
+    std::sort(by_key_.begin(), by_key_.end());
+}
+
+void LampShadowEntries::fill(const SceneLighting& lighting, std::span<std::int32_t> out,
+                             std::vector<std::uint32_t>& written) const {
+    for (std::uint32_t light : written)
+        if (light < out.size()) out[light] = kNoLampShadow;
+    written.clear();
+    // The first entry holding a light's key is its entry; the count rounded as the shaders round it.
+    const int count = std::clamp(static_cast<int>(lighting.point_shadow_params.x + 0.5f), 0,
+                                 static_cast<int>(kMaxPointShadows));
+    // `out` is write-only (mapped GPU memory): an entry whose key an earlier one holds is skipped instead.
+    std::array<float, kMaxPointShadows> seen{};
+    for (int entry = 0; entry < count; ++entry) {
+        const float key = lighting.point_shadow_slot[static_cast<std::size_t>(entry)].z;
+        if (!(key > 0.0f)) continue; // a moving light's entry, or none
+        if (std::find(seen.begin(), seen.begin() + entry, key) != seen.begin() + entry) continue;
+        seen[static_cast<std::size_t>(entry)] = key;
+        const auto first = std::lower_bound(by_key_.begin(), by_key_.end(), std::pair(key, std::uint32_t{0}));
+        for (auto it = first; it != by_key_.end() && it->first == key; ++it) {
+            if (it->second >= out.size()) continue;
+            out[it->second] = entry;
+            written.push_back(it->second);
+        }
+    }
+}
+
 std::vector<float> point_shadow_keys(std::span<const assets::PointLight> lights) {
     // point_shadow_key for each, without comparing every pair: lights the same to the shadows lie within a tenth of
     // a unit in x, so only the lights near in x (sorted) are compared.
