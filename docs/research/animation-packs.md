@@ -171,6 +171,13 @@ format glTF Binary):
   that deform nothing but carry the held items).
 - **Animation:** mode Actions (one glTF animation per action), Always Sample Animations on, Sampling Rate 1.
 - Each action is named by its clip code before export.
+- Then the file is trimmed (`tools/animation/blender/export_pack.py`'s `trim_glb`, which the headless export runs).
+  Always Sample keys every bone's rotation, translation and scale on every frame, and most never change: in the
+  Dark Elf male's file 89% of the channels held one value, and the JSON describing them (10.6 MB) outweighed the keys
+  (4.6 MB). The trim drops the scale channels (the reader ignores them) and the constant channels that equal the
+  bone's rest (a bone without a channel holds its rest), cuts other constant channels to one key, and packs the
+  animation data into one buffer view. The reader plays the same poses: every key matched the untrimmed file within
+  1.1e-5, every clip kept its length. The test pack's 28 files went from 411 MB to 167 MB.
 
 The page gets screenshots of these panels when the reader is built.
 
