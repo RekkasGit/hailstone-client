@@ -217,6 +217,14 @@ void main() {
         vec3 view_delta = lighting.camera.xyz - v_world;
         float view_length = length(view_delta);
         vec3 armor_view = view_length > 1e-6 ? view_delta / view_length : sn;
+        // An authored specular response or pack map takes precedence.
+        if (lighting.detail.y > 0.5 && (surface.slots.z >> 11u) != 0u && (surface.slots.z & 3u) == 0u &&
+            normal_slot == 0u && rough_slot == 0u && !kAdditive) {
+            vec3 halfway = lighting.to_light.xyz + armor_view;
+            float nh = dot(sn, halfway) * inversesqrt(max(dot(halfway, halfway), 1e-6));
+            shaded += actor_material_light(surface, to_linear(base), dot(sn, lighting.to_light.xyz), nh) *
+                      lighting.light.rgb * (sun * water_sun);
+        }
         float gloss = zone_surface_gloss(native_surface, packed_channels, surface.params.y);
         float pack_roughness = rough_slot != 0u ? mix(0.5, 1.0, texture(textures[rough_slot], v_uv).r) : 1.0;
         if (surface.slots.x == 0u && (surface.slots.z & 1u) == 0u && (normal_slot != 0u || rough_slot != 0u))

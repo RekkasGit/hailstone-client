@@ -126,6 +126,17 @@ snow or wet ground. Spell impact cues can produce a brief ring near the target's
 use movement and proximity to a surface, so they can miss a contact or appear on an adjacent surface.
 They have no collision or gameplay effect. The standalone zone viewer has no live character tracks.
 
+In modern lighting this switch also changes grass, ground and character shading.
+
+- Grass blades vary in height, width, lean and colour. Their roots stay inside the same ground patch.
+  The current and previous animation frames use the same placement. Light through the tips is warmer
+  in the sun and fades in shadow. The number of blades still follows Grass Density.
+- World-space noise changes the proportions of adjacent terrain layers only where both are present.
+  Single-texture natural ground gets a subtle colour variation on upward-facing surfaces.
+- Named cloth, leather, metal, skin and fur materials scatter sunlight differently. Classic bear and
+  human textures have a few additional visual presets. Explicit highlights and texture pack maps
+  take precedence. Unrecognized materials retain their usual shading.
+
 ### Fixed camera comparison
 
 Linux, Radeon RX 9060 XT, RADV, HD pack, 2560 by 1440, offscreen. The viewer used `--pos 0 0 300

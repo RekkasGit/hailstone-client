@@ -554,6 +554,7 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
   terrain detail, foliage edges and mapped surface highlights (docs/graphics.md "Experimental rendering options").
 - [x] Offer local lighting, contact-dependent shadow softness, terrain variation and world effects in both Display menus.
 - [x] Check ray query lighting, meshlet culling and HDR encodings on a synthetic Vulkan scene.
+- [x] Vary grass and terrain transitions and give named actor materials distinct sunlight responses.
 - [ ] Check room transitions, wet tracks, grass recovery and spell impacts in live play. Evaluate dynamic probe
   updates, meshlet draw cost and HDR presentation on suitable displays before enabling further options.
 - [ ] Check moving cameras, dense crowds, recycled character slots and multiple water heights in a live session.

@@ -2094,6 +2094,9 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         d.opacity = st.opacity;
         d.fog = st.fog;
         d.lit = st.lit;
+        if (d.mode == kClassic && d.pass == Pass::Opaque && d.alpha_ref <= 0 && d.liquid == Liquid::None &&
+            d.instanced == 0 && !d.moving && key.frames.size() == 1 && zone_surface::natural_ground(key.frames.front()))
+            d.surface |= zone_surface::kNaturalGround;
         if (d.pass == Pass::Opaque && !d.flame && !d.distant && !d.land_trees && d.alpha_ref > 0.0f &&
             d.frame_delay_ms && d.frame_slots.size() > 1) {
             const auto first = d.frame_slots.front();

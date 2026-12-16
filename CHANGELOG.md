@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Cinematic grass now grows in uneven tufts, with warmer light through the tips. Ground textures blend more naturally and labelled clothing, skin, fur and metal respond differently to sunlight. These effects follow **Mist and world interactions** in modern lighting.
 - Fixed pale rims on hair, fur and clothing under enhanced and Cinematic lighting. Glossy equipment keeps its reflections.
 - Cinematic now adds local character lighting, softer sun shadows, less repetitive terrain and adaptive interior colour. Both Display menus have separate switches for this lighting and for mist, ripples, tracks and other environmental effects. Restart to apply.
 - Optional GPU culling now splits large groups of scenery that share a material, reducing the time spent selecting draws in Greater Faydark.

@@ -90,6 +90,7 @@ const uint kPackedNormal = 131072u; // CBGG1/CBSG1: RG normal, B glow, A gloss
 const uint kGlow = 262144u;         // blue channel of slot 1
 const uint kAdditiveGlow = 524288u; // AddAlpha surfaces emit into modern HDR
 const uint kMplCoverage = 4194304u; // classic effect mode only, slot 4
+const uint kNaturalGround = 8388608u;
 const uint kLandSplat = 2097152u;   // render/zone_renderer.cpp: the land's rock (slot 1) and sand (slot 2) by v_uv2
 
 vec4 tex(uint i, vec2 uv) { return texture(textures[nonuniformEXT(i)], uv); }
@@ -811,12 +812,22 @@ void main() {
     } else g_light = v_light.rgb; // the lit vertex colour (zone.vert)
     float k = scene.fog.z;
     vec3 color;
+    bool ground_fx = g_modern && !unlit && scene.detail.y > 0.5;
+    float grain_weight = 0.0;
+    if (ground_fx && (mode == 1u || mode == 4u))
+        grain_weight = 2.0 * fbm2(v_world.xy * 0.42) - 1.0;
     float alpha;
     if (mode == 1u) {
         // Terrain_*Detail: rgb = 2 v0 v1 ColorMap (detail blend), a = ColorMap.a.
         vec4 cmap = tex(pc.tex.x, v_uv);
         int n = int(pc.extra.w + 0.5);
         vec3 m = n >= 2 ? tex(pc.tex.y, v_uv).rgb : vec3(0.0);
+        if (ground_fx && n == 2) m.g += terrain_transfer(m.g, 1.0 - m.g, grain_weight);
+        if (ground_fx && n >= 3) {
+            float rg = terrain_transfer(m.r, m.g, grain_weight);
+            float gb = terrain_transfer(m.g - rg, m.b, -grain_weight);
+            m += vec3(rg, gb - rg, -gb);
+        }
         vec3 detail = vec3(1.0);
         if (n == 1) {
             detail = terrain_detail(pc.tex.z, v_uv2 * pc.extra.x);
@@ -869,7 +880,8 @@ void main() {
         vec3 d1 = tex(pc.tex.x, v_uv).rgb;
         vec3 d2 = tex(pc.tex.y, v_uv).rgb;
         vec3 cov = tex(pc.tex.z, v_uv * pc.params.z).rgb;
-        color = lit((d1 * v_uv2.x + d2 * v_uv2.y) * 2.0 * cov * v_color.rgb);
+        float shift = terrain_transfer(v_uv2.x, v_uv2.y, grain_weight);
+        color = lit((d1 * (v_uv2.x + shift) + d2 * (v_uv2.y - shift)) * 2.0 * cov * v_color.rgb);
         alpha = 1.0;
     } else if (mode == 5u) {
         // RegionWater PS20 without the cube-map reflection (the scene SkyCube
@@ -972,6 +984,12 @@ void main() {
                 t.rgb = mix(t.rgb, rock, smoothstep(0.35, 0.65, clamp(v_uv2.x + grain * 0.6, 0.0, 1.0)) *
                                              smoothstep(0.1, 0.25, v_uv2.x));
             if (v_uv2.y > 0.05) t.rgb = mix(t.rgb, sand, smoothstep(0.2, 0.8, clamp(v_uv2.y + grain * 0.4, 0.0, 1.0)));
+        }
+        if (ground_fx && (flags & kNaturalGround) != 0u) {
+            float cover = smoothstep(0.55, 0.9, n.z);
+            float broad = fbm2(v_world.xy * 0.027) - 0.5;
+            float grain = value_noise(v_world.xy * 0.57) - 0.5;
+            t.rgb *= 1.0 + cover * (vec3(0.20, 0.13, 0.065) * broad + 0.055 * grain);
         }
         color = lit(t.rgb);
         alpha = t.a;

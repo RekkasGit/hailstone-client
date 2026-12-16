@@ -156,6 +156,7 @@ TEST_CASE("actor armor surfaces: defaults keep the old path; optional maps and m
 }
 
 namespace actor_uv_test {
+using glm::pow;
 using glm::clamp;
 using glm::dot;
 using glm::vec2;
@@ -163,6 +164,39 @@ using glm::vec3;
 using render::ActorSurface;
 #include "../shaders/actor_surface.glsl"
 } // namespace actor_uv_test
+
+TEST_CASE("Actor material hints leave unlabelled surfaces alone and scatter only coloured sunlight") {
+    using namespace actor_uv_test;
+    using render::ActorMaterial;
+    using render::actor_material;
+    CHECK(actor_material("hero_PLATE02.dds") == ActorMaterial::Metal);
+    CHECK(actor_material("fur-2") == ActorMaterial::Fur);
+    CHECK(actor_material("red_leather") == ActorMaterial::Leather);
+    CHECK(actor_material("robe01.bmp") == ActorMaterial::Cloth);
+    CHECK(actor_material("face") == ActorMaterial::Skin);
+    CHECK(actor_material("BEACH0001.bmp") == ActorMaterial::Fur);
+    CHECK(actor_material("beach_sand.bmp") == ActorMaterial::Plain);
+    CHECK(actor_material("humch0301.bmp") == ActorMaterial::Metal);
+    CHECK(actor_material("huflg0101.bmp") == ActorMaterial::Leather);
+    CHECK(actor_material("orcch0301.bmp") == ActorMaterial::Plain);
+    CHECK(actor_material("chair_surface") == ActorMaterial::Plain);
+    ActorSurface s;
+    const vec3 red(1, 0, 0);
+    CHECK(actor_material_light(s, red, 1, 1) == vec3(0));
+    for (auto kind : {ActorMaterial::Cloth, ActorMaterial::Skin, ActorMaterial::Fur}) {
+        s.slots.z = static_cast<unsigned>(kind) << 11;
+        const auto scattered = actor_material_light(s, red, 0.4f, 0.7f);
+        CHECK(scattered.x > 0);
+        CHECK(scattered.y == 0);
+        CHECK(scattered.z == 0);
+        CHECK(actor_material_light(s, red, -1, 1) == vec3(0));
+    }
+    s.slots.z = static_cast<unsigned>(ActorMaterial::Leather) << 11;
+    auto leather = actor_material_light(s, red, 1, 1);
+    s.slots.z = static_cast<unsigned>(ActorMaterial::Metal) << 11;
+    CHECK(actor_material_light(s, red, 1, 1).x > leather.x);
+    CHECK(actor_material_light(s, red, 1, 0) == vec3(0));
+}
 
 TEST_CASE("Actor sky reflections leave unmarked silhouettes matte and respect material gloss") {
     using namespace actor_uv_test;
@@ -1808,4 +1842,19 @@ TEST_CASE("GTAO integrates both sides of a horizon and clips at the normal's hem
     CHECK(ao_arc(0.0f, 0.0f) + ao_arc(-3.0f, 0.0f) == doctest::Approx(0.5f));
     CHECK(ao_arc(0.0f, 0.0f) == 0.0f);
     CHECK(ao_arc(1.0f, 0.4f) == doctest::Approx(ao_arc(-1.0f, -0.4f)));
+}
+
+TEST_CASE("Terrain variation preserves layer sums and pure texels") {
+    using zone_surface_test::terrain_transfer;
+    CHECK(render::zone_surface::natural_ground("KAR_GRASS01.bmp"));
+    CHECK_FALSE(render::zone_surface::natural_ground("wall01.dds"));
+    for (float noise : {-1.0f, 0.0f, 1.0f}) {
+        CHECK(terrain_transfer(0, 1, noise) == 0);
+        CHECK(terrain_transfer(1, 0, noise) == 0);
+        const float shift = terrain_transfer(0.1f, 0.5f, noise);
+        CHECK(0.1f + shift >= 0);
+        CHECK(0.5f - shift >= 0);
+        CHECK((0.1f + shift) + (0.5f - shift) == doctest::Approx(0.6f));
+        if (noise != 0) CHECK(shift * noise > 0);
+    }
 }

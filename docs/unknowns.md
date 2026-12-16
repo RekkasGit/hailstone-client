@@ -205,6 +205,9 @@ Short entries stay on one line.
 - **Ray queries, meshlets and HDR output** `player`
   - Only the synthetic compute experiment uses these probes, cluster bounds and HDR encodings. Measure
     real zone updates and drawing, verify colour and UI on HDR displays and test SDR fallback before rollout.
+- **Actor and terrain shading hints** `player`
+  - Material names and a few classic texture families guide the modern visual presets. Check custom
+    textures and mixed materials against their intended appearance. Unknown names retain ordinary shading.
 - **Neural texture decoding** `player`
   - The test-only Vulkan decoder agrees closely with Intel's CPU kernels on one 4K bundle. Full RGBA8
     reconstruction costs more memory than directly sampled BC7. Measure a bounded cache or direct inference
