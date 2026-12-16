@@ -12,6 +12,7 @@ inside Blender (5.3), not as part of the build, and ship nothing: the model come
 | `eq_pose.py` | post-steps on a baked clip: the game's own arm pose, a held item turned, an arm mirrored, a turn taken out of the hips, an arm swing added in step with the legs (`step_swing`), DAM's two-handed grip copied onto another body (`grip_from`), a held item tilted (`tilt_point`), and the robe following the legs (`robe_follow`). |
 | `show_clip.py` | `show(name)`, `show_chain(clips, blend=True)`: plays clips on the rigs beside their sources, labelled, with the game's cross-fades. |
 | `export_pack.py` | run headless on a copy of the `.blend`: writes one model's clips as `<MODEL>.glb` (the rig and its actions only, no mesh or game clip): `blender --background copy.blend --python export_pack.py -- CODE OUT_DIR clips.json`. |
+| `import_rig.py` | `import_rig(code, y)`: a rig's `chrdump` export and its held items into a family's `.blend`, its game clips muted (see "A new family's `.blend`"). |
 | `manifest_defaults.py` | gives every animation a manifest names a `[clip <name>]` section at its defaults (`speed = 1.0`, loop left to the slot), keeping existing ones: run it after adding clips to a manifest. |
 | `bone_map_rpg_pack.json` | the library rig's bones to the Luclin skeleton's. |
 
@@ -22,6 +23,42 @@ inside Blender (5.3), not as part of the build, and ship nothing: the model come
 - The work folder (`HAILSTONE_ANIM_WORK`, default `~/blender/dam`) holds the `.blend`, `clips.json` (the recipes:
   source file, options, poses; its `library` key is the library's folder) and the pack's manifest. Those hold the
   game's model and the library's names and stay out of the repository.
+
+## A new family's `.blend`
+
+Each skeleton family is built in a `.blend` of its own, with DAM kept in it as the master: two-handed grips are copied
+from DAM's clips (`grip_from`), new rigs are measured against his, and `show_chain`'s loop takes his track as its
+template. The files so far, in `~/blender/<name>/`: `dam` (DAM, the elves), `ogre` (ogres, trolls), `short` (dwarves,
+halflings, gnomes), `human` (humans, Erudites, barbarians), `beast` (Iksar, Vah Shir).
+
+1. Export the rig and its held items with `chrdump` (this repository's tool, built with glTF output) from a game
+   folder that has the rig's Luclin model switched on (`UseLuclin<Race><Gender>=TRUE` in a copy's `eqclient.ini`;
+   with it off, `--luclin` gives the classic model). For `IKM` into `~/blender/ikm`:
+
+   ```sh
+   G=<game folder>; C=IKM; c=ikm; H=~/blender/$c/held; mkdir -p $H
+   chrdump --game-dir $G --luclin --gltf ~/blender/$c/$c.glb $C
+   chrdump --game-dir $G --luclin --primary 166 --gltf $H/${c}_it166.glb $C
+   chrdump --game-dir $G --luclin --secondary 166 --gltf $H/${c}_it166_l.glb $C
+   chrdump --game-dir $G --luclin --secondary 10533 --gltf $H/${c}_it10533.glb $C
+   chrdump --game-dir $G --luclin --secondary 12324 --gltf $H/${c}_it12324.glb $C
+   chrdump --game-dir $G --luclin --primary 10028 --gltf $H/${c}_it10028.glb $C
+   chrdump --game-dir $G --luclin --primary 10750 --secondary 12431 --gltf $H/${c}_it10750_12431.glb $C
+   ```
+
+2. Start the `.blend` from an existing one, so DAM, the library's rig (`Skeleton`) and its items come along: save the
+   old file, save it under the new name, then remove the old family's rigs, their actions (`<CODE>_*`), their scenes
+   and their labels (`_label_<code>`), and purge the orphans. Keep a copy of the old file before large changes.
+3. In the new file, `import_rig(code, y)` (import_rig.py) for each rig, 8 apart along y (DAM is at 0).
+4. Build a few clips with `build_family(code, names, prefix=code)` and compare the rig with DAM before baking the
+   rest: the two-handed grip (the hands' gap on `C03_RPG_2H_Up_B5`), the feet's heading in a walk and the built
+   stand, the floor, and a skirt's clipping. A rig that differs gets a per-rig setting (`GRIP_RIGS`,
+   `FOOT_HEADING_FROM`, `FOOT_TURN_IN`, `ROBE_TUNING`, `SHIELD_TILT`, `TAIL_LAY`), as the sections below record.
+5. Bake every recipe in two runs of about 92 clips (`names[:92]`, `names[92:]`), saving after each, and check the
+   game clips' NLA tracks are still muted.
+6. Add the rig to `show_clip.py`'s `RIGS` (its items show and hide per clip only for rigs listed there), and export it
+   with `export_pack.py` from a copy of the file. Its manifest starts as a copy of DAM.ini (males) or DAF.ini
+   (females) with its own title line, in the work folder's `pack/`.
 
 ## Rules learned building the Dark Elf male's set
 
