@@ -1187,6 +1187,7 @@ See [Unit Frame Manager](plugins.md#unit-frame-manager) for the descriptor forma
 | EndTable | () → — | |
 | TableNextRow | () → — | |
 | TableNextColumn | () → bool | |
+| TableSetColumnIndex | (column) → bool | 0-based; false outside a table or past its last column |
 | TableSetupColumn | (label [, flags [, width [, user_id]]]) → — | `user_id` comes back in `TableSortSpecs` |
 | TableSetupScrollFreeze | (cols, rows) → — | |
 | TableHeadersRow | () → — | |
