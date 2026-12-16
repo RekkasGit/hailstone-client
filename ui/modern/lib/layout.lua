@@ -38,6 +38,7 @@ local HOTBARS = { "HotButtonWnd" }
 for n = 2, 10 do HOTBARS[n] = "HotButtonWnd" .. n end
 
 local function overlap(a, b)
+  if a.x >= b.x + b.w or b.x >= a.x + a.w or a.y >= b.y + b.h or b.y >= a.y + a.h then return 0 end
   local w = math.min(a.x + a.w, b.x + b.w) - math.max(a.x, b.x)
   local h = math.min(a.y + a.h, b.y + b.h) - math.max(a.y, b.y)
   if w <= 0 or h <= 0 then return 0 end
@@ -108,11 +109,11 @@ local function compact(W, H, s, placed, frames)
     end
   end
 
-  local function pack(mode)
+  local function pack(order, fit)
     local free = { { x = 0, y = 0, w = W, h = H } }
     local sum = 0
     for _, p in ipairs(visible) do
-      p.priority = mode == 1 and p.w + p.h or mode == 2 and p.w * p.h or p.w
+      p.priority = order == "perimeter" and p.w + p.h or order == "area" and p.w * p.h or p.w
     end
     table.sort(visible, function(a, b)
       if a.priority == b.priority then return a.order < b.order end
@@ -125,7 +126,7 @@ local function compact(W, H, s, placed, frames)
         if dx >= 0 and dy >= 0 then
           local x = space.x + (p.ox > space.x + dx / 2 and dx or 0)
           local y = space.y + (p.oy > space.y + dy / 2 and dy or 0)
-          local slack = mode == 1 and 0 or mode == 2 and math.min(dx, dy) or math.max(dx, dy)
+          local slack = fit == "short" and math.min(dx, dy) or fit == "long" and math.max(dx, dy) or 0
           local score = slack + ((x - p.ox) ^ 2 + (y - p.oy) ^ 2) / (W * W + H * H)
           if score < best then best, p.x, p.y = score, x, y end
         end
@@ -157,17 +158,19 @@ local function compact(W, H, s, placed, frames)
     if chat then chat.rect.w, chat.rect.h = chat.w, chat.h end
   end
 
-  for mode = 1, 3 do
-    pack(mode)
-    if cost == 0 then return end
+  local function tryOrders()
+    pack("perimeter", "nearest")
+    if cost > 0 then pack("area", "short") end
+    if cost > 0 then pack("width", "long") end
   end
+
+  tryOrders()
   -- Only the auto-sized chat can shrink, down to chat.lua's resize limits. Keep a rolled-up strip rolled up.
-  if chat then
+  if cost > 0 and chat then
     chat.w, chat.h = math.min(chat.w, math.ceil(CHAT_COMPACT_W * s)), math.min(chat.h, math.ceil(CHAT_MIN_H * s))
-    for mode = 1, 3 do
-      pack(mode)
-      if cost == 0 then return end
-    end
+    tryOrders()
+    -- Filling the short side first can split the space needed by a smaller frame.
+    if cost > 0 then pack("area", "nearest") end
   end
 end
 
@@ -213,14 +216,27 @@ function L.Solve(W, H, s, frames)
     if not bx then return nil end
     local px, py = candidates[1][1], candidates[1][2]
     local near, nx, ny = math.huge, nil, nil
-    for _, p in ipairs(placed) do
-      for _, c in ipairs({
-        { p.x + p.w + g, p.y }, { p.x + p.w + g, p.y + p.h - h }, { p.x - g - w, p.y }, { p.x - g - w, p.y + p.h - h },
-        { p.x, p.y + p.h + g }, { p.x + p.w - w, p.y + p.h + g }, { p.x, p.y - g - h }, { p.x + p.w - w, p.y - g - h },
-      }) do
-        local d = (c[1] - px) ^ 2 + (c[2] - py) ^ 2
-        if d < near and cover(c[1], c[2], w, h) == 0 then near, nx, ny = d, c[1], c[2] end
+    -- Most neighbouring places are off screen or hit an early frame. Reject those without
+    -- allocating a candidate table or computing the area of every intersection.
+    local function nearby(x, y)
+      if x < 0 or y < 0 or x > W - w or y > H - h then return end
+      local d = (x - px) ^ 2 + (y - py) ^ 2
+      if d >= near then return end
+      for _, r in ipairs(placed) do
+        if x < r.x + r.w and y < r.y + r.h and r.x < x + w and r.y < y + h then return end
       end
+      near, nx, ny = d, x, y
+    end
+    for _, p in ipairs(placed) do
+      local right, bottom = p.x + p.w, p.y + p.h
+      nearby(right + g, p.y)
+      nearby(right + g, bottom - h)
+      nearby(p.x - g - w, p.y)
+      nearby(p.x - g - w, bottom - h)
+      nearby(p.x, bottom + g)
+      nearby(right - w, bottom + g)
+      nearby(p.x, p.y - g - h)
+      nearby(right - w, p.y - g - h)
     end
     if nx then return put(key, nx, ny, w, h) end
     return put(key, bx, by, w, h)
@@ -309,13 +325,16 @@ function L.Solve(W, H, s, frames)
   end
   -- the buff trays: right-aligned left of the minimap, as wide as the room up to the compass; where fewer than eight
   -- of the buffs' icons fit there (lib/bufftray.lua: 34 pixels, 4 apart, 12 of padding), under the compass with the
-  -- room for fourteen
+  -- room for up to fourteen
   local compass = out.CompassWindow
   local left = compass and (compass.x + compass.w + g) or (W / 2)
   local trayTop = m
   out.trayRoom = math.max(0, right - left)
   if out.trayRoom < (8 * 38 + 8) * s then
-    out.trayRoom = math.max((8 * 38 + 8) * s, math.min(right - m, (14 * 38 + 8) * s))
+    -- In portrait, if even the middle stack loses its margins, trade width for an extra row.
+    -- Base this on the stack, not the trays themselves, so wrapping cannot trigger a loop.
+    local columns = W < H and W < 2 * (half + m) and 10 or 14
+    out.trayRoom = math.max((8 * 38 + 8) * s, math.min(right - m, (columns * 38 + 8) * s))
     if compass then trayTop = compass.y + compass.h + g end
   end
   local trayRight = right

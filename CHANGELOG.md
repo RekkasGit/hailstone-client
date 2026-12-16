@@ -14,7 +14,7 @@
 - Missiles and placement previews keep their loading priority when they share a texture with an object that has left the scene.
 - Zones can load faster by skipping unused mesh tangents while preserving shading across material boundaries.
 - Overlapping transparent scenery now blends back to front as the camera moves.
-- Modern's default HUD fits more windows on smaller screens at your chosen scale. At 1280 by 800 and 125%, the group and extended targets can now sit clear of each other.
+- Modern's default HUD fits more windows on smaller screens at your chosen scale. The group and extended targets can now sit clear of each other at 1280 by 800 and 125%. On narrow portrait displays, automatic buff trays wrap sooner.
 - EQG zones now pick up loose surface maps when the zone archive lacks them. Missing texture warnings identify the zone and material.
 - Solid replacement roofs keep rain and snow off the ground underneath them.
 - On servers with multiple pets, a replacement pet starts with its own target and receives saved commands when it arrives.

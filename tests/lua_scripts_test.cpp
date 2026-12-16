@@ -435,11 +435,12 @@ local function check(name, scene, W, H, s, rounded)
     end
   end
 
-  -- Keep the previous guarantees, including an additional busy 1024 x 640 design-pixel regression.
+  -- Keep the previous guarantees and check cramped landscape and portrait regressions explicitly.
   -- Outside those sizes, cap pairwise overlap at 2.5% of the screen when all the frames could fit
   -- by area. An oversize frame or more than one screen of windows cannot fit at this scale.
   local mustFit = (name ~= "busy" and W >= 1000 * s and H >= 600 * s) or (W >= 1280 * s and H >= 720 * s)
-    or (W == 1280 and H == 800 and s == 1.25)
+    or (W == 1280 and H == 800 and s == 1.25) or (W == 1600 and H == 900 and s == 1.5)
+    or (W == 1080 and H == 1920 and s == 1.75)
   -- Count every pair even when windows cannot fit. The number of pairs grows quadratically with
   -- the number of screenfuls of HUD, so allow for that excess only when the area exceeds the screen.
   local fill = area / (W * H)
@@ -466,7 +467,9 @@ for name, scene in pairs(SCENES) do
   end
 end
 check("busy", SCENES.busy, 1280, 800, 1.25, true)
-if clear < 261 then fails[#fails + 1] = clear .. " layouts have no overlap, expected at least 261" end
+check("busy", SCENES.busy, 1600, 900, 1.5, true)
+check("busy", SCENES.busy, 1080, 1920, 1.75, true)
+if clear < 263 then fails[#fails + 1] = clear .. " layouts have no overlap, expected at least 263" end
 return fails, solves
 )lua";
     rc = luaL_loadstring(L, check);

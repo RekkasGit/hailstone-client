@@ -644,7 +644,7 @@ Each frame tries its preferred positions, then the nearest clear space beside an
 
 If visible frames collide, the layout tries packing them without gaps or hidden reserves. As a last resort it can reduce an automatically sized chat to its resize limits (240 by 120 design pixels). This preserves the chosen scale, manually sized frames and rolled-up chat strips. On a very small screen the layout keeps the arrangement with the least overlap it found. A frame wider or taller than the screen starts at zero on that axis.
 
-`tests/lua_scripts_test.cpp` checks all 357 combinations of 17 screens, seven scales and three sets of frames. The full HUD at 1280 by 800 and 125% must fit without overlap, including when frame sizes round to whole pixels.
+`tests/lua_scripts_test.cpp` checks all 357 combinations of 17 screens, seven scales and three sets of frames. The full HUD must fit without overlap at 1280 by 800 and 125%, 1600 by 900 and 150%, and 1080 by 1920 and 175%, including when frame sizes round to whole pixels. On a portrait screen too narrow for the middle stack and its margins, an automatically wrapped buff tray uses up to ten columns under the compass.
 
 #### Moving and sizing frames
 
