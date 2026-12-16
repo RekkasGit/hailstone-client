@@ -2768,6 +2768,7 @@ void submit_line(UiHost& h, int w, std::string text, bool typed = true) {
     }
 }
 
+// hs.ChatSubmit(slot, text) submits the line through the selected chat window.
 int ChatSubmit(lua_State* L) {
     // Each in its own statement, before any std::string exists: a Lua error raised by either longjmps (or throws) past
     // a half-built argument list's destructors.
@@ -3285,6 +3286,7 @@ int ChatTellWindows(lua_State* L) {
     lua_pushboolean(L, tell_windows_on());
     return 1;
 }
+// hs.ChatSetTellWindows(enabled) controls separate tell windows.
 int ChatSetTellWindows(lua_State* L) {
     set_tell_windows(lua_toboolean(L, 1) != 0);
     return 0;
@@ -3313,6 +3315,7 @@ int ChatHitModes(lua_State* L) {
     }
     return 1;
 }
+// hs.ChatSetHitMode(index, mode) sets a one-based hit filter entry to mode 0, 1 or 2. Invalid ranges do nothing.
 int ChatSetHitMode(lua_State* L) {
     lua_Integer index = luaL_checkinteger(L, 1);
     lua_Integer mode = luaL_checkinteger(L, 2);

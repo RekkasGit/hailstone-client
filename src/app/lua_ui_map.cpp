@@ -2663,6 +2663,7 @@ int MapVanilla(lua_State* L) {
     lua_pushboolean(L, h.map_filters && h.map_filters->vanilla_mode());
     return 1;
 }
+// hs.EndFind() ends the current Find path.
 int EndFind(lua_State* L) {
     UiHost& h = *host_of(L);
     if (h.conn && h.conn->player_path().active()) h.conn->stop_find_path();
@@ -3423,6 +3424,7 @@ int ShowZoneMap(lua_State* L) {
     else s.load_zone(h, game::zone_short_name(id), false);
     return 0;
 }
+// title, shortName, own = hs.MapZoneShown() identifies the displayed zone and whether it is the current zone.
 int MapZoneShown(lua_State* L) {
     MapState& s = *state_of(L);
     UiHost& h = *host_of(L);

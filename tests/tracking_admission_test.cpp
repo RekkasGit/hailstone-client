@@ -105,6 +105,37 @@ TEST_CASE("Tracking admission: stock eligibility uses real skill caps rather tha
     profile.skills[53] = 200; CHECK(connection.tracking_admitted());
 }
 
+TEST_CASE("Tracking: a list action cannot use a previous reply with the same displayed name") {
+    TrackingRig test;
+    auto& connection = test.rig.conn;
+    net::GameConnectionTestAccess::tracking_skill_fixture(connection);
+    app::UiHost host;
+    host.in_game = host.ui_ready = true;
+    host.conn = &connection;
+    app::UiApi api(host);
+    std::unique_ptr<lua_State, decltype(&lua_close)> state(luaL_newstate(), lua_close);
+    REQUIRE(state);
+    luaL_openlibs(state.get());
+    lua_newtable(state.get());
+    api.register_functions(state.get());
+    lua_setglobal(state.get(), "hs");
+    REQUIRE(api.show_window("TrackingWnd", true));
+    test.publish();
+    REQUIRE(luaL_dostring(state.get(), R"(
+        W, window, list = hs.UI.windows, 'TrackingWnd', 'TRW_TrackingList'
+        rev, rows = W.ListRange(window, list, 0, 1)
+        old = rows[1].token
+    )") == LUA_OK);
+    connection.send_track();
+    test.publish();
+    REQUIRE(luaL_dostring(state.get(), R"(
+        assert(not W.ListActivate(window, list, 0, old))
+        local nextRev, current = W.ListRange(window, list, 0, 1, rev)
+        assert(nextRev ~= rev and rows[1][1] == current[1][1])
+        assert(W.ListActivate(window, list, 0, current[1].token))
+    )") == LUA_OK);
+}
+
 TEST_CASE("Tracking stays usable through the camp countdown and cancellation") {
     TrackingRig test;
     auto& connection = test.rig.conn;

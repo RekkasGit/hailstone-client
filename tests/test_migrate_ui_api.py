@@ -67,8 +67,10 @@ if hs.InGame() then hs.ShowWindow("InventoryWindow", true) end
     def test_mock_discovery_versions_match_the_published_native_contract(self):
         source = (ROOT / "src/app/lua_ui_api.cpp").read_text(encoding="utf-8")
         version = source.split("void push_version(lua_State* L)", 1)[1].split("void push_member_description", 1)[0]
-        fields = dict((field, int(number)) for number, field in re.findall(
-            r'lua_pushinteger\(L,\s*(\d+)\);\s*lua_setfield\(L,\s*-2,\s*"(major|minor)"\)', version))
+        header = (ROOT / "src/ui/ui_api_version.h").read_text(encoding="utf-8")
+        numbers = dict(re.findall(r"(kUiApi\w+)\s*=\s*(\d+)", header))
+        fields = {field: int(numbers[name]) for name, field in re.findall(
+            r'lua_pushinteger\(L,\s*ui::(\w+)\);\s*lua_setfield\(L,\s*-2,\s*"(major|minor)"\)', version)}
         self.assertEqual(set(fields), {"major", "minor"})
         adapter = migration.mock_adapter(ROOT / "src/app/lua_ui_api.inc")
         published = (fields["major"], fields["minor"])
