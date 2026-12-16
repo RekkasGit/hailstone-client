@@ -537,4 +537,23 @@ TEST_CASE("/debug_model: your own model changes on this client alone and comes b
     rig.conn.receive_zone_packet_for_test(net::encode(s));
     rig.conn.receive_zone_packet_for_test(illusion(s.spawn_id, 6));
     CHECK(world.spawns.at(s.spawn_id).race == 6);
+
+    REQUIRE(rig.conn.debug_model("DAF") == M::Changed);
+    me.appearance.show_helm = !look.show_helm;
+    rig.conn.receive_zone_packet_for_test(illusion(world.player_id, 10));
+    CHECK(rig.conn.debug_model("off") == M::NotChanged);
+    CHECK(me.race == 10);
+    CHECK(me.gender == gender);
+    CHECK(me.appearance.show_helm != look.show_helm);
+
+    REQUIRE(rig.conn.debug_model("DAF") == M::Changed);
+    ByteWriter size;
+    size.le<std::uint32_t>(world.player_id);
+    size.f32(3.5f);
+    size.le<std::uint32_t>(0);
+    size.f32(1.0f);
+    rig.conn.receive_zone_packet_for_test({net::to_wire(net::Op::ChangeSize), size.take()});
+    CHECK(rig.conn.debug_model("off") == M::NotChanged);
+    CHECK(me.race == 10);
+    CHECK(me.size == 3.5f);
 }

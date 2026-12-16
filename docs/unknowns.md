@@ -189,6 +189,38 @@ Short entries stay on one line.
   - A cache file is checked once per client, then trusted: damage on disk while a client runs is not noticed by that
     client (the parsers still bound what they read).
 
+## Experimental rendering
+
+- **GPU visibility, character streaming and enhanced lighting** `player`
+  - The options in docs/graphics.md are off by default. Compare the same moving view with each option independently
+    across indoor and outdoor zones. Check thin occluders, TAA jitter, water at multiple levels, foliage in motion,
+    crowded character changes and GPU memory under pressure. The cloud shadow approximation needs a comparison
+    with the actual sky cover. Repeat on integrated and discrete devices before choosing defaults.
+
+## Experimental rendering presets
+
+- **Local light and environmental marks** `player`
+  - Baked probe samples can mix adjacent floors. Marks follow estimated foot positions and the impact cue's
+    target position. Check stairs, overlapping rooms, swimming, crowded raids and moving targets in live play.
+- **Ray queries, meshlets and HDR output** `player`
+  - Optional indirect lighting traces static triangles only. Check visible leaks across walls and floors,
+    changes when crossing grid cells, moving lights and zone load cost on different drivers. Meshlet bounds
+    and HDR encoding are still synthetic tests. Verify drawing and SDR fallback on HDR displays.
+- **Actor and terrain shading hints** `player`
+  - Material names and a few classic texture families guide the modern visual presets. Check custom
+    textures and mixed materials against their intended appearance. Unknown names retain ordinary shading.
+- **Neural texture decoding** `player`
+  - The test-only Vulkan decoder agrees closely with Intel's CPU kernels on one 4K bundle. Full RGBA8
+    reconstruction costs more memory than directly sampled BC7. Measure a bounded cache or direct inference
+    with actual Hailstone materials, including frame time, resident memory and quality on other drivers.
+- **Adaptive culling and texture budgets** `player`
+  - The live Plane of Knowledge measurement averaged 22 actor instances despite 401 zone spawns. Compare fixed
+    and adaptive selection in dense player crowds and on more drivers. Movement and frame caps affect the trial.
+    Check the combined texture budget and distant poses while zoning.
+- **Temporal lighting and reflections** `player`
+  - Temporal lighting relies on the selected resolve. Check disocclusion, ghosting and reflected moving characters
+    during play, including a renderer restart. The water view covers one height and only draws prepared actors.
+
 ## Shared GPU textures
 
 The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/research/shared-gpu-memory.md):
@@ -196,7 +228,7 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 - **Failure paths** `player`
   - A client denied a lease skips the imported work and rebuilds privately from the original assets. A slow
     frame keeps its lease until GPU completion. A real device loss triggers renderer recovery.
-  - Verify on Windows with two or more active clients and Vulkan validation. End the broker, end a client
+  - Verify on Windows and Linux with two or more active clients and Vulkan validation. End the broker, end a client
     holding a lease, delay a lease beyond five seconds and stall a frame. Check the remaining clients, private
     reload, texture contents and lifetime during recovery. A peer disconnect during a stalled GPU submission
     still needs testing at the broker's idle limit.
@@ -1472,6 +1504,9 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 - **The land round a zone past a known shore** `player` (docs/graphics.md "Horizon hills").
   - Where the zone's edge is a shore, the land goes on as open sea with no coast, to the land's reach. Elsewhere it is
     made-up land: a generated terrain worn by water (with coasts, headlands and islands where a shore ends).
+  - The two distant silhouettes use exit bearings as scenery hints where available. Their heights, towers and lights
+    are invented and supply no travel distances or shore locations. The shared peaks in the Commonlands and Karanas
+    are visual landmarks drawn from different angles. Streams, settlements and ship courses are local scenery.
   - Neither is the world's real shape: nothing in the client's files or a RoF2 server's packets says what lies between
     zones no zone line joins (Qeynos's harbour and Erudin are joined only by boat; the stock PEQ server gives South
     Qeynos no zone point to Erud's Crossing).
@@ -1728,7 +1763,8 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
 
 - **`String.Replace` and `mq.doevents`.** `player`
   - `String.Replace` results are cut to 2047 bytes (MQ's MAX_STRING less one is assumed).
-  - `mq.doevents` handles events queued while it runs in the same call, one thread per event, returning to Lua between them.
+  - `mq.doevents` handles events queued while it runs in the same call, returning to Lua between them.
+    A handler runs inline unless it needs a separate thread to restrict its capabilities or TLO access.
   - Neither is checked against MacroQuest. Settle: its `MQ2StringType` Replace and `LuaEventProcessor::RunEvents`.
 - **`Math.Dec` past 32 bits** `player` (`${Math.Dec[123456789ab]}`).
   - Held at 0xFFFFFFFF (-1), as strtoul does. MQ reads it with MSVC's `sscanf("%x")`, whose result there is not checked.

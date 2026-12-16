@@ -2,6 +2,32 @@
 
 ## Unreleased
 - Lua scripts can call `ImGui.TableSetColumnIndex` (`ui.TableSetColumnIndex`); lazbis's BIS Check window stopped with "attempt to call a nil value (field 'TableSetColumnIndex')".
+- Horizon Hills now adds winding streams and cascades, snowy slopes, farms, turning windmills, watchtowers and ships where the terrain allows. Look up for birds, passing cloud shadows and lightning in distant storms.
+- In modern lighting, Horizon Hills adds two layers of distant mountains under open skies. Some zone exits now look toward snowy peaks or city silhouettes with lights at night.
+- Cinematic grass now grows in uneven tufts, with warmer light through the tips. Ground textures blend more naturally and labelled clothing, skin, fur and metal respond differently to sunlight. These effects follow **Mist and world interactions** in modern lighting.
+- Both UI packs now offer **Ray-traced indirect lighting** on supported Vulkan GPUs. It defaults to off even on Cinematic. Restart the client after changing the switch.
+- Fixed pale rims on hair, fur and clothing under enhanced and Cinematic lighting. Glossy equipment keeps its reflections.
+- Cinematic now adds local character lighting, softer sun shadows, less repetitive terrain and adaptive interior colour. Both Display menus have separate switches for this lighting and for mist, ripples, tracks and other environmental effects. Restart to apply.
+- Optional GPU culling now splits large groups of scenery that share a material, reducing the time spent selecting draws in Greater Faydark.
+- Both UI packs now offer optional graphics presets and individual controls for adaptive GPU culling, distant character animation, texture streaming and enhanced lighting. Restart to apply them.
+- Enhanced lighting now filters indirect light and horizon shadows with temporal upscaling, projects the sky's clouds onto scenery and includes characters and moving objects in water reflections.
+- HD character maps and scenery now share a graphics memory budget.
+- Added opt-in GPU culling for opaque zone scenery and HD character texture streaming. Synchronized characters can reuse animation work.
+- Added an experimental modern lighting option with horizon ambient occlusion, indirect light, improved water reflections, cloud and contact shadows, sun shafts, terrain blending and smoother vegetation edges.
+- The experimental GPU texture broker now works on Linux as well as Windows and can share object, vegetation, sky, weather and particle textures.
+- Loading a zone with an HD pack uses less system memory and reads less data by skipping large texture levels until needed.
+- HD texture packs now load full detail for nearby opaque scenery as graphics memory allows. Distant surfaces keep smaller mip levels.
+- Zone scenery uses less graphics memory. Each vertex now takes 60 bytes instead of 80, and unused vertices stay off the GPU.
+- UI API 1.27 adds pack version requirements, extension discovery, checked list and plugin menu actions,
+  target identity, a visibility query that leaves the stock window alone, and explicit cursor drop results.
+  Gamepad's More menu scrolls to the focused entry.
+- Cached windows refresh when Sell, Keep, air or group readings change. Frame-shared values expire each
+  frame. Before and after hooks receive their documented arguments and can opt into passive observation.
+- Completing Lua code no longer runs commands. Script settings report failed saves and preserve the last
+  good file. Paused scripts suspend callbacks, and coloured text keeps literal percent signs.
+- Add-ons can request smaller nameplate frames and read the second caption line. Optional ABI 4 services
+  expose nested Lua arguments and paged spawn positions. Native drawing can check ImGui compatibility.
+- Reopen the Tracking window and choose **Stop** in Modern or **Stop tracking** in Gamepad to end tracking without typing `/stoptrack`. Closing the window still keeps the current target.
 - Animation packs: Options › Graphics › Advanced rendering has an **Animation Pack** list (Display in the gamepad interface), and the login screen's settings have one beside Texture Pack: Off, or one folder of Hailstone's `animations` folder. A choice applies at once, without a restart or a zone change; a list of several packs set in hailstone.ini shows as such and is kept until you pick another.
 - Animation packs: a female character's piercing and two-handed blunt or piercing swings (and the barbarian woman's one-handed ones) no longer play twice as fast as the same swing does in other slots. The game speeds up its own clips for those attacks; a pack's clip no longer takes that speed-up.
 - Fixed: with the Luclin models on, South Karana's Halas women (the vendors among them) stood in a T-pose. Two of their bones carry the human female's name, and the Luclin human female's animations for those bones were taken as theirs.
@@ -15,25 +41,45 @@
 - Fixed: a ducking character (classic and Luclin models) kept walking its legs in place after it stopped; it now settles into the crouch.
 - Animation packs, a first step (docs/research/animation-packs.md): `display.animation_packs = <pack>[, <pack> ...]` in hailstone.ini lays the clips of `animations/<pack>/<MODEL>.glb` (a binary glTF made in Blender) over a classic or Luclin model's own, first pack first; a donor's file (`ELM.glb`) also reaches the models that borrow from it (the Dark Elf male). Clips are matched to the model's bones by name and calibrated against its rest pose. The model's manifest (`<MODEL>.ini`) picks each slot's animation by the held weapons' style, combat and class (`when` rules), varies attacks with sets (one, pick or sequence singles, and combos every few swings), and sets each clip's `speed` and `loop`. Swimming, mounted and self rules, `hold_last`, `blend_ms` and `range` are not read yet. Models built after the setting changes (the next zone) take the packs. `/debug_anipack disable` / `enable` switches the packs off and on while playing, to compare a pack's clip with the game's. `tools/animation/blender/` holds the Blender scripts that make a pack.
 - `chrdump --gltf <file.glb> CODE` (docs/research/animation-packs.md "Export: the model into Blender") writes a character model as a skinned, animated glTF for Blender: its skeleton with the game's bone names, its body in the default look with the textures as PNGs beside it, and every clip it plays (borrowed ones and takes too) as a named animation. It is the first step toward animation packs; `--luclin` exports the Luclin player models.
+- Modern lighting's ambient occlusion costs about a third less GPU time at high resolutions indoors and looks the same: its farthest samples read smaller copies of the depth. The performance window shows the new pass as "ambient occlusion depth".
+- In Modern, smoothing the ambient occlusion takes less GPU time, with the same picture.
+- New option, on by default: **Half-Size Ambient Occlusion** works out the modern lighting's contact shadows at half size. It is faster at high resolutions, and the shadows look a little softer. For the sharper full-size shadows, untick it in Options > Graphics, or in the gamepad pack's Options > Display.
 - When charm breaks, the pet window no longer shows the freed NPC, its old target or its buffs.
 - In Modern, dragging or refreshing an add-on window no longer makes the rest of the HUD jump to another add-on's scale.
+- Gamepad reuses more of the HUD between frames. Closed vendor windows and hidden hotbars no longer need to redraw when health changes.
 - Modern's **Chat Window Manager** now lets you drag filters between tabs, click a filter to choose its destination, compare routes in a grid, or move several filters together. You can undo moves, search the visibility settings and manage text filters. Look for the bright blue **Chat Window Manager** link on chat right-click menus. Turn on **Full right-click menus** to bring back the older controls. It starts off.
 - The optional Gemfall plugin can now register `/gems` directly with the `commands` and `ui` permissions. Hailstone no longer reserves the name.
 - Fixed a client reverting another window's settings when it saved twice in quick succession.
+- **Breaking change for UI authors and players with custom files.** The client no longer supplies `eq`.
+  [Change client calls to `hs`](docs/ui-api.md#data-and-actions), including `eq.UI` to `hs.UI`.
+  Existing `hs.*` calls and EQEmu server quest scripts continue to work.
+- UI API 1.28 adds an optional list of eligible places to the BulkItems dry run.
+- Advanced Inventory now lists the items each bulk action will affect and separates skipped items. On Gamepad, LB always asks before destroying an item and ignores answers for an item that left the cursor.
+- Guild Bank shows the selected item even when a filter hides it and cancels pending questions when its slot changes.
+- Empty Trash asks before permanently deleting mail. The question names the mailbox and counts messages hidden by search.
 - Fixed: a script's bard (E3's melody twist) stopped after one song. `${Window[CastingWindow].Open}` stayed TRUE for as long as the song pulsed; it now closes when the cast bar does, at the end of the song's cast time.
 - Fixed: dragons and some other creatures, such as the necromancer's Emissary of Thule pet, held a weapon the original never shows (the pet held two). Models that the game's `moddat.ini` marks as unable to hold items now show none, and neither do werewolves (an illusion's included), as in the original.
+- Merchants show Parcels only where available and omit the unsupported Recover tab. Both packs report item refusals and reject oversized amounts. Gamepad distinguishes submitting money from delivery.
 - In first person, a newly equipped item's glow can start even while armor colors or the other hand keep changing.
 - NPCs with identical outfits now share a mesh when their different held items have no attachment point or are hidden by the model's attachment rules.
 - On a server with several pets, the pet window is calmer: it stays on its pet when the server sends another pet's buffs.
+- Delete and Return Home now cancel if the character or roster changes during confirmation. Gamepad starts both questions on Cancel.
+- Quick Play asks you to choose when a saved world is missing or ambiguous. Modern's arrow keys switch the account with the character. Gamepad's Last Played tile now selects the same world for Play and Favorite.
+- Character creation fills in late server options without reopening the window. Create requires a name of 4 to 15 letters.
 - Previewing a campfire keeps the flames visible without lighting the room. Unchanged roofs reuse their weather cover as other objects load.
 - Missiles and placement previews keep their loading priority when they share a texture with an object that has left the scene.
+- Con Labels now shows difficulty in words on nameplates and extended targets. Minimum Text Size also covers map labels.
 - Zones can load faster by skipping unused mesh tangents while preserving shading across material boundaries.
 - Overlapping transparent scenery now blends back to front as the camera moves.
+- Modern's default HUD fits more windows on smaller screens at your chosen scale. At 125%, the group and extended targets can now sit clear of each other even at 1280 by 720. On narrow portrait displays, automatic buff trays wrap sooner.
 - EQG zones now pick up loose surface maps when the zone archive lacks them. Missing texture warnings identify the zone and material.
 - Solid replacement roofs keep rain and snow off the ground underneath them.
 - On servers with multiple pets, a replacement pet starts with its own target and receives saved commands when it arrives.
 - Modern unit frames held at a screen edge now move from that edge as soon as you drag them back.
+- In Modern, choose **Compact Vitals** in Unit Frame Manager for narrower frames with side-by-side resources, exact player values, pet health, threat and effects.
 - Modern add-on unit frames can use the same movement, locking and design tools as built-in frames.
+- Modern keeps character selection, creation and inventory actions on screen at larger UI scales. On narrow screens, Advanced Inventory puts filters in a popup and Gamepad keeps bag slots clear of item details.
+- A controller can browse asset folders on first launch. Gamepad respects Main menu and Chat keyboard bindings and explains which windows the UI scale setting affects.
 
 ## 0.7.7-beta (2026-12-13)
 - Fixed: all spell gems could stay locked until the next zone when the server never answered a cast (EQEmu drops a cast without a word when the gem holds another spell on the server). The gems now unlock once the cast time and the spell's recovery (at least 1.5 seconds) have passed, and the log says which cast went unanswered. Options > Gameplay "Unlock Gems the Server Never Answers" (Gamepad: Options > Game) switches it off for the original's wait.

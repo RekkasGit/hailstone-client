@@ -48,3 +48,36 @@ vec3 local_lamps(vec3 p, vec3 normal, vec3 surface, float wrap) {
     return light;
 }
 #endif
+
+// Read the same irradiance grid for the zone, objects and actors. Reject
+// samples behind the surface or farther away than a traced obstruction.
+#ifdef TERRAIN_LAMP_GRID
+#define PROBES scene
+#else
+#define PROBES lighting
+#endif
+vec3 ray_bounce(vec3 p, vec3 normal) {
+    float scale = PROBES.ray_origin.w;
+    if (scale <= 0.0) return vec3(0);
+    vec3 g = (p - PROBES.ray_origin.xyz) * scale;
+    vec3 edge = min(g, vec3(4,4,2) - g);
+    float fade = smoothstep(0.0, 0.6, min(edge.x, min(edge.y, edge.z)));
+    if (fade == 0.0) return vec3(0);
+    ivec3 base = ivec3(floor(g));
+    vec3 sum = vec3(0);
+    float weights = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        ivec3 cell = base + ivec3(i & 1, (i >> 1) & 1, i >> 2);
+        int at = 3 * (cell.x + 5*cell.y + 25*cell.z);
+        vec3 delta = g - vec3(cell);
+        vec3 d = mix(PROBES.ray_samples[at+2].xyz, PROBES.ray_samples[at+1].xyz, greaterThanEqual(delta, vec3(0)));
+        vec3 margin = d - abs(delta) / scale;
+        vec3 w = 1.0 - abs(delta);
+        float facing = 1.0 - smoothstep(0.0, 0.35, dot(delta, normal));
+        float weight = w.x*w.y*w.z * facing * smoothstep(-1.0, 1.0, min(margin.x, min(margin.y, margin.z)));
+        sum += PROBES.ray_samples[at].rgb * weight;
+        weights += weight;
+    }
+    return fade * min(vec3(0.18), 0.65 * sum / max(weights, 0.25));
+}
+#undef PROBES

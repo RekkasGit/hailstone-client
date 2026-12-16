@@ -35,6 +35,7 @@ layout(set = 1, binding = 4) uniform sampler2DArrayShadow point_map;  // the zon
 
 #include "actor_surface.glsl"
 #include "light_grid.glsl"
+#include "local_light.glsl"
 
 layout(location = 0) in vec2 v_uv;
 layout(location = 1) in vec3 v_world;
@@ -80,7 +81,7 @@ vec3 actor_haze(vec3 color) {
     // from the actor, so a black texel on a wing or glow card still adds zero.
     vec4 haze_color = kAdditive ? vec4(0.0) : lighting.haze_color;
     vec4 haze_light = kAdditive ? vec4(0.0) : lighting.light;
-    return apply_haze(color, v_world, lighting.camera, lighting.haze, haze_color, lighting.to_light, haze_light);
+    return apply_haze(color, v_world, lighting.camera, lighting.haze, haze_color, lighting.to_light, haze_light, lighting.detail, lighting.time.x);
 }
 
 vec3 actor_classic_fog(vec3 color) {
@@ -181,7 +182,7 @@ void main() {
             sn = moving_length > 1e-6 ? moving_normal / moving_length : n;
         }
         float ndl = clamp((dot(sn, lighting.to_light.xyz) + 0.3) / 1.3, 0.0, 1.0);
-        float sun = shadow_visibility(shadow_map, lighting.shadow_view_proj, lighting.shadow_splits, lighting.shadow_texel,
+        float sun = shadow_visibility(shadow_map, water_map, lighting.shadow_view_proj, lighting.shadow_splits, lighting.shadow_texel,
                                  lighting.shadow_params, lighting.shadow_origin, lighting.shadow_forward, v_world, n);
         ndl *= sun;
         float water_sun, water_sky;
@@ -189,7 +190,8 @@ void main() {
                          water_sun, water_sky);
         // The baked light of the place it stands in, and how much of the sky reaches it there.
         float sky_share;
-        vec3 placed = probe_light(lighting.probe, lighting.sky.w, sky_share);
+        vec3 placed = probe_light(local_probe(v_world), lighting.sky.w, sky_share);
+        if (lighting.detail.x > 0.5) water_sun *= sky_share;
         vec3 light = hemisphere(sn, lighting.sky.rgb, lighting.ground.rgb) * (water_sky * sky_share) + placed +
                      lighting.light.rgb * ndl * water_sun + to_linear(lighting.special_ambient.rgb) + lighting.vision.rgb;
         bool grid = zone_lights.dims.x != 0u;
@@ -204,6 +206,7 @@ void main() {
                                 c * scene_light_shadow(point_map, lighting.point_shadow_light, lighting.point_shadow_slot,
                                                        lighting.point_shadow_params, lighting.lights[i], v_world, n));
         }
+        light += ray_bounce(v_world, sn);
         light += carried_light_total(carried_sum, carried_top, lighting.carried);
         light = max(light, vec3(lighting.params.w));
         vec3 shaded = to_linear(base) * light;
@@ -212,15 +215,31 @@ void main() {
             shaded = surface_lava_color(to_linear(base) * (light + bump * lighting.light.rgb),
                                          to_linear(lava_secondary), lava_alpha, bump);
         }
-        if (surface.slots.x == 0u && (surface.slots.z & 1u) == 0u && (normal_slot != 0u || rough_slot != 0u))
-            shaded += pack_specular(sn, normalize(lighting.camera.xyz - v_world), lighting.to_light.xyz,
-                                     lighting.light.rgb * (sun * water_sun),
-                                     rough_slot != 0u ? mix(0.5, 1.0, texture(textures[rough_slot], v_uv).r) : 0.85);
         vec3 view_delta = lighting.camera.xyz - v_world;
         float view_length = length(view_delta);
         vec3 armor_view = view_length > 1e-6 ? view_delta / view_length : sn;
-        shaded += equipment_shine(surface.params, surface.slots, sn, armor_view, sun * water_sun,
-                              zone_surface_gloss(native_surface, packed_channels, surface.params.y));
+        // An authored specular response or pack map takes precedence.
+        if (lighting.detail.y > 0.5 && (surface.slots.z >> 11u) != 0u && (surface.slots.z & 3u) == 0u &&
+            normal_slot == 0u && rough_slot == 0u && !kAdditive) {
+            vec3 halfway = lighting.to_light.xyz + armor_view;
+            float nh = dot(sn, halfway) * inversesqrt(max(dot(halfway, halfway), 1e-6));
+            shaded += actor_material_light(surface, to_linear(base), dot(sn, lighting.to_light.xyz), nh) *
+                      lighting.light.rgb * (sun * water_sun);
+        }
+        float gloss = zone_surface_gloss(native_surface, packed_channels, surface.params.y);
+        float pack_roughness = rough_slot != 0u ? mix(0.5, 1.0, texture(textures[rough_slot], v_uv).r) : 1.0;
+        if (surface.slots.x == 0u && (surface.slots.z & 1u) == 0u && (normal_slot != 0u || rough_slot != 0u))
+            shaded += pack_specular(sn, armor_view, lighting.to_light.xyz, lighting.light.rgb * (sun * water_sun),
+                                     rough_slot != 0u ? pack_roughness : 0.85);
+        if ((lighting.bounce.w > 0.5 || lighting.detail.x > 0.5) && !lava && !lava2 && !kAdditive) {
+            float weight = actor_sky_weight(surface, gloss, pack_roughness, dot(sn, armor_view));
+            if (weight > 0.0) {
+                vec3 reflected = hemisphere(reflect(-armor_view, sn), lighting.sky.rgb, lighting.ground.rgb) * water_sun;
+                if (lighting.detail.x > 0.5) reflected += placed * 0.65;
+                shaded = mix(shaded, reflected, weight);
+            }
+        }
+        shaded += equipment_shine(surface.params, surface.slots, sn, armor_view, sun * water_sun, gloss);
         // The rain's sheen on whoever stands out in it (shaders/weather.glsl), lighter than the ground's; no snow:
         // they move, and drifts fixed in the world would slide over them.
         if (!kAdditive && lighting.weather.x > 0.0) {

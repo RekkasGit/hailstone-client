@@ -1841,7 +1841,7 @@ void GameConnection::apply_spawn(const Spawn& s) {
         spells_.target_buffs_entity = 0;
         spells_.target_buffs.clear();
     }
-    if (aggro_.target_id == s.spawn_id) aggro_.received = {};
+    if (aggro_.meter_id() == s.spawn_id) aggro_.received = {};
     game::Spawn& out = world_.spawns[s.spawn_id];
     ++world_.spawn_set_serial; // a full same-id replacement also retires the previous identity
     out.id = s.spawn_id;
@@ -2241,7 +2241,7 @@ void GameConnection::remove_zone_spawn(std::uint32_t id, bool decayed) {
         spells_.target_buffs_entity = 0;
         spells_.target_buffs.clear();
     }
-    if (aggro_.target_id == id) aggro_.received = {};
+    if (aggro_.meter_id() == id) aggro_.received = {};
     if (world_.spawns.erase(id)) ++world_.spawn_set_serial;
     forget_pet_spawn(id);
     if (world_.target_id == id) {
@@ -2866,6 +2866,8 @@ void GameConnection::handle_zone(const AppPacket& p) {
     case Op::Illusion:
         if (auto ill = decode_illusion(p)) {
             auto it = world_.spawns.find(ill->spawn_id);
+            // Restore first so fields the server leaves alone come from the real model.
+            if (ill->spawn_id == world_.player_id && debug_model_saved_) debug_model("off");
             if (it != world_.spawns.end()) change_form(it->second, *ill);
         }
         break;
@@ -2875,6 +2877,7 @@ void GameConnection::handle_zone(const AppPacket& p) {
         if (auto c = decode_change_size(p)) {
             auto it = world_.spawns.find(c->spawn_id);
             if (it != world_.spawns.end()) {
+                if (c->spawn_id == world_.player_id && debug_model_saved_) debug_model("off");
                 it->second.size = c->size;
                 world_.change_height(it->second, c->size, c->view_offset, c->anim_scale);
             }
@@ -3335,9 +3338,11 @@ void GameConnection::handle_zone(const AppPacket& p) {
         break;
     case Op::AggroMeterTargetInfo:
         if (auto v = decode_aggro_target_info(p)) {
+            // Updates carry changed percentages only. A target switch under an unchanged lock keeps the reading.
+            const auto previous = aggro_.meter_id();
             aggro_.lock_id = v->lock_id;
-            if (aggro_.target_id != v->target_id) aggro_.received = {};
             aggro_.target_id = v->target_id;
+            if (previous != aggro_.meter_id()) aggro_.received = {};
         }
         break;
     case Op::AggroMeterUpdate:
@@ -3966,6 +3971,8 @@ void GameConnection::set_target(std::uint32_t spawn_id) {
 bool GameConnection::update_target(std::uint32_t spawn_id) {
     if (spawn_id == world_.target_id) return false;
     world_.target_id = spawn_id;
+    ++target_revision_;
+    core::ui_revision::bump(core::ui_revision::Source::Game);
     // CTargetWnd::OnProcessFrame on a new target: the selected group member is its slot (-1 when it is no member
     // or there is no group).
     if (spawn_id) {
@@ -4760,7 +4767,7 @@ GameConnection::DebugModel GameConnection::debug_model(std::string_view args) {
         sp.gender = saved.gender;
         sp.size = saved.size;
         sp.heights.height = saved.height;
-        sp.appearance = saved.appearance;
+        sp.appearance.texture = saved.texture;
         world_.set_heights(sp, 0.0f, 1.0f);
         sp.actor_made = false;
         return DebugModel::Restored;
@@ -4768,7 +4775,7 @@ GameConnection::DebugModel GameConnection::debug_model(std::string_view args) {
     const game::RaceModel* rm = game::find_model_code(code);
     if (!rm) return DebugModel::UnknownCode;
     if (!debug_model_saved_)
-        debug_model_saved_ = DebugModelSaved{sp.race, sp.gender, sp.size, sp.heights.height, sp.appearance};
+        debug_model_saved_ = DebugModelSaved{sp.race, sp.gender, sp.size, sp.heights.height, sp.appearance.texture};
     // An illusion that changes race and gender: the look's other fields kept (0xff / -1), and a size of -1, which
     // change_form stores as the height so SetHeights takes the new race's default (0 would keep the old race's).
     Illusion ill;

@@ -29,7 +29,10 @@
 #include "assets/regions.h"
 #include "assets/sound_files.h"
 #include "assets/spell_effects.h"
+#include "assets/dds_mips.h"
 #include "assets/texture.h"
+#include "assets/tsnc_probe.h"
+#include "tsnc_fixture.h"
 #include "assets/wld.h"
 #include "assets/wld_detail.h"
 #include "assets/xmi.h"
@@ -645,6 +648,9 @@ TEST_CASE("fuzz: textures (DDS, BMP, TGA, PNG)") {
                                 dds(4, 4, 1, nullptr, 24, 48), bmp(8, 8, 8, 0, 64), bmp(8, 8, 24, 0, 8 * 8 * 3), bmp(8, 8, 8, 1, 90),
                                 bmp(8, 8, 4, 2, 90), bmp(8, 8, 32, 0, 256), tga(2, 8, 8, 24, 192), tga(10, 8, 8, 32, 120), tga(1, 8, 8, 8, 80),
                                 png(8, 8, 8, 6, 0), png(8, 8, 1, 0, 0), png(8, 8, 4, 3, 1), png(4, 4, 16, 2, 0)};
+    sweep("read_tsnc_probe", {test::tsnc_fixture()}, 5, 300, [](std::span<const std::byte> d) {
+        (void)read_tsnc_probe(d);
+    });
     sweep("decode_texture", seeds, 24, 600, [](std::span<const std::byte> d) {
         std::string err;
         for (bool transparent : {false, true}) {
@@ -653,6 +659,7 @@ TEST_CASE("fuzz: textures (DDS, BMP, TGA, PNG)") {
             auto img = decode_texture(d, opt, &err);
             if (img) (void)to_rgba8(*img);
         }
+        (void)dds_mip_tail(d, d.size(), 4096);
         (void)describe_texture(d);
     });
     // A cube map made octahedral (DDSCAPS2 0xfe00: all six faces), the WLD detail palette map (an 8-bit BMP), and

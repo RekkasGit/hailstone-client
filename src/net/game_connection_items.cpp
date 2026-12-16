@@ -11,6 +11,7 @@
 
 #include "core/atomic_file.h"
 #include "core/file_writer.h"
+#include "core/ui_revision.h"
 #include "core/log.h"
 #include "core/sha256.h"
 #include "core/process_serial.h"
@@ -862,7 +863,7 @@ void GameConnection::destroy_cursor() {
     if (send_zone(encode(m), true, current)) inventory_.take(cursor_slot());
 }
 
-void GameConnection::destroy_held() {
+void GameConnection::destroy_held(bool always_ask) {
     // CInventoryWnd::DestroyHeld @0x692340 (game/item_options.h).
     if (!in_zone_before_exit() || !profile_) return;
     const Item* held = inventory_.cursor();
@@ -872,7 +873,7 @@ void GameConnection::destroy_held() {
     in.money = std::any_of(cursor_coins_.begin(), cursor_coins_.end(), [](std::uint32_t c) { return c != 0; });
     in.satchel_in_trader = held && held->is_bag() && held->bag_type == 0x33 && trader_.window_open && trader_.trader;
     in.real_estate = held && game::is_or_contains_real_estate(*held);
-    in.fast_destroy = client_option(game::ClientOption::FastItemDestroy);
+    in.fast_destroy = !always_ask && client_option(game::ClientOption::FastItemDestroy);
     game::DestroyResult r = game::destroy_held_decision(in);
     switch (r.decision) {
     case game::DestroyDecision::Nothing:
@@ -1891,6 +1892,7 @@ void GameConnection::set_items_kept(const std::vector<std::pair<std::uint32_t, s
         if (kept_items_.set(id, name, on)) marked.push_back(id);
     if (marked.empty()) return;
     ++kept_revision_;
+    core::ui_revision::bump(core::ui_revision::Source::Game); // Keep may clear Sell too, even outside a UI click.
     if (on) {
         // An item is marked Keep or Sell, not both (net/sell_items.h).
         bool unsold = false;
@@ -1957,6 +1959,7 @@ bool GameConnection::set_items_sell_marked(const std::vector<std::pair<std::uint
     }
     if (!changed) return !own_files().empty();
     ++sell_revision_;
+    core::ui_revision::bump(core::ui_revision::Source::Game);
     return save_sell_items();
 }
 

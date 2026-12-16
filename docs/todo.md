@@ -15,9 +15,9 @@ The steps are in `docs/plan.md` "Road to 1.0". This section maps items to steps;
 - [x] Lua 5.4.7 to 5.5.1: packs and add-on repositories fixed, the break in the changelog (8b43300, in 0.7.2-beta).
 - [x] Check compatibility of the versioned UI names, public `mq` module members and C declarations against the
   current baseline (docs/ci.md). Keep additions possible.
-- [ ] **Review `hs.*` across both packs and the `mq` module.**
-  - Rename or remove what is not wanted for good.
-  - Then write the stable set down (`docs/ui-api.md`, `docs/plugins.md`) with the rules for adding to it after 1.0.
+- [x] Review `hs.*` across both packs and the `mq` module. Keep existing names and add checked calls in
+  UI API 1.27. See [UI compatibility](ui-api.md#compatibility), [plugins](plugins.md) and the
+  [script reference](scripting-reference.md) for the published surfaces and their limits.
 - [ ] **Plugin ABI: declare `HAILSTONE_PLUGIN_ABI` stable.**
   - Make the last breaking change, if any, first.
   - Write down how it grows after 1.0: new functions at the end of the tables, no changed layouts.
@@ -26,6 +26,7 @@ The steps are in `docs/plan.md` "Road to 1.0". This section maps items to steps;
   - The `NMSC_*` environment variables (`core/env.h`) and CMake settings.
   - The saved window names renamed at start (`core/old_ui_settings`).
   - The rule about them in AGENTS.md.
+- [x] Remove the client UI's old `eq` global. [Migrate existing files to `hs`](ui-api.md#data-and-actions).
 - [ ] **Remove the older builds' fallbacks.**
   - Chat filters and colours read from the asset folder's `eqclient.ini` under `chat.ini`.
   - Unsorted character folders adopted per world (docs/layout.md).
@@ -397,6 +398,8 @@ Server-dependent systems stock EQEmu never sends keep their live checks open pas
 - [x] Bazaar: Find Trader, Hide Traders, the result row's Buy button, the stall check, the price load of a selected slot (f7401f3; Hide Traders by unit tests only).
 - [x] Barter: the feature check, offline mode, Hide Buyers (f7401f3; Hide Buyers and the feature check by unit tests only).
 - [x] Mail: the ignore list (kept and edited only, as in the original); the composition window's From (351d492).
+- [x] Empty Trash confirms the mailbox and all trash IDs, including messages hidden by search.
+- [x] Guild Bank keeps the selected item visible across filters and invalidates questions on slot replacement.
 - [x] **UCS authentication gates chat/mail commands and login-time events:** bounded queues, denial (an explicit refusal or the stock UCS closing the link before replying), timeout and backed-off reconnect.
 - [x] **UCS: a silent chat link ends and is retried.** It ends after 60 s with nothing received; a socket closed under it ends it at once.
 - [ ] UCS: check reconnection after a lost chat link, and a wrong chat key, against a live stock EQEmu server (the 60 s silence limit not yet seen live).
@@ -546,11 +549,30 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] Visual floor and patch queries use the EQG heightmap renderer's packed heights. The visual index builds alongside zone upload.
 - [x] **Sky: a tilted sun path, ozone, ambient from the sky model, a colour grade** (09624d4). Rough: dense forest shade, red dusk haze in lopingplains/commons, everfrost flat, befallen blue.
 - [x] **Volumetric clouds over the atmosphere** (`display.volumetric_clouds`). Marched at half size, a quarter a frame; the weather's storm closes them over. Seen live 2026-11-18.
-  - Open: cloud shadows on the ground, god rays through the clouds, the cost on an integrated GPU.
+  - Open: matching ground shadows to the sky density field and measuring the cost on an integrated GPU.
 - [x] **EQG surfaces** (look-surfaces): water reflects the drawn sky and noswap environment maps; modern lava (crust, LavaH walls), blood/coloured falls, foam only on rising floors; animated texture sidecars; the one unpainted heightmap tile (scorchedwoods).
 - [x] Avoid reloading the diffuse file for each pack map. Distinguish missing, invalid and capacity-limited textures.
 - [ ] Compare the 21 recovered Dranik's Catacombs A banner placements and their lighting with a reference.
-  - Open: heightmap lighting colour, glow maps in the classic look, planar reflections, TAA.
+  - Open: heightmap lighting colour, glow maps in the classic look, moving-camera reflections with TAA.
+- [x] Experimental GPU zone colour draws, hierarchical depth culling and distance bands on single-sample prepass depth.
+- [x] Reuse synchronized character poses and stream nearby opaque HD character colours on demand.
+- [x] Offer immutable object, flora, sky, weather and particle textures to the Windows GPU broker.
+- [x] Experimental horizon AO, diffuse bounce, contact shadows, sun shafts, cloud shade, water reflections,
+  terrain detail, foliage edges and mapped surface highlights (docs/graphics.md "Experimental rendering options").
+- [x] Offer local lighting, contact-dependent shadow softness, terrain variation and world effects in both Display menus.
+- [x] Check ray query lighting, meshlet culling and HDR encodings on a synthetic Vulkan scene.
+- [x] Vary grass and terrain transitions and give named actor materials distinct sunlight responses.
+- [x] Add an opt-in Vulkan ray query grid for indirect sunlight and nearby lights in real zones.
+- [x] Offer ray lighting in both options menus, off by default and independent of presets.
+- [ ] Check room transitions, wet tracks, grass recovery, material hints and spell impacts in live play.
+  Check ray lighting on stairs and near thin walls, moving cameras and varying lamps. Measure zone loads
+  and memory across GPUs. Evaluate meshlet draw cost and HDR presentation before enabling further options.
+- [ ] Check moving cameras, dense crowds, recycled character slots and multiple water heights in a live session.
+  Compare frame times, memory pressure and image stability on integrated and discrete GPUs.
+- [x] Seek directly to the small mip levels of streamed zone DDS packs and defer full reads until needed.
+- [x] Release streamed texture detail during zone preparation so CPU memory need only hold one full chain at a time for streamed images.
+- [x] Stream HD pack mip levels for opaque zone scenery within the GPU budget (docs/graphics.md "Adaptive texture streaming").
+- [x] Pack zone vertices and optimize opaque triangle and vertex fetch order with meshoptimizer (docs/graphics.md "Culling").
 - [x] **Upscaling: a render scale** (`display.render_scale`, 50 .. 100 %) with AMD FSR 1 (EASU + RCAS, `display.sharpness`). Not seen in game or with /viewport.
 - [x] **Hailstone Texture Studio: HD texture packs built from the player's files on their GPU** (ncnn Vulkan, the PBRify models).
   - A tool add-on in its own repository (projecthailstone/hailstone-texstudio), built on `src/texpack`; the add-on manager's tool kind (docs/addons.md "Tools") installs and starts it.
@@ -569,6 +591,8 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
   - Near, middle and far levels (far as picture cards), about a tenth of the triangles; shadows draw coarser levels. Each kind stored once and drawn instanced; levels dither into each other; Options > Tree Detail Distance.
   - Pines thinned; the middle level keeps every card. Needles keep close to their spray's mean shade, to stop wind flicker and walking shimmer.
   - Open: the expansions' zones; palms' fronds hang less low than the game's; cut-out leaves thin out in smaller mips; EQG zones' trees; Greater Faydark draws about 1 ms slower than with the game's trees; the flicker not reproduced with a still camera; needles that still shimmer a little more than the game's trees, and broadleaf leaves.
+- [x] **Scenery beyond the zone** (docs/graphics.md "Scenery beyond the zone"). Streams and cascades, high snow, rocks and young trees, rural landmarks, ships, moving flocks, weather and shared peaks in the Commonlands and Karanas.
+- [x] **Distant ranges** (docs/graphics.md "Horizon hills: distant ranges"). Two layers of silhouettes under the modern atmosphere, shaped by the current zone and known exit directions, with lights at night toward selected cities.
 - [x] **Horizon hills** (docs/graphics.md "Horizon hills"). Land past an outdoor zone's edges, built from the zone's own terrain and drawn with its ground, rock and water materials: rising into hills and mountains, the sea past a shore. Not yet in a session.
   - Trees on its woods: the zone's own, drawn far as pictures on crossed cards.
   - The land as generated terrain: warped hills worn by water drops and slumping, held off the zone's ground and the sea, cached per zone; coasts following the ground; rock, ground and sand splatted in one draw, the rock triplanar with its repeat broken up.
@@ -810,10 +834,10 @@ The lists below name only what is still missing (checked against the registered 
     the packs' health, good and bad colours. Con Labels for the target.
   - [x] A minimum text size: the UI and plate fonts, the Lua bridge's font calls and `ui.DrawText`.
   - [x] Screen Effects: the lightning flash, OP_CameraEffect's shake, the drunken field-of-view warp.
-  - [ ] The map's labels under the minimum text size (`app/lua_ui_map.cpp` draws them at a zoom-scaled size).
+  - [x] Apply minimum text size to map labels and their on-screen measurements.
   - [ ] Chat channel colours: they are the player's user colours (Options > Colors); a colour-blind-safe preset for
     them, and the target ring's con colours (its own colour pickers).
-  - [ ] Con Labels on the name plates and the extended target rows, not only the target windows.
+  - [x] Con Labels on nameplates and extended target rows in both packs.
   - [ ] The drunkenness first-person switch and the knockout overhead view under Screen Effects (left as the game has
     them: camera changes, not flashes).
   - [ ] Seen with a colour-blind player, and in a live session (checked with unit tests and login-screen screenshots
@@ -850,6 +874,8 @@ The lists below name only what is still missing (checked against the registered 
   - Open, played live from these screens: a world played, a character entered, created and deleted, a box login, a server saved, deleted and its interface switched.
 - [x] **Return Home on the character select** (CLW_Home_Button), in the ImGui screen and both packs. Enabled by the list's go-home flag, asked first with eqstr 6137, then OP_EnterWorld with the home flag (`hs.CharacterSelectDo("home")`, `canGoHome`, `homeQuestion`).
   - Open: tried live against a server with `World:EnableReturnHomeButton` on; the tutorial button (CLW_Tutorial_Button, the same packet's tutorial flag).
+- [x] **Pregame choices**. Bind Delete and Return Home to the confirmed roster and character, require a unique world for
+  Quick Play, keep focus and selection together, and fill in creation options when they arrive.
 - [x] **The character creation screen drawn by the modern and gamepad packs** (`hs.CharacterCreate`, `ui/<pack>/charcreate.lua`): name with a random one, gender, race, class, deity, start city, stats, the game's descriptions, Appearance. Open: played through live in both packs.
 - [x] The spell book: memorize only into an empty gem; Mem. This Page does nothing in RoF2 either.
 - [x] The compass's heading error below Sense Heading 200, reset by a successful Sense Heading (checked live); sense heading's raw heading and the South band match the original.
@@ -872,6 +898,7 @@ The lists below name only what is still missing (checked against the registered 
   - Everything worn, carried, banked and in the shared bank in one list or grid.
   - Search; place / kind / mark / flag / stat filters with counts (a stat filter adds its column); Clear filters. Column-heading sort (place grouped by bag, name, level, the stat, quantity, value, weight), a second click reverses; the grid has a Sort menu.
   - Multi-select in the list and the grid (click, Ctrl, Shift, Ctrl+A).
+  - [x] Both packs show the exact bulk plan and skipped rows. Gamepad's LB uses the cursor-bound destroy question even with Fast Item Destroy.
   - Bulk actions (`GameConnection::start_bulk_job`, docs/mechanics.md "The Advanced Inventory's bulk actions"): Sell; Tribute (personal or guild master); Destroy (carried, or banked while the bank is open); Withdraw (from the open bank into the packs, never equipped). Each checked against the item's serial and quantity at confirmation and while the job runs.
   - `/finditem [text]` and `/advi`.
   - Each icon is the item's slot (pick up, drop, use, inspect, hot button); banked ones while the bank is open.
@@ -1106,10 +1133,21 @@ The lists below name only what is still missing (checked against the registered 
   - Sustained play with zoning and more than two clients.
   - Whether static collision or geometry are worth sharing too.
 - [ ] **Shared GPU textures** (docs/graphics.md "Shared GPU textures", docs/research/shared-gpu-memory.md). Until these are done it stays a build-tree experiment with no client setting.
-  - A live Windows test of the failure paths, every client playing on with private textures: broker killed, a client killed while holding the lease, a lease not free in time, a hung frame.
+  - A live Windows and Linux test of the failure paths, every client playing on with private textures: broker killed, a client killed while holding the lease, a lease not free in time, a hung frame.
   - Frame-time measurements beside the memory ones.
   - Sustained play with zoning; Intel hardware.
-- [ ] Shared GPU textures on Linux (a Unix socket passing opaque FDs) and more than 16 clients (docs/research/shared-gpu-memory.md).
+- [x] Shared GPU textures on Linux with a Unix socket passing opaque file descriptors.
+- [ ] Shared GPU textures with more than 16 clients (docs/research/shared-gpu-memory.md).
+- [x] Graphics presets for adaptive indirect draws, distant animation, shared detail budgets, streamed character maps,
+  temporal lighting, cloud shadows, moving reflections and smoother foliage and materials (docs/graphics.md).
+- [x] Check TSNC v2 network arithmetic on Linux with Vulkan and a real Intel test bundle (docs/formats/textures.md).
+- [x] Compare all TSNC mips with Intel's CPU kernels and measure source quality, input allocations and GPU
+  conversion time against three BC7 maps (docs/formats/textures.md).
+- [x] Verify bounded TSNC page dispatches and one-texel borders on two mips against the full decode.
+- [ ] Before runtime TSNC support, measure quality and frame time with a bounded decode cache or direct sampling
+  on representative Hailstone materials, including the normal and roughness channels actually used.
+- [x] Profile GPU visibility, split long material runs and measure a populated live zone (docs/graphics.md).
+- [ ] Check the experimental presets during live zoning, player crowds, disocclusion and device recovery (docs/unknowns.md).
 - [x] **Device loss recovery** (docs/research/device-loss.md). A lost GPU device (Windows TDR, Linux GPU recovery) rebuilds the renderer and loads the zone again while the game keeps running; `/debug_gpulost` simulates one.
   - A reset during a zone load stops further renderer construction. A second reset during recovery retries in safe mode. The stage guards and retry policy have CPU tests. Hardware acceptance of this path remains open.
 - [x] On a GPU that offers `VK_EXT_device_fault`, log its report on a real device loss (docs/research/device-loss.md).

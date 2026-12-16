@@ -943,13 +943,41 @@ int MemoFrame(lua_State *L) {
 	lua_pushinteger(L, static_cast<lua_Integer>(imgui_frame()));
 	return 1;
 }
+char kShared, kSharedFrame;
+
+// Drop last frame's results immediately. Keep the empty entries for one frame so stable keys allocate no tables
+// on the hot path. Weak keys would retain numbers and strings, and a value can itself refer to its key.
+void expire_shared(lua_State* L, int shared, lua_Integer frame) {
+	const bool current = lua_rawgetp(L, LUA_REGISTRYINDEX, &kSharedFrame) == LUA_TNUMBER &&
+		lua_tointeger(L, -1) == frame;
+	lua_pop(L, 1);
+	if (current) return;
+	lua_pushnil(L);
+	while (lua_next(L, shared)) {
+		lua_rawgeti(L, -1, 1);
+		const bool recent = lua_tointeger(L, -1) == frame - 1;
+		lua_pop(L, 1);
+		if (recent) {
+			lua_pushnil(L);
+			lua_rawseti(L, -2, 4);
+			lua_pop(L, 1);
+		} else {
+			lua_pop(L, 1);
+			lua_pushvalue(L, -1);
+			lua_pushnil(L);
+			lua_rawset(L, shared);
+		}
+	}
+	lua_pushinteger(L, frame);
+	lua_rawsetp(L, LUA_REGISTRYINDEX, &kSharedFrame);
+}
+
 // value = ui.FrameShared(key, build): build() once a frame for every window that asks for `key`, its value shared.
 // The reads build made (their classes, and the earliest ui.RedrawIn) are kept with the value and noted again for each
 // window given it, so a cached HUD keeps a window that got the value from another's build only while what build read
 // is unchanged (window_replay.h). A cache filled by hand from ui.MemoFrame records the reads for the first window
 // alone, and the others look as if they read nothing.
 int FrameShared(lua_State *L) {
-	static const char kShared = 0;
 	luaL_checkany(L, 1);
 	luaL_checktype(L, 2, LUA_TFUNCTION);
 	if (lua_isnil(L, 1)) return luaL_argerror(L, 1, "a key");
@@ -962,6 +990,7 @@ int FrameShared(lua_State *L) {
 		lua_rawsetp(L, LUA_REGISTRYINDEX, &kShared);
 	}
 	const int shared = lua_gettop(L);
+	expire_shared(L, shared, frame); // also used in the separate MQ script states
 	lua_pushvalue(L, 1);
 	if (lua_rawget(L, shared) == LUA_TTABLE) { // {frame, classes, redraw at (steady ticks; nil: none), value}
 		const int entry = lua_gettop(L);
@@ -1721,6 +1750,20 @@ void SetInts(lua_State *L, const char *table, std::initializer_list<std::pair<co
 }
 
 } // namespace
+
+void expire_frame_shared(lua_State* L) {
+	if (lua_rawgetp(L, LUA_REGISTRYINDEX, &kShared) == LUA_TTABLE)
+		expire_shared(L, lua_gettop(L), static_cast<lua_Integer>(imgui_frame()));
+	lua_pop(L, 1);
+}
+
+void clear_frame_shared(lua_State* L) {
+	if (lua_rawgetp(L, LUA_REGISTRYINDEX, &kShared) == LUA_TTABLE) {
+		lua_pushnil(L);
+		lua_rawsetp(L, LUA_REGISTRYINDEX, &kShared);
+	}
+	lua_pop(L, 1);
+}
 
 ImGuiID layout_profile_marker() { return profile_window_marker(); }
 

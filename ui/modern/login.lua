@@ -315,8 +315,6 @@ local function characterList(view, s)
     local clicked, double, x0, y0, x1 = P.Row("##row", view.quick == i, rowH, s)
     if clicked and view.quick ~= i then
       API.pregame.LoginSet("quick", i)
-      -- its account in the fields: the password typed under the list is for it
-      if c.account ~= view.username then API.pregame.LoginDo("account", c.account) end
       st.focusPass = not c.passwordSaved
     end
     if double and c.passwordSaved then API.pregame.LoginDo("play", i) end

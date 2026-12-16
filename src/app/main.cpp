@@ -57,6 +57,7 @@
 #include "render/point_shadow_pass.h"
 #include "render/flora_renderer.h"
 #include "render/scene_lighting.h"
+#include "render/ambient_probe.h"
 #include "game/view_distance.h"
 #include "core/old_ui_settings.h"
 #include "platform/crash_log.h"
@@ -298,7 +299,9 @@ void usage() {
         "  --lighting MODE    classic (the original's vertex lighting, default), smooth (the classic, per pixel),\n"
         "                     modern (docs/graphics.md) or none (full-bright; the viewer only)\n"
         "                     The client takes --lighting, --msaa, --tonemap, --exposure, --shadows, --light-shadows,\n"
-        "                     --no-ao, --depth-prepass, --no-shadow-keep, --no-relief, --bloom, --render-scale, --sharpness, --upscaler,\n"
+        "                     --no-ao, --ao-half, --no-ao-half, --depth-prepass, --no-shadow-keep, --no-relief, --bloom,\n"
+        "                     --render-scale,\n"
+        "                     --sharpness, --upscaler,\n"
         "                     --frame-gen and --view-distance over its saved settings for that run, unsaved (display.*; a change\n"
         "                     in the Options window takes over and is saved); their defaults are the viewer's\n"
         "  --msaa N           samples per pixel (1, 2, 4, 8; default 4)\n"
@@ -308,6 +311,15 @@ void usage() {
         "  --shadows N        shadow map size per cascade (0 off; default 2048), with --lighting modern\n"
         "  --light-shadows N  how many lights cast shadows (0 off; default 8, at most 8), modern\n"
         "  --no-ao            no screen-space ambient occlusion (--lighting modern)\n"
+        "  --ao-half          work out the ambient occlusion at half size (the default; --lighting modern)\n"
+        "  --no-ao-half       work out the ambient occlusion at full size: sharper, slower (--lighting modern)\n"
+        "  --ao-mip-bias N    viewer: an AO sample 2^N pixels or more from its pixel reads the depth mips\n"
+        "                     (default 7; 16 or more: none, every sample reads the full-size depth)\n"
+        "  --ao-mip-levels N  viewer: the highest depth mip level an AO sample may read (default: all, 2; 0: none)\n"
+        "  --ao-reference     viewer: the AO takes every turn of its 4 x 4 pattern at every pixel, from the\n"
+        "                     full-size depth (slow; the picture the pattern and its filter approximate)\n"
+        "  --ao-term          viewer: the picture is the filtered AO term alone, white where nothing occludes\n"
+        "                     (an 8-bit screenshot holds 255 x the term); not with a temporal upscaler\n"
         "  --depth-prepass    draw the opaque geometry depth-only first, then colour it (--lighting modern)\n"
         "  --no-shadow-keep   draw every sun cascade every frame (default: the far ones every few frames)\n"
         "  --no-relief        a texture pack's height maps not drawn in relief (--lighting modern)\n"
@@ -547,6 +559,10 @@ Options parse_args(int argc, char** argv) {
             o.grass_density = std::strtof(argv[++i], nullptr);
         } else if (arg("--no-ao")) {
             o.scene.ambient_occlusion = false;
+        } else if (arg("--ao-half")) {
+            o.scene.ao_half = true;
+        } else if (arg("--no-ao-half")) {
+            o.scene.ao_half = false;
         } else if (arg("--no-relief")) {
             o.no_relief = true;
         } else if (arg("--gpu-timing")) {
@@ -740,6 +756,16 @@ Options parse_args(int argc, char** argv) {
             } else if (arg("--frame-dt")) {
                 need(1);
                 o.frame_dt = std::strtof(argv[++i], nullptr);
+            } else if (arg("--ao-mip-bias")) {
+                need(1);
+                o.scene.ao_test.mip_bias = std::max(0, std::atoi(argv[++i]));
+            } else if (arg("--ao-mip-levels")) {
+                need(1);
+                o.scene.ao_test.mip_levels = std::max(0, std::atoi(argv[++i]));
+            } else if (arg("--ao-reference")) {
+                o.scene.ao_test.reference = true;
+            } else if (arg("--ao-term")) {
+                o.scene.ao_test.term = true;
             } else if (arg("--record")) {
                 need(1);
                 o.model.record = argv[++i];
@@ -985,6 +1011,7 @@ int main(int argc, char** argv) {
             b.heading = opts.model.heading;
             return app::run_model_batch(b);
         }
+        opts.scene.quality = render::quality_from_environment();
         if (!opts.model.codes.empty()) {
             auto m = opts.model;
             m.game_dir = opts.game_dir;
@@ -993,6 +1020,7 @@ int main(int argc, char** argv) {
             m.frames = opts.frames;
             m.screenshot = opts.screenshot;
             m.scene = opts.scene;
+            m.scene.modern_lighting = opts.modern;
             m.frame_dt = opts.frame_dt;
             m.screenshot_generated = opts.screenshot_generated;
             m.modern = opts.modern;
@@ -1141,6 +1169,10 @@ int main(int argc, char** argv) {
 
         std::unique_ptr<render::FloraRenderer> flora_renderer;
         std::uint32_t flora_drawn = 0;
+        render::WorldDetail world_detail;
+        render::ProbeBlend ambient_blend;
+        render::AmbientProbe ambient;
+        if (zone && opts.modern && opts.scene.quality.world_light) ambient = render::AmbientProbe(*zone);
         std::unique_ptr<render::ZoneRenderer> zone_renderer;
         std::shared_ptr<const render::HorizonBuild> zone_fog_build; // the land its fog field was made from
         render::ZoneFogField zone_fog_field;                        // that field
@@ -1583,6 +1615,7 @@ int main(int argc, char** argv) {
                 light.vision_lift = fog_frame.vision_lift;
                 game::SceneLight scene_light = game::compute_scene_light(light);
                 zone_renderer->set_scene_light(scene_light);
+                zone_renderer->stream_textures(*f, camera.position);
                 // The zone objects that play their own animation, on the viewer's clock (from its start).
                 zone_renderer->set_animation_time(static_cast<std::uint64_t>(std::max(t, 0.0) * 1000.0));
                 if (zone_renderer->set_shadow_time(t)) shadow_cache.invalidate();
@@ -1637,6 +1670,9 @@ int main(int argc, char** argv) {
                     render::set_screen(lighting, camera.ao_view(width, height, draw_view.far_plane).near_plane,
                                        draw_view.far_plane, f->extent.width, f->extent.height, t);
                     render::set_weather(lighting, weather_look);
+                    if (opts.scene.quality.world_light)
+                        lighting.probe = ambient_blend.update(ambient.sample(camera.position), dt);
+                    world_detail.update(lighting, ambient, camera.position, opts.scene.quality, outdoor, dt);
                     lighting.wind = render::wind_at(t, weather_look.storm);
                     covering = vk.shadows_enabled() && weather_renderer != nullptr;
                     const bool watering = vk.shadows_enabled() && zone_renderer->has_water();
@@ -1657,6 +1693,7 @@ int main(int argc, char** argv) {
                     if (vk.point_shadow_slots() > 0)
                         point_builds = render::plan_point_shadows(point_shadows, vk, zone->lights, camera.position, dt,
                                                                   nullptr, lighting);
+                    zone_renderer->update_ray_light(*f, lighting);
                     zone_renderer->set_lighting(lighting);
                     zone_renderer->share_light_grid(*f);
                     frame_lighting = lighting;
@@ -1699,12 +1736,18 @@ int main(int argc, char** argv) {
                 render::apply_storm(day, weather_look.storm);
                 sky_frame.atmosphere = !render::horizon_open_below(zone->name);
                 sky_frame.mirror_below = !sky_frame.atmosphere;
+                if (outdoor && !opts.no_horizon && !water_color && zone_renderer->horizon_build()) {
+                    sky_frame.skyline = &zone_renderer->horizon_build()->skyline;
+                    sky_frame.eye = camera.position;
+                    sky_frame.haze_length = haze.length;
+                }
                 sky_frame.to_sun = day.to_sun;
                 sky_frame.to_moon = day.to_moon;
                 sky_frame.blood_moon = day.blood_moon;
                 sky_frame.aurora = std::max(opts.aurora, 0.0f);
                 sky_frame.cloud_light = render::cloud_light(day);
                 sky_frame.storm = weather_look.storm;
+                sky_frame.flash = weather_look.flash;
                 sky_frame.volumetric_clouds = !opts.no_clouds;
                 sky_frame.to_light = day.to_light;
                 sky_frame.light = day.light;
@@ -1716,6 +1759,12 @@ int main(int argc, char** argv) {
             vk.gpu_mark(*f, "sky prepare (clouds)");
             // The plain camera first: begin_scene hands it to the scene's shaders for their own motion.
             if (zone_renderer) vk.set_temporal_view(camera.view(), camera.projection(width, height, draw_view.far_plane));
+            if (zone_renderer && opts.modern) {
+                const auto projection = camera.projection(width, height, draw_view.far_plane);
+                zone_renderer->prepare_reflection(*f, render::jittered(projection, vk.projection_jitter()) * camera.view(),
+                                                  camera.position, sky_renderer && fog_frame.sky
+                                                                       ? sky_renderer->cloud_shade() : VkDescriptorImageInfo{});
+            }
             vk.begin_scene(*f, glm::vec4(water_color                                               ? *water_color
                                          : opts.modern && render::horizon_open_below(zone->name) ? render::open_sky_below(render::daylight(sky_hour, true, moon_phase, blood_moon).to_sun)
                                                                                                  : view.fog_color,
@@ -1738,7 +1787,8 @@ int main(int argc, char** argv) {
                 if (zone_fog) vk.set_zone_fog(*zone_fog);
                 const render::Daylight day = render::daylight(sky_hour, outdoor, moon_phase, blood_moon);
                 const auto g = render::color_grade(day, outdoor, render::linear_color(view.fog_color), weather_look.storm);
-                vk.set_color_grade(glm::vec4(g.tint, g.saturation));
+                vk.set_color_grade(world_detail.grade(glm::vec4(g.tint, g.saturation),
+                                                       render::linear_color(view.fog_color)));
                 if (fog_frame.sky) {
                     render::Daylight sun = render::daylight(sky_hour, true, moon_phase, blood_moon);
                     render::apply_storm(sun, weather_look.storm);
@@ -1773,6 +1823,7 @@ int main(int argc, char** argv) {
                     vk.gpu_mark(*f, "sky");
                     zone_renderer->draw_depth(*f, vp, camera.position, draw_view, t);
                     vk.gpu_mark(*f, "zone depth prepass");
+                    if (zone_renderer->gpu_visibility()) zone_renderer->cull_opaque(*f);
                     zone_renderer->draw(*f, vp, camera.position, draw_view, t, render::ZonePhase::Opaque);
                     vk.gpu_mark(*f, "zone");
                     if (flora_renderer) flora_drawn = flora_renderer->draw(*f, vp, camera.position, t, frame_lighting, true);

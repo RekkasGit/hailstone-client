@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <future>
 #include <mutex>
 #include <optional>
 #include <map>
@@ -260,6 +261,8 @@ public:
     // The prepared instances' opaque and alpha-tested parts into shadow cascade `cascade` (the cascades from the
     // last set_lighting), between VkContext::begin_shadow_cascade and end_shadow_cascade.
     void draw_shadow(const FrameInfo& frame, std::uint32_t cascade);
+    void draw_reflection(const FrameInfo& frame, const glm::mat4& vp, float height);
+    void draw_layer(const FrameInfo& frame, std::uint32_t cascade, const glm::mat4* mirror, float height);
     // Whether a prepared instance stands within `radius` of `light`; and those that do into face `face` of the
     // light's shadow cube (render/point_shadows.h), between VkContext::begin_point_shadow and end_point_shadow, but
     // spawn `skip_spawn` (prepare_spawns' ids; 0 none) and, with `skip_around`, those whose bounds hold the light: a
@@ -471,6 +474,8 @@ public:
         std::uint32_t first = 0, count = 0;
         bool posed = false;
         PosePriority priority = PosePriority::Visible;
+        glm::mat4* local_cache = nullptr;
+        bool reuse = false;
     };
     // Assign slices within capacity. A rejected job gets first == capacity and no slice.
     static std::uint32_t fit_poses(std::span<PoseJob> jobs, std::uint32_t capacity);
@@ -553,6 +558,7 @@ private:
         std::uint32_t slot = 0;
         assets::CharacterLookups::Names lookups;
         bool capacity_blocked = false;
+        std::shared_ptr<const assets::PackMipSource> source{};
     };
     // A spawn's plays of the slots an animation pack gives sets (docs/research/animation-packs.md "Variety"): one
     // play per OP_Animation the spawn receives (Spawn::action_seq), the choice the same however often it is asked
@@ -621,6 +627,7 @@ private:
     // A texture read for the GPU: the image as it goes up as `use` (a colour texture's mips built already), or
     // nullopt with the reason; and the names reading it looked up in the library.
     struct ReadTexture {
+        std::shared_ptr<const assets::PackMipSource> source;
         std::optional<assets::Image> image;
         TextureUse use = TextureUse::Data;
         std::string error;
@@ -644,7 +651,7 @@ private:
     };
     static MeshPlan plan_mesh(const assets::CharacterMesh& mesh);
     // Reads a texture through the library's thread-safe calls (any thread).
-    static ReadTexture read_texture(const assets::CharacterLibrary& library, const TextureRef& ref);
+    static ReadTexture read_texture(const assets::CharacterLibrary& library, const TextureRef& ref, bool stream);
     // The other half, on the main thread: the mesh's buffers and new textures join `upload`.
     const GpuModel* install(const assets::CharacterMesh& mesh, MeshPlan& plan, UploadBatch& upload);
     // A texture's slot: the one it has, else one for the plan's image, else read here.
@@ -665,7 +672,7 @@ private:
     static Dressing dress_off_thread(const assets::CharacterLibrary& library,
                                      std::shared_ptr<const assets::CharacterModel> model,
                                      const game::Appearance& appearance, std::shared_ptr<TextureClaims> claims,
-                                     std::shared_ptr<const assets::CharacterMesh> cached);
+                                     std::shared_ptr<const assets::CharacterMesh> cached, bool stream);
     // A texture the plan needs that has no slot, is not in the plan and is pending with another job (TextureClaims):
     // installing now would decode it here, on the main thread.
     bool waits_for_claimed(const MeshPlan& plan) const;
@@ -802,6 +809,21 @@ private:
     float skipped_seconds_ = 0.0f;
     std::minstd_rand rng_{0x5eed};
 
+    struct Detail {
+        std::shared_ptr<const assets::PackMipSource> source;
+        Texture image{};
+        float distance = 0;
+        bool wanted = false, failed = false;
+    };
+    bool stream_actors_ = false;
+    glm::vec3 stream_eye_{};
+    std::unordered_map<std::uint32_t, Detail> detail_;
+    std::future<std::optional<assets::Image>> detail_read_;
+    std::shared_ptr<const assets::PackMipSource> pending_source_;
+    std::uint32_t pending_slot_ = 0;
+    std::uint64_t next_detail_plan_ = 0;
+    void stream_detail(std::span<const ActorDraw> actors, UploadBatch& upload);
+    void drop_detail(std::uint32_t slot, Detail& detail);
     std::vector<Texture> textures_; // a freed slot holds no image (drawn white) until it is used again
     std::vector<std::uint32_t> free_textures_;
     std::unordered_map<std::string, TextureSlot> texture_slots_;
@@ -824,7 +846,16 @@ private:
     // The bones drawn per motion_key, this frame's and the last frame's, and the frame's two halves of the buffer
     // built on the CPU before they are copied in (kept from frame to frame, so they are not reallocated).
     BoneHistory bone_history_;
-    std::vector<glm::mat4> staged_bones_, staged_bones_before_;
+    struct DistantPose {
+        const assets::CharacterModel* model = nullptr;
+        const assets::CharacterMesh* mesh = nullptr;
+        const assets::AnimationClip* clip = nullptr;
+        std::uint64_t frame = 0;
+        std::uint32_t sampled = 0;
+        std::vector<glm::mat4> bones;
+    };
+    std::unordered_map<std::uint64_t, DistantPose> distant_poses_;
+    std::vector<glm::mat4> staged_bones_;
     // prepare's instances to pose, each with its slice of staged_bones_ (kept for its memory).
     std::vector<PoseJob> pose_jobs_;
     std::uint32_t player_id_ = 0, target_id_ = 0;
@@ -838,6 +869,7 @@ private:
     std::array<VkDescriptorSet, VkContext::kFramesInFlight> sets_{};
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkPipeline pipelines_[3]{};
+    VkPipeline mirror_pipeline_ = VK_NULL_HANDLE;
     VkPipeline shadow_pipeline_ = VK_NULL_HANDLE;
     VkPipeline silhouette_pipeline_ = VK_NULL_HANDLE; // draw_silhouette
     glm::vec3 shadow_from_{0.0f};

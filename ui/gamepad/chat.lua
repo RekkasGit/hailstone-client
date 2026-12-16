@@ -169,7 +169,7 @@ ui.window("Chat Ticker", function()
     typed = { text = start, replace = replace }
     GPSTATE.chatOpen = true
     -- the pad's Back + Start (its "chat" binding presses the chat key) opens the on-screen keyboard, not a typed line
-    GPSTATE.chatByKeyboard = not (pad.down("back") and pad.down("start"))
+    GPSTATE.chatByKeyboard = not pad.pressed("chat")
     GPSTATE.chatOpenedFrame = ui.GetFrameCount()
   end
   if GPSTATE.chatOpen then return end
@@ -501,7 +501,9 @@ ui.window("Chat Log", function()
   if not API.session.InGame() then input, inputLinks, inputError, typed = "", {}, nil, nil; return end
   -- Back + Start: the chat input (here, the keyboard)
   -- (in game mode the client's own back+start binding opens it, through the chat key: the ticker above, this frame)
-  if ((pad.down("back") and pad.pressed("start")) or (pad.down("start") and pad.pressed("back")))
+  if pad.mode() == "menu" and not pad.pressed("menu") and pad.setting("enabled") ~= 0
+      and ((pad.down("back") and pad.pressed("start")) or (pad.down("start") and pad.pressed("back")))
+      and pad.binding("back+start") == "chat"
       and GPSTATE.chatOpenedFrame ~= ui.GetFrameCount() then
     GPSTATE.chatOpen = not GPSTATE.chatOpen
     GPSTATE.chatByKeyboard = false

@@ -226,31 +226,27 @@ constexpr int kMinCameraZoomSetting = 10;
 constexpr int kMaxCameraZoomSetting = 150;
 
 
-// The game window at start (app/window_desc.h), from hailstone.ini as it is now.
-inline platform::WindowDesc window_desc(const ClientOptions& o) {
+// The window and device both need the saved settings before the first frame.
+inline Config startup_config(const std::filesystem::path& path) {
     Config c;
-    return window_desc(o, c.load(default_config_path()) ? &c : nullptr);
+    c.load(path);
+    return c;
 }
 
-// The UI scale: --ui-scale, else hailstone.ini ui.scale (percent; 0 or none: the display's own scale). The fonts
-// are built for it at start, so a change in the Options window takes effect at the next start.
-inline float ui_scale_setting(const ClientOptions& o) {
+// The UI scale: --ui-scale, else hailstone.ini ui.scale (percent; 0 or none: the display's own scale).
+inline float ui_scale_setting(const ClientOptions& o, const Config& c) {
     if (o.ui_scale > 0.0f) return o.ui_scale;
-    Config c;
-    if (!c.load(default_config_path())) return 0.0f;
     int percent = c.get_int("ui.scale", 0);
     return percent > 0 ? static_cast<float>(std::clamp(percent, 50, 300)) / 100.0f : 0.0f;
 }
 
-// The upscaler provider hailstone.ini's display.upscaler names (render/upscaler_provider.h), loaded before the
-// Vulkan instance is made, which takes its requirements; nullptr for the client's own upscalers. Read at the start
-// only, as display.upscaler always is.
-inline std::unique_ptr<render::UpscalerProvider> start_upscaler_provider(const ClientOptions& o) {
-    Config c;
-    if (!c.load(default_config_path()) && o.display_settings.empty()) return nullptr;
-    for (const auto& [key, value] : o.display_settings) c.set_run_override(key, value); // --upscaler
-    return render::load_upscaler_setting(c.get_string("display.upscaler", "off"), platform::upscalers_dir(),
-                                         platform::cache_dir() / "upscalers");
+// The upscaler provider is loaded before the Vulkan instance takes its requirements.
+// Read --upscaler here without applying run overrides to the saved config before first-start detection.
+inline std::unique_ptr<render::UpscalerProvider> start_upscaler_provider(const ClientOptions& o, const Config& c) {
+    auto setting = c.get_string("display.upscaler", "off");
+    for (const auto& [key, value] : o.display_settings)
+        if (key == "display.upscaler") setting = value;
+    return render::load_upscaler_setting(setting, platform::upscalers_dir(), platform::cache_dir() / "upscalers");
 }
 
 inline ui::ChatChannel chat_channel(net::ChatEvent::Kind k) {
@@ -316,14 +312,16 @@ public:
     ClientApp(const ClientApp&) = delete;
     ClientApp& operator=(const ClientApp&) = delete;
     explicit ClientApp(ClientOptions& options)
-        : opts_(options), window_(window_desc(options)),
-          vk_(render::make_with_provider_fallback(start_upscaler_provider(options),
+        : opts_(options), config_path_(default_config_path()), config_(startup_config(config_path_)),
+          device_options_{.ray_light = config_.get_bool("display.ray_light", false)},
+          window_(window_desc(options, &config_)),
+          vk_(render::make_with_provider_fallback(start_upscaler_provider(options, config_),
                                                   [&](std::unique_ptr<render::UpscalerProvider> p) {
                                                       return render::VkContext(window_, options.validation,
-                                                                               std::move(p));
+                                                                               std::move(p), device_options_);
                                                   })),
           ui_(window_, vk_,
-              ui::ImGuiLayerDesc{.scale_override = ui_scale_setting(options),
+              ui::ImGuiLayerDesc{.scale_override = ui_scale_setting(options, config_),
                                  .ini_path = platform::imgui_ini(),
                                  .bundled_fonts_dir = platform::fonts_dir()}) {
         core::wipe(options.login_launch.ticket); // opts_ owns the only application copy now
@@ -331,8 +329,6 @@ public:
         vk_.screenshot_generated(options.screenshot_generated);
         apply_window_icon(window_);
         shader_dir_ = platform::shaders_dir();
-        config_path_ = default_config_path();
-        config_.load(config_path_);
         // A box set's other windows keep their window's mode, size and place per character, never in hailstone.ini
         // (core/config.h set_display_per_character; apply_character_window).
         config_.set_display_per_character(opts_.box_child);
@@ -1913,7 +1909,8 @@ private:
     // display.msaa (samples, read at start-up), display.tonemap (auto | none | agx | aces; auto is AgX with the modern
     // lighting and none with the classic), display.exposure (EV), display.shadows (the shadow map's size per cascade,
     // 0 off; the modern lighting only), display.ao (screen-space ambient occlusion, the modern lighting only),
-    // display.distance_blur, display.depth_prepass (the zone's depth pre-pass, the modern lighting only; switched from the next frame),
+    // display.ao_half (that AO worked out at half size; on by default), display.distance_blur,
+    // display.depth_prepass (the zone's depth pre-pass, the modern lighting only; switched from the next frame),
     // display.shadow_keep (the far sun cascades kept between frames: render/shadows.h ShadowCascadeCache),
     // display.bloom (0 off .. 1), display.brightness / contrast / gamma (the grade after the
     // tonemap), display.render_scale (percent, 33..100: below 100 the upscaler upscales), display.sharpness (0..1) and
@@ -1927,6 +1924,15 @@ private:
         if (msaa_at_start_ == 0)
             msaa_at_start_ = static_cast<std::uint32_t>(std::clamp(config_.get_int("display.msaa", 4), 1, static_cast<int>(render::kMaxMsaa)));
         scene.msaa = msaa_at_start_;
+        if (!quality_at_start_) {
+            std::array<int, render::quality_keys.size()> values{};
+            for (std::size_t i = 0; i < values.size(); ++i) {
+                const auto key = render::quality_keys[i];
+                values[i] = std::clamp(config_.get_int("display." + std::string(key), 0), 0, render::quality_limit(key));
+            }
+            quality_at_start_ = render::quality_from_environment(render::render_quality(values));
+        }
+        scene.quality = *quality_at_start_;
         scene.modern_lighting = lighting_mode_ == render::LightingMode::Modern;
         // Taken at start-up too: the temporal upscaler draws with one sample, so it changes the pipelines' count.
         if (!upscaler_at_start_)
@@ -1944,6 +1950,7 @@ private:
         scene.light_shadow_size =
             static_cast<std::uint32_t>(std::clamp(config_.get_int("display.light_shadow_size", 512), 128, 1024));
         scene.ambient_occlusion = config_.get_bool("display.ao", true);
+        scene.ao_half = config_.get_bool("display.ao_half", true);
         scene.distance_blur = config_.get_bool("display.distance_blur", true);
         scene.depth_prepass = config_.get_bool("display.depth_prepass", false);
         scene.shadow_keep = config_.get_bool("display.shadow_keep", true);
@@ -1973,9 +1980,9 @@ private:
     }
     ConfigSaveDebounce config_save_;
     render::RenderScaleEdit scale_edit_;
+    std::optional<render::RenderQuality> quality_at_start_;
     std::uint32_t msaa_at_start_ = 0; // apply_scene_options: display.msaa as the client started, 0 before
     DeviceLossPolicy renderer_restarts_;
-    bool disable_gpu_sharing_ = false;
     DeviceLossPolicy device_loss_; // recover_device: when to give up
     bool safe_graphics_ = false;   // recover_device: frame generation and upscalers off after a second lost device
     std::optional<render::Upscaler> upscaler_at_start_; // and display.upscaler
@@ -2072,8 +2079,9 @@ private:
     // The saved server of this login (core/server_profile.h): its id names servers/<id>/ for the per-server and
     // per-character files; empty before the first login and for a test login's transient one.
     ServerProfile server_profile_;
-    Config config_;
     std::filesystem::path config_path_;
+    Config config_;
+    render::DeviceOptions device_options_;
     std::filesystem::path shader_dir_;
     platform::Window window_;
     std::string window_title_; // what update_window_title() set last
@@ -2495,6 +2503,7 @@ private:
     // last made from (the zone renderer's; a new one, or none, uploads it again).
     bool edge_fog_ = true;
     std::shared_ptr<const render::HorizonBuild> zone_fog_build_;
+    std::unique_ptr<render::HorizonSkyline> exit_skyline_;
     render::ZoneFogField zone_fog_field_; // the uploaded field, for the camera's distance past the zone
     // How far the replacement models' (a texture pack's generated trees') levels of detail reach, in percent of their
     // own distances (render::ZoneRenderer::set_lod_scale); display.tree_detail, 50 to 200.
@@ -2571,6 +2580,7 @@ private:
     render::HazeBlend haze_blend_;                          // the modern haze, eased between places (zone-in resets)
     render::AmbientProbe ambient_probe_;                    // the zone's baked light round a point (characters, doors)
     render::ProbeBlend probe_blend_;
+    render::WorldDetail world_detail_;
     std::unique_ptr<render::WeatherRenderer> weather_renderer_;
     std::minstd_rand weather_random_{0x5eed};               // the lightning's timing and thunder, the drops' rand()
     bool precipitation_loaded_ = false;                     // Resources/Precipitation/default.ini read (load_precipitation)
