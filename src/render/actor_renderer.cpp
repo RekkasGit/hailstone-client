@@ -692,10 +692,17 @@ ActorRenderer::MeshPlan ActorRenderer::plan_mesh(const assets::CharacterMesh& mo
         const bool lava = actor_lava_surface(m.eqg_shader);
         const bool lava2 = m.eqg_shader == assets::EqgShader::Lava2;
         const bool banner = m.banner_base_tint != 0;
+        auto kind = ActorMaterial::Plain;
+        if (st.lit && m.blend == assets::BlendMode::Opaque && !banner && !lava &&
+            m.eqg_shader != assets::EqgShader::WaterFall) {
+            kind = actor_material(m.frames.front());
+            if (kind == ActorMaterial::Plain) kind = actor_material(m.name);
+        }
         part.native_surface = has_actor_surface(m.effect) || m.eqg_shader == assets::EqgShader::WaterFall || lava ||
                               banner || m.animation || m.additive_by_alpha;
-        if (part.native_surface) {
+        if (part.native_surface || kind != ActorMaterial::Plain) {
             part.surface = actor_surface(m.effect, 0, 0);
+            part.surface.slots.z |= static_cast<unsigned>(kind) << 11;
             if (m.animation) {
                 part.surface.slots.z |= kActorSurfaceAnimated;
                 part.animation = m.animation;
@@ -1838,7 +1845,10 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
         Prepared& prepared = prepared_[i];
         if (!prepared.gpu) continue;
         const bool any_surface = std::any_of(prepared.gpu->parts.begin(), prepared.gpu->parts.end(),
-                                             [](const Part& part) { return part.native_surface; });
+                                             [this](const Part& part) {
+                                                 return part.native_surface ||
+                                                        (lighting_.detail.y > 0.5f && (part.surface.slots.z >> 11) != 0);
+                                             });
         if (!any_surface) continue;
         // A spawn whose clip changes its parts' look (an M2 creature dying, say), or the clip it blends out of did,
         // has a table of its own; the rest of a mesh's spawns share one.

@@ -1675,7 +1675,7 @@ TEST_CASE("UI packs: Options changes the Find trail style, Tab targeting and res
             std::vector<std::pair<std::string, std::string>> actions;
             s.host.submit_chat = [&](const std::string& line) { actions.emplace_back(plugin::caller_name(), line); };
             std::map<std::string_view, int> settings{
-                {"find_trail_style", 0}, {"show_invis_undead", 0},
+                {"find_trail_style", 0}, {"show_invis_undead", 0}, {"ray_light", 0},
                 {"tab_target_through_walls", 0}, {"tab_target_offscreen", 0}};
             const bool modern = std::string_view(pack) == "modern";
             bool read_moved_name_setting = false;
@@ -1762,6 +1762,7 @@ TEST_CASE("UI packs: Options changes the Find trail style, Tab targeting and res
                     local value, changed = checkbox(label, ...)
                     if label == "##show_invis_undead" then record("Bracket Invis vs. Undead")
                     elseif label == "##tab_target_through_walls" then record("Target through walls and doors")
+                    elseif label == "##ray_light" then record("Ray lighting")
                     elseif label == "##tab_target_offscreen" then record("Target off-screen") end
                     return value, changed
                 end
@@ -1774,7 +1775,8 @@ TEST_CASE("UI packs: Options changes the Find trail style, Tab targeting and res
                         tags[#tags + 1] = y + h / 2
                     end
                     local key = notices[label] or buttons[label]
-                    if key or label == "Interface" or label == "Find trail" or label == "Bracket Invis vs. Undead"
+                    if label == "Ray-traced indirect lighting (restart)" then key = "Ray lighting" end
+                    if key or label == "Display" or label == "Interface" or label == "Find trail" or label == "Bracket Invis vs. Undead"
                         or label == "UI Refresh Rate"
                         or label == "Target through walls and doors" or label == "Target off-screen" then
                         local x, y = ...
@@ -1943,6 +1945,16 @@ TEST_CASE("UI packs: Options changes the Find trail style, Tab targeting and res
                 click(point("UI Refresh Rate"));
                 CHECK(settings.at("ui_refresh_fps") == 0);
             }
+            if (modern) {
+                REQUIRE(luaL_dostring(L, "optionSearch = 'ray-traced'") == LUA_OK);
+                s.frames(3);
+            } else {
+                click(point("Display"));
+            }
+            click(point("Ray lighting"));
+            CHECK(settings.at("ray_light") == 1);
+            click(point("Ray lighting"));
+            CHECK(changes["ray_light"] == std::vector<int>{1, 0});
             CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
         }
     }

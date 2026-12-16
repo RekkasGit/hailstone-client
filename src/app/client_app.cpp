@@ -972,6 +972,18 @@ int ClientApp::run() {
                     render::set_screen(lighting, camera_.ao_view(width, height, lit.far_plane).near_plane, lit.far_plane,
                                        f->extent.width, f->extent.height, t);
                     render::set_weather(lighting, weather_look_);
+                    const auto& quality = vk_.scene_options().quality;
+                    world_detail_.update(lighting, ambient_probe_, camera_.position, quality, outdoor, dt);
+                    if (quality.world_fx && in_game) {
+                        world_detail_.track(0, feet_, 6.0f);
+                        for (const auto& [id, s] : conn_->world().spawns) {
+                            const auto p = s.display_valid ? s.display_position : s.position;
+                            if (id == conn_->world().player_id || s.is_corpse || id == conn_->standing_on() ||
+                                glm::distance(p, camera_.position) > 65.0f) continue;
+                            world_detail_.track(id, p - glm::vec3(0, 0, s.heights.avatar_height), s.size);
+                        }
+                        world_detail_.write_marks(lighting);
+                    }
                     // A zone floating in the sky keeps its painted sky below the horizon (render::horizon_open_below).
                     if (!(zone_ && render::horizon_open_below(zone_->name)))
                         horizon_haze = glm::vec4(glm::vec3(lighting.haze_color), 1.0f);
@@ -1011,6 +1023,7 @@ int ClientApp::run() {
                 lap.mark("plan point shadows");
                 settle_frame_.shadow_builds = point_builds.size();
                 if (zone_renderer_) {
+                    zone_renderer_->update_ray_light(*f, lighting);
                     zone_renderer_->set_lighting(lighting);
                     zone_renderer_->share_light_grid(*f);
                     zone_renderer_->set_depth_prepass(vk_.scene_options().depth_prepass);
@@ -1197,7 +1210,8 @@ int ClientApp::run() {
             // The colour grade: the time of day, the weather and the zone's fog hue (render/atmosphere.h).
             render::Daylight day = render::daylight(sky_hour, outdoor, moon_phase_, blood_moon_);
             const auto g = render::color_grade(day, outdoor, render::linear_color(view_.fog_color), weather_look_.storm);
-            vk_.set_color_grade(glm::vec4(g.tint, g.saturation));
+            vk_.set_color_grade(world_detail_.grade(glm::vec4(g.tint, g.saturation),
+                                                     render::linear_color(view_.fog_color)));
         }
         // God rays from the sun, in the open under a sky (not under water or a storm's cover).
         if (scene && modern && outdoor && (!fog_frame || fog_frame->sky)) {
@@ -1829,6 +1843,19 @@ void ClientApp::update_scene_particles(float dt, bool in_game, bool pre_game, co
         const double bolt_now = bolt_clock();
         if (spell_bolts_ && lighting_mode_ == render::LightingMode::Modern)
             spell_bolts_->take_cues(*conn_, cues, bolt_now);
+        if (vk_.scene_options().quality.world_fx && lighting_mode_ == render::LightingMode::Modern) {
+            const auto& world = conn_->world();
+            for (const auto& cue : cues) {
+                if (cue.stage != 2 || !cue.target) continue;
+                const auto it = world.spawns.find(cue.target);
+                if (it == world.spawns.end()) continue;
+                const auto& actor = it->second;
+                auto point = actor.display_valid ? actor.display_position : actor.position;
+                point.z -= actor.heights.avatar_height;
+                if (glm::distance(point, camera_.position) < 65.0f)
+                    world_detail_.impact(point, actor.size * 0.25f, static_cast<float>(cue.delay));
+            }
+        }
         spell_particles_->set_guide_line(guide_.line());
         spell_particles_->set_paths_visible(ui_.visible());
         spell_particles_->set_find_trail_style(find_trail_style_);

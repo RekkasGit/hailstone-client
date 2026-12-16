@@ -194,6 +194,8 @@ add_library(hailstone_engine STATIC
   src/render/horizon.cpp
   src/render/tree_impostor.cpp
   src/render/ambient_probe.cpp
+  src/render/ray_scene.cpp
+  src/render/ray_lighting.cpp
   src/render/shadows.cpp
   src/render/light_grid.cpp
   src/render/cover_map.cpp
@@ -1031,6 +1033,7 @@ hailstone_add_shaders(hailstone_shaders
   shaders/fg_scatter.comp
   shaders/fg_fill.comp
   shaders/zone_visibility.comp
+  shaders/ray_lighting.comp
   shaders/cloud_noise.comp
   shaders/clouds.comp
   shaders/fg_synth.frag
@@ -1155,7 +1158,8 @@ elseif(UNIX)
   set_target_properties(hailstone PROPERTIES INSTALL_RPATH "$ORIGIN")
 endif()
 install(TARGETS hailstone RUNTIME DESTINATION .)
-install(DIRECTORY ${HAILSTONE_SHADER_OUT}/ DESTINATION shaders FILES_MATCHING PATTERN "*.spv")
+install(DIRECTORY ${HAILSTONE_SHADER_OUT}/ DESTINATION shaders FILES_MATCHING PATTERN "*.spv"
+        PATTERN "tsnc_probe.comp.spv" EXCLUDE PATTERN "visibility_probe.comp.spv" EXCLUDE)
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/ui/ DESTINATION ui)
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/icons/ DESTINATION icons)
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/pictures/ DESTINATION pictures)
@@ -1285,6 +1289,11 @@ if(HAILSTONE_BUILD_TESTS)
   target_compile_options(hailstone_shared_cache_probe PRIVATE ${HAILSTONE_WARNINGS})
   target_link_libraries(hailstone_shared_cache_probe PRIVATE hailstone_engine)
   list(APPEND HAILSTONE_TOOLS hailstone_shared_cache_probe)
+  # Keep experimental compute pipelines out of runtime targets.
+  set_property(SOURCE tests/visibility_probe_test.cpp APPEND PROPERTY INCLUDE_DIRECTORIES
+               "$<TARGET_PROPERTY:meshoptimizer,INTERFACE_INCLUDE_DIRECTORIES>")
+  hailstone_add_shaders(hailstone_probe_shaders shaders/tsnc_probe.comp shaders/visibility_probe.comp)
+  set_property(SOURCE src/render/vk_context.cpp APPEND PROPERTY COMPILE_DEFINITIONS HAILSTONE_RENDER_PROBES)
   add_executable(hailstone_tests ${HAILSTONE_WIN_MANIFEST}
     tests/gpu_share_capabilities_test.cpp
     tests/gpu_probe_scene_test.cpp
@@ -1302,6 +1311,11 @@ if(HAILSTONE_BUILD_TESTS)
     tests/item_metadata_loot_test.cpp
     tests/world_geometry_host_test.cpp
     tests/world_geometry_render_test.cpp
+    src/assets/tsnc_probe.cpp
+    src/render/tsnc_probe.cpp
+    tests/tsnc_probe_test.cpp
+    src/render/visibility_probe.cpp
+    tests/visibility_probe_test.cpp
     tests/vulkan_render_test.cpp
     tests/vulkan_swapchain_test.cpp
     tests/vulkan_failure_test.cpp
@@ -1875,6 +1889,7 @@ if(HAILSTONE_BUILD_TESTS)
   add_dependencies(hailstone_tests hailstone_shared_cache_probe)
   target_compile_definitions(hailstone_tests PRIVATE HAILSTONE_SHARED_CACHE_PROBE="$<TARGET_FILE:hailstone_shared_cache_probe>")
   target_compile_options(hailstone_tests PRIVATE ${HAILSTONE_WARNINGS})
+  add_dependencies(hailstone_tests hailstone_probe_shaders)
   target_link_libraries(hailstone_tests PRIVATE hailstone_engine hailstone_gpu_lab hailstone_texpack doctest::doctest)
   # The server extension test plugin (tests/plugins/ExtendTest.c), the same as an ABI 1 plugin, and the same with its
   # hook table under the export name after 0.6.

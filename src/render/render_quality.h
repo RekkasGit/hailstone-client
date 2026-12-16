@@ -14,11 +14,12 @@ struct RenderQuality {
     CullMode culling = CullMode::Cpu;
     bool streaming = false, animation_lod = false;
     bool horizons = false, indirect = false, reflections = false, atmosphere = false, materials = false;
+    bool world_light = false, world_fx = false;
 };
 
-inline constexpr std::array<std::string_view, 9> quality_keys{
+inline constexpr std::array<std::string_view, 11> quality_keys{
     "render_preset", "gpu_culling", "actor_stream", "animation_lod", "horizon_ao", "indirect_light",
-    "planar_water", "light_shafts", "surface_detail"};
+    "planar_water", "light_shafts", "surface_detail", "world_light", "world_fx"};
 
 inline int quality_limit(std::string_view key) {
     if (key == quality_keys[0] || key == quality_keys[1]) return 3;
@@ -26,7 +27,7 @@ inline int quality_limit(std::string_view key) {
 }
 
 // Presets: original, economy, balanced, cinematic. Individual choices override the preset.
-inline RenderQuality render_quality(std::array<int, 9> choices) {
+inline RenderQuality render_quality(std::array<int, quality_keys.size()> choices) {
     const int preset = choices[0];
     const bool economy = preset == 1, balanced = preset == 2, cinematic = preset == 3;
     auto on = [&](unsigned i, bool fallback) {
@@ -35,7 +36,8 @@ inline RenderQuality render_quality(std::array<int, 9> choices) {
     const auto mode = choices[1] == 0 ? (economy || balanced ? CullMode::Adaptive : CullMode::Cpu)
                                       : static_cast<CullMode>(std::clamp(choices[1] - 1, 0, 2));
     return {mode, on(2, preset != 0), on(3, economy || balanced), on(4, balanced || cinematic),
-            on(5, cinematic), on(6, cinematic), on(7, cinematic), on(8, balanced || cinematic)};
+            on(5, cinematic), on(6, cinematic), on(7, cinematic), on(8, balanced || cinematic),
+            on(9, cinematic), on(10, cinematic)};
 }
 
 inline RenderQuality quality_from_environment(RenderQuality q = {}) {
@@ -47,6 +49,8 @@ inline RenderQuality quality_from_environment(RenderQuality q = {}) {
     if (const char* value = core::env("ANIMATION_LOD")) q.animation_lod = std::string_view(value) == "1";
     if (const char* value = core::env("LIGHTING_PLUS"))
         q.horizons = q.indirect = q.reflections = q.atmosphere = q.materials = std::string_view(value) == "1";
+    if (const char* value = core::env("WORLD_LIGHT")) q.world_light = std::string_view(value) == "1";
+    if (const char* value = core::env("WORLD_FX")) q.world_fx = std::string_view(value) == "1";
     return q;
 }
 
