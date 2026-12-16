@@ -3016,6 +3016,7 @@ TEST_CASE("Unit Frame Manager: Extended Targets preserves server slots, genuine 
         game::Accessibility options;
         options.con_labels = true;
         game::set_accessibility(options);
+        net::GameConnectionTestAccess::status(r.t.conn).level = 60;
         r.t.conn.world_for_test().spawns.at(101).level = 100;
         CHECK(r.run("return hs.ChildTooltip('ExtendedTargetWnd','ETW_Gauge0')") == "Red");
         CHECK(r.run("return hs.ChildTooltip('ExtendedTargetWnd','ETW_Gauge1')") == "");
