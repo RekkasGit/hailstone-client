@@ -2624,14 +2624,19 @@ void chat_line_with_links(const std::string& text, ChatView& view) {
     for (auto& seg : game::split_links(text)) {
         if (!first) ImGui::SameLine(0.0f, 0.0f);
         first = false;
+        if (seg.achievement) {
+            ImGui::TextColored(rgb_color(view.link_colors.achievement), "%s", seg.text.c_str());
+            continue;
+        }
         if (!seg.link) {
             ImGui::TextUnformatted(seg.text.c_str());
             continue;
         }
-        ImGui::TextColored(ImVec4(0.45f, 0.75f, 1.0f, 1.0f), "%s", seg.text.c_str());
+        const auto color = rgb_color(view.link_colors.item);
+        ImGui::TextColored(color, "%s", seg.text.c_str());
         if (ImGui::IsItemHovered()) {
             ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-            ImGui::GetWindowDrawList()->AddLineH(a.x, b.x, b.y, IM_COL32(115, 190, 255, 255));
+            ImGui::GetWindowDrawList()->AddLineH(a.x, b.x, b.y, ImGui::GetColorU32(color));
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         }
         if (ImGui::IsItemClicked()) view.clicked_link = seg.link;

@@ -3012,6 +3012,95 @@ TEST_CASE("UI packs (gamepad): Looking for Guild ignores a test page it does not
     }
 }
 
+TEST_CASE("UI packs: Backspace and Delete remove whole chat links and preserve the remaining tags") {
+    const std::string first = "\x12" "0" + std::string(55, '1') + "Ring\x12";
+    const std::string second = "\x12" "0" + std::string(55, '2') + "Ring\x12";
+    const std::string label = "H\xc3\xa9ro's reward";
+    const std::string achievement = "\x12" "3Peer^900^1^0^0^4^4^'" + label + "\x12";
+    const std::string prefix = "/gsay Ring \xc3\xa9 ";
+    for (const auto* pack : {"modern", "gamepad"}) {
+        INFO(pack);
+        test::ScratchDir scratch("chat_link_edit");
+        const auto dir = scratch.path();
+        fs::create_directories(dir / "game");
+        fs::copy(fs::path(__FILE__).parent_path().parent_path() / "ui" / pack, dir / pack, fs::copy_options::recursive);
+        std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ctx(ImGui::CreateContext(), ImGui::DestroyContext);
+        ImGuiIO& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        std::string sent;
+        Session s(dir, pack);
+        s.lua.set_entry_scripts({"chat.lua"});
+        s.host.submit_chat = [&](const std::string& text) { sent = text; };
+        s.frames(3);
+        auto press = [&](ImGuiKey key) {
+            io.AddKeyEvent(key, true);
+            s.frames(1);
+            io.AddKeyEvent(key, false);
+            s.frames(1);
+        };
+
+        // The same label as ordinary text and two adjacent items with different tags. Add an achievement
+        // while the input is focused, then remove it and only the first of the identical items.
+        app::put_chat_input(prefix + first + second);
+        s.frames(5);
+        app::request_chat_link_all({achievement});
+        s.frames(5);
+        auto* state = ImGui::GetInputTextState(ctx->ActiveId);
+        REQUIRE(state);
+        REQUIRE(std::string(state->GetText()) == prefix + "RingRing" + label);
+        press(ImGuiKey_Backspace);
+        CHECK(std::string(state->GetText()) == prefix + "RingRing");
+        const int start = static_cast<int>(prefix.size());
+        state->SetSelection(start, start);
+        io.AddInputCharactersUTF8("Ring"); // another identical plain word, shifting both links
+        s.frames(1);
+        press(ImGuiKey_Delete);
+        CHECK(std::string(state->GetText()) == prefix + "RingRing");
+        CHECK(state->GetCursorPos() == start + 4);
+        press(ImGuiKey_Enter);
+        CHECK(sent == prefix + "Ring" + second);
+
+        // An ordinary character after the item takes its own keypress. Retyping the deleted name is plain.
+        app::put_chat_input(prefix + first + "!");
+        s.frames(5);
+        press(ImGuiKey_Backspace);
+        CHECK(std::string(state->GetText()) == prefix + "Ring");
+        press(ImGuiKey_Backspace);
+        CHECK(std::string(state->GetText()) == prefix);
+        io.AddInputCharactersUTF8("Ring");
+        s.frames(1);
+        press(ImGuiKey_Enter);
+        CHECK(sent == prefix + "Ring");
+
+        // A caret inside a multibyte label still removes the whole link, leaving its neighbors intact.
+        app::put_chat_input(prefix + first + achievement + "!");
+        s.frames(5);
+        state->SetSelection(start + 7, start + 7);
+        press(ImGuiKey_Backspace);
+        press(ImGuiKey_Enter);
+        CHECK(sent == prefix + first + "!");
+
+        // Word Backspace across a space must not leave half a multiword label.
+        app::put_chat_input(prefix + achievement + " ");
+        s.frames(5);
+        io.AddKeyEvent(io.ConfigMacOSXBehaviors ? ImGuiMod_Alt : ImGuiMod_Ctrl, true);
+        press(ImGuiKey_Backspace);
+        io.AddKeyEvent(io.ConfigMacOSXBehaviors ? ImGuiMod_Alt : ImGuiMod_Ctrl, false);
+        s.frames(1);
+        CHECK(std::string(state->GetText()) == prefix);
+
+        // Expand both ends of a partial selection, leaving the text and link after it intact.
+        app::put_chat_input(prefix + first + " or " + achievement + " and " + second);
+        s.frames(5);
+        state->SetSelection(start + 1, start + 9);
+        press(ImGuiKey_Backspace);
+        press(ImGuiKey_Enter);
+        CHECK(sent == prefix + " and " + second);
+        CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+    }
+}
+
 // The gamepad pack's chat keyboard stops at the input box's length (2047 bytes): a key pressed on a full line adds
 // nothing, so the line the box shows is the line that is sent.
 TEST_CASE("UI packs (gamepad): the chat's on-screen keys stop at the input's length") {
@@ -3061,6 +3150,17 @@ GPSTATE.chatText = string.rep("a", 2046)
         run("forced['##k2_1'] = true"); // (q)
         s.frames(2);
         CHECK(run("return tostring(#chatInput)") == "2047");
+        run(R"lua(
+local item = "\18" .. "0" .. string.rep("1", 55) .. "Ring\18"
+local achievement = "\18" .. "3Peer^900^1^0^0^4^4^'A reward\18"
+GPSTATE.chatText = "Ring " .. item .. achievement .. "!"
+)lua");
+        s.frames(2);
+        for (const auto* expected : {"Ring RingA reward", "Ring Ring", "Ring "}) {
+            run("forced['##back'] = true");
+            s.frames(2);
+            CHECK(run("return chatInput") == expected);
+        }
         CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
     }
     ImGui::DestroyContext(ctx);

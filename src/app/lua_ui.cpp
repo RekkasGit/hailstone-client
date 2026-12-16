@@ -4176,7 +4176,7 @@ std::optional<ui::lua::paint::Classes> hs_read_classes(std::string_view binding)
                                                       "ChatInfo",        "ChatFontFace",   "ChatFilters",
                                                       "ChatFilterGroups", "ChatTextFilters", "ChatDefaultChannels",
                                                       "ChatTellWindows", "ChatHitModes",    "ChatPage",
-                                                      "ChatTakeFocus"};
+                                                      "ChatTakeFocus",   "ChatLinkColors"};
     for (std::string_view name : kChatReads)
         if (binding == name) return static_cast<Classes>(kGame | kAreaChat);
     if (binding == "ChatManagerState" || binding == "ChatManagerFilters")

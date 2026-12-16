@@ -195,7 +195,7 @@ TEST_CASE("UI interfaces: installed records and actual loading status are indepe
 
 TEST_CASE("UI contract: discovery reports client structure independently of game and permission state") {
     ContractUi ui;
-    CHECK(ui.run("return hs.UI.version.major .. '.' .. hs.UI.version.minor") == "1.28");
+    CHECK(ui.run("return hs.UI.version.major .. '.' .. hs.UI.version.minor") == "1.29");
     CHECK(ui.run("return hs.UI.session.InGame()") == "false");
     CHECK(ui.run("return hs.UI.Supports('session', 'InGame') and hs.UI.Supports('chat')") == "true");
     CHECK(ui.run("return hs.UI.Supports('missing') or hs.UI.Supports('chat', 'Missing')") == "false");
@@ -203,6 +203,7 @@ TEST_CASE("UI contract: discovery reports client structure independently of game
     CHECK(ui.run("return hs.UI.Describe('missing')") == "nil");
     CHECK(ui.run("return hs.UI.Describe('chat', 'missing')") == "nil");
     CHECK(ui.run("return hs.UI.Describe('chat', 'Windows').binding") == "ChatWindows");
+    CHECK(ui.run("return string.format('%06x/%06x', hs.UI.chat.LinkColors())") == "ff00ff/ff7f00");
     CHECK(ui.run("return hs.UI.Supports('interfaces', 'LoadBase')") == "true");
     CHECK(ui.run("return hs.UI.Supports('interfaces', 'LoadData')") == "true");
     CHECK(ui.run("return hs.UI.interfaces.LoadBase('lib/theme.lua')").find("requires the client UI state") != std::string::npos);

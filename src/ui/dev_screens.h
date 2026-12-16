@@ -749,8 +749,14 @@ private:
     Log::iterator next_; // first pending line, valid while pending_ > 0
 };
 
+struct ChatLinkColors {
+    std::uint32_t item = 0xff00ff;
+    std::uint32_t achievement = 0xff7f00;
+};
+
 struct ChatView {
     ChatLines lines;
+    ChatLinkColors link_colors;
     // Bound both the routed history (32 tabs of 1000 lines) and the batch waiting for the next UI refresh.
     std::size_t max_lines = 32000;
     std::string input;

@@ -92,6 +92,11 @@ omit the sixth argument receive the individual messages as ordinary lines.
 Pass a seventh argument of `true` to `Text` to apply the selected tab's optional player, channel, mention, and
 timestamp styling. Its version accounts for the styling, so an existing incremental cache refreshes when necessary.
 
+UI API 1.29 adds `item, achievement = hs.UI.chat.LinkColors()` (flat `hs.ChatLinkColors`). Both results are
+`0xRRGGBB` values for the current chat palette. With no game folder loaded they default to `0xff00ff` and
+`0xff7f00`. Say links use the item color. `Text` supplies these colors in the `Color="#rrggbb"` attribute of
+item and validated achievement links. A change invalidates the cached text. The link message and data stay the same.
+
 The Chat Window Manager has a separate settings model that reads any open tab without selecting or acknowledging it.
 `ManagerState(revision[, into])` returns the current revision and, when that revision differs, a snapshot with
 `windows`, `tabs`, `categories`, `channels`, `languages`, `fontSizes`, `faces`, `tells`, `fullMenus`, `melee`, `spells`,

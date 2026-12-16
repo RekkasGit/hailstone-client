@@ -6,6 +6,7 @@
 - Crowds of characters take less GPU time: the nearest are drawn first, so those behind them are not shaded where they are hidden. The picture is the same.
 - Character shadows take less CPU time: most of a character casts its shadow in one draw instead of one per part. The shadows are the same.
 - Each character draw sends less data to the graphics card, so crowds take less CPU time. The picture is the same.
+- You can change **Item Links** and **Achievement Links** separately in Modern’s **Options → Chat & Social → Colors** or Gamepad’s **Options → Chat Colors**. The colors apply while typing and in chat history. Backspace or Delete removes a whole link in one press.
 - Horizon Hills now adds winding streams and cascades, snowy slopes, farms, turning windmills, watchtowers and ships where the terrain allows. Look up for birds, passing cloud shadows and lightning in distant storms.
 - In modern lighting, Horizon Hills adds two layers of distant mountains under open skies. Some zone exits now look toward snowy peaks or city silhouettes with lights at night.
 - Cinematic grass now grows in uneven tufts, with warmer light through the tips. Ground textures blend more naturally and labelled clothing, skin, fur and metal respond differently to sunlight. These effects follow **Mist and world interactions** in modern lighting.
