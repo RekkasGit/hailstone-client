@@ -3090,6 +3090,17 @@ TEST_CASE("UI packs: Backspace and Delete remove whole chat links and preserve t
         s.frames(1);
         CHECK(std::string(state->GetText()) == prefix);
 
+        // Word Delete at the start of a multiword link must preserve the next link's tag.
+        app::put_chat_input(prefix + achievement + " and " + second);
+        s.frames(5);
+        state->SetSelection(start, start);
+        io.AddKeyEvent(io.ConfigMacOSXBehaviors ? ImGuiMod_Alt : ImGuiMod_Ctrl, true);
+        press(ImGuiKey_Delete);
+        io.AddKeyEvent(io.ConfigMacOSXBehaviors ? ImGuiMod_Alt : ImGuiMod_Ctrl, false);
+        s.frames(1);
+        press(ImGuiKey_Enter);
+        CHECK(sent == prefix + " and " + second);
+
         // Expand both ends of a partial selection, leaving the text and link after it intact.
         app::put_chat_input(prefix + first + " or " + achievement + " and " + second);
         s.frames(5);
