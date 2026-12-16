@@ -30,11 +30,18 @@ const uint kDither = 4u;
 const uint kAo = 8u;
 const uint kBlur = 16u;
 const uint kAoTerm = 32u; // the viewer's --ao-term: the filtered AO term alone
+const uint kAoHalf = 64u; // the AO image is half size (display.ao_half)
 
 #include "ao_blur.glsl"
 #include "classic_light.glsl"
 
 float view_depth(float d) { return ao_view_depth(d, pc.depth.xy); }
+
+// The filtered AO at pixel p, whose depth `d` is a surface's (above 0), from whichever AO image this frame drew.
+float filtered_ao(ivec2 p, float d) {
+    if ((pc.flags & kAoHalf) != 0u) return blurred_ao_half(ao_map, p, view_depth(d), pc.depth.xy);
+    return blurred_ao(ao_map, p, pc.depth.xy);
+}
 
 // The depth texel under view texel `p`. Under the temporal upscaler this pass runs at the view's size while the
 // depth stays at the scene's; otherwise the two are the same.
@@ -138,8 +145,11 @@ void main() {
     if ((pc.flags & kAoTerm) != 0u) {
         // White where nothing is occluded and over the sky; stored as the term itself, whatever the swapchain's
         // format: no exposure, tonemap, grade, dither, bloom, blur or shafts.
-        float term = (pc.flags & kAo) != 0u && texelFetch(depth_map, p, 0).r > 0.0
-                         ? blurred_ao(ao_map, p, pc.depth.xy) : 1.0;
+        float term = 1.0;
+        if ((pc.flags & kAo) != 0u) {
+            float d = texelFetch(depth_map, p, 0).r;
+            if (d > 0.0) term = filtered_ao(p, d);
+        }
         vec3 t = vec3(term);
         o_color = vec4((pc.flags & kEncodeOutput) == 0u ? srgb_to_linear(t) : t, 1.0);
         return;
@@ -163,8 +173,10 @@ void main() {
         }
     }
     // (Under the temporal upscaler temporal_prep.frag applied it, at the scene's size, and kAo is not set.)
-    if ((pc.flags & kAo) != 0u && texelFetch(depth_map, p, 0).r > 0.0)
-        c *= mix(1.0, blurred_ao(ao_map, p, pc.depth.xy), pc.depth.z);
+    if ((pc.flags & kAo) != 0u) {
+        float d = texelFetch(depth_map, p, 0).r;
+        if (d > 0.0) c *= mix(1.0, filtered_ao(p, d), pc.depth.z);
+    }
     if (pc.grade.w > 0.0) {
         vec2 uv = (vec2(p) + 0.5) / vec2(textureSize(scene, 0));
         c = mix(c, texture(bloom_map, uv).rgb / 6.0, pc.grade.w);

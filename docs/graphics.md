@@ -145,7 +145,8 @@ Physical collision and camera sweeps still use the full set.
    (`separateDepthStencilLayouts` is required; "Forcing the GPU fallbacks" below). `begin_frame` is the two together, for callers without shadows.
 2. `begin_overlay` resolves the scene (colour, and depth's sample 0), then draws:
    - the ambient occlusion (`shaders/ao.frag`, R32_UINT: the term and its depth, `shaders/ao_pack.glsl`) when the
-     frame gave `set_ao_view`, after its depth mips (`shaders/ao_depth_mips.frag`, R16F);
+     frame gave `set_ao_view`, after its depth mips (`shaders/ao_depth_mips.frag`, R16F); at half the scene's size
+     with `display.ao_half` ("Modern lighting: ambient occlusion", Half size);
    - the bloom (`draw_bloom`): six half-size RGBA16F levels, 13-tap `shaders/bloom_down.frag` down (Karis-weighted on
      the first), `shaders/bloom_up.frag`'s 3 x 3 tent back up;
    - `shaders/post.frag` over the swapchain image: AO, bloom (at `display.bloom` x 8 %), exposure, tonemap, sRGB
@@ -2236,6 +2237,31 @@ fetch misses the texture cache, so a far sample reads a smaller copy of the dept
 - An install without `ao_depth_mips.frag.spv` logs one warning and reads every sample from the full-size depth.
 - Where the AO is off or the lighting is classic the image is a 1 x 1 placeholder.
 
+**Half size** (`display.ao_half`, off by default; `shaders/ao_half.glsl`, tested in `tests/ao_half_test.cpp`): the
+AO image is `(w + 1) / 2` by `(h + 1) / 2`, a texel per 2 x 2 block of scene pixels.
+
+- Texel `t` stands for scene pixel `2t`, the top-left pixel of its block, which is always inside the scene.
+  `ao.frag` works out that pixel's AO as at full size: the full-size depth, its normal, the mips, the pixel cap in
+  scene pixels. Its packed depth is that pixel's.
+- The spiral is turned by the texel's cell of the 4 x 4 pattern, `(t.x & 3) + (t.y & 3) * 4`, so every 4 x 4 block
+  of texels holds all 16 turns once. The reference (`--ao-reference`) works at half size too.
+- The filter (`blurred_ao_half` in `shaders/ao_blur.glsl`, for `post.frag` and `temporal_prep.frag`) reads for
+  scene pixel `p` the 4 x 4 texels from `((p + 1) >> 1) - 2` on each axis: the texels around it, at -4, -2, 0, +2
+  pixels from an even coordinate and -3, -1, +1, +3 from an odd one. It reads them with four gathers, clamp-to-edge,
+  as the full-size filter does.
+- Each texel counts by how alike its depth is to the pixel's own view depth, from the full-size depth (the same
+  falloff as the full-size filter), and by nothing else: a box. The 16 turns cancel only when they count alike, so
+  there are no bilinear weights.
+- "No occlusion" (a term of 1) takes part with a small fixed weight, 1e-4. A pixel none of the 16 texels is near,
+  such as a thin near thing in front of a far wall whose own pixels were not among the texels, then takes no
+  occlusion rather than the wall's. Next to a texel at the pixel's depth the weight is too small to see: at most
+  0.026 of an 8-bit step with one such texel, under 0.002 with sixteen. Without any surface texel the term is 1,
+  never a division by zero.
+- What gets softer: the average spans 8 x 8 scene pixels instead of 4 x 4, so contact shadows lose some of their
+  finest detail and spread a little further at edges.
+- With the option off, the AO pass and its filter are the full-size ones, pixel for pixel. Switching it makes the
+  scene targets again.
+
 **The zone viewer's AO test switches** (`render::AoTestOptions`; not display settings, the client never sets them):
 
 - `--ao-mip-bias N`: the bias above (default 7). 16 or more: no mips, every sample at full size, the AO as it was
@@ -2245,7 +2271,8 @@ fetch misses the texture cache, so a far sample reads a smaller copy of the dept
 - `--ao-reference`: every pixel takes all 16 turns of the 4 x 4 pattern (16 x 12 samples) from the full-size depth
   and averages their visibility: the converged kernel the pattern and its filter approximate. Slow; for comparisons.
   The post pass's 4 x 4 filter still runs over it.
-- `--ao-term`: the picture is the filtered AO term alone (`blurred_ao`, before the strength), white where nothing
+- `--ao-term`: the picture is the filtered AO term alone (`blurred_ao`, or `blurred_ao_half` at half size, before
+  the strength), white where nothing
   occludes and over the sky, with no exposure, tonemap, grade, dither, bloom, distance blur or shafts; written so
   that an 8-bit screenshot holds round(255 x term) on a UNORM or an SRGB swapchain. Without a temporal upscaler
   only: under one it logs a warning and shows the normal picture.

@@ -4,6 +4,7 @@
 #include "ao_kernel.glsl"
 #include "ao_depth_mips.glsl"
 #include "ao_pack.glsl"
+#include "ao_half.glsl"
 
 // Screen-space ambient occlusion (render/vk_context.h AoView): view positions rebuilt from depth, the normal from
 // the nearer neighbour on each axis, and bounded angular occlusion over a spiral of samples within `radius`.
@@ -11,6 +12,8 @@
 // A sample far from its pixel reads the depth mips (shaders/ao_depth_mips.glsl); the pixel and its neighbours for
 // the normal always read the full-size depth.
 // Each texel holds the term with the pixel's depth (shaders/ao_pack.glsl), for that average.
+// At half size (display.ao_half; shaders/ao_half.glsl) a texel works out the AO of the scene pixel it stands for, on
+// the full-size depth, its spiral turned by the texel's cell of the pattern.
 
 layout(set = 0, binding = 0) uniform sampler2D depth_map;
 layout(set = 0, binding = 1) uniform sampler2D mip_map; // shaders/ao_depth_mips.frag: view depth, 0 the sky
@@ -19,7 +22,7 @@ layout(push_constant) uniform Push {
     vec4 projection; // tan_half_x, tan_half_y, depth terms (view depth = w / (d + z))
     vec4 params;     // radius (world units), intensity, max radius in pixels, frame
     vec4 options;    // x: the mips' bias (kAoMipBiasOff or more: none); y: 1 for the reference (every turn);
-                     // z: the highest mip level a sample reads (0 none)
+                     // z: the highest mip level a sample reads (0 none); w: 1 at half size (ao_half.glsl)
 } pc;
 
 layout(location = 0) out uint o_ao;
@@ -72,7 +75,10 @@ float spiral(ivec2 p, vec3 P, vec3 n, float r_px, float radius, float bias, floa
 
 void main() {
     g_size = textureSize(depth_map, 0);
-    ivec2 p = ivec2(gl_FragCoord.xy);
+    // The texel drawn; at half size it stands for scene pixel p, which everything below works on.
+    ivec2 texel = ivec2(gl_FragCoord.xy);
+    bool half_size = pc.options.w > 0.0;
+    ivec2 p = half_size ? ao_half_pixel(texel) : texel;
     float depth = texelFetch(depth_map, p, 0).r;
     if (depth <= 0.0) { // the sky (reverse Z: cleared to 0)
         o_ao = ao_pack(1.0, 0.0);
@@ -94,7 +100,9 @@ void main() {
         return;
     }
     const float bayer[16] = float[](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
-    float angle0 = bayer[(p.x & 3) + (p.y & 3) * 4] / 16.0 * kTau;
+    // At half size by the texel's cell, so every 4 x 4 block of texels holds all 16 turns.
+    int cell = half_size ? ao_pattern_cell(texel) : (p.x & 3) + (p.y & 3) * 4;
+    float angle0 = bayer[cell] / 16.0 * kTau;
     // Match the world-space kernel to the pixel-radius cap at close range.
     radius = ao_kernel_radius(radius, r_px, -P.z, pc.projection.y, float(g_size.y));
     float bias = 0.002 * -P.z;

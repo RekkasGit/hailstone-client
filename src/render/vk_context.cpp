@@ -45,6 +45,20 @@ using glm::vec2;
 #include "../../shaders/ao_depth_mips.glsl"
 } // namespace ao_mips
 
+// The half-size AO's layout (shaders/ao_half.glsl, with the packing it includes), compiled here with GLM.
+namespace ao_half_maths {
+using glm::clamp;
+using glm::floatBitsToUint;
+using glm::ivec2;
+using glm::uintBitsToFloat;
+using glm::vec2;
+using std::abs;
+using std::exp;
+using std::floor;
+using uint = glm::uint;
+#include "../../shaders/ao_half.glsl"
+} // namespace ao_half_maths
+
 // Optional per-family timing. The driver's hit bit specifically describes reuse of the application cache.
 template <class Info, class Create>
 static VkResult timed_pipeline(VkDevice device, VkPipelineCache cache, Info info, VkPipeline* out,
@@ -153,7 +167,7 @@ struct UpscalePush {
 struct PrepPush {
     glm::mat4 reproject{1.0f}; // this frame's clip space (unjittered) to the last frame's (render/temporal.h)
     glm::vec4 depth{0.0f};     // view depth terms x, y (as PostPush::depth); z: the AO's strength; w: 1 to apply it
-    glm::vec4 jitter{0.0f};    // xy: this frame's jitter in NDC
+    glm::vec4 jitter{0.0f};    // xy: this frame's jitter in NDC; z: the motion drawn; w: 1 for the half-size AO
 };
 static_assert(sizeof(PrepPush) <= 128);
 
@@ -171,7 +185,7 @@ struct AoPush {
     glm::vec4 projection{0.0f}; // tan_half_x, tan_half_y, depth terms x, y (as PostPush::depth)
     glm::vec4 params{0.0f};     // radius (world units), intensity, max radius in pixels, frame
     glm::vec4 options{0.0f};    // x: the depth mips' bias (kAoMipBiasOff or more: none); y: 1 for the reference;
-                                // z: the highest mip level a sample reads (0 none)
+                                // z: the highest mip level a sample reads (0 none); w: 1 at half size (ao_half_)
 };
 static_assert(sizeof(AoPush) <= 128);
 
@@ -257,6 +271,7 @@ constexpr std::uint32_t kPostDither = 4;
 constexpr std::uint32_t kPostAo = 8;    // apply the AO image
 constexpr std::uint32_t kPostBlur = 16; // the distance blur
 constexpr std::uint32_t kPostAoTerm = 32; // the filtered AO term alone (AoTestOptions::term)
+constexpr std::uint32_t kPostAoHalf = 64; // the AO image is half size: filter it with blurred_ao_half
 
 } // namespace
 
@@ -1264,8 +1279,15 @@ void VkContext::create_scene_targets() {
     water_depth_ = create_target(depth_format_, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                                  VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
     write_water_descriptors();
+    ao_half_ = use.ao_half;
+    const glm::ivec2 half_texels = ao_half_maths::ao_half_size(
+        glm::ivec2(static_cast<int>(scene_extent_.width), static_cast<int>(scene_extent_.height)));
+    ao_extent_ = !use.ao    ? placeholder
+                 : ao_half_ ? VkExtent2D{static_cast<std::uint32_t>(half_texels.x),
+                                         static_cast<std::uint32_t>(half_texels.y)}
+                            : scene_extent_;
     ao_ = create_target(kAoFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_SAMPLE_COUNT_1_BIT,
-                        VK_IMAGE_ASPECT_COLOR_BIT, use.ao ? scene_extent_ : placeholder);
+                        VK_IMAGE_ASPECT_COLOR_BIT, ao_extent_);
     const glm::ivec2 mips = ao_mips::ao_mip_image_size(
         glm::ivec2(static_cast<int>(scene_extent_.width), static_cast<int>(scene_extent_.height)));
     ao_depth_extent_ = use.ao ? VkExtent2D{static_cast<std::uint32_t>(mips.x), static_cast<std::uint32_t>(mips.y)}
@@ -1340,6 +1362,8 @@ void VkContext::destroy_scene_targets() {
     destroy_target(depth_);
     destroy_target(depth_resolved_);
     destroy_target(ao_);
+    ao_extent_ = {1, 1};
+    ao_half_ = false;
     destroy_target(ao_depth_);
     ao_depth_extent_ = {1, 1};
     destroy_target(float_stand_in_);
@@ -2844,18 +2868,20 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         target.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         target.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         VkRenderingInfo r{VK_STRUCTURE_TYPE_RENDERING_INFO};
-        r.renderArea = {{0, 0}, scene_extent_};
+        // The AO image's own size: half the scene's with ao_half_ (a texel per 2 x 2 pixels).
+        r.renderArea = {{0, 0}, ao_extent_};
         r.layerCount = 1;
         r.colorAttachmentCount = 1;
         r.pColorAttachments = &target;
         vkCmdBeginRendering(cmd, &r);
-        VkViewport avp{0.0f, static_cast<float>(scene_extent_.height), static_cast<float>(scene_extent_.width),
-                       -static_cast<float>(scene_extent_.height), 0.0f, 1.0f};
-        VkRect2D ascissor{{0, 0}, scene_extent_};
+        VkViewport avp{0.0f, static_cast<float>(ao_extent_.height), static_cast<float>(ao_extent_.width),
+                       -static_cast<float>(ao_extent_.height), 0.0f, 1.0f};
+        VkRect2D ascissor{{0, 0}, ao_extent_};
         vkCmdSetViewport(cmd, 0, 1, &avp);
         vkCmdSetScissor(cmd, 0, 1, &ascissor);
         AoPush push;
         push.projection = glm::vec4(taken->tan_half_x, taken->tan_half_y, depth_x, depth_y);
+        // In scene pixels at either size: the pass works on the full-size depth.
         push.params = glm::vec4(taken->radius, taken->intensity, 0.1f * static_cast<float>(scene_extent_.height),
                                 static_cast<float>(post_frame_ % 64u));
         // Without the mips drawn every sample reads the full-size depth.
@@ -2863,7 +2889,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         const int levels = ao_test.mip_levels < 0 ? ao_mips::kAoDepthMipLevels
                                                   : std::min(ao_test.mip_levels, ao_mips::kAoDepthMipLevels);
         push.options = glm::vec4(static_cast<float>(mips ? bias : ao_mips::kAoMipBiasOff), ao_test.reference ? 1.0f : 0.0f,
-                                 static_cast<float>(levels), 0.0f);
+                                 static_cast<float>(levels), ao_half_ ? 1.0f : 0.0f);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ao_pipeline_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ao_layout_, 0, 1, &ao_pass_set_, 0, nullptr);
         vkCmdPushConstants(cmd, ao_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
@@ -2906,9 +2932,10 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
     push.flags = (swapchain_format_ == VK_FORMAT_B8G8R8A8_SRGB || swapchain_format_ == VK_FORMAT_R8G8B8A8_SRGB
                       ? 0u : kPostEncodeOutput) |
                  (scene_options_.dither ? kPostDither : 0u) | (ao && !taa ? kPostAo : 0u) |
-                 (taken && scene_options_.distance_blur ? kPostBlur : 0u);
+                 (taken && scene_options_.distance_blur ? kPostBlur : 0u) | (ao && ao_half_ ? kPostAoHalf : 0u);
     // The viewer's --ao-term, on the plain path: no dither (nor any other effect; post.frag returns the term).
-    if (ao_test.term && !taa) push.flags = (push.flags & (kPostEncodeOutput | kPostAo)) | kPostAoTerm;
+    if (ao_test.term && !taa)
+        push.flags = (push.flags & (kPostEncodeOutput | kPostAo | kPostAoHalf)) | kPostAoTerm;
     push.frame = post_frame_++;
     push.depth = glm::vec4(depth_x, depth_y, scene_options_.ao_strength, taken ? taken->far_plane : 0.0f);
     // The bloom is mixed in at up to 8 %.
@@ -2940,7 +2967,8 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         prep.depth = glm::vec4(depth_x, depth_y, scene_options_.ao_strength, ao ? 1.0f : 0.0f);
         // z: the draws' own motion and the reactive mask were drawn (scene_motion()); else those bindings hold
         // float_stand_in_.
-        prep.jitter = glm::vec4(jitter_ndc_, object_motion_.image ? 1.0f : 0.0f, 0.0f);
+        // w: the AO image is half size (temporal_prep.frag picks blurred_ao_half).
+        prep.jitter = glm::vec4(jitter_ndc_, object_motion_.image ? 1.0f : 0.0f, ao && ao_half_ ? 1.0f : 0.0f);
         const Image* prep_targets[2] = {&lit_, &motion_};
         draw_into(cmd, prep_targets, scene_extent_, prep_pipeline_, prep_layout_, post_set_, &prep, sizeof(prep));
         if (fsr3 || external) {

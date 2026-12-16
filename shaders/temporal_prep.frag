@@ -19,7 +19,8 @@ layout(set = 0, binding = 5) uniform sampler2D reactive_map;
 layout(push_constant) uniform Push {
     mat4 reproject; // this frame's clip space (unjittered) to the last frame's
     vec4 depth;     // view depth = y / (d + x); z: the AO's strength; w: 1 to apply the AO
-    vec4 jitter;    // xy: this frame's jitter in NDC (render/temporal.h jitter_ndc); z: 1 when bindings 4 and 5 were drawn
+    vec4 jitter;    // xy: this frame's jitter in NDC (render/temporal.h jitter_ndc); z: 1 when bindings 4 and 5 were drawn;
+                    // w: 1 when the AO image is half size (display.ao_half)
 } pc;
 
 layout(location = 0) out vec4 o_color;
@@ -31,7 +32,11 @@ void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec3 c = texelFetch(scene, p, 0).rgb;
     float d = texelFetch(depth_map, p, 0).r;
-    if (pc.depth.w > 0.0 && d > 0.0) c *= mix(1.0, blurred_ao(ao_map, p, pc.depth.xy), pc.depth.z);
+    if (pc.depth.w > 0.0 && d > 0.0) {
+        float term = pc.jitter.w > 0.5 ? blurred_ao_half(ao_map, p, ao_view_depth(d, pc.depth.xy), pc.depth.xy)
+                                       : blurred_ao(ao_map, p, pc.depth.xy);
+        c *= mix(1.0, term, pc.depth.z);
+    }
     bool drawn = pc.jitter.z > 0.5;
     o_color = vec4(c, drawn ? texelFetch(reactive_map, p, 0).r : 0.0);
     vec4 own = drawn ? texelFetch(object_motion, p, 0) : vec4(30000.0, 30000.0, 0.0, 0.0);
