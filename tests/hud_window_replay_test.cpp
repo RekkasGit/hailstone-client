@@ -23,6 +23,8 @@
 #include "app/lua_ui_values.h"
 #include "core/ui_revision.h"
 #include "game/hotbuttons.h"
+#include "game/mechanics/character.h"
+#include "game/mechanics/tables.h"
 #include "ui/dev_screens.h"
 #include "ui/imgui_draw_texture.h"
 #include "ui/imgui_vulkan_mapping.h"
@@ -895,6 +897,142 @@ TEST_CASE("Kept windows: the Chat Window Manager keeps its stable view and alloc
     CHECK(manager->SkipRefresh);
 }
 
+TEST_CASE("Kept windows: passive Gauge observers preserve replay and explicitly publish Lua state") {
+    app::UiHost host;
+    host.in_game = host.ui_ready = true;
+    ReplayRig view(R"(
+        local register = hs.UI.hooks.Register
+        local method = "character.Gauge"
+        observations, published = 0, 0
+        assert(register(method, "before", function(...)
+            assert(select("#", ...) == 1)
+            observations = observations + 1
+            if pending then
+                pending, published = false, 1
+                ui.Invalidate()
+            end
+        end, {passive=true}))
+        assert(register(method, "after", function(...)
+            assert(select("#", ...) == 2)
+            observations = observations + 1
+        end, {passive=true}))
+        ui.window("Gauge", function() hs.UI.character.Gauge(1) end)
+        ui.window("Sibling", function()
+            siblings = (siblings or 0) + 1
+            observed = published
+        end)
+    )");
+    app::UiApi api(host);
+    view.lua->add_ui_api([&](lua_State* L) { api.register_functions(L); });
+    view.frame(false);
+    REQUIRE(view.lua->load_status().errors.empty());
+    REQUIRE(view.global("observations") == 2);
+    for (int i = 0; i < 20; ++i) view.frame(true);
+    CHECK(view.global("observations") == 2);
+    CHECK(view.global("siblings") == 1);
+    core::ui_revision::bump(Source::Vitals);
+    view.frame(true);
+    CHECK(view.global("observations") == 4);
+    CHECK(view.global("siblings") == 1);
+    REQUIRE(luaL_dostring(view.lua->state(), "pending = true") == LUA_OK);
+    core::ui_revision::bump(Source::Vitals);
+    view.frame(true);
+    CHECK(view.global("observed") == 1);
+    CHECK(view.global("siblings") == 2);
+    const auto before = view.lua->allocated_bytes();
+    REQUIRE(luaL_dostring(view.lua->state(), "for i=1,100 do hs.Gauge(1) end") == LUA_OK);
+    const auto bytes = view.lua->allocated_bytes() - before;
+    MESSAGE("Gauge with matched passive before and after hooks, Lua bytes per call " << bytes / 100);
+    CHECK(bytes < 100 * 5000);
+    CHECK(view.global("observations") == 206);
+    // The default callback can publish shared state without an explicit invalidation.
+    REQUIRE(view.lua->run_for_test("", R"(
+        return hs.UI.hooks.Register("character.Gauge", "before", function() published = 2 end) ~= nil
+    )") == "true");
+    view.frame(true);
+    CHECK(view.global("observed") == 2);
+    const auto draws = view.global("siblings");
+    view.frame(true);
+    CHECK(view.global("siblings") > draws);
+}
+
+TEST_CASE("Kept windows: a second draw function cannot replay its predecessor") {
+    ReplayRig rig(R"(
+        ui.window("Switch", function() previous = (previous or 0) + 1 end)
+    )");
+    rig.frame(false);
+    rig.frame(true);
+    REQUIRE(rig.global("previous") == 1);
+    REQUIRE(luaL_dostring(rig.lua->state(), R"(
+        ui.window("Switch", function() replacement = (replacement or 0) + 1 end)
+    )") == LUA_OK);
+    rig.frame(true);
+    CHECK(rig.global("replacement") == 1);
+    rig.frame(true);
+    CHECK(rig.global("replacement") == 1);
+}
+
+TEST_CASE("Kept windows: air and item marks wake hidden readers without input") {
+    // The Keep and Sell marks are saved; a scratch folder keeps one run's marks out of the next.
+    test::ScratchDir files("hud_window_replay_marks");
+    auto options = test::quick_options();
+    options.servers_dir = files.path() / "servers";
+    test::Rig rig(test::MockConfig::standard(), std::move(options));
+    REQUIRE(rig.to_zone());
+    app::UiHost host;
+    host.conn = &rig.conn;
+    host.in_game = host.ui_ready = true;
+    host.air = host.max_air = 100;
+    ReplayRig view(R"(
+        local items = hs.UI.inventory
+        ui.window("Sell", function()
+            sell = items.ItemSellMarked(1234) and 1 or 0
+            count = #items.SellMarkedItems()
+            keep = items.ItemKept(1234) and 1 or 0
+            _, _, revision = items.ItemsRevision()
+        end)
+        ui.window("Air", function()
+            air = hs.UI.windows.Shown("BreathWindow") and 1 or 0
+        end)
+    )");
+    app::UiApi api(host);
+    view.lua->add_ui_api([&](lua_State* L) { api.register_functions(L); });
+    auto frame = [&](bool replay = true) {
+        api.begin_frame();
+        view.frame(replay);
+        REQUIRE(view.lua->load_status().errors.empty());
+    };
+    frame(false);
+    frame();
+    REQUIRE(view.lua->paint_stats().kept == 2);
+    REQUIRE(view.global("sell") == 0);
+    REQUIRE(view.global("air") == 0);
+    const auto initial = view.global("revision");
+    lua_State* L = view.lua->state();
+    REQUIRE(luaL_dostring(L, "hs.SetItemSellMarked(1234,'Test',true)") == LUA_OK);
+    frame();
+    CHECK(view.global("sell") == 1);
+    CHECK(view.global("count") == 1);
+    CHECK(view.global("revision") > initial);
+    REQUIRE(luaL_dostring(L, "hs.UI.inventory.SetItemsSellMarked({{id=1234,name='Test'}},true)") == LUA_OK);
+    frame();
+    CHECK(view.lua->paint_stats().kept == 2); // unchanged marks
+    REQUIRE(luaL_dostring(L, "hs.UI.inventory.SetItemsKept({{id=1234,name='Test'}},true)") == LUA_OK);
+    frame();
+    CHECK(view.global("keep") == 1);
+    CHECK(view.global("sell") == 0);
+    CHECK(view.global("count") == 0);
+    host.air = 99;
+    frame();
+    CHECK(view.global("air") == 1);
+    host.air = 98;
+    frame();
+    CHECK(view.lua->paint_stats().kept == 2); // no visibility edge
+    host.air = 100;
+    frame();
+    CHECK(view.global("air") == 0);
+}
+
 TEST_CASE("Kept windows: the shipped packs' kept windows match a live draw of the same state") {
     for (const char* pack : {"modern", "gamepad"}) {
         INFO(pack);
@@ -953,6 +1091,12 @@ TEST_CASE("Kept windows: the shipped packs' kept windows match a live draw of th
                                   << kept.size() << " ImGui windows kept; a routine refresh "
                                   << (needed ? "is" : "is not") << " needed; drawn every time for:" << why);
         CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+        const bool gamepad = std::string_view(pack) == "gamepad";
+        const char* expected = gamepad ? "HUD Player" : "###modern.HotButtonWnd";
+        const auto* visible = ImGui::FindWindowByName(expected);
+        REQUIRE_MESSAGE(visible, expected);
+        CHECK_MESSAGE((visible->Active && visible->SkipRefresh), expected << " must be kept at idle: " << why);
+        REQUIRE_FALSE(kept.empty());
         // The same state drawn live gives the same vertices.
         frame(false);
         for (const Kept& k : kept) {
@@ -961,6 +1105,9 @@ TEST_CASE("Kept windows: the shipped packs' kept windows match a live draw of th
             REQUIRE(w != nullptr);
             CHECK(w->DrawList->VtxBuffer.Size == k.vertices.Size);
             CHECK(w->DrawList->IdxBuffer.Size == k.indices.Size);
+            if (w->DrawList->IdxBuffer.Size == k.indices.Size && k.indices.Size > 0)
+                CHECK(std::memcmp(w->DrawList->IdxBuffer.Data, k.indices.Data,
+                                  sizeof(ImDrawIdx) * static_cast<std::size_t>(k.indices.Size)) == 0);
             // Not with no vertices: both buffers are then null, and memcmp on null is undefined even for 0 bytes.
             if (w->DrawList->VtxBuffer.Size == k.vertices.Size && k.vertices.Size > 0)
                 CHECK(std::memcmp(w->DrawList->VtxBuffer.Data, k.vertices.Data,
@@ -997,6 +1144,7 @@ TEST_CASE("Kept windows: the shipped packs' kept windows match a live draw of th
             core::ui_revision::bump(source);
             frame(true);
             const std::size_t live = lua.paint_stats().live;
+            if (gamepad && source == Source::Vitals) CHECK_FALSE(visible->SkipRefresh);
             woken += std::string(" ") + name + " +" + std::to_string(live > idle ? live - idle : 0);
             if (source == Source::Animation) CHECK(live == idle); // no window reads a spawn's animation
             // A chat line, or a fight's hit point and mana updates, draw again a few windows, not the HUD (206 in
@@ -1008,6 +1156,78 @@ TEST_CASE("Kept windows: the shipped packs' kept windows match a live draw of th
 }
 
 #include "mq_test_world.h"
+
+TEST_CASE("UI target identity follows the selection, actor incarnation and zone, independent of display names") {
+    test::Rig rig;
+    REQUIRE(rig.to_zone());
+    auto& world = rig.conn.world_for_test();
+    for (std::uint32_t id : {55u, 77u}) {
+        auto& spawn = world.spawns[id];
+        spawn.id = id;
+        spawn.incarnation = id;
+        spawn.name = id == 55 ? "a_rat01" : "a_rat02";
+        spawn.is_npc = true;
+    }
+    app::UiHost host;
+    host.conn = &rig.conn;
+    host.in_game = host.ui_ready = true;
+    ReplayRig view("");
+    app::UiApi api(host);
+    view.lua->add_ui_api([&](lua_State* L) { api.register_functions(L); });
+    lua_State* L = view.lua->state();
+    auto check = [&](const char* script) {
+        const int status = luaL_dostring(L, script);
+        REQUIRE_MESSAGE(status == LUA_OK, (status == LUA_OK ? "" : lua_tostring(L, -1)));
+    };
+    rig.conn.set_target(55);
+    rig.conn.receive_zone_packet_for_test(net::encode(net::AggroTargetInfo{55, 55}));
+    check("assert(select(2, hs.TargetIdentity()) == false)");
+    net::AggroUpdate update;
+    update.entries = {{net::kAggroPlayer, 0}}; // an explicit zero is a valid reading
+    rig.conn.receive_zone_packet_for_test(net::encode(update));
+    game::mechanics::CharacterSheet sheet;
+    game::mechanics::GameTables tables;
+    game::mechanics::Character character(sheet, tables, [&](std::uint32_t id) { return rig.conn.spell_table().get(id); });
+    host.character = &character;
+    sheet.expansions = 0;
+    check("assert(select(2, hs.TargetIdentity()) == false)");
+    sheet.expansions = 0x40000;
+    check(R"(
+        first, match, context, incarnation = hs.UI.session.TargetIdentity()
+        assert(type(first)=='string' and type(context)=='string' and type(incarnation)=='string' and match)
+        assert(hs.TargetIdentity()==first)
+        display = hs.Label(28)
+    )");
+    rig.conn.set_target(77);
+    rig.conn.receive_zone_packet_for_test(net::encode(net::AggroTargetInfo{55, 77}));
+    check(R"(
+        second, match, zone, other = hs.TargetIdentity()
+        assert(display==hs.Label(28) and first~=second and not match and zone==context and other~=incarnation)
+    )");
+    // The server only sends changed percentages. Retargeting under a stable lock needs no new update.
+    rig.conn.set_target(55);
+    rig.conn.receive_zone_packet_for_test(net::encode(net::AggroTargetInfo{55, 55}));
+    check("assert(select(2, hs.TargetIdentity()))");
+    rig.conn.set_target(77);
+    rig.conn.receive_zone_packet_for_test(net::encode(net::AggroTargetInfo{55, 77}));
+    rig.conn.receive_zone_packet_for_test(net::encode(net::AggroTargetInfo{0, 77}));
+    check("assert(select(2, hs.TargetIdentity()) == false)");
+    rig.conn.receive_zone_packet_for_test(net::encode(update));
+    check("assert(select(2, hs.TargetIdentity()))");
+    rig.conn.set_target(55);
+    rig.conn.set_target(77);
+    check("again = hs.TargetIdentity(); assert(again~=second)");
+    ++world.spawns[77].incarnation;
+    check("replacement, _, _, current = hs.TargetIdentity(); assert(replacement~=again and current~=other)");
+    REQUIRE(world.player());
+    ++world.spawns.at(world.player_id).incarnation;
+    check("local new, _, here = hs.TargetIdentity(); assert(new~=replacement and here~=context)");
+    rig.conn.set_target(0);
+    check("assert(hs.TargetIdentity()==nil)");
+    host.in_game = false;
+    rig.conn.set_target(55);
+    check("assert(hs.TargetIdentity()==nil)");
+}
 
 // A stock window a Lua window draws in its place stays replaced while that window is kept: the client's own C++
 // window (group_ui.cpp's, when ui::lua::replaces is false) never shows beside the kept one.
@@ -1180,6 +1400,36 @@ end)
     CHECK(global("claimer_draws") == draws + 1); // kept all along
     CHECK_FALSE(api.replaces("GroupWindow"));
     CHECK(global("rect_seen") == 0);
+}
+
+TEST_CASE("Kept windows: frame sharing expires scalar and object keys even when there are no more readers") {
+    ReplayRig view(R"(
+        weak = setmetatable({}, {__mode="v"})
+        builds = 0
+        local function build() builds = builds + 1; return {} end
+        ui.window("Share", function()
+            if builds > 0 then return end
+            assert(not pcall(ui.FrameShared, "failed", function() error("bad build") end))
+            weak[1] = ui.FrameShared("failed", build)
+            for i = 1, 100 do
+                local key = {}
+                weak[4*i] = key
+                weak[4*i+1] = ui.FrameShared(key, build)
+                weak[4*i+2] = ui.FrameShared(i, build)
+                weak[4*i+3] = ui.FrameShared("key"..i, build)
+                assert(weak[4*i+1] == ui.FrameShared(key, build))
+            end
+        end)
+    )");
+    view.frame(false);
+    REQUIRE(view.global("builds") == 301);
+    auto* L = view.lua->state();
+    lua_gc(L, LUA_GCCOLLECT);
+    REQUIRE(luaL_dostring(L, "assert(weak[1] and weak[4] and weak[5] and weak[6] and weak[7])") == LUA_OK);
+    view.frame(true);
+    view.frame(true);
+    lua_gc(L, LUA_GCCOLLECT);
+    CHECK(luaL_dostring(L, "assert(next(weak)==nil)") == LUA_OK);
 }
 
 // A value one window builds and others are given (ui.FrameShared) carries what the build read: a window given it is

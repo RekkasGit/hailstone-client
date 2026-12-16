@@ -1912,6 +1912,13 @@ if(HAILSTONE_BUILD_TESTS)
   target_compile_options(Sdk071Plugin PRIVATE ${HAILSTONE_WARNINGS})
   set_target_properties(Sdk071Plugin PROPERTIES PREFIX "")
   add_dependencies(hailstone_tests Sdk071Plugin)
+  # Freeze the first ABI 4 host table independently of later append-only additions.
+  add_library(Sdk4Plugin MODULE tests/plugins/Sdk4Plugin.c)
+  target_include_directories(Sdk4Plugin PRIVATE tests/plugins/sdk4)
+  target_compile_features(Sdk4Plugin PRIVATE c_std_11)
+  target_compile_options(Sdk4Plugin PRIVATE ${HAILSTONE_WARNINGS})
+  set_target_properties(Sdk4Plugin PROPERTIES PREFIX "")
+  add_dependencies(hailstone_tests Sdk4Plugin)
   foreach(p ExtendTest ExtendTestV1 ExtendTestNew HostProbe HostProbeThrow CppWrapper)
     target_include_directories(${p} PRIVATE sdk)
     set_target_properties(${p} PROPERTIES PREFIX "")
@@ -1949,6 +1956,7 @@ if(HAILSTONE_BUILD_TESTS)
     HAILSTONE_PROBE_THROW_PLUGIN="$<TARGET_FILE:HostProbeThrow>"
     HAILSTONE_CPP_PLUGIN="$<TARGET_FILE:CppWrapper>"
     HAILSTONE_SDK071_PLUGIN="$<TARGET_FILE:Sdk071Plugin>"
+    HAILSTONE_SDK4_PLUGIN="$<TARGET_FILE:Sdk4Plugin>"
     HAILSTONE_EXTEND_PLUGIN="$<TARGET_FILE:ExtendTest>" HAILSTONE_EXTEND_PLUGIN_V1="$<TARGET_FILE:ExtendTestV1>"
     HAILSTONE_EXTEND_PLUGIN_NEW="$<TARGET_FILE:ExtendTestNew>"
     HAILSTONE_TEST_UPSCALERS_DIR="${HAILSTONE_TEST_UPSCALERS_DIR}"

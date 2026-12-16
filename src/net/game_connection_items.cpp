@@ -11,6 +11,7 @@
 
 #include "core/atomic_file.h"
 #include "core/file_writer.h"
+#include "core/ui_revision.h"
 #include "core/log.h"
 #include "core/sha256.h"
 #include "core/process_serial.h"
@@ -1865,6 +1866,7 @@ void GameConnection::set_items_kept(const std::vector<std::pair<std::uint32_t, s
         if (kept_items_.set(id, name, on)) marked.push_back(id);
     if (marked.empty()) return;
     ++kept_revision_;
+    core::ui_revision::bump(core::ui_revision::Source::Game); // Keep may clear Sell too, even outside a UI click.
     if (on) {
         // An item is marked Keep or Sell, not both (net/sell_items.h).
         bool unsold = false;
@@ -1931,6 +1933,7 @@ bool GameConnection::set_items_sell_marked(const std::vector<std::pair<std::uint
     }
     if (!changed) return !own_files().empty();
     ++sell_revision_;
+    core::ui_revision::bump(core::ui_revision::Source::Game);
     return save_sell_items();
 }
 
