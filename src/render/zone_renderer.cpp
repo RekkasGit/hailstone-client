@@ -1,6 +1,7 @@
 #include "render/zone_renderer.h"
 #include "render/horizon_scenery.h"
 #include "render/zone_geometry.h"
+#include "render/ray_lighting.h"
 #include "render/actor_renderer.h"
 #include "render/object_renderer.h"
 #include "render/zone_visibility.h"
@@ -644,6 +645,58 @@ ZoneRenderer::ZoneRenderer(VkContext& vk, PreparedPtr prepared, const std::files
         const auto now = std::chrono::steady_clock::now();
         return Ms(now - std::exchange(step, now)).count();
     };
+    if (vk.caps().ray_light && vk.scene_options().modern_lighting) {
+        try {
+            const auto& p = *prepared;
+            std::vector<glm::vec4> vertices;
+            for (const auto& d : p.draws) {
+                if (!casts_shadow(d) || d.moving || d.alpha_ref > 0 || d.lod.banded()) continue;
+                // Decode only a pre-existing 1x1 mip. Never read back from
+                // the GPU or expand a streaming texture for this estimate.
+                unsigned tint = 0x808080;
+                if (!d.frame_slots.empty() && d.frame_slots.front() < p.images.size()) {
+                    const auto& src = p.images[d.frame_slots.front()].image;
+                    if (!src.mips.empty() && src.mips.size() <= 32 && src.mips.back().size() <= 16 &&
+                        (std::max(src.width, src.height) >> (src.mips.size() - 1)) == 1) {
+                        assets::Image pixel;
+                        pixel.width = pixel.height = 1;
+                        pixel.format = src.format;
+                        pixel.mips.push_back(src.mips.back());
+                        const auto rgb = assets::to_rgba8(pixel);
+                        if (!rgb.mips.empty() && rgb.mips.front().size() >= 3) {
+                            const auto& bytes = rgb.mips.front();
+                            tint = unsigned(bytes[0]) | (unsigned(bytes[1]) << 8) | (unsigned(bytes[2]) << 16);
+                        }
+                    }
+                }
+                for (unsigned c = d.first_chunk; c < d.first_chunk + d.chunk_count; ++c) {
+                    const auto& chunk = p.chunks[c];
+                    if (chunk.sways) continue;
+                    if (std::uint64_t(chunk.index_count) * chunk.instance_count > 3600000 - vertices.size())
+                        throw std::runtime_error("zone exceeds ray triangle budget");
+                    for (unsigned i = 0; i < chunk.instance_count; ++i) {
+                        for (unsigned j = 0; j < chunk.index_count; ++j) {
+                            const auto index = p.indices[chunk.first_index + j];
+                            glm::vec4 v(p.vertices[index].position, 1);
+                            if (chunk.instance + i != 0) {
+                                const auto& m = p.instances[chunk.instance + i];
+                                v = {glm::dot(m.row[0], v), glm::dot(m.row[1], v), glm::dot(m.row[2], v), 1};
+                            }
+                            if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
+                                throw std::runtime_error("non-finite ray geometry");
+                            v.w = static_cast<float>(tint);
+                            vertices.push_back(v);
+                        }
+                    }
+                }
+            }
+            if (!vertices.empty()) ray_light_ = std::make_unique<RayLighting>(vk, shader_dir, vertices);
+        } catch (const DeviceLost&) {
+            throw;
+        } catch (const std::exception& e) {
+            log::warn("Ray lighting unavailable: {}", e.what());
+        }
+    }
     upload(*prepared);
     vk_.check_device("ZoneRenderer geometry upload");
     prepared.reset();
@@ -2133,6 +2186,9 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         d.opacity = st.opacity;
         d.fog = st.fog;
         d.lit = st.lit;
+        if (d.mode == kClassic && d.pass == Pass::Opaque && d.alpha_ref <= 0 && d.liquid == Liquid::None &&
+            d.instanced == 0 && !d.moving && key.frames.size() == 1 && zone_surface::natural_ground(key.frames.front()))
+            d.surface |= zone_surface::kNaturalGround;
         if (d.pass == Pass::Opaque && !d.flame && !d.distant && !d.land_trees && d.alpha_ref > 0.0f &&
             d.frame_delay_ms && d.frame_slots.size() > 1) {
             const auto first = d.frame_slots.front();
@@ -2715,6 +2771,19 @@ void ZoneRenderer::set_scene_light(const game::SceneLight& light) {
     scene_.lighting.directional = glm::vec4(light.directional, 0.0f);
     scene_.lighting.direction = glm::vec4(light.direction, 0.0f);
     scene_.lighting.bounce = glm::vec4(light.bounce, 0.0f);
+}
+
+void ZoneRenderer::update_ray_light(const FrameInfo& frame, SceneLighting& lighting) {
+    lighting.ray_origin = {};
+    if (!ray_light_ || lighting.params.x < 0.5f) return;
+    try {
+        ray_light_->update(frame, lighting);
+    } catch (const DeviceLost&) {
+        throw;
+    } catch (const std::exception& e) {
+        log::warn("Ray lighting disabled: {}", e.what());
+        ray_light_.reset();
+    }
 }
 
 void ZoneRenderer::set_lighting(const SceneLighting& lighting) {

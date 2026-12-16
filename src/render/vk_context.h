@@ -42,8 +42,16 @@ namespace hailstone::render {
 
 class GpuSharedCache;
 
+// Selected before Vulkan device creation. Keep these choices through
+// renderer recovery even if a restart-only setting has since changed.
+struct DeviceOptions {
+    bool disable_sharing = false;
+    bool ray_light = false;
+};
+
 // Optional device capabilities the renderers adapt to.
 struct DeviceCaps {
+    bool ray_light = false; // opt-in ray queries for the zone irradiance grid
     bool compact_indirect = false;
     std::uint32_t indirect_count = 0; // multi-draw with nonzero firstInstance
     bool bc_textures = false;  // BC1-3 sampled images (absent on some arm64 GPUs)
@@ -260,7 +268,7 @@ public:
     // Its instance and device requirements are added here; one the GPU or the loader cannot meet, or that says no,
     // is dropped (logged), and External then falls back.
     VkContext(platform::Window& window, bool validation, std::unique_ptr<UpscalerProvider> upscaler = nullptr,
-              bool disable_sharing = false);
+              DeviceOptions options = {});
     // A context with no instance or device, lost from the start: what stands in while a lost device is made again
     // (ClientApp::recover_device) and a try fails. Nothing can be drawn with it; destroying it destroys nothing.
     struct Unusable {};
@@ -605,7 +613,7 @@ private:
 
     void create_instance(bool validation);
     void pick_physical_device();
-    void create_device();
+    void create_device(bool ray_light);
     void create_pipeline_cache();
     void save_pipeline_cache_file();
     // `caps`: the surface's capabilities when the caller has just asked for them (recreate_swapchain), else asked here.

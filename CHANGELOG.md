@@ -3,6 +3,10 @@
 ## Unreleased
 - Horizon Hills now adds winding streams and cascades, snowy slopes, farms, turning windmills, watchtowers and ships where the terrain allows. Look up for birds, passing cloud shadows and lightning in distant storms.
 - In modern lighting, Horizon Hills adds two layers of distant mountains under open skies. Some zone exits now look toward snowy peaks or city silhouettes with lights at night.
+- Cinematic grass now grows in uneven tufts, with warmer light through the tips. Ground textures blend more naturally and labelled clothing, skin, fur and metal respond differently to sunlight. These effects follow **Mist and world interactions** in modern lighting.
+- Both UI packs now offer **Ray-traced indirect lighting** on supported Vulkan GPUs. It defaults to off even on Cinematic. Restart the client after changing the switch.
+- Fixed pale rims on hair, fur and clothing under enhanced and Cinematic lighting. Glossy equipment keeps its reflections.
+- Cinematic now adds local character lighting, softer sun shadows, less repetitive terrain and adaptive interior colour. Both Display menus have separate switches for this lighting and for mist, ripples, tracks and other environmental effects. Restart to apply.
 - Optional GPU culling now splits large groups of scenery that share a material, reducing the time spent selecting draws in Greater Faydark.
 - Both UI packs now offer optional graphics presets and individual controls for adaptive GPU culling, distant character animation, texture streaming and enhanced lighting. Restart to apply them.
 - Enhanced lighting now filters indirect light and horizon shadows with temporal upscaling, projects the sky's clouds onto scenery and includes characters and moving objects in water reflections.
@@ -13,11 +17,23 @@
 - Loading a zone with an HD pack uses less system memory and reads less data by skipping large texture levels until needed.
 - HD texture packs now load full detail for nearby opaque scenery as graphics memory allows. Distant surfaces keep smaller mip levels.
 - Zone scenery uses less graphics memory. Each vertex now takes 60 bytes instead of 80, and unused vertices stay off the GPU.
+- UI API 1.27 adds pack version requirements, extension discovery, checked list and plugin menu actions,
+  target identity, a visibility query that leaves the stock window alone, and explicit cursor drop results.
+  Gamepad's More menu scrolls to the focused entry.
+- Cached windows refresh when Sell, Keep, air or group readings change. Frame-shared values expire each
+  frame. Before and after hooks receive their documented arguments and can opt into passive observation.
+- Completing Lua code no longer runs commands. Script settings report failed saves and preserve the last
+  good file. Paused scripts suspend callbacks, and coloured text keeps literal percent signs.
+- Add-ons can request smaller nameplate frames and read the second caption line. Optional ABI 4 services
+  expose nested Lua arguments and paged spawn positions. Native drawing can check ImGui compatibility.
 - When charm breaks, the pet window no longer shows the freed NPC, its old target or its buffs.
 - In Modern, dragging or refreshing an add-on window no longer makes the rest of the HUD jump to another add-on's scale.
 - Modern's **Chat Window Manager** now lets you drag filters between tabs, click a filter to choose its destination, compare routes in a grid, or move several filters together. You can undo moves, search the visibility settings and manage text filters. Look for the bright blue **Chat Window Manager** link on chat right-click menus. Turn on **Full right-click menus** to bring back the older controls. It starts off.
 - The optional Gemfall plugin can now register `/gems` directly with the `commands` and `ui` permissions. Hailstone no longer reserves the name.
 - Fixed a client reverting another window's settings when it saved twice in quick succession.
+- **Breaking change for UI authors and players with custom files.** The client no longer supplies `eq`.
+  [Change client calls to `hs`](docs/ui-api.md#data-and-actions), including `eq.UI` to `hs.UI`.
+  Existing `hs.*` calls and EQEmu server quest scripts continue to work.
 - Fixed: dragons and some other creatures, such as the necromancer's Emissary of Thule pet, held a weapon the original never shows (the pet held two). Models that the game's `moddat.ini` marks as unable to hold items now show none, and neither do werewolves (an illusion's included), as in the original.
 - In first person, a newly equipped item's glow can start even while armor colors or the other hand keep changing.
 - NPCs with identical outfits now share a mesh when their different held items have no attachment point or are hidden by the model's attachment rules.

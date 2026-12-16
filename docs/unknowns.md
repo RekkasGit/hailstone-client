@@ -199,6 +199,20 @@ Short entries stay on one line.
 
 ## Experimental rendering presets
 
+- **Local light and environmental marks** `player`
+  - Baked probe samples can mix adjacent floors. Marks follow estimated foot positions and the impact cue's
+    target position. Check stairs, overlapping rooms, swimming, crowded raids and moving targets in live play.
+- **Ray queries, meshlets and HDR output** `player`
+  - Optional indirect lighting traces static triangles only. Check visible leaks across walls and floors,
+    changes when crossing grid cells, moving lights and zone load cost on different drivers. Meshlet bounds
+    and HDR encoding are still synthetic tests. Verify drawing and SDR fallback on HDR displays.
+- **Actor and terrain shading hints** `player`
+  - Material names and a few classic texture families guide the modern visual presets. Check custom
+    textures and mixed materials against their intended appearance. Unknown names retain ordinary shading.
+- **Neural texture decoding** `player`
+  - The test-only Vulkan decoder agrees closely with Intel's CPU kernels on one 4K bundle. Full RGBA8
+    reconstruction costs more memory than directly sampled BC7. Measure a bounded cache or direct inference
+    with actual Hailstone materials, including frame time, resident memory and quality on other drivers.
 - **Adaptive culling and texture budgets** `player`
   - The live Plane of Knowledge measurement averaged 22 actor instances despite 401 zone spawns. Compare fixed
     and adaptive selection in dense player crowds and on more drivers. Movement and frame caps affect the trial.
@@ -1734,7 +1748,8 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
 
 - **`String.Replace` and `mq.doevents`.** `player`
   - `String.Replace` results are cut to 2047 bytes (MQ's MAX_STRING less one is assumed).
-  - `mq.doevents` handles events queued while it runs in the same call, one thread per event, returning to Lua between them.
+  - `mq.doevents` handles events queued while it runs in the same call, returning to Lua between them.
+    A handler runs inline unless it needs a separate thread to restrict its capabilities or TLO access.
   - Neither is checked against MacroQuest. Settle: its `MQ2StringType` Replace and `LuaEventProcessor::RunEvents`.
 - **`Math.Dec` past 32 bits** `player` (`${Math.Dec[123456789ab]}`).
   - Held at 0xFFFFFFFF (-1), as strtoul does. MQ reads it with MSVC's `sscanf("%x")`, whose result there is not checked.

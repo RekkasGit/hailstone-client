@@ -15,9 +15,9 @@ The steps are in `docs/plan.md` "Road to 1.0". This section maps items to steps;
 - [x] Lua 5.4.7 to 5.5.1: packs and add-on repositories fixed, the break in the changelog (8b43300, in 0.7.2-beta).
 - [x] Check compatibility of the versioned UI names, public `mq` module members and C declarations against the
   current baseline (docs/ci.md). Keep additions possible.
-- [ ] **Review `hs.*` across both packs and the `mq` module.**
-  - Rename or remove what is not wanted for good.
-  - Then write the stable set down (`docs/ui-api.md`, `docs/plugins.md`) with the rules for adding to it after 1.0.
+- [x] Review `hs.*` across both packs and the `mq` module. Keep existing names and add checked calls in
+  UI API 1.27. See [UI compatibility](ui-api.md#compatibility), [plugins](plugins.md) and the
+  [script reference](scripting-reference.md) for the published surfaces and their limits.
 - [ ] **Plugin ABI: declare `HAILSTONE_PLUGIN_ABI` stable.**
   - Make the last breaking change, if any, first.
   - Write down how it grows after 1.0: new functions at the end of the tables, no changed layouts.
@@ -26,6 +26,7 @@ The steps are in `docs/plan.md` "Road to 1.0". This section maps items to steps;
   - The `NMSC_*` environment variables (`core/env.h`) and CMake settings.
   - The saved window names renamed at start (`core/old_ui_settings`).
   - The rule about them in AGENTS.md.
+- [x] Remove the client UI's old `eq` global. [Migrate existing files to `hs`](ui-api.md#data-and-actions).
 - [ ] **Remove the older builds' fallbacks.**
   - Chat filters and colours read from the asset folder's `eqclient.ini` under `chat.ini`.
   - Unsorted character folders adopted per world (docs/layout.md).
@@ -552,6 +553,14 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] Offer immutable object, flora, sky, weather and particle textures to the Windows GPU broker.
 - [x] Experimental horizon AO, diffuse bounce, contact shadows, sun shafts, cloud shade, water reflections,
   terrain detail, foliage edges and mapped surface highlights (docs/graphics.md "Experimental rendering options").
+- [x] Offer local lighting, contact-dependent shadow softness, terrain variation and world effects in both Display menus.
+- [x] Check ray query lighting, meshlet culling and HDR encodings on a synthetic Vulkan scene.
+- [x] Vary grass and terrain transitions and give named actor materials distinct sunlight responses.
+- [x] Add an opt-in Vulkan ray query grid for indirect sunlight and nearby lights in real zones.
+- [x] Offer ray lighting in both options menus, off by default and independent of presets.
+- [ ] Check room transitions, wet tracks, grass recovery, material hints and spell impacts in live play.
+  Check ray lighting on stairs and near thin walls, moving cameras and varying lamps. Measure zone loads
+  and memory across GPUs. Evaluate meshlet draw cost and HDR presentation before enabling further options.
 - [ ] Check moving cameras, dense crowds, recycled character slots and multiple water heights in a live session.
   Compare frame times, memory pressure and image stability on integrated and discrete GPUs.
 - [x] Seek directly to the small mip levels of streamed zone DDS packs and defer full reads until needed.
@@ -1122,6 +1131,12 @@ The lists below name only what is still missing (checked against the registered 
 - [ ] Shared GPU textures with more than 16 clients (docs/research/shared-gpu-memory.md).
 - [x] Graphics presets for adaptive indirect draws, distant animation, shared detail budgets, streamed character maps,
   temporal lighting, cloud shadows, moving reflections and smoother foliage and materials (docs/graphics.md).
+- [x] Check TSNC v2 network arithmetic on Linux with Vulkan and a real Intel test bundle (docs/formats/textures.md).
+- [x] Compare all TSNC mips with Intel's CPU kernels and measure source quality, input allocations and GPU
+  conversion time against three BC7 maps (docs/formats/textures.md).
+- [x] Verify bounded TSNC page dispatches and one-texel borders on two mips against the full decode.
+- [ ] Before runtime TSNC support, measure quality and frame time with a bounded decode cache or direct sampling
+  on representative Hailstone materials, including the normal and roughness channels actually used.
 - [x] Profile GPU visibility, split long material runs and measure a populated live zone (docs/graphics.md).
 - [ ] Check the experimental presets during live zoning, player crowds, disocclusion and device recovery (docs/unknowns.md).
 - [x] **Device loss recovery** (docs/research/device-loss.md). A lost GPU device (Windows TDR, Linux GPU recovery) rebuilds the renderer and loads the zone again while the game keeps running; `/debug_gpulost` simulates one.

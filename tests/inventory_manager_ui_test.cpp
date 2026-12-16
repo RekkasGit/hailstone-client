@@ -403,6 +403,51 @@ return selected.id, selected.serial, selected.quantity
     CHECK_FALSE(conn.inventory().cursor());
 }
 
+TEST_CASE("Gamepad cursor drop reports refusal, confirmation and sending separately") {
+    ScratchDir scratch("pad_drop");
+    net::ConnectionOptions options = quick_options();
+    options.servers_dir = scratch.path() / "servers";
+    Rig rig(MockConfig::standard(), options);
+    REQUIRE(rig.to_zone());
+    auto& conn = rig.conn;
+    put_coin_away(conn);
+    bool confirm = false;
+    app::UiHost host;
+    host.in_game = host.ui_ready = true;
+    host.game = &rig.game;
+    host.conn = &conn;
+    host.drop_confirm = &confirm;
+    app::UiApi api(host);
+    fs::create_directories(scratch.path() / "ui");
+    ui::lua::LuaUi lua(scratch.path() / "ui", scratch.path() / "settings.txt");
+    lua.add_ui_api([&](lua_State* L) { api.register_functions(L); });
+    auto drop = [&] { return lua.run_for_test("", "return hs.UI.gamepad.RequestDropCursor()"); };
+    auto legacy = [&] { return lua.run_for_test("", "return hs.UI.gamepad.DropCursor()"); };
+    CHECK(drop() == "empty");
+    CHECK(legacy() == "false");
+    conn.set_item_kept(1002, "Rations", true);
+    conn.click_slot(at(net::kSlotGeneral1), true);
+    REQUIRE(conn.inventory().cursor());
+    CHECK(legacy() == "false");
+    CHECK(drop() == "refused");
+    CHECK_FALSE(confirm);
+    conn.set_item_kept(1002, "", false);
+    conn.change_client_option(game::ClientOption::FastDrop, -1);
+    CHECK(drop() == "refused");
+    conn.change_client_option(game::ClientOption::FastDrop, 0);
+    CHECK(drop() == "confirm");
+    CHECK(confirm);
+    confirm = false; // cancel the dialog
+    REQUIRE(conn.inventory().cursor());
+    CHECK(legacy() == "true");
+    CHECK(confirm);
+    confirm = false;
+    conn.change_client_option(game::ClientOption::FastDrop, 1);
+    CHECK(drop() == "sent");
+    CHECK_FALSE(confirm);
+    CHECK_FALSE(conn.inventory().cursor());
+}
+
 TEST_CASE("Kept items: not destroyed or dropped, and kept per character in kept_items.txt") {
     ScratchDir scratch("kept_items_conn_test");
     net::ConnectionOptions options = quick_options();

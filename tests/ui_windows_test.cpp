@@ -58,6 +58,7 @@
 #include "manual_clock.h"
 #include "scratch_dir.h"
 #include "ui/lua/lua_host.h"
+#include "ui/lua/paint_tracking.h"
 
 using namespace hailstone;
 namespace fs = std::filesystem;
@@ -1225,6 +1226,12 @@ TEST_CASE("Unit Frame Manager: Party presets keep exact readouts and member and 
         {member.spawn_id, {7800, 10000}, {1250, 2000}, {320, 800}},
         {pet.spawn_id, {2750, 5500}, {}, {}},
     }));
+    // The window must wake for a poll or for the snapshot's expiry, even without another packet.
+    for (const char* read : {"return hs.UI.character.GaugeValues(11)", "return hs.GaugeValues(11,1,false)"}) {
+        ui::lua::paint::Recording recording;
+        CHECK(r.run(read) == "7800");
+        CHECK(recording.redraw_at() != std::chrono::steady_clock::time_point::max());
+    }
     r.frames(3);
     CHECK(r.run(R"lua(
       local captions = assert(partyCards['group.1']).captions
@@ -2378,6 +2385,7 @@ TEST_CASE("Unit Frame Manager: the stock Target restores con, HP, Target of Targ
     auto& target = world.spawns[11];
     target.id = 11;
     target.name = "Sentinel";
+    target.incarnation = 1;
     target.level = 55;
     target.is_npc = true;
     target.hp_percent = 100;
@@ -2547,6 +2555,18 @@ TEST_CASE("Unit Frame Manager: the stock Target restores con, HP, Target of Targ
     r.lua->set_folders({});
     r.frames(2);
     CHECK(r.run("return ui.managed_frame_rect(fixtureKey) == nil") == "true");
+
+    // Even the displayed names are identical, but the meter is locked to another actor.
+    auto& other = world.spawns[13];
+    other.id = 13;
+    other.incarnation = 2;
+    other.is_npc = true;
+    other.name = "Sentinel";
+    r.t.conn.receive_zone_packet_for_test(net::encode(net::AggroTargetInfo{13, 11}));
+    r.t.conn.receive_zone_packet_for_test(net::encode(aggro));
+    REQUIRE(r.run("targetTrace = {}; return hs.Label(28) == hs.Label(302)") == "true");
+    r.frames(2);
+    CHECK(r.run("return targetTrace.Sentinel and not targetTrace['target.aggro']") == "true");
 }
 
 TEST_CASE("Modern Group and Pet: each resource has a saved readout mode") {

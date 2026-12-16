@@ -29,6 +29,14 @@ vec3 indirect_light(ivec2 p, vec3 c, float far_plane, float phase, int taps) {
         vec3 delta = position_at(q) - P;
         float d2 = max(dot(delta,delta), 1e-5);
         float weight = max(dot(n, delta) * inversesqrt(d2) - 0.08, 0.0) * max(1.0 - d2/36.0, 0.0);
+        // A closer surface between the taps occludes the bounce. Compare
+        // against the perspective-correct depth at the screen midpoint.
+        if (pc.sun.w > 0.5 && weight > 0.0) {
+            float z = P.z + delta.z;
+            float mid = 2.0 * P.z * z / (P.z + z);
+            float blocker = position_at((uv + q) * 0.5).z - mid;
+            weight *= 1.0 - smoothstep(0.12, 0.48, blocker);
+        }
         bounce += min(textureLod(scene, q, 0.0).rgb, vec3(2)) * weight;
     }
     // The projected sun represents a direction, with its view-space z component equal to one.

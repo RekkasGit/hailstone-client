@@ -82,6 +82,12 @@ original game.
 
 ## References
 
+- [Intel TSNC](https://github.com/intel/tsnc/tree/36d994ae983f498a7c32dc63e65a80ea7866103b) (MIT).
+  The test-only Vulkan texture probe follows the layout in `docs/programming_guide/file_format.md` and
+  the sampling conventions in `tools/tsnc_decoder/tsnc_decode.hlsl` and `tsnc_decoder.cpp`. The comparison
+  used Intel's `tsnc_block.ispc` and `tsnc_decompress.ispc` as an external CPU reference. No Intel code
+  or test data is bundled.
+
 - Fellowship transport (`src/net/fellowship_packets.*`, `game_connection_fellowship.cpp`) uses EQEmu PR #5134 "TOB: Fellowships" (github.com/EQEmu/Server, open and unmerged, GPL-3.0). Its `common/fellowship.h`, `zone/fellowship.cpp` and RoF2 profile encoder are protocol references only; no server code is copied.
   - Stock EQEmu does not send RoF2 fellowship packets.
   - Native request fields and UI behavior were independently checked against the original client.

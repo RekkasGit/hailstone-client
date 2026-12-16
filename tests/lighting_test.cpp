@@ -156,12 +156,64 @@ TEST_CASE("actor armor surfaces: defaults keep the old path; optional maps and m
 }
 
 namespace actor_uv_test {
+using glm::pow;
+using glm::clamp;
 using glm::dot;
 using glm::vec2;
 using glm::vec3;
 using render::ActorSurface;
 #include "../shaders/actor_surface.glsl"
 } // namespace actor_uv_test
+
+TEST_CASE("Actor material hints leave unlabelled surfaces alone and scatter only coloured sunlight") {
+    using namespace actor_uv_test;
+    using render::ActorMaterial;
+    using render::actor_material;
+    CHECK(actor_material("hero_PLATE02.dds") == ActorMaterial::Metal);
+    CHECK(actor_material("fur-2") == ActorMaterial::Fur);
+    CHECK(actor_material("red_leather") == ActorMaterial::Leather);
+    CHECK(actor_material("robe01.bmp") == ActorMaterial::Cloth);
+    CHECK(actor_material("face") == ActorMaterial::Skin);
+    CHECK(actor_material("BEACH0001.bmp") == ActorMaterial::Fur);
+    CHECK(actor_material("beach_sand.bmp") == ActorMaterial::Plain);
+    CHECK(actor_material("humch0301.bmp") == ActorMaterial::Metal);
+    CHECK(actor_material("huflg0101.bmp") == ActorMaterial::Leather);
+    CHECK(actor_material("orcch0301.bmp") == ActorMaterial::Plain);
+    CHECK(actor_material("chair_surface") == ActorMaterial::Plain);
+    ActorSurface s;
+    const vec3 red(1, 0, 0);
+    CHECK(actor_material_light(s, red, 1, 1) == vec3(0));
+    for (auto kind : {ActorMaterial::Cloth, ActorMaterial::Skin, ActorMaterial::Fur}) {
+        s.slots.z = static_cast<unsigned>(kind) << 11;
+        const auto scattered = actor_material_light(s, red, 0.4f, 0.7f);
+        CHECK(scattered.x > 0);
+        CHECK(scattered.y == 0);
+        CHECK(scattered.z == 0);
+        CHECK(actor_material_light(s, red, -1, 1) == vec3(0));
+    }
+    s.slots.z = static_cast<unsigned>(ActorMaterial::Leather) << 11;
+    auto leather = actor_material_light(s, red, 1, 1);
+    s.slots.z = static_cast<unsigned>(ActorMaterial::Metal) << 11;
+    CHECK(actor_material_light(s, red, 1, 1).x > leather.x);
+    CHECK(actor_material_light(s, red, 1, 0) == vec3(0));
+}
+
+TEST_CASE("Actor sky reflections leave unmarked silhouettes matte and respect material gloss") {
+    using namespace actor_uv_test;
+    ActorSurface surface;
+    for (float facing : {-0.1f, 0.0f, 0.5f, 1.0f})
+        CHECK(actor_sky_weight(surface, surface.params.y, 1.0f, facing) == 0.0f);
+    const float mapped = actor_sky_weight(surface, 0.0f, 0.5f, 0.0f);
+    CHECK(mapped > 0.0f);
+    CHECK(mapped <= 0.071f);
+    CHECK(actor_sky_weight(surface, 0.0f, 0.9f, 0.0f) < mapped);
+    surface.slots.z = render::kActorSurfaceSpecular;
+    CHECK(actor_sky_weight(surface, 0.0f, 0.5f, 0.0f) == 0.0f);
+    CHECK(actor_sky_weight(surface, 1.0f, 1.0f, 0.0f) > mapped);
+    CHECK(actor_sky_weight(surface, 1.0f, 1.0f, 1.0f) == doctest::Approx(0.04));
+    surface.slots.z |= render::kActorSurfaceReflective;
+    CHECK(actor_sky_weight(surface, 1.0f, 0.5f, 0.0f) == 0.0f);
+}
 
 TEST_CASE("actor cutouts: the shadow takes the animated colour coordinates and the waterfall's alpha track") {
     using namespace actor_uv_test;
@@ -913,7 +965,7 @@ TEST_CASE("particle lights: a merged centre can cross cells and still compete ne
 TEST_CASE("make_scene_lighting: the shader block; classic carries no lights") {
     static_assert(sizeof(render::GpuPointLight) == 32);
     static_assert(sizeof(render::SceneLighting) ==
-                  31 * 16 + 4 * 64 + (2 * render::kMaxPointShadows + 1) * 16 + render::kMaxSceneLights * 32);
+                  (31 + 2 + 147 + 16 + 226) * 16 + 4 * 64 + (2 * render::kMaxPointShadows + 1) * 16 + render::kMaxSceneLights * 32);
     game::SceneLight scene;
     scene.ambient = {0.1f, 0.2f, 0.3f};
     scene.directional = {0.5f, 0.5f, 0.5f};
@@ -1548,6 +1600,69 @@ TEST_CASE("colour grade: warm at sunset, cool and paler at night, greyer in a st
     CHECK(purple.tint.b > purple.tint.g);
 }
 
+TEST_CASE("Local light holds world samples across cell shifts and adapts inside only") {
+    render::WorldDetail detail;
+    render::SceneLighting scene;
+    render::AmbientProbe probe;
+    probe.add(glm::vec3(12), 0x00201040u);
+    probe.add(glm::vec3(60, 12, 12), 0xffc0c0c0u);
+    const auto quality = render::render_quality({3});
+    const glm::vec4 base(1.0f);
+    scene.probe = glm::vec4(0.1f, 0.1f, 0.1f, 1.0f);
+    detail.update(scene, probe, glm::vec3(12), quality, false, 0.25f);
+    CHECK(scene.local_origin.w == doctest::Approx(1.0f / 24.0f));
+    CHECK(scene.shadow_params.z == 1.0f);
+    const auto centre = scene.local_light[73];
+    CHECK(centre.r > centre.g);
+    CHECK(centre.a < scene.local_light[75].a);
+    CHECK(scene.local_light[0].w == 0.0f);
+    float adapted = detail.grade(base, glm::vec3(0.5f)).r;
+    CHECK(adapted > 1.0f);
+    CHECK(adapted < 1.25f);
+    scene.probe.w = 2.0f;
+    detail.update(scene, probe, glm::vec3(25, 12, 12), quality, true, 0.25f);
+    CHECK(centre == scene.local_light[72]);
+    CHECK(detail.grade(base, glm::vec3(0.5f)).r < adapted);
+    detail.update(scene, probe, glm::vec3(0), {}, true, 1.0f);
+    CHECK(detail.grade(base, glm::vec3(0.1f, 0.2f, 0.3f)) == base);
+    CHECK(scene.local_origin.w == 0.0f);
+    CHECK(scene.shadow_params.z == 0.0f);
+}
+
+TEST_CASE("Environmental marks alternate, ignore warps and expire with a bounded history") {
+    render::WorldDetail detail;
+    render::SceneLighting scene;
+    const auto quality = render::render_quality({3});
+    auto advance = [&](float dt) {
+        detail.update(scene, {}, glm::vec3(0), quality, true, dt);
+        detail.write_marks(scene);
+        return scene.detail.w;
+    };
+    detail.track(0, glm::vec3(0), 6);
+    detail.track(0, glm::vec3(0.1f), 6);
+    detail.track(1, glm::vec3(8), 6);
+    CHECK(advance(0) == 0);
+    detail.track(0, glm::vec3(2, 0, 0), 6);
+    detail.track(0, glm::vec3(4, 0, 0), 6);
+    detail.track(0, glm::vec3(20, 0, 0), 6);
+    detail.track(1, glm::vec3(10, 8, 13), 6);
+    CHECK(advance(0) == 2);
+    CHECK(scene.marks[0].y * scene.marks[1].y < 0);
+    detail.impact(glm::vec3(1), 100.0f, 0.5f);
+    CHECK(advance(0.25f) == 2);
+    CHECK(advance(0.25f) == 3);
+    CHECK(scene.mark_axes[2].z == 2.5f);
+    CHECK(scene.mark_axes[2].w == 1);
+    CHECK(advance(1) == 3);
+    detail.track(0, glm::vec3(22, 0, 0), 6);
+    CHECK(advance(0) == 3);
+    for (int i = 0; i < 20; ++i) detail.impact(glm::vec3(static_cast<float>(i)), 1.0f);
+    CHECK(advance(1) == 8);
+    CHECK(advance(1) == 8);
+    CHECK(advance(1) == 8);
+    CHECK(advance(1) == 0);
+}
+
 TEST_CASE("ambient probe: the baked light of the place, nearest surfaces first; eased between places") {
     render::AmbientProbe probe;
     CHECK(probe.sample(glm::vec3(0.0f)).w < 0.0f); // nothing
@@ -1727,4 +1842,19 @@ TEST_CASE("GTAO integrates both sides of a horizon and clips at the normal's hem
     CHECK(ao_arc(0.0f, 0.0f) + ao_arc(-3.0f, 0.0f) == doctest::Approx(0.5f));
     CHECK(ao_arc(0.0f, 0.0f) == 0.0f);
     CHECK(ao_arc(1.0f, 0.4f) == doctest::Approx(ao_arc(-1.0f, -0.4f)));
+}
+
+TEST_CASE("Terrain variation preserves layer sums and pure texels") {
+    using zone_surface_test::terrain_transfer;
+    CHECK(render::zone_surface::natural_ground("KAR_GRASS01.bmp"));
+    CHECK_FALSE(render::zone_surface::natural_ground("wall01.dds"));
+    for (float noise : {-1.0f, 0.0f, 1.0f}) {
+        CHECK(terrain_transfer(0, 1, noise) == 0);
+        CHECK(terrain_transfer(1, 0, noise) == 0);
+        const float shift = terrain_transfer(0.1f, 0.5f, noise);
+        CHECK(0.1f + shift >= 0);
+        CHECK(0.5f - shift >= 0);
+        CHECK((0.1f + shift) + (0.5f - shift) == doctest::Approx(0.6f));
+        if (noise != 0) CHECK(shift * noise > 0);
+    }
 }

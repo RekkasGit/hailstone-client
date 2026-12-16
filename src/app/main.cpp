@@ -57,6 +57,7 @@
 #include "render/point_shadow_pass.h"
 #include "render/flora_renderer.h"
 #include "render/scene_lighting.h"
+#include "render/ambient_probe.h"
 #include "game/view_distance.h"
 #include "core/old_ui_settings.h"
 #include "platform/crash_log.h"
@@ -1143,6 +1144,10 @@ int main(int argc, char** argv) {
 
         std::unique_ptr<render::FloraRenderer> flora_renderer;
         std::uint32_t flora_drawn = 0;
+        render::WorldDetail world_detail;
+        render::ProbeBlend ambient_blend;
+        render::AmbientProbe ambient;
+        if (zone && opts.modern && opts.scene.quality.world_light) ambient = render::AmbientProbe(*zone);
         std::unique_ptr<render::ZoneRenderer> zone_renderer;
         std::shared_ptr<const render::HorizonBuild> zone_fog_build; // the land its fog field was made from
         render::ZoneFogField zone_fog_field;                        // that field
@@ -1640,6 +1645,9 @@ int main(int argc, char** argv) {
                     render::set_screen(lighting, camera.ao_view(width, height, draw_view.far_plane).near_plane,
                                        draw_view.far_plane, f->extent.width, f->extent.height, t);
                     render::set_weather(lighting, weather_look);
+                    if (opts.scene.quality.world_light)
+                        lighting.probe = ambient_blend.update(ambient.sample(camera.position), dt);
+                    world_detail.update(lighting, ambient, camera.position, opts.scene.quality, outdoor, dt);
                     lighting.wind = render::wind_at(t, weather_look.storm);
                     covering = vk.shadows_enabled() && weather_renderer != nullptr;
                     const bool watering = vk.shadows_enabled() && zone_renderer->has_water();
@@ -1660,6 +1668,7 @@ int main(int argc, char** argv) {
                     if (vk.point_shadow_slots() > 0)
                         point_builds = render::plan_point_shadows(point_shadows, vk, zone->lights, camera.position, dt,
                                                                   nullptr, lighting);
+                    zone_renderer->update_ray_light(*f, lighting);
                     zone_renderer->set_lighting(lighting);
                     zone_renderer->share_light_grid(*f);
                     frame_lighting = lighting;
@@ -1753,7 +1762,8 @@ int main(int argc, char** argv) {
                 if (zone_fog) vk.set_zone_fog(*zone_fog);
                 const render::Daylight day = render::daylight(sky_hour, outdoor, moon_phase, blood_moon);
                 const auto g = render::color_grade(day, outdoor, render::linear_color(view.fog_color), weather_look.storm);
-                vk.set_color_grade(glm::vec4(g.tint, g.saturation));
+                vk.set_color_grade(world_detail.grade(glm::vec4(g.tint, g.saturation),
+                                                       render::linear_color(view.fog_color)));
                 if (fog_frame.sky) {
                     render::Daylight sun = render::daylight(sky_hour, true, moon_phase, blood_moon);
                     render::apply_storm(sun, weather_look.storm);

@@ -298,6 +298,8 @@ public:
     void set_scene_light(const game::SceneLight& light);
     // The modern mode's switch, daylight and dynamic lights (render/scene_lighting.h); classic: params.x 0.
     void set_lighting(const SceneLighting& lighting);
+    // Record before rendering, after the frame slot's fence has passed.
+    void update_ray_light(const FrameInfo& frame, SceneLighting& lighting);
     // Call before recording any world passes, including secondary buffers.
     void share_light_grid(FrameInfo& frame);
     // On the frame thread after its slot is free, before any shadow or scene recording (including workers).
@@ -550,6 +552,7 @@ private:
     // set_depth_prepass switches it from one frame to the next.
     bool depth_prepass_built_ = false;
     bool depth_prepass_on_ = false; // set_depth_prepass
+    std::unique_ptr<class RayLighting> ray_light_;
     std::unique_ptr<class ZoneVisibility> visibility_;
     CullTrial trial_;
     std::chrono::steady_clock::time_point last_trial_{};

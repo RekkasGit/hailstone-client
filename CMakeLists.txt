@@ -195,6 +195,8 @@ add_library(hailstone_engine STATIC
   src/render/horizon_scenery.cpp
   src/render/tree_impostor.cpp
   src/render/ambient_probe.cpp
+  src/render/ray_scene.cpp
+  src/render/ray_lighting.cpp
   src/render/shadows.cpp
   src/render/light_grid.cpp
   src/render/cover_map.cpp
@@ -1032,6 +1034,7 @@ hailstone_add_shaders(hailstone_shaders
   shaders/fg_scatter.comp
   shaders/fg_fill.comp
   shaders/zone_visibility.comp
+  shaders/ray_lighting.comp
   shaders/cloud_noise.comp
   shaders/clouds.comp
   shaders/fg_synth.frag
@@ -1156,7 +1159,8 @@ elseif(UNIX)
   set_target_properties(hailstone PROPERTIES INSTALL_RPATH "$ORIGIN")
 endif()
 install(TARGETS hailstone RUNTIME DESTINATION .)
-install(DIRECTORY ${HAILSTONE_SHADER_OUT}/ DESTINATION shaders FILES_MATCHING PATTERN "*.spv")
+install(DIRECTORY ${HAILSTONE_SHADER_OUT}/ DESTINATION shaders FILES_MATCHING PATTERN "*.spv"
+        PATTERN "tsnc_probe.comp.spv" EXCLUDE PATTERN "visibility_probe.comp.spv" EXCLUDE)
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/ui/ DESTINATION ui)
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/icons/ DESTINATION icons)
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/pictures/ DESTINATION pictures)
@@ -1286,6 +1290,11 @@ if(HAILSTONE_BUILD_TESTS)
   target_compile_options(hailstone_shared_cache_probe PRIVATE ${HAILSTONE_WARNINGS})
   target_link_libraries(hailstone_shared_cache_probe PRIVATE hailstone_engine)
   list(APPEND HAILSTONE_TOOLS hailstone_shared_cache_probe)
+  # Keep experimental compute pipelines out of runtime targets.
+  set_property(SOURCE tests/visibility_probe_test.cpp APPEND PROPERTY INCLUDE_DIRECTORIES
+               "$<TARGET_PROPERTY:meshoptimizer,INTERFACE_INCLUDE_DIRECTORIES>")
+  hailstone_add_shaders(hailstone_probe_shaders shaders/tsnc_probe.comp shaders/visibility_probe.comp)
+  set_property(SOURCE src/render/vk_context.cpp APPEND PROPERTY COMPILE_DEFINITIONS HAILSTONE_RENDER_PROBES)
   add_executable(hailstone_tests ${HAILSTONE_WIN_MANIFEST}
     tests/gpu_share_capabilities_test.cpp
     tests/gpu_probe_scene_test.cpp
@@ -1303,6 +1312,11 @@ if(HAILSTONE_BUILD_TESTS)
     tests/item_metadata_loot_test.cpp
     tests/world_geometry_host_test.cpp
     tests/world_geometry_render_test.cpp
+    src/assets/tsnc_probe.cpp
+    src/render/tsnc_probe.cpp
+    tests/tsnc_probe_test.cpp
+    src/render/visibility_probe.cpp
+    tests/visibility_probe_test.cpp
     tests/vulkan_render_test.cpp
     tests/vulkan_swapchain_test.cpp
     tests/vulkan_failure_test.cpp
@@ -1876,6 +1890,7 @@ if(HAILSTONE_BUILD_TESTS)
   add_dependencies(hailstone_tests hailstone_shared_cache_probe)
   target_compile_definitions(hailstone_tests PRIVATE HAILSTONE_SHARED_CACHE_PROBE="$<TARGET_FILE:hailstone_shared_cache_probe>")
   target_compile_options(hailstone_tests PRIVATE ${HAILSTONE_WARNINGS})
+  add_dependencies(hailstone_tests hailstone_probe_shaders)
   target_link_libraries(hailstone_tests PRIVATE hailstone_engine hailstone_gpu_lab hailstone_texpack doctest::doctest)
   # The server extension test plugin (tests/plugins/ExtendTest.c), the same as an ABI 1 plugin, and the same with its
   # hook table under the export name after 0.6.
@@ -1898,6 +1913,13 @@ if(HAILSTONE_BUILD_TESTS)
   target_compile_options(Sdk071Plugin PRIVATE ${HAILSTONE_WARNINGS})
   set_target_properties(Sdk071Plugin PROPERTIES PREFIX "")
   add_dependencies(hailstone_tests Sdk071Plugin)
+  # Freeze the first ABI 4 host table independently of later append-only additions.
+  add_library(Sdk4Plugin MODULE tests/plugins/Sdk4Plugin.c)
+  target_include_directories(Sdk4Plugin PRIVATE tests/plugins/sdk4)
+  target_compile_features(Sdk4Plugin PRIVATE c_std_11)
+  target_compile_options(Sdk4Plugin PRIVATE ${HAILSTONE_WARNINGS})
+  set_target_properties(Sdk4Plugin PROPERTIES PREFIX "")
+  add_dependencies(hailstone_tests Sdk4Plugin)
   foreach(p ExtendTest ExtendTestV1 ExtendTestNew HostProbe HostProbeThrow CppWrapper)
     target_include_directories(${p} PRIVATE sdk)
     set_target_properties(${p} PROPERTIES PREFIX "")
@@ -1935,6 +1957,7 @@ if(HAILSTONE_BUILD_TESTS)
     HAILSTONE_PROBE_THROW_PLUGIN="$<TARGET_FILE:HostProbeThrow>"
     HAILSTONE_CPP_PLUGIN="$<TARGET_FILE:CppWrapper>"
     HAILSTONE_SDK071_PLUGIN="$<TARGET_FILE:Sdk071Plugin>"
+    HAILSTONE_SDK4_PLUGIN="$<TARGET_FILE:Sdk4Plugin>"
     HAILSTONE_EXTEND_PLUGIN="$<TARGET_FILE:ExtendTest>" HAILSTONE_EXTEND_PLUGIN_V1="$<TARGET_FILE:ExtendTestV1>"
     HAILSTONE_EXTEND_PLUGIN_NEW="$<TARGET_FILE:ExtendTestNew>"
     HAILSTONE_TEST_UPSCALERS_DIR="${HAILSTONE_TEST_UPSCALERS_DIR}"

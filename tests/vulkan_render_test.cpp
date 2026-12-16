@@ -30,6 +30,7 @@
 #include "render/sky_renderer.h"
 #include "render/target_ring_renderer.h"
 #include "render/zone_renderer.h"
+#include "render/ambient_probe.h"
 #include "render/zone_visibility.h"
 #include "scratch_dir.h"
 #include "ui/imgui_layer.h"
@@ -552,7 +553,19 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
             water.materials.front().eqg_shader = assets::EqgShader::Water;
             zone.terrain.push_back(std::move(water));
         }
+        render::WorldDetail detail;
+        render::AmbientProbe room;
+        room.add(glm::vec3(0), 0x80804020u);
+        detail.update(lighting, room, glm::vec3(0), options.quality, true, 0.1f);
+        if (options.quality.world_fx) {
+            detail.track(1, glm::vec3(-2, 0, 0), 4);
+            detail.track(1, glm::vec3(0), 4);
+            detail.impact(glm::vec3(0), 1);
+            detail.write_marks(lighting);
+            REQUIRE(lighting.detail.w == 2);
+        }
         render::ZoneRenderer lamps(vk, zone, shaders);
+        lamps.set_lighting(lighting);
         if (options.quality.reflections) REQUIRE(lamps.has_water());
         const auto empty_grid = vk.lamp_grid({});
         REQUIRE(empty_grid != VK_NULL_HANDLE);

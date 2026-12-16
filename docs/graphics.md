@@ -18,12 +18,13 @@ ambient occlusion, clouds and upscaler choices alone.
 | Original | CPU | Full | None |
 | Economy | Adaptive | Stream textures, reduce distant animation rate | None |
 | Balanced | Adaptive | As Economy | Horizon AO and surface detail |
-| Cinematic | CPU | Stream textures, full animation rate | All |
+| Cinematic | CPU | Stream textures, full animation rate | All except ray lighting |
 
 In the configuration, `display.render_preset` accepts 0 through 3 in that order. `display.gpu_culling` takes
 0 for preset, 1 for CPU, 2 for adaptive and 3 for GPU. The other `display.` keys take 0 for preset, 1 for off
 and 2 for on. They are `actor_stream`, `animation_lod`, `horizon_ao`, `indirect_light`, `planar_water`,
-`light_shafts` (including cloud shadows) and `surface_detail` (including plants and characters).
+`light_shafts` (including cloud shadows), `surface_detail` (including plants and characters), `world_light`
+and `world_fx`. Only Cinematic enables the last two by default.
 The broker requires a separate process and session credentials. No preset starts it.
 
 Environment settings override those choices. The standalone viewer uses just the environment settings.
@@ -90,10 +91,143 @@ and motion history. Previous matrices go directly into the current frame slot's 
 - Six samples of shadowed air along the view ray add light shafts behind gaps in scenery. The cloud pass projects
   its density and wind along the sun into a 128 by 128 shadow map for nearby scenery. It omits fine cloud detail.
 - Terrain blends rotated detail at a second scale and softens distant mips. Distant plants shrink before removal.
-  Character and equipment reflections respond to roughness and viewing angle.
+  Only a native specular material or a pack roughness map adds sky reflections to characters.
+  The reflection fades with roughness. An authored environment map takes precedence.
   Cutout vegetation gets backlighting and a more stable distant
   normal, and grass uses fractional sample coverage with MSAA. Mapped surfaces broaden highlights when normals
   vary within a pixel and reflect the sky and ground according to viewing angle and roughness.
+
+### Local lighting and soft shadows
+
+Set `HAILSTONE_WORLD_LIGHT=1` or choose **Local lighting and soft shadows**. This works independently
+of `HAILSTONE_LIGHTING_PLUS`. The following effects require modern lighting.
+
+- Nearby characters and doors sample a 7 by 7 by 3 grid built from the zone's baked colours and sky
+  visibility. Each cell spans 24 world units. Moving one cell sideways replaces 21 samples. At the edges
+  and in gaps the shaders fall back to the player's eased ambient probe. Floors and walls can leak light
+  between nearby rooms. Glossy equipment uses the authored specular mask with a GGX highlight. Rough
+  surfaces pick up the local colour where no environment map is available.
+- The first two sunlight cascades estimate how far the casting surface is from the receiver with four
+  depth samples. The filter radius ranges from 0.72 to 2.3 texels. The far cascades keep their old filter.
+- Repeating terrain detail uses three offset samples with continuous weights and the original texture
+  gradients. Mapped scenery reduces normal contrast in the distance. Cutout coverage stays unchanged.
+- With colour grading enabled, the grade picks up more of the zone's fog tint. Dark interiors can gain
+  up to 25% before tone mapping. The exposure follows the local probe, so a spell flash cannot drive it.
+- Water glints and transparent edges adjust the temporal history weight. When indirect light is enabled,
+  a midpoint depth check reduces colour bleeding through foreground objects.
+
+### Mist and world interactions
+
+Set `HAILSTONE_WORLD_FX=1` or choose **Mist and world interactions**. The client adds drifting
+mist to outdoor haze, dust motes to the zone particle pass and a softer depth fade to smoke. Sunlit
+patches dry sooner after rain. The client keeps up to 32 nearby tracks and eight recent marks for up
+to four seconds. Alternating steps press down grass, make ripples and leave temporary impressions on
+snow or wet ground. Spell impact cues can produce a brief ring near the target's feet. These effects
+use movement and proximity to a surface, so they can miss a contact or appear on an adjacent surface.
+They have no collision or gameplay effect. The standalone zone viewer has no live character tracks.
+
+In modern lighting this switch also changes grass, ground and character shading.
+
+- Grass blades vary in height, width, lean and colour. Their roots stay inside the same ground patch.
+  The current and previous animation frames use the same placement. Light through the tips is warmer
+  in the sun and fades in shadow. The number of blades still follows Grass Density.
+- World-space noise changes the proportions of adjacent terrain layers only where both are present.
+  Single-texture natural ground gets a subtle colour variation on upward-facing surfaces.
+- Named cloth, leather, metal, skin and fur materials scatter sunlight differently. Classic bear and
+  human textures have a few additional visual presets. Explicit highlights and texture pack maps
+  take precedence. Unrecognized materials retain their usual shading.
+
+### Fixed camera comparison
+
+Linux, Radeon RX 9060 XT, RADV, HD pack, 2560 by 1440, offscreen. The viewer used `--pos 0 0 300
+--stand --look 35 -8 --time 16 --lighting modern --msaa 1 --depth-prepass --no-vsync --bench 600
+--bench-settle 1`. Both runs used CPU culling and `HAILSTONE_LIGHTING_PLUS=1`. Each number averages
+two runs in alternating order, in milliseconds per frame. Reported GPU memory was unchanged at 0.1 MiB
+precision. The fixed views include nearby walls and exclude crowds, movement and the player's upscaler.
+
+| Zone | Both off | Both on | GPU MiB |
+| --- | ---: | ---: | ---: |
+| Qeynos Hills | 3.635 | 3.863 | 411.2 |
+| Plane of Knowledge | 4.905 | 5.115 | 483.6 |
+| Greater Faydark | 4.800 | 4.996 | 457.9 |
+| East Freeport | 3.327 | 3.468 | 455.1 |
+| Lavastorm | 3.030 | 3.173 | 347.3 |
+| Unrest | 3.663 | 3.850 | 380.7 |
+
+In a separate Qeynos Hills run with the FSR 4 provider at native 1440p, 4096 shadows and rain at
+intensity 6, the same comparison went from 8.65 to 8.80 ms. Reported GPU memory stayed at 840.7 MiB.
+All six original fixed views matched the baseline pixel for pixel when both new switches were disabled.
+
+### Experimental ray lighting
+
+**Ray-traced indirect lighting** starts off in every preset, including Cinematic. To try it, open
+**Options → Graphics & Display → Advanced rendering** in Modern or **Options → Display** in Gamepad. Enable the switch
+and restart the client. To turn it off, clear the switch and restart. Changing presets leaves the
+switch alone. The choice is shared across characters in `hailstone.ini` as `display.ray_light`
+(0 off, 1 on). Modern's **Restore Default Graphics** clears it.
+
+Ray lighting requires modern lighting and Vulkan support for ray queries, acceleration structures
+and buffer device addresses. On unsupported devices the client keeps raster lighting.
+`HAILSTONE_RAY_LIGHT=1` or `HAILSTONE_RAY_LIGHT=0` overrides the saved setting for one launch.
+The standalone zone viewer uses only the environment setting.
+
+At zone load the renderer builds acceleration structures for up to 1.2 million static opaque triangles.
+Moving models, foliage that sways, cutouts and distance-dependent models do not participate. The
+renderer skips ray lighting if the zone exceeds the limit or the build fails. Colour comes from
+the smallest texture mip when a single texel is available, otherwise neutral grey.
+
+Each frame 75 probes sample a 5 by 5 by 3 grid around the camera, spaced 12 world units apart.
+Each traces 32 directions and checks sun and local light visibility from the first hit. Diffuse
+light changes with the sky, the sun or moon and up to eight nearby lights. Characters and moving
+objects receive indirect light but do not block these rays. Direct shadows still use the shadow maps.
+
+The next use of each frame slot reads its completed grid after the usual fence. Samples accumulate
+while the grid stays in place. The shaders interpolate nearby probes, reduce light through walls
+using directional hit distances and fade to the usual lighting at the grid boundary. Thin walls,
+overlapping floors and rapid movement can still cause leaks or changes in brightness. Ray lighting
+adds zone load time, GPU memory and per-frame work.
+
+#### Ray lighting measurements
+
+Fixed outdoor views on Linux with a Radeon RX 9060 XT, RADV, HD textures, native 2560 by 1440
+FSR 4.1.1 and 4096 shadows. The viewer used CPU culling, modern lighting, both world switches and
+enhanced lighting. The camera used `--pos 0 0 300 --stand --look 35 -14 --time 8` with a single
+sample, depth prepass and no frame cap. Each entry gives the median of three 600-frame runs after
+a one-second settle. Run order rotated each round.
+
+| Zone | Shaders | Mean ms | 95th percentile ms | GPU MiB |
+| --- | --- | ---: | ---: | ---: |
+| Western Karana | Previous | 7.646 | 8.241 | 856.3 |
+| Western Karana | New surfaces | 7.663 | 8.239 | 856.3 |
+| Western Karana | New surfaces and ray lighting | 7.768 | 8.414 | 874.7 |
+| Qeynos Hills | Previous | 8.842 | 9.403 | 837.5 |
+| Qeynos Hills | New surfaces | 8.848 | 9.489 | 837.5 |
+| Qeynos Hills | New surfaces and ray lighting | 8.912 | 9.513 | 851.3 |
+
+All runs used the same executable. The previous shaders were rebuilt for the new lighting buffer
+layout and reproduced the four saved reference views exactly. With world effects disabled and ray
+lighting off, the new shaders matched the previous shaders in Western Karana, Qeynos Hills, Greater
+Faydark and Unrest. These measurements exclude loading, camera motion and live crowds.
+
+### GPU experiments
+
+The renderer tests include an optional compute experiment. Use a Vulkan device supporting buffer
+device addresses, ray queries and acceleration structures. From the repository root on Linux run
+
+```sh
+SDL_VIDEO_DRIVER=offscreen HAILSTONE_TEST_SHADER_DIR=build/shaders HAILSTONE_TEST_RAY_QUERY=1 \
+  build/hailstone_tests -tc='*ray query lighting*'
+```
+
+Two probes fire 64 rays apiece for two updates, recording diffuse light and two distance moments above
+and below a synthetic ceiling. The same dispatch checks HDR10 and linear scRGB encodings for a 203 nit
+reference white, plus sphere culling on meshoptimizer clusters. The test grid has 8192 triangles in 87
+clusters. The GPU retained 53 against the test plane and agreed with the CPU for every cluster.
+The test also traces a red floor with the zone lighting pipeline, checks light on either side and
+switches off the sun to check that the bounce fades. The client still draws indexed geometry and presents SDR. The X11 surface tested
+here advertised neither HDR10 nor linear scRGB. Wayland had no display available to the probe. Larger probe volumes,
+dynamic geometry, GPU draw submission from meshlets and an HDR display path need separate evaluation.
+For the test-only tiled neural texture decoder see [Texture formats](formats/textures.md#intel-tsnc-experiment).
 
 ### Viewer measurements before splitting long material runs
 
