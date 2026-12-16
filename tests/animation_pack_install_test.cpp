@@ -116,12 +116,16 @@ TEST_CASE("Animation pack add-on: a sealed pack installed from its package plays
     CHECK(played() == 2);
 
     // Removed: its key goes with its record, and a copy of its files left behind does not play.
-    const fs::path copy = dir.path() / "copy";
-    fs::create_directories(copy);
-    fs::copy_file(pack / "TST.hsglb", copy / "TST.hsglb");
+    const fs::path copy = dir.path() / "TST.hsglb";
+    fs::copy_file(pack / "TST.hsglb", copy);
     REQUIRE_MESSAGE(app::remove_addon(dir.path(), "moves", &why), why);
-    assets::set_animation_packs({copy});
-    assets::set_animation_pack_keys(app::installed_animation_pack_keys(dir.path()));
+    // Restore the file at the original path. A different folder would miss even a stale key.
+    fs::create_directories(pack);
+    fs::copy_file(copy, pack / "TST.hsglb");
+    CHECK(played() == 2); // the reader still has the old key until it reloads
+    const auto remaining = app::installed_animation_pack_keys(dir.path());
+    CHECK(remaining.empty());
+    assets::set_animation_pack_keys(remaining);
     CHECK(played() == 7);
     assets::set_animation_packs({});
     assets::set_animation_pack_keys({});
