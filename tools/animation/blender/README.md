@@ -80,3 +80,20 @@ The barbarian male and female (BAM, BAF; each has its own skeleton) are built in
 - The male's stand turns the left foot in, so his left foot is corrected (`FOOT_HEADING_FROM`).
 - Both kilts take `back_trail` 0 and a 5-degree flare (`ROBE_TUNING`). Wider flares clipped less but looked far too
   wide.
+
+## The Iksar and Vah Shir
+
+The Iksar male and female (IKM, IKF) and the Vah Shir male and female (KEM, KEF; each has its own skeleton) are
+built in `~/blender/beast/beast.blend`, DAM kept as the master. Their tails, which the library rig lacks, are made
+from the game's own clips:
+
+- `tail_from_game` copies the tail from the rig's game clip for the same slot (`<code>_C05` for the C05 combos, the
+  stand where there is none), stretched over the clip; the root keeps the game's angle to the hips, since the tail
+  hangs from the chest and the library bends the chest otherwise.
+- `tail_floor` turns the root up wherever the tip would go into the floor (sits still dip about 0.1).
+- `tail_lay` ends every death (D05) with the tail straight back from the hips and down to the floor at the tip; the
+  Vah Shir male holds his near the hips first (`TAIL_LAY`), clear of his legs.
+
+`build_family` runs all three on any rig with tail bones. The males and the Vah Shir female take DAM's two-handed
+grip (`GRIP_RIGS`); the Iksar male's right foot and the Vah Shir's left are corrected (`FOOT_HEADING_FROM`). The Vah
+Shir male has no robe bones, and `robe_follow` skips him.

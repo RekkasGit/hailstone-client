@@ -419,6 +419,8 @@ def build_family(code, names=None, prefix=None, save=False):
             robe_follow(o, target=code)
             if tail_from_game(o, code):  # the game's own tail motion for this slot (Iksar, Vah Shir)
                 tail_floor(o, code)  # and its tip kept out of the floor
+                if n.startswith("D05"):
+                    tail_lay(o, code)  # a death ends with the tail laid down to the floor
             out[n] = {"keys": info["keys"], "ground_lift": info["ground_lift"]}
     finally:
         for t, m in mutes:

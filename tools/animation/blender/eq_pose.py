@@ -21,6 +21,7 @@
 #   tail_from_game(act, target)    a tail (the Iksar's, the Vah Shir's) moved as in the game's own clip for the same
 #                                  slot, its root keeping the game's angle to the hips.
 #   tail_floor(act, target)        the tail's root turned up where its tip would go into the floor.
+#   tail_lay(act, target)          a death's tail laid straight back from the hips, down to the floor at the tip.
 #   robe_follow(act)               the robe's six chains (ROBEPOINT bones) turned with the thighs at every key, so a
 #                                  skirt or robe moves with the legs instead of hanging still while they pass through.
 
@@ -236,6 +237,148 @@ def tail_floor(act_name, target, floor=None, margin=0.02, passes=3, scene="DAM")
         ad.use_nla = keep[2]
         sc.frame_set(keep[3])
     return round(worst, 1)
+
+
+# tail_lay's settings per rig, over its defaults.
+# - profile "hold" (the Vah Shir male): with the tail coming straight down from the hips his legs came through its
+#   first bones on the death's last key; held near the hips' height and brought down toward the tip, they clear it.
+TAIL_LAY = {"KEM": {"profile": "hold"}}
+
+
+def tail_lay(act_name, target, start=0.6, floor=None, scene="DAM", ease=1.5, hips="PEPELVIS", profile=None):
+    """A death's tail laid down to the floor by its last key: from `start` (a fraction of the clip) each tail bone,
+    root first, is eased (smoothstep) toward its place on a straight tail that runs back from the hips (the way the
+    rest pose's tail leaves `hips`, along the floor) and comes down gradually from the root to the floor at the tip:
+    a joint's height over the floor is the root's times (1 - its share of the tail's length) ** `ease`, so the tip
+    meets the floor softly; profile "hold" keeps it near the root's height first and brings it down toward the tip
+    (1 - smoothstep of its share), clear of legs lying close behind the hips. TAIL_LAY gives a rig its own settings. Heights are to each bone's line, its tail's thickness above `floor` (the lowest body
+    vertex in the rig's own stand, as tail_floor). Run after tail_from_game and tail_floor; returns the largest
+    height of a tail joint off its place on the last key.
+    Why: the game's death tails, carried onto the library's deaths, end curled up off the floor or through it; laid
+    bone by bone, each keeping its own heading, the Vah Shir tails came out bent every way, and the root dropped
+    steeply to the floor with the rest flat."""
+    from mathutils import Matrix, Quaternion
+    tail = tail_bones(target)
+    if not tail:
+        return None
+    profile = profile or TAIL_LAY.get(target, {}).get("profile", "ease")
+
+    def drop(t):  # the share of the root's height a joint keeps, `t` along the tail
+        return 1.0 - t * t * (3.0 - 2.0 * t) if profile == "hold" else (1.0 - t) ** ease
+    A = bpy.data.actions
+    sc = bpy.data.scenes[scene]
+    o = bpy.data.objects[target]
+    me = bpy.data.objects[f"{target}_mesh"]
+    W = o.matrix_world
+    Wi = W.inverted()
+    bones = o.data.bones
+    gn = {g.index: g.name for g in me.vertex_groups}
+
+    def top(v):
+        return gn[max(v.groups, key=lambda g: g.weight).group] if v.groups else ""
+    # rest: each segment (head to the next head; the last to its vertices' far end) and its thickness
+    rest_h = [bones[b].head_local.copy() for b in tail]
+    tipv = [v.co.copy() for v in me.data.vertices if top(v) == tail[-1]]
+    far = max(tipv, key=lambda p: (p - rest_h[-1]).length) if tipv else rest_h[-1] + (rest_h[-1] - rest_h[-2])
+    rest_end = rest_h[1:] + [far]
+    thick = []
+    for i, b in enumerate(tail):
+        a, e = rest_h[i], rest_end[i]
+        ax = (e - a).normalized()
+        ds = sorted(((p - a) - ax * (p - a).dot(ax)).length for v in me.data.vertices if top(v) == b for p in [v.co])
+        thick.append(ds[int(len(ds) * 0.8)] if ds else 0.03)
+    ad = o.animation_data
+    keep = (ad.action, ad.action_slot, ad.use_nla, sc.frame_current)
+    worst = 0.0
+    try:
+        ad.use_nla = False
+        if floor is None:
+            P = A[f"{target}_P01"]
+            ad.action = P
+            ad.action_slot = P.slots[0]
+            sc.frame_set(int(P.frame_range[0]))
+            dg = bpy.context.evaluated_depsgraph_get()
+            e = me.evaluated_get(dg)
+            m = e.to_mesh()
+            floor = min((me.matrix_world @ v.co).z for v in m.vertices if "TAIL" not in top(me.data.vertices[v.index]))
+            e.to_mesh_clear()
+        act = A[act_name]
+        ad.action = act
+        ad.action_slot = act.slots[0]
+        cb = act.layers[0].strips[0].channelbags[0]
+        fcs = {b: [next(fc for fc in cb.fcurves if fc.data_path == f'pose.bones["{b}"].rotation_quaternion'
+                        and fc.array_index == i) for i in range(4)] for b in tail}
+        frames = [kp.co[0] for kp in fcs[tail[0]][0].keyframe_points]
+        f0, f1 = frames[0], frames[-1]
+        parent = o.pose.bones[tail[0]].parent
+        rel = [bones[tail[0]].parent.matrix_local.inverted() @ bones[tail[0]].matrix_local] + \
+              [bones[tail[i - 1]].matrix_local.inverted() @ bones[tail[i]].matrix_local for i in range(1, len(tail))]
+        lens = [(rest_end[i] - rest_h[i]).length for i in range(len(tail))]
+        total = sum(lens)
+        reach = [sum(lens[:i + 1]) / total for i in range(len(tail))]  # each bone's end, as a share of the tail
+        hp = o.pose.bones.get(f"{target}{hips}_TRACK")
+        back_rest = far - rest_h[0]  # the rest tail's way out, root to tip
+        for k, f in enumerate(frames):
+            u = (f - f0) / (f1 - f0) if f1 > f0 else 1.0
+            if u <= start:
+                continue
+            x = (u - start) / (1.0 - start)
+            w = x * x * (3.0 - 2.0 * x)
+            sc.frame_set(int(f), subframe=f - int(f))
+            Mp = parent.matrix.copy()
+            M = [o.pose.bones[b].matrix.copy() for b in tail]
+            end = [M[i + 1].translation.copy() for i in range(len(tail) - 1)]
+            end.append(M[-1] @ (bones[tail[-1]].matrix_local.inverted() @ far))
+            head = None
+            if hp is not None:
+                turn = (hp.matrix @ bones[hp.name].matrix_local.inverted()).to_3x3()
+                d = W.to_3x3() @ (turn @ back_rest)
+                head = Vector((d.x, d.y, 0.0))
+                head = head.normalized() if head.length > 1e-4 else None
+            root_z = (W @ M[0].translation).z - floor - thick[0]
+            for i in range(len(tail)):
+                h = W @ M[i].translation
+                seg = (W @ end[i]) - h
+                L = seg.length
+                hd = head
+                if hd is None:
+                    hd = Vector((seg.x, seg.y, 0.0))
+                    if hd.length < 1e-4:
+                        continue
+                    hd.normalize()
+                if L < 1e-5:
+                    continue
+                goal = floor + thick[i] + max(root_z, 0.0) * drop(reach[i])
+                dz = max(-L, min(L, goal - h.z))
+                want = hd * math.sqrt(max(L * L - dz * dz, 0.0)) + Vector((0.0, 0.0, dz))
+                q = seg.rotation_difference(want)
+                q = Quaternion().slerp(q, w) if w < 1.0 else q
+                R = Matrix.Translation(h) @ q.to_matrix().to_4x4() @ Matrix.Translation(-h)
+                Ra = Wi @ R @ W
+                for j in range(i, len(tail)):
+                    M[j] = Ra @ M[j]
+                    end[j] = Ra @ end[j]
+            for i, b in enumerate(tail):
+                par = Mp if i == 0 else M[i - 1]
+                qb = ((par @ rel[i]).inverted() @ M[i]).to_quaternion()
+                if qb.dot(o.pose.bones[b].rotation_quaternion) < 0:
+                    qb.negate()
+                for c in range(4):
+                    kp = fcs[b][c].keyframe_points[k]
+                    kp.co[1] = kp.handle_left[1] = kp.handle_right[1] = qb[c]
+            if k == len(frames) - 1:
+                worst = max(abs((W @ end[i]).z - floor - thick[i] - max(root_z, 0.0) * drop(reach[i]))
+                            for i in range(len(tail)))
+        for b in tail:
+            for fc in fcs[b]:
+                fc.update()
+    finally:
+        ad.action = keep[0]
+        if keep[0] is not None and keep[1] is not None:
+            ad.action_slot = keep[1]
+        ad.use_nla = keep[2]
+        sc.frame_set(keep[3])
+    return round(worst, 3)
 
 
 def hang_sword(act_name, target="DAM", aim=(0.12, -0.05, -1.0), scene="DAM", pitch=None):
