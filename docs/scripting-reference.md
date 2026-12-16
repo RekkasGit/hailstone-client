@@ -246,6 +246,8 @@ character's name.
 | `Invulnerable` | `buff` | the buff that makes the player invulnerable (SPA 40); NULL when none does |
 | `CurrentFavor`, `CareerFavor` | int | tribute favour |
 | `TributeActive` | bool | the player's tribute is on |
+| `TributeTimer` | `ticks` | the active time left, in whole ticks of 6 s (as MQ's); while off, the full period the server last sent |
+| `ActiveFavorCost` | int | the chosen benefits' cost per period (the benefit window's Active Cost); NULL while tribute is off, as in MQ |
 | `SpellShieldBonus`, `SpellDamageBonus` | int | the items' spell shielding and spell damage. Spell shielding is the whole total, past RoF2's cap of 35 (which MQ applies, and the stats window shows), since a server may allow more |
 | `PetBuff[n]` | `spell` | the spell in the pet's buff slot n |
 | `PetBuff[name]` | int | the pet buff slot that holds that spell |

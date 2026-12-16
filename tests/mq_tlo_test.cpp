@@ -1564,8 +1564,29 @@ TEST_CASE("TLO: Me's Invulnerable, Mount, favour, tribute, spell bonuses, PetBuf
     tribute.points = 1500;
     tribute.career = 9000;
     CHECK(f.p("${Me.CurrentFavor} ${Me.CareerFavor} ${Me.TributeActive}") == "1500 9000 FALSE");
+    // Off: no active cost; the timer is the full period the server sent (ten minutes, 100 ticks).
+    tribute.timer_ms = 600000;
+    tribute.timer_at = net::GameConnection::now_ms();
+    CHECK(f.p("${Me.ActiveFavorCost}") == "NULL");
+    CHECK(f.p("${Me.TributeTimer} ${Me.TributeTimer.TotalSeconds}") == "100 600");
+    // A chosen benefit's tier gives the active cost.
+    net::TributeAbility clarity;
+    clarity.id = 23;
+    clarity.tier_count = 2;
+    clarity.tiers[1].cost = 75;
+    tribute.abilities[23] = clarity;
+    tribute.settings.tributes[0] = 23;
+    tribute.settings.tiers[0] = 1;
     tribute.settings.active = true;
     CHECK(f.p("${Me.TributeActive}") == "TRUE");
+    CHECK(f.p("${Me.ActiveFavorCost}") == "75");
+    // On: the timer counts down from when it came, in whole ticks (a part of a tick is dropped, as MQ's). About
+    // 125000 ms are left, so a run up to 5 s slow still reads 20 ticks.
+    tribute.timer_ms = 130000;
+    tribute.timer_at = net::GameConnection::now_ms() - 5000;
+    CHECK(f.p("${Me.TributeTimer} ${Me.TributeTimer.TotalSeconds}") == "20 120");
+    tribute.timer_at = net::GameConnection::now_ms() - 200000;
+    CHECK(f.p("${Me.TributeTimer}") == "0");
     // The items' spell shielding and spell damage.
     CHECK(f.p("${Me.SpellShieldBonus} ${Me.SpellDamageBonus}") == "0 0");
     net::Item robe;

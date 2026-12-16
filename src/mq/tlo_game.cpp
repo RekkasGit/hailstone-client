@@ -2516,6 +2516,18 @@ void register_e3_members2() {
     me_member("TributeActive", [](const Context&, const GameConnection& c, std::string_view) {
         return V::boolean(c.tribute().settings.active);
     });
+    // MQ's TributeTimer: the active time left in whole ticks of 6 s (TributeTimer / 60 / 100), so its timestamp
+    // members read the ticks' time, as MQ's do. While tribute is off it is the full period the server last sent.
+    me_member("TributeTimer", [](const Context&, const GameConnection& c, std::string_view) {
+        const std::int64_t ticks = c.tribute().time_left(GameConnection::now_ms()) / 6000;
+        return V::object(g.ticks, ticks * 6000);
+    });
+    // MQ's ActiveFavorCost: the chosen benefits' cost (GetActiveFavorCost, the benefit window's Active Cost), NULL
+    // while tribute is off.
+    me_member("ActiveFavorCost", [](const Context&, const GameConnection& c, std::string_view) -> V {
+        if (!c.tribute().settings.active) return V::nil();
+        return V::integer(c.tribute().active_cost());
+    });
     me_member("SpellShieldBonus", [](const Context&, const GameConnection& c, std::string_view) { return V::integer(c.spell_shield_bonus()); });
     me_member("SpellDamageBonus", [](const Context&, const GameConnection& c, std::string_view) { return V::integer(c.spell_damage_bonus()); });
     // MQ: PetBuff[n] is the spell in pet buff slot n, PetBuff[name] the slot (1-based) that holds it.
