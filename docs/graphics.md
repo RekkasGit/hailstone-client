@@ -523,6 +523,11 @@ build/hailstone/hailstone --zone bazaar --pos X Y Z --stand --look YAW 0 --light
   draws it with the client's calls in its order: `animate_spawns`, the pose once the point shadows' reach is known,
   the lighting with the ambient probe, the sun cascades and the light cubes, the opaque parts after the zone, the
   blended ones after the flora.
+- **Carried lights:** `--crowd-lights N` gives the first N NPCs (the nearest rows) a light, the carried light types
+  1 to 15 (`game::carried_light`) in turn, so the dynamic-light loops have work as in a busy zone (about 40 in a live
+  Bazaar frame). They are made and ordered as the client makes another carrier's light
+  (`game::spawn_carried_light`, then `game::select_carried_lights` ahead of the effects and the zone's lights, the
+  default Carried Light Stacking), without a player's light. The log adds `crowd: K carry a light`.
 - **Waiting:** `--frames` and `--bench` count from when the crowd is dressed (every model and look in), at most 60
   seconds.
 - **Exact comparisons:** give `--no-dither` too. The dither pattern moves with a frame counter the dressing wait also
