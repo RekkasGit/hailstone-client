@@ -186,6 +186,10 @@ struct SceneLighting {
     std::array<glm::vec4, kMaxPointShadows> point_shadow_slot{};
     glm::vec4 point_shadow_params{0.0f}; // x: how many, y: 1 / face size, z: kPointShadowFaceScale, w: kPointShadowNear
     // World-space samples around the camera and a short, fixed history of contact marks.
+    // Camera neighbourhood, 5 x 5 x 3. Each probe stores indirect colour and
+    // directional distances to blockers along the positive and negative axes.
+    glm::vec4 ray_origin{0.0f}; // xyz origin, w inverse spacing, zero when disabled
+    std::array<glm::vec4, 225> ray_samples{};
     glm::vec4 local_origin{0.0f}; // xyz first cell centre, w inverse cell width, zero without a grid
     glm::vec4 detail{0.0f}; // local lighting, environment effects, outdoor, mark count
     std::array<glm::vec4, 147> local_light{}; // 7 x 7 x 3, xyz baked light, w 1 + sky share

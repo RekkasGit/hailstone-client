@@ -206,6 +206,7 @@ void main() {
                                 c * scene_light_shadow(point_map, lighting.point_shadow_light, lighting.point_shadow_slot,
                                                        lighting.point_shadow_params, lighting.lights[i], v_world, n));
         }
+        light += ray_bounce(v_world, sn);
         light += carried_light_total(carried_sum, carried_top, lighting.carried);
         light = max(light, vec3(lighting.params.w));
         vec3 shaded = to_linear(base) * light;

@@ -7,6 +7,7 @@
 #include "platform/paths.h"
 #include "platform/window.h"
 #include "render/visibility_probe.h"
+#include "render/ray_lighting.h"
 #include "render/vk_context.h"
 #include "scratch_dir.h"
 
@@ -70,5 +71,39 @@ TEST_CASE("Vulkan renderer: ray query lighting, meshlet visibility and HDR encod
     CHECK(results[1].pq.x == doctest::Approx(0.58069).epsilon(0.0005));
     CHECK(results[1].scrgb.x == doctest::Approx(203.0 / 80.0));
     MESSAGE("Meshlets retained " << kept << " of " << clusters.size());
+    // An opaque red floor reflects the sun only towards the upper probes.
+    // Reuse both frame slots, switch off the sun and check history decays.
+    const glm::vec4 floor[]{{-64,-64,0,255}, {64,-64,0,255}, {64,64,0,255},
+                            {-64,-64,0,255}, {64,64,0,255}, {-64,64,0,255}};
+    const auto shaders = std::filesystem::path(std::getenv("HAILSTONE_TEST_SHADER_DIR"));
+    render::SceneOptions options;
+    options.shadow_size = 0;
+    vk.set_scene_options(options, shaders);
+    render::RayLighting grid(vk, shaders, floor);
+    float previous = 0.0f;
+    for (unsigned i = 0; i < 8; ++i) {
+        REQUIRE(window.poll_events());
+        auto frame = vk.begin_frame_commands();
+        REQUIRE(frame);
+        render::SceneLighting lighting;
+        lighting.params.x = 1;
+        lighting.light = glm::vec4(i < 3 ? 1.0f : 0.0f);
+        grid.update(*frame, lighting);
+        vk.begin_scene(*frame, glm::vec4(0));
+        REQUIRE(vk.end_frame(*frame).submitted);
+        if (i < render::VkContext::kFramesInFlight) {
+            CHECK(lighting.ray_origin.w == 0);
+            continue;
+        }
+        CHECK(lighting.ray_origin.w == doctest::Approx(1.0f / 12.0f));
+        const auto upper = lighting.ray_samples[3 * 62];
+        CHECK(upper.x > 0.0f);
+        CHECK(upper.y == 0.0f);
+        CHECK(upper.z == 0.0f);
+        CHECK(lighting.ray_samples[3 * 12].x == 0.0f);
+        CHECK(lighting.ray_samples[3 * 62 + 2].z < lighting.ray_samples[3 * 62 + 1].z);
+        if (i >= 3 + render::VkContext::kFramesInFlight) CHECK(upper.x < previous);
+        previous = upper.x;
+    }
     CHECK_FALSE(vk.device_lost());
 }

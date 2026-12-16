@@ -194,6 +194,8 @@ add_library(hailstone_engine STATIC
   src/render/horizon.cpp
   src/render/tree_impostor.cpp
   src/render/ambient_probe.cpp
+  src/render/ray_scene.cpp
+  src/render/ray_lighting.cpp
   src/render/shadows.cpp
   src/render/light_grid.cpp
   src/render/cover_map.cpp
@@ -1031,6 +1033,7 @@ hailstone_add_shaders(hailstone_shaders
   shaders/fg_scatter.comp
   shaders/fg_fill.comp
   shaders/zone_visibility.comp
+  shaders/ray_lighting.comp
   shaders/cloud_noise.comp
   shaders/clouds.comp
   shaders/fg_synth.frag

@@ -1668,6 +1668,7 @@ int main(int argc, char** argv) {
                     if (vk.point_shadow_slots() > 0)
                         point_builds = render::plan_point_shadows(point_shadows, vk, zone->lights, camera.position, dt,
                                                                   nullptr, lighting);
+                    zone_renderer->update_ray_light(*f, lighting);
                     zone_renderer->set_lighting(lighting);
                     zone_renderer->share_light_grid(*f);
                     frame_lighting = lighting;

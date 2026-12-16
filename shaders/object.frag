@@ -115,6 +115,7 @@ void main() {
                                 c * scene_light_shadow(point_map, lighting.point_shadow_light, lighting.point_shadow_slot,
                                                        lighting.point_shadow_params, lighting.lights[i], v_world, n));
         }
+        light += ray_bounce(v_world, sn);
         light += carried_light_total(carried_sum, carried_top, lighting.carried);
         vec3 surface = to_linear(tex.rgb) * max(light, vec3(lighting.params.w));
         if (pc.maps != 0u && slots.x == 0u && (slots.z & 1u) == 0u)

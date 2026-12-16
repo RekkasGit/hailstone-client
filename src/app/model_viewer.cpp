@@ -538,12 +538,13 @@ int run_model_viewer(const ModelViewerOptions& opts) {
                                     vk.shadow_size(), camera.position, camera.forward());
             render::set_haze(lighting, camera.position, std::min(view.fog_end, view.far_plane), view.fog_color);
             world_detail.update(lighting, ambient, camera.position, opts.scene.quality, true, dt);
-            actors.set_lighting(lighting);
             if (zone_renderer) {
+                zone_renderer->update_ray_light(*f, lighting);
                 zone_renderer->set_lighting(lighting);
                 zone_renderer->share_light_grid(*f);
                 zone_renderer->set_shadow_time(t);
             }
+            actors.set_lighting(lighting);
             actors.prepare(*f, draws);
             if (shadows)
                 for (std::uint32_t c = 0; c < render::kShadowCascades; ++c) {

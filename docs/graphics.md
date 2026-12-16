@@ -158,6 +158,51 @@ In a separate Qeynos Hills run with the FSR 4 provider at native 1440p, 4096 sha
 intensity 6, the same comparison went from 8.65 to 8.80 ms. Reported GPU memory stayed at 840.7 MiB.
 All six original fixed views matched the baseline pixel for pixel when both new switches were disabled.
 
+### Experimental ray lighting
+
+Set `HAILSTONE_RAY_LIGHT=1` before starting the client or zone viewer. This is independent of the
+Cinematic preset and requires modern lighting. The default is off. The renderer checks for Vulkan
+ray queries, acceleration structures and buffer device addresses. If unavailable, it keeps raster
+lighting. To switch it off, unset the variable and restart.
+
+At zone load the renderer builds acceleration structures for up to 1.2 million static opaque triangles.
+Moving models, foliage that sways, cutouts and distance-dependent models do not participate. The
+renderer skips ray lighting if the zone exceeds the limit or the build fails. Colour comes from
+the smallest texture mip when a single texel is available, otherwise neutral grey.
+
+Each frame 75 probes sample a 5 by 5 by 3 grid around the camera, spaced 12 world units apart.
+Each traces 32 directions and checks sun and local light visibility from the first hit. Diffuse
+light changes with the sky, the sun or moon and up to eight nearby lights. Characters and moving
+objects receive indirect light but do not block these rays. Direct shadows still use the shadow maps.
+
+The next use of each frame slot reads its completed grid after the usual fence. Samples accumulate
+while the grid stays in place. The shaders interpolate nearby probes, reduce light through walls
+using directional hit distances and fade to the usual lighting at the grid boundary. Thin walls,
+overlapping floors and rapid movement can still cause leaks or changes in brightness. Ray lighting
+adds zone load time, GPU memory and per-frame work.
+
+#### Ray lighting measurements
+
+Fixed outdoor views on Linux with a Radeon RX 9060 XT, RADV, HD textures, native 2560 by 1440
+FSR 4.1.1 and 4096 shadows. The viewer used CPU culling, modern lighting, both world switches and
+enhanced lighting. The camera used `--pos 0 0 300 --stand --look 35 -14 --time 8` with a single
+sample, depth prepass and no frame cap. Each entry gives the median of three 600-frame runs after
+a one-second settle. Run order rotated each round.
+
+| Zone | Shaders | Mean ms | 95th percentile ms | GPU MiB |
+| --- | --- | ---: | ---: | ---: |
+| Western Karana | Previous | 7.646 | 8.241 | 856.3 |
+| Western Karana | New surfaces | 7.663 | 8.239 | 856.3 |
+| Western Karana | New surfaces and ray lighting | 7.768 | 8.414 | 874.7 |
+| Qeynos Hills | Previous | 8.842 | 9.403 | 837.5 |
+| Qeynos Hills | New surfaces | 8.848 | 9.489 | 837.5 |
+| Qeynos Hills | New surfaces and ray lighting | 8.912 | 9.513 | 851.3 |
+
+All runs used the same executable. The previous shaders were rebuilt for the new lighting buffer
+layout and reproduced the four saved reference views exactly. With world effects disabled and ray
+lighting off, the new shaders matched the previous shaders in Western Karana, Qeynos Hills, Greater
+Faydark and Unrest. These measurements exclude loading, camera motion and live crowds.
+
 ### GPU experiments
 
 The renderer tests include an optional compute experiment. Use a Vulkan device supporting buffer
@@ -172,7 +217,8 @@ Two probes fire 64 rays apiece for two updates, recording diffuse light and two 
 and below a synthetic ceiling. The same dispatch checks HDR10 and linear scRGB encodings for a 203 nit
 reference white, plus sphere culling on meshoptimizer clusters. The test grid has 8192 triangles in 87
 clusters. The GPU retained 53 against the test plane and agreed with the CPU for every cluster.
-The client still draws indexed geometry, uses baked probes and presents SDR. The X11 surface tested
+The test also traces a red floor with the zone lighting pipeline, checks light on either side and
+switches off the sun to check that the bounce fades. The client still draws indexed geometry and presents SDR. The X11 surface tested
 here advertised neither HDR10 nor linear scRGB. Wayland had no display available to the probe. Larger probe volumes,
 dynamic geometry, GPU draw submission from meshlets and an HDR display path need separate evaluation.
 For the test-only tiled neural texture decoder see [Texture formats](formats/textures.md#intel-tsnc-experiment).

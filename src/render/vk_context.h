@@ -44,6 +44,7 @@ class GpuSharedCache;
 
 // Optional device capabilities the renderers adapt to.
 struct DeviceCaps {
+    bool ray_light = false; // opt-in ray queries for the zone irradiance grid
     bool compact_indirect = false;
     std::uint32_t indirect_count = 0; // multi-draw with nonzero firstInstance
     bool bc_textures = false;  // BC1-3 sampled images (absent on some arm64 GPUs)

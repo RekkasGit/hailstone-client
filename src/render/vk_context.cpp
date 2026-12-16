@@ -858,41 +858,54 @@ void VkContext::create_device() {
             return std::strcmp(e.extensionName, ext) == 0;
         });
     };
+    // Ray lighting is opt-in. Keep any provider's feature chain intact and
+    // fall back to raster lighting if it already owns either feature.
+    const auto* setting = core::env("RAY_LIGHT");
+    const bool requested = setting && std::string_view(setting) == "1";
+    bool testing = false;
 #ifdef HAILSTONE_RENDER_PROBES
-    // Only the opt-in Vulkan test builds an acceleration structure. Do not
-    // negotiate extra features in the client or with an upscaler provider.
+    testing = !provider_ && core::env("TEST_SHADER_DIR") && core::env("TEST_RAY_QUERY");
+#endif
     VkPhysicalDeviceRayQueryFeaturesKHR rays{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
     VkPhysicalDeviceAccelerationStructureFeaturesKHR structures{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
-    if (!provider_ && core::env("TEST_SHADER_DIR") && core::env("TEST_RAY_QUERY")) {
-        if (!offers(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) || !offers(VK_KHR_RAY_QUERY_EXTENSION_NAME) ||
-            !offers(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME))
-            throw std::runtime_error("Ray query probe needs KHR ray query extensions");
-        VkPhysicalDeviceVulkan12Features address{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
-        VkPhysicalDeviceFeatures2 available_features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
-        available_features.pNext = &address;
-        address.pNext = &structures;
-        structures.pNext = &rays;
-        vkGetPhysicalDeviceFeatures2(physical_, &available_features);
-        if (!address.bufferDeviceAddress || !structures.accelerationStructure || !rays.rayQuery)
-            throw std::runtime_error("Ray query probe missing GPU features");
-        extensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
-        extensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
-        extensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
-        structures = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
-        structures.accelerationStructure = VK_TRUE;
-        structures.pNext = &rays;
-        rays.pNext = f13.pNext;
-        f13.pNext = &structures;
-        f12.bufferDeviceAddress = VK_TRUE;
+    auto* provider_chain = f13.pNext;
+    const auto provider_address = f12.bufferDeviceAddress;
+    const auto required_extensions = static_cast<std::uint32_t>(extensions.size());
+    if (requested || testing) {
+        bool owned = false;
+        for (auto* link = static_cast<VkBaseOutStructure*>(provider_chain); link; link = link->pNext)
+            owned |= link->sType == structures.sType || link->sType == rays.sType;
+        const char* needed[]{VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
+                             VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME};
+        if (!owned && std::all_of(std::begin(needed), std::end(needed), offers)) {
+            VkPhysicalDeviceVulkan12Features address{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+            VkPhysicalDeviceFeatures2 available_features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+            available_features.pNext = &address;
+            address.pNext = &structures;
+            structures.pNext = &rays;
+            vkGetPhysicalDeviceFeatures2(physical_, &available_features);
+            if (address.bufferDeviceAddress && structures.accelerationStructure && rays.rayQuery) {
+                for (auto* name : needed)
+                    if (std::find(provider_extensions.begin(), provider_extensions.end(), name) == provider_extensions.end())
+                        extensions.push_back(name);
+                structures = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+                structures.accelerationStructure = VK_TRUE;
+                structures.pNext = &rays;
+                rays.pNext = provider_chain;
+                f13.pNext = &structures;
+                f12.bufferDeviceAddress = VK_TRUE;
+                caps_.ray_light = true;
+            }
+        }
+        if (testing && !caps_.ray_light) throw std::runtime_error("Ray query probe missing GPU features");
+        if (!caps_.ray_light) log::warn("Ray lighting unavailable, using raster lighting");
     }
-#endif
     const char* maintenance = nullptr;
     if (surface_maintenance_khr_ && offers(VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME))
         maintenance = VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME;
     else if (surface_maintenance_ext_ && offers(VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME))
         maintenance = VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME;
-    const auto required_extensions = static_cast<std::uint32_t>(extensions.size());
     VkPhysicalDeviceSwapchainMaintenance1FeaturesKHR present_feature{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_KHR};
     void* feature_chain = &features.f2;
@@ -932,9 +945,12 @@ void VkContext::create_device() {
     info.ppEnabledExtensionNames = extensions.data();
     VkDevice made{};
     VkResult created = vkCreateDevice(physical_, &info, nullptr, &made);
-    if (info.enabledExtensionCount > required_extensions &&
+    if ((info.enabledExtensionCount > required_extensions || caps_.ray_light) &&
         (created == VK_ERROR_FEATURE_NOT_PRESENT || created == VK_ERROR_EXTENSION_NOT_PRESENT)) {
-        log::warn("Retrying device creation without optional presentation fences and fault reporting");
+        log::warn("Retrying device creation without optional device features");
+        f13.pNext = provider_chain;
+        f12.bufferDeviceAddress = provider_address;
+        caps_.ray_light = false;
         info.pNext = &features.f2;
         info.enabledExtensionCount = required_extensions;
         fault.deviceFault = VK_FALSE;
@@ -961,9 +977,10 @@ void VkContext::create_device() {
     }
     VmaAllocatorCreateInfo ai{};
     ai.vulkanApiVersion = VK_API_VERSION_1_3;
-#ifdef HAILSTONE_RENDER_PROBES
-    if (rays.rayQuery) ai.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
-#endif
+    if (caps_.ray_light) {
+        ai.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
+        log::info("Vulkan ray queries enabled");
+    }
     if (caps_.memory_budget) ai.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
     ai.physicalDevice = physical_;
     ai.device = device_;

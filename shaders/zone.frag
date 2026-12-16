@@ -258,7 +258,7 @@ vec3 modern_light(vec3 n, vec3 sn, bool foliage) {
                             c * scene_light_shadow(point_map, scene.point_shadow_light, scene.point_shadow_slot,
                                                    scene.point_shadow_params, scene.lights[i], v_rest, n));
     }
-    return light + carried_light_total(carried_sum, carried_top, scene.carried);
+    return light + ray_bounce(v_world, sn) + carried_light_total(carried_sum, carried_top, scene.carried);
 }
 
 // ---- The modern lighting's water and lava ----

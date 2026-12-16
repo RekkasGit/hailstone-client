@@ -203,8 +203,9 @@ Short entries stay on one line.
   - Baked probe samples can mix adjacent floors. Marks follow estimated foot positions and the impact cue's
     target position. Check stairs, overlapping rooms, swimming, crowded raids and moving targets in live play.
 - **Ray queries, meshlets and HDR output** `player`
-  - Only the synthetic compute experiment uses these probes, cluster bounds and HDR encodings. Measure
-    real zone updates and drawing, verify colour and UI on HDR displays and test SDR fallback before rollout.
+  - Optional indirect lighting traces static triangles only. Check visible leaks across walls and floors,
+    changes when crossing grid cells, moving lights and zone load cost on different drivers. Meshlet bounds
+    and HDR encoding are still synthetic tests. Verify drawing and SDR fallback on HDR displays.
 - **Actor and terrain shading hints** `player`
   - Material names and a few classic texture families guide the modern visual presets. Check custom
     textures and mixed materials against their intended appearance. Unknown names retain ordinary shading.

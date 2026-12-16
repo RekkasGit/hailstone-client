@@ -49,6 +49,8 @@ struct PointLightGpu {
     vec4 point_shadow_light[8]; /* render/point_shadows.h: xyz the light, w its radius */                              \
     vec4 point_shadow_slot[8];  /* x: its cube's first layer, y: strength */                                           \
     vec4 point_shadow_params;   /* x: count, y: 1 / face size, z: the face scale, w: the near distance */              \
+    vec4 ray_origin;                                                                                                   \
+    vec4 ray_samples[225];                                                                                             \
     vec4 local_origin;                                                                                                 \
     vec4 detail;                                                                                                       \
     vec4 local_light[147];                                                                                             \
