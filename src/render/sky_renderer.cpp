@@ -54,11 +54,12 @@ static_assert(sizeof(PushConstants) <= 128);
 
 struct ColorBlock {
     glm::vec4 colors[assets::kSkyColors];
-    glm::vec4 eye; // relative to the skyline centre in inner radii, w: visibility
+    glm::vec4 activity{0.0f}; // flock bearing, storm bearing, visible storm strength
+    glm::vec4 eye{0.0f}; // relative to the skyline centre in inner radii, w: visibility
 };
 // atmosphere.frag reads the skyline immediately after the colour table and eye.
 constexpr auto kSkyBufferSize = sizeof(ColorBlock) + sizeof(HorizonSkyline::samples);
-static_assert(sizeof(ColorBlock) == 19 * 16 && kSkyBufferSize <= 16384);
+static_assert(sizeof(ColorBlock) == 20 * 16 && kSkyBufferSize <= 16384);
 
 
 struct SkyModules {
@@ -525,6 +526,10 @@ void SkyRenderer::draw(const FrameInfo& frame, const glm::mat4& projection, cons
     if (sky.skyline && sky.atmosphere && has_atmosphere()) {
         const auto& rings = *sky.skyline;
         const float visibility = horizon_visibility(rings, sky.eye, sky.haze_length, sky.storm);
+        const float cycle = static_cast<float>(std::fmod(sky.real_seconds, 1024.0)) * (2.0f * std::numbers::pi_v<float> / 1024.0f);
+        const float bearing = cycle * 8.0f;
+        block.activity = {std::cos(bearing), std::sin(bearing), 0.28f * std::sin(cycle * 3.0f),
+                          sky.storm * horizon_visibility(rings, sky.eye, sky.haze_length, 0.0f)};
         if (visibility > 0.0f) {
             block.eye = glm::vec4((sky.eye - rings.center) / rings.radius, visibility);
             std::memcpy(mapped + sizeof(block), rings.samples.data(), sizeof(rings.samples));

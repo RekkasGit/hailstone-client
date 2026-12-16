@@ -9,6 +9,8 @@
 #include <vector>
 
 #include "render/horizon.h"
+#include "render/horizon_scenery.h"
+#include "render/zone_fog.h"
 
 using namespace hailstone;
 using render::HorizonTriangle;
@@ -248,6 +250,26 @@ TEST_CASE("horizon: past the zone's own shore the sea goes on to the land's reac
     CHECK(far_sea);
 }
 
+TEST_CASE("horizon: the sea meets a straight water edge part way through the last wet square") {
+    std::vector<HorizonTriangle> tris;
+    add_grid(tris, 0, 0, 2000, 2000, 100, [](float, float) { return 20.0f; });
+    add_grid(tris, -1000, 0, 0, 2000, 100, [](float, float) { return 0.0f; }, true);
+    const auto field = render::horizon_field(tris, render::horizon_land(tris, 0.0f));
+    auto mesh = render::horizon_mesh(field);
+    const auto before = mesh.positions;
+    render::join_horizon_water(field, tris, mesh);
+    bool joined = false;
+    for (auto i : mesh.water) {
+        const auto p = mesh.positions[i];
+        if (p.y < 500 || p.y > 1500 || p.x > -900) continue;
+        CHECK(p.x <= -1000);
+        joined |= p.x == -1000;
+    }
+    CHECK(joined);
+    CHECK(std::equal(before.begin(), before.begin() + static_cast<std::ptrdiff_t>(field.xs.size() * field.ys.size()),
+                     mesh.positions.begin()));
+}
+
 TEST_CASE("horizon: a river's mouth at the zone's own edge is no shore") {
     std::vector<HorizonTriangle> tris;
     // A river 100 wide across the zone, out of its west edge; its bed under the surface.
@@ -366,6 +388,7 @@ TEST_CASE("horizon: the land's trees stand on it past the zone's edge, off the s
     const auto mesh = render::horizon_mesh(field);
     const auto trees = render::horizon_trees(field, mesh, 80.0f, 400.0f);
     REQUIRE(trees.size() > 500);
+    bool sapling = false;
     std::size_t near_count = 0, far_count = 0;
     for (const auto& t : trees) {
         // Outside the zone's squares (the sea's too) by the trees' start, within their reach.
@@ -380,13 +403,18 @@ TEST_CASE("horizon: the land's trees stand on it past the zone's edge, off the s
         CHECK(n.z >= render::kHorizonTreeSlope);
         // Not on the open sea straight off the shore, nor under its surface.
         CHECK_FALSE((t.foot.x < -1500.0f && t.foot.y > 300.0f && t.foot.y < 1700.0f));
-        CHECK(t.scale >= 0.8f);
+        float extra = 0.0f;
+        const auto cell = field.square(glm::vec2(t.foot), extra);
+        const float distance = std::max(field.dist[cell] - 0.5f, 0.0f) * field.cell + extra;
+        CHECK(t.scale >= (distance < 520.0f ? 0.38f : 0.8f));
+        sapling |= t.scale < 0.8f;
         CHECK(t.scale <= 1.2f);
         CHECK(t.pick >= 0.0f);
         CHECK(t.pick < 1.0f);
         if (out < 2000.0f) ++near_count;
         if (out > 5000.0f) ++far_count;
     }
+    CHECK(sapling);
     // Per square unit, far fewer far out (the band 5000..7000 out is far larger than 256..2000).
     const auto band = [](float a, float b) {
         return (3000.0f + 2.0f * b) * (2000.0f + 2.0f * b) - (3000.0f + 2.0f * a) * (2000.0f + 2.0f * a);
@@ -468,7 +496,7 @@ TEST_CASE("horizon: the skyline repeats around the zone, with peaks above the mi
     CHECK(sky.samples[0].z == 1.0f);
     CHECK(render::horizon_skyline(field, "airplane").radius == 0.0f);
     CHECK(render::horizon_skyline({}, "everfrost").radius == 0.0f);
-    const auto plains = render::horizon_skyline(field, "commons");
+    const auto plains = render::horizon_skyline(field, "qeytoqrg");
     bool near_peak = false, far_peak = false;
     for (std::size_t i = 0; i < sky.samples.size(); ++i) {
         const auto& r = sky.samples[i];
@@ -509,4 +537,106 @@ TEST_CASE("horizon: only the skyline facing a known exit takes its landscape") {
     sea.samples.fill(glm::vec4(0.0f));
     render::horizon_destination(sea, north, "freportw");
     CHECK(sea.samples.front() == glm::vec4(0.0f));
+}
+
+TEST_CASE("horizon: the same snow peaks shift across the north skyline between neighbouring zones") {
+    std::vector<HorizonTriangle> tris;
+    add_grid(tris, 0, 0, 2000, 2000, 100, [](float, float) { return 0.0f; });
+    const auto field = render::horizon_field(tris, render::horizon_land(tris, 0.0f));
+    auto peak = [&](const char* zone, int index) {
+        auto sky = render::horizon_skyline(field, zone);
+        const auto n = static_cast<int>(sky.samples.size());
+        return sky.samples[static_cast<std::size_t>((n + index) % n)];
+    };
+    CHECK(peak("ecommons", 28).z > 0.9f);
+    CHECK(peak("commons", 28).z == 0.0f);
+    CHECK(peak("commons", -28).z > 0.9f);
+    CHECK(peak("northkarana", 0).y > peak("southkarana", 0).y);
+    CHECK(peak("eastkarana", 44).z > 0.9f);
+    CHECK(peak("qey2hh1", -44).z > 0.9f);
+}
+
+TEST_CASE("horizon: streams follow the generated mesh, steep drops spray, dry regions stay dry") {
+    std::vector<HorizonTriangle> tris;
+    add_grid(tris, 0, 0, 2000, 2000, 100, [](float, float) { return 0.0f; });
+    const auto field = render::horizon_field(tris, render::horizon_land(tris, 0.0f));
+    auto mesh = render::horizon_mesh(field);
+    // A sloping valley with a step, gathering the runoff from both sides.
+    for (auto& p : mesh.positions)
+        p.z = 0.18f * p.x + 0.25f * std::abs(p.y - 1000.0f) + (p.x > 3300 ? 140.0f : 0.0f);
+    const auto snow = render::horizon_scenery(field, mesh, render::Landscape::Snow, false);
+    const auto dry = render::horizon_scenery(field, mesh, render::Landscape::Desert, false);
+    REQUIRE(snow.surface.size() == field.xs.size() * field.ys.size());
+    REQUIRE(dry.surface.size() == snow.surface.size());
+    std::size_t streams = 0, drops = 0, peaks = 0, dry_water = 0;
+    for (std::size_t i = 0; i < snow.surface.size(); ++i) {
+        const auto v = snow.surface[i];
+        if (v.x > 0) {
+            ++streams;
+            const auto p = mesh.positions[i];
+            CHECK(std::max({-p.x, -p.y, p.x - 2000, p.y - 2000}) > 200);
+            CHECK(snow.clear_of_trees(field, glm::vec2(p)));
+        }
+        if (v.y > 0.5f) {
+            ++drops;
+            CHECK(v.x > 0);
+        }
+        if (v.z > 0.0f) {
+            ++peaks;
+            CHECK(mesh.positions[i].z > 180.0f);
+        }
+        const auto d = dry.surface[i];
+        if (d.x + d.y + d.z > 0.0f) ++dry_water;
+    }
+    CHECK(streams > 0);
+    CHECK(streams < snow.surface.size() / 10);
+    CHECK(drops > 0);
+    CHECK(peaks > 0);
+    CHECK(dry_water == 0);
+    CHECK(dry.clearings.empty());
+    CHECK(dry.ships == 0);
+    CHECK(render::horizon_landscape("LavaStorm") == render::Landscape::Volcanic);
+}
+
+TEST_CASE("horizon: clearings repeat on dry ground and sails stay off the shore") {
+    std::vector<HorizonTriangle> tris;
+    add_grid(tris, 0, 0, 2000, 2000, 100, [](float, float) { return 20.0f; });
+    add_grid(tris, -1000, 0, 0, 2000, 100, [](float, float) { return 0.0f; }, true);
+    const auto field = render::horizon_field(tris, render::horizon_land(tris, 0.0f));
+    const auto mesh = render::horizon_mesh(field);
+    const auto land = render::horizon_scenery(field, mesh, render::Landscape::Plains, true);
+    const auto again = render::horizon_scenery(field, mesh, render::Landscape::Plains, true);
+    CHECK(land.clearings == again.clearings);
+    CHECK(land.surface == again.surface);
+    CHECK(land.faces.size() == again.faces.size());
+    CHECK(land.rocks > 0);
+    CHECK(land.rocks <= 360);
+    CHECK(land.ships > 0);
+    CHECK(land.ships <= 3);
+    CHECK(render::horizon_scenery(field, mesh, render::Landscape::Volcanic, true).ships == 0);
+    CHECK_FALSE(land.clearings.empty());
+    CHECK(land.clearings.size() <= 6);
+    for (auto p : land.clearings) {
+        CHECK(land.clear_of_trees(field, p));
+        CHECK(land.clear_of_trees(field, p + glm::vec2(0, 150)));
+    }
+    bool rotor = false, hull = false;
+    for (const auto& face : land.faces) {
+        rotor |= face.motion.w == -3.0f;
+        if (face.motion.w != -2.0f) continue;
+        hull = true;
+        for (float end : {-1.0f, 0.0f, 1.0f}) {
+            const auto p = glm::vec2(face.a) + end * glm::vec2(face.motion);
+            const auto ground = render::horizon_surface(field, mesh, p);
+            REQUIRE(ground);
+            CHECK(*ground < field.water_level);
+        }
+    }
+    CHECK(hull);
+    CHECK(rotor);
+    CHECK(render::horizon_scenery(field, mesh, render::Landscape::Plains, false).ships == 0);
+    const auto fog = render::zone_fog_field(field);
+    CHECK(render::zone_fog_density(fog, {-3000, 1000, 0}) < 0.04f * render::kZoneFogDensity);
+    CHECK(render::zone_fog_density(fog, {4000, 1000, 20}) == doctest::Approx(render::kZoneFogDensity));
+    CHECK(render::zone_fog_transmittance(fog, {-1000, 1000, 0}, {-5000, 1000, 0}) > 0.7f);
 }

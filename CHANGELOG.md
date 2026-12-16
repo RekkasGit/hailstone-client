@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Horizon Hills now adds winding streams and cascades, snowy slopes, farms, turning windmills, watchtowers and ships where the terrain allows. Look up for birds, passing cloud shadows and lightning in distant storms.
 - In modern lighting, Horizon Hills adds two layers of distant mountains under open skies. Some zone exits now look toward snowy peaks or city silhouettes with lights at night.
 - Optional GPU culling now splits large groups of scenery that share a material, reducing the time spent selecting draws in Greater Faydark.
 - Both UI packs now offer optional graphics presets and individual controls for adaptive GPU culling, distant character animation, texture streaming and enhanced lighting. Restart to apply them.

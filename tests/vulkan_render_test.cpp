@@ -968,6 +968,13 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         CHECK(capture() < clear);
         state.haze_length = 300.0f;
         CHECK(capture() == clear);
+        // Full overcast hides both ridges but leaves a dark rain cell along the initial bearing.
+        state.haze_length = 2000.0f;
+        state.storm = 1.0f;
+        camera.pitch = 0.27f;
+        const auto rain = capture();
+        state.skyline = nullptr;
+        CHECK(rain < capture());
         REQUIRE(vk.wait_idle());
     }
     SUBCASE("Skies reuse cloud noise and compatible pipelines, recovering from partial construction") {

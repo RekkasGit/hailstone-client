@@ -192,6 +192,7 @@ add_library(hailstone_engine STATIC
   src/render/atmosphere.cpp
   src/render/clouds.cpp
   src/render/horizon.cpp
+  src/render/horizon_scenery.cpp
   src/render/tree_impostor.cpp
   src/render/ambient_probe.cpp
   src/render/shadows.cpp

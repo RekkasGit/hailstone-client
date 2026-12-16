@@ -1713,6 +1713,7 @@ int main(int argc, char** argv) {
                 sky_frame.aurora = std::max(opts.aurora, 0.0f);
                 sky_frame.cloud_light = render::cloud_light(day);
                 sky_frame.storm = weather_look.storm;
+                sky_frame.flash = weather_look.flash;
                 sky_frame.volumetric_clouds = !opts.no_clouds;
                 sky_frame.to_light = day.to_light;
                 sky_frame.light = day.light;

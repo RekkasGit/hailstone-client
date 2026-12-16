@@ -1,4 +1,5 @@
 #include "render/zone_renderer.h"
+#include "render/horizon_scenery.h"
 #include "render/zone_geometry.h"
 #include "render/actor_renderer.h"
 #include "render/object_renderer.h"
@@ -1469,6 +1470,13 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
     // Appends `tris` of `mesh` as the land under `key`'s material (`material` its look, if not yet known): mapped
     // flat with `look`'s texture scale, wound its way, its colour times the vertices' shade. Returns the triangles
     // added.
+    HorizonScenery scenery;
+    auto pack_mask = [](glm::vec4 mask) {
+        std::uint32_t packed = 0;
+        for (int k = 0; k < 4; ++k)
+            packed |= static_cast<std::uint32_t>(std::clamp(mask[k], 0.0f, 1.0f) * 255.0f + 0.5f) << (8 * k);
+        return packed;
+    };
     auto add_land = [&](MaterialKey key, const assets::Material& material, const HorizonLook& look,
                         const HorizonMesh& mesh, const std::vector<std::uint32_t>& tris, bool splat = false) {
         if (tris.empty()) return std::size_t{0};
@@ -1494,6 +1502,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                              << (8 * k);
                     g.color = c;
                     if (splat && v < mesh.splat.size()) g.uv2 = mesh.splat[v];
+                    if (splat && v < scenery.surface.size()) g.color2 = pack_mask(scenery.surface[v]);
                     vertices.push_back(g);
                 }
                 out.push_back(it->second);
@@ -1629,6 +1638,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
         const float woods = std::clamp(spacing / 3.0f, 40.0f, 400.0f);
         const float open = std::clamp(spacing * 1.5f, woods, 1600.0f);
         for (const HorizonTree& t : horizon_trees(field, land, woods, open)) {
+            if (scenery.clear_of_trees(field, glm::vec2(t.foot))) continue;
             const Made* m = &made.back();
             for (const Made& k : made)
                 if (t.pick < k.share) {
@@ -1683,6 +1693,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
             if (terrain->valid()) field.terrain = std::make_shared<const HorizonTerrain>(std::move(*terrain));
             land = horizon_mesh(field);
+            if (pick.water) join_horizon_water(field, horizon_triangles, land);
         }
         std::size_t land_triangles = 0;
         if (pick.ground && !land.empty()) {
@@ -1690,6 +1701,7 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
             auto build = std::make_shared<HorizonBuild>();
             build->ground = look_of(*pick.ground, land_color);
             build->rock = look_of(*pick.rock, land_color);
+            scenery = horizon_scenery(field, land, horizon_landscape(zone.name), pick.water != nullptr);
             land_triangles +=
                 add_land(*pick.ground, looks.at(*pick.ground), build->ground, land, land.ground, !land.splat.empty());
             if (!land.splat.empty()) {
@@ -1718,6 +1730,32 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                 MaterialKey water_key = *pick.water;
                 water_key.two_sided = true;
                 land_triangles += add_land(water_key, looks.at(*pick.water), water, land, land.water);
+            }
+            if (!scenery.faces.empty()) {
+                // Both faces of the sails can show. Keep every part in the distant batch, out of collision,
+                // shadow maps, cover, water probes and the terrain cache.
+                MaterialKey key = *pick.ground;
+                key.two_sided = key.distant = key.land_splat = true;
+                key.multipass = false;
+                looks.try_emplace(key, looks.at(*pick.ground));
+                auto& indices_out = by_material[key];
+                for (const auto& face : scenery.faces) {
+                    ZoneGpuVertex v{};
+                    const bool stone = face.color.r < 0.0f;
+                    v.color = land_color;
+                    v.uv2 = {stone ? 2.0f : -1.0f, 0.0f};
+                    v.color2 = stone ? 0u : pack_mask(glm::vec4(face.color, 0.0f));
+                    v.light_or_sway = face.motion;
+                    v.set_normal(glm::normalize(glm::cross(face.b - face.a, face.c - face.a)));
+                    for (auto p : {face.a, face.b, face.c}) {
+                        v.position = p;
+                        v.uv = glm::vec2(p) * build->ground.density;
+                        indices_out.push_back(static_cast<std::uint32_t>(vertices.size()));
+                        vertices.push_back(v);
+                    }
+                }
+                log::info("horizon: {} rocks, {} clearings, {} ships, {} scenery triangles",
+                          scenery.rocks, scenery.clearings.size(), scenery.ships, scenery.faces.size());
             }
             if (options.land_trees) add_land_trees(field, land);
             if (build->ground.valid())
@@ -2223,6 +2261,9 @@ ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const 
                 const ZoneGpuVertex& v = vertices[idx[k]];
                 float r = sway_reach(v.sway());
                 sways |= r > 0.0f;
+                // Bound the full excursion in zone.vert, including the opposite tip of a turning sail.
+                if (d.land_splat && v.light_or_sway.w == -2.0f) r = 186.0f;
+                if (d.land_splat && v.light_or_sway.w == -3.0f) r = 74.0f;
                 lo = glm::min(lo, v.position - r);
                 hi = glm::max(hi, v.position + r);
             }
