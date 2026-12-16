@@ -10,7 +10,7 @@ does not bypass a function's own caller, screen or server-state checks.
 `API.version`, `API.Supports(module[, member])` and `API.Describe([module[, member]])`
 provide contract version and structural discovery. They confer no permissions.
 
-Coverage: **421/421 method implementation links**, **281/421 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
+Coverage: **421/421 method implementation links**, **282/421 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
 
 Unresolved method implementations: none.
 Unresolved constant implementations: none.
@@ -297,7 +297,7 @@ Unresolved constant implementations: none.
 | `API.inventory.BankItem` | **See binding** | `hs.BankItem` · [source](../src/app/lua_ui_exchange.cpp) | none (outer gate) | closed |
 | `API.inventory.BankSeen` | `live, age = hs.BankSeen(): live, the bank's rows are the bank as the server has it now; else they are the copy as`<br>`last seen at a bank, age seconds ago (nil: never seen, so no bank rows)` | `hs.BankSeen` · [source](../src/app/lua_ui_inventory_manager.cpp) | none (outer gate) | closed |
 | `API.inventory.BankSlotClick` | **See binding** | `hs.BankSlotClick` · [source](../src/app/lua_ui_exchange.cpp) | actions | closed |
-| `API.inventory.BulkItems` | **See binding** | `hs.BulkItems` · [source](../src/app/lua_ui_inventory_manager.cpp) | actions | closed |
+| `API.inventory.BulkItems` | `count, err, plan = hs.BulkItems(mode, places, true, true) previews eligible places in job order (UI API 1.27).`<br>`Omit the fourth argument for a count alone. Omit both flags to start the job or request confirmation.` | `hs.BulkItems` · [source](../src/app/lua_ui_inventory_manager.cpp) | actions | closed |
 | `API.inventory.CanReuseItemRecord` | `ok = hs.CanReuseItemRecord(reader) -- whether reader is the stock Item function accepting a private output`<br>`record. A Lua or hook dispatcher keeps receiving its historical arguments and may return its own table.` | `hs.CanReuseItemRecord` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.inventory.ClaimAllParcels` | **See binding** | `hs.ClaimAllParcels` · [source](../src/app/lua_ui.cpp) | actions | closed |
 | `API.inventory.ClickSlot` | **See binding** | `hs.ClickSlot` · [source](../src/app/lua_ui.cpp) | actions | closed |

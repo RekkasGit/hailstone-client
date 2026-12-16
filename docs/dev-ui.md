@@ -838,7 +838,9 @@ Helper: `lib/trade_common.lua`.
 - **GiveWnd**. The native shortcut for offering the cursor item to the target is hidden for service NPCs that
   refuse direct hand-ins, including personal and guild tribute masters. Use Donate in the tribute master's window.
 - **BankWnd** and **BigBankWnd** (`bank.lua`): rewrapping slots, a dimming search, shared bank, banked coin.
-- **GuildBankWnd**: bank and deposit tables with the permission filter.
+- **GuildBankWnd** shows the shared selection above the filtered lists. The bank session, selected slot and
+  selection revision own quantity and member questions. A full refresh or an update to that slot clears the
+  selection and invalidates the answer even if the player selects the same key again.
 - **QuantityWnd**: number box, 1 / Half / All, where the game puts it.
 - **ItemDisplayWindow**..#6: one scrolling card: flag chips (Collectible and No Destroy too), class / race / deity / slot lines, a stat grid that folds as it narrows, heroic bonuses, description.
   The deity line uses the item's RoF2 restriction mask. Bit 0 is Agnostic, and bits 1–16 correspond to deity IDs 201–216.
@@ -911,6 +913,8 @@ Helper: `lib/social.lua`.
   - Guild starts closed on a fresh layout. Each character's UI.ini saves whether the window was open when they camped. Modern also restores whether it was rolled up.
 - **InspectWnd**: worn grid and gear by name.
 - **MailWindow**, **MailAddressBookWindow** and **MailCompositionWindow**.
+  - Empty Trash uses a client-owned confirmation with Cancel focused. It names the mailbox and includes every
+    trash message, even when a search hides some rows. A changed set of IDs requires fresh confirmation.
 - **GroupSearchWnd**: your post (as player or group) beside sortable, searchable results; a group's members and wanted classes under it.
 - **GroupSearchFiltersWnd**, **GroupMentorWindow**.
 - **FellowshipWnd**: members and campsite pages. Make Leader, Remove, Leave, End Fellowship and Destroy Camp ask first through the confirmation dialog (the shared model's question, naming the member); the packs add no question of their own. Its tab box is the script's own (the model keeps no page): `test.tab.FellowshipWnd.Subwindows=n`.

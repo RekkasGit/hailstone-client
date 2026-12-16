@@ -344,8 +344,8 @@ there is none:
 **Inventory and equipment**: a slot grid. A picks up and moves an item, Y shows its details.
 
 - Focus **Change Appearance** below the character sheet and press A to open the appearance editor.
-- Holding an item: X puts it away, RB drops it, LB destroys it with the game's confirmation (with Fast Item Destroy
-  on, the window's own Yes / No comes first, since LB pages elsewhere).
+- Holding an item, X puts it away and RB drops it. LB always asks before destroying it, even with Fast Item Destroy
+  on, since LB turns pages elsewhere. Closing Inventory cancels the question. A replacement item needs a fresh answer.
 - With nothing held, LB puts the focused item on a hot button through the slot picker, as a link that follows it.
 - Alternate currencies under the coins: A claims one onto the cursor; A holding its item, or X on a currency, reclaims
   every item of it you carry (worn, packs and bags, cursor). All are listed while something is held.
@@ -368,7 +368,8 @@ Find Items tile, the inventory's Advanced button): everything worn, carried, ban
   name), Y its details, RT its mark. Banked items move only while the bank is open.
 - The right column: with a selection, Sell, Tribute, Withdraw and Destroy (each asked first, and only if the same items
   are still there: `hs.BulkItems`); else Sell marked at an open merchant, Stack and Sort of your bags, Select all shown
-  and Keep all shown. While a job runs, its progress and Stop.
+  and Keep all shown. LB and RB page through the confirmation's list of affected items followed by skipped rows.
+  While a job runs, its progress and Stop.
 - `/finditem <text>` opens it searching for that, its filters cleared.
 
 **Spell gems and the spell book**: A on a spell takes it (sitting or mounted), then A on a gem memorizes it there.
@@ -581,7 +582,8 @@ The main menu's **Hot Bars** opens the picker holding nothing:
   Invite Expedition and End Shared Task.
 - **A task giver's offers**: A accepts, X declines.
 - **The mailbox**: inbox and trash, a Search over sender and subject, read, delete, reply, mailbox switch, and
-  composing with the on-screen keyboard (`lib/keyfield.lua`).
+  composing with the on-screen keyboard (`lib/keyfield.lua`). Empty Trash asks about all messages in the mailbox's
+  trash, including those hidden by search. Focus starts on Cancel.
 - **The tradeskill window**: recipes (Sort orders them by name or trivial, the pack's own order), the search (X: the
   keys type the name or the trivial range, A on a field picks which), favourites, components carried, how many you
   can make, Combine, Combine All / Stop and a count to combine (A on Count types it); a container's slots beside the

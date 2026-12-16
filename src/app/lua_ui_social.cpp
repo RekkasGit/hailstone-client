@@ -1665,6 +1665,10 @@ public:
         bool pending = b.pending > 0;
         std::int32_t key = b.selected;
         const net::GuildBankItem* it = c.guild_bank_item(key);
+        if (id == "Hailstone_SelectedItem") {
+            if (it && c.guild_bank_can_view(key)) out.text = it->name;
+            return;
+        }
         bool deposit = it && (key & 0xffff0000) == 0, main = it && (key & 0xffff0000) == 0x10000;
         auto perm = [&](std::int32_t p) { return c.has_guild_permission(p); };
         if (id == "DepositButton")
@@ -1888,9 +1892,12 @@ private:
         const auto* conn = host.conn;
         const auto serial = conn->guild_bank().serial;
         const auto selected = conn->guild_bank().selected;
-        return [&host, conn, serial, selected] {
-            return host.conn == conn && conn && conn->guild_bank().banker && conn->guild_bank().serial == serial &&
-                   conn->guild_bank().selected == selected;
+        const auto revision = conn->guild_bank().selection_revision;
+        const auto context = conn->interaction_context();
+        return [&host, conn, serial, selected, revision, context] {
+            return host.conn == conn && conn->interaction_context() == context && conn->guild_bank().banker &&
+                   conn->guild_bank().serial == serial && conn->guild_bank().selected == selected &&
+                   conn->guild_bank().selection_revision == revision && conn->guild_bank_item(selected);
         };
     }
 

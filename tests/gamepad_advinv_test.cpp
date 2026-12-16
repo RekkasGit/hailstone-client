@@ -208,14 +208,31 @@ TEST_CASE("UI packs (gamepad): Advanced Inventory follows /finditem, marks with 
     CHECK(p.api.shown("InventoryManagerWnd"));
     p.run("local M = dofile('lib/itemmarks.lua') M.SetSell(hs.Item(23), false) focusId = nil");
 
-    // A selects the row; the side's Destroy asks first, and only Yes destroys it (the Rations stay)
+    // A selects the row. Add a worn item and kept Rations to the selection too.
     p.run("GP_ADVINV.search = 'Rusty'");
     p.frames(3);
     CHECK(p.run("return GP_ADVINV.shown") == "1");
     p.click("##row");
     CHECK(p.run("return GP_ADVINV.sel.n") == "1");
+    p.click("##advclear");
+    conn.set_item_kept(1002, "Rations", true);
+    p.run("GP_ADVINV.search = ''");
+    p.frames(3);
+    p.click("##advselall");
+    CHECK(p.run("return GP_ADVINV.sel.n") == "3");
+    p.run(R"lua(
+local draw = ui.DrawText
+review = {}
+ui.DrawText = function(x, y, r, g, b, a, text)
+  review[text] = true
+  return draw(x, y, r, g, b, a, text)
+end
+)lua");
     p.click("##advbulkdestroy");
+    CHECK(p.run("return review['Rusty Dagger (General 2)']") == "true");
+    CHECK(p.run("return review['Skipped: 2']") == "true");
     CHECK(id_at(conn, 24) == 2001u);
+    conn.set_item_kept(1002, "Rations", false); // becoming eligible after review must not add it to the job
     p.click("##confirmyes");
     REQUIRE(p.rig.until([&] {
         p.frames(1);

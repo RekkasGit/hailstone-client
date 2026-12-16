@@ -1517,9 +1517,21 @@ void draw_client_confirm(UiHost& host) {
         ImGui::PushTextWrapPos(em * 26.0f);
         ImGui::TextUnformatted(host.client_confirm->text.c_str());
         ImGui::PopTextWrapPos();
-        if (ImGui::Button("Yes", ImVec2(em * 6.0f, 0.0f))) answer = true;
-        ImGui::SameLine();
-        if (ImGui::Button("No", ImVec2(em * 6.0f, 0.0f))) answer = false;
+        auto& question = *host.client_confirm;
+        if (question.action_label.empty()) {
+            if (ImGui::Button("Yes", ImVec2(em * 6.0f, 0.0f))) answer = true;
+            ImGui::SameLine();
+            if (ImGui::Button("No", ImVec2(em * 6.0f, 0.0f))) answer = false;
+        } else {
+            // A refreshed question can occupy the same window on the next frame. Reset the pad to Cancel too.
+            if (question.focus_cancel) ImGui::SetKeyboardFocusHere();
+            question.focus_cancel = false;
+            if (ImGui::Button("Cancel", ImVec2(em * 7.0f, 0.0f))) answer = false;
+            ImGui::SameLine();
+            if (ImGui::Button(question.action_label.c_str(), ImVec2(em * 7.0f, 0.0f))) answer = true;
+            const auto cancel = ImGui::GetIO().ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceDown : ImGuiKey_GamepadFaceRight;
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(cancel, false)) answer = false;
+        }
     }
     ImGui::End();
     if (!open) answer = false;

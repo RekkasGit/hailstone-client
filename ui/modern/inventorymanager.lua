@@ -1039,7 +1039,7 @@ local BULK = {
     what = "what you carry that is worth tribute" },
   destroy = { word = "Destroy", verb = "Destroy", what = "carried or open-bank items, except full bags and No Destroy items" },
 }
-local bulk = { mode = nil, places = nil, identities = nil, names = nil } -- an immutable confirmation snapshot
+local bulk = {} -- an immutable confirmation snapshot
 
 -- The selected places, in the order shown.
 local function selPlaces(v)
@@ -1075,7 +1075,7 @@ local function bulkChanged()
   selClear()
   note("The selected items changed. Select them again.")
   ui.CloseCurrentPopup()
-  bulk.mode, bulk.places, bulk.identities, bulk.names = nil, nil, nil, nil
+  bulk.mode, bulk.places, bulk.identities, bulk.names, bulk.skipped = nil, nil, nil, nil, nil
 end
 
 local function bulkConfirm(s)
@@ -1083,7 +1083,7 @@ local function bulkConfirm(s)
   local open = ui.BeginPopup("##advbulkask")
   ui.PopStyleVar()
   if not open then
-    bulk.mode, bulk.places, bulk.identities, bulk.names = nil, nil, nil, nil
+    bulk.mode, bulk.places, bulk.identities, bulk.names, bulk.skipped = nil, nil, nil, nil, nil
     return
   end
   if not bulk.mode or not bulk.places or not bulk.identities or not bulk.names then
@@ -1099,15 +1099,29 @@ local function bulkConfirm(s)
   end
   local b = BULK[bulk.mode]
   local n, err = API.inventory.BulkItems(bulk.mode, bulk.places, true)
-  local names = bulk.names
-  ui.Text(string.format("%s %d item%s?", b.verb, n, n == 1 and "" or "s"))
-  ui.PushTextWrapPos(ui.GetCursorPos() + 340 * s)
-  for i = 1, math.min(#names, 8) do ui.TextDisabled("  " .. names[i]) end
-  if #names > 8 then ui.TextDisabled(string.format("  and %d more", #names - 8)) end
-  if n < #bulk.places then
-    ui.TextDisabled(string.format("Only %s: %d of the %d selected; %s.", b.what, n, #bulk.places,
-      bulk.mode == "withdraw" and "Keep marks stay" or "kept items stay"))
+  -- The dry run is over the exact, deduplicated plan. It can only lose rows.
+  if n ~= #bulk.places then
+    bulkChanged()
+    ui.EndPopup()
+    return
   end
+  local names, skipped = bulk.names, bulk.skipped
+  local io = ui.GetIO()
+  local width = math.max(1, math.min(400 * s, io.width - 48 * s))
+  ui.Text(string.format("%s %d item%s?", b.verb, n, n == 1 and "" or "s"))
+  ui.PushTextWrapPos(ui.GetCursorPos() + width)
+  if #skipped > 0 then
+    ui.TextDisabled(string.format("%d skipped%s", #skipped, bulk.mode == "withdraw" and " or moving inside a bag" or ""))
+  end
+  ui.PopTextWrapPos()
+  local height = math.min((#names + #skipped + 1) * 30 * s, io.height * 0.36)
+  ui.BeginChild("##advreview", width, height, false)
+  ui.PushTextWrapPos(0)
+  for _, name in ipairs(names) do ui.Text(name) end
+  for _, name in ipairs(skipped) do ui.TextDisabled(name) end
+  ui.PopTextWrapPos()
+  ui.EndChild()
+  ui.PushTextWrapPos(ui.GetCursorPos() + width)
   if bulk.mode == "destroy" or bulk.mode == "tribute" then
     ui.TextColored(C.danger[1], C.danger[2], C.danger[3], 1, "This cannot be undone.")
   end
@@ -1123,7 +1137,7 @@ local function bulkConfirm(s)
   if go then
     -- Read live identities immediately before handing the places to the job. The modal must not adopt a
     -- replacement or a changed stack, even when the displayed rows or the selection have refreshed meanwhile.
-    if bulkCurrent(true) then
+    if bulkCurrent(true) and API.inventory.BulkItems(bulk.mode, bulk.places, true) == #bulk.places then
       local _, why = API.inventory.BulkItems(bulk.mode, bulk.places)
       note(why)
       if not why then selClear() end
@@ -1187,16 +1201,26 @@ local function selectionBar(x, y, s, v)
     else tip = string.format("%s %d of the %d selected (%s)", b.verb, n, #places, b.what) end
     if T.Button("##advbulk" .. mode, tx, y + 10 * s, tx + bw, y + 36 * s, s, n > 0 and (b.word .. " (" .. n .. ")") or b.word,
         { enabled = ok, primary = ok and mode ~= "destroy", danger = mode == "destroy", tooltip = tip }) then
-      local snapshots, names = {}, {}
-      for _, r in ipairs(v.rows) do
-        if selected(r) then
-          local chosen = sel.places[r.place]
-          snapshots[r.place] = { id = chosen.id, serial = chosen.serial, quantity = chosen.quantity }
-          names[#names + 1] = r.item.stackable and (chosen.quantity .. " x " .. r.item.name) or r.item.name
+      local count, why, plan = API.inventory.BulkItems(mode, places, true, true)
+      if why or count == 0 or not plan then
+        note(why or "The selected items changed. Select them again.")
+      else
+        local snapshots, names, skipped = {}, {}, {}
+        for _, p in ipairs(plan) do
+          local chosen = sel.places[p]
+          snapshots[p] = { id = chosen.id, serial = chosen.serial, quantity = chosen.quantity }
         end
+        for _, r in ipairs(v.rows) do
+          if selected(r) then
+            local rows = snapshots[r.place] and names or skipped
+            local name = r.item.stackable and (sel.places[r.place].quantity .. " x " .. r.item.name) or r.item.name
+            local prefix = rows == names and "" or mode == "withdraw" and "Skipped or inside a bag: " or "Skipped: "
+            rows[#rows + 1] = prefix .. name .. " (" .. r._place .. ")"
+          end
+        end
+        bulk.mode, bulk.places, bulk.identities, bulk.names, bulk.skipped = mode, plan, snapshots, names, skipped
+        ui.OpenPopup("##advbulkask")
       end
-      bulk.mode, bulk.places, bulk.identities, bulk.names = mode, places, snapshots, names
-      ui.OpenPopup("##advbulkask")
     end
     tx = tx + bw + 6 * s
   end

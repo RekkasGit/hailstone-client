@@ -6,6 +6,9 @@
 - Modern's **Chat Window Manager** now lets you drag filters between tabs, click a filter to choose its destination, compare routes in a grid, or move several filters together. You can undo moves, search the visibility settings and manage text filters. Look for the bright blue **Chat Window Manager** link on chat right-click menus. Turn on **Full right-click menus** to bring back the older controls. It starts off.
 - The optional Gemfall plugin can now register `/gems` directly with the `commands` and `ui` permissions. Hailstone no longer reserves the name.
 - Fixed a client reverting another window's settings when it saved twice in quick succession.
+- Advanced Inventory now lists the items each bulk action will affect and separates skipped items. On Gamepad, LB always asks before destroying an item and ignores answers for an item that left the cursor.
+- Guild Bank shows the selected item even when a filter hides it and cancels pending questions when its slot changes.
+- Empty Trash asks before permanently deleting mail. The question names the mailbox and counts messages hidden by search.
 - Fixed: dragons and some other creatures, such as the necromancer's Emissary of Thule pet, held a weapon the original never shows (the pet held two). Models that the game's `moddat.ini` marks as unable to hold items now show none, and neither do werewolves (an illusion's included), as in the original.
 - In first person, a newly equipped item's glow can start even while armor colors or the other hand keep changing.
 - NPCs with identical outfits now share a mesh when their different held items have no attachment point or are hidden by the model's attachment rules.

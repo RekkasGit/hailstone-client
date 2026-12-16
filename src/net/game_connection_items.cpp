@@ -836,7 +836,7 @@ void GameConnection::destroy_cursor() {
     if (send_zone(encode(m), true, current)) inventory_.take(cursor_slot());
 }
 
-void GameConnection::destroy_held() {
+void GameConnection::destroy_held(bool always_ask) {
     // CInventoryWnd::DestroyHeld @0x692340 (game/item_options.h).
     if (!in_zone_before_exit() || !profile_) return;
     const Item* held = inventory_.cursor();
@@ -846,7 +846,7 @@ void GameConnection::destroy_held() {
     in.money = std::any_of(cursor_coins_.begin(), cursor_coins_.end(), [](std::uint32_t c) { return c != 0; });
     in.satchel_in_trader = held && held->is_bag() && held->bag_type == 0x33 && trader_.window_open && trader_.trader;
     in.real_estate = held && game::is_or_contains_real_estate(*held);
-    in.fast_destroy = client_option(game::ClientOption::FastItemDestroy);
+    in.fast_destroy = !always_ask && client_option(game::ClientOption::FastItemDestroy);
     game::DestroyResult r = game::destroy_held_decision(in);
     switch (r.decision) {
     case game::DestroyDecision::Nothing:

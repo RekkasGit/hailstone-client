@@ -952,6 +952,18 @@ An expanded objective also has a boolean `done` from the server's satisfaction f
 that flag. Repeated IDs share their expanded row within one result. Changing the view sends no request and
 leaves the selected achievement alone.
 
+## Previewing a bulk action
+
+UI API 1.27 adds a fourth argument to `hs.UI.inventory.BulkItems` (also `hs.BulkItems`). With both flags true,
+`count, err, plan = API.inventory.BulkItems(mode, places, true, true)` returns the eligible place keys, in job
+order, for `sell`, `tribute`, `withdraw` or `destroy`. A selected bank bag includes its contents in one move.
+This preview starts no job. Check `err` even for a nonempty plan, since the action may require an open merchant,
+bank or tribute master. Outside the game the plan is empty with an error. The actions permission still applies.
+
+The three-argument dry run still returns only a count and possible error. The real action still uses the third
+result to report a pending confirmation. On older hosts the preview lacks a plan, so check the version or verify
+that the third result is a table before displaying the item list.
+
 ## Shared Sell marks
 
 UI API 1.23 moves the Sell marks (what the merchant's Sell marked sells, `hs.SellJunk`) into the client, as the Keep

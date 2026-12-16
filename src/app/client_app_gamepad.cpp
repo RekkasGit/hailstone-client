@@ -47,7 +47,8 @@ void ClientApp::update_gamepad(float dt) {
         const bool open = ui_.pad_window_open();
         pad_menu_idle_ = open || ui_.window_focus_pending() ? 0 : pad_menu_idle_ + 1;
         if (pad_menu_idle_ > 2) gp.set_mode(PadMode::Game);
-        else if (open && !ui_.pad_window_focused() &&
+        // A client-owned confirmation above the pack (Empty Trash) needs the next pad press itself.
+        else if (open && !ui_host_.client_confirm && !ui_.pad_window_focused() &&
                  std::any_of(pad.pressed.begin(), pad.pressed.end(), [](bool b) { return b; }))
             ui_.refocus_pad_window();
     } else {

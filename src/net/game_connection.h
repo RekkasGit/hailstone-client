@@ -1336,6 +1336,7 @@ public:
     // (key: area << 16 | slot) and the requests awaiting an answer (its share of EverQuestinfo::IsItemPending).
     struct GuildBank {
         std::uint64_t serial = 0;
+        std::uint64_t selection_revision = 0; // a slot can be refilled before a quantity or member question is answered
         std::vector<std::optional<GuildBankItem>> deposit, main;
         std::uint32_t banker = 0;  // the banker's spawn id while the window is open (+0xd0b0)
         std::int32_t selected = -1; // +0xd0a8
@@ -2189,7 +2190,7 @@ public:
     void destroy_cursor();
     // The inventory window's Destroy button (CInventoryWnd::DestroyHeld @0x692340, game/item_options.h): with Fast
     // Item Destroy the cursor's item or coin goes at once, else it asks first (2043 / 2061, 10 s).
-    void destroy_held();
+    void destroy_held(bool always_ask = false);
     // Puts the cursor item away (AutoInventoryCursorItem): a stack tops up the worn stacks, then the stacks in the
     // general slots and bags (top_up_pack_stacks; RoF2 does that after the empty worn slot, a deliberate difference);
     // then an empty worn slot, else the first free general slot or bag
