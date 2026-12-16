@@ -958,6 +958,12 @@ In the modern lighting the scene is split for the water:
 
 Being after the copies, a character's blended parts are missing from what the water shows through it.
 
+The characters' opaque and alpha-tested parts are drawn nearest character first (`ActorRenderer::opaque_order`: by
+the distance from the camera to each instance's place, the model origin its view culling tests, ties by spawn id), in every lighting and in the viewers, so a
+character behind another is not shaded where it is covered. A character's own parts, the blended and additive passes,
+the poses and the shadows keep their order. The picture is the same: the opaque pass writes depth without blending,
+and only two characters' surfaces at exactly the same depth in one sample could tell the orders apart.
+
 #### Depth pre-pass
 
 `display.depth_prepass` is off by default. The Options window's Depth Pre-pass (either UI pack) switches it from the

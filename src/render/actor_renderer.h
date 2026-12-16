@@ -411,6 +411,13 @@ public:
         if ((faded || fading_parts) && pass == 1) first = 0;
         return {first, end};
     }
+    // The order record draws the opaque pass in: the instances' indexes by their centres' distance from `camera`,
+    // nearest first, so a character in front fills the depth first and the ones behind it are not shaded where it
+    // covers them. Ties go by spawn id (`ids`, one per centre; empty: none), then by index: the same every frame and
+    // every run. A centre whose distance is not finite goes last. Only the opaque pass: the blended and additive ones
+    // keep prepared_'s order, which the picture depends on.
+    static void opaque_order(std::span<const glm::vec3> centers, std::span<const std::uint32_t> ids,
+                             const glm::vec3& camera, std::vector<std::size_t>& order);
     // Whether a part in pass_part_range's range for `pass` is drawn there: an opaque part fading on its own
     // (`part_faded`: an M2 batch's alpha under kActorSurfaceFadedAlpha) in the blended pass alone, ahead of the
     // blended parts as a faded actor's opaque parts are; any other in its range.
@@ -739,6 +746,9 @@ private:
     std::vector<Prepared> prepared_;
     PointCasterLists point_casters_;
     std::vector<std::uint8_t> seen_; // record's: which prepared_ show in its view
+    // record's opaque_order input and result, kept so a frame allocates nothing for them.
+    std::vector<glm::vec3> opaque_centers_;
+    std::vector<std::size_t> opaque_order_;
     std::optional<glm::mat4> seen_view_; // opaque and translucent draws usually share a view
     std::vector<std::uint32_t> prepared_ids_; // prepare_spawns' spawns, for draw_prepared
     using SpawnEntry = decltype(game::WorldState::spawns)::value_type;

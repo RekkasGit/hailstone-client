@@ -7,6 +7,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 #include <utility>
 
@@ -2018,6 +2019,26 @@ void ActorRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& l
     }
 }
 
+void ActorRenderer::opaque_order(std::span<const glm::vec3> centers, std::span<const std::uint32_t> ids,
+                                 const glm::vec3& camera, std::vector<std::size_t>& order) {
+    order.resize(centers.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    const bool by_id = ids.size() == centers.size();
+    // A NaN would break the sort's ordering: such a centre counts as infinitely far.
+    const auto distance2 = [&](std::size_t i) {
+        const glm::vec3 d = centers[i] - camera;
+        const float d2 = glm::dot(d, d);
+        return std::isfinite(d2) ? d2 : std::numeric_limits<float>::infinity();
+    };
+    // A total order (distance, id, index), so std::sort needs no stable buffer and gives one answer.
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+        const float da = distance2(a), db = distance2(b);
+        if (da != db) return da < db;
+        if (by_id && ids[a] != ids[b]) return ids[a] < ids[b];
+        return a < b;
+    });
+}
+
 void ActorRenderer::record(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                            const game::ViewDistance& view, int first_pass, int end_pass) {
     static_assert(static_cast<int>(Pass::Opaque) == 0 && static_cast<int>(Pass::Blended) == 1 &&
@@ -2038,10 +2059,20 @@ void ActorRenderer::record(const FrameInfo& frame, const glm::mat4& view_proj, c
         for (std::size_t i = 0; i < prepared_.size(); ++i)
             seen_[i] = prepared_[i].gpu && box_in_frustum(frustum, sphere_box(prepared_[i].center, prepared_[i].radius));
     }
+    // The opaque pass front to back (opaque_order): a character behind another is not shaded where it is covered.
+    // Its pipeline writes depth without blending, so only depth ties between characters can tell the orders apart.
+    if (first_pass == 0 && end_pass > 0) {
+        opaque_centers_.resize(prepared_.size());
+        for (std::size_t i = 0; i < prepared_.size(); ++i) opaque_centers_[i] = prepared_[i].center;
+        const bool ids = prepared_ids_.size() == prepared_.size(); // prepare_spawns', not explicit instances
+        opaque_order(opaque_centers_, ids ? std::span<const std::uint32_t>(prepared_ids_) : std::span<const std::uint32_t>{},
+                     camera_pos, opaque_order_);
+    }
     // The dynamic states set only when they change (unknown on entry: another renderer set them last).
     int cull = -1, front = -1;
     for (int pass = first_pass; pass < end_pass; ++pass) {
-        for (std::size_t i = 0; i < prepared_.size(); ++i) {
+        for (std::size_t n = 0; n < prepared_.size(); ++n) {
+            const std::size_t i = pass == 0 ? opaque_order_[n] : n;
             if (!seen_[i]) continue;
             const Prepared& p = prepared_[i];
             static_assert(static_cast<int>(Pass::Opaque) == 0 && static_cast<int>(Pass::Blended) == 1);

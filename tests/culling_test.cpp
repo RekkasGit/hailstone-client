@@ -1,7 +1,9 @@
 // render/culling.h: the frustum planes and the box tests the zone renderer culls its chunks with.
 #include <doctest/doctest.h>
 
+#include <limits>
 #include <random>
+#include <vector>
 
 #include "render/actor_renderer.h"
 #include "render/camera.h"
@@ -457,6 +459,30 @@ TEST_CASE("actor_phase_passes splits the actors' passes round the grass") {
     CHECK(actor_phase_passes(ActorPhase::Translucent).end == 3);
     CHECK(actor_phase_passes(ActorPhase::All).first == 0);
     CHECK(actor_phase_passes(ActorPhase::All).end == 3);
+}
+
+TEST_CASE("the opaque actors are drawn nearest first, ties by spawn id, then by index") {
+    const glm::vec3 camera(10.0f, 0.0f, 0.0f);
+    std::vector<std::size_t> order;
+    // Distances 20, 5, 5, 1 and 5: nearest first; the three at 5 by id (9, 4, 4), the two with id 4 by index.
+    const std::vector<glm::vec3> centers{{30.0f, 0.0f, 0.0f}, {15.0f, 0.0f, 0.0f}, {10.0f, 5.0f, 0.0f},
+                                         {10.0f, 0.0f, 1.0f}, {5.0f, 0.0f, 0.0f}};
+    const std::vector<std::uint32_t> ids{1, 9, 4, 7, 4};
+    ActorRenderer::opaque_order(centers, ids, camera, order);
+    CHECK(order == std::vector<std::size_t>{3, 2, 4, 1, 0});
+    // The same answer again (every frame, every run), into a list that had other contents.
+    order = {7, 7};
+    ActorRenderer::opaque_order(centers, ids, camera, order);
+    CHECK(order == std::vector<std::size_t>{3, 2, 4, 1, 0});
+    // Without ids (explicit instances): ties by index.
+    ActorRenderer::opaque_order(centers, {}, camera, order);
+    CHECK(order == std::vector<std::size_t>{3, 1, 2, 4, 0});
+    // A centre that is not a number goes last; nothing to draw leaves nothing.
+    const std::vector<glm::vec3> odd{{std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f}, {12.0f, 0.0f, 0.0f}};
+    ActorRenderer::opaque_order(odd, {}, camera, order);
+    CHECK(order == std::vector<std::size_t>{1, 0});
+    ActorRenderer::opaque_order({}, {}, camera, order);
+    CHECK(order.empty());
 }
 
 TEST_CASE("GPU visibility splits a long material without crossing a gap or the device limits") {
