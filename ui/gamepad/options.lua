@@ -912,6 +912,7 @@ local PAGES = {
       optionRow("Distant animation LOD (restart)", "animation_lod", { "Preset", "Off", "On" }),
       optionRow("Horizon AO (restart)", "horizon_ao", { "Preset", "Off", "On" }),
       optionRow("Indirect light (restart)", "indirect_light", { "Preset", "Off", "On" }),
+      optionRow("Ray-traced indirect lighting (restart)", "ray_light", "bool"),
       optionRow("Water reflections (restart)", "planar_water", { "Preset", "Off", "On" }),
       optionRow("Cloud shadows and shafts (restart)", "light_shafts", { "Preset", "Off", "On" }),
       optionRow("Material and foliage detail (restart)", "surface_detail", { "Preset", "Off", "On" }),

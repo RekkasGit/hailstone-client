@@ -61,6 +61,11 @@ TEST_CASE("Quality presets preserve defaults, allow overrides and bound the UI k
     CHECK(quality_limit("unknown") == -1);
 }
 
+TEST_CASE("Ray lighting is a separate opt-in at device creation") {
+    CHECK_FALSE(render::DeviceOptions{}.ray_light);
+    CHECK(render::quality_limit("ray_light") == -1);
+}
+
 TEST_CASE("Adaptive culling ignores warmup and needs a sustained GPU win") {
     auto winner = [](double gpu) {
         render::CullTrial trial;

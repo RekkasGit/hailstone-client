@@ -18,7 +18,7 @@ ambient occlusion, clouds and upscaler choices alone.
 | Original | CPU | Full | None |
 | Economy | Adaptive | Stream textures, reduce distant animation rate | None |
 | Balanced | Adaptive | As Economy | Horizon AO and surface detail |
-| Cinematic | CPU | Stream textures, full animation rate | All |
+| Cinematic | CPU | Stream textures, full animation rate | All except ray lighting |
 
 In the configuration, `display.render_preset` accepts 0 through 3 in that order. `display.gpu_culling` takes
 0 for preset, 1 for CPU, 2 for adaptive and 3 for GPU. The other `display.` keys take 0 for preset, 1 for off
@@ -160,10 +160,16 @@ All six original fixed views matched the baseline pixel for pixel when both new 
 
 ### Experimental ray lighting
 
-Set `HAILSTONE_RAY_LIGHT=1` before starting the client or zone viewer. This is independent of the
-Cinematic preset and requires modern lighting. The default is off. The renderer checks for Vulkan
-ray queries, acceleration structures and buffer device addresses. If unavailable, it keeps raster
-lighting. To switch it off, unset the variable and restart.
+**Ray-traced indirect lighting** starts off in every preset, including Cinematic. To try it, open
+**Options → Graphics & Display → Advanced rendering** in Modern or **Options → Display** in Gamepad. Enable the switch
+and restart the client. To turn it off, clear the switch and restart. Changing presets leaves the
+switch alone. The choice is shared across characters in `hailstone.ini` as `display.ray_light`
+(0 off, 1 on). Modern's **Restore Default Graphics** clears it.
+
+Ray lighting requires modern lighting and Vulkan support for ray queries, acceleration structures
+and buffer device addresses. On unsupported devices the client keeps raster lighting.
+`HAILSTONE_RAY_LIGHT=1` or `HAILSTONE_RAY_LIGHT=0` overrides the saved setting for one launch.
+The standalone zone viewer uses only the environment setting.
 
 At zone load the renderer builds acceleration structures for up to 1.2 million static opaque triangles.
 Moving models, foliage that sways, cutouts and distance-dependent models do not participate. The

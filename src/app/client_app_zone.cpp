@@ -1069,6 +1069,7 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
         return render::upscaler_choice(config_.get_string("display.upscaler", "off"),
                                        upscaler_providers());
     if (name == "distance_blur") return config_.get_bool("display.distance_blur", true) ? 1 : 0;
+    if (name == "ray_light") return config_.get_bool("display.ray_light", false) ? 1 : 0;
     // The zone's depth pre-pass (render/zone_renderer.h set_depth_prepass), off by default; switched at once.
     if (name == "depth_prepass") return config_.get_bool("display.depth_prepass", false) ? 1 : 0;
     // Hailstone: the far sun cascades kept between frames (render/shadows.h ShadowCascadeCache), on by default.
@@ -1129,6 +1130,12 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
 }
 
 bool ClientApp::set_display_option(std::string_view name, int value) {
+    if (name == "ray_light") {
+        // Device feature negotiation happens at startup, outside the presets.
+        config_.set_bool("display.ray_light", value != 0);
+        save_config_soon();
+        return true;
+    }
     if (const int limit = render::quality_limit(name); limit >= 0) {
         config_.set_int("display." + std::string(name), std::clamp(value, 0, limit));
         save_config_soon();

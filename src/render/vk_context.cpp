@@ -338,9 +338,9 @@ std::string joined(const std::vector<std::string>& names) {
 } // namespace
 
 VkContext::VkContext(platform::Window& window, bool validation, std::unique_ptr<UpscalerProvider> upscaler,
-                     bool disable_sharing)
+                     DeviceOptions options)
     : window_(window), provider_(std::move(upscaler)) {
-    disable_sharing_ = disable_sharing;
+    disable_sharing_ = options.disable_sharing;
     // A failure part way (a driver still starting after a GPU reset, ClientApp::recover_device) lets go of what was
     // made, so a try can follow.
     try {
@@ -361,7 +361,7 @@ VkContext::VkContext(platform::Window& window, bool validation, std::unique_ptr<
         create_instance(validation);
         surface_ = window_.create_surface(instance_);
         pick_physical_device();
-        create_device();
+        create_device(options.ray_light);
         if (provider_) {
             HailstoneUpscalerDevice d{};
             d.size = sizeof d;
@@ -772,7 +772,7 @@ void VkContext::pick_physical_device() {
               caps_.update_after_bind ? " (update after bind)" : "");
 }
 
-void VkContext::create_device() {
+void VkContext::create_device(bool ray_light) {
     std::vector<const char*> extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
 
     const auto available = enumerate_vk<VkExtensionProperties>(
@@ -861,7 +861,7 @@ void VkContext::create_device() {
     // Ray lighting is opt-in. Keep any provider's feature chain intact and
     // fall back to raster lighting if it already owns either feature.
     const auto* setting = core::env("RAY_LIGHT");
-    const bool requested = setting && std::string_view(setting) == "1";
+    const bool requested = setting ? std::string_view(setting) == "1" : ray_light;
     bool testing = false;
 #ifdef HAILSTONE_RENDER_PROBES
     testing = !provider_ && core::env("TEST_SHADER_DIR") && core::env("TEST_RAY_QUERY");

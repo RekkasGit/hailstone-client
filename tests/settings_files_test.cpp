@@ -568,7 +568,7 @@ TEST_CASE("Settings files: a command-line flag's value holds for the run and is 
 TEST_CASE("Settings files: the keys a character's settings leave in hailstone.ini") {
     for (const char* key : {"assets.path", "addons.index", "update.skip", "login.profile", "login.last_world.x",
                             "window.x", "display.window_mode", "display.resolution", "display.msaa",
-                            "display.upscaler", "ui.name",
+                            "display.upscaler", "display.ray_light", "ui.name",
                             "ui.scale", "audio.pregame_music", "plugins.autoload", "scripts.autoload", "news.last_read"})
         CHECK_MESSAGE(Config::is_shared_key(key), key);
     for (const char* key : {"display.render_scale", "display.shadows", "display.max_fps", "display.clip_plane",
@@ -576,6 +576,31 @@ TEST_CASE("Settings files: the keys a character's settings leave in hailstone.in
                             "audio.master", "mouse.sensitivity", "KEYMAPPING_JUMP_1", "gamepad.deadzone",
                             "combat.auto_target_xtarget", "ui.font_face", "game.fast_camp"})
         CHECK_MESSAGE(!Config::is_shared_key(key), key);
+}
+
+TEST_CASE("Settings files: ray lighting is opt-in and shared across character switches and restarts") {
+    test::ScratchDir tmp("ray_light_settings");
+    const auto shared = tmp.path() / "hailstone.ini";
+    Config config;
+    config.set_int("display.render_preset", 3);
+    REQUIRE(config.save_now(shared));
+    Config startup;
+    REQUIRE(startup.load(shared));
+    CHECK_FALSE(startup.get_bool("display.ray_light", false));
+    REQUIRE(startup.attach_character(tmp.path() / "One" / "hailstone.ini"));
+    startup.set_bool("display.ray_light", true);
+    REQUIRE(startup.save_now(shared));
+    REQUIRE(startup.attach_character(tmp.path() / "Two" / "hailstone.ini"));
+    CHECK(startup.get_bool("display.ray_light", false));
+    Config next;
+    REQUIRE(next.load(shared));
+    CHECK(next.get_bool("display.ray_light", false));
+    next.set_bool("display.ray_light", false);
+    REQUIRE(next.save_now(shared));
+    Config off;
+    REQUIRE(off.load(shared));
+    CHECK_FALSE(off.get_bool("display.ray_light", true));
+    CHECK(off.get_int("display.render_preset", 0) == 3);
 }
 
 TEST_CASE("Settings files: Find trail choice is restored independently for each character") {

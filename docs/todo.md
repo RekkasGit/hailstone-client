@@ -556,6 +556,7 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
 - [x] Check ray query lighting, meshlet culling and HDR encodings on a synthetic Vulkan scene.
 - [x] Vary grass and terrain transitions and give named actor materials distinct sunlight responses.
 - [x] Add an opt-in Vulkan ray query grid for indirect sunlight and nearby lights in real zones.
+- [x] Offer ray lighting in both options menus, off by default and independent of presets.
 - [ ] Check room transitions, wet tracks, grass recovery, material hints and spell impacts in live play.
   Check ray lighting on stairs and near thin walls, moving cameras and varying lamps. Measure zone loads
   and memory across GPUs. Evaluate meshlet draw cost and HDR presentation before enabling further options.
