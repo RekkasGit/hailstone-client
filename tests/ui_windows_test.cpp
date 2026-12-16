@@ -2072,6 +2072,9 @@ TEST_CASE("Unit Frame Manager: Compact Vitals fits all available resources in na
           assert(uf.Readout(c, {id='health',fraction=0.8}) == '80%')
         elseif frame == 'Target' then
           assert(c.showTotName and c.showAggroTop and c.showAuras and c.showAuraTimes)
+          assert(c.auraSize >= 22 and layout.rects.aggro.w >= 80)
+        elseif frame == 'Extended Targets' then
+          assert(layout.rects.aggro.w >= 40)
         elseif frame == 'Cast' then
           local cast = dofile('lib/player_cast.lua').Layout(c, {name='Spell', remaining=2420, fraction=0.3}, 180)
           assert(cast.name == 'Spell' and cast.readout == '2.5s')

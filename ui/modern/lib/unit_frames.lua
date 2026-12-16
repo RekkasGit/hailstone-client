@@ -553,6 +553,7 @@ local function presetValues(frame, name)
         values["health.readout"] = "Exact + percent"
         values["mana.readout"], values["endurance.readout"] = "Current / Max", "Current / Max"
       elseif frame == "Target" then
+        values.auraSize, values.auraGap = 22, 2
         values["aggro.readout"], values["aggro.readoutPlace"] = "Threat summary", "Inside bar"
         values["totHealth.readoutPlace"] = "Inside bar"
       elseif frame == "Party" then

@@ -541,7 +541,10 @@ local function entriesFor(frame, c, sample, index)
         local maximum = sample.maximum or (id == "mana" and 7350 or id == "endurance" and 6800 or 9987)
         item.current, item.maximum = math.floor(fraction * maximum + 0.5), maximum
       end
-      if id == "aggro" then item.value = "You " .. math.floor(fraction * 100) .. "%" end
+      if id == "aggro" then
+        local prefix = frame == "Target" and "Aggro " or ""
+        item.value = prefix .. math.floor(fraction * 100 + 0.5) .. "%"
+      end
       if id == "totHealth" then item.name = sample.totName end
       if id == "petTarget" and c.showPetTargetName then item.name = sample.petTargetName end
       entries[#entries + 1] = item
