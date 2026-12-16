@@ -29,6 +29,17 @@ vec2 actor_alpha_uv(ActorSurface surface, vec2 uv, float seconds) {
     return actor_color_uv(surface, uv, seconds);
 }
 
+// A missing material map is common on fur, hair and cloth. Only an authored
+// gloss or a pack roughness map warrants a sky reflection. Keep the broad
+// sky approximation faint at grazing angles, especially on rough surfaces.
+float actor_sky_weight(ActorSurface surface, float gloss, float pack_roughness, float facing) {
+    if ((surface.slots.z & 2u) != 0u) return 0.0f; // equipment_shine uses its own environment
+    float smoothness = (surface.slots.z & 1u) != 0u ? clamp(gloss, 0.0f, 1.0f) : 1.0f - pack_roughness;
+    float edge = 1.0f - clamp(facing, 0.0f, 1.0f);
+    float edge2 = edge * edge;
+    return smoothness * smoothness * (0.04f + 0.24f * edge2 * edge2 * edge);
+}
+
 #ifndef __cplusplus
 float actor_shadow_alpha(sampler2D image, uint index, vec2 uv) {
     ActorSurface surface = lighting.surfaces[index];

@@ -91,7 +91,8 @@ and motion history. Previous matrices go directly into the current frame slot's 
 - Six samples of shadowed air along the view ray add light shafts behind gaps in scenery. The cloud pass projects
   its density and wind along the sun into a 128 by 128 shadow map for nearby scenery. It omits fine cloud detail.
 - Terrain blends rotated detail at a second scale and softens distant mips. Distant plants shrink before removal.
-  Character and equipment reflections respond to roughness and viewing angle.
+  Only a native specular material or a pack roughness map adds sky reflections to characters.
+  The reflection fades with roughness. An authored environment map takes precedence.
   Cutout vegetation gets backlighting and a more stable distant
   normal, and grass uses fractional sample coverage with MSAA. Mapped surfaces broaden highlights when normals
   vary within a pixel and reflect the sky and ground according to viewing angle and roughness.

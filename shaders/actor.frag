@@ -214,31 +214,23 @@ void main() {
             shaded = surface_lava_color(to_linear(base) * (light + bump * lighting.light.rgb),
                                          to_linear(lava_secondary), lava_alpha, bump);
         }
-        if (surface.slots.x == 0u && (surface.slots.z & 1u) == 0u && (normal_slot != 0u || rough_slot != 0u))
-            shaded += pack_specular(sn, normalize(lighting.camera.xyz - v_world), lighting.to_light.xyz,
-                                     lighting.light.rgb * (sun * water_sun),
-                                     rough_slot != 0u ? mix(0.5, 1.0, texture(textures[rough_slot], v_uv).r) : 0.85);
         vec3 view_delta = lighting.camera.xyz - v_world;
         float view_length = length(view_delta);
         vec3 armor_view = view_length > 1e-6 ? view_delta / view_length : sn;
+        float gloss = zone_surface_gloss(native_surface, packed_channels, surface.params.y);
+        float pack_roughness = rough_slot != 0u ? mix(0.5, 1.0, texture(textures[rough_slot], v_uv).r) : 1.0;
+        if (surface.slots.x == 0u && (surface.slots.z & 1u) == 0u && (normal_slot != 0u || rough_slot != 0u))
+            shaded += pack_specular(sn, armor_view, lighting.to_light.xyz, lighting.light.rgb * (sun * water_sun),
+                                     rough_slot != 0u ? pack_roughness : 0.85);
         if ((lighting.bounce.w > 0.5 || lighting.detail.x > 0.5) && !lava && !lava2 && !kAdditive) {
-            float rough = rough_slot != 0u ? texture(textures[rough_slot], v_uv).r : 0.8;
-            if ((surface.slots.z & 1u) != 0u)
-                rough = clamp(1.0 - zone_surface_gloss(native_surface, packed_channels, surface.params.y), 0.16, 1.0);
-            float grazing = pow(1.0 - clamp(dot(sn, armor_view), 0.0, 1.0), 5.0);
-            vec3 environment = hemisphere(reflect(-armor_view, sn), lighting.sky.rgb, lighting.ground.rgb);
-            if (lighting.detail.x > 0.5) {
-                // Prefer an authored environment map. Diffuse irradiance is a
-                // low-frequency approximation for the rough reflection indoors.
-                if ((surface.slots.z & 2u) == 0u) {
-                    vec3 reflected = environment * water_sun + placed * 0.65;
-                    float fresnel = 0.04 + 0.96 * grazing;
-                    shaded = mix(shaded, reflected, fresnel * (1.0 - rough * rough));
-                }
-            } else shaded = mix(shaded, environment * water_sun, (0.04 + 0.70 * grazing) * (1.0 - rough));
+            float weight = actor_sky_weight(surface, gloss, pack_roughness, dot(sn, armor_view));
+            if (weight > 0.0) {
+                vec3 reflected = hemisphere(reflect(-armor_view, sn), lighting.sky.rgb, lighting.ground.rgb) * water_sun;
+                if (lighting.detail.x > 0.5) reflected += placed * 0.65;
+                shaded = mix(shaded, reflected, weight);
+            }
         }
-        shaded += equipment_shine(surface.params, surface.slots, sn, armor_view, sun * water_sun,
-                              zone_surface_gloss(native_surface, packed_channels, surface.params.y));
+        shaded += equipment_shine(surface.params, surface.slots, sn, armor_view, sun * water_sun, gloss);
         // The rain's sheen on whoever stands out in it (shaders/weather.glsl), lighter than the ground's; no snow:
         // they move, and drifts fixed in the world would slide over them.
         if (!kAdditive && lighting.weather.x > 0.0) {

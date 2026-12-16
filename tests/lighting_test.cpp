@@ -156,12 +156,30 @@ TEST_CASE("actor armor surfaces: defaults keep the old path; optional maps and m
 }
 
 namespace actor_uv_test {
+using glm::clamp;
 using glm::dot;
 using glm::vec2;
 using glm::vec3;
 using render::ActorSurface;
 #include "../shaders/actor_surface.glsl"
 } // namespace actor_uv_test
+
+TEST_CASE("Actor sky reflections leave unmarked silhouettes matte and respect material gloss") {
+    using namespace actor_uv_test;
+    ActorSurface surface;
+    for (float facing : {-0.1f, 0.0f, 0.5f, 1.0f})
+        CHECK(actor_sky_weight(surface, surface.params.y, 1.0f, facing) == 0.0f);
+    const float mapped = actor_sky_weight(surface, 0.0f, 0.5f, 0.0f);
+    CHECK(mapped > 0.0f);
+    CHECK(mapped <= 0.071f);
+    CHECK(actor_sky_weight(surface, 0.0f, 0.9f, 0.0f) < mapped);
+    surface.slots.z = render::kActorSurfaceSpecular;
+    CHECK(actor_sky_weight(surface, 0.0f, 0.5f, 0.0f) == 0.0f);
+    CHECK(actor_sky_weight(surface, 1.0f, 1.0f, 0.0f) > mapped);
+    CHECK(actor_sky_weight(surface, 1.0f, 1.0f, 1.0f) == doctest::Approx(0.04));
+    surface.slots.z |= render::kActorSurfaceReflective;
+    CHECK(actor_sky_weight(surface, 1.0f, 0.5f, 0.0f) == 0.0f);
+}
 
 TEST_CASE("actor cutouts: the shadow takes the animated colour coordinates and the waterfall's alpha track") {
     using namespace actor_uv_test;
