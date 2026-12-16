@@ -1498,7 +1498,7 @@ If the world has yet to send its race and class options, the creation screen sho
 when they arrive. The player can type a name while waiting. Create requires 4 to 15 letters and all points spent.
 
 - Quick Play selects the character's account when `hs.LoginSet("quick", i)` changes rows. Moving between characters
-  on one account keeps any password just typed. A specified world must match uniquely. A missing or ambiguous world
+  on one account keeps any password just typed. Rows with no saved world are omitted. A specified world must match uniquely. A missing or ambiguous world
   leaves the player at world selection and cancels automatic character entry. Last Played changes on world admission.
 - `hs.CharacterSelect().roster` changes on each character list, even when names stay the same. Both shipped packs
   pass the revision from the question to `hs.CharacterSelectDo("delete", revision)` or

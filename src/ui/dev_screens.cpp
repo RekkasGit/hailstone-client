@@ -1386,7 +1386,7 @@ std::vector<QuickCharacter> quick_characters(const LoginView& view) {
         last_user = view.profiles[static_cast<std::size_t>(view.selected)].username;
     for (const auto& a : view.accounts)
         for (const auto& c : a.characters)
-            if (!c.unchecked()) // (typed in on the box set screen: listed once a character select shows it)
+            if (!c.unchecked() && !c.world.empty()) // Never auto-enter a named character on a fallback world.
                 out.push_back({a.username, c, a.save_password && can_save_passwords(view),
                                a.username == last_user && c.name == a.character && c.world == a.world});
     return out;
