@@ -909,7 +909,10 @@ namespace {
 class MerchantWindow : public StockWindow, public ParcelPage {
 public:
     MerchantWindow() : StockWindow("MerchantWnd", false) {}
-    bool parcels_shown(UiHost& host) override { return page_ == 2 && session(host) != nullptr; }
+    bool parcels_shown(UiHost& host) override {
+        const auto* m = session(host);
+        return m && (m->tabs & 4) && page_ == 2;
+    }
     void drop_selection(UiHost& host) override {
         if (host.conn) host.conn->merchant_drop_considered();
     }
@@ -939,7 +942,13 @@ public:
         if (id == "MW_UsableButton" || id == "MW_UsableLabel") out.shown = page_ == 0; // children of MW_PurchasePage
         for (auto x : kRecover) if (id == x) out.shown = page_ == 1;
         for (auto x : kParcels) if (id == x) out.shown = page_ == 2;
-        if (id == "MW_MerchantName") {
+        if (id == "MW_Session") {
+            out.text = std::to_string(m->serial);
+        } else if (id == "MW_ParcelPage") {
+            out.shown = (m->tabs & 4) != 0;
+        } else if (id == "MW_SendStatus") {
+            out.text = send_error_;
+        } else if (id == "MW_MerchantName") {
             out.text = m->name;
         } else if (id == "MW_SelectedItemLabel") {
             if (item) out.text = item->name;
@@ -952,7 +961,7 @@ public:
         } else if (id == "MW_Sell_Button") {
             out.enabled = m->selected && host.conn->inventory().at(*m->selected) && m->pending == 0;
         } else if (id == "MW_Send_Button") {
-            out.enabled = m->selected && host.conn->inventory().at(*m->selected) && !send_to_.empty() &&
+            out.enabled = (m->tabs & 4) && m->selected && host.conn->inventory().at(*m->selected) && !send_to_.empty() &&
                           !m->parcel_sending && m->pending == 0;
         } else if (id == "MW_Send_To_Edit") {
             out.text = send_to_;
@@ -1049,8 +1058,10 @@ public:
                 if (const net::Item* it = c.inventory().at(*m->selected)) {
                     net::ItemSlot where = *m->selected;
                     std::string to = send_to_, note = note_;
-                    auto send = [&host, where, to, note](std::int32_t n) {
-                        if (host.conn && n > 0) host.conn->send_parcel(where, static_cast<std::uint32_t>(n), to, note);
+                    send_error_.clear();
+                    auto send = [this, &host, where, to, note](std::int32_t n) {
+                        if (host.conn && n > 0)
+                            send_error_ = host.conn->send_parcel(where, static_cast<std::uint32_t>(n), to, note);
                     };
                     if (it->stackable() && it->stack_count > 1) {
                         game::QuantityOpen q;
@@ -1077,19 +1088,22 @@ public:
         return true;
     }
 
-    bool set_text(UiHost&, std::string_view id, const std::string& text) override {
+    bool set_text(UiHost& host, std::string_view id, const std::string& text) override {
+        session(host);
         if (id == "MW_Send_To_Edit") send_to_ = text.substr(0, 63);
         else if (id == "MW_Note_Edit") note_ = text.substr(0, 127);
         else return false;
         return true;
     }
 
-    std::optional<int> tab_page(UiHost&, std::string_view id) override {
+    std::optional<int> tab_page(UiHost& host, std::string_view id) override {
+        session(host);
         if (id == "MW_MerchantSubwindows") return page_;
         return std::nullopt;
     }
-    void set_tab_page(UiHost&, std::string_view id, int page) override {
-        if (id == "MW_MerchantSubwindows") page_ = page;
+    void set_tab_page(UiHost& host, std::string_view id, int page) override {
+        const auto* m = session(host);
+        if (id == "MW_MerchantSubwindows") page_ = page == 2 && (!m || !(m->tabs & 4)) ? 0 : page;
     }
 
 private:
@@ -1101,7 +1115,18 @@ private:
         return a;
     }
     const net::MerchantSession* session(UiHost& host) {
-        return open_merchant(host);
+        const auto* m = open_merchant(host);
+        // The window can stay visible between two consecutive merchant sessions.
+        if (!m || owner_ != host.conn || serial_ != m->serial) {
+            owner_ = host.conn;
+            serial_ = m ? m->serial : 0;
+            page_ = 0;
+            slots_.clear();
+            send_to_.clear();
+            note_.clear();
+            send_error_.clear();
+        }
+        return m;
     }
     std::optional<std::uint32_t> buy_slot(const net::MerchantSession& m) const {
         if (m.considered && m.items.count(*m.considered)) return m.considered;
@@ -1129,6 +1154,9 @@ private:
     int page_ = 0;
     std::vector<std::uint32_t> slots_;
     ListData data_;
+    const net::GameConnection* owner_ = nullptr;
+    std::uint64_t serial_ = 0;
+    std::string send_error_;
     std::string send_to_, note_; // the Parcels page's To and Note boxes
 };
 

@@ -164,6 +164,31 @@ TEST_CASE("Parcels page: an inventory coin button picks money to send, lets the 
     ImGui::DestroyContext(ctx);
 }
 
+TEST_CASE("Parcels: reject invalid amounts before narrowing and clear the page on a new session") {
+    Rig rig(MockConfig::standard());
+    REQUIRE(rig.to_zone());
+    auto& conn = rig.conn;
+    open_parcel_merchant(conn);
+    app::UiHost host;
+    host.in_game = host.ui_ready = true;
+    host.conn = &conn;
+    app::UiApi api(host);
+    Lua lua(api);
+    CHECK(lua.flag("return hs.ChildShown('MerchantWnd', 'MW_ParcelPage')"));
+    lua.run("hs.SetTabPage('MerchantWnd', 'MW_MerchantSubwindows', 2)");
+    REQUIRE(api.set_child_text("MerchantWnd", "MW_Send_To_Edit", "Friend"));
+    CHECK(lua.flag("return hs.SendParcelMoney('Friend', '', 4294967297) == 'Invalid coin amount.'"));
+    CHECK(lua.flag("return hs.SendParcelMoney('Friend', '', 1, -1) == 'Invalid coin amount.'"));
+    CHECK_FALSE(conn.merchant()->parcel_sending);
+    const auto first = conn.merchant()->serial;
+    conn.close_merchant();
+    open_parcel_merchant(conn);
+    CHECK(conn.merchant()->serial != first);
+    CHECK(lua.integer("return hs.TabPage('MerchantWnd','MW_MerchantSubwindows')") == 0);
+    CHECK(lua.flag("return (hs.WindowText('MerchantWnd','MW_Send_To_Edit') or '') == ''"));
+    CHECK(MockEqServer::count(rig.server.zone_log, net::Op::ShopSendParcel) == 0);
+}
+
 TEST_CASE("Money parcels debit the purse before the reply and use the server's refund") {
     Rig rig;
     auto& conn = rig.conn;

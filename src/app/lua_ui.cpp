@@ -2535,9 +2535,19 @@ int SendParcel(lua_State* L) {
 // hs.SendParcelMoney(to [, note, pp, gp, sp, cp]) returns an error string on failure, nothing on success or offline.
 int SendParcelMoney(lua_State* L) {
     auto& h = Impl::of(L).host;
-    if (!h.conn) return 0;
+    if (!h.conn) {
+        lua_pushliteral(L, "Open a parcel merchant first.");
+        return 1;
+    }
     std::array<std::uint32_t, 4> coins{};
-    for (int i = 0; i < 4; ++i) coins[static_cast<std::size_t>(i)] = static_cast<std::uint32_t>(std::max<lua_Integer>(0, luaL_optinteger(L, 3 + i, 0)));
+    for (int i = 0; i < 4; ++i) {
+        const auto amount = integer_as<std::uint32_t>(luaL_optinteger(L, 3 + i, 0));
+        if (!amount) {
+            lua_pushliteral(L, "Invalid coin amount.");
+            return 1;
+        }
+        coins[static_cast<std::size_t>(i)] = *amount;
+    }
     const char* to = luaL_checkstring(L, 1);
     const char* note = luaL_optstring(L, 2, "");
     std::string why = h.conn->send_parcel_money(coins, to, note);

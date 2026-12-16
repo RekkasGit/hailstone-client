@@ -420,11 +420,10 @@ Buff Slot Details option is on (docs/dev-ui.md).
 values switches the grid between the item's own values and those that apply to you (the stock IDW_ModButton), and an
 appearance socket shows Buy Now when the game offers one.
 
-**Merchant**: Buy, Sell, Recover and (at a parcel merchant) Parcels pages (LB / RB). On Buy, X switches Usable only
+**Merchant**: Buy, Sell and (at a parcel merchant) Parcels pages (LB / RB). On Buy, X switches Usable only
 (the game's), and a bar over the goods searches them by name (on the keys), sorts them (name, price, level, how many)
 and switches Affordable only. The search, sort and Affordable only are the pack's own, as in the modern pack: the game
-is not asked, and A still buys the game's row. Recover is the stock buy back page; the client has no buy back list
-yet, so it says there is nothing to buy back. On Sell, X sells every carried item marked Sell, one sale after another
+is not asked, and A still buys the game's row. Money parcels show Submitted until you leave the page. Check chat for the result. On Sell, X sells every carried item marked Sell, one sale after another
 (X again stops), and RT steps the focused item's mark.
 
 **Bank**: the bank, your bags and the coin (LB / RB between them). Search (the on-screen keyboard) dims the bank's items

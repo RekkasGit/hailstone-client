@@ -35,6 +35,7 @@
   [Change client calls to `hs`](docs/ui-api.md#data-and-actions), including `eq.UI` to `hs.UI`.
   Existing `hs.*` calls and EQEmu server quest scripts continue to work.
 - Fixed: dragons and some other creatures, such as the necromancer's Emissary of Thule pet, held a weapon the original never shows (the pet held two). Models that the game's `moddat.ini` marks as unable to hold items now show none, and neither do werewolves (an illusion's included), as in the original.
+- Merchants show Parcels only where available and omit the unsupported Recover tab. Both packs report item refusals and reject oversized amounts. Gamepad distinguishes submitting money from delivery.
 - In first person, a newly equipped item's glow can start even while armor colors or the other hand keep changing.
 - NPCs with identical outfits now share a mesh when their different held items have no attachment point or are hidden by the model's attachment rules.
 - On a server with several pets, the pet window is calmer: it stays on its pet when the server sends another pet's buffs.
