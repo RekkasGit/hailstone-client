@@ -2457,6 +2457,7 @@ void ZoneRenderer::refresh_light_grid(const assets::Zone& zone) {
             next.grid[1] = upload.buffer(std::as_bytes(std::span(grid.cells)), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
             next.grid[2] = upload.buffer(std::as_bytes(std::span(grid.indices)), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
             upload.submit();
+            vk_.check_device("refresh fire lights");
         },
         [allocator](ZoneLightBuffers& partial) { partial.destroy(allocator); },
         [&](ZoneLightBuffers old) {
@@ -2467,7 +2468,6 @@ void ZoneRenderer::refresh_light_grid(const assets::Zone& zone) {
     lamp_count_ = count;
     for (auto& written : lamp_shadow_written_) written.clear();
     light_grid_dirty_.fill(true);
-    vk_.check_device("refresh fire lights");
 }
 
 bool multipass_lighting_setting(std::string_view v) {
