@@ -260,6 +260,10 @@ TEST_CASE("addon_install: what an animation pack's package may not hold") {
              {{"DAM.glb", "x"}, {"run.exe", "program"}},
              {{"DAM.glb", "x"}, {"init.lua", "return 1"}},
              {{"DAM.glb", "x"}, {"pack.key", "a key in the package"}},
+             {{"dam.glb", "x"}},
+             {{"DAM.GLB", "x"}},
+             {{"dam.hsglb", "x"}},
+             {{"DAM.glb", "x"}, {"dam.ini", "y"}},
              {{"sub/DAM.glb", "x"}},                                            // folders
              {{"DAM.glb", "x"}, {"dam.GLB", "y"}},                              // twice, in another case
          }) {

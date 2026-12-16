@@ -1222,10 +1222,10 @@ std::optional<std::vector<AddonFile>> unpack_animation(const fs::path& data_dir,
         const std::string ext = extension_of(e.name);
         const bool notice = e.name == "LICENSE" || e.name == "NOTICE" || e.name == "NOTICE.md" ||
                             e.name == "README.md" || e.name == "LICENSE.md";
+        if (!notice && !valid_animation_filename(e.name))
+            return fail(e.name + ": expected an uppercase model code and .glb, .hsglb or .ini, pack.ini or a notice");
         if (ext == ".glb") clips = true;
         else if (ext == kSealedPackExtension) clips = sealed = true;
-        else if (ext != ".ini" && !notice)
-            return fail(e.name + ": an animation pack holds clips (.glb, .hsglb), manifests (.ini) and notices");
         files.push_back(&e);
     }
     if (!clips) return fail("the package holds no clips (<CODE>.glb or <CODE>.hsglb)");

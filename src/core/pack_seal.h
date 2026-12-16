@@ -2,7 +2,7 @@
 
 // A sealed animation pack file (<CODE>.hsglb, docs/research/animation-packs.md "Sealed packs"): a model's .glb
 // compressed with zlib, then encrypted with XChaCha20-Poly1305 (Monocypher's crypto_aead_lock) under the pack's key,
-// which the add-on's manifest carries (`pack_key`) and its install writes beside the files as pack.key.
+// which the add-on's manifest carries (`pack_key`) and the installer stores in addons/installed.txt.
 //
 // It keeps honest people honest and no more: the client is open source and decrypts the file in memory, so anyone
 // who wants the .glb can have it. What it stops is copying a pack's files out of its folder into other software.
@@ -33,6 +33,9 @@ inline constexpr std::size_t kSealedPackHeader = 8 + 8 + 24 + 16;
 
 using PackKey = std::array<std::uint8_t, 32>;
 using PackNonce = std::array<std::uint8_t, 24>;
+
+// The loader looks up model files by exact name on case-sensitive filesystems.
+bool valid_animation_filename(std::string_view name);
 
 // 64 hex digits (either case), surrounding white space allowed: pack.key's text and the manifest's `pack_key`.
 std::optional<PackKey> parse_pack_key(std::string_view text);

@@ -205,15 +205,14 @@ def check(name, kind, files, platform, folder=None, bundles=()):
     if kind == "animation":
         clips = sealed = False
         for f in files:
-            low = f.lower()
-            if "/" in f:
-                sys.exit(f"{f}: an animation pack's files go at the top of its folder")
-            if low.endswith(".glb"):
+            if f in NOTICES or f == "pack.ini":
+                continue
+            if not re.fullmatch(r"[A-Z0-9_]+\.(glb|hsglb|ini)", f):
+                sys.exit(f"{f}: expected an uppercase model code and .glb, .hsglb or .ini, pack.ini or a notice")
+            if f.endswith(".glb"):
                 clips = True
-            elif low.endswith(".hsglb"):
+            elif f.endswith(".hsglb"):
                 clips = sealed = True
-            elif not low.endswith(".ini") and f not in NOTICES:
-                sys.exit(f"{f}: an animation pack holds clips (.glb, .hsglb), manifests (.ini) and notices")
         if not clips:
             sys.exit(f"{folder}: no clips (<CODE>.glb or <CODE>.hsglb)")
         return sealed

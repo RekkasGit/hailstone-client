@@ -610,7 +610,8 @@ player puts there by hand. It is then one of the choices of **Animation pack** i
 
 - At its top, and nowhere else: each model's clips, `<CODE>.glb` or sealed `<CODE>.hsglb`; each model's manifest,
   `<CODE>.ini`; the pack's `pack.ini`; and optional notices (`LICENSE`, `LICENSE.md`, `NOTICE`, `NOTICE.md`,
-  `README.md`). At least one clip file. Anything else is refused.
+  `README.md`). At least one clip file. Model codes use uppercase ASCII letters, digits and underscores.
+  Keep extensions lowercase so the names match the loader on case-sensitive filesystems.
 - `package any`; `caps` absent or `none`.
 - At most 4,096 files and 1 GiB unpacked (the 28 Luclin models' clips are about 170 MB).
 - An update replaces the pack's files and keeps any the player added. The models already built read the packs
@@ -637,6 +638,8 @@ honest people honest, and no more**: Hailstone is open source and opens the file
 Making one: work with plain `.glb` files, then seal a copy for the release. `tools/make_animation_addon.py` does it
 all in one go: it makes the keys the first time (in `~/hailstone-keys`), seals, packages, signs, checks the
 signature, and with `--install <Hailstone folder>` installs the result to try (`hailstone_addon_install_local`).
+Keep `--keys`, `--pack` and `--out` in separate folders, with none inside another. The tool clears old release
+and sealed output directories. The name `author` is reserved for the signing key when sealing a pack.
 Run from the repository's `tools` folder, with the release kept in `hailstone-release` in the user's home folder. On
 Windows (PowerShell, `C:\projects\EQ\hailstone-client`, a Visual Studio build):
 

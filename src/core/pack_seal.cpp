@@ -6,6 +6,7 @@
 #include <monocypher.h>
 #include <zlib.h>
 
+#include "core/byte_io.h"
 #include "core/ed25519.h"
 
 namespace hailstone {
@@ -18,16 +19,6 @@ std::optional<std::vector<std::byte>> fail(std::string* error, std::string why) 
     return std::nullopt;
 }
 
-void put_u64(std::uint8_t* at, std::uint64_t v) {
-    for (int i = 0; i < 8; ++i) at[i] = static_cast<std::uint8_t>(v >> (8 * i));
-}
-
-std::uint64_t get_u64(const std::uint8_t* at) {
-    std::uint64_t v = 0;
-    for (int i = 0; i < 8; ++i) v |= std::uint64_t{at[i]} << (8 * i);
-    return v;
-}
-
 // What is authenticated beside the text: the magic and size, then the model's code.
 std::vector<std::uint8_t> associated(const std::uint8_t* head, std::string_view code) {
     std::vector<std::uint8_t> ad(head, head + 16);
@@ -36,6 +27,15 @@ std::vector<std::uint8_t> associated(const std::uint8_t* head, std::string_view 
 }
 
 } // namespace
+
+bool valid_animation_filename(std::string_view name) {
+    if (name == "pack.ini") return true;
+    const auto dot = name.rfind('.');
+    if (dot == 0 || dot == name.npos) return false;
+    const auto ext = name.substr(dot);
+    return (ext == ".glb" || ext == kSealedPackExtension || ext == ".ini") &&
+           name.substr(0, dot).find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") == name.npos;
+}
 
 std::optional<PackKey> parse_pack_key(std::string_view text) {
     while (!text.empty() && (text.front() == ' ' || text.front() == '\t' || text.front() == '\r' || text.front() == '\n'))
@@ -61,11 +61,13 @@ std::vector<std::byte> seal_pack_file(std::span<const std::byte> plain, const Pa
         return {};
     packed.resize(packed_size);
 
-    std::vector<std::byte> out(kSealedPackHeader + packed.size());
+    ByteWriter header;
+    header.bytes(std::as_bytes(std::span{kMagic}));
+    header.le<std::uint64_t>(plain.size());
+    header.bytes(std::as_bytes(std::span{nonce}));
+    auto out = header.take();
+    out.resize(kSealedPackHeader + packed.size());
     auto* o = reinterpret_cast<std::uint8_t*>(out.data());
-    std::memcpy(o, kMagic.data(), kMagic.size());
-    put_u64(o + 8, plain.size());
-    std::memcpy(o + 16, nonce.data(), nonce.size());
     const auto ad = associated(o, code);
     crypto_aead_lock(o + kSealedPackHeader, o + 40, key.data(), nonce.data(), ad.data(), ad.size(), packed.data(),
                      packed.size());
@@ -80,7 +82,9 @@ std::optional<std::vector<std::byte>> open_pack_file(std::span<const std::byte> 
     const auto* s = reinterpret_cast<const std::uint8_t*>(sealed.data());
     if (s[6] != kMagic[6] || s[7] != kMagic[7])
         return fail(error, "a sealed pack file of version " + std::to_string(s[6]) + ": a newer Hailstone reads it");
-    const std::uint64_t size = get_u64(s + 8);
+    ByteReader reader(sealed);
+    reader.skip(kMagic.size());
+    const auto size = reader.le<std::uint64_t>();
     if (size > max_size || size > std::numeric_limits<uLong>::max()) return fail(error, "too large");
 
     const std::size_t text_size = sealed.size() - kSealedPackHeader;

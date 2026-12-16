@@ -160,6 +160,10 @@ int seal_pack(const fs::path& key_path, const fs::path& pack, const fs::path& ou
             std::fprintf(stderr, "left out: %s (a pack holds .glb, .ini and notices)\n", name.c_str());
             continue;
         }
+        if (!notice && !valid_animation_filename(name)) {
+            std::fprintf(stderr, "%s: expected an uppercase model code and .glb or .ini, or pack.ini\n", name.c_str());
+            return 1;
+        }
         const auto bytes = read_file(f);
         if (!bytes) {
             std::fprintf(stderr, "cannot read %s\n", path_utf8(f).c_str());

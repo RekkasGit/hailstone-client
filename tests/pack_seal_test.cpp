@@ -36,6 +36,9 @@ TEST_CASE("Pack seal: a sealed file opens to the .glb it was made from") {
     const auto plain = sample(100000);
     const auto sealed = seal_pack_file(plain, key_of(1), "DAM", nonce_of(2));
     REQUIRE(sealed.size() > kSealedPackHeader);
+    CHECK(sealed[8] == std::byte{0xa0}); // 100000 little endian
+    CHECK(sealed[9] == std::byte{0x86});
+    CHECK(sealed[10] == std::byte{1});
     CHECK(sealed.size() < plain.size()); // compressed before it was encrypted
     CHECK(is_sealed_pack(sealed));
     CHECK_FALSE(is_sealed_pack(plain));

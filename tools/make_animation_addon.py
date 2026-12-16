@@ -37,6 +37,8 @@ import subprocess
 import sys
 import tempfile
 
+from make_addon import NAME
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXE = ".exe" if os.name == "nt" else ""
 BUILD_DIRS = ["build/x64/Release", "build/x64/RelWithDebInfo", "build/x64/Debug", "build"]
@@ -64,7 +66,7 @@ def run(args, capture=False):
 
 
 def within(path, folder):
-    path, folder = os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.abspath(folder))
+    path, folder = os.path.normcase(os.path.realpath(path)), os.path.normcase(os.path.realpath(folder))
     return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
 
 
@@ -87,16 +89,26 @@ def main():
     ap.add_argument("--notes", default="", help="the release's page")
     a = ap.parse_args()
 
+    if not NAME.fullmatch(a.name) or (not a.plain and a.name.lower() == "author"):
+        sys.exit("invalid --name (author is reserved for the signing key when sealing)")
+
     pack = os.path.abspath(a.pack)
     if not os.path.isdir(pack):
         sys.exit(f"--pack {pack}: not a folder")
     out = os.path.abspath(a.out)
     if within(out, pack) or within(pack, out):
         sys.exit("--out and --pack must be apart (neither inside the other)")
-    sign = find_tool("hailstone_sign", a.bin)
-    os.makedirs(a.keys, exist_ok=True)
     author_key = os.path.join(a.keys, "author.key")
     pack_key = os.path.join(a.keys, f"{a.name}.key")
+
+    # Check before creating keys or emptying a previous release, including through directory aliases.
+    for folder in (pack, out):
+        if within(folder, a.keys) or within(a.keys, folder):
+            sys.exit("--keys must be separate from --out and --pack")
+    if os.path.islink(author_key) or os.path.islink(pack_key):
+        sys.exit("--keys must not contain symbolic links for the signing or pack key")
+    sign = find_tool("hailstone_sign", a.bin)
+    os.makedirs(a.keys, exist_ok=True)
 
     # 1. The keys, made once.
     if not a.unsigned and not os.path.isfile(author_key):
