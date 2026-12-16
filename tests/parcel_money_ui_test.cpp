@@ -570,5 +570,6 @@ TEST_CASE("barter and guild bank questions cannot survive a new service session"
     api.begin_frame();
     CHECK_FALSE(host.text_entry);
     CHECK(bank.selected == -1);
+    CHECK(lua.integer("local _, index = hs.ComboInfo('GuildBankWnd', 'PermissionCombo') return index") == 0);
     ImGui::DestroyContext(ctx);
 }

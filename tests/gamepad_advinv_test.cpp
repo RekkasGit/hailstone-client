@@ -221,16 +221,17 @@ TEST_CASE("UI packs (gamepad): Advanced Inventory follows /finditem, marks with 
     p.click("##advselall");
     CHECK(p.run("return GP_ADVINV.sel.n") == "3");
     p.run(R"lua(
-local draw = ui.DrawText
+review_draw = ui.DrawText
 review = {}
 ui.DrawText = function(x, y, r, g, b, a, text)
   review[text] = true
-  return draw(x, y, r, g, b, a, text)
+  return review_draw(x, y, r, g, b, a, text)
 end
 )lua");
     p.click("##advbulkdestroy");
     CHECK(p.run("return review['Rusty Dagger (General 2)']") == "true");
     CHECK(p.run("return review['Skipped: 2']") == "true");
+    p.run("ui.DrawText, review_draw, review = review_draw, nil, nil");
     CHECK(id_at(conn, 24) == 2001u);
     conn.set_item_kept(1002, "Rations", false); // becoming eligible after review must not add it to the job
     p.click("##confirmyes");

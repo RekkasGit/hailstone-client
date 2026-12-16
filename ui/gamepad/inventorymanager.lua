@@ -417,18 +417,21 @@ local function bulkAsk(mode, places)
     M.SetNote(err or "The selected items changed. Select them again.")
     return
   end
-  local snapshots, labels, rows = {}, {}, {}
-  for _, p in ipairs(plan) do
+  local snapshots, labels, rows, eligible = {}, {}, {}, {}
+  for _, p in ipairs(places) do
     local s = sel.places[p]
     snapshots[p] = { id = s.id, serial = s.serial, quantity = s.quantity }
   end
   for _, r in ipairs(data.rows) do
     if selected(r) then labels[r.place] = r._name .. " (" .. r._place .. ")" end
   end
-  for _, p in ipairs(plan) do rows[#rows + 1] = labels[p] end
+  for _, p in ipairs(plan) do
+    eligible[p] = true
+    rows[#rows + 1] = labels[p]
+  end
   local skipped = mode == "withdraw" and "Skipped or inside a bag" or "Skipped"
   for _, p in ipairs(places) do
-    if not snapshots[p] then rows[#rows + 1] = skipped .. ": " .. labels[p] end
+    if not eligible[p] then rows[#rows + 1] = skipped .. ": " .. labels[p] end
   end
   local b = BULK[mode]
   local text = string.format("%s %d item%s?%s", b.verb, n, n == 1 and "" or "s",
@@ -436,7 +439,7 @@ local function bulkAsk(mode, places)
   ask.confirm = { text, function()
     local live = {}
     for _, r in ipairs(API.inventory.AllItems() or {}) do live[r.place] = r.item end
-    for _, p in ipairs(plan) do
+    for _, p in ipairs(places) do
       if not matches(snapshots[p], live[p]) then
         selClear()
         M.SetNote("The selected items changed. Select them again.")

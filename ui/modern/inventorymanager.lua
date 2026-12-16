@@ -1064,8 +1064,8 @@ local function bulkCurrent(fresh)
   local live = {}
   for _, r in ipairs(API.inventory.AllItems() or {}) do live[r.place] = r.item end
   local ok = true
-  for _, p in ipairs(bulk.places) do
-    if not matches(bulk.identities[p], live[p]) then ok = false break end
+  for p, original in pairs(bulk.identities) do
+    if not matches(original, live[p]) then ok = false break end
   end
   bulkCheck.inv, bulkCheck.at, bulkCheck.places, bulkCheck.ok = inv, now, bulk.places, ok
   return ok
@@ -1205,15 +1205,15 @@ local function selectionBar(x, y, s, v)
       if why or count == 0 or not plan then
         note(why or "The selected items changed. Select them again.")
       else
-        local snapshots, names, skipped = {}, {}, {}
-        for _, p in ipairs(plan) do
-          local chosen = sel.places[p]
-          snapshots[p] = { id = chosen.id, serial = chosen.serial, quantity = chosen.quantity }
-        end
+        local snapshots, names, skipped, eligible = {}, {}, {}, {}
+        for _, p in ipairs(plan) do eligible[p] = true end
         for _, r in ipairs(v.rows) do
           if selected(r) then
-            local rows = snapshots[r.place] and names or skipped
-            local name = r.item.stackable and (sel.places[r.place].quantity .. " x " .. r.item.name) or r.item.name
+            -- Keep the original checks for every selected row, even a child travelling in its selected bag.
+            local chosen = sel.places[r.place]
+            snapshots[r.place] = { id = chosen.id, serial = chosen.serial, quantity = chosen.quantity }
+            local rows = eligible[r.place] and names or skipped
+            local name = r.item.stackable and (chosen.quantity .. " x " .. r.item.name) or r.item.name
             local prefix = rows == names and "" or mode == "withdraw" and "Skipped or inside a bag: " or "Skipped: "
             rows[#rows + 1] = prefix .. name .. " (" .. r._place .. ")"
           end
