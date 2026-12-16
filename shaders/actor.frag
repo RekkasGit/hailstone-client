@@ -11,16 +11,8 @@
 #include "zone_surface.glsl"
 #include "actor_lava.glsl"
 
-layout(push_constant) uniform Push {
-    mat4 view_proj;
-    vec4 fog_color; // a: fog density
-    vec4 fog; // start, end, alpha_ref, opacity
-    vec4 camera_pos; // w: 12-bit native armor surface index, bit 12 unlit, bit 13 no fog
-    uint texture_index;
-    uint bone_offset;
-    uint tint; // 0xAARRGGBB; high byte 0 = none
-    uint texture2; // SkinMeshLuclin's second texture (s_SamplerDiffuse1); 0xffffffff = none
-} pc;
+// pc.material.z: the 12-bit native armor surface index, bit 12 unlit, bit 13 no fog.
+#include "actor_view.glsl"
 
 layout(set = 0, binding = 2) uniform sampler2D textures[];
 
@@ -34,6 +26,7 @@ layout(set = 1, binding = 3) uniform sampler2DArray water_map;        // its dep
 layout(set = 1, binding = 4) uniform sampler2DArrayShadow point_map;  // the zone lights' cubes (render/point_shadows.h)
 
 #include "actor_surface.glsl"
+#define LAMP_GRID_CAMERA actor_view.camera_pos.xyz
 #include "light_grid.glsl"
 #include "local_light.glsl"
 
@@ -85,12 +78,12 @@ vec3 actor_haze(vec3 color) {
 }
 
 vec3 actor_classic_fog(vec3 color) {
-    vec3 fog_color = kAdditive ? vec3(0.0) : pc.fog_color.rgb;
+    vec3 fog_color = kAdditive ? vec3(0.0) : actor_view.fog_color.rgb;
     return to_linear(mix(fog_color, color, v_fog));
 }
 
 void main() {
-    uint material = uint(pc.camera_pos.w);
+    uint material = uint(pc.material.z);
     bool unlit = (material & 4096u) != 0u, fogged = (material & 8192u) == 0u;
     // In the colour pass the slots' high 16 bits carry a texture pack's maps (render/actor_renderer.cpp).
     uint colour_slot = pc.texture_index & 0xffffu, second_slot = pc.texture2 & 0xffffu;
@@ -114,13 +107,13 @@ void main() {
     // A cut-out's alpha grows with the mip level sampled (not the original's): the smaller levels average its thin
     // parts below the test's reference, and a model made of them (the Iksar skeleton SKI, Chroma at 192/255, whose
     // DXT5 alpha is no strict cut-out to keep coverage for) faded to specks a few dozen units away.
-    float test_alpha = pc.fog.z > 0.0
+    float test_alpha = pc.material.x > 0.0
         ? tex.a * (1.0 + max(textureQueryLod(textures[colour_slot], v_uv).x, 0.0) * 0.25)
         : tex.a;
     // An M2 batch's alpha key is times its alpha (CM2SceneRender::SetupMaterial @0x0081FE90), so a cut-out keeps its
     // shape as it fades.
-    float alpha_ref = animated ? pc.fog.z * surface.tint.a : pc.fog.z;
-    if (!alpha_test(test_alpha, alpha_ref, pc.fog.w, out_alpha)) discard;
+    float alpha_ref = animated ? pc.material.x * surface.tint.a : pc.material.x;
+    if (!alpha_test(test_alpha, alpha_ref, pc.material.y, out_alpha)) discard;
     // Multisampled, the alpha test's coverage is written as samples, never by fixed-function alpha-to-coverage: that
     // state with discard is what lost zone geometry on Radeon RX 9070 XT (coverage.glsl alpha_coverage_samples).
     gl_SampleMask[0] = kAlphaToCoverage ? alpha_coverage_samples(out_alpha, gl_FragCoord.xy) : -1;
@@ -245,7 +238,7 @@ void main() {
         if (!kAdditive && lighting.weather.x > 0.0) {
             float open = sky_open(shadow_map, lighting.cover, lighting.cover_params, lighting.shadow_params.y, v_world + n * 0.5);
             if (open > 0.0) {
-                vec3 horizon = lighting.haze.z > 0.5 ? lighting.haze_color.rgb : to_linear(pc.fog_color.rgb);
+                vec3 horizon = lighting.haze.z > 0.5 ? lighting.haze_color.rgb : to_linear(actor_view.fog_color.rgb);
                 shaded = weather_surface(shaded, shaded, v_world, sn, normalize(lighting.camera.xyz - v_world),
                                           vec4(lighting.weather.x, 0.0, 0.0, 0.0), open, horizon, lighting.sky.rgb, 0.6);
             }

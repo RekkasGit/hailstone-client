@@ -428,6 +428,7 @@ add_library(hailstone_engine STATIC
   src/app/fast_camp_option.cpp
   src/app/qol_policy.cpp
   src/app/frame_bench.cpp
+  src/app/viewer_crowd.cpp
   src/app/stats_ui.cpp
   src/app/actions_ui.cpp
   src/app/actions_ui_hotbar_bindings.cpp
@@ -971,6 +972,7 @@ endif()
 hailstone_add_shaders(hailstone_shaders
   shaders/zone.vert
   shaders/actor_mirror.vert
+  shaders/actor_mirror.frag
   shaders/object_mirror.vert
   shaders/dynamic_mirror.frag
   shaders/zone_mirror.vert
@@ -1572,6 +1574,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/social_editor_test.cpp
     tests/app_frame_work_test.cpp
     tests/frame_bench_test.cpp
+    tests/viewer_crowd_test.cpp
     tests/frame_pace_test.cpp
     tests/config_save_debounce_test.cpp
     tests/device_loss_test.cpp
@@ -1831,6 +1834,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/zoning_vectors_test.cpp
     tests/zone_liquid_test.cpp
     tests/depth_prepass_test.cpp
+    tests/actor_constants_test.cpp
     tests/gpu_limits_test.cpp
     tests/player_placement_test.cpp
     tests/step_landing_test.cpp

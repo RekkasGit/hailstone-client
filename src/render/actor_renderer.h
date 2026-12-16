@@ -30,6 +30,7 @@
 #include "core/latest_jobs.h"
 #include "game/spawn_animation.h"
 #include "game/world_state.h"
+#include "render/actor_constants.h"
 #include "render/actor_dress_queue.h"
 #include "render/actor_layers.h"
 #include "render/actor_surface.h"
@@ -411,6 +412,28 @@ public:
         if ((faded || fading_parts) && pass == 1) first = 0;
         return {first, end};
     }
+    // A shadow pass's draws for a mesh (draw_shadow, draw_point_shadow): one per opaque part, but consecutive parts
+    // that read no texture there and whose index ranges join are one draw. The shadow shaders read the texture only
+    // for alpha_ref above 0 (actor_shadow.frag, actor_point_shadow.frag); nothing else they read differs between
+    // parts (the bone offset is the instance's, the pipeline has no culling), so a joined draw rasterises the same
+    // triangles in the same order. Made once per mesh, in its parts' order.
+    struct ShadowPart {
+        std::uint32_t first_index = 0, index_count = 0;
+        bool opaque = false; // in the opaque pass: the shadows draw no other
+        float alpha_ref = 0.0f;
+    };
+    struct ShadowDraw {
+        std::uint32_t first_index = 0, index_count = 0;
+        std::uint32_t part = 0; // its first part: the texture and alpha test it is pushed with
+    };
+    static std::vector<ShadowDraw> shadow_draws_of(std::span<const ShadowPart> parts);
+    // The order record draws the opaque pass in: the instances' indexes by their centres' distance from `camera`,
+    // nearest first, so a character in front fills the depth first and the ones behind it are not shaded where it
+    // covers them. Ties go by spawn id (`ids`, one per centre; empty: none), then by index: the same every frame and
+    // every run. A centre whose distance is not finite goes last. Only the opaque pass: the blended and additive ones
+    // keep prepared_'s order, which the picture depends on.
+    static void opaque_order(std::span<const glm::vec3> centers, std::span<const std::uint32_t> ids,
+                             const glm::vec3& camera, std::vector<std::size_t>& order);
     // Whether a part in pass_part_range's range for `pass` is drawn there: an opaque part fading on its own
     // (`part_faded`: an M2 batch's alpha under kActorSurfaceFadedAlpha) in the blended pass alone, ahead of the
     // blended parts as a faded actor's opaque parts are; any other in its range.
@@ -547,6 +570,11 @@ private:
         std::vector<EquipmentBox> equipment;
         std::vector<Part> parts;
         std::array<std::size_t, 4> pass_offsets{}; // sorted part boundaries, including the final end
+        // shadow_draws_of(parts): the shadow passes' draws, for an instance none of whose parts can be hidden.
+        std::vector<ShadowDraw> shadow_draws;
+        // A part has an animated material (an M2 batch's), whose alpha can hide it in a frame (part_hidden): the
+        // shadows then go part by part.
+        bool hides_parts = false;
         bool used = false; // drawn since the renderer was made (release_kept keeps only these)
         std::uint64_t last_frame = 0; // VkContext::frames_begun() when last drawn or put up
         std::uint32_t last_ms = 0;    // now_ms_ then
@@ -720,6 +748,12 @@ private:
     void rebuild_descriptors(std::uint32_t slot);
     VkDescriptorSet frame_set(const FrameInfo& frame); // the frame's set, brought up to date first
     void create_pipelines(const std::filesystem::path& shader_dir);
+    // The view records' table, its set layout, pool and a set per frame slot (render/actor_constants.h).
+    void create_view_sets();
+    // `view` as the record the draws after it read (set 3 at its offset): a new record of this frame's table, or the
+    // last one when it holds the same view. False, logged once, when the table is full: the caller draws nothing.
+    // Draws are recorded on one thread at a time (the actors' lane), as the bone and surface tables assume.
+    bool bind_view(const FrameInfo& frame, const ActorView& view);
     // Passes [first_pass, end_pass) of Pass.
     void record(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                 const game::ViewDistance& view, int first_pass = 0, int end_pass = 3);
@@ -739,6 +773,9 @@ private:
     std::vector<Prepared> prepared_;
     PointCasterLists point_casters_;
     std::vector<std::uint8_t> seen_; // record's: which prepared_ show in its view
+    // record's opaque_order input and result, kept so a frame allocates nothing for them.
+    std::vector<glm::vec3> opaque_centers_;
+    std::vector<std::size_t> opaque_order_;
     std::optional<glm::mat4> seen_view_; // opaque and translucent draws usually share a view
     std::vector<std::uint32_t> prepared_ids_; // prepare_spawns' spawns, for draw_prepared
     using SpawnEntry = decltype(game::WorldState::spawns)::value_type;
@@ -868,6 +905,14 @@ private:
     std::array<VkDescriptorPool, VkContext::kFramesInFlight> pools_{};
     std::array<VkDescriptorSet, VkContext::kFramesInFlight> sets_{};
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
+    std::unique_ptr<FrameBuffers> view_buffers_; // kMaxActorViews records of kActorViewStride bytes per frame slot
+    VkDescriptorSetLayout view_set_layout_ = VK_NULL_HANDLE;
+    VkDescriptorPool view_pool_ = VK_NULL_HANDLE;
+    std::array<VkDescriptorSet, VkContext::kFramesInFlight> view_sets_{};
+    std::uint64_t views_frame_ = 0; // VkContext::frames_begun() the table's records are of
+    std::uint32_t views_used_ = 0;
+    ActorView last_view_;
+    bool views_full_reported_ = false;
     VkPipeline pipelines_[3]{};
     VkPipeline mirror_pipeline_ = VK_NULL_HANDLE;
     VkPipeline shadow_pipeline_ = VK_NULL_HANDLE;

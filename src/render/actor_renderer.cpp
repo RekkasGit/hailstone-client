@@ -7,6 +7,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 #include <utility>
 
@@ -87,22 +88,13 @@ struct GpuVertex {
     std::uint32_t tangent; // assets/mesh_tangents.h, packed (R8G8B8A8_SNORM), in the vertex's skin space; 0: none
 };
 
-// Matches the push_constant block in actor.vert / actor.frag.
-struct PushConstants {
-    glm::mat4 view_proj;
-    glm::vec4 fog_color;
-    glm::vec4 fog; // start, end, alpha_ref, opacity
-    glm::vec4 camera_pos; // w: actor_surface_token (surface index and material flags)
-    std::uint32_t texture;
-    std::uint32_t bone_offset;
-    std::uint32_t tint; // 0xAARRGGBB; high byte 0 = none
-    // SkinMeshLuclin's second texture, 0xffffffff = none. In the colour pass the high 16 bits of `texture` carry a
-    // texture pack's roughness map slot and those of `texture2` its normal map slot (0 = none; 0xffff in texture2's
-    // low bits = no second texture).
-    std::uint32_t texture2;
-};
-static_assert(sizeof(PushConstants) <= 128);
+// The push block and the view records: render/actor_constants.h, shaders/actor_view.glsl. AMD keeps a push block of
+// 13 dwords or less in registers; a larger one is copied to memory for every draw that changes it.
+constexpr std::size_t kMaxRegisterPushBytes = 13 * 4;
+static_assert(sizeof(ActorPush) <= kMaxRegisterPushBytes);
 static_assert(sizeof(SceneLighting) % 16 == 0);
+// The per-view records' set (ActorView), after the actor set, the shadow set and the lamp grid.
+constexpr std::uint32_t kViewSet = 3;
 
 // Cross-fades: CBoneGroup::BlendToAnimation @0x1003fcc0 fades the new track
 // in and the old one out linearly over (new.blendIn + current.blendOut) / 2
@@ -173,6 +165,7 @@ ActorRenderer::ActorRenderer(VkContext& vk, std::shared_ptr<const assets::Charac
 
     lighting_buffers_ = std::make_unique<FrameBuffers>(vk_, sizeof(SceneLighting) + sizeof(ActorSurface) * kMaxActorSurfaces,
                                                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    create_view_sets();
     if (kept) adopt(*kept);
     // Texture slot 0 is plain white, for anything that fails to load.
     if (textures_.empty()) {
@@ -202,6 +195,8 @@ ActorRenderer::~ActorRenderer() {
     for (VkDescriptorPool pool : pools_)
         if (pool) vkDestroyDescriptorPool(d, pool, nullptr);
     if (set_layout_) vkDestroyDescriptorSetLayout(d, set_layout_, nullptr);
+    if (view_pool_) vkDestroyDescriptorPool(d, view_pool_, nullptr);
+    if (view_set_layout_) vkDestroyDescriptorSetLayout(d, view_set_layout_, nullptr);
     if (sampler_) vkDestroySampler(d, sampler_, nullptr);
     if (!detail_.empty()) {
         const auto full = std::count_if(detail_.begin(), detail_.end(), [](const auto& pair) {
@@ -380,6 +375,74 @@ void ActorRenderer::adopt(Kept& kept) {
     stats_.models = models_.size();
     log::info("character models kept from the last zone: {} meshes, {} textures", models_.size(),
               textures_.size() - 1 - free_textures_.size());
+}
+
+void ActorRenderer::create_view_sets() {
+    const VkDevice d = vk_.device();
+    VkDescriptorSetLayoutBinding binding{};
+    binding.binding = 0;
+    binding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+    binding.descriptorCount = 1;
+    binding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    li.bindingCount = 1;
+    li.pBindings = &binding;
+    check_created(vkCreateDescriptorSetLayout(d, &li, nullptr, &view_set_layout_), view_set_layout_,
+                  "vkCreateDescriptorSetLayout (actor views)");
+    view_buffers_ = std::make_unique<FrameBuffers>(vk_, VkDeviceSize{kActorViewStride} * kMaxActorViews,
+                                                   VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+    const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, VkContext::kFramesInFlight};
+    VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pi.maxSets = VkContext::kFramesInFlight;
+    pi.poolSizeCount = 1;
+    pi.pPoolSizes = &size;
+    check_created(vkCreateDescriptorPool(d, &pi, nullptr, &view_pool_), view_pool_,
+                  "vkCreateDescriptorPool (actor views)");
+    std::array<VkDescriptorSetLayout, VkContext::kFramesInFlight> layouts;
+    layouts.fill(view_set_layout_);
+    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    ai.descriptorPool = view_pool_;
+    ai.descriptorSetCount = VkContext::kFramesInFlight;
+    ai.pSetLayouts = layouts.data();
+    vk_check(vkAllocateDescriptorSets(d, &ai, view_sets_.data()), "vkAllocateDescriptorSets (actor views)");
+    for (std::uint32_t slot = 0; slot < VkContext::kFramesInFlight; ++slot) {
+        // One record's range; bind_view's dynamic offset picks the record.
+        VkDescriptorBufferInfo info{view_buffers_->buffer(slot), 0, sizeof(ActorView)};
+        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w.dstSet = view_sets_[slot];
+        w.dstBinding = 0;
+        w.descriptorCount = 1;
+        w.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+        w.pBufferInfo = &info;
+        vkUpdateDescriptorSets(d, 1, &w, 0, nullptr);
+    }
+}
+
+bool ActorRenderer::bind_view(const FrameInfo& frame, const ActorView& view) {
+    if (views_frame_ != vk_.frames_begun()) {
+        views_frame_ = vk_.frames_begun();
+        views_used_ = 0;
+    }
+    // Passes after each other with the same view (opaque then translucent, a light's six faces) share its record.
+    const bool same = views_used_ > 0 && std::memcmp(&last_view_, &view, sizeof(ActorView)) == 0;
+    if (!same) {
+        if (views_used_ == kMaxActorViews) {
+            if (!views_full_reported_) {
+                log::warn("actor view table full ({} views this frame): further character passes are not drawn",
+                          kMaxActorViews);
+                views_full_reported_ = true;
+            }
+            return false;
+        }
+        // Written before the frame is submitted, into this frame slot's table, which no frame in flight reads.
+        view_buffers_->write(frame.frame_slot, VkDeviceSize{views_used_} * kActorViewStride, &view, sizeof(ActorView));
+        last_view_ = view;
+        ++views_used_;
+    }
+    const std::uint32_t offset = (views_used_ - 1) * kActorViewStride;
+    vkCmdBindDescriptorSets(frame.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, kViewSet, 1,
+                            &view_sets_[frame.frame_slot], 1, &offset);
+    return true;
 }
 
 void ActorRenderer::write_buffer(std::size_t slot, std::uint32_t binding, VkBuffer buffer) {
@@ -833,6 +896,15 @@ const ActorRenderer::GpuModel* ActorRenderer::install(const assets::CharacterMes
     }
     std::stable_sort(g.parts.begin(), g.parts.end(), [](const Part& a, const Part& b) { return a.pass < b.pass; });
     g.pass_offsets = pass_offsets_of(g.parts);
+    {
+        std::vector<ShadowPart> shadow_parts;
+        shadow_parts.reserve(g.parts.size());
+        for (const Part& part : g.parts)
+            shadow_parts.push_back({part.first_index, part.index_count, part.pass == Pass::Opaque, part.alpha_ref});
+        g.shadow_draws = shadow_draws_of(shadow_parts);
+        g.hides_parts =
+            std::any_of(g.parts.begin(), g.parts.end(), [](const Part& part) { return part.animation != nullptr; });
+    }
     g.used = true;
     g.last_frame = vk_.frames_begun();
     g.last_ms = now_ms_;
@@ -1929,24 +2001,27 @@ void ActorRenderer::draw_layer(const FrameInfo& frame, std::uint32_t cascade, co
     VkDescriptorSet sets[2] = {frame_set(frame), vk_.shadow_set()};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, mirror ? mirror_pipeline_ : shadow_pipeline_);
-    PushConstants pc{};
+    ActorView view;
     if (mirror) {
-        pc.view_proj = *mirror;
-        pc.fog_color = glm::vec4(glm::vec3(lighting_.sky + lighting_.light * 0.4f), height);
+        view.view_proj = *mirror;
+        view.fog_color = glm::vec4(glm::vec3(lighting_.sky + lighting_.light * 0.4f), height);
     } else {
-        pc.view_proj = lighting_.shadow_view_proj[cascade];
+        view.view_proj = lighting_.shadow_view_proj[cascade];
     }
-    pc.fog = glm::vec4(kNoFogStart, kNoFogEnd, 0.0f, 1.0f);
+    view.fog = glm::vec4(kNoFogStart, kNoFogEnd, kNoFogStart, kNoFogEnd);
+    if (!bind_view(frame, view)) return;
+    ActorPush pc{};
+    pc.material.y = 1.0f; // opacity
     // Only the spawns that can reach the cascade (its clip volume, as the zone's chunks), with the sphere the lights'
     // cubes test them by.
-    const Frustum frustum = frustum_from(pc.view_proj);
+    const Frustum frustum = frustum_from(view.view_proj);
     for (const auto& p : prepared_) {
         if (!p.gpu || (shadow_reach_ > 0.0f && glm::length(p.center - shadow_from_) - p.radius > shadow_reach_)) continue;
         if (!box_in_frustum(frustum, sphere_box(p.center, p.radius))) continue;
         bool bound = false;
-        for (std::size_t part_index = 0; part_index < p.gpu->parts.size(); ++part_index) {
+        // A part's index range [first, first + count), pushed with its texture and alpha test.
+        const auto draw_range = [&](std::size_t part_index, std::uint32_t first, std::uint32_t count) {
             const Part& part = p.gpu->parts[part_index];
-            if (part.pass != Pass::Opaque || part_hidden(p, part_index)) continue;
             if (!bound) {
                 VkDeviceSize offset = 0;
                 vkCmdBindVertexBuffers(cmd, 0, 1, &p.gpu->vertices.buffer, &offset);
@@ -1954,12 +2029,24 @@ void ActorRenderer::draw_layer(const FrameInfo& frame, std::uint32_t cascade, co
                 bound = true;
             }
             pc.texture = animated_texture_slot(part.frames, part.texture, texture_time_ms_, part.frame_delay_ms);
-            pc.camera_pos.w = p.surface_offset ? static_cast<float>(p.surface_offset + part_index) : 0.0f;
+            pc.material.z = p.surface_offset ? static_cast<float>(p.surface_offset + part_index) : 0.0f;
             pc.bone_offset = p.bone_offset;
-            pc.fog.z = part.alpha_ref;
+            pc.material.x = part.alpha_ref;
             vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                                &pc);
-            vkCmdDrawIndexed(cmd, part.index_count, 1, part.first_index, 0, 0);
+            vkCmdDrawIndexed(cmd, count, 1, first, 0, 0);
+        };
+        // The cascades take the mesh's shadow_draws (its untextured parts joined). The mirror's shader reads every
+        // part's texture, and a part with an animated material can be hidden this frame (part_hidden, only with a
+        // surface table): part by part.
+        if (!mirror && !(p.surface_offset != 0 && p.gpu->hides_parts)) {
+            for (const ShadowDraw& d : p.gpu->shadow_draws) draw_range(d.part, d.first_index, d.index_count);
+            continue;
+        }
+        for (std::size_t part_index = 0; part_index < p.gpu->parts.size(); ++part_index) {
+            const Part& part = p.gpu->parts[part_index];
+            if (part.pass != Pass::Opaque || part_hidden(p, part_index)) continue;
+            draw_range(part_index, part.first_index, part.index_count);
         }
     }
 }
@@ -1991,16 +2078,19 @@ void ActorRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& l
     VkDescriptorSet sets[2] = {frame_set(frame), vk_.shadow_set()};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, point_shadow_pipeline_);
-    PushConstants pc{};
-    pc.fog_color = glm::vec4(light, radius);
-    pc.camera_pos = glm::vec4(kPointShadowFaceScale, kPointShadowNear, 0.0f, 0.0f);
+    // The light's view: its six faces share it (bind_view), the face goes with each draw.
+    ActorView view;
+    view.fog_color = glm::vec4(light, radius);
+    view.camera_pos = glm::vec4(kPointShadowFaceScale, kPointShadowNear, 0.0f, 0.0f);
+    if (!bind_view(frame, view)) return;
+    ActorPush pc{};
     pc.tint = face;
     for (const std::size_t i : point_casters_[face]) {
         const Prepared& p = prepared_[i];
         bool bound = false;
-        for (std::size_t part_index = 0; part_index < p.gpu->parts.size(); ++part_index) {
+        // A part's index range [first, first + count), pushed with its texture and alpha test.
+        const auto draw_range = [&](std::size_t part_index, std::uint32_t first, std::uint32_t count) {
             const Part& part = p.gpu->parts[part_index];
-            if (part.pass != Pass::Opaque || part_hidden(p, part_index)) continue;
             if (!bound) {
                 VkDeviceSize offset = 0;
                 vkCmdBindVertexBuffers(cmd, 0, 1, &p.gpu->vertices.buffer, &offset);
@@ -2008,14 +2098,66 @@ void ActorRenderer::draw_point_shadow(const FrameInfo& frame, const glm::vec3& l
                 bound = true;
             }
             pc.texture = animated_texture_slot(part.frames, part.texture, texture_time_ms_, part.frame_delay_ms);
-            pc.camera_pos.w = p.surface_offset ? static_cast<float>(p.surface_offset + part_index) : 0.0f;
+            pc.material.z = p.surface_offset ? static_cast<float>(p.surface_offset + part_index) : 0.0f;
             pc.bone_offset = p.bone_offset;
-            pc.fog.z = part.alpha_ref;
+            pc.material.x = part.alpha_ref;
             vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                                &pc);
-            vkCmdDrawIndexed(cmd, part.index_count, 1, part.first_index, 0, 0);
+            vkCmdDrawIndexed(cmd, count, 1, first, 0, 0);
+        };
+        // The mesh's shadow_draws (its untextured parts joined), but part by part when a part with an animated
+        // material can be hidden this frame (part_hidden, only with a surface table).
+        if (!(p.surface_offset != 0 && p.gpu->hides_parts)) {
+            for (const ShadowDraw& d : p.gpu->shadow_draws) draw_range(d.part, d.first_index, d.index_count);
+            continue;
+        }
+        for (std::size_t part_index = 0; part_index < p.gpu->parts.size(); ++part_index) {
+            const Part& part = p.gpu->parts[part_index];
+            if (part.pass != Pass::Opaque || part_hidden(p, part_index)) continue;
+            draw_range(part_index, part.first_index, part.index_count);
         }
     }
+}
+
+std::vector<ActorRenderer::ShadowDraw> ActorRenderer::shadow_draws_of(std::span<const ShadowPart> parts) {
+    std::vector<ShadowDraw> out;
+    bool joinable = false; // the last draw is untextured and may take the next part
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        const ShadowPart& part = parts[i];
+        if (!part.opaque) {
+            joinable = false;
+            continue;
+        }
+        // The shaders' own test (pc.material.x > 0.0): a negative or NaN alpha_ref reads no texture either.
+        const bool textured = part.alpha_ref > 0.0f;
+        if (joinable && !textured && out.back().first_index + out.back().index_count == part.first_index) {
+            out.back().index_count += part.index_count;
+            continue;
+        }
+        out.push_back({part.first_index, part.index_count, static_cast<std::uint32_t>(i)});
+        joinable = !textured;
+    }
+    return out;
+}
+
+void ActorRenderer::opaque_order(std::span<const glm::vec3> centers, std::span<const std::uint32_t> ids,
+                                 const glm::vec3& camera, std::vector<std::size_t>& order) {
+    order.resize(centers.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    const bool by_id = ids.size() == centers.size();
+    // A NaN would break the sort's ordering: such a centre counts as infinitely far.
+    const auto distance2 = [&](std::size_t i) {
+        const glm::vec3 d = centers[i] - camera;
+        const float d2 = glm::dot(d, d);
+        return std::isfinite(d2) ? d2 : std::numeric_limits<float>::infinity();
+    };
+    // A total order (distance, id, index), so std::sort needs no stable buffer and gives one answer.
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+        const float da = distance2(a), db = distance2(b);
+        if (da != db) return da < db;
+        if (by_id && ids[a] != ids[b]) return ids[a] < ids[b];
+        return a < b;
+    });
 }
 
 void ActorRenderer::record(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
@@ -2024,10 +2166,14 @@ void ActorRenderer::record(const FrameInfo& frame, const glm::mat4& view_proj, c
                       static_cast<int>(Pass::Additive) == 2,
                   "actor_phase_passes counts the passes in this order");
     VkCommandBuffer cmd = frame.cmd;
-    PushConstants pc{};
-    pc.view_proj = view_proj;
-    pc.fog_color = glm::vec4(view.fog_color, view.fog_density); // a: the exp2 fog's density
-    pc.camera_pos = glm::vec4(camera_pos, 0.0f);
+    ActorView pass_view;
+    pass_view.view_proj = view_proj;
+    pass_view.fog_color = glm::vec4(view.fog_color, view.fog_density); // a: the exp2 fog's density
+    // A part drawn with fog takes the view's range, one without the no-fog range (ActorPush::material.w).
+    pass_view.fog = glm::vec4(view.fog_start, view.fog_end, kNoFogStart, kNoFogEnd);
+    pass_view.camera_pos = glm::vec4(camera_pos, 0.0f);
+    if (!bind_view(frame, pass_view)) return;
+    ActorPush pc{};
     bool bound_set = false;
     int bound_pipeline = -1;
     // Only what can show in this view (posed for a shadow is not seen), tested once for the passes.
@@ -2038,10 +2184,20 @@ void ActorRenderer::record(const FrameInfo& frame, const glm::mat4& view_proj, c
         for (std::size_t i = 0; i < prepared_.size(); ++i)
             seen_[i] = prepared_[i].gpu && box_in_frustum(frustum, sphere_box(prepared_[i].center, prepared_[i].radius));
     }
+    // The opaque pass front to back (opaque_order): a character behind another is not shaded where it is covered.
+    // Its pipeline writes depth without blending, so only depth ties between characters can tell the orders apart.
+    if (first_pass == 0 && end_pass > 0) {
+        opaque_centers_.resize(prepared_.size());
+        for (std::size_t i = 0; i < prepared_.size(); ++i) opaque_centers_[i] = prepared_[i].center;
+        const bool ids = prepared_ids_.size() == prepared_.size(); // prepare_spawns', not explicit instances
+        opaque_order(opaque_centers_, ids ? std::span<const std::uint32_t>(prepared_ids_) : std::span<const std::uint32_t>{},
+                     camera_pos, opaque_order_);
+    }
     // The dynamic states set only when they change (unknown on entry: another renderer set them last).
     int cull = -1, front = -1;
     for (int pass = first_pass; pass < end_pass; ++pass) {
-        for (std::size_t i = 0; i < prepared_.size(); ++i) {
+        for (std::size_t n = 0; n < prepared_.size(); ++n) {
+            const std::size_t i = pass == 0 ? opaque_order_[n] : n;
             if (!seen_[i]) continue;
             const Prepared& p = prepared_[i];
             static_assert(static_cast<int>(Pass::Opaque) == 0 && static_cast<int>(Pass::Blended) == 1);
@@ -2083,10 +2239,9 @@ void ActorRenderer::record(const FrameInfo& frame, const glm::mat4& view_proj, c
                 pc.tint = part.tint;
                 pc.texture2 = (part.texture2 == 0xffffffffu ? 0xffffu : part.texture2) | part.normal_map << 16;
                 const auto surface = p.surface_offset != 0 ? p.surface_offset + static_cast<std::uint32_t>(part_index) : 0u;
-                pc.camera_pos.w = actor_surface_token(surface, part.lit, part.fog);
                 pc.bone_offset = p.bone_offset;
-                pc.fog = part.fog ? glm::vec4(view.fog_start, view.fog_end, part.alpha_ref, part.opacity * p.alpha)
-                                  : glm::vec4(kNoFogStart, kNoFogEnd, part.alpha_ref, part.opacity * p.alpha);
+                pc.material = glm::vec4(part.alpha_ref, part.opacity * p.alpha,
+                                        actor_surface_token(surface, part.lit, part.fog), part.fog ? 1.0f : 0.0f);
                 vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                                    sizeof(pc), &pc);
                 vkCmdDrawIndexed(cmd, part.index_count, 1, part.first_index, 0, 0);
@@ -2101,16 +2256,18 @@ void ActorRenderer::draw_silhouette(const FrameInfo& frame, const glm::mat4& vie
     // prepared_ids_ runs with prepared_ when prepare_spawns posed them (not the viewer's explicit instances).
     if (!silhouette_pipeline_ || ids.empty() || prepared_ids_.size() != prepared_.size()) return;
     VkCommandBuffer cmd = frame.cmd;
-    PushConstants pc{};
-    pc.view_proj = view_proj;
-    pc.fog_color = color;
-    pc.camera_pos = glm::vec4(camera_pos, 0.0f);
+    ActorView view; // its fog unused: zero, and a push without the view's range
+    view.view_proj = view_proj;
+    view.fog_color = color;
+    view.camera_pos = glm::vec4(camera_pos, 0.0f);
+    ActorPush pc{};
     bool bound = false;
     int front = -1;
     for (std::size_t i = 0; i < prepared_.size(); ++i) {
         const Prepared& p = prepared_[i];
         if (!p.gpu || std::find(ids.begin(), ids.end(), prepared_ids_[i]) == ids.end()) continue;
         if (!bound) {
+            if (!bind_view(frame, view)) return;
             VkDescriptorSet sets[3] = {frame_set(frame), vk_.shadow_set(), vk_.lamp_grid(frame)};
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 3, sets, 0, nullptr);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, silhouette_pipeline_);
@@ -2775,10 +2932,11 @@ float ActorRenderer::model_z_offset(const assets::CharacterModel& model, float s
 
 void ActorRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
     VkDevice d = vk_.device();
-    VkPushConstantRange pc{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PushConstants)};
+    VkPushConstantRange pc{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(ActorPush)};
     VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    VkDescriptorSetLayout set_layouts[3] = {set_layout_, vk_.shadow_set_layout(), vk_.zone_scene_layout()};
-    li.setLayoutCount = 3;
+    VkDescriptorSetLayout set_layouts[kViewSet + 1] = {set_layout_, vk_.shadow_set_layout(), vk_.zone_scene_layout(),
+                                                       view_set_layout_};
+    li.setLayoutCount = kViewSet + 1;
     li.pSetLayouts = set_layouts;
     li.pushConstantRangeCount = 1;
     li.pPushConstantRanges = &pc;
@@ -2991,7 +3149,7 @@ void ActorRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
              "vkCreateGraphicsPipelines (actor point shadows)");
     if (vk_.scene_options().quality.reflections) {
         PipelineShader mirror_vs(d, shader_dir / "actor_mirror.vert.spv");
-        PipelineShader mirror_fs(d, shader_dir / "dynamic_mirror.frag.spv");
+        PipelineShader mirror_fs(d, shader_dir / "actor_mirror.frag.spv");
         shadow_stages[0].module = mirror_vs;
         shadow_stages[1].module = mirror_fs;
         const VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;

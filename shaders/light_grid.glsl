@@ -2,6 +2,10 @@
 #ifndef LAMP_GRID_SET
 #define LAMP_GRID_SET 2
 #endif
+// The camera the lamps' reach is measured from: the draw's push block's, or what the includer names.
+#ifndef LAMP_GRID_CAMERA
+#define LAMP_GRID_CAMERA pc.camera_pos.xyz
+#endif
 // The zone's lights for the modern lighting, per pixel (render/light_grid.h, ZoneRenderer::build).
 layout(std430, set = LAMP_GRID_SET, binding = 1) readonly buffer ZoneLights {
     vec4 grid;  // origin x, y, 1 / cell size
@@ -35,7 +39,7 @@ vec3 local_lamps(vec3 p, vec3 normal, vec3 surface, float wrap) {
     uvec2 cell = lamp_cell(p);
     for (uint i = 0u; i < cell.y; ++i) {
         PointLightGpu lamp = zone_lights.lights[light_indices.indices[cell.x + i]];
-        vec3 delta = lamp.position_radius.xyz - pc.camera_pos.xyz;
+        vec3 delta = lamp.position_radius.xyz - LAMP_GRID_CAMERA;
         float reach = lighting.carried.z + lamp.position_radius.w;
         if (dot(delta, delta) > reach * reach) continue;
         lamp.color.rgb *= lighting.vision.w;
