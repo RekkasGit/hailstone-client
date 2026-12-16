@@ -135,6 +135,15 @@ vec3 baked_to_linear(vec3 c) {
     return mix(to_linear(c), kept, 0.7);
 }
 
+// A torch's flicker at `seconds` (SceneLighting time.x): warm lights waver by up to 12 %, each on its own (by its
+// number); others hold steady.
+float lamp_flicker(uint index, vec3 color, float seconds) {
+    if (color.r < color.b * 1.3 || color.r < 0.2) return 1.0;
+    float t = seconds * 7.0 + float(index) * 17.31;
+    float f = sin(t) * 0.5 + sin(t * 2.37 + 1.3) * 0.3 + sin(t * 5.11 + 2.1) * 0.2;
+    return 1.0 - 0.06 * (f + 1.0);
+}
+
 // The light a character or door takes from the place it stands in (SceneLighting::probe, render/ambient_probe.h):
 // the zone's baked colour there as the zone keeps it (`baked` Daylight::baked), and how much of the open sky's light
 // reaches it (`sky_share`, 1 with no probe; never under a quarter, so a figure under a roof still reads).

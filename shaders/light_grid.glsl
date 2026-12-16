@@ -17,6 +17,11 @@ layout(std430, set = LAMP_GRID_SET, binding = 3) readonly buffer LightIndices { 
 // Each zone light's shadowed entry this frame, -1 none (render::LampShadowEntries): the first entry whose slot.z holds
 // the light's shadow key (color.w), found on the CPU so no pixel searches the entries.
 layout(std430, set = LAMP_GRID_SET, binding = 5) readonly buffer LampShadows { int entries[]; } lamp_shadows;
+#ifdef TERRAIN_LAMP_GRID
+// Each zone light's linear colour (baked_to_linear) and flicker (lamp_flicker) this frame, worked out once per light
+// on the GPU with the same expressions (zone_lamps.comp), so no pixel repeats them.
+layout(std430, set = LAMP_GRID_SET, binding = 6) readonly buffer LampConstants { vec4 values[]; } lamp_constants;
+#endif
 
 uvec2 lamp_cell(vec3 p) {
     uvec4 dims = zone_lights.dims;

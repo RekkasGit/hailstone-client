@@ -4009,20 +4009,26 @@ void VkContext::create_shadow_resources() {
     li.bindingCount = 6;
     li.pBindings = b;
     check_created(vkCreateDescriptorSetLayout(device_, &li, nullptr, &shadow_set_layout_), shadow_set_layout_, "vkCreateDescriptorSetLayout (shadow)");
-    // Terrain's set 1 doubles as set 2 for actors and objects. They read only bindings 1..3 and 5.
-    VkDescriptorSetLayoutBinding zone[6]{};
-    zone[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    // Terrain's set 1 doubles as set 2 for actors and objects. They read only bindings 1..3 and 5. The zone's lamp
+    // constants (shaders/zone_lamps.comp) read the scene block and the lights, and write binding 6.
+    constexpr VkShaderStageFlags kLampConstants = VK_SHADER_STAGE_COMPUTE_BIT;
+    VkDescriptorSetLayoutBinding zone[7]{};
+    zone[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
+               VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | kLampConstants, nullptr};
     for (std::uint32_t i = 1; i < 4; ++i)
         zone[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    zone[1].stageFlags |= kLampConstants;
     zone[4] = {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr}; // animated instances
     // The lamps' shadow entries this frame (render::LampShadowEntries).
     zone[5] = {5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-    li.bindingCount = 6;
+    // The lamps' linear colours and flicker this frame (ZoneRenderer::share_light_grid).
+    zone[6] = {6, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT | kLampConstants, nullptr};
+    li.bindingCount = 7;
     li.pBindings = zone;
     check_created(vkCreateDescriptorSetLayout(device_, &li, nullptr, &zone_scene_layout_), zone_scene_layout_,
                   "vkCreateDescriptorSetLayout (zone scene)");
     VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 5},
-                                     {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5}};
+                                     {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 6}};
     VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pi.maxSets = 2;
     pi.poolSizeCount = 3;

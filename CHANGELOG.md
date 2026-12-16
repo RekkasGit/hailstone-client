@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Zone lamps take less GPU time in modern lighting: each lamp's shadow entry, colour and flicker are prepared once a frame instead of being worked out again at every pixel. The picture is the same.
 - Animation packs can be installed from Add-ons (`kind animation`) and then picked as the **Animation pack** in Options. A creator may seal a pack's clips (`hailstone_sign seal-pack`) so they cannot simply be copied out of its folder; the manifests stay editable.
 - Lua scripts can call `ImGui.TableSetColumnIndex` (`ui.TableSetColumnIndex`); lazbis's BIS Check window stopped with "attempt to call a nil value (field 'TableSetColumnIndex')".
 - Crowds of characters take less GPU time: the nearest are drawn first, so those behind them are not shaded where they are hidden. Exactly overlapping surfaces can break depth ties differently.

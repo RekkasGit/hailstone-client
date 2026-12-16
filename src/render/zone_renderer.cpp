@@ -559,6 +559,7 @@ void ZoneRenderer::upload(Prepared& p) {
     light_grid_buffers_[1] = upload.buffer(std::as_bytes(std::span(grid.cells)), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     light_grid_buffers_[2] = upload.buffer(std::as_bytes(std::span(grid.indices)), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     create_lamp_shadows(p.lamp_keys);
+    create_lamp_constants(p.lamp_keys.size());
     vertex_buffer_ = upload.buffer_pieces(std::as_bytes(std::span(p.vertices)), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
                                           kStagingBudget);
     vk_.check_device("ZoneRenderer vertex upload");
@@ -709,6 +710,7 @@ ZoneRenderer::ZoneRenderer(VkContext& vk, PreparedPtr prepared, const std::files
     create_pipelines(shader_dir);
     create_shadow_pipeline(shader_dir);
     create_underwater_pipeline(shader_dir);
+    create_lamp_pipeline(shader_dir);
     stats_.pipelines_ms = lap();
     if (vk_.scene_options().quality.culling != CullMode::Cpu && depth_prepass_built_ &&
         zone_visibility_supported(vk_.caps(), vk_.scene_samples(), stats_.chunks)) {
@@ -747,7 +749,7 @@ ZoneRenderer::~ZoneRenderer() {
     // it, and its uploads, are done (VkContext::retire).
     struct Objects {
         std::vector<VkPipeline> pipelines;
-        VkPipelineLayout layout;
+        std::vector<VkPipelineLayout> layouts;
         VkDescriptorPool pool;
         std::vector<VkDescriptorSetLayout> set_layouts;
         std::vector<Buffer> buffers;
@@ -755,7 +757,7 @@ ZoneRenderer::~ZoneRenderer() {
         std::vector<VkSampler> mip_samplers;
         std::vector<Texture> textures;
     } o{{shadow_pipeline_, point_shadow_pipeline_, underwater_pipeline_, depth_pipeline_, opaque_equal_pipeline_},
-        layout_,
+        {layout_},
         pool_,
         {set_layout_, shade_layout_},
         {},
@@ -775,6 +777,9 @@ ZoneRenderer::~ZoneRenderer() {
     for (const auto& b : scene_buffers_) o.buffers.push_back(b);
     for (const auto& b : light_grid_buffers_) o.buffers.push_back(b);
     for (const auto& b : lamp_shadow_buffers_) o.buffers.push_back(b);
+    for (const auto& b : lamp_constant_buffers_) o.buffers.push_back(b);
+    if (lamp_pipeline_) o.pipelines.push_back(lamp_pipeline_);
+    o.layouts.push_back(lamp_layout_);
     o.buffers.push_back(vertex_buffer_);
     o.buffers.push_back(instance_buffer_);
     for (const auto& b : motion_slots_) o.buffers.push_back(b);
@@ -782,7 +787,8 @@ ZoneRenderer::~ZoneRenderer() {
     vk_.retire([d = vk_.device(), allocator = vk_.allocator(), o]() mutable {
         for (VkPipeline p : o.pipelines)
             if (p) vkDestroyPipeline(d, p, nullptr);
-        if (o.layout) vkDestroyPipelineLayout(d, o.layout, nullptr);
+        for (VkPipelineLayout l : o.layouts)
+            if (l) vkDestroyPipelineLayout(d, l, nullptr);
         if (o.pool) vkDestroyDescriptorPool(d, o.pool, nullptr);
         for (VkDescriptorSetLayout l : o.set_layouts)
             if (l) vkDestroyDescriptorSetLayout(d, l, nullptr);
@@ -2454,10 +2460,13 @@ void ZoneRenderer::refresh_light_grid(const assets::Zone& zone) {
     });
     light_grid_buffers_ = next;
     particle_lamps_ = std::move(data.particle_lamps);
-    vk_.retire([old = lamp_shadow_buffers_, allocator = vk_.allocator()]() mutable {
-        for (auto& buffer : old) buffer.destroy(allocator);
+    vk_.retire([shadows = lamp_shadow_buffers_, constants = lamp_constant_buffers_,
+                allocator = vk_.allocator()]() mutable {
+        for (auto& buffer : shadows) buffer.destroy(allocator);
+        for (auto& buffer : constants) buffer.destroy(allocator);
     });
     create_lamp_shadows(data.lamp_keys);
+    create_lamp_constants(data.lamp_keys.size());
     light_grid_dirty_.fill(true);
     vk_.check_device("refresh fire lights");
 }
@@ -2705,7 +2714,7 @@ void ZoneRenderer::create_descriptors() {
     const auto sets = copies + (mirror_slot_ ? 1u : 0u);
     VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * sets + VkContext::kFramesInFlight},
                                      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VkContext::kFramesInFlight},
-                                     {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5 * VkContext::kFramesInFlight}};
+                                     {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 6 * VkContext::kFramesInFlight}};
     VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     // The texture set's flags; the scene sets (set 1) come from it too, as a plain layout may.
     pi.flags = vk_.texture_array_pool_flags();
@@ -2759,7 +2768,8 @@ void ZoneRenderer::create_descriptors() {
         VkDescriptorBufferInfo bi[kSceneBindings] = {{scene_buffers_[i].buffer, 0, sizeof(SceneUniforms)}};
         for (std::uint32_t b = 0; b < 3; ++b) bi[b + 1] = {light_grid_buffers_[b].buffer, 0, VK_WHOLE_SIZE};
         bi[4] = {motion_slots_[i].buffer, 0, VK_WHOLE_SIZE};
-        bi[5] = {lamp_shadow_buffers_[i].buffer, 0, VK_WHOLE_SIZE};
+        bi[kLampShadowBinding] = {lamp_shadow_buffers_[i].buffer, 0, VK_WHOLE_SIZE};
+        bi[kLampConstantsBinding] = {lamp_constant_buffers_[i].buffer, 0, VK_WHOLE_SIZE};
         VkWriteDescriptorSet sw[kSceneBindings]{};
         for (std::uint32_t b = 0; b < kSceneBindings; ++b) {
             sw[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -3369,6 +3379,7 @@ void ZoneRenderer::draw_depth(const FrameInfo& frame, const glm::mat4& view_proj
 void ZoneRenderer::share_light_grid(FrameInfo& frame) {
     update_light_grid(frame.frame_slot);
     write_lamp_shadows(frame.frame_slot);
+    compute_lamp_constants(frame);
     frame.lamp_grid = scene_sets_[frame.frame_slot];
     particle_lamps_.set_strength(scene_.lighting.vision.w);
     frame.particle_lamps = particle_lamps_.grid.width ? &particle_lamps_ : nullptr;
@@ -3377,14 +3388,15 @@ void ZoneRenderer::share_light_grid(FrameInfo& frame) {
 void ZoneRenderer::update_light_grid(std::uint32_t frame_slot) {
     // This slot's fence has completed. Update once before its first draw, never a set still in use.
     if (light_grid_dirty_[frame_slot]) {
-        // Bindings 1 to 3 the grid, 5 this frame's lamp shadow entries.
-        constexpr std::array<std::uint32_t, 4> kBindings{1, 2, 3, kLampShadowBinding};
+        // Bindings 1 to 3 the grid, 5 and 6 this frame's lamp shadow entries and lamp constants.
+        constexpr std::array<std::uint32_t, 5> kBindings{1, 2, 3, kLampShadowBinding, kLampConstantsBinding};
+        const std::array<const Buffer*, kBindings.size()> sources{
+            &light_grid_buffers_[0], &light_grid_buffers_[1], &light_grid_buffers_[2],
+            &lamp_shadow_buffers_[frame_slot], &lamp_constant_buffers_[frame_slot]};
         std::array<VkDescriptorBufferInfo, kBindings.size()> buffers{};
         std::array<VkWriteDescriptorSet, kBindings.size()> writes{};
         for (std::uint32_t i = 0; i < writes.size(); ++i) {
-            const Buffer& b =
-                i < light_grid_buffers_.size() ? light_grid_buffers_[i] : lamp_shadow_buffers_[frame_slot];
-            buffers[i] = {b.buffer, 0, VK_WHOLE_SIZE};
+            buffers[i] = {sources[i]->buffer, 0, VK_WHOLE_SIZE};
             writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             writes[i].dstSet = scene_sets_[frame_slot];
             writes[i].dstBinding = kBindings[i];
@@ -3419,6 +3431,59 @@ void ZoneRenderer::create_lamp_shadows(std::span<const float> keys) {
         vk_check(vmaFlushAllocation(vk_.allocator(), lamp_shadow_buffers_[i].allocation, 0, VK_WHOLE_SIZE),
                  "flush zone lamp shadows");
     }
+}
+
+void ZoneRenderer::create_lamp_constants(std::size_t count) {
+    // One vec4 per light (at least one, for a zone without lights), each frame in flight its own; the GPU fills it.
+    lamp_count_ = static_cast<std::uint32_t>(count);
+    for (auto& buffer : lamp_constant_buffers_) {
+        VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bi.size = std::max<std::size_t>(count, 1) * sizeof(glm::vec4);
+        bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        VmaAllocationCreateInfo ai{};
+        ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        check_created(vmaCreateBuffer(vk_.allocator(), &bi, &ai, &buffer.buffer, &buffer.allocation, nullptr),
+                      buffer.buffer, "create the zone's lamp constants");
+        buffer.size = bi.size;
+    }
+}
+
+void ZoneRenderer::create_lamp_pipeline(const std::filesystem::path& shader_dir) {
+    VkDevice d = vk_.device();
+    const VkDescriptorSetLayout scene_layout = vk_.zone_scene_layout();
+    VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    li.setLayoutCount = 1;
+    li.pSetLayouts = &scene_layout;
+    check_created(vkCreatePipelineLayout(d, &li, nullptr, &lamp_layout_), lamp_layout_, "lamp constants layout");
+    PipelineShader shader(d, shader_dir / "zone_lamps.comp.spv");
+    VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT,
+                shader, "main", nullptr};
+    ci.layout = lamp_layout_;
+    check_created(make_pipeline(d, vk_.pipeline_cache(), ci, &lamp_pipeline_, "zone lamp constants"),
+                  lamp_pipeline_, "lamp constants pipeline");
+}
+
+void ZoneRenderer::compute_lamp_constants(const FrameInfo& frame) {
+    if (!lamp_pipeline_ || lamp_count_ == 0) return;
+    // Outside any pass, before this frame's zone passes (share_light_grid); the scene block is read as it stands
+    // when the frame runs, as the zone's pixels read it.
+    vkCmdBindPipeline(frame.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, lamp_pipeline_);
+    vkCmdBindDescriptorSets(frame.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, lamp_layout_, 0, 1,
+                            &scene_sets_[frame.frame_slot], 0, nullptr);
+    vkCmdDispatch(frame.cmd, (lamp_count_ + kLampConstantsGroup - 1) / kLampConstantsGroup, 1, 1);
+    VkBufferMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+    barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    barrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+    barrier.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.buffer = lamp_constant_buffers_[frame.frame_slot].buffer;
+    barrier.size = VK_WHOLE_SIZE;
+    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.bufferMemoryBarrierCount = 1;
+    dep.pBufferMemoryBarriers = &barrier;
+    vkCmdPipelineBarrier2(frame.cmd, &dep);
 }
 
 void ZoneRenderer::write_lamp_shadows(std::uint32_t frame_slot) {

@@ -409,6 +409,11 @@ private:
     // the scene's point shadow fields.
     void create_lamp_shadows(std::span<const float> keys);
     void write_lamp_shadows(std::uint32_t frame_slot);
+    // The lamp constants' buffers for `count` lights, and the pipeline that fills them; and this frame's into them
+    // (shaders/zone_lamps.comp), before any pass that reads them.
+    void create_lamp_constants(std::size_t count);
+    void create_lamp_pipeline(const std::filesystem::path& shader_dir);
+    void compute_lamp_constants(const FrameInfo& frame);
     void upload_scene(std::uint32_t frame_slot);
     void update_light_grid(std::uint32_t frame_slot);
     // What draw and draw_depth share: the geometry and the sets bound, the frame's scene uploaded. Returns the time
@@ -514,8 +519,16 @@ private:
     // Each zone light's shadowed entry this frame (LampShadowEntries; zone.frag's set 1 binding 5), one buffer per
     // frame in flight, with the lights each last gave an entry.
     static constexpr std::uint32_t kLampShadowBinding = 5;
+    // Each zone light's linear colour and flicker this frame (shaders/zone_lamps.comp; set 1 binding 6), one
+    // device buffer per frame in flight, filled by lamp_pipeline_ in share_light_grid.
+    static constexpr std::uint32_t kLampConstantsBinding = 6;
+    static constexpr std::uint32_t kLampConstantsGroup = 64; // zone_lamps.comp's local_size_x
     // The scene set's bindings (VkContext::zone_scene_layout).
-    static constexpr std::uint32_t kSceneBindings = kLampShadowBinding + 1;
+    static constexpr std::uint32_t kSceneBindings = kLampConstantsBinding + 1;
+    std::array<Buffer, VkContext::kFramesInFlight> lamp_constant_buffers_{};
+    std::uint32_t lamp_count_ = 0;
+    VkPipelineLayout lamp_layout_ = VK_NULL_HANDLE;
+    VkPipeline lamp_pipeline_ = VK_NULL_HANDLE;
     LampShadowEntries lamp_shadows_;
     std::array<Buffer, VkContext::kFramesInFlight> lamp_shadow_buffers_{};
     std::array<std::span<std::int32_t>, VkContext::kFramesInFlight> lamp_shadow_mapped_{};

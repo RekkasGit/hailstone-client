@@ -2038,6 +2038,10 @@ cell keeps the nearest lights. Each light gives two terms:
 Characters and objects take the zone's lights with the same falloff, and the nearest from the scene's light list. Warm
 lights (torches, fires) flicker by up to 12 %.
 
+What depends only on the light and the frame is worked out once a frame per light on the GPU, with the same shader
+expressions so the picture stays the same to the bit: `shaders/zone_lamps.comp` writes each light's linear colour
+(`baked_to_linear`) and flicker (`lamp_flicker`) before the zone passes (`ZoneRenderer::share_light_grid`).
+
 ## Light shadows
 
 **Point Light Shadows** in both Options interfaces controls `display.light_shadows` independently of the sun

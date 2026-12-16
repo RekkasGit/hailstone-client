@@ -1040,6 +1040,7 @@ hailstone_add_shaders(hailstone_shaders
   shaders/fg_scatter.comp
   shaders/fg_fill.comp
   shaders/zone_visibility.comp
+  shaders/zone_lamps.comp
   shaders/ray_lighting.comp
   shaders/cloud_noise.comp
   shaders/clouds.comp
