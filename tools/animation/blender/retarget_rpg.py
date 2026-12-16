@@ -54,6 +54,10 @@ FOOT_HEADING_FROM = {"DAF": ("L", "R"), "ELF": ("L", "R"), "HIF": ("L", "R"), "H
                      "DWM": ("R", "L"), "HOF": ("L", "R"), "GNF": ("L", "R"), "GNM": ("R", "L"),
                      "HUF": ("L", "R"), "ERF": ("L", "R"), "BAM": ("L", "R"),
                      "IKM": ("R", "L"), "KEM": ("L", "R"), "KEF": ("L", "R")}
+# Rigs whose feet the stand turns out further than DAM's (after FOOT_HEADING_FROM): each foot's calibration turned
+# in about the vertical by (left, right) degrees. The Iksar male's and the Vah Shir's built stands pointed the feet
+# 29 to 46 degrees out (DAM's 11 and 21); turned in, they point about 15 out.
+FOOT_TURN_IN = {"IKM": (18.0, 20.0), "KEM": (14.0, 17.0), "KEF": (29.0, 31.0)}
 
 
 def _rot(m):
@@ -365,6 +369,13 @@ def retarget(src_action, out_name, drop_repeated_last=True, scene="DAM", source=
         yaw = _Q((0.0, 0.0, 1.0), turn)
         for b in ("BOFOOT", "TOTOE"):
             calib[f"{target}{b}{fix}_TRACK"] = yaw @ calib[f"{target}{b}{fix}_TRACK"]
+    if target in FOOT_TURN_IN:
+        from mathutils import Quaternion as _Q
+        for side, deg in zip("LR", FOOT_TURN_IN[target]):
+            # in: the left foot turns clockwise seen from above (toward the right), the right foot the other way
+            yaw = _Q((0.0, 0.0, 1.0), math.radians(-deg if side == "L" else deg))
+            for b in ("BOFOOT", "TOTOE"):
+                calib[f"{target}{b}{side}_TRACK"] = yaw @ calib[f"{target}{b}{side}_TRACK"]
     # Bones without a partner hold the game's stand under their parents, not the rest pose: DAM's rest turns some
     # of them far from how every game clip poses them (HEAD_POINT 120 degrees, the deltoids up to 57, the robe
     # points, the knees).
