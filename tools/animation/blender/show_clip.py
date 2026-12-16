@@ -17,55 +17,10 @@ TOOLS = _os.path.dirname(_os.path.abspath(globals()["__file__"])) if globals().g
     _os.environ.get("HAILSTONE_ANIM_TOOLS", _os.path.expanduser("~/blender/dam"))
 WORK = _os.environ.get("HAILSTONE_ANIM_WORK", _os.path.expanduser("~/blender/dam"))
 
-# Retargeted action -> the source action it came from.
-SOURCES = {
-    "L01_RPG_1H_Up": "SRC_Walk_F",
-    "L01_RPG_1H_Base": "SRC_1H_Base_Walk_A_F",
-    "L01_RPG_2H_Up": "SRC_2H_Up_Walk_A_F",
-    "L01_RPG_2H_Base": "SRC_2H_Base_Walk_A_F",
-    "L02_RPG_1H_Up": "SRC_1H_Up_Run_A_F",
-    "L02_RPG_1H_Base": "SRC_1H_Base_Run_A_F",
-    "L02_RPG_2H_Up": "SRC_2H_Up_Run_A_F",
-    "L02_RPG_2H_Base": "SRC_2H_Base_Run_A_F",
-    "P01_RPG_1H_Up": "SRC_1H_Up_Idle_A_1",
-    "P01_RPG_1H_Base": "SRC_1H_Base_Idle_A_1",
-    "P01_RPG_2H_Up": "SRC_2H_Up_Idle_A_1",
-    "P01_RPG_2H_Base": "SRC_2H_Base_Idle_A_1",
-    "P01_RPG_SH_Block": "SRC_1H_Shield_Block_Idle_1",
-    "C05_RPG_1H_Up_A1": "SRC_1H_Up_Attack_A_1",
-    "C05_RPG_1H_Base_A1": "SRC_1H_Base_Attack_A_1",
-    "C05_RPG_1H_Base_A2": "SRC_1H_Base_Attack_A_2",
-    "C05_RPG_1H_Base_A3": "SRC_1H_Base_Attack_A_3",
-    "C05_RPG_1H_Base_Combo3": "SRC_1H_Base_Attack_A_Combo_3",
-    "C05_RPG_1H_Base_S12": "SRC_1H_Base_Attack_A_S12",
-    "C05_RPG_1H_Up_S12": "SRC_1H_Up_Attack_A_S12",
-    "C05_RPG_1H_Up_Combo3": "SRC_1H_Up_Attack_A_Combo_123",
-    "C05_RPG_1H_Up_Combo4": "SRC_1H_Up_Attack_A_Combo_1234",
-    "C05_RPG_1H_Up_Combo5": "SRC_1H_Up_Attack_A_Combo_12345",
-    "C03_RPG_2H_Base_S12": "SRC_2H_Base_Attack_A_S12",
-    "C03_RPG_2H_Base_Combo124": "SRC_2H_Base_Attack_A_Combo_124",
-    "C03_RPG_2H_Base_Combo1653": "SRC_2H_Base_Attack_A_Combo_1653",
-    "C03_RPG_2H_Up_S12": "SRC_2H_Up_Attack_A_S12",
-    "C03_RPG_2H_Up_Combo1234": "SRC_2H_Up_Attack_A_Combo_1234",
-    "C03_RPG_2H_Up_Combo1235": "SRC_2H_Up_Attack_A_Combo_1235",
-    "C07_RPG_SH_Bash": "SRC_1H_Base_Shield_Attack_3",
-    "C01_RPG_Kick_Obj": "SRC_Obj_Kick",
-    "C01_RPG_2H_Up_Kick": "SRC_2H_Up_Skill_1",
-    "C01_RPG_1H_Up_Kick": "SRC_1H_Up_Skill_3",
-    "D02_RPG_Hit_F1": "SRC_Hit_F_1",
-    "D02_RPG_Hit_F2": "SRC_Hit_F_2",
-    "D02_RPG_Hit_F3": "SRC_Hit_F_3",
-    "D02_RPG_Hit_L1": "SRC_Hit_L_1",
-    "D02_RPG_Hit_R1": "SRC_Hit_R_1",
-    "D02_RPG_Hit_R2": "SRC_Hit_R_2",
-    "D02_RPG_Hit_B2": "SRC_Hit_B_2",
-    "D02_RPG_Hit_FDown": "SRC_Hit_F_Down",
-    "D05_RPG_Die_B2": "SRC_Die_B_2",
-    "D05_RPG_Die_F3": "SRC_Die_F_3",
-    "D05_RPG_Die_L1": "SRC_Die_L_1",
-    "D05_RPG_Die_R1": "SRC_Die_R_1",
-}
-try:  # clips.json names every built clip's source too
+# Retargeted action -> the source action it came from, read from the work folder's clips.json (the library's names
+# stay out of the repository). Empty without one: show() then has nothing to play beside a clip.
+SOURCES = {}
+try:
     import json as _json
     _all = {_c["name"]: _c for _c in _json.load(open(_os.path.join(WORK, "clips.json")))["clips"]}
     for _n, _c in _all.items():
@@ -75,7 +30,8 @@ try:  # clips.json names every built clip's source too
                 break
             _c = _all[_c["from"]]
         if "src_action" in _c:
-            SOURCES.setdefault(_n, _c["src_action"])
+            # a mirrored recipe plays the mirrored source (build_clips.mirror_action's `<src_action>_M`)
+            SOURCES.setdefault(_n, _c["src_action"] + ("_M" if _c.get("mirror") else ""))
 except (OSError, ValueError):
     pass
 # The rigs in scene DAM, each beside the last (DAM at y 0, ELM +4, DAF +8, ELF +12; the source rig at -4).
