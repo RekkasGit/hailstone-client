@@ -91,8 +91,9 @@ T.S, T.U, T.W, T.H = 1, 1, 1920, 1080
 -- Call once per frame before laying out (each window does). Every window calls it, so the frame's first call does the
 -- work and the others only take the UI scale again (an option can change it within the frame, ui.GetIO).
 function T.frame()
-  local frame = ui.GetFrameCount()
+  local frame = ui.MemoFrame()
   if T.frameDone == frame then
+    if T.cycling then ui.GetTime() end -- the palette test must redraw every consumer
     T.U = ui.GetIO().uiScale or 1
     return
   end
@@ -100,7 +101,8 @@ function T.frame()
   if T.colourVisionGen ~= ui_colour_vision_gen then applyPalette(T.palette) end
   -- testing: test.palette.cycle=<seconds> in ui/settings/gamepad.txt shows each palette in turn (logged)
   local every = tonumber(ui.GetSetting("test.palette.cycle") or "")
-  if every and every > 0 then
+  T.cycling = every and every > 0
+  if T.cycling then
     local id = PALETTES.list[math.floor(ui.GetTime() / every) % #PALETTES.list + 1].id
     if id ~= T.palette then
       applyPalette(id)

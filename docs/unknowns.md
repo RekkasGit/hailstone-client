@@ -1745,7 +1745,8 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
 
 - **`String.Replace` and `mq.doevents`.** `player`
   - `String.Replace` results are cut to 2047 bytes (MQ's MAX_STRING less one is assumed).
-  - `mq.doevents` handles events queued while it runs in the same call, one thread per event, returning to Lua between them.
+  - `mq.doevents` handles events queued while it runs in the same call, returning to Lua between them.
+    A handler runs inline unless it needs a separate thread to restrict its capabilities or TLO access.
   - Neither is checked against MacroQuest. Settle: its `MQ2StringType` Replace and `LuaEventProcessor::RunEvents`.
 - **`Math.Dec` past 32 bits** `player` (`${Math.Dec[123456789ab]}`).
   - Held at 0xFFFFFFFF (-1), as strtoul does. MQ reads it with MSVC's `sscanf("%x")`, whose result there is not checked.
