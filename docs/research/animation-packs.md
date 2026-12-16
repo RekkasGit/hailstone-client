@@ -101,6 +101,10 @@ model takes its clips from the packs below and the game as if this pack had no f
 animation: a mesh in the file is ignored (the author may leave the body in for reference), and textures are never
 read from it.
 
+A pack installed as an add-on may hold `DAM.hsglb` in place of `DAM.glb`: the same file, compressed and encrypted
+under the pack's key (docs/addons.md "Sealed packs", `core/pack_seal.h`). The reader opens it in memory and reads it
+as a `.glb`; a plain `DAM.glb` beside it wins. The seal only stops casual copying: the client is open source.
+
 ### Why glTF, read directly
 
 The format Blender writes with its built-in exporter, so an author needs no script, add-on or converter of

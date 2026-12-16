@@ -2443,6 +2443,8 @@ private:
     // (poll_debug_anipack), and that reload says nothing in chat.
     bool anipack_reload_wanted_ = false;
     bool anipack_reload_quiet_ = false;
+    // The installed animation add-ons as last seen (name and version a line): a change reads the packs again.
+    std::string anipack_addons_;
     void poll_debug_anipack();
     std::unique_ptr<render::WorldGeometryRenderer> world_geometry_renderer_;
     std::unique_ptr<render::WorldDecalRenderer> world_decal_renderer_;

@@ -640,3 +640,65 @@ TEST_CASE("Animation packs: /debug_anipack reload lays the files in again, the c
     }
     set_animation_packs({});
 }
+
+TEST_CASE("Animation packs: a sealed file plays with its pack's key, and a plain file beside it wins") {
+    test::ScratchDir dir("animation_packs_sealed");
+    const std::filesystem::path pack = dir.path() / "sealed";
+    std::filesystem::create_directories(pack);
+    CharacterModel file = model(0.0f);
+    AnimationClip jump;
+    jump.frame_ms = 50;
+    jump.frame_count = 2;
+    jump.tracks = {AnimationTrack{pose({0, 0, 1}, 90, {0, 0, 1})},
+                   AnimationTrack{pose({1, 0, 0}, 10, {0, 1, 0}), pose({1, 0, 0}, 50, {0, 1, 0})},
+                   AnimationTrack{pose({0, 0, 2}, 0, {0, 0, 1})}};
+    file.clips["L03"] = jump;
+    const auto glb = write_character_glb(file, mesh(), {});
+    PackKey key{};
+    key.fill(7);
+    {
+        const auto sealed = seal_pack_file(glb, key, file.code, PackNonce{});
+        std::ofstream out(pack / (file.code + ".hsglb"), std::ios::binary);
+        out.write(reinterpret_cast<const char*>(sealed.data()), static_cast<std::streamsize>(sealed.size()));
+    }
+    auto applied = [&]() {
+        CharacterModel mo = model(0.0f);
+        AnimationClip own;
+        own.frame_count = 7;
+        mo.clips["L03"] = own;
+        apply_animation_packs(mo);
+        return mo.clip("L03")->frame_count;
+    };
+    set_animation_packs({pack});
+    set_animation_pack_keys({});
+    CHECK(applied() == 7); // no key: the model's own
+    PackKey other{};
+    other.fill(8);
+    set_animation_pack_keys({{pack, other}});
+    CHECK(applied() == 7); // the wrong key
+    set_animation_pack_keys({{pack / ".", key}}); // the same folder, spelled another way
+    REQUIRE(animation_pack_key(pack).has_value());
+    CHECK(applied() == 2);
+    {
+        const auto names = list_pack_animations(model(0.0f));
+        REQUIRE(names.size() == 1);
+        CHECK(names[0].file.filename() == "TST.hsglb");
+    }
+
+    // A creator's plain file laid over the installed sealed one is read instead.
+    AnimationClip walk = jump;
+    walk.frame_count = 3;
+    walk.tracks = {AnimationTrack{pose({0, 0, 1}, 90, {0, 0, 1})},
+                   AnimationTrack{pose({1, 0, 0}, 10, {0, 1, 0}), pose({1, 0, 0}, 50, {0, 1, 0}),
+                                  pose({1, 0, 0}, 70, {0, 1, 0})},
+                   AnimationTrack{pose({0, 0, 2}, 0, {0, 0, 1})}};
+    file.clips["L03"] = walk;
+    {
+        const auto plain = write_character_glb(file, mesh(), {});
+        std::ofstream out(pack / (file.code + ".glb"), std::ios::binary);
+        out.write(reinterpret_cast<const char*>(plain.data()), static_cast<std::streamsize>(plain.size()));
+    }
+    CHECK(applied() == 3);
+    set_animation_packs({});
+    set_animation_pack_keys({});
+}

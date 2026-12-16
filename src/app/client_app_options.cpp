@@ -8,6 +8,7 @@
 #include "app/qol_policy.h"
 #include "app/frame_pace.h"
 #include "app/ui_refresh_option.h"
+#include "app/addon_install.h"
 #include "assets/animation_packs.h"
 #include "assets/mesh_tangents.h"
 #include "audio/individual_sounds.h"
@@ -943,6 +944,7 @@ void ClientApp::set_option_value(std::string_view o, int v) {
         config_.set("display.animation_packs", *value);
         save_config_soon();
         assets::set_animation_packs(assets::animation_pack_setting(*value, platform::animations_dir()));
+        assets::set_animation_pack_keys(installed_animation_pack_keys(platform::data_dir()));
         anipack_reload_wanted_ = true;
         log::info("animation pack: {}", *value);
         return;
@@ -1024,6 +1026,8 @@ void ClientApp::apply_settings() {
     // from now on take their clips (a zone's models are built as it loads).
     assets::set_animation_packs(
         assets::animation_pack_setting(config_.get_string("display.animation_packs", ""), platform::animations_dir()));
+    // An installed pack's sealed files (.hsglb) open with the key its add-on record keeps.
+    assets::set_animation_pack_keys(installed_animation_pack_keys(platform::data_dir()));
     // display.mesh_tangents: the normal maps on the meshes' own tangents (assets/mesh_tangents.h), or off the per-pixel
     // frame as before; zones loaded after the change.
     assets::set_mesh_tangents_enabled(config_.get_bool("display.mesh_tangents", true));

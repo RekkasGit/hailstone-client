@@ -126,6 +126,7 @@ add_library(hailstone_engine STATIC
   src/core/build_info.cpp
   src/core/item_id_lines.cpp
   src/core/zip_write.cpp
+  src/core/pack_seal.cpp
   src/core/jpeg_write.cpp
   src/core/vp8_encode.cpp
   src/core/webm_write.cpp
@@ -1876,6 +1877,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/texpack_materials_test.cpp
     tests/gltf_character_test.cpp
     tests/animation_packs_test.cpp
+    tests/pack_seal_test.cpp
     tests/gltf_mesh_test.cpp
     tests/actor_glows_test.cpp
     tests/extension_hooks_test.cpp
