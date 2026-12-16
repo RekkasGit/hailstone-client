@@ -638,7 +638,7 @@ local function displayTab()
         .. "blue-yellow Paul Tol's.")
     end
     check("con_labels", "Con Labels",
-      "Hailstone: your target's con colour is also written out (Red, Light Blue, ...) next to its name.")
+      "Hailstone: show con colours in words on targets, nameplates and extended targets.")
     combo("min_text_size", "Minimum Text Size", MIN_TEXT_NAMES,
       "Hailstone: no text in the windows is drawn smaller than this. Windows made for smaller text may crowd.",
       MIN_TEXT_SIZES)

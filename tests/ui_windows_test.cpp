@@ -21,6 +21,7 @@
 #include <imgui_internal.h>
 #include <lua.hpp>
 
+#include "game/accessibility.h"
 #include "lua_ui_api_mock.h"
 
 #include "app/actions_ui.h"
@@ -3007,6 +3008,21 @@ TEST_CASE("Unit Frame Manager: Extended Targets preserves server slots, genuine 
     spawn(0, 101, "First gnoll");
     spawn(2, 102, "Third gnoll");
     spawn(4, 103, "Fifth gnoll");
+    {
+        struct Restore {
+            game::Accessibility before = game::accessibility();
+            ~Restore() { game::set_accessibility(before); }
+        } restore;
+        game::Accessibility options;
+        options.con_labels = true;
+        game::set_accessibility(options);
+        r.t.conn.world_for_test().spawns.at(101).level = 100;
+        CHECK(r.run("return hs.ChildTooltip('ExtendedTargetWnd','ETW_Gauge0')") == "Red");
+        CHECK(r.run("return hs.ChildTooltip('ExtendedTargetWnd','ETW_Gauge1')") == "");
+        options.con_labels = false;
+        game::set_accessibility(options);
+        CHECK(r.run("return hs.ChildTooltip('ExtendedTargetWnd','ETW_Gauge0')") == "");
+    }
     net::AggroUpdate aggro;
     aggro.entries = {{net::kAggroPlayer, 99}, {net::kAggroXTarget1, 0}, {net::kAggroXTarget1 + 2, 73}};
     r.t.conn.receive_zone_packet_for_test(net::encode(aggro));

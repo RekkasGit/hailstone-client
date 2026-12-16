@@ -1097,7 +1097,7 @@ screens read the same settings.
 | Option (`hs.Option`) | Key | Values | What it does |
 | --- | --- | --- | --- |
 | `colour_vision` | `accessibility.colour_vision` | 0 off, 1 deuteranopia, 2 protanopia, 3 tritanopia (`option_choices("colour_vision")` names them) | The con colours from a colour-blind-safe set, everywhere `game::con_rgb` is used: the target window, con-coloured names, the map's spawns, the consider message and chat's con colours, extended targets. The packs lay the mode's meaning colours over the palette (`colourVision` in `lib/palettes.lua`). |
-| `con_labels` | `accessibility.con_labels` | 0 / 1 | The target's con colour in words ("Red") beside its name: the host gives the target box (`A_TargetBoxStaticAnim*`) the name as its tooltip, which the packs' target windows read (`hs.ChildTooltip`); the ImGui target screen writes it too. |
+| `con_labels` | `accessibility.con_labels` | 0 / 1 | The target's con colour in words ("Red") beside its name: the host gives the target box (`A_TargetBoxStaticAnim*`) the name as its tooltip, which the packs' target windows read (`hs.ChildTooltip`); the ImGui target screen writes it too. Nameplates and extended targets also show the word. The extended target gauge tooltip supplies it without changing the name used for targeting. |
 | `min_text_size` | `accessibility.min_text_size` | 0 off, else 10..24 points at 100 % display scale | No UI text smaller than this (`ui/text_floor.h`). |
 | `screen_effects` | `accessibility.screen_effects` | 0..100 %, 100 default | Scales the lightning's flash (`WeatherLook::flash`), OP_CameraEffect's shake (`game::scaled_shake`) and drunkenness' field-of-view widening. |
 
@@ -1115,7 +1115,7 @@ Colour sets:
 The minimum text size has no ImGui hook, so it is held where text gets its size. The UI and name plate fonts are
 built no smaller. The Lua bridge's `ui.PushFont`, `ui.PushChatFont` and `ui.SetWindowFontScale` raise a size below
 it, as do `ui.DrawText`'s explicit size and the chat tabs' font. Text can then be larger than a window's layout
-planned for. The map's labels follow the zoom and are not held yet.
+planned for. The map measures and draws text at the minimum after applying the map scale. The saved label offsets stay in map units.
 
 Left as they are: the switch to first person at drunkenness 70 and the overhead view while knocked out (camera
 changes, not flashes), and the packs' small pulses (a trade's accept, a new tell). Tests: `tests/accessibility_test.cpp`.

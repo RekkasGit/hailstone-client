@@ -443,6 +443,7 @@ ui.window("HUD Extended Target", function()
   if not W.shown("ExtendedTargetWnd") then return end
   local WINDOW = "ExtendedTargetWnd"
   local nRows, slots, bars = 0, 0, false
+  local labels = API.settings.Option("con_labels") == 1
   for n = 0, 19 do
     local ids = XT_IDS[n]
     -- a slot the game shows: in the server's count and not left out by a server's plugin (NMS: your own pets)
@@ -460,6 +461,11 @@ ui.window("HUD Extended Target", function()
         xtRows[nRows] = row
       end
       row.n, row.name, row.hp, row.pct = n, name or "", frac, API.character.Label(151 + n) or ""
+      local label = labels and API.windows.ChildTooltip(WINDOW, ids.gauge) or ""
+      if row.label ~= label or row.unitName ~= row.name then
+        row.label, row.unitName = label, row.name
+        row.caption = label ~= "" and ("(" .. label .. ") " .. (row.name or "")) or (row.name or "")
+      end
       row.role = role ~= "" and role ~= "Auto Hater" and role or nil
       row.mana = API.windows.ChildShown(WINDOW, ids.mana) == true and API.character.Gauge(62 + n) or nil
       row.endurance = API.windows.ChildShown(WINDOW, ids.stamina) == true and API.character.Gauge(82 + n) or nil
@@ -497,7 +503,7 @@ ui.window("HUD Extended Target", function()
       local p = T.px(10)
       T.font(17)
       local reserve = T.px((r.role and 110 or 50) + (r.aggro and 50 or 0))
-      T.textIn(x0 + p, y + T.px(5), x1 - p - reserve, y + T.px(5) + h, T.fit(r.name, x1 - x0 - 2 * p - reserve), r.con or C.text, 0)
+      T.textIn(x0 + p, y + T.px(5), x1 - p - reserve, y + T.px(5) + h, T.fit(r.caption, x1 - x0 - 2 * p - reserve), r.con or C.text, 0)
       local right = r.pct ~= "" and (r.pct .. "%") or ""
       if r.aggro then right = r.aggro .. "  " .. right end
       if r.role then right = r.role .. "  " .. right end

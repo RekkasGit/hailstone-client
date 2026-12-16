@@ -12,6 +12,7 @@
 - On a server with several pets, the pet window is calmer: it stays on its pet when the server sends another pet's buffs.
 - Previewing a campfire keeps the flames visible without lighting the room. Unchanged roofs reuse their weather cover as other objects load.
 - Missiles and placement previews keep their loading priority when they share a texture with an object that has left the scene.
+- Con Labels now shows difficulty in words on nameplates and extended targets. Minimum Text Size also covers map labels.
 - Zones can load faster by skipping unused mesh tangents while preserving shading across material boundaries.
 - Overlapping transparent scenery now blends back to front as the camera moves.
 - EQG zones now pick up loose surface maps when the zone archive lacks them. Missing texture warnings identify the zone and material.

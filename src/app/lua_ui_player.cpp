@@ -22,6 +22,7 @@
 #include "app/lua_ui_windows.h"
 #include "app/ui_input.h"
 #include "game/augments.h"
+#include "game/accessibility.h"
 #include "game/combat.h"
 #include "game/xtarget.h"
 #include "game/hot_button_state.h"
@@ -805,7 +806,11 @@ public:
                 out.text = std::to_string(aggro.pct[type]) + "%";
         } else if (id.rfind("ETW_Gauge", 0) == 0 && spawn) {
             game::Con con = game::con_level(*spawn, host.conn->player_status().level, host.conn->pvp_rules());
-            if (con != game::Con::None) out.color = argb_to_rgb(0xff000000u | game::con_rgb(con));
+            if (con != game::Con::None) {
+                out.color = argb_to_rgb(0xff000000u | game::con_rgb(con));
+                if (game::accessibility().con_labels && !spawn->is_corpse && spawn->id != host.conn->world().player_id)
+                    out.tooltip = game::con_colour_name(con);
+            }
         } else if (id.rfind("ETW_Role", 0) == 0) {
             int cell = game::xtarget_role_icon_cell(slot.type);
             out.shown = cell >= 0;
