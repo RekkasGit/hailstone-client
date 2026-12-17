@@ -9,6 +9,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include <lua.hpp>
 
@@ -83,7 +84,14 @@ int Down(lua_State* L) {
     return 1;
 }
 // hs.gamepad.pressed(button) -> boolean. True on a press this frame if the window can receive pad input.
+// "menu" and "chat" follow the mapped action after chord resolution. Physical button names read the button.
 int Pressed(lua_State* L) {
+    const std::string_view name = luaL_optstring(L, 1, "");
+    if (name == "menu" || name == "chat") {
+        const Gamepad* g = pad(L);
+        lua_pushboolean(L, g && !buttons_locked(L) && (name == "menu" ? g->menu_pressed() : g->chat_pressed()));
+        return 1;
+    }
     auto b = button_arg(L, 1);
     lua_pushboolean(L, b && state(L).was_pressed(*b) && !buttons_locked(L));
     return 1;

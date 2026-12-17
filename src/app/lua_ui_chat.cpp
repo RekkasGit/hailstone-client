@@ -58,6 +58,7 @@ namespace hailstone::app {
 
 std::uint32_t chat_index_rgb(int index);
 std::uint32_t user_color_rgb(int index);
+ui::ChatLinkColors chat_link_colors();
 
 namespace {
 
@@ -512,15 +513,18 @@ std::string line_stml(const ui::ChatLine& l, std::string_view text, bool names, 
             const auto* definition = parsed ? catalog->find(parsed->achievement_id) : nullptr;
             if (definition) {
                 shown = definition->name;
-                out += std::format("<a WndNotify=\"{},{}\">{}</a>", kAchievementLink,
-                    achievement_link_data(parsed->metadata), escape(shown));
+                out += std::format("<a WndNotify=\"{},{}\" Color=\"#{:06x}\">{}</a>", kAchievementLink,
+                    achievement_link_data(parsed->metadata), chat_link_colors().achievement, escape(shown));
             } else out += escape(shown);
             at = b + 1;
             continue;
         }
         auto link = game::parse_item_link(tag);
-        std::string shown = link ? link->text : tag;
-        out += std::format("<a WndNotify=\"27,{}\">{}</a>", game::stml_link_data(tag), escape(shown));
+        if (link)
+            out += std::format("<a WndNotify=\"27,{}\" Color=\"#{:06x}\">{}</a>", game::stml_link_data(tag),
+                               chat_link_colors().item, escape(link->text));
+        else
+            out += std::format("<a WndNotify=\"27,{}\">{}</a>", game::stml_link_data(tag), escape(tag));
         at = b + 1;
     }
     for (std::size_t i = game::finish_mq_colors(colors).size(); i > 0; --i) out += "</c>";
@@ -550,6 +554,12 @@ std::uint32_t default_user_color_rgb(int index) {
     return kDefaultUserColors[static_cast<std::size_t>(index >= 0 && index < game::kChatUserColorCount ? index : 0)];
 }
 
+ui::ChatLinkColors chat_link_colors() {
+    // COptionsWnd's Item Tags (eqstr 6270) and Achievement Tags (7506), independent of the message colour.
+    if (!state().host || !state().host->game) return {};
+    return {user_color_rgb(70), user_color_rgb(91)};
+}
+
 std::string_view extended_chat_color_name(int index) {
     return index >= 99 && index < game::kChatUserColorCount ?
         kExtendedColorNames[static_cast<std::size_t>(index - 99)] : std::string_view{};
@@ -560,6 +570,7 @@ void set_user_color(UiHost& host, int index, std::uint32_t rgb) {
     load_colors();
     state().user[static_cast<std::size_t>(index)] = rgb & 0xffffff;
     ++state().colors; // (the chat windows' lines in the new colour: hs.ChatText's versions change)
+    core::ui_revision::bump(core::ui_revision::Source::Chat);
     (void)host;
     // COptionsWnd::SaveColors: eqclient.ini [TextColors] User_<n>_Red / _Green / _Blue, here into the character's
     // chat.ini (the asset folder is only read).
@@ -2904,6 +2915,15 @@ std::string default_name(const ChatWnd& c) {
     return eqstr(6630);
 }
 
+// item, achievement = hs.ChatLinkColors()   -- the character's link colours as 0xRRGGBB, or the stock defaults
+// when no game folder is loaded. Say links use the item colour.
+int ChatLinkColors(lua_State* L) {
+    const auto colors = chat_link_colors();
+    lua_pushinteger(L, colors.item);
+    lua_pushinteger(L, colors.achievement);
+    return 2;
+}
+
 // font, active, default, scrollbar, here = hs.ChatInfo(slot)   -- the font of the tab that is up (CChatWindow::
 // SetChatFont's index), whether it is the active window, its default channel's name, whether its output has a
 // scrollbar, and whether it is the Always Chat Here window
@@ -3841,6 +3861,7 @@ void chat_open_tell(const std::string& name) { open_tell(name); }
 void UiApi::reload_chat_colors() {
     state().colors_loaded = false;
     ++state().colors;
+    core::ui_revision::bump(core::ui_revision::Source::Chat);
 }
 
 namespace {
@@ -4278,7 +4299,7 @@ void register_chat_api(lua_State* L, UiHost& h) {
     static const luaL_Reg fns[] = {{"ChatWindows", ChatWindows}, {"ChatText", ChatText}, {"ChatSubmit", ChatSubmit},
                                    {"ChatTakeFocus", ChatTakeFocus}, {"ChatHistory", ChatHistory},
                                    {"ChatCycleReply", ChatCycleReply}, {"ChatReplyNames", ChatReplyNames},
-                                   {"ChatPage", ChatPage},
+                                   {"ChatPage", ChatPage}, {"ChatLinkColors", ChatLinkColors},
                                    {"ChatInfo", ChatInfo}, {"ChatLink", ChatLink}, {"ChatActivate", ChatActivate},
                                    {"ChatSetAlwaysHere", ChatSetAlwaysHere},
                                    {"ChatNewWindow", ChatNewWindow}, {"ChatCloseWindow", ChatCloseWindow},

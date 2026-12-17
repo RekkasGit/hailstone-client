@@ -1,15 +1,7 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
-layout(push_constant) uniform Push {
-    mat4 view_proj;
-    vec4 fog_color;
-    vec4 fog;
-    vec4 camera_pos;
-    uint texture_index;
-    uint bone_offset;
-    uint tint;
-    uint texture2;
-} pc;
+#include "actor_view.glsl"
 
 layout(std430, set = 0, binding = 0) readonly buffer Bones {
     mat4 bones[];
@@ -36,6 +28,6 @@ void main() {
     if (in_weights.w > 0.0) bone += bone_at(pc.bone_offset + in_bones.w) * in_weights.w;
     v_uv = in_uv;
     vec4 world = (bone * vec4(in_position, 1.0));
-    v_height = world.z - pc.fog_color.w;
-    gl_Position = pc.view_proj * world;
+    v_height = world.z - actor_view.fog_color.w;
+    gl_Position = actor_view.view_proj * world;
 }

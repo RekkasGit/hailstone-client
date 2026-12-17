@@ -262,6 +262,26 @@ TEST_CASE("UI packs (gamepad): Options > Display has the frame caps, resolution,
     CHECK(f.no_errors());
 }
 
+TEST_CASE("UI packs (gamepad): Options > Display steps the animation pack, from hailstone.ini's own list too") {
+    PackFixture f({{"options.section", "Display"}});
+    f.options = {{"animation_pack", -1}};
+    f.choices = {{"animation_pack", {"Off", "animation_test", "mine"}}};
+    auto& s = *f.s;
+    s.api.show("OptionsWindow", true);
+    s.frames(3);
+    REQUIRE(f.no_errors());
+    f.wheel(-20); // (the last rows)
+    CHECK(f.drew("Animation pack"));
+    CHECK(f.drew("Set in hailstone.ini")); // several packs, or a path: not one of the list
+    f.click_row("setting:animation_pack");
+    CHECK(f.options["animation_pack"] == 1); // the list's first pack
+    s.frames(2);
+    CHECK(f.drew("animation_test"));
+    f.click_row("setting:animation_pack");
+    CHECK(f.options["animation_pack"] == 2);
+    CHECK(f.no_errors());
+}
+
 TEST_CASE("UI packs (gamepad): Options > Interface opens the colour picker on a target ring colour") {
     PackFixture f({{"options.section", "Interface"}});
     f.options = {{"target_ring_color_0", 0x808080}, {"target_ring_color_6", 0xff0000}};

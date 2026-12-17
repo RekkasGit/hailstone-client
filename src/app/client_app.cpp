@@ -442,6 +442,7 @@ int ClientApp::run() {
             // CreatePlayerActor once a spawn's actor can be made (the zone is in): whether its model is the
             // Human fallback, and whether it has a tunic point (InitAnimationTracks' +0x34) for the height fix-up.
             game::WorldState::ActorModelFn actor_model;
+            poll_debug_anipack();
             if (actor_renderer_ && screen_ == Screen::InGame) {
                 actor_renderer_->poll_models(conn_->world().height_tables);
                 const float clip = game::actor_clip_distance(actor_clip_plane_, view_.far_plane);
@@ -1019,7 +1020,8 @@ int ClientApp::run() {
                 }
                 if (light_shadows)
                     render::apply_point_shadows(point_shadows_, vk_, zone_->lights, camera_.position,
-                                                actor_renderer_.get(), lighting, objects);
+                                                actor_renderer_.get(), lighting, objects,
+                                                zone_renderer_->shadow_texture_ms());
                 lap.mark("plan point shadows");
                 settle_frame_.shadow_builds = point_builds.size();
                 if (zone_renderer_) {
@@ -1279,23 +1281,35 @@ int ClientApp::run() {
             if (background_first) draw_background();
             // The modern water reads the opaque world: the zone's other draws wait for VkContext::begin_translucent.
             const render::ZonePhase first = modern ? render::ZonePhase::Opaque : render::ZonePhase::All;
+            const bool prepass = modern && vk_.scene_options().depth_prepass;
+            const bool world_decals = world_decal_renderer_ && automation_ && !automation_->world_decals().empty();
+            const bool silhouette = actor_renderer_ && in_game && iso() && iso_silhouette_;
+            // Over the depth pre-pass the zone is coloured after the opaque objects, characters and spawn boxes:
+            // where they cover it, its equal test fails and it is not shaded (ZoneRenderer::colour_after_opaque). Not
+            // with the world decals or the isometric silhouette, which draw on the zone's colour before the characters.
+            const bool zone_late = prepass && zone_renderer_ && zone_renderer_->colour_after_opaque() &&
+                                   !world_decals && !silhouette;
+            const auto draw_zone_colour = [&] {
+                if (zone_renderer_)
+                    rec.add(*f, zone_renderer_.get(), [&](const render::FrameInfo& fr) {
+                        zone_renderer_->draw(fr, vp, camera_.position, lit, t, first);
+                    });
+                lap.mark(rec.active() ? "zone queued" : "zone draw");
+                scene_mark(*f, "zone");
+            };
             if (zone_renderer_)
             {
-                if (modern && vk_.scene_options().depth_prepass)
+                if (prepass)
                     rec.add(*f, zone_renderer_.get(), [&](const render::FrameInfo& fr) {
                         zone_renderer_->draw_depth(fr, vp, camera_.position, lit, t);
                     });
                 scene_mark(*f, "zone depth prepass");
-                if (modern && vk_.scene_options().depth_prepass && zone_renderer_->gpu_visibility()) {
+                if (prepass && zone_renderer_->gpu_visibility()) {
                     rec.flush(*f);
                     zone_renderer_->cull_opaque(*f);
                 }
-                rec.add(*f, zone_renderer_.get(), [&](const render::FrameInfo& fr) {
-                    zone_renderer_->draw(fr, vp, camera_.position, lit, t, first);
-                });
             }
-            lap.mark(rec.active() ? "zone queued" : "zone draw");
-            scene_mark(*f, "zone");
+            if (!zone_late) draw_zone_colour();
             // Keep the sky in the opaque water copy. The objects' glass and glows
             // wait for the opaque actors and grass, like translucent actor parts.
             if (!background_first) draw_background();
@@ -1309,7 +1323,7 @@ int ClientApp::run() {
             scene_mark(*f, "objects");
             const bool world_triangles = in_game && record_world_geometry(vp);
             // Copy opaque world depth before characters or particles can become decal receivers.
-            if (world_decal_renderer_ && automation_ && !automation_->world_decals().empty()) {
+            if (world_decals) {
                 rec.flush(*f);
                 if (vk_.begin_depth_projectors(*f))
                     rec.add(*f, world_decal_renderer_.get(), [&](const render::FrameInfo& fr) {
@@ -1372,6 +1386,7 @@ int ClientApp::run() {
             }
             lap.mark(rec.active() ? "spawns queued" : "spawns draw");
             scene_mark(*f, "spawns");
+            if (zone_late) draw_zone_colour();
             // The depth copy is taken before the grass: the target ring lies on the ground under it, not on the
             // blades (a ring traced over them twists into a coil). The water, drawn after the grass, still meets it
             // in the depth buffer.
@@ -1577,6 +1592,73 @@ int ClientApp::run() {
     audio_.reset();
     core::file_writer().flush(); // the last saves are on the disk before the window goes
     return 0;
+}
+
+void ClientApp::poll_debug_anipack() {
+    if (const auto reloaded = assets::finish_animation_pack_reload()) {
+        if (anipack_reload_quiet_)
+            log::info("animation pack: {} models read again, {} clips", reloaded->models, reloaded->clips);
+        else if (conn_)
+            conn_->ui_message(std::format("[debug_anipack] Animation packs read again: {} models, {} clips; each "
+                                          "animation changes as it next starts.", reloaded->models, reloaded->clips));
+        anipack_reload_quiet_ = false;
+    }
+    // The Options window's animation pack: read again once no reload is running (a running one read the old list).
+    if (anipack_reload_wanted_ && assets::start_animation_pack_reload()) {
+        anipack_reload_wanted_ = false;
+        anipack_reload_quiet_ = true;
+    }
+    if (debug_anipack_list_ &&
+        debug_anipack_list_->reading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        DebugAnipackListing listing = std::move(*debug_anipack_list_);
+        debug_anipack_list_.reset();
+        const auto files = listing.reading.get();
+        if (!conn_) return;
+        const std::string what = listing.filter.empty() ? "" : std::format(" containing \"{}\"", listing.filter);
+        if (files.empty())
+            conn_->ui_message(std::format("[debug_anipack_list] No pack has a file for {} (or its donor).", listing.code));
+        for (const auto& f : files) {
+            conn_->ui_message(std::format("[debug_anipack_list] {}: {} animations{}", path_utf8(f.file), f.names.size(),
+                                          what));
+            // Several to a line: a file holds a couple of hundred.
+            std::string line;
+            for (const auto& n : f.names) {
+                if (!line.empty() && line.size() + n.size() > 120) {
+                    conn_->ui_message("  " + line);
+                    line.clear();
+                }
+                line += (line.empty() ? "" : ", ") + n;
+            }
+            if (!line.empty()) conn_->ui_message("  " + line);
+        }
+    }
+    if (!debug_anipack_read_ || debug_anipack_read_->reading.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        return;
+    DebugAnipackRead read = std::move(*debug_anipack_read_);
+    debug_anipack_read_.reset();
+    auto lookup = read.reading.get();
+    if (!conn_) return;
+    const bool same_model = actor_renderer_ && actor_renderer_->spawn_model(read.id) == read.model;
+    auto& found = lookup.found;
+    if (!found) {
+        if (lookup.files == 0)
+            return conn_->ui_message(std::format("[debug_anipack_play] No pack has a file for {} (or its donor).",
+                                                 read.model->code));
+        if (lookup.near.empty())
+            return conn_->ui_message(std::format("[debug_anipack_play] No animation named {} in {}'s pack files.",
+                                                 read.name, read.model->code));
+        std::string names;
+        for (const auto& n : lookup.near) names += (names.empty() ? "" : ", ") + n;
+        return conn_->ui_message(std::format("[debug_anipack_play] No animation named {}; did you mean: {}", read.name,
+                                             names));
+    }
+    if (!same_model) return conn_->ui_message("[debug_anipack_play] Your model changed while it was read; ask again.");
+    const float seconds = found->clip.duration_seconds();
+    actor_renderer_->set_debug_clip(read.id, std::make_shared<const assets::AnimationClip>(std::move(found->clip)),
+                                    read.model);
+    conn_->ui_message(std::format("[debug_anipack_play] {} plays {} from {} ({:.2f} s), looping; /debug_anipack_play "
+                                  "off ends it.", read.model->code, found->name, path_utf8(found->file.filename()),
+                                  seconds));
 }
 
 void ClientApp::retire_world_geometry() {

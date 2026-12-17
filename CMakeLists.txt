@@ -126,6 +126,7 @@ add_library(hailstone_engine STATIC
   src/core/build_info.cpp
   src/core/item_id_lines.cpp
   src/core/zip_write.cpp
+  src/core/pack_seal.cpp
   src/core/jpeg_write.cpp
   src/core/vp8_encode.cpp
   src/core/webm_write.cpp
@@ -427,6 +428,7 @@ add_library(hailstone_engine STATIC
   src/app/fast_camp_option.cpp
   src/app/qol_policy.cpp
   src/app/frame_bench.cpp
+  src/app/viewer_crowd.cpp
   src/app/stats_ui.cpp
   src/app/actions_ui.cpp
   src/app/actions_ui_hotbar_bindings.cpp
@@ -474,7 +476,9 @@ add_library(hailstone_engine STATIC
   src/assets/look_jobs.cpp
   src/assets/item_stand_in.cpp
   src/assets/texture_overrides.cpp
+  src/assets/gltf_character.cpp
   src/assets/gltf_mesh.cpp
+  src/assets/animation_packs.cpp
   src/assets/ground_refine.cpp
   src/assets/mesh_tangents.cpp
   src/assets/model_overrides.cpp
@@ -968,6 +972,7 @@ endif()
 hailstone_add_shaders(hailstone_shaders
   shaders/zone.vert
   shaders/actor_mirror.vert
+  shaders/actor_mirror.frag
   shaders/object_mirror.vert
   shaders/dynamic_mirror.frag
   shaders/zone_mirror.vert
@@ -1023,6 +1028,7 @@ hailstone_add_shaders(hailstone_shaders
   shaders/post.frag
   shaders/item_preview.frag
   shaders/ao.frag
+  shaders/ao_depth_mips.frag
   shaders/plate_depth.vert
   shaders/plate_depth.frag
   shaders/bloom_down.frag
@@ -1034,6 +1040,7 @@ hailstone_add_shaders(hailstone_shaders
   shaders/fg_scatter.comp
   shaders/fg_fill.comp
   shaders/zone_visibility.comp
+  shaders/zone_lamps.comp
   shaders/ray_lighting.comp
   shaders/cloud_noise.comp
   shaders/clouds.comp
@@ -1394,6 +1401,8 @@ if(HAILSTONE_BUILD_TESTS)
     tests/plugin_consent_test.cpp
     tests/plugin_ui_sandbox_test.cpp
     tests/lighting_test.cpp
+    tests/ao_pack_test.cpp
+    tests/ao_half_test.cpp
     tests/shadows_test.cpp
     tests/bone_history_test.cpp
     tests/culling_test.cpp
@@ -1566,6 +1575,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/social_editor_test.cpp
     tests/app_frame_work_test.cpp
     tests/frame_bench_test.cpp
+    tests/viewer_crowd_test.cpp
     tests/frame_pace_test.cpp
     tests/config_save_debounce_test.cpp
     tests/device_loss_test.cpp
@@ -1825,6 +1835,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/zoning_vectors_test.cpp
     tests/zone_liquid_test.cpp
     tests/depth_prepass_test.cpp
+    tests/actor_constants_test.cpp
     tests/gpu_limits_test.cpp
     tests/player_placement_test.cpp
     tests/step_landing_test.cpp
@@ -1869,6 +1880,10 @@ if(HAILSTONE_BUILD_TESTS)
     tests/neighborhood_polls_test.cpp
     tests/texpack_test.cpp
     tests/texpack_materials_test.cpp
+    tests/gltf_character_test.cpp
+    tests/animation_packs_test.cpp
+    tests/pack_seal_test.cpp
+    tests/animation_pack_install_test.cpp
     tests/gltf_mesh_test.cpp
     tests/actor_glows_test.cpp
     tests/extension_hooks_test.cpp

@@ -1321,7 +1321,15 @@ std::optional<bool> game_window_open(const Context& c, std::string_view name) {
     if (!c.conn) return std::nullopt;
     const GameConnection& k = *c.conn;
     auto is = [&](std::string_view w) { return iequals(name, w); };
-    if (is("CastingWindow")) return k.spell_state().casting.casting();
+    if (is("CastingWindow")) {
+        // Shown while the casting gauge has a value (GetCastingGaugeValue, app/lua_ui_values.cpp case 7): until the
+        // cast's ETA. A bard's song stays the spell being cast while it pulses, but the bar is gone by then; scripts
+        // (E3's Bard twist) wait on this window to start the next song.
+        const auto& cast = k.spell_state().casting;
+        if (!cast.casting() || cast.eta_ms == 0 || cast.eta_ms < GameConnection::now_ms()) return false;
+        const game::SpellData* s = k.spell_table().get(cast.spell);
+        return s && (s->cast_time > 0 || cast.cast_time > 0);
+    }
     if (is("SpellBookWnd")) return k.spell_book_open();
     if (is("LootWnd")) return k.loot_session() && k.loot_session()->open;
     if (is("MerchantWnd")) return k.merchant() && k.merchant()->open;
@@ -2507,6 +2515,18 @@ void register_e3_members2() {
     me_member("CareerFavor", [](const Context&, const GameConnection& c, std::string_view) { return V::integer(c.tribute().career); });
     me_member("TributeActive", [](const Context&, const GameConnection& c, std::string_view) {
         return V::boolean(c.tribute().settings.active);
+    });
+    // MQ's TributeTimer: the active time left in whole ticks of 6 s (TributeTimer / 60 / 100), so its timestamp
+    // members read the ticks' time, as MQ's do. While tribute is off it is the full period the server last sent.
+    me_member("TributeTimer", [](const Context&, const GameConnection& c, std::string_view) {
+        const std::int64_t ticks = c.tribute().time_left(GameConnection::now_ms()) / 6000;
+        return V::object(g.ticks, ticks * 6000);
+    });
+    // MQ's ActiveFavorCost: the chosen benefits' cost (GetActiveFavorCost, the benefit window's Active Cost). A
+    // deliberate difference: MQ gives NULL while tribute is off; Hailstone gives the cost then too, as the benefit
+    // window shows it, so a script can show what turning tribute on would cost.
+    me_member("ActiveFavorCost", [](const Context&, const GameConnection& c, std::string_view) {
+        return V::integer(c.tribute().active_cost());
     });
     me_member("SpellShieldBonus", [](const Context&, const GameConnection& c, std::string_view) { return V::integer(c.spell_shield_bonus()); });
     me_member("SpellDamageBonus", [](const Context&, const GameConnection& c, std::string_view) { return V::integer(c.spell_damage_bonus()); });

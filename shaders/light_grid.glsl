@@ -2,6 +2,10 @@
 #ifndef LAMP_GRID_SET
 #define LAMP_GRID_SET 2
 #endif
+// The camera the lamps' reach is measured from: the draw's push block's, or what the includer names.
+#ifndef LAMP_GRID_CAMERA
+#define LAMP_GRID_CAMERA pc.camera_pos.xyz
+#endif
 // The zone's lights for the modern lighting, per pixel (render/light_grid.h, ZoneRenderer::build).
 layout(std430, set = LAMP_GRID_SET, binding = 1) readonly buffer ZoneLights {
     vec4 grid;  // origin x, y, 1 / cell size
@@ -10,6 +14,14 @@ layout(std430, set = LAMP_GRID_SET, binding = 1) readonly buffer ZoneLights {
 } zone_lights;
 layout(std430, set = LAMP_GRID_SET, binding = 2) readonly buffer LightCells { uvec2 cells[]; } light_cells; // first, count
 layout(std430, set = LAMP_GRID_SET, binding = 3) readonly buffer LightIndices { uint indices[]; } light_indices;
+// Each zone light's shadowed entry this frame, -1 none (render::LampShadowEntries): the first entry whose slot.z holds
+// the light's shadow key (color.w), found on the CPU so no pixel searches the entries.
+layout(std430, set = LAMP_GRID_SET, binding = 5) readonly buffer LampShadows { int entries[]; } lamp_shadows;
+#ifdef TERRAIN_LAMP_GRID
+// Each zone light's linear colour (baked_to_linear) and flicker (lamp_flicker) this frame, worked out once per light
+// on the GPU with the same expressions (zone_lamps.comp), so no pixel repeats them.
+layout(std430, set = LAMP_GRID_SET, binding = 6) readonly buffer LampConstants { vec4 values[]; } lamp_constants;
+#endif
 
 uvec2 lamp_cell(vec3 p) {
     uvec4 dims = zone_lights.dims;
@@ -34,14 +46,15 @@ vec3 local_lamps(vec3 p, vec3 normal, vec3 surface, float wrap) {
     if (lighting.vision.w <= 0.0) return light;
     uvec2 cell = lamp_cell(p);
     for (uint i = 0u; i < cell.y; ++i) {
-        PointLightGpu lamp = zone_lights.lights[light_indices.indices[cell.x + i]];
-        vec3 delta = lamp.position_radius.xyz - pc.camera_pos.xyz;
+        uint index = light_indices.indices[cell.x + i];
+        PointLightGpu lamp = zone_lights.lights[index];
+        vec3 delta = lamp.position_radius.xyz - LAMP_GRID_CAMERA;
         float reach = lighting.carried.z + lamp.position_radius.w;
         if (dot(delta, delta) > reach * reach) continue;
         lamp.color.rgb *= lighting.vision.w;
         vec3 rgb = point_light_modern(lamp, p, surface, wrap);
         if (rgb == vec3(0.0)) continue;
-        int slot = point_shadow_keyed(lighting.point_shadow_slot, lighting.point_shadow_params, lamp.color.w);
+        int slot = lamp_shadows.entries[index];
         light += rgb * point_shadow_at(point_map, lighting.point_shadow_light, lighting.point_shadow_slot,
                                        lighting.point_shadow_params, slot, lamp.position_radius, p, normal);
     }

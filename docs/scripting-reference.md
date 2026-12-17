@@ -246,6 +246,8 @@ character's name.
 | `Invulnerable` | `buff` | the buff that makes the player invulnerable (SPA 40); NULL when none does |
 | `CurrentFavor`, `CareerFavor` | int | tribute favour |
 | `TributeActive` | bool | the player's tribute is on |
+| `TributeTimer` | `ticks` | the active time left, in whole ticks of 6 s (as MQ's); while off, the full period the server last sent |
+| `ActiveFavorCost` | int | the chosen benefits' cost per period (the benefit window's Active Cost). Also while tribute is off, where MQ gives NULL (a deliberate difference) |
 | `SpellShieldBonus`, `SpellDamageBonus` | int | the items' spell shielding and spell damage. Spell shielding is the whole total, past RoF2's cap of 35 (which MQ applies, and the stats window shows), since a server may allow more |
 | `PetBuff[n]` | `spell` | the spell in the pet's buff slot n |
 | `PetBuff[name]` | int | the pet buff slot that holds that spell |
@@ -1187,6 +1189,7 @@ See [Unit Frame Manager](plugins.md#unit-frame-manager) for the descriptor forma
 | EndTable | () → — | |
 | TableNextRow | () → — | |
 | TableNextColumn | () → bool | |
+| TableSetColumnIndex | (column) → bool | 0-based, returns false without an active row or for an invalid column |
 | TableSetupColumn | (label [, flags [, width [, user_id]]]) → — | `user_id` comes back in `TableSortSpecs` |
 | TableSetupScrollFreeze | (cols, rows) → — | |
 | TableHeadersRow | () → — | |
@@ -1524,7 +1527,7 @@ send a request. `OpenTask` changes the journal selection and visibility, not tas
 | SetItemSellMarked | (id, name, on) → stored | Mark or unmark every copy as Sell; a kept item is not marked. stored: kept for the character (false before one is in the world) | actions |
 | SetItemsSellMarked | ({{id, name}…}, on) → stored | SetItemSellMarked for many items at once, with one write (up to 4096; name optional) | actions |
 | ItemStats | () → {{key, label}} (array pairs) | Stats the window filters and sorts by | — |
-| BulkItems | (mode, {place…} [, dry]) → count, err\|nil [, asked] | Bulk "sell", "destroy", "tribute" or "withdraw" (bank to your packs, never equipped) of the chosen items; Keep-marked items are refused. A destroy asks the client's confirmation first (count, nil, true) unless Fast Item Destroy is on, in a window of the client's own that no script can answer | actions |
+| BulkItems | (mode, {place…} [, dry [, details]]) → count, err\|nil [, asked\|plan] | Bulk "sell", "destroy", "tribute" or "withdraw" (bank to your packs, never equipped). Keep excludes items except for withdrawal. With dry and details both true, the third result lists eligible places in job order. A destroy asks the client's confirmation first (count, nil, true) unless Fast Item Destroy is on, in a window of the client's own that no script can answer | actions |
 | TakeItemSearch | () → text\|nil | /finditem's search, once | — |
 
 #### Abilities (lua_ui_abilities.cpp)
@@ -1615,6 +1618,7 @@ achievement and reward-selection APIs.
 | ChatReplyNames | () → {names} | The players to reply to, newest first (the Reply to... menu's); the reply index stays | — |
 | ChatPage | (slot) → -1\|1\|nil | PageUp / PageDown for this window, once. Nil to plugin code | — |
 | ChatLink | (slot, message, data) → — | A link clicked in the output (27 item, 1001 name, 1002 achievement). An item link's data in ChatText's STML is `x` and the tag as hex, so the sender's text cannot add markup; a raw tag is taken too | commands |
+| ChatLinkColors | () → item, achievement | The two chat link colors as `0xRRGGBB`. Say links use the item color. | — |
 | ChatActivate | (slot) → — | Make it the active window | commands |
 | ChatMenu | (slot[, modern]) → — | Opens the window's full menu at the mouse. With true, uses the Modern menu for a logical tab slot. | — |
 | ChatSetAlwaysHere | (slot, on) → — | Always Chat Here | commands |

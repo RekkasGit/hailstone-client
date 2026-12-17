@@ -13,11 +13,14 @@
 #include <span>
 #include <string>
 
+#include <glm/gtc/quaternion.hpp>
 #include <zlib.h>
 
+#include "assets/animation_packs.h"
 #include "assets/character.h"
 #include "assets/eqg.h"
 #include "assets/eqg_character.h"
+#include "assets/gltf_character.h"
 #include "assets/gltf_mesh.h"
 #include "assets/jpeg_read.h"
 #include "assets/legacy_particles.h"
@@ -1079,3 +1082,34 @@ TEST_CASE("fuzz: the M2 models extension's text files") {
 }
 
 #endif
+
+TEST_CASE("fuzz: animation pack glTF (read_pack_clips)") {
+    // A pack file as chrdump's writer makes one: a root, a hip and a point, a three-frame clip.
+    CharacterModel m;
+    m.code = "TST";
+    m.bone_names = {"TST_TRACK", "TSTPE_TRACK", "TSTR_POINT_TRACK"};
+    m.parents = {-1, 0, 1};
+    m.order = {0, 1, 2};
+    BonePose rest;
+    AnimationClip still;
+    still.tracks = {AnimationTrack{rest}, AnimationTrack{rest}, AnimationTrack{rest}};
+    m.clips[""] = still;
+    AnimationClip walk;
+    walk.frame_ms = 50;
+    walk.frame_count = 3;
+    BonePose turned;
+    turned.rotation = glm::angleAxis(0.5f, glm::vec3(0.0f, 1.0f, 0.0f));
+    walk.tracks = {AnimationTrack{rest, rest, rest}, AnimationTrack{rest, turned, rest}, AnimationTrack{rest}};
+    m.clips["L01"] = walk;
+    CharacterMesh mesh;
+    SkinnedVertex v;
+    mesh.vertices = {v, v, v};
+    mesh.indices = {0, 1, 2};
+    MeshPart part;
+    part.index_count = 3;
+    mesh.parts = {part};
+    mesh.materials = {Material{}};
+    const std::vector<std::byte> seed = write_character_glb(m, mesh, {});
+    sweep("read_pack_clips", {Bytes(seed.begin(), seed.end())}, 20, 300,
+          [&](std::span<const std::byte> d) { (void)read_pack_clips(d, m); });
+}

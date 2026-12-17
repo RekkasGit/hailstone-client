@@ -3,5 +3,5 @@
 namespace hailstone::ui {
 // Shared by the pack selector (before Lua starts) and hs.UI.version.
 inline constexpr unsigned kUiApiMajor = 1;
-inline constexpr unsigned kUiApiMinor = 27;
+inline constexpr unsigned kUiApiMinor = 29;
 } // namespace hailstone::ui

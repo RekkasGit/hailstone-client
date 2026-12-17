@@ -92,6 +92,11 @@ omit the sixth argument receive the individual messages as ordinary lines.
 Pass a seventh argument of `true` to `Text` to apply the selected tab's optional player, channel, mention, and
 timestamp styling. Its version accounts for the styling, so an existing incremental cache refreshes when necessary.
 
+UI API 1.29 adds `item, achievement = hs.UI.chat.LinkColors()` (flat `hs.ChatLinkColors`). Both results are
+`0xRRGGBB` values for the current chat palette. With no game folder loaded they default to `0xff00ff` and
+`0xff7f00`. Say links use the item color. `Text` supplies these colors in the `Color="#rrggbb"` attribute of
+item and validated achievement links. A change invalidates the cached text. The link message and data stay the same.
+
 The Chat Window Manager has a separate settings model that reads any open tab without selecting or acknowledging it.
 `ManagerState(revision[, into])` returns the current revision and, when that revision differs, a snapshot with
 `windows`, `tabs`, `categories`, `channels`, `languages`, `fontSizes`, `faces`, `tells`, `fullMenus`, `melee`, `spells`,
@@ -1018,6 +1023,18 @@ The `expanded` table maps achievement IDs to booleans. For example,
 An expanded objective also has a boolean `done` from the server's satisfaction flag. The count alone never sets
 that flag. Repeated IDs share their expanded row within one result. Changing the view sends no request and
 leaves the selected achievement alone.
+
+## Previewing a bulk action
+
+UI API 1.28 adds a fourth argument to `hs.UI.inventory.BulkItems` (also `hs.BulkItems`). With both flags true,
+`count, err, plan = API.inventory.BulkItems(mode, places, true, true)` returns the eligible place keys, in job
+order, for `sell`, `tribute`, `withdraw` or `destroy`. A selected bank bag includes its contents in one move.
+This preview starts no job. Check `err` even for a nonempty plan, since the action may require an open merchant,
+bank or tribute master. Outside the game the plan is empty with an error. The actions permission still applies.
+
+The three-argument dry run still returns only a count and possible error. The real action still uses the third
+result to report a pending confirmation. On older hosts the preview lacks a plan, so check the version or verify
+that the third result is a table before displaying the item list.
 
 ## Shared Sell marks
 
