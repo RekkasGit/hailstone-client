@@ -63,6 +63,20 @@ class SimpleAddonTests(unittest.TestCase):
         self.assertIn("--keys must be separate", result.stderr)
         self.assertFalse((keys / "author.key").exists())
 
+    def test_cleanup_preserves_inputs_and_install_root(self):
+        out = self.root / "out"
+        source = out / "release" / "source"
+        source.mkdir(parents=True)
+        marker = source / "init.lua"
+        marker.write_text("keep")
+        for args in (("--di", source), ("--plat", f"linux-x64={source}"),
+                     ("--dir", self.src, "--install", source)):
+            with self.subTest(args=args):
+                result = self.run_simple("--out", out, "--unsigned", "--caps", "read", *args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("must be", result.stderr)
+                self.assertEqual(marker.read_text(), "keep")
+
     def test_signing_needs_the_tool(self):
         keys = self.home / "hailstone-keys"
         keys.mkdir(parents=True)

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Add-on release helpers protect source and local installation folders from output cleanup, including abbreviated input options.
 - Animation packs can no longer supply a missing game animation when packs are switched off or a rule requests the game's own clip.
 - Fixed invalid widths when a Lua window first opens a table with proportionally sized columns.
 - **Anti-aliasing** in Options has a new choice, **SMAA**: it smooths edges in the finished picture for about a fifth of a millisecond at 4K, far less than 4x MSAA, and switches on and off without a restart. It can miss very thin lines and edges that crawl in motion. It runs only without MSAA and without a temporal upscaler; `display.smaa` and `--smaa` also take a preset (low, medium, high, ultra).

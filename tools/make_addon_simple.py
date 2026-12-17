@@ -37,7 +37,7 @@ import shutil
 import sys
 
 from addon_release_util import ROOT, UNSIGNED_NOTE, check_signing_key, find_tool, run, summary, within
-from make_addon import MANIFEST, NAME
+from make_addon import MANIFEST, NAME, argument_parser
 
 # The kinds installed from their "any" package; the others from this machine's (core/update_manifest.cpp
 # update_platform, tools/addon_install_local.cpp).
@@ -79,9 +79,6 @@ def main():
                     "addons/), with the game closed")
     ap.add_argument("--source", help="with --install: the repository it is recorded as from (default local/<name>)")
     ap.add_argument("--bin", help="the folder with hailstone_sign and hailstone_addon_install_local")
-    # Read here only to keep them apart from --out and --keys; make_addon.py gets them as given.
-    ap.add_argument("--dir")
-    ap.add_argument("--platform", action="append", default=[])
     a, rest = ap.parse_known_args()
 
     if not NAME.fullmatch(a.name):
@@ -89,7 +86,14 @@ def main():
     out = os.path.abspath(a.out or os.path.join(os.path.expanduser("~"), "hailstone-release", a.name))
     keys = os.path.abspath(a.keys)
     author_key = os.path.join(keys, "author.key")
-    folders = ([a.dir] if a.dir else []) + [p.split("=", 1)[1] for p in a.platform if "=" in p]
+    release = os.path.join(out, "release")
+    # Check the exact arguments the packager will read, including abbreviated options such as --di.
+    args = ["--name", a.name, "--kind", a.kind, "--version", a.version, *rest, "--out", release]
+    package = argument_parser().parse_args(args)
+    folders = ([package.dir] if package.dir is not None else []) + [
+        p.split("=", 1)[1] for p in package.platform if "=" in p]
+    if a.install and within(a.install, release):
+        sys.exit("--install must be outside the release folder")
 
     # Checked before making a key or emptying a previous release, including through directory aliases.
     for folder in folders:
@@ -115,16 +119,10 @@ def main():
         run([sign, "keygen", author_key], capture=True)
 
     # 2. The packages and the manifest.
-    release = os.path.join(out, "release")
     if os.path.isdir(release):
         shutil.rmtree(release)
-    cmd = [sys.executable, os.path.join(ROOT, "tools", "make_addon.py"), "--name", a.name, "--kind", a.kind,
-           "--version", a.version, "--out", release]
-    if a.dir:
-        cmd += ["--dir", a.dir]
-    for p in a.platform:
-        cmd += ["--platform", p]
-    run(cmd + rest, hide=None if a.unsigned else UNSIGNED_NOTE)
+    run([sys.executable, os.path.join(ROOT, "tools", "make_addon.py"), *args],
+        hide=None if a.unsigned else UNSIGNED_NOTE)
     manifest = os.path.join(release, MANIFEST)
     packages = packages_of(manifest)
 
