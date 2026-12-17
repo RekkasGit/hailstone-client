@@ -2193,8 +2193,9 @@ environment takes precedence over the screen sky on both sheets and falls.
   light breeze without one; the wind's strength raises them), a few across it, each with its own phase.
   Slow noise bends the crests; ripples gather in drifting gust patches; each wave fades once under four pixels long,
   so the sun's glint breaks into glitter rather than a grid.
-- **Foam:** within 4 units of depth where the floor rises towards the surface (a level-floored shallow pool stays
-  clear), broken by drifting noise, gone by 160 units away.
+- **Foam:** drifting patches appear where the floor rises towards the surface. The depth band widens from 4 to 10
+  units with the pixel footprint and fades out between 1500 and 3000 units from the eye. The slope calculation
+  ignores depth changes across foreground silhouettes so a character in front of a flat pool stays clear of foam.
 - **Falls:** an EQG water surface steeper than about 53 degrees is a thin sheet running down (`falling_water`):
   rippled by the effect's two scrolling normal samples, streaked by its diffuse map, Fresnel-reflecting.
 - **Edges and below:** a soft edge over the last half unit of depth. From below, the sky and sun show through Snell's
