@@ -1,4 +1,5 @@
 #include "render/zone_renderer.h"
+#include "core/path_utf8.h"
 #include "render/horizon_scenery.h"
 #include "render/zone_geometry.h"
 #include "render/ray_lighting.h"
@@ -3070,7 +3071,7 @@ void ZoneRenderer::create_light_pipelines(const std::filesystem::path& shader_di
     const std::filesystem::path light_shader = shader_dir / "zone_light.frag.spv";
     std::error_code missing;
     if (!std::filesystem::exists(light_shader, missing)) {
-        log::warn("zone light pass unavailable: no {}", light_shader.string());
+        log::warn("zone light pass unavailable: no {}", path_utf8(light_shader));
         return;
     }
     // The colour pass over the light pass: the equal pipeline `info` holds, reading the light.
