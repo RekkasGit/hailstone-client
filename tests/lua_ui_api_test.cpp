@@ -1449,7 +1449,11 @@ TEST_CASE("Lua UI: a script ends only its own windows, and what it leaves open s
                           "  done = true\n"
                           "end)\n",
                           3, [&](int i) {
-                              if (i == 0) return;
+                              if (i == 0) {
+                                  // Match ImGuiLayer: this script deliberately omits End to exercise recovery.
+                                  ImGui::GetIO().ConfigErrorRecoveryEnableAssert = false;
+                                  return;
+                              }
                               ImGuiWindow* b = ImGui::FindWindowByName("B");
                               if (!b) return;
                               seen = true;
