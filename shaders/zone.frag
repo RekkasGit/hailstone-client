@@ -447,8 +447,14 @@ vec3 modern_water(vec3 albedo, inout float alpha, uint flags, vec3 tint) {
         float d0 = texture(scene_depth, uv).r;
         float floor0 = d0 > 0.0 ? view_depth(d0) : 1e5;
         float thick = max(floor0 - surface, 0.0);
-        float vertical0 = thick * abs(view.z);
-        rise = length(vec2(dFdx(vertical0), dFdy(vertical0))) / max(footprint, 1e-3);
+        // A foreground silhouette also clamps to zero thickness. Ignore slopes across it,
+        // keeping the other axis for a real bank. Fine derivatives pair the same two pixels
+        // for both the floor depth and the foreground flag.
+        vec2 floor_sample = vec2(thick * abs(view.z), float(floor0 < surface));
+        vec2 dx = dFdxFine(floor_sample);
+        vec2 dy = dFdyFine(floor_sample);
+        vec2 slope = vec2(dx.y == 0.0 ? dx.x : 0.0, dy.y == 0.0 ? dy.x : 0.0);
+        rise = length(slope) / max(footprint, 1e-3);
         vec2 ruv = uv + n.xy * 0.05 * clamp(thick / 12.0, 0.0, 1.0) * clamp(30.0 / dist, 0.2, 1.0);
         float d1 = texture(scene_depth, ruv).r;
         float floor1 = d1 > 0.0 ? view_depth(d1) : 1e5;

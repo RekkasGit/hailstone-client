@@ -540,6 +540,19 @@ TEST_CASE("EQG surface flags: a packed map that did not load gives no packed nor
     CHECK((zs::eqg_surface_flags(plain, true) & zs::kReflective) != 0u);
 }
 
+TEST_CASE("water foam: a foreground silhouette cannot supply the slope of a bank") {
+    std::ifstream in(HAILSTONE_SOURCE_DIR "/shaders/zone.frag", std::ios::binary);
+    REQUIRE(in);
+    const std::string code{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    // The clamped depth alone cannot distinguish the shoreline from an actor above it.
+    // Each axis must compare the same pair of pixels for depth and foreground coverage.
+    CHECK(code.find("floor_sample = vec2(thick * abs(view.z), float(floor0 < surface))") != std::string::npos);
+    CHECK(code.find("dx = dFdxFine(floor_sample)") != std::string::npos);
+    CHECK(code.find("dy = dFdyFine(floor_sample)") != std::string::npos);
+    CHECK(code.find("slope = vec2(dx.y == 0.0 ? dx.x : 0.0, dy.y == 0.0 ? dy.x : 0.0)") != std::string::npos);
+    CHECK(code.find("rise = length(slope) /") != std::string::npos);
+}
+
 // Weather covers what is lit, not what glows (shaders/zone.frag): the packed glow and the AddAlpha gain come after
 // weathered().
 TEST_CASE("EQG glow: zone.frag adds the glow after the weather") {
