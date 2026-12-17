@@ -2,7 +2,7 @@
 
 ## Unreleased
 - Characters standing still no longer jerk every few seconds: their idle fidget (looking around, shifting weight) now plays out, as in the original, where the stand cut it off on its first frame and snapped back to the start of the standing loop.
-- `/debug_poseshare off` makes every character compute its own pose, `/debug_posethreads 1` poses them all on one thread, and `/debug_animtrace` logs a character's animation every frame for a few seconds, for finding where a character's movement jerks.
+- `/debug_animtrace` logs a character's animation every frame for a few seconds, for finding where a character's movement jerks.
 - Animation packs: a nuke animation that a pack picks at random no longer starts over on every proc (a weapon proc, or a defensive proc such as Pestilent Pustules' on every hit taken), including after a step or two. A spell animation asked again while it still plays goes on, as the game's own does.
 - Animation packs: a manifest's `[clip game:<code>]` section sets the speed and looping of the game's own animation where a rule plays it (`-> game:L02`), and a pack's animation named by a clip code (`L01`) now takes its own `[clip L01]` settings, which were ignored.
 - Grass in classic zones grows in small tufts even at low density. Nearby blades twist and catch the light, then blend smoothly into fuller cover at a distance.

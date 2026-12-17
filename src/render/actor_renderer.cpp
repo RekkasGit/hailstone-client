@@ -1477,8 +1477,8 @@ bool ActorRenderer::cached_bone_world(const ActorDraw& a, int bone, BonePoseCach
 }
 
 void ActorRenderer::pose_instances(std::span<const ActorDraw> actors, std::span<PoseJob> jobs,
-                                   std::span<glm::mat4> bones, PoseOptions options) {
-    auto pose_range = [&](std::size_t begin, std::size_t end) {
+                                   std::span<glm::mat4> bones) {
+    core::parallel_for(jobs.size(), kPoseGrain, [&](std::size_t begin, std::size_t end) {
         thread_local std::vector<assets::BonePose> local, previous;
         thread_local std::vector<glm::mat4> world;
         const ActorDraw* cached = nullptr;
@@ -1496,7 +1496,7 @@ void ActorRenderer::pose_instances(std::span<const ActorDraw> actors, std::span<
             }
             // The worker's immediately preceding model-space skin is reusable for synchronised
             // copies. Never share camera-driven bones, layered actions or moving equipment.
-            const bool simple = options.share && !a.upper_clip && !a.upper_previous_clip && !a.previous_clip &&
+            const bool simple = !a.upper_clip && !a.upper_previous_clip && !a.previous_clip &&
                                 a.model->live_bones.empty() && job.mesh->posed.empty();
             if (!(simple && cached && cached_mesh == job.mesh && cached->model == a.model &&
                   cached->clip == a.clip && cached->time == a.time && cached->loop == a.loop &&
@@ -1520,9 +1520,7 @@ void ActorRenderer::pose_instances(std::span<const ActorDraw> actors, std::span<
             for (std::size_t b = 0; b < world.size(); ++b) out[b] = instance * world[b];
             job.posed = true;
         }
-    };
-    if (options.parallel) core::parallel_for(jobs.size(), kPoseGrain, pose_range);
-    else pose_range(0, jobs.size());
+    });
 }
 
 bool ActorRenderer::drawn_transform(std::uint32_t id, glm::mat4& world) const {
@@ -1874,7 +1872,7 @@ void ActorRenderer::prepare(const FrameInfo& frame, std::span<const ActorDraw> a
         }
     }
     staged_bones_.resize(used);
-    pose_instances(actors, pose_jobs_, staged_bones_, pose_options_);
+    pose_instances(actors, pose_jobs_, staged_bones_);
     if (used) ensure_bones(frame.frame_slot, used);
     auto* bones = static_cast<glm::mat4*>(bones_mapped_[frame.frame_slot]);
     for (const PoseJob& job : pose_jobs_) {

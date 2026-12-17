@@ -515,23 +515,10 @@ public:
     };
     // Assign slices within capacity. A rejected job gets first == capacity and no slice.
     static std::uint32_t fit_poses(std::span<PoseJob> jobs, std::uint32_t capacity);
-    // How pose_instances works, for finding faults (/debug_poseshare, /debug_posethreads): `share`, a synchronised copy
-    // (the same mesh, clip, time and clock as the instance posed before it) takes that pose instead of computing its
-    // own; `parallel`, the jobs are spread over the workers, else all posed on the calling thread.
-    struct PoseOptions {
-        bool share = true;
-        bool parallel = true;
-    };
     // Poses, skins (the mesh's skin bones after the skeleton's) and places each job's instance into its own slice of
     // `bones`, on the workers (core::parallel_for). A job whose skin bindings fail, or that makes other than `count`
     // bones, is left posed false and its slice unwritten.
-    static void pose_instances(std::span<const ActorDraw> actors, std::span<PoseJob> jobs, std::span<glm::mat4> bones,
-                               PoseOptions options);
-    static void pose_instances(std::span<const ActorDraw> actors, std::span<PoseJob> jobs, std::span<glm::mat4> bones) {
-        pose_instances(actors, jobs, bones, PoseOptions{});
-    }
-    void set_pose_options(PoseOptions options) { pose_options_ = options; }
-    PoseOptions pose_options() const { return pose_options_; }
+    static void pose_instances(std::span<const ActorDraw> actors, std::span<PoseJob> jobs, std::span<glm::mat4> bones);
     // Whether it stands: drawn in its stand (P01) or idle (O01) clip, or the rest pose; eqgame's STND and IDLE
     // animations (app/actor_emitters.h: the model emitters those start). False when it was not drawn.
     static bool standing(const ActorDraw& a);
@@ -921,7 +908,6 @@ private:
     std::vector<glm::mat4> staged_bones_;
     // prepare's instances to pose, each with its slice of staged_bones_ (kept for its memory).
     std::vector<PoseJob> pose_jobs_;
-    PoseOptions pose_options_;
     std::uint32_t player_id_ = 0, target_id_ = 0;
     static constexpr std::size_t kPoseGrain = 4; // instances a worker takes at a time
     bool scene_ = true;

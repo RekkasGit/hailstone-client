@@ -1160,21 +1160,13 @@ TEST_CASE("Actor posing on the workers writes each instance's bones into its own
         return world;
     };
     const glm::mat4 untouched(-7.0f);
-    // Every way /debug_poseshare and /debug_posethreads set it: the actors are synchronised copies (one clip, one
-    // time), so with sharing on most take the pose before theirs, and must still hold their own.
-    struct Way {
-        unsigned workers;
-        render::ActorRenderer::PoseOptions options;
-    };
-    for (const Way way : {Way{0, {}}, Way{3, {}}, Way{3, {false, true}}, Way{3, {true, false}}, Way{3, {false, false}}}) {
-        CAPTURE(way.workers);
-        CAPTURE(way.options.share);
-        CAPTURE(way.options.parallel);
-        core::WorkerPool pool(way.workers);
+    for (unsigned workers : {0u, 3u}) {
+        CAPTURE(workers);
+        core::WorkerPool pool(workers);
         core::set_workers(&pool);
         std::vector<render::ActorRenderer::PoseJob> jobs;
         std::vector<glm::mat4> bones(plan(jobs), untouched);
-        render::ActorRenderer::pose_instances(actors, jobs, bones, way.options);
+        render::ActorRenderer::pose_instances(actors, jobs, bones);
         core::set_workers(nullptr);
         for (const auto& job : jobs) {
             CAPTURE(job.actor);

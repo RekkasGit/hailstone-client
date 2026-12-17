@@ -813,34 +813,6 @@ public:
             conn_->ui_message(std::format("[debug_animtrace] Logging {}'s animation every frame for {} s.",
                                           debug_animtrace_->who, seconds));
         });
-        // /debug_poseshare [on|off] and /debug_posethreads [1|all]: how the characters' poses are made, switched at run
-        // time for finding faults (render::ActorRenderer::PoseOptions): synchronised copies sharing one pose, and the
-        // posing spread over the workers. No word flips the switch; nothing is saved.
-        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_poseshare", [this](std::string_view args) {
-            if (!conn_ || !actor_renderer_) return;
-            auto pose = actor_renderer_->pose_options();
-            const auto share = assets::debug_anipack_switch(args, pose.share);
-            if (!share) return conn_->ui_message("Usage: /debug_poseshare [on | off]");
-            pose.share = *share;
-            actor_renderer_->set_pose_options(pose);
-            conn_->ui_message(pose.share ? "[debug_poseshare] On: synchronised characters share one pose."
-                                            : "[debug_poseshare] Off: every character computes its own pose.");
-        });
-        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_posethreads", [this](std::string_view args) {
-            if (!conn_ || !actor_renderer_) return;
-            std::string word;
-            for (char ch : args)
-                if (!std::isspace(static_cast<unsigned char>(ch)))
-                    word.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
-            auto pose = actor_renderer_->pose_options();
-            if (word.empty()) pose.parallel = !pose.parallel;
-            else if (word == "1" || word == "one") pose.parallel = false;
-            else if (word == "all") pose.parallel = true;
-            else return conn_->ui_message("Usage: /debug_posethreads [1 | all]");
-            actor_renderer_->set_pose_options(pose);
-            conn_->ui_message(pose.parallel ? "[debug_posethreads] All: characters are posed on the worker threads."
-                                               : "[debug_posethreads] 1: every character is posed on one thread.");
-        });
         // /debug_anipack [enable|disable]: the animation packs' clips switched off and on again at run time
         // (assets::set_animation_packs_enabled), to compare a pack's clip with the game's own; no word flips them.
         automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_anipack", [this](std::string_view args) {
