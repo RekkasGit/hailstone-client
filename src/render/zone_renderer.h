@@ -451,6 +451,8 @@ private:
     void create_lamp_pipeline(const std::filesystem::path& shader_dir);
     void compute_lamp_constants(const FrameInfo& frame);
     void upload_scene(std::uint32_t frame_slot);
+    // This frame slot's scene block from scene_ (upload_scene's last step but the instances' poses).
+    void write_scene_block(std::uint32_t frame_slot);
     void update_light_grid(std::uint32_t frame_slot);
     // What draw and draw_depth share: the geometry and the sets bound, the frame's scene uploaded. Returns the time
     // in milliseconds.
@@ -556,9 +558,11 @@ private:
     // frame in flight, with the lights each last gave an entry.
     static constexpr std::uint32_t kLampShadowBinding = 5;
     // Each scene light's linear colour (kMaxSceneLights of them first), then each zone light's linear colour and
-    // flicker, this frame (shaders/zone_lamps.comp; set 1 binding 6), one device buffer per frame in flight, filled
-    // by lamp_pipeline_ in share_light_grid.
+    // flicker, and its linear colour and squared radius for characters and objects, this frame (shaders/zone_lamps.comp
+    // LampConstantsGpu; set 1 binding 6), one device buffer per frame in flight, filled by lamp_pipeline_ in
+    // share_light_grid.
     static constexpr std::uint32_t kLampConstantsBinding = 6;
+    static constexpr std::size_t kLampConstantsPerLamp = 2; // vec4s of LampConstantsGpu
     static constexpr std::uint32_t kLampConstantsGroup = 64; // zone_lamps.comp's local_size_x
     // The scene set's bindings (VkContext::zone_scene_layout).
     static constexpr std::uint32_t kSceneBindings = kLampConstantsBinding + 1;

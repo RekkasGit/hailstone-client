@@ -107,11 +107,19 @@ void main() {
         if (grid) light += local_lamps(v_world, n, sn, 0.0);
         int count = int((grid ? lighting.params.z : lighting.params.y) + 0.5);
         vec3 carried_sum = vec3(0.0), carried_top = vec3(0.0);
-        for (int i = 0; i < count; ++i)
-            add_modern_scene_light(light, carried_sum, carried_top, lighting.carried, i, lighting.lights[i],
-                                   scene_light_reach(lighting, i), v_world, sn, 0.0, point_map,
-                                   lighting.point_shadow_light, lighting.point_shadow_slot,
-                                   lighting.point_shadow_params, v_world, n);
+        // With the zone's grid bound, this frame's linear colours are there too (add_prepared_scene_light).
+        for (int i = 0; i < count; ++i) {
+            if (grid)
+                add_prepared_scene_light(light, carried_sum, carried_top, lighting.carried, i, lighting.lights[i],
+                                         scene_light_reach(lighting, i), v_world, sn, 0.0, point_map,
+                                         lighting.point_shadow_light, lighting.point_shadow_slot,
+                                         lighting.point_shadow_params, v_world, n);
+            else
+                add_modern_scene_light(light, carried_sum, carried_top, lighting.carried, i, lighting.lights[i],
+                                       scene_light_reach(lighting, i), v_world, sn, 0.0, point_map,
+                                       lighting.point_shadow_light, lighting.point_shadow_slot,
+                                       lighting.point_shadow_params, v_world, n);
+        }
         light += ray_bounce(v_world, sn);
         light += carried_light_total(carried_sum, carried_top, lighting.carried);
         vec3 surface = to_linear(tex.rgb) * max(light, vec3(lighting.params.w));

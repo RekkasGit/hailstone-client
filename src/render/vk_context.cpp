@@ -29,6 +29,7 @@
 #include "render/frame_sync.h"
 #include "render/gpu_requirements.h"
 #include "render/gpu_shared_cache.h"
+#include "render/scene_lighting.h"
 #include "render/swapchain_size.h"
 #include "render/pipeline_objects.h"
 #include "render/vk_util.h"
@@ -4009,7 +4010,7 @@ void VkContext::create_shadow_resources() {
     li.bindingCount = 6;
     li.pBindings = b;
     check_created(vkCreateDescriptorSetLayout(device_, &li, nullptr, &shadow_set_layout_), shadow_set_layout_, "vkCreateDescriptorSetLayout (shadow)");
-    // Terrain's set 1 doubles as set 2 for actors and objects. They read only bindings 1..3 and 5. The zone's lamp
+    // Terrain's set 1 doubles as set 2 for actors and objects. They read only bindings 1..3, 5 and 6. The zone's lamp
     // constants (shaders/zone_lamps.comp) read the scene block and the lights, and write binding 6.
     constexpr VkShaderStageFlags kLampConstants = VK_SHADER_STAGE_COMPUTE_BIT;
     VkDescriptorSetLayoutBinding zone[7]{};
@@ -4058,7 +4059,12 @@ void VkContext::create_shadow_resources() {
     // Without a zone, a zero-width header selects the existing list path.
     ai.pSetLayouts = &zone_scene_layout_;
     vk_check(vkAllocateDescriptorSets(device_, &ai, &empty_grid_), "vkAllocateDescriptorSets (empty lamp grid)");
-    tbi.size = 32; // grid and dimensions in light_grid.glsl
+    // The grid and dimensions in light_grid.glsl (32 bytes), and as much as its lamp constants' fixed head (the scene
+    // lights') and one lamp take, so binding 6 covers the block's fixed part too.
+    constexpr VkDeviceSize kGridHeader = 32;
+    constexpr VkDeviceSize kOneLampConstants = 2; // vec4s of LampConstantsGpu
+    constexpr VkDeviceSize kLampConstantsHead = (kMaxSceneLights + kOneLampConstants) * sizeof(glm::vec4);
+    tbi.size = std::max(kGridHeader, kLampConstantsHead);
     tbi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     check_created(vmaCreateBuffer(allocator_, &tbi, &tai, &empty_grid_buffer_, &empty_grid_alloc_, nullptr),
                   empty_grid_buffer_, "vmaCreateBuffer (empty lamp grid)");
@@ -4066,8 +4072,9 @@ void VkContext::create_shadow_resources() {
     tw.dstSet = empty_grid_;
     tw.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     tw.pBufferInfo = &grid_info;
-    // Bindings 1 to 3 the grid, 5 the lamps' shadow entries: never read with no lamps in the grid.
-    for (std::uint32_t i : {1u, 2u, 3u, 5u}) {
+    // Bindings 1 to 3 the grid, 5 the lamps' shadow entries, 6 the lamp constants: never read with no lamps in the
+    // grid.
+    for (std::uint32_t i : {1u, 2u, 3u, 5u, 6u}) {
         tw.dstBinding = i;
         vkUpdateDescriptorSets(device_, 1, &tw, 0, nullptr);
     }

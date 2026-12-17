@@ -137,7 +137,7 @@ void zone_point_lights(vec3 p, vec3 n, float wrap, out vec3 display, out vec3 po
         float shadow = point_shadow_at(point_map, scene.point_shadow_light, scene.point_shadow_slot,
                                        scene.point_shadow_params, entry, l.position_radius, v_rest, n);
         // This frame's linear colour and flicker (zone_lamps.comp).
-        vec4 lamp = lamp_constants.values[index];
+        vec4 lamp = lamp_constants.lamps[index].zone;
         float f = lamp.a * shadow;
         counted += l.color.rgb * facing * falloff;
         blocked += l.color.rgb * facing * falloff * (1.0 - shadow);
@@ -242,20 +242,14 @@ vec3 modern_light(vec3 n, vec3 sn, bool foliage) {
     }
     // The dynamic lights, stopped where something stands in their way (the carried light and the brightest spells
     // have shadow cubes of their own; render/point_shadows.h set_dynamic).
-    // Each as add_modern_scene_light, with this frame's linear colour (zone_lamps.comp).
+    // Each with this frame's linear colour (zone_lamps.comp).
     int count = int(scene.params.z + 0.5);
-    float wrap = foliage ? 0.5 : 0.0;
     vec3 carried_sum = vec3(0.0), carried_top = vec3(0.0);
-    for (int i = 0; i < count; ++i) {
-        float dist2;
-        float lambert = scene_light_facing(scene.lights[i], scene_light_reach(scene, i), v_world, sn, wrap, dist2);
-        if (lambert <= 0.0) continue;
-        vec3 c = modern_light_pooled(lamp_constants.scene_lights[i].rgb, dist2, scene.lights[i].position_radius.w,
-                                     lambert);
-        add_shadowed_scene_light(light, carried_sum, carried_top, scene.carried, i, scene.lights[i], c, point_map,
+    for (int i = 0; i < count; ++i)
+        add_prepared_scene_light(light, carried_sum, carried_top, scene.carried, i, scene.lights[i],
+                                 scene_light_reach(scene, i), v_world, sn, foliage ? 0.5 : 0.0, point_map,
                                  scene.point_shadow_light, scene.point_shadow_slot, scene.point_shadow_params, v_rest,
                                  n);
-    }
     return light + ray_bounce(v_world, sn) + carried_light_total(carried_sum, carried_top, scene.carried);
 }
 
