@@ -1796,6 +1796,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/iso_camera_test.cpp
     tests/temporal_test.cpp
     tests/smaa_test.cpp
+    tests/anti_aliasing_option_test.cpp
     tests/upscaler_provider_test.cpp
     tests/frame_gen_test.cpp
     tests/click_intent_test.cpp
