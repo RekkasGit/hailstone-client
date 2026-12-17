@@ -650,13 +650,18 @@ python .\make_animation_addon.py --pack C:\projects\EQ\hailstone-client\build\x6
     --install C:\projects\EQ\hailstone-client\build\x64\hailstone
 ```
 
-On Linux:
+On Linux (`~/projects/EQ/hailstone-client`, a Ninja build in `build/`, whose dev tree is `build/hailstone`):
 
 ```sh
-python3 make_animation_addon.py --pack <Hailstone folder>/animations/mypack --name mypack --version 1.0.0 \
-    --author "Your Name" --description "Combat and travel animations." \
-    --out ~/hailstone-release/mypack --install <Hailstone folder>
+python3 make_animation_addon.py --pack ~/projects/EQ/hailstone-client/build/hailstone/animations/mypack \
+    --name mypack --version 1.0.0 --author "Your Name" --description "Combat and travel animations." \
+    --out ~/hailstone-release/mypack \
+    --install ~/projects/EQ/hailstone-client/build/hailstone
 ```
+
+The script takes `hailstone_sign` and `hailstone_addon_install_local` from the checkout it is run from (`build/`, or
+`build/x64/Release` and the like on Windows). If the build is in another folder, point `--bin` at it, for example
+`--bin ~/other-checkout/build`.
 
 `--author` and `--description` are optional (one line each, at most 200 bytes): the Add-ons screen shows them and
 the install records them in `installed.txt`. `--out` gets `release/`, the zip and the manifest: upload both to the add-on's GitHub release. The sealed files are
