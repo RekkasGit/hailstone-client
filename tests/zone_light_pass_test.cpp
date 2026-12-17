@@ -3,6 +3,9 @@
 #include "render/zone_light_pass.h"
 
 #include <cstddef>
+#include <fstream>
+#include <iterator>
+#include <string>
 #include <utility>
 
 using namespace hailstone::render;
@@ -83,4 +86,14 @@ TEST_CASE("zone light pass: runs only where every condition holds") {
     CHECK_FALSE(without([](ZoneLightConditions& c) { c.modern_lighting = false; }));
     CHECK_FALSE(without([](ZoneLightConditions& c) { c.temporal_upscaler = true; }));
     CHECK_FALSE(without([](ZoneLightConditions& c) { c.light_in_view = false; }));
+}
+
+TEST_CASE("zone light pass: both UI packs' Options windows offer the choice") {
+    for (const char* pack : {"modern", "gamepad"}) {
+        std::ifstream in(std::string(HAILSTONE_SOURCE_DIR "/ui/") + pack + "/options.lua", std::ios::binary);
+        REQUIRE(in);
+        const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        INFO(pack);
+        CHECK(text.find("\"zone_light\"") != std::string::npos);
+    }
 }
