@@ -126,7 +126,7 @@ float blend_seconds(const LayerRequest& req, std::uint8_t from, std::uint8_t to,
 } // namespace
 
 bool ActorLayers::start_action(const assets::AnimationClip* clip, std::uint8_t requested, std::uint8_t chosen,
-                               float rate, const LayerRequest& req) {
+                               float rate, const LayerRequest& req, bool kept) {
     if (!clip || req.corpse) return false;
     GroupTrack& up = group[game::kUpperBones];
     GroupTrack& lo = group[game::kLowerBones];
@@ -190,13 +190,23 @@ bool ActorLayers::start_action(const assets::AnimationClip* clip, std::uint8_t r
     up.start(clip, chosen, rate, false, false, blend_seconds(req, up.anim, chosen, game::kClassicBlendMs), false, req.action_column);
     if (!upper_only) {
         lo.start(clip, chosen, rate, false, false, blend_seconds(req, lo.anim, chosen, game::kClassicBlendMs), false, req.action_column);
-        up.sync_to(lo);
+        // A kept action (keeps_action) that played on the upper body alone while the legs walked: the legs join it
+        // where it is. Synced the other way, the upper body went back to its first frame on every repeat.
+        if (kept && up.clip == clip) lo.sync_to(up);
+        else up.sync_to(lo);
     }
     action = clip;
     action_anim = chosen;
     action_on_legs = !upper_only;
     legs_took_motion = false;
     return true;
+}
+
+bool ActorLayers::keeps_action(std::uint8_t requested, std::uint8_t chosen, std::int32_t column,
+                               bool new_style) const {
+    const GroupTrack& up = group[game::kUpperBones];
+    if (!action || up.clip != action || up.completed() || chosen != action_anim || up.column != column) return false;
+    return new_style || game::classic_may_interrupt(requested, up.anim);
 }
 
 bool ActorLayers::stand_request(std::uint8_t requested, const LayerRequest& req) {

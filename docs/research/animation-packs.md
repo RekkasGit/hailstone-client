@@ -302,6 +302,16 @@ as they are ("Reading a clip from a .glb"), so a simple pack needs none.
     differs. What interrupts any attack in the original still interrupts a combo: death (D05), a nuke cast (T06),
     sitting, a rider's own animations. A walk or run takes the legs, as under any attack, and the combo goes on over
     the upper body.
+  - **An action asked again while it plays goes on** where the game would keep its own clip playing: the nuke cast
+    (T06, CastNuke) may interrupt anything, itself too, and the original then carries on the animation it plays.
+    A set would draw another animation for each such play and start over from its first frame (a melee proc's
+    nuke on every hit, or a defensive proc's on every hit taken), so a slot asked again for the same action while
+    its animation still plays keeps that animation where it is, and the play draws nothing and counts for nothing
+    (`ActorLayers::keeps_action`). One that played on the upper body alone while the legs walked keeps its place
+    when they stop and join it: they take the upper body's time, where the game's own path starts the legs and
+    puts the upper body at their first frame. Another action, or
+    the same one once it has played through, plays as before; an attack asked again waits for the one playing, as
+    in the original, and draws its own.
   - **A `run` combo may be one baked animation** that the author made to flow from swing to swing (the library's
     `1Hand_Base_Attack_A_Combo_3`, three swings in 3.9 s), or a list played back to back. `combo = pick ...` draws
     one of several each time a combo starts, so its length varies: the library's One Hand Up set has baked runs of

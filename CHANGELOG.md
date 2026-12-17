@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Animation packs: a nuke animation that a pack picks at random no longer starts over on every proc (a weapon proc, or a defensive proc such as Pestilent Pustules' on every hit taken), including after a step or two. A spell animation asked again while it still plays goes on, as the game's own does.
 - Animation packs: a manifest's `[clip game:<code>]` section sets the speed and looping of the game's own animation where a rule plays it (`-> game:L02`), and a pack's animation named by a clip code (`L01`) now takes its own `[clip L01]` settings, which were ignored.
 - Animation packs can be installed from Add-ons (`kind animation`) and then picked as the **Animation pack** in Options. A creator may seal a pack's clips (`hailstone_sign seal-pack`) so they cannot simply be copied out of its folder; the manifests stay editable.
 - Lua scripts can call `ImGui.TableSetColumnIndex` (`ui.TableSetColumnIndex`); lazbis's BIS Check window stopped with "attempt to call a nil value (field 'TableSetColumnIndex')".

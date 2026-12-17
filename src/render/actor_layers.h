@@ -149,9 +149,16 @@ struct ActorLayers {
     // (the new-style object records a mode 1 sequence at +0x10c4 / +0x10cc and never plays it), the same sequence
     // asked again (mode 3: it keeps playing), or a classic request that may not interrupt the unfinished action
     // (kept as the follow-up). Asked for the clip a group already plays, BlendToAnimation leaves it as it is (no
-    // replay).
+    // replay). `kept`: the caller plays the action that goes on (keeps_action), and the legs joining it take the
+    // upper body's place in it rather than starting it over.
     bool start_action(const assets::AnimationClip* clip, std::uint8_t requested, std::uint8_t chosen, float rate,
-                      const LayerRequest& req);
+                      const LayerRequest& req, bool kept = false);
+    // Whether the action asked again (`chosen`, in style column `column`) goes on as it plays: the same number,
+    // unfinished, and either a new-style object's same sequence (mode 3) or a classic request that may interrupt
+    // itself (0x4b0900: CastNuke, D05, the blend and rider animations), which BlendToAnimation then leaves playing.
+    // An animation pack's set would draw another clip for it and start over (a proc's CastNuke on every hit), so the
+    // caller plays `action` again instead (start_action's `kept`); a Hailstone extension, look-only.
+    bool keeps_action(std::uint8_t requested, std::uint8_t chosen, std::int32_t column, bool new_style) const;
     // 0x4b15b0's stand path: may the stand replace what the upper body plays? A corpse and an unfinished action
     // the stand may not interrupt (0x4b0900, `requested` is the packet's number) refuse; an action that may yield
     // is dropped. The caller then asks for the stand clip as the base.
