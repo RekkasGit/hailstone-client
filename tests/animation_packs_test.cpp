@@ -455,7 +455,8 @@ TEST_CASE("Animation packs: clip settings reach the game's own clips and clips n
     test::ScratchDir dir("animation_packs_game_settings");
     const std::filesystem::path pack = dir.path() / "test";
     std::filesystem::create_directories(pack);
-    // The pack's file replaces L01 outright (its clip named by the code); its manifest plays the game's L03 and C01.
+    // The pack's file replaces L01 outright (its clip named by the code); its manifest plays the game's L03 and C01,
+    // and the game's own L01 in L02.
     CharacterModel file = model(0.0f);
     AnimationClip walk;
     walk.frame_ms = 50;
@@ -470,6 +471,8 @@ TEST_CASE("Animation packs: clip settings reach the game's own clips and clips n
         out.write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
         std::ofstream ini(pack / (file.code + ".ini"));
         ini << "[L03]\ndefault -> game:L03\n"
+               "[L02]\ndefault -> game:L01\n"
+               "[clip game:L01]\nspeed = 0.75\n"
                "[C01]\ndefault -> game:c01\n"
                "[D01]\ndefault -> set:Jumps\n"
                "[set Jumps]\nsingle = Game:l03\n"
@@ -527,6 +530,15 @@ TEST_CASE("Animation packs: clip settings reach the game's own clips and clips n
     CHECK(mo.clip("L01", true)->frame_count == 2);
     CHECK(mo.clip("L01", true)->pack_speed == doctest::Approx(1.25f));
 
+    // `game:L01` where the pack also gives an L01: the model's own walk and its held take, at the game settings.
+    const AnimationClip* own = mo.clip("L02", false, none);
+    REQUIRE(own);
+    CHECK(own->frame_count == 9);
+    CHECK(own->pack_speed == doctest::Approx(0.75f));
+    CHECK(own->pack_game);
+    REQUIRE(mo.clip("L02", true, none));
+    CHECK(mo.clip("L02", true, none)->frame_count == 10);
+
     // Switched off, the rules are passed over: the game's clip at the game's rate.
     set_animation_packs_enabled(false);
     CHECK(mo.clip("L03", false, none)->pack_speed == doctest::Approx(1.0f));
@@ -539,6 +551,44 @@ TEST_CASE("Animation packs: clip settings reach the game's own clips and clips n
     CHECK_FALSE(mo.clips.contains("game:L03B"));
     CHECK(mo.clip("L01")->frame_count == 9);
     CHECK(mo.clip("L03", false, none)->pack_speed == doctest::Approx(1.0f));
+}
+
+TEST_CASE("Animation packs: game:<code> plays the model's own clip where the pack gives that code too") {
+    test::ScratchDir dir("animation_packs_game_own");
+    const std::filesystem::path pack = dir.path() / "test";
+    std::filesystem::create_directories(pack);
+    // The pack replaces L01, and a rule with no [clip game:L01] settings plays the game's own L01 in L02.
+    CharacterModel file = model(0.0f);
+    AnimationClip walk;
+    walk.frame_ms = 50;
+    walk.frame_count = 2;
+    walk.tracks = {AnimationTrack{pose({0, 0, 1}, 90, {0, 0, 1})},
+                   AnimationTrack{pose({1, 0, 0}, 10, {0, 1, 0}), pose({1, 0, 0}, 50, {0, 1, 0})},
+                   AnimationTrack{pose({0, 0, 2}, 0, {0, 0, 1})}};
+    file.clips["L01"] = walk;
+    {
+        const auto glb = write_character_glb(file, mesh(), {});
+        std::ofstream out(pack / (file.code + ".glb"), std::ios::binary);
+        out.write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
+        std::ofstream ini(pack / (file.code + ".ini"));
+        ini << "[L02]\ndefault -> game:L01\n";
+    }
+    CharacterModel mo = model(0.0f);
+    AnimationClip own_walk, held_walk;
+    own_walk.frame_count = 9;
+    held_walk.frame_count = 10;
+    mo.clips["L01"] = own_walk;
+    mo.clips["L01B"] = held_walk;
+    mo.held_aliases["L01"] = "L01B";
+    set_animation_packs({pack});
+    apply_animation_packs(mo);
+    const PackState none{kPackStyleNone, false, 0, nullptr};
+    CHECK(mo.clip("L01")->frame_count == 2); // the pack's
+    REQUIRE(mo.clip("L02", false, none));
+    CHECK(mo.clip("L02", false, none)->frame_count == 9);
+    CHECK_FALSE(mo.clip("L02", false, none)->from_pack);
+    CHECK(mo.clip("L02", true, none)->frame_count == 10);
+    set_animation_packs({});
 }
 
 TEST_CASE("Animation packs: weapon rules match only weapons known to be of their kinds") {

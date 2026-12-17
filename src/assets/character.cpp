@@ -283,9 +283,32 @@ const AnimationClip* CharacterModel::clip(std::string_view c, bool holding) cons
     return clip(c);
 }
 
+const AnimationClip* CharacterModel::own_clip(std::string_view c, bool holding) const {
+    // `name` before any pack replaced it: pack_originals keeps the model's clip of each code a pack gave (none when it
+    // had none), and every other name is still the model's own.
+    auto own = [this](std::string_view name, bool& found) -> const AnimationClip* {
+        if (const auto o = pack_originals.find(name); o != pack_originals.end()) {
+            found = o->second.has_value();
+            return found ? &*o->second : nullptr;
+        }
+        const auto it = clips.find(name);
+        found = it != clips.end();
+        return found ? &it->second : nullptr;
+    };
+    bool found = false;
+    if (holding)
+        if (const auto a = held_aliases.find(c); a != held_aliases.end())
+            if (const AnimationClip* held = own(a->second, found)) return held;
+    const AnimationClip* a = own(c, found);
+    if (!found)
+        if (const auto alias = clip_aliases.find(c); alias != clip_aliases.end()) a = own(alias->second, found);
+    return a;
+}
+
 namespace {
 // A pack's `game:<code>` (a rule's target or a set's pick): the copy with the pack's [clip game:<code>] settings
-// apply_animation_packs made, its held take's when holding, else the model's own clip of the code.
+// apply_animation_packs made, its held take's when holding, else the model's own clip of the code (own_clip: not a
+// pack's clip of the same code).
 const AnimationClip* pack_game_clip(const CharacterModel& m, std::string_view name, bool holding) {
     const std::string_view own = name.substr(kPackGamePrefix.size());
     if (holding)
@@ -293,7 +316,7 @@ const AnimationClip* pack_game_clip(const CharacterModel& m, std::string_view na
             if (const auto it = m.clips.find(std::string(kPackGamePrefix) + held->second); it != m.clips.end())
                 return &it->second;
     if (const auto it = m.clips.find(name); it != m.clips.end()) return &it->second;
-    return m.clip(own, holding);
+    return m.own_clip(own, holding);
 }
 } // namespace
 

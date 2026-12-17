@@ -870,9 +870,10 @@ std::size_t apply_animation_packs(CharacterModel& model) {
     }
     // A game clip a pack gives settings: a copy of what `game:<code>` plays (its tracks shared, not copied), under
     // "game:<code>", and of its held take under "game:<take>", so the model's own clip, played where no rule names
-    // it, keeps the game's rate (CharacterModel::clip with a PackState).
+    // it, keeps the game's rate (CharacterModel::clip with a PackState). The model's own clip, not one a pack gave
+    // the same code (CharacterModel::own_clip).
     for (const auto& [code, set] : game_settings) {
-        const AnimationClip* own = model.clip(code);
+        const AnimationClip* own = model.own_clip(code, false);
         if (!own) {
             log::info("animation packs: [clip game:{}] for {}, which has no {}", code, model.code, code);
             continue;
@@ -886,7 +887,7 @@ std::size_t apply_animation_packs(CharacterModel& model) {
             model.clips.insert_or_assign(std::string(kPackGamePrefix) + name, std::move(c));
         };
         if (const auto held = model.held_aliases.find(code); held != model.held_aliases.end())
-            if (const AnimationClip* take = model.clip(code, true); take && take != own) copy(held->second, *take);
+            if (const AnimationClip* take = model.own_clip(code, true); take && take != own) copy(held->second, *take);
         copy(code, *own);
     }
     return done.size();

@@ -605,6 +605,9 @@ struct CharacterModel {
     // The clip a spawn plays for `code`, `holding` when PlayerClient_UpdateHoldingAnimation gives it a column other
     // than 0: its variant B when the model has one (held_aliases), else clip(code), as 0x4b1210 falls back.
     const AnimationClip* clip(std::string_view code, bool holding) const;
+    // The same, the model's own clip as it was before any pack replaced it (pack_originals), whether or not the packs
+    // are switched on: what a manifest's `game:<code>` plays. Null when the model has none of the code.
+    const AnimationClip* own_clip(std::string_view code, bool holding) const;
     // The same for a spawn in `state`: a slot a pack's manifest gives rules plays the first rule's clip that
     // matches (its `game:` target: the model's own clip of that code, or its "game:<code>" copy where the pack gives
     // that clip settings); else clip(code, holding). With the packs
