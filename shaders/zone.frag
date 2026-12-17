@@ -244,14 +244,10 @@ vec3 modern_light(vec3 n, vec3 sn, bool foliage) {
     // have shadow cubes of their own; render/point_shadows.h set_dynamic).
     int count = int(scene.params.z + 0.5);
     vec3 carried_sum = vec3(0.0), carried_top = vec3(0.0);
-    for (int i = 0; i < count; ++i) {
-        vec3 c = point_light_modern(scene.lights[i], v_world, sn, foliage ? 0.5 : 0.0);
-        // Out of reach or facing away: nothing to shadow (the product is 0 either way).
-        if (c != vec3(0.0))
-            add_scene_light(light, carried_sum, carried_top, scene.carried, i,
-                            c * scene_light_shadow(point_map, scene.point_shadow_light, scene.point_shadow_slot,
-                                                   scene.point_shadow_params, scene.lights[i], v_rest, n));
-    }
+    for (int i = 0; i < count; ++i)
+        add_modern_scene_light(light, carried_sum, carried_top, scene.carried, i, scene.lights[i],
+                               scene_light_reach(scene, i), v_world, sn, foliage ? 0.5 : 0.0, point_map,
+                               scene.point_shadow_light, scene.point_shadow_slot, scene.point_shadow_params, v_rest, n);
     return light + ray_bounce(v_world, sn) + carried_light_total(carried_sum, carried_top, scene.carried);
 }
 

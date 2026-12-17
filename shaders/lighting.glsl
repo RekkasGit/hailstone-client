@@ -56,7 +56,8 @@ struct PointLightGpu {
     vec4 local_light[147];                                                                                             \
     vec4 marks[8];                                                                                                     \
     vec4 mark_axes[8];                                                                                                 \
-    PointLightGpu lights[128]; /* render::kMaxSceneLights */
+    PointLightGpu lights[128]; /* render::kMaxSceneLights */                                                           \
+    vec4 light_reach[32]; /* each light's radius squared, 0 none, four a vec4 (scene_light_reach) */
 
 // The isometric camera's cut through what stands between it and the player (game/iso_occlusion.h, Hailstone's own):
 // how much of world point `p` is cut away, 0..1: the cone round the line to the player, or the roof over them.
@@ -256,17 +257,28 @@ vec3 carried_light_total(vec3 carried_sum, vec3 carried_top, vec4 carried) {
     return carried_top + (carried_sum - carried_top) * carried.y;
 }
 
-// The modern mode's point light: the light's colour in linear, x 2.5 so a torch reads against daylight, falling off
-// as light_pool instead of the classic linear window. `wrap` as point_light.
+// How much a surface of normal `n` faces a point light `d` from it (`dist2` that squared), 0..1: Lambert, softened
+// round the terminator by `wrap` as point_light.
+float modern_light_facing(vec3 d, float dist2, vec3 n, float wrap) {
+    float ndl = dot(n, d * inversesqrt(max(dist2, 1e-6)));
+    return clamp((ndl + wrap) / (1.0 + wrap), 0.0, 1.0);
+}
+
+// The modern mode's point light inside its radius, at squared distance `dist2` facing it by `lambert`
+// (modern_light_facing): the light's colour in linear, x 2.5 so a torch reads against daylight, falling off as
+// light_pool instead of the classic linear window.
+vec3 modern_light_color(PointLightGpu l, float dist2, float lambert) {
+    return baked_to_linear(l.color.rgb) * 2.5 * lambert * light_pool(dist2, l.position_radius.w);
+}
+
+// The modern mode's point light at world point `p` (modern_light_color; nothing past its radius).
 vec3 point_light_modern(PointLightGpu l, vec3 p, vec3 n, float wrap) {
     float r = l.position_radius.w;
     if (r <= 0.0) return vec3(0.0);
     vec3 d = l.position_radius.xyz - p;
     float dist2 = dot(d, d);
     if (dist2 >= r * r) return vec3(0.0);
-    float ndl = dot(n, d * inversesqrt(max(dist2, 1e-6)));
-    float lambert = clamp((ndl + wrap) / (1.0 + wrap), 0.0, 1.0);
-    return baked_to_linear(l.color.rgb) * 2.5 * lambert * light_pool(dist2, r);
+    return modern_light_color(l, dist2, modern_light_facing(d, dist2, n, wrap));
 }
 
 // The average of a 3 x 3 grid of hardware-filtered comparisons one texel apart round `uv`, on layer `layer` of a map
@@ -366,6 +378,29 @@ float point_shadow_at(sampler2DArrayShadow map, vec4 lights[8], vec4 slots[8], v
 float scene_light_shadow(sampler2DArrayShadow map, vec4 lights[8], vec4 slots[8], vec4 params, PointLightGpu l,
                          vec3 p, vec3 n) {
     return point_shadow_at(map, lights, slots, params, int(l.color.w + 0.5) - 1, l.position_radius, p, n);
+}
+
+// Scene light `i`'s radius squared (SceneLighting::light_reach, filled with it in make_scene_lighting; 0 none), from
+// the light_reach array of `block`.
+#define scene_light_reach(block, i) (block).light_reach[(i) >> 2][(i) & 3]
+
+// Scene light `l` (number `i`) into the sums as add_scene_light takes it, shadowed: the same light as
+// point_light_modern, rejected first on its squared reach `reach` (scene_light_reach), so a light out of reach costs a
+// distance and a compare, and a surface facing away costs no colour or shadow. `p` and `sn` are lit, `shadow_p` and
+// `shadow_n` are what the shadow is looked up at.
+void add_modern_scene_light(inout vec3 light, inout vec3 carried_sum, inout vec3 carried_top, vec4 carried, int i,
+                            PointLightGpu l, float reach, vec3 p, vec3 sn, float wrap, sampler2DArrayShadow map,
+                            vec4 shadow_lights[8], vec4 slots[8], vec4 params, vec3 shadow_p, vec3 shadow_n) {
+    vec3 d = l.position_radius.xyz - p;
+    float dist2 = dot(d, d);
+    if (dist2 >= reach) return;
+    float lambert = modern_light_facing(d, dist2, sn, wrap);
+    // Facing away: the light's colour is x 0, nothing to add. Anything else adds as before (a colour that came out 0
+    // all the same adds 0 x the shadow, which leaves every sum as it was).
+    if (lambert <= 0.0) return;
+    add_scene_light(light, carried_sum, carried_top, carried, i,
+                    modern_light_color(l, dist2, lambert) *
+                        scene_light_shadow(map, shadow_lights, slots, params, l, shadow_p, shadow_n));
 }
 
 // How far above a point the cover map's top surface still shelters it (render/cover_map.h kShelterReach). Higher up,

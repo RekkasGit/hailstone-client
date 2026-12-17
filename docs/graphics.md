@@ -2057,6 +2057,10 @@ lights (torches, fires) flicker by up to 12 %.
 What depends only on the light and the frame is worked out once a frame per light on the GPU, with the same shader
 expressions so the picture stays the same to the bit: `shaders/zone_lamps.comp` writes each light's linear colour
 (`baked_to_linear`) and flicker (`lamp_flicker`) before the zone passes (`ZoneRenderer::share_light_grid`).
+The scene's light list (the dynamic lights, and for characters and objects without a grid the nearest lamps) is
+tested first against each light's radius squared, filled in on the CPU (`SceneLighting::light_reach`; a float product
+rounds the same there), so a light out of reach costs a distance and one compare; its shadow is looked up only where
+the surface faces it (`shaders/lighting.glsl` `add_modern_scene_light`).
 
 ## Light shadows
 
