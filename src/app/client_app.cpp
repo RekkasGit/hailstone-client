@@ -1318,7 +1318,7 @@ int ClientApp::run() {
             const auto draw_zone_colour = [&] {
                 // The zone's light first where it has a pass of its own (display.zone_light): it splits the scene's
                 // rendering, so what is queued is recorded first, and the pre-pass has run.
-                if (zone_renderer_ && zone_renderer_->light_pass_ready()) {
+                if (zone_renderer_ && zone_renderer_->light_pass_ready(vp)) {
                     rec.flush(*f);
                     zone_renderer_->draw_light(*f, vp, camera_.position, lit, t);
                 }

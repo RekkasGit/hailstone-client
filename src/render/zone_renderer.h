@@ -263,7 +263,7 @@ public:
     // VkContext::zone_light_pass), the lit draws over the pre-pass write their light without the sun's direct term,
     // at the option's rate; draw's opaque phase then reads it. light_pass_ready: whether this frame may run it (true
     // does not promise that draw_light will: it also needs this frame's pre-pass).
-    bool light_pass_ready() const;
+    bool light_pass_ready(const glm::mat4& view_proj) const;
     bool draw_light(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                     const game::ViewDistance& view, double time_seconds);
     // The opaque and alpha-tested geometry into shadow cascade `cascade`, between VkContext::begin_shadow_cascade and
@@ -657,6 +657,8 @@ private:
     bool light_pass_built() const;
     void create_light_pipelines(const std::filesystem::path& shader_dir, VkGraphicsPipelineCreateInfo info,
                                 VkBool32& light_only, VkBool32& light_fetched);
+    // Whether a zone lamp or a dynamic light reaches into `view_proj`'s frustum (render/zone_light_pass.h).
+    bool light_in_view(const glm::mat4& view_proj) const;
     // The draws the light pass draws, and whose colour pass reads it: lit, in this frame's pre-pass.
     bool in_light_pass(const Draw& d) const;
     // The flags draw's push constants give `d` (`copies`: kWaterCopies where the water reads the copies).

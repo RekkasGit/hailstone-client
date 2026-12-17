@@ -3436,16 +3436,44 @@ bool ZoneRenderer::in_light_pass(const Draw& d) const {
            !((d.distant || d.land_trees) && !show_distant_) && lighting_ != VertexLighting::None && d.lit;
 }
 
-bool ZoneRenderer::light_pass_ready() const {
-    return light_pipeline_ && !draws_.empty() && vk_.scene_options().zone_light != ZoneLightRate::Off &&
-           vk_.zone_light_image().imageView &&
-           prepass_draws(depth_prepass_on_, depth_prepass_built_, modern_lighting());
+bool ZoneRenderer::light_in_view(const glm::mat4& view_proj) const {
+    const Frustum frustum = frustum_from(view_proj);
+    const auto reaches = [&](const glm::vec3& at, float radius) {
+        return radius > 0.0f && box_in_frustum(frustum, sphere_box(at, radius));
+    };
+    for (const assets::PointLight& lamp : particle_lamps_.lights)
+        if (reaches(lamp.position, lamp.radius)) return true;
+    // The dynamic lights the shaders loop over (SceneLighting::params.z).
+    const auto dynamic = std::min(static_cast<std::size_t>(std::max(scene_.lighting.params.z, 0.0f) + 0.5f),
+                                  scene_.lighting.lights.size());
+    for (std::size_t i = 0; i < dynamic; ++i) {
+        const glm::vec4& light = scene_.lighting.lights[i].position_radius;
+        if (reaches(glm::vec3(light), light.w)) return true;
+    }
+    return false;
+}
+
+bool ZoneRenderer::light_pass_ready(const glm::mat4& view_proj) const {
+    if (!light_pipeline_ || draws_.empty() || !vk_.zone_light_image().imageView) return false;
+    const SceneOptions& options = vk_.scene_options();
+    ZoneLightConditions frame;
+    frame.rate = options.zone_light;
+    frame.shading_rate = vk_.caps().shading_rate;
+    frame.samples = static_cast<std::uint32_t>(vk_.scene_samples());
+    frame.depth_prepass = prepass_draws(depth_prepass_on_, depth_prepass_built_, modern_lighting());
+    frame.modern_lighting = modern_lighting();
+    frame.temporal_upscaler = options.upscaler != Upscaler::Fsr1;
+    // The lights last: the frustum test is the one that costs.
+    frame.light_in_view = true;
+    if (!zone_light_pass_runs(frame)) return false;
+    frame.light_in_view = light_in_view(view_proj);
+    return zone_light_pass_runs(frame);
 }
 
 bool ZoneRenderer::draw_light(const FrameInfo& frame, const glm::mat4& view_proj, const glm::vec3& camera_pos,
                               const game::ViewDistance& view, double time_seconds) {
     light_drawn_ = false;
-    if (!light_pass_ready() || !depth_drawn_ || !update_light_shade(frame.frame_slot)) return false;
+    if (!light_pass_ready(view_proj) || !depth_drawn_ || !update_light_shade(frame.frame_slot)) return false;
     const FragmentSize size = zone_light_fragment_size(vk_.scene_options().zone_light);
     light_drawn_ = vk_.zone_light_pass(frame, [&](VkCommandBuffer cmd) {
         FrameInfo pass = frame;

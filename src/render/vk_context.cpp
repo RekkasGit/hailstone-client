@@ -2935,7 +2935,16 @@ bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const
 }
 
 bool VkContext::zone_light_wanted() const {
-    return scene_target_use(scene_options_).zone_light && caps_.shading_rate && scene_samples_ == VK_SAMPLE_COUNT_1_BIT;
+    // The target where some frame can run the pass: a light in view is the frame's to decide.
+    ZoneLightConditions can;
+    can.rate = scene_options_.zone_light;
+    can.shading_rate = caps_.shading_rate;
+    can.samples = static_cast<std::uint32_t>(scene_samples_);
+    can.depth_prepass = scene_options_.depth_prepass;
+    can.modern_lighting = scene_options_.modern_lighting;
+    can.temporal_upscaler = scene_options_.upscaler != Upscaler::Fsr1;
+    can.light_in_view = true;
+    return zone_light_pass_runs(can);
 }
 
 VkDescriptorImageInfo VkContext::zone_light_image() const {
