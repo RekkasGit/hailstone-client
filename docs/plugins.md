@@ -3551,7 +3551,7 @@ The flags:
 Reading it back:
 
 - `get_map_policy(host,out)` requires `read`, the main thread and an initialized output size; it copies only the
-  caller's prefix.
+  caller's prefix, including older records with four-byte alignment.
 - Calling it from the same plugin's policy hook fails without writing output.
 - Both declarations are optional ABI3 tails: use `HAILSTONE_HOST_HAS` and hook-table sizes.
 

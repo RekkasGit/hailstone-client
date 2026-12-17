@@ -1087,10 +1087,13 @@ template <typename T> int give(T* out, const T& full) {
     using Size = decltype(T::size);
     if (!out) return 0;
     Size size{};
-    std::memcpy(&size, out, sizeof(size)); // an older prefix may have a smaller alignment than the current record
+    // An older prefix can be less aligned than T. Passing T* directly to memcpy
+    // lets the compiler assume the current record's alignment even on a byte copy.
+    void* storage = out;
+    std::memcpy(&size, storage, sizeof(size));
     if (size < sizeof(Size)) return 0;
-    std::memcpy(out, &full, std::min<std::size_t>(size, sizeof(T)));
-    std::memcpy(out, &size, sizeof(size));
+    std::memcpy(storage, &full, std::min<std::size_t>(size, sizeof(T)));
+    std::memcpy(storage, &size, sizeof(size));
     return 1;
 }
 
@@ -2080,7 +2083,8 @@ int h_measure_binary(void* h, std::uint32_t kind, HailstoneBinaryMeasurement* ou
 int h_get_map_policy(void* h, HailstoneMapPolicy* out) {
     const auto& l = Loaded::of(h);
     std::uint32_t size = 0;
-    if (out) std::memcpy(&size, out, sizeof(size));
+    const void* storage = out; // same prefix alignment rule as give()
+    if (storage) std::memcpy(&size, storage, sizeof(size));
     if (!l.can(kCapRead) || l.map_policy_running || size < sizeof(size)) return 0;
     const auto* connection = connection_of(l);
     const auto policy = connection ? connection->server_ext().map_policy(*connection) : game::MapPolicy{};
