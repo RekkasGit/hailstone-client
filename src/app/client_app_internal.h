@@ -1709,8 +1709,7 @@ private:
     void draw_chat_bubbles(const glm::mat4& view_proj, Clock::time_point now);
     void clear_chat_bubbles();
     // The 3D target indicator (app/target_ring.cpp, game/target_indicator.h): the ring at the target's feet, drawn
-    // over the scene's depth (render/target_ring_renderer.h), so in the scene after begin_translucent (the classic
-    // lighting, which has no other use for the copy, takes it when target_rings_shown).
+    // on the world depth snapshot after opaque characters and before begin_translucent.
     void make_target_ring_renderer();
     void add_target_rings(render::TargetRingBatch& batch, double seconds);
     void draw_target_ring(const render::FrameInfo& frame, const glm::mat4& view_proj, float far_plane, bool modern,

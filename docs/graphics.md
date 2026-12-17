@@ -956,7 +956,7 @@ In the modern lighting the scene is split for the water:
    alpha-tested parts (`render::ActorPhase::Opaque`).
 2. `begin_translucent` copies the resolved colour and depth (sample 0) into images `shadow_set()` binds as 1 and 2.
 3. Drawing continues into the same targets:
-   - grass: opaque, but left out of the copies so the target ring lies on the ground under it;
+   - grass, which can cover the ring drawn on the ground beneath it,
    - characters' blended and additive parts (`ActorPhase::Translucent`, in every lighting): they write no depth, so
      grass drawn after them would cover a glass shield or a glow;
    - `ZonePhase::Translucent`: water, then blended and additive draws.
@@ -1507,14 +1507,14 @@ Hailstone's own (the original turns four UV-animated circles).
 
 #### Target ring: drawing on the ground
 
-It is a decal on the scene's depth copy, drawn after `VkContext::begin_translucent`. The copy is taken before the
-grass is drawn, so the ring lies on the ground, drawn over the blades.
+The ring shares the world decals' depth snapshot (`VkContext::begin_depth_projectors`), taken after the zone
+depth and opaque objects, before characters and spawn boxes. A surface less than 60 degrees from level within
+1 + 0.6 radii above or below the feet takes the ring, so it follows slopes and steps.
 
-A surface less than 60 degrees from level within 1 + 0.6 radii above or below the feet takes the ring, so it follows
-slopes and steps, and anything in front of it hides it. A surface with open air under it does not: the shader looks
-at a point 0.12 radii (0.3 to 1 unit) below it, and where that point is in sight rather than hidden inside the
-ground, the surface is a belly, a back or another character standing on the ring, and the ring passes under it as
-the level ring below.
+After opaque characters and spawn boxes, the ring tests its projected depth against the live depth buffer.
+A character hides the ground beneath it even from directly overhead. Only **Target Ring Through Models** adds
+a second draw with the opposite depth test for the hidden part. Modern lighting then refreshes the copies for
+water and particles (`begin_translucent`). Grass and translucent surfaces draw over the ring.
 
 Elsewhere the ring is level at the feet, shown where it lies in front of the scene (a target swimming or in the air,
 the part reaching over a ledge). Behind the scene it shows only with **Target Ring Through Models**
